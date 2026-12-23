@@ -109,7 +109,7 @@
 		end
 	</script>
 </head>
-<body onshow="SplitToMono.load(document)" data-i18n-document-title="split.title">
+<body data-i18n-help="help.dialog.splitToMono" onshow="SplitToMono.load(document)" data-i18n-document-title="split.title">
 	<dialog id="split-to-mono-dialog">
 		<div class="dialog-titlebar" data-i18n="split.title"/>
 		<div class="section">

@@ -460,7 +460,13 @@ TEST_CASE("the status line's record format, which opens Project Setup, shows the
 	test::UiApp app({1024, 700});
 	app.appUi().showProject();
 	app.appUi().docking().setVisible("project", "statusLine", true);
-	app.shell().step(std::chrono::milliseconds(0));
+	// The field is empty, and has no width to point at, until the engine has answered with the format.
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json format = app.ui().dom(std::nullopt, "#record-format", 0).at("elements");
+			return format.size() == 1 && !format[0].value("text", std::string()).empty();
+		}));
 	CHECK(pointerOver(app, middle(app, "#record-format")) == "pointer");
 }
 

@@ -21,11 +21,12 @@ move in `errors`. Changing the settings with `settings.set` or `settings.reset` 
 ## VST3 adapter
 
 The VST3 adapter's host context (`HostApplication`) answers `IPlugInterfaceSupport`, which the component and the
-controller get as the same context when the adapter initializes them. `isPlugInterfaceSupported` asks whether the
-host uses a plug-in interface and returns `kResultTrue` for the interfaces the adapter queries and calls: `IComponent`,
-`IAudioProcessor`, `IEditController`, `IConnectionPoint`, `IUnitInfo`, `IMidiMapping`, `IKeyswitchController` and
-`IProcessContextRequirements`. It returns `kResultFalse` for the rest, including `IMidiLearn`, `IAutomationState` and
-`INoteExpressionController`, which are not used.
+controller get as the same context when the adapter initializes them. `isPlugInterfaceSupported` asks whether the host
+uses a plug-in interface and returns `kResultTrue` for the interfaces the adapter queries and calls: `IComponent`,
+`IAudioProcessor`, `IEditController`, `IConnectionPoint`, `IUnitInfo`, `IMidiMapping`, `IMidiMapping2`,
+`IKeyswitchController`, `IPlugView`, `IPlugViewContentScaleSupport` and `IProcessContextRequirements`. It returns
+`kResultFalse` for the rest, including `IMidiLearn`, `IAutomationState` and `INoteExpressionController`, which are not
+used.
 
 When the component implements `IProcessContextRequirements`, the adapter asks it once after initialization and before
 activation, and fills in only the process context fields the plug-in asks for: system time, continuous time, musical
@@ -34,17 +35,37 @@ GNUbase has no data for stay empty, and the always-valid sample rate and project
 Fields the plug-in did not ask for keep their valid flags clear and are zero, even when the host knows their values. A
 plug-in without the interface gets the full context, as older VST3 hosts gave.
 
+A controller with `IMidiMapping2` (VST 3.8) is asked for its assignments through it instead of `IMidiMapping`: the MIDI
+1.0 controllers fill the same map, and MIDI 2.0's registered and assignable controllers (by bank and index) change the
+parameters the plug-in assigns to them, with their full 32-bit value. Relative controllers, assignments of the output
+direction and `IMidiLearn2` are not used.
+
 ## Performance
 
 `gnubase-bench --case pluginHosts` (#76) runs eight instances of `test:gain` through the test plugin host in every
 hosting mode, over four vendor labels so the modes group them into 1, 4, 1 and 8 processes. It processes blocks of 32,
-64 and 128 frames at 48 kHz on one audio thread and reports the deterministic IPC counts and, for information,
-microseconds per instance and block and the graph's real-time factor for all eight instances.
+64 and 128 frames at 48 kHz on one audio thread, one instance after the other, and reports per instance and block the
+deterministic IPC counts, the mean, median and 99th percentile of the time, and the IPC overhead: how much longer the
+median block takes than with the same eight plugins inside the benchmark's own process, which GNUbase itself never
+does.
 
-Timing is report-only, never a budget: shared CI runners vary too much to fail on numbers, so no test asserts a
-wall-clock time here; the benchmark has no threshold, and CI (`linux-x64-gcc`) runs the case and uploads its printed
-output and JSON as the `pluginhosts-benchmark-linux` artifact. Tests assert only deterministic counts, which hold on
-every machine; wall-clock limits belong to `[realtime]` tests only.
+### Budget
+
+**The IPC overhead of an instance is at most 33.3 µs per block**, 5 % of a block of 32 frames at 48 kHz, so twenty
+instances one after the other cost at most one such block. The overhead is the wake-up of the host's thread and back
+and hardly depends on the block size, so the budget is the same for every size: 2.5 % of a block of 64 frames and
+1.25 % of one of 128. It holds for every hosting mode, for a Release build on a desktop computer.
+
+Two things track regressions:
+
+- **The counts are enforced.** A test asserts the messages, block transfers and bytes per block exactly
+  (`tests/pluginhostcounts_tests.cpp`), so a change that makes the audio path send more fails CI on every machine.
+- **The times are reported, never enforced**, as shared CI runners vary too much to fail on numbers. After the tests
+  of every platform's Release build, CI runs the benchmark, and `tools/ipc-budget.sh` writes its table to the run's
+  summary page and one warning when a measurement is over the budget. A single warning can be a slow runner; warnings
+  in run after run are a regression. The JSON is kept for 90 days in the artifact `benchmarks-<platform>`.
+
+### Results
 
 Each block of a hosted instance sends one `ProcessInfo` and one `Transport` message and receives one `Result` message
 (three messages in all), with one block transfer in each direction. The engine copies the input samples into the
@@ -61,37 +82,36 @@ them exactly (`tests/pluginhostcounts_tests.cpp`).
 | `perPlugin` | 1 | 3 | 2 | 624 / 1136 / 2160 |
 | `perInstance` | 8 | 3 | 2 | 624 / 1136 / 2160 |
 
-No budget is enforced. Release build, a 16-core desktop processor, Windows 11, median of five runs:
+IPC overhead in µs per instance and block, with the share of the block it takes. Release build, a 16-core desktop
+processor with other work running, Windows 11, median of seven runs:
 
 | Hosting mode | Processes | 32 frames | 64 frames | 128 frames |
 |---|---|---|---|---|
-| `shared` | 1 | 21.2 µs (3.9x real time) | 20.5 µs (8.1x) | 21.3 µs (15.7x) |
-| `perVendor` | 4 | 18.4 µs (4.5x) | 18.9 µs (8.8x) | 19.0 µs (17.6x) |
-| `perPlugin` | 1 | 21.1 µs (3.9x) | 21.7 µs (7.7x) | 21.5 µs (15.5x) |
-| `perInstance` | 8 | 16.7 µs (5.0x) | 17.0 µs (9.8x) | 18.2 µs (18.3x) |
+| `shared` | 1 | 17.9 (2.7 %) | 18.0 (1.4 %) | 18.1 (0.7 %) |
+| `perVendor` | 4 | 15.8 (2.4 %) | 16.2 (1.2 %) | 16.5 (0.6 %) |
+| `perPlugin` | 1 | 16.7 (2.5 %) | 15.1 (1.1 %) | 14.1 (0.5 %) |
+| `perInstance` | 8 | 15.8 (2.4 %) | 15.1 (1.1 %) | 14.7 (0.6 %) |
 
-The modes stay within run-to-run variation of each other, and the round trip grows only a little from 32 to 128 frames.
-There is no asynchronous mode: a block is still answered within the same cycle.
+Inside one process the same plugin takes 0.3 to 0.6 µs, so nearly all of the time is IPC. The runs ranged from 9.7 to
+21.5 µs, more than the modes differ, and the 99th percentile was 29 to 49 µs, far below the 2 ms after which a block
+is late at the earliest. On CI's shared runners the whole time per instance and block, the plugin included, was about
+16 µs on Linux and 27 µs on Windows (median of ten runs, which ranged from 7 to 45 and from 16 to 58 µs).
+
+All modes stay within the budget, so there is no asynchronous mode that would hand blocks over one cycle late: a block
+is answered within the same cycle. The deadlines for late blocks stay as they are, too.
 
 ## CLAP adapter
 
 The CLAP adapter (`src/pluginhost/clap`, #67) maps CLAP plugins onto the plugin API ([plugin-api.md](../plugin-api.md));
-[clap-adapter.md](clap-adapter.md) has the full mapping. Its `Gui` extension covers floating editors: supported window
-APIs, create and destroy, scale, size, show and hide, the transient owner (Win32, Cocoa and X11) and a title suggested
-from the plugin name. CLAP allows resizing (`can_resize`, `get_resize_hints`, `adjust_size`, `set_size`) only on
-embedded windows, so the adapter does not call it and reports that floating editors cannot be resized. `clap_host_gui`
-requests (`request_resize`, `request_show`, `request_hide`, `closed`) go to the host's `HostGui` extension, deferred to
-the main thread when the plugin calls them on another, and cross host processes as notifications to the engine's
-`HostGui`, which updates the slot's tracked editor state and announces the change. Embedded editors and parenting,
-host-driven resizing, key forwarding (`guiKeyUnhandled`), resize hints through the wrapper, Wayland transient handles,
-real editor windows and frames, and the UI's receiver of `HostGui` wait for the editor windows of #69.
+[clap-adapter.md](clap-adapter.md) has the full mapping, including that of `clap.gui` to the `Gui` and `HostGui`
+extensions, and [plugin-editor-windows.md](plugin-editor-windows.md) the windows the editors open in.
 
 ## Default hosting mode
 
 The default hosting mode is `perVendor`. The deterministic counts are identical in every mode, so they give no reason
-to choose another one; the timing measurements stay within run-to-run variation, and `perInstance`'s small edge at the
-cost of eight processes rather than four is not worth the extra memory. One process per vendor keeps a crash to one
-vendor's plugins while the number of processes stays small.
+to choose another one, and the overhead differs less between the modes than between two runs, so none is worth its
+extra memory (`perInstance`) or a crash that takes every plugin down (`shared`). One process per vendor keeps a crash
+to one vendor's plugins while the number of processes stays small.
 
 ## Tests
 
@@ -109,8 +129,8 @@ vendor's plugins while the number of processes stays small.
   `pluginhost.setOverride` and `settings.set`, restarts the engine and checks the restored mode and overrides; "the
   hosting mode is set through engine commands, and the moves are reported" covers the commands and the
   `pluginhost.changed` event; "the plugin host benchmark runs every hosting mode at every block size" runs
-  `gnubase-bench --quick --case pluginHosts` and checks the modes' host process counts and that every measurement is a
-  positive number.
+  `gnubase-bench --quick --case pluginHosts` and checks the modes' host process counts, that every measurement is a
+  positive number, and that the overhead and the budget's verdict follow from the times, whatever these are.
 - `tests/pluginhostcounts_tests.cpp`: "a hosted plugin carries fixed IPC counts per block in every hosting mode" asserts
   the messages, block transfers and bytes copied per block and instance in every hosting mode.
 - `tests/settings_tests.cpp`: "the default hosting mode equals the documented one" checks that the default in the
@@ -135,10 +155,14 @@ vendor's plugins while the number of processes stays small.
 - `tests/instrumenthosting_tests.cpp` renders an instrument track in every hosting mode through the test plugin host.
 - `tests/vst3_adapter_tests.cpp` ("a VST3 plugin asks its host context which plugin interfaces are supported" and its
   plugin host process variant): checks that the adapter test plugin's host context answers `IPlugInterfaceSupport` with
-  `kResultTrue` for `IMidiMapping` and `kResultFalse` for `IMidiLearn`, in process and through a host process.
+  `kResultTrue` for `IMidiMapping`, `IMidiMapping2`, `IPlugView` and `IPlugViewContentScaleSupport` and `kResultFalse`
+  for `IMidiLearn`, in process and through a host process.
 - `tests/vst3_adapter_tests.cpp` ("the VST3 adapter fills only the process context fields the plug-in asks for"): checks
   the requested tempo, transport state and musical position in the process context, and that the continuous time, bar
   position, time signature and cycle range the adapter test plugin does not ask for stay empty.
+- `tests/vst3_adapter_tests.cpp` ("MIDI 2.0's registered and assignable controllers reach a VST3 plugin through
+  IMidiMapping2"): checks the assigned controllers, that other kinds, banks, indices and channels change nothing, and
+  that the MIDI 1.0 assignments of `IMidiMapping2` replace those of `IMidiMapping`.
 - `tests/coverage_tests.cpp` covers the commands' MCP tools and Lua bindings.
 
 ## VST3 channel context
@@ -154,6 +178,37 @@ The tests in `tests/vst3_adapter_tests.cpp` ("a VST3 plugin's channel context re
 changes", "a VST3 plugin without IInfoListener is unaffected by the host's channel context" and the plugin host process
 variant) cover the values after initialization and after a change, and check that a plugin without the interface is
 unaffected.
+
+## VST3 editor
+
+The controller's view (`IPlugView`) is the adapter's `Gui` extension (`src/pluginhost/vst3/editor.h`). VST3 editors are
+embedded, so `guiIsApiSupported` refuses floating ones, and `guiShow` succeeds only once `guiSetParent` has attached the
+view to a window of the host process. The host process has no such windows yet (#69), so until then `plugin.openEditor`
+reports for a VST3 plugin that its editor can't be shown.
+
+- **Window kinds:** `HWND`, `NSView` and `X11EmbedWindowID`, as far as the view supports them. Wayland is refused: its
+  editors need a connection to the host's own compositor (`IWaylandHost`).
+- **One view:** the first question about the window kinds creates the view, and `guiCreate` uses the same one. Loading a
+  plugin creates none, so every plugin with a controller offers `Gui`; one without a view supports no window kind.
+- **Size:** `guiCanResize`, `guiAdjustSize` and `guiSetSize` are the view's `canResize`, `checkSizeConstraint` and
+  `onSize`. When the view asks its frame for another size (`IPlugFrame::resizeView`), the request goes to
+  `HostGui::guiRequestResize`, and if the host accepts it the view gets `onSize` in the same call, as VST3 requires,
+  unless the host has set a size itself. Only a request for the size the host knows already, the one it last read, set
+  or accepted, doesn't reach it. The view's own size doesn't count, as many views resize their content before they ask.
+  A request from another thread, or while the view is taking a size it asked for, is refused.
+- **Scale:** `guiSetScale` goes to `IPlugViewContentScaleSupport`, except on macOS, which scales views itself.
+- **Run loop:** on Linux the frame is also VST3's `IRunLoop`: the editor's timers and file descriptor watches become the
+  host process's (`HostTimers`, `HostFileDescriptors`). What an editor leaves registered goes when it closes.
+- **Closing** takes the view out of its window before it loses its frame, and destroying the plugin closes an open editor
+  before the controller terminates.
+
+The keys an editor didn't handle (`IPlugView::onKeyDown`) and `IComponentHandler2::requestOpenEditor` wait for the
+windows of #69.
+
+The tests in `tests/vst3_editor_tests.cpp` drive the adapter test plugin's view, which opens no window and logs its
+calls: creating, attaching, sizing, scaling and closing in process and through a host process, accepted and refused size
+requests, also from a view that has resized itself already, from another thread and from within `onSize`, a view that
+takes longer to create and attach than the deadline of quick calls, and the run loop's timers and watches.
 
 ## VST3 context menu
 

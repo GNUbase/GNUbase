@@ -136,6 +136,9 @@ namespace gnubase::engine::plugins
 		// [main] The plugin's remote control pages (RemoteControls::remoteControlsPages), or none without the
 		// extension. A failed plugin is not asked.
 		std::vector<plugin::RemoteControlsPage> remoteControlsPages() const;
+		// [main] The names of the plugin's keys (NoteNames::noteNames), or none without the extension or once the
+		// plugin failed.
+		std::vector<plugin::NoteName> noteNames() const;
 
 		// [main] Activates the plugin for blocks of up to maxFrames at the sample rate, unless it is active for them
 		// already. Returns whether it is active.

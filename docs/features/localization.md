@@ -38,15 +38,16 @@ migrated. The rest of the UI follows in later slices of #52.
   to select pseudo mode before any documents load; the default is English. This does not change headless engine data
   or persist a preference. Existing views are not refreshed when the table's mode changes. Hard-coded UI text remains
   untransformed so that it can be found as surfaces migrate.
-- **RML.** `ui::registerLocalization` (`src/ui/localization.h`) installs a plugin that translates documents before
-  their `onload` handlers, including documents loaded again by live reload. `data-i18n="console.reload"` supplies an
-  element's plain text, `data-i18n-title="console.reloadTip"` its tooltip, and the body's
+- **RML.** `ui::registerLocalization` (`src/ui/localization.h`) installs a plugin that translates documents before their
+  `onload` handlers, including documents loaded again by live reload. `data-i18n="console.reload"` supplies an element's
+  plain text, `data-i18n-title="console.reloadTip"` its tooltip, and the body's
   `data-i18n-document-title="console.title"` its document title. Text is inserted as a text node, so a catalog value
-  cannot inject markup or data-binding expressions. `data-i18n-label="transport.section.locators"` supplies the
-  `label` attribute that docking reads for a section. These attributes use plain messages without arguments; dynamic
-  messages use Lua or C++ lookup. Elements whose contents are replaced should be leaves. RML that C++ inserts after
-  its document loaded is translated with `ui::localize(element, strings)` (`localization.h`), which the plugin itself
-  uses for a document.
+  cannot inject markup or data-binding expressions. `data-i18n-label="transport.section.locators"` supplies the `label`
+  attribute that docking reads for a section. `data-i18n-help="help.menuBar"` supplies the `help` attribute that the
+  [context help](context-help.md) panel reads, also on a document's `<body>`. These attributes use plain messages
+  without arguments; dynamic messages use Lua or C++ lookup. Elements whose contents are replaced should be leaves. RML
+  that C++ inserts after its document loaded is translated with `ui::localize(element, strings)` (`localization.h`),
+  which the plugin itself uses for a document.
 - **Lua and C++.** `gnubase.ui.translate{id="common.save"}` returns a string; its optional `arguments` table supplies
   named strings. Supplying a nonnegative integer `count` selects plural lookup, for example
   `gnubase.ui.translate{id="selection.tracks", count=2}`. Dynamic RML must escape the returned text as any other text.
@@ -297,9 +298,10 @@ mode, and checks the channel settings window's title.
   The analysis job translates its progress and cancelled messages before the job starts, since a call into the engine
   from a progress handler can take the job's end event, which its outer update would then overwrite. The key, drum, list
   and audio part editors' C++-built toolbar and menu text, the editor windows' native titles, undo step names and engine
-  errors still use English; `tests/localizeddialogs_ui_tests.cpp` audits the migrated editor windows and dialogs in
-  pseudo mode, including a selected tempo event, a signature event, a user preset, the length error message and a Detect
-  Silence analysis.
+  errors still use English, except the key editor's note context menu, whose text comes from the table
+  (`keyEditorMenu.*`, `menu.edit.*`, `menu.midi.*` and `toolbar.*`); `tests/localizeddialogs_ui_tests.cpp` audits the
+  migrated editor windows and dialogs in pseudo mode, including a selected tempo event, a signature event, a user
+  preset, the length error message and a Detect Silence analysis.
 - **Profile Manager.** Edit > Profile Manager takes its title, labels, buttons and messages from the table (`profiles.*`
   and `common.*`), and its Import and Export native file dialog titles and filter names too. Profile names stay user
   data: in the list, in the active row's translated suffix and in the next-active and unfinished-switch messages, with

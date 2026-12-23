@@ -222,8 +222,9 @@ TEST_CASE("automation tracks show and hide below their track, and the parameter 
 	f.app.ui().click(std::nullopt, {".automation-parameter", 1, std::nullopt}, ui::MouseButton::Left, 1, {});
 	f.app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(hasClass(elements(f.app, "#automation-parameter-menu").at(0), "open"));
-	// The fader's five, the 41 of the channel strip's sections and three controls per audio send.
-	CHECK(elements(f.app, "#automation-parameter-menu menuitem.automation-target").size() == 5 + 41 + (3 * 16));
+	// The fader's five, the 41 of the channel strip's sections, three controls per audio send and the eight
+	// direct routing switches.
+	CHECK(elements(f.app, "#automation-parameter-menu menuitem.automation-target").size() == 5 + 41 + (3 * 16) + 8);
 	CHECK(elements(f.app, "#automation-parameter-menu menuitem.checked").at(0).value("text", "") == "Pan");
 	// The selector is taller than the window and opens at its top, where it stays while the search narrows it and
 	// when the search text goes again (#1665): it doesn't jump under its button.
@@ -242,7 +243,7 @@ TEST_CASE("automation tracks show and hide below their track, and the parameter 
 		f.app.ui().key(std::nullopt, "Backspace");
 	CHECK(top() == opened);
 	CHECK(elements(f.app, "#automation-parameter-menu menuitem.automation-target:not(.hidden)").size() ==
-		5 + 41 + (3 * 16));
+		5 + 41 + (3 * 16) + 8);
 	f.app.ui().text(std::nullopt, "LEFT");
 	CHECK(top() == opened);
 	CHECK(elements(f.app, "#automation-parameter-menu menuitem.automation-target:not(.hidden)").size() == 1);

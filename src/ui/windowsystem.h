@@ -72,6 +72,9 @@ namespace gnubase::ui
 		Wake,             // another thread asked the UI thread to wake up (wake), e.g. for work it posted
 		MenuBarToggled,   // the user picked Show Menu Bar in its title bar's context menu (setMenuBarShown)
 		KeymapChanged,    // the keyboard layout changed, and with it what keyLabel gives
+		DragMoved,        // the drag that beginDrag started is over the window
+		DragDropped,      // it was dropped on the window
+		DragEnded,        // it is over, dropped or not: sent to the window it started in, after DragDropped
 	};
 
 	struct WindowEvent
@@ -80,13 +83,16 @@ namespace gnubase::ui
 
 		WindowEventKind kind = WindowEventKind::Exposed;
 		WindowId window = 0;                      // zero for DisplaysChanged, Quit, FileDialogClosed and KeymapChanged
-		Point position;                           // FilesDropped: where, in the window's pixels
+		Point position;                           // FilesDropped, DragMoved, DragDropped: where, in the window's pixels
 		std::vector<std::filesystem::path> files; // FilesDropped: the files; FileDialogClosed: what the user chose
 		uint64_t dialog = 0;                      // FileDialogClosed: the id showFileDialog was given
 		std::string error;                        // FileDialogClosed: why the dialog failed; empty if it didn't
 		std::optional<KeyPress> key;              // Input: a key pressed that no element used, for key commands
 		std::optional<KeyPress> keyUp;            // Input: a key released, or focusLost
 		std::optional<int> buttonUp;              // Input: a mouse button that went up, by RmlUi's index
+		std::optional<Point> draggedOut; // Input: where the mouse is outside the window with the left button held
+		std::string payload;             // DragDropped: what beginDrag was given
+		int modifiers = 0;               // DragMoved, DragDropped: those held, Rml::Input::KeyModifier flags
 	};
 
 	enum class FileDialogKind : uint8_t
@@ -153,6 +159,12 @@ namespace gnubase::ui
 		// Wayland, where the compositor doesn't tell an application where its windows are, so pointer positions can't
 		// be mapped from one window to another through it.
 		virtual bool windowPositionsKnown() const = 0;
+		// Hands a drag with the left button held in the window over to the window system's drag-and-drop, which tells
+		// the window under the mouse where the mouse is in it, so drags between GNUbase's windows need no window
+		// positions. Until DragEnded, the window's context gets neither the mouse nor the button going up; DragMoved
+		// and DragDropped say where the drag is. Other applications can't take the payload. False if it can't, as
+		// everywhere but on native Wayland.
+		virtual bool beginDrag(WindowId window, const std::string& payload) = 0;
 
 		// Brings the window in front of the others with the keyboard focus, restoring it first if it is minimized. The
 		// OS may refuse the focus, e.g. to an application that isn't active. A hidden window stays hidden.
@@ -180,6 +192,9 @@ namespace gnubase::ui
 		// text input, and its input method editor (IME) for languages such as Japanese, on and off for the window.
 		// Valid until the window is destroyed.
 		virtual Rml::TextInputHandler* textInputHandler(WindowId window) = 0;
+		// Whether the window's text input is on, i.e. whether typing reaches GNUbase while the window has the keyboard
+		// focus: the OS sends no text otherwise.
+		virtual bool textInputActive(WindowId window) const = 0;
 
 		// The system clipboard, as text.
 		virtual std::string clipboardText() const = 0;

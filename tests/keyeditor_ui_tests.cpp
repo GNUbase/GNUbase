@@ -7,6 +7,7 @@
 #include "ui/docking.h"
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
+#include "ui/keycommands.h"
 #include "ui/keyeditor.h"
 #include "ui/midieditor.h"
 #include "ui/rmlui.h"
@@ -2467,12 +2468,17 @@ TEST_CASE("a right click in the note display opens the toolbox, by the setting a
 		return checked.size() == 1 ? checked.at(0).at("attributes").at("key-tool").get<std::string>() : std::string();
 	};
 
+	const auto noteMenu = [&f] { return f.elements("#key-note-menu").at(0).at("visible").get<bool>(); };
 	// Off, as by default: with a modifier key the toolbox, the toolbar's tools at the mouse (reference manual p. 65),
-	// the tool chosen checked; without one nothing yet, as the key editor has no context menu.
+	// the tool chosen checked; without one the note context menu.
 	rightClick(f.at(8, 70), {});
 	CHECK(!toolbox());
+	CHECK(noteMenu());
+	f.app.ui().key(f.window, "Escape"); // the open menu covers the point
+	f.app.shell().step(std::chrono::milliseconds(0));
 	rightClick(f.at(8, 70), {"shift"});
 	REQUIRE(toolbox());
+	CHECK(!noteMenu());
 	CHECK(f.elements("#key-editor-toolbox > menuitem").size() == 11); // with the range, zoom and time warp tools (#679)
 	CHECK(checkedTool() == "objectSelection");
 	// A tool in it chooses the tool, as the toolbar does, and closes it; the check moves in the toolbar and in the
@@ -2501,15 +2507,21 @@ TEST_CASE("a right click in the note display opens the toolbox, by the setting a
 	// On: a right click without a modifier opens it, also on a note, which it leaves unselected.
 	f.app.call("settings.set", {{"key", "ui.toolboxOnRightClick"}, {"value", true}});
 	REQUIRE(f.app.waitUntil(
-		[&f] { return !f.elements(".key-editor-grid").at(0).at("attributes").value("contextmenu", "").empty(); }));
+		[&f]
+		{
+			return f.elements(".key-editor-grid").at(0).at("attributes").value("contextmenu", "") ==
+				"key-editor-toolbox";
+		}));
 	rightClick(of(noteSelector(ids[0])), {});
 	REQUIRE(toolbox());
+	CHECK(!noteMenu());
 	CHECK(f.selection().empty());
 	f.click(of("#key-editor-toolbox > menuitem[key-tool=erase]"));
 	CHECK(tool() == ui::KeyTool::Erase);
 	CHECK(f.partNotes().size() == 1);
 	rightClick(f.at(8, 70), {"ctrl"});
 	CHECK(!toolbox());
+	CHECK(noteMenu());
 	f.app.call("settings.set", {{"key", "ui.toolboxOnRightClick"}, {"value", false}});
 }
 
@@ -3019,6 +3031,393 @@ TEST_CASE("in the lower zone Up, Down, Delete, Mod+X and Mod+C don't edit the pr
 	CHECK(f.partNotes().size() == 1);
 	CHECK(display.selection() == std::vector<uint64_t>{f.part});
 	CHECK(!display.canRun("edit.paste"));
+}
+
+TEST_CASE("Mod+X and Mod+V in the editor window cut and paste the selected notes at the project cursor", "[ui]")
+{
+	// Reference manual pp. 1133, 1156, 1189: keyEditor.cut and keyEditor.paste in the note display's focus zone, each
+	// one undo step, Paste at the project cursor.
+	Fixture f;
+	const std::vector<uint64_t> ids = f.add({{0, 60, g_quarter}, {g_quarter, 64, g_quarter}});
+	const auto stepName = [&]
+	{
+		const Json history = f.app.call("history.get");
+		return history.at("steps").at(history.at("steps").size() - 1).at("action").get<std::string>();
+	};
+	f.click(of(noteSelector(ids[0])));
+	f.click(of(noteSelector(ids[1])), 1, {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return f.selection().size() == 2; }));
+	const size_t steps = f.app.call("history.get").at("position").get<size_t>();
+	f.app.ui().key(f.window, "Mod+X");
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().empty(); }));
+	CHECK(stepName() == "Cut");
+	CHECK(f.app.call("history.get").at("position") == steps + 1);
+	CHECK(f.app.call("note.clipboard").at("notes") == 2);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").size() == 2; }));
+
+	// Paste lands the copied notes at the project cursor, keeping their spacing, as new notes.
+	f.app.call("transport.locate", {{"position", 24000}}); // a quarter at 120 BPM, 48000 samples a second
+	f.click(f.at(8, 61));
+	f.click(of(noteSelector(ids[0])));
+	f.click(of(noteSelector(ids[1])), 1, {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return f.selection().size() == 2; }));
+	f.app.ui().key(f.window, "Mod+V");
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == 4; }));
+	CHECK(stepName() == "Paste");
+	std::vector<std::pair<int64_t, int>> pasted;
+	for (const Json& note : f.partNotes())
+		if (note.at("id") != ids[0] && note.at("id") != ids[1])
+			pasted.emplace_back(note.at("position").get<int64_t>(), note.at("pitch").get<int>());
+	std::sort(pasted.begin(), pasted.end());
+	CHECK(pasted == std::vector<std::pair<int64_t, int>>{{g_quarter, 60}, {2 * g_quarter, 64}});
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == 2; }));
+
+	// The editor window's Edit menu acts on the notes too.
+	f.app.appUi().docking().setVisible("editorWindow", "menuBar", true);
+	const auto shown = [&f](const std::string& selector)
+	{
+		const Json found = f.elements(selector);
+		return !found.empty() && found.at(0).value("visible", false);
+	};
+	const auto menu = [&](const std::string& command)
+	{
+		const std::string button = "#menu-bar button[menu=edit-menu]";
+		REQUIRE(f.app.waitUntil([&] { return shown(button); }));
+		f.click(of(button));
+		const std::string item = "#edit-menu menuitem[command=\"" + command + "\"]";
+		REQUIRE(f.app.waitUntil([&] { return shown(item); }));
+		f.click(of(item));
+	};
+	f.click(f.at(8, 61));
+	f.click(of(noteSelector(ids[0])));
+	f.click(of(noteSelector(ids[1])), 1, {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return f.selection().size() == 2; }));
+	menu("edit.copy");
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("note.clipboard").at("notes") == 2; }));
+	f.click(f.at(8, 61));
+	f.click(of(noteSelector(ids[0])));
+	f.click(of(noteSelector(ids[1])), 1, {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return f.selection().size() == 2; }));
+	menu("edit.cut");
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().empty(); }));
+	CHECK(stepName() == "Cut");
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == 2; }));
+}
+
+TEST_CASE(
+	"Mod+X and Mod+V in the lower zone cut and paste the key editor's notes, not the project window's events", "[ui]")
+{
+	// Reference manual pp. 1133, 1156, 1189: the key editor zone takes Mod+X and Mod+V from the project window's
+	// edit.cut and edit.paste, which would edit the selected events there.
+	Fixture f({1024, 768});
+	f.app.call("editor.close", {{"editor", "window"}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
+	ui::EventDisplay& display = f.app.appUi().showProject();
+	f.window = f.app.main().id();
+	const uint64_t otherTrack = f.app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t otherPart = f.app.call("midiPart.add", {{"track", otherTrack}, {"position", 0}, {"length", g_bar}})
+								   .at("part")
+								   .at("id")
+								   .get<uint64_t>();
+	f.app.call("note.add",
+		{{"part", otherPart}, {"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 67}, {"velocity", 0.5}}}}});
+	const Json added = f.app.call("note.add",
+		{{"part", f.part},
+			{"notes",
+				Json::array({{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}},
+					{{"position", g_quarter}, {"length", g_quarter}, {"pitch", 64}, {"velocity", 0.5}}})}});
+	const uint64_t first = added.at("notes").at(0).at("id").get<uint64_t>();
+	const uint64_t second = added.at("notes").at(1).at("id").get<uint64_t>();
+	const auto notesIn = [&](uint64_t part)
+	{
+		const Json project = f.app.call("project.get");
+		for (const Json& each : project.at("midiParts"))
+			if (each.at("id") == part)
+				return each.at("notes").size();
+		return size_t{0};
+	};
+	const size_t parts = f.app.call("project.get").at("midiParts").size();
+	const auto stepName = [&]
+	{
+		const Json history = f.app.call("history.get");
+		return history.at("steps").at(history.at("steps").size() - 1).at("action").get<std::string>();
+	};
+	f.app.call("editor.open", {{"editor", "lower"}, {"parts", Json::array({f.part})}});
+	f.app.call("editor.set", {{"editor", "lower"}, {"keepContents", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").size() == 2; }));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			ui::MidiEditor* editor = f.app.appUi().lowerZoneEditor();
+			return editor != nullptr && editor->keyEditor() != nullptr && editor->keyEditor()->scrollToPitch(60);
+		}));
+	f.app.shell().step(std::chrono::milliseconds(0));
+
+	// Copy another part to the project window's clipboard: Mod+V in the project window would paste it onto the tracks.
+	display.select({otherPart});
+	Rml::Element* zone = f.app.main().context().GetDocument(0)->GetElementById("main-zone");
+	REQUIRE(zone != nullptr);
+	REQUIRE(zone->Focus());
+	f.app.ui().key(f.window, "Mod+C");
+	REQUIRE(f.app.waitUntil([&] { return display.canRun("edit.paste"); }));
+
+	// A click on the empty grid deselects, so that the selection is the two notes clicked next.
+	const auto selected = [&f] { return f.app.call("editor.get", {{"editor", "lower"}}).at("selection").size(); };
+	f.click(f.at(8, 61));
+	f.click(of(noteSelector(first)));
+	f.click(of(noteSelector(second)), 1, {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return selected() == 2; }));
+	const size_t cutting = f.app.call("history.get").at("position").get<size_t>();
+	f.app.ui().key(f.window, "Mod+X");
+	REQUIRE(f.app.waitUntil([&] { return notesIn(f.part) == 0; }));
+	CHECK(stepName() == "Cut");
+	CHECK(f.app.call("history.get").at("position") == cutting + 1);
+	CHECK(notesIn(otherPart) == 1);
+	CHECK(f.app.call("project.get").at("midiParts").size() == parts);
+	CHECK(display.selection() == std::vector<uint64_t>{otherPart});
+	CHECK(display.canRun("edit.paste"));
+
+	// Paste inserts the notes at the project cursor into the edited part, not the copied part of the project window.
+	f.app.call("transport.locate", {{"position", 24000}});
+	f.click(f.at(8, 60));
+	f.app.ui().key(f.window, "Mod+V");
+	REQUIRE(f.app.waitUntil([&] { return notesIn(f.part) == 2; }));
+	CHECK(stepName() == "Paste");
+	CHECK(f.app.call("history.get").at("position") == cutting + 2);
+	CHECK(notesIn(otherPart) == 1);
+	CHECK(f.app.call("project.get").at("midiParts").size() == parts);
+	CHECK(display.selection() == std::vector<uint64_t>{otherPart});
+	CHECK(display.canRun("edit.paste"));
+	std::vector<std::pair<int64_t, int>> pasted;
+	for (const Json& note : f.partNotes())
+		pasted.emplace_back(note.at("position").get<int64_t>(), note.at("pitch").get<int>());
+	std::sort(pasted.begin(), pasted.end());
+	CHECK(pasted == std::vector<std::pair<int64_t, int>>{{g_quarter, 60}, {2 * g_quarter, 64}});
+	// Each is one undo step.
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return notesIn(f.part) == 0; }));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return notesIn(f.part) == 2; }));
+}
+
+TEST_CASE("Edit > Cut, Copy and Paste act on the selected notes of the focused key editor", "[ui]")
+{
+	// Reference manual pp. 1133, 1156, 1189, 1139: the project window's Edit menu takes the lower zone's selected
+	// notes while its key editor has the focus, as Mute and Unmute do, not the project window's selected part.
+	Fixture f({1024, 768});
+	f.app.call("editor.close", {{"editor", "window"}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
+	ui::EventDisplay& display = f.app.appUi().showProject();
+	f.window = f.app.main().id();
+	const uint64_t otherTrack = f.app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t otherPart = f.app.call("midiPart.add", {{"track", otherTrack}, {"position", 0}, {"length", g_bar}})
+								   .at("part")
+								   .at("id")
+								   .get<uint64_t>();
+	f.app.call("note.add",
+		{{"part", otherPart}, {"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 67}, {"velocity", 0.5}}}}});
+	const Json added = f.app.call("note.add",
+		{{"part", f.part},
+			{"notes",
+				Json::array({{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}},
+					{{"position", g_quarter}, {"length", g_quarter}, {"pitch", 64}, {"velocity", 0.5}}})}});
+	const uint64_t first = added.at("notes").at(0).at("id").get<uint64_t>();
+	const uint64_t second = added.at("notes").at(1).at("id").get<uint64_t>();
+	const auto notesIn = [&](uint64_t part)
+	{
+		const Json project = f.app.call("project.get");
+		for (const Json& each : project.at("midiParts"))
+			if (each.at("id") == part)
+				return each.at("notes").size();
+		return size_t{0};
+	};
+	const size_t parts = f.app.call("project.get").at("midiParts").size();
+	f.app.call("editor.open", {{"editor", "lower"}, {"parts", Json::array({f.part})}});
+	f.app.call("editor.set", {{"editor", "lower"}, {"keepContents", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").size() == 2; }));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			ui::MidiEditor* editor = f.app.appUi().lowerZoneEditor();
+			return editor != nullptr && editor->keyEditor() != nullptr && editor->keyEditor()->scrollToPitch(60);
+		}));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	display.select({otherPart});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const auto selected = [&f] { return f.app.call("editor.get", {{"editor", "lower"}}).at("selection").size(); };
+	const auto selectBoth = [&]
+	{
+		f.click(f.at(8, 61));
+		f.click(of(noteSelector(first)));
+		f.click(of(noteSelector(second)), 1, {"shift"});
+		REQUIRE(f.app.waitUntil([&] { return selected() == 2; }));
+	};
+	const auto shown = [&f](const std::string& selector)
+	{
+		const Json found = f.elements(selector);
+		return !found.empty() && found.at(0).value("visible", false);
+	};
+	const auto menu = [&](const std::string& command)
+	{
+		const std::string button = "#menu-bar button[menu=edit-menu]";
+		INFO(command);
+		REQUIRE(f.app.waitUntil([&] { return shown(button); }));
+		f.click(of(button));
+		const std::string item = "#edit-menu menuitem[command=\"" + command + "\"]";
+		REQUIRE(f.app.waitUntil([&] { return shown(item); }));
+		f.click(of(item));
+	};
+	const auto stepName = [&]
+	{
+		const Json history = f.app.call("history.get");
+		return history.at("steps").at(history.at("steps").size() - 1).at("action").get<std::string>();
+	};
+	// Copy puts the selected notes on the lane clipboard and changes nothing.
+	selectBoth();
+	const size_t copying = f.app.call("history.get").at("position").get<size_t>();
+	menu("edit.copy");
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("note.clipboard").at("notes") == 2; }));
+	CHECK(f.app.call("history.get").at("position") == copying);
+	CHECK(f.app.call("project.get").at("midiParts").size() == parts);
+	CHECK(display.selection() == std::vector<uint64_t>{otherPart});
+
+	// Paste inserts the notes at the project cursor into the edited part; Cut removes them.
+	f.app.call("transport.locate", {{"position", 24000}});
+	f.click(f.at(8, 61)); // the key editor has the focus again, and the cursor has reached it
+	menu("edit.paste");
+	REQUIRE(f.app.waitUntil([&] { return notesIn(f.part) == 4; }));
+	CHECK(stepName() == "Paste");
+	CHECK(notesIn(otherPart) == 1);
+	CHECK(f.app.call("project.get").at("midiParts").size() == parts);
+	CHECK(display.selection() == std::vector<uint64_t>{otherPart});
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return notesIn(f.part) == 2; }));
+
+	selectBoth();
+	const size_t cutting = f.app.call("history.get").at("position").get<size_t>();
+	menu("edit.cut");
+	REQUIRE(f.app.waitUntil([&] { return notesIn(f.part) == 0; }));
+	CHECK(stepName() == "Cut");
+	CHECK(f.app.call("history.get").at("position") == cutting + 1);
+	CHECK(notesIn(otherPart) == 1);
+	CHECK(f.app.call("project.get").at("midiParts").size() == parts);
+	CHECK(display.selection() == std::vector<uint64_t>{otherPart});
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return notesIn(f.part) == 2; }));
+}
+
+TEST_CASE("the Edit menu's Cut, Copy and Paste are disabled in a focused key editor without notes to act on", "[ui]")
+{
+	// While the key editor has the focus, Edit > Cut and Copy need selected notes and Edit > Paste needs notes on the
+	// lane clipboard and an editable part at the project cursor, even while the project window has selected events
+	// and its own clipboard.
+	Fixture f({1024, 768});
+	f.app.call("editor.close", {{"editor", "window"}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
+	ui::EventDisplay& display = f.app.appUi().showProject();
+	f.window = f.app.main().id();
+	const uint64_t otherTrack = f.app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t otherPart = f.app.call("midiPart.add", {{"track", otherTrack}, {"position", 0}, {"length", g_bar}})
+								   .at("part")
+								   .at("id")
+								   .get<uint64_t>();
+	const Json added = f.app.call("note.add",
+		{{"part", f.part},
+			{"notes",
+				Json::array({{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}},
+					{{"position", g_quarter}, {"length", g_quarter}, {"pitch", 64}, {"velocity", 0.5}}})}});
+	const uint64_t first = added.at("notes").at(0).at("id").get<uint64_t>();
+	f.app.call("editor.open", {{"editor", "lower"}, {"parts", Json::array({f.part})}});
+	f.app.call("editor.set", {{"editor", "lower"}, {"keepContents", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").size() == 2; }));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			ui::MidiEditor* editor = f.app.appUi().lowerZoneEditor();
+			return editor != nullptr && editor->keyEditor() != nullptr && editor->keyEditor()->scrollToPitch(60);
+		}));
+	f.app.shell().step(std::chrono::milliseconds(0));
+
+	// The project window has a selected event and something on its clipboard, so its own Edit > Paste can run.
+	display.select({otherPart});
+	Rml::Element* zone = f.app.main().context().GetDocument(0)->GetElementById("main-zone");
+	REQUIRE(zone != nullptr);
+	REQUIRE(zone->Focus());
+	f.app.ui().key(f.window, "Mod+C");
+	REQUIRE(f.app.waitUntil([&] { return display.canRun("edit.paste"); }));
+	REQUIRE(f.app.call("note.clipboard").at("notes") == 0);
+	const auto disabled = [&](const std::string& command)
+	{
+		const Json found = f.elements("#edit-menu menuitem[command=\"" + command + "\"]");
+		return !found.empty() && found.at(0).at("attributes").contains("disabled");
+	};
+	const auto selected = [&] { return f.app.call("editor.get", {{"editor", "lower"}}).at("selection").size(); };
+
+	// The key editor has the focus and no notes selected, and the lane clipboard is empty.
+	f.click(f.at(8, 61));
+	REQUIRE(f.app.waitUntil([&] { return selected() == 0; }));
+	CHECK(disabled("edit.cut"));
+	CHECK(disabled("edit.copy"));
+	CHECK(disabled("edit.paste"));
+	CHECK(display.selection() == std::vector<uint64_t>{otherPart});
+	CHECK(display.canRun("edit.paste"));
+
+	// A selected note enables Cut and Copy; copying it puts it on the lane clipboard, enabling Paste at the part.
+	f.click(of(noteSelector(first)));
+	REQUIRE(f.app.waitUntil([&] { return selected() == 1; }));
+	CHECK(!disabled("edit.cut"));
+	CHECK(!disabled("edit.copy"));
+	f.app.ui().key(f.window, "Mod+C");
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("note.clipboard").at("notes") == 1; }));
+	REQUIRE(f.app.waitUntil([&] { return !disabled("edit.paste"); }));
+
+	// With the cursor past the parts Paste has no editable part to land in, and with no note selected Cut and Copy
+	// have nothing to act on.
+	f.app.call("transport.locate", {{"position", 2 * g_bar}});
+	REQUIRE(f.app.waitUntil([&] { return disabled("edit.paste"); }));
+	f.click(f.at(8, 61));
+	REQUIRE(f.app.waitUntil([&] { return selected() == 0; }));
+	CHECK(disabled("edit.cut"));
+	CHECK(disabled("edit.copy"));
+	CHECK(disabled("edit.paste"));
+}
+
+TEST_CASE("the note context menu shows the keys of its commands", "[ui]")
+{
+	// Each item that a key command runs shows its keys in a .menu-keys element, as the main menu's items do.
+	Fixture f;
+	const std::vector<uint64_t> ids = f.add({{0, 60, g_quarter}});
+	const auto key = [](const char* name) { return ui::keyName(ui::parseKeys(name)); };
+	const auto keysOf = [&](const std::string& item)
+	{
+		const Json found = f.elements("#key-note-menu " + item + " .menu-keys");
+		return found.empty() ? std::string() : found.at(0).value("text", std::string());
+	};
+	f.app.ui().click(f.window, of(noteSelector(ids[0])), ui::MouseButton::Right, 1, {});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json found = f.elements("#key-note-menu");
+			return !found.empty() && found.at(0).value("visible", false);
+		}));
+	CHECK(keysOf("menuitem[note-action=cut]") == key("Mod+X"));
+	CHECK(keysOf("menuitem[note-action=copy]") == key("Mod+C"));
+	CHECK(keysOf("menuitem[note-action=paste]") == key("Mod+V"));
+	CHECK(keysOf("menuitem[note-action=delete]") == key("Delete") + ", " + key("Backspace"));
+	CHECK(keysOf("menuitem[note-action=mute]") == key("Shift+M"));
+	CHECK(keysOf("menuitem[note-action=unmute]") == key("Shift+U"));
+	CHECK(keysOf("menuitem[note-action=quantize]") == key("Q"));
+	CHECK(keysOf("menuitem[note-action=transpose][semitones=\"1\"]") == key("Up"));
+	CHECK(keysOf("menuitem[note-action=transpose][semitones=\"-1\"]") == key("Down"));
+	CHECK(keysOf("menuitem[note-action=transpose][semitones=\"12\"]") == key("Shift+Up"));
+	CHECK(keysOf("menuitem[note-action=transpose][semitones=\"-12\"]") == key("Shift+Down"));
+	// Items without a key command show no keys.
+	CHECK(f.elements("#key-note-menu menuitem[note-action=editExpression] .menu-keys").empty());
+	CHECK(f.elements("#key-note-menu menuitem[note-action=convertToNoteExpression] .menu-keys").empty());
 }
 
 TEST_CASE("step input and MIDI input in the key editor", "[ui]")
@@ -4418,4 +4817,387 @@ TEST_CASE("lyrics typed on the info line go over the notes from the selected one
 	type(" ");
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note-lyric").size() == 3; }));
 	CHECK(typed(3).empty());
+}
+
+TEST_CASE(
+	"the note display's context menu edits the clicked note or the selection without changing the selection", "[ui]")
+{
+	Fixture f;
+	const std::vector<uint64_t> ids =
+		f.add({{0, 60, g_quarter}, {g_quarter, 64, g_quarter}, {2 * g_quarter, 67, g_quarter}});
+	const auto rightClick = [&](const ui::Target& target, const std::vector<std::string>& modifiers = {})
+	{
+		f.app.ui().click(f.window, target, ui::MouseButton::Right, 1, modifiers);
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto visible = [&](const std::string& selector)
+	{
+		const Json found = f.elements(selector);
+		return !found.empty() && found.at(0).at("visible").get<bool>();
+	};
+	const auto disabled = [&](const std::string& selector)
+	{
+		const Json found = f.elements("#key-note-menu " + selector);
+		return found.empty() || found.at(0).at("attributes").contains("disabled");
+	};
+	const auto select = [&](uint64_t id, bool add = false)
+	{
+		f.click(of(noteSelector(id)), 1, add ? std::vector<std::string>{"shift"} : std::vector<std::string>{});
+		REQUIRE(f.app.waitUntil(
+			[&]
+			{
+				const std::vector<uint64_t> chosen = f.selection();
+				return std::find(chosen.begin(), chosen.end(), id) != chosen.end();
+			}));
+	};
+	const auto stepName = [&]
+	{
+		const Json history = f.app.call("history.get");
+		return history.at("steps").at(history.at("steps").size() - 1).at("action").get<std::string>();
+	};
+
+	// Off, as by default: a plain right click on an unselected note opens the note menu without selecting it.
+	rightClick(of(noteSelector(ids[0])));
+	REQUIRE(visible("#key-note-menu"));
+	CHECK(!visible("#key-editor-toolbox"));
+	CHECK(f.selection().empty());
+	CHECK(!disabled("menuitem[note-action=cut]"));
+	CHECK(!disabled("menuitem[note-action=copy]"));
+	CHECK(disabled("menuitem[note-action=paste]"));
+	CHECK(!disabled("menuitem[note-action=quantize]"));
+	CHECK(!disabled("menuitem[note-action=mute]"));
+	CHECK(disabled("menuitem[note-action=unmute]"));
+	CHECK(!disabled("menuitem[note-action=editExpression]"));
+	CHECK(!disabled("menuitem[note-action=convertToNoteExpression]"));
+	CHECK(!disabled("menuitem[note-action=transpose][semitones=\"1\"]"));
+	CHECK(!disabled("menuitem[note-action=transpose][semitones=\"-12\"]"));
+	// Delete acts on the note clicked, leaves the selection alone and is one undo step.
+	f.click(of("#key-note-menu menuitem[note-action=delete]"));
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == 2; }));
+	CHECK(f.note(ids[0]).is_null());
+	CHECK(f.selection().empty());
+	CHECK(stepName() == "Remove notes");
+	f.app.call("history.undo");
+	// The display gets the note back later than the engine: wait for it before clicking it.
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").size() == 3; }));
+
+	// With two notes selected, a right click on one of them acts on the selection.
+	select(ids[0]);
+	select(ids[1], true);
+	REQUIRE(f.app.waitUntil([&] { return f.selection().size() == 2; }));
+	rightClick(of(noteSelector(ids[0])));
+	REQUIRE(visible("#key-note-menu"));
+	f.click(of("#key-note-menu menuitem[note-action=mute]"));
+	REQUIRE(
+		f.app.waitUntil([&] { return f.note(ids[0]).value("mute", false) && f.note(ids[1]).value("mute", false); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note.muted").size() == 2; }));
+	CHECK(f.selection().size() == 2);
+	CHECK(stepName() == "Change notes");
+	f.app.call("history.undo");
+	REQUIRE(
+		f.app.waitUntil([&] { return !f.note(ids[0]).value("mute", false) && !f.note(ids[1]).value("mute", false); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note.muted").empty(); }));
+
+	// A right click on an unselected note acts on that note alone, without changing the selection.
+	rightClick(of(noteSelector(ids[2])));
+	REQUIRE(visible("#key-note-menu"));
+	f.click(of("#key-note-menu menuitem[note-action=mute]"));
+	REQUIRE(f.app.waitUntil([&] { return f.note(ids[2]).value("mute", false); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note.muted").size() == 1; }));
+	CHECK(!f.note(ids[0]).value("mute", false));
+	CHECK(!f.note(ids[1]).value("mute", false));
+	CHECK(f.selection().size() == 2);
+	// The muted clicked note can be unmuted, not muted again.
+	rightClick(of(noteSelector(ids[2])));
+	REQUIRE(visible("#key-note-menu"));
+	CHECK(disabled("menuitem[note-action=mute]"));
+	CHECK(!disabled("menuitem[note-action=unmute]"));
+	f.click(of("#key-note-menu menuitem[note-action=unmute]"));
+	REQUIRE(f.app.waitUntil([&] { return !f.note(ids[2]).value("mute", false); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note.muted").empty(); }));
+	CHECK(f.selection().size() == 2);
+}
+
+TEST_CASE("the note context menu cuts, copies and pastes notes", "[ui]")
+{
+	Fixture f;
+	const std::vector<uint64_t> ids =
+		f.add({{0, 60, g_quarter}, {g_quarter, 64, g_quarter}, {2 * g_quarter, 67, g_quarter}});
+	const auto rightClick = [&](const ui::Target& target, const std::vector<std::string>& modifiers = {})
+	{
+		f.app.ui().click(f.window, target, ui::MouseButton::Right, 1, modifiers);
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto visible = [&](const std::string& selector)
+	{
+		const Json found = f.elements(selector);
+		return !found.empty() && found.at(0).at("visible").get<bool>();
+	};
+	const auto disabled = [&](const std::string& selector)
+	{
+		const Json found = f.elements("#key-note-menu " + selector);
+		return found.empty() || found.at(0).at("attributes").contains("disabled");
+	};
+	const auto stepName = [&]
+	{
+		const Json history = f.app.call("history.get");
+		return history.at("steps").at(history.at("steps").size() - 1).at("action").get<std::string>();
+	};
+
+	f.click(of(noteSelector(ids[0])));
+	f.click(of(noteSelector(ids[1])), 1, {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return f.selection().size() == 2; }));
+
+	// Copy leaves the notes and the selection as they are.
+	rightClick(of(noteSelector(ids[0])));
+	REQUIRE(visible("#key-note-menu"));
+	f.click(of("#key-note-menu menuitem[note-action=copy]"));
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("note.clipboard").at("notes") == 2; }));
+	CHECK(f.partNotes().size() == 3);
+	CHECK(f.selection().size() == 2);
+
+	// A cursor outside the editable parts disables Paste.
+	f.app.call("transport.locate", {{"position", 4 * 24000}}); // past the one-bar part at 120 BPM, 48000 Hz
+	rightClick(f.at(8, 60));
+	REQUIRE(visible("#key-note-menu"));
+	REQUIRE(f.app.waitUntil([&] { return disabled("menuitem[note-action=paste]"); }));
+	f.app.ui().key(f.window, "Escape");
+	f.app.shell().step(std::chrono::milliseconds(0));
+
+	// Paste lands the copies at the project cursor, away from the click, keeping their spacing, as new notes.
+	f.app.call("transport.locate", {{"position", 24000}}); // a quarter at 120 BPM, 48000 samples a second
+	rightClick(f.at(8, 60));
+	REQUIRE(visible("#key-note-menu"));
+	REQUIRE(f.app.waitUntil([&] { return !disabled("menuitem[note-action=paste]"); }));
+	f.click(of("#key-note-menu menuitem[note-action=paste]"));
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == 5; }));
+	CHECK(f.selection().size() == 2);
+	CHECK(stepName() == "Paste");
+	std::vector<std::pair<int64_t, int>> pasted;
+	for (const Json& note : f.partNotes())
+		if (note.at("id") != ids[0] && note.at("id") != ids[1] && note.at("id") != ids[2])
+			pasted.emplace_back(note.at("position").get<int64_t>(), note.at("pitch").get<int>());
+	std::sort(pasted.begin(), pasted.end());
+	CHECK(pasted == std::vector<std::pair<int64_t, int>>{{g_quarter, 60}, {2 * g_quarter, 64}});
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").size() == 3; }));
+
+	// Cut takes the selected notes, records the step Cut, and undo puts them back.
+	rightClick(of(noteSelector(ids[0])));
+	REQUIRE(visible("#key-note-menu"));
+	f.click(of("#key-note-menu menuitem[note-action=cut]"));
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == 1; }));
+	CHECK(f.note(ids[0]).is_null());
+	CHECK(f.note(ids[1]).is_null());
+	CHECK(stepName() == "Cut");
+	CHECK(f.app.call("note.clipboard").at("notes") == 2);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").size() == 3; }));
+	f.app.call("editor.set", {{"editor", "window"}, {"selection", Json::array()}});
+	REQUIRE(f.app.waitUntil([&] { return f.selection().empty(); }));
+
+	// Cut on an unselected note cuts only that note and leaves the selection empty.
+	rightClick(of(noteSelector(ids[2])));
+	REQUIRE(visible("#key-note-menu"));
+	f.click(of("#key-note-menu menuitem[note-action=cut]"));
+	REQUIRE(f.app.waitUntil([&] { return f.partNotes().size() == 2; }));
+	CHECK(f.note(ids[2]).is_null());
+	CHECK(f.selection().empty());
+	CHECK(f.app.call("note.clipboard").at("notes") == 1);
+	CHECK(stepName() == "Cut");
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").size() == 3; }));
+
+	// A new project empties the lane clipboard without laneClipboard.changed: an editor that outlives it, such as the
+	// lower zone's, has Paste disabled then, also with an editable part at the cursor.
+	f.app.call("editor.close", {{"editor", "window"}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
+	f.app.appUi().showProject();
+	f.window = f.app.main().id();
+	f.app.call("editor.open", {{"editor", "lower"}, {"parts", Json::array({f.part})}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#lower-zone .key-note").size() == 3; }));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			ui::MidiEditor* editor = f.app.appUi().lowerZoneEditor();
+			return editor != nullptr && editor->keyEditor() != nullptr &&
+				f.elements("#lower-zone .key-editor").size() == 1;
+		}));
+	rightClick(f.at(4, 60));
+	REQUIRE(visible("#key-note-menu"));
+	REQUIRE(f.app.waitUntil([&] { return !disabled("menuitem[note-action=paste]"); }));
+	f.app.ui().key(f.window, "Escape");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.app.call("project.new");
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".editor-part").empty(); }));
+	const uint64_t track = f.app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t part =
+		f.app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", g_bar}, {"name", "New"}})
+			.at("part")
+			.at("id")
+			.get<uint64_t>();
+	f.app.call("note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}}}}});
+	f.app.call("transport.locate", {{"position", 24000}});
+	f.app.call("editor.open", {{"editor", "lower"}, {"parts", Json::array({part})}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#lower-zone .key-note").size() == 1; }));
+	rightClick(f.at(8, 60));
+	REQUIRE(visible("#key-note-menu"));
+	REQUIRE(f.app.waitUntil([&] { return disabled("menuitem[note-action=paste]"); }));
+}
+
+TEST_CASE("the note context menu quantizes, transposes, sets articulations and opens note expression", "[ui]")
+{
+	Fixture f;
+	const std::vector<uint64_t> ids = f.add({{60, 70, g_sixteenth}, {2 * g_quarter, 127, g_sixteenth}});
+	const uint64_t off = ids[0];
+	const uint64_t high = ids[1];
+	const auto rightClick = [&](const ui::Target& target, const std::vector<std::string>& modifiers = {})
+	{
+		f.app.ui().click(f.window, target, ui::MouseButton::Right, 1, modifiers);
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto visible = [&](const std::string& selector)
+	{
+		const Json found = f.elements(selector);
+		return !found.empty() && found.at(0).at("visible").get<bool>();
+	};
+	const auto disabled = [&](const std::string& selector)
+	{
+		const Json found = f.elements("#key-note-menu " + selector);
+		return found.empty() || found.at(0).at("attributes").contains("disabled");
+	};
+	const auto stepName = [&]
+	{
+		const Json history = f.app.call("history.get");
+		return history.at("steps").at(history.at("steps").size() - 1).at("action").get<std::string>();
+	};
+	const auto choose = [&](const std::string& submenu, const std::string& item)
+	{
+		f.app.ui().move(f.window, of(submenu));
+		f.app.shell().step(std::chrono::milliseconds(0));
+		const std::string selector = "#key-note-menu " + item;
+		REQUIRE(f.app.waitUntil(
+			[&]
+			{
+				const Json found = f.elements(selector);
+				return !found.empty() && found.at(0).at("visible").get<bool>();
+			}));
+		f.click(of(selector));
+	};
+
+	// Quantize moves the clicked note to the grid without selecting it, and undoes as Quantize.
+	rightClick(of(noteSelector(off)));
+	REQUIRE(visible("#key-note-menu"));
+	f.click(of("#key-note-menu menuitem[note-action=quantize]"));
+	REQUIRE(f.app.waitUntil([&] { return f.note(off).at("position") == 0; }));
+	CHECK(f.selection().empty());
+	CHECK(stepName() == "Quantize");
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.note(off).at("position") == 60; }));
+
+	// Transpose moves the selected notes up by a semitone.
+	f.app.call("editor.set", {{"editor", "window"}, {"selection", {{{"part", f.part}, {"note", off}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.selection() == std::vector<uint64_t>{off}; }));
+	rightClick(of(noteSelector(off)));
+	REQUIRE(visible("#key-note-menu"));
+	choose("#key-note-transpose-submenu", "menuitem[note-action=transpose][semitones=\"1\"]");
+	REQUIRE(f.app.waitUntil([&] { return f.note(off).at("pitch") == 71; }));
+	CHECK(f.selection() == std::vector<uint64_t>{off});
+	CHECK(stepName() == "Change notes");
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.note(off).at("pitch") == 70; }));
+
+	// A note at the top pitch disables transposing up, but not down.
+	f.app.call("editor.set", {{"editor", "window"}, {"selection", {{{"part", f.part}, {"note", high}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.selection() == std::vector<uint64_t>{high}; }));
+	rightClick(of(noteSelector(high)));
+	REQUIRE(visible("#key-note-menu"));
+	CHECK(disabled("menuitem[note-action=transpose][semitones=\"1\"]"));
+	CHECK(disabled("menuitem[note-action=transpose][semitones=\"12\"]"));
+	CHECK(!disabled("menuitem[note-action=transpose][semitones=\"-1\"]"));
+	f.app.ui().key(f.window, "Escape");
+	f.app.shell().step(std::chrono::milliseconds(0));
+
+	// Articulations: the track's attribute is toggled on the clicked/selected notes.
+	const Json map = f.app
+						 .call("articulationMap.add",
+							 {{"name", "Strings"}, {"groups", {"Length"}},
+								 {"articulations", {{{"name", "Staccato"}, {"type", "attribute"}, {"group", 0}}}}})
+						 .at("map")
+						 .at("id");
+	f.app.call("track.set", {{"track", f.track}, {"articulationMap", map}});
+	f.app.call("editor.set", {{"editor", "window"}, {"selection", {{{"part", f.part}, {"note", off}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.selection() == std::vector<uint64_t>{off}; }));
+	REQUIRE(f.app.waitUntil(
+		[&] { return !f.elements("#key-articulations-menu menuitem[articulation=Staccato]").empty(); }));
+	rightClick(of(noteSelector(off)));
+	REQUIRE(visible("#key-note-menu"));
+	CHECK(!disabled("menuitem[note-action=articulation][articulation=Staccato]"));
+	choose("#key-note-articulations-submenu", "menuitem[note-action=articulation][articulation=Staccato]");
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json note = f.note(off);
+			const Json names = note.value("articulations", Json::array());
+			return std::find(names.begin(), names.end(), "Staccato") != names.end();
+		}));
+	CHECK(f.selection() == std::vector<uint64_t>{off});
+	CHECK(stepName() == "Change notes");
+	f.app.call("history.undo");
+
+	// Edit Note Expression opens the expression editor on the clicked note without selecting it.
+	f.app.call("note.set",
+		{{"part", f.part},
+			{"notes", {{{"id", off}, {"expressions", {{{"type", "tuning"}, {"position", 0}, {"value", 5.0}}}}}}}});
+	f.click(of(".key-input[setting=showExpression]"));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(noteSelector(off) + " .key-expression-step").empty(); }));
+	f.app.call("editor.set", {{"editor", "window"}, {"selection", Json::array()}});
+	REQUIRE(f.app.waitUntil([&] { return f.selection().empty(); }));
+	rightClick(of(noteSelector(off)));
+	REQUIRE(visible("#key-note-menu"));
+	CHECK(!disabled("menuitem[note-action=editExpression]"));
+	choose("#key-note-expression-submenu", "menuitem[note-action=editExpression]");
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".key-expression-editor", "off"); }));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(".key-expression-editor .key-expression-step").empty(); }));
+	CHECK(f.selection().empty());
+
+	// Convert to Note Expression turns the track's controller event under the clicked note into its expression point.
+	const Json inputs = Json::array({{{"type", "cc74"}, {"input", "cc1"}, {"min", 0.0}, {"max", 1.0}}});
+	f.app.call("noteExpression.set", {{"track", f.track}, {"inputs", inputs}});
+	f.app.call("controller.add",
+		{{"part", f.part}, {"controllers", {{{"position", 90}, {"number", 1}, {"value", 1.0}, {"channel", 0}}}}});
+	const auto controllers = [&]
+	{
+		const Json project = f.app.call("project.get");
+		for (const Json& part : project.at("midiParts"))
+			if (part.at("id") == f.part)
+				return part.value("controllers", Json::array());
+		return Json::array();
+	};
+	const auto hasPoint = [&](const std::string& type)
+	{
+		const Json note = f.note(off);
+		if (note.is_null())
+			return false;
+		for (const Json& point : note.value("expressions", Json::array()))
+			if (point.at("type") == type)
+				return std::abs(point.at("value").get<double>() - 1.0) < 0.01 && point.at("position") == 30;
+		return false;
+	};
+	REQUIRE(controllers().size() == 1);
+	rightClick(of(noteSelector(off)));
+	REQUIRE(visible("#key-note-menu"));
+	CHECK(!disabled("menuitem[note-action=convertToNoteExpression]"));
+	choose("#key-note-expression-submenu", "menuitem[note-action=convertToNoteExpression]");
+	REQUIRE(f.app.waitUntil([&] { return hasPoint("cc74") && controllers().empty(); }));
+	CHECK(stepName() == "Convert to note expression");
+	CHECK(f.selection().empty());
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return controllers().size() == 1 && !hasPoint("cc74"); }));
+	const Json restored = f.note(off);
+	REQUIRE(!restored.is_null());
+	const Json expressions = restored.value("expressions", Json::array());
+	CHECK(expressions.size() == 1);
+	CHECK(expressions.at(0).at("type") == "tuning");
 }

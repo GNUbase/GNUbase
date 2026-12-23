@@ -1692,7 +1692,7 @@
 		end
 	</script>
 </head>
-<body onload="Preferences.open(document)" onunload="Preferences.closed()"
+<body data-i18n-help="help.dialog.preferences" onload="Preferences.open(document)" onunload="Preferences.closed()"
 	onmousemove="Preferences.colorMove(document, event)" onmouseup="Preferences.colorRelease()"
 	data-i18n-document-title="preferences.title">
 	<dialog id="preferences">

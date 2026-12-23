@@ -7,10 +7,16 @@
 #include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
 #include "engine/midi/drummaps.h"
+#include "engine/plugins/pluginmanager.h"
 #include "engine/time/tempomap.h"
 #include "platform/audio/device.h"
 #include "platform/midi/dummyport.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+#include "pluginhost/testformat.h"
+#endif
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -1012,3 +1018,63 @@ TEST_CASE("Create Drum Map from Instrument makes a map of the sounds the drum ma
 	CHECK_THAT(f.fails("drumMap.fromInstrument", {{"track", audio}}), ContainsSubstring("MIDI and instrument"));
 	CHECK(f.maps().size() == 1);
 }
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("a plugin instrument's named keys are its sounds in use", "[integration]")
+{
+	// p. 1234: the test synth names a kick on 36 and a snare on 38 (NoteNames), here without a host process.
+	Fixture f;
+	f.engine.setRenderPluginFactory([](const std::string& plugin, uint32_t /*channels*/, gnubase::plugin::Host& host)
+		{ return gnubase::testformat::createTestPlugin(plugin, host); });
+	gnubase::plugin::Descriptor descriptor;
+	descriptor.id = "test:synth";
+	descriptor.format = "test";
+	descriptor.formatId = "org.gnubase.test.synth";
+	descriptor.name = "GNUbase Test Synth";
+	descriptor.vendor = "GNUbase";
+	descriptor.version = "1";
+	descriptor.features = {"instrument"};
+	f.engine.pluginManager().noteLoaded({"test:synth", "", "GNUbase"}, descriptor);
+	f.call("audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}});
+	f.call("track.set", {{"track", f.track}, {"name", "Kit"}, {"nameList", "pads"}});
+	const Json opened = f.call("editor.open", {{"editor", "window"}, {"parts", {f.part}}, {"content", "drum"}});
+	CHECK(opened.at("soundsInUse").is_null());
+
+	// The plugin is made on its own thread: the open editor announces its view once the names are there.
+	const Json channel = f.trackJson().at("channel");
+	f.call("channel.set", {{"channel", channel}, {"instrument", "test:synth"}});
+	const auto announced = gnubase::test::waitForEvent(
+		f.client, "editor.changed", [](const Json& view) { return view.at("soundsInUse").is_array(); });
+	REQUIRE(announced.has_value());
+	const Json view = announced.value_or(Json());
+	CHECK(view.at("soundsInUse") == Json::array({36, 38}));
+	CHECK(view.at("soundNames").at(36) == "Kick");
+	CHECK(view.at("soundNames").at(38) == "Snare");
+	CHECK(view.at("soundNames").at(40) == "");
+
+	// Create Drum Map from Instrument (p. 1238), for a MIDI track playing to it.
+	const Json midi = f.call("track.add", {{"type", "midi"}}).at("track");
+	f.call("channel.set", {{"channel", midi.at("channel")}, {"output", channel}});
+	const Json map = f.call("drumMap.fromInstrument", {{"track", midi.at("id")}}).at("map");
+	CHECK(map.at("name") == "Kit");
+	CHECK(map.at("sounds").at(36).at("name") == "Kick");
+	CHECK(map.at("sounds").at(38).at("name") == "Snare");
+	CHECK(map.at("order").at(0) == 36);
+	CHECK(map.at("order").at(1) == 38);
+	CHECK(map.at("order").at(2) == 0);
+
+	// A preset that names other keys brings them too: the plugin asks for its rescan while the load is pending.
+	const Json loading = f.call("plugin.loadPreset", {{"slot", channel}, {"name", "Soft"}, {"key", "soft"}});
+	// The view may be announced before the job: waiting for the job first would drop the event.
+	const auto other = gnubase::test::waitForEvent(f.client, "editor.changed",
+		[](const Json& changed) { return changed.at("soundsInUse") == Json::array({36, 37}); });
+	REQUIRE(other.has_value());
+	REQUIRE(gnubase::test::waitForJob(f.client, loading.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	CHECK(other.value_or(Json()).at("soundNames").at(36) == "Brush Kick");
+	CHECK(other.value_or(Json()).at("soundNames").at(37) == "Rim");
+
+	// Another instrument's names don't count.
+	f.call("channel.set", {{"channel", channel}, {"instrument", ""}});
+	CHECK(f.call("editor.get", {{"editor", "window"}}).at("soundsInUse").is_null());
+}
+#endif

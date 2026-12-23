@@ -159,8 +159,9 @@ Make Processing Permanent asks nothing first: the reference warns there because 
 `tests/audioprocesses_ui_tests.cpp` drives the UI: Reverse and Normalize from the Audio menu on the part of the clip that
 the event plays, with undo; the type, settings and section that each command sends; the last used settings; overlapping
 sections processed once and several clips one after the other; progress and Cancel with a held job; the refusal for a
-locked event and a frozen track; New Version, Continue and Cancel for a shared clip, also for several events, a drum pad
-as the other user and Remove Processing; disabled items; Remove Processing and Make Processing Permanent with undo; the sample
+locked event and a frozen track; New Version, Continue and Cancel for a shared clip, also for several events, a drum
+pad as the other user and Remove Processing; disabled items; Remove Processing and Make Processing Permanent with undo;
+the sample
 editor's range, and its edits after making the processing permanent; a warped event; the pool's clips and the audio part
 editor's events. `tests/localizeddialogs_ui_tests.cpp` audits the dialog's text.
 

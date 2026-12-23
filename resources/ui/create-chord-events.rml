@@ -35,7 +35,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="chordTrack.createTitle">
+<body data-i18n-help="help.dialog.createChordEvents" data-i18n-document-title="chordTrack.createTitle">
 	<dialog id="create-chord-events-dialog">
 		<div class="dialog-titlebar" data-i18n="chordTrack.createTitle">Create Chord Events</div>
 		<div class="row">

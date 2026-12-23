@@ -24,7 +24,9 @@ project window.
   ([transport-bar.md](transport-bar.md)).
 - **Keys.** Each command item gets a `.menu-keys` element with the keys bound to the command with those parameters
   (`KeyCommands::keysFor`), all of them separated by ", " as tooltips show them, each as the platform writes it: Ctrl+Z,
-  or Cmd+Z on macOS.
+  or Cmd+Z on macOS. Items of other menus, such as the key editor's note menu, carry a `key-command` attribute instead
+  of `command`; their `.menu-keys` element shows the keys of that command the same way, filled when the menu opens and
+  when the bindings change.
 - **Checked.** An item is `checked` (the theme's `menuitem.checked`) while `KeyCommands::checked` says so, what
   `KeyCommands::checkWhen` set for its command: Transport > Audio Record Mode and MIDI Record Mode check the modes that
   `transport.changed` reports as set (#531). Items of commands without `checkWhen` keep the state others give them,

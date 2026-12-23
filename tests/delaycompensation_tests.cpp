@@ -5,6 +5,7 @@
 // the latency of their paths so their files line up with the project timeline.
 #include "engine/audiofile/audiofile.h"
 #include "engine/dawproject/dawproject.h"
+#include "engine/document/stripparameters.h"
 #include "engine/engine.h"
 #include "engine/graph/graph.h"
 #include "engine/plugins/pluginmanager.h"
@@ -12,6 +13,7 @@
 #include "engine/processors/builtinplugin.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
+#include "testutils/ticks.h"
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
 #include "plugin/extensions.h"
@@ -395,6 +397,8 @@ TEST_CASE("a slot's reported latency aligns parallel paths and a changed latency
 	CHECK(slot->latency() == initialLatency);
 	CHECK(compiled.pathLatency(1) == initialLatency);
 	CHECK(compiled.pathLatency(2) == initialLatency);
+	CHECK(compiled.inputLatency(1) == 0);
+	CHECK(compiled.inputLatency(2) == initialLatency);
 	CHECK(host.latencyChanges == 1); // reported while the graph activated it
 	for (uint32_t start = 0; start < 3 * block; start += block)
 	{
@@ -521,12 +525,13 @@ namespace
 
 		// Puts test:latency in a slot of channel, as plugin.insert takes built-ins only: saves, changes the slot's
 		// plugin in the project's GNUbase entry, loads it back and waits until it plays.
-		ObjectId addLatency(ObjectId channel)
+		ObjectId addLatency(ObjectId channel, int index = 0)
 		{
-			const ObjectId slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:gainPan"}})
-									  .at("slot")
-									  .at("id")
-									  .get<ObjectId>();
+			const ObjectId slot =
+				run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:gainPan"}, {"index", index}})
+					.at("slot")
+					.at("id")
+					.get<ObjectId>();
 			const std::string saved = (dir.path() / "latency-source.dawproject").u8string();
 			run(client, "project.save", {{"path", saved}, {"embedMedia", false}});
 			std::map<std::string, std::string> entries = gnubase::test::readZip(saved);
@@ -671,5 +676,94 @@ TEST_CASE("freezing a track with plugin latency keeps the mix aligned", "[integr
 			length = track.at("frozen").at("length").get<int64_t>();
 	CHECK(length == g_eventStart + g_eventLength);
 	checkSame(project.exported(range, "after"), before);
+}
+
+namespace
+{
+	// Points at sample positions, from which each segment goes on in shape.
+	struct Point
+	{
+		int64_t position = 0;
+		double value = 0.0;
+		const char* shape = "linear";
+	};
+
+	// A lane of owner, a track or a bus.
+	void automate(Client& client, ObjectId owner, const Json& target, const std::vector<Point>& points,
+		const char* kind = "track")
+	{
+		const ObjectId lane =
+			run(client, "automationLane.add", {{kind, owner}, {"target", target}}).at("lane").at("id").get<ObjectId>();
+		Json list = Json::array();
+		for (const Point& point : points)
+			list.push_back(
+				{{"position", gnubase::test::ticks(point.position)}, {"value", point.value}, {"shape", point.shape}});
+		run(client, "automationPoint.add", {{"lane", lane}, {"points", list}});
+	}
+}
+
+TEST_CASE("automation stays with the audio behind plugins with latency", "[integration]")
+{
+	// Null tests with the latency reporter on parallel paths (reference manual p. 994): the mix with latency in front
+	// of everything that plays automation is the mix without.
+	RenderSession project;
+	Client& client = project.client;
+	const RenderSession::Track a = project.addTrack("A");
+	project.addTrack("B");
+	const Json groupTrack = run(client, "track.add", {{"type", "group"}});
+	const Json effectTrack = run(client, "track.add", {{"type", "effect"}});
+	const auto channelOf = [](const Json& added) { return added.at("channel").at("id").get<ObjectId>(); };
+	const auto trackOf = [](const Json& added) { return added.at("track").at("id").get<ObjectId>(); };
+	run(client, "channel.set",
+		{{"channel", a.channel}, {"output", channelOf(groupTrack)},
+			{"sends",
+				Json::array({{{"send", 1}, {"destination", channelOf(effectTrack)}, {"on", true}, {"level", -6.0}}})}});
+	const ObjectId gain = run(client, "plugin.insert", {{"channel", a.channel}, {"plugin", "builtin:gainPan"}})
+							  .at("slot")
+							  .at("id")
+							  .get<ObjectId>();
+	gnubase::test::waitForPlugin(client, gain);
+
+	automate(client, a.track, {{"type", "volume"}}, {{1500, 0.0}, {3000, -20.0, "step"}, {3500, -3.0}, {5000, 0.0}});
+	automate(client, a.track, {{"type", "pan"}}, {{1200, -1.0}, {4000, 1.0}});
+	automate(client, a.track, {{"type", "mute"}}, {{0, 0.0, "step"}, {2000, 1.0, "step"}, {2700, 0.0, "step"}});
+	automate(
+		client, a.track, {{"type", "sendLevel"}, {"number", 1}}, {{1000, -30.0}, {2500, 0.0, "step"}, {4100, -12.0}});
+	automate(client, a.track, {{"type", "strip"}, {"parameter", uint32_t{StripParameter::PreGain}}},
+		{{1000, -6.0}, {2000, 0.0}});
+	automate(client, a.track, {{"type", "strip"}, {"parameter", uint32_t{StripParameter::CompressorOn}}},
+		{{0, 0.0, "step"}, {3700, 1.0, "step"}});
+	automate(client, a.track, {{"type", "plugin"}, {"slot", gain}, {"parameter", 0}},
+		{{0, 0.0, "step"}, {1775, -9.0, "step"}, {3325, 0.0, "step"}});
+	automate(client, trackOf(groupTrack), {{"type", "volume"}}, {{1100, -12.0}, {4500, 0.0}});
+	automate(client, trackOf(effectTrack), {{"type", "volume"}}, {{0, -6.0, "step"}, {2225, 0.0, "step"}});
+	ObjectId mainOutput = 0;
+	const Json content = run(client, "project.get");
+	for (const Json& bus : content.at("busses"))
+		if (bus.at("direction") == "output")
+			mainOutput = bus.at("id").get<ObjectId>();
+	automate(client, mainOutput, {{"type", "strip"}, {"parameter", uint32_t{StripParameter::PreGain}}},
+		{{1300, -9.0}, {2900, 0.0, "step"}, {4300, -4.0, "step"}}, "bus");
+
+	const Json whole = {{"start", 0}, {"end", g_eventStart + g_eventLength}};
+	const Json inside = {{"start", 2345}, {"end", 5000}}; // starts within ramps
+	const std::vector<float> expectedWhole = project.exported(whole, "whole");
+	const std::vector<float> expectedInside = project.exported(inside, "inside");
+	REQUIRE(!silent(expectedWhole, 5800, 6200));
+
+	// Three times the reporter's 64 samples and the limiter's 48, so not a number of blocks: before the track's
+	// automated plugin, and on the group and the effect channel.
+	for (const ObjectId channel : {a.channel, channelOf(groupTrack), channelOf(effectTrack)})
+		project.addLatency(channel);
+	run(client, "channel.set", {{"channel", a.channel}, {"strip", {{"limiter", {{"on", true}, {"threshold", 0.0}}}}}});
+	const Json latency = run(client, "channel.latency", {{"channels", {a.channel}}});
+	REQUIRE(latency.at("channels").at(0).at("total") == g_testLatency + g_limiterLatency);
+	for (const int threads : {1, 8})
+	{
+		CAPTURE(threads);
+		run(client, "audio.setProcessing", {{"threads", threads}});
+		checkSame(project.exported(whole, "wholeLate"), expectedWhole);
+		checkSame(project.exported(inside, "insideLate"), expectedInside);
+	}
 }
 #endif

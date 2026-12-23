@@ -53,6 +53,8 @@ namespace gnubase::engine::graph
 			return "soundOutput";
 		case NodeKind::VcaMeter:
 			return "vcaMeter";
+		case NodeKind::DirectRoute:
+			return "directRoute";
 		}
 		return "unknown";
 	}
@@ -228,7 +230,7 @@ namespace gnubase::engine::graph
 					break;
 				}
 			}
-			else
+			else if (!switchesDirectRoutes(channel)) // otherwise through gates, added with the sends
 			{
 				// The channel's outputs, direct routes included, leave after the post-fader slots, as the main output.
 				const std::vector<RenderTarget> active =
@@ -271,6 +273,18 @@ namespace gnubase::engine::graph
 				graph.events.push_back({from, node});
 				graph.audio.push_back({node, bus >= 0 ? bus : entry[static_cast<size_t>(destination)]});
 			};
+			if (switchesDirectRoutes(channel) && out >= 0)
+				for (const RenderDirectRoute& route : channel.directRoutes)
+				{
+					const int node = static_cast<int>(graph.nodes.size());
+					graph.nodes.push_back(
+						{NodeKind::DirectRoute, channel.id, output == ChannelFormat::None ? channel.format : output,
+							nullptr, ChannelFormat::None, static_cast<uint32_t>(route.slot)});
+					graph.audio.push_back({out, node});
+					graph.audio.push_back({node,
+						route.target.kind == RenderTarget::Kind::Bus ? route.target.index
+																	 : entry[static_cast<size_t>(route.target.index)]});
+				}
 			for (const RenderSend& send : channel.sends)
 				addSend(send.destination, send.bus, static_cast<uint32_t>(send.number));
 			for (const FadingSend& send : fadingSends)
@@ -764,6 +778,7 @@ namespace gnubase::engine::graph
 				for (const SideChainBus& bus : node.sideChains)
 					for (const SideChainSource& source : bus.inputs)
 						latency = std::max(latency, m_nodes[static_cast<size_t>(source.from)].pathLatency);
+				node.inputLatency = latency;
 				node.pathLatency = latency + (node.processor != nullptr ? node.processor->latency() : 0);
 			}
 		};
@@ -912,7 +927,13 @@ namespace gnubase::engine::graph
 				link->capacity = capacity;
 				link->samples.assign(static_cast<size_t>(link->channels) * capacity, 0.0f);
 				if (eventLink[i] != 0)
+				{
 					link->events.resize(g_maxEventsPerBlock * (m_prefetchBlocks + 1));
+					// Room for the blocks the link holds and those that the device's last block came from.
+					const uint32_t played = (maxFrames + m_prefetchBlock - 1) / m_prefetchBlock;
+					link->sysex = std::make_unique<SysexRing>(
+						g_maxLinkedSysex * (m_prefetchBlocks + 1 + played), g_maxLinkedSysex);
+				}
 				m_links.push_back(std::move(link));
 			}
 		}
@@ -1199,17 +1220,34 @@ namespace gnubase::engine::graph
 				continue;
 			uint64_t written = link->eventsHead.load(std::memory_order_relaxed);
 			const uint64_t read = link->eventsTail.load(std::memory_order_acquire);
+			uint64_t lost = 0;
 			for (const ProcessEvent& event : m_eventsOut[static_cast<size_t>(link->node)])
 			{
-				// A system exclusive message's bytes belong to the block that made it: a link can't carry them.
-				if (event.type == ProcessEvent::Type::SysEx || written - read >= link->events.size())
+				if (written - read >= link->events.size())
+				{
+					++lost;
 					continue;
+				}
 				LinkEvent& slot = link->events[written % link->events.size()];
 				slot.frame = head + event.offset;
 				slot.event = event;
+				if (event.type == ProcessEvent::Type::SysEx)
+				{
+					// The message's bytes belong to the block that made it, so the link carries a copy.
+					slot.event.size = event.data != nullptr ? event.size : 0;
+					slot.event.data = link->sysex->write(event.data, slot.event.size);
+					if (slot.event.data == nullptr)
+					{
+						++lost;
+						continue;
+					}
+				}
+				slot.sysexEnd = link->sysex->written();
 				++written;
 			}
 			link->eventsHead.store(written, std::memory_order_release);
+			if (lost > 0)
+				m_prefetchLostEvents.fetch_add(lost, std::memory_order_relaxed);
 		}
 		m_prefetchHead.store(head + frames, std::memory_order_release);
 		return true;
@@ -1219,7 +1257,16 @@ namespace gnubase::engine::graph
 	{
 		m_prefetchTail.store(m_prefetchHead.load(std::memory_order_relaxed), std::memory_order_release);
 		for (const std::unique_ptr<PrefetchLink>& link : m_links)
-			link->eventsTail.store(link->eventsHead.load(std::memory_order_relaxed), std::memory_order_release);
+		{
+			if (link->events.empty())
+				continue;
+			// The last block is over, so its messages' bytes go too, and the caller has the whole ring to fill.
+			const uint64_t written = link->eventsHead.load(std::memory_order_acquire);
+			if (written != link->eventsTail.load(std::memory_order_relaxed))
+				link->sysexPlayed = link->events[(written - 1) % link->events.size()].sysexEnd;
+			link->sysex->release(link->sysexPlayed);
+			link->eventsTail.store(written, std::memory_order_release);
+		}
 	}
 
 	void CompiledGraph::pullLinks(uint32_t frames) const noexcept
@@ -1249,6 +1296,7 @@ namespace gnubase::engine::graph
 				continue;
 			EventBuffer& out = m_eventsOut[static_cast<size_t>(link->node)];
 			out.clear();
+			link->sysex->release(link->sysexPlayed); // the last block's, which nothing points at any more
 			uint64_t read = link->eventsTail.load(std::memory_order_relaxed);
 			const uint64_t written = link->eventsHead.load(std::memory_order_acquire);
 			for (; read < written; ++read)
@@ -1256,6 +1304,7 @@ namespace gnubase::engine::graph
 				LinkEvent& slot = link->events[read % link->events.size()];
 				if (slot.frame >= tail + frames)
 					break;
+				link->sysexPlayed = slot.sysexEnd;
 				// An event that came after its frame played (a dropout) plays at the start of the next block.
 				slot.event.offset = slot.frame > tail ? static_cast<uint32_t>(slot.frame - tail) : 0;
 				// A full buffer drops note-ons first, so a note-off still arrives and the note doesn't hang.

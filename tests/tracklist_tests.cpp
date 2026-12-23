@@ -2273,9 +2273,9 @@ TEST_CASE("the track controls settings dialog keeps the tempo track's controls a
 	};
 	const auto setting = [&tracks]
 	{ return tracks.app.call("settings.get", {{"key", "ui.trackControls"}}).at("value").value("tempo", Json()); };
-	const std::vector<std::string> all{"tempoTrack", "currentTempo", "tempoType"};
+	const std::vector<std::string> all{"tempoTrack", "tempoLock", "currentTempo", "tempoType"};
 	REQUIRE(tracks.app.waitUntil([&] { return controls(tempo) == all; }));
-	// By default the three fit on one line of the tempo track's controls area (reference manual p. 162).
+	// By default the four fit on one line of the tempo track's controls area (reference manual p. 162).
 	const Json button = tracks.box(row(tempo) + " [control=tempoTrack]");
 	const Json type = tracks.box(row(tempo) + " select.tempo-type");
 	CHECK(type.at("y").get<int>() < button.at("y").get<int>() + button.at("height").get<int>());
@@ -2302,9 +2302,9 @@ TEST_CASE("the track controls settings dialog keeps the tempo track's controls a
 	tracks.click("#controls-remove");
 	tracks.click("#controls-ok");
 	REQUIRE(tracks.app.waitUntil([&] { return !open(); }));
-	CHECK(setting() == Json{"tempoTrack", "currentTempo"});
+	CHECK(setting() == Json{"tempoTrack", "tempoLock", "currentTempo"});
 	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, row(tempo) + " select.tempo-type").empty(); }));
-	CHECK(controls(tempo) == std::vector<std::string>{"tempoTrack", "currentTempo"});
+	CHECK(controls(tempo) == std::vector<std::string>{"tempoTrack", "tempoLock", "currentTempo"});
 }
 
 TEST_CASE("the divider beside the track list sizes it, and the width comes back after a restart", "[ui]")
@@ -2517,11 +2517,11 @@ TEST_CASE("the track name width and each track type's controls area width come f
 	CHECK(value("#controls-area-width") == "48");
 	// Ctrl-click sets the type's default from the engine's setting defaults.
 	tracks.click("#controls-types > [value=tempo]");
-	CHECK(value("#controls-area-width") == "144");
+	CHECK(value("#controls-area-width") == "168");
 	type("#controls-area-width", "100");
 	CHECK(value("#controls-area-width") == "100");
 	tracks.click("#controls-area-width", {"ctrl"});
-	CHECK(value("#controls-area-width") == "144");
+	CHECK(value("#controls-area-width") == "168");
 	tracks.click("#controls-types > [value=audio]");
 	// Out of range, it is held at the field's limits; Ctrl-click sets the default.
 	type("#track-name-width", "5000");
@@ -2572,12 +2572,12 @@ TEST_CASE("missing track widths use each type's default and keep tempo controls 
 	const uint64_t chord = tracks.add({{"type", "chord"}});
 	const uint64_t transpose = tracks.add({{"type", "transpose"}});
 	tracks.rows(4);
-	CHECK(tracks.box(row(tempo) + " .track-controls").at("width") == 144);
+	CHECK(tracks.box(row(tempo) + " .track-controls").at("width") == 168);
 	CHECK(tracks.box(row(marker) + " .track-controls").at("width") == 140);
 	CHECK(tracks.box(row(chord) + " .track-controls").at("width") == 160);
 	CHECK(tracks.box(row(transpose) + " .track-controls").at("width") == 120);
 	const Json controls = elements(tracks.app, row(tempo) + " .track-controls > [control]");
-	REQUIRE(controls.size() == 3);
+	REQUIRE(controls.size() == 4);
 	std::set<int> tops;
 	for (const Json& control : controls)
 		tops.insert(control.at("box").at("y").get<int>());
@@ -2585,8 +2585,8 @@ TEST_CASE("missing track widths use each type's default and keep tempo controls 
 	tracks.click("#track-controls-settings");
 	REQUIRE(tracks.app.waitUntil([&] { return !elements(tracks.app, "#track-controls-dialog").empty(); }));
 	tracks.click("#controls-types > [value=tempo]");
-	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").at("value") == "144");
-	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").value("default", "") == "144");
+	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").at("value") == "168");
+	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").value("default", "") == "168");
 	// Ctrl-click sets the engine's default, not a copy in the dialog.
 	tracks.click("#controls-area-width", {}, 2);
 	tracks.app.ui().key(std::nullopt, "Mod+A");
@@ -2595,12 +2595,12 @@ TEST_CASE("missing track widths use each type's default and keep tempo controls 
 	tracks.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").at("value") == "80");
 	tracks.click("#controls-area-width", {"ctrl"});
-	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").at("value") == "144");
+	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").at("value") == "168");
 	tracks.click("#controls-reset");
-	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").at("value") == "144");
+	CHECK(elements(tracks.app, "#controls-area-width").at(0).at("attributes").at("value") == "168");
 	tracks.click("#controls-ok");
 	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, "#track-controls-dialog").empty(); }));
-	CHECK(tracks.box(row(tempo) + " .track-controls").at("width") == 144);
+	CHECK(tracks.box(row(tempo) + " .track-controls").at("width") == 168);
 	// An explicit width still wins over the default, including zero.
 	tracks.app.call(
 		"settings.set", {{"key", "ui.trackWidths"}, {"value", {{"name", 90}, {"controls", {{"tempo", 0}}}}}});
@@ -3436,6 +3436,21 @@ TEST_CASE("the signature track's Lock in the track list locks its time signature
 	REQUIRE(tracks.app.waitUntil([&] { return !tracks.track(signature).value("lock", true); }));
 }
 
+TEST_CASE("the tempo track's Lock in the track list locks its tempo events", "[ui]")
+{
+	Tracks tracks;
+	const uint64_t tempo = tracks.add({{"type", "tempo"}});
+	tracks.rows(1);
+	const std::string lock = row(tempo) + " button[control=tempoLock]";
+	REQUIRE(elements(tracks.app, lock).size() == 1);
+	tracks.click(lock);
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.track(tempo).value("lock", false); }));
+	CHECK(!engine::Client(tracks.app.engine()).call("tempo.add", {{"position", 3840}, {"bpm", 90.0}}).ok());
+	REQUIRE(tracks.app.waitUntil([&] { return !elements(tracks.app, lock + ".checked").empty(); }));
+	tracks.click(lock);
+	REQUIRE(tracks.app.waitUntil([&] { return !tracks.track(tempo).value("lock", true); }));
+}
+
 TEST_CASE("the signature track's options in the track list open the Process Bars dialog", "[ui]")
 {
 	Tracks tracks;
@@ -4173,7 +4188,7 @@ TEST_CASE("the track controls settings dialog resets everything and saves preset
 	CHECK(slim.at("groups") == Json({{"audio", Json::array({Json::array({"record", "read"})})}}));
 	CHECK(slim.at("widths").at("name") == 130);
 	CHECK(slim.at("widths").at("controls").at("audio") == 60);
-	CHECK(slim.at("controls").at("tempo") == Json{"tempoTrack", "currentTempo", "tempoType"});
+	CHECK(slim.at("controls").at("tempo") == Json{"tempoTrack", "tempoLock", "currentTempo", "tempoType"});
 	CHECK(elements(tracks.app, "#controls-preset").at(0).at("options").at(1).at("selected") == true);
 
 	// Reset All restores the default controls, groups and widths of every type, also the global name width.
@@ -4214,7 +4229,7 @@ TEST_CASE("the track controls settings dialog resets everything and saves preset
 	odd.choosePreset(1);
 	CHECK(odd.values("#visible-controls") == Strings{"mute", "solo"});
 	tracks.click("#controls-types > [value=tempo]");
-	odd.select({"tempoTrack", "currentTempo", "tempoType"});
+	odd.select({"tempoTrack", "tempoLock", "currentTempo", "tempoType"});
 	tracks.click("#controls-remove");
 	CHECK(odd.values("#visible-controls").empty());
 	odd.name("None");
@@ -4240,7 +4255,7 @@ TEST_CASE("the track controls settings dialog has no untranslated text in pseudo
 		{"group", Json::array({"mute", "solo", "read", "write", "timeBase", "channelConfiguration"})},
 		{"effect", Json::array({"mute", "solo", "read", "write", "timeBase", "channelConfiguration"})},
 		{"folder", Json::array({"mute", "solo", "read", "write", "groupEditing"})},
-		{"tempo", Json::array({"tempoTrack", "currentTempo", "tempoType"})},
+		{"tempo", Json::array({"tempoTrack", "tempoLock", "currentTempo", "tempoType"})},
 		{"marker",
 			Json::array({"addPositionMarker", "addCycleMarker", "activateMarkerTrack", "markerLocate", "markerCycle",
 				"markerZoom"})},

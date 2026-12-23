@@ -29,7 +29,7 @@
 		}
 	</style>
 </head>
-<body class="docking" data-i18n-document-title="editor.window">
+<body data-i18n-help="help.dialog.editor" class="docking" data-i18n-document-title="editor.window">
 	<menubar id="menu-bar" strip="menuBar" default="title-bar">
 		<button menu="file-menu" data-i18n="menu.file">File</button>
 		<button menu="edit-menu" data-i18n="menu.edit">Edit</button>

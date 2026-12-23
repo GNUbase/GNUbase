@@ -99,6 +99,10 @@ first of them. Without either selected, Open/Close Editor closes it.
 ```
 .sample-editor[tool=range|draw|zoom|play|scrub]   .empty without an event; .no-info, .no-overview, .no-regions
   .toolbar.sample-editor-toolbar
+    #se-auto-scroll               Auto-Scroll (this window's); .checked while on
+    #se-audition                  Audition; .checked while the clip is auditioned
+    #se-audition-loop             Audition Loop; .checked while on
+    #se-audition-volume           Audition Volume, a slider in dB
     button.se-tool[se-tool]       the tools; .checked for the current one
     #se-zero-crossing             Snap to Zero Crossing (the project's snap setting); .checked while on
     #se-snap, #se-show-grid       Snap On/Off (the project's snap setting) and Show/Hide Grid (this window's);
@@ -111,7 +115,8 @@ first of them. Without either selected, Open/Close Editor closes it.
     button.se-layout[layout]      Set up Window Layout: info, overview, regions; .checked while shown
   .info-line.se-info              [field=format|length|selectionStart|selectionEnd|selectionLength|zoom]
   .se-overview                    waveform.se-overview-wave of the whole clip, .se-overview-event,
-                                  .se-overview-selection, .se-overview-snap and .se-overview-view (what the display shows)
+                                  .se-overview-selection, .se-overview-snap, .se-overview-view (what the display shows)
+                                  and .se-overview-cursor
   .se-body
     .se-inspector                 Range: button.se-select[select], #se-set-locators, #se-locate, #se-loop;
                                   Process: #se-basic-commands, #se-processes, #se-process-message, #se-range-region
@@ -119,7 +124,7 @@ first of them. Without either selected, Open/Close Editor closes it.
       .se-canvas                  .se-timeline with #se-level-menu and ruler.se-ruler; .se-wave-area with .se-level
         .se-display               .se-grid with a .se-half-axis.se-grid-line per grid line, waveform.se-wave,
                                   .se-outside (.se-before, .se-after the event), .se-region-shown,
-                                  .se-selection (.off without one), .se-snap-point
+                                  .se-selection (.off without one), .se-snap-point, .se-cursor
       .se-regions                 #se-add-region, #se-remove-region, #se-select-region, #se-play-region and
                                   .se-region-list with a .se-region[region] per region (.selected): .se-region-name,
                                   -start and -end [field], and input.se-region-field while one is typed in
@@ -159,6 +164,18 @@ a single sample. The overlay remains while the shared-copy choice or processing 
 edit is refused, cancelled or finished, or the editor switches to another event. Its color and line width belong to the
 themes.
 
+- **Project cursor**: a line in the display and the overview, at the clip frame that the event's mapping puts at the
+  project's cursor, and not shown where that lies outside the clip. While the project plays it follows
+  `Engine::playbackPosition`, else `transport.changed`.
+- **Auto-Scroll** (pp. 316, 629), off at first and not saved: while the project plays, a cursor that leaves the
+  display goes on at its left edge (Page Scroll). Scrolling so isn't a step of the zoom history.
+- **Audition** (p. 629) plays the clip with its fades in the selection range, or without one in the event, once, or
+  with Audition Loop until it is switched off (`audition.start` with `loop`, [audition.md](audition.md)), without the
+  transport. The button is on while the engine auditions the clip, whoever started it (`audition.changed`), and then
+  ends it; a loop another client starts switches Audition Loop on. Audition Volume (`level`, -40 to 0 dB) and
+  Audition Loop apply from the next audition on, the volume also to the Play tool, Play Region and slices. The
+  audition ends when the editor closes or shows another clip. What the engine refuses, such as a loop of less than
+  0.01 seconds, shows in the Process section.
 - **Snap point** (pp. 626-628): a line at the event's snap point, at its start without one of its own; a drag with any
   tool sets it within the event (`event.setSnapPoint`).
 - **Info line** (p. 614): the clip's sample rate and channels, its length, the selection range and the zoom in samples
@@ -186,6 +203,12 @@ themes.
   the clip. Full and Selection show the whole clip, as clip-based zoom does without pitch analysis; Selection (Horiz.)
   fits the range and Event fits the event. Vertical zoom magnifies the waveform up to 64 times, independently of the
   overview. Zoom history belongs to the current editor event and adds no project undo steps.
+- **Mouse wheel** (p. 101), over the display or the ruler: it scrolls by a tenth of what shows per line, down to the
+  right, with or without Shift, and with Ctrl (Cmd) zooms by 1.25 per line around the frame under the mouse, as in
+  the audio part editor ([audio-part-editor.md](audio-part-editor.md)). Scrolling isn't a step of the zoom history.
+- **Zoom keys** (pp. 101, 623): in the sample editor's window (the focus zone `sampleEditor`) `zoom.in` and `zoom.out`
+  (H, G), `zoom.full` (Shift+F), `zoom.undo` and `zoom.redo` do what the Zoom menu's items do, and leave the project
+  window's zoom alone.
 - **Hitpoints section** (pp. 636-647): detecting, filtering and editing hitpoints and making slices and more of them,
   in [hitpoints.md](hitpoints.md).
 - **Warp section** (pp. 648-656): Musical Mode, the audio tempo, Auto Adjust, Free Warp and Reset, and Flatten
@@ -205,8 +228,9 @@ Dragging a row out of the sample editor into an audio lane of the project window
 (reference manual p. 626), using the same clip and its region's start and length. The drop follows the destination's
 snap setting, lane and time base. Captured coordinates are mapped between the windows' desktop bounds and client pixel
 sizes (`Shell::windowPoint`, including different display scales); where the window system doesn't know where its
-windows are on the desktop, as on native Wayland, the drop creates nothing. One undo removes the new event; the
-original event and region stay intact. Escape, a removed region, a release inside the editor, or a drop outside audio
+windows are on the desktop, as on native Wayland, its own drag-and-drop carries the region
+([cross-window-drags.md](cross-window-drags.md)). One undo removes the new event; the original event and region stay
+intact. Escape, a removed region, a release inside the editor, or a drop outside audio
 lanes creates nothing.
 
 `resources/styles/sampleeditor.rcss` lays it out; the themes color it (`tools/skin/generate.py`).
@@ -238,7 +262,8 @@ region's handle changes nothing. With Snap Off the positions go where the mouse 
 
 The editor in the lower zone and its inspector in the left zone; Keep Editor Contents and following the project window's
 selection; several events at once (Clip Editing Mode, Clip Display Mode, Activate Clip for Editing); Solo Editor,
-Audition, auto-scroll, the independent track loop, the toolbar's context menu and the waveform display's context menu;
+the Auto-Scroll settings (Stationary Cursor, Suspend Auto-Scroll When Editing), the independent track loop, the
+toolbar's context menu and the waveform display's context menu;
 positions in the project's time format on the info line, and typing them; the clip's snap point when opened from the
 pool. Hooks for other tickets: plug-ins as offline processes (#141) and making a sampler track of the range; what warping doesn't
 have yet is in [warp.md](warp.md).
@@ -251,7 +276,8 @@ within its visible range instead of repeating cached block peaks.
 - `tests/sampleeditor_ui_tests.cpp`: region drags between native windows create bounded events on linear and musical
   tracks at the drop position, including beat-grid snapping and take lane 1, preserving the clip and region with
   undo/redo. MIDI lanes, releases outside the project lanes, Escape, a region removed during the drag, and a release
-  while the window system doesn't know window positions (native Wayland) create no events.
+  while the window system neither knows window positions nor carries the drag create no events. A region also drops
+  where the window system carries the drag (native Wayland).
 - `tests/shell_tests.cpp`: window points map through desktop bounds between windows at different display scales while
   the window system reports known window positions, and not when it doesn't.
 
@@ -309,6 +335,13 @@ within its visible range instead of repeating cached block peaks.
   project's, Show/Hide Grid, the Grid Type menu and Snap On/Off changing `snap.set`; with Snap On a range, a region's
   handles and the snap point landing on the grid lines, and on zero crossings with Snap to Zero Crossing, and off
   where the mouse is.
+- `tests/sampleeditor_ui_tests.cpp`: the project cursor in the display and the overview at another sample rate than the
+  project's, stopped and playing, and hidden outside the clip; Auto-Scroll following it past the right edge, up to the
+  clip's end, and the view staying without it; Audition playing the event or the selection, once and looped, at its
+  volume, its message for a loop that is too short, the buttons following other clients' auditions, another clip in the
+  editor and the editor's close ending it, and the project, locators, cycle and cursor unchanged.
+- `tests/sampleeditor_ui_tests.cpp`: the wheel scrolling and, with Ctrl, zooming around the frame under the mouse over
+  the display and the ruler, within the clip; H, G and Shift+F zooming only the window they are pressed in.
 - `tests/sampleeditor_ui_tests.cpp`: the toolbox on a right click in the waveform display, by the setting and modifiers,
   choosing a tool without changing the selection range.
 - `tests/playback_tests.cpp`: auditioning and scrubbing a media file and a clip with its fades

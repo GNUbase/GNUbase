@@ -359,12 +359,12 @@ namespace gnubase::engine
 				material.start =
 					static_cast<double>(time::toSamples(audio.position, project.tempo, project.sampleRate)) /
 					project.sampleRate;
-				material.end = material.start + (static_cast<double>(audio.length) / media.sampleRate);
+				const double rate = media.sampleRate / clip.warp.stretch; // the clip frames played in a second
+				material.end = material.start + (static_cast<double>(audio.length) / rate);
 				for (const Hitpoint& hitpoint : detectHitpoints(media))
 					if (hitpoint.position >= audio.offset && hitpoint.position < audio.offset + audio.length)
-						material.pulses.push_back(
-							{static_cast<double>(hitpoint.position - audio.offset) / media.sampleRate,
-								std::pow(10.0, hitpoint.peak / 20.0)});
+						material.pulses.push_back({static_cast<double>(hitpoint.position - audio.offset) / rate,
+							std::pow(10.0, hitpoint.peak / 20.0)});
 				return material;
 			}
 			const auto part = project.midiParts.find(id);
@@ -405,7 +405,7 @@ namespace gnubase::engine
 			{
 				throw CommandError(error.what());
 			}
-			require(!signatureTrackLocked(project) || file.signatures == project.signatures,
+			require(!trackLocked(project, TrackType::Signature) || file.signatures == project.signatures,
 				"the signature track is locked");
 			// The file's tempo changes play: the tempo track becomes active, as for a MIDI file's (midiFile.import).
 			const time::TempoMap before = project.tempo;
@@ -618,7 +618,8 @@ namespace gnubase::engine
 				"false jumps there; without it the user setting editing.tempoType decides (ramp, step, or auto: the "
 				"type of the event before it). The tempo track keeps its events in fixed tempo mode too, and plays "
 				"them in tempo track mode (project.set tempoTrackActive). Returns the position in ticks and the "
-				"tempo as tempo.changed reports it.",
+				"tempo as tempo.changed reports it. Like every command that would change the tempo track's events, "
+				"refused while the tempo track is locked (track.set lock).",
 				objectSchema(
 					{{"position", positionSchema}, {"bpm", bpmSchema}, {"ramp", booleanSchema}}, {"position", "bpm"}),
 				tempoResult, false},
@@ -627,7 +628,7 @@ namespace gnubase::engine
 			{"tempo.set", 1,
 				"Changes tempo events of the tempo track, each named by its position in ticks: to moves it (the "
 				"first event stays at the project start, and no two events share a position), bpm sets its tempo "
-				"and ramp its type. All changes happen at once.",
+				"and ramp its type. All changes happen at once. Refused while the tempo track is locked.",
 				objectSchema({{"events",
 								 {{"type", "array"},
 									 {"items",
@@ -639,7 +640,8 @@ namespace gnubase::engine
 			setTempo);
 		add(engine,
 			{"tempo.remove", 1,
-				"Removes tempo events from the tempo track, by their positions in ticks. The first one stays.",
+				"Removes tempo events from the tempo track, by their positions in ticks. The first one stays. Refused "
+				"while the tempo track is locked.",
 				objectSchema({{"positions", {{"type", "array"}, {"items", ticksSchema}}}}, {"positions"}), tempoResult,
 				false},
 			removeTempo);
@@ -721,9 +723,9 @@ namespace gnubase::engine
 				"Imports a file that tempo.export wrote (File > Import > Tempo Track): its tempo events replace the "
 				"tempo track's and its time signature events the project's. A file with tempo changes makes the "
 				"tempo track active; the fixed tempo stays. Refused while the signature track is locked (track.set "
-				"lock), unless the file's time signature events are the project's. One undo step. Returns the tempo as "
-				"tempo.changed reports "
-				"it and the time signature events as signature.changed does.",
+				"lock), unless the file's time signature events are the project's, and while the tempo track is "
+				"locked, unless the file's tempo events are the project's. One undo step. Returns the tempo as "
+				"tempo.changed reports it and the time signature events as signature.changed does.",
 				pathSchema,
 				{{"type", "object"},
 					{"properties", {{"tempo", {{"type", "object"}}}, {"signatures", {{"type", "array"}}}}},
