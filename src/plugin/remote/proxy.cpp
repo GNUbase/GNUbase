@@ -1533,7 +1533,8 @@ namespace gnubase::plugin::remote
 		rt::assertNotRealtime("RemotePlugin::guiShow");
 		if (!has(Gui::extensionId()))
 			return false;
-		const HostConnection::Reply reply = call(*binding(), Message::GuiShow, {}, m_deadlines.query);
+		// A job, as the host process embeds the editor first, and many plugins build their whole view then.
+		const HostConnection::Reply reply = call(*binding(), Message::GuiShow, {}, m_deadlines.job);
 		Reader reader(reply.body);
 		return reply.ok && reader.u8() != 0 && reader.ok();
 	}

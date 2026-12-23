@@ -175,12 +175,12 @@ namespace gnubase::plugin::remote
 	{
 		if (m_frame && !m_framed)
 		{
-			// As late as this, so that the editor knows its scale before it gets its window.
+			// As late as this, so that the editor knows its scale before it gets its window, which has its size.
+			m_frame->setResizable(gui.guiCanResize());
+			fitFrame(gui);
 			if (!gui.guiSetParent(m_frame->window()))
 				return false;
 			m_framed = true;
-			m_frame->setResizable(gui.guiCanResize());
-			fitFrame(gui);
 		}
 		if (!gui.guiShow())
 			return false;

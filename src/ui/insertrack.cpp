@@ -1561,7 +1561,10 @@ namespace gnubase::ui
 		m_editorJobs.erase(found);
 		if (job.at("state") == "done")
 		{
-			m_openEditors.insert(slot); // also one another client had opened before this rack was there
+			// plugin.editorOpened comes before the job's end. Without it, the editor was open before this rack was
+			// there, so the click was to close it.
+			if (m_openEditors.count(slot) == 0)
+				m_binding.send("plugin.closeEditor", {{"slot", slot}}, whenRefused());
 			return;
 		}
 		// The plugin has no editor, or it can't open: the control panel has its parameters.

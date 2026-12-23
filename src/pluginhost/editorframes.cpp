@@ -35,6 +35,7 @@ namespace gnubase::pluginhost
 		bool g_visible = false;
 		uint32_t g_engine = 0;
 		HWINEVENTHOOK g_foregroundHook = nullptr;
+		HWND g_foreground = nullptr; // the active window, of any process, as the hook last heard
 
 		// The program a process runs, or empty.
 		std::wstring programOf(DWORD process)
@@ -55,17 +56,38 @@ namespace gnubase::pluginhost
 			return (GetWindowLongPtrW(window, GWL_EXSTYLE) & WS_EX_TOPMOST) != 0;
 		}
 
+		// Whether GNUbase or one of its plugin hosts has the active window.
+		bool gnubaseActive()
+		{
+			DWORD process = 0;
+			GetWindowThreadProcessId(g_foreground, &process);
+			return process == g_engine || process == GetCurrentProcessId() ||
+				programOf(process) == programOf(GetCurrentProcessId());
+		}
+
+		constexpr UINT g_keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+
+		// Puts a window among the topmost ones or the others, right behind another of them. With null, Windows puts it
+		// in front of them, or behind some if this process isn't the active one.
+		void place(HWND window, bool front, HWND behind)
+		{
+			SetWindowPos(window, front ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, g_keep);
+			if (behind != nullptr && behind != window)
+				SetWindowPos(window, behind, 0, 0, 0, 0, g_keep);
+		}
+
+		// The active window if it is among the topmost ones or the others, as `front` says; else null.
+		HWND activeAmong(bool front)
+		{
+			return topmost(g_foreground) == front ? g_foreground : nullptr;
+		}
+
 		// Keeps the host's windows in front of GNUbase's without a relationship between the windows, which would tie
 		// the processes' input queues together: they are topmost while GNUbase or one of its plugin hosts is the active
 		// application, and otherwise right behind the application that is.
-		void order(HWND foreground)
+		void order()
 		{
-			if (foreground == nullptr)
-				return;
-			DWORD process = 0;
-			GetWindowThreadProcessId(foreground, &process);
-			const bool ours = process == g_engine || process == GetCurrentProcessId() ||
-				programOf(process) == programOf(GetCurrentProcessId());
+			const bool front = gnubaseActive();
 			std::vector<HWND> windows;
 			EnumThreadWindows(
 				GetCurrentThreadId(),
@@ -77,22 +99,23 @@ namespace gnubase::pluginhost
 					return TRUE;
 				},
 				reinterpret_cast<LPARAM>(&windows));
-			constexpr UINT keep = SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE;
+			// Front to back, each behind the one before it: they keep their order.
+			HWND behind = activeAmong(front);
 			for (HWND window : windows)
 			{
-				if (topmost(window) == ours)
-					continue;
-				SetWindowPos(window, ours ? HWND_TOPMOST : HWND_NOTOPMOST, 0, 0, 0, 0, keep);
-				// Leaving the topmost windows puts it in front of the others, the active one too.
-				if (!ours && !topmost(foreground))
-					SetWindowPos(window, foreground, 0, 0, 0, 0, keep);
+				if (topmost(window) != front)
+					place(window, front, behind);
+				behind = window;
 			}
 		}
 
 		void CALLBACK foregroundChanged(HWINEVENTHOOK /*hook*/, DWORD /*event*/, HWND window, LONG /*object*/,
 			LONG /*child*/, DWORD /*thread*/, DWORD /*time*/)
 		{
-			order(window);
+			if (window == nullptr)
+				return;
+			g_foreground = window;
+			order();
 		}
 
 		class Win32Frame final : public EditorFrame
@@ -153,16 +176,21 @@ namespace gnubase::pluginhost
 				setSize(static_cast<uint32_t>(content.right), static_cast<uint32_t>(content.bottom));
 			}
 
-			// Without taking the keyboard focus from GNUbase.
+			// Without taking the keyboard focus from GNUbase, and at its place already, as ShowWindow would put it in
+			// front of another application's window first.
 			void show() override
 			{
-				const bool before = std::exchange(m_setting, true); // Windows sends WM_SIZE with the first
-				ShowWindow(m_window, SW_SHOWNOACTIVATE);
-				m_setting = before;
-				order(GetForegroundWindow());
+				const bool front = gnubaseActive();
+				place(m_window, front, activeAmong(front));
+				SetWindowPos(m_window, nullptr, 0, 0, 0, 0, g_keep | SWP_NOZORDER | SWP_SHOWWINDOW);
 			}
 
-			void hide() override { ShowWindow(m_window, SW_HIDE); }
+			void hide() override
+			{
+				const bool before = std::exchange(m_setting, true); // Windows sends WM_SIZE with the first ShowWindow
+				ShowWindow(m_window, SW_HIDE);
+				m_setting = before;
+			}
 
 			static LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
 			{
@@ -275,6 +303,7 @@ namespace gnubase::pluginhost
 			logging::error("Cannot register the window class for the plugins' editors");
 			return;
 		}
+		g_foreground = GetForegroundWindow();
 		g_foregroundHook = SetWinEventHook(
 			EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_FOREGROUND, nullptr, &foregroundChanged, 0, 0, WINEVENT_OUTOFCONTEXT);
 		m_factory = [serve](WindowApi api, const std::string& title,

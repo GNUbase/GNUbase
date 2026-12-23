@@ -132,9 +132,9 @@ namespace gnubase::engine::plugins
 		void setDeactivated(bool deactivated) { m_deactivated = deactivated; }
 		bool deactivated() const { return m_deactivated; }
 
-		// [any] Whether the plugins' editors show on the user's monitors, for the host processes started from now on.
-		// The app with its windows sets it; without, as in headless runs and tests, they open where no monitor shows
-		// them.
+		// [any] Whether the frames of the plugins' embedded editors show on the user's monitors, for the host processes
+		// started from now on. The app with its windows sets it; without, as in headless runs and tests, they open
+		// where no monitor shows them. A floating editor is the plugin's own window: it shows where the plugin puts it.
 		void setVisibleEditors(bool visible) { m_visibleEditors = visible; }
 
 		// The deadlines for the blocks of the plugins made from now on; set before any is made. For tests: patient

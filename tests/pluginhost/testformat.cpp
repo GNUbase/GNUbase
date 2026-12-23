@@ -310,6 +310,7 @@ namespace gnubase::testformat
 		constexpr uint32_t g_editorCharacterId = 6; // its character
 		constexpr uint32_t g_editorModifiersId = 7; // its modifiers
 		constexpr uint32_t g_editorKeyFlagsId = 8;  // 1 for a key release, 2 for a repeat (bits: up, repeat)
+		constexpr uint32_t g_editorAttachId = 9;    // how long the editor takes to build its view in a parent, in ms
 
 		// test:editor, only in this format: asks its host to resize, show, hide or close its editor through the
 		// HostGui extension when Request is set on its main thread.
@@ -394,7 +395,8 @@ namespace gnubase::testformat
 					param(g_editorScancodeId, "Scancode", 1024.0, 0.0),
 					param(g_editorCharacterId, "Character", 1114111.0, 0.0),
 					param(g_editorModifiersId, "Modifiers", 15.0, 0.0),
-					param(g_editorKeyFlagsId, "Key flags", 3.0, 0.0)};
+					param(g_editorKeyFlagsId, "Key flags", 3.0, 0.0),
+					param(g_editorAttachId, "Attach time", 10000.0, 0.0)};
 			}
 
 			testplugins::Host& m_host;
@@ -1022,13 +1024,18 @@ namespace gnubase::testformat
 			bool guiSetParent(const WindowHandle& parent) override
 			{
 				const bool taken = m_guiCreated && !m_guiFloating && validWindow(parent);
+				double attachTime = 0.0;
+				if (m_entry.create == &createEditorRequests && m_core->paramValue(g_editorAttachId, attachTime))
+					std::this_thread::sleep_for(std::chrono::milliseconds(std::lround(attachTime)));
 #ifdef _WIN32
-				// A view for tests to find in a real window; the parent destroys it with itself.
+				// A view for tests to find in a real window, as large as that; the parent destroys it with itself.
 				if (auto* const window = reinterpret_cast<HWND>(static_cast<uintptr_t>(parent.handle));
 					taken && IsWindow(window) != FALSE)
 				{
-					HWND view = CreateWindowExW(
-						0, L"Static", L"", WS_CHILD | WS_VISIBLE, 0, 0, 64, 64, window, nullptr, nullptr, nullptr);
+					RECT content = {};
+					GetClientRect(window, &content);
+					HWND view = CreateWindowExW(0, L"Static", L"", WS_CHILD | WS_VISIBLE, 0, 0, content.right,
+						content.bottom, window, nullptr, nullptr, nullptr);
 					SetWindowLongPtrW(view, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&runLoop));
 				}
 #endif

@@ -98,10 +98,11 @@ submenus, titles refused through `supports`, and failures clearing the list), tr
 the draft extension id), the timers and file descriptor watches the plugin asks its host for, audio port layout
 requests (mono, stereo, surround channel maps and ambisonic configs, refused requests), surround and ambisonic port
 reporting (including an out-of-order surround map reported as `Other`), and the fake editor's `Gui` mapping, sizes,
-embedded editors' parent and resizing, that floating editors are not resized by the host, transient handles and host requests, and that destroying a plugin
-destroys its open editor first. The side-chain test plugins' ports and output, configurable layouts and port
-activation match the test format, and configurable ports and activation pass through a host process in every hosting
-mode. `tests/clap_plugin_tests.cpp` checks the test plugins' fake `clap.gui` editor directly through `clap_entry`.
+embedded editors' parent and resizing, that floating editors are not resized by the host, transient handles and host
+requests, and that destroying a plugin destroys its open editor first. The side-chain test plugins' ports and output,
+configurable layouts and port activation match the test format, and configurable ports and activation pass through a
+host process in every hosting mode. `tests/clap_plugin_tests.cpp` checks the test plugins' fake `clap.gui` editor
+directly through `clap_entry`.
 `tests/pluginhost_tests.cpp` checks that the host process serves a plugin's timers and file descriptor watches from its
 main loop, and that presets and remote controls pass through a host process in every hosting mode.
 `tests/pluginparameters_tests.cpp` runs the parameter stress plugin through a host process and checks that its gestures

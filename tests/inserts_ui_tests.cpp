@@ -397,11 +397,6 @@ TEST_CASE("the insert rack's edit button opens and closes a hosted effect's own 
 	REQUIRE(
 		app.waitUntil([&] { return app.call("plugin.get", {{"slot", slotId}}).at("slot").at("status") == "active"; },
 			std::chrono::seconds(30)));
-	REQUIRE(app.appUi().openChannelSettings(guitar.track) != nullptr);
-	const Window window = app.appUi().channelSettingsWindow();
-	const std::string first = strip(guitar.channel) + " [section=inserts] .insert[slot=0]";
-	REQUIRE(app.waitUntil(
-		[&] { return elements(app, window, first).size() == 1 && !has(element(app, window, first), "empty"); }));
 
 	engine::Client client(app.engine());
 	const auto heard = [&](const std::string& name)
@@ -419,7 +414,23 @@ TEST_CASE("the insert rack's edit button opens and closes a hosted effect's own 
 			},
 			std::chrono::seconds(30));
 	};
+
+	// The rack is made after another client opened the editor: the first click closes it all the same.
+	app.call("plugin.openEditor", {{"slot", slotId}});
+	REQUIRE(heard("plugin.editorOpened"));
+	app.shell().step(std::chrono::milliseconds(0)); // the UI has heard it too
+	REQUIRE(app.appUi().openChannelSettings(guitar.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	const std::string first = strip(guitar.channel) + " [section=inserts] .insert[slot=0]";
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, first).size() == 1 && !has(element(app, window, first), "empty"); }));
+
 	const std::string edit = first + " .insert-edit";
+	click(app, window, edit);
+	REQUIRE(heard("plugin.editorClosed"));
+	CHECK_FALSE(has(element(app, window, first), "open"));
+	app.shell().step(std::chrono::milliseconds(0));
+
 	click(app, window, edit);
 	REQUIRE(heard("plugin.editorOpened"));
 	CHECK_FALSE(has(element(app, window, first), "open")); // the control panel stays closed
