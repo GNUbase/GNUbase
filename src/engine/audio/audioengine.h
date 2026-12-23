@@ -614,6 +614,10 @@ namespace gnubase::engine
 		// Puts every channel's processor into a channel strip with the channel's fader and automation, and the
 		// plugins of its slots into slot strips that get their automation; after attachSlots.
 		void attachStrips(const RenderSnapshot& snapshot, graph::GraphDesc& desc, const std::vector<GoingSend>& going);
+		// Tells the strips how late the audio is where their automation applies (AutomationDelays), from the path
+		// latencies of the graph compiled from desc (#71); before it plays.
+		void delayAutomation(
+			const RenderSnapshot& snapshot, const graph::GraphDesc& desc, const graph::CompiledGraph& graph) const;
 		// Adds the metronome's node, always, with its audio and MIDI routing, and compiles what it plays
 		// when that changed.
 		void attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation);

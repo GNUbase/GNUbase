@@ -1201,6 +1201,7 @@ namespace gnubase::engine
 		// A render from a point starts from silence instead: its lines must not begin with what played last.
 		const graph::CompiledGraph* previous = takeOverDelayLines && m_programs ? &m_programs->latest().graph : nullptr;
 		auto program = std::make_unique<Program>(desc, format.sampleRate, format.blockSize, previous);
+		delayAutomation(snapshot, desc, program->graph);
 		program->tempo = snapshot.tempo;
 		program->arranger = snapshot.arranger;
 		rotatePlans(
@@ -2190,6 +2191,41 @@ namespace gnubase::engine
 			}
 		}
 		return going;
+	}
+
+	void AudioEngine::delayAutomation(
+		const RenderSnapshot& snapshot, const graph::GraphDesc& desc, const graph::CompiledGraph& graph) const
+	{
+		std::map<ObjectId, int> slotNodes;
+		for (size_t n = 0; n < desc.nodes.size(); ++n)
+		{
+			const graph::NodeDesc& node = desc.nodes[n];
+			if (node.kind == graph::NodeKind::PluginSlot)
+				slotNodes[node.object] = static_cast<int>(n);
+			else if (auto* bus = dynamic_cast<BusStrip*>(node.processor.get()))
+				bus->delayAutomation(graph.inputLatency(static_cast<int>(n)));
+		}
+		for (size_t i = 0; i < snapshot.channels.size(); ++i)
+		{
+			const RenderChannel& channel = snapshot.channels[i];
+			const int faderNode = static_cast<int>(snapshot.busses.size() + i);
+			const int source = sourceNode(channel.id);
+			auto* const strip = dynamic_cast<ChannelStrip*>(desc.nodes[static_cast<size_t>(source)].processor.get());
+			auto* const fader = dynamic_cast<ChannelStrip*>(desc.nodes[static_cast<size_t>(faderNode)].processor.get());
+			if (strip == nullptr || fader == nullptr)
+				continue;
+			// A track plays its own material in time with the transport, whatever arrives at its input; a group,
+			// effect or output channel plays what arrives.
+			const uint32_t start = strip->hasSource() ? graph.inputLatency(source) : 0;
+			AutomationDelays delays;
+			delays.fader = graph.pathLatency(faderNode) - start;
+			delays.strip = delays.fader - fader->sectionsLatency();
+			delays.pre = source == faderNode ? delays.strip : graph.pathLatency(source) - start;
+			for (size_t slot = 0; slot < channel.slots.size() && slot < delays.slots.size(); ++slot)
+				if (const auto node = slotNodes.find(channel.slots[slot].id); node != slotNodes.end())
+					delays.slots.at(slot) = graph.inputLatency(node->second) - start;
+			strip->delayAutomation(delays);
+		}
 	}
 
 	void AudioEngine::attachStrips(

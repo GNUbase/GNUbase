@@ -223,6 +223,9 @@ namespace gnubase::engine::graph
 		// other; a child bus feeds its parent and keeps its own path latency.
 		uint32_t pathLatency(int node) const { return m_nodes[static_cast<size_t>(node)].pathLatency; }
 
+		// How late the node's inputs are, which its processor delays further: the longest path into it.
+		uint32_t inputLatency(int node) const { return m_nodes[static_cast<size_t>(node)].inputLatency; }
+
 		// Audio thread. The node's audio channels, each maxFrames long. Write an input bus's audio before process;
 		// read any node's output after it.
 		float* const* audio(int node) const;
@@ -406,6 +409,7 @@ namespace gnubase::engine::graph
 			std::vector<int> receivers;           // the nodes that receive its audio or events, ascending, once each
 			int senders = 0;                      // the nodes it receives from, once each
 			size_t firstChannel = 0;              // into m_channels
+			uint32_t inputLatency = 0;            // pathLatency without the processor's own
 			uint32_t pathLatency = 0;
 			bool toDevice = false; // an output bus that plays on the device
 			bool live = true;      // processed in the device's block; otherwise prefetched

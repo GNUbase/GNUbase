@@ -340,7 +340,8 @@ built-in plugin's static values reach it only through its lanes, not also throug
 (`SlotInstances` leaves them out), so a static value can't arrive a block before the automation that overrides it. On a
 channel with plugin slots the source node plays the automation and keeps the plugins' events, keyed by the slot's index,
 in the channel's state; each slot node's `SlotStrip` adds its slot's events to its plugin's events, since the source
-node always runs before the slots. After a start, a locate, a cycle jump or a change of the channel's processor or of a
+node always runs before the slots. Behind plugins with latency the lanes play as late as the audio arrives
+([latency-and-monitoring.md](latency-and-monitoring.md)). After a start, a locate, a cycle jump or a change of the channel's processor or of a
 slot's plugin (e.g. a new instrument, or a plugin that has become active, whose graph may reach the audio thread after
 the automation) the player sends every lane's value at the new position at once; while stopped it sends the values at
 the cursor when the cursor or the automation changes. A lane that doesn't read leaves its target at the channel's static
