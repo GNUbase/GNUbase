@@ -2868,8 +2868,8 @@ namespace gnubase::engine
 		// much as they moved, the switches as they are now; and its input and output routing as given, to each channel
 		// that can take them. With absolute (Abs, p. 460) every value goes on as it is now. The channels of quickLink
 		// (Q-Link, p. 461) take every change as if a group linked them all, with the channels linked to them, and also
-		// the pre section, the combined panner and the MIDI pan, which no group links. Returns the channels the solo
-		// went on to.
+		// the pre section, the combined panner, the MIDI pan and the cue sends, which no group links. Returns the
+		// channels the solo went on to.
 		std::set<ObjectId> passOn(
 			Project& project, const Channel& before, ObjectId id, const Json& parameters, CommandContext& context)
 		{
@@ -2951,6 +2951,29 @@ namespace gnubase::engine
 					to = trial;
 				}
 			}
+			// The cue sends, which no group links: Q-Link only. Levels and pans by as much as they moved, the switches
+			// as they are now.
+			for (const Json& item : parameters.value("cueSends", Json::array()))
+				for (const ObjectId other : quick)
+				{
+					Channel& to = follower(other);
+					if (to.format == ChannelFormat::None)
+						continue;
+					const size_t slot = item.at("cue").get<size_t>() - 1;
+					const CueSend& now = channel.cueSends[slot];
+					const CueSend& then = before.cueSends[slot];
+					CueSend& send = to.cueSends[slot];
+					if (item.contains("on"))
+						send.on = now.on;
+					if (item.contains("preFader"))
+						send.preFader = now.preFader;
+					if (item.contains("level"))
+						send.level = absolute
+							? now.level
+							: std::clamp(send.level + now.level - then.level, g_minChannelVolume, project.maxVolume);
+					if (item.contains("pan"))
+						send.pan = absolute ? now.pan : std::clamp(send.pan + now.pan - then.pan, -1.0, 1.0);
+				}
 			// The routing (p. 458): the input and output go on as they are given, to each channel that can take them.
 			for (const char* key : {"input", "output"})
 			{
@@ -7965,8 +7988,9 @@ namespace gnubase::engine
 				"fader, pan, equalizer, dynamics and send levels take the values as given instead. quickLink (Q-Link, "
 				"p. 461): channel ids that take the change too, with the channels linked to them, as if a group linked "
 				"them "
-				"all, also while linked is false; they also take the pre section, panLeft, panRight, panBypass and "
-				"midiPan, which no group links. A group that links the routing, and quickLink, pass directRouting "
+				"all, also while linked is false; they also take the pre section, panLeft, panRight, panBypass, "
+				"midiPan and cueSends, which no group links. A group that links the routing, and quickLink, pass "
+				"directRouting "
 				"on as given, to each audio channel that can take it (Summing Mode, destinations and activations; "
 				"a channel that can't, such as one without a destination in the slot to activate, keeps its own). With "
 				"released (default false) the command also says that the control "
