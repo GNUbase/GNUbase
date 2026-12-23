@@ -135,9 +135,9 @@ namespace gnubase::pluginhost::vst3
 			m_timers.begin(), m_timers.end(), [handler](const Timer& timer) { return timer.handler.get() == handler; });
 		if (found == m_timers.end())
 			return vst::kResultFalse;
-		const Timer timer = *found; // the handler lives until the call ends
+		const uint32_t id = found->id;
 		m_timers.erase(found);
-		m_hostTimers->unregisterTimer(timer.id);
+		m_hostTimers->unregisterTimer(id);
 		return vst::kResultOk;
 	}
 

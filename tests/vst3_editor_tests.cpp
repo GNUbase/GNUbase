@@ -276,7 +276,7 @@ TEST_CASE("a VST3 plugin's editor is created, attached, sized and closed through
 	REQUIRE(gui.guiSetParent({plugin::WindowApi::X11, 6, {}}));
 
 	// The plugin goes with its editor open: its controller aborts if the view is still there when it terminates.
-	fixture.plugin.reset();
+	fixture.plugin = nullptr;
 }
 
 TEST_CASE("a VST3 editor's size requests reach the host and size the view in the same call", "[integration]")
