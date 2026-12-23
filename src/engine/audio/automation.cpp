@@ -860,6 +860,30 @@ namespace gnubase::engine
 		return between(points[next - 1], points[next], position);
 	}
 
+	uint32_t AutomationDelays::of(const PlayedLane& lane, size_t slot) const noexcept
+	{
+		switch (lane.kind)
+		{
+		case Kind::Fader:
+			return fader;
+		case Kind::Strip:
+			return isPreSection(lane.parameter - g_stripEvents) ? pre : strip;
+		case Kind::Plugin:
+			return slot < slots.size() ? slots[slot] : 0;
+		case Kind::Instrument:
+		case Kind::Midi:
+		case Kind::Program:
+		case Kind::MidiEffect:
+			return 0;
+		}
+		return 0;
+	}
+
+	bool AutomationDelays::operator==(const AutomationDelays& other) const noexcept
+	{
+		return pre == other.pre && strip == other.strip && fader == other.fader && slots == other.slots;
+	}
+
 	AutomationPlayer::AutomationPlayer() : m_automation(std::make_unique<const ChannelAutomation>())
 	{
 	}
@@ -945,7 +969,7 @@ namespace gnubase::engine
 	void AutomationPlayer::play(const graph::TransportBlock& transport, const std::vector<const void*>& processors,
 		const std::vector<ObjectId>& slots, graph::EventBuffer& source, graph::EventBuffer& fader,
 		graph::EventBuffer& plugins, uint32_t smoothing, graph::EventBuffer* sentAgain, ObjectId midiOutput,
-		bool chaseSendLevels) noexcept
+		bool chaseSendLevels, const AutomationDelays& delays) noexcept
 	{
 		const ChannelAutomation& automation = m_automation.acquire(transport.generation);
 		m_quiet = automation.quiet;
@@ -1048,25 +1072,73 @@ namespace gnubase::engine
 		m_processorCount = count;
 		m_midiOutput = midiOutput;
 
+		// Another delay than in the last block, e.g. as a plugin before the fader went: playback jumps for the lane.
+		const AutomationDelays last = m_delays;
+		const bool anyShifted = !(delays == last);
+		if (delays.frames != 0)
+			m_delays = delays;
+		const auto shifted = [&](const PlayedLane& lane, size_t slot)
+		{ return anyShifted && delays.of(lane, slot) != last.of(lane, slot); };
+		// A lane while the transport stands at a position, and one over frames that play.
+		const auto stand =
+			[&](const PlayedLane& lane, const Outputs& out, uint32_t offset, int64_t position, bool moved, bool isAgain)
+		{
+			if ((silent && midi(lane)) || !(moved || isAgain) || !chases(automation.lanes, lane, position))
+				return;
+			const std::optional<double> value = lane.points.empty() ? lane.staticValue : chasedValue(lane, position);
+			// A reported static value is the plugin's own: it must not be sent back (#70).
+			if (value && !(lane.points.empty() && lane.reported))
+				emit(lane, offset, *value, glide(lane), out, !renewed(lane, position));
+		};
+		const auto run = [&](const PlayedLane& lane, const Outputs& out, const graph::TransportSegment& segment,
+							 bool jump, bool first)
+		{
+			if (silent && midi(lane))
+				return;
+			const bool chased = chases(automation.lanes, lane, segment.position);
+			if (playsBreakpoints(lane))
+				playBreakpointLane(lane, segment, jump, chased, out);
+			else
+				playLane(lane, segment, jump, chased, out, first && changed ? glide(lane) : 0,
+					first && renewed(lane, segment.position));
+		};
+		// The lanes whose audio is late, where the transport was when it played.
+		m_history.add(transport, delays.frames);
+		if (const AutomationDelays none; !(delays == none))
+			for (const PlayedLane& lane : automation.lanes)
+			{
+				const std::optional<Outputs> found = outputs(lane);
+				if (!found)
+					continue;
+				const Outputs& out = *found;
+				const uint32_t delay = delays.of(lane, out.key);
+				if (delay == 0)
+					continue;
+				bool first = true;
+				m_history.before(delay, delays.frames,
+					[&](const TransportHistory::Part& part)
+					{
+						const bool isAgain = first && (again(lane) || shifted(lane, out.key) || m_chaseDelayed);
+						if (part.playing)
+							run(lane, out, {part.offset, part.frames, part.position}, part.moved || isAgain, first);
+						else
+							stand(lane, out, part.offset, part.position, part.moved, isAgain);
+						first = false;
+					});
+			}
+		m_chaseDelayed = delays.frames == 0 && (m_chaseDelayed || changed);
+
+		// The others follow the transport as it is.
 		if (!transport.playing)
 		{
 			// A stop where playback ended isn't a move, as for the sequencer and a MIDI track's mute: the values
 			// stay as playback left them, also those a part played.
 			// The first block of all is one: the values go out at the cursor.
 			const bool moved = m_jumps.stopped(transport.position, true);
-			if (changed || moved || chaseSendLevels)
+			if (changed || moved || chaseSendLevels || anyShifted)
 				for (const PlayedLane& lane : automation.lanes)
-				{
-					if ((silent && midi(lane)) || !(moved || again(lane)) ||
-						!chases(automation.lanes, lane, transport.position))
-						continue;
-					const std::optional<Outputs> out = outputs(lane);
-					const std::optional<double> value =
-						lane.points.empty() ? lane.staticValue : chasedValue(lane, transport.position);
-					// A reported static value is the plugin's own: it must not be sent back (#70).
-					if (out && value && !(lane.points.empty() && lane.reported))
-						emit(lane, 0, *value, glide(lane), *out, !renewed(lane, transport.position));
-				}
+					if (const std::optional<Outputs> out = outputs(lane); out && delays.of(lane, out->key) == 0)
+						stand(lane, *out, 0, transport.position, moved, again(lane) || shifted(lane, out->key));
 			hear(moved, false);
 			return;
 		}
@@ -1076,16 +1148,8 @@ namespace gnubase::engine
 			const graph::TransportSegment& segment = transport.segments[s];
 			const bool moved = m_jumps.plays(segment);
 			for (const PlayedLane& lane : automation.lanes)
-				if (const std::optional<Outputs> out = outputs(lane); out && !(silent && midi(lane)))
-				{
-					if (playsBreakpoints(lane))
-						playBreakpointLane(lane, segment, moved || (first && again(lane)),
-							chases(automation.lanes, lane, segment.position), *out);
-					else
-						playLane(lane, segment, moved || (first && again(lane)),
-							chases(automation.lanes, lane, segment.position), *out, first && changed ? glide(lane) : 0,
-							first && renewed(lane, segment.position));
-				}
+				if (const std::optional<Outputs> out = outputs(lane); out && delays.of(lane, out->key) == 0)
+					run(lane, *out, segment, moved || (first && (again(lane) || shifted(lane, out->key))), first);
 			first = false;
 			// Playback that runs while it is soloed out or disabled passes events of its parts that aren't in the
 			// snapshot: they are chased once it is heard again, as after a move.
@@ -1250,8 +1314,9 @@ namespace gnubase::engine
 		m_faderEvents.clear();
 		m_sourceEvents.clear();
 		m_pluginEvents.clear();
-		m_state->automation.play(
-			context.transport, m_noProcessors, m_noSlots, m_sourceEvents, m_faderEvents, m_pluginEvents, m_smoothing);
+		m_delays.frames = context.frames;
+		m_state->automation.play(context.transport, m_noProcessors, m_noSlots, m_sourceEvents, m_faderEvents,
+			m_pluginEvents, m_smoothing, nullptr, 0, false, m_delays);
 		m_state->sections.processPre(m_faderEvents, context.audio, context.channels, context.frames);
 		if (m_meterPosition == MeterPosition::Input)
 			m_state->meter.process(context.audio, context.channels, context.frames, m_sampleRate);
@@ -1456,7 +1521,12 @@ namespace gnubase::engine
 	uint32_t ChannelStrip::latency() const
 	{
 		const uint32_t source = m_source ? m_source->latency() : 0;
-		return source + (m_part == StripPart::Source ? 0 : m_state->sections.latency(m_lookAhead));
+		return source + sectionsLatency();
+	}
+
+	uint32_t ChannelStrip::sectionsLatency() const
+	{
+		return m_part == StripPart::Source ? 0 : m_state->sections.latency(m_lookAhead);
 	}
 
 	void ChannelStrip::process(const graph::ProcessContext& context) noexcept
@@ -1474,9 +1544,10 @@ namespace gnubase::engine
 			m_sourceEvents.add(event);
 		m_sourceEvents.nextSource();
 		m_state->pluginEvents.clear();
+		m_delays.frames = context.frames;
 		m_state->automation.play(context.transport, m_processors, m_slots, m_sourceEvents, m_faderEvents,
 			m_state->pluginEvents, m_smoothing, m_sentAgain.capacity() > 0 ? &m_sentAgain : nullptr, m_midiOutput,
-			m_sendLevels && m_chaseSendLevels);
+			m_sendLevels && m_chaseSendLevels, m_delays);
 		if (context.frames != 0)
 			m_chaseSendLevels = false;
 		// The source runs before every send node and direct routing switch, including when inserts separate it from

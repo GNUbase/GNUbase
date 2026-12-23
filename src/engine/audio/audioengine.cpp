@@ -44,6 +44,7 @@ namespace gnubase::engine
 		constexpr double g_cueSeconds = 2.0; // how far ahead the cue thread positions disk streams
 		constexpr auto g_cueInterval = std::chrono::milliseconds(5);
 		constexpr auto g_activityInterval = std::chrono::milliseconds(100); // between two midi.activity runs
+		constexpr auto g_valuesInterval = std::chrono::milliseconds(40);    // between two automation.syncValues runs
 		// The longest pre-roll and post-roll: an hour at 768 kHz.
 		constexpr time::Samples g_maxRollAmount = time::Samples{3600} * 768000; // in transport.set's schema too
 		constexpr auto g_startWait = std::chrono::seconds(2);    // for the streams before playback starts or locates
@@ -393,6 +394,7 @@ namespace gnubase::engine
 				if (hook)
 					hook();
 				auto activityTaken = std::chrono::steady_clock::now();
+				auto valuesTaken = activityTaken;
 				while (m_cueing)
 				{
 					// The audio thread changed what it plays or records, maybe on its own: the command thread syncs.
@@ -440,6 +442,14 @@ namespace gnubase::engine
 						laps = lapped;
 						turns = turned;
 						m_engine->post("automation.syncLaps");
+					}
+					// While it plays (rolling(), as playing() is the command thread's), the command thread announces
+					// what the automation plays, for the controls to show.
+					if (const auto now = std::chrono::steady_clock::now(); m_engine != nullptr && m_playsAutomation &&
+						m_playsAutomation() && m_transport.rolling() && now - valuesTaken >= g_valuesInterval)
+					{
+						valuesTaken = now;
+						m_engine->post("automation.syncValues");
 					}
 					Playback::Cue cue;
 					cue.window = static_cast<time::Samples>(g_cueSeconds * m_device->format().sampleRate);
@@ -1227,6 +1237,7 @@ namespace gnubase::engine
 		// A render from a point starts from silence instead: its lines must not begin with what played last.
 		const graph::CompiledGraph* previous = takeOverDelayLines && m_programs ? &m_programs->latest().graph : nullptr;
 		auto program = std::make_unique<Program>(desc, format.sampleRate, format.blockSize, previous);
+		delayAutomation(snapshot, desc, program->graph);
 		program->tempo = snapshot.tempo;
 		program->arranger = snapshot.arranger;
 		rotatePlans(
@@ -1245,10 +1256,14 @@ namespace gnubase::engine
 					const size_t slot = program->recordSources.size();
 					program->recordInputs.set(slot, source.deviceInput);
 					program->recordSources.push_back({source.node, c});
-					program->recordLatencies[slot] = source.deviceInput || !m_adjustRecordLatency || source.node < 0
-						? 0
-						: program->graph.pathLatency(source.node);
+					program->recordLatencies[slot] =
+						m_adjustRecordLatency && source.node >= 0 ? program->graph.pathLatency(source.node) : 0;
 				}
+		if (m_adjustRecordLatency)
+			for (const RenderChannel& channel : snapshot.channels)
+				if (channel.type == TrackType::Audio && channel.input >= 0)
+					program->recordInputDelay =
+						std::max(program->recordInputDelay, program->graph.pathLatency(channel.input));
 		program->sequencers.assign(m_sequencers.begin(), m_sequencers.end()); // ordered by channel id
 		for (const auto& entry : program->sequencers)
 			program->midiStates.push_back(m_channelStates.at(entry.first));
@@ -2183,14 +2198,42 @@ namespace gnubase::engine
 			m_engine->post("audio.updateSamples");
 	}
 
+	namespace
+	{
+		// Where a send goes, as ChannelState::SendGain keeps it: a plugin's side-chain input (#74), a child bus or a
+		// channel.
+		ObjectId sendDestination(const RenderSnapshot& snapshot, const RenderSend& send)
+		{
+			if (send.sideChain != 0)
+				return send.sideChain;
+			return send.bus >= 0 ? snapshot.busses[static_cast<size_t>(send.bus)].id
+								 : snapshot.channels[static_cast<size_t>(send.destination)].id;
+		}
+	}
+
 	std::vector<AudioEngine::GoingSend> AudioEngine::goingSends(const RenderSnapshot& snapshot) const
 	{
-		std::map<ObjectId, std::pair<int, int>> indices; // destination's parent channel and optional child bus
+		struct Destination
+		{
+			int channel = 0;
+			int bus = -1;           // a child bus of the channel
+			ObjectId sideChain = 0; // a plugin on the channel (RenderSend::sideChain)
+		};
+		std::map<ObjectId, Destination> indices;
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
-			indices[snapshot.channels[i].id] = {static_cast<int>(i), -1};
+		{
+			const RenderChannel& channel = snapshot.channels[i];
+			// Sends reach other channels than these only through their hosted instrument's side-chain input, also when
+			// the instrument doesn't run anymore.
+			const bool input = channel.type == TrackType::Group || channel.type == TrackType::Effect ||
+				channel.type == TrackType::Folder;
+			indices[channel.id] = {static_cast<int>(i), -1, input ? 0 : channel.id};
+			for (const RenderSlot& slot : channel.slots)
+				indices[slot.id] = {static_cast<int>(i), -1, slot.id};
+		}
 		for (size_t i = 0; i < snapshot.busses.size(); ++i)
 			if (const auto parent = indices.find(snapshot.busses[i].parentChannel); parent != indices.end())
-				indices[snapshot.busses[i].id] = {parent->second.first, static_cast<int>(i)};
+				indices[snapshot.busses[i].id] = {parent->second.channel, static_cast<int>(i)};
 		std::vector<GoingSend> going;
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
 		{
@@ -2203,8 +2246,7 @@ namespace gnubase::engine
 				ObjectId destination = 0; // where the send goes now
 				for (const RenderSend& send : channel.sends)
 					if (static_cast<size_t>(send.number) == number)
-						destination = send.bus >= 0 ? snapshot.busses[static_cast<size_t>(send.bus)].id
-													: snapshot.channels[static_cast<size_t>(send.destination)].id;
+						destination = sendDestination(snapshot, send);
 				const auto& gains = state->second->sends[number];
 				std::vector<GoingSend> sends;
 				for (size_t slot = 0; slot < gains.size(); ++slot)
@@ -2213,8 +2255,8 @@ namespace gnubase::engine
 					if (to != indices.end() && gains[slot].destination != destination &&
 						gains[slot].gain.load(std::memory_order_relaxed) > 0.0f)
 						sends.push_back(
-							{{static_cast<int>(i), to->second.first, gains[slot].preFader, to->second.second,
-								 static_cast<uint32_t>(number), static_cast<uint32_t>(slot)},
+							{{static_cast<int>(i), to->second.channel, gains[slot].preFader, to->second.bus,
+								 static_cast<uint32_t>(number), static_cast<uint32_t>(slot), to->second.sideChain},
 								number, slot});
 				}
 				if (sends.size() == gains.size() && destination != 0)
@@ -2227,6 +2269,41 @@ namespace gnubase::engine
 			}
 		}
 		return going;
+	}
+
+	void AudioEngine::delayAutomation(
+		const RenderSnapshot& snapshot, const graph::GraphDesc& desc, const graph::CompiledGraph& graph) const
+	{
+		std::map<ObjectId, int> slotNodes;
+		for (size_t n = 0; n < desc.nodes.size(); ++n)
+		{
+			const graph::NodeDesc& node = desc.nodes[n];
+			if (node.kind == graph::NodeKind::PluginSlot)
+				slotNodes[node.object] = static_cast<int>(n);
+			else if (auto* bus = dynamic_cast<BusStrip*>(node.processor.get()))
+				bus->delayAutomation(graph.inputLatency(static_cast<int>(n)));
+		}
+		for (size_t i = 0; i < snapshot.channels.size(); ++i)
+		{
+			const RenderChannel& channel = snapshot.channels[i];
+			const int faderNode = static_cast<int>(snapshot.busses.size() + i);
+			const int source = sourceNode(channel.id);
+			auto* const strip = dynamic_cast<ChannelStrip*>(desc.nodes[static_cast<size_t>(source)].processor.get());
+			auto* const fader = dynamic_cast<ChannelStrip*>(desc.nodes[static_cast<size_t>(faderNode)].processor.get());
+			if (strip == nullptr || fader == nullptr)
+				continue;
+			// A track plays its own material in time with the transport, whatever arrives at its input; a group,
+			// effect or output channel plays what arrives.
+			const uint32_t start = strip->hasSource() ? graph.inputLatency(source) : 0;
+			AutomationDelays delays;
+			delays.fader = graph.pathLatency(faderNode) - start;
+			delays.strip = delays.fader - fader->sectionsLatency();
+			delays.pre = source == faderNode ? delays.strip : graph.pathLatency(source) - start;
+			for (size_t slot = 0; slot < channel.slots.size() && slot < delays.slots.size(); ++slot)
+				if (const auto node = slotNodes.find(channel.slots[slot].id); node != slotNodes.end())
+					delays.slots.at(slot) = graph.inputLatency(node->second) - start;
+			strip->delayAutomation(delays);
+		}
 	}
 
 	void AudioEngine::attachStrips(
@@ -2409,9 +2486,7 @@ namespace gnubase::engine
 			for (const RenderSend& send : channel.sends)
 			{
 				const auto number = static_cast<size_t>(send.number);
-				const ObjectId destination = send.bus >= 0
-					? snapshot.busses[static_cast<size_t>(send.bus)].id
-					: snapshot.channels[static_cast<size_t>(send.destination)].id;
+				const ObjectId destination = sendDestination(snapshot, send);
 				size_t slot = next[number][0].first != 0 ? 1 : 0;
 				bool fromSilence = state->played.load(std::memory_order_relaxed);
 				for (size_t candidate = 0; candidate < 2; ++candidate)
@@ -2986,7 +3061,7 @@ namespace gnubase::engine
 		// it is recorded (MidiSequencer::process).
 		m_recorder.process(block, m_played, m_recordOffset.load(std::memory_order_relaxed), program.sequencers,
 			m_midiInput, m_recordGraph.data(), program.recordSources.size(), program.recordInputs,
-			&program.recordLatencies, m_midiLatency.load(std::memory_order_relaxed));
+			&program.recordLatencies, m_midiLatency.load(std::memory_order_relaxed), program.recordInputDelay);
 		m_tap.capture(block.position, program.instruments);
 		m_playback.endBlock();
 		output(block, program);
@@ -3459,7 +3534,8 @@ namespace gnubase::engine
 		m_silenceReason = m_device->silenceReason();
 		if (const std::string reason = m_device->missingInputReason(); !reason.empty())
 			logging::warning("The audio device {} plays without inputs: {}", info.name, reason);
-		m_played = PlayedPositions(static_cast<size_t>(g_maxRecordOffset) + m_device->format().blockSize);
+		m_played =
+			PlayedPositions(static_cast<size_t>(g_maxRecordOffset + g_maxInputLatency) + m_device->format().blockSize);
 		m_recorder.prepare(m_device->format().inputChannels, m_device->format().blockSize);
 		m_loudness.prepare(m_device->format().sampleRate, keepMeasurement);
 		m_recordSetup = {}; // its pre-record follows the device's sample rate
@@ -4290,7 +4366,8 @@ namespace gnubase::engine
 				"arrived, so what is played along to or looped back lines up with what played (recordOffset in "
 				"audio.get); adjustRecordLatency (Adjust for Record Latency, on by default) adds the main mix's path "
 				"latency, the plugin and strip latency that delays playback, so recordings line up with what the "
-				"performer heard. recordShift (frames, -65536 to 65536) moves recordings that much later, for drivers "
+				"performer heard, and makes up for the latency of an input bus's own limiter. recordShift (frames, "
+				"-65536 to 65536) moves recordings that much later, for drivers "
 				"that report their latency wrong. captureSeconds (0 to 600, by default 0, or 60 for the dummy device) "
 				"keeps "
 				"that much of what the inputs record in memory for audio.captureInput, e.g. for a loopback test. "

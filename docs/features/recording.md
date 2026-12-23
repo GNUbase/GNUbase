@@ -17,7 +17,8 @@ transport's record state and the record mode setting.
   the transport played the frame the record offset before it, and it is recorded only if the transport recorded then
   (`PlayedPositions::recordedAt`). So input still on its way when recording stops or punches out goes into the take, and
   input that comes back after a cycle jump goes to the lap it was played in. Processed input-bus feeds already incurred
-  the device latency and use the same frame as the raw input. Feeds from output busses or channels arrive where the
+  the device latency and use the same frame as the raw input, later by the bus's own latency with
+  `adjustRecordLatency` on. Feeds from output busses or channels arrive where the
   transport plays them, without the device latency: the audio thread keeps it the record offset as well, and reads it
   back from there, so a take of a channel or an output bus holds what the source played where it played it, as a take of
   a device input does. The acceptance test records a ramp through the dummy device's loopback, with latency, and finds
@@ -173,9 +174,8 @@ transport's record state and the record mode setting.
 ## Not yet
 
 Record folders per track (p. 343); the common record modes (Punch In/Out, Re-Record, starting at the left locator or the
-selection, p. 339); adjusting for processing latency on the input, including the bus limiter (#71); moving undone
-recordings' files to the pool's trash; with record folders per track, the remaining record time of the fullest disk (p.
-356).
+selection, p. 339); moving undone recordings' files to the pool's trash; with record folders per track, the remaining
+record time of the fullest disk (p. 356).
 
 ## Checks
 

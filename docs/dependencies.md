@@ -50,8 +50,11 @@ Used unchanged, pinned to an upstream release tag.
 | `ext/json` | [nlohmann/json](https://github.com/nlohmann/json) | `v3.12.0` |
 | `ext/dr_libs` | [mackron/dr_libs](https://github.com/mackron/dr_libs) | `wav-0.14.5` (also has dr_flac 0.13.3 and dr_mp3 0.7.3) |
 | `ext/faad2` | [knik0/faad2](https://github.com/knik0/faad2) | `2.11.4` |
-| `ext/stb` | [nothings/stb](https://github.com/nothings/stb) | commit `003501f` (stb_vorbis 1.22); stb has no release tags |
+| `ext/stb` | [nothings/stb](https://github.com/nothings/stb) | commit `003501f`; stb has no release tags |
 | `ext/flac` | [xiph/flac](https://github.com/xiph/flac) | `1.5.0` |
+| `ext/ogg` | [xiph/ogg](https://github.com/xiph/ogg) | `v1.3.6` |
+| `ext/vorbis` | [xiph/vorbis](https://github.com/xiph/vorbis) | `v1.3.7`, with one line added at configure time (below) |
+| `ext/lame` | [lameproject/lame](https://github.com/lameproject/lame), the LAME project's mirror of its Subversion repository | commit `258a20f` (release 3.100); the mirror has no tags |
 | `ext/r8brain` | [avaneev/r8brain-free-src](https://github.com/avaneev/r8brain-free-src) | `version-6.5` |
 | `ext/pugixml` | [zeux/pugixml](https://github.com/zeux/pugixml) | `v1.16` |
 | `ext/miniz` | [richgel999/miniz](https://github.com/richgel999/miniz) | `3.1.2` |
@@ -63,7 +66,11 @@ Used unchanged, pinned to an upstream release tag.
 
 The ASIO SDK is only published as a download on its vendor's website, which has no git repository; `ext/asio` is GNUbase's mirror of a third party's copy of that download, with one commit and no tags, so the pinned commit can't disappear. GNUbase uses only its headers (`ext/asio/common`), and only on Windows. Its files name the vendor, which GNUbase's own files never do, so the SDK stays in its submodule and is never copied into the tree.
 
-`ext/json`, `ext/flac`, `ext/cpp-httplib` and `ext/lua` are shallow submodules (`shallow = true` in `.gitmodules`): their full history is large and never needed. dr_libs tags each library separately, so the pin is the newest tag whose commit has the newest release of all three; stb has no tags, so it is pinned to a commit. Lua is compiled as C++ (see the top-level `CMakeLists.txt`), so a Lua error unwinds C++ code with an exception and destructors run; include its C headers (`lua.h`, `lauxlib.h`, `lualib.h`), not `lua.hpp`. In the JSON library, implicit conversions are off (`JSON_ImplicitConversions`), so values are read with `get<T>()`.
+libvorbis 1.3.7 leaks 3 KB for every 5.1 file it writes: it sets up the LFE channel's residue twice and forgets the first one. `src/engine/CMakeLists.txt` writes a copy of `lib/vorbisenc.c` that frees it into the build folder and compiles that. Configuring fails if the line it changes is no longer there; drop the copy once upstream has a fix.
+
+LAME is developed in [Subversion](https://sourceforge.net/p/lame/svn/), which a git submodule can't point at, and its git mirror ends in 2020, before release 4. The pinned commit's `libmp3lame` is the same as in the Subversion tag `RELEASE__3_100`.
+
+`ext/json`, `ext/flac`, `ext/ogg`, `ext/vorbis`, `ext/lame`, `ext/cpp-httplib` and `ext/lua` are shallow submodules (`shallow = true` in `.gitmodules`): their full history is large and never needed. dr_libs tags each library separately, so the pin is the newest tag whose commit has the newest release of all three; stb has no tags, so it is pinned to a commit. Lua is compiled as C++ (see the top-level `CMakeLists.txt`), so a Lua error unwinds C++ code with an exception and destructors run; include its C headers (`lua.h`, `lauxlib.h`, `lualib.h`), not `lua.hpp`. In the JSON library, implicit conversions are off (`JSON_ImplicitConversions`), so values are read with `get<T>()`.
 
 To update one, check out the new tag inside the submodule and commit the new submodule commit:
 

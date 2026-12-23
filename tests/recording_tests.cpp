@@ -422,6 +422,98 @@ TEST_CASE("input bus sections are printed into recordings while track sections a
 	}
 }
 
+TEST_CASE("an input bus's own latency doesn't make its recordings late", "[integration]")
+{
+	const bool adjust = GENERATE(true, false);
+	const int device = GENERATE(0, 257);
+	CAPTURE(adjust, device);
+	Setup setup({{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()},
+		{"inputLatency", device}, {"adjustRecordLatency", adjust}});
+	Client& client = setup.client;
+	// A limiter that leaves the sine alone but for its 1 ms look-ahead, and a track on another input bus, which records
+	// the device's input as it is.
+	const ObjectId input = run(client, "project.get").at("channels")[0].at("input").get<ObjectId>();
+	run(client, "bus.set", {{"bus", input}, {"strip", {{"limiter", {{"on", true}, {"threshold", 0.0}}}}}});
+	const ObjectId plain =
+		idOf(run(client, "bus.add", {{"direction", "input"}, {"ports", {"Input 1", "Input 2"}}}), "bus");
+	const Json second = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}});
+	run(client, "channel.set", {{"channel", idOf(second, "channel")}, {"input", plain}, {"recordEnable", true}});
+	// A third one records a group channel, which plays a ramp.
+	const ObjectId group = idOf(run(client, "track.add", {{"type", "group"}}), "channel");
+	const Json player = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}});
+	run(client, "channel.set", {{"channel", idOf(player, "channel")}, {"input", 0}, {"output", group}});
+	const ObjectId media = idOf(run(client, "media.add", {{"path", writeRamp(setup.dir, 500)}}), "media");
+	const ObjectId clip = idOf(run(client, "clip.add", {{"media", media}}), "clip");
+	run(client, "audioEvent.add", {{"track", idOf(player, "track")}, {"clip", clip}, {"position", 1000}});
+	const Json third = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}});
+	run(client, "channel.set", {{"channel", idOf(third, "channel")}, {"input", group}, {"recordEnable", true}});
+	run(client, "audio.render", {{"frames", 640}});
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 4800}});
+	REQUIRE(setup.stop().is_object());
+
+	const auto take = [&](ObjectId track)
+	{
+		const std::vector<Json> events = eventsOn(client, track);
+		REQUIRE(events.size() == 1);
+		CHECK(events[0].at("position") == 0);
+		return channelOf(pathOf(client, events[0]), 0);
+	};
+	const std::vector<float> processed = take(setup.track);
+	const std::vector<float> raw = take(idOf(second, "track"));
+	REQUIRE(processed.size() == 4800);
+	REQUIRE(raw.size() == 4800);
+	const size_t late = adjust ? 0 : 48;
+	for (size_t f = late; f < raw.size(); ++f)
+		if (std::abs(processed[f] - raw[f - late]) > 1e-6f)
+			FAIL("frame " << f << ": " << processed[f] << " != " << raw[f - late]);
+	const std::vector<float> played = take(idOf(third, "track"));
+	REQUIRE(played.size() == 4800);
+	for (int64_t f = 0; f < 4800; ++f)
+	{
+		const float expected = f >= 1000 && f < 1500 ? ramp(f - 1000, 0) : 0.0f;
+		if (played[static_cast<size_t>(f)] != expected)
+			FAIL("group frame " << f << ": " << played[static_cast<size_t>(f)] << " != " << expected);
+	}
+}
+
+TEST_CASE("arming a track on an input bus with latency doesn't split a running take", "[integration]")
+{
+	Setup setup({{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});
+	Client& client = setup.client;
+	const ObjectId limited =
+		idOf(run(client, "bus.add", {{"direction", "input"}, {"ports", {"Input 1", "Input 2"}}}), "bus");
+	run(client, "bus.set", {{"bus", limited}, {"strip", {{"limiter", {{"on", true}, {"threshold", 0.0}}}}}});
+	const ObjectId other =
+		idOf(run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}}), "channel");
+	run(client, "channel.set", {{"channel", other}, {"input", limited}});
+	const auto arm = [&](bool on)
+	{
+		run(client, "channel.set", {{"channel", other}, {"recordEnable", on}});
+		run(client, "audio.render", {{"frames", 1600}});
+	};
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 1600}});
+	arm(true);
+	arm(false);
+	REQUIRE(setup.stop().is_object());
+
+	const std::vector<Json> events = eventsOn(client, setup.track);
+	REQUIRE(events.size() == 1);
+	CHECK(events[0].at("position") == 0);
+	CHECK(events[0].at("length") == 4800);
+	const std::vector<float> samples = channelOf(pathOf(client, events[0]), 0);
+	REQUIRE(samples.size() == 4800);
+	// The whole input, from what came in with the start of the main mix, which the limited bus makes 48 frames late.
+	for (size_t f = 0; f < samples.size(); ++f)
+	{
+		const double cycles = static_cast<double>(f + 48) * 440.0 / 48000.0;
+		const double expected = 0.5 * std::sin(2.0 * 3.14159265358979323846 * cycles);
+		if (std::abs(samples[f] - expected) > 1e-4)
+			FAIL("frame " << f << ": " << samples[f] << " != " << expected);
+	}
+}
+
 TEST_CASE("processed input busses beyond the capture limit still record device audio", "[integration]")
 {
 	constexpr int inputs = gnubase::engine::g_graphChannels + 8;
