@@ -147,9 +147,10 @@ namespace
 		// is connected or not, and the backend doesn't list presence.
 		std::atomic<bool> asioLike{false};
 		std::atomic<bool> failedOpen{false};
-		std::atomic<bool> unnamed{false}; // fake-1 has no name, as with a driver that reports none
-		std::atomic<bool> silent{false};  // fake-1 plays silence, as a driver whose clock another client holds
-		std::atomic<int> failOpens{0};    // the next opens that fail, as a transient driver error
+		std::atomic<bool> unnamed{false};   // fake-1 has no name, as with a driver that reports none
+		std::atomic<bool> silent{false};    // fake-1 plays silence, as a driver whose clock another client holds
+		std::atomic<int> failOpens{0};      // the next opens that fail, as a transient driver error
+		std::atomic<bool> inputHeld{false}; // fake-1 opens without its inputs, as another application holds them
 	};
 
 	DeviceInfo fakeInfo(const FakeDriver& driver)
@@ -183,7 +184,14 @@ namespace
 		{
 			DeviceInfo info = fakeInfo(m_driver);
 			info.clockSource = m_clockSource;
+			if (format().inputChannels == 0)
+				info.inputs.clear();
 			return info;
+		}
+
+		std::string missingInputReason() const override
+		{
+			return format().inputChannels == 0 ? "Mic: another application uses it" : "";
 		}
 
 		DeviceLatency latency() const override { return {format().blockSize, 2 * format().blockSize}; }
@@ -249,6 +257,8 @@ namespace
 					info.sampleRates.end() ||
 				std::find(info.blockSizes.begin(), info.blockSizes.end(), format.blockSize) == info.blockSizes.end())
 				throw DeviceError("the fake interface doesn't run at that sample rate or block size");
+			if (m_driver->inputHeld)
+				format.inputChannels = 0;
 			int clockSource = 0;
 			if (!config.clockSource.empty())
 			{
@@ -1339,6 +1349,37 @@ TEST_CASE("a device lost while the project's sample rate changes returns at the 
 	CHECK(device.at("sampleRate") == 44100.0);
 	CHECK(device.at("sampleRateMismatch") == false);
 	CHECK(device.at("silenceReason").is_null()); // it plays (#422)
+}
+
+TEST_CASE("a device whose input can't be opened plays without it and says why until a reset opens it (#2935)",
+	"[integration]")
+{
+	const auto driver = std::make_shared<FakeDriver>();
+	driver->inputHeld = true;
+	Engine engine(fakeBackends(driver));
+	Client client(engine);
+	run(client, "audio.setDevice", {{"backend", "fake"}, {"start", true}});
+	Json status = run(client, "audio.get");
+	CHECK(status.at("running") == true);
+	CHECK(status.at("device").at("backend") == "fake");
+	CHECK(status.at("device").at("inputChannels") == 0);
+	CHECK(status.at("device").at("missingInputReason") == "Mic: another application uses it");
+
+	driver->inputHeld = false;
+	status = run(client, "audio.reset");
+	CHECK(status.at("running") == true);
+	CHECK(status.at("device").at("inputChannels") == 2);
+	CHECK(status.at("device").at("missingInputReason").is_null());
+
+	// A reset that loses the input ends a recording, as losing the device does: it would go on with silence (#2952).
+	run(client, "transport.record");
+	run(client, "audio.reset");
+	CHECK(run(client, "transport.get").at("recording") == true);
+	driver->inputHeld = true;
+	run(client, "audio.reset");
+	CHECK(waitForEvent(client, "transport.changed",
+		[](const Json& data) { return data.at("recording") == false && data.at("playing") == true; }));
+	run(client, "audio.stop");
 }
 
 TEST_CASE("a device that starts or stops playing silence sends audio.changed with its reason", "[integration]")

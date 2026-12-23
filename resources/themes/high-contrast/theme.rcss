@@ -1969,7 +1969,7 @@
 		color: #c8c8c8;
 		font-size: 11dp;
 	}
-	.status-line .mismatch, #silent-device
+	.status-line .mismatch, #silent-device, #missing-input
 	{
 		color: #ffb000;
 	}
