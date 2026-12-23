@@ -417,7 +417,7 @@ namespace
 TEST_CASE("the VST3 adapter lists the audio module classes of a module", "[integration]")
 {
 	Vst3Fixture fixture;
-	REQUIRE(fixture.factory().count() == 2); // the controller classes are no plugins of their own
+	REQUIRE(fixture.factory().count() == 3); // the controller classes are no plugins of their own
 	const plugin::Descriptor& descriptor = fixture.factory().descriptor(0);
 	CHECK(descriptor.id == pluginId());
 	CHECK(descriptor.format == "vst3");
@@ -1145,6 +1145,61 @@ TEST_CASE("a VST3 plugin's state is a preset file with both states", "[integrati
 	CHECK(!ext<plugin::State>(*other).loadState(garbage.data(), garbage.size(), plugin::StateContext::Project));
 }
 
+TEST_CASE(
+	"a VST3 plugin whose component has no state saves its parameter values and the controller's state", "[integration]")
+{
+	Vst3Fixture fixture;
+	const auto create = [&fixture]
+	{
+		std::unique_ptr<plugin::Plugin> plugin =
+			fixture.factory().create(std::string("vst3:") + g_statelessClassId, fixture.host);
+		REQUIRE(plugin != nullptr);
+		REQUIRE(plugin->init());
+		return plugin;
+	};
+	const auto flush = [](plugin::Plugin& plugin, uint32_t param, double value)
+	{
+		plugin::EventList in(4);
+		plugin::EventList out(16);
+		REQUIRE(in.push(paramEvent(0, param, value)));
+		ext<plugin::Params>(plugin).flushParams(in, out);
+	};
+	const std::unique_ptr<plugin::Plugin> plugin = create();
+	flush(*plugin, EditTrigger, 1.0); // counted in the controller's state
+	flush(*plugin, EditTrigger, 0.0);
+	flush(*plugin, Gain, 0.75); // which no block has taken to the processor
+	std::vector<uint8_t> state;
+	REQUIRE(ext<plugin::State>(*plugin).saveState(state, plugin::StateContext::Project));
+	pluginhost::vst3::PresetFile preset;
+	REQUIRE(pluginhost::vst3::readPresetFile(state.data(), state.size(), preset));
+	CHECK(preset.hasController);
+
+	const std::unique_ptr<plugin::Plugin> other = create();
+	flush(*other, Gain, 0.1);
+	REQUIRE(ext<plugin::State>(*other).loadState(state.data(), state.size(), plugin::StateContext::Project));
+	CHECK(valueOf(*other, Gain) == 0.75);
+	std::vector<uint8_t> again;
+	REQUIRE(ext<plugin::State>(*other).saveState(again, plugin::StateContext::Project));
+	CHECK(again == state);
+	start(*other);
+	const std::vector<float> input = ramp(128);
+	const std::vector<float> output = Runner(*other).run(input);
+	stop(*other);
+	CHECK(output[g_defaultLatency + 10] / input[10] == Approx(1.5)); // twice the value
+
+	// Another host's preset has nothing from the component: the controller's state is loaded, the values stay.
+	preset.component.clear();
+	const std::vector<uint8_t> foreign = pluginhost::vst3::writePresetFile(preset);
+	const std::unique_ptr<plugin::Plugin> third = create();
+	flush(*third, Gain, 0.1);
+	REQUIRE(ext<plugin::State>(*third).loadState(foreign.data(), foreign.size(), plugin::StateContext::Preset));
+	CHECK(valueOf(*third, Gain) == 0.1);
+	REQUIRE(ext<plugin::State>(*third).saveState(again, plugin::StateContext::Project));
+	pluginhost::vst3::PresetFile loaded;
+	REQUIRE(pluginhost::vst3::readPresetFile(again.data(), again.size(), loaded));
+	CHECK(loaded.controller == preset.controller);
+}
+
 TEST_CASE("a state loaded while a VST3 plugin is inactive replaces the values set before", "[integration]")
 {
 	Vst3Fixture fixture;
@@ -1364,6 +1419,16 @@ TEST_CASE("the VST3 preset file keeps both states and rejects damaged files", "[
 	std::vector<uint8_t> damaged = bytes;
 	damaged[bytes.size() - 8] = 0xff; // the second chunk's size beyond the end
 	CHECK(!pluginhost::vst3::readPresetFile(damaged.data(), damaged.size(), read));
+
+	// Parameter values in place of a component state.
+	using pluginhost::vst3::readParameterValues;
+	const pluginhost::vst3::ParameterValues values{{0xfffffff0U, 0.3}, {1, 1.0}};
+	std::vector<uint8_t> chunk = pluginhost::vst3::writeParameterValues(values);
+	CHECK(readParameterValues(chunk) == values);
+	CHECK(readParameterValues(pluginhost::vst3::writeParameterValues({})) == pluginhost::vst3::ParameterValues{});
+	chunk.pop_back();
+	CHECK(readParameterValues(chunk) == std::nullopt);
+	CHECK(readParameterValues(preset.component) == std::nullopt);
 }
 
 TEST_CASE("a VST3 plugin processes in the plugin host process as it does in-process", "[integration]")

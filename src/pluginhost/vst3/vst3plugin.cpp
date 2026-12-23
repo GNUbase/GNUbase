@@ -16,6 +16,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -2074,11 +2075,14 @@ namespace gnubase::pluginhost::vst3
 		if (!m_initialized)
 			return false;
 		MemoryStream component;
-		if (!succeeded(m_component->getState(&component)))
+		const vst::tresult saved = m_component->getState(&component);
+		// The SDK's base class answers so for a plugin without a state of its own, such as a simple meter.
+		const bool stateless = saved == vst::kNotImplemented;
+		if (!succeeded(saved) && !stateless)
 			return false;
 		PresetFile preset;
 		preset.classId = classIdText(m_classId);
-		preset.component = component.data();
+		preset.component = stateless ? writeParameterValues(parameterValues()) : component.data();
 		if (m_controller != nullptr)
 		{
 			MemoryStream controller;
@@ -2098,23 +2102,57 @@ namespace gnubase::pluginhost::vst3
 		if (!m_initialized || !readPresetFile(data, size, preset) ||
 			!sameClassId(preset.classId, classIdText(m_classId)))
 			return false;
-		MemoryStream component(preset.component.data(), preset.component.size());
-		if (!succeeded(m_component->setState(&component)))
-			return false;
-		m_waitingValues.clear(); // set before the state, which has its own
-		if (m_controller != nullptr)
+		if (const std::optional<ParameterValues> values = readParameterValues(preset.component))
 		{
-			component.rewind();
-			m_controller->setComponentState(&component);
-			if (preset.hasController)
+			setParameterValues(*values);
+		}
+		else
+		{
+			MemoryStream component(preset.component.data(), preset.component.size());
+			const vst::tresult loaded = m_component->setState(&component);
+			// Another host's preset of a plugin without a component state may still have the controller's.
+			if (!succeeded(loaded) && loaded != vst::kNotImplemented)
+				return false;
+			if (succeeded(loaded))
 			{
-				MemoryStream controller(preset.controller.data(), preset.controller.size());
-				m_controller->setState(&controller);
+				m_waitingValues.clear(); // set before the state, which has its own
+				if (m_controller != nullptr)
+				{
+					component.rewind();
+					m_controller->setComponentState(&component);
+				}
 			}
+		}
+		if (m_controller != nullptr && preset.hasController)
+		{
+			MemoryStream controller(preset.controller.data(), preset.controller.size());
+			m_controller->setState(&controller);
 		}
 		if (m_hostParams != nullptr)
 			m_hostParams->rescanParams(plugin::HostParams::Values);
 		return true;
+	}
+
+	std::vector<std::pair<uint32_t, double>> Vst3Plugin::parameterValues() const
+	{
+		ParameterValues values;
+		// Programs first, as they set other parameters too.
+		for (const bool programs : {true, false})
+			for (const Param& param : m_params) // none without a controller
+				if (param.programChange == programs && (param.info.flags & plugin::ParamInfo::ReadOnly) == 0)
+					values.emplace_back(param.info.id, m_controller->getParamNormalized(param.info.id));
+		return values;
+	}
+
+	void Vst3Plugin::setParameterValues(const std::vector<std::pair<uint32_t, double>>& values)
+	{
+		for (const auto& [id, normalized] : values)
+		{
+			if (findParam(id) == nullptr || m_controller->getParamNormalized(id) == normalized)
+				continue;
+			m_controller->setParamNormalized(id, normalized);
+			tellProcessor(id, normalized);
+		}
 	}
 
 	vst::Vst::ProgramListID Vst3Plugin::rootProgramList() const

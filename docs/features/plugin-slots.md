@@ -302,15 +302,18 @@ flattened arranger chains), `track.duplicate`, offline renders (`mixdown.export`
 and FX chain presets and copied plugin settings (see above).
 
 - `SlotInstances::saveStates` saves the state of the hosted plugins as one job on the plugin job thread, with the
-  project context. The audio thread takes no part in it.
+  project context. The audio thread takes no part in it. A VST3 plugin whose component has no state, such as a simple
+  meter, saves its parameters' values in its place (`presetfile.h`), so it isn't outdated and loses nothing.
 - Files, `track.duplicate` and offline renders, whose plugins are new instances, use what it returns. A render waits for
   it in its job, the commands on the command thread, for 10 seconds at most (`Deadlines::states`), which includes what
   the plugin job thread does first, such as loading another plugin.
 - They put it into their copy of the slot (`LiveState::store`), never into the project itself: the plugin isn't made
   again, there is no undo step, and undo doesn't put an older state into a plugin that went on.
 - The values set with `parameter.set` that the plugin has are part of its state, so they are left out of the copy: the
-  plugin may have changed them since, and a set value wins over the state when a plugin is made. Those that no block
-  has brought it yet, as the slot is off or the device stopped, stay (`PluginSlot::deliveredParameters`).
+  plugin may have changed them since, and a set value wins over the state when a plugin is made. Those that wait for
+  the next block, as the device stopped, stay. So do those that a plugin whose slot is off got without a block
+  ([parameters.md](parameters.md)), as the plugin reports them now: a VST3 plugin's state lacks them until its next
+  block (`PluginSlot::deliveredParameters`).
 - A parameter that an automation lane with points plays keeps its static value in the copy (`LiveState::automated`): the
   state has what the lane played last, while the lane's gaps, and the parameter once the lane stops reading, have the
   static one.

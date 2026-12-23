@@ -11,6 +11,7 @@
 #include "platform/process.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
+#include "vst3adapter/adaptertest.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -34,6 +35,9 @@
 // on its own.
 #ifndef GNUBASE_PLUGINHOST
 #define GNUBASE_PLUGINHOST "gnubase-testpluginhost"
+#endif
+#ifndef GNUBASE_VST3_ADAPTERTEST
+#define GNUBASE_VST3_ADAPTERTEST "gnubase-vst3-adaptertest.vst3"
 #endif
 
 using namespace gnubase;
@@ -283,11 +287,9 @@ TEST_CASE("a value set for a hosted plugin that it doesn't have yet is saved wit
 	const std::filesystem::path file = dir.path() / "song.dawproject";
 	Session session(false);
 	session.make();
-	// No block brings a plugin whose slot is off the value, so its state lacks it.
-	run(session.client, "plugin.set", {{"slot", session.slot}, {"active", false}});
-	session.settle();
-	session.setLevel(1.0);
+	session.setLevel(1.0); // which waits for the next block
 	run(session.client, "project.save", {{"path", file.u8string()}});
+	CHECK(savedIn(file, session.slot).state == Bytes{'P', 50});
 	CHECK(savedIn(file, session.slot).parameters == std::map<uint32_t, double>{{1, 1.0}});
 
 	// Loaded again, the value goes on top of the state, also in what the engine reports.
@@ -309,6 +311,61 @@ TEST_CASE("a value set for a hosted plugin that it doesn't have yet is saved wit
 	run(loaded.client, "project.save", {{"path", file.u8string()}});
 	CHECK(savedIn(file, session.slot).state == Bytes{'P', 100});
 	CHECK(savedIn(file, session.slot).parameters.empty());
+}
+
+TEST_CASE("values set for a hosted VST3 plugin are saved, also without a state of its own or while it is off",
+	"[integration]")
+{
+	using namespace tests::vst3adapter;
+	const bool stateless = GENERATE(false, true);
+	const bool active = GENERATE(false, true);
+	CAPTURE(stateless, active);
+	const std::string id = std::string("vst3:") + (stateless ? g_statelessClassId : g_classId);
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "song.dawproject";
+	ObjectId channel = 0;
+	ObjectId slot = 0;
+	const auto target = [&] { return Json{{"type", "plugin"}, {"slot", slot}, {"parameter", int{Gain}}}; };
+	const auto know = [&id, stateless](Session& session)
+	{
+		plugin::Descriptor descriptor;
+		descriptor.id = id;
+		descriptor.format = "vst3";
+		descriptor.formatId = stateless ? g_statelessClassId : g_classId;
+		descriptor.name = "Adapter Test";
+		descriptor.vendor = "GNUbase";
+		descriptor.features = {"audio-effect"};
+		session.engine.pluginManager().noteLoaded({id, GNUBASE_VST3_ADAPTERTEST, descriptor.vendor}, descriptor);
+	};
+	{
+		Session session(false);
+		Client& client = session.client;
+		know(session);
+		channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+		slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", id}}).at("slot").at("id").get<ObjectId>();
+		session.settle();
+		run(client, "plugin.set", {{"slot", slot}, {"active", active}});
+		session.settle();
+		run(client, "parameter.set", {{"channel", channel}, {"target", target()}, {"value", 0.75}});
+		session.settle(); // while the slot is off, the plugin gets the value without a block
+		if (active)
+			run(client, "audio.render", {{"frames", 256}});
+		CHECK(run(client, "project.save", {{"path", file.u8string()}}).at("outdatedPlugins") == Json::array());
+		CHECK(!session.modified());
+		CHECK(!savedIn(file, slot).state.empty());
+		// The processor of a plugin that is off, whose state it is, doesn't have the value yet.
+		CHECK(savedIn(file, slot).parameters ==
+			(active ? std::map<uint32_t, double>{} : std::map<uint32_t, double>{{Gain, 0.75}}));
+		CHECK(run(client, "project.autoSave").at("file").is_null());
+	}
+
+	Session loaded(false);
+	know(loaded);
+	run(loaded.client, "project.load", {{"path", file.u8string()}});
+	loaded.settle();
+	CHECK(
+		run(loaded.client, "parameter.get", {{"channel", channel}, {"target", target()}}).at("parameter").at("value") ==
+		0.75);
 }
 
 TEST_CASE("a hosted plugin whose process is gone is saved with the state it had", "[integration]")
