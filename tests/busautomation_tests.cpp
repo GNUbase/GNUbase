@@ -337,3 +337,212 @@ TEST_CASE("bus.applyPreset takes the lanes of the busses it replaces with them",
 	run(output.client, "project.load", {{"path", path}});
 	CHECK(run(output.client, "project.get").at("busses").size() > 0);
 }
+
+namespace
+{
+	// The output bus with a pre gain lane of points {position in samples, value}, and an audio track.
+	struct BusLane : Output
+	{
+		ObjectId track = 0;
+		ObjectId gain = 0;
+
+		explicit BusLane(const std::vector<std::pair<int64_t, double>>& points)
+		{
+			track = run(client, "project.get").at("tracks").at(0).at("id").get<ObjectId>();
+			gain = lane(preGain());
+			Json added = Json::array();
+			for (const auto& [position, value] : points)
+				added.push_back({{"position", gnubase::test::ticks(position)}, {"value", value}, {"shape", "step"}});
+			run(client, "automationPoint.add", {{"lane", gain}, {"points", added}});
+		}
+
+		// The points of the bus's only lane, as given.
+		std::vector<std::pair<int64_t, double>> points()
+		{
+			const Json all = lanes();
+			REQUIRE(all.size() == 1);
+			return pointsOf(all.at(0));
+		}
+
+		static std::vector<std::pair<int64_t, double>> pointsOf(const Json& lane)
+		{
+			std::vector<std::pair<int64_t, double>> result;
+			for (const Json& point : lane.at("points"))
+				result.emplace_back(point.at("position").get<int64_t>(), point.at("value").get<double>());
+			return result;
+		}
+
+		static std::pair<int64_t, double> at(int64_t samples, double value)
+		{
+			return {gnubase::test::ticks(samples), value};
+		}
+	};
+
+	using Points = std::vector<std::pair<int64_t, double>>;
+}
+
+TEST_CASE("automation.delete and automation.fillGaps take the lanes of busses as they take a track's", "[unit]")
+{
+	BusLane bus({{0, 0.0}, {24000, -3.0}, {48000, -6.0}});
+
+	SECTION("the whole project's automation goes, and with tracks only what they name")
+	{
+		run(bus.client, "automation.delete", {{"tracks", {bus.track}}});
+		CHECK(bus.points().size() == 3);
+		run(bus.client, "automation.delete", {{"tracks", {bus.bus}}});
+		CHECK(bus.lanes().empty());
+		run(bus.client, "history.undo");
+		CHECK(bus.points().size() == 3);
+		run(bus.client, "automation.delete");
+		CHECK(bus.lanes().empty());
+		CHECK_THAT(
+			reject(bus.client, "automation.delete", {{"tracks", {999999}}}), ContainsSubstring("no track 999999"));
+	}
+
+	SECTION("a range goes out of it")
+	{
+		run(bus.client, "automation.delete", {{"start", 12000}, {"end", 36000}});
+		// The value it arrives at the start with holds up to the end.
+		CHECK(bus.points() ==
+			Points{BusLane::at(0, 0.0), BusLane::at(12000, 0.0), BusLane::at(36000, -3.0), BusLane::at(48000, -6.0)});
+	}
+
+	SECTION("a gap gets the bus's current value")
+	{
+		run(bus.client, "automationPoint.add",
+			{{"lane", bus.gain},
+				{"points",
+					{{{"position", gnubase::test::ticks(30000)}, {"value", -3.0}, {"shape", "step"},
+						{"terminator", true}}}}});
+		run(bus.client, "bus.set", {{"bus", bus.bus}, {"pre", {{"gain", 5.0}}}});
+		CHECK(run(bus.client, "automation.fillGaps", {{"tracks", {bus.track}}}).at("gaps") == 0);
+		CHECK(run(bus.client, "automation.fillGaps", {{"currentValue", true}}).at("gaps") == 1);
+		const Points points = bus.points();
+		CHECK(std::count(points.begin(), points.end(), BusLane::at(30000, 5.0)) == 1);
+	}
+}
+
+TEST_CASE("automation.copy and automation.paste take the lanes of busses, and a bus takes strip parameters", "[unit]")
+{
+	BusLane bus({{0, 0.0}, {24000, -3.0}});
+	const auto trackLanes = [&bus]
+	{ return run(bus.client, "automationLane.list", {{"track", bus.track}}).at("lanes"); };
+
+	SECTION("back onto the bus, of everything or of its lane")
+	{
+		const Json what = GENERATE(Json::object(), Json{{"lanes", true}}, Json{{"tracks", true}});
+		Json copy = {{"start", 0}, {"end", 48000}};
+		if (what.contains("lanes"))
+			copy["lanes"] = {bus.gain};
+		if (what.contains("tracks"))
+			copy["tracks"] = {bus.bus};
+		CHECK(run(bus.client, "automation.copy", copy).at("lanes") == 1);
+		CHECK(run(bus.client, "automation.paste", {{"start", 96000}, {"end", 144000}}).at("lanes") ==
+			Json::array({bus.gain}));
+		const Points points = bus.points();
+		CHECK(std::count(points.begin(), points.end(), BusLane::at(120000, -3.0)) == 1);
+	}
+
+	SECTION("from a bus onto a track and back onto a parameter of the bus")
+	{
+		run(bus.client, "automation.copy", {{"start", 0}, {"end", 48000}, {"tracks", {bus.bus}}});
+		run(bus.client, "automation.paste", {{"start", 0}, {"end", 48000}, {"tracks", {bus.track}}});
+		REQUIRE(trackLanes().size() == 1);
+		CHECK(trackLanes().at(0).at("target") == preGain());
+		run(bus.client, "automation.delete", {{"tracks", {bus.bus}}});
+		run(bus.client, "automation.copy", {{"start", 0}, {"end", 48000}, {"tracks", {bus.track}}});
+		run(bus.client, "automation.paste",
+			{{"start", 0}, {"end", 48000}, {"targets", {{{"bus", bus.bus}, {"target", preGain()}}}}});
+		const Points points = bus.points();
+		CHECK(std::count(points.begin(), points.end(), BusLane::at(24000, -3.0)) == 1);
+		CHECK_THAT(reject(bus.client, "automation.paste",
+					   {{"start", 0}, {"end", 48000}, {"targets", {{{"target", preGain()}}}}}),
+			ContainsSubstring("either a track or a bus"));
+	}
+
+	SECTION("a bus leaves out what it doesn't have")
+	{
+		const ObjectId volume =
+			run(bus.client, "automationLane.add", {{"track", bus.track}, {"target", {{"type", "volume"}}}})
+				.at("lane")
+				.at("id")
+				.get<ObjectId>();
+		run(bus.client, "automationPoint.add",
+			{{"lane", volume}, {"points", {{{"position", 0}, {"value", -6.0}, {"shape", "linear"}}}}});
+		run(bus.client, "automation.copy", {{"start", 0}, {"end", 48000}, {"tracks", {bus.track}}});
+		CHECK(run(bus.client, "automation.paste", {{"start", 0}, {"end", 48000}, {"tracks", {bus.bus}}})
+				.at("lanes")
+				.empty());
+		CHECK(bus.lanes().size() == 1);
+	}
+}
+
+TEST_CASE("the range edits that act on every track take the automation of busses", "[unit]")
+{
+	BusLane bus({{0, 0.0}, {24000, -3.0}, {72000, -6.0}});
+
+	SECTION("Insert Silence and Delete Time move it")
+	{
+		run(bus.client, "range.insertSilence", {{"start", 48000}, {"end", 96000}});
+		Points points = bus.points();
+		CHECK(std::count(points.begin(), points.end(), BusLane::at(120000, -6.0)) == 1);
+		run(bus.client, "range.delete", {{"start", 48000}, {"end", 96000}, {"time", true}});
+		points = bus.points();
+		CHECK(std::count(points.begin(), points.end(), BusLane::at(72000, -6.0)) == 1);
+	}
+
+	SECTION("only with the bus among the tracks")
+	{
+		run(bus.client, "range.insertSilence", {{"start", 48000}, {"end", 96000}, {"tracks", {bus.track}}});
+		CHECK(bus.points() == Points{BusLane::at(0, 0.0), BusLane::at(24000, -3.0), BusLane::at(72000, -6.0)});
+		run(bus.client, "range.insertSilence", {{"start", 48000}, {"end", 96000}, {"tracks", {bus.bus}}});
+		const Points points = bus.points();
+		CHECK(std::count(points.begin(), points.end(), BusLane::at(120000, -6.0)) == 1);
+	}
+
+	SECTION("Copy and Paste, Paste Time, and moving the range")
+	{
+		CHECK(run(bus.client, "range.copy", {{"start", 0}, {"end", 48000}}).at("lanes") == 1);
+		run(bus.client, "range.paste", {{"position", 96000}, {"time", true}});
+		Points points = bus.points();
+		CHECK(std::count(points.begin(), points.end(), BusLane::at(120000, -3.0)) == 1);
+		run(bus.client, "history.undo");
+		// Onto other tracks: the bus keeps its own.
+		run(bus.client, "range.paste", {{"position", 96000}, {"track", bus.track}});
+		points = bus.points();
+		CHECK(std::count(points.begin(), points.end(), BusLane::at(120000, -3.0)) == 1);
+		run(bus.client, "history.undo");
+		const bool copy = GENERATE(false, true);
+		run(bus.client, "range.move",
+			{{"start", 12000}, {"end", 48000}, {"tracks", {bus.track, bus.bus}}, {"position", 108000}, {"copy", copy}});
+		points = bus.points();
+		CHECK(std::count(points.begin(), points.end(), BusLane::at(120000, -3.0)) == 1);
+		CHECK(std::count(points.begin(), points.end(), BusLane::at(24000, -3.0)) == (copy ? 1 : 0));
+	}
+
+	SECTION("Flatten Chain repeats it with the sections")
+	{
+		const int64_t end = gnubase::test::ticks(48000);
+		const Json event = run(bus.client, "arranger.add", {{"position", 0}, {"end", end}}).at("event").at("id");
+		run(bus.client, "arranger.setChain", {{"steps", {{{"event", event}, {"repeats", 2}}}}});
+		run(bus.client, "arranger.flatten");
+		const Points points = bus.points();
+		CHECK(std::count(points.begin(), points.end(), BusLane::at(24000, -3.0)) == 1);
+		CHECK(std::count(points.begin(), points.end(), BusLane::at(72000, -3.0)) == 1);
+	}
+}
+
+TEST_CASE("a bus's row has a height in the track layout, saved with the project", "[unit]")
+{
+	Output output;
+	run(output.client, "trackLayout.set", {{"heights", {{{"track", output.bus}, {"height", 80.0}}}}});
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "layout.dawproject").u8string();
+	run(output.client, "project.save", {{"path", path}});
+	run(output.client, "project.new");
+	run(output.client, "project.load", {{"path", path}});
+	const Json heights = run(output.client, "trackLayout.get").at("heights");
+	REQUIRE(heights.size() == 1);
+	CHECK(heights.at(0).at("track") == output.bus);
+	CHECK(heights.at(0).at("height") == 80.0);
+}

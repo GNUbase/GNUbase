@@ -15,6 +15,7 @@
 #include "engine/time/timecode.h"
 #include "plugin/events.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -2634,6 +2635,12 @@ namespace gnubase::engine
 	inline ObjectId automationOwner(const AutomationLane& lane)
 	{
 		return lane.track != 0 ? lane.track : lane.bus;
+	}
+
+	// Whether an id is an input or output bus's.
+	inline bool isBus(const Project& project, ObjectId id)
+	{
+		return std::any_of(project.busses.begin(), project.busses.end(), [id](const Bus& bus) { return bus.id == id; });
 	}
 
 	// The time base of a lane's points: its track's, and musical on a bus.
