@@ -214,6 +214,7 @@ function mixdown.queueAction(document, action, conflicts)
 	st.busy = false
 	if not ok then message(document, result); return end
 	if action == "Export" then document:Close(); return end
+	mixdown.stopAsking(document)
 	-- A fresh bounded read also includes concurrent changes from other clients.
 	st.entries = gnubase.mixdown.queueGet().entries
 	if not same(st.entries, result.entries) then st.selected = nil
@@ -251,6 +252,7 @@ function mixdown.loadQueue(document, project, channels)
 			local entries = gnubase.mixdown.queueGet().entries
 			if same(st.entries, entries) then return end
 			st.entries, st.selected, st.base = entries, nil, nil
+			mixdown.stopAsking(document)
 			showQueue(document)
 		elseif event.name == "mixdown.formatPresetsChanged" then mixdown.refreshFormatPresets(document)
 		elseif event.name == "mixdown.namingSchemesChanged" then mixdown.refreshSchemes(document)

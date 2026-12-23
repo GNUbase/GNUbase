@@ -1464,7 +1464,8 @@ namespace gnubase::engine
 		{
 			prepared->snapshot = renderSnapshot(snapshot, objects);
 		}
-		prepared->project = project;
+		for (const char* key : {"busses", "tracks", "channels", "slots"}) // what nameOf and slotName read
+			prepared->project[key] = project.at(key);
 		prepared->settings = m_settings.values();
 		prepared->parameters = request;
 		std::set<std::string> paths;
@@ -1542,6 +1543,8 @@ namespace gnubase::engine
 					request["channels"].push_back(bus.id);
 		const auto channels = request.value("channels", std::vector<ObjectId>());
 		require(!channels.empty(), "there is no main mix; give channels");
+		require(std::set<ObjectId>(channels.begin(), channels.end()).size() == channels.size(),
+			"channels names a channel twice");
 		const std::string processing = settings.value("processing", std::string("insertsAndStrip"));
 		if (processing == "dry")
 			request["point"] = "source";
@@ -1552,8 +1555,9 @@ namespace gnubase::engine
 		const std::vector<ExportRange> ranges = exportRanges(settings, project);
 		std::vector<std::string> stems =
 			exportStems(format.naming, project, settings.at("name").get<std::string>(), channels, ranges);
-		// The files of several renders don't replace each other: a name they share gets a number.
-		if (format.overwrite)
+		// The files of several renders don't replace each other: a name they share gets a number. With unique, each
+		// file takes a free name as it is made.
+		if (settings.value("conflicts", std::string("unique")) != "unique")
 		{
 			std::set<std::string> taken;
 			for (std::string& stem : stems)
@@ -1568,7 +1572,7 @@ namespace gnubase::engine
 		auto stem = stems.cbegin();
 		for (const ExportRange& range : ranges)
 		{
-			MixdownRender render{request, std::nullopt, Json::object()};
+			MixdownRender render{request, Json::object()};
 			if (range.kind != ExportRange::Kind::Positions)
 			{
 				render.request["start"] = range.start;
@@ -1576,20 +1580,20 @@ namespace gnubase::engine
 				render.range[range.kind == ExportRange::Kind::CycleMarker ? "cycleMarker" : "arrangerChain"] = range.id;
 			}
 			if (range.kind == ExportRange::Kind::ArrangerChain)
-				playChain(render.project.emplace(project), range.id);
+				render.chain = range.id;
 			Json exports = Json::array();
 			for (const ObjectId channel : channels)
 			{
 				exports.push_back({{"channel", channel}, {"stem", *stem++}});
 				if (!complete)
 					continue;
-				// The output bus, with the channel alone playing into it: a render of its own for each channel. Each
-				// compiles the project on the command thread before the job starts, which many channels times many
-				// ranges would make slow: compile once per channel then.
-				MixdownRender alone = render;
+				// The output bus, with the channel alone playing into it: a render of its own for each channel.
+				require(mixdownFormat(snapshot, channel, "output") != ChannelFormat::None, "channel has no audio");
 				const ObjectId bus = signalPathBus(document, channel);
 				require(bus != 0, nameOf(project, channel).value_or("") + " plays into no output bus");
-				alone.project = completeSignalPath(alone.project.value_or(project), channel, masterFx);
+				MixdownRender alone = render;
+				alone.alone = channel;
+				alone.masterFx = masterFx;
 				alone.request["channels"] = Json::array({bus});
 				alone.request["exports"] = Json::array({exports.back()});
 				renders.push_back(std::move(alone));
@@ -1647,10 +1651,30 @@ namespace gnubase::engine
 			batch || renders.size() == 1 ? batch : std::make_shared<MixdownFiles>();
 		std::vector<std::pair<Jobs::Work, Json>> work;
 		work.reserve(renders.size());
+		// Each render's project is made here, one at a time: mixdownWork keeps only what it compiles of it.
+		// ponytail: on the command thread before the job starts, which many channels times many ranges make slow.
+		std::optional<Json> chained; // the project playing the chain
+		std::optional<Project> document;
+		ObjectId chain = 0;
 		for (const MixdownRender& render : renders)
-			work.emplace_back(
-				mixdownWork(render.request, render.project.value_or(project), render.project.has_value(), files),
-				render.range);
+		{
+			if (render.chain != chain)
+			{
+				chain = render.chain;
+				playChain(chained.emplace(project), chain);
+				document.reset();
+			}
+			const Json& played = chained ? *chained : project;
+			if (render.alone == 0)
+			{
+				work.emplace_back(mixdownWork(render.request, played, chained.has_value(), files), render.range);
+				continue;
+			}
+			if (!document)
+				document = projectFromJson(played);
+			const Json alone = toJson(completeSignalPath(*document, render.alone, render.masterFx));
+			work.emplace_back(mixdownWork(render.request, alone, true, files), render.range);
+		}
 		return [work = std::move(work), files, own = files != batch](JobContext& job)
 		{
 			try
@@ -1795,7 +1819,8 @@ namespace gnubase::engine
 			{"mixdown.conflicts", 1,
 				"The files that exist already where an export would write its files (reference manual p. 1482, Always "
 				"Ask), as absolute paths: of settings, mixdown.export's parameters, whatever their conflicts say, or "
-				"without settings, of the saved export queue's entries whose conflicts are ask. Ask the user what to "
+				"without settings, of the saved export queue's entries whose conflicts are ask. These are the files "
+				"that overwrite would replace, each once. Ask the user what to "
 				"do with them, then export with the conflicts unique or overwrite. Changes nothing.",
 				{{"type", "object"}, {"additionalProperties", false},
 					{"properties", {{"settings", mixdownParameters()}}}},
@@ -1818,9 +1843,13 @@ namespace gnubase::engine
 							exports.push_back(entry.at("settings"));
 				}
 				Json files = Json::array();
-				for (const Json& settings : exports)
+				for (Json& settings : exports)
+				{
+					settings["conflicts"] = "overwrite"; // the names that overwriting would write
 					for (std::string& file : takenFiles(mixdownRenders(settings, project)))
-						files.push_back(std::move(file));
+						if (std::find(files.begin(), files.end(), file) == files.end()) // several jobs' file
+							files.push_back(std::move(file));
+				}
 				return Json{{"files", std::move(files)}};
 			});
 		engine.registerCommand(
@@ -1832,9 +1861,10 @@ namespace gnubase::engine
 				"empty ones: name, freeText (with its text), channelNumber (the position of the bus among the "
 				"busses or of the track among those with a channel, from 1), channelType (the track's type, or bus), "
 				"channelName, projectName, cycleMarkerName and cycleMarkerId (its number) of the exported cycle "
-				"marker, and counter, which counts the channels of each range from counterStart (default 1) padded "
-				"with zeros to digits (default 1). With cycleMarkers, as in mixdown.export, the names are of every "
-				"channel in the first marker, then in the next. With channelMode split, mixdown.export gives all "
+				"marker, and counter, which counts the channels from counterStart (default 1), running on through the "
+				"ranges, padded with zeros to digits (default 1). With cycleMarkers or arrangerChains, as in "
+				"mixdown.export, the names are of every channel in the first range, then in the next. With channelMode "
+				"split, mixdown.export gives all "
 				"files of a channel its name and counter and adds the speaker's suffix (-L). Changes nothing.",
 				[]
 				{
@@ -1842,8 +1872,9 @@ namespace gnubase::engine
 						"required": ["name", "channels", "namingScheme"],
 						"properties": {"name": {"type": "string", "minLength": 1},
 						"channels": {"type": "array", "items": {"type": "integer"}}}})");
-					schema["properties"]["cycleMarkers"] = mixdownParameters().at("properties").at("cycleMarkers");
-					schema["properties"]["namingScheme"] = mixdownParameters().at("properties").at("namingScheme");
+					const Json exportProperties = mixdownParameters().at("properties");
+					for (const char* key : {"cycleMarkers", "arrangerChains", "namingScheme"})
+						schema["properties"][key] = exportProperties.at(key);
 					return schema;
 				}(),
 				Json::parse(R"({"type": "object", "required": ["names"], "properties": {"names": {"type": "array",

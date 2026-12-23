@@ -127,10 +127,16 @@
 	overflow-y: auto;
 }
 
+#export-mixdown-dialog #mixdown-question,
 #export-mixdown-dialog #mixdown-ask-overwrite,
 #export-mixdown-dialog #mixdown-ask-unique
 {
 	display: none;
+}
+
+#export-mixdown-dialog.asking #mixdown-question
+{
+	display: block;
 }
 
 #export-mixdown-dialog.asking #mixdown-ask-overwrite,

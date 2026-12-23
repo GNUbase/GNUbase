@@ -365,6 +365,7 @@
 			<button id="mixdown-open-folder" onclick="ExportMixdown.openFolder(document)"
 				data-i18n="mixdown.openFolder"/>
 		</div>
+		<div class="row" id="mixdown-question"></div>
 		<div class="row">
 			<div id="mixdown-message"></div>
 			<button id="mixdown-ask-overwrite" onclick="ExportMixdown.answerConflicts(document, 'overwrite')"

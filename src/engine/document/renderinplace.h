@@ -14,9 +14,10 @@ namespace gnubase::engine
 	bool lockedByFreeze(const Project& project, const Channel& channel);
 
 	// The complete signal path of a channel (reference manual pp. 1472-1473, 1484): the output bus that its output ends
-	// in, through groups and child busses, or 0 (an output bus is its own), and toJson's project with the channel
-	// soloed alone, so that the bus plays only what the channel plays into it. Without masterFx the top-level output
-	// busses have no settings of their own: 0 dB, no EQ, no strip and no automation.
+	// in, through groups and child busses, or 0 (an output bus is its own), and the project with the channel soloed
+	// alone, so that the bus plays only what the channel plays into it: channels that play into the channel, as send
+	// or side-chain sources do, are heard through it alone. Without masterFx the top-level output busses have no
+	// settings of their own: 0 dB, no EQ, no strip and no automation.
 	ObjectId signalPathBus(const Project& project, ObjectId channel);
-	Json completeSignalPath(Json project, ObjectId channel, bool masterFx);
+	Project completeSignalPath(Project project, ObjectId channel, bool masterFx);
 }
