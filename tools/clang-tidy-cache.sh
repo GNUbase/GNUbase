@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-3.0-or-later
 # Runs clang-tidy on a file unless it passed before on exactly the same input, so that CI checks only what changed.
-# CMake puts it in front of clang-tidy when GNUBASE_CLANG_TIDY_CACHE names a folder (CMakeLists.txt):
+# tools/clang-tidy-shard.sh puts it in front of clang-tidy, and so does CMake when GNUBASE_CLANG_TIDY_CACHE names a
+# folder (CMakeLists.txt):
 #   tools/clang-tidy-cache.sh <folder> <clang-tidy> [option...] <file> -- <compile command>
 # The key is a hash of the command line, clang-tidy's version, the configuration it uses for the file, and the file
 # with the full text of everything it includes, as clang's -frewrite-includes writes it: comments (NOLINT), macro
