@@ -548,6 +548,8 @@ TEST_CASE("processing one event of a shared clip asks for New Version, Continue 
 	CAPTURE(answer);
 	f.display.select({f.event});
 	f.menu("audio.processReverse");
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#audio-process.asking").empty(); }));
+	CHECK_THAT(f.text("#audio-process-question"), ContainsSubstring("for this event"));
 	f.answer(answer);
 	f.waitClosed();
 
@@ -580,7 +582,11 @@ TEST_CASE("New Version gives each selected event of a shared clip its own, and l
 	f.run("audio.processGain");
 	REQUIRE(f.app.waitUntil([&] { return !f.elements("#audio-process-gain").empty(); }));
 	CHECK(f.elements("#audio-process.asking").empty());
+	CHECK(f.elements("#audio-process-gain").at(0).at("visible") == true);
 	f.click("#audio-process-ok");
+	// OK has read the settings, so they can't be changed while the dialog asks.
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#audio-process.asking").empty(); }));
+	CHECK(f.elements("#audio-process-gain").at(0).at("visible") == false);
 	f.answer("new-version");
 	f.waitClosed();
 	const uint64_t first = f.clipOf(f.event);
@@ -597,6 +603,29 @@ TEST_CASE("New Version gives each selected event of a shared clip its own, and l
 	f.run("audio.removeProcessing");
 	REQUIRE(f.app.waitUntil([&] { return f.processes(first) == 0 && f.processes(other) == 0; }));
 	f.waitClosed();
+}
+
+TEST_CASE("the question about a shared clip names that clip, not the first one selected", "[ui]")
+{
+	Fixture f;
+	const uint64_t other = f.addClip("other");
+	const uint64_t selected = f.addEvent(other, 48000, 0, 2000);
+	const uint64_t copy = f.addEvent(other, 96000, 0, 2000);
+	f.display.select({f.event, selected});
+	f.run("audio.processGain");
+	REQUIRE(f.app.waitUntil([&] { return f.text("#audio-process-clip") == "take (1 of 2)"; }));
+	f.click("#audio-process-ok");
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#audio-process.asking").empty(); }));
+	CHECK(f.text("#audio-process-clip") == "other (2 of 2)");
+	CHECK_THAT(f.text("#audio-process-question"), ContainsSubstring("for the selected events"));
+	f.answer("new-version");
+	f.waitClosed();
+	CHECK(f.clipOf(f.event) == f.clip);
+	CHECK(f.processes(f.clip) == 1);
+	CHECK(f.clipOf(selected) != other);
+	CHECK(f.processes(f.clipOf(selected)) == 1);
+	CHECK(f.clipOf(copy) == other);
+	CHECK(f.processes(other) == 0);
 }
 
 TEST_CASE("Remove Processing for one event of a shared clip leaves the other copies processed", "[ui]")

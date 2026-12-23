@@ -21,8 +21,9 @@ the source after the processing was made permanent, unless a clip still uses the
 #2831).
 
 All events that play the clip hear its processing, shared copies included, unless one event gets a new version of the
-clip (below). Locked events or parts and frozen tracks refuse it when their audio would change. Processes keep the clip's
-length, so events, regions, hitpoints, fades and warp stay where they are.
+clip (below). Locked events or parts and frozen tracks that play the clip refuse it; for a new version only the event's
+own lock, part and track count. Processes keep the clip's length, so events, regions, hitpoints, fades and warp stay
+where they are.
 
 | Command | What it does | Reference |
 |---|---|---|
@@ -44,7 +45,8 @@ With an event, `sharedCopies` says what happens to the other users of the clip (
 - `newVersion` gives the event a new version of the clip with the changed processes, in the same undo step. The new clip
   has regions and processes with IDs of its own and is the job result's `clip`; the other users keep the old one and
   its audio, bit for bit. Only the event's own lock, part and track can refuse it. In a shared copy of an audio part,
-  the event's counterparts in the other copies get the new version too, as those parts stay alike.
+  the event's counterparts in the other copies get the new version too, as those parts stay alike, also in a locked
+  part or on a frozen track.
 - `all` processes the clip for all its users, as with `clip`.
 
 Without `sharedCopies` the command fails with "choose sharedCopies: newVersion or all" while another event (those of
@@ -84,8 +86,9 @@ plays. Sections of a clip that overlap, as those of shared copies do, are proces
 When something outside the selection uses a selected event's clip too (another event, a sampler track or a drum pad, by
 `pool.get`'s `used`), the dialog asks before it processes anything (#2870, pp. 387-388, 575): New Version gives each
 selected event of such a clip a version of its own (`sharedCopies` `newVersion`), Continue processes the clip for all its
-users, Cancel changes nothing. One answer counts for all selected events, and Remove Processing asks the same way. Clips
-selected in the pool are processed for all their users without a question.
+users, Cancel changes nothing. While it asks, the dialog names the first such clip and hides the settings. One answer
+counts for all selected events, and Remove Processing asks the same way. Clips selected in the pool are processed for
+all their users without a question.
 
 | UI command | What it does |
 |---|---|

@@ -728,10 +728,13 @@ namespace gnubase::engine
 			"as a cancellable job; the source file is never written. Returns a job; its result has clip, media (the "
 			"file the clip plays now) and processes. One undo step. Give the clip, whose shared copies are processed "
 			"together, or an audio event that plays it. With an event, sharedCopies is required when another event, "
-			"sampler track or drum pad uses the clip (reference manual pp. 387-388, 575): newVersion gives only this "
+			"sampler track or drum pad uses the clip (reference manual pp. 387-388, 575): newVersion gives this "
 			"event a new version of the clip with the processing, whose id is the result's clip and whose processes "
-			"have ids of their own; all processes the clip for all its users. Locked or frozen events that would "
-			"change refuse, and so does a change of the project while the job runs. Emits media.added and "
+			"have ids of their own; all processes the clip for all its users. In a shared copy of an audio part, the "
+			"event's counterparts in the other copies get the new version too. A locked event or part or a frozen "
+			"track refuses the processing when it plays the clip, or with newVersion only when it is the event's own: "
+			"counterparts change also in a locked part or on a frozen track. A change of the project while the job "
+			"runs makes it fail. Emits media.added and "
 			"clip.changed, or for a new version clip.added and audioEvent.changed. Not usable inside "
 			"history.transaction. ";
 		const Json sharedCopies = {{"type", "string"}, {"enum", {"newVersion", "all"}}};

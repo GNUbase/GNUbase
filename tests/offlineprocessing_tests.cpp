@@ -928,7 +928,9 @@ TEST_CASE(
 	Fixture f(ramp());
 	const int64_t outside = f.share();
 	const Json part = f.call("event.toPart", {{"events", {f.event}}}).at("events").at(0);
-	f.call("event.copy", {{"events", {part}}, {"delta", 192000}, {"shared", true}});
+	const Json copy =
+		f.call("event.copy", {{"events", {part}}, {"delta", 192000}, {"shared", true}}).at("events").at(0);
+	f.call("event.set", {{"events", {copy}}, {"lock", true}}); // only the event's own part can refuse
 	Json parameters = {{"event", f.event}, {"type", "reverse"}, {"sharedCopies", "newVersion"}};
 	f.run("clip.addProcess", parameters);
 	const int64_t version = f.clipOf(f.event);
@@ -937,4 +939,8 @@ TEST_CASE(
 	REQUIRE(events.size() == 3);
 	for (const Json& event : events)
 		CHECK(event.at("clip") == (event.at("id") == outside ? f.clip : version));
+	const Json parts = f.call("project.get").at("audioParts");
+	REQUIRE(parts.size() == 2);
+	for (const Json& each : parts)
+		CHECK(each.at("lock") == (each.at("id") == copy));
 }

@@ -43,7 +43,8 @@
 			display: flex;
 		}
 
-		#audio-process-question, #audio-process-new-version, #audio-process-continue, .asking #audio-process-ok
+		#audio-process-question, #audio-process-new-version, #audio-process-continue, .asking #audio-process-ok,
+		.asking #audio-process-fields
 		{
 			display: none;
 		}
@@ -253,10 +254,11 @@
 			return true
 		end
 
-		local function show(document)
-			local section = dialog.sections[dialog.index]
+		-- Names the clip of the section at index.
+		local function show(document, index)
+			local section = dialog.sections[index]
 			element(document, "clip").inner_rml = '<span data-i18n-user="">' .. escape(section.name) .. "</span>" ..
-				(#dialog.sections > 1 and " " .. escape(dialog.indexText[dialog.index]) or "")
+				(#dialog.sections > 1 and " " .. escape(dialog.indexText[index]) or "")
 		end
 
 		-- Processes the section at index, and then the next one.
@@ -285,7 +287,7 @@
 			else
 				parameters.clip = section.clip
 			end
-			show(document)
+			show(document, dialog.index)
 			dialog.job.start(command, parameters, function(ok, failure)
 				if ok then
 					proceed()
@@ -298,8 +300,12 @@
 
 		-- Starts, or asks for New Version or Continue first when something else uses one of the clips.
 		local function start(document)
-			for _, section in ipairs(dialog.sections) do
+			for index, section in ipairs(dialog.sections) do
 				if dialog.shared[section.clip] then
+					show(document, index)
+					if #dialog.sources > 1 then
+						element(document, "question").inner_rml = escape(text("audioProcess.sharedCopiesQuestion"))
+					end
 					element(document, "message").inner_rml = ""
 					document:GetElementById("audio-process"):SetClass("asking", true)
 					return
@@ -361,7 +367,7 @@
 				end
 				dialog.form = stereo and dialog.form or {}
 			end
-			show(document)
+			show(document, dialog.index)
 			if #dialog.form == 0 then
 				dialog.ok(document)
 				return
