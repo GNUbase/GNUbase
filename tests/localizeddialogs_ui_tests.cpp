@@ -556,6 +556,18 @@ TEST_CASE("the project file and pool dialogs have no untranslated text in pseudo
 	run(app, "pool.cleanup");
 	auditAndCancel(app, "cleanup");
 
+	// Delete in the pool, for a clip that an event plays.
+	const Json file = app.call("project.get").at("media")[0].at("id");
+	const Json clip = app.call("clip.add", {{"media", file}}).at("clip").at("id");
+	const Json track = app.call("track.add", {{"type", "audio"}}).at("track").at("id");
+	app.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}});
+	run(app, "window.pool");
+	const std::string row = "#pool listitem[value=c" + std::to_string(clip.get<uint64_t>()) + "]";
+	REQUIRE(app.waitUntil([&] { return app.ui().dom(std::nullopt, row, 0).at("elements").size() == 1; }));
+	click(app, app.main().id(), row + " span.used");
+	app.ui().key(std::nullopt, "Delete");
+	auditAndCancel(app, "remove-clips");
+
 	// What a project whose GNUbase data is damaged lost.
 	const fs::path damaged = dir.path() / "Damaged.dawproject";
 	app.call("project.save", {{"path", damaged.u8string()}});

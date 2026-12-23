@@ -262,7 +262,10 @@ namespace gnubase::app
 			{"locate.nudgeCursorLeft", "Moves the project cursor left by a grid step.", nullptr},
 			{"locate.nudgeCursorRight", "Moves the project cursor right by a grid step.", nullptr},
 			// Editing parts and events (docs/features/parts-and-events.md); Backspace deletes too.
-			{"edit.delete", "Deletes the selection range, or without one the selected events.", "Delete"},
+			{"edit.delete",
+				"Deletes the selection range, or without one the selected events; in the pool, its selected clips and "
+				"folders.",
+				"Delete"},
 			{"edit.mute", "Mutes the selected events.", "Shift+M"},
 			{"edit.unmute", "Unmutes the selected events.", "Shift+U"},
 			{"edit.lock", "Locks the selected events.", "Mod+Shift+L"},
@@ -1835,6 +1838,11 @@ namespace gnubase::app
 	void AppUi::setupTrackKeys()
 	{
 		m_keys.bind({"Backspace", "edit.delete", engine::Json::object(), "project"});
+		// In the pool, also with the focus on its tab, Delete is for its clips (#2885): runProjectCommand gets the
+		// zone.
+		for (const char* zone : {"pool", "lower"})
+			for (const char* keys : {"Delete", "Backspace"})
+				m_keys.bind({keys, "edit.delete", engine::Json::object(), zone});
 		addAudioFunctions();
 		addAudioProcesses();
 		m_keys.bind({"Backspace", "sampleEditor.delete", engine::Json::object(), "sampleEditor"});
@@ -4813,6 +4821,13 @@ namespace gnubase::app
 			m_sampleEditor.editor->process(id.substr(5));
 			return;
 		}
+		// In the pool, Delete removes its selected clips and folders, never the project's events (#2885).
+		if (id == "edit.delete" && poolAudioTarget(window, zone))
+		{
+			if (const auto pool = m_pool.lock())
+				pool->removeSelected();
+			return;
+		}
 		// Delete removes the selected markers, tempo, time signature or arranger events, which the project
 		// window selects instead of events.
 		if (id == "edit.delete" && m_markerLines && m_markerLines->removeSelected())
@@ -4875,6 +4890,11 @@ namespace gnubase::app
 		{
 			const auto pool = m_pool.lock();
 			return pool && !pool->analysisClips().empty();
+		}
+		if (id == "edit.delete" && poolAudioTarget(window, zone))
+		{
+			const auto pool = m_pool.lock();
+			return pool && pool->canRemove();
 		}
 		if (window.id() == m_sampleEditor.window && m_sampleEditor.editor && ui::SampleEditor::isProcessCommand(id))
 			return m_sampleEditor.editor->canProcess();
@@ -5067,8 +5087,8 @@ namespace gnubase::app
 	{
 		if (const ui::Window* pool = m_docking.windowOf("pool"))
 			return pool->id() == window.id();
-		return window.id() == m_main.id() && zone != nullptr &&
-			zone->GetAttribute<Rml::String>("focuszone", "") == "lower" && m_docking.showing("pool");
+		const auto name = zone != nullptr ? zone->GetAttribute<Rml::String>("focuszone", "") : Rml::String();
+		return window.id() == m_main.id() && (name == "pool" || name == "lower") && m_docking.showing("pool");
 	}
 
 	bool AppUi::dragsToOtherWindow(const ui::Window& window)

@@ -1092,6 +1092,10 @@ namespace gnubase::ui
 						m_directSource.reset();
 						m_quickSource.reset();
 						m_pannerSource.reset();
+						m_selected.clear();
+						m_anchor = 0;
+						m_lockedLeft.clear(); // until requestView's answer brings the new project's
+						m_lockedRight.clear();
 						m_writing.clear();       // and the lanes its write passes ran on
 						m_pendingClicks.clear(); // the old project's channels' clicks, whose ids the new one's may have
 						showHistoryButtons(false, false);
