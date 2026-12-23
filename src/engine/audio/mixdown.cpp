@@ -689,8 +689,7 @@ namespace gnubase::engine
 				ExportRange range{ExportRange::Kind::ArrangerChain, id, chain->at("name").get<std::string>()};
 				time::Samples length = 0;
 				for (const Json& step : chain->at("steps"))
-					if (const Json* event =
-							find(project.at("arranger").at("events"), step.at("event").get<ObjectId>()))
+					if (const Json* event = find(project.at("arranger").at("events"), step.at("event").get<ObjectId>()))
 					{
 						const auto start = event->at("start").get<time::Samples>();
 						if (length == 0)
@@ -1323,8 +1322,7 @@ namespace gnubase::engine
 			size_t position = 0;
 			for (const ObjectId object : objects)
 			{
-				const ObjectId exported =
-					exports.empty() ? object : exports.at(position).at("channel").get<ObjectId>();
+				const ObjectId exported = exports.empty() ? object : exports.at(position).at("channel").get<ObjectId>();
 				const std::optional<std::string> found = nameOf(project, exported);
 				if (!found)
 					throw CommandError("there is no bus or channel " + std::to_string(exported));
@@ -1648,8 +1646,8 @@ namespace gnubase::engine
 		std::vector<std::pair<Jobs::Work, Json>> work;
 		work.reserve(renders.size());
 		for (const MixdownRender& render : renders)
-			work.emplace_back(mixdownWork(render.request, render.project.value_or(project), render.project.has_value(),
-								  files),
+			work.emplace_back(
+				mixdownWork(render.request, render.project.value_or(project), render.project.has_value(), files),
 				render.range);
 		return [work = std::move(work), files, own = files != batch](JobContext& job)
 		{
@@ -1659,8 +1657,9 @@ namespace gnubase::engine
 				for (size_t i = 0; i < work.size(); ++i)
 				{
 					SerialProgress progress(job, i, work.size(),
-						work.size() == 1 ? ""
-										 : "Render " + std::to_string(i + 1) + "/" + std::to_string(work.size()) + ": ");
+						work.size() == 1
+							? ""
+							: "Render " + std::to_string(i + 1) + "/" + std::to_string(work.size()) + ": ");
 					const Json rendered = work[i].first(progress);
 					for (Json file : rendered.at("files"))
 					{
@@ -1753,8 +1752,10 @@ namespace gnubase::engine
 				"cycleMarkers (ids of cycle markers) or arrangerChains (ids of arranger chains) export the ranges of "
 				"these instead of start to end, each channel into a file per range (reference manual pp. 1480-1481); "
 				"with several ranges the names end in the marker's or chain's name, and each file result has its "
-				"cycleMarker or arrangerChain. A chain plays its steps with their repeats in their order, without their "
-				"repeat modes. processing (reference manual p. 1484): insertsAndStrip (the default) is what each channel "
+				"cycleMarker or arrangerChain. A chain plays its steps with their repeats in their order, without "
+				"their "
+				"repeat modes. processing (reference manual p. 1484): insertsAndStrip (the default) is what each "
+				"channel "
 				"puts out; dry is source of point, before the plugin slots, EQ and panner, for channels only; "
 				"completeSignalPath is what the channel plays alone into its output bus, through its groups and "
 				"effect channels, before the bus's own settings, and completeSignalPathMasterFx after them. "
@@ -1788,16 +1789,17 @@ namespace gnubase::engine
 				{{"type", "object"}, {"properties", {{"job", Jobs::schema()}}}, {"required", {"job"}}}, false},
 			[this, &engine](CommandContext& context)
 			{
-				return engine.startJob(
-					"mixdown.export", exportWork(context.parameters(), context.call("project.get")));
+				return engine.startJob("mixdown.export", exportWork(context.parameters(), context.call("project.get")));
 			});
 		engine.registerCommand(
 			{"mixdown.conflicts", 1,
 				"The files that exist already where an export would write its files (reference manual p. 1482, Always "
 				"Ask), as absolute paths: of settings, mixdown.export's parameters, whatever their conflicts say, or "
-				"without settings, of the saved export queue's entries whose conflicts are ask. Ask the user what to do "
+				"without settings, of the saved export queue's entries whose conflicts are ask. Ask the user what to "
+				"do "
 				"with them, then export with the conflicts unique or overwrite. Changes nothing.",
-				{{"type", "object"}, {"additionalProperties", false}, {"properties", {{"settings", mixdownParameters()}}}},
+				{{"type", "object"}, {"additionalProperties", false},
+					{"properties", {{"settings", mixdownParameters()}}}},
 				Json::parse(R"({"type": "object", "required": ["files"], "properties": {"files": {"type": "array",
 					"items": {"type": "string"}}}})"),
 				true},
@@ -1828,9 +1830,12 @@ namespace gnubase::engine
 				"and namingScheme. namingScheme joins its attributes with the separator (default \" - \"), skipping "
 				"empty ones: name, freeText (with its text), channelNumber (the position of the bus among the "
 				"busses or of the track among those with a channel, from 1), channelType (the track's type, or bus), "
-				"channelName, projectName, cycleMarkerName and cycleMarkerId (its number) of the exported cycle marker, "
-				"and counter, which counts the channels of each range from counterStart (default 1) padded with zeros to "
-				"digits (default 1). With cycleMarkers, as in mixdown.export, the names are of every channel in the first "
+				"channelName, projectName, cycleMarkerName and cycleMarkerId (its number) of the exported cycle "
+				"marker, "
+				"and counter, which counts the channels of each range from counterStart (default 1) padded with zeros "
+				"to "
+				"digits (default 1). With cycleMarkers, as in mixdown.export, the names are of every channel in the "
+				"first "
 				"marker, then in the next. With channelMode split, mixdown.export gives all files of a channel "
 				"its name and counter and adds the speaker's suffix (-L). Changes nothing.",
 				[]

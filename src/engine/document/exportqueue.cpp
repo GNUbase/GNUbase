@@ -28,7 +28,7 @@ namespace gnubase::engine
 		Json settingsSchema()
 		{
 			Json schema = mixdownParameters();
-			schema["required"] = {"folder", "name", "channels", "start", "end"};
+			schema["required"] = {"folder", "name", "channels"}; // and start and end without other ranges
 			auto& properties = schema["properties"];
 			properties["folder"]["minLength"] = 1;
 			properties["channels"]["minItems"] = 1;
@@ -89,7 +89,18 @@ namespace gnubase::engine
 		Json checkedSettings(Json settings, double projectRate, const RenderSnapshot* snapshot)
 		{
 			require(validate(settings, settingsSchema()).empty(), "invalid export queue settings");
-			require(settings.at("end").get<int64_t>() > settings.at("start").get<int64_t>(), "export range is empty");
+			if (settings.contains("cycleMarkers") || settings.contains("arrangerChains"))
+			{
+				settings.erase("start");
+				settings.erase("end");
+			}
+			else
+			{
+				require(settings.contains("start") && settings.contains("end"),
+					"an export queue entry needs start and end, cycleMarkers or arrangerChains");
+				require(
+					settings.at("end").get<int64_t>() > settings.at("start").get<int64_t>(), "export range is empty");
+			}
 			const auto channels = settings.at("channels").get<std::vector<ObjectId>>();
 			require(std::set<ObjectId>(channels.begin(), channels.end()).size() == channels.size(),
 				"export channels names a channel twice");
@@ -192,7 +203,8 @@ namespace gnubase::engine
 										   ". add appends, update replaces, remove erases "
 										   "the zero-based index, clear empties the queue. settings uses "
 										   "mixdown.export parameters, with explicit "
-										   "channels, start and end. Defaults are captured now, including the output "
+										   "channels, and start and end unless it has cycleMarkers or arrangerChains. "
+										   "Defaults are captured now, including the output "
 										   "sample rate. Checks settings "
 										   "and audio targets without requiring a device or writing files. Changes "
 										   "mark the project modified and "

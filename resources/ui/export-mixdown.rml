@@ -186,10 +186,17 @@
 			end
 		end
 
-		-- Export: mixdown.export with what the dialog shows; optionally keep the settings for another export.
-		function mixdown.export(document)
+		-- Export: mixdown.export with what the dialog shows; optionally keep the settings for another export. conflicts
+		-- answers Always Ask.
+		function mixdown.export(document, conflicts)
 			local parameters, problem = mixdown.parameters(document)
 			local result
+			if not problem and parameters.conflicts == "ask" and not conflicts then
+				mixdown.askConflicts(document, {settings = parameters},
+					function(answer) mixdown.export(document, answer) end)
+				return
+			end
+			parameters.conflicts = conflicts or parameters.conflicts
 			if not problem then
 				local ok
 				ok, result = pcall(gnubase.mixdown.export, parameters)
@@ -206,6 +213,7 @@
 	<script src="export-format.lua"/>
 	<script src="export-general.lua"/>
 	<script src="export-naming.lua"/>
+	<script src="export-range.lua"/>
 </head>
 <body data-i18n-help="help.dialog.exportMixdown" onload="ExportMixdown.load(document)" onunload="ExportMixdown.closeQueue(document)"
 	onchange="ExportMixdown.changed(document, event)"
@@ -220,8 +228,21 @@
 					onchange="ExportMixdown.filterChannels(document)"/>
 				<div id="mixdown-channels"></div>
 				<div id="mixdown-missing-channels"></div>
+				<div class="field"><span class="label" data-i18n="mixdown.effects"/><select id="mixdown-processing">
+					<option value="insertsAndStrip" selected data-i18n="mixdown.insertsAndStrip"/>
+					<option value="dry" data-i18n="mixdown.dry"/>
+					<option value="completeSignalPath" data-i18n="mixdown.completeSignalPath"/>
+					<option value="completeSignalPathMasterFx" data-i18n="mixdown.completeSignalPathMasterFx"/>
+				</select></div>
 			</div>
 			<div class="column">
+				<div class="field"><span class="label" data-i18n="mixdown.range"/><select id="mixdown-range">
+					<option value="locators" selected data-i18n="mixdown.locators"/>
+					<option value="cycleMarkers" data-i18n="mixdown.cycleMarkers"/>
+					<option value="arrangerChains" data-i18n="mixdown.arrangerChains"/>
+				</select></div>
+				<div id="mixdown-cycleMarkers"></div>
+				<div id="mixdown-arrangerChains"></div>
 				<button id="mixdown-use-locators" onclick="ExportMixdown.useLocators(document)"
 					data-i18n="mixdown.useLocators"/>
 				<div id="mixdown-settings"></div>
@@ -242,6 +263,7 @@
 				<button id="mixdown-preset-remove" onclick="ExportMixdown.removeFormatPreset(document)"
 					data-i18n="mixdown.removePreset"/></div>
 			<div class="field"><span class="label" data-i18n="mixdown.nameConflicts"/><select id="mixdown-conflicts">
+				<option value="ask" data-i18n="mixdown.alwaysAsk"/>
 				<option value="unique" selected data-i18n="mixdown.uniqueFileNames"/>
 				<option value="overwrite" data-i18n="mixdown.overwriteExisting"/>
 			</select></div>
@@ -313,6 +335,8 @@
 					<option value="channelName" data-i18n="mixdown.attributeChannelName"/>
 					<option value="projectName" data-i18n="mixdown.attributeProjectName"/>
 					<option value="counter" data-i18n="mixdown.attributeCounter"/>
+					<option value="cycleMarkerName" data-i18n="mixdown.attributeCycleMarkerName"/>
+					<option value="cycleMarkerId" data-i18n="mixdown.attributeCycleMarkerId"/>
 				</select>
 				<button id="mixdown-scheme-add" onclick="ExportMixdown.schemeAdd(document)"
 					data-i18n="mixdown.addAttribute"/></div>
@@ -343,6 +367,10 @@
 		</div>
 		<div class="row">
 			<div id="mixdown-message"></div>
+			<button id="mixdown-ask-overwrite" onclick="ExportMixdown.answerConflicts(document, 'overwrite')"
+				data-i18n="mixdown.overwrite"/>
+			<button id="mixdown-ask-unique" onclick="ExportMixdown.answerConflicts(document, 'unique')"
+				data-i18n="mixdown.createUniqueNames"/>
 			<button id="mixdown-cancel" result="cancel" data-i18n="common.cancel"/>
 			<button id="mixdown-export" class="primary" onclick="ExportMixdown.export(document)"
 				data-i18n="mixdown.exportAudio"/>
