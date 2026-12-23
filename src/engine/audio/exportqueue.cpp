@@ -106,36 +106,6 @@ namespace gnubase::engine
 		m_files.clear();
 	}
 
-	namespace
-	{
-		class QueueProgress : public JobContext
-		{
-		public:
-			QueueProgress(JobContext& parent, size_t index, size_t count, const std::string& name)
-				: m_parent(parent), m_index(index), m_count(count),
-				  m_prefix("Job " + std::to_string(index + 1) + "/" + std::to_string(count) + " (" +
-					  std::to_string(count - index - 1) + " remaining) - " + name + ": ")
-			{
-			}
-			bool cancelled() const override { return m_parent.cancelled(); }
-			void progress(double fraction, const std::string& detail) override
-			{
-				m_parent.progress(
-					(static_cast<double>(m_index) + fraction) / static_cast<double>(m_count), m_prefix + detail);
-			}
-			Json command(std::string name, Json parameters) override
-			{
-				return m_parent.command(std::move(name), std::move(parameters));
-			}
-
-		private:
-			JobContext& m_parent;
-			size_t m_index;
-			size_t m_count;
-			std::string m_prefix;
-		};
-	}
-
 	void AudioEngine::registerQueueCommands(Engine& engine)
 	{
 		engine.registerCommand(
@@ -149,8 +119,12 @@ namespace gnubase::engine
 				"with zero-based starting indices and mixdown.export file results. Cancellation or failure cleans "
 				"the whole queue's staging and unique reservations without clearing the saved definitions. Existing "
 				"overwrite files stay until final publication, which completes without further cancellation checks. "
-				"No changes to musical undo, project revision, live graph or transport. An empty queue is refused.",
-				CommandInfo{}.parameters,
+				"No changes to musical undo, project revision, live graph or transport. An empty queue is refused, and so "
+				"is one with entries whose conflicts are ask if a file of theirs exists already, unless conflicts says "
+				"what to do with them (see mixdown.conflicts): unique adds a number to a name that is taken, overwrite "
+				"replaces the file.",
+				Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {"conflicts":
+					{"type": "string", "enum": ["unique", "overwrite"]}}})"),
 				{{"type", "object"}, {"properties", {{"job", Jobs::schema()}}}, {"required", {"job"}}}, false},
 			[this, &engine](CommandContext& context)
 			{
@@ -174,7 +148,9 @@ namespace gnubase::engine
 						settings[key] = std::llround(position);
 					}
 					names.push_back(settings.at("name").get<std::string>());
-					work.push_back(mixdownWork(settings, project, false, files));
+					if (settings.at("conflicts") == "ask")
+						settings["conflicts"] = context.parameters().value("conflicts", std::string("ask"));
+					work.push_back(exportWork(settings, project, files));
 				}
 				return engine.startJob("mixdown.queueExport",
 					[work = std::move(work), names = std::move(names), files](JobContext& job)
@@ -185,7 +161,9 @@ namespace gnubase::engine
 							for (size_t i = 0; i < work.size(); ++i)
 							{
 								job.checkCancelled();
-								QueueProgress progress(job, i, work.size(), names[i]);
+								SerialProgress progress(job, i, work.size(),
+									"Job " + std::to_string(i + 1) + "/" + std::to_string(work.size()) + " (" +
+										std::to_string(work.size() - i - 1) + " remaining) - " + names[i] + ": ");
 								progress.progress(0.0, "Starting");
 								Json result = work[i](progress);
 								results.push_back({{"index", i}, {"files", std::move(result.at("files"))}});

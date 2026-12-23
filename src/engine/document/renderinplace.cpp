@@ -384,6 +384,43 @@ namespace gnubase::engine
 		return output != project.channels.end() && frozen(output->second.track);
 	}
 
+	ObjectId signalPathBus(const Project& project, ObjectId channel)
+	{
+		return project.channels.count(channel) == 0 ? channel : signalPath(project, channel).bus;
+	}
+
+	Json completeSignalPath(Json project, ObjectId channel, bool masterFx)
+	{
+		Json& channels = project.at("channels");
+		// An output bus plays what it plays, with the solos there are.
+		if (std::any_of(channels.begin(), channels.end(),
+				[channel](const Json& candidate) { return candidate.at("id") == channel; }))
+		{
+			for (Json& candidate : channels)
+			{
+				candidate["solo"] = candidate.at("id") == channel;
+				candidate["soloDefeat"] = false;
+			}
+			for (Json& track : project.at("tracks")) // soloed folders
+				track["solo"] = false;
+		}
+		if (masterFx)
+			return project;
+		std::set<ObjectId> plain;
+		for (Json& bus : project.at("busses"))
+			if (bus.at("parent") == 0 && bus.at("direction") == "output")
+			{
+				plain.insert(bus.at("id").get<ObjectId>());
+				bus["volume"] = 0.0;
+				bus.update(toJson(ChannelSections{}));
+			}
+		Json& lanes = project.at("automation");
+		lanes.erase(std::remove_if(lanes.begin(), lanes.end(),
+						[&plain](const Json& lane) { return plain.count(lane.value("bus", ObjectId{0})) != 0; }),
+			lanes.end());
+		return project;
+	}
+
 	struct ProjectModel::TrackRender
 	{
 		Json parameters;
@@ -1164,28 +1201,13 @@ namespace gnubase::engine
 				// The complete signal path renders the output bus with the track soloed alone, so that its groups and
 				// effect channels play only what it plays into them; without + Master FX at 0 dB, before the bus's
 				// settings (pp. 1472-1473).
-				Json whole;
-				if (complete)
-				{
-					whole = toJson(project);
-					if (mode != "completeSignalPathMasterFx")
-						for (Json& bus : whole.at("busses"))
-							if (bus.at("parent") == 0)
-								bus["volume"] = 0.0;
-				}
+				const Json whole = complete ? toJson(project) : Json();
 				for (size_t i = 0; i < tracks.size(); ++i)
 				{
 					const Track& track = project.trackById.at(tracks[i]);
 					std::optional<Json> alone;
 					if (complete)
-					{
-						alone = whole;
-						for (Json& channel : alone->at("channels"))
-						{
-							channel["solo"] = channel.at("id") == track.channel;
-							channel["soloDefeat"] = false;
-						}
-					}
+						alone = completeSignalPath(whole, track.channel, mode == "completeSignalPathMasterFx");
 					for (const auto& group : groups[i])
 					{
 						render->tracks.push_back(track.id);

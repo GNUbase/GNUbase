@@ -51,7 +51,9 @@ namespace gnubase::engine
 
 		void checkChannels(const Json& settings, const RenderSnapshot& snapshot)
 		{
-			const auto point = settings.at("point").get<std::string>();
+			const std::string processing = settings.value("processing", std::string());
+			const auto point = processing == "dry" ? std::string("source") : settings.at("point").get<std::string>();
+			const bool complete = processing.rfind("completeSignalPath", 0) == 0; // the format is the output bus's
 			for (const Json& value : settings.at("channels"))
 			{
 				const auto id = value.get<ObjectId>();
@@ -75,7 +77,7 @@ namespace gnubase::engine
 						format = panned;
 				}
 				require(channelCount(format) > 0, "channel has no audio");
-				if (settings.at("channelMode") == "leftRight")
+				if (settings.at("channelMode") == "leftRight" && !complete)
 				{
 					const auto& layout = speakers(format);
 					require(layout.size() >= 2 && layout[0] == Speaker::L && layout[1] == Speaker::R,

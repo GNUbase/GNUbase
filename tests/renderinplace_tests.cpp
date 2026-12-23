@@ -2057,7 +2057,8 @@ TEST_CASE("the complete signal path renders the groups and effect returns, + Mas
 	"[integration]")
 {
 	// Reference manual pp. 1472-1473, 1475-1476: the complete signal path holds the track's group and effect channels,
-	// as the main bus hears them from the track alone; + Master FX also the main bus's settings, its fader.
+	// as the main bus hears them from the track alone; + Master FX also the main bus's settings, its
+	// fader and pre gain here.
 	Session project;
 	const Session::Track mono = project.addTrack("Mono", 1);
 	const Session::Track other = project.addTrack("Other");
@@ -2077,15 +2078,15 @@ TEST_CASE("the complete signal path renders the groups and effect returns, + Mas
 		if (each.at("mainMix") == true)
 			bus = each.at("id").get<ObjectId>();
 	REQUIRE(bus != 0);
-	run(project.client, "bus.set", {{"bus", bus}, {"volume", -4.0}});
+	run(project.client, "bus.set", {{"bus", bus}, {"volume", -4.0}, {"pre", {{"gain", 3.0}}}});
 
 	// What the main bus plays of Mono alone, after its fader and before it.
 	run(project.client, "channel.set", {{"channel", other.channel}, {"mute", true}});
 	run(project.client, "audio.render", {{"frames", 4096}}); // the mute glides there
 	const std::vector<float> master = project.mainMix();
-	run(project.client, "bus.set", {{"bus", bus}, {"volume", 0.0}});
+	run(project.client, "bus.set", {{"bus", bus}, {"volume", 0.0}, {"pre", {{"gain", 0.0}}}});
 	const std::vector<float> unity = project.mainMix();
-	run(project.client, "bus.set", {{"bus", bus}, {"volume", -4.0}});
+	run(project.client, "bus.set", {{"bus", bus}, {"volume", -4.0}, {"pre", {{"gain", 3.0}}}});
 	run(project.client, "channel.set", {{"channel", other.channel}, {"mute", false}});
 	REQUIRE(firstDifference(master, unity) >= 0);
 	// The render solos Mono: Other, which the solo silences, is left out of it, and its plugin isn't made.
