@@ -23,6 +23,15 @@ it up in `app::AppUi`.
   them, in the order they were bound, for menus (#54) and tooltips; `run` runs a command as a key would, for a menu
   item. `enableWhen(command, enabled)` says when a command can run and `canRun` asks, so that the main menu disables
   its items ([main-menu.md](main-menu.md)); keys run their commands either way.
+- **Tooltips.** The tooltip of a control that runs a command shows the keys bound to it at the end of the label, in
+  parentheses as `ui::keyName` writes them and as menu items show them, with all keys separated by ", ", e.g.
+  "Object Selection (1)" or "Snap On/Off (J)"; a command without a key ends in the exclamation mark of the reference
+  manual (p. 1554), e.g. "Comp!". The element's `title` attribute stays its label from the string table: the tooltip
+  adds the suffix as it shows and updates while shown when the user's key commands or macros change
+  (`KeyCommands::tooltipText`). Controls whose command the UI knows are the transport bar and panel commands and
+  their editable positions, tempo and signature, the project window's tools, nudge, snap, auto-scroll, zone toggles and
+  other command buttons, the track controls Edit In-Place and Activate Tempo Track, and the editor toolbars' nudge,
+  snap, transpose and quantize buttons whose clicks run a key command (not the list editor's own nudges).
 - **Writing keys.** `ui::parseKeys` reads `Space`, `Mod+Z`, `Shift+Alt+F5` or `Ctrl+Num+`, in any case: letters,
   digits, F1 to F24, the named keys (Enter, Escape, Tab, Backspace, Delete, Insert, Home, End, PageUp, PageDown, the
   arrows Up, Down, Left, Right, Space), the punctuation keys `. , - +`, `Alt` on its own (with Alt held, as the
@@ -160,15 +169,16 @@ The key editor's element is the focus zone `keyEditor` ([key-editor.md](key-edit
 the lower zone and the in-place editors: a command bound there acts on the editor whose zone it was pressed in. A
 command bound everywhere that asks which editor, such as `edit.quantize` and the MIDI functions, gets the `keyEditor`
 zone and looks past it (`AppUi::quantizeTarget`) to the zone around it: the editor window's, the lower zone or the
-in-place editor's. While the key editor has the focus, Edit > Cut, Copy and Paste act on its selected notes as Edit >
-Mute and Unmute do; the note and controller lane context menus show their items' keys in `.menu-keys` elements.
+in-place editor's. While the key editor has the focus, Edit > Cut and Copy act on its selected notes as Edit > Mute
+and Unmute do, and Edit > Paste inserts its lane clipboard at the project cursor; the note context menu shows its
+items' keys in `.menu-keys` elements.
 
 | Keys | Command | Reference |
 |---|---|---|
 | Up, Down | `keyEditor.transposeUp`, `keyEditor.transposeDown` | Transpose by a semitone (p. 1214) |
 | Shift+Up, Shift+Down | `keyEditor.transposeOctaveUp`, `keyEditor.transposeOctaveDown` | Transpose by an octave |
 | Delete, Backspace | `keyEditor.delete` | Delete |
-| Mod+X, Mod+C, Mod+V | `keyEditor.cut`, `keyEditor.copy`, `keyEditor.paste` | Cut, Copy, Paste the selected notes: Cut and Copy put them on the lane clipboard, Paste inserts them at the project cursor, each one undo step (pp. 1133, 1156, 1189, [key-editor.md](key-editor.md), #2850) |
+| Mod+X, Mod+C, Mod+V | `keyEditor.cut`, `keyEditor.copy`, `keyEditor.paste` | Cut, Copy, Paste the selected notes: Cut and Copy put them on the lane clipboard, Paste inserts them at the project cursor; Cut and Paste are one undo step each (pp. 1133, 1156, 1189, [key-editor.md](key-editor.md), #2850) |
 | Right, Left | `keyEditor.stepRight`, `keyEditor.stepLeft` | Step input: the step input cursor a step on or back, or the held chord a step longer or shorter; with step input off the next or previous event (`edit.selectNext`, `edit.selectPrevious`) (p. 1220) |
 | Shift+M, Shift+U | `edit.mute`, `edit.unmute` | Mute, Unmute: the selected notes, dimmed, the notes of several parts in one undo step (pp. 1139, 1243, [key-editor.md](key-editor.md)) |
 
@@ -206,8 +216,10 @@ Space (`tests/transportbar_tests.cpp`).
 import whose `format` or `version` has the wrong type), and the dialog below: its confirmations before Remove Key
 Command and Defaults, Clear All also clearing the assignments of commands the dialog doesn't list, renaming a macro by
 double-clicking it and pressing Return, File > Export > Key Command Assignments, the messages of an export or import
-that fails, a confirmation's Cancel and Escape leaving no question behind for the next one, and the tool modifiers
-asking before one action takes another's keys, from Assign and from the list.
+that fails, a confirmation's Cancel and Escape leaving no question behind for the next one, the tool modifiers
+asking before one action takes another's keys, from Assign and from the list, and tooltips showing a control
+command's keys as menus do, all of them or the exclamation mark when it has none, also after the user's key commands
+change.
 
 ## The user's key commands and macros
 
@@ -292,5 +304,5 @@ the `name` the platform shows (none for a modifier on its own).
   Delete, and Import... and Export... (the file dialogs; Export applies first). Choosing a preset puts its key commands
   and macros into the dialog, for Apply or OK.
 
-Not yet: keys in tooltips; a frame around the focused zone. While the on-screen keyboard shows, it takes most keys
+Not yet: a frame around the focused zone. While the on-screen keyboard shows, it takes most keys
 ([onscreen-keyboard.md](onscreen-keyboard.md)).

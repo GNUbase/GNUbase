@@ -426,6 +426,8 @@ TEST_CASE(
 			for (int i = 0; i < section->GetNumChildren(); ++i)
 			{
 				Rml::Element* control = section->GetChild(i);
+				if (!control->IsVisible(true)) // the punch position fields while locked to the locators
+					continue;
 				INFO(control->GetId());
 				const Rml::Vector2f middle(control->GetAbsoluteLeft() + (control->GetOffsetWidth() / 2.0F),
 					control->GetAbsoluteTop() + (control->GetOffsetHeight() / 2.0F));
@@ -819,6 +821,7 @@ TEST_CASE("each fit of the transport panel saves the window layout once", "[ui]"
 	checkPanelFits(app, 0.5F);
 	REQUIRE(app.waitUntil([&app]
 		{ return app.call("settings.get", {{"key", "ui.layout"}}).at("value") == app.appUi().docking().layout(); }));
+	app.shell().step(std::chrono::milliseconds(0)); // hands on the event of that save before counting the next
 	int saves = 0;
 	const ui::Subscription counting = app.appUi().binding().on("settings.changed",
 		[&saves](const engine::Event& event)
@@ -838,13 +841,16 @@ TEST_CASE("each fit of the transport panel saves the window layout once", "[ui]"
 		return false;
 	};
 	wideProject(app);
+	// A save arrives asynchronously, as the settings change it sends, so wait for each fit's save instead of counting
+	// whatever arrives in a fixed time.
 	REQUIRE(app.waitUntil(
 		[&]
 		{
 			count();
-			return fits > 0;
+			return fits > 0 && saves >= fits;
 		}));
-	app.waitUntil(count, std::chrono::seconds(1)); // counts the fits that follow the first
+	app.waitUntil([&] { return count() || saves > fits; }, std::chrono::milliseconds(300)); // a second save or fit
+	REQUIRE(app.waitUntil([&] { return count() || saves >= fits; }));
 	CHECK(saves == fits);
 }
 
@@ -901,8 +907,9 @@ namespace
 		test::FakeUi ui{{{1, "Monitor", {0, 0, 1920, 1080}, {0, 0, 1920, 1040}, 1.0F}}};
 		ui::WindowId main = ui.shell.open({}).id();
 		ui::EngineBinding binding{engine, [this] { ui.shell.wake(); }};
-		ui::Docking docking{
-			engine, binding, ui.shell, std::filesystem::path(GNUBASE_RESOURCES_DIR) / "ui" / "panel-window.rml"};
+		ui::StringTable strings{std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json"};
+		ui::Docking docking{engine, binding, ui.shell, strings,
+			std::filesystem::path(GNUBASE_RESOURCES_DIR) / "ui" / "panel-window.rml"};
 		ui::TransportPanelFit fit{ui.shell, docking};
 		ui::Window* panel = nullptr;
 		Rml::Element* second = nullptr;

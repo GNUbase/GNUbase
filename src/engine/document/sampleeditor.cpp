@@ -406,6 +406,7 @@ namespace gnubase::engine
 				});
 			project.media[media.id] = media;
 			context.emit("media.added", {{"media", toJson(media)}});
+			project.replacedMedia.insert(clip.media);
 			clip.media = media.id;
 			if (parameters.at("operation") != "draw")
 				processWarp(clip.warp, range, media.length);
@@ -647,6 +648,8 @@ namespace gnubase::engine
 					}
 					if (!copy)
 					{
+						require(clip.processes.empty(),
+							"the clip has offline processing: make it permanent first (clip.makeProcessingPermanent)");
 						size_t copies = 0;
 						forEveryAudioEvent(
 							project, [&](const AudioEvent& each) { copies += each.clip == clip.id ? 1 : 0; });

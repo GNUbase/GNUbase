@@ -73,6 +73,17 @@ namespace gnubase::engine
 				text.begin() + 1, text.end(), [](char c) { return std::isxdigit(static_cast<unsigned char>(c)) != 0; });
 	}
 
+	std::set<ObjectId> Project::supersededMedia() const
+	{
+		std::set<ObjectId> superseded = replacedMedia;
+		for (const auto& [id, clip] : clips)
+		{
+			superseded.erase(clip.media);
+			superseded.erase(clip.sourceMedia);
+		}
+		return superseded;
+	}
+
 	std::vector<ObjectId> Project::trackOrder() const
 	{
 		std::vector<ObjectId> order;
@@ -96,10 +107,12 @@ namespace gnubase::engine
 
 	void renumber(Project& project, MidiPart& part)
 	{
+		std::map<ObjectId, ObjectId> noteIds;
 		std::map<ObjectId, Note> notes;
 		for (auto& [id, note] : part.notes)
 		{
 			note.id = project.newId();
+			noteIds[id] = note.id;
 			notes[note.id] = note;
 		}
 		part.notes = std::move(notes);
@@ -107,6 +120,14 @@ namespace gnubase::engine
 		for (auto& [id, controller] : part.controllers)
 		{
 			controller.id = project.newId();
+			if (controller.quantizeOrigin)
+			{
+				const auto found = noteIds.find(controller.quantizeOrigin->note);
+				if (found != noteIds.end())
+					controller.quantizeOrigin->note = found->second;
+				else
+					controller.quantizeOrigin.reset();
+			}
 			controllers[controller.id] = std::move(controller);
 		}
 		part.controllers = std::move(controllers);

@@ -70,10 +70,19 @@ namespace gnubase::engine
 		bool cycle = false;      // cycle playback between the locators, or skips them if the right comes first
 		StartMode startMode = StartMode::Cursor;
 		bool returnToStart = false; // on stop the cursor goes back to where playback started
-		bool punchIn = false;       // reaching the left locator while playing starts recording
-		bool punchOut = false;      // reaching the right locator while recording ends it; playback goes on
+		// Lock Punch Points to Locators (reference manual p. 319): punch in and out use the locators; off, they use
+		// punchInPosition and punchOutPosition.
+		bool lockPunchToLocators = true;
+		time::Samples punchInPosition = 0;  // the punch in position while unlocked
+		time::Samples punchOutPosition = 0; // the punch out position while unlocked
+		bool punchIn = false;               // reaching the punch in position while playing starts recording
+		bool punchOut = false;              // reaching the punch out position while recording ends it; playback goes on
 		bool stopAfterPunchOut =
 			false; // ... unless this is set (audio.stopAfterPunchOut): then playback stops, after the post-roll
+
+		// The punch points recording uses: the locators while locked, the punch positions while unlocked.
+		time::Samples punchInPoint() const { return lockPunchToLocators ? left : punchInPosition; }
+		time::Samples punchOutPoint() const { return lockPunchToLocators ? right : punchOutPosition; }
 		bool preRoll = false; // playback starts preRollAmount before the cursor
 		time::Samples preRollAmount = 0;
 		bool postRoll = false; // playback stops postRollAmount after an automatic punch out
@@ -98,9 +107,10 @@ namespace gnubase::engine
 	// With the right locator after the left one that loops the range; with it before, it skips the range. Playback
 	// from the right locator or after it plays on.
 	//
-	// Punching in and out at the locators (reference manual pp. 318-319, 336-338) happens on the audio thread at the
-	// exact sample, and so does stopping after an automatic punch out, at the right locator plus the post-roll: the
-	// rest of that block is silent. The command thread takes such changes over with sync().
+	// Punching in and out at the punch points (reference manual pp. 318-319, 336-338) happens on the audio thread at
+	// the exact sample, and so does stopping after an automatic punch out, at the punch out point plus the post-roll:
+	// the rest of that block is silent. The command thread takes such changes over with sync(). The punch points are
+	// the locators while lockPunchToLocators is on, and punchInPosition and punchOutPosition while it is off.
 	//
 	// Arranger mode (#167): with a plan that plays, playback follows the active chain instead of the cycle, jumping
 	// at the exact sample where a step's event ends (arrangerNext), and stops there after a step that pauses.
@@ -117,9 +127,10 @@ namespace gnubase::engine
 		// With stopAt at or after 0, playback stops at that position, at its exact sample.
 		bool play(time::Samples from = -1, time::Samples stopAt = -1);
 		bool stop(); // ends recording or a count-in; returns to the start if returnToStart is set
-		// While playing: punches in, or with punchIn before the left locator lets the punch in start recording there;
-		// off punches out. Stopped, on starts playback as play does and recording where play would start without the
-		// pre-roll, or at the left locator with punchIn if that comes later; off does nothing. With a count-in (#101),
+		// While playing: punches in, or with punchIn before the punch in position lets the punch in start recording
+		// there; off punches out. Stopped, on starts playback as play does and recording where play would start
+		// without the pre-roll, or at the punch in position with punchIn if that comes later; off does nothing. With a
+		// count-in (#101),
 		// recording from stop counts in first, and playback starts at the exact sample where it ends. While it counts
 		// in, on with a count-in starts it again (after a locate or a new pre-roll), on without one changes nothing,
 		// and off ends it as stop does.
@@ -151,7 +162,7 @@ namespace gnubase::engine
 		// While counting in, playing is true, and recording is whether recording starts where playback starts.
 		bool recording() const { return m_requestedRecording; }
 		bool countingIn() const { return m_requestedCountingIn; }
-		// Whether a recording waits for where it starts: the end of the pre-roll, or the punch in at the left locator.
+		// Whether a recording waits for where it starts: the end of the pre-roll, or the punch in.
 		bool recordWaits() const { return m_requestedRecordWaits; }
 		// Command thread: whether recording runs, not counting in, as sync() would take it over: also after a punch
 		// in that the audio thread made on its own since the last sync.
@@ -162,8 +173,8 @@ namespace gnubase::engine
 		// Command thread: where the last playback started, without the pre-roll (0 before any).
 		time::Samples playbackStart() const { return m_playbackStart; }
 		// Where recording from stop starts, for playback that starts at start before the pre-roll and at from with
-		// it: at start, or the left locator with punch in if that comes later. In a cycle that would jump back before
-		// reaching that, at from, or with punch in at from or the left locator, whichever comes later; in one that
+		// it: at start, or the punch in position with punch in if that comes later. In a cycle that would jump back
+		// before reaching that, at from, or with punch in at from or that position, whichever comes later; in one that
 		// skips the range it lies in, at the left locator, where playback lands. A locate while recording waits uses
 		// it too, with start and from where the locate goes.
 		static time::Samples recordStart(const TransportSettings& settings, time::Samples start, time::Samples from);
@@ -211,6 +222,11 @@ namespace gnubase::engine
 		// Audio thread, before advance: external sync (#197) plays from position at the block's first frame, also while
 		// playing (a locate), or stops with a negative one. The command thread takes it over with sync().
 		void chase(time::Samples position) noexcept;
+		// The same, in arranger mode: playback goes on in that chain state, found in the plan of that generation, not
+		// in the step whose event holds the position first.
+		void chase(time::Samples position, const ArrangerState& state, uint64_t generation) noexcept;
+		// Audio thread, before advance: where arranger playback is in plan as advance finds it.
+		ArrangerState arrangerNow(const ArrangerPlan& plan) const noexcept;
 		// Audio thread: whether the next block plays, and where it starts, as of the requests applied so far.
 		bool playingNow() const noexcept { return m_playing; }
 		time::Samples positionNow() const noexcept { return m_position; }
@@ -274,6 +290,7 @@ namespace gnubase::engine
 		time::Samples m_start = 0;     // where playback started or was last located to
 		bool m_inPreRoll = false;      // the pre-roll plays: the position hasn't reached m_start yet
 		time::Samples m_recordAt = -1; // a recording from stop, or one that waits for the punch in, starts here
+		bool m_punchedOut = false;     // an automatic punch out ended recording; a stop or record off clears it
 		time::Samples m_stopAt = -1;   // after an automatic punch out or a play to a position: where playback stops
 		bool m_stopAtPostRoll = false; // m_stopAt is the post-roll's: setting stopAfterPunchOut off clears it
 		time::Samples m_lapAt = -1;    // where the cycle jumped to, for the next segment to start a lap there
@@ -313,6 +330,10 @@ namespace gnubase::engine
 		// indices walk, so a reader never pairs the state with another plan (arrangerAndGeneration()).
 		rt::SeqLockPair<int64_t, int64_t> m_arrangerShared;
 	};
+
+	// PlayedPositions::recorderAt between a cycle's automatic punch out and the punch in that follows: not recorded,
+	// but the recording goes on.
+	inline constexpr time::Samples g_punchedOut = -2;
 
 	// The cycle lap and the playback pass that a device frame played in (PlayedPositions::lapAt).
 	struct PlayedLap
@@ -357,6 +378,8 @@ namespace gnubase::engine
 		time::Samples at(int64_t frame) const noexcept;
 		// Audio thread: the same, but -1 also if the transport didn't record then.
 		time::Samples recordedAt(int64_t frame) const noexcept;
+		// Audio thread: the same, but g_punchedOut between a cycle's automatic punch out and the next punch in.
+		time::Samples recorderAt(int64_t frame) const noexcept;
 		// Audio thread: the cycle lap (TransportSegment::cycleLaps) and the playback pass that the device frame played
 		// in, with the locators the lap jumped between, or the current ones if the frame isn't kept.
 		PlayedLap lapAt(int64_t frame) const noexcept;
@@ -367,7 +390,7 @@ namespace gnubase::engine
 
 	private:
 		std::vector<time::Samples> m_positions; // a ring, by device frame
-		std::vector<uint8_t> m_recording;       // the same ring: 1 where the transport recorded
+		std::vector<uint8_t> m_recording;       // the same ring: 1 where it recorded, 2 where it had punched out
 		std::vector<PlayedLap> m_laps;          // the same ring: the lap and pass of the frame
 		PlayedLap m_lap;                        // the current ones; lap continues the transport's count
 		Stops m_stops;

@@ -54,12 +54,13 @@ namespace gnubase::engine
 
 	time::Samples Transport::recordStart(const TransportSettings& settings, time::Samples start, time::Samples from)
 	{
-		const time::Samples at = settings.punchIn ? std::max(start, settings.left) : start;
+		const time::Samples punchIn = settings.punchInPoint();
+		const time::Samples at = settings.punchIn ? std::max(start, punchIn) : start;
 		// A cycle that the pre-roll starts in jumps back before it reaches a record start after it: from there, or
 		// from the punch in.
 		const bool cycles = settings.cycle && settings.left < settings.right;
 		if (cycles && from < settings.right && at >= settings.right)
-			return settings.punchIn ? std::max(from, settings.left) : from;
+			return settings.punchIn ? std::max(from, punchIn) : from;
 		// One that skips the range from the right to the left locator jumps over a record start in it: at the left.
 		const bool skips = settings.cycle && settings.right < settings.left;
 		if (skips && from < settings.right && at >= settings.right && at < settings.left)
@@ -154,7 +155,7 @@ namespace gnubase::engine
 			m_requestedRecordWaits = false;
 			return true;
 		}
-		bool now = !m_requested.punchIn || position() >= m_requested.left; // while playing
+		bool now = !m_requested.punchIn || position() >= m_requested.punchInPoint(); // while playing
 		const bool fromStop = !m_requestedPlaying || m_requestedCountingIn;
 		if (fromStop)
 		{
@@ -186,6 +187,14 @@ namespace gnubase::engine
 		TransportSettings clamped = settings;
 		clamped.left = std::clamp<time::Samples>(clamped.left, 0, g_maxPosition);
 		clamped.right = std::clamp<time::Samples>(clamped.right, 0, g_maxPosition);
+		clamped.punchInPosition = std::clamp<time::Samples>(clamped.punchInPosition, 0, g_maxPosition);
+		clamped.punchOutPosition = std::clamp<time::Samples>(clamped.punchOutPosition, 0, g_maxPosition);
+		if (clamped.lockPunchToLocators)
+		{
+			// Locked, the punch points are the locators, also when the lock is released later.
+			clamped.punchInPosition = clamped.left;
+			clamped.punchOutPosition = clamped.right;
+		}
 		if (!send({Request::Type::Set, 0, clamped, 0}))
 			return false;
 		m_requested = clamped;
@@ -277,6 +286,26 @@ namespace gnubase::engine
 		m_recordAt = -1;
 	}
 
+	void Transport::chase(time::Samples position, const ArrangerState& state, uint64_t generation) noexcept
+	{
+		chase(position);
+		if (position < 0)
+			return;
+		m_arranger = state;
+		m_arranger.entering = false;
+		m_stateGeneration = generation;
+	}
+
+	ArrangerState Transport::arrangerNow(const ArrangerPlan& plan) const noexcept
+	{
+		// As advance finds it: a start or locate enters the chain at its position, a new plan finds its steps again.
+		if (m_arranger.entering)
+			return arrangerEnter(plan, arrangerRemapped(plan, m_arranger), m_start);
+		if (plan.generation != m_planGeneration)
+			return arrangerEnter(plan, arrangerRemapped(plan, m_arranger), m_inPreRoll ? m_start : m_position);
+		return m_arranger;
+	}
+
 	void Transport::apply(const Request& request) noexcept
 	{
 		switch (request.type)
@@ -297,6 +326,7 @@ namespace gnubase::engine
 			m_recordAt = -1;
 			m_stopAt = -1;
 			m_stopAtPostRoll = false;
+			m_punchedOut = false; // a playback that starts again in this block is a new one
 			if (m_settings.returnToStart)
 				m_position = m_start;
 			return;
@@ -345,6 +375,7 @@ namespace gnubase::engine
 				m_recording = false;
 				m_recordAt = -1;
 				m_countingIn = false;
+				m_punchedOut = false;
 				return;
 			}
 			m_stopAt = -1; // recording again during the post-roll
@@ -373,16 +404,17 @@ namespace gnubase::engine
 				startRecording();
 				return;
 			}
-			// With punch in before the left locator, the punch in starts recording; it waits there as from stop, so
-			// that it moves along with a locate (#588).
-			if (!m_settings.punchIn || m_position >= m_settings.left)
+			// With punch in before the punch in position, the punch in starts recording; it waits there as from stop,
+			// so that it moves along with a locate (#588).
+			if (!m_settings.punchIn || m_position >= m_settings.punchInPoint())
 			{
 				m_recording = true;
 				m_recordAt = -1; // started by hand during the pre-roll: no second start later
 			}
 			else
 			{
-				m_recordAt = m_settings.left;
+				// Where playback gets to it: in a cycle that skips it, at the left locator.
+				m_recordAt = recordStart(m_settings, m_position, m_position);
 			}
 			return;
 		}
@@ -502,8 +534,9 @@ namespace gnubase::engine
 		const bool punchesOut = m_settings.punchOut && !m_settings.lockRecord; // Lock Record ignores it
 		while (offset < frames)
 		{
-			// Punching in where recording from stop starts or at the left locator.
-			if (!m_recording && (m_position == m_recordAt || (m_settings.punchIn && m_position == m_settings.left)))
+			// Punching in where recording from stop starts or at the punch in position.
+			if (!m_recording &&
+				(m_position == m_recordAt || (m_settings.punchIn && m_position == m_settings.punchInPoint())))
 			{
 				m_recording = true;
 				m_recordAt = -1;
@@ -560,26 +593,31 @@ namespace gnubase::engine
 			if (!m_recording && m_recordAt >= 0)
 				until(m_recordAt);
 			if (!m_recording && m_settings.punchIn)
-				until(m_settings.left);
+				until(m_settings.punchInPoint());
 			if (m_recording && punchesOut)
-				until(m_settings.right);
+				until(m_settings.punchOutPoint());
 			if (m_stopAt >= 0)
 				until(m_stopAt);
+			// After an automatic punch out in a cycle whose punch in comes around again.
+			const bool punchedOut = m_punchedOut && !m_recording && cycles && m_position < m_settings.right &&
+				m_settings.punchIn && m_settings.punchInPoint() >= m_settings.left &&
+				m_settings.punchInPoint() < m_settings.right;
 			m_segments[m_block.segmentCount++] = {offset, length, m_position, m_recording, m_position == m_lapAt,
 				m_laps.load(std::memory_order_relaxed), m_arrangerJumps.load(std::memory_order_relaxed), m_locate,
-				m_lapFrom, m_arrangerJumpFrom.load(std::memory_order_relaxed)};
+				m_lapFrom, m_arrangerJumpFrom.load(std::memory_order_relaxed), punchedOut};
 			m_lapAt = -1;
 			m_block.recording = m_block.recording || m_recording;
 			offset += length;
 			m_position += length;
 			if (m_inPreRoll && m_position >= m_start)
 				m_inPreRoll = false; // the pre-roll has reached where playback starts
-			if (m_recording && punchesOut && m_position == m_settings.right)
+			if (m_recording && punchesOut && m_position == m_settings.punchOutPoint())
 			{
 				m_recording = false;
+				m_punchedOut = true;
 				if (m_settings.stopAfterPunchOut && !loops)
 				{
-					m_stopAt = m_settings.right + (m_settings.postRoll ? m_settings.postRollAmount : 0);
+					m_stopAt = m_settings.punchOutPoint() + (m_settings.postRoll ? m_settings.postRollAmount : 0);
 					m_stopAtPostRoll = true;
 				}
 			}
@@ -660,7 +698,8 @@ namespace gnubase::engine
 			for (uint32_t i = 0; i < segment.frames; ++i)
 			{
 				m_positions[(start + segment.offset + i) % size] = segment.position + i;
-				m_recording[(start + segment.offset + i) % size] = segment.recording ? 1 : 0;
+				m_recording[(start + segment.offset + i) % size] =
+					static_cast<uint8_t>(segment.punchedOut ? 2 : static_cast<int>(segment.recording));
 				m_laps[(start + segment.offset + i) % size] = m_lap;
 			}
 		}
@@ -683,8 +722,19 @@ namespace gnubase::engine
 	time::Samples PlayedPositions::recordedAt(int64_t frame) const noexcept
 	{
 		const time::Samples position = at(frame);
-		return position >= 0 && m_recording[static_cast<size_t>(frame % static_cast<int64_t>(m_recording.size()))] != 0
+		return position >= 0 && m_recording[static_cast<size_t>(frame % static_cast<int64_t>(m_recording.size()))] == 1
 			? position
 			: -1;
+	}
+
+	time::Samples PlayedPositions::recorderAt(int64_t frame) const noexcept
+	{
+		const time::Samples position = at(frame);
+		if (position < 0)
+			return -1;
+		const uint8_t state = m_recording[static_cast<size_t>(frame % static_cast<int64_t>(m_recording.size()))];
+		if (state == 2)
+			return g_punchedOut;
+		return state == 1 ? position : -1;
 	}
 }

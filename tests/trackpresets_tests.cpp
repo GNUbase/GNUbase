@@ -19,6 +19,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <string>
@@ -270,6 +271,71 @@ TEST_CASE(
 	CHECK(channelOf(project, "Keys").at("midiVolume") == 90);
 	CHECK(channelOf(project, "Keys").at("midiChannel") == 5);
 	CHECK(sound(channelOf(project, "Other")) == sound(channelOf(project, "Vocals")));
+}
+
+TEST_CASE("track.renamePreset and track.removePreset change the user track preset library", "[unit]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Added vocals = add(client, {{"type", "audio"}, {"name", "Vocals"}});
+	const Added other = add(client, {{"type", "audio"}, {"name", "Other"}});
+	run(client, "channel.set", {{"channel", vocals.channel}, {"volume", -4.0}});
+	std::mutex mutex;
+	std::vector<std::string> announced;
+	const Listener listener(engine,
+		[&](const Event& event)
+		{
+			if (event.name != "track.presetsChanged")
+				return;
+			const std::scoped_lock lock(mutex);
+			announced.push_back(event.data.at("name").get<std::string>());
+		});
+	run(client, "track.savePreset", {{"tracks", {vocals.track}}, {"name", "Vox"}});
+	run(client, "track.savePreset", {{"tracks", {vocals.track}}, {"name", "Bass"}});
+	const fs::path folder = dir.path() / "settings" / "Track Presets";
+	const size_t steps = run(client, "history.get").at("steps").size();
+
+	CHECK(run(client, "track.renamePreset", {{"name", "Vox"}, {"newName", "Lead"}}).is_object());
+	CHECK(!fs::exists(folder / "Vox.dawproject"));
+	CHECK(fs::exists(folder / "Lead.dawproject"));
+	Json presets = run(client, "track.presets").at("presets");
+	REQUIRE(presets.size() == 2);
+	CHECK(presets[0].at("name") == "Bass");
+	CHECK(presets[1].at("name") == "Lead");
+	CHECK(run(client, "history.get").at("steps").size() == steps);
+
+	// The renamed preset loads.
+	run(client, "track.loadPreset", {{"tracks", {other.track}}, {"name", "Lead"}});
+	CHECK(channelOf(run(client, "project.get"), "Other").at("volume") == -4.0);
+	CHECK(run(client, "history.get").at("steps").size() == steps + 1);
+
+	CHECK_THAT(
+		reject(client, "track.renamePreset", {{"name", "Nothing"}, {"newName", "X"}}), ContainsSubstring("Nothing"));
+	CHECK_THAT(
+		reject(client, "track.renamePreset", {{"name", "Lead"}, {"newName", "Bass"}}), ContainsSubstring("Bass"));
+	CHECK_THAT(reject(client, "track.renamePreset", {{"name", "Lead"}, {"newName", "a/b"}}), ContainsSubstring("name"));
+	CHECK(fs::exists(folder / "Lead.dawproject"));
+	// Renaming to the same name changes nothing.
+	CHECK(run(client, "track.renamePreset", {{"name", "Lead"}, {"newName", "Lead"}}).is_object());
+	CHECK(fs::exists(folder / "Lead.dawproject"));
+	// A change of letter case only is a rename, also where the file system ignores case.
+	run(client, "track.renamePreset", {{"name", "Lead"}, {"newName", "lead"}});
+	presets = run(client, "track.presets").at("presets");
+	REQUIRE(presets.size() == 2);
+	CHECK(presets[1].at("name") == "lead");
+	run(client, "track.renamePreset", {{"name", "lead"}, {"newName", "Lead"}});
+
+	CHECK(run(client, "track.removePreset", {{"name", "Lead"}}).is_object());
+	CHECK(!fs::exists(folder / "Lead.dawproject"));
+	presets = run(client, "track.presets").at("presets");
+	REQUIRE(presets.size() == 1);
+	CHECK(presets[0].at("name") == "Bass");
+	CHECK_THAT(reject(client, "track.removePreset", {{"name", "Lead"}}), ContainsSubstring("Lead"));
+	CHECK_THAT(reject(client, "track.removePreset", {{"name", "a/b"}}), ContainsSubstring("name"));
+	CHECK(run(client, "history.get").at("steps").size() == steps + 1);
+	const std::scoped_lock lock(mutex);
+	CHECK(announced == std::vector<std::string>{"Vox", "Bass", "Lead", "lead", "Lead", "Lead"});
 }
 
 TEST_CASE("a MIDI track's preset keeps its channel or its patch, which loading it leaves as the track has it", "[unit]")
@@ -2220,6 +2286,58 @@ TEST_CASE("the track preset dialog saves, loads and adds track presets", "[ui]")
 	REQUIRE(app.waitUntil([&app] { return app.call("project.get").at("tracks").size() == 4; }));
 	CHECK(outline(app.call("project.get")) ==
 		std::vector<std::string>{"Vocals:audio", "Keys:midi", "Other:audio", "Keys:midi"});
+}
+
+TEST_CASE("the track preset dialog renames and removes user track presets", "[ui]")
+{
+	test::UiApp app{{1000, 700}};
+	app.appUi().showProject();
+	const Json vocals = app.call("track.add", {{"type", "audio"}, {"name", "Vocals"}});
+	select(app, {vocals.at("track").at("id").get<ObjectId>()});
+	app.call("track.savePreset", {{"tracks", {vocals.at("track").at("id")}}, {"name", "Vox"}});
+	app.call("track.savePreset", {{"tracks", {vocals.at("track").at("id")}}, {"name", "Bass"}});
+
+	app.keys().run("track.loadTrackPreset", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#track-preset-dialog"); }));
+	CHECK(options(app, "#preset-list") == std::vector<std::string>{"Bass", "Vox"});
+
+	// Rename the selected preset, Bass.
+	click(app, "#preset-rename");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#preset-rename-name"); }));
+	CHECK(app.ui().dom(std::nullopt, "#preset-rename-name", 0).at("elements")[0].at("value") == "Bass");
+	click(app, "#preset-rename-name");
+	app.ui().key(std::nullopt, "Mod+A");
+	app.ui().text(std::nullopt, "Renamed");
+	click(app, "#preset-rename-ok");
+	REQUIRE(
+		app.waitUntil([&app] { return options(app, "#preset-list") == std::vector<std::string>{"Renamed", "Vox"}; }));
+	CHECK(!shown(app, "#preset-rename-name"));
+	Json presets = app.call("track.presets").at("presets");
+	REQUIRE(presets.size() == 2);
+	CHECK(presets[0].at("name") == "Renamed");
+
+	// Renaming onto an existing preset is refused, showing the engine's message.
+	click(app, "#preset-rename");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#preset-rename-name"); }));
+	click(app, "#preset-rename-name");
+	app.ui().key(std::nullopt, "Mod+A");
+	app.ui().text(std::nullopt, "Vox");
+	click(app, "#preset-rename-ok");
+	const auto message = [&app]
+	{ return app.ui().dom(std::nullopt, "#preset-message", 0).at("elements")[0].at("text").get<std::string>(); };
+	REQUIRE(app.waitUntil([&message] { return message().find("Vox") != std::string::npos; }));
+	CHECK(shown(app, "#preset-rename-name"));
+	CHECK(options(app, "#preset-list") == std::vector<std::string>{"Renamed", "Vox"});
+	click(app, "#preset-rename-cancel");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#preset-rename-name"); }));
+
+	// Remove the selected preset, Renamed.
+	click(app, "#preset-remove");
+	REQUIRE(app.waitUntil([&app] { return options(app, "#preset-list") == std::vector<std::string>{"Vox"}; }));
+	presets = app.call("track.presets").at("presets");
+	REQUIRE(presets.size() == 1);
+	CHECK(presets[0].at("name") == "Vox");
+	click(app, "#track-preset-dialog button[result=cancel]");
 }
 
 TEST_CASE("track presets keep a MIDI send's effect but not its output to another track", "[unit]")

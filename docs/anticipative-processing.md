@@ -1,6 +1,6 @@
 # Anticipative processing
 
-Design note for #23. Status: decided, not implemented yet. It follows the reference manual, pp. 1587–1592.
+Design note for #23. Status: decided; step 1 of the implementation is in ([features/prefetch.md](features/prefetch.md)). It follows the reference manual, pp. 1587–1592.
 
 ## Goal
 
@@ -33,7 +33,7 @@ The graph (#15) gets a **live** flag per node. The command thread computes it wh
 Every connection from a prefetched node to a live node becomes a **prefetch link**, a single-producer, single-consumer ring:
 
 - An audio link holds the node's channels for *L + P* frames.
-- An event link holds timestamped events, with their offsets converted to stream frames.
+- An event link holds timestamped events, with their offsets converted to stream frames, and its own copy of the bytes of system exclusive messages ([features/prefetch.md](features/prefetch.md)).
 
 The live schedule reads a link like an input: it mixes the link's frames for the current device block, or slices its events into the block. An output bus that only prefetched nodes reach becomes a plain link: the live side copies it to the device.
 
@@ -41,7 +41,7 @@ Each processor belongs to exactly one schedule at a time. No processor is ever p
 
 ## Timing
 
-The prefetch side runs ahead by the **prefetch latency** *L*, a whole number of prefetch blocks. A setting chooses the level: low, normal or high, for example 2, 4 or 8 blocks of *P* = 512 frames at 48 kHz, scaled with the sample rate. Higher levels are more stable, but they add latency and use more memory, just like the reference's levels.
+The prefetch side runs ahead by the **prefetch latency** *L*, a whole number of prefetch blocks. A setting chooses the level: low, normal, high or extra (#1866), for example 2, 4, 8 or 16 blocks of *P* = 512 frames at 48 kHz, scaled with the sample rate. Higher levels are more stable, but they add latency and use more memory, just like the reference's levels.
 
 Both sides count **stream frames**, the frames the device has played since it started. Every link entry is stamped with the stream frame it is meant for. The prefetch side processes stream frames [*T + L*, *T + L + P*) while the device plays *T*.
 
@@ -106,7 +106,7 @@ The scheduler, not cooperation, makes the live path win. A prefetch task can tak
 
 ## Engine API
 
-- `audio.setDevice` / `audio.get`: `prefetch` (on or off) and `prefetchLevel` (low, normal or high). Turning it on or off rebuilds the graph and applies at the next stop.
+- `audio.setDevice` / `audio.get`: `prefetch` (on or off) and `prefetchLevel` (low, normal, high or extra). Turning it on or off rebuilds the graph and applies at the next stop.
 - `graph.get`: `live` per node, and the reason (input, monitored, record-enabled, plugin setting, editor open, automation writing, downstream).
 - Plugin slots: `prefetch` (true by default), with the plugin slot milestone.
 

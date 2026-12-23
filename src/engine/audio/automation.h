@@ -40,6 +40,8 @@ namespace gnubase::engine
 	// From 0 to 1 as x goes from 0 to 1, bent by curve (-1 to 1): how a curve segment of automation ramps (see
 	// AutomationShape::Curve). (1 - e^(-kx)) / (1 - e^(-k)) with k = 6 * curve.
 	double automationBend(double x, double curve);
+	// The curve, from -1 to 1, whose automationBend(0.5, curve) is middle, or the strongest bend towards it.
+	double automationCurveAt(double middle);
 
 	// How long the fader glides to a new static value, e.g. when the volume is set during playback, so it doesn't
 	// click: 5 ms.

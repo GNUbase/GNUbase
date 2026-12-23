@@ -819,6 +819,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         ("select", {"decorator": skin("dropdown-normal"), "color": c["text"]}),
         ("select:hover", {"decorator": skin("dropdown-hover")}),
         ("select:focus", {"decorator": skin("dropdown-open")}),
+        # A sample rate the audio device doesn't support (docs/features/project-setup.md, reference manual p. 129)
+        ("select.unsupported", {"color": c["warning"]}),
         ("select:disabled", {"decorator": skin("field-disabled"), "color": c["textMuted"]}),
         ("select selectarrow, .dropdown-arrow", {"decorator": skin("dropdown-arrow")}),
         # Check boxes and radio buttons
@@ -923,6 +925,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                                                     "stroke-color": "transparent"}),
         (".event-display ruler", {"background-color": c["surface"]}),
         (".event-display .project-cursor", {"background-color": c["text"]}),
+        # The punch points' handles in the ruler, in the record color (reference manual p. 319)
+        (".event-display .punch-handle", {"background-color": c["danger"]}),
         # The chord pads' step input cursor and its handle in the ruler, in blue (reference manual p. 1369)
         (".event-display .step-input-cursor, .event-display .step-input-handle", {"background-color": c["accent"]}),
         (".event-display .cross-hair-vertical, .event-display .cross-hair-horizontal",

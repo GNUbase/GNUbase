@@ -226,19 +226,21 @@ are fetched for parameters that are shown with `Params::paramValueToText`, and t
 isn't asked, and after one query goes unanswered the rest of that command uses the generic texts for that plugin, so
 a hung host stalls a command at most once.
 - **In the document** (`src/engine`), a slot's plugin reports its parameters when the engine makes it: the job that
-activates it reads `Params` and the engine sends them to the command thread with `plugin.parameters`, which `document.h`
-keeps as transient `PluginParameter`s (not in the file or in undo). `parameter.list`, `parameter.get`, `parameter.set`,
-automation targets and the render snapshot then know the plugin's parameters, their names, module groups, ranges, steps
-and values, also for plugins that aren't built in. A parameter the plugin reported uses the plugin's own
-`Params::paramValueToText` and `paramTextToValue` for display texts and text input in those commands, with the generic
-number text as fallback; its `module` is the parameter's `group` in `automationLane.targets` when it has one. A
-re-posted list keeps a parameter's value, which the plugin's own reports update; a value a plugin reported isn't sent
-back to it. When a plugin calls `HostParams::rescanParams`, the engine reads its `Params` again on the main thread,
-updates the slot's mirror and re-posts the slot's list with `rescan` true: the plugin's names, modules, flags, ranges
-and values replace what the document had, as its own changes do, and aren't sent back to it; a re-posted list without
-`rescan` keeps the document's values. The change is transient, not in the file or in undo, and automation lanes of
-parameters the plugin no longer reports are kept. `plugin.insert` takes built-in effects and effects of other formats
-that the plugin scan knows (#66, #282).
+  activates it reads `Params` and the engine sends them to the command thread with `plugin.parameters`, which
+  `document.h` keeps as transient `PluginParameter`s (not in the file or in undo). `parameter.list`, `parameter.get`,
+  `parameter.set`, automation targets and the render snapshot then know the plugin's parameters, their names, module
+  groups, ranges, steps and values, also for plugins that aren't built in. A parameter the plugin reported uses the
+  plugin's own `Params::paramValueToText` and `paramTextToValue` for display texts and text input in those commands,
+  with the generic number text as fallback; its `module` is the parameter's `group` in `automationLane.targets` when it
+  has one. A re-posted list keeps a parameter's value, which the plugin's own reports update; a value a plugin reported
+  isn't sent back to it. When a plugin calls `HostParams::rescanParams`, the engine reads its `Params` again on the main
+  thread, updates the slot's mirror and re-posts the slot's list with `rescan` true: the plugin's names, modules, flags,
+  ranges and values replace what the document had, as its own changes do, and aren't sent back to it; a re-posted list
+  without `rescan` keeps the document's values. A rescan asked for while a preset or state load is pending waits until
+  the load's job has run its finish command or failed, which brings the loaded parameters to the document or leaves the
+  plugin instance unchanged, so it doesn't land before the load's undo step or wait forever. The change is transient,
+  not in the file or in undo, and automation lanes of parameters the plugin no longer reports are kept. `plugin.insert`
+  takes built-in effects and effects of other formats that the plugin scan knows (#66, #282).
 - `HostParams::rescanParams` tells the engine what changed: values (after a preset), texts, infos, or everything (only
   while inactive, e.g. a plugin that changes its parameter set with its configuration). Values, text and info rescans
   are applied while the plugin is active when its parameter ids and their order stay the same: the slot re-reads its

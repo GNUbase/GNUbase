@@ -136,6 +136,17 @@ no editor is displayed in the lower zone.
     [section=routing]              select[control=input] (audio tracks), select[control=output]; MIDI tracks:
                                    select[control=device], textdisplay[control=bank], select[control=program];
                                    MIDI and instrument tracks: select[control=inputTransformer]
+    [section=pre]                  audio channels, hidden by default: .strip-row of valuefield[param="pre.gain"],
+                                   button[param="pre.phase"], button[param="pre.lowCut.on"],
+                                   select[param="pre.lowCut.slope"], valuefield[param="pre.lowCut.frequency"] and the
+                                   high cut's on, slope and frequency, with the mixer's channel.set paths
+    [section=eq]                   audio channels, hidden by default: .strip-row of button[param="eq.bypass"] and a
+                                   row per band: button[param="eq.bands.1.on"], select[param="eq.bands.1.type"] on
+                                   bands 1 and 4, valuefield[param="eq.bands.1.frequency"], [param="eq.bands.1.gain"]
+                                   and [param="eq.bands.1.q"]
+    [section=strip]                audio channels, hidden by default: a .strip-row for the gate, compressor and
+                                   limiter: their on buttons and their fields (strip.gate.threshold,
+                                   strip.compressor.ratio, strip.limiter.threshold etc.)
     [section=modifiers]            MIDI and instrument tracks: button[control=modifiers-bypass], valuefields and the
                                    random generators' and ranges' select[control=modifiers-random-0-target] etc.
     [section=midiInserts]          MIDI and instrument tracks: button[control=midiInserts-bypass],
@@ -192,7 +203,8 @@ no editor is displayed in the lower zone.
   (`.collapsed`, view state), except an Alt-click on the Basics header, which opens the Choose Track Color pane
   ([colors.md](colors.md)). What a track doesn't have gets the class `unavailable` and doesn't show: the sections of
   tracks without a channel (marker and ruler tracks, folders without a group channel), record, monitor and input on
-  tracks other than audio tracks, inserts, volume and pan on MIDI tracks, which have no audio.
+  tracks other than audio tracks, inserts, sends, the Pre, Equalizer and Strip sections, and volume and pan on MIDI
+  tracks, which have no audio.
 - **Basics** (pp. 170–182): the channel's switches, fader and panner, sent with `channel.set` (`mute`, `solo`, `listen`,
   `recordEnable`, `monitor`, `volume`, `pan`; S and L as in the mixer, [solo-mute-listen.md](solo-mute-listen.md)), and
   Switch Time Base (pp. 179–181, 229) on audio, instrument, MIDI, group, effect and VCA fader tracks, checked when
@@ -243,6 +255,13 @@ no editor is displayed in the lower zone.
   undo and no level-only project reads. Send level drags run at 1024x600 and 1024x684 with Basics and Routing collapsed,
   and must move the level. Constructing the project window's inspector and mixer and selecting a track must produce no
   RML parse errors.
+- **Channel strip** (pp. 473–488, [channel-strip.md](channel-strip.md)): the Pre, Equalizer and Strip sections of an
+  audio channel (audio, instrument, group and effect tracks and folders with a group channel), with the same settings,
+  ranges and choices as the mixer's sections. The controls have the mixer's `param` paths (`pre.lowCut.slope`,
+  `eq.bands.1.gain`, `strip.compressor.ratio` etc.) and send `channel.set` with `pre`, `eq` or `strip` objects, each
+  changing only what it gives: a value field's drag, wheel turns or held arrow key is one undo step, and a refused
+  change shows the engine's value again. The sections start hidden and are shown and hidden in Set up Sections, like the
+  mixer's. MIDI and VCA channels and tracks without a channel have no channel strip sections.
 - **MIDI Modifiers** (pp. 1099–1102, [midi-modifiers.md](midi-modifiers.md)): Bypass, Transpose, Velocity Shift,
   Velocity and Length Compression as numerator and denominator, Random 1 and 2 with their target and minimum and
   maximum, and Range 1 and 2 with their mode and minimum and maximum, sent with `channel.set` `modifiers`. Each control
@@ -359,12 +378,12 @@ no editor is displayed in the lower zone.
 
 The info line's other fields (offset, fades, snap point; audio events' global transpose and root key), hiding fields
 from its context menu, and its own modifier setting (Preferences, Editing - Tool Modifiers); the inspector's other
-sections (chords, articulations, equalizer, fader, cue sends, remote controls), send panners and their link to the
-channel panner, send automation (#108), the MIDI tracks' MIDI volume and pan, the folder track inspector's list of the
-tracks inside, the editor tab and the tempo and marker track inspectors, Expand Sections Exclusively, and the
-Channel zone's channel strip (#107). Record and monitor on instrument and MIDI tracks (pp. 173–176) wait for #97. Set
-up Sections for the inspector in a window of its own, where `#inspector-setup`, which is in the project window's
-document, doesn't open, waits for #517.
+sections (chords, articulations, the equalizer's curve display, fader, cue sends, remote controls), send panners and
+their link to the channel panner, send automation (#108), the MIDI tracks' MIDI volume and pan, the folder track
+inspector's list of the tracks inside, the editor tab and the tempo and marker track inspectors, Expand Sections
+Exclusively, and the Channel zone's channel strip (#107). Record and monitor on instrument and MIDI tracks
+(pp. 173–176) wait for #97. Set up Sections for the inspector in a window of its own, where `#inspector-setup`, which
+is in the project window's document, doesn't open, waits for #517.
 
 ## Checks
 
@@ -447,3 +466,8 @@ are chosen and undone on both MIDI and instrument tracks.
 
 The word-label test in `tests/inspector_tests.cpp` measures the labels of the inspector's Learn, Bypass, Pre, Root and
 Fat toggles after a layout step and checks that each lies inside its button (#2492).
+
+The channel strip test in `tests/inspector_tests.cpp` shows the hidden Pre, Equalizer and Strip sections of an audio
+track in Set up Sections, reorders them there, and changes their switches, value fields and choices; it checks that a
+wheel gesture on an equalizer band's gain and a drag of a value field are each one undo step, that another client's
+changes and undo show again, and that the sections are unavailable on MIDI and VCA tracks.

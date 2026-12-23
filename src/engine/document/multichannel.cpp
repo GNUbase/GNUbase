@@ -316,6 +316,9 @@ namespace gnubase::engine
 								Clip copied = clip;
 								copied.id = project.newId();
 								copied.media = mono.at(static_cast<size_t>(c));
+								// The split file holds the processed audio already.
+								copied.processes.clear();
+								copied.sourceMedia = 0;
 								copied.name = clip.name + " " + splitChannelName(media.channels, c);
 								project.clips[copied.id] = copied;
 								context.emit("clip.added", {{"clip", toJson(project, copied)}});

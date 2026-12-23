@@ -155,7 +155,9 @@ as a background job: the command starts the slot instance's load on the command 
 `plugin.finishPresetLoad` applies its result on the command thread in one undo step named Load plugin preset. It
 replaces `slot.state`, clears the parameter values set with `parameter.set`, replaces the reported parameters and emits
 `plugin.changed`; the command refuses the result if the slot now hosts another plugin or a newer plugin instance
-(generation). The slot's plugin instance keeps the state, so it is not made again.
+(generation). The slot's plugin instance keeps the state, so it is not made again. A rescan the load asks for waits
+until the load's job has run `plugin.finishPresetLoad` or failed, so the document takes the loaded parameters with the
+load's undo step and a failed load doesn't hold rescans back.
 
 ## Step presets and copy/paste settings (#72)
 
@@ -375,6 +377,11 @@ the divider is after every slot.
   `test:gain` into a slot and waits until it is active, sets its reported Gain with `parameter.set` and renders the sine
   6 dB lower, lists and loads its factory presets and saves and loads a user preset through jobs, automates the Gain
   through a lane, and opens and closes the plugin host's fake editor through jobs and checks their events.
+- `tests/mcptools_tests.cpp` (`MCP clients list, load, save, step and remove a hosted instrument's presets`): an MCP
+  client scans the test synth and lists its two factory presets with its channel id as the slot; it loads one through a
+  job in one undo step that undoes and redoes, saves a user preset with an attribute and finds it listed, loads the user
+  preset by name in one undo step that undoes and redoes, steps from it round to the first factory preset, and removes
+  it, checking the file and each `plugin.presetsChanged` event.
 - `tests/mcptools_tests.cpp` (`MCP clients drive hosted effect and instrument editors and follow editor state`): an MCP
   client scans the test format's editor and synth plugin files, opens, resizes and closes the hosted effect's editor
   through jobs and checks `plugin.editorOpened`, `plugin.editorResized` and `plugin.editorClosed`; the plugin asks its

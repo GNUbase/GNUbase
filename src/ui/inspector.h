@@ -99,6 +99,8 @@ namespace gnubase::ui
 		void ProcessEvent(Rml::Event& event) override;
 		void show();
 		void showSends();
+		void showChannelStrip(const engine::Json& channel);
+		void changeChannelStrip(Rml::Element& control, const Rml::Event& event);
 		void changeSend(Rml::Element& control, const Rml::Event& event);
 		void setSend(
 			uint64_t channel, int number, const std::string& field, const engine::Json& value, int gesture = 0);

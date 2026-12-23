@@ -20,6 +20,10 @@ namespace gnubase::engine::omf
 		// the byte order of the file. The major version says which order that is: 2 is OMF 2.0, 1 is OMF 1.0.
 		constexpr std::array<uint8_t, 8> g_magic = {0xA4, 'C', 'M', 0xA5, 'H', 'd', 'r', 0xD7};
 		constexpr uint64_t g_labelSize = 24;
+		// Files of 4 GiB or more have a second label of the same size before it, and a minor version of 1 and a size of
+		// 0 in the label itself. The second one is these 8 bytes, then the table of contents' offset and size (64 bits
+		// each).
+		constexpr std::array<uint8_t, 8> g_extendedMagic = {0xA5, 'C', 'M', 0xA5, 'H', 'd', 'r', 0xD7};
 		// Bento's own objects: the properties that name properties and types, and the type of an object's list of
 		// references.
 		constexpr uint32_t g_typeName = 23;
@@ -62,7 +66,14 @@ namespace gnubase::engine::omf
 					throw Error(path.u8string() + " is an OMF 1.0 file: only OMF 2.0 files can be imported");
 				if (number(label, 12, 2) != 2)
 					throw Error(path.u8string() + " is an OMF file of an unknown version");
-				readContents({number(label, 16, 4), number(label, 20, 4)}, number(label, 10, 2) * 1024);
+				Piece contents{number(label, 16, 4), number(label, 20, 4)};
+				if (contents.length == 0 && m_size >= 2 * g_labelSize)
+				{
+					const std::vector<uint8_t> extended = read({m_size - (2 * g_labelSize), g_labelSize});
+					if (std::equal(g_extendedMagic.begin(), g_extendedMagic.end(), extended.begin()))
+						contents = {number(extended, 8, 8), number(extended, 16, 8)};
+				}
+				readContents(contents, number(label, 10, 2) * 1024);
 				nameProperties();
 			}
 
@@ -155,10 +166,19 @@ namespace gnubase::engine::omf
 				uint32_t object = 0;
 				uint32_t property = 0;
 				uint32_t type = 0;
-				Value* last = nullptr; // the value that continued pieces and reference lists belong to
+				uint32_t pendingReferenceList = 0; // for the next value; the Bento specification puts it before it
+				Value* last = nullptr;             // the value that continued pieces and immediates belong to
+				const auto flushPending = [&]()
+				{
+					if (pendingReferenceList != 0 && last != nullptr)
+						last->referenceList = pendingReferenceList;
+					pendingReferenceList = 0;
+				};
 				const auto add = [&](Value value) -> Value*
 				{
 					value.type = type;
+					value.referenceList = pendingReferenceList;
+					pendingReferenceList = 0;
 					const auto [entry, added] = m_objects[object].emplace(property, std::move(value));
 					return added ? &entry->second : nullptr;
 				};
@@ -175,20 +195,25 @@ namespace gnubase::engine::omf
 					while (at < end)
 					{
 						const uint8_t code = toc[at++];
+						if (code == 0xFF)
+							continue; // a filler
 						const size_t left = end - at;
 						if (code == 1 && left >= 12)
 						{
+							flushPending();
 							object = static_cast<uint32_t>(take(4));
 							property = static_cast<uint32_t>(take(4));
 							type = static_cast<uint32_t>(take(4));
 						}
 						else if (code == 2 && left >= 8)
 						{
+							flushPending();
 							property = static_cast<uint32_t>(take(4));
 							type = static_cast<uint32_t>(take(4));
 						}
 						else if (code == 3 && left >= 4)
 						{
+							flushPending();
 							type = static_cast<uint32_t>(take(4));
 						}
 						else if (code == 4 && left >= 4)
@@ -197,13 +222,20 @@ namespace gnubase::engine::omf
 						}
 						else if ((code == 5 || code == 6) && left >= 8)
 						{
+							if (code == 6)
+								flushPending();
 							const Piece piece{take(4), take(4)};
 							addPiece(code == 6, piece, last, add);
 						}
-						else if ((code == 7 || code == 8) && left >= 16)
+						else if (((code == 7 || code == 8) && left >= 12) || ((code == 25 || code == 26) && left >= 16))
 						{
-							const Piece piece{take(8), take(8)};
-							addPiece(code == 8, piece, last, add);
+							// An 8-byte offset and a 4-byte length (7 and 8), or an 8-byte one (25 and 26).
+							const bool continued = code == 8 || code == 26;
+							if (continued)
+								flushPending();
+							const uint64_t offset = take(8);
+							const uint64_t length = take(code < 25 ? 4 : 8);
+							addPiece(continued, Piece{offset, length}, last, add);
 						}
 						else if (code == 9)
 						{
@@ -229,9 +261,7 @@ namespace gnubase::engine::omf
 						}
 						else if (code == 15 && left >= 4)
 						{
-							const auto list = static_cast<uint32_t>(take(4));
-							if (last != nullptr)
-								last->referenceList = list;
+							pendingReferenceList = static_cast<uint32_t>(take(4));
 						}
 						else
 						{
@@ -239,6 +269,7 @@ namespace gnubase::engine::omf
 						}
 					}
 				}
+				flushPending();
 			}
 
 			template <typename Add> static void addPiece(bool continued, const Piece& piece, Value*& last, Add& add)
@@ -471,6 +502,10 @@ namespace gnubase::engine::omf
 							if (integer(slot, "OMFI:ESLT:ArgID") == -1)
 								inner = reference(slot, "OMFI:ESLT:ArgValue");
 					}
+					else if (is(segment, "SLCT"))
+					{
+						inner = selectedOf(segment);
+					}
 					double start = position;
 					if (inner != 0)
 						walk(inner, editRate, start, clips, depth + 1);
@@ -502,6 +537,15 @@ namespace gnubase::engine::omf
 				return std::nullopt;
 			}
 
+			// A selector plays its selected alternate, or the first one if none is marked selected.
+			uint32_t selectedOf(uint32_t selector)
+			{
+				if (const uint32_t selected = reference(selector, "OMFI:SLCT:Selected"); selected != 0)
+					return selected;
+				const std::vector<uint32_t> alternates = references(selector, "OMFI:SLCT:Alternates");
+				return alternates.empty() ? 0 : alternates.front();
+			}
+
 			// What a segment plays at a time (in seconds) from its start.
 			std::optional<Source> find(uint32_t segment, double editRate, double at, int depth)
 			{
@@ -513,6 +557,11 @@ namespace gnubase::engine::omf
 					if (source)
 						source->offset += at;
 					return source;
+				}
+				if (is(segment, "SLCT"))
+				{
+					const uint32_t selected = selectedOf(segment);
+					return selected == 0 ? std::nullopt : find(selected, editRate, at, depth + 1);
 				}
 				if (!is(segment, "SEQU"))
 					return std::nullopt;
@@ -552,10 +601,15 @@ namespace gnubase::engine::omf
 						media.extension = wave ? ".wav" : ".aif";
 					}
 				}
+				// Path locators hold a path name; Mac locators hold a file name instead, such as OMFI:MACL:FileName.
 				for (const uint32_t locator : references(description, "OMFI:MDES:Locator"))
 					for (const auto& [name, found] : m_named[locator])
-						if (name.size() >= 8 && name.compare(name.size() - 8, 8, "PathName") == 0)
+					{
+						const bool pathName = name.size() >= 8 && name.compare(name.size() - 8, 8, "PathName") == 0;
+						const bool fileName = name.size() >= 8 && name.compare(name.size() - 8, 8, "FileName") == 0;
+						if (pathName || fileName)
 							media.paths.push_back(textOf(*found));
+					}
 				m_file.media.push_back(std::move(media));
 				m_mediaIndex.emplace(mob, m_file.media.size() - 1);
 				return m_file.media.size() - 1;

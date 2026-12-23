@@ -443,5 +443,7 @@ the info line's Range Start, Range End and Range Length (p. 1199).
   notes.
 - `tests/keyeditor_ui_tests.cpp`: Mod+X and Mod+V in the editor window's and the lower zone's key editor cut and paste
   the selected notes at the project cursor, each in one undo step, leaving the project window's events alone; Edit >
-  Cut, Copy and Paste act on the focused key editor's notes; the note context menu's items show their keys.
-- `tests/controllerlanes_ui_tests.cpp`: the lane context menu's Cut, Copy and Paste show their keys.
+  Cut and Copy act on the focused key editor's selected notes, and Edit > Paste pastes its lane clipboard at the
+  project cursor; the note context menu's items show their keys; Edit > Cut, Copy and Paste are disabled for the
+  focused key editor without selected notes or, for Paste, without notes to paste or an editable part at the project
+  cursor.

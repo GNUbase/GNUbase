@@ -717,6 +717,12 @@ valuefield.editing .valuefield-text
 	min-width: 72dp;
 }
 
+/* Locked to the locators, the punch points have no position fields (reference manual p. 319). */
+.transport-section textdisplay.locked
+{
+	display: none;
+}
+
 /* The project cursor's displays keep their width while the transport runs, locates or scrubs (#1335): the width of
    their format's widest text, which the format's state class picks, in em, so that it follows the font size. The
    themes show displays in a font whose digits are all 0.6 em wide, but RmlUi cuts the font size to whole pixels
@@ -1081,6 +1087,27 @@ meter .meter-peak
 
 /* The chord pads' step input cursor (docs/features/chord-pads.md): a line with a handle in the ruler. */
 .event-display .step-input-cursor.hidden
+{
+	display: none;
+}
+
+/* The punch points' handles in the ruler while unlocked from the locators (docs/features/transport-bar.md): a flag
+   to the right of the punch in position and one to the left of the punch out position. */
+.event-display .punch-handle
+{
+	position: absolute;
+	top: 12dp;
+	width: 8dp;
+	height: 12dp;
+	cursor: ew-resize;
+}
+
+.event-display .punch-handle.punch-out
+{
+	margin-left: -8dp;
+}
+
+.event-display .punch-handle.hidden
 {
 	display: none;
 }
@@ -3122,6 +3149,28 @@ splitter.column .splitter-grip-horizontal
 {
 	flex: 1 1 0;
 	width: auto;
+}
+
+/* The Pre, Equalizer and Strip sections of an audio channel (docs/features/inspector.md): compact controls that wrap
+   in the inspector's narrow column. */
+.inspector .strip-row
+{
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	margin-bottom: 2dp;
+}
+
+.inspector .strip-row valuefield, .inspector .strip-row select
+{
+	flex: 1 1 48dp;
+	width: auto;
+	min-width: 0;
+}
+
+.inspector .strip-row button.toggle
+{
+	margin: 0 2dp 2dp 0;
 }
 
 /* The Quick Controls section's rows (docs/features/quick-controls.md): the parameter assigned to the slot and its

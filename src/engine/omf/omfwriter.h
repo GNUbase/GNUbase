@@ -11,15 +11,22 @@
 // Writes OMF 2.0 files for omfFile.export (#202, docs/features/omf.md): objects of a class with named properties,
 // saved as the Bento container that omf::read() reads. Values go into the file in the order they were set, followed
 // by the table of contents and the label. References are keys into a list of (key, object) pairs that the referencing
-// object holds; with referenceLists that list is an object of its own that the object's first property names. That and
-// bigEndian are layouts that files in the wild use, for the reader's tests; the export writes the default one.
+// object holds; with referenceLists that list is an object of its own, named by a reference list ID entry before each
+// referencing property's value, as the Bento specification has it (or after the object's first value with
+// referenceListAfterValue, an older placement). The other flags choose layouts that files in the wild use, for the
+// reader's tests: big-endian values, 8-byte value offsets (TOC codes 7 and 8), reference data pairs with the object
+// before the key, the object class after the other properties, and the form of files of 4 GiB or more (TOC codes 25
+// and 26 with 8-byte offsets and lengths, filler bytes and the 48-byte label). The export writes the default one.
 namespace gnubase::engine::omf
 {
 	class Writer
 	{
 	public:
-		explicit Writer(bool bigEndian = false, bool referenceLists = false)
-			: m_bigEndian(bigEndian), m_referenceLists(referenceLists)
+		explicit Writer(bool bigEndian = false, bool referenceLists = false, bool wideOffsets = false,
+			bool objectFirst = false, bool classLast = false, bool referenceListAfterValue = false, bool large = false)
+			: m_bigEndian(bigEndian), m_referenceLists(referenceLists), m_wideOffsets(wideOffsets),
+			  m_objectFirst(objectFirst), m_classLast(classLast), m_referenceListAfterValue(referenceListAfterValue),
+			  m_large(large)
 		{
 		}
 
@@ -55,6 +62,11 @@ namespace gnubase::engine::omf
 
 		bool m_bigEndian;
 		bool m_referenceLists;
+		bool m_wideOffsets;
+		bool m_objectFirst;
+		bool m_classLast;
+		bool m_referenceListAfterValue;
+		bool m_large;
 		std::vector<std::vector<Property>> m_objects;
 		std::map<uint32_t, std::map<uint32_t, uint32_t>> m_keys; // by object: target to key
 	};

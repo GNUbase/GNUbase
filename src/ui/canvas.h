@@ -386,12 +386,17 @@ namespace gnubase::ui
 		// Virgin territory instead of initial values (engine::Project::virginTerritory).
 		void setVirginTerritory(bool on);
 		bool virginTerritory() const { return m_virginTerritory; }
+		// The segment from this point to the next with its Bézier handle half way along it (reference manual p. 874),
+		// a square filled with color around stroke-color. setPoints keeps it.
+		void setBendHandle(std::optional<size_t> point);
+		std::optional<size_t> bendHandle() const { return m_bendHandle; }
 
 	protected:
 		void build(const Frame& frame, Rml::TexturedMeshList& meshes) override;
 
 	private:
 		std::vector<CurvePoint> m_points;
+		std::optional<size_t> m_bendHandle;
 		bool m_handles = false;
 		bool m_dashed = false;
 		bool m_virginTerritory = false;

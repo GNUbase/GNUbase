@@ -156,7 +156,7 @@ namespace gnubase::ui
 		void cutSelected();
 		// Pastes the notes on the lane clipboard at the project cursor, into the editable part there (keyEditor.paste,
 		// Mod+V in the note display, pp. 1133, 1189).
-		void pasteSelected();
+		void paste();
 		// Whether Paste has notes to paste and an editable part at the project cursor (keyEditor.paste, edit.paste).
 		bool canPaste() const { return m_clipboardNotes > 0 && pastePart() != nullptr; }
 		// Mutes or unmutes the selected notes (edit.mute and edit.unmute, reference manual pp. 1139, 1243), the notes
@@ -226,11 +226,12 @@ namespace gnubase::ui
 		void rightPress(Rml::Event& event);
 		void renderNoteMenu();
 		void updateNoteMenu();
+		// Paste's item alone, for the cursor moving: only when whether Paste can run changes.
+		void updatePasteItem();
 		void noteMenuAction(const std::string& action, const std::string& value);
 		std::vector<const Note*> noteMenuNotes() const;
 		const Part* pastePart() const;
 		void cutNotes(const std::vector<const Note*>& notes);
-		void pasteClipboard();
 		static engine::Json copyList(const std::vector<const Note*>& notes);
 		void transposeNotes(const std::vector<const Note*>& notes, int semitones);
 		void removeNotes(const std::vector<const Note*>& notes);
@@ -603,6 +604,7 @@ namespace gnubase::ui
 		std::pair<double, int> m_noteMenuAt;                         // the right click's ticks and pitch
 		std::optional<std::pair<uint64_t, uint64_t>> m_noteMenuNote; // the note clicked, for the expression editor
 		int64_t m_clipboardNotes = 0;                                // the notes on the lane clipboard
+		bool m_pasteEnabled = false;                                 // whether the note menu shows Paste enabled
 		std::unique_ptr<Toolbox> m_toolbox;
 		std::string m_lineMode = "line"; // the line tool's (#128)
 		bool m_stretch = false;          // the object selection tool's Sizing Applies Time Stretch (#1856)

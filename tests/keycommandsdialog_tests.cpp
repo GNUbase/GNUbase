@@ -177,6 +177,23 @@ namespace
 		return ui::keyName(ui::parseKeys(keys));
 	}
 
+	void hover(test::UiApp& app, const std::string& selector)
+	{
+		app.ui().move(std::nullopt, {selector, 0, std::nullopt});
+	}
+
+	// Whether the document's tooltip shows the text.
+	bool tooltipShows(test::UiApp& app, const std::string& text)
+	{
+		return app.waitUntil(
+			[&app, &text]
+			{
+				const Json found = elements(app, "tooltip");
+				return found.size() == 1 && found[0].value("visible", false) &&
+					found[0].value("text", std::string()) == text;
+			});
+	}
+
 	// Presses keys into the dialog's key field, which assigns them to the selected command.
 	void assign(test::UiApp& app, const std::string& keys)
 	{
@@ -399,6 +416,73 @@ TEST_CASE("the user's key commands and macros take effect in the app and the Edi
 	app.restart();
 	CHECK(app.keys().keysFor("transport.toggle") == Strings{"F11"});
 	CHECK_NOTHROW(app.keys().check("macro.Play", Json::object()));
+}
+
+TEST_CASE("tooltips show the keys bound to their control's command and follow assignments", "[ui]")
+{
+	test::UiApp app({1000, 760});
+	app.appUi().showProject();
+	app.appUi().docking().setVisible("project", "transportBar", true);
+	app.shell().step(std::chrono::milliseconds(0));
+
+	const auto menuKeys = [&app]() -> Json
+	{
+		const Json found = elements(app, "#transport-menu > menuitem[command=\"transport.play\"] .menu-keys");
+		return found.size() == 1 ? found[0].value("text", std::string()) : Json();
+	};
+	CHECK(menuKeys() == "NumEnter");
+
+	// Menus and tooltips show all the keys of a command, the same way, as the platform writes them.
+	hover(app, "#start");
+	REQUIRE(tooltipShows(app, "Start (NumEnter)"));
+	hover(app, "#toolbar button[tool=objectSelection]");
+	REQUIRE(tooltipShows(app, "Object Selection (1)"));
+	hover(app, "#snap");
+	REQUIRE(tooltipShows(app, "Snap On/Off (J)"));
+	CHECK(element(app, "#snap").value("attributes", Json::object()).value("title", std::string()) == "Snap On/Off");
+
+	// A command without a key shows the reference's trailing exclamation mark (reference manual p. 1554).
+	hover(app, "#toolbar button[tool=comp]");
+	REQUIRE(tooltipShows(app, "Comp!"));
+
+	// A track control whose command the UI knows shows its key too.
+	Json controls = app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
+	controls["midi"].push_back("editInPlace");
+	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", controls}});
+	app.call("track.add", {{"type", "midi"}});
+	REQUIRE(app.waitUntil(
+		[&app] { return elements(app, "#track-list .track-controls button[control=editInPlace]").size() == 1; }));
+	hover(app, "#track-list .track-controls button[control=editInPlace]");
+	REQUIRE(tooltipShows(app, "Edit In-Place (" + shown("Mod+Shift+I") + ")"));
+
+	// The tooltip follows the user's key commands: all keys show, and a command with none shows the exclamation mark.
+	hover(app, "#snap");
+	REQUIRE(tooltipShows(app, "Snap On/Off (J)"));
+	app.call("settings.set",
+		{{"values",
+			{{"ui.keyCommands",
+				Json::array({{{"command", "edit.snap"}, {"keys", {"F5", "Mod+Alt+J"}}},
+					{{"command", "tool.objectSelection"}, {"keys", Json::array()}},
+					{{"command", "transport.play"}, {"keys", {"F7", "Mod+Alt+P"}}}})}}}});
+	REQUIRE(app.waitUntil([&app] { return app.keys().keysFor("edit.snap").size() == 2; }));
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const Json found = elements(app, "tooltip");
+			return found.size() == 1 && found[0].value("visible", false) &&
+				found[0].value("text", std::string()) == "Snap On/Off (F5, " + shown("Mod+Alt+J") + ")";
+		}));
+	REQUIRE(app.waitUntil([&menuKeys] { return menuKeys() == "F7, " + shown("Mod+Alt+P"); }));
+	hover(app, "#start");
+	REQUIRE(tooltipShows(app, "Start (F7, " + shown("Mod+Alt+P") + ")"));
+	hover(app, "#toolbar button[tool=objectSelection]");
+	REQUIRE(tooltipShows(app, "Object Selection!"));
+
+	app.call("settings.set",
+		{{"values", {{"ui.keyCommands", Json::array({{{"command", "edit.snap"}, {"keys", Json::array()}}})}}}});
+	REQUIRE(app.waitUntil([&app] { return app.keys().keysFor("edit.snap").empty(); }));
+	hover(app, "#snap");
+	REQUIRE(tooltipShows(app, "Snap On/Off!"));
 }
 
 TEST_CASE("the key commands dialog finds, assigns, removes and resets keys", "[ui]")

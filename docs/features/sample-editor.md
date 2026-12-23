@@ -47,9 +47,10 @@ the clipboard unchanged.
 
 File reads and writes run as cancellable jobs, streaming blocks to new float WAV files in the project's media folder
 (the recording folder before saving). The result is `job`; its result contains `clip`, `media` and `length` for an edit,
-or `copied` for Copy. Original files stay intact. Failed, cancelled and stale jobs discard their files and leave the
-clipboard alone. An edit fails if the project's revision changed during the job; selection changes and saving do not
-invalidate it. These asynchronous commands cannot be used in `history.transaction`.
+or `copied` for Copy. Original files stay intact, and saved projects and backups leave out a replaced file that no clip
+uses any more ([project-files.md](project-files.md), #2831). Failed, cancelled and stale jobs discard their files and
+leave the clipboard alone. An edit fails if the project's revision changed during the job; selection changes and saving
+do not invalidate it. These asynchronous commands cannot be used in `history.transaction`.
 
 `sharedCopies` must be chosen when another event, sampler track or drum pad uses the clip. Without another user,
 omitting it edits the clip in place and keeps the clip and region ids. `newVersion` makes an independent clip for this
@@ -66,6 +67,9 @@ played-time boundaries back to source frames, through the edit, and into the new
 fades remain in source frames. Copy keeps the definition and warp intact and copies the source samples. Draw preserves
 timing. The internal completion commands `sampleEditor.applyProcess` and `sampleEditor.finishProcess` accept only
 engine-posted work; clients use `sampleEditor.process`.
+
+A clip with offline processing ([offline-processing.md](offline-processing.md)) refuses these edits, except Copy, until
+`clip.makeProcessingPermanent` has made its processing permanent.
 
 The Process section's Basic Commands menu and the sample editor's Cut, Copy, Paste, Delete and Insert Silence key
 commands send these operations for the selected range. Without a selection they are disabled. The keys are Mod+X, Mod+C,
@@ -281,6 +285,9 @@ within its visible range instead of repeating cached block peaks.
   clipboard replacement, shared-copy choices, regions and fades following edits, stereo samples, undo/redo, errors,
   cancellation, stale jobs and file cleanup; an unshared Cut keeping clip and region ids and the clip count, and sampler
   tracks and drum pads requiring the shared-copy choice.
+- `tests/sampleeditor_tests.cpp`: saved projects leaving out the files that edits replaced, with a file no clip
+  ever used kept, and undo and redo saving the file the clip plays again; the first save of a project without a
+  file copying none that was replaced (#2831).
 - `tests/sampleeditor_tests.cpp`: the view as view state with its event and selection, Select All, None, Event and in
   Loop, a range of its own and its errors, an event that goes and comes back with undo, opening and closing, another
   event dropping the selection, a new project closing it; zero crossings of a sine; regions added, sorted, changed

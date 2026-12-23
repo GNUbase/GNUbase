@@ -1028,6 +1028,58 @@ TEST_CASE("the articulation map setup filters its maps, combines articulations a
 	REQUIRE(f.app.waitUntil([&triggers] { return triggers() == std::vector<int>{-1, -1, -1}; }));
 }
 
+TEST_CASE("the articulation map setup edits attribute outputs with their type and data", "[ui]")
+{
+	Fixture f;
+	const Json orchestral =
+		f.app
+			.call("articulationMap.add",
+				{{"name", "Orchestral"}, {"groups", {"Articulation"}},
+					{"articulations", {{{"name", "Pizzicato"}, {"type", "attribute"}, {"group", 0}}}},
+					{"slots", {{{"name", "Pizzicato"}, {"articulations", {"Pizzicato"}}}}}})
+			.at("map");
+	f.app.call("track.set", {{"track", f.track}, {"articulationMap", orchestral.at("id")}});
+	f.click("#menu-bar button[menu=midi-menu]");
+	f.click("menuitem[command=\"midi.articulationMapSetup\"]");
+	REQUIRE(f.app.waitUntil([&f] { return f.shown("#articulation-maps-dialog"); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const auto outputs = [&f] { return f.maps().at(0).at("slots").at(0).at("outputs"); };
+	REQUIRE(outputs().empty());
+	f.click("#articulation-output-add");
+	REQUIRE(f.app.waitUntil([&outputs] { return outputs().size() == 1; }));
+
+	// Status Attribute: Data 1 is its type 16-31 and Data 2 its 16-bit data, with only on events.
+	const std::string status = "#articulation-map select[kind=output][key=status]";
+	f.click(status);
+	for (int i = 0; i < 3; ++i)
+		f.app.ui().key(std::nullopt, "Down");
+	f.click(status);
+	REQUIRE(f.app.waitUntil([&outputs] { return outputs().at(0).at("status") == "attribute"; }));
+	CHECK(outputs().at(0).at("data1") == 16);
+	CHECK(outputs().at(0).at("data2") == 100);
+	CHECK(outputs().at(0).at("off") == false);
+	CHECK(!f.shown("#articulation-outputs select[kind=output][key=off]"));
+	f.write("#articulation-map input[kind=output][key=data1]", "17");
+	REQUIRE(f.app.waitUntil([&outputs] { return outputs().at(0).at("data1") == 17; }));
+	f.write("#articulation-map input[kind=output][key=data2]", "40960");
+	REQUIRE(f.app.waitUntil([&outputs] { return outputs().at(0).at("data2") == 40960; }));
+
+	// A type the engine refuses shows its message and leaves the field as it was.
+	f.write("#articulation-map input[kind=output][key=data1]", "15");
+	REQUIRE(f.app.waitUntil([&f] { return f.message().find("data1") != std::string::npos; }));
+	CHECK(outputs().at(0).at("data1") == 17);
+
+	// Back to Note, Event Mode is shown again and Data 1 and Data 2 are MIDI 1.0 values.
+	f.click(status);
+	for (int i = 0; i < 3; ++i)
+		f.app.ui().key(std::nullopt, "Up");
+	f.click(status);
+	REQUIRE(f.app.waitUntil([&outputs] { return outputs().at(0).at("status") == "note"; }));
+	CHECK(outputs().at(0).at("data1") == 17);
+	CHECK(outputs().at(0).at("data2") == 100);
+	CHECK(f.shown("#articulation-outputs select[kind=output][key=off]"));
+}
+
 TEST_CASE("the articulation map setup's slot actions send what they say, and its rows follow the changes", "[ui]")
 {
 	Fixture f;

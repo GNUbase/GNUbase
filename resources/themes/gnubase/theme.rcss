@@ -375,6 +375,10 @@
 	{
 		decorator: svg-ninepatch(dropdown-open.svg, 6 6 6 6);
 	}
+	select.unsupported
+	{
+		color: #ffc44d;
+	}
 	select:disabled
 	{
 		decorator: svg-ninepatch(field-disabled.svg, 6 6 6 6);
@@ -648,6 +652,10 @@
 	.event-display .project-cursor
 	{
 		background-color: #f1f4ff;
+	}
+	.event-display .punch-handle
+	{
+		background-color: #ff5270;
 	}
 	.event-display .step-input-cursor, .event-display .step-input-handle
 	{

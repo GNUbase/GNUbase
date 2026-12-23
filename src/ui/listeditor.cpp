@@ -409,7 +409,7 @@ namespace gnubase::ui
 			R"(<svg class="icon" src="../icons/general-more.svg"/></button>)"
 			R"(<div id="list-nudge-commands" class="nudge-commands hidden">)" +
 			nudges + R"(</div>)" +
-			R"(<button id="list-snap" type="toggle" class="icon-only" title="Snap On/Off">)"
+			R"(<button id="list-snap" command="edit.snap" type="toggle" class="icon-only" title="Snap On/Off">)"
 			R"(<svg class="icon" src="../icons/general-snap.svg"/></button>)"
 			R"(<button id="list-snap-type" menu="list-snap-type-menu" title="Snap Type">Grid</button>)"
 			R"(<div id="list-quantize" class="toolbar-quantize"/>)"

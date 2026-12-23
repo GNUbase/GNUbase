@@ -106,6 +106,7 @@ add_executable(gnubase-tests
 	files_tests.cpp
 	foldermutesolo_ui_tests.cpp
 	fonts_tests.cpp
+	genericremote_tests.cpp
 	graph_tests.cpp
 	harmony_tests.cpp
 	history_tests.cpp
@@ -127,6 +128,7 @@ add_executable(gnubase-tests
 	keyeditor_ui_tests.cpp
 	keyeditormarkers_ui_tests.cpp
 	latency_tests.cpp
+	layered_tests.cpp
 	linkgroups_tests.cpp
 	listeditor_tests.cpp
 	listeditor_ui_tests.cpp
@@ -165,6 +167,7 @@ add_executable(gnubase-tests
 	midirecording_tests.cpp
 	midirules_ui_tests.cpp
 	miditap_tests.cpp
+	missingfiles_ui_tests.cpp
 	mixdown_tests.cpp
 	mixdown_ui_tests.cpp
 	mixer_tests.cpp
@@ -180,6 +183,7 @@ add_executable(gnubase-tests
 	noteexpression_tests.cpp
 	noteexpression_ui_tests.cpp
 	nudge_tests.cpp
+	offlineprocessing_tests.cpp
 	onscreenkeyboard_tests.cpp
 	parameter_tests.cpp
 	parametercontrollers_tests.cpp
@@ -199,6 +203,7 @@ add_executable(gnubase-tests
 	pool_tests.cpp
 	poolpanel_tests.cpp
 	preferences_tests.cpp
+	prefetch_tests.cpp
 	profiles_tests.cpp
 	profiles_ui_tests.cpp
 	processor_tests.cpp
@@ -207,6 +212,7 @@ add_executable(gnubase-tests
 	projectrules_tests.cpp
 	projectrules_ui_tests.cpp
 	projectsetup_tests.cpp
+	punchpoints_ui_tests.cpp
 	quantize_tests.cpp
 	quantize_ui_tests.cpp
 	queuerender_tests.cpp

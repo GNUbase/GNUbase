@@ -197,7 +197,7 @@ TEST_CASE("main menu items show their keys and run engine commands with their pa
 
 	CHECK(keysOf(app, "menuitem[command=\"history.undo\"]") == keyName("Mod+Z"));
 	CHECK(keysOf(app, "#transport-menu > menuitem[command=\"transport.toggle\"]") == "Space"); // Start/Stop
-	CHECK(keysOf(app, "menuitem[command=\"edit.delete\"]") == "Delete");                       // the first of its keys
+	CHECK(keysOf(app, "menuitem[command=\"edit.delete\"]") == keyName("Delete") + ", " + keyName("Backspace"));
 	CHECK(keysOf(app, "menuitem[command=\"window.studioSetup\"]").empty());
 
 	// Transport > Locators > Go to Right Locator Position: transport.locate with the item's parameters.
@@ -664,10 +664,10 @@ TEST_CASE("the main menu asks each command once per update and writes keys only 
 		menu.update();
 		CHECK(first->GetInnerRML() == "first");
 		CHECK(second->GetInnerRML() == "second");
-		// Mod+2 runs test.first now: only the second item's keys change.
+		// Mod+2 runs test.first now: the first item gains it and the second loses it.
 		keys.bind({"Mod+2", "test.first"});
 		menu.update();
-		CHECK(first->GetInnerRML() == "first");
+		CHECK(first->GetInnerRML() == keyName("Mod+1") + ", " + keyName("Mod+2"));
 		CHECK(second->GetInnerRML().empty());
 	}
 	document->Close();
@@ -734,13 +734,13 @@ TEST_CASE("each input of the UI automation runs the shell's input handler once, 
 	test::FakeUi fake({{1, "Monitor", {0, 0, 1920, 1080}, {0, 0, 1920, 1080}, 1.0F}});
 	const ui::Window& window = fake.shell.open(ui::WindowSpec{});
 	Rml::ElementDocument* document = window.context().LoadDocumentFromMemory(
-		R"(<rml><head><style>body { width: 100%; height: 100%; }</style></head><body/></rml>)");
+		R"(<rml><head><style>body { width: 100%; height: 100%; }</style></head><body><input type="text" id="field"/></body></rml>)");
 	REQUIRE(document != nullptr);
 	document->Show();
 	document->Focus();
 	for (const char* type : {"mousemove", "mousedown", "mouseup", "click", "mousescroll", "keydown", "keyup",
 			 "textinput", ui::g_fileDropEvent})
-		document->AddEventListener(type, &recorder);
+		document->AddEventListener(type, &recorder, true); // text fields stop text input from bubbling
 	fake.shell.onUnusedKey(
 		[&happened](ui::Window& /*window*/, const ui::KeyPress& /*keys*/) { happened.emplace_back("unused key"); });
 	fake.shell.onKeyReleased(
@@ -787,6 +787,7 @@ TEST_CASE("each input of the UI automation runs the shell's input handler once, 
 	handledAfter({"keydown", "unused key"});
 	automation.key(std::nullopt, "F2", ui::KeyAction::Up);
 	handledAfter({"keyup", "key released"});
+	REQUIRE(document->GetElementById("field")->Focus()); // text goes only into a text field
 	automation.text(std::nullopt, "a");
 	handledAfter({"textinput"});
 	automation.drop(std::nullopt, point(150, 100), {"/music/kick.wav"});

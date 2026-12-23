@@ -183,18 +183,19 @@ namespace gnubase::ui
 			return {0.0, 1.0};
 		}
 
-		// The transpose palette (p. 1195): semitones.
+		// The transpose palette (p. 1195): semitones and their key commands.
 		struct Transpose
 		{
 			int semitones;
 			const char* title;
 			const char* label;
+			const char* command;
 		};
 		constexpr std::array<Transpose, 4> g_transpose = {{
-			{1, "Move Up", "+1"},
-			{-1, "Move Down", "-1"},
-			{12, "Move Up More", "+12"},
-			{-12, "Move Down More", "-12"},
+			{1, "Move Up", "+1", "keyEditor.transposeUp"},
+			{-1, "Move Down", "-1", "keyEditor.transposeDown"},
+			{12, "Move Up More", "+12", "keyEditor.transposeOctaveUp"},
+			{-12, "Move Down More", "-12", "keyEditor.transposeOctaveDown"},
 		}};
 
 		bool black(int pitch)
@@ -441,7 +442,7 @@ namespace gnubase::ui
 		std::string transpose;
 		for (const Transpose& each : g_transpose)
 			transpose += R"(<button class="key-transpose" semitones=")" + std::to_string(each.semitones) +
-				R"(" title=")" + each.title + R"(">)" + each.label + "</button>";
+				R"(" command=")" + each.command + R"(" title=")" + each.title + R"(">)" + each.label + "</button>";
 		// The toolbar's and the info line's sections, which their setup panes show, hide and order (p. 1575): sets of
 		// their own for the key editor, the drum editor and the in-place editors (docs/features/docking.md).
 		std::string kind = drum ? "drumEditor" : "keyEditor";
@@ -584,7 +585,7 @@ namespace gnubase::ui
 		m_lanes =
 			std::make_unique<ControllerLanes>(binding, m_strings, *root.QuerySelector(".controller-lanes"), m_name);
 		m_lanes->setFeedback([this](std::optional<int> pitch, int velocity) { sound(pitch, velocity); });
-		m_lanes->setCursorChanged([this] { updateNoteMenu(); });
+		m_lanes->setCursorChanged([this] { updatePasteItem(); });
 		Rml::ElementDocument* document = root.GetOwnerDocument();
 		const Rml::ElementPtr holder = document->CreateElement("div");
 		std::string items;
@@ -2680,12 +2681,7 @@ namespace gnubase::ui
 
 	// Paste (Mod+V in the note display, pp. 1133, 1189): the notes on the lane clipboard land at the project cursor,
 	// in the editable part there, one undo step "Paste".
-	void KeyEditor::pasteSelected()
-	{
-		pasteClipboard();
-	}
-
-	void KeyEditor::pasteClipboard()
+	void KeyEditor::paste()
 	{
 		if (m_clipboardNotes <= 0)
 			return;
@@ -2844,6 +2840,22 @@ namespace gnubase::ui
 		updateNoteMenu();
 	}
 
+	void KeyEditor::updatePasteItem()
+	{
+		// The project cursor moves with every playback frame: touch the menu only when Paste can run or not.
+		const bool canPasteNow = canPaste();
+		if (canPasteNow == m_pasteEnabled || m_noteMenu == nullptr)
+			return;
+		m_pasteEnabled = canPasteNow;
+		if (Rml::Element* item = m_noteMenu->QuerySelector("menuitem[note-action=paste]"))
+		{
+			if (canPasteNow)
+				item->RemoveAttribute("disabled");
+			else
+				item->SetAttribute("disabled", "");
+		}
+	}
+
 	void KeyEditor::updateNoteMenu()
 	{
 		Rml::Element* menu = m_noteMenu.get();
@@ -2860,7 +2872,8 @@ namespace gnubase::ui
 			else
 				anyUnmuted = true;
 		}
-		const bool canPaste = m_clipboardNotes > 0 && pastePart() != nullptr;
+		const bool canPasteNow = canPaste();
+		m_pasteEnabled = canPasteNow;
 		Rml::ElementList items;
 		menu->QuerySelectorAll(items, "menuitem[note-action]");
 		for (Rml::Element* item : items)
@@ -2874,7 +2887,7 @@ namespace gnubase::ui
 			}
 			else if (action == "paste")
 			{
-				enabled = canPaste;
+				enabled = canPasteNow;
 			}
 			else if (action == "mute")
 			{
@@ -2932,7 +2945,7 @@ namespace gnubase::ui
 		const std::vector<const Note*> notes = noteMenuNotes();
 		if (action == "paste")
 		{
-			pasteClipboard();
+			paste();
 			return;
 		}
 		if (notes.empty())

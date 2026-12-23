@@ -3309,6 +3309,82 @@ TEST_CASE("Edit > Cut, Copy and Paste act on the selected notes of the focused k
 	REQUIRE(f.app.waitUntil([&] { return notesIn(f.part) == 2; }));
 }
 
+TEST_CASE("the Edit menu's Cut, Copy and Paste are disabled in a focused key editor without notes to act on", "[ui]")
+{
+	// While the key editor has the focus, Edit > Cut and Copy need selected notes and Edit > Paste needs notes on the
+	// lane clipboard and an editable part at the project cursor, even while the project window has selected events
+	// and its own clipboard.
+	Fixture f({1024, 768});
+	f.app.call("editor.close", {{"editor", "window"}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().editorWindow() == nullptr; }));
+	ui::EventDisplay& display = f.app.appUi().showProject();
+	f.window = f.app.main().id();
+	const uint64_t otherTrack = f.app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t otherPart = f.app.call("midiPart.add", {{"track", otherTrack}, {"position", 0}, {"length", g_bar}})
+								   .at("part")
+								   .at("id")
+								   .get<uint64_t>();
+	const Json added = f.app.call("note.add",
+		{{"part", f.part},
+			{"notes",
+				Json::array({{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}},
+					{{"position", g_quarter}, {"length", g_quarter}, {"pitch", 64}, {"velocity", 0.5}}})}});
+	const uint64_t first = added.at("notes").at(0).at("id").get<uint64_t>();
+	f.app.call("editor.open", {{"editor", "lower"}, {"parts", Json::array({f.part})}});
+	f.app.call("editor.set", {{"editor", "lower"}, {"keepContents", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").size() == 2; }));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			ui::MidiEditor* editor = f.app.appUi().lowerZoneEditor();
+			return editor != nullptr && editor->keyEditor() != nullptr && editor->keyEditor()->scrollToPitch(60);
+		}));
+	f.app.shell().step(std::chrono::milliseconds(0));
+
+	// The project window has a selected event and something on its clipboard, so its own Edit > Paste can run.
+	display.select({otherPart});
+	Rml::Element* zone = f.app.main().context().GetDocument(0)->GetElementById("main-zone");
+	REQUIRE(zone != nullptr);
+	REQUIRE(zone->Focus());
+	f.app.ui().key(f.window, "Mod+C");
+	REQUIRE(f.app.waitUntil([&] { return display.canRun("edit.paste"); }));
+	REQUIRE(f.app.call("note.clipboard").at("notes") == 0);
+	const auto disabled = [&](const std::string& command)
+	{
+		const Json found = f.elements("#edit-menu menuitem[command=\"" + command + "\"]");
+		return !found.empty() && found.at(0).at("attributes").contains("disabled");
+	};
+	const auto selected = [&] { return f.app.call("editor.get", {{"editor", "lower"}}).at("selection").size(); };
+
+	// The key editor has the focus and no notes selected, and the lane clipboard is empty.
+	f.click(f.at(8, 61));
+	REQUIRE(f.app.waitUntil([&] { return selected() == 0; }));
+	CHECK(disabled("edit.cut"));
+	CHECK(disabled("edit.copy"));
+	CHECK(disabled("edit.paste"));
+	CHECK(display.selection() == std::vector<uint64_t>{otherPart});
+	CHECK(display.canRun("edit.paste"));
+
+	// A selected note enables Cut and Copy; copying it puts it on the lane clipboard, enabling Paste at the part.
+	f.click(of(noteSelector(first)));
+	REQUIRE(f.app.waitUntil([&] { return selected() == 1; }));
+	CHECK(!disabled("edit.cut"));
+	CHECK(!disabled("edit.copy"));
+	f.app.ui().key(f.window, "Mod+C");
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("note.clipboard").at("notes") == 1; }));
+	REQUIRE(f.app.waitUntil([&] { return !disabled("edit.paste"); }));
+
+	// With the cursor past the parts Paste has no editable part to land in, and with no note selected Cut and Copy
+	// have nothing to act on.
+	f.app.call("transport.locate", {{"position", 2 * g_bar}});
+	REQUIRE(f.app.waitUntil([&] { return disabled("edit.paste"); }));
+	f.click(f.at(8, 61));
+	REQUIRE(f.app.waitUntil([&] { return selected() == 0; }));
+	CHECK(disabled("edit.cut"));
+	CHECK(disabled("edit.copy"));
+	CHECK(disabled("edit.paste"));
+}
+
 TEST_CASE("the note context menu shows the keys of its commands", "[ui]")
 {
 	// Each item that a key command runs shows its keys in a .menu-keys element, as the main menu's items do.

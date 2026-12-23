@@ -7,7 +7,6 @@
 #include "engine/midi/midivalues.h"
 #include "engine/time/tempomap.h"
 #include "ui/automation.h"
-#include "ui/keycommands.h"
 #include "ui/shell.h"
 #include "uiapp.h"
 
@@ -1952,9 +1951,10 @@ TEST_CASE("the lane context menu cuts, copies, pastes and pastes at origin contr
 	CHECK(positions == std::vector<int64_t>{0, g_quarter, 2 * g_quarter, 3 * g_quarter});
 }
 
-TEST_CASE("the lane context menu shows the keys of Cut, Copy and Paste", "[ui]")
+TEST_CASE("the lane context menu shows no keys", "[ui]")
 {
-	// The lane context menu's Cut, Copy and Paste show their key commands in .menu-keys, as the main menu's items do.
+	// The lane's Cut, Copy and Paste run controller.cut/copy/paste, which no key runs; keyEditor.cut/copy/paste act
+	// on notes, so the items advertise none.
 	Fixture f;
 	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 7}}}}});
 	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane-header").size() == 1; }));
@@ -1966,21 +1966,8 @@ TEST_CASE("the lane context menu shows the keys of Cut, Copy and Paste", "[ui]")
 	REQUIRE(below < bottom);
 	f.app.ui().click(f.window, {"", 0, ui::Point{x, below + ((bottom - below) / 2)}}, ui::MouseButton::Right, 1, {});
 	f.app.shell().step(std::chrono::milliseconds(0));
-	const auto key = [](const char* name) { return ui::keyName(ui::parseKeys(name)); };
-	const auto keysOf = [&](const char* action)
-	{
-		const std::string selector =
-			std::string("#controller-lane-context-menu menuitem[lane-action=") + action + "] .menu-keys";
-		const Json found = f.elements(selector);
-		return found.empty() ? std::string() : found.at(0).value("text", std::string());
-	};
 	REQUIRE(f.app.waitUntil([&] { return f.visible("#controller-lane-context-menu menuitem[lane-action=cut]"); }));
-	CHECK(keysOf("cut") == key("Mod+X"));
-	CHECK(keysOf("copy") == key("Mod+C"));
-	CHECK(keysOf("paste") == key("Mod+V"));
-	// Items without a key command show no keys.
-	CHECK(f.elements("#controller-lane-context-menu menuitem[lane-action=pasteAtOrigin] .menu-keys").empty());
-	CHECK(f.elements("#controller-lane-context-menu menuitem[lane-action=remove] .menu-keys").empty());
+	CHECK(f.elements("#controller-lane-context-menu .menu-keys").empty());
 }
 
 TEST_CASE("the lane context menu pastes copied notes as modulation", "[ui]")

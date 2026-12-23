@@ -1,0 +1,88 @@
+# Layered instruments
+
+A layered instrument (#1854) plays several instruments, samplers and drum machines from one MIDI track. It is not in
+the reference manual; it follows the layer idea of the other workstations and the folder of instrument tracks, with the
+difference that the MIDI lives once, on one track.
+
+## In the engine
+
+A layered instrument is made of tracks that already exist in the project, so the mixer, routing, automation, freezing
+and undo work on them as they always did:
+
+- a **folder track with a group channel** (the layered instrument's channel, which names it in the commands: its track
+  id is `folder`). It sums the layers, so the mixer shows the layers' channels under it, folded like a group;
+- the **source**, a MIDI track (a new one is made in the folder; an existing `source` stays where it is), which holds
+  the parts and controllers that every layer plays;
+- the **layers**, instrument tracks in the folder (a plugin, the sampler, the drum machine, any instrument), in order.
+  Each plays through the group channel. A layer's level, pan, mute and solo are its channel's (`channel.set`); a layer
+  track's own parts play on it too, as on any instrument track.
+
+Each layer has a **filter** on what it receives from the source: `keyLow` to `keyHigh` (0 to 127), `velocityLow` to
+`velocityHigh` (MIDI 1.0 velocities, 1 to 127), the MIDI `channels` (1 to 16) and a `transpose` in semitones, which is
+added to a note that passes and plays nothing beyond 0 to 127. The key and the velocity are those of the note as the
+source plays it: after the source's MIDI modifiers (transposition, velocity shift and compression, ranges, random), its
+drum map, its sound slots, the chord track, the part's velocity and transposition and the transpose track, and on the
+MIDI channel the source plays on (a fixed one of the source track, or the note's own). The modifiers of the layer's own
+channel then apply to the notes that pass, after the layer's `transpose`: they never change what its filter sees.
+Controllers pass by their MIDI channel (poly pressure follows its note, or the key it names plus the transposition);
+SysEx and program changes without a channel pass. A pedal's release (sustain, sostenuto and soft pedal below 64) passes
+on every channel, so that a pedal that went down while its channel passed is let up when the filter changes.
+
+| Command | What it does |
+|---|---|
+| `layered.create` | A folder with a group channel, the source (an existing MIDI track as `source`, or a new one in the folder) and existing instrument tracks as `layers`, which move into the folder |
+| `layered.list` | The layered instruments: `folder`, `source` and the `layers` with track, channel and filter |
+| `layered.addLayer` | A new layer: an existing instrument `track`, which moves into the folder, or a new track playing `instrument`; at `index`, with the filter's parameters |
+| `layered.removeLayer` | Removes a layer with its track, or with `keepTrack` the layer alone |
+| `layered.moveLayer` | Reorders the layers; they sum in that order, and the layer's track moves in the folder to match (so does `layered.addLayer` with `index`), so that the track list and the mixer show the same order |
+| `layered.replaceLayer` | Changes the layer's instrument (`channel.set` `instrument`), keeping its filter, level, pan and place |
+| `layered.setLayer` | Changes the filter |
+| `layered.split` | Back to separate instrument tracks: each layer's track gets copies of the source's parts (a pattern event's as a plain part with the notes of its pattern) with the notes and controllers its filter lets through as the source plays them, the notes transposed; the source goes, the folder stays |
+
+Each is one undo step and emits `layered.changed` with the whole list (also on undo and redo, and when `track.remove`
+takes a layer away; removing the source or the folder takes the layered instrument away). `project.get` has the list as
+`layered`. `track.removeEmpty` keeps the tracks of a layered instrument: layers have no parts of their own.
+
+### How it plays
+
+The render snapshot compiles the source's parts once for every layer, into the layer's channel, through its filter: a
+note is decided by its start, with its length and its note-off. The layer that gets a note plays it from its note-on to
+its note-off whatever the filter does meanwhile, so no note hangs: a note that sounds when the filter changes ends at its own end, as
+any note does. The same goes for a pedal, whose release passes every channel filter. Every layer gets a
+note at the sample the source's note has, as it has in the source, and layers run in parallel and sum in the group
+channel in layer order, so renders stay bit-identical for any number of processing threads.
+
+The source's own mute button and its disabled state silence the layers; a layer's mute, solo and disabled state are its
+track's, and a solo on the source or on any layer keeps the other layers' notes in place while the solo rules decide
+what is heard (the source feeds its layers).
+
+### Files
+
+The layered instruments are in GNUbase's entry of the project file (`layered`). The DAWproject part of the file holds
+the folder as a group track with the layers as instrument tracks in it, each with copies of the source's parts (the
+filter applied as the source plays the notes, and the notes transposed), so that other applications get the layer's
+notes; the source stays as a MIDI track next to them. A copy keeps the part's own velocity and transposition, but not the
+source track's modifiers, drum map, chord following or fixed MIDI channel, which only the filter's decision used. A file without the entry loads as that folder of tracks, and the layers then
+play their own copies. Files from before this feature have no `layered` list.
+
+## Not yet
+
+- Live input (`midi.inject`, MIDI thru, recording) reaches the source's own output only, not the layers.
+- Track presets, freeze, export and MIDI export of a whole layered instrument, and `track.duplicate` of its folder,
+  treat it as the folder of tracks it is; duplicating the folder doesn't make a second layered instrument.
+- An articulation map's key switches are not passed on to the layers, nor is the velocity variance and probability of a
+  note (its roll) through the modifiers of a layer's own channel.
+- The source's MIDI inserts (the ticket's MIDI effects), which run on the source's channel and don't reach the layers.
+- Automation lanes on the source stay on the source's channel and don't play the layers; each layer's own channel can
+  be automated.
+- Importing the tracks of another project as layers (track import).
+- The inspector's layer list with a key and velocity range editor, and the layer channels in the mixer.
+
+## Checks
+
+`tests/layered_tests.cpp`: the folder, source and layers `layered.create` makes; every filter (key, velocity, channel,
+transposition and its limits) on a part's notes at the same samples, through the source's modifiers and the layers' own; filter changes, also while notes and a pedal are held (no note or pedal hangs); the mute button and solo; adding,
+moving, replacing and removing layers, each one undo step and undone and redone; `track.remove` and `track.removeEmpty`;
+`layered.split`; saving and loading, and the file read without GNUbase's entry; drum machines as layers rendering
+sound that matches a golden file, bit-identical with 1, 2 and 8 processing threads. `tests/rtcheck_tests.cpp` adds, filters, moves and removes
+layers while they play.

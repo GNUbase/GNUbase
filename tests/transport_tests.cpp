@@ -477,6 +477,198 @@ TEST_CASE("cycle recording with punch in and out records every lap, nothing befo
 	CHECK(transport.advance(blockSize).playing);
 }
 
+TEST_CASE("punch points follow the locators while locked and stay apart when unlocked", "[unit]")
+{
+	const uint32_t blockSize = GENERATE(32u, 100u, 257u);
+	const bool locked = GENERATE(true, false);
+	INFO((locked ? "locked" : "unlocked"));
+	Transport transport;
+	TransportSettings settings;
+	settings.left = 1000;
+	settings.right = 3000;
+	settings.punchIn = true;
+	settings.punchOut = true;
+	if (!locked)
+	{
+		settings.lockPunchToLocators = false;
+		settings.punchInPosition = 1200;
+		settings.punchOutPosition = 2800;
+	}
+	REQUIRE(transport.set(settings));
+	CHECK(transport.settings().lockPunchToLocators == locked);
+	CHECK(transport.settings().punchInPoint() == (locked ? 1000 : 1200));
+	CHECK(transport.settings().punchOutPoint() == (locked ? 3000 : 2800));
+
+	// Moving the locators moves the punch points only while locked.
+	settings.left = 1400;
+	settings.right = 3200;
+	REQUIRE(transport.set(settings));
+	CHECK(transport.settings().punchInPoint() == (locked ? 1400 : 1200));
+	CHECK(transport.settings().punchOutPoint() == (locked ? 3200 : 2800));
+	if (!locked)
+	{
+		// Setting the punch positions moves only them.
+		settings.punchInPosition = 1600;
+		settings.punchOutPosition = 3000;
+		REQUIRE(transport.set(settings));
+		CHECK(transport.settings().punchInPoint() == 1600);
+		CHECK(transport.settings().punchOutPoint() == 3000);
+		CHECK(transport.settings().left == 1400);
+		CHECK(transport.settings().right == 3200);
+	}
+
+	REQUIRE(transport.locate(500));
+	REQUIRE(transport.play()); // playback alone records from the punch in position on
+	std::vector<Samples> expected;
+	const std::vector<Samples> played = model(transport.settings(), 500, 3500);
+	const Samples in = transport.settings().punchInPoint();
+	const Samples out = transport.settings().punchOutPoint();
+	for (size_t i = 0; i < 3500; ++i)
+		if (played[i] >= in && played[i] < out)
+			expected.push_back(played[i]);
+	CHECK(recordedPositions(transport, 3500, blockSize) == expected);
+}
+
+TEST_CASE("unlocked punch points work with cycle, pre-roll, post-roll and stop after punch out", "[unit]")
+{
+	const uint32_t blockSize = GENERATE(32u, 100u, 257u);
+	Transport transport;
+	TransportSettings settings;
+	settings.left = 5000;
+	settings.right = 9000;
+	settings.lockPunchToLocators = false;
+	settings.punchInPosition = 2500;
+	settings.punchOutPosition = 6000;
+	settings.punchIn = true;
+	settings.punchOut = true;
+	settings.stopAfterPunchOut = true;
+	settings.preRoll = true;
+	settings.preRollAmount = 1000;
+	settings.postRoll = true;
+	settings.postRollAmount = 500;
+	REQUIRE(transport.set(settings));
+
+	// Recording from stop at 2000: the pre-roll starts playback at 1000, recording waits for the punch in at 2500,
+	// punches out at 6000 and stops after the post-roll at 6500, away from the locators.
+	REQUIRE(transport.locate(2000));
+	REQUIRE(transport.record(true));
+	Samples last = -1;
+	std::vector<Samples> recorded;
+	for (int block = 0; block < 200; ++block)
+	{
+		const TransportBlock& played = transport.advance(blockSize);
+		if (!played.playing)
+			break;
+		for (size_t s = 0; s < played.segmentCount; ++s)
+		{
+			const graph::TransportSegment& segment = played.segments[s];
+			last = segment.position + segment.frames - 1;
+			if (segment.recording)
+				for (uint32_t i = 0; i < segment.frames; ++i)
+					recorded.push_back(segment.position + i);
+		}
+	}
+	CHECK(recorded == range(2500, 6000));
+	CHECK(last == 6499);
+	CHECK(transport.position() == 6500);
+	CHECK(transport.sync());
+	CHECK(!transport.playing());
+	CHECK(!transport.recording());
+
+	// In a cycle the locators still loop, and each lap records between the punch positions.
+	TransportSettings cycling;
+	cycling.left = 1000;
+	cycling.right = 2000;
+	cycling.cycle = true;
+	cycling.lockPunchToLocators = false;
+	cycling.punchInPosition = 1300;
+	cycling.punchOutPosition = 1700;
+	cycling.punchIn = true;
+	cycling.punchOut = true;
+	cycling.stopAfterPunchOut = true;
+	Transport loop;
+	REQUIRE(loop.set(cycling));
+	REQUIRE(loop.locate(500));
+	REQUIRE(loop.play());
+	std::vector<Samples> expected;
+	const std::vector<Samples> played = model(cycling, 500, 3000);
+	for (size_t i = 0; i < 3000; ++i)
+		if (played[i] >= 1300 && played[i] < 1700)
+			expected.push_back(played[i]);
+	CHECK(recordedPositions(loop, 3000, blockSize) == expected);
+	CHECK(loop.advance(blockSize).playing);
+}
+
+TEST_CASE("a record while playing in a cycle that skips the unlocked punch in starts at the left locator", "[unit]")
+{
+	const uint32_t blockSize = GENERATE(32u, 100u, 257u);
+	TransportSettings settings = cycle(3000, 1000); // playback jumps from 1000 to 3000
+	settings.punchIn = true;
+	settings.lockPunchToLocators = false;
+	settings.punchInPosition = 2000;
+	Transport transport;
+	REQUIRE(transport.set(settings));
+	REQUIRE(transport.locate(500));
+	REQUIRE(transport.play());
+	REQUIRE(transport.record(true));
+	CHECK(recordedPositions(transport, 1000, blockSize) == range(3000, 3500));
+}
+
+TEST_CASE("a locate while recording waits for the unlocked punch point", "[unit]")
+{
+	const uint32_t blockSize = GENERATE(32u, 100u, 257u);
+	Transport transport;
+	TransportSettings settings;
+	settings.left = 5000;
+	settings.right = 9000;
+	settings.lockPunchToLocators = false;
+	settings.punchInPosition = 2500;
+	settings.punchOutPosition = 6000;
+	settings.punchIn = true;
+	settings.punchOut = true;
+	REQUIRE(transport.set(settings));
+	REQUIRE(transport.locate(1000));
+	REQUIRE(transport.record(true)); // waits for the punch in position
+	transport.advance(blockSize);
+	REQUIRE(transport.locate(1500)); // still before it
+	CHECK(recordedPositions(transport, 1500, blockSize) == range(2500, 3000));
+	REQUIRE(transport.stop());
+	transport.update();
+
+	// Moving the locator leaves the punch in alone; moving the punch position takes the waiting recording with it.
+	REQUIRE(transport.locate(1000));
+	REQUIRE(transport.record(true));
+	transport.advance(blockSize);
+	settings.left = 6000;
+	REQUIRE(transport.set(settings));
+	CHECK(recordedPositions(transport, 500, blockSize).empty());
+	settings.punchInPosition = 4000;
+	REQUIRE(transport.set(settings));
+	CHECK(recordedPositions(transport, 5000, blockSize) == range(4000, 6000));
+}
+
+TEST_CASE("lock record ignores the automatic punch out at the unlocked punch point", "[unit]")
+{
+	const uint32_t blockSize = GENERATE(32u, 100u, 257u);
+	Transport transport;
+	TransportSettings settings;
+	settings.left = 1000;
+	settings.right = 5000;
+	settings.lockPunchToLocators = false;
+	settings.punchInPosition = 1200;
+	settings.punchOutPosition = 3000;
+	settings.punchOut = true;
+	settings.stopAfterPunchOut = true;
+	settings.lockRecord = true;
+	REQUIRE(transport.set(settings));
+	REQUIRE(transport.locate(500));
+	REQUIRE(transport.record(true));
+	CHECK(recordedPositions(transport, 4000, blockSize) == range(500, 4500));
+	CHECK(!transport.sync());
+	CHECK(transport.recording());
+	CHECK(transport.advance(blockSize).recording);
+}
+
 TEST_CASE("a count-in that the command thread restarts after it ended doesn't punch in", "[unit]")
 {
 	// The audio thread ended the count-in, but the command thread hasn't seen it yet (no update): a locate or a new
@@ -868,7 +1060,8 @@ TEST_CASE("transport commands play, stop, locate and set the locators", "[integr
 	CHECK(state ==
 		Json{{"playing", false}, {"recording", false}, {"countingIn", false}, {"position", 0}, {"start", 0},
 			{"left", 0}, {"right", 0}, {"cycle", false}, {"startMode", "cursor"}, {"returnToStart", false},
-			{"punchIn", false}, {"punchOut", false}, {"preRoll", false}, {"preRollAmount", 0}, {"postRoll", false},
+			{"punchIn", false}, {"punchOut", false}, {"lockPunchToLocators", true}, {"punchInPosition", 0},
+			{"punchOutPosition", 0}, {"preRoll", false}, {"preRollAmount", 0}, {"postRoll", false},
 			{"postRollAmount", 0}, {"metronome", false}, {"audioRecordMode", "keepHistory"},
 			{"midiRecordMode", "newParts"}, {"midiCycleRecordMode", "mix"}, {"lockRecord", false},
 			{"recordWaiting", false}, {"laps", 0}, {"locates", 0}, {"arrangerJumps", 0}, {"arrangerJumpFrom", -1},
@@ -934,6 +1127,54 @@ TEST_CASE("transport commands play, stop, locate and set the locators", "[integr
 	CHECK_THAT(reject(client, "transport.set", {{"postRollAmount", -1}}), ContainsSubstring("postRollAmount"));
 }
 
+TEST_CASE("transport.set and transport.get expose the punch points and their lock", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	Json state = run(client, "transport.set", {{"left", 1000}, {"right", 3000}});
+	CHECK(state.at("lockPunchToLocators") == true);
+	CHECK(state.at("punchInPosition") == 1000); // locked to the locators by default
+	CHECK(state.at("punchOutPosition") == 3000);
+	state = run(client, "transport.set", {{"left", 1400}});
+	CHECK(state.at("punchInPosition") == 1400);
+
+	// Unlocked: moving the locators leaves the punch positions alone, and setting them moves only the punch points.
+	state = run(client, "transport.set", {{"lockPunchToLocators", false}});
+	CHECK(state.at("lockPunchToLocators") == false);
+	CHECK(state.at("punchInPosition") == 1400);
+	CHECK(state.at("punchOutPosition") == 3000);
+	state = run(client, "transport.set", {{"left", 2000}, {"right", 4000}});
+	CHECK(state.at("punchInPosition") == 1400);
+	CHECK(state.at("punchOutPosition") == 3000);
+	state = run(client, "transport.set", {{"punchInPosition", 1600}, {"punchOutPosition", 2800}});
+	CHECK(state.at("left") == 2000);
+	CHECK(state.at("right") == 4000);
+	CHECK(state.at("punchInPosition") == 1600);
+	CHECK(state.at("punchOutPosition") == 2800);
+	run(client, "transport.locate", {{"position", 900}});
+	state = run(client, "transport.set", {{"punchInPosition", "cursor"}});
+	CHECK(state.at("punchInPosition") == 900);
+	CHECK(state.at("punchOutPosition") == 2800);
+
+	state = run(client, "transport.set", {{"lockPunchToLocators", true}});
+	CHECK(state.at("punchInPosition") == 2000);
+	CHECK(state.at("punchOutPosition") == 4000);
+	state = run(client, "transport.set", {{"punchInPosition", 100}, {"punchOutPosition", 200}}); // ignored
+	CHECK(state.at("punchInPosition") == 2000);
+	CHECK(state.at("punchOutPosition") == 4000);
+	state = run(client, "transport.toggle", {{"setting", "lockPunchToLocators"}});
+	CHECK(state.at("lockPunchToLocators") == false);
+	CHECK(state.at("punchInPosition") == 2000);
+
+	CHECK_THAT(reject(client, "transport.set", {{"punchInPosition", -1}}), ContainsSubstring("punchInPosition"));
+	CHECK_THAT(reject(client, "transport.set", {{"punchOutPosition", g_maxPosition + 1}}),
+		ContainsSubstring("punchOutPosition"));
+	CHECK_THAT(
+		reject(client, "transport.set", {{"punchInPosition", "somewhere"}}), ContainsSubstring("punchInPosition"));
+	CHECK_THAT(
+		reject(client, "transport.set", {{"lockPunchToLocators", "yes"}}), ContainsSubstring("lockPunchToLocators"));
+}
+
 TEST_CASE("the transport's position and amount schemas give their bounds", "[unit]")
 {
 	// For MCP clients and Lua, and the same bound as the handlers' (#592).
@@ -941,7 +1182,8 @@ TEST_CASE("the transport's position and amount schemas give their bounds", "[uni
 	int found = 0;
 	for (const CommandInfo& info : engine.commands())
 		for (const auto& [command, property] : {std::pair{"transport.locate", "position"},
-				 std::pair{"transport.set", "left"}, std::pair{"transport.set", "right"}})
+				 std::pair{"transport.set", "left"}, std::pair{"transport.set", "right"},
+				 std::pair{"transport.set", "punchInPosition"}, std::pair{"transport.set", "punchOutPosition"}})
 			if (info.name == command)
 			{
 				INFO(command << " " << property);
@@ -950,7 +1192,7 @@ TEST_CASE("the transport's position and amount schemas give their bounds", "[uni
 				CHECK(schema.at("maximum") == g_maxPosition);
 				++found;
 			}
-	CHECK(found == 3);
+	CHECK(found == 5);
 
 	// The pre-roll and post-roll amounts: up to an hour at 768 kHz (#583).
 	for (const CommandInfo& info : engine.commands())
@@ -963,7 +1205,7 @@ TEST_CASE("the transport's position and amount schemas give their bounds", "[uni
 				CHECK(schema.at("maximum") == Samples{3600} * 768000);
 				++found;
 			}
-	CHECK(found == 5);
+	CHECK(found == 7);
 }
 
 TEST_CASE("record starts playback and recording, punches in and out, and stop ends both", "[integration]")
