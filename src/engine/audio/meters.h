@@ -30,6 +30,9 @@ namespace gnubase::engine
 		std::array<float, g_maxMeterChannels> rmsMax{};
 	};
 
+	// Raises the reading's maxima to the other's.
+	void keepMaxima(LevelReading& reading, const LevelReading& other);
+
 	// The peak and RMS levels of a channel strip's output or the main mix.
 	class LevelMeter
 	{

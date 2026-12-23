@@ -9,6 +9,7 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <functional>
 #include <memory>
 #include <string>
 #include <system_error>
@@ -136,6 +137,7 @@ namespace gnubase::engine
 				const double rate = project.at("sampleRate").get<double>();
 				const auto files = std::make_shared<MixdownFiles>();
 				std::vector<Jobs::Work> work;
+				std::vector<std::function<void(JobContext&, Json&)>> after;
 				std::vector<std::string> names;
 				for (const Json& entry : entries)
 				{
@@ -154,9 +156,10 @@ namespace gnubase::engine
 					if (settings.at("conflicts") == "ask")
 						settings["conflicts"] = context.parameters().value("conflicts", std::string("ask"));
 					work.push_back(exportWork(settings, project, files));
+					after.push_back(afterExport(settings, project, context));
 				}
 				return engine.startJob("mixdown.queueExport",
-					[work = std::move(work), names = std::move(names), files](JobContext& job)
+					[work = std::move(work), after = std::move(after), names = std::move(names), files](JobContext& job)
 					{
 						try
 						{
@@ -173,6 +176,8 @@ namespace gnubase::engine
 								progress.progress(1.0, "Completed");
 							}
 							files->publish(job);
+							for (size_t i = 0; i < after.size(); ++i)
+								after[i](job, results[i]);
 							return Json{{"entries", std::move(results)}};
 						}
 						catch (...)

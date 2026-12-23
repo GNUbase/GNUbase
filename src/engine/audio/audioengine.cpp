@@ -2087,6 +2087,17 @@ namespace gnubase::engine
 		m_portSends = std::move(portSends);
 		m_soundPorts = std::move(soundEvents);
 		m_opened = snapshot.opened;
+		{
+			const std::scoped_lock lock(m_exportMeters.mutex);
+			if (m_exportMeters.opened != m_opened) // another project's channels can have the same ids
+			{
+				m_exportMeters.opened = m_opened;
+				m_exportMeters.renderer = nullptr;
+				m_exportMeters.maxima.clear();
+				m_exportMeters.mainMaxima = {};
+				m_exportMeters.truePeakHold = {};
+			}
+		}
 		updateSamples();
 		updateWarps();
 	}

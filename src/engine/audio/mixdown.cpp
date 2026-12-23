@@ -5,11 +5,13 @@
 // 32-bit float into a part file next to it, then from there into its format, normalized and dithered.
 #include "engine/audio/mixdown.h"
 #include "engine/audio/audioengine.h"
+#include "engine/audio/mixdownchunks.h"
 #include "engine/audio/mixdownfiles.h"
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/file.h"
 #include "engine/audiofile/resampler.h"
 #include "engine/document/channelformat.h"
+#include "engine/document/mixdownresult.h"
 #include "engine/document/renderinplace.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/serialize.h"
@@ -29,8 +31,10 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <set>
 #include <stdexcept>
@@ -104,6 +108,7 @@ namespace gnubase::engine
 			int number = 0; // the cycle marker's
 			time::Samples start = 0;
 			time::Samples end = 0;
+			std::vector<FileSegment> segments; // a chain's steps, repeats included
 		};
 
 		struct FileFormat
@@ -121,6 +126,8 @@ namespace gnubase::engine
 			int flacCompression = 5;
 			bool realTime = false;
 			std::optional<NamingScheme> naming;
+			std::vector<FileMarker> markers;
+			std::optional<IxmlInfo> ixml; // finish completes it for each file
 		};
 
 		struct PreparedMixdown
@@ -287,6 +294,7 @@ namespace gnubase::engine
 			int sourceChannels = 0;
 			int firstChannel = 0;
 			std::string speaker;
+			std::vector<std::string> speakers; // of the file's channels
 			bool downmix = false;
 			float monoGain = 1.0F;
 			fs::path path;
@@ -323,7 +331,7 @@ namespace gnubase::engine
 		{
 			Json properties = Json::object();
 			const Json exportProperties = mixdownParameters().at("properties");
-			for (const char* key : {"format", "sampleRate", "sampleFormat", "channelMode", "broadcastWave",
+			for (const char* key : {"format", "sampleRate", "sampleFormat", "channelMode", "broadcastWave", "ixml",
 					 "waveExtensible", "rf64", "flacCompression"})
 				properties[key] = exportProperties.at(key);
 			return {{"type", "object"}, {"additionalProperties", false}, {"properties", properties},
@@ -376,7 +384,8 @@ namespace gnubase::engine
 				{"mixdown.formatPresets", 1,
 					"Lists the user's mixdown file format presets (reference manual pp. 1501-1502), each with name, "
 					"factory (false), and settings: format, sampleRate, sampleFormat, channelMode and optional "
-					"broadcastWave metadata and WAV/FLAC options as mixdown.export takes them. Apply a preset by "
+					"broadcastWave and ixml metadata and WAV/FLAC options as mixdown.export takes them. Apply a preset "
+					"by "
 					"passing its settings to "
 					"mixdown.export with the wanted name, folder, channels and range. Presets belong to the user and "
 					"active profile, not to a project. file is their settings file (null in memory), readOnly whether "
@@ -603,6 +612,35 @@ namespace gnubase::engine
 					broadcastNow(chunk->value("description", std::string()), chunk->value("author", std::string()),
 						chunk->value("reference", std::string()), chunk->value("timeReference", uint64_t{0}));
 			}
+			require(result.format == AudioFormat::Wav ||
+					(!parameters.contains("markerChunk") && !parameters.contains("fileMarkers")),
+				"a marker chunk goes into WAV files only");
+			for (const Json& marker : parameters.value("fileMarkers", Json::array())) // markersOf's
+				result.markers.push_back({marker.at("position").get<time::Samples>(),
+					marker.at("length").get<time::Samples>(), marker.at("name").get<std::string>()});
+			if (const auto chunk = parameters.find("ixml"); chunk != parameters.end())
+			{
+				require(result.format == AudioFormat::Wav || result.format == AudioFormat::Aiff,
+					"an iXML chunk goes into WAV and AIFF files only");
+				IxmlInfo& info = result.ixml.emplace();
+				info.dualMono = chunk->value("dualMono", false);
+				info.sampleRate = result.sampleRate;
+				info.bits = bitsOf(result.sampleFormat);
+				// What mixdownWork adds from the project.
+				info.project = chunk->value("project", std::string());
+				info.author = chunk->value("author", std::string());
+				info.frameRate =
+					time::frameRateFromName(chunk->value("frameRate", std::string())).value_or(time::g_fps25);
+				info.timeReference = chunk->value("timeReference", uint64_t{0});
+				if (chunk->contains("bpm"))
+					info.tempo = chunk->at("bpm").get<double>();
+				info.signature = chunk->value("signature", std::string());
+			}
+			const std::string after = parameters.value("afterExport", std::string("nothing"));
+			require(after != "createNewProject" || result.format != AudioFormat::Flac,
+				"a new project is made of uncompressed files: WAV or AIFF");
+			require(!parameters.contains("poolFolder") || after == "insertToPool" || after == "createAudioTrack",
+				"poolFolder goes with afterExport insertToPool or createAudioTrack");
 			return result;
 		}
 
@@ -679,14 +717,17 @@ namespace gnubase::engine
 					throw CommandError("there is no cycle marker " + std::to_string(id));
 				ranges.push_back({ExportRange::Kind::CycleMarker, id, marker->at("name").get<std::string>(),
 					marker->at("number").get<int>(), marker->at("positionSamples").get<time::Samples>(),
-					marker->at("endSamples").get<time::Samples>()});
+					marker->at("endSamples").get<time::Samples>(), {}});
 			}
 			for (const ObjectId id : settings.value("arrangerChains", std::vector<ObjectId>()))
 			{
 				const Json* chain = find(project.at("arranger").at("chains"), id);
 				if (chain == nullptr)
 					throw CommandError("there is no arranger chain " + std::to_string(id));
-				ExportRange range{ExportRange::Kind::ArrangerChain, id, chain->at("name").get<std::string>()};
+				ExportRange range;
+				range.kind = ExportRange::Kind::ArrangerChain;
+				range.id = id;
+				range.name = chain->at("name").get<std::string>();
 				time::Samples length = 0;
 				for (const Json& step : chain->at("steps"))
 					if (const Json* event = find(project.at("arranger").at("events"), step.at("event").get<ObjectId>()))
@@ -694,8 +735,12 @@ namespace gnubase::engine
 						const auto start = event->at("start").get<time::Samples>();
 						if (length == 0)
 							range.start = start;
-						length += step.at("repeats").get<time::Samples>() *
-							std::max<time::Samples>(event->at("endSamples").get<time::Samples>() - start, 1);
+						const auto end = std::max(event->at("endSamples").get<time::Samples>(), start + 1);
+						for (int repeat = 0; repeat < step.at("repeats").get<int>(); ++repeat)
+						{
+							range.segments.push_back({start, end, length});
+							length += end - start;
+						}
 					}
 				require(length > 0, "the arranger chain " + range.name + " has no steps");
 				range.end = range.start + length;
@@ -707,6 +752,37 @@ namespace gnubase::engine
 			if (ranges.empty())
 				ranges.emplace_back();
 			return ranges;
+		}
+
+		// The markers of the marker tracks as the files of range, which starts and ends where they do, have them.
+		Json markersOf(const Json& project, const Json& tracks, const ExportRange& range, double ratio)
+		{
+			std::vector<FileSegment> segments = range.segments;
+			if (segments.empty())
+				segments.push_back({range.start, range.end, 0});
+			std::vector<FileMarker> markers;
+			for (const ObjectId id : tracks.get<std::set<ObjectId>>())
+			{
+				require(std::any_of(project.at("tracks").begin(), project.at("tracks").end(),
+							[&id](const Json& track) { return track.at("id") == id && track.at("type") == "marker"; }),
+					"there is no marker track " + std::to_string(id));
+				for (const Json& marker : project.at("markers"))
+				{
+					if (marker.at("track") != id)
+						continue;
+					const auto position = marker.at("positionSamples").get<time::Samples>();
+					const auto name = marker.at("name").get<std::string>();
+					addFileMarkers(markers,
+						{position,
+							marker.at("type") == "cycle" ? marker.at("endSamples").get<time::Samples>() - position : 0,
+							name.empty() ? marker.at("number").dump() : name},
+						segments, ratio);
+				}
+			}
+			Json result = Json::array();
+			for (const FileMarker& marker : markers)
+				result.push_back({{"position", marker.position}, {"length", marker.length}, {"name", marker.name}});
+			return result;
 		}
 
 		// project playing the arranger chain, each step as often as it repeats: the repeat modes don't count.
@@ -859,6 +935,14 @@ namespace gnubase::engine
 			options.waveExtensible = format.waveExtensible;
 			options.rf64 = format.rf64 ? Rf64::Auto : Rf64::Never;
 			options.flacCompression = format.flacCompression;
+			options.markers = format.markers;
+			if (format.ixml)
+			{
+				IxmlInfo info = *format.ixml;
+				info.track = target.name;
+				info.speakers = target.speakers;
+				options.ixml = ixmlDocument(info);
+			}
 			target.ready =
 				createFreeFile(target.path.parent_path(), fs::u8path(target.path.filename().u8string() + ".writing"));
 			const std::unique_ptr<AudioFileWriter> writer = AudioFileWriter::create(target.ready.u8string(), options);
@@ -929,6 +1013,47 @@ namespace gnubase::engine
 			}
 		};
 	}
+
+	// Shows the levels of an export's private engine on the live engine's meters while it is alive.
+	class AudioEngine::ShownExport
+	{
+	public:
+		// opened is the live engine's m_opened when the export started: another project's meters stay as they are.
+		ShownExport(AudioEngine& live, AudioEngine& renderer, bool main, uint64_t opened)
+			: m_meters(live.m_exportMeters), m_renderer(renderer), m_main(main)
+		{
+			const std::scoped_lock lock(m_meters.mutex);
+			if (m_meters.opened != opened)
+				return;
+			for (const auto& [id, state] : renderer.m_channelStates)
+				m_meters.maxima.try_emplace(id);
+			m_meters.renderer = &renderer;
+			m_meters.main = main;
+		}
+		~ShownExport()
+		{
+			const std::scoped_lock lock(m_meters.mutex);
+			if (m_meters.renderer != &m_renderer)
+				return;
+			m_meters.renderer = nullptr;
+			for (const auto& [id, state] : m_renderer.m_channelStates)
+				if (const auto kept = m_meters.maxima.find(id); kept != m_meters.maxima.end())
+					keepMaxima(kept->second, state->meter.read());
+			if (!m_main)
+				return;
+			keepMaxima(m_meters.mainMaxima, m_renderer.m_mainMeter.read());
+			const LoudnessReading loudness = m_renderer.m_loudness.read();
+			for (size_t c = 0; c < loudness.truePeakHold.size(); ++c)
+				m_meters.truePeakHold[c] = std::max(m_meters.truePeakHold[c], loudness.truePeakHold[c]);
+		}
+		ShownExport(const ShownExport&) = delete;
+		ShownExport& operator=(const ShownExport&) = delete;
+
+	private:
+		ExportMeters& m_meters;
+		AudioEngine& m_renderer;
+		bool m_main;
+	};
 
 	Json AudioEngine::mixdown(const Json& parameters, const Json& project, JobContext* job, MixdownFiles* batch)
 	{
@@ -1341,6 +1466,15 @@ namespace gnubase::engine
 						target.speaker = speakerName(layout[c]);
 						stem += "-" + target.speaker;
 					}
+					if (format.channelMode == "split")
+						target.speakers = {target.speaker};
+					else if (format.channelMode == "mono")
+						target.speakers = {speakerName(Speaker::M)};
+					else if (format.channelMode == "leftRight")
+						target.speakers = {speakerName(Speaker::L), speakerName(Speaker::R)};
+					else
+						for (const Speaker speaker : layout)
+							target.speakers.emplace_back(speakerName(speaker));
 					target.path = path != parameters.end()
 						? fs::u8path(path->get<std::string>())
 						: claim(folder, stem, extensionOf(format.format), format.overwrite, taken, batch);
@@ -1395,16 +1529,34 @@ namespace gnubase::engine
 		const FileFormat format = formatFrom(parameters, snapshot.sampleRate);
 		Json request = parameters;
 		request["start"] = parameters.value("start", m_transport.settings().left);
+		// Where the file starts, in samples since midnight at the file's rate.
+		const double seconds =
+			(request.at("start").get<double>() / snapshot.sampleRate) + project.value("startTime", 0.0);
+		const int64_t timeReference = std::llround(std::max(seconds, 0.0) * format.sampleRate);
 		if (const auto chunk = request.find("broadcastWave"); chunk != request.end())
 		{
-			// The preferences' strings by default (reference manual p. 1615), and where the file starts, in samples
-			// since midnight at the file's rate.
+			// The preferences' strings by default (reference manual p. 1615).
 			chunk->emplace("description", m_settings.get(settings::g_audioBroadcastDescription));
 			chunk->emplace("author", m_settings.get(settings::g_audioBroadcastAuthor));
 			chunk->emplace("reference", m_settings.get(settings::g_audioBroadcastReference));
-			const double seconds =
-				(request.at("start").get<double>() / snapshot.sampleRate) + project.value("startTime", 0.0);
-			(*chunk)["timeReference"] = std::llround(std::max(seconds, 0.0) * format.sampleRate);
+			(*chunk)["timeReference"] = timeReference;
+		}
+		if (const auto chunk = request.find("ixml"); chunk != request.end())
+		{
+			(*chunk)["project"] = project.at("name");
+			(*chunk)["author"] = m_settings.get(settings::g_audioBroadcastAuthor);
+			(*chunk)["frameRate"] = project.at("frameRate");
+			(*chunk)["timeReference"] = timeReference;
+			if (chunk->value("tempo", false))
+			{
+				// ponytail: the tempo where the file starts; the iXML fields hold one, so later changes are left out.
+				const time::Ticks at =
+					snapshot.tempo.toTicks(request.at("start").get<time::Samples>(), snapshot.sampleRate);
+				const time::TimeSignature signature = snapshot.signatures.signatureAt(at);
+				(*chunk)["bpm"] = snapshot.tempo.bpmAt(at);
+				(*chunk)["signature"] =
+					std::to_string(signature.numerator) + "/" + std::to_string(signature.denominator);
+			}
 		}
 		request["end"] = parameters.value("end", m_transport.settings().right);
 		require(request.at("end").get<int64_t>() > request.at("start").get<int64_t>(),
@@ -1495,8 +1647,10 @@ namespace gnubase::engine
 		const MidiChase chase = m_chase;
 		const uint32_t blockSize = m_device->format().blockSize;
 		plugins::HostManager* hosts = &m_engine->pluginHosts();
-		return [prepared, blockSize, hosts, samples, lease, sampleWait, warpStretch, chase, factory, remote,
-				   batch = std::move(batch)](JobContext& job)
+		// Real Time Export always updates the meters (p. 1486).
+		AudioEngine* live = request.value("updateDisplay", false) || request.value("realTime", false) ? this : nullptr;
+		return [prepared, blockSize, hosts, samples, lease, sampleWait, warpStretch, chase, factory, remote, live,
+				   opened = m_opened, batch = std::move(batch)](JobContext& job)
 		{
 			(void)lease; // keeps this snapshot's sample reads alive through completion
 			job.checkCancelled();
@@ -1528,6 +1682,16 @@ namespace gnubase::engine
 			for (const ObjectId slot : prepared->activeSlots)
 				require(renderer.m_slots->status(slot) == "active",
 					"the plugin " + slotName(prepared->project, slot) + " couldn't be made for the render");
+			std::optional<ShownExport> shown;
+			if (live != nullptr)
+			{
+				renderer.setMeterRms(static_cast<int>(settings.get(settings::g_meterRmsResolution)),
+					settings.get(settings::g_meterRmsAes17));
+				const std::vector<RenderBus>& busses = prepared->snapshot.busses;
+				shown.emplace(*live, renderer,
+					std::any_of(busses.begin(), busses.end(), [](const RenderBus& bus) { return bus.mainMix; }),
+					opened);
+			}
 			return renderer.mixdown(prepared->parameters, prepared->project, &job, batch.get());
 		};
 	}
@@ -1548,11 +1712,17 @@ namespace gnubase::engine
 		const std::string processing = settings.value("processing", std::string("insertsAndStrip"));
 		if (processing == "dry")
 			request["point"] = "source";
-		for (const char* resolved : {"processing", "cycleMarkers", "arrangerChains"})
+		for (const char* resolved :
+			{"processing", "cycleMarkers", "arrangerChains", "markerChunk", "afterExport", "poolFolder"})
 			request.erase(resolved);
 		const bool masterFx = processing == "completeSignalPathMasterFx";
 		const bool complete = masterFx || processing == "completeSignalPath";
-		const std::vector<ExportRange> ranges = exportRanges(settings, project);
+		std::vector<ExportRange> ranges = exportRanges(settings, project);
+		if (ranges.front().kind == ExportRange::Kind::Positions)
+		{
+			ranges.front().start = settings.value("start", m_transport.settings().left);
+			ranges.front().end = settings.value("end", m_transport.settings().right);
+		}
 		std::vector<std::string> stems =
 			exportStems(format.naming, project, settings.at("name").get<std::string>(), channels, ranges);
 		// The files of several renders don't replace each other: a name they share gets a number. With unique, each
@@ -1573,12 +1743,14 @@ namespace gnubase::engine
 		for (const ExportRange& range : ranges)
 		{
 			MixdownRender render{request, Json::object()};
+			render.request["start"] = range.start;
+			render.request["end"] = range.end;
+			render.range["start"] = range.start;
 			if (range.kind != ExportRange::Kind::Positions)
-			{
-				render.request["start"] = range.start;
-				render.request["end"] = range.end;
 				render.range[range.kind == ExportRange::Kind::CycleMarker ? "cycleMarker" : "arrangerChain"] = range.id;
-			}
+			if (settings.contains("markerChunk"))
+				render.request["fileMarkers"] =
+					markersOf(project, settings.at("markerChunk"), range, format.sampleRate / snapshot.sampleRate);
 			if (range.kind == ExportRange::Kind::ArrangerChain)
 				render.chain = range.id;
 			Json exports = Json::array();
@@ -1706,6 +1878,50 @@ namespace gnubase::engine
 		};
 	}
 
+	std::function<void(JobContext& job, Json& result)> AudioEngine::afterExport(
+		const Json& settings, const Json& project, CommandContext& context)
+	{
+		const std::string action = settings.value("afterExport", std::string("nothing"));
+		if (action == "nothing")
+			return [](JobContext&, Json&) {};
+		Json finish = {{"afterExport", action}, {"sampleRate", project.at("sampleRate")},
+			{"opened", context.call("project.revision").at("project")}};
+		if (action == "createNewProject")
+		{
+			// The new project would refer to files of this one's (p. 1485).
+			const Json media = context.call("project.location").at("mediaFolder");
+			std::error_code error;
+			require(!media.is_string() ||
+					fs::weakly_canonical(fs::u8path(settings.at("folder").get<std::string>()), error) !=
+						fs::weakly_canonical(fs::u8path(media.get<std::string>()), error),
+				"a new project isn't made of files in this project's audio folder; choose another folder");
+			finish["project"] = mixdownProject(project);
+			finish["name"] = settings.at("name");
+		}
+		else if (settings.contains("poolFolder"))
+		{
+			const Json& folder = settings.at("poolFolder");
+			const Json& folders = project.at("poolFolders");
+			require(std::any_of(folders.begin(), folders.end(),
+						[&folder](const Json& candidate) { return candidate.at("id") == folder; }),
+				"no pool folder " + folder.dump());
+			finish["poolFolder"] = folder;
+		}
+		return [finish = std::move(finish)](JobContext& job, Json& result)
+		{
+			Json parameters = finish;
+			parameters["files"] = result.at("files");
+			try
+			{
+				result.update(job.command("mixdown.finishExport", std::move(parameters)));
+			}
+			catch (const CommandError& error)
+			{
+				throw CommandError(std::string("the files are exported, but not inserted: ") + error.what());
+			}
+		};
+	}
+
 	Json mixdownParameters()
 	{
 		return Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["folder", "name"],
@@ -1723,7 +1939,13 @@ namespace gnubase::engine
 					"sampleFormat": {"type": "string", "enum": ["int16", "int24", "int32", "float32", "float64"]},
 					"sampleRate": {"type": "number"}, "dither": {"type": "boolean"}, "normalize": {"type": "number"},
 					"conflicts": {"type": "string", "enum": ["unique", "overwrite", "ask"]},
-					"realTime": {"type": "boolean"},
+					"realTime": {"type": "boolean"}, "updateDisplay": {"type": "boolean"},
+					"afterExport": {"type": "string", "enum": ["nothing", "insertToPool", "createAudioTrack",
+						"createNewProject"]},
+					"poolFolder": {"type": "integer", "minimum": 1},
+					"markerChunk": {"type": "array", "minItems": 1, "items": {"type": "integer"}},
+					"ixml": {"type": "object", "additionalProperties": false, "properties": {
+						"tempo": {"type": "boolean"}, "dualMono": {"type": "boolean"}}},
 					"namingScheme": {"type": "object", "additionalProperties": false, "required": ["attributes"],
 						"properties": {"attributes": {"type": "array", "minItems": 1, "maxItems": 16,
 							"items": {"type": "object", "additionalProperties": false, "required": ["type"],
@@ -1787,7 +2009,12 @@ namespace gnubase::engine
 				"to the preferences audio.broadcastDescription, "
 				"audio.broadcastAuthor and audio.broadcastReference and are cut to 256, 32 and 32 bytes; it has the "
 				"date and time of the export and as its time reference where the file starts plus the project's start "
-				"time. point renders channels from inside their strip instead of after "
+				"time. markerChunk (ids of marker tracks) gives WAV files cue points at these tracks' markers, with "
+				"their names, or their numbers without one, and the lengths of cycle markers, as far as the file plays "
+				"them (p. 1483). ixml gives WAV and AIFF files an iXML chunk with the project's name and frame rate, "
+				"audio.broadcastAuthor, the time reference and the channels; its tempo adds the tempo and signature "
+				"where the file starts, and dualMono calls a stereo file's channels L-MIX and R-MIX instead of LEFT "
+				"and RIGHT. point renders channels from inside their strip instead of after "
 				"the fader and panner (output, the default), in the channel's format, as render in place and freeze "
 				"do: source is what plays on the channel, before its pre section and plugin slots; inserts is after "
 				"the slots, before the strip's other sections; strip is after those, before the fader; panner is after "
@@ -1798,12 +2025,24 @@ namespace gnubase::engine
 				"doesn't hold as silence. namingScheme names the files by attributes instead (see "
 				"mixdown.namingPreview); name stays the one the name attribute adds. realTime (default false) "
 				"renders as slowly as playback would take, with the plugins in real-time mode instead of offline "
-				"mode, for plugins that need time to settle (reference manual p. 1485). The transport and its "
+				"mode, for plugins that need time to settle (reference manual p. 1485). updateDisplay (p. 1486) shows "
+				"the "
+				"levels of the export on the meters while it renders, and their maxima until meter.reset (see "
+				"meter.get); realTime always does. afterExport (p. 1485) takes the files once they are written: "
+				"insertToPool adds clips of them to the pool, in poolFolder (a pool folder's id) if given; "
+				"createAudioTrack also places them where they start, on a new audio track per exported channel; both "
+				"are one undo step, and the job fails, keeping the files, if another project was opened meanwhile. "
+				"createNewProject, for WAV and AIFF files outside the project's audio folder, instead writes a project "
+				"file next to them, called name, with these tracks and this project's tempo and signatures; the open "
+				"project stays, and project.load opens the new one. The transport and its "
 				"settings are as before afterwards; a device "
 				"continues running, and separate plugin instances render in offline mode (or in real-time mode with "
 				"realTime). Refused while the device runs at "
 				"another sample rate than the project. Returns the files written, each with its channel, name, "
-				"absolute path and frames in the job result. Returns a cancellable job immediately; progress and "
+				"absolute path, frames and start (in project samples) in the job result, and with afterExport the ids "
+				"of "
+				"the media, clips, tracks and events it made or project, the new project's path. Returns a cancellable "
+				"job immediately; progress and "
 				"completion "
 				"are job.progress and job.finished events. Rendering uses a private starting snapshot and leaves "
 				"playback running. The job fails, naming the plugin and its channel, when a plugin that plays live "
@@ -1813,7 +2052,15 @@ namespace gnubase::engine
 				{{"type", "object"}, {"properties", {{"job", Jobs::schema()}}}, {"required", {"job"}}}, false},
 			[this, &engine](CommandContext& context)
 			{
-				return engine.startJob("mixdown.export", exportWork(context.parameters(), context.call("project.get")));
+				const Json project = context.call("project.get");
+				return engine.startJob("mixdown.export",
+					[work = exportWork(context.parameters(), project),
+						after = afterExport(context.parameters(), project, context)](JobContext& job)
+					{
+						Json result = work(job);
+						after(job, result);
+						return result;
+					});
 			});
 		engine.registerCommand(
 			{"mixdown.conflicts", 1,

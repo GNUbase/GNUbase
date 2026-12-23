@@ -11,6 +11,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 // Reading and writing audio files. Opening, reading and writing do file I/O, so none of this runs on audio threads;
 // the disk threads stream through it. Paths are UTF-8 on every platform.
@@ -70,6 +71,14 @@ namespace gnubase::engine
 		std::string description;
 		std::string author;
 		std::string reference;
+	};
+
+	// A marker in an audio file, or with a length a region, in the file's sample frames.
+	struct FileMarker
+	{
+		time::Samples position = 0;
+		time::Samples length = 0;
+		std::string name;
 	};
 
 	struct AudioFileInfo
@@ -167,6 +176,8 @@ namespace gnubase::engine
 		Rf64 rf64 = Rf64::Auto;                 // WAV only
 		std::optional<BroadcastInfo> broadcast; // WAV only
 		std::optional<FileText> text;           // WAV and AIFF
+		std::vector<FileMarker> markers;        // WAV only: its cue chunk, with the names and lengths in a LIST chunk
+		std::string ixml;                       // WAV and AIFF: the iXML chunk's document; empty for none
 		bool waveExtensible = true;             // WAV: use extensible headers for more than two channels
 		int flacCompression = 5;                // FLAC: 0 (fastest) to 8 (most compression)
 	};

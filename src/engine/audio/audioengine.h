@@ -455,6 +455,10 @@ namespace gnubase::engine
 		std::vector<MixdownRender> mixdownRenders(const Json& settings, const Json& project) const;
 		// The files that exist already where the renders would write theirs.
 		std::vector<std::string> takenFiles(const std::vector<MixdownRender>& renders) const;
+		// What an export with settings does with its files once they are written (After Export): on the job's thread,
+		// given its result, to which it adds what it made. Checks settings.
+		static std::function<void(JobContext& job, Json& result)> afterExport(
+			const Json& settings, const Json& project, CommandContext& context);
 		Json mixdown(const Json& parameters, const Json& project, JobContext* job, MixdownFiles* batch = nullptr);
 		void rebuild(bool takeOverDelayLines = true);
 		// audio.setDevice with these parameters: opens the device, starts it if asked or if the one it replaces ran,
@@ -817,6 +821,21 @@ namespace gnubase::engine
 		uint64_t m_opened = 0;                        // the project of the instruments (RenderSnapshot::opened)
 		std::map<ObjectId, std::shared_ptr<ChannelState>> m_channelStates; // per channel
 		std::mutex m_channelStatesMutex; // the command thread changes m_channelStates with it, readMeters reads with it
+		// Update Display (reference manual p. 1486): the private engine of the export whose levels the meters show in
+		// place of the live ones, and the maxima that exports left, which count until meter.reset.
+		struct ExportMeters
+		{
+			std::mutex mutex; // of all of it: the export's job, the command thread and the meters' reader use it
+			AudioEngine* renderer = nullptr;
+			bool main = false;   // it plays the main mix
+			uint64_t opened = 0; // m_opened
+			std::map<ObjectId, LevelReading> maxima;
+			LevelReading mainMaxima;
+			std::array<float, g_maxMeterChannels> truePeakHold{};
+			MeterFrame frame; // what readMeters reads of renderer
+		};
+		ExportMeters m_exportMeters;
+		class ShownExport;
 		// The channels that mixdown.export renders from a point inside their strip while it renders, and where their
 		// audio goes; attachStrips taps their strips.
 		struct RenderTap

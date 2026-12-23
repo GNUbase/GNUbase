@@ -19,6 +19,7 @@
 #include "engine/document/latencycommands.h"
 #include "engine/document/layered.h"
 #include "engine/document/linkgroups.h"
+#include "engine/document/mixdownresult.h"
 #include "engine/document/mixerviews.h"
 #include "engine/document/offlineprocessing.h"
 #include "engine/document/projectrules.h"
@@ -8367,6 +8368,7 @@ namespace gnubase::engine
 		registerRecordingCommands(engine, jobs);
 		registerRenderCommands(engine);
 		registerExportQueueCommands(*this, engine);
+		registerMixdownResultCommand(*this, engine);
 		registerPoolCommands(engine, jobs);
 		registerFadeCommands(engine);
 		registerVolumeCurveCommands(*this, engine);

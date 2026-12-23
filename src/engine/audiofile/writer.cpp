@@ -141,6 +141,16 @@ namespace gnubase::engine
 				field(value, size + (size % 2)); // chunks are padded to an even size
 			}
 
+			// A chunk of text as it is, unless it is empty.
+			void documentChunk(const char* id, const std::string& value)
+			{
+				if (value.empty())
+					return;
+				text(id);
+				integer(value.size(), 4);
+				field(value, value.size() + (value.size() % 2));
+			}
+
 			void append(const Bytes& other) { m_data.insert(m_data.end(), other.m_data.begin(), other.m_data.end()); }
 			const std::vector<uint8_t>& data() const { return m_data; }
 			void clear() { m_data.clear(); }
@@ -233,6 +243,8 @@ namespace gnubase::engine
 						header.append(info);
 					}
 				}
+				markerChunks(header, options.markers);
+				header.documentChunk("iXML", options.ixml);
 				if (isFloat(options.sampleFormat))
 				{
 					header.text("fact");
@@ -346,6 +358,50 @@ namespace gnubase::engine
 				}
 			}
 
+			// The cue chunk, and the names and lengths of its points in an associated data list. Its positions have 32
+			// bits: later markers of an RF64 file are left out.
+			static void markerChunks(Bytes& header, std::vector<FileMarker> markers)
+			{
+				const auto beyond = [](const FileMarker& marker)
+				{ return static_cast<uint64_t>(marker.position + marker.length) > g_max32; };
+				markers.erase(std::remove_if(markers.begin(), markers.end(), beyond), markers.end());
+				if (markers.empty())
+					return;
+				header.text("cue ");
+				header.integer(4 + (markers.size() * 24), 4);
+				header.integer(markers.size(), 4);
+				Bytes list(false);
+				list.text("adtl");
+				for (size_t i = 0; i < markers.size(); ++i)
+				{
+					const FileMarker& marker = markers[i];
+					const auto position = static_cast<uint64_t>(marker.position);
+					const uint64_t id = i + 1;
+					header.integer(id, 4);
+					header.integer(position, 4);
+					header.text("data");
+					header.integer(0, 4); // the chunk's and the block's start, as there is no playlist
+					header.integer(0, 4);
+					header.integer(position, 4);
+					const size_t name = marker.name.size() + 1; // with a null character
+					list.text("labl");
+					list.integer(4 + name, 4);
+					list.integer(id, 4);
+					list.field(marker.name, name + (name % 2));
+					if (marker.length == 0)
+						continue;
+					list.text("ltxt");
+					list.integer(20, 4);
+					list.integer(id, 4);
+					list.integer(static_cast<uint64_t>(marker.length), 4);
+					list.text("rgn ");
+					list.integer(0, 8); // country, language, dialect and code page
+				}
+				header.text("LIST");
+				header.integer(list.data().size(), 4);
+				header.append(list);
+			}
+
 			static void broadcastChunk(Bytes& header, const BroadcastInfo& info)
 			{
 				header.text("bext");
@@ -394,6 +450,7 @@ namespace gnubase::engine
 					header.textChunk("AUTH", options.text->author);
 					header.textChunk("ANNO", options.text->reference);
 				}
+				header.documentChunk("iXML", options.ixml);
 				header.text("SSND");
 				m_soundSize = header.data().size();
 				header.integer(g_unknownSize, 4);
@@ -585,6 +642,10 @@ namespace gnubase::engine
 				rejected("broadcast information outside WAV files");
 			if (options.text && options.format != AudioFormat::Wav && options.format != AudioFormat::Aiff)
 				rejected("text outside WAV and AIFF files");
+			if (!options.markers.empty() && options.format != AudioFormat::Wav)
+				rejected("markers outside WAV files");
+			if (!options.ixml.empty() && options.format != AudioFormat::Wav && options.format != AudioFormat::Aiff)
+				rejected("an iXML chunk outside WAV and AIFF files");
 			if (options.broadcast)
 			{
 				const BroadcastInfo& info = *options.broadcast;
