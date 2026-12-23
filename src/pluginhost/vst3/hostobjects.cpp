@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "pluginhost/vst3/hostobjects.h"
 
+#include "pluginterfaces/gui/iplugview.h"
+#include "pluginterfaces/gui/iplugviewcontentscalesupport.h"
 #include "public.sdk/source/vst/utility/stringconvert.h"
 
 #include <algorithm>
@@ -237,6 +239,8 @@ namespace gnubase::pluginhost::vst3
 			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IUnitInfo::iid) ||
 			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IMidiMapping::iid) ||
 			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IKeyswitchController::iid) ||
+			vst::FUnknownPrivate::iidEqual(interfaceId, vst::IPlugView::iid) ||
+			vst::FUnknownPrivate::iidEqual(interfaceId, vst::IPlugViewContentScaleSupport::iid) ||
 			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IProcessContextRequirements::iid);
 		return supported ? vst::kResultTrue : vst::kResultFalse;
 	}

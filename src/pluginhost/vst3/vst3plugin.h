@@ -5,6 +5,7 @@
 #include "platform/rt/spscqueue.h"
 #include "plugin/extensions.h"
 #include "plugin/plugin.h"
+#include "pluginhost/vst3/editor.h"
 #include "pluginhost/vst3/hostobjects.h"
 #include "pluginhost/vst3/vst3ns.h"
 
@@ -51,6 +52,7 @@ namespace gnubase::pluginhost::vst3
 	//   become parameter changes through the plugin's MIDI mapping.
 	// - Blocks are split where the transport changes, so every sub-block gets its own process context.
 	// - The state is a .vstpreset with the component's and the controller's state.
+	// - The controller's editor view is the Gui extension (Editor).
 	class Vst3Plugin final : public plugin::Plugin,
 							 public plugin::AudioPorts,
 							 public plugin::ConfigurableAudioPorts,
@@ -309,6 +311,7 @@ namespace gnubase::pluginhost::vst3
 		plugin::HostContextMenu* m_hostContextMenu = nullptr;
 
 		ComponentHandler m_handler{*this};
+		Editor m_editor;
 		vst::IPtr<vst::Vst::IComponent> m_component;
 		vst::IPtr<vst::Vst::IAudioProcessor> m_processor;
 		vst::IPtr<vst::Vst::IEditController> m_controller;

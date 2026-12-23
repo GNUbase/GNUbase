@@ -306,6 +306,7 @@ namespace gnubase::pluginhost::vst3
 	{
 		if (m_active)
 			stopComponent(); // without reading buses the plugin asked to change: it goes now
+		m_editor.disconnect(); // the view goes before its controller
 		if (m_componentConnection != nullptr && m_controllerConnection != nullptr)
 		{
 			m_componentConnection->disconnect(m_controllerConnection);
@@ -398,6 +399,7 @@ namespace gnubase::pluginhost::vst3
 		if (m_controller != nullptr)
 		{
 			m_controller->setComponentHandler(&m_handler);
+			m_editor.connect(m_controller, m_host);
 			// The controller starts from the component's state, as in every VST3 host.
 			MemoryStream state;
 			if (succeeded(m_component->getState(&state)))
@@ -713,6 +715,14 @@ namespace gnubase::pluginhost::vst3
 			return nullptr;
 		if (id == plugin::TrackInfoListener::extensionId() && m_infoListener == nullptr)
 			return nullptr;
+		// Whether the controller has a view shows when the host asks for its window kinds: creating one here to find out
+		// would load every plugin's editor with the plugin.
+		if (id == plugin::Gui::extensionId())
+			return m_controller != nullptr ? static_cast<plugin::Gui*>(&m_editor) : nullptr;
+		if (id == plugin::Timers::extensionId())
+			return m_editor.runLoop().available() ? static_cast<plugin::Timers*>(&m_editor.runLoop()) : nullptr;
+		if (id == plugin::FileDescriptors::extensionId())
+			return m_editor.runLoop().available() ? static_cast<plugin::FileDescriptors*>(&m_editor.runLoop()) : nullptr;
 		return plugin::provide<plugin::AudioPorts, plugin::ConfigurableAudioPorts, plugin::AudioPortsActivation,
 			plugin::NotePorts, plugin::Params, plugin::State, plugin::Presets, plugin::Latency, plugin::Tail,
 			plugin::NoteNames, plugin::KeySwitches, plugin::TrackInfoListener>(this, id);

@@ -515,7 +515,7 @@ TEST_CASE("a VST3 plugin's buses, parameters and units become ports and paramete
 	CHECK(text == "Connected");
 
 	CHECK(valueOf(*plugin, Gain) == 0.5);
-	CHECK(plugin->extension("gnubase.gui") == nullptr); // editors are #69
+	CHECK(plugin::extension<plugin::Gui>(*plugin) != nullptr);
 }
 
 TEST_CASE("a VST3 plugin asks its host context which plugin interfaces are supported", "[integration]")

@@ -11,6 +11,8 @@
 #include "pluginterfaces/base/funknownimpl.h"
 #include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/base/ipluginbase.h"
+#include "pluginterfaces/gui/iplugview.h"
+#include "pluginterfaces/gui/iplugviewcontentscalesupport.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivstchannelcontextinfo.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
@@ -37,7 +39,9 @@
 #include <cstring>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace
@@ -494,6 +498,123 @@ namespace
 		uint32_t m_notes = 0;
 	};
 
+	// ---- The editor: a view without a window that logs what its host does ----
+
+	class View;
+
+	// What the controller and its view share: the log outlives the view.
+	struct ViewState
+	{
+		std::string log;
+		View* view = nullptr; // while it exists
+	};
+
+	class View final : public vst::U::Implements<vst::U::Directly<vst::IPlugView, vst::IPlugViewContentScaleSupport,
+						   vst::Linux::ITimerHandler>>
+	{
+	public:
+		explicit View(std::shared_ptr<ViewState> state) : m_state(std::move(state))
+		{
+			m_state->view = this;
+			log("view");
+		}
+		~View() override
+		{
+			m_state->view = nullptr;
+			log("gone");
+		}
+		View(const View&) = delete;
+		View& operator=(const View&) = delete;
+
+		void askFor(vst::int32 width, vst::int32 height)
+		{
+			vst::ViewRect rect(0, 0, width, height);
+			const bool taken = m_frame != nullptr && m_frame->resizeView(this, &rect) == kResultTrue;
+			log(taken ? "asked=1" : "asked=0");
+		}
+
+		tresult PLUGIN_API isPlatformTypeSupported(vst::FIDString type) override
+		{
+			return std::strcmp(type, vst::kPlatformTypeHWND) == 0 || std::strcmp(type, vst::kPlatformTypeNSView) == 0 ||
+					std::strcmp(type, vst::kPlatformTypeX11EmbedWindowID) == 0
+				? kResultTrue
+				: kResultFalse;
+		}
+		tresult PLUGIN_API attached(void* parent, vst::FIDString type) override
+		{
+			log("attach=" + std::string(type) + ":" + std::to_string(reinterpret_cast<uintptr_t>(parent)));
+			// Only a Linux host has a run loop for its editors.
+			m_runLoop = vst::U::cast<vst::Linux::IRunLoop>(m_frame);
+			if (m_runLoop != nullptr)
+				m_runLoop->registerTimer(this, 1);
+			return kResultTrue;
+		}
+		tresult PLUGIN_API removed() override
+		{
+			if (m_runLoop != nullptr)
+				m_runLoop->unregisterTimer(this);
+			m_runLoop = nullptr;
+			log("removed");
+			return kResultTrue;
+		}
+		tresult PLUGIN_API onWheel(float /*distance*/) override { return kResultFalse; }
+		tresult PLUGIN_API onKeyDown(vst::char16 /*key*/, vst::int16 /*code*/, vst::int16 /*modifiers*/) override
+		{
+			return kResultFalse;
+		}
+		tresult PLUGIN_API onKeyUp(vst::char16 /*key*/, vst::int16 /*code*/, vst::int16 /*modifiers*/) override
+		{
+			return kResultFalse;
+		}
+		tresult PLUGIN_API getSize(vst::ViewRect* size) override
+		{
+			*size = vst::ViewRect(0, 0, m_width, m_height);
+			return kResultTrue;
+		}
+		tresult PLUGIN_API onSize(vst::ViewRect* size) override
+		{
+			m_width = size->getWidth();
+			m_height = size->getHeight();
+			log("size=" + std::to_string(m_width) + "x" + std::to_string(m_height));
+			return kResultTrue;
+		}
+		tresult PLUGIN_API onFocus(vst::TBool /*state*/) override { return kResultTrue; }
+		tresult PLUGIN_API setFrame(vst::IPlugFrame* frame) override
+		{
+			m_frame = frame;
+			log(frame != nullptr ? "frame" : "no frame");
+			return kResultTrue;
+		}
+		tresult PLUGIN_API canResize() override { return kResultTrue; }
+		tresult PLUGIN_API checkSizeConstraint(vst::ViewRect* rect) override
+		{
+			rect->right = rect->left + std::max(200, rect->getWidth() / 2 * 2);
+			rect->bottom = rect->top + std::max(100, rect->getHeight());
+			return kResultTrue;
+		}
+
+		tresult PLUGIN_API setContentScaleFactor(ScaleFactor factor) override
+		{
+			askFor(static_cast<vst::int32>(400.0f * factor), static_cast<vst::int32>(300.0f * factor));
+			return kResultTrue;
+		}
+
+		void PLUGIN_API onTimer() override
+		{
+			log("tick");
+			m_runLoop->unregisterTimer(this);
+		}
+
+	private:
+		void log(const std::string& what) { m_state->log += what + ";"; }
+
+		std::shared_ptr<ViewState> m_state;
+		vst::IPtr<vst::IPlugFrame> m_frame;
+		vst::IPtr<vst::Linux::IRunLoop> m_runLoop;
+		vst::int32 m_width = 400;
+		vst::int32 m_height = 300;
+	};
+
 	// ---- The controller: parameters, units, programs, key switches, MIDI mapping, edits ----
 
 	class Controller final : public vst::U::Implements<
@@ -514,7 +635,7 @@ namespace
 					"Process mode", "", "Bend", "Pressure", "Bank MSB", "Bank LSB", "Host supported",
 					"Host unsupported", "Menu", "Menu result", "Context state", "Context music", "Context bar",
 					"Context continuous", "Context time signature", "Host context requirements", "Last attribute type",
-					"Last attribute data"};
+					"Last attribute data", "View log", "View resize"};
 				copy(info.title, titles[static_cast<size_t>(i)]);
 				switch (i)
 				{
@@ -565,6 +686,7 @@ namespace
 				case HostContextRequirements:
 				case LastAttributeType:
 				case LastAttributeData:
+				case ViewLog:
 					info.flags = sv::ParameterInfo::kIsReadOnly;
 					break;
 				case Bend:
@@ -572,7 +694,7 @@ namespace
 				case BankMsb:
 				case BankLsb: // continuous and automatable, from 0
 					break;
-				default: // EditTrigger, Layout, AudioEdit, Menu
+				default: // EditTrigger, Layout, AudioEdit, Menu, ViewResize
 					info.stepCount = 1;
 					info.flags = sv::ParameterInfo::kIsHidden;
 					break;
@@ -609,6 +731,8 @@ namespace
 		}
 		tresult PLUGIN_API terminate() override
 		{
+			if (m_view->view != nullptr)
+				std::abort(); // the host must close the editor before
 			m_handler = nullptr;
 			m_host = nullptr;
 			return kResultOk;
@@ -704,6 +828,10 @@ namespace
 			else if (id == MenuResult)
 			{
 				copy(text.data(), m_menuResult.empty() ? "none" : m_menuResult.c_str(), text.size());
+			}
+			else if (id == ViewLog)
+			{
+				copy(text.data(), m_view->log.c_str(), text.size());
 			}
 			else if (id < ParamCount)
 			{
@@ -851,6 +979,12 @@ namespace
 					}
 				}
 			}
+			if (id == ViewResize && value >= 0.5)
+			{
+				m_values[ViewResize] = 0.0;
+				if (m_view->view != nullptr)
+					m_view->view->askFor(500, 350);
+			}
 			if (id == Layout && value != old)
 				m_handler->restartComponent(sv::kIoChanged);
 			return kResultOk;
@@ -884,7 +1018,10 @@ namespace
 			return kResultOk;
 		}
 
-		vst::IPlugView* PLUGIN_API createView(vst::FIDString /*name*/) override { return nullptr; }
+		vst::IPlugView* PLUGIN_API createView(vst::FIDString name) override
+		{
+			return std::strcmp(name, sv::ViewType::kEditor) == 0 ? new View(m_view) : nullptr;
+		}
 
 		// IUnitInfo: the root unit with the program list, and the unit "Amp".
 		vst::int32 PLUGIN_API getUnitCount() override { return 2; }
@@ -1072,6 +1209,7 @@ namespace
 		bool m_connected = false;
 		int32_t m_edits = 0;
 		std::string m_menuResult;
+		std::shared_ptr<ViewState> m_view = std::make_shared<ViewState>();
 		std::string m_contextName;
 		bool m_contextNameSet = false;
 		vst::int64 m_contextNameLength = -1;

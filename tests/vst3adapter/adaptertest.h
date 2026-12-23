@@ -54,8 +54,9 @@ namespace gnubase::tests::vst3adapter
 									  // supported, otherwise 0
 		LastAttributeType = 27,       // read only: the last MIDI 2.0 note-on attribute type received / 32
 		LastAttributeData = 28,       // read only: its 16-bit data / 65535
-		ParamCount = 29,
-
+		ViewLog = 29,                 // read only: what the host did with the editor's view, as text
+		ViewResize = 30,              // hidden: setting it to 1 makes the view ask its frame for 500 x 350
+		ParamCount = 31,
 	};
 
 	// ProcessContext state flag bits, and the scale ContextState reports them with, as bit values for the tests.

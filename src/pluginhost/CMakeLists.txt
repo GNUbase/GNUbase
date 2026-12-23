@@ -3,6 +3,7 @@
 # module loader.
 add_library(gnubase-pluginhost-vst3 STATIC
 	vst3/contextmenu.cpp
+	vst3/editor.cpp vst3/editor.h
 	vst3/hostobjects.cpp vst3/hostobjects.h
 	vst3/presetfile.cpp vst3/presetfile.h
 	vst3/vst3format.cpp vst3/vst3format.h
