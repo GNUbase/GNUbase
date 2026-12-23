@@ -805,7 +805,7 @@ namespace gnubase::engine::plugins
 		try
 		{
 			static_cast<void>(shared->jobs.run(
-				[shared, instance, promise, floating, scale]
+				[shared, instance, promise, floating = floating, scale]() mutable
 				{
 					try
 					{
@@ -843,6 +843,8 @@ namespace gnubase::engine::plugins
 						else
 						{
 							const plugin::WindowApi api = editorWindowApi();
+							if (!gui->guiIsApiSupported(api, floating) && gui->guiIsApiSupported(api, !floating))
+								floating = !floating; // the plugin only has the other kind
 							if (!gui->guiIsApiSupported(api, floating))
 							{
 								result.error = "the plugin's editor doesn't support this window";
