@@ -301,5 +301,7 @@ namespace gnubase::pluginhost::clap
 		std::atomic<uint64_t> m_guiResize{0};
 		std::atomic<uint8_t> m_guiClosed{0};
 		bool m_guiCreated = false;
+		bool m_guiFloating = false;
+		bool embedded() const { return m_gui != nullptr && m_guiCreated && !m_guiFloating; }
 	};
 }

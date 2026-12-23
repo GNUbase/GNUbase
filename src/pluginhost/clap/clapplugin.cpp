@@ -2099,27 +2099,35 @@ namespace gnubase::pluginhost::clap
 
 	// ---- Editors ----
 
+	// Embedded editors need a frame window of the host process, which it has on Windows only so far
+	// (pluginhost/editorframes.h, #69).
 	bool ClapPlugin::guiIsApiSupported(plugin::WindowApi api, bool floating) const
 	{
-		if (m_gui == nullptr || m_gui->is_api_supported == nullptr || !floating)
+		if (m_gui == nullptr || m_gui->is_api_supported == nullptr)
+			return false;
+		if (!floating && api != plugin::WindowApi::Win32)
 			return false;
 		const char* name = clapWindowApi(api);
-		return name != nullptr && m_gui->is_api_supported(m_plugin, name, true);
+		return name != nullptr && m_gui->is_api_supported(m_plugin, name, floating);
 	}
 
 	bool ClapPlugin::guiCreate(plugin::WindowApi api, bool floating)
 	{
-		if (m_gui == nullptr || m_gui->create == nullptr || !floating || m_guiCreated)
+		if (m_gui == nullptr || m_gui->create == nullptr || m_guiCreated)
+			return false;
+		if (!floating && api != plugin::WindowApi::Win32)
 			return false;
 		const char* name = clapWindowApi(api);
 		if (name == nullptr)
 			return false;
-		if (m_gui->is_api_supported != nullptr && !m_gui->is_api_supported(m_plugin, name, true))
+		if (m_gui->is_api_supported != nullptr && !m_gui->is_api_supported(m_plugin, name, floating))
 			return false;
-		if (!m_gui->create(m_plugin, name, true))
+		if (!m_gui->create(m_plugin, name, floating))
 			return false;
 		m_guiCreated = true;
-		if (m_gui->suggest_title != nullptr && !m_descriptor.name.empty())
+		m_guiFloating = floating;
+		// CLAP has the title for floating editors only; the frame of an embedded one has its own.
+		if (floating && m_gui->suggest_title != nullptr && !m_descriptor.name.empty())
 			m_gui->suggest_title(m_plugin, m_descriptor.name.c_str());
 		return true;
 	}
@@ -2153,31 +2161,36 @@ namespace gnubase::pluginhost::clap
 
 	bool ClapPlugin::guiCanResize() const
 	{
-		// CLAP allows can_resize and get_resize_hints only on embedded editors; the adapter creates floating ones.
-		return false;
+		// CLAP allows can_resize, adjust_size, set_size and set_parent only on embedded editors.
+		return embedded() && m_gui->can_resize != nullptr && m_gui->can_resize(m_plugin);
 	}
 
-	bool ClapPlugin::guiAdjustSize(uint32_t& /*width*/, uint32_t& /*height*/) const
+	bool ClapPlugin::guiAdjustSize(uint32_t& width, uint32_t& height) const
 	{
-		// adjust_size is embedded-only in CLAP, like guiCanResize.
-		return false;
+		uint32_t w = width;
+		uint32_t h = height;
+		if (!embedded() || m_gui->adjust_size == nullptr || !m_gui->adjust_size(m_plugin, &w, &h))
+			return false;
+		width = w;
+		height = h;
+		return true;
 	}
 
-	bool ClapPlugin::guiSetSize(uint32_t /*width*/, uint32_t /*height*/)
+	bool ClapPlugin::guiSetSize(uint32_t width, uint32_t height)
 	{
-		// set_size is embedded-only in CLAP, like guiCanResize.
-		return false;
+		return embedded() && m_gui->set_size != nullptr && m_gui->set_size(m_plugin, width, height);
 	}
 
-	bool ClapPlugin::guiSetParent(const plugin::WindowHandle& /*parent*/)
+	bool ClapPlugin::guiSetParent(const plugin::WindowHandle& parent)
 	{
-		// Embedded editors need the host process's frame window and the editor window design of #69.
-		return false;
+		clap_window_t window{};
+		return embedded() && m_gui->set_parent != nullptr && clapWindow(parent, window) &&
+			m_gui->set_parent(m_plugin, &window);
 	}
 
 	bool ClapPlugin::guiSetTransient(const plugin::WindowHandle& owner)
 	{
-		if (m_gui == nullptr || !m_guiCreated || m_gui->set_transient == nullptr)
+		if (m_gui == nullptr || !m_guiCreated || !m_guiFloating || m_gui->set_transient == nullptr)
 			return false;
 		clap_window_t window{};
 		if (!clapWindow(owner, window))

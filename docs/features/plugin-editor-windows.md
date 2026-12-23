@@ -1,0 +1,60 @@
+# Plug-in editor windows (#69)
+
+A plug-in's editor is a window of its plug-in host process, never of GNUbase
+([plugin-api.md](../plugin-api.md#editors-across-processes) has the reasons). `plugin.openEditor`, `plugin.resizeEditor`
+and `plugin.closeEditor` drive it ([plugin-slots.md](plugin-slots.md#editors-69)). In the Inserts rack the edit button of
+a slot opens and closes it (reference manual p. 563); if the plug-in has no editor or can't open it, the button opens
+the rack's control panel with the parameters instead, which the slot's name always does.
+
+## Frame windows
+
+An embedded editor lives in a **frame**: a top-level window the host process makes for it (`plugin::remote::EditorFrame`,
+made by `pluginhost::EditorFrames`), so that the plug-in's view and its parent are in the same process and thread. The
+`PluginStub` of the plug-in owns the frame:
+
+- It is made with the editor and becomes its parent when the editor is first shown, after the scale is set. Its content
+  has the editor's size, its title is the plug-in's name, and the user can drag its border if the editor can be resized.
+- A size from the engine or from the plug-in (`HostGui::guiRequestResize`) resizes the frame. While the user drags the
+  border, the frame offers only sizes the editor takes (`guiAdjustSize`); the editor gets the new size, and the engine
+  announces it as `plugin.editorResized`.
+- Closing it hides it at once and reports `guiClosed`; the engine then destroys the editor and announces
+  `plugin.editorClosed`.
+
+`plugin.openEditor` opens an embedded editor unless `floating` is set, and the other kind if the plug-in only has that
+one. A floating editor is a window of the plug-in's own, without a frame.
+
+The host has frames on **Windows** so far. On macOS and Linux the CLAP adapter reports that embedded editors aren't
+supported, so only plug-ins with floating editors open one.
+
+## Windows
+
+- The host process's main loop handles the window messages of its main thread between the engine's requests, 50 times a
+  second. While the user moves or resizes a frame or has its menu open, Windows runs a message loop of its own; a timer
+  of the frame then serves the engine's requests. They wait while a plug-in runs a loop of its own, such as a menu.
+- The frames have no owner, since that would attach the input queues of the two processes, and stay off the taskbar
+  (`WS_EX_TOOLWINDOW`). To be in front of GNUbase's windows, the host's windows are topmost while GNUbase or one of its
+  plug-in hosts is the active application. When another application becomes active, they go right behind its window. The
+  host process learns of that from Windows (`EVENT_SYSTEM_FOREGROUND`), so nothing passes between the processes. This
+  covers floating editors too.
+- A frame shows without taking the keyboard focus, so key commands go on working in GNUbase.
+- The host process isn't aware of the monitors' scales: Windows scales its windows as a whole.
+
+Only the app with its windows shows editors (`HostManager::setVisibleEditors`, `--editors visible` for the host
+process). Headless runs and tests open the same windows where no monitor shows them. Windows doesn't ask a
+window there to paint, so screenshots (below) need another place for them.
+
+## Tests
+
+- `tests/editorframes_tests.cpp` (Windows) drives the frame of the test format's editor from outside the host process:
+  its size, title, style and the view in it, resizing and closing by the user and by the engine, its place in front of
+  GNUbase's windows but not of another application's, and the engine's requests while Windows runs a message loop of its own.
+- `tests/clap_adapter_tests.cpp` checks the adapter's embedded editors.
+- `tests/inserts_ui_tests.cpp` checks the edit button.
+
+## Not yet
+
+- Frames on macOS, X11 and Wayland, and editors of VST3 plug-ins (`IPlugView`).
+- Running key commands for the keys an editor didn't handle ([plugin-editor-keys.md](plugin-editor-keys.md)).
+- The editor header, sharp scaling on HiDPI monitors and the UI scale, minimizing with GNUbase, screenshots through MCP,
+  and hiding, showing and closing all plug-in windows (reference manual p. 566).
+- Opening the editor when a plug-in is added; today the rack's control panel opens.

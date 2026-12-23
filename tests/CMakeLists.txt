@@ -91,6 +91,7 @@ add_executable(gnubase-tests
 	drummachine_tests.cpp
 	drummachine_ui_tests.cpp
 	drummaps_tests.cpp
+	editorframes_tests.cpp
 	editors_tests.cpp
 	effects_tests.cpp
 	emptytracks_tests.cpp

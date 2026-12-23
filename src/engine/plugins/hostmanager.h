@@ -132,6 +132,11 @@ namespace gnubase::engine::plugins
 		void setDeactivated(bool deactivated) { m_deactivated = deactivated; }
 		bool deactivated() const { return m_deactivated; }
 
+		// [any] Whether the plugins' editors show on the user's monitors, for the host processes started from now on.
+		// The app with its windows sets it; without, as in headless runs and tests, they open where no monitor shows
+		// them.
+		void setVisibleEditors(bool visible) { m_visibleEditors = visible; }
+
 		// The deadlines for the blocks of the plugins made from now on; set before any is made. For tests: patient
 		// deadlines, so a host process a loaded machine doesn't run for a few milliseconds is never late (#950).
 		void setDeadlines(plugin::remote::Deadlines deadlines) { m_options.deadlines = deadlines; }
@@ -228,6 +233,7 @@ namespace gnubase::engine::plugins
 
 	private:
 		std::atomic<bool> m_deactivated{false};
+		std::atomic<bool> m_visibleEditors{false};
 		struct Instance
 		{
 			plugin::remote::RemotePlugin* plugin = nullptr;
