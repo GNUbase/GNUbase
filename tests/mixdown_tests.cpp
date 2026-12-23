@@ -1731,17 +1731,18 @@ TEST_CASE("cancelling a real-time mixdown before it reaches its range leaves no 
 	CHECK(fs::directory_iterator(project.folder.path()) == fs::directory_iterator());
 }
 
-TEST_CASE("a mixdown in arranger mode plays its chain from the range's start (#2860)", "[integration]")
+TEST_CASE("a mixdown in arranger mode has the tail of an event before its range on the timeline (#2860, #2948)",
+	"[integration]")
 {
-	// What comes before a position in the chain isn't what is before it on the timeline.
 	Session project;
 	insertDelay(project, project.addTrack("Ramp", 1000, 4800));
 	const Json event = run(project.client, "arranger.add", {{"position", 0}, {"end", 1720320 * 4}}).at("event");
 	run(project.client, "arranger.setChain", {{"addEvents", {event.at("id")}}});
 	const Json range = {{"start", g_tailStart}, {"end", g_tailEnd}, {"sampleFormat", "float32"}};
-	CHECK(peakOf(readFile(project.exportedFile(range)).samples) > 0.01F);
+	const std::vector<float> timeline = readFile(project.exportedFile(range)).samples;
+	CHECK(peakOf(timeline) > 0.01F);
 	run(project.client, "arranger.setMode", {{"mode", true}});
-	CHECK(peakOf(readFile(project.exportedFile(range)).samples) == 0.0F);
+	CHECK(firstDifference(readFile(project.exportedFile(range)).samples, timeline) == -1);
 }
 
 TEST_CASE("a mixdown plays direct routing switch lanes with channels and busses left out",
