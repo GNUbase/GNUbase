@@ -249,6 +249,8 @@ namespace gnubase::engine
 		// Command thread: what the channel.latency command reports for a slot's plugin: its latency in samples and
 		// whether latency constraining turned it off (off) or switched it to its low-latency mode (lowLatency).
 		Json slotLatency(ObjectId slot) const;
+		// Command thread: a scan found plugins that were not known; makes those that slots wait for.
+		void pluginsFound();
 		// Command thread: describes a slot for the plugin.changed that audio.updatePlugins and the device commands emit
 		// when the status of its plugin changed (ProjectModel::describeSlot).
 		void setSlotDescriber(std::function<Json(ObjectId slot)> describe) { m_describeSlot = std::move(describe); }

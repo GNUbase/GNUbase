@@ -390,6 +390,7 @@ namespace gnubase::engine
 			[this](const std::string& name, const Json& data) { broadcast(name, data); });
 		m_peaks->registerCommands(*this);
 		m_audio->setPeakCache(m_peaks.get());
+		m_pluginManager->onFound([this] { m_audio->pluginsFound(); });
 		applySettings();
 		if (!deactivated && !m_settings->file().empty())
 			m_pluginManager->startStartupScan();

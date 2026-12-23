@@ -13,6 +13,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -22,6 +23,14 @@
 namespace gnubase::engine::plugins
 {
 	class HostManager;
+
+	// Thrown by a remote factory for a plugin that couldn't be made because the engine doesn't know it, e.g. as the
+	// plugin scan hasn't got to its file yet.
+	class UnknownPlugin : public std::runtime_error
+	{
+	public:
+		using std::runtime_error::runtime_error;
+	};
 
 	// The plugins of the project's slots (#282), for the audio engine's graphs. Making, activating, deactivating and
 	// destroying a plugin are jobs on the plugin job thread (HostManager::run), never on the command or audio
@@ -46,7 +55,7 @@ namespace gnubase::engine::plugins
 			std::function<std::unique_ptr<plugin::Plugin>(const std::string& plugin, uint32_t channels, plugin::Host&)>;
 
 		// [plugin job thread] Makes a plugin for a plugin host process, such as an effect or instrument of a format
-		// other than built-in (#73, #282), or returns none.
+		// other than built-in (#73, #282), or returns none. May throw UnknownPlugin.
 		using RemoteFactory =
 			std::function<std::unique_ptr<plugin::Plugin>(const std::string& plugin, plugin::Host& host)>;
 
@@ -55,9 +64,11 @@ namespace gnubase::engine::plugins
 		// process a graph older than that generation; it is asked again after each wake. Without a factory, slots get
 		// the built-in plugins, and plugins of other formats the remote factory. Without remote either, plugins that
 		// aren't built in are unavailable.
+		// known tells whether a plugin can be made now that remote threw UnknownPlugin for: update makes it then.
 		SlotInstances(HostManager& jobs, std::function<void()> changed,
 			std::function<bool(uint64_t generation)> retired, Factory factory = {}, RemoteFactory remote = {},
-			rt::MpmcQueue<ParameterChange>* changes = nullptr);
+			rt::MpmcQueue<ParameterChange>* changes = nullptr,
+			std::function<bool(const std::string& plugin)> known = {});
 		// Destroys the plugins on the job thread and waits for it; no graph may process them any more.
 		~SlotInstances();
 		SlotInstances(const SlotInstances&) = delete;
@@ -196,6 +207,8 @@ namespace gnubase::engine::plugins
 		// [command thread] Closes the editors of slots whose plugin failed or changed host instance since it opened,
 		// and returns the editor changes since the last call, also those of slots removed or replaced by update.
 		std::vector<EditorEvent> takeEditorEvents();
+		// [command thread] Whether update would make a plugin that wasn't known when its slot first wanted it.
+		bool anyFound() const;
 		// [command thread] Identifies the slot's current plugin instance, or 0 without one; it changes whenever the
 		// slot's plugin instance is made again.
 		uint64_t slotGeneration(uint64_t slot) const;

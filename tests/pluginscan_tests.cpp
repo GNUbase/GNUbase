@@ -183,6 +183,18 @@ namespace
 		return file.u8string();
 	}
 
+	constexpr const char* g_clapGain = "clap:org.gnubase.test.gain";
+
+	// The files in the plugins.scanCache setting of a settings folder.
+	std::vector<std::string> cachedFiles(const std::filesystem::path& settingsDirectory)
+	{
+		std::vector<std::string> paths;
+		for (const Json& entry :
+			settings::Store(settings::userFormat(), settingsDirectory).value("plugins.scanCache"))
+			paths.push_back(entry.at("path").get<std::string>());
+		return paths;
+	}
+
 	// The tests' plugin format names a plugin by its file's stem: "crash.test" is the crash plugin, "gain.test" the
 	// gain plugin.
 	std::string scanPath(
@@ -748,4 +760,127 @@ TEST_CASE("the startup scan tries files again whose plugin host could not start"
 	REQUIRE(!entry.is_null());
 	CHECK(entry.at("reason") != noHost.at("reason"));
 	CHECK(std::count(changes.begin(), changes.end(), std::pair<std::string, bool>{broken, true}) == 1);
+}
+
+TEST_CASE("a project opened before the scan is done gets its plugins once their files are scanned", "[integration]")
+{
+	const test::TempDir dir;
+	const std::string gain = copyGain(dir.path() / "plugins");
+	const std::string hang = scanPath(dir.path(), "hang.test");
+	const std::string project = (dir.path() / "song.dawproject").u8string();
+	const auto target = [](uint64_t slot) { return Json{{"type", "plugin"}, {"slot", slot}, {"parameter", 1}}; };
+	uint64_t channel = 0;
+	uint64_t slot = 0;
+	{
+		Engine engine;
+		engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+		Client client(engine);
+		run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+		scanAndWait(client, {gain});
+		channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<uint64_t>();
+		slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", g_clapGain}})
+				   .at("slot")
+				   .at("id")
+				   .get<uint64_t>();
+		test::waitForPlugin(client, slot);
+		run(client, "parameter.set", {{"channel", channel}, {"target", target(slot)}, {"value", -6.0}});
+		run(client, "project.save", {{"path", project}});
+	}
+
+	Engine engine;
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	run(client, "project.load", {{"path", project}});
+	const auto status = [&client, slot]
+	{ return run(client, "plugin.get", {{"slot", slot}}).at("slot").at("status").get<std::string>(); };
+	const auto waitForStatus = [&status](const std::string& wanted)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
+		while (status() != wanted && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		return status() == wanted;
+	};
+	REQUIRE(waitForStatus("failed")); // nothing knows the plugin yet
+
+	// The scan finds it in the first file and then hangs in the second one, longer than this test takes.
+	run(client, "plugins.scan", {{"paths", {gain, hang}}, {"timeout", 600000}});
+	REQUIRE(waitForStatus("active"));
+	const Json parameter =
+		run(client, "parameter.get", {{"channel", channel}, {"target", target(slot)}}).at("parameter");
+	CHECK(parameter.at("value") == -6.0);
+	while (const std::optional<Message> message = client.poll())
+		if (const auto* event = std::get_if<Event>(&*message))
+			CHECK(event->name != "plugins.scanned");
+}
+
+TEST_CASE("a scan that GNUbase's end interrupts keeps the files it was done with", "[integration]")
+{
+	const test::TempDir dir;
+	const std::string gain = copyGain(dir.path() / "plugins");
+	const std::string hang = scanPath(dir.path(), "hang.test");
+	const std::filesystem::path settingsDir = dir.path() / "settings";
+	{
+		Engine engine(audio::makeBackends(), settingsDir);
+		engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+		Client client(engine);
+		run(client, "plugins.scan", {{"paths", {gain, hang}}, {"timeout", 600000}});
+		REQUIRE(test::waitForEvent(client, "plugins.changed", [](const Json& data) { return data.contains("added"); }));
+	}
+	CHECK(cachedFiles(settingsDir) == std::vector<std::string>{gain});
+}
+
+TEST_CASE("the plugins of the scan cache are known from the start, until a scan finds them gone", "[integration]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path pluginFolder = dir.path() / "plugins";
+	const std::string gain = copyGain(pluginFolder);
+	const std::filesystem::path settingsDir = dir.path() / "settings";
+	std::filesystem::create_directories(settingsDir);
+	{
+		settings::Store store(settings::userFormat(), settingsDir);
+		REQUIRE(store.set("plugins.folders", Json::array({pluginFolder.string()})));
+	}
+	{
+		Engine engine(audio::makeBackends(), settingsDir);
+		Client client(engine);
+		waitUntilKnown(client, g_clapGain);
+	}
+	REQUIRE(cachedFiles(settingsDir) == std::vector<std::string>{gain});
+
+	// Not the scan's answer: the file isn't a plugin any more, so the scan can't find it.
+	std::filesystem::remove_all(std::filesystem::u8path(gain));
+	writeFile(std::filesystem::u8path(gain), "not a plugin");
+	{
+		Engine engine(audio::makeBackends(), settingsDir);
+		CHECK(engine.pluginManager().ref(g_clapGain).has_value());
+		Client client(engine);
+		const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
+		while (engine.pluginManager().ref(g_clapGain) && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		const Json state = run(client, "plugins.get");
+		CHECK(findPlugin(state, g_clapGain).is_null());
+		CHECK(!findBlocked(state, gain).is_null());
+	}
+	CHECK(cachedFiles(settingsDir).empty());
+
+	// A file that was removed since, or whose folder isn't scanned any more, brings nothing.
+	{
+		settings::Store store(settings::userFormat(), settingsDir);
+		REQUIRE(store.set("plugins.scanCache",
+			Json::array({{{"path", (pluginFolder / "gone.clap").u8string()}, {"modified", 1}, {"size", 1},
+							 {"format", "clap"},
+							 {"plugins",
+								 Json::array({{{"id", "clap:gone"}, {"format", "clap"}, {"formatId", "gone"},
+									 {"name", "Gone"}, {"vendor", ""}, {"version", ""}}})}},
+				{{"path", (dir.path() / "elsewhere.test").u8string()}, {"modified", 1}, {"size", 1},
+					{"format", "clap"},
+					{"plugins",
+						Json::array({{{"id", "clap:elsewhere"}, {"format", "clap"}, {"formatId", "elsewhere"},
+							{"name", "Elsewhere"}, {"vendor", ""}, {"version", ""}}})}}})));
+	}
+	writeFile(dir.path() / "elsewhere.test", "plugin");
+	const Engine engine(audio::makeBackends(), settingsDir);
+	CHECK_FALSE(engine.pluginManager().ref("clap:gone").has_value());
+	CHECK_FALSE(engine.pluginManager().ref("clap:elsewhere").has_value());
 }

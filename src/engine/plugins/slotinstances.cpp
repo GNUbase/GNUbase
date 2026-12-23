@@ -126,6 +126,7 @@ namespace gnubase::engine::plugins
 		mutable std::mutex factoryMutex; // guards factory: set on the command thread, read by job threads
 		Factory factory;
 		RemoteFactory remote;
+		std::function<bool(const std::string& plugin)> known;
 		rt::MpmcQueue<ParameterChange>* changes = nullptr; // where the plugins report their parameter changes
 		std::atomic<bool> closing{false};
 		std::atomic<plugin::ProcessMode> mode{plugin::ProcessMode::Realtime}; // for the plugins made from now on
@@ -150,9 +151,10 @@ namespace gnubase::engine::plugins
 		rt::Semaphore wakes; // released by wake and by retire, so the retirer thread checks the retirements again
 
 		Shared(HostManager& manager, std::function<void()> onChange, std::function<bool(uint64_t)> isRetired,
-			Factory make, RemoteFactory remotePlugin, rt::MpmcQueue<ParameterChange>* changeQueue)
+			Factory make, RemoteFactory remotePlugin, rt::MpmcQueue<ParameterChange>* changeQueue,
+			std::function<bool(const std::string&)> isKnown)
 			: jobs(manager), changed(std::move(onChange)), retired(std::move(isRetired)), factory(std::move(make)),
-			  remote(std::move(remotePlugin)), changes(changeQueue)
+			  remote(std::move(remotePlugin)), known(std::move(isKnown)), changes(changeQueue)
 		{
 		}
 
@@ -182,6 +184,7 @@ namespace gnubase::engine::plugins
 		mutable std::mutex mutex;
 		std::shared_ptr<PluginSlot> processor;
 		std::string status = "loading";
+		bool unknown = false; // it failed as the engine didn't know the plugin
 		std::vector<plugin::NoteName> noteNames; // an instrument's, as readNoteNames last read them
 		std::optional<EditorResult> editor;      // the open editor, while the slot's current plugin hosts it
 		uint64_t editorEpoch = 0;                // the plugin's host instance epoch when the editor opened
@@ -206,6 +209,16 @@ namespace gnubase::engine::plugins
 		{
 			const std::scoped_lock lock(mutex);
 			status = std::move(value);
+		}
+		// [command thread] Whether the engine knows the plugin now that it didn't know when the instance was made.
+		bool found(const std::function<bool(const std::string&)>& known) const
+		{
+			{
+				const std::scoped_lock lock(mutex);
+				if (!unknown)
+					return false;
+			}
+			return known && known(plugin);
 		}
 		std::shared_ptr<PluginSlot> currentProcessor() const
 		{
@@ -462,9 +475,9 @@ namespace gnubase::engine::plugins
 
 	SlotInstances::SlotInstances(HostManager& jobs, std::function<void()> changed,
 		std::function<bool(uint64_t generation)> retired, Factory factory, RemoteFactory remote,
-		rt::MpmcQueue<ParameterChange>* changes)
-		: m_shared(std::make_shared<Shared>(
-			  jobs, std::move(changed), std::move(retired), std::move(factory), std::move(remote), changes)),
+		rt::MpmcQueue<ParameterChange>* changes, std::function<bool(const std::string& plugin)> known)
+		: m_shared(std::make_shared<Shared>(jobs, std::move(changed), std::move(retired), std::move(factory),
+			  std::move(remote), changes, std::move(known))),
 		  m_retirer([shared = m_shared] { retireWhenDue(*shared); })
 	{
 	}
@@ -531,6 +544,8 @@ namespace gnubase::engine::plugins
 				{
 					logging::warning("Plugin slot {}: {} failed: {}", slot->id, slot->plugin, error.what());
 					instance->set({nullptr, "failed"});
+					const std::scoped_lock lock(instance->mutex);
+					instance->unknown = dynamic_cast<const UnknownPlugin*>(&error) != nullptr;
 				}
 				if (!shared->closing)
 					shared->changed();
@@ -549,6 +564,8 @@ namespace gnubase::engine::plugins
 			std::shared_ptr<Instance>& instance = m_instances[slot.id];
 			if (instance && instance->leaving)
 				continue; // retire comes first
+			if (instance && instance->found(m_shared->known))
+				instance.reset(); // it has no plugin to destroy; a new one makes it, with the slot's saved state
 			if (instance &&
 				(instance->plugin != slot.plugin || instance->channels != want.channels ||
 					instance->instrument != want.instrument || instance->state != slot.state))
@@ -1122,6 +1139,12 @@ namespace gnubase::engine::plugins
 			events.insert(events.end(), added.begin(), added.end());
 		}
 		return events;
+	}
+
+	bool SlotInstances::anyFound() const
+	{
+		return std::any_of(m_instances.begin(), m_instances.end(),
+			[this](const auto& entry) { return entry.second->found(m_shared->known); });
 	}
 
 	uint64_t SlotInstances::slotGeneration(uint64_t slot) const
