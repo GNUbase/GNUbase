@@ -426,6 +426,14 @@ namespace gnubase::engine
 			std::function<bool()> playing;
 			std::function<std::string()> file;
 		};
+		// The audio engine's transport, as project files keep it (#2881): what a save writes, and what a project that
+		// opens gives it.
+		void setTransportState(
+			std::function<TransportState()> current, std::function<void(const TransportState& state)> restore)
+		{
+			m_transportState = std::move(current);
+			m_restoreTransport = std::move(restore);
+		}
 		void setPreviewRenderer(std::function<PreviewAudio(double seconds, std::optional<time::Samples> start)> render)
 		{
 			m_renderPreview = std::move(render);
@@ -508,15 +516,15 @@ namespace gnubase::engine
 		void restoreSelectionSolo(CommandContext& context);
 
 	private:
-		// While it lives, m_project has the channels' solo states from before a running selection solo, which what
-		// writes the project to a file takes (#2747); the selection solo goes on after it.
-		class SavedSolo
+		// While it lives, m_project is as what writes the project to a file takes it: with the transport's state
+		// (#2881) and the channels' solo states from before a running selection solo (#2747), which goes on after it.
+		class AsSaved
 		{
 		public:
-			explicit SavedSolo(ProjectModel& model);
-			~SavedSolo();
-			SavedSolo(const SavedSolo&) = delete;
-			SavedSolo& operator=(const SavedSolo&) = delete;
+			explicit AsSaved(ProjectModel& model);
+			~AsSaved();
+			AsSaved(const AsSaved&) = delete;
+			AsSaved& operator=(const AsSaved&) = delete;
 
 		private:
 			ProjectModel& m_model;
@@ -685,6 +693,8 @@ namespace gnubase::engine
 		// The project's preview, which project.save writes into the file; none if it has none.
 		std::optional<DawProjectPreview> m_preview;
 		std::function<PreviewAudio(double seconds, std::optional<time::Samples> start)> m_renderPreview;
+		std::function<TransportState()> m_transportState;
+		std::function<void(const TransportState& state)> m_restoreTransport;
 		PreviewPlayback m_previewPlayback;
 		History m_history;
 		std::map<std::string, Edit> m_edits; // the commands a transaction can run

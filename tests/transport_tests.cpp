@@ -1100,6 +1100,7 @@ TEST_CASE("transport commands play, stop, locate and set the locators", "[integr
 	while (const auto message = listener.poll())
 		if (const auto* event = std::get_if<Event>(&*message))
 			names.push_back(event->name);
+	names.erase(std::remove(names.begin(), names.end(), "settings.changed"), names.end()); // of returnToStart
 	CHECK(names.size() == 14);
 	CHECK(std::all_of(names.begin(), names.end(), [](const std::string& name) { return name == "transport.changed"; }));
 

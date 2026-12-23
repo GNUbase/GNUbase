@@ -219,6 +219,10 @@ namespace gnubase::engine
 	// The whole project, with the tracks from top to bottom. The id counter is left out: undo doesn't restore it,
 	// so that ids stay unique.
 	Json toJson(const Project& project);
+	// The transport's state, which only saveDawProject writes into the project's JSON; values that are missing are the
+	// defaults.
+	Json toJson(const TransportState& state);
+	TransportState transportStateFrom(const Json& json);
 
 	// The inverse of toJson(const Project&). Ids continue at nextId if the JSON has it, or else after the highest
 	// id. Throws std::exception for JSON that isn't such a project, and std::invalid_argument for automation that

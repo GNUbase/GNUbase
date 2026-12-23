@@ -6105,13 +6105,15 @@ namespace gnubase::engine
 		return replaced;
 	}
 
-	ProjectModel::SavedSolo::SavedSolo(ProjectModel& model)
-		: m_model(model), m_playing(model.useSavedSolo(model.m_project))
+	ProjectModel::AsSaved::AsSaved(ProjectModel& model) : m_model(model), m_playing(model.useSavedSolo(model.m_project))
 	{
+		if (model.m_transportState)
+			model.m_project.transport = model.m_transportState();
 	}
 
-	ProjectModel::SavedSolo::~SavedSolo()
+	ProjectModel::AsSaved::~AsSaved()
 	{
+		m_model.m_project.transport.reset();
 		for (const auto& [id, solo] : m_playing)
 			if (const auto found = m_model.m_project.channels.find(id); found != m_model.m_project.channels.end())
 				found->second.solo = solo;
@@ -9406,6 +9408,8 @@ namespace gnubase::engine
 				}
 				auto project = std::make_shared<Project>(m_project); // the project as it is now, for the job's thread
 				useSavedSolo(*project);
+				if (m_transportState)
+					project->transport = m_transportState();
 				if (parameters.contains("name"))
 				{
 					options.name = parameters.at("name").get<std::string>();

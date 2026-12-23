@@ -196,6 +196,18 @@ namespace gnubase::engine
 		// settings (MidiPorts::applySettings).
 		void portSettingsChanged(CommandContext& context, bool audioPorts, bool midiPorts);
 
+		// Command thread: the transport's state that a project file keeps (#2881), and the state of a project that was
+		// opened, which sync() gives the transport.
+		TransportState transportState() const;
+		void restoreTransport(const TransportState& state) { m_restoredTransport = state; }
+		// Command thread: the transport's status if sync() moved it since the last call, for another project, tempo or
+		// sample rate, or its modes changed with the user settings, for the caller to announce with transport.changed;
+		// else null.
+		Json takeTransportMove();
+		// Command thread: the start mode, return to start and the record modes follow the user settings transport.*,
+		// which transport.set changes, so that they outlive a restart (#2881).
+		void applyTransportModes();
+
 		// Any thread but the audio thread, without waiting: the project cursor (Transport::position).
 		time::Samples position() const { return m_transport.position(); }
 
@@ -566,6 +578,13 @@ namespace gnubase::engine
 		// where playback starts (start, the pre-roll's start), in the signature and tempo where recording starts.
 		graph::CountIn countInFrom(time::Samples start, time::Samples recordStart) const;
 		Json transportStatus() const;
+		// Keeps the transport's positions at their musical places in a new tempo map or sample rate (Transport::retime)
+		// that the program of that generation brings to the audio thread, or none for 0.
+		void retimeTransport(uint64_t program);
+		// Gives the transport the state of a project that was opened (restoreTransport).
+		void placeTransport(const TransportState& state);
+		// Keeps the modes that transport.set changed in the user settings.
+		void rememberTransportModes(CommandContext& context);
 		Json arrangerStatus() const; // transport.get's arranger: step, repeat and the event playing
 		time::Samples projectEnd() const;
 		// Command thread, while the device stands: processes frames frames offline, as fast as possible, calling
@@ -922,8 +941,12 @@ namespace gnubase::engine
 		};
 		std::map<PluginPresetKey, PluginPresetEntry> m_pluginPresets;
 		void startPresetDiscovery(const PluginPresetKey& key);
-		std::map<ObjectId, int> m_sourceNodes; // rebuild: per channel
-		Transport m_transport;                 // advanced by the audio thread
+		std::map<ObjectId, int> m_sourceNodes;  // rebuild: per channel
+		Transport m_transport;                  // advanced by the audio thread
+		time::TempoMap m_transportTempo{120.0}; // what its positions are in, with the sample rate; command thread
+		double m_transportRate = 0.0;           // 0 before the first sync
+		std::optional<TransportState> m_restoredTransport;
+		bool m_transportMoved = false; // takeTransportMove
 		MidiPorts m_midi;
 		SyncOutput m_sync; // MIDI clock and timecode to the ports
 		// The block's events from all MIDI inputs: MIDI thru (MidiTap::thru), the recorder.

@@ -247,6 +247,8 @@ namespace gnubase::engine
 				{ m_audio->playPreview(std::move(samples), channels, sampleRate, std::move(file)); },
 				[this] { m_audio->stopPreview(); }, [this] { return m_audio->previewPlaying(); },
 				[this] { return m_audio->previewFile(); }});
+		m_project->setTransportState([this] { return m_audio->transportState(); },
+			[this](const TransportState& state) { m_audio->restoreTransport(state); });
 		m_audio->setSlotDescriber(
 			[this](ObjectId slot) { return m_project->describeSlot(m_project->project(), slot); });
 		// The controllers that record-enabled tracks that write automation received from their MIDI input, for
@@ -452,6 +454,7 @@ namespace gnubase::engine
 		m_audio->setChase(chase);
 		m_audio->setMidiResetOnStop(m_settings->get(settings::g_midiResetOnStop));
 		m_audio->setStopAfterPunchOut(m_settings->get(settings::g_audioStopAfterPunchOut));
+		m_audio->applyTransportModes();
 		m_audio->setMeterResetOnStart(m_settings->get(settings::g_meterResetOnStart));
 		m_audio->setMeterLoudness(
 			m_settings->get(settings::g_meterMeasureLoudness), m_settings->get(settings::g_meterHoldOnStop));
@@ -744,6 +747,8 @@ namespace gnubase::engine
 				throw CommandError(problem);
 			Json value = command->handler(context);
 			m_audio->sync(); // a changed project gets a new processing graph
+			if (Json transport = m_audio->takeTransportMove(); !transport.is_null())
+				context.emit("transport.changed", std::move(transport));
 			for (const plugins::SlotInstances::EditorEvent& event : m_audio->takeSlotEditorEvents())
 			{
 				switch (event.kind)

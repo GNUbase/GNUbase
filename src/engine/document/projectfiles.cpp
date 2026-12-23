@@ -416,7 +416,7 @@ namespace gnubase::engine
 		std::optional<Project> written;
 		try
 		{
-			const SavedSolo savedSolo(*this);
+			const AsSaved asSaved(*this);
 			missing = saveDawProject(m_project, path, options);
 			if (gathers)
 				written = m_project;
@@ -512,6 +512,9 @@ namespace gnubase::engine
 			{{"file", m_file.empty() ? Json() : Json(m_file)},
 				{"folder", projectFolder().empty() ? Json() : Json(projectFolder().u8string())},
 				{"autoSaveOf", m_autoSaveOf.empty() ? Json() : Json(m_autoSaveOf)}});
+		if (m_restoreTransport)
+			m_restoreTransport(m_project.transport.value_or(TransportState()));
+		m_project.transport.reset();
 		if (m_chordPadsOpened)
 			m_chordPadsOpened(context);
 		announceHistory(context);
@@ -787,7 +790,7 @@ namespace gnubase::engine
 					fs::create_directories(folder);
 					DawProjectSaveOptions options;
 					options.embedMedia = false;
-					const SavedSolo savedSolo(*this);
+					const AsSaved asSaved(*this);
 					saveDawProject(m_project, file.u8string(), options);
 				}
 				catch (const std::exception& error)
@@ -1194,7 +1197,7 @@ namespace gnubase::engine
 					options.embedMedia = false;
 					options.comment = context.parameters().value("description", std::string());
 					options.templateCategory = context.parameters().value("category", std::string());
-					const SavedSolo savedSolo(*this);
+					const AsSaved asSaved(*this);
 					saveDawProject(m_project, file.u8string(), options);
 				}
 				catch (const std::exception& error)
