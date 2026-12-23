@@ -25,6 +25,29 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   its CRC-32 isn't read again while it keeps its size and write time (#1827): the CRC-32s are kept in memory, so the
   first load after a start reads the files once more. `media.cleanup` lists and removes the numbered files and others
   that nothing uses any more ([pool.md](pool.md)).
+- **Media in the project file or beside it** (#2882). `project.save` and `project.saveNewVersion` copy the media files,
+  freeze files and track pictures into the file (`audio/`, `freeze/` and `pictures/` in it), or with `embedMedia` false
+  refer to them where they are: relative to the file if they are in its folder, so that the folder can move, else by
+  their absolute path (External in the pool). The File menu saves without them, as the reference does, whose
+  self-contained copy is Back up Project: a save then writes only the project, however much audio it has, and opening
+  it extracts nothing. The user setting `project.embedMedia` (Copy Audio into Project Files, General page, off) has the
+  File menu copy them, for a single file that another DAWproject application opens. `project.save` itself copies them
+  unless told otherwise. A file with its media in it opens as before; saved without them, it refers to those that the
+  load extracted into `<name> media`.
+  The first save without them refers to the recordings in the user's folder until its job has copied them into the
+  project folder. That job then has `project.saveCopies` write the file once more, as it was saved but referring to the
+  copies, also when another project was opened meanwhile, unless the file was saved again or changed since; and if
+  nothing else changed, the project counts as saved.
+  As versions and auto saves refer to the same files, `media.cleanup` and the deletion of an unfrozen track's freeze
+  files keep what a project file in the project folder or an auto save in its `Auto Saves` refers to (`filesReferredBy`).
+- **The transport** (#2881). Every save, also auto saves, backups and templates, writes the project cursor, the
+  locators, cycle, the punch points and their lock, punch in and out, and the pre-roll and post-roll with their amounts
+  into GNUbase's entry (`transport` in `gnubase.json`): the positions in ticks, the amounts in seconds. Opening a
+  project gives them to the transport; a new project and a file without them start at the defaults. Changing them is no
+  undo step and doesn't make the project count as modified, as playing alone moves the cursor
+  ([playback.md](playback.md)).
+- **Title** (#2932). `project.titleChanged` announces the project's `name`, as `project.location` gives it, and whether
+  it has unsaved changes (`modified`) whenever one of them changed, whichever command did it.
 - **Save, Save As.** `project.save` with `path` saves the project as that file, which is then its file; without `path`
   it saves to the project's file and fails for a project that has none. The engine saves under the path as it is,
   without adding `.dawproject`, so that a script or MCP client gets the file it named; Save As in the UI adds the

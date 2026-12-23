@@ -148,6 +148,9 @@ namespace gnubase::ui
 		void closeDialog(const std::string& result);
 		// Asks the engine for the project's file, and for the file an auto save was made of (project.location).
 		void readLocation();
+		// Shows the project's name in the titles of the main window and the others, with * while it has unsaved changes
+		// (project.titleChanged, #2932).
+		void showTitle(const std::string& name, bool modified);
 		// Takes file, folder and autoSaveOf from project.location's result or project.reset's data.
 		void takeLocation(const engine::Json& location);
 		// A command's done that shows its error in a dialog in the window if it failed (project-error.rml), so that a
@@ -296,6 +299,7 @@ namespace gnubase::ui
 		Subscription m_sliceStarted;
 		Subscription m_jobProgress;
 		Subscription m_jobFinished;
+		Subscription m_titleChanged;
 		Subscription m_autoSaveFailed;
 		Subscription m_autoSaved;
 		Subscription m_previewChanged;
@@ -305,6 +309,7 @@ namespace gnubase::ui
 		bool m_previewAvailable = false;                // the open project has a preview (project.preview)
 		bool m_createPreviewWhenClosing = false;        // the user setting project.createPreviewWhenClosing
 		bool m_createPreviewWhenClosingKnown = false;   // settings.changed gave it, which an older answer doesn't undo
+		bool m_titleKnown = false;                      // project.titleChanged came
 		bool m_embedMedia = false;                      // the user setting project.embedMedia
 		bool m_embedMediaKnown = false;                 // settings.changed gave it
 		bool m_runSetupOnCreateNewProject = false;      // the user setting project.runSetupOnCreateNewProject

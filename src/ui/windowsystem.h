@@ -153,6 +153,9 @@ namespace gnubase::ui
 		virtual WindowId createWindow(const WindowSpec& spec) = 0;
 		virtual void destroyWindow(WindowId window) = 0;
 
+		// The window's title, in its title bar and the task bar, in place of the one it was opened with.
+		virtual void setTitle(WindowId window, const std::string& title) = 0;
+
 		virtual Rect bounds(WindowId window) const = 0;
 		virtual void setBounds(WindowId window, const Rect& bounds) = 0;
 		// Whether bounds() gives each window's position on the desktop, comparable between windows. False on native

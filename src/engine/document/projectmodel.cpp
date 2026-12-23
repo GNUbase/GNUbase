@@ -9347,7 +9347,8 @@ namespace gnubase::engine
 				"it was. project.load with revision loads only if it hasn't changed. modified says "
 				"whether the project changed since it was last saved, loaded or started; undoing back to the saved "
 				"state still counts as a change. project identifies the open project: the revision at which it was "
-				"loaded or started, so it changes only when another project is opened.",
+				"loaded or started, so it changes only when another project is opened. project.titleChanged announces "
+				"a change of modified, with the project's name (see project.location).",
 				objectSchema(Json::object()),
 				objectSchema({{"revision", integerSchema}, {"modified", booleanSchema}, {"project", integerSchema}},
 					{"revision", "modified", "project"}),

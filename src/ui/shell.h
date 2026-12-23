@@ -33,6 +33,8 @@ namespace gnubase::ui
 	public:
 		WindowId id() const { return m_id; }
 		bool main() const { return m_main; }
+		// What its title bar and the task bar show (Shell::setTitles).
+		const std::string& title() const { return m_title; }
 		Rml::Context& context() const { return *m_context; }
 
 		// RmlUi's dp ratio for the window: its monitor's scale times the user's UI scale.
@@ -60,6 +62,8 @@ namespace gnubase::ui
 
 		WindowId m_id = 0;
 		bool m_main = false;
+		std::string m_ownTitle; // what it was opened with
+		std::string m_title;    // what it shows (Shell::setTitles)
 		std::string m_contextName;
 		Rml::Context* m_context = nullptr;
 		float m_dpRatio = 1.0F;
@@ -102,6 +106,10 @@ namespace gnubase::ui
 		void close(WindowId id);
 		Window* find(WindowId id);
 		std::vector<Window*> windows();
+
+		// Has the windows, those open and those opened later, show the titles that compose makes of the title each was
+		// opened with (WindowSpec::title) and whether it is the main window, e.g. with the project's name (#2932).
+		void setTitles(std::function<std::string(const std::string& own, bool main)> compose);
 
 		// Where the window is on the desktop, and moving it there (onto a connected monitor if it isn't on one).
 		Rect bounds(WindowId id) const { return m_windows.bounds(id); }
@@ -308,6 +316,7 @@ namespace gnubase::ui
 		std::map<WindowId, std::unique_ptr<Window>> m_open;
 		float m_uiScale = 1.0F;
 		std::string m_theme;
+		std::function<std::string(const std::string& own, bool main)> m_composeTitle;
 		bool m_running = true;
 		bool m_stepping = false;
 		struct OpenFileDialog

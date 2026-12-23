@@ -613,6 +613,12 @@ namespace gnubase::ui
 			  })),
 		  m_jobFinished(
 			  binding.on("job.finished", [this](const engine::Event& event) { backupEnded(event.data.at("job")); })),
+		  m_titleChanged(binding.on("project.titleChanged",
+			  [this](const engine::Event& event)
+			  {
+				  m_titleKnown = true;
+				  showTitle(event.data.at("name").get<std::string>(), event.data.at("modified").get<bool>());
+			  })),
 		  m_autoSaveFailed(
 			  binding.on("project.autoSaveFailed", [this](const engine::Event& event) { autoSaveFailed(event.data); })),
 		  m_autoSaved(binding.on("project.autoSaved", [this](const engine::Event&) { autoSaveWorks(); })),
@@ -645,6 +651,18 @@ namespace gnubase::ui
 			  }))
 	{
 		readLocation();
+		m_binding.send("project.revision", Json::object(),
+			[this](const engine::Result& revision)
+			{
+				m_binding.send("project.location", Json::object(),
+					[this, modified = revision.ok() && revision.value.at("modified").get<bool>()](
+						const engine::Result& location)
+					{
+						// A project.titleChanged that came first is newer than these answers.
+						if (location.ok() && !m_titleKnown)
+							showTitle(location.value.at("name").get<std::string>(), modified);
+					});
+			});
 		m_binding.send("settings.get", {{"key", "project.createPreviewWhenClosing"}},
 			[this](const engine::Result& result)
 			{
@@ -2081,6 +2099,16 @@ namespace gnubase::ui
 			{
 				if (result.ok())
 					takeLocation(result.value);
+			});
+	}
+
+	void ProjectFiles::showTitle(const std::string& name, bool modified)
+	{
+		m_shell.setTitles(
+			[this, project = modified ? name + "*" : name](const std::string& own, bool main)
+			{
+				return main ? m_strings.text("window.mainTitle", {{"project", project}})
+							: m_strings.text("window.title", {{"window", own}, {"project", project}});
 			});
 	}
 

@@ -776,6 +776,8 @@ namespace gnubase::engine
 			if (const std::string problem = validate(value, command->info.result, "result"); !problem.empty())
 				throw CommandError(request.command + " returned an invalid result: " + problem);
 			result.value = std::move(value);
+			if (!query)
+				m_project->announceTitle(context);
 		}
 		catch (const std::exception& error)
 		{

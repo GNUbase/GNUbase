@@ -2541,6 +2541,8 @@
 	"windowsDialog.selected": "Selected",
 	"windowsDialog.title": "Windows",
 	"windowsDialog.window": "Window {id}",
+	"window.mainTitle": "{project} - GNUbase",
+	"window.title": "{window} - {project}",
 	"workspaces.add": "Add Workspace...",
 	"workspaces.global": "Global Workspaces",
 	"workspaces.globalBadge": "G",

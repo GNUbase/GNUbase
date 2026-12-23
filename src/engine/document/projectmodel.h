@@ -326,6 +326,9 @@ namespace gnubase::engine
 		std::filesystem::path projectFolder() const;
 		std::filesystem::path mediaFolder() const;
 		std::filesystem::path writeFolder() const;
+		// Announces project.titleChanged with the project's name, as project.location gives it, and whether it has
+		// unsaved changes, if either changed since the last announcement: Engine calls it after every command (#2932).
+		void announceTitle(CommandContext& context);
 		// Identifies the open project: the revision at which it was loaded or started (project.revision's project).
 		uint64_t openedRevision() const { return m_openedRevision; }
 
@@ -725,6 +728,9 @@ namespace gnubase::engine
 			uint64_t revision = 0; // its revision when it was saved
 		};
 		std::optional<UngatheredSave> m_ungathered;
+		// project.titleChanged's name and modified, as last announced; a listener starts from project.location and
+		// project.revision.
+		std::pair<std::string, bool> m_announcedTitle{"Untitled", false};
 		std::set<std::string> m_newFiles;            // brought in since the save or open (noteNewFiles), by path
 		std::set<std::string> m_keptFiles;           // no new files (keepUsedFiles), as fileKey names them
 		std::filesystem::path m_settingsDirectory;   // the user settings' folder, empty without one

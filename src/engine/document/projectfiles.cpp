@@ -532,6 +532,15 @@ namespace gnubase::engine
 			context.emit("project.recentChanged");
 	}
 
+	void ProjectModel::announceTitle(CommandContext& context)
+	{
+		std::pair<std::string, bool> title{backupName(), m_revision != m_savedRevision};
+		if (title == m_announcedTitle)
+			return;
+		m_announcedTitle = std::move(title);
+		context.emit("project.titleChanged", {{"name", m_announcedTitle.first}, {"modified", m_announcedTitle.second}});
+	}
+
 	void ProjectModel::saved(const std::string& file, CommandContext& context)
 	{
 		// An untitled project's auto saves are done with once it is in a file, next to which it auto saves (#2142).
