@@ -2182,7 +2182,12 @@ TEST_CASE("the keys of a controller lane in the lower zone leave the project win
 		{{"editor", "lower"}, {"keepContents", true}, {"lanes", {{{"type", "controller"}, {"number", 7}}}}});
 	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(0) + " .controller-step").size() == 2; }));
 	REQUIRE(f.app.waitUntil([&] { return f.box(".controller-lane-list").at("height").get<double>() >= 63.5; }));
-	display.select({f.part});
+	const uint64_t otherTrack = f.app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t otherPart = f.app.call("midiPart.add", {{"track", otherTrack}, {"position", 0}, {"length", g_bar}})
+								   .at("part")
+								   .at("id")
+								   .get<uint64_t>();
+	display.select({otherPart});
 	const size_t parts = f.app.call("project.get").at("midiParts").size();
 	const uint64_t note = f.midiPart().at("notes").at(0).at("id").get<uint64_t>();
 	f.app.call("note.set", {{"part", f.part}, {"notes", {{{"id", note}, {"position", g_sixteenth / 4}}}}});
@@ -2193,6 +2198,7 @@ TEST_CASE("the keys of a controller lane in the lower zone leave the project win
 	REQUIRE(f.app.waitUntil([&] { return f.controllers().size() == 1; }));
 	CHECK(f.app.call("project.get").at("midiParts").size() == parts);
 	CHECK(f.midiPart().at("notes").size() == 1);
+	CHECK(display.selection() == std::vector<uint64_t>{otherPart});
 	// A command bound everywhere still finds the editor around the lanes' zone.
 	f.app.ui().key(f.window, "Q");
 	REQUIRE(f.app.waitUntil([&] { return f.note(note).at("position") == 0; }));
