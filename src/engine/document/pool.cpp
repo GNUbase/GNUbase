@@ -109,9 +109,8 @@ namespace gnubase::engine
 			return uses;
 		}
 
-		// Refuses to remove a clip that a sampler track or a drum pad plays, or a locked event (or one in a locked
-		// part), and without withEvents one that any audio event plays.
-		void requireRemovable(const Project& project, ObjectId id, bool withEvents)
+		// Refuses to remove a clip that a sampler track or a drum pad plays.
+		void requireNoInstrument(const Project& project, ObjectId id)
 		{
 			const std::string name = "clip \"" + find(project.clips, id, "clip").name + "\"";
 			for (const auto& entry : project.channels)
@@ -125,6 +124,13 @@ namespace gnubase::engine
 								project.trackById.at(channel.track).name + "\"");
 					});
 			}
+		}
+
+		// Refuses to remove a clip that a locked event (or one in a locked part) plays, and without withEvents one that
+		// any audio event plays.
+		void requireRemovableEvents(const Project& project, ObjectId id, bool withEvents)
+		{
+			const std::string name = "clip \"" + find(project.clips, id, "clip").name + "\"";
 			std::set<ObjectId> lockedParts;
 			forEveryEventAndPart(
 				project, [](const AudioEvent&, bool) {},
@@ -1431,9 +1437,13 @@ namespace gnubase::engine
 				Json folders = Json::array();
 				Json events = Json::array();
 				std::set<ObjectId> files;
-				for (const ObjectId id : parameters.value("clips", std::set<ObjectId>()))
+				const auto given = parameters.value("clips", std::set<ObjectId>());
+				// For all clips first: withEvents, which the error for events names, doesn't help with these.
+				for (const ObjectId id : given)
+					requireNoInstrument(project, id);
+				for (const ObjectId id : given)
 				{
-					requireRemovable(project, id, parameters.value("withEvents", false));
+					requireRemovableEvents(project, id, parameters.value("withEvents", false));
 					removeEventsOf(project, id, context, events);
 					const Clip& clip = project.clips.at(id);
 					files.insert({clip.media, clip.sourceMedia});

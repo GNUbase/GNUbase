@@ -485,6 +485,23 @@ TEST_CASE("pool.remove refuses clips that locked events, sampler tracks and drum
 	CHECK(run(song.client, "project.get").at("clips").empty());
 }
 
+TEST_CASE("pool.remove names the sampler track that plays a clip before events that play another", "[integration]")
+{
+	// withEvents removes the events but can't help with the sampler track (#2885).
+	SavedProject song;
+	writeFile(song.library / "kick.wav", 48000);
+	writeFile(song.library / "snare.wav", 48000);
+	const uint64_t kick = song.clip(song.library / "kick.wav");
+	const uint64_t snare = song.clip(song.library / "snare.wav");
+	REQUIRE(kick < snare);
+	const Json track = run(song.client, "track.add", {{"type", "audio"}}).at("track").at("id");
+	run(song.client, "audioEvent.add", {{"track", track}, {"clip", kick}, {"position", 0}});
+	run(song.client, "sampler.create", {{"clip", snare}, {"name", "Keys"}});
+	CHECK_THAT(reject(song.client, "pool.remove", {{"clips", {kick, snare}}}),
+		ContainsSubstring("\"snare\" is played by sampler track \"Keys\""));
+	CHECK(run(song.client, "project.get").at("clips").size() == 2);
+}
+
 TEST_CASE("media.cleanup looks in the media folder that a load of the project file extracts into", "[integration]")
 {
 	// Named after the file as its versions are (#798): Mix v2.1 media for a file Mix v2.1, not Mix v2 media, which is

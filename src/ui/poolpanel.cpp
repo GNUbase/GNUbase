@@ -739,9 +739,12 @@ namespace gnubase::ui
 		std::vector<std::string> values;
 		if (!m_view)
 			return values;
+		// The view keeps the values of rows that went (docs/features/widgets.md): clips and folders that aren't there
+		// any more aren't selected.
+		const std::set<std::string> shown(m_values.begin(), m_values.end());
 		std::istringstream list(m_view->GetAttribute<Rml::String>("value", ""));
 		for (std::string value; std::getline(list, value, ',');)
-			if (!value.empty())
+			if (shown.count(value) != 0)
 				values.push_back(value);
 		return values;
 	}

@@ -52,8 +52,10 @@ engine commands are in `src/engine/document/pool.cpp`; the panel is `ui::PoolPan
   and the given `folders` (what is in them goes into their parent), as one undo step. The files stay on disk. Clips that
   audio events play, those of inactive track versions too, are refused unless `withEvents` is true, which removes the
   events with them and the crossfades from those; clips that a locked event, or one in a locked part, a sampler track or
-  a drum pad plays always are. One refused clip refuses the whole command. It returns the ids of the `clips`, `media`,
-  `folders` and `events` removed. (`clip.remove` and `media.remove` each remove one that nothing uses.)
+  a drum pad plays always are. One refused clip refuses the whole command, and the error names a clip that a sampler
+  track or drum pad plays before one that events play, since `withEvents` doesn't help with it. It returns the ids of
+  the `clips`, `media`, `folders` and `events` removed. (`clip.remove` and `media.remove` each remove one that nothing
+  uses.)
 - **`media.prepareArchive`** gathers external media, freeze files and track pictures into `Audio`, `Freeze` and `Track
   Pictures` in the project folder as one undo step ([backup.md](backup.md)). Shared pictures are copied once; unreadable
   pictures are reported in `missing` with `tracks`, `path` and `picture: true`. Tracks whose picture changed during
@@ -283,7 +285,8 @@ selected audio track.
 `tests/pool_tests.cpp` checks `pool.remove`: clips, files, nested folders and events in one undo step, a file that
 another clip uses kept, inactive track versions and crossfades, and refusals that change nothing.
 `tests/poolpanel_tests.cpp` checks Delete, Backspace and Edit > Delete in the pool with an event selected in the
-project, the question for a used clip, a clip a sampler track plays, and the pool in its own window.
+project, the question for a used clip, a clip a sampler track plays, a clip still selected after Remove Unused Media,
+the focus on the pool's tab, and the pool in its own window.
 
 `tests/pool_tests.cpp` conforms and shortens clips with warp markers, definition edits, hitpoints and regions,
 preserving stretched event fades within `fadeRoom`, undo/redo and subsequent warp edits. Resampling to fewer frames also

@@ -964,9 +964,15 @@ TEST_CASE("Delete in the pool removes the selected clips and folders, never the 
 	pressed("Delete");
 	pressed("Backspace");
 	click(app, "#menu-bar button[menu=edit-menu]");
-	click(app, "#edit-menu menuitem[command=\"edit.delete\"]");
+	const std::string item = "#edit-menu menuitem[command=\"edit.delete\"]";
+	REQUIRE(elements(app, item).size() == 1);
+	CHECK(elements(app, item).at(0).at("attributes").contains("disabled"));
+	click(app, item);
 	CHECK(app.call("history.get").at("steps").size() == steps);
 	CHECK(events() == 1);
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(message(app) == "Removed 2 clips and 2 files from the pool.");
+	CHECK(!has(elements(app, "#pool-message").at(0), "error"));
 	app.ui().key(std::nullopt, "Escape");
 	app.call("history.undo");
 	REQUIRE(app.waitUntil([&app] { return rows(app).size() == 5; }));
@@ -1059,15 +1065,69 @@ TEST_CASE("Delete in the pool asks before it removes a used clip with its events
 	CHECK(!asked());
 	CHECK(app.call("project.get").at("clips").size() == 2);
 
-	// A clip that a sampler track plays is refused, with the reason in the message line.
+	// A clip that a sampler track plays is refused, with the reason in the message line, also when a clip that only
+	// events play is selected with it.
 	app.call("sampler.create", {{"clip", snare}, {"name", "Keys"}});
 	REQUIRE(app.waitUntil([&] { return cell(app, s, "used") == "1"; }));
-	click(app, "#pool listitem span.used", rowIndex(app, s));
+	click(app, "#pool listitem span.used", rowIndex(app, k));
+	app.ui().click(
+		std::nullopt, {"#pool listitem span.used", rowIndex(app, s), std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
 	app.ui().key(std::nullopt, "Delete");
 	REQUIRE(app.waitUntil([&app] { return has(elements(app, "#pool-message").at(0), "error"); }));
 	CHECK(message(app) == "Delete failed: clip \"snare\" is played by sampler track \"Keys\"");
 	CHECK(!asked());
 	CHECK(app.call("project.get").at("clips").size() == 2);
+}
+
+TEST_CASE("Delete in the pool removes the clip still selected after Remove Unused Media removed another", "[ui]")
+{
+	const test::TempDir dir;
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const uint64_t kick = addClip(app, writeAudio(dir.path() / "kick.wav", 4800));
+	const uint64_t snare = addClip(app, writeAudio(dir.path() / "snare.wav", 4800));
+	const Json track = app.call("track.add", {{"type", "audio"}}).at("track").at("id");
+	app.call("audioEvent.add", {{"track", track}, {"clip", kick}, {"position", 0}});
+	openPool(app, 3);
+	const std::string k = "c" + std::to_string(kick);
+	REQUIRE(app.waitUntil([&] { return cell(app, k, "used") == "1"; }));
+	click(app, "#pool listitem span.used", rowIndex(app, k));
+	app.ui().click(std::nullopt, {"#pool listitem span.used", rowIndex(app, "c" + std::to_string(snare)), std::nullopt},
+		ui::MouseButton::Left, 1, {"ctrl"});
+	app.shell().step(std::chrono::milliseconds(0));
+	click(app, "#pool-remove-unused");
+	REQUIRE(app.waitUntil([&app] { return rows(app).size() == 2; }));
+
+	app.ui().key(std::nullopt, "Delete");
+	REQUIRE(app.waitUntil([&app] { return !elements(app, "#remove-clips-dialog").empty(); }));
+	click(app, "#remove-clips-dialog button.primary");
+	CHECK(app.waitUntil(
+		[&app] { return message(app) == "Removed 1 clip and 1 file from the pool and 1 event from the project."; }));
+	CHECK(app.call("pool.get").at("clips").empty());
+}
+
+TEST_CASE("Delete with the focus on the pool's tab removes its selected clip, not the project's event", "[ui]")
+{
+	const test::TempDir dir;
+	test::UiApp app({1200, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const uint64_t kick = addClip(app, writeAudio(dir.path() / "kick.wav", 4800));
+	const uint64_t snare = addClip(app, writeAudio(dir.path() / "snare.wav", 4800));
+	const Json track = app.call("track.add", {{"type", "audio"}}).at("track").at("id");
+	const uint64_t event = app.call("audioEvent.add", {{"track", track}, {"clip", kick}, {"position", 0}})
+							   .at("event")
+							   .at("id")
+							   .get<uint64_t>();
+	openPool(app, 3);
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioEvents").size() == 1; }));
+	display.select({event});
+	click(app, "#pool listitem span.used", rowIndex(app, "c" + std::to_string(snare)));
+	click(app, "tab[panel=pool]");
+	app.ui().key(std::nullopt, "Delete");
+	REQUIRE(app.waitUntil([&app] { return rows(app).size() == 2; }));
+	CHECK(app.call("pool.get").at("clips")[0].at("id") == kick);
+	CHECK(app.call("project.get").at("audioEvents").size() == 1);
+	CHECK(display.selection() == std::vector<uint64_t>{event});
 }
 
 TEST_CASE("Delete in the pool's own window removes its selected clip", "[ui]")

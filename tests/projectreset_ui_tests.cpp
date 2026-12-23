@@ -249,3 +249,22 @@ TEST_CASE("opening another project selects and locks none of its mixer channels"
 	REQUIRE(selected.size() == 1);
 	CHECK(selected[0].at("attributes").at("channel") == std::to_string(songs.lastChannel));
 }
+
+TEST_CASE("opening another project selects none of its chord pads", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	Songs songs(app);
+	app.keys().run("window.chordPads", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&app] { return elements(app, ".chord-pad").size() == 12; }));
+	app.ui().click(std::nullopt, {".chord-pad", 1, std::nullopt}, ui::MouseButton::Left, 1, {});
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(elements(app, ".chord-pad.selected").size() == 1);
+	songs.open("Two");
+	CHECK(app.waitUntil([&app] { return elements(app, ".chord-pad.selected").empty(); }));
+
+	const Json before = app.call("chordPads.get");
+	REQUIRE(!before.at("pads")[1].at("chord").get<std::string>().empty());
+	app.ui().key(std::nullopt, "Delete");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(app.call("chordPads.get") == before);
+}

@@ -382,8 +382,8 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   project, so Delete would act on whatever has the selected ids in the new one. Every view with a selection drops its
   own, as the track list does: events, parts, the selection range and curve and automation points, markers in the
   project and markers windows, arranger, tempo and time signature events, also in the tempo track editor, the mixers'
-  channels with the anchor of a Shift-click, and the pool's clips and folders. A mixer's locked channels are the new
-  project's.
+  channels with the anchor of a Shift-click, the pool's clips and folders, and the chord pads. A mixer's locked channels
+  are the new project's.
 
 ## Not yet
 

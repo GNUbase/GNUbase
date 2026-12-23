@@ -500,6 +500,7 @@ namespace gnubase::ui
 			[this](const engine::Event&)
 			{
 				m_patternError.clear(); // another project's pattern (#1571)
+				m_selection.clear();    // and its pads (#2960)
 				request();
 			}));
 		request();
