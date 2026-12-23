@@ -186,10 +186,15 @@ namespace gnubase::ui
 				requestSettings();
 				requestSwitches();
 			}));
-		// What the R and W buttons for all tracks show follows the lanes, tracks and busses.
-		for (const char* name : {"automationLane.added", "automationLane.changed", "automationLane.removed",
-				 "track.added", "track.changed", "track.removed", "bus.added", "bus.changed", "bus.removed"})
-			m_subscriptions.push_back(m_binding.on(name, [this](const engine::Event&) { requestSwitches(); }));
+		// What the R and W buttons for all tracks show follows the lanes, tracks and busses. Read after history.changed
+		// as the other views do, so that they share one project.get: asked after an earlier event, the panel's read
+		// would go out first and theirs would need a second one (#625).
+		m_subscriptions.push_back(m_binding.on("history.changed",
+			[this](const engine::Event& event)
+			{
+				if (!changedOnly(event, {"channel.changed", "bus.volume.changed", "bus.sections.changed"}))
+					requestSwitches();
+			}));
 		m_subscriptions.push_back(m_binding.on("settings.changed",
 			[this](const engine::Event& event)
 			{
