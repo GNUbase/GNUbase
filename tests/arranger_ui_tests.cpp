@@ -1210,6 +1210,23 @@ TEST_CASE("arranger events dragged from the lane drop into the arranger editor's
 	window.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(window.events() == before);
 
+	// There a drag that is cancelled, or dropped where the editor doesn't take it, changes neither the lane nor the
+	// chain: how far the mouse went is unknown.
+	const Json list = window.app.ui().dom(editor, "#arranger-events", 0).at("elements").at(0).at("box");
+	const auto unchanged = [&]
+	{
+		REQUIRE(window.app.waitUntil([&] { return window.app.appUi().binding().waiting() == 0; }));
+		window.app.shell().step(std::chrono::milliseconds(0));
+		CHECK(window.events() == before);
+		CHECK(order() == std::vector<uint64_t>{b, c, a, b, a});
+	};
+	window.app.dragAcross(project, {"", 0, window.at(5.0)});
+	unchanged();
+	window.app.dragAcross(project, {"", 0, window.at(3.0)}, editor,
+		{static_cast<int>(list.at("x").get<double>() + (list.at("width").get<double>() / 2)),
+			static_cast<int>(list.at("y").get<double>() + (list.at("height").get<double>() / 2))});
+	unchanged();
+
 	// C released on the editor's Arranger Events list: nothing takes it there, so the chain stays as it is, the drag
 	// ends and the lane moves C, by the bars the mouse went to the right.
 	const auto position = [&window](uint64_t id)
@@ -1220,7 +1237,6 @@ TEST_CASE("arranger events dragged from the lane drop into the arranger editor's
 		return int64_t{-1};
 	};
 	const int64_t from = position(c);
-	const Json list = window.app.ui().dom(editor, "#arranger-events", 0).at("elements").at(0).at("box");
 	window.app.ui().drag(project, {"", 0, window.at(5.0)}, {"", 0, inEditor(list, 0.5)}, {});
 	REQUIRE(window.app.waitUntil([&] { return position(c) > from; }));
 	CHECK(order() == std::vector<uint64_t>{b, c, a, b, a});

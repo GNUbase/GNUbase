@@ -27,7 +27,8 @@ own drag-and-drop carries the drag (#2801), as it tells the window under the mou
    `Shell::windowPoint` gives the place of the drop instead of a mapped one. So what takes the drops, with its snapping,
    lanes and time bases, is the same as on the other platforms. The modifier keys are those held at the drop.
 5. A drag dropped on no GNUbase window, or cancelled by the compositor, ends with `DragEnded` alone: outside its window,
-   with no place in another one. It creates nothing.
+   with no place in another one. It creates nothing and moves nothing. Arranger events also stay where they are when they
+   are dropped on a part of the arranger editor that doesn't take them, as the distance the mouse went is unknown.
 
 The drag's payload has the private MIME type `application/x-gnubase-drag`, so other applications don't take it, and names
 only the window the drag started in: what is dragged stays with its source. The shell takes no payload but that of the

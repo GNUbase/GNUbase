@@ -214,6 +214,19 @@ TEST_CASE("on Wayland a drag that leaves its window is dropped on another one by
 	CHECK(f.until([&] { return f.ends == ends + 1; }));
 }
 
+TEST_CASE("on Wayland a drag that leaves its window by less than a pixel still ends outside it", "[integration]")
+{
+	Fixture f;
+	f.compositor.move("source", -0.5, 120);
+	REQUIRE(f.until([&] { return f.compositor.dragging(); }));
+	f.compositor.move("target", 70, 80);
+	REQUIRE(f.until([&] { return f.compositor.accepted(); }));
+	f.compositor.release();
+	REQUIRE(f.until([&] { return f.ends == 1; }));
+	CHECK(f.mouse == Rml::Vector2f(-1.0F, 120.0F));
+	CHECK(f.dropped == Rml::Vector2f(70.0F, 80.0F));
+}
+
 TEST_CASE("on Wayland a drag ends with the button when the compositor ignores the request to carry it", "[integration]")
 {
 	Fixture f;

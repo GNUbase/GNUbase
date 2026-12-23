@@ -5031,13 +5031,17 @@ namespace gnubase::app
 		const ui::Window* editor = m_shell.find(m_arrangerWindow);
 		if (editor == nullptr)
 			return false;
+		// Where the window system doesn't know window positions, x and y only say where the drag left the window, not
+		// how far it went: the lane must not move the events by them, also when the drag is cancelled.
+		const bool stay = !m_shell.windowSystem().windowPositionsKnown();
 		const std::optional<Rml::Vector2f> point = m_shell.windowPoint(m_main.id(), editor->id(), x, y);
 		if (!point)
-			return false;
+			return stay;
 		Rml::Element* target = editor->context().GetElementAtPoint(*point);
-		return target != nullptr &&
+		const bool taken = target != nullptr &&
 			!target->DispatchEvent(
 				ui::g_arrangerDrop, {{"events", Rml::Variant(events)}, {"mouse_y", Rml::Variant(point->y)}});
+		return taken || stay;
 	}
 
 	void AppUi::openAudioFunction(const std::string& file, bool sampleEditor, const std::string& clips)

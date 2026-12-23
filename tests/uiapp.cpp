@@ -234,9 +234,10 @@ namespace gnubase::test
 		up.button.windowID = source;
 		up.button.button = SDL_BUTTON_LEFT;
 		send(up);
-		for (const SDL_EventType type :
-			{SDL_EVENT_DROP_BEGIN, SDL_EVENT_DROP_POSITION, SDL_EVENT_DROP_TEXT, SDL_EVENT_DROP_COMPLETE})
-			drop(type);
+		if (target != 0)
+			for (const SDL_EventType type :
+				{SDL_EVENT_DROP_BEGIN, SDL_EVENT_DROP_POSITION, SDL_EVENT_DROP_TEXT, SDL_EVENT_DROP_COMPLETE})
+				drop(type);
 		SDL_Event finished{};
 		finished.type = SDL_EVENT_DRAG_FINISHED;
 		finished.drop.windowID = source;

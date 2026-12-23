@@ -191,11 +191,12 @@ namespace gnubase::ui
 			return density > 0.0F ? density : 1.0F;
 		}
 
-		// A mouse position in SDL's window coordinates, in the window's pixels.
+		// A mouse position in SDL's window coordinates, in the window's pixels: rounded down, as Wayland's positions
+		// have fractions, so that one just left of or above the window stays outside it.
 		Point pixelsOf(SDL_Window* window, float x, float y)
 		{
 			const float density = pixelDensity(window);
-			return {static_cast<int>(x * density), static_cast<int>(y * density)};
+			return {static_cast<int>(std::floor(x * density)), static_cast<int>(std::floor(y * density))};
 		}
 
 		// What an SDL event means to the shell; empty for events it doesn't care about.
@@ -905,7 +906,7 @@ namespace gnubase::ui
 			{
 				const Point at = pixelsOf(window, event.motion.x, event.motion.y);
 				const Size size = pixelSize(id);
-				if (event.motion.x < 0.0F || event.motion.y < 0.0F || at.x >= size.width || at.y >= size.height)
+				if (at.x < 0 || at.y < 0 || at.x >= size.width || at.y >= size.height)
 					input.draggedOut = at;
 			}
 			if (event.type == SDL_EVENT_MOUSE_BUTTON_UP)
