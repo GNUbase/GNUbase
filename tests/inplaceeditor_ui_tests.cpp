@@ -5,6 +5,7 @@
 // closing. tests/inplaceeditor_tests.cpp checks the engine's side.
 #include "engine/time/tempomap.h"
 #include "ui/automation.h"
+#include "ui/canvas.h"
 #include "ui/docking.h"
 #include "ui/eventdisplay.h"
 #include "ui/inplaceeditor.h"
@@ -12,6 +13,7 @@
 #include "ui/tracklist.h"
 #include "uiapp.h"
 
+#include <RmlUi/Core/Context.h>
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
@@ -1183,6 +1185,30 @@ TEST_CASE("an in-place editor's notes stay under the ruler across a tempo change
 	CHECK(std::abs(partBox.at("x").get<double>() + partBox.at("width").get<double>() - f.timelineX(2 * g_bar)) <= 1.5);
 	const Json bar = f.box(f.editor() + " .controller-bar[note=\"" + std::to_string(f.notes[1]) + "\"]");
 	CHECK(std::abs(bar.at("x").get<double>() - f.timelineX(g_bar + g_quarter)) <= 1.5);
+	// So do the grid's lines (#2895), here the beats', on an axis in seconds; the ruler and the project cursor are the
+	// project window's.
+	auto* beats = dynamic_cast<ui::EventLanes*>(
+		f.app.main().context().GetRootElement()->QuerySelector(f.editor() + " .key-editor-grid .grid-beats"));
+	REQUIRE(beats != nullptr);
+	const auto lineAt = [&](int64_t ticks)
+	{
+		const Json grid = f.box(f.editor() + " .key-editor-grid");
+		const double from = std::stod(beats->GetAttribute<Rml::String>("start", ""));
+		const double to = std::stod(beats->GetAttribute<Rml::String>("end", ""));
+		const std::vector<ui::TimeSpan>& lines = beats->lanes().at(0).events;
+		return std::any_of(lines.begin(), lines.end(),
+			[&](const ui::TimeSpan& line)
+			{
+				const double x =
+					grid.at("x").get<double>() + ((line.start - from) / (to - from) * grid.at("width").get<double>());
+				return std::abs(x - f.timelineX(ticks)) <= 1.5;
+			});
+	};
+	CHECK(lineAt(g_bar + g_quarter));
+	CHECK(lineAt(g_bar + (2 * g_quarter)));
+	CHECK_FALSE(lineAt(g_bar + (3 * g_quarter / 2)));
+	CHECK(f.elements(f.editor() + " .key-editor-ruler").empty());
+	CHECK(f.elements(f.editor() + " .project-cursor").empty());
 	// A click lands where the ruler has its time: on the second note, after the tempo change.
 	f.scroll(64);
 	f.click(f.at(g_bar + g_quarter + (g_quarter / 2), 64));

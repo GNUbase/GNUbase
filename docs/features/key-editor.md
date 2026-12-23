@@ -381,6 +381,7 @@ the info line's Range Start, Range End and Range Length (p. 1199).
   reversed range and following the transport; the project cursor in both editors, zoomed, scrolled and during playback,
   Auto-Scroll off, in both modes, suspended, with F and after a restart; the part borders dragged and undone, a note
   drawn in the added stretch, a locked part, and the list editor's; a golden image of all of it.
+  `tests/inplaceeditor_ui_tests.cpp` has the in-place editor's lines across a tempo change.
 - `tests/keyeditormarkers_ui_tests.cpp`: the marker lines for the active marker track, every track and none by
   `ui.markerLines`, at the cycle markers' two ends, in the note display and on the Velocity lane; following a moved,
   removed and added marker, undo and the setting; alignment with the notes after the Zoom tool, lines outside the time
