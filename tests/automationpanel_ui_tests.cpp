@@ -247,7 +247,7 @@ TEST_CASE("the automation panel's number fields take decimals, and Enter and Esc
 		f.app.ui().key(std::nullopt, "Backspace");
 		f.app.call("automation.get");
 		f.app.shell().step(std::chrono::milliseconds(0));
-		CHECK(shown(name) == ""); // an emptied field stays empty
+		CHECK(shown(name).get<std::string>().empty()); // an emptied field stays empty
 		for (const char key : text)
 		{
 			f.app.ui().text(std::nullopt, std::string(1, key));
@@ -270,7 +270,7 @@ TEST_CASE("the automation panel's number fields take decimals, and Enter and Esc
 			 std::tuple{"reductionLevel", "12.5", 12.5}, std::tuple{"spikeDetectionRange", "7.25", 7.25}})
 	{
 		INFO(name);
-		REQUIRE(f.app.waitUntil([&, name = name] { return shown(name) != ""; }));
+		REQUIRE(f.app.waitUntil([&, name = name] { return !shown(name).get<std::string>().empty(); }));
 		const double before = setting(name);
 		type(name, text);
 		CHECK(setting(name) == before); // nothing goes out while typing

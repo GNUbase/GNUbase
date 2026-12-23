@@ -440,7 +440,7 @@ TEST_CASE(
 	}
 	SECTION("the sampler")
 	{
-		test::TempDir folder;
+		const test::TempDir folder;
 		const std::filesystem::path file = folder.path() / "hit.wav";
 		test::Audio hit;
 		hit.samples.assign(4800, 0.25F);
@@ -498,7 +498,7 @@ TEST_CASE("buttons in docking and panel windows are for the mouse, those of dial
 		Rml::ElementList buttons;
 		document.QuerySelectorAll(buttons, "button");
 		int panes = 0;
-		for (Rml::Element* button : buttons)
+		for (const Rml::Element* button : buttons)
 		{
 			INFO(button->GetAddress());
 			const bool pane = button->Closest(".setup-pane") != nullptr;

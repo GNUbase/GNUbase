@@ -942,7 +942,7 @@ TEST_CASE("Tab and Shift+Tab move between the controls of a panel in a window of
 	ui::Docking& docking = app.appUi().docking();
 	docking.add({"controls", "Controls", "project", "lower", [](Rml::Element& element)
 		{
-			element.SetInnerRML("<button id='controls-first'>One</button><button id='controls-second'>Two</button>");
+			element.SetInnerRML("<input type='text' id='controls-first'/><input type='text' id='controls-second'/>");
 			return std::shared_ptr<void>();
 		}});
 	docking.setFloating("controls", true);
