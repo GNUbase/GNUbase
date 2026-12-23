@@ -434,14 +434,6 @@ namespace gnubase::ui
 	}
 
 	// Opens a dialog from the folder of the display's document, modal.
-	void EventDisplay::calculateTempo(std::vector<uint64_t> parts, Rml::Context& context)
-	{
-		if (parts.empty() || m_dialog)
-			return;
-		m_tempoParts = std::move(parts);
-		openDialog("calculate-tempo.rml", &context);
-	}
-
 	void EventDisplay::openDialog(const char* file, Rml::Context* context)
 	{
 		if (m_dialog)
@@ -471,6 +463,14 @@ namespace gnubase::ui
 		m_dialog = dialog->GetObserverPtr();
 		// All but the zoom presets' are for the selected events or parts, or the files and tracks of an import.
 		m_dialogForObjects = std::string_view(file).rfind("zoom-preset", 0) != 0;
+	}
+
+	void EventDisplay::calculateTempo(std::vector<uint64_t> parts, Rml::Context& context)
+	{
+		if (parts.empty() || m_dialog)
+			return;
+		m_tempoParts = std::move(parts);
+		openDialog("calculate-tempo.rml", &context);
 	}
 
 	// A click in a dialog, before a button with a result closes it: OK, also when Enter clicks it, takes what the
