@@ -141,12 +141,14 @@ namespace gnubase::app
 				track = active;
 		}
 		else if (track == 0)
+		{
 			for (const uint64_t selected : m_trackList ? m_trackList->selection() : std::vector<uint64_t>())
 				if (types[selected] == "midi" || types[selected] == "instrument")
 				{
 					track = selected;
 					break;
 				}
+		}
 		std::vector<std::pair<std::string, std::string>> attributes;
 		if (track != 0)
 			attributes.emplace_back("track", std::to_string(track));
