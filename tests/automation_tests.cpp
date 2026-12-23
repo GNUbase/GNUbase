@@ -355,6 +355,15 @@ TEST_CASE("automation lanes hold points on tracks, with checks, events and undo"
 			  .at("volume") == 6.0);
 }
 
+TEST_CASE("the bend of a curve segment comes back from where its middle is", "[unit]")
+{
+	for (const double curve : {-1.0, -0.4, 0.0, 0.25, 1.0})
+		CHECK(std::abs(automationCurveAt(automationBend(0.5, curve)) - curve) < 1e-9);
+	// Past what a curve can bend to, the strongest bend that way.
+	CHECK(automationCurveAt(1.5) == 1.0);
+	CHECK(automationCurveAt(-0.5) == -1.0);
+}
+
 TEST_CASE("automation points are compiled to the project's samples, following the tempo map", "[unit]")
 {
 	Project project = newProject();

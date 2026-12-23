@@ -69,15 +69,15 @@ migrated. The rest of the UI follows in later slices of #52.
 - **Tempo, signature, bar and project file dialogs.** Insert Tempo Event at Cursor, Process Tempo, Calculate Tempo from
   MIDI Events, Set Definition from Tempo, Insert Time Signature Event, Process Bars, Back up Project Options and its
   progress, Prepare Archive, Clean Up Media Folders, Save as Template (also as Rename Template and Rename Project),
-  Delete Template (also as Delete Project), Rename Version, Replace File, Remove Tracks, the Lua confirmation and
-  Unsaved Changes take their titles, labels, buttons and drop-down options from the table (`tempo.*`, `signature.*`,
-  `bars.*`, `note.*`, `backup.*`, `files.*`, `pool.*`, `tracks.*`, `versions.*` and `common.*`). Their Lua messages for
-  text that isn't a tempo or a signature, the start screen's rename and delete titles and messages, Save As's replace
-  question and the pool's counted questions come from it in Lua and C++. File names, template names, the backup's
-  current file and the files Clean Up lists are user data. The confirmation's caller still supplies its own title,
-  message and OK text; those migrate with the caller's document. Engine errors shown in these dialogs stay as the engine
-  words them. Other menus, windows, dialogs and engine error presentation still need migration, so the ticket's
-  acceptance criterion, a pseudo-localized UI without hard-coded text, remains open.
+  Delete Template (also as Delete Project), Rename Version, Replace File, Remove Tracks, the Lua confirmation, Unsaved
+  Changes and Revert's question about new files take their titles, labels, buttons and drop-down options from the table
+  (`tempo.*`, `signature.*`, `bars.*`, `note.*`, `backup.*`, `files.*`, `pool.*`, `tracks.*`, `versions.*` and
+  `common.*`). Their Lua messages for text that isn't a tempo or a signature, the start screen's rename and delete
+  titles and messages, Save As's replace question and the pool's counted questions come from it in Lua and C++. File
+  names, template names, the backup's current file and the files Clean Up lists are user data. The confirmation's caller
+  still supplies its own title, message and OK text; those migrate with the caller's document. Engine errors shown in
+  these dialogs stay as the engine words them. Other menus, windows, dialogs and engine error presentation still need
+  migration, so the ticket's acceptance criterion, a pseudo-localized UI without hard-coded text, remains open.
 - **Quick controls.** The mixer Quick Controls section header and its Show Quick Controls as menu and assignment
   tooltip, and the rack's global (VST) quick control buttons, settings menu, focus tooltips and empty-slot label take
   their text from the table (`quickControls.*`); the instrument panel's parameter quick control menu takes its items
@@ -179,8 +179,8 @@ migrated. The rest of the UI follows in later slices of #52.
   come from the table with the device name as a `data-i18n-user` argument (`ui::localizedRml`). The zoom presets, ruler
   format and nudge settings menus take their fixed items from it too (`zoomPresets.*`, `timeFormat.*` and `nudge.*`);
   the project window's document title is `project.window`. The quantize section's C++ text, the automation panel's own
-  tabs and Settings page, the Track Versions pop-up menu at a track's name and the strip grips and Dock at Top and
-  Bottom items that `ui::Docking` writes still use English and migrate in later slices.
+  tabs and Settings page, the Track Versions pop-up menu at a track's name and most panel and strip titles (their tabs,
+  their items in the zones' tab menus and their windows) still use English and migrate in later slices.
 - **Preferences, key commands and channel settings.** The preferences dialog takes its title, page names, labels,
 choices, units, tool modifiers and their question, MIDI filter, meter appearance labels, preset controls, messages and
 preset list from the table (`preferences.*`, `common.*`); theme and preset names and meter scale names are user data,
@@ -214,6 +214,9 @@ mode, and checks the channel settings window's title.
   `preset.renameDialogTitle`). `tests/localizeddialogs_ui_tests.cpp` audits the Markers window with its menus, the
   Statistics window's tables, Auto Fades for the project and a track with its length message, the project error
   dialog, Repeat Events, Import MIDI File and both preset name dialogs in pseudo mode.
+- **Resolve Missing Files.** The dialog takes its title, buttons, messages and the titles of the OS's file and folder
+  dialogs from the table (`missingFiles.*`, `common.stop` and `common.close`); file names and paths are user data marked
+  `data-i18n-user`. `tests/missingfiles_ui_tests.cpp` audits the dialog in pseudo mode with a missing file.
 - **Windows dialog.** Window > Windows takes its title, buttons and drop-down options from the table
   (`windowsDialog.*`); the windows' names come from their documents' titles and are listed as user data. The project
   window, the transport panel and the time display give their documents a translated title
@@ -294,15 +297,34 @@ mode, and checks the channel settings window's title.
   The analysis job translates its progress and cancelled messages before the job starts, since a call into the engine
   from a progress handler can take the job's end event, which its outer update would then overwrite. The key, drum, list
   and audio part editors' C++-built toolbar and menu text, the editor windows' native titles, undo step names and engine
-  errors still use English; `tests/localizeddialogs_ui_tests.cpp` audits the migrated editor windows and dialogs in
-  pseudo mode, including a selected tempo event, a signature event, a user preset, the length error message and a Detect
-  Silence analysis.
+  errors still use English, except the key editor's note context menu, whose text comes from the table
+  (`keyEditorMenu.*`, `menu.edit.*`, `menu.midi.*` and `toolbar.*`); `tests/localizeddialogs_ui_tests.cpp` audits the
+  migrated editor windows and dialogs in pseudo mode, including a selected tempo event, a signature event, a user
+  preset, the length error message and a Detect Silence analysis.
 - **Profile Manager.** Edit > Profile Manager takes its title, labels, buttons and messages from the table (`profiles.*`
   and `common.*`), and its Import and Export native file dialog titles and filter names too. Profile names stay user
   data: in the list, in the active row's translated suffix and in the next-active and unfinished-switch messages, with
   each name in a `data-i18n-user` span and an engine error in another. `tests/profiles_ui_tests.cpp` audits the manager
   in pseudo mode with an added profile, a taken name's error, the Activate Profile message, the unfinished-switch
   message and both file dialogs.
+- **Import Options dialog.** The Import Options dialog for audio files (`resources/ui/import-options.rml`) takes its
+  title, labels, drop-down choices and buttons from the table (`importOptions.*` and `common.*`). Its check boxes and
+  the file-import settings they set stay as they are. `tests/localizeddialogs_ui_tests.cpp` audits the dialog in pseudo
+  mode with a saved project and two audio files.
+- **Docking strip items and setup preset dialog.** Dock at Top, Dock at Bottom and Float in Window, and the grip's Drag
+  to the Top or Bottom tooltip, take their text from the table (`docking.*`), both in `resources/ui/strip-window.rml`
+  and in the items `ui::Docking` adds to strip context menus, which takes the table in its constructor, as does Open in
+  Separate Window in the zones' tab menus. The setup preset
+  dialog (`resources/ui/setup-preset.rml`) takes its title and label from `setup.savePreset` and `common.name` with its
+  `common.cancel` and `common.ok` buttons. `tests/localizeddialogs_ui_tests.cpp` audits the project window's strips and
+  setup menus with the grip tooltip and dock items, the Save Preset dialog and a floating strip's `#strip-menu` in
+  pseudo mode.
+- **Spectrum Analyzer.** `resources/ui/spectrum-analyzer.rml` takes its document title, title bar, Zoom and Close from
+  the table (`spectrum.*` and `common.*`), and its Lua writes the channel names, All Channels choice, frequencies, note
+  names, levels and the reference difference from `spectrum.*` with their numbers as named arguments. Detect Silence,
+  Statistics and the Spectrum Analyzer take their native window titles from the table too (`detectSilence.title`,
+  `statistics.title` and `spectrum.title`). `tests/localizeddialogs_ui_tests.cpp` audits the Spectrum Analyzer with a
+  stereo clip, both channels, All Channels and a reference difference in pseudo mode.
 - **Hub Settings.** `resources/ui/hub-settings.rml` takes its title, headings, labels, buttons and fixed Projects page
   list names from the table (`hub.*`, `start.*` and `common.*`), and its Browse... and Add User Location... folder
   dialogs take their titles from it too. User location paths in the list stay user data, marked `data-i18n-user` on
@@ -320,41 +342,43 @@ mode, and checks the channel settings window's title.
   untranslated words and unknown ids in visible text, tooltips and drop-down options while skipping marked user data,
   option by option for a list's options, and negative tests verify that it detects failures. `tests/app_tests.cpp`
   checks startup mode parsing and help. `tests/localizeddialogs_ui_tests.cpp` opens each migrated tempo, signature, bar,
-  project file, pool, CC Automation Setup, export, render, track, link group, snapshot, channel latency, workspace, zoom
-  preset, lock record, Max. Record Time, click pattern, metronome setup, Audio Connections, preferences and key commands
-  dialog and window in pseudo mode as a user would, at 1024 by 640 (1200 by 700 for the mixer dialogs), and audits its
-  document title, text, tooltips and drop-down options with the same checks (`tests/testutils/pseudoaudit.h`). The
-  export test covers the format options, a saved preset, a recent path, queue details and progress at several stages;
-  the render tests cover Render Tracks and Render Selection; the mixer test covers the VCA fader list, the VCA Fader
-  Automation question, the snapshot warning and the latency overview's rows and title with the channel's name; the
-  recording and click test covers both Lock Record questions, the remaining time, the click pattern heading, stored
-  message, count error and user data in its list, and every Metronome Setup tab with an output bus, instrument track,
-  unavailable port, saved pattern and validation message. The Audio Connections test covers its three pages with
-  assigned, hidden and missing ports, a saved preset, a surround bus, its child and a group child, the list's context
-  menu and an engine error. The MIDI device test covers the manager's installed devices, output and template options,
-  patch tree, assignment select, patch editor and validation message, Import MIDI Devices' device list and Device
-  Panel's controls, no-output message and empty-panel placeholder. The preferences test covers every page with a saved
-  preset, the tool modifiers question, a validation message and the preset name message; the key commands test covers a
-  selected command's keys and description, a conflicting key assignment message, Press Key, the Remove and Defaults
-  questions, and macros with their name conflict message; the channel settings test checks the window's document title.
-  The start screen test opens it with a template, a recent project, a user location and the Project Location fields, and
-  opens each list's context menu; the transport test opens the panel, the time format and Tap Tempo menus, the setup
-  pane and the time display window; the project window test audits the menu bar, the migrated toolbar sections (all but
-  Quantize), the status line, the transport bar and the Workspaces, Window, window layout and toolbar setup menus, and
-  the File, Edit, Media, Project, Audio and MIDI menu tests open each menu and all 24 of its submenus in turn through
-  the id of the item that holds each submenu, checking the count, with a user macro, the example scripts and two track
-  versions so that user data sits beside fixed items, skipping `.menu-keys` spans because they show key bindings; the
-  Transport and Studio menu tests open all 9 of their submenus, and the remaining menus test opens the track list and
-  event display context menus, the toolbar's pop-up menus and the Automation Functions menu, and opens the Add and
-  Rename Configuration dialogs with a configuration name and a name-taken message in pseudo mode; the Windows dialog is
-  audited with the script console open. `tests/instrumentrack_ui_tests.cpp` audits the instrument panel, its Functions
-  menu and the sound preset browser in pseudo mode, including the empty library, saving, the default preset messages,
-  renaming, a refused name and removing. `tests/color_tests.cpp` opens the project colors setup dialog at 1024 by 640,
-  audits its three tabs with an inserted color, and opens the event colors setup dialog for all six schemes at 1024 by
-  640 and a dp ratio of 0.7, checking the document titles, rows, headings and color picker labels. Existing font tests
-  remain in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and
-  `tests/lua/ui/scripts.lua`. `tests/controllernames_ui_tests.cpp` audits the MIDI Controller Setup dialog in pseudo
-  mode with hidden and visible controllers, a named controller and an opened bank. `tests/profiles_ui_tests.cpp`
-  audits the Profile Manager in pseudo mode with an added profile, a taken name's error, the Activate Profile message,
-  the unfinished-switch message and both file dialogs. The MIDI function pseudo audit is in
+  setup preset, Spectrum Analyzer, import options, project file, pool, CC Automation Setup, export, render, track, link group,
+  snapshot, channel latency, workspace, zoom preset, lock record, Max. Record Time, click pattern, metronome setup,
+  Audio Connections, preferences and key commands dialog and window in pseudo mode as a user would, at 1024 by 640 (1200
+  by 700 for the mixer dialogs), and audits its document title, text, tooltips and drop-down options with the same
+  checks (`tests/testutils/pseudoaudit.h`). The export test covers the format options, a saved preset, a recent path,
+  queue details and progress at several stages; the render tests cover Render Tracks and Render Selection; the mixer
+  test covers the VCA fader list, the VCA Fader Automation question, the snapshot warning and the latency overview's
+  rows and title with the channel's name; the recording and click test covers both Lock Record questions, the remaining
+  time, the click pattern heading, stored message, count error and user data in its list, and every Metronome Setup tab
+  with an output bus, instrument track, unavailable port, saved pattern and validation message. The Audio Connections
+  test covers its three pages with assigned, hidden and missing ports, a saved preset, a surround bus, its child and a
+  group child, the list's context menu and an engine error. The MIDI device test covers the manager's installed devices,
+  output and template options, patch tree, assignment select, patch editor and validation message, Import MIDI Devices'
+  device list and Device Panel's controls, no-output message and empty-panel placeholder. The preferences test covers
+  every page with a saved preset, the tool modifiers question, a validation message and the preset name message; the key
+  commands test covers a selected command's keys and description, a conflicting key assignment message, Press Key, the
+  Remove and Defaults questions, and macros with their name conflict message; the channel settings test checks the
+  window's document title. The docking test opens the toolbar's Save Preset dialog and a floating strip's menu; the
+  Spectrum Analyzer test covers a stereo clip's channel selector, All Channels, the values under the mouse and a
+  reference difference. The start screen test opens it with a template, a recent project, a user location and the
+  Project Location fields, and opens each list's context menu; the transport test opens the panel, the time format and
+  Tap Tempo menus, the setup pane and the time display window; the project window test audits the menu bar, the migrated
+  toolbar sections (all but Quantize), the status line, the transport bar and the Workspaces, Window, window layout and
+  toolbar setup menus, and the File, Edit, Media, Project, Audio and MIDI menu tests open each menu and all 24 of its
+  submenus in turn through the id of the item that holds each submenu, checking the count, with a user macro, the
+  example scripts and two track versions so that user data sits beside fixed items, skipping `.menu-keys` spans because
+  they show key bindings; the Transport and Studio menu tests open all 9 of their submenus, and the remaining menus test
+  opens the track list and event display context menus, the toolbar's pop-up menus and the Automation Functions menu,
+  and opens the Add and Rename Configuration dialogs with a configuration name and a name-taken message in pseudo mode;
+  the Windows dialog is audited with the script console open. `tests/instrumentrack_ui_tests.cpp` audits the instrument
+  panel, its Functions menu and the sound preset browser in pseudo mode, including the empty library, saving, the
+  default preset messages, renaming, a refused name and removing. `tests/color_tests.cpp` opens the project colors setup
+  dialog at 1024 by 640, audits its three tabs with an inserted color, and opens the event colors setup dialog for all
+  six schemes at 1024 by 640 and a dp ratio of 0.7, checking the document titles, rows, headings and color picker
+  labels. Existing font tests remain in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp`
+  and `tests/lua/ui/scripts.lua`. `tests/controllernames_ui_tests.cpp` audits the MIDI Controller Setup dialog in pseudo
+  mode with hidden and visible controllers, a named controller and an opened bank. `tests/profiles_ui_tests.cpp` audits
+  the Profile Manager in pseudo mode with an added profile, a taken name's error, the Activate Profile message, the
+  unfinished-switch message and both file dialogs. The MIDI function pseudo audit is in
   `tests/midifunctions_ui_tests.cpp` and covers all six MIDI menu dialogs and their validation message.

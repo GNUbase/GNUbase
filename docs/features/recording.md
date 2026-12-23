@@ -100,20 +100,23 @@ transport's record state and the record mode setting.
 - **Takes.** A file holds everything recorded from the start of the recording to its end. Each run of consecutive
   project positions is a take: a cycle lap, or what was recorded between punching in and out (`transport.record` with
   `record: false` or a punch out at the punch out position ends a recording, and recording again or a punch in at the
-  punch in position starts a new one, see [playback.md](playback.md); a cycle lap that punches out at the punch out
-  position and in at the punch in position goes on in the same file). When the recording ends, the engine runs
-  `recording.add` with each track's file and takes, one undo step named Record: a media file and a clip per file, and an
+  punch in position starts a new one, see [playback.md](playback.md)). A punch out that a cycle punches in again
+  after, with `punchIn` on and the punch in position between the locators, doesn't end the recording (p. 337): the lap
+  punched in again goes on in the same file as a take of its own, until `transport.stop`, `transport.record` with
+  `record` false, the cycle or punch in being switched off, or a locate past the right locator while punched out. Such a
+  punch in takes the audio pre-record and the MIDI catch range again, as the one that started the recording did. When
+  the recording ends, the engine runs `recording.add` with each track's file and takes, one undo step named Record: a media file and a clip per file, and an
   audio event per take at its position, playing its part of the file. `recording.added` announces the media files, clips
   and events; a file that can't be created or written is announced with `recording.failed` and its reason, and the
   others go on. Undo removes the events, clips and media files; the files stay on disk. The takes come after
   `transport.stop` or a punch out has returned, once the input still on its way has come in: a client waits for
-  `recording.added` before `project.save`, or the project is saved without them, and `project.load`, `project.new` or
-  `project.revert` before it drop them (#546, the command descriptions say so). `recording.added` follows unless no file
-  could be written, which only `recording.failed` reports. A recording that adds nothing, because its project is no
-  longer open or all its tracks are gone, leaves the project unmodified, without an undo step. A recording belongs to
-  the project it was started in (`project.revision`'s `project`, which `recording.add` gets as `project`): if another
-  project was opened meanwhile, nothing is added and `recording.failed` says so, and a track removed while it recorded
-  is skipped with `recording.failed` while the other tracks' takes are added.
+  `recording.added` before `project.save`, or the project is saved without them, and `project.load`, `project.new`,
+  `project.revert` or `project.close` before it drop them (#546, the command descriptions say so). `recording.added`
+  follows unless no file could be written, which only `recording.failed` reports. A recording that adds nothing, because
+  its project is no longer open or all its tracks are gone, leaves the project unmodified, without an undo step. A
+  recording belongs to the project it was started in (`project.revision`'s `project`, which `recording.add` gets as
+  `project`): if another project was opened meanwhile, nothing is added and `recording.failed` says so, and a track
+  removed while it recorded is skipped with `recording.failed` while the other tracks' takes are added.
 - **Waveform while recording** (#2709). While a recording runs, the disk thread appends each block it writes to its
   file's `peaks::PeakRecorder` (`PeakCache::record`), so `media.peaks` answers for the growing file under the temporary
   media id the recorder reports. `recording.get` returns the recording in progress, and the recorder broadcasts

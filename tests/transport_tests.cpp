@@ -599,6 +599,21 @@ TEST_CASE("unlocked punch points work with cycle, pre-roll, post-roll and stop a
 	CHECK(loop.advance(blockSize).playing);
 }
 
+TEST_CASE("a record while playing in a cycle that skips the unlocked punch in starts at the left locator", "[unit]")
+{
+	const uint32_t blockSize = GENERATE(32u, 100u, 257u);
+	TransportSettings settings = cycle(3000, 1000); // playback jumps from 1000 to 3000
+	settings.punchIn = true;
+	settings.lockPunchToLocators = false;
+	settings.punchInPosition = 2000;
+	Transport transport;
+	REQUIRE(transport.set(settings));
+	REQUIRE(transport.locate(500));
+	REQUIRE(transport.play());
+	REQUIRE(transport.record(true));
+	CHECK(recordedPositions(transport, 1000, blockSize) == range(3000, 3500));
+}
+
 TEST_CASE("a locate while recording waits for the unlocked punch point", "[unit]")
 {
 	const uint32_t blockSize = GENERATE(32u, 100u, 257u);
@@ -1144,6 +1159,12 @@ TEST_CASE("transport.set and transport.get expose the punch points and their loc
 	state = run(client, "transport.set", {{"lockPunchToLocators", true}});
 	CHECK(state.at("punchInPosition") == 2000);
 	CHECK(state.at("punchOutPosition") == 4000);
+	state = run(client, "transport.set", {{"punchInPosition", 100}, {"punchOutPosition", 200}}); // ignored
+	CHECK(state.at("punchInPosition") == 2000);
+	CHECK(state.at("punchOutPosition") == 4000);
+	state = run(client, "transport.toggle", {{"setting", "lockPunchToLocators"}});
+	CHECK(state.at("lockPunchToLocators") == false);
+	CHECK(state.at("punchInPosition") == 2000);
 
 	CHECK_THAT(reject(client, "transport.set", {{"punchInPosition", -1}}), ContainsSubstring("punchInPosition"));
 	CHECK_THAT(reject(client, "transport.set", {{"punchOutPosition", g_maxPosition + 1}}),

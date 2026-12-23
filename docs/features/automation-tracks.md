@@ -98,11 +98,18 @@ places a point and where a moved point lands ([snap.md](snap.md)); Ctrl with Alt
 
 | Tool | Click | Drag |
 |---|---|---|
-| Object Selection | On a point: selects it, on one of several selected points only it (Ctrl or Shift: adds or removes it); elsewhere adds a point and ends the selection (Ctrl or Shift: keeps it) | A selected point moves the selection in time and value, and a continuous selection replaces the points where it lands (pp. 877-878), none when the times stay, so a jump's other point does; with the keys held at the press, Ctrl: across or up and down only, Ctrl with Alt or Shift: unsnapped. From an empty spot a rectangle selects the points in it (Ctrl or Shift: adds them) |
+| Object Selection | On a point: selects it, on one of several selected points only it (Ctrl or Shift: adds or removes it); elsewhere, but on a Bézier handle (below), adds a point and ends the selection (Ctrl or Shift: keeps it) | A selected point moves the selection in time and value, and a continuous selection replaces the points where it lands (pp. 877-878), none when the times stay, so a jump's other point does; with the keys held at the press, Ctrl: across or up and down only, Ctrl with Alt or Shift: unsnapped. From an empty spot a rectangle selects the points in it (Ctrl or Shift: adds them) |
 | Draw | Adds a point | Draws a curve: the points drawn, reduced to those that stray more than 2 dp from the line between their neighbours (p. 873), replace the points in its range |
 | Line | | Replaces the points in its range with a line, a parabola (fast at first when drawn rightwards), or a sine, triangle or square wave between the start's and the end's value with periods of the grid as zoom adapts it (p. 874); not on step curves |
 | Erase | Removes the point | |
 
+- **Bézier handle** (pp. 874-875): with the Object Selection tool, the mouse on a ramp segment between two points,
+  straight or bent, shows a handle half way along it. Dragging it up or down bends the segment so that the handle
+  follows the mouse, as far as `curve` goes (-1 to 1, `engine::automationBend`), previewed while dragging and set in
+  one undo step with `automationPoint.set` on the release. A click on the handle adds no point, and a double click on
+  it makes the segment linear again. There is none on a step, from a terminator, between points less than 20 dp apart or
+  whose values are less than 4 dp apart (almost level), and on a volume lane while Trim is on for its track or for all,
+  as Trim is for the trim curve (p. 888), which automation tracks don't edit yet.
 - **Automation event editor** (p. 876): with two or more points of one ramp curve selected, a box around them. Its
   top border's middle scales them vertically from the box's bottom, its top corners tilt the left or right part, the
   rest of its top moves them up or down, and its bottom border stretches them in time from the box's left.
@@ -123,11 +130,11 @@ places a point and where a moved point lands ([snap.md](snap.md)); Ctrl with Alt
 ## Not yet
 
 Automation track heights of their own, editing the trim curve on automation tracks while Trim is on (they edit the
-points, #2485), the automation panel's Show options ([automation-panel.md](automation-panel.md)), bézier handles and
-quick vertical scaling of one segment (pp. 874, 877), the editor's compress, relative and absolute centre scaling, Range
-Selection on automation tracks with its added points, Alt with the object selection tool to draw, a selection with
-unselected points in it that can't move past other points (p. 878), Shift to set the line tool's period, Open Plugin
-Editor, and automation of the channel strip's sections (#658).
+points, #2485), the automation panel's Show options ([automation-panel.md](automation-panel.md)), quick vertical scaling
+of one segment (p. 877), the editor's compress, relative and absolute centre scaling, Range Selection on automation
+tracks with its added points, Alt with the object selection tool to draw, a selection with unselected points in it that
+can't move past other points (p. 878), Shift to set the line tool's period, Open Plugin Editor, and automation of the
+channel strip's sections (#658).
 
 ## Checks
 
@@ -158,6 +165,9 @@ Editor, and automation of the channel strip's sections (#658).
   project without the old one's open automation tracks and selected points; the curve's terminators and virgin territory
   following `automation.set`; a volume lane's trimmed curve over its points while it keeps a trim curve, gone once it is
   frozen.
+  The Bézier handle: hover, only with the Object Selection tool, drag with its preview, commit as one undo step, double
+  click to reset, none with Trim on, on a step, a level line or a short segment.
+- `tests/automation_tests.cpp`: `automationCurveAt` gives back the curve from where the segment's middle is.
 - `tests/tracklist_tests.cpp`: a written automation track turning red in the track list and the lane, its delta
   indicator showing the deviation from the previous curve and following the value, both gone when playback stops.
 - `tests/canvas_tests.cpp`: a curve's lines with a terminator in the middle and at the end, with virgin territory,

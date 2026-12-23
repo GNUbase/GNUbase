@@ -51,6 +51,10 @@ namespace gnubase::ui
 
 		// Marks the item of the value checked (.checked), and the others not.
 		void check(const std::string& value);
+		// The menu of the other right click (reference manual p. 65), such as the key editor's note context menu:
+		// with the setting on, the toolbox opens without a modifier key and this menu with one; off, the other way
+		// round. Empty, as for the other toolboxes, the other right click opens nothing.
+		void setOtherMenu(std::string id);
 
 	private:
 		void ProcessEvent(Rml::Event& event) override;
@@ -62,6 +66,7 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_menu;
 		Rml::ObserverPtr<Rml::Element> m_target;
 		std::string m_id;
+		std::string m_otherMenu;
 		std::string m_itemAttribute;
 		std::function<void(const std::string&)> m_chosen;
 		bool m_ownedMenu = false;

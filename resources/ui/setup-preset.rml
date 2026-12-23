@@ -52,16 +52,16 @@
 		end
 	</script>
 </head>
-<body>
+<body data-i18n-document-title="setup.savePreset">
 	<dialog id="setup-preset-dialog">
-		<div class="dialog-titlebar">Save Preset</div>
+		<div class="dialog-titlebar" data-i18n="setup.savePreset">Save Preset</div>
 		<div class="row">
-			<label for="setup-preset-name">Name</label>
+			<label for="setup-preset-name" data-i18n="common.name">Name</label>
 			<input type="text" id="setup-preset-name" autofocus="autofocus" onchange="SetupPreset.check(document)"/>
 		</div>
 		<div class="row buttons">
-			<button result="cancel">Cancel</button>
-			<button class="primary" id="setup-preset-ok" result="ok" disabled="">OK</button>
+			<button result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button class="primary" id="setup-preset-ok" result="ok" disabled="" data-i18n="common.ok">OK</button>
 		</div>
 	</dialog>
 </body>

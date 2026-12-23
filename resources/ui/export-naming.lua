@@ -16,10 +16,10 @@ local function check(document, id, value)
 	if value then control:SetAttribute("checked", "") else control:RemoveAttribute("checked") end
 end
 
--- The scheme as the engine takes it, or nil while the dialog doesn't use one.
-function mixdown.namingScheme(document)
+-- The scheme as the engine takes it, or nil while the dialog doesn't use one (unless always: as built, to be saved).
+function mixdown.namingScheme(document, always)
 	local st = mixdown.queueState(document)
-	if not checked(document, "mixdown-scheme-use") or #st.scheme == 0 then return nil end
+	if not (always or checked(document, "mixdown-scheme-use")) or #st.scheme == 0 then return nil end
 	local attributes = {}
 	for _, attribute in ipairs(st.scheme) do
 		attributes[#attributes + 1] = {type = attribute.type, text = attribute.text}
@@ -83,10 +83,9 @@ function mixdown.schemeClear(document)
 	edited(document)
 end
 
--- Shows a saved job's scheme (none for an older one), without taking it for an edit.
-function mixdown.applyScheme(document, settings)
+-- Shows a scheme (nil for none) in the panel.
+local function showScheme(document, scheme)
 	local st = mixdown.queueState(document)
-	local scheme = settings.namingScheme
 	st.scheme = {}
 	for _, attribute in ipairs(scheme and scheme.attributes or {}) do
 		st.scheme[#st.scheme + 1] = {type = attribute.type, text = attribute.text}
@@ -95,9 +94,79 @@ function mixdown.applyScheme(document, settings)
 	set(document, "mixdown-scheme-separator", scheme and scheme.separator or " - ")
 	set(document, "mixdown-scheme-counter", scheme and scheme.counterStart or 1)
 	set(document, "mixdown-scheme-digits", scheme and scheme.digits or 1)
-	check(document, "mixdown-realtime", settings.realTime == true)
 	showResult(document)
 	mixdown.refreshScheme(document)
+end
+
+-- Shows a saved job's scheme (none for an older one), without taking it for an edit.
+function mixdown.applyScheme(document, settings)
+	showScheme(document, settings.namingScheme)
+	check(document, "mixdown-realtime", settings.realTime == true)
+end
+
+local function enable(document, id, value)
+	local control = document:GetElementById(id)
+	if value then control:RemoveAttribute("disabled") else control:SetAttribute("disabled", "") end
+end
+
+-- Saved naming schemes (reference manual p. 1487) are user settings, like the file format presets.
+function mixdown.refreshSchemes(document, selected)
+	local st = mixdown.queueState(document)
+	selected = selected or valueOf(document, "mixdown-scheme-preset")
+	local report = gnubase.mixdown.namingSchemes()
+	st.schemes, st.schemesReadOnly, st.formatFilling = report.presets, report.readOnly, true
+	local select = Element.As.ElementFormControlSelect(document:GetElementById("mixdown-scheme-preset"))
+	select:RemoveAll()
+	select:Add(escape(gnubase.ui.translate{id="mixdown.customScheme"}), "")
+	local found = false
+	for index, preset in ipairs(st.schemes) do
+		local option = select:Add(escape(preset.name), preset.name)
+		select.options[option + 1].element:SetAttribute("data-i18n-user", "")
+		if preset.name == selected then select.selection = index + 1; found = true end
+	end
+	if not found then select.selection = 1 end
+	enable(document, "mixdown-scheme-save", not report.readOnly)
+	enable(document, "mixdown-scheme-delete", found and not report.readOnly)
+	st.formatFilling = false
+end
+
+function mixdown.selectScheme(document)
+	local st = mixdown.queueState(document)
+	if not st or st.busy or st.formatFilling then return end
+	local selected = valueOf(document, "mixdown-scheme-preset")
+	for _, preset in ipairs(st.schemes) do
+		if preset.name == selected then
+			showScheme(document, preset.scheme)
+			set(document, "mixdown-scheme-name", preset.name)
+			check(document, "mixdown-scheme-use", true)
+			enable(document, "mixdown-scheme-delete", not st.schemesReadOnly)
+			mixdown.changed(document)
+			return
+		end
+	end
+	enable(document, "mixdown-scheme-delete", false)
+end
+
+local function schemeAction(document, command, parameters, selected)
+	local ok, failure = pcall(gnubase.mixdown[command], parameters)
+	document:GetElementById("mixdown-message").inner_rml = not ok and escape(failure) or ""
+	if ok then mixdown.refreshSchemes(document, selected) end
+end
+
+-- Saves the scheme as it is built, whether or not Use Naming Scheme is checked.
+function mixdown.saveScheme(document)
+	local name = valueOf(document, "mixdown-scheme-name")
+	local scheme = mixdown.namingScheme(document, true)
+	if not scheme then
+		document:GetElementById("mixdown-message").inner_rml = escape(gnubase.ui.translate{id="mixdown.errorScheme"})
+		return
+	end
+	schemeAction(document, "saveNamingScheme", {name = name, scheme = scheme}, name)
+end
+
+function mixdown.deleteScheme(document)
+	local name = valueOf(document, "mixdown-scheme-preset")
+	schemeAction(document, "removeNamingScheme", {name = name}, "")
 end
 
 function mixdown.toggleNaming(document)
@@ -108,4 +177,5 @@ end
 function mixdown.loadNaming(document)
 	mixdown.queueState(document).scheme = {}
 	showResult(document)
+	mixdown.refreshSchemes(document)
 end

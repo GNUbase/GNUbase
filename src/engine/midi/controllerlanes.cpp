@@ -13,6 +13,7 @@
 #include "engine/engine.h"
 #include "engine/midi/functions.h"
 #include "engine/midi/midivalues.h"
+#include "engine/midi/noteclipboard.h"
 
 #include <algorithm>
 #include <cmath>
@@ -1023,5 +1024,7 @@ namespace gnubase::engine::midi
 				pastedResult, false},
 			"Paste",
 			[&model](Project& project, CommandContext& context) { return pasteOnLane(project, model, context); });
+
+		registerNoteClipboardCommands(model, engine);
 	}
 }
