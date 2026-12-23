@@ -1982,16 +1982,6 @@ namespace gnubase::ui
 		edit(std::move(changes));
 	}
 
-	Json ListEditor::eventJson(const Row& row) const
-	{
-		for (const Json& part : m_project.at("midiParts"))
-			if (part.at("id") == row.part)
-				for (const Json& event : part.at(row.isNote() ? "notes" : "controllers"))
-					if (event.at("id") == row.id)
-						return event;
-		return Json::object();
-	}
-
 	void ListEditor::eraseSelected()
 	{
 		std::map<std::pair<uint64_t, std::string>, Json> changes;
@@ -2369,11 +2359,10 @@ namespace gnubase::ui
 		case Rml::EventId::Keydown:
 		{
 			m_ctrl = ctrl;
-			// While the list or the event display has the focus, as a press there gives it, and no value is typed,
-			// Delete and Backspace delete the selected events (pp. 1255, 1258) instead of the key commands.
+			// While anything in the editor has the focus, also a toolbar button, and no value is typed, Delete and
+			// Backspace delete the selected events (pp. 1255, 1258) instead of the key commands.
 			const auto key = static_cast<Rml::Input::KeyIdentifier>(event.GetParameter<int>("key_identifier", 0));
-			if (closest(target, "list-editor-body", m_root.get()) != nullptr && target->GetTagName() != "input" &&
-				!ctrl && event.GetParameter("alt_key", 0) == 0 &&
+			if (target->GetTagName() != "input" && !ctrl && event.GetParameter("alt_key", 0) == 0 &&
 				(key == Rml::Input::KI_DELETE || key == Rml::Input::KI_BACK))
 			{
 				eraseSelected();
@@ -3033,8 +3022,7 @@ namespace gnubase::ui
 		else if (gesture == Gesture::Move && m_pressed)
 		{
 			// Moves the selected events by as far as the pressed one went, snapped, or with Alt (Opt) held at the
-			// press copies them there, each with every field but its id and its quantize origin: that is the original's
-			// timing before a quantize, which a copy at another position doesn't share (p. 1255).
+			// press copies them there (p. 1255).
 			const int64_t delta =
 				snap(static_cast<double>(m_pressed->start) + ticksAt(event, m_laneLeft, m_laneWidth) - m_pressedAt,
 					static_cast<double>(m_pressed->start)) -
@@ -3042,24 +3030,26 @@ namespace gnubase::ui
 			if (delta == 0)
 				return;
 			std::map<std::pair<uint64_t, std::string>, Json> changes;
+			std::vector<MidiEvent> copied;
 			for (const Row* row : selectedRows())
 			{
 				if (!row->editable)
 					continue;
 				if (row->start + delta < row->partStart)
 					return; // nothing moves before its part
-				const int64_t position = row->start + delta - row->partStart;
-				if (!m_copy)
-				{
+				if (m_copy)
+					copied.push_back({row->part, row->id, row->isNote()});
+				else
 					changes[{row->part, row->isNote() ? "note.set" : "controller.set"}].push_back(
-						{{"id", row->id}, {"position", position}});
-					continue;
-				}
-				Json copied = eventJson(*row);
-				copied.erase("id");
-				copied.erase("origin");
-				copied["position"] = position;
-				changes[{row->part, row->isNote() ? "note.add" : "controller.add"}].push_back(std::move(copied));
+						{{"id", row->id}, {"position", row->start + delta - row->partStart}});
+			}
+			for (const Json& command : copiesOf(m_project, copied, [delta](uint64_t& /*part*/, Json& event)
+					 { event["position"] = event.at("position").get<int64_t>() + delta; }))
+			{
+				const std::string name = command.at("command").get<std::string>();
+				const Json& parameters = command.at("parameters");
+				changes[{parameters.at("part").get<uint64_t>(), name}] =
+					parameters.at(name == "note.add" ? "notes" : "controllers");
 			}
 			edit(std::move(changes));
 		}

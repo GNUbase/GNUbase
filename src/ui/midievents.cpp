@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/midievents.h"
 
+#include "engine/document/document.h"
+#include "engine/document/serialize.h"
 #include "engine/midi/quantizesettings.h"
 #include "platform/log.h"
 #include "ui/enginebinding.h"
@@ -52,7 +54,12 @@ namespace gnubase::ui
 						continue;
 					Json copy = event;
 					copy.erase("id");
-					copy.erase("origin");
+					copy.erase(note ? "origin" : "quantizeOrigin");
+					// project.get leaves a step's curve out, for which controller.add takes the user setting's.
+					if (!note && !copy.contains("curve"))
+						if (const auto type = engine::controllerTypeFromName(event.at("type").get<std::string>());
+							type && engine::canCurve(*type))
+							copy["curve"] = "step";
 					uint64_t target = found->first;
 					place(target, copy);
 					copies[{target, !note}].push_back(std::move(copy));

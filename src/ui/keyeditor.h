@@ -392,9 +392,10 @@ namespace gnubase::ui
 		void zoomStep(double ticks, double fraction, double length);
 		// Whether the editor has the tool: the drum editor and an in-place editor leave some out.
 		bool hasTool(KeyTool tool) const;
-		// Whether positions are free with Ctrl (Cmd) held or not: it switches the editor's Snap over for the moment
-		// (pp. 1141, 1213).
-		bool snapOff(bool ctrl) const { return ctrl == m_view.value("snap", true); }
+		// Whether Snap is on: the editor's own (p. 1141), or in an in-place editor the project window's (p. 1261).
+		bool snaps() const { return m_range ? m_snapSettings.on : m_view.value("snap", true); }
+		// Whether positions are free with Ctrl (Cmd) held or not: it switches Snap over for the moment (p. 1213).
+		bool snapOff(bool ctrl) const { return ctrl == snaps(); }
 		// The selected notes and controller events, which move and copy together (p. 1188).
 		std::vector<MidiEvent> selectedEvents() const;
 		int64_t partStart(uint64_t part) const;
@@ -598,8 +599,7 @@ namespace gnubase::ui
 		std::vector<std::pair<int64_t, int64_t>> m_zoomRedo;
 		// The project's snap and nudge settings, from project.get or the events that change them, and
 		// EngineBinding::handed() when the last of those came.
-		engine::SnapSettings
-			m_snapSettings; // for a nudge grid linked to the snap grid: the editor's Snap is the view's
+		engine::SnapSettings m_snapSettings; // for an in-place editor's Snap and a nudge grid linked to the snap grid
 		engine::NudgeSettings m_nudgeSettings;
 		uint64_t m_snapHanded = 0;
 		uint64_t m_nudgeHanded = 0;

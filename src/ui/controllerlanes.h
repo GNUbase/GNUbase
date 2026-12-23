@@ -85,6 +85,9 @@ namespace gnubase::ui
 		// The key editor's tool by name (keyToolName) and the line tool's mode: line, parabola, sine, triangle, square
 		// or paint.
 		void setTool(std::string tool, std::string lineMode);
+		// Whether the editor's Snap is on, asked at a press: Ctrl (Cmd) held then switches it over, as in the note
+		// display (reference manual pp. 1186, 1213). Without it Snap is on.
+		void setSnap(std::function<bool()> on) { m_snaps = std::move(on); }
 		// What the lanes' values at the project cursor follow while playing (Engine::playbackPosition, p. 1166).
 		void setPlaybackPosition(std::function<int64_t()> read);
 		// The project cursor in project ticks, as the lanes follow it (transport.changed, and the playback position
@@ -413,7 +416,9 @@ namespace gnubase::ui
 		std::pair<double, double> m_pressedAt;
 		std::optional<Item> m_pressed;
 		std::optional<double> m_bendPreview; // the bend a handle drag shows before the release (p. 1182)
-		bool m_snapOff = false;
+		std::function<bool()> m_snaps;
+		bool m_ctrl = false;              // Ctrl (Cmd) held at the press: it adds to the selection
+		bool m_snapOff = false;           // positions are free for the gesture: Ctrl (Cmd) switches Snap over
 		engine::Json m_followedSelection; // the note selection whose pitch the topmost poly pressure lane took
 		bool m_editExisting = false;      // the draw tool with Ctrl+Alt on a poly pressure lane (p. 1180)
 		std::vector<std::pair<int64_t, double>> m_painted; // positions and values, as painted

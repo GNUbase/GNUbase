@@ -34,8 +34,8 @@ namespace gnubase::ui
 	std::optional<size_t> neighbourOf(const std::vector<bool>& selected, bool next);
 
 	// Copies of events, to be sent with sendCopies: a note.add and a controller.add per part. Each has every field of
-	// the project's event but its id and its quantize origin, the original's timing before a quantize; place gives it
-	// its part, position and pitch.
+	// the project's event but its id and its quantize origin, the original's timing before a quantize, and a step stays
+	// one whatever midi.newControllerEvents makes new events; place gives it its part, position and pitch.
 	engine::Json copiesOf(const engine::Json& project, const std::vector<MidiEvent>& events,
 		const std::function<void(uint64_t& part, engine::Json& event)>& place);
 	// Duplicate and Repeat (p. 1141): count copies of the events one after the other behind them, each length ticks

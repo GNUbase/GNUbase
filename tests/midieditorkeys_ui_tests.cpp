@@ -499,6 +499,101 @@ TEST_CASE("a drag with Alt copies the selected notes in the key and drum editor"
 	f.projectUntouched();
 }
 
+TEST_CASE("copies of a quantized controller event and of a step keep the event as it plays", "[ui]")
+{
+	// Duplicate and a drag with Alt (p. 1141), while new controller events are ramps (#2897, #2812).
+	Fixture f(GENERATE(Place{"window", "key"}, Place{"window", "list"}));
+	f.app.call("note.set", {{"part", f.part}, {"notes", {{{"id", f.c}, {"position", (2 * g_quarter) + 100}}}}});
+	const Json added = f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", (5 * g_quarter / 2) + 100}, {"number", 1}, {"value", 0.25}, {"curve", "step"}}}}});
+	const uint64_t event = added.at("controllers").at(0).at("id").get<uint64_t>();
+	f.app.call("quantize.apply", {{"part", f.part}, {"settings", {{"grid", "1/4"}, {"moveControllers", true}}}});
+	f.app.call("settings.set", {{"key", "midi.newControllerEvents"}, {"value", "ramp"}});
+	// The part's modulation events by position.
+	const auto modulation = [&f]
+	{
+		std::vector<Json> found;
+		const Json project = f.app.call("project.get");
+		for (const Json& part : project.at("midiParts"))
+			for (const Json& each : part.at("controllers"))
+				if (each.value("number", 0) == 1)
+					found.push_back(each);
+		std::sort(found.begin(), found.end(),
+			[](const Json& a, const Json& b) { return a.at("position") < b.at("position"); });
+		return found;
+	};
+	REQUIRE(modulation().size() == 1);
+	REQUIRE(modulation().at(0).at("position") == 5 * g_quarter / 2);
+	REQUIRE(modulation().at(0).contains("quantizeOrigin"));
+	const std::vector<std::pair<int64_t, int>> before = f.notes();
+	const auto select = [&]
+	{
+		f.settle();
+		f.select({f.c});
+		f.app.call(
+			"editor.set", {{"editor", f.editor}, {"controllerSelection", {{{"part", f.part}, {"controller", event}}}}});
+		f.settle();
+	};
+	const auto copied = [&]
+	{
+		CHECK(f.becomes({{0, 60}, {g_quarter, 64}, {2 * g_quarter, 62}, {3 * g_quarter, 62}}));
+		const std::vector<Json> events = modulation();
+		REQUIRE(events.size() == 2);
+		CHECK(events[0].contains("quantizeOrigin"));
+		CHECK(events[1].at("position") == 7 * g_quarter / 2);
+		CHECK(events[1].at("value") == events[0].at("value"));
+		CHECK(!events[1].contains("quantizeOrigin"));
+		CHECK(!events[1].contains("curve")); // a step
+	};
+	select();
+	f.key("Mod+D");
+	copied();
+	f.app.call("history.undo");
+	CHECK(f.becomes(before));
+	select();
+	const Json shown = f.box(f.note(f.c) + (f.list ? " .list-event" : ""));
+	const double quarter =
+		f.box(f.list ? f.note(f.c) + " .list-event-lane" : ".key-editor-grid").at("width").get<double>() / 4.0;
+	const auto at = [&shown](double right)
+	{
+		return ui::Target{"", 0,
+			ui::Point{static_cast<int>(
+						  std::lround(shown.at("x").get<double>() + (shown.at("width").get<double>() / 2.0) + right)),
+				static_cast<int>(std::lround(shown.at("y").get<double>() + (shown.at("height").get<double>() / 2.0)))}};
+	};
+	f.app.ui().drag(f.window, at(0.0), at(quarter), {"alt"});
+	copied();
+}
+
+TEST_CASE("Delete and Backspace after a click on the list editor's toolbar delete its events", "[ui]")
+{
+	// Not the project window's selected part (#2896).
+	Fixture f(GENERATE(Place{"window", "list"}, Place{"lower", "list"}));
+	f.select({f.a});
+	f.click(of(f.root + "#list-solo"));
+	REQUIRE(f.app.waitUntil([&] { return f.has("#list-solo", "checked"); }));
+	f.key("Delete");
+	CHECK(f.becomes({{g_quarter, 64}, {2 * g_quarter, 62}}));
+	f.settle();
+	f.select({f.b});
+	f.click(of(f.root + "#list-solo"));
+	f.key("Backspace");
+	CHECK(f.becomes({{2 * g_quarter, 62}}));
+	f.settle();
+	// While the toolbar's velocity is typed, they edit its text.
+	f.select({f.c});
+	f.app.ui().click(f.window, of(f.root + "#list-insert-velocity"), ui::MouseButton::Left, 2, {});
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#list-insert-velocity.editing").empty(); }));
+	f.key("Backspace");
+	f.key("Delete");
+	f.key("Escape");
+	f.app.call("engine.version"); // the engine has what the UI sent before
+	CHECK(f.notes().size() == 1);
+	f.projectUntouched();
+}
+
 TEST_CASE("the zoom and tool keys act on the focused key or drum editor", "[ui]")
 {
 	// Reference manual pp. 1133, 1192-1193 (#2898).
@@ -643,6 +738,43 @@ TEST_CASE("with Snap off, by J or the editor's button, notes are drawn, moved an
 				CHECK(near(note.at("length").get<int64_t>(), 0.75)); // the length quantize's, and the drag's half
 			}
 	CHECK(drawn);
+}
+
+TEST_CASE("an in-place editor's notes snap to the quantize grid while the project window's Snap is on", "[ui]")
+{
+	// Reference manual p. 1261 (#2898); J there switches it.
+	Fixture f(Place{"inPlace", "key"});
+	REQUIRE(f.app.call("snap.get").at("on") == false);
+	const double pixel = f.display.view().scale * 2.0 * g_quarter; // its ticks, at 120 bpm
+	// Drags the note at the second quarter by 0.4 quarters.
+	const auto drag = [&f]
+	{
+		const Json shown = f.box(f.note(f.b));
+		const double width = shown.at("width").get<double>(); // a quarter's
+		const double x = shown.at("x").get<double>() + (width / 2.0);
+		const int y =
+			static_cast<int>(std::lround(shown.at("y").get<double>() + (shown.at("height").get<double>() / 2.0)));
+		f.app.ui().drag(f.window, {"", 0, ui::Point{static_cast<int>(std::lround(x)), y}},
+			{"", 0, ui::Point{static_cast<int>(std::lround(x + (0.4 * width))), y}});
+		f.settle();
+	};
+	const auto position = [&f]
+	{
+		for (const auto& [at, pitch] : f.notes())
+			if (pitch == 64)
+				return at;
+		return int64_t{-1};
+	};
+	drag();
+	CHECK(std::abs(static_cast<double>(position()) - (1.4 * g_quarter)) <= 2.0 * pixel);
+	f.app.call("history.undo");
+	f.settle();
+	f.key("J");
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("snap.get").at("on") == true; }));
+	f.settle();
+	drag();
+	CHECK(position() == 3 * g_quarter / 2);
+	f.projectUntouched();
 }
 
 TEST_CASE("the key, drum and list editor's Solo Editor button and mode menu solo the editor's parts", "[ui]")

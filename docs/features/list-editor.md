@@ -184,8 +184,8 @@ doesn't have (#1580).
   notes of several parts in one undo step. A click on an event without a length, or without a drag off the events,
   changes nothing; it selects nothing.
 - **Delete and Backspace** (pp. 1255, 1258) delete the selected events, those of several parts in one undo step, while
-  the list, the event display or the value display has the keyboard focus, as a press there gives it: the list editor
-  takes them before the key commands. While a value is typed they edit its text.
+  anything in the list editor has the keyboard focus, also a button of its toolbar after a click: the list editor takes
+  them before the key commands. While a value is typed they edit its text.
 - **Key commands** (pp. 1137-1138, 1141, #2896, #2897). The list editor's element is the focus zone `listEditor`: Edit >
   Select's commands and Mod+A, Mod+Shift+A and Mod+Alt+I select the events of the editable parts that the list shows,
   Left and Right the previous or next one, scrolled to and with Acoustic Feedback on (the view's `acousticFeedback`)

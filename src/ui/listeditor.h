@@ -269,8 +269,6 @@ namespace gnubase::ui
 		void erase(const Row& row);
 		// The mute tool (p. 1255): mutes the rows' events, or unmutes the muted ones, in one undo step.
 		void toggleMute(const std::set<std::pair<uint64_t, uint64_t>>& rows);
-		// The row's event as the project has it.
-		engine::Json eventJson(const Row& row) const;
 
 		EngineBinding& m_binding;
 		UserFramesSetting m_userFrames;

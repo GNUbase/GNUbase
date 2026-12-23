@@ -185,7 +185,7 @@ are bound in the zones `keyEditor` and `listEditor` too, since the editor window
 | `edit.delete` | Deletes the selected notes | Deletes the selected events |
 | `zoom.in`, `zoom.out`, `zoom.full`, `zoom.undo`, `zoom.redo` | The editor's time axis, with its own zoom history (p. 1133, #2898); an in-place editor's is the project window's, which they zoom | The project window's |
 | 1 to 8, F9, F10 (`tool.*`) | The editor's tool (pp. 1192-1193, #2898); one it doesn't have, such as the play tool, changes nothing | The project window's |
-| `edit.snap` | The key or drum editor's own Snap (p. 1141, #2898); in an in-place editor the project window's | The project's Snap, which the list editor's button shows |
+| `edit.snap` | The key or drum editor's own Snap (p. 1141, #2898); in an in-place editor the project window's, which it follows (p. 1261) | The project's Snap, which the list editor's button shows |
 
 The key editor has no nudges of a note's start and end yet: their keys do nothing there.
 

@@ -600,6 +600,7 @@ namespace gnubase::ui
 			std::make_unique<ControllerLanes>(binding, m_strings, *root.QuerySelector(".controller-lanes"), m_name);
 		m_lanes->setFeedback([this](std::optional<int> pitch, int velocity) { sound(pitch, velocity); });
 		m_lanes->setCursorChanged([this] { updatePasteItem(); });
+		m_lanes->setSnap([this] { return snaps(); });
 		Rml::ElementDocument* document = root.GetOwnerDocument();
 		const Rml::ElementPtr holder = document->CreateElement("div");
 		std::string items;
@@ -2604,7 +2605,7 @@ namespace gnubase::ui
 		return {axisTicks(static_cast<double>(x), m_from, m_to, m_tempo), m_order.at(static_cast<size_t>(row))};
 	}
 
-	// The quantize grid (quantize.set, p. 1196) from the project start; Ctrl (Cmd) turns snap off (p. 1213).
+	// The quantize grid (quantize.set, p. 1196) from the project start; Ctrl (Cmd) switches Snap over (p. 1213).
 	int64_t KeyEditor::grid(int pitch) const
 	{
 		// The drum editor's Use Snap from Drum Map (p. 1227): the sound's snap.

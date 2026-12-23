@@ -161,8 +161,10 @@ the middle of the notes, after the first layout that gives the note display its 
 update). Code places the notes, parts, cursor and range in percent of the grid. Positions snap to the project's
 quantize grid while the editor's Snap is on, the view's `snap` (the toolbar's Snap On/Off or J, p. 1141, #2898); with
 it off, drawing, moving, resizing and splitting are free, and a note drawn is as long as it was dragged. Ctrl (Cmd)
-switches Snap over for a gesture (p. 1213). Each editor has its own Snap, on at first; the project window's
-([snap.md](snap.md)) is another, which J in an in-place editor switches, as its toolbar has no Snap (pp. 1259-1260).
+switches Snap over for a gesture (p. 1213). The controller lanes follow the same Snap
+([controller-lanes.md](controller-lanes.md)). Each editor has its own, on at first. An in-place editor has none in its
+toolbar (pp. 1259-1260): the project window's Snap ([snap.md](snap.md)), which J switches there too, controls whether it
+snaps, still to the quantize grid (p. 1261).
 
 H and G (`zoom.in`, `zoom.out`) zoom the time axis by 2 around the project cursor, or around the middle of what shows
 while the cursor isn't in it, Shift+F (`zoom.full`) shows everything, and Ctrl (Cmd) with the wheel zooms around the
@@ -359,7 +361,9 @@ notes at their edges, pp. 287-288) and the info line's Range Start, Range End an
   Duplicate, Repeat with its dialog and the nudges with their undo steps, a drag with Alt copying notes with the copies
   shown while dragged and a click with Alt copying none, H, G, Shift+F, the zoom history, Ctrl and the wheel, the number
   keys, F9 and F10, H and G in an in-place editor zooming the project window, and J and the Snap button with notes
-  drawn, moved and resized freely; the Solo Editor button and mode menu of the three editors (#2901).
+  drawn, moved and resized freely, J in an in-place editor with a note moved there; copies of a quantized controller
+  event and of a step while new controller events are ramps; Delete and Backspace after a click on the list editor's
+  toolbar; the Solo Editor button and mode menu of the three editors (#2901).
 - `tests/keyeditormarkers_ui_tests.cpp`: the marker lines for the active marker track, every track and none by
   `ui.markerLines`, at the cycle markers' two ends, in the note display and on the Velocity lane; following a moved,
   removed and added marker, undo and the setting; alignment with the notes after the Zoom tool, lines outside the time

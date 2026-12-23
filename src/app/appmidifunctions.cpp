@@ -664,10 +664,12 @@ namespace gnubase::app
 		// are held; with step input off they select the next or previous event, as elsewhere.
 		for (const auto& [id, description, steps, keys] : {std::tuple{"keyEditor.stepRight",
 															   "Moves the key editor's step input cursor a step right, "
-															   "a rest, or makes the chord held a step longer.",
+															   "a rest, or makes the chord held a step longer. With "
+															   "step input off it selects the next note.",
 															   1, "Right"},
 				 std::tuple{"keyEditor.stepLeft",
-					 "Moves the key editor's step input cursor a step left, or makes the chord held a step shorter.",
+					 "Moves the key editor's step input cursor a step left, or makes the chord held a step shorter. "
+					 "With step input off it selects the previous note.",
 					 -1, "Left"}})
 		{
 			m_keys.add({id, description,

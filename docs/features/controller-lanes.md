@@ -193,11 +193,14 @@ the next event that plays, while the muted one keeps its own span, as a muted di
 | Tool | On a lane | Reference |
 |---|---|---|
 | Object Selection | A click selects a controller event, Shift or Ctrl (Cmd) and a click adds or removes it, a click beside the events deselects them; a drag moves the value of the event or bar pressed, and of all selected ones with a selected one; a drag from beside the events draws the selection rectangle, which opens the controller event editor (p. 1187) | pp. 1166, 1181, 1187 |
-| Draw | Paints: on a note lane the notes from the cell of the quantize grid where it started to where it ended take the value painted there, on a controller lane an event at every length quantize step, replacing those there (Ctrl: only where the mouse went); on a poly pressure lane Ctrl+Alt (Cmd+Opt) edits the lane's events instead: those painted over take the value painted there, and none is added or removed | pp. 1166, 1179-1180 |
+| Draw | Paints: on a note lane the notes from the cell of the quantize grid where it started to where it ended take the value painted there, on a controller lane an event at every length quantize step, replacing those there (with Snap off only where the mouse went); on a poly pressure lane Ctrl+Alt (Cmd+Opt) edits the lane's events instead: those painted over take the value painted there, and none is added or removed | pp. 1166, 1179-1180 |
 | Erase | A click removes the controller event | |
 | Mute | A click mutes or unmutes the controller event; a drag from beside the events draws the rectangle that toggles the mute of each event it encloses, the events of several parts in one undo step, and selects nothing | p. 1255 |
-| Line | `controller.line` in its mode from where the drag started to where it ended, snapped to the quantize grid; the grid is the period, the length quantize the density; on a note lane for the selected notes of the part, or all; Paint paints like the draw tool. The modifier keys held while the drag goes on shape the curve (p. 1186): Ctrl (Cmd) reverses the parabola or shifts a periodic curve's phase, Alt (Opt) moves the whole curve, Shift the parabola's exponent or a periodic curve's period (a multiple of the grid with Snap on), Shift+Ctrl the triangle's maximum or the square's pulse. A move that shapes the curve doesn't move the line's end, which the last plain move set, so that Alt moves the whole curve instead of changing its shape. A second click on the tool's button opens `#key-line-menu` with the modes | p. 1186 |
+| Line | `controller.line` in its mode from where the drag started to where it ended, snapped to the quantize grid with Snap on; the grid is the period, the length quantize the density; on a note lane for the selected notes of the part, or all; Paint paints like the draw tool. The modifier keys held while the drag goes on shape the curve (p. 1186): Ctrl (Cmd) reverses the parabola or shifts a periodic curve's phase, Alt (Opt) moves the whole curve, Shift the parabola's exponent or a periodic curve's period (a multiple of the grid with Snap on), Shift+Ctrl the triangle's maximum or the square's pulse. A move that shapes the curve doesn't move the line's end, which the last plain move set, so that Alt moves the whole curve instead of changing its shape. A second click on the tool's button opens `#key-line-menu` with the modes | p. 1186 |
 
+- **Snap** (pp. 1186, 1213): while the editor's Snap is off ([key-editor.md](key-editor.md)), painting makes events only
+  where the mouse went, and lines, periods and rectangles don't snap. Ctrl (Cmd) at the press switches Snap over for the
+  gesture; in the selection it only adds and removes events (`ControllerLanes::setSnap`).
 - **Ramps** (pp. 1181-1182): a ramp event's line (`.controller-ramp`) goes from the event before it to the event,
   rotated to the slope, in the steps' colors; muted events get none and don't break the ramp. The Controller Lane Setup
   menu's Type of New Controller Events submenu checks Step or Ramp and sets `midi.newControllerEvents`, which
@@ -246,13 +249,13 @@ the next event that plays, while the muted one keeps its own span, as a muted di
 - **Auto Select Controllers** is a button of the key editor's toolbar (`.key-input[setting=autoSelectControllers]`).
   Selected controller events move with the notes that the object selection tool moves (p. 1188).
 - **The selection rectangle and the controller event editor** (p. 1187): with the Object Selection tool, a drag from
-  beside the events on a controller lane draws a rectangle whose edges snap to the quantize grid. On release it
-  selects the lane's editable events inside it, by position in its horizontal span and value in its vertical one, and
-  with any of them selected opens the controller event editor over the rectangle: a frame with the nine smart controls
-  as handles, the upper left corner tilting the left part of the curve or, with Alt (Opt), compressing it toward the
-  range's end, the upper right corner the right part the same way, the middle of the upper border scaling the curve
-  vertically, the rest of the upper border moving it vertically, the lower border stretching it horizontally, and the
-  middle of the right border scaling it around the center, relatively with Alt (Opt). A drag of a handle sends
+  beside the events on a controller lane draws a rectangle whose edges snap to the quantize grid with Snap on. On
+  release it selects the lane's editable events inside it, by position in its horizontal span and value in its vertical
+  one, and with any of them selected opens the controller event editor over the rectangle: a frame with the nine smart
+  controls as handles, the upper left corner tilting the left part of the curve or, with Alt (Opt), compressing it
+  toward the range's end, the upper right corner the right part the same way, the middle of the upper border scaling the
+  curve vertically, the rest of the upper border moving it vertically, the lower border stretching it horizontally, and
+  the middle of the right border scaling it around the center, relatively with Alt (Opt). A drag of a handle sends
   `controller.transform` for the selected events of the editor's range, one command per part in one undo step
   "Edit controller events", every part with the editor's whole range in its own ticks and one center, so that the
   curve goes on over the parts' border; the position modes also move the editor's range with the drag, Compress Left
