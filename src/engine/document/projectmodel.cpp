@@ -7070,10 +7070,13 @@ namespace gnubase::engine
 				"those still in it into the project's media and Freeze folders as a job, returned as job (null "
 				"without one, and while an earlier save's copies still run) with the result media.prepareArchive's "
 				"job has, and points the media and frozen tracks at the copies as an undo step of its own, which "
-				"the next save keeps.",
+				"the next save keeps. A file whose GNUbase data project.load couldn't read isn't lost: the first save "
+				"over it keeps a copy of it next to it, named \"<name> original\", and returns the copy's path as "
+				"original (null otherwise); without the copy the save fails.",
 				objectSchema({{"path", stringSchema}, {"embedMedia", booleanSchema}}),
-				objectSchema(
-					{{"missing", {{"type", "array"}, {"items", stringSchema}}}, {"job", saveJob}}, {"missing", "job"}),
+				objectSchema({{"missing", {{"type", "array"}, {"items", stringSchema}}}, {"job", saveJob},
+								 {"original", {{"type", {"string", "null"}}}}},
+					{"missing", "job", "original"}),
 				false},
 			[this, &jobs](CommandContext& context)
 			{
@@ -7081,17 +7084,23 @@ namespace gnubase::engine
 				DawProjectSaveOptions options;
 				options.embedMedia = parameters.value("embedMedia", true);
 				options.preview = m_preview;
+				std::string original;
 				require(
 					parameters.contains("path") || !m_file.empty(), "the project has no file yet: save it with a path");
 				const std::string path = parameters.value("path", m_file);
 				std::vector<std::string> missing;
 				try
 				{
+					original = keepUnreadFile(std::filesystem::u8path(path));
 					const SavedSolo savedSolo(*this);
 					missing = saveDawProject(m_project, path, options);
 				}
 				catch (const std::exception& error)
 				{
+					// The file is as it was, so its copy goes again.
+					std::error_code ignored;
+					if (!original.empty())
+						std::filesystem::remove(std::filesystem::u8path(original), ignored);
 					throw CommandError(error.what());
 				}
 				saved(std::filesystem::absolute(std::filesystem::u8path(path)).u8string(), context);
@@ -7113,7 +7122,8 @@ namespace gnubase::engine
 					job = startMediaCopy(jobs, "project.save", std::move(recordings),
 						mediaFolderFor(std::filesystem::u8path(m_file)), "Copy recordings into the project",
 						m_openedRevision);
-				return Json{{"missing", missing}, {"job", std::move(job)}};
+				return Json{{"missing", missing}, {"job", std::move(job)},
+					{"original", original.empty() ? Json() : Json(original)}};
 			});
 		addControl(engine,
 			{"project.load", 1,
@@ -7126,7 +7136,11 @@ namespace gnubase::engine
 				"without a file and with unsaved changes, and isn't a recent project. A sample rate outside the "
 				"supported range is clamped to the nearest bound, keeping GNUbase-only data. Linear positions keep "
 				"their time within the project bounds; with a non-positive rate sample counts stay unchanged. Returns "
-				"warnings, an array of repair messages (empty when no repair was needed).",
+				"warnings, an array of messages about what couldn't be loaded as it was saved, such as repairs (empty "
+				"when nothing had to change); project.reset and project.location have them too. If GNUbase's own data "
+				"in the file is damaged, of an unknown format or older than its project.xml, which another "
+				"application changed, the project comes from project.xml alone: a warning says why, and the next "
+				"project.save keeps a copy of the file.",
 				objectSchema(
 					{{"path", stringSchema}, {"mediaFolder", stringSchema}, {"revision", integerSchema}}, {"path"}),
 				objectSchema({{"warnings", {{"type", "array"}, {"items", stringSchema}}}}, {"warnings"}), false},
@@ -7142,9 +7156,10 @@ namespace gnubase::engine
 				const std::string folder = parameters.value("mediaFolder", extractedMediaFolderFor(file).u8string());
 				Project project;
 				std::vector<std::string> warnings;
+				bool unread = false;
 				try
 				{
-					project = loadDawProject(path, folder, true, &warnings);
+					project = loadDawProject(path, folder, true, &warnings, &unread);
 				}
 				catch (const std::exception& error)
 				{
@@ -7159,9 +7174,9 @@ namespace gnubase::engine
 				{
 					logging::warning("The preview of {} isn't read: {}", path, error.what());
 				}
-				opened(std::move(project), std::filesystem::absolute(file).u8string(), context);
+				opened(std::move(project), std::filesystem::absolute(file).u8string(), context, warnings, unread);
 				m_preview = std::move(preview);
-				return Json{{"warnings", warnings}};
+				return Json{{"warnings", m_loadWarnings}};
 			});
 		addControl(engine,
 			{"project.new", 1,
@@ -9166,20 +9181,24 @@ namespace gnubase::engine
 				"either made a name that files can have on every platform; and autoSaveOf, for a project opened from "
 				"an auto save (see project.autoSave) of a project file, that file, next to the folder Auto Saves and "
 				"named as the auto save without its number, which may be gone: null otherwise, also for an auto save "
-				"of an untitled project. Save proposes it.",
+				"of an untitled project. Save proposes it. warnings are those of the project.load that opened the "
+				"project, until it is saved.",
 				objectSchema(Json::object()),
 				objectSchema({{"file", nullableString}, {"folder", nullableString}, {"mediaFolder", nullableString},
-								 {"name", stringSchema}, {"autoSaveOf", nullableString}},
-					{"file", "folder", "mediaFolder", "name", "autoSaveOf"}),
+								 {"name", stringSchema}, {"autoSaveOf", nullableString},
+								 {"warnings", {{"type", "array"}, {"items", stringSchema}}}},
+					{"file", "folder", "mediaFolder", "name", "autoSaveOf", "warnings"}),
 				true},
 			[this](Project&, CommandContext&)
 			{
 				if (m_file.empty())
 					return Json{{"file", nullptr}, {"folder", nullptr}, {"mediaFolder", nullptr},
-						{"name", backupName()}, {"autoSaveOf", m_autoSaveOf.empty() ? Json() : Json(m_autoSaveOf)}};
+						{"name", backupName()}, {"autoSaveOf", m_autoSaveOf.empty() ? Json() : Json(m_autoSaveOf)},
+						{"warnings", m_loadWarnings}};
 				const std::filesystem::path file = std::filesystem::u8path(m_file);
 				return Json{{"file", m_file}, {"folder", file.parent_path().u8string()},
-					{"mediaFolder", mediaFolderFor(file).u8string()}, {"name", backupName()}, {"autoSaveOf", nullptr}};
+					{"mediaFolder", mediaFolderFor(file).u8string()}, {"name", backupName()}, {"autoSaveOf", nullptr},
+					{"warnings", m_loadWarnings}};
 			});
 
 		const Json integerSchema = {{"type", "integer"}};

@@ -546,10 +546,15 @@ namespace gnubase::engine
 		void registerChordPadStepCommands(Engine& engine);
 		void registerChordPadPlayCommands(Engine& engine, const std::shared_ptr<ChordPadRemote>& remote);
 		// After the project was replaced by a new or loaded one (from file, or none): clears the undo history,
-		// announces project.reset with the file and autoSaveOf (as project.location has them), counts as saved and adds
-		// the file to the recent projects. An auto save (a .bak in an Auto Saves folder) opens without a file instead,
-		// as unsaved and not a recent project.
-		void opened(Project project, const std::string& file, CommandContext& context);
+		// announces project.reset with the file, autoSaveOf and warnings (as project.location has them), counts as
+		// saved and adds the file to the recent projects. An auto save (a .bak in an Auto Saves folder) opens without a
+		// file instead, as unsaved and not a recent project. warnings and unread are loadDawProject's.
+		void opened(Project project, const std::string& file, CommandContext& context,
+			const std::vector<std::string>& warnings = {}, bool unread = false);
+		// Before a save to target: if that is the project's file and its GNUbase data couldn't be read (m_fileUnread),
+		// copies the file to "<name> original.dawproject" next to it, or a free name like it, so that the save loses
+		// nothing. Returns the copy's path, empty for none. Throws std::runtime_error if it can't be copied.
+		std::string keepUnreadFile(const std::filesystem::path& target) const;
 		// After the project was saved as file: it is the project's file now and a recent project. Announces
 		// project.saved.
 		void saved(const std::string& file, CommandContext& context);
@@ -631,6 +636,9 @@ namespace gnubase::engine
 
 		Project m_project;
 		std::string m_file; // the project file it was last saved as or loaded from, absolute; empty for none
+		// m_file holds GNUbase data that the project, opened from its project.xml, lacks (#2955).
+		bool m_fileUnread = false;
+		std::vector<std::string> m_loadWarnings; // project.load's, until the project is saved
 		// The project's preview, which project.save writes into the file; none if it has none.
 		std::optional<DawProjectPreview> m_preview;
 		std::function<PreviewAudio(double seconds, std::optional<time::Samples> start)> m_renderPreview;

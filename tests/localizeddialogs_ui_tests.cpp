@@ -555,6 +555,16 @@ TEST_CASE("the project file and pool dialogs have no untranslated text in pseudo
 	test::writeWav(dir.path() / "project" / "Song media" / "2-kick.wav", {std::vector<float>(480, 0.25F), 1, 48000});
 	run(app, "pool.cleanup");
 	auditAndCancel(app, "cleanup");
+
+	// What a project whose GNUbase data is damaged lost.
+	const fs::path damaged = dir.path() / "Damaged.dawproject";
+	app.call("project.save", {{"path", damaged.u8string()}});
+	std::map<std::string, std::string> entries = test::readZip(damaged.u8string());
+	entries["gnubase.json"] = "{";
+	test::writeZip(damaged.u8string(), entries);
+	app.call("project.load", {{"path", damaged.u8string()}});
+	click(app, audit(app, "load-warnings"), "#load-warnings-dialog button[result=ok]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "load-warnings"); }));
 }
 
 TEST_CASE("the add track, add bus and add rack instrument dialogs have no untranslated text in pseudo mode", "[ui]")

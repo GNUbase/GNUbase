@@ -21,6 +21,15 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   its CRC-32 isn't read again while it keeps its size and write time (#1827): the CRC-32s are kept in memory, so the
   first load after a start reads the files once more. `media.cleanup` lists and removes the numbered files and others
   that nothing uses any more ([pool.md](pool.md)).
+- **What couldn't be loaded** (#2955). `project.load` returns `warnings`: values it repaired and data it left out, each
+  with the reason; `project.reset` and, until the project is saved, `project.location` have them too. If GNUbase's own
+  data (`gnubase.json`) is there but can't be used, the project comes from `project.xml`, which lacks what only GNUbase
+  knows, and one warning says why: a value was refused, the entry is damaged or of an unknown format, or its checksum
+  of `project.xml` doesn't match, since another application changed the file. A file without `gnubase.json`, as other
+  applications write them, has no such warning. The first save over such a file, by whichever command, copies it to
+  `<name> original.dawproject` next to it first (`original` in `project.save`'s result; `Song original-2` if that is
+  there) and fails without the copy (`ProjectModel::keepUnreadFile`), so nothing is lost. A save as another file and
+  Save New Version leave the file alone, and Close Project makes no preview for it.
 - **Save, Save As.** `project.save` with `path` saves the project as that file, which is then its file; without `path`
   it saves to the project's file and fails for a project that has none. The engine saves under the path as it is,
   without adding `.dawproject`, so that a script or MCP client gets the file it named; Save As in the UI adds the
@@ -80,7 +89,7 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   gets a new preview and is saved (`previewSaved`). Only Close Project does that: opening another project, New Project
   and Quit make no preview. A project with unsaved changes isn't written, so that the changes the user discards don't
   end up in its file, and neither is one without a file, or one that misses a media file, freeze file or track picture
-  it uses, whose embedded copy saving would drop; a preview that can't be made, such as of a project without audio,
+  it uses, whose embedded copy saving would drop, or one whose file has GNUbase data that couldn't be read; a preview that can't be made, such as of a project without audio,
   doesn't keep the project open.
 - **Recent projects.** Every file saved (not auto saved) or opened becomes the first of the recent projects, at most 10,
   kept in `recent-projects.json` in the settings folder ([settings.md](settings.md)), so they are the user's, not the
@@ -222,6 +231,8 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 - **New files on Revert.** After the unsaved changes question, `file.revert` asks `project.newFiles`. If there are
   any, the dialog `revert-files.rml` names them and asks: Delete and Keep both revert, with and without
   `deleteNewFiles`; Cancel or Escape leaves the project and the files as they are. Without new files it reverts at once.
+- **Load warnings.** Whichever client opens a project, the warnings of `project.reset` show in the main window in the
+  dialog `load-warnings.rml`, and those of a project given on the command line as the UI starts (`project.location`).
 - **Unsaved changes.** Opening a project (Open, the start screen), creating one, closing, reverting and quitting first
   ask `project.revision`; if the project is modified, the dialog `discard-changes.rml` asks whether to discard the
   changes, and only Discard goes on. A question that waited for another dialog to close asks `project.revision` again
@@ -397,7 +408,8 @@ the question opens once, in the window where it was asked.
 as for `übung-01` next to `Übung`, and of a file saved under a name with a dot), revert, auto save rotation, opening
 auto saves (also of untitled projects and of projects whose file is gone, and under paths in other case or with `.`),
 the project file they were made of, and where their media and next auto saves go, the new files that
-revert lists, keeps and deletes, `project.close` with and without the preview setting, Close Project
+revert lists, keeps and deletes, files whose GNUbase data can't be read (the warning, the copy that a save keeps and the
+dialog), `project.close` with and without the preview setting, Close Project
 and the new files question in the app's UI, each untitled project's series of auto saves, also after
 a restart and next to a series in other case, which goes once its project is saved as a file, the
 untitled auto saves older than a week deleted and the younger ones kept, the engine's own auto saves once the interval
