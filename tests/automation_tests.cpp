@@ -5607,12 +5607,15 @@ TEST_CASE(
 {
 	const bool continues = GENERATE(false, true);
 	CAPTURE(continues);
-	WritePass pass;
+	// Playback advanced offline by audio.render: a write in the new lap at position 0 would replace the value from
+	// before the first write, and with the wall clock it could land there.
+	OfflinePass pass;
 	run(pass.client, "automation.set", {{"continueOnTransportJump", continues}});
 	run(pass.client, "transport.set", {{"left", 0}, {"right", 144000}, {"cycle", true}});
-	REQUIRE(waitIn(pass.client, 72000, 96000));
+	pass.render(84000);
 	pass.write(-3.0);
-	REQUIRE(waitIn(pass.client, 0, 36000)); // the cycle jumped back
+	pass.render(78000); // the cycle jumped back
+	REQUIRE(pass.cursor() == 18000);
 	pass.write(-12.0);
 	if (!continues)
 	{
@@ -5620,7 +5623,7 @@ TEST_CASE(
 		CHECK(!writing(pass.client, pass.lane));
 		const std::vector<Written> points = writtenPoints(pass.client, pass.track, pass.lane);
 		REQUIRE(points.size() == 3); // the first one is the value from before the write (#2990)
-		CHECK(points[1].position >= 72000);
+		CHECK(points[1].position == 84000);
 		CHECK(points[1].value == -3.0);
 		CHECK(points[2].position == 144000);
 		CHECK(points[2].value == -3.0);
@@ -5629,13 +5632,17 @@ TEST_CASE(
 		pass.write(-12.0);
 	}
 	CHECK(writing(pass.client, pass.lane)); // a new pass in the new lap
-	REQUIRE(waitIn(pass.client, 36000, 72000));
+	pass.render(36000);
 	run(pass.client, "automation.punchOut", {{"lane", pass.lane}});
 	const std::vector<Written> points = writtenPoints(pass.client, pass.track, pass.lane);
 	REQUIRE(points.size() == 5);
+	CHECK(points[0].value == -12.0); // before the first write, from the project's start
+	CHECK(points[0].position == 0);
+	CHECK(points[1].position == 18000);
 	CHECK(points[1].value == -12.0);
+	CHECK(points[2].position == 54000);
 	CHECK(points[2].value == -12.0); // the new pass's punch out, which brings the first lap's points back
-	CHECK(points[3].position >= 72000);
+	CHECK(points[3].position == 84000);
 	CHECK(points[3].value == -3.0);
 	CHECK(points[4].position == 144000);
 	CHECK(points[4].value == -3.0);
