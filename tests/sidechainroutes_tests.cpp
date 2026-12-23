@@ -890,6 +890,7 @@ TEST_CASE("a complete signal path through an instrument holds the notes that pla
 		const std::vector<float> samples = renderedFile(client, job);
 		REQUIRE(samples.size() == size_t{2} * 48000);
 		std::vector<double> result;
+		result.reserve(4);
 		for (size_t half = 0; half < 4; ++half)
 			result.push_back(std::round(1000.0 * samples.at(2 * (6000 + (half * 12000)))) / 1000.0);
 		run(client, "history.undo");
