@@ -26,7 +26,7 @@
      display drives too, with the toolbox #toolbox, the context menu #event-display-menu and #tool-notification, and
      #edit-refused, which says why the engine refused an edit of events (docs/features/event-display.md), and
      #select-color with #color-menu, which ui::ColorMenu fills with the project's colors (docs/features/colors.md).
-     ui::StatusLine fills #record-format, #record-time, #lost-device and #silent-device
+     ui::StatusLine fills #record-format, #record-time, #lost-device, #silent-device and #missing-input
      (docs/features/status-line.md). ui::InfoLine fills #info-line; #inspector-setup is the inspector's Set up
      Sections pane (docs/features/inspector.md), #toolbar-setup and #info-line-setup are the toolbar's and the info
      line's setup panes (docs/features/docking.md).
@@ -236,6 +236,7 @@
 		<span id="record-time" class="status-field" data-i18n-title="toolbar.maxRecordTime"/>
 		<span id="lost-device" class="status-field hidden"/>
 		<span id="silent-device" class="status-field hidden"/>
+		<span id="missing-input" class="status-field hidden"/>
 	</div>
 	<div id="transport-bar" class="strip transport" strip="transportBar" default="hidden" sections="transport" fit="room" contextmenu="transport-setup"/>
 
@@ -525,6 +526,24 @@
 		<menuseparator/>
 		<menuitem command="audio.eventsToPart" data-i18n="menu.audio.eventsToPart">Events to Part</menuitem>
 		<menuitem command="audio.dissolvePart" data-i18n="menu.audio.dissolvePart">Dissolve Part</menuitem>
+		<menuseparator/>
+		<!-- Offline processing (reference manual pp. 575-595, docs/features/offline-processing.md) -->
+		<menuitem data-i18n-help="help.audioProcesses" help-link="offline-processing.md" id="audio-processes-submenu"><span data-i18n="menu.audio.processes">Processes</span>
+			<menu>
+				<menuitem command="audio.processFadeIn" data-i18n="audioProcess.fadeIn">Fade In</menuitem>
+				<menuitem command="audio.processFadeOut" data-i18n="audioProcess.fadeOut">Fade Out</menuitem>
+				<menuitem command="audio.processGain" data-i18n="audioProcess.gain">Gain</menuitem>
+				<menuitem command="audio.processInvertPhase" data-i18n="audioProcess.invertPhase">Invert Phase</menuitem>
+				<menuitem command="audio.processNormalize" data-i18n="audioProcess.normalize">Normalize</menuitem>
+				<menuitem command="audio.processPitchShift" data-i18n="audioProcess.pitchShift">Pitch Shift</menuitem>
+				<menuitem command="audio.processRemoveDcOffset" data-i18n="audioProcess.dcOffset">Remove DC Offset</menuitem>
+				<menuitem command="audio.processReverse" data-i18n="audioProcess.reverse">Reverse</menuitem>
+				<menuitem command="audio.processSilence" data-i18n="audioProcess.silence">Silence</menuitem>
+				<menuitem command="audio.processStereoFlip" data-i18n="audioProcess.stereoFlip">Stereo Flip</menuitem>
+			</menu>
+		</menuitem>
+		<menuitem command="audio.removeProcessing" data-i18n="audioProcess.remove">Remove Processing</menuitem>
+		<menuitem command="audio.makeProcessingPermanent" data-i18n="audioProcess.makePermanent">Make Processing Permanent</menuitem>
 		<menuseparator/>
 		<!-- Invert Phase On/Off (reference manual pp. 276-277, docs/features/parts-and-events.md) -->
 		<menuitem command="audio.invertPhase" data-i18n="menu.audio.invertPhaseOnOff">Invert Phase On/Off</menuitem>

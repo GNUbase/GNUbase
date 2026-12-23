@@ -82,6 +82,8 @@ namespace gnubase::ui
 		// e.g. on the project window's event display when the panel is in a window of its own: the sampler track and
 		// where the mouse is, in the panel window's pixels (AppUi).
 		void onPhraseDrop(std::function<void(uint64_t, float, float)> drop) { m_phraseDrop = std::move(drop); }
+		// Whether the mouse holds Drag MIDI Phrase to Project.
+		bool draggingPhrase() const;
 
 		// The display's zoom by key command (p. 717): in, out, inVertically, outVertically or full. It can while the
 		// panel shows a sample.
@@ -190,6 +192,8 @@ namespace gnubase::ui
 		const std::string m_stepOwner;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		std::vector<Parameter> m_parameters; // the sampler's, from processor.list
+		// Reads m_values from m_channel, with what the automation plays now (automation.values).
+		void readValues();
 		std::map<uint32_t, double> m_values; // the channel's, the defaults filled in
 		uint64_t m_track = 0;
 		uint64_t m_selected = 0; // the track update showed last, a sampler track or not

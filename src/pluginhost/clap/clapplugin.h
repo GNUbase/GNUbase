@@ -71,6 +71,7 @@ namespace gnubase::pluginhost::clap
 							 public plugin::NoteNames,
 							 public plugin::RemoteControls,
 							 public plugin::ContextMenu,
+							 public plugin::MenuPopup,
 							 public plugin::Gui,
 							 public plugin::Timers,
 							 public plugin::FileDescriptors,
@@ -137,6 +138,8 @@ namespace gnubase::pluginhost::clap
 		std::vector<plugin::RemoteControlsPage> remoteControlsPages() override;
 		bool populateContextMenu(uint32_t param, std::vector<plugin::MenuItem>& items) override;
 		bool performContextMenuAction(uint32_t param, uint32_t action) override;
+		// MenuPopup: the plugin's entries in the popup are those of its ContextMenu. guiDestroy drops an open popup.
+		void hostMenuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept override;
 		// Gui: floating editors only; embedded windows and parenting wait for #69.
 		bool guiIsApiSupported(plugin::WindowApi api, bool floating) const override;
 		bool guiCreate(plugin::WindowApi api, bool floating) override;
@@ -258,6 +261,9 @@ namespace gnubase::pluginhost::clap
 		plugin::HostNotePorts* m_hostNotePorts = nullptr;
 		plugin::HostGui* m_hostGui = nullptr;
 		plugin::HostContextMenu* m_hostContextMenu = nullptr;
+		plugin::HostMenuPopup* m_hostMenuPopup = nullptr;
+		uint32_t m_popup = 0;                      // the open popup (popUpHostMenu); 0: none
+		uint32_t m_popupParam = plugin::g_noParam; // what it is for
 		plugin::HostTimers* m_hostTimers = nullptr;
 		plugin::HostFileDescriptors* m_hostFileDescriptors = nullptr;
 		plugin::HostTrackInfo* m_hostTrackInfo = nullptr;
@@ -317,5 +323,7 @@ namespace gnubase::pluginhost::clap
 		std::atomic<uint64_t> m_guiResize{0};
 		std::atomic<uint8_t> m_guiClosed{0};
 		bool m_guiCreated = false;
+		bool m_guiFloating = false;
+		bool embedded() const { return m_gui != nullptr && m_guiCreated && !m_guiFloating; }
 	};
 }

@@ -11,6 +11,8 @@
 #include "pluginterfaces/base/funknownimpl.h"
 #include "pluginterfaces/base/ibstream.h"
 #include "pluginterfaces/base/ipluginbase.h"
+#include "pluginterfaces/gui/iplugview.h"
+#include "pluginterfaces/gui/iplugviewcontentscalesupport.h"
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "pluginterfaces/vst/ivstchannelcontextinfo.h"
 #include "pluginterfaces/vst/ivstcomponent.h"
@@ -21,6 +23,7 @@
 #include "pluginterfaces/vst/ivstmessage.h"
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
 #include "pluginterfaces/vst/ivstmidilearn.h"
+#include "pluginterfaces/vst/ivstmidimapping2.h"
 #include "pluginterfaces/vst/ivstnoteexpression.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
 #include "pluginterfaces/vst/ivstpluginterfacesupport.h"
@@ -30,6 +33,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -37,7 +41,10 @@
 #include <cstring>
 #include <iterator>
 #include <limits>
+#include <memory>
 #include <string>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace
@@ -51,6 +58,9 @@ namespace
 
 	const vst::TUID g_componentId = INLINE_UID(0x6E7A2B11, 0x4C3D4E5F, 0x8A9B0C1D, 0x2E3F4051);
 	const vst::TUID g_controllerId = INLINE_UID(0x1F2E3D4C, 0x5B6A7988, 0x97A6B5C4, 0xD3E2F100);
+	// With IMidiMapping2 (g_midi2ClassId)
+	const vst::TUID g_midi2ComponentId = INLINE_UID(0x6E7A2B11, 0x4C3D4E5F, 0x8A9B0C1D, 0x2E3F4052);
+	const vst::TUID g_midi2ControllerId = INLINE_UID(0x1F2E3D4C, 0x5B6A7988, 0x97A6B5C4, 0xD3E2F101);
 	constexpr std::array<double, 3> g_programGains{0.5, 1.0, 0.25}; // normalized Gain of each program
 	constexpr std::array<const char*, 3> g_programNames{"Init", "Loud", "Quiet"};
 	constexpr std::array<const char*, 3> g_modeNames{"Clean", "Invert", "Mute"};
@@ -136,6 +146,8 @@ namespace
 								vst::U::Indirectly<vst::IPluginBase>>
 	{
 	public:
+		explicit Component(bool midi2) : m_midi2(midi2) {}
+
 		// IPluginBase
 		tresult PLUGIN_API initialize(vst::FUnknown* context) override
 		{
@@ -151,7 +163,7 @@ namespace
 		// IComponent
 		tresult PLUGIN_API getControllerClassId(vst::TUID classId) override
 		{
-			std::memcpy(classId, g_controllerId, sizeof(vst::TUID));
+			std::memcpy(classId, m_midi2 ? g_midi2ControllerId : g_controllerId, sizeof(vst::TUID));
 			return kResultOk;
 		}
 		tresult PLUGIN_API setIoMode(sv::IoMode /*mode*/) override { return kResultOk; }
@@ -478,6 +490,7 @@ namespace
 
 		vst::IPtr<sv::IHostApplication> m_host;
 		sv::IComponentHandler* m_handler = nullptr; // the controller's, which outlives processing
+		const bool m_midi2;
 		vst::int32 m_setupMode = -1;
 		bool m_wantMono = false;
 		ComponentState m_state;
@@ -494,15 +507,172 @@ namespace
 		uint32_t m_notes = 0;
 	};
 
-	// ---- The controller: parameters, units, programs, key switches, MIDI mapping, edits ----
+	int g_menuTargets = 0;     // of all controllers
+	int g_menuTargetsLeft = 0; // those that lived when a controller terminated: the host must have let go of them
 
-	class Controller final : public vst::U::Implements<
-								 vst::U::Directly<sv::IEditController, sv::IUnitInfo, sv::IMidiMapping,
-									 sv::IConnectionPoint, sv::IKeyswitchController, sv::ChannelContext::IInfoListener>,
-								 vst::U::Indirectly<vst::IPluginBase>>
+	// The target of the controller's own entry in the host's menu: reports its tag in MenuResult.
+	class OwnMenuTarget final : public vst::U::Implements<vst::U::Directly<sv::IContextMenuTarget>>
 	{
 	public:
-		Controller()
+		explicit OwnMenuTarget(std::string& result) : m_result(result) { ++g_menuTargets; }
+		~OwnMenuTarget() override { --g_menuTargets; }
+		OwnMenuTarget(const OwnMenuTarget&) = delete;
+		OwnMenuTarget& operator=(const OwnMenuTarget&) = delete;
+
+		tresult PLUGIN_API executeMenuItem(vst::int32 tag) override
+		{
+			m_result += ";mine=" + std::to_string(tag);
+			return kResultOk;
+		}
+
+	private:
+		std::string& m_result;
+	};
+
+	// ---- The editor: a view without a window that logs what its host does ----
+
+	class View;
+
+	// What the controller and its view share: the log outlives the view.
+	struct ViewState
+	{
+		std::string log;
+		View* view = nullptr; // while it exists
+		ViewAsk ask = AskPlain;
+		std::chrono::milliseconds delay{0};
+	};
+
+	class View final
+		: public vst::U::Implements<
+			  vst::U::Directly<vst::IPlugView, vst::IPlugViewContentScaleSupport, vst::Linux::ITimerHandler>>
+	{
+	public:
+		explicit View(std::shared_ptr<ViewState> state) : m_state(std::move(state))
+		{
+			std::this_thread::sleep_for(m_state->delay);
+			m_state->view = this;
+			log("view");
+		}
+		~View() override
+		{
+			m_state->view = nullptr;
+			log("gone");
+		}
+		View(const View&) = delete;
+		View& operator=(const View&) = delete;
+
+		void askFor(vst::int32 width, vst::int32 height)
+		{
+			if (m_state->ask == AskAfterResizing)
+			{
+				m_width = width;
+				m_height = height;
+			}
+			vst::ViewRect rect(0, 0, width, height);
+			bool taken = false;
+			const auto ask = [&] { taken = m_frame != nullptr && m_frame->resizeView(this, &rect) == kResultTrue; };
+			if (m_state->ask == AskOnThread)
+				std::thread(ask).join();
+			else
+				ask();
+			log(taken ? "asked=1" : "asked=0");
+		}
+
+		tresult PLUGIN_API isPlatformTypeSupported(vst::FIDString type) override
+		{
+			return std::strcmp(type, vst::kPlatformTypeHWND) == 0 || std::strcmp(type, vst::kPlatformTypeNSView) == 0 ||
+					std::strcmp(type, vst::kPlatformTypeX11EmbedWindowID) == 0
+				? kResultTrue
+				: kResultFalse;
+		}
+		tresult PLUGIN_API attached(void* parent, vst::FIDString type) override
+		{
+			std::this_thread::sleep_for(m_state->delay);
+			log("attach=" + std::string(type) + ":" + std::to_string(reinterpret_cast<uintptr_t>(parent)));
+			// Only a Linux host has a run loop for its editors.
+			m_runLoop = vst::U::cast<vst::Linux::IRunLoop>(m_frame);
+			if (m_runLoop != nullptr)
+				m_runLoop->registerTimer(this, 1);
+			return kResultTrue;
+		}
+		tresult PLUGIN_API removed() override
+		{
+			if (m_runLoop != nullptr)
+				m_runLoop->unregisterTimer(this);
+			m_runLoop = nullptr;
+			log("removed");
+			return kResultTrue;
+		}
+		tresult PLUGIN_API onWheel(float /*distance*/) override { return kResultFalse; }
+		tresult PLUGIN_API onKeyDown(vst::char16 /*key*/, vst::int16 /*code*/, vst::int16 /*modifiers*/) override
+		{
+			return kResultFalse;
+		}
+		tresult PLUGIN_API onKeyUp(vst::char16 /*key*/, vst::int16 /*code*/, vst::int16 /*modifiers*/) override
+		{
+			return kResultFalse;
+		}
+		tresult PLUGIN_API getSize(vst::ViewRect* size) override
+		{
+			*size = vst::ViewRect(0, 0, m_width, m_height);
+			return kResultTrue;
+		}
+		tresult PLUGIN_API onSize(vst::ViewRect* size) override
+		{
+			m_width = size->getWidth();
+			m_height = size->getHeight();
+			log("size=" + std::to_string(m_width) + "x" + std::to_string(m_height));
+			if (m_state->ask == AskInOnSize && m_width != 600)
+				askFor(600, 400);
+			return kResultTrue;
+		}
+		tresult PLUGIN_API onFocus(vst::TBool /*state*/) override { return kResultTrue; }
+		tresult PLUGIN_API setFrame(vst::IPlugFrame* frame) override
+		{
+			m_frame = frame;
+			log(frame != nullptr ? "frame" : "no frame");
+			return kResultTrue;
+		}
+		tresult PLUGIN_API canResize() override { return kResultTrue; }
+		tresult PLUGIN_API checkSizeConstraint(vst::ViewRect* rect) override
+		{
+			rect->right = rect->left + std::max(200, rect->getWidth() / 2 * 2);
+			rect->bottom = rect->top + std::max(100, rect->getHeight());
+			return kResultTrue;
+		}
+
+		tresult PLUGIN_API setContentScaleFactor(ScaleFactor factor) override
+		{
+			askFor(static_cast<vst::int32>(400.0f * factor), static_cast<vst::int32>(300.0f * factor));
+			return kResultTrue;
+		}
+
+		void PLUGIN_API onTimer() override
+		{
+			log("tick");
+			m_runLoop->unregisterTimer(this);
+		}
+
+	private:
+		void log(const std::string& what) { m_state->log += what + ";"; }
+
+		std::shared_ptr<ViewState> m_state;
+		vst::IPtr<vst::IPlugFrame> m_frame;
+		vst::IPtr<vst::Linux::IRunLoop> m_runLoop;
+		vst::int32 m_width = 400;
+		vst::int32 m_height = 300;
+	};
+
+	// ---- The controller: parameters, units, programs, key switches, MIDI mapping, edits ----
+
+	class Controller final
+		: public vst::U::Implements<
+			  vst::U::Directly<sv::IEditController, sv::IUnitInfo, sv::IMidiMapping, sv::IMidiMapping2,
+				  sv::IConnectionPoint, sv::IKeyswitchController, sv::ChannelContext::IInfoListener>,
+			  vst::U::Indirectly<vst::IPluginBase>>
+	{
+	public:
+		explicit Controller(bool midi2) : m_midi2(midi2)
 		{
 			for (vst::int32 i = 0; i < ParamCount; ++i)
 			{
@@ -514,7 +684,8 @@ namespace
 					"Process mode", "", "Bend", "Pressure", "Bank MSB", "Bank LSB", "Host supported",
 					"Host unsupported", "Menu", "Menu result", "Context state", "Context music", "Context bar",
 					"Context continuous", "Context time signature", "Host context requirements", "Last attribute type",
-					"Last attribute data"};
+					"Last attribute data", "View log", "View resize", "Registered", "Assignable", "View asks",
+					"View delay"};
 				copy(info.title, titles[static_cast<size_t>(i)]);
 				switch (i)
 				{
@@ -565,12 +736,23 @@ namespace
 				case HostContextRequirements:
 				case LastAttributeType:
 				case LastAttributeData:
+				case ViewLog:
 					info.flags = sv::ParameterInfo::kIsReadOnly;
 					break;
 				case Bend:
 				case Pressure:
 				case BankMsb:
-				case BankLsb: // continuous and automatable, from 0
+				case BankLsb:
+				case Registered:
+				case Assignable: // continuous and automatable, from 0
+					break;
+				case ViewAsks:
+					info.stepCount = AskOnThread;
+					info.flags = sv::ParameterInfo::kIsHidden;
+					break;
+				case ViewResize:
+				case ViewDelay: // continuous
+					info.flags = sv::ParameterInfo::kIsHidden;
 					break;
 				default: // EditTrigger, Layout, AudioEdit, Menu
 					info.stepCount = 1;
@@ -592,14 +774,28 @@ namespace
 			}
 		}
 
+		tresult PLUGIN_API queryInterface(const vst::TUID id, void** object) override
+		{
+			if (!m_midi2 && object != nullptr && vst::FUnknownPrivate::iidEqual(id, sv::IMidiMapping2::iid))
+			{
+				*object = nullptr;
+				return vst::kNoInterface;
+			}
+			return Base::queryInterface(id, object);
+		}
+
 		// IPluginBase
 		tresult PLUGIN_API initialize(vst::FUnknown* context) override
 		{
 			m_host = vst::U::cast<sv::IHostApplication>(context);
 			if (const auto support = vst::U::cast<sv::IPlugInterfaceSupport>(context))
 			{
-				m_values[HostSupported] =
-					support->isPlugInterfaceSupported(sv::IMidiMapping::iid) == kResultTrue ? 1.0 : 0.0;
+				const auto supported = [&](const vst::FUID& id)
+				{ return support->isPlugInterfaceSupported(id) == kResultTrue; };
+				m_values[HostSupported] = supported(sv::IMidiMapping::iid) && supported(sv::IMidiMapping2::iid) &&
+						supported(vst::IPlugView::iid) && supported(vst::IPlugViewContentScaleSupport::iid)
+					? 1.0
+					: 0.0;
 				m_values[HostUnsupported] =
 					support->isPlugInterfaceSupported(sv::IMidiLearn::iid) == kResultFalse ? 1.0 : 0.0;
 				m_values[HostContextRequirements] =
@@ -609,6 +805,9 @@ namespace
 		}
 		tresult PLUGIN_API terminate() override
 		{
+			g_menuTargetsLeft += g_menuTargets;
+			if (m_view->view != nullptr)
+				std::abort(); // the host must close the editor before
 			m_handler = nullptr;
 			m_host = nullptr;
 			return kResultOk;
@@ -703,7 +902,12 @@ namespace
 			}
 			else if (id == MenuResult)
 			{
-				copy(text.data(), m_menuResult.empty() ? "none" : m_menuResult.c_str(), text.size());
+				const std::string none = g_menuTargetsLeft == 0 ? "none" : "targets left at terminate";
+				copy(text.data(), m_menuResult.empty() ? none.c_str() : m_menuResult.c_str(), text.size());
+			}
+			else if (id == ViewLog)
+			{
+				copy(text.data(), m_view->log.c_str(), text.size());
 			}
 			else if (id < ParamCount)
 			{
@@ -848,9 +1052,28 @@ namespace
 						m_menuResult += std::to_string(execResult == kResultOk ? 1 : 0);
 						m_menuResult += ";popup=";
 						m_menuResult += std::to_string(popupResult == kResultOk ? 1 : 0);
+						// The SDK's way: an entry of its own, the popup, and no reference kept to the target or the
+						// menu.
+						sv::IContextMenuItem own{};
+						copy(own.name, "Mine");
+						own.tag = 9;
+						const auto target = vst::IPtr<sv::IContextMenuTarget>::adopt(new OwnMenuTarget(m_menuResult));
+						const bool shown = menu->addItem(own, target) == kResultOk && menu->popup(56, 78) == kResultOk;
+						m_menuResult += shown ? ";own=1" : ";own=0";
 					}
 				}
 			}
+			if (id == ViewResize && value >= 0.5)
+			{
+				m_values[ViewResize] = 0.0;
+				if (m_view->view != nullptr)
+					m_view->view->askFor(
+						static_cast<vst::int32>(500.0 * value), static_cast<vst::int32>(350.0 * value));
+			}
+			if (id == ViewAsks)
+				m_view->ask = static_cast<ViewAsk>(std::lround(value * AskOnThread));
+			if (id == ViewDelay)
+				m_view->delay = std::chrono::milliseconds(std::lround(value * 1000.0));
 			if (id == Layout && value != old)
 				m_handler->restartComponent(sv::kIoChanged);
 			return kResultOk;
@@ -884,7 +1107,10 @@ namespace
 			return kResultOk;
 		}
 
-		vst::IPlugView* PLUGIN_API createView(vst::FIDString /*name*/) override { return nullptr; }
+		vst::IPlugView* PLUGIN_API createView(vst::FIDString name) override
+		{
+			return std::strcmp(name, sv::ViewType::kEditor) == 0 ? new View(m_view) : nullptr;
+		}
 
 		// IUnitInfo: the root unit with the program list, and the unit "Amp".
 		vst::int32 PLUGIN_API getUnitCount() override { return 2; }
@@ -987,6 +1213,36 @@ namespace
 			return kResultTrue;
 		}
 
+		// IMidiMapping2, on the first channel only: CC 11 controls Gain, the registered controller 0/5 Registered and
+		// the assignable one 3/9 Assignable. Each list also has an entry for a bus the plugin doesn't have.
+		vst::uint32 PLUGIN_API getNumMidi1ControllerAssignments(sv::BusDirections direction) override
+		{
+			return direction == sv::kInput ? 2 : 0;
+		}
+		tresult PLUGIN_API getMidi1ControllerAssignments(
+			sv::BusDirections direction, const sv::Midi1ControllerParamIDAssignmentList& list) override
+		{
+			if (direction != sv::kInput || list.count != 2)
+				return kResultFalse;
+			list.map[0] = {Bypass, 7, 0, g_midi2GainController};
+			list.map[1] = {Gain, 0, 0, g_midi2GainController};
+			return kResultTrue;
+		}
+		vst::uint32 PLUGIN_API getNumMidi2ControllerAssignments(sv::BusDirections direction) override
+		{
+			return direction == sv::kInput ? 3 : 0;
+		}
+		tresult PLUGIN_API getMidi2ControllerAssignments(
+			sv::BusDirections direction, const sv::Midi2ControllerParamIDAssignmentList& list) override
+		{
+			if (direction != sv::kInput || list.count != 3)
+				return kResultFalse;
+			list.map[0] = {Registered, 0, 0, sv::Midi2Controller::create(true, 0, 5)};
+			list.map[1] = {Bypass, 7, 0, sv::Midi2Controller::create(true, 0, 5)};
+			list.map[2] = {Assignable, 0, 0, sv::Midi2Controller::create(false, 3, 9)};
+			return kResultTrue;
+		}
+
 		// IKeyswitchController, on every channel of the event input: Sustain (key 24), Staccato (25) and Pizzicato
 		// (26), as many of them as the program's number, from Init's 1 to Quiet's 3, and after them Unplayable at key
 		// 128, outside MIDI's keys, with every program.
@@ -1063,6 +1319,7 @@ namespace
 				std::snprintf(text, size, "%lld", static_cast<long long>(value));
 		}
 
+		const bool m_midi2; // has IMidiMapping2
 		std::array<sv::ParameterInfo, ParamCount> m_infos{};
 		std::array<double, ParamCount> m_values{};
 		std::array<sv::ParameterInfo, g_contextParamCount> m_contextInfos{};
@@ -1072,6 +1329,7 @@ namespace
 		bool m_connected = false;
 		int32_t m_edits = 0;
 		std::string m_menuResult;
+		std::shared_ptr<ViewState> m_view = std::make_shared<ViewState>();
 		std::string m_contextName;
 		bool m_contextNameSet = false;
 		vst::int64 m_contextNameLength = -1;
@@ -1095,7 +1353,7 @@ namespace
 			return kResultOk;
 		}
 
-		vst::int32 PLUGIN_API countClasses() override { return 2; }
+		vst::int32 PLUGIN_API countClasses() override { return 4; }
 
 		tresult PLUGIN_API getClassInfo(vst::int32 index, vst::PClassInfo* info) override
 		{
@@ -1111,13 +1369,19 @@ namespace
 
 		tresult PLUGIN_API getClassInfo2(vst::int32 index, vst::PClassInfo2* info) override
 		{
-			if (index != 0 && index != 1)
+			if (index < 0 || index >= countClasses())
 				return vst::kInvalidArgument;
-			std::memcpy(info->cid, index == 0 ? g_componentId : g_controllerId, sizeof(vst::TUID));
+			const bool component = index % 2 == 0;
+			if (index < 2)
+				std::memcpy(info->cid, component ? g_componentId : g_controllerId, sizeof(vst::TUID));
+			else
+				std::memcpy(info->cid, component ? g_midi2ComponentId : g_midi2ControllerId, sizeof(vst::TUID));
 			info->cardinality = vst::PClassInfo::kManyInstances;
-			copy(info->category, index == 0 ? kVstAudioEffectClass : kVstComponentControllerClass,
+			copy(info->category, component ? kVstAudioEffectClass : kVstComponentControllerClass,
 				sizeof(info->category));
-			copy(info->name, index == 0 ? "Adapter Test" : "Adapter Test Controller", sizeof(info->name));
+			static constexpr std::array<const char*, 4> names{
+				"Adapter Test", "Adapter Test Controller", "Adapter Test MIDI 2", "Adapter Test MIDI 2 Controller"};
+			copy(info->name, names[static_cast<size_t>(index)], sizeof(info->name));
 			info->classFlags = 0;
 			copy(info->subCategories, "Fx|Tools", sizeof(info->subCategories));
 			copy(info->vendor, "GNUbase", sizeof(info->vendor));
@@ -1131,9 +1395,13 @@ namespace
 			*object = nullptr;
 			vst::FUnknown* instance = nullptr;
 			if (sameId(classId, g_componentId))
-				instance = static_cast<sv::IComponent*>(new Component);
+				instance = static_cast<sv::IComponent*>(new Component(false));
 			else if (sameId(classId, g_controllerId))
-				instance = static_cast<sv::IEditController*>(new Controller);
+				instance = static_cast<sv::IEditController*>(new Controller(false));
+			else if (sameId(classId, g_midi2ComponentId))
+				instance = static_cast<sv::IComponent*>(new Component(true));
+			else if (sameId(classId, g_midi2ControllerId))
+				instance = static_cast<sv::IEditController*>(new Controller(true));
 			else
 				return vst::kNoInterface;
 			vst::TUID wanted{};

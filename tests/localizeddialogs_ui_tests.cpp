@@ -1570,6 +1570,20 @@ TEST_CASE("the Statistics window has no untranslated text in pseudo mode", "[ui]
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "statistics"); }));
 }
 
+TEST_CASE("the audio process dialogs have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	ui::EventDisplay& display = app.appUi().showProject();
+	const test::TempDir dir;
+	addToneEvent(app, display, dir.path());
+	for (const char* command : {"audio.processFadeIn", "audio.processFadeOut", "audio.processGain",
+			 "audio.processNormalize", "audio.processPitchShift"})
+	{
+		run(app, command);
+		auditAndCancel(app, "audio-process", "#audio-process");
+	}
+}
+
 TEST_CASE("the Auto Fades dialog has no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
@@ -2144,7 +2158,7 @@ TEST_CASE("the Audio menu has no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
-	CHECK(auditMenu(app, "audio-menu") == 4);
+	CHECK(auditMenu(app, "audio-menu") == 5);
 }
 
 TEST_CASE("the MIDI menu has no untranslated text in pseudo mode", "[ui]")

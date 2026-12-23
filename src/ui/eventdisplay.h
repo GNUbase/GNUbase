@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/document/document.h"
 #include "engine/document/snap.h"
 #include "engine/engine.h"
 #include "engine/metronome/clicks.h"
@@ -273,6 +274,8 @@ namespace gnubase::ui
 		{
 			m_dropEventElsewhere = std::move(listener);
 		}
+		// Whether events are being dragged, not one of their edges.
+		bool draggingEvents() const { return m_drag == Drag::Events; }
 		// Called with the error when the engine refuses an import of audio or MIDI files (audioFile.import,
 		// midiFile.import), e.g. by the app, which shows it in a dialog (#1976); otherwise it is only logged.
 		void onImportFailed(std::function<void(const std::string&)> listener) { m_importFailed = std::move(listener); }
@@ -535,6 +538,9 @@ namespace gnubase::ui
 		// pairs). Selecting events deselects them, and the other way round.
 		const std::map<uint64_t, std::set<uint64_t>>& selectedPoints() const { return m_selectedPoints; }
 		void selectPoints(std::map<uint64_t, std::set<uint64_t>> points);
+		// Whether the lane's automation track edits its trim curve, as volume lanes' do while Trim is on for their
+		// track (reference manual p. 888): the points selected on it are the trim curve's.
+		bool editsTrim(uint64_t lane) const;
 
 		// Runs listener after every change of the view, for what others draw on the timeline, such as marker lines
 		// (ui/markers.h).
@@ -584,14 +590,20 @@ namespace gnubase::ui
 			uint64_t id = 0;
 			uint64_t track = 0;
 			bool read = true;
-			bool linear = false;            // its track's time base
-			bool trimMode = false;          // its track's trim mode (track.set's trimAutomation)
+			bool linear = false; // its track's time base
+			bool used = false;   // whether it has points of its own
+			// A volume lane while Trim is on for its track (reference manual p. 888): the tools edit its trim curve,
+			// whose ids and points these are then, with 0 dB in the middle.
+			bool trims = false;
 			engine::Json target;            // as automationLane.add takes it
 			engine::Json info;              // its entry of automationLane.targets, null until it is in
 			std::vector<uint64_t> ids;      // the points', by position
 			std::vector<CurvePoint> points; // in seconds and display values
-			// The curve it plays, with the trim curve it keeps apart added (#122), empty without one; like points.
+			std::vector<CurvePoint> own;    // while it trims, the lane's own points, like points
+			// The curve it plays, with the trim curve it keeps apart added (#122), empty without one unless it trims;
+			// like points.
 			std::vector<CurvePoint> trimmed;
+			std::map<engine::ObjectId, engine::AutomationPoint> trimming; // own as the engine has them, for trimmed
 		};
 		// What a press on an automation track does while dragging.
 		enum class AutomationGesture : uint8_t
@@ -603,6 +615,7 @@ namespace gnubase::ui
 			Erase,  // removes the point under the mouse
 			Editor, // a smart control of the automation event editor
 			Bend,   // drags a segment's Bézier handle
+			Trim,   // drags the trim curve itself: all of it moves up or down; a click adds a point
 			None,
 		};
 		enum class EditorControl : uint8_t
@@ -1166,7 +1179,7 @@ namespace gnubase::ui
 		// The automation lane of a display lane, or null for a track's own lane.
 		const AutomationView* automationAt(size_t lane) const;
 		double automationValue(size_t lane, double y) const; // y dp in the event lanes, as a display value
-		double automationY(size_t lane, double value) const; // and back
+		double automationY(size_t lane, double value) const; // and back, no further than the lane's edges
 		// The point of the lane within reach of x and y dp in the event lanes, as an index into its points.
 		std::optional<size_t> pointAt(const AutomationView& lane, size_t index, double x, double y) const;
 		bool automationDown(double x, double y);
@@ -1202,6 +1215,21 @@ namespace gnubase::ui
 		// A display value in the target's unit.
 		static double targetValue(const engine::Json& info, double value);
 		static double displayValue(const engine::Json& info, double value);
+		// The same for the points the lane's tools edit: with trims, changes in dB, on the scale of the lane's curve
+		// with 0 dB in the middle. A larger change than fits is outside 0 to 1.
+		static double pointValue(const AutomationView& lane, double value);
+		static double shownValue(const AutomationView& lane, double value);
+		// The curve the lane plays with this trim curve, as AutomationView::trimmed has it.
+		std::vector<CurvePoint> trimmedBy(const AutomationView& lane,
+			const std::map<engine::ObjectId, engine::AutomationPoint>& trim, bool virginTerritory) const;
+		// These points of a lane that trims as the engine has a trim curve's, their ids their places.
+		std::map<engine::ObjectId, engine::AutomationPoint> trimCurveOf(
+			const AutomationView& lane, const std::vector<CurvePoint>& points) const;
+		// Whether x and y dp are on the trim curve of a lane that trims.
+		bool onTrimCurve(const AutomationView& lane, size_t index, double x, double y) const;
+		// The pressed lane's trim curve as a drag to y dp moves all of it, from the project start on: the lane's
+		// points, after a new one at the start where it has none there (before its first point a trim curve is 0).
+		std::vector<CurvePoint> movedTrim(const AutomationView& lane, double y) const;
 		// Sends the commands as one undo step; read turns on reading the lane first, as tools do on a click.
 		void automationEdit(const std::string& description, const AutomationView& lane, engine::Json commands);
 		// Replaces the lane's points from start to end, seconds, with these (seconds and display values).

@@ -8,7 +8,8 @@ The MIDI insert and send slots of MIDI and instrument tracks, and GNUbase's buil
   `rate`, ...), each a number or the name of one of its options (`"Up/Down"`, `"1/16"`); `project.get` shows numbers. A
   send's slot also has an `output`: the channel of an instrument track its effect plays to, a MIDI output port key
   (`backend/out/id`), or 0 for the track's own output (an instrument track's own instrument, or the one a MIDI track is
-  routed to, which a send to it is too). Two tracks can't send to each other this way, nor round a longer loop, and
+  routed to, which a send to it is too). Two tracks can't send to each other this way, nor round a longer loop,
+  nor through audio that goes from the instrument into a side-chain input of the track's own instrument (#74), and
   removing a track clears the outputs of the sends that played to it, and a slot without an effect has no output:
   `channel.set` refuses one, removing the effect clears it, and a project saved with one loads without it (an empty slot
   plays nowhere, so it makes no send and its output can't count as a loop). `channel.set` changes only what it is given,

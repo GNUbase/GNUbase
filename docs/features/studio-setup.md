@@ -61,7 +61,8 @@ MCP and Lua scripts can do all it does.
   ([audio-devices.md](audio-devices.md)). The driver list then shows the fallback's driver. Apply or OK with that
   driver picked in the list makes the fallback the user's choice: `audio.setDevice` with `remember`, then `audio.set`
   with what the pages changed. Only once the list was touched, though: an OK only to read the message leaves the
-  choice for the next start, and `failed` stays. Reset at the bottom opens the device again (`audio.reset`), as the
+  choice for the next start, and `failed` stays. The message line also says why a device plays without its inputs
+  (`missingInputReason`, #2935). Reset at the bottom opens the device again (`audio.reset`), as the
   reference's Reset does; while the dummy device plays for the device that failed, it tries that device again and
   opens the dummy device again with its own settings if it still can't be used. The Reset above a ports table
   restores the system names and makes every port visible, sent with Apply or OK.

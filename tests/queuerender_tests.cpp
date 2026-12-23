@@ -9,6 +9,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <filesystem>
 #include <iterator>
@@ -416,4 +417,28 @@ TEST_CASE("queue overwrite conflicts respect native filename aliases", "[integra
 		CHECK(samples(first).size() == 4002);
 		CHECK(samples(first) == samples(second));
 	}
+}
+
+TEST_CASE("queued ranges have the tails of events before them, as single exports do (#2860)", "[integration]")
+{
+	Fixture f;
+	const Json slot =
+		f.call("plugin.insert", {{"channel", f.channel}, {"plugin", "builtin:delay"}}).at("slot").at("id");
+	test::waitForPlugin(f.client, slot);
+	// The event plays frames 0 to 6000, and its first echo 24000 frames later.
+	Json late = f.settings("Late");
+	late.update({{"start", 25001}, {"end", 28000}});
+	Json whole = f.settings("Whole");
+	whole.update({{"start", 0}, {"end", 28000}});
+	f.add(whole);
+	f.add(late);
+	const Json job = f.wait(f.call("mixdown.queueExport"));
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	const std::vector<float> tail = samples(f.exports() / "Late.wav");
+	const std::vector<float> all = samples(f.exports() / "Whole.wav");
+	REQUIRE(all.size() == 56000);
+	CHECK(tail == std::vector<float>(all.begin() + 50002, all.end()));
+	CHECK(*std::max_element(tail.begin(), tail.end()) > 0.01F);
+	CHECK(samples(exported(f, late).at(0).at("path").get<std::string>()) == tail);
 }

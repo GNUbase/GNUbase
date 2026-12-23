@@ -258,7 +258,11 @@ namespace gnubase::engine
 		// A stopped or jumping playback punches running automation write passes out (reference manual p. 885).
 		m_audio->setTransportHook(
 			[this](CommandContext& context, const std::string& command, const Json& before, const Json& status)
-			{ m_project->transportCommandRan(context, command, before, status); });
+			{
+				m_project->transportCommandRan(context, command, before, status);
+				m_project->announceAutomationValues(context); // what plays at the cursor now (#2874)
+			});
+		m_audio->setPlaysAutomation([this] { return m_project->playsAutomation(); });
 		// Play Selection Solo solos the selection's tracks for playback and restores the solo state afterwards.
 		m_audio->setSelectionSolo([this](CommandContext& context, const std::vector<ObjectId>& tracks)
 			{ m_project->beginSelectionSolo(tracks, context); },
@@ -445,6 +449,7 @@ namespace gnubase::engine
 		chase.programs = m_settings->get(settings::g_midiChasePrograms);
 		chase.pitchBend = m_settings->get(settings::g_midiChasePitchBend);
 		chase.beyondParts = m_settings->get(settings::g_midiChaseBeyondParts);
+		chase.neverReset = m_settings->get(settings::g_midiNeverResetChasedControllers);
 		m_audio->setChase(chase);
 		m_audio->setMidiResetOnStop(m_settings->get(settings::g_midiResetOnStop));
 		m_audio->setStopAfterPunchOut(m_settings->get(settings::g_audioStopAfterPunchOut));

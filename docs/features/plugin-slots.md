@@ -105,7 +105,8 @@ for the first), at `level` in dB, after the source channel's fader, or before it
 input add up in their list order. `sideChain: null` or an empty array turns side-chaining off. `instrument.setSideChain`
 gives the same list for the hosted instrument of an instrument track or rack return, saved as the channel's
 `instrumentSideChain`; loading another instrument clears it. The routing is refused if the source channel would come
-back to the slot's or instrument's channel (a loop; `routingLoops` follows side-chain edges as it follows sends), if
+back to the slot's or instrument's channel (a loop; `routingLoops` follows side-chain edges as it follows sends, and
+the MIDI that a channel sends to other instruments, which leaves it before its inserts), if
 the source is a MIDI channel, or if the level is outside the fader's range. The sources are saved with the project in
 GNUbase's entry; a file's source from a missing or MIDI channel, at a level out of range, or one that would close a
 loop is dropped on load, as a send's destination is. A removed source channel removes the source, and a copy of a slot
@@ -129,6 +130,29 @@ each bus into the plugin's input ports after the main one, or into every input p
 side-chain input counts in the node's path latency like any other input: the longest path into the node sets its
 latency, and every input whose path is shorter, main or side-chain, gets a delay line of the difference, so the main
 and side-chain signals line up and the output stays bit-identical for any number of processing threads.
+
+### Routes to a side-chain input (#74)
+
+A source copies a channel's audio into the side-chain. To play a channel only through the plugin, or a share of it, its
+routing goes there instead (reference manual pp. 559, 996-997): `channel.set` `output`, a `directRouting` slot or a
+send's `destination` takes the plugin's slot id, or the channel id of a hosted plugin instrument, whose slot has that
+id (`isSideChainDestination`; a built-in instrument has no side-chain input). The audio goes to the plugin's first
+side-chain input and adds to its sources. `channel.set` doesn't check that the plugin has one, as `plugin.set`
+`sideChain` doesn't: audio for an input it doesn't have goes nowhere. A route counts in the loop check as one to the
+plugin's channel, on or off, solo keeps the two heard together, and a direct routing slot can't repeat it.
+
+As the side-chain sources do (p. 558), routes stay while the plugin moves within its channel and are cleared, in the
+same undo step, when it is removed or replaced or moves to another channel, when another instrument loads and when its
+track goes (`disconnectSideChain`, `dropDestinations`). A hand-edited route to a plugin that isn't there or that would
+close a loop is dropped on load. Tracks imported from another project and those in a duplicated folder keep their routes
+to plugins that came along, as routes to the copies. `mixer.loadChannels` keeps a send to a plugin that is still in its
+slot. The routes are in GNUbase's entry alone: `project.xml` leaves the `destination` out, since DAWproject routes to channels
+only.
+
+In the render snapshot such a route is `RenderTarget::Kind::SideChain` or `RenderSend::sideChain`. `graph::describe`
+connects the channel's last node, or the send's node, to the node that runs the plugin with `port` 0; a plugin that
+doesn't run, as on a frozen track, takes nothing. The channel is as wide as the plugin's channel for the panner. A send
+glides out of one plugin and into another as between channels.
 
 ## Presets (#72)
 
@@ -262,8 +286,8 @@ A plugin can ask its host for the same through `HostGui`: `guiRequestResize` upd
 and `height` and announces `plugin.editorResized` when they change, `guiRequestShow` and `guiRequestHide` change `shown`
 and announce `plugin.editorShown` or `plugin.editorHidden` once each, and `guiClosed` closes the tracked editor and
 announces `plugin.editorClosed`; it always destroys the GUI and hides it only when the plugin didn't report destroying
-it itself. Requests for a slot without an open editor are ignored. Real OS windows, editor frames and embedding are not
-in this slice; the test format's fake editor records the `Gui` calls and its size so tests run without a window.
+it itself. Requests for a slot without an open editor are ignored. A plugin that only has the other kind of editor than
+`floating` asks for opens that one. The windows are described in [plugin-editor-windows.md](plugin-editor-windows.md).
 `plugin.openEditor`, `plugin.resizeEditor` and `plugin.closeEditor` address both a channel's insert slots and its hosted
 instrument slot, whose slot id is the channel's id (#73): a hosted instrument's editor opens, resizes and closes like an
 insert slot's, follows its plugin's visibility and closes once when another instrument loads.
@@ -300,8 +324,10 @@ built-in effects of `processor.list` and the third-party effects of `plugins.get
 hidden and are in the active effect collection (not the instruments) — with a search field and favorites (the user
 setting `ui.effectFavorites`), and sends the chosen one with `plugin.insert` at the end of the packed slot list when the
 row is empty past the last plugin, while a loaded slot's selector replaces its effect in one undo step (`plugin.remove`
-and `plugin.insert` in one `history.transaction`) and offers No Effect to remove it; a loaded slot's name or its edit
-button opens its control panel, whose parameter controls send `parameter.set`. Bypass and Activate per slot send
+and `plugin.insert` in one `history.transaction`) and offers No Effect to remove it; a loaded slot's name opens its
+control panel, whose parameter controls send `parameter.set`, and so does its edit button for a built-in effect. For a
+hosted plugin the edit button opens and closes the plugin's own editor window ([#69](plugin-editor-windows.md)), or the
+control panel if the plugin can't open one. Bypass and Activate per slot send
 `plugin.set`, and a slot's context menu selects an effect for the slot or removes it. Its labels, tooltips and selector
 text come from the string table (`inserts.*`), with plugin, parameter and track names as user data
 ([localization.md](localization.md)).
@@ -354,7 +380,8 @@ the divider is after every slot.
   Preset Management pop-up, its preset menu, its preset save dialog and its slot context menu. It also scans test
   plugins and checks that the effect selector lists the scanned third-party effect and not the scanned instrument,
   searches it, marks it as a favorite, inserts it, leaves it out while hidden or outside the active effect collection,
-  and lists it again.
+  and lists it again, and that the edit button opens and closes a hosted effect's own editor, or the control panel when
+  its host process is gone.
 - `tests/plugincommands_tests.cpp` (`channel.set divides a channel's insert slots between pre-fader and post-fader`):
   `preFaderSlots` starts at 16, `channel.set` changes it and announces `channel.changed`, slots report their `preFader`
   by index and new slots take the position of theirs, undo and redo restore it, values outside 0 to 16 and MIDI channels
@@ -453,6 +480,10 @@ the divider is after every slot.
   turns it off and another instrument clears it; a hand-edited source that is missing or loops is dropped; a mixdown
   with an instrument whose only audio input is a side-chain port plays the source channel's signal and falls silent
   with the side-chain off.
+- `tests/sidechainroutes_tests.cpp`: outputs, direct routes and sends to an insert's and a hosted instrument's
+  side-chain input: their graph edges, refused loops and repeats, save and load, and what clears them; the test
+  side-chain plugins play the routed audio at its level, bit-identically with one and four threads, not dry, and in a
+  mixdown. `tests/mixerwindow_tests.cpp` picks them in the mixer's lists.
 - `tests/pluginhost_tests.cpp` (`a plugin's side-chain input is delay-compensated ...`): the test format's
   side-chain plugin adds its side-chain input to its main input. A latency plugin on the main path delays it, and the
   graph delays the side-chain source by as much; the output is the expected sum for the latency, in process and
@@ -509,18 +540,15 @@ the divider is after every slot.
 
 ## Not yet
 
-- Real plugin editor windows, frames, embedding, editor screenshots, editor input and key forwarding are still #69's;
-  `plugin.openEditor`, `plugin.resizeEditor` and `plugin.closeEditor` reach a plugin's `Gui` extension in its host
-  process and `HostGui` requests update the engine's editor state, but there is no OS window yet, and the MCP UI tools
-  reach them later.
-- `plugin.openEditor`, `plugin.resizeEditor` and `plugin.closeEditor` address insert slots and hosted instrument slots;
-  editor headers are follow-ups in #69.
+- Editor windows on macOS and Linux, editors of VST3 plugins, editor headers, screenshots, input and key forwarding are
+  still #69's ([plugin-editor-windows.md](plugin-editor-windows.md)).
 - An instrument slot hosts a plugin instrument already (#73), with its parameters, state, presets and automation
   wired; its extra outputs (Activate Outputs) and its A/B settings are not in this slice.
 - The Side-Chain Routing panel and the instrument control panel's side-chain controls (reference manual pp. 560-561,
   987-988) are not in this slice; side-chain sources are set through the engine API (`plugin.set` and
-  `instrument.setSideChain`). Routing a channel's output or an existing send directly to a side-chain input (reference
-  manual pp. 996-997), and side-chains of built-in instruments, are not in this slice either.
+  `instrument.setSideChain`), and routes from the routing lists. A route goes to a plugin's first side-chain input;
+  the others take side-chain sources only. Side-chains of built-in instruments and effects are not in this slice
+  either.
 - The FX chain preset menu is only in the inspector; the reference manual has it in the mixer's Inserts section too
   (p. 478).
 - Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops

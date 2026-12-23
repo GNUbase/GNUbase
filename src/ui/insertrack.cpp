@@ -24,6 +24,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <limits>
+#include <optional>
 #include <string>
 #include <utility>
 #include <vector>
@@ -174,6 +175,8 @@ namespace gnubase::ui
 																				[this](const engine::Event&)
 																				{
 																					m_openPanels.clear();
+																					m_openEditors.clear();
+																					m_editorJobs.clear();
 																					m_effectMenuChannel = 0;
 																					m_effectMenuSlot = -1;
 																					m_presetSlot = 0;
@@ -215,7 +218,15 @@ namespace gnubase::ui
 		  m_presetsChanged(
 			  binding.on("plugin.presetsChanged", [this](const engine::Event& event) { presetsChanged(event); })),
 		  m_pluginChanged(binding.on("plugin.changed", [this](const engine::Event& event) { pluginChanged(event); })),
-		  m_historyChanged(binding.on("history.changed", [this](const engine::Event& event) { historyChanged(event); }))
+		  m_historyChanged(
+			  binding.on("history.changed", [this](const engine::Event& event) { historyChanged(event); })),
+		  m_automationPlays(binding.on("automation.values", [this](const engine::Event&) { showPlaying(); })),
+		  m_editorOpened(binding.on("plugin.editorOpened",
+			  [this](const engine::Event& event) { m_openEditors.insert(event.data.at("slot").get<uint64_t>()); })),
+		  m_editorClosed(binding.on("plugin.editorClosed",
+			  [this](const engine::Event& event) { m_openEditors.erase(event.data.at("slot").get<uint64_t>()); })),
+		  m_jobFinished(
+			  binding.on("job.finished", [this](const engine::Event& event) { editorJobEnded(event.data.at("job")); }))
 	{
 		Rml::ElementDocument* document = root.GetOwnerDocument();
 		if (document != nullptr)
@@ -714,34 +725,8 @@ namespace gnubase::ui
 							button->SetInnerRML(label);
 					}
 			}
-			for (const Json* parameterPtr : parameters)
-			{
-				const Json& parameter = *parameterPtr;
-				const uint32_t parameterId = hosted ? parameter.at("target").at("parameter").get<uint32_t>()
-													: parameter.at("id").get<uint32_t>();
-				const std::string id = std::to_string(parameterId);
-				std::string control = name;
-				control += "-parameter-";
-				control += id;
-				double value = parameter.value("value", parameter.at("default").get<double>());
-				if (loaded)
-					for (const Json& set : slot->at("parameters"))
-						if (set.at("parameter").get<uint32_t>() == parameterId)
-							value = set.at("value").get<double>();
-				if (Rml::Element* select = panel->QuerySelector("select[control=" + control + "]"))
-				{
-					widgets::Options options;
-					const Json& names = parameter.at("options");
-					for (size_t option = 0; option < names.size(); ++option)
-						options.emplace_back(std::to_string(option), names[option].get<std::string>());
-					widgets::fill(*select, options, std::to_string(std::lround(value)));
-				}
-				else if (Rml::Element* field = panel->QuerySelector("valuefield[control=" + control + "]"))
-				{
-					setAttribute(*field, "value",
-						fieldValue(stepKey(channelId, control), widgets::format(static_cast<float>(value)), read));
-				}
-			}
+			if (loaded)
+				showParameters(*panel, name, channelId, *slot, parameters, read);
 		}
 		showDivider(container, preFaderSlots);
 		// The Inserts section header's menu (pp. 570-571); only the inspector's section has a header.
@@ -751,6 +736,68 @@ namespace gnubase::ui
 			setAttribute(*header, "inserts-channel", channelText);
 		}
 		m_showing = false;
+	}
+
+	void InsertRack::showParameters(Rml::Element& panel, const std::string& name, uint64_t channelId, const Json& slot,
+		const std::vector<const Json*>& parameters, uint64_t read)
+	{
+		for (const Json* parameterPtr : parameters)
+		{
+			const Json& parameter = *parameterPtr;
+			const uint32_t parameterId = parameter.contains("target")
+				? parameter.at("target").at("parameter").get<uint32_t>()
+				: parameter.at("id").get<uint32_t>();
+			const std::string id = std::to_string(parameterId);
+			std::string control = name;
+			control += "-parameter-";
+			control += id;
+			double value = parameter.value("value", parameter.at("default").get<double>());
+			for (const Json& set : slot.at("parameters"))
+				if (set.at("parameter").get<uint32_t>() == parameterId)
+					value = set.at("value").get<double>();
+			value =
+				m_binding.playing(channelId, {{"type", "plugin"}, {"slot", slot.at("id")}, {"parameter", parameterId}})
+					.value_or(value);
+			if (Rml::Element* select = panel.QuerySelector("select[control=" + control + "]"))
+			{
+				widgets::Options options;
+				const Json& names = parameter.at("options");
+				for (size_t option = 0; option < names.size(); ++option)
+					options.emplace_back(std::to_string(option), names[option].get<std::string>());
+				widgets::fill(*select, options, std::to_string(std::lround(value)));
+			}
+			else if (Rml::Element* field = panel.QuerySelector("valuefield[control=" + control + "]"))
+			{
+				setAttribute(*field, "value",
+					fieldValue(stepKey(channelId, control), widgets::format(static_cast<float>(value)), read));
+			}
+		}
+	}
+
+	void InsertRack::showPlaying()
+	{
+		if (!m_root || m_openPanels.empty())
+			return;
+		Rml::ElementList boxes;
+		m_root->QuerySelectorAll(boxes, ".insert.open[channel]");
+		for (Rml::Element* box : boxes)
+		{
+			const auto channelId = std::stoull(box->GetAttribute<Rml::String>("channel", "0"));
+			const int index = box->GetAttribute<int>("slot", -1);
+			const Json* channel = m_binding.moved(channelId).count("values") != 0 ? projectChannel(channelId) : nullptr;
+			const Json* slot = channel != nullptr ? slotAt(*channel, index) : nullptr;
+			Rml::Element* panel = box->QuerySelector(".insert-panel");
+			if (slot == nullptr || panel == nullptr)
+				continue;
+			m_showing = true;
+			showParameters(*panel, "inserts-" + std::to_string(index), channelId, *slot,
+				parametersOf(channelId, slot->at("id").get<uint64_t>(),
+					builtinEffect(m_processors, slot->at("plugin").get<std::string>())),
+				m_binding.handed());
+			m_showing = false;
+			if (Rml::Context* context = m_root->GetContext())
+				context->RequestNextUpdate(0);
+		}
 	}
 
 	void InsertRack::showDivider(Rml::Element& container, int gap)
@@ -862,10 +909,14 @@ namespace gnubase::ui
 		const Json* current = slotAt(*channel, static_cast<int>(index));
 		if (current == nullptr)
 			return;
+		// A choice of what the control shows: what its automation plays, else the static value.
+		std::optional<double> shows =
+			m_binding.playing(channelId, {{"type", "plugin"}, {"slot", slot}, {"parameter", parameter}});
 		for (const Json& set : current->at("parameters"))
-			if (set.at("parameter") == parameter && std::abs(set.at("value").get<double>() - value) < 1e-6 &&
-				event.GetParameter<int>("gesture", 0) == 0)
-				return;
+			if (!shows && set.at("parameter") == parameter)
+				shows = set.at("value").get<double>();
+		if (shows && std::abs(*shows - value) < 1e-6 && event.GetParameter<int>("gesture", 0) == 0)
+			return;
 		const Json channelJson = channel->at("id");
 		const Json step = {{"command", "parameter.set"},
 			{"parameters",
@@ -1607,10 +1658,14 @@ namespace gnubase::ui
 				else
 				{
 					const uint64_t id = slot->at("id").get<uint64_t>();
-					if (m_openPanels.count(id) != 0)
-						m_openPanels.erase(id);
-					else
-						m_openPanels.insert(id);
+					// GNUbase's own processors have no editor but the control panel.
+					if (nameButton->IsClassSet("insert-edit") &&
+						slot->at("plugin").get<std::string>().rfind("builtin:", 0) != 0)
+					{
+						toggleEditor(id);
+						break;
+					}
+					togglePanel(id);
 					setClass(*box, "open", m_openPanels.count(id) != 0);
 				}
 				break;
@@ -1640,6 +1695,56 @@ namespace gnubase::ui
 		default:
 			break;
 		}
+	}
+
+	void InsertRack::togglePanel(uint64_t slot)
+	{
+		if (m_openPanels.erase(slot) == 0)
+			m_openPanels.insert(slot);
+	}
+
+	void InsertRack::toggleEditor(uint64_t slot)
+	{
+		if (m_openEditors.erase(slot) != 0)
+		{
+			m_binding.send("plugin.closeEditor", {{"slot", slot}}, whenRefused());
+			return;
+		}
+		m_binding.send("plugin.openEditor", {{"slot", slot}},
+			[this, slot, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				// The job may have ended before this came: job.get tells.
+				const Json id = result.value.at("job").at("id");
+				m_editorJobs[id.get<uint64_t>()] = slot;
+				m_binding.send("job.get", {{"job", id}},
+					[this, alive](const engine::Result& state)
+					{
+						if (!alive.expired() && state.ok() && state.value.at("job").at("state") != "running")
+							editorJobEnded(state.value.at("job"));
+					});
+			});
+	}
+
+	void InsertRack::editorJobEnded(const Json& job)
+	{
+		const auto found = m_editorJobs.find(job.at("id").get<uint64_t>());
+		if (found == m_editorJobs.end())
+			return;
+		const uint64_t slot = found->second;
+		m_editorJobs.erase(found);
+		if (job.at("state") == "done")
+		{
+			// plugin.editorOpened comes before the job's end. Without it, the editor was open before this rack was
+			// there, so the click was to close it.
+			if (m_openEditors.count(slot) == 0)
+				m_binding.send("plugin.closeEditor", {{"slot", slot}}, whenRefused());
+			return;
+		}
+		// The plugin has no editor, or it can't open: the control panel has its parameters.
+		togglePanel(slot);
+		showAgain();
 	}
 
 	void InsertRack::dragDivider(Rml::Element& target, const Rml::Event& event)

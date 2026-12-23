@@ -311,6 +311,18 @@ namespace gnubase::engine
 			out.add(lane, event, again);
 		}
 
+		// Whether a MIDI lane plays one of the controls that a stop puts back to rest (ControlReset).
+		bool playsControl(const PlayedLane& lane) noexcept
+		{
+			graph::ProcessEvent event;
+			event.type = lane.target.type == AutomationTargetType::PitchBend ? graph::ProcessEvent::Type::PitchBend
+																			 : graph::ProcessEvent::Type::Controller;
+			event.key = lane.target.number;
+			return (lane.target.type == AutomationTargetType::PitchBend ||
+					   lane.target.type == AutomationTargetType::Controller) &&
+				controlIndex(event) >= 0;
+		}
+
 		// The value a lane sends where it arrives at points at a position (a step, the end of a ramp or a jump between
 		// points at one position), if there are points there and they send one: the value from there on, or a
 		// terminator's that a gap follows; nothing where a gap starts or where the value doesn't change, unless every:
@@ -860,6 +872,30 @@ namespace gnubase::engine
 		return between(points[next - 1], points[next], position);
 	}
 
+	uint32_t AutomationDelays::of(const PlayedLane& lane, size_t slot) const noexcept
+	{
+		switch (lane.kind)
+		{
+		case Kind::Fader:
+			return fader;
+		case Kind::Strip:
+			return isPreSection(lane.parameter - g_stripEvents) ? pre : strip;
+		case Kind::Plugin:
+			return slot < slots.size() ? slots[slot] : 0;
+		case Kind::Instrument:
+		case Kind::Midi:
+		case Kind::Program:
+		case Kind::MidiEffect:
+			return 0;
+		}
+		return 0;
+	}
+
+	bool AutomationDelays::operator==(const AutomationDelays& other) const noexcept
+	{
+		return pre == other.pre && strip == other.strip && fader == other.fader && slots == other.slots;
+	}
+
 	AutomationPlayer::AutomationPlayer() : m_automation(std::make_unique<const ChannelAutomation>())
 	{
 	}
@@ -945,9 +981,10 @@ namespace gnubase::engine
 	void AutomationPlayer::play(const graph::TransportBlock& transport, const std::vector<const void*>& processors,
 		const std::vector<ObjectId>& slots, graph::EventBuffer& source, graph::EventBuffer& fader,
 		graph::EventBuffer& plugins, uint32_t smoothing, graph::EventBuffer* sentAgain, ObjectId midiOutput,
-		bool chaseSendLevels) noexcept
+		bool chaseSendLevels, const AutomationDelays& delays, bool keepsControls) noexcept
 	{
 		const ChannelAutomation& automation = m_automation.acquire(transport.generation);
+		const bool midiReset = std::exchange(m_midiReset, false);
 		m_quiet = automation.quiet;
 		m_readingSends = automation.readingSends;
 		if (sentAgain != nullptr)
@@ -1048,25 +1085,83 @@ namespace gnubase::engine
 		m_processorCount = count;
 		m_midiOutput = midiOutput;
 
+		// Another delay than in the last block, e.g. as a plugin before the fader went: playback jumps for the lane.
+		const AutomationDelays last = m_delays;
+		const bool anyShifted = !(delays == last);
+		if (delays.frames != 0)
+			m_delays = delays;
+		const auto shifted = [&](const PlayedLane& lane, size_t slot)
+		{ return anyShifted && delays.of(lane, slot) != last.of(lane, slot); };
+		// A lane while the transport stands at a position, and one over frames that play.
+		const auto stand =
+			[&](const PlayedLane& lane, const Outputs& out, uint32_t offset, int64_t position, bool moved, bool isAgain)
+		{
+			if ((silent && midi(lane)) || !(moved || isAgain) || !chases(automation.lanes, lane, position))
+				return;
+			const std::optional<double> value = lane.points.empty() ? lane.staticValue : chasedValue(lane, position);
+			// A reported static value is the plugin's own: it must not be sent back (#70).
+			if (value && !(lane.points.empty() && lane.reported))
+				emit(lane, offset, *value, glide(lane), out, !renewed(lane, position));
+		};
+		const auto run = [&](const PlayedLane& lane, const Outputs& out, const graph::TransportSegment& segment,
+							 bool jump, bool first)
+		{
+			if (silent && midi(lane))
+				return;
+			const bool chased = chases(automation.lanes, lane, segment.position);
+			if (playsBreakpoints(lane))
+				playBreakpointLane(lane, segment, jump, chased, out);
+			else
+				playLane(lane, segment, jump, chased, out, first && changed ? glide(lane) : 0,
+					first && renewed(lane, segment.position));
+		};
+		// The lanes whose audio is late, where the transport was when it played.
+		m_history.add(transport, delays.frames);
+		if (const AutomationDelays none; !(delays == none))
+			for (const PlayedLane& lane : automation.lanes)
+			{
+				const std::optional<Outputs> found = outputs(lane);
+				if (!found)
+					continue;
+				const Outputs& out = *found;
+				const uint32_t delay = delays.of(lane, out.key);
+				if (delay == 0)
+					continue;
+				bool first = true;
+				m_history.before(delay, delays.frames,
+					[&](const TransportHistory::Part& part)
+					{
+						const bool isAgain = first && (again(lane) || shifted(lane, out.key) || m_chaseDelayed);
+						if (part.playing)
+							run(lane, out, {part.offset, part.frames, part.position}, part.moved || isAgain, first);
+						else
+							stand(lane, out, part.offset, part.position, part.moved, isAgain);
+						first = false;
+					});
+			}
+		m_chaseDelayed = delays.frames == 0 && (m_chaseDelayed || changed);
+
+		// The others follow the transport as it is.
 		if (!transport.playing)
 		{
 			// A stop where playback ended isn't a move, as for the sequencer and a MIDI track's mute: the values
 			// stay as playback left them, also those a part played.
 			// The first block of all is one: the values go out at the cursor.
+			const bool stops = m_jumps.playing();
 			const bool moved = m_jumps.stopped(transport.position, true);
-			if (changed || moved || chaseSendLevels)
+			// A stop puts modulation, pitch bend and the pedals back to rest where nothing sets them (ControlReset):
+			// the lanes that have them do. After a MIDI reset in this block they stay at rest, as the sequencer
+			// doesn't chase then either.
+			const auto goesOut = [&](const PlayedLane& lane)
+			{
+				if (lane.kind != Kind::Midi || !playsControl(lane))
+					return moved;
+				return !midiReset && (moved || (stops && !keepsControls));
+			};
+			if (changed || moved || stops || chaseSendLevels || anyShifted)
 				for (const PlayedLane& lane : automation.lanes)
-				{
-					if ((silent && midi(lane)) || !(moved || again(lane)) ||
-						!chases(automation.lanes, lane, transport.position))
-						continue;
-					const std::optional<Outputs> out = outputs(lane);
-					const std::optional<double> value =
-						lane.points.empty() ? lane.staticValue : chasedValue(lane, transport.position);
-					// A reported static value is the plugin's own: it must not be sent back (#70).
-					if (out && value && !(lane.points.empty() && lane.reported))
-						emit(lane, 0, *value, glide(lane), *out, !renewed(lane, transport.position));
-				}
+					if (const std::optional<Outputs> out = outputs(lane); out && delays.of(lane, out->key) == 0)
+						stand(lane, *out, 0, transport.position, goesOut(lane), again(lane) || shifted(lane, out->key));
 			hear(moved, false);
 			return;
 		}
@@ -1076,16 +1171,8 @@ namespace gnubase::engine
 			const graph::TransportSegment& segment = transport.segments[s];
 			const bool moved = m_jumps.plays(segment);
 			for (const PlayedLane& lane : automation.lanes)
-				if (const std::optional<Outputs> out = outputs(lane); out && !(silent && midi(lane)))
-				{
-					if (playsBreakpoints(lane))
-						playBreakpointLane(lane, segment, moved || (first && again(lane)),
-							chases(automation.lanes, lane, segment.position), *out);
-					else
-						playLane(lane, segment, moved || (first && again(lane)),
-							chases(automation.lanes, lane, segment.position), *out, first && changed ? glide(lane) : 0,
-							first && renewed(lane, segment.position));
-				}
+				if (const std::optional<Outputs> out = outputs(lane); out && delays.of(lane, out->key) == 0)
+					run(lane, *out, segment, moved || (first && (again(lane) || shifted(lane, out->key))), first);
 			first = false;
 			// Playback that runs while it is soloed out or disabled passes events of its parts that aren't in the
 			// snapshot: they are chased once it is heard again, as after a move.
@@ -1243,15 +1330,16 @@ namespace gnubase::engine
 		ParameterRamp& fader = m_state->busVolume;
 		if (!m_set)
 		{
-			fader.set(volumeGain(m_volume), context.transport.playing ? m_smoothing : 0);
+			fader.set(volumeGain(m_volume), context.transport.playing && fader.value >= 0.0 ? m_smoothing : 0);
 			m_set = true;
 		}
 		// The sections' settings, as they change and as their lanes play, with no source and no slots.
 		m_faderEvents.clear();
 		m_sourceEvents.clear();
 		m_pluginEvents.clear();
-		m_state->automation.play(
-			context.transport, m_noProcessors, m_noSlots, m_sourceEvents, m_faderEvents, m_pluginEvents, m_smoothing);
+		m_delays.frames = context.frames;
+		m_state->automation.play(context.transport, m_noProcessors, m_noSlots, m_sourceEvents, m_faderEvents,
+			m_pluginEvents, m_smoothing, nullptr, 0, false, m_delays);
 		m_state->sections.processPre(m_faderEvents, context.audio, context.channels, context.frames);
 		if (m_meterPosition == MeterPosition::Input)
 			m_state->meter.process(context.audio, context.channels, context.frames, m_sampleRate);
@@ -1456,7 +1544,12 @@ namespace gnubase::engine
 	uint32_t ChannelStrip::latency() const
 	{
 		const uint32_t source = m_source ? m_source->latency() : 0;
-		return source + (m_part == StripPart::Source ? 0 : m_state->sections.latency(m_lookAhead));
+		return source + sectionsLatency();
+	}
+
+	uint32_t ChannelStrip::sectionsLatency() const
+	{
+		return m_part == StripPart::Source ? 0 : m_state->sections.latency(m_lookAhead);
 	}
 
 	void ChannelStrip::process(const graph::ProcessContext& context) noexcept
@@ -1474,9 +1567,10 @@ namespace gnubase::engine
 			m_sourceEvents.add(event);
 		m_sourceEvents.nextSource();
 		m_state->pluginEvents.clear();
+		m_delays.frames = context.frames;
 		m_state->automation.play(context.transport, m_processors, m_slots, m_sourceEvents, m_faderEvents,
 			m_state->pluginEvents, m_smoothing, m_sentAgain.capacity() > 0 ? &m_sentAgain : nullptr, m_midiOutput,
-			m_sendLevels && m_chaseSendLevels);
+			m_sendLevels && m_chaseSendLevels, m_delays, m_chaser && m_chaser->keepsControls());
 		if (context.frames != 0)
 			m_chaseSendLevels = false;
 		// The source runs before every send node and direct routing switch, including when inserts separate it from
@@ -1532,6 +1626,8 @@ namespace gnubase::engine
 		if (context.channels == 0)
 		{
 			muteMidi(context.eventsOut, context.transport);
+			if (m_chaser)
+				m_chaser->liveControls()->setSilent(m_state->midiMuted || m_state->midiSilenced);
 			meterMidi(context);
 			if (m_soundPorts)
 			{
@@ -1683,6 +1779,10 @@ namespace gnubase::engine
 	{
 		using Type = graph::ProcessEvent::Type;
 		ChannelState& state = *m_state;
+		// Soloed out or disabled: the track sends nothing, as while a mute mutes it. That is when its automation says
+		// so, in the block in which its automation raises the heard-again flag for the chase, also where a strip of
+		// the graph from before still runs and its sequencer still plays the parts.
+		const bool quiet = state.automation.quietNow();
 		// Another project's track on this channel: what the old one's mute kept isn't this one's, and the pedals that
 		// hold the old one's notes go up at the block's start, before this one's events, as a mute releases them: the
 		// next project may play the same instrument (project.revert), which would keep them down.
@@ -1691,6 +1791,7 @@ namespace gnubase::engine
 		{
 			state.midiProject = m_project;
 			state.midiDropped.clear();
+			state.midiQuietPedals = {};
 			for (const std::array<uint32_t, 3>& values : state.midiPedals)
 				release = release ||
 					std::any_of(values.begin(), values.end(),
@@ -1749,7 +1850,7 @@ namespace gnubase::engine
 				state.midiHeld[note(event)] = false;
 				return true;
 			}
-			if (state.midiMuted)
+			if (state.midiMuted || state.midiSilenced)
 			{
 				state.midiDropped.drop(event);
 				return false;
@@ -1768,6 +1869,16 @@ namespace gnubase::engine
 		// the instrument; also a value that the track's MIDI input sent into the mute, as at a jump.
 		if (state.midiDropped.waiting() && state.automation.heardNow() != HeardAgain::No)
 		{
+			// The pedals that silencing the track released: its parts may have moved them where it wasn't heard, so
+			// only the chase knows where they are, but those that MIDI input holds.
+			if (state.automation.heardNow() == HeardAgain::Quiet)
+			{
+				const ControlBits live = m_chaser ? m_chaser->liveControls()->held() : ControlBits{};
+				for (size_t control = 0; control < state.midiQuietPedals.size(); ++control)
+					for (uint8_t channel = 0; channel < 16; ++channel)
+						if ((state.midiQuietPedals.at(control) & ~live.at(control) & (1U << channel)) != 0)
+							state.midiDropped.forget(controlAtRest(control, channel, 0));
+			}
 			if (m_chaser)
 				for (const graph::ProcessEvent& kind : m_channelKinds)
 					if (m_chaser->chasesKindOf(kind))
@@ -1793,7 +1904,7 @@ namespace gnubase::engine
 		}
 		const auto take = [&state, &track](const graph::ProcessEvent& event) noexcept
 		{
-			if (state.midiMuted)
+			if (state.midiMuted || state.midiSilenced)
 			{
 				state.midiDropped.drop(event);
 				return;
@@ -1806,16 +1917,36 @@ namespace gnubase::engine
 		// mute dropped before one is stale after it, where the chase sets what is in effect.
 		size_t segment = 0;
 		int64_t jumped = -1; // the offset of the block's last jump so far
-		const auto jumpsUntil = [&state, &transport, &segment, &jumped](uint32_t offset) noexcept
+		// A jump and a stop put the pedals back to rest where the events arrive (ControlReset), so a mute has none to
+		// press again, but those that the track's MIDI input holds.
+		const auto resetControls = [this, &state]() noexcept
+		{
+			if (!m_chaser || m_chaser->keepsControls())
+				return;
+			const ControlBits live = m_chaser->liveControls()->held();
+			for (uint8_t channel = 0; channel < 16; ++channel)
+				for (size_t control = 0; control < live.size(); ++control)
+					if ((live.at(control) & (1U << channel)) == 0)
+					{
+						if (control < state.midiPedals[channel].size())
+							state.midiPedals[channel].at(control) = 0;
+						if (state.midiDropped.waiting())
+							state.midiDropped.forget(controlAtRest(control, channel, 0));
+					}
+		};
+		const auto jumpsUntil = [&state, &transport, &segment, &jumped, &resetControls](uint32_t offset) noexcept
 		{
 			if (!transport.playing)
 			{
 				if (segment > 0)
 					return;
 				segment = 1;
+				if (state.midiJumps.playing()) // a stop
+					resetControls();
 				if (state.midiJumps.stopped(transport.position)) // a locate while stopped
 				{
 					state.midiDropped.clear();
+					resetControls();
 					jumped = 0;
 				}
 				return;
@@ -1826,16 +1957,20 @@ namespace gnubase::engine
 				if (state.midiJumps.plays(at))
 				{
 					state.midiDropped.clear();
+					resetControls();
 					jumped = at.offset;
 				}
 			}
 		};
-		if (!release && !state.midiMuted && !state.midiDropped.waiting() && chased == nullptr &&
-			std::none_of(m_faderEvents.begin(), m_faderEvents.end(), isMute))
+		if (!release && !quiet && !state.midiMuted && !state.midiSilenced && !state.midiDropped.waiting() &&
+			chased == nullptr && std::none_of(m_faderEvents.begin(), m_faderEvents.end(), isMute))
 		{
-			jumpsUntil(UINT32_MAX);
 			for (const graph::ProcessEvent& event : out)
+			{
+				jumpsUntil(event.offset);
 				pass(event);
+			}
+			jumpsUntil(UINT32_MAX);
 			return;
 		}
 		// The block's events while they are muted, in the buffer of the fader's output, which a channel without audio
@@ -1939,16 +2074,77 @@ namespace gnubase::engine
 			}
 			return false;
 		};
-		// A soloed-out or disabled track sends nothing: what its mute dropped waits until it is heard again. That is
-		// when its automation says so, in the block in which its automation raises the heard-again flag for the chase,
-		// also where a strip of the graph from before, which is silent (m_silent), still runs.
-		const bool quiet = state.automation.quietNow();
+		// Ends the notes that sound at offset and then releases the pedals that hold notes.
+		const auto silence = [&state, &out, &makeRoom, &jumped, &pedal](uint32_t offset) noexcept
+		{
+			size_t ends = static_cast<size_t>(std::count(state.midiHeld.begin(), state.midiHeld.end(), true)) +
+				state.midiRoutedHeld.size();
+			for (const std::array<uint32_t, 3>& values : state.midiPedals)
+				ends += static_cast<size_t>(std::count_if(
+					values.begin(), values.end(), [](uint32_t value) { return midi::controllerToMidi1(value) != 0; }));
+			makeRoom(ends);
+			for (size_t n = 0; n < g_midiNotes; ++n)
+				if (state.midiHeld[n])
+				{
+					graph::ProcessEvent off;
+					off.offset = offset;
+					off.type = Type::NoteOff;
+					off.channel = static_cast<uint8_t>(n / 128);
+					off.key = static_cast<uint8_t>(n % 128);
+					out.addEnd(off);
+					state.midiHeld[n] = false;
+				}
+			for (graph::ProcessEvent off : state.midiRoutedHeld)
+			{
+				off.type = Type::NoteOff;
+				off.offset = offset;
+				off.velocity = 0;
+				out.addEnd(off);
+			}
+			state.midiRoutedHeld.clear();
+			// A pedal it releases goes back to its value when it unmutes, unless the track changes it
+			// meanwhile; not one released at a jump, which was down before the jump: the jump's chase sets
+			// the pedals that are down where playback lands.
+			const bool atJump = jumped == static_cast<int64_t>(offset);
+			for (size_t channel = 0; channel < state.midiPedals.size(); ++channel)
+				for (const uint8_t controller : {uint8_t{64}, uint8_t{66}, uint8_t{69}})
+					if (const uint32_t value = state.midiPedals[channel][pedal(controller)];
+						midi::controllerToMidi1(value) != 0)
+					{
+						graph::ProcessEvent up;
+						up.offset = offset;
+						up.type = Type::Controller;
+						up.channel = static_cast<uint8_t>(channel);
+						up.key = controller;
+						up.value = 0;
+						out.addEnd(up);
+						up.value = value;
+						if (!atJump)
+							state.midiDropped.drop(up);
+					}
+			state.midiPedals = {};
+		};
 		jumpsUntil(0);
+		if (quiet && !state.midiSilenced)
+		{
+			state.midiQuietPedals = {};
+			if (!state.midiMuted)
+			{
+				for (size_t channel = 0; channel < state.midiPedals.size(); ++channel)
+					for (size_t control = 0; control < state.midiQuietPedals.size(); ++control)
+						if (midi::controllerToMidi1(state.midiPedals[channel].at(control)) != 0)
+							state.midiQuietPedals.at(control) =
+								static_cast<uint16_t>(state.midiQuietPedals.at(control) | (1U << channel));
+				silence(0);
+			}
+		}
+		state.midiSilenced = quiet;
+		// What was dropped meanwhile waits until the track is heard again.
 		if (!state.midiMuted && !quiet)
 			resendAt = 0;
 		const graph::ProcessEvent* mute = m_faderEvents.begin();
-		// Mutes or unmutes at the mute events up to offset. A mute ends the notes that sound and then releases the
-		// pedals that hold notes at its sample; unmuting sends the latest values of what the mute dropped.
+		// Mutes or unmutes at the mute events up to offset. A mute silences the track at its sample; unmuting sends the
+		// latest values of what the mute dropped.
 		const auto muteUntil = [&](uint32_t offset) noexcept
 		{
 			for (; mute != m_faderEvents.end() && mute->offset <= offset; ++mute)
@@ -1961,52 +2157,8 @@ namespace gnubase::engine
 				if (muted && !state.midiMuted)
 				{
 					resendAt = -1; // unmuted at this sample: what waits stays
-					size_t ends = static_cast<size_t>(std::count(state.midiHeld.begin(), state.midiHeld.end(), true)) +
-						state.midiRoutedHeld.size();
-					for (const std::array<uint32_t, 3>& values : state.midiPedals)
-						ends += static_cast<size_t>(std::count_if(values.begin(), values.end(),
-							[](uint32_t value) { return midi::controllerToMidi1(value) != 0; }));
-					makeRoom(ends);
-					for (size_t n = 0; n < g_midiNotes; ++n)
-						if (state.midiHeld[n])
-						{
-							graph::ProcessEvent off;
-							off.offset = mute->offset;
-							off.type = Type::NoteOff;
-							off.channel = static_cast<uint8_t>(n / 128);
-							off.key = static_cast<uint8_t>(n % 128);
-							out.addEnd(off);
-							state.midiHeld[n] = false;
-						}
-					for (graph::ProcessEvent off : state.midiRoutedHeld)
-					{
-						off.type = Type::NoteOff;
-						off.offset = mute->offset;
-						off.velocity = 0;
-						out.addEnd(off);
-					}
-					state.midiRoutedHeld.clear();
-					// A pedal it releases goes back to its value when it unmutes, unless the track changes it
-					// meanwhile; not one released at a jump, which was down before the jump: the jump's chase sets
-					// the pedals that are down where playback lands.
-					const bool atJump = jumped == static_cast<int64_t>(mute->offset);
-					for (size_t channel = 0; channel < state.midiPedals.size(); ++channel)
-						for (const uint8_t controller : {uint8_t{64}, uint8_t{66}, uint8_t{69}})
-							if (const uint32_t value = state.midiPedals[channel][pedal(controller)];
-								midi::controllerToMidi1(value) != 0)
-							{
-								graph::ProcessEvent up;
-								up.offset = mute->offset;
-								up.type = Type::Controller;
-								up.channel = static_cast<uint8_t>(channel);
-								up.key = controller;
-								up.value = 0;
-								out.addEnd(up);
-								up.value = value;
-								if (!atJump)
-									state.midiDropped.drop(up);
-							}
-					state.midiPedals = {};
+					if (!quiet)
+						silence(mute->offset);
 				}
 				const bool unmutes = !muted && state.midiMuted;
 				state.midiMuted = muted;

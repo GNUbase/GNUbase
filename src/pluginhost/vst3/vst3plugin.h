@@ -5,6 +5,7 @@
 #include "platform/rt/spscqueue.h"
 #include "plugin/extensions.h"
 #include "plugin/plugin.h"
+#include "pluginhost/vst3/editor.h"
 #include "pluginhost/vst3/hostobjects.h"
 #include "pluginhost/vst3/vst3ns.h"
 
@@ -13,6 +14,7 @@
 #include "pluginterfaces/vst/ivstcomponent.h"
 #include "pluginterfaces/vst/ivsteditcontroller.h"
 #include "pluginterfaces/vst/ivstmessage.h"
+#include "pluginterfaces/vst/ivstmidimapping2.h"
 #include "pluginterfaces/vst/ivstnoteexpression.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 #include "pluginterfaces/vst/ivstunits.h"
@@ -48,9 +50,11 @@ namespace gnubase::pluginhost::vst3
 	//   next block, or with flushParams while it doesn't process. Calls from other threads than the main thread are
 	//   deferred to it.
 	// - Notes, expressions, MIDI 1.0 and MIDI 2.0 become VST3 events; controllers, pitch bend and channel pressure
-	//   become parameter changes through the plugin's MIDI mapping.
+	//   become parameter changes through the plugin's MIDI mapping, also MIDI 2.0's registered and assignable
+	//   controllers for a plugin with IMidiMapping2.
 	// - Blocks are split where the transport changes, so every sub-block gets its own process context.
 	// - The state is a .vstpreset with the component's and the controller's state.
+	// - The controller's editor view is the Gui extension (Editor).
 	class Vst3Plugin final : public plugin::Plugin,
 							 public plugin::AudioPorts,
 							 public plugin::ConfigurableAudioPorts,
@@ -64,6 +68,7 @@ namespace gnubase::pluginhost::vst3
 							 public plugin::NoteNames,
 							 public plugin::KeySwitches,
 							 public plugin::TrackInfoListener,
+							 public plugin::MenuPopup,
 							 private ComponentHandlerListener
 	{
 	public:
@@ -129,6 +134,11 @@ namespace gnubase::pluginhost::vst3
 		std::vector<plugin::KeySwitch> keySwitches() override;
 		// TrackInfoListener
 		void trackInfoChanged() override;
+		// MenuPopup
+		void hostMenuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept override
+		{
+			m_handler.menuClosed(popup, chosen, action);
+		}
 
 	private:
 		struct Bus
@@ -256,6 +266,7 @@ namespace gnubase::pluginhost::vst3
 		void readBuses();
 		void readParams();
 		void readMidiMapping();
+		void readMidiMapping2();
 		void readProgramMap();
 		void sendTrackInfo();
 		void busesChanged();
@@ -281,6 +292,9 @@ namespace gnubase::pluginhost::vst3
 			vst::int32 offset) noexcept;
 		void noteExpression(const plugin::Event& event, vst::int32 offset) noexcept;
 		void controller(int16_t port, int16_t channel, int32_t control, double normalized, vst::int32 offset) noexcept;
+		// A MIDI 2.0 registered or assignable controller.
+		void midi2Controller(int16_t port, int16_t channel, vst::Vst::Midi2Controller control, double normalized,
+			vst::int32 offset) noexcept;
 		void programChange(int16_t port, int16_t channel, uint32_t program, vst::int32 offset) noexcept;
 		// A change of a parameter that a MIDI message controls: for the processor, and for the engine's mirror.
 		void mappedChange(vst::Vst::ParamID id, double normalized, vst::int32 offset) noexcept;
@@ -309,6 +323,7 @@ namespace gnubase::pluginhost::vst3
 		plugin::HostContextMenu* m_hostContextMenu = nullptr;
 
 		ComponentHandler m_handler{*this};
+		Editor m_editor;
 		vst::IPtr<vst::Vst::IComponent> m_component;
 		vst::IPtr<vst::Vst::IAudioProcessor> m_processor;
 		vst::IPtr<vst::Vst::IEditController> m_controller;
@@ -316,6 +331,7 @@ namespace gnubase::pluginhost::vst3
 		vst::IPtr<vst::Vst::IConnectionPoint> m_controllerConnection;
 		vst::IPtr<vst::Vst::IUnitInfo> m_units;
 		vst::IPtr<vst::Vst::IMidiMapping> m_midiMapping;
+		vst::IPtr<vst::Vst::IMidiMapping2> m_midiMapping2; // replaces m_midiMapping where the controller has it
 		vst::IPtr<vst::Vst::IKeyswitchController> m_keySwitches;
 		vst::IPtr<vst::Vst::ChannelContext::IInfoListener> m_infoListener;
 		bool m_separateController = false;
@@ -332,6 +348,8 @@ namespace gnubase::pluginhost::vst3
 		std::vector<std::pair<vst::Vst::ParamID, size_t>> m_paramIndex; // sorted by id
 		// For each event input bus, channel and controller (vst::Vst::kCountCtrlNumber): the mapped parameter.
 		std::vector<vst::Vst::ParamID> m_midiMap;
+		// The parameters of MIDI 2.0's registered and assignable controllers, sorted by midi2Key.
+		std::vector<std::pair<uint64_t, vst::Vst::ParamID>> m_midi2Map;
 		// For each event input bus and channel: the program change parameter of the unit that plays it, or kNoParamId.
 		std::vector<vst::Vst::ParamID> m_programMap;
 		// Changes the plugin reported while active, applied when it is deactivated for the restart it asked for.

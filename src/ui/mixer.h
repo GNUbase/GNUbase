@@ -64,16 +64,22 @@ namespace gnubase::ui
 	bool anyChannelHas(const engine::Json& project, const std::string& state);
 
 	// Whether the audio of channel from reaches channel to through outputs, sends and the tracks that record a channel
-	// (engine::routingLoops): a channel can't play into one whose audio comes back to it. The mixer's send destination
-	// and input lists and the inspector's output and input lists leave such channels out.
+	// or plugins' side-chain inputs (engine::routingLoops): a channel can't play into one whose audio comes back to it.
+	// The mixer's send destination and input lists and the inspector's output and input lists leave such channels out.
 	bool routesTo(const engine::Json& project, uint64_t from, uint64_t to);
 
 	// Where the channel of a track of the type can play: output busses, group and effect channels whose audio doesn't
 	// come back to it (routesTo), or for MIDI tracks the instrument channels, as in the add track dialog; and where an
 	// audio track records from: the input busses, and the output busses and group and effect channels whose audio
-	// doesn't come back to it. The inspector's and the mixer's routing lists (reference manual pp. 471-473).
+	// doesn't come back to it. The inspector's and the mixer's routing lists (reference manual pp. 471-473). An audio
+	// channel can also play into side-chain inputs (sideChainChoices).
 	widgets::Options outputChoices(const engine::Json& project, const std::string& type, uint64_t channel);
 	widgets::Options inputChoices(const engine::Json& project, uint64_t channel);
+
+	// Adds the plugins whose side-chain input an audio channel can play or send into (#74, reference manual pp. 559,
+	// 997), by their slot's id or their hosted instrument's channel's: those with side-chaining on, which have a source
+	// or a route already, on channels whose audio doesn't come back to it.
+	void addSideChainChoices(widgets::Options& choices, const engine::Json& project, uint64_t channel);
 
 	// The MIDI output ports of a midi.ports answer, as a chooser of them lists them (the inspector's Output
 	// routing, the drum sound list's and the Drum Map Setup's Output): each visible, present output port with its
@@ -278,6 +284,11 @@ namespace gnubase::ui
 		void showStates();
 		void buildStrips(const std::vector<const MixerChannel*>& strips);
 		void updateStrip(Rml::Element& strip, const MixerChannel& channel);
+		// A strip's fader and one of its toggles, as the automation plays them if it does.
+		void showFader(Rml::Element& strip, const MixerChannel& channel);
+		void showButton(Rml::Element& strip, uint64_t channel, const engine::Json& json, const std::string& control);
+		// The controls that the last automation.values moved.
+		void showPlaying();
 		void requestHardwarePorts();
 		void showHardwareRouting(Rml::Element& strip, const engine::Json& bus);
 		void changeHardwareRoute(Rml::Element& control, const Rml::Event& event);

@@ -1,10 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Exporting audio mixdowns (#115, docs/features/mixdown.md): mixdown.export and mixdown.quickExport.
+#include "engine/audio/mixdown.h"
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/resampler.h"
 #include "engine/document/channelformat.h"
 #include "engine/document/document.h"
 #include "engine/engine.h"
+#include "engine/processors/generators.h"
+#include "engine/processors/sampler.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
@@ -14,14 +17,18 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <future>
 #include <iterator>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -138,7 +145,7 @@ namespace
 		}
 
 		// Distinct, non-cancelling audio per speaker, routed without format conversion.
-		std::pair<ObjectId, ObjectId> addFormatTrack(const std::string& format)
+		std::pair<ObjectId, ObjectId> addFormatTrack(const std::string& format, float step = 1.0F / 1024.0F)
 		{
 			const ChannelFormat arrangement = formatFromName(format).value_or(ChannelFormat::None);
 			REQUIRE(arrangement != ChannelFormat::None);
@@ -147,7 +154,8 @@ namespace
 			audio.channels = channels;
 			for (int frame = 0; frame < 6000; ++frame)
 				for (int c = 0; c < channels; ++c)
-					audio.samples.push_back(static_cast<float>((frame % 127) + c + 1) / 1024.0F);
+					audio.samples.push_back(
+						(static_cast<float>(frame % 127) / 1024.0F) + (static_cast<float>(c + 1) * step));
 			const fs::path file = media.path() / "speakers.wav";
 			gnubase::test::writeWav(file, audio);
 			const Json mediaId = run(client, "media.add", {{"path", file.u8string()}}).at("media").at("id");
@@ -502,6 +510,26 @@ TEST_CASE("a mixdown refuses what it can't export and leaves no files", "[integr
 		reject(project.client, "mixdown.quickExport", {{"path", (project.folder.path() / "new" / "q.wav").u8string()}}),
 		ContainsSubstring("sample rate"));
 	CHECK(fs::directory_iterator(project.folder.path()) == fs::directory_iterator());
+}
+
+TEST_CASE("an export has the bus fader's gain from its first frame (#2950)", "[integration]")
+{
+	Session project;
+	project.addTrack("Ramp", 0);
+	const Json range = {{"start", 3000}, {"end", 5000}, {"sampleFormat", "float32"}};
+	const std::vector<float> unity = readFile(project.exportedFile(range)).samples;
+	REQUIRE(peakOf(unity) > 0.5f);
+	const Json busses = run(project.client, "project.get").at("busses");
+	const auto main =
+		std::find_if(busses.begin(), busses.end(), [](const Json& bus) { return bus.at("mainMix") == true; });
+	REQUIRE(main != busses.end());
+	const double volume = GENERATE(-12.0, 6.0);
+	INFO("the main mix's fader at " << volume << " dB");
+	run(project.client, "bus.set", {{"bus", main->at("id")}, {"volume", volume}});
+	std::vector<float> expected = unity;
+	for (float& sample : expected)
+		sample *= static_cast<float>(std::pow(10.0, volume / 20.0));
+	CHECK(firstDifference(readFile(project.exportedFile(range)).samples, expected) == -1);
 }
 
 TEST_CASE("a quick export writes the main mix of every event", "[integration]")
@@ -1056,6 +1084,107 @@ TEST_CASE("mixdown FLAC compression changes encoded size without changing audio"
 	CHECK(firstDifference(readFile(fast).samples, readFile(small).samples) == -1);
 }
 
+TEST_CASE("a mixdown is written as MP3 or Ogg Vorbis with the sound of the WAV file (#2412)", "[integration]")
+{
+	Session project;
+	project.addTrack("Ramp", 0);
+	const Json range = {{"start", 0}, {"end", 6000}};
+	Json parameters = range;
+	parameters["sampleFormat"] = "float32";
+	const Read reference = readFile(project.exportedFile(parameters));
+	for (const auto& [format, expected, extension] :
+		{std::tuple{"mp3", AudioFormat::Mp3, ".mp3"}, {"ogg", AudioFormat::OggVorbis, ".ogg"}})
+	{
+		INFO(format);
+		parameters = range;
+		parameters["format"] = format;
+		parameters["dither"] = true; // ignored, as sampleFormat is
+		parameters["tags"] = {{"title", "Ramp up"}};
+		const std::string path = project.exportedFile(parameters);
+		CHECK_THAT(path, EndsWith(extension));
+		const Read read = readFile(path);
+		CHECK(read.info.format == expected);
+		CHECK(read.info.sampleRate == 48000.0);
+		CHECK(read.info.frames == 6000);
+		REQUIRE(read.samples.size() == reference.samples.size());
+		double error = 0.0;
+		double level = 0.0;
+		for (size_t i = 0; i < read.samples.size(); ++i)
+		{
+			error += std::pow(static_cast<double>(read.samples[i]) - reference.samples[i], 2.0);
+			level += std::pow(static_cast<double>(reference.samples[i]), 2.0);
+		}
+		CHECK(std::sqrt(error / level) < 0.05);
+		std::ifstream file(fs::u8path(path), std::ios::binary);
+		const std::string bytes{std::istreambuf_iterator<char>(file), {}};
+		CHECK_THAT(bytes, ContainsSubstring("Ramp up"));
+	}
+}
+
+TEST_CASE("mixdown MP3 rates, bit rates and channels are checked before anything is written (#2412)", "[integration]")
+{
+	Session project;
+	const auto bus = project.addFormatTrack("5.1").second;
+	const auto parameters = [&](const Json& more)
+	{
+		Json result = {{"format", "mp3"}, {"channels", {bus}}, {"start", 0}, {"end", 6000}, {"name", "mix"},
+			{"channelMode", "leftRight"}, {"folder", (project.folder.path() / "new").u8string()}};
+		result.update(more);
+		return result;
+	};
+	const auto rejected = [&](const Json& more) { return reject(project.client, "mixdown.export", parameters(more)); };
+	CHECK_THAT(rejected({{"channelMode", "interleaved"}}), ContainsSubstring("more than two channels"));
+	CHECK_THAT(rejected({{"sampleRate", 96000}}), ContainsSubstring("sample rate"));
+	CHECK_THAT(rejected({{"mp3BitRate", 144}}), ContainsSubstring("144 kbit/s"));
+	CHECK_THAT(rejected({{"sampleRate", 22050}, {"mp3BitRate", 320}}), ContainsSubstring("320 kbit/s"));
+	CHECK(!fs::exists(project.folder.path() / "new"));
+	Json queued = parameters({{"channelMode", "interleaved"}});
+	CHECK_THAT(
+		reject(project.client, "mixdown.queueAdd", {{"settings", queued}}), ContainsSubstring("at most two channels"));
+
+	// The high-quality mode takes a rate that MP3 has and not the one asked for (reference manual p. 1499).
+	const Json files =
+		run(project.client, "mixdown.export", parameters({{"sampleRate", 96000}, {"mp3HighQuality", true}}))
+			.at("files");
+	CHECK(readFile(files.at(0).at("path").get<std::string>()).info.sampleRate == 48000.0);
+	CHECK(run(project.client, "mixdown.export", parameters({{"channelMode", "split"}})).at("files").size() == 6);
+}
+
+TEST_CASE("the MP3 high-quality mode chooses a rate when MP3 lacks the project's (#2412)", "[integration]")
+{
+	for (const auto& [projectRate, fileRate] : {std::pair{88200.0, 44100.0}, {96000.0, 48000.0}})
+	{
+		INFO(projectRate);
+		Session project;
+		run(project.client, "project.set", {{"sampleRate", projectRate}});
+		run(project.client, "audio.setDevice",
+			{{"sampleRate", projectRate}, {"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+		const Read read =
+			readFile(project.exportedFile({{"format", "mp3"}, {"mp3HighQuality", true}, {"start", 0}, {"end", 6000}}));
+		CHECK(read.info.sampleRate == fileRate);
+		CHECK(read.info.frames == 3000);
+	}
+}
+
+TEST_CASE("mixdown Ogg Vorbis files have the surround channels in Vorbis's order (#2412)", "[integration]")
+{
+	Session project;
+	constexpr float step = 0.1F; // each speaker's level is this much above the one before
+	const auto bus = project.addFormatTrack("5.1", step).second;
+	const Read read = readFile(
+		project.exportedFile({{"format", "ogg"}, {"oggQuality", 8}, {"channels", {bus}}, {"start", 0}, {"end", 6000}}));
+	REQUIRE(read.info.channels == 6);
+	const std::array<int, 6> sources{0, 2, 1, 4, 5, 3}; // L C R Ls Rs LFE in the project's L R C LFE Ls Rs
+	for (size_t channel = 0; channel < sources.size(); ++channel)
+	{
+		INFO(channel);
+		double mean = 0.0;
+		for (size_t frame = 1000; frame < 5000; ++frame)
+			mean += read.samples[(frame * 6) + channel] / 4000.0;
+		CHECK(std::abs(mean - (63.0 / 1024.0) - ((sources.at(channel) + 1) * step)) < step / 4.0);
+	}
+}
+
 TEST_CASE("mixdown format options validate and survive presets saved queues and serial rendering", "[integration]")
 {
 	Session project;
@@ -1064,8 +1193,12 @@ TEST_CASE("mixdown format options validate and survive presets saved queues and 
 		{"channelMode", "interleaved"}, {"waveExtensible", false}, {"rf64", false}};
 	const Json flac = {{"format", "flac"}, {"sampleRate", 48000}, {"sampleFormat", "int24"},
 		{"channelMode", "interleaved"}, {"flacCompression", 8}};
+	const Json mp3 = {{"format", "mp3"}, {"sampleRate", 44100}, {"sampleFormat", "int24"}, {"channelMode", "mono"},
+		{"mp3BitRate", 96}, {"mp3HighQuality", false}, {"tags", {{"title", "Song"}, {"track", "3"}}}};
+	const Json ogg = {{"format", "ogg"}, {"sampleRate", 48000}, {"sampleFormat", "int24"},
+		{"channelMode", "interleaved"}, {"oggQuality", -1}};
 	int index = 0;
-	for (const Json& format : {wave, flac})
+	for (const Json& format : {wave, flac, mp3, ogg})
 	{
 		const auto name = "Format " + std::to_string(++index);
 		CHECK(run(project.client, "mixdown.saveFormatPreset", {{"name", name}, {"settings", format}})
@@ -1085,10 +1218,14 @@ TEST_CASE("mixdown format options validate and survive presets saved queues and 
 	const Json job = gnubase::test::waitForJob(project.client, started.at("job").at("id").get<uint64_t>());
 	INFO(job.dump());
 	REQUIRE(job.at("state") == "done");
-	CHECK(job.at("result").at("entries").size() == 2);
+	CHECK(job.at("result").at("entries").size() == 4);
 	for (const Json& bad : {Json{{"format", "aiff"}, {"rf64", false}},
 			 Json{{"format", "flac"}, {"waveExtensible", false}}, Json{{"format", "wav"}, {"flacCompression", 5}},
-			 Json{{"format", "flac"}, {"flacCompression", -1}}, Json{{"format", "flac"}, {"flacCompression", 9}}})
+			 Json{{"format", "flac"}, {"flacCompression", -1}}, Json{{"format", "flac"}, {"flacCompression", 9}},
+			 Json{{"format", "ogg"}, {"mp3BitRate", 128}}, Json{{"format", "wav"}, {"mp3HighQuality", true}},
+			 Json{{"format", "mp3"}, {"mp3BitRate", 100}}, Json{{"format", "mp3"}, {"oggQuality", 3}},
+			 Json{{"format", "ogg"}, {"oggQuality", 11}}, Json{{"format", "flac"}, {"tags", {{"title", "Song"}}}},
+			 Json{{"format", "mp3"}, {"tags", {{"composer", "Me"}}}}})
 	{
 		Json settings = wave;
 		settings.erase("waveExtensible");
@@ -1307,6 +1444,304 @@ TEST_CASE("cancelling a real-time mixdown stops it at once and removes its files
 	const Json job = gnubase::test::waitForJob(project.client, id);
 	CHECK(job.at("state") == "cancelled");
 	CHECK(fs::directory_iterator(project.folder.path()) == fs::directory_iterator());
+}
+
+namespace
+{
+	// Tails into a range (reference manual p. 1490, #2860): the track plays frames 1000 to 5800, and the default delay
+	// repeats that 24000 frames later, so the range hears nothing but the first echo, from its middle on.
+	constexpr int64_t g_tailStart = 26001;
+	constexpr int64_t g_tailEnd = 28500;
+
+	void insertDelay(Session& project, ObjectId channel)
+	{
+		const Json slot = run(project.client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:delay"}})
+							  .at("slot")
+							  .at("id");
+		gnubase::test::waitForPlugin(project.client, slot);
+	}
+
+	std::vector<float> stereoSlice(const std::vector<float>& samples, int64_t start, int64_t end)
+	{
+		REQUIRE(static_cast<int64_t>(samples.size()) >= end * 2);
+		return {samples.begin() + (start * 2), samples.begin() + (end * 2)};
+	}
+
+	// The range of an export of the whole project from its start, which skips the path's latency as well.
+	std::vector<float> rangeOfWhole(Session& project, int64_t start, int64_t end)
+	{
+		const std::string whole =
+			project.exportedFile({{"name", "whole"}, {"start", 0}, {"end", end}, {"sampleFormat", "float32"}});
+		return stereoSlice(readFile(whole).samples, start, end);
+	}
+}
+
+TEST_CASE("a mixdown has the tail of an event before its range, as playback does (#2860)", "[integration]")
+{
+	Session project;
+	const ObjectId channel = project.addTrack("Ramp", 1000, 4800);
+	const std::string through = GENERATE("insert", "send");
+	CAPTURE(through);
+	if (through == "insert")
+	{
+		insertDelay(project, channel);
+	}
+	else
+	{
+		const ObjectId effect =
+			run(project.client, "track.add", {{"type", "effect"}}).at("channel").at("id").get<ObjectId>();
+		run(project.client, "channel.set",
+			{{"channel", channel},
+				{"sends", Json::array({{{"send", 1}, {"destination", effect}, {"on", true}, {"level", 0.0}}})}});
+		insertDelay(project, effect);
+	}
+	// The channel strip and the master hold sound of their own: filters ring and compressors release.
+	const Json strip = {{"eq", {{"bands", {{{"band", 2}, {"on", true}, {"gain", 6.0}}}}}},
+		{"strip", {{"compressor", {{"on", true}, {"threshold", -24.0}}}}}};
+	Json settings = strip;
+	settings["channel"] = channel;
+	run(project.client, "channel.set", settings);
+	settings = strip;
+	const Json state = run(project.client, "project.get");
+	for (const Json& bus : state.at("busses"))
+		if (bus.at("mainMix") == true)
+			settings["bus"] = bus.at("id");
+	run(project.client, "bus.set", settings);
+	const std::vector<float> playback = stereoSlice(rendered(project, 0, g_tailEnd), g_tailStart, g_tailEnd);
+	REQUIRE(peakOf(playback) > 0.01F);
+
+	Json range = {{"sampleFormat", "float32"}};
+	if (GENERATE(true, false))
+		range.update({{"start", g_tailStart}, {"end", g_tailEnd}});
+	else
+		run(project.client, "transport.set", {{"left", g_tailStart}, {"right", g_tailEnd}});
+	const Json file = project.exportMixdown(range).at("files").at(0);
+	// Nothing of what is rendered before the range gets into the file.
+	CHECK(file.at("frames") == g_tailEnd - g_tailStart);
+	CHECK(firstDifference(readFile(file.at("path").get<std::string>()).samples, playback) == -1);
+}
+
+TEST_CASE("a mixdown has the release and the held notes from before its range (#2860)", "[integration]")
+{
+	Session project;
+	const Json added = run(project.client, "track.add",
+		{{"type", "instrument"}, {"timeBase", "linear"}, {"instrument", "testSynth"}, {"name", "Synth"}});
+	const Json part = run(
+		project.client, "midiPart.add", {{"track", added.at("track").at("id")}, {"position", 0}, {"length", 96000}});
+	// In samples at 120 bpm: a note from 0 to 12000, and one from 24000 to 48000.
+	run(project.client, "note.add",
+		{{"part", part.at("part").at("id")},
+			{"notes",
+				{{{"position", 0}, {"length", 860160}, {"pitch", 60}, {"velocity", 0.8}},
+					{{"position", 1720320}, {"length", 1720320}, {"pitch", 64}, {"velocity", 0.8}}}}});
+	const auto [start, end] = GENERATE(std::pair<int64_t, int64_t>{12100, 14000}, // in the first one's release
+		std::pair<int64_t, int64_t>{30000, 33000});                               // while the second one sounds
+	CAPTURE(start);
+	const std::vector<float> expected = rangeOfWhole(project, start, end);
+	REQUIRE(peakOf(expected) > 0.01F);
+	const std::string range = project.exportedFile({{"start", start}, {"end", end}, {"sampleFormat", "float32"}});
+	CHECK(firstDifference(readFile(range).samples, expected) == -1);
+}
+
+TEST_CASE("a mixdown's tails from before its range line up behind a path's latency (#2860)", "[integration]")
+{
+	Session project;
+	const ObjectId delayed = project.addTrack("Delayed", 1000, 4800);
+	const ObjectId other = project.addTrack("Other", 27000, 4800);
+	insertDelay(project, delayed);
+	const Json limiter = run(project.client, "plugin.insert", {{"channel", delayed}, {"plugin", "builtin:limiter"}});
+	gnubase::test::waitForPlugin(project.client, limiter.at("slot").at("id"));
+	const std::vector<float> expected = rangeOfWhole(project, g_tailStart, g_tailEnd);
+	REQUIRE(peakOf(expected) > 0.01F);
+	const Json range = {{"start", g_tailStart}, {"end", g_tailEnd}, {"sampleFormat", "float32"}};
+	CHECK(firstDifference(readFile(project.exportedFile(range)).samples, expected) == -1);
+
+	// Several channels, a file per speaker: each has its own tail and latency.
+	Json split = range;
+	split.update({{"channels", {delayed, other}}, {"channelMode", "split"}, {"tail", 0.5}});
+	Json whole = split;
+	whole.update({{"start", 0}, {"name", "whole"}});
+	const Json files = project.exportMixdown(split).at("files");
+	const Json wholes = project.exportMixdown(whole).at("files");
+	REQUIRE(files.size() == 4);
+	REQUIRE(wholes.size() == 4);
+	for (size_t i = 0; i < files.size(); ++i)
+	{
+		CAPTURE(i);
+		const std::vector<float> all = readFile(wholes[i].at("path").get<std::string>()).samples;
+		REQUIRE(static_cast<int64_t>(all.size()) > g_tailStart);
+		const std::vector<float> samples = readFile(files[i].at("path").get<std::string>()).samples;
+		CHECK(peakOf(samples) > 0.01F);
+		CHECK(firstDifference(samples, {all.begin() + g_tailStart, all.end()}) == -1);
+	}
+}
+
+TEST_CASE("a muted event before a mixdown's range leaves no tail in it (#2860)", "[integration]")
+{
+	Session project;
+	insertDelay(project, project.addTrack("Ramp", 1000, 4800));
+	const Json event = run(project.client, "project.get").at("audioEvents").at(0).at("id");
+	run(project.client, "event.set", {{"events", {event}}, {"mute", true}});
+	const Json range = {{"start", g_tailStart}, {"end", g_tailEnd}, {"sampleFormat", "float32"}};
+	CHECK(peakOf(readFile(project.exportedFile(range)).samples) == 0.0F);
+	run(project.client, "event.set", {{"events", {event}}, {"mute", false}});
+	CHECK(peakOf(readFile(project.exportedFile(range)).samples) > 0.01F);
+}
+
+TEST_CASE("a mixdown has the tail of a sound that no event makes (#2860)", "[integration]")
+{
+	Session project;
+	const Json added = run(
+		project.client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}, {"name", "Noise"}});
+	const auto channel = added.at("channel").at("id").get<ObjectId>();
+	const Json noise =
+		run(project.client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:noise"}}).at("slot").at("id");
+	gnubase::test::waitForPlugin(project.client, noise);
+	insertDelay(project, channel);
+	// The noise ends at frame 24500, before the range, so that only its echo, 24000 frames later, is in the range.
+	const Json target = {
+		{"type", "plugin"}, {"slot", noise}, {"parameter", static_cast<uint32_t>(processors::Noise::Level)}};
+	const Json lane =
+		run(project.client, "automationLane.add", {{"track", added.at("track").at("id")}, {"target", target}})
+			.at("lane")
+			.at("id");
+	const Json points = {{{"position", 0}, {"value", 0.5}, {"shape", "step"}},
+		{{"position", 1756160}, {"value", 0.0}, {"shape", "step"}}};
+	run(project.client, "automationPoint.add", {{"lane", lane}, {"points", points}});
+	const std::vector<float> expected = rangeOfWhole(project, g_tailStart, g_tailEnd);
+	REQUIRE(peakOf(expected) > 0.01F);
+	const Json range = {{"start", g_tailStart}, {"end", g_tailEnd}, {"sampleFormat", "float32"}};
+	CHECK(firstDifference(readFile(project.exportedFile(range)).samples, expected) == -1);
+}
+
+TEST_CASE("a mixdown has a sampler's free-running LFO where playback from 0 has it (#2860)", "[integration]")
+{
+	Session project;
+	const Json created = run(project.client, "sampler.create");
+	const Json track = created.at("track").at("id");
+	run(project.client, "sampler.load", {{"track", track}, {"clip", project.clip}});
+	// LFO 1 moves the volume at 1 Hz and no note retriggers it: its phase tells when the render began.
+	const auto set = [&](uint32_t parameter, double value)
+	{
+		run(project.client, "parameter.set",
+			{{"channel", created.at("channel").at("id")},
+				{"target", {{"type", "instrument"}, {"parameter", parameter}}}, {"value", value}});
+	};
+	set(processors::Sampler::VolumeLfo, 1.0);
+	set(processors::Sampler::VolumeLfoDepth, -12.0);
+	// The first and only note is at frame 12000, a quarter of the LFO's period after the project's start.
+	const Json part =
+		run(project.client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 1720320}}).at("part");
+	const Json note = {{"position", 860160}, {"length", 860160}, {"pitch", 60}, {"velocity", 0.8}};
+	run(project.client, "note.add", {{"part", part.at("id")}, {"notes", {note}}});
+	const std::vector<float> expected = rangeOfWhole(project, 12500, 15000);
+	REQUIRE(peakOf(expected) > 0.01F);
+	const std::string range = project.exportedFile({{"start", 12500}, {"end", 15000}, {"sampleFormat", "float32"}});
+	CHECK(firstDifference(readFile(range).samples, expected) == -1);
+}
+
+TEST_CASE("a real-time mixdown plays what is before its range in real time too (#2860)", "[integration]")
+{
+	Session project;
+	insertDelay(project, project.addTrack("Ramp", 1000, 4800));
+	Json range = {{"name", "offline"}, {"start", g_tailStart}, {"end", g_tailEnd}, {"sampleFormat", "float32"}};
+	const std::vector<float> offline = readFile(project.exportedFile(range)).samples;
+	REQUIRE(peakOf(offline) > 0.01F);
+	range.update({{"name", "realtime"}, {"realTime", true}});
+	const auto begin = std::chrono::steady_clock::now();
+	const std::string realTime = project.exportedFile(range);
+	// From the project's start to the range's end: 0.594 s, of which the range is 0.05 s.
+	CHECK(std::chrono::steady_clock::now() - begin >= std::chrono::milliseconds(585));
+	CHECK(firstDifference(readFile(realTime).samples, offline) == -1);
+}
+
+TEST_CASE("a real-time mixdown paces the last 30 s before its range and what follows (#2860)", "[unit]")
+{
+	const double rate = GENERATE(44100.0, 48000.0);
+	constexpr uint64_t block = 64;
+	const auto frames = [rate](double seconds) { return static_cast<uint64_t>(seconds * rate); };
+	const double blockSeconds = static_cast<double>(block) / rate;
+
+	// A range 70 s into the project: the first 40 s render as fast as they can.
+	const uint64_t lead = frames(70.0);
+	const uint64_t paced = frames(40.0);
+	CHECK(realTimeDue(block, lead, rate) == 0.0);
+	CHECK(realTimeDue(paced - block, lead, rate) == 0.0);
+	CHECK(realTimeDue(paced, lead, rate) == 0.0);
+	CHECK(realTimeDue(paced + block, lead, rate) == blockSeconds);
+	// The range starts 30 s after the switch-over, and goes on in real time.
+	CHECK(realTimeDue(lead, lead, rate) == 30.0);
+	CHECK(realTimeDue(lead + frames(2.0), lead, rate) == 32.0);
+
+	// With 30 s before the range or less, everything is paced from the first block on.
+	for (const uint64_t all : {frames(30.0), frames(10.0), uint64_t{0}})
+	{
+		CAPTURE(all);
+		CHECK(realTimeDue(0, all, rate) == 0.0);
+		CHECK(realTimeDue(block, all, rate) == blockSeconds);
+		CHECK(realTimeDue(all + frames(1.0), all, rate) == static_cast<double>(all + frames(1.0)) / rate);
+	}
+}
+
+TEST_CASE("cancelling a real-time mixdown before it reaches its range leaves no files (#2860)", "[integration]")
+{
+	Session project;
+	project.addTrack("Ramp", 0);
+	const double rate = run(project.client, "project.get").at("sampleRate").get<double>();
+	// 31 s before the range, of which the first renders as fast as it can. A job.progress comes about every 0.39 s of
+	// audio, the first one after the first block: the second is in the fast part, the fourth in the paced one.
+	const auto start = static_cast<int64_t>(rate * 31.0);
+	const bool paced = GENERATE(false, true);
+	CAPTURE(paced);
+	const int stopAt = paced ? 4 : 2;
+
+	struct Hold
+	{
+		std::promise<void> there;
+		std::promise<void> release;
+		std::atomic<int> events{0};
+	};
+	const auto hold = std::make_shared<Hold>();
+	const std::future<void> there = hold->there.get_future();
+	project.engine.setJobProgressHook(
+		[hold, stopAt](uint64_t, const std::string& kind)
+		{
+			if (kind != "mixdown.export" || ++hold->events != stopAt)
+				return;
+			hold->there.set_value();
+			hold->release.get_future().wait_for(std::chrono::minutes(1));
+		});
+	const Result started = project.client.call("mixdown.export",
+		{{"folder", project.folder.path().u8string()}, {"name", "late"}, {"start", start}, {"end", start + 1000},
+			{"realTime", true}});
+	REQUIRE(started.ok());
+	const Json id = started.value.at("job").at("id");
+	REQUIRE(there.wait_for(std::chrono::seconds(30)) == std::future_status::ready);
+	const double progress = run(project.client, "job.get", {{"job", id}}).at("job").at("progress").get<double>();
+	run(project.client, "job.cancel", {{"job", id}});
+	hold->release.set_value();
+	const Json finished = gnubase::test::waitForJob(project.client, id.get<uint64_t>());
+	project.engine.setJobProgressHook({});
+
+	// Rendering is the first 80 % of the job.
+	const double seconds = progress / 0.8 * static_cast<double>(start + 1000) / rate;
+	CHECK(seconds > (paced ? 1.0 : 0.0));
+	CHECK(seconds < (paced ? 31.0 : 1.0));
+	CHECK(finished.at("state") == "cancelled");
+	CHECK(fs::directory_iterator(project.folder.path()) == fs::directory_iterator());
+}
+
+TEST_CASE("a mixdown in arranger mode plays its chain from the range's start (#2860)", "[integration]")
+{
+	// What comes before a position in the chain isn't what is before it on the timeline.
+	Session project;
+	insertDelay(project, project.addTrack("Ramp", 1000, 4800));
+	const Json event = run(project.client, "arranger.add", {{"position", 0}, {"end", 1720320 * 4}}).at("event");
+	run(project.client, "arranger.setChain", {{"addEvents", {event.at("id")}}});
+	const Json range = {{"start", g_tailStart}, {"end", g_tailEnd}, {"sampleFormat", "float32"}};
+	CHECK(peakOf(readFile(project.exportedFile(range)).samples) > 0.01F);
+	run(project.client, "arranger.setMode", {{"mode", true}});
+	CHECK(peakOf(readFile(project.exportedFile(range)).samples) == 0.0F);
 }
 
 TEST_CASE("a mixdown plays direct routing switch lanes with channels and busses left out",

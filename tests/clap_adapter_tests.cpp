@@ -76,6 +76,7 @@ namespace
 								public plugin::HostAudioPorts,
 								public plugin::HostNotePorts,
 								public plugin::HostContextMenu,
+								public plugin::HostMenuPopup,
 								public plugin::HostVoices,
 								public plugin::HostGui,
 								public plugin::HostTimers,
@@ -90,6 +91,8 @@ namespace
 		{
 			if (!offerHostContextMenu && id == plugin::HostContextMenu::extensionId())
 				return nullptr;
+			if (offerMenuPopup && id == plugin::HostMenuPopup::extensionId())
+				return static_cast<plugin::HostMenuPopup*>(this);
 			return plugin::provide<plugin::HostParams, plugin::HostLatency, plugin::HostTail, plugin::HostState,
 				plugin::HostAudioPorts, plugin::HostNotePorts, plugin::HostVoices, plugin::HostContextMenu,
 				plugin::HostGui, plugin::HostTimers, plugin::HostFileDescriptors, plugin::HostTrackInfo>(this, id);
@@ -164,6 +167,15 @@ namespace
 			lastPopupY = y;
 			return allowContextPopup;
 		}
+		uint32_t popUpHostMenu(
+			uint32_t param, const std::vector<plugin::MenuItem>& items, int32_t x, int32_t y) override
+		{
+			menuPopupItems = items;
+			lastPopupParam = param;
+			lastPopupX = x;
+			lastPopupY = y;
+			return allowContextPopup ? ++menuPopups : 0;
+		}
 		uint32_t registerTimer(uint32_t periodMs) override
 		{
 			timerPeriod = periodMs;
@@ -219,6 +231,9 @@ namespace
 		std::atomic<bool> guiClosedDestroyed{false};
 		std::atomic<bool> allowGuiRequests{true};
 		std::atomic<bool> offerHostContextMenu{true};
+		bool offerMenuPopup = false;
+		uint32_t menuPopups = 0;
+		std::vector<plugin::MenuItem> menuPopupItems;
 		std::atomic<bool> populateHostMenu{true};
 		mutable std::atomic<bool> allowContextPopup{true};
 		mutable std::atomic<int> contextCanPopups{0};
@@ -629,6 +644,7 @@ namespace
 			uint32_t lastFdFlags = 0;
 			// Context menus.
 			bool contextMenuPopulateFails = false;
+			std::vector<ClapMenuItem> contextMenuItems; // a parameter's entries, instead of the usual one
 			bool contextMenuTargetNull = true;
 			uint32_t contextMenuTargetKind = 0;
 			uint32_t contextMenuTargetId = 0;
@@ -833,6 +849,20 @@ namespace
 				return false;
 			if (target != nullptr && target->kind == CLAP_CONTEXT_MENU_TARGET_KIND_PARAM)
 			{
+				for (const ClapMenuItem& item : g_record.contextMenuItems)
+				{
+					const clap_context_menu_entry_t entry{item.label.c_str(), item.enabled, item.action};
+					const clap_context_menu_submenu_t submenu{item.label.c_str(), item.enabled};
+					const void* data = nullptr;
+					if (item.kind == CLAP_CONTEXT_MENU_ITEM_ENTRY)
+						data = &entry;
+					else if (item.kind == CLAP_CONTEXT_MENU_ITEM_BEGIN_SUBMENU)
+						data = &submenu;
+					if (!builder->add_item(builder, item.kind, data))
+						return false;
+				}
+				if (!g_record.contextMenuItems.empty())
+					return true;
 				const clap_context_menu_check_entry_t check{"Param Checked", true, false, 14};
 				return builder->add_item(builder, CLAP_CONTEXT_MENU_ITEM_CHECK_ENTRY, &check);
 			}
@@ -921,6 +951,17 @@ namespace
 			}
 			items.push_back(std::move(item));
 			return true;
+		}
+
+		// Has the host show its menu for a parameter, or with CLAP_INVALID_ID for the plugin. Without the record's
+		// lock: the host asks for the plugin's entries.
+		bool popUpHostMenu(clap_id id)
+		{
+			const auto* menu = hostExtension<clap_host_context_menu_t>(CLAP_EXT_CONTEXT_MENU);
+			clap_context_menu_target_t param{};
+			param.kind = CLAP_CONTEXT_MENU_TARGET_KIND_PARAM;
+			param.id = id;
+			return menu != nullptr && menu->popup(g_host, id == CLAP_INVALID_ID ? nullptr : &param, 0, 5, 6);
 		}
 
 		void askHostContextMenu()
@@ -2060,16 +2101,17 @@ TEST_CASE("a CLAP plugin's editor passes the adapter and its requests reach the 
 	auto* gui = plugin::extension<plugin::Gui>(*plugin);
 	REQUIRE(gui != nullptr);
 
-	// The adapter supports floating editors only; embedded parenting waits for the editor window design of #69.
+	// Embedded editors need a frame window of the host process, which it has on Windows only so far (#69).
 	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, true));
 	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Wayland, true));
 	CHECK(!gui->guiIsApiSupported(plugin::WindowApi::Wayland, false));
-	CHECK(!gui->guiIsApiSupported(plugin::WindowApi::Win32, false));
+	CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, false));
+	CHECK(!gui->guiIsApiSupported(plugin::WindowApi::X11, false));
 	uint32_t width = 0;
 	uint32_t height = 0;
 	CHECK(!gui->guiSize(width, height));
 	CHECK(!gui->guiCanResize());
-	CHECK(!gui->guiCreate(plugin::WindowApi::Win32, false));
+	CHECK(!gui->guiCreate(plugin::WindowApi::X11, false));
 	{
 		const std::scoped_lock lock(recorder::g_record.mutex);
 		CHECK(!recorder::g_record.guiCreated);
@@ -2133,6 +2175,36 @@ TEST_CASE("a CLAP plugin's editor passes the adapter and its requests reach the 
 	CHECK(!gui->guiShow());
 	CHECK(!gui->guiCanResize());
 
+	// An embedded editor gets a parent and takes the host's sizes, but no owner window and no title.
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		recorder::g_record.guiTitle.clear();
+	}
+	REQUIRE(gui->guiCreate(plugin::WindowApi::Win32, false));
+	CHECK(!gui->guiSetTransient({plugin::WindowApi::Win32, 0x1234, {}}));
+	CHECK(!gui->guiSetParent({plugin::WindowApi::Win32, 0, {}}));
+	CHECK(gui->guiSetParent({plugin::WindowApi::Win32, 0x1234, {}}));
+	CHECK(gui->guiCanResize());
+	width = 101;
+	height = 37;
+	CHECK(gui->guiAdjustSize(width, height));
+	CHECK(width == 112);
+	CHECK(height == 48);
+	CHECK(gui->guiSetSize(width, height));
+	CHECK(!gui->guiSetSize(0, height));
+	REQUIRE(gui->guiSize(width, height));
+	CHECK(width == 112);
+	CHECK(height == 48);
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(!recorder::g_record.guiFloating);
+		CHECK(recorder::g_record.guiSetParentCalls == 1);
+		CHECK(recorder::g_record.guiTitle.empty());
+	}
+	CHECK(gui->guiShow());
+	gui->guiDestroy();
+	CHECK(!gui->guiSetSize(112, 48));
+
 	// An editor still open when the plugin is destroyed is destroyed first.
 	REQUIRE(gui->guiCreate(plugin::WindowApi::Win32, true));
 	plugin = nullptr;
@@ -2187,11 +2259,12 @@ TEST_CASE("a CLAP test plugin's editor passes through a host process in every ho
 		CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, true));
 		CHECK(gui->guiIsApiSupported(plugin::WindowApi::Wayland, true));
 		CHECK(!gui->guiIsApiSupported(plugin::WindowApi::Wayland, false));
-		CHECK(!gui->guiIsApiSupported(plugin::WindowApi::Win32, false));
+		CHECK(gui->guiIsApiSupported(plugin::WindowApi::Win32, false));
+		CHECK(!gui->guiIsApiSupported(plugin::WindowApi::X11, false));
 		uint32_t width = 0;
 		uint32_t height = 0;
 		CHECK(!gui->guiSize(width, height));
-		CHECK(!gui->guiCreate(plugin::WindowApi::Win32, false));
+		CHECK(!gui->guiCreate(plugin::WindowApi::X11, false));
 		REQUIRE(gui->guiCreate(plugin::WindowApi::Win32, true));
 		CHECK(!gui->guiCreate(plugin::WindowApi::Win32, true));
 		REQUIRE(gui->guiSize(width, height));
@@ -2970,6 +3043,159 @@ TEST_CASE("a CLAP plugin's context menu maps its entries and actions", "[integra
 	CHECK(plugin::extension<plugin::ContextMenu>(*plugin) == nullptr);
 }
 
+TEST_CASE("a CLAP plugin's own menu entries go into the host's popup, and the chosen one runs", "[integration]")
+{
+	recorder::g_record.contextMenuPopulateFails = false;
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	host.offerMenuPopup = true;
+	const std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin != nullptr);
+	REQUIRE(plugin->init());
+	auto* menu = plugin::extension<plugin::MenuPopup>(*plugin);
+	REQUIRE(menu != nullptr);
+	const auto performed = []
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		const uint32_t action = recorder::g_record.contextMenuPerformAction;
+		recorder::g_record.contextMenuPerformAction = 0;
+		return action;
+	};
+	performed();
+
+	REQUIRE(recorder::popUpHostMenu(7));
+	CHECK(host.lastPopupParam == 7);
+	CHECK(host.lastPopupX == 5);
+	CHECK(host.lastPopupY == 6);
+	REQUIRE(host.menuPopupItems.size() == 1);
+	CHECK(host.menuPopupItems[0].label == "Param Checked");
+	CHECK(host.menuPopupItems[0].action == 14);
+	menu->hostMenuClosed(host.menuPopups + 1, true, 14); // another popup's id
+	CHECK(performed() == 0);
+	menu->hostMenuClosed(host.menuPopups, true, 14);
+	CHECK(performed() == 14);
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(recorder::g_record.contextMenuPerformParam == 7);
+	}
+	menu->hostMenuClosed(host.menuPopups, true, 14); // closed already
+	CHECK(performed() == 0);
+	REQUIRE(recorder::popUpHostMenu(7));
+	menu->hostMenuClosed(host.menuPopups, false, 0);
+	CHECK(performed() == 0);
+	host.allowContextPopup = false;
+	CHECK(!recorder::popUpHostMenu(7));
+	host.allowContextPopup = true;
+
+	// A plugin without entries of its own gets the host's menu alone.
+	CHECK(host.contextPopups == 0);
+	recorder::g_record.contextMenuPopulateFails = true;
+	CHECK(recorder::popUpHostMenu(CLAP_INVALID_ID));
+	recorder::g_record.contextMenuPopulateFails = false;
+	CHECK(host.contextPopups == 1);
+	CHECK(host.lastPopupParam == plugin::g_noParam);
+
+	// The host's menu alone replaces a popup with entries, but not when the host refuses it.
+	for (const bool shown : {false, true})
+	{
+		REQUIRE(recorder::popUpHostMenu(7));
+		recorder::g_record.contextMenuPopulateFails = true;
+		host.allowContextPopup = shown;
+		CHECK(recorder::popUpHostMenu(CLAP_INVALID_ID) == shown);
+		host.allowContextPopup = true;
+		recorder::g_record.contextMenuPopulateFails = false;
+		menu->hostMenuClosed(host.menuPopups, true, 14);
+		CHECK(performed() == (shown ? 0U : 14U));
+	}
+
+	// Closing the editor drops the popup: a later choice is ignored.
+	auto* gui = plugin::extension<plugin::Gui>(*plugin);
+	REQUIRE(gui != nullptr);
+	REQUIRE(gui->guiCreate(plugin::WindowApi::X11, true));
+	REQUIRE(recorder::popUpHostMenu(7));
+	gui->guiDestroy();
+	menu->hostMenuClosed(host.menuPopups, true, 14);
+	CHECK(performed() == 0);
+}
+
+TEST_CASE("a CLAP plugin's menu entries are balanced, limited and valid UTF-8 in the host's popup", "[integration]")
+{
+	recorder::g_record.contextMenuPopulateFails = false;
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	host.offerMenuPopup = true;
+	const std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin != nullptr);
+	REQUIRE(plugin->init());
+	using Kind = plugin::MenuItem::Kind;
+	constexpr uint32_t entry = CLAP_CONTEXT_MENU_ITEM_ENTRY;
+	constexpr uint32_t begin = CLAP_CONTEXT_MENU_ITEM_BEGIN_SUBMENU;
+	constexpr uint32_t end = CLAP_CONTEXT_MENU_ITEM_END_SUBMENU;
+	// The items the host is asked to show for these of the plugin.
+	const auto popUp = [&host](std::vector<recorder::ClapMenuItem> items)
+	{
+		{
+			const std::scoped_lock lock(recorder::g_record.mutex);
+			recorder::g_record.contextMenuItems = std::move(items);
+		}
+		const bool shown = recorder::popUpHostMenu(7);
+		{
+			const std::scoped_lock lock(recorder::g_record.mutex);
+			recorder::g_record.contextMenuItems.clear();
+		}
+		REQUIRE(shown);
+		return host.menuPopupItems;
+	};
+
+	SECTION("an end without a start is left out, and an open group is closed")
+	{
+		const auto items = popUp({{end, ""}, {begin, "Outer"}, {begin, "Inner"}, {entry, "Entry", true, false, 5}});
+		REQUIRE(items.size() == 5);
+		CHECK(items[0].kind == Kind::BeginSubmenu);
+		CHECK(items[0].label == "Outer");
+		CHECK(items[1].kind == Kind::BeginSubmenu);
+		CHECK(items[2].kind == Kind::Entry);
+		CHECK(items[2].action == 5);
+		CHECK(items[3].kind == Kind::EndSubmenu);
+		CHECK(items[4].kind == Kind::EndSubmenu);
+	}
+
+	SECTION("nothing but an end leaves the host's menu alone")
+	{
+		popUp({{end, ""}});
+		CHECK(host.menuPopups == 0);
+		CHECK(host.contextPopups == 1);
+	}
+
+	SECTION("the entries beyond the limit are left out, with room for the open groups' ends")
+	{
+		std::vector<recorder::ClapMenuItem> many(1022, {entry, "Entry", true, false, 1});
+		many.insert(many.begin(), {begin, "Group"});
+		many.push_back({begin, "No room for its end"});
+		many.push_back({entry, "Inside it"});
+		many.push_back({end, ""});
+		const auto items = popUp(many);
+		REQUIRE(items.size() == 1024);
+		CHECK(items[0].kind == Kind::BeginSubmenu);
+		CHECK(items[1022].kind == Kind::Entry);
+		CHECK(items[1023].kind == Kind::EndSubmenu);
+	}
+
+	SECTION("labels are cut at a character, and invalid bytes replaced")
+	{
+		const auto items = popUp({{entry, std::string(1023, 'a') + "\xc3\xa4"}, {entry, std::string(5000, 'b')},
+			{begin, "\xc3\xa4 \xe2\x82\xac \xf0\x9f\x98\x80"}, {entry, "a\xc3"}, {entry, "\xa4 \xff"},
+			{entry, "\xc0\xaf \xed\xa0\x80 \xf4\x90\x80\x80"}});
+		REQUIRE(items.size() == 7);
+		CHECK(items[0].label == std::string(1023, 'a'));
+		CHECK(items[1].label == std::string(1024, 'b'));
+		CHECK(items[2].label == "\xc3\xa4 \xe2\x82\xac \xf0\x9f\x98\x80");
+		CHECK(items[3].label == "a?");
+		CHECK(items[4].label == "? ?");
+		CHECK(items[5].label == "?? ??? ????"); // overlong, a surrogate, and beyond Unicode
+	}
+}
+
 TEST_CASE("a CLAP plugin's host context menu callbacks reach the host's HostContextMenu", "[integration]")
 {
 	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
@@ -2977,6 +3203,7 @@ TEST_CASE("a CLAP plugin's host context menu callbacks reach the host's HostCont
 	std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
 	REQUIRE(plugin != nullptr);
 	REQUIRE(plugin->init());
+	CHECK(plugin::extension<plugin::MenuPopup>(*plugin) == nullptr); // this host offers no popup for its entries
 	recorder::askHostContextMenu();
 	{
 		const std::scoped_lock lock(recorder::g_record.mutex);

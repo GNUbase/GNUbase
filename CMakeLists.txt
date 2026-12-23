@@ -24,7 +24,7 @@ set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
 option(GNUBASE_WARNINGS_AS_ERRORS "Treat compiler warnings in GNUbase code as errors" ON)
 set(GNUBASE_SANITIZERS "" CACHE STRING "Sanitizers for GNUbase code (GCC/Clang), e.g. address,undefined or thread")
 option(GNUBASE_CLANG_TIDY "Run clang-tidy on GNUbase code while compiling" OFF)
-# CI keeps clang-tidy's passes here and checks only files whose input changed (tools/clang-tidy-cache.sh, Linux).
+# Keeps clang-tidy's passes and checks only files whose input changed (tools/clang-tidy-cache.sh, Linux).
 set(GNUBASE_CLANG_TIDY_CACHE "" CACHE PATH "Folder for clang-tidy's passes to reuse; empty: check every file")
 # Release builds are optimized across files, as they ship. CI and tools/ci-local.sh turn it off: it makes every link of
 # the tests take minutes. .github/workflows/lto.yml builds and tests with it once a week.
@@ -159,7 +159,8 @@ add_library(vst3-interfaces STATIC
 	${vst3sdk}/pluginterfaces/base/coreiids.cpp
 	${vst3sdk}/pluginterfaces/base/funknown.cpp
 	${vst3sdk}/public.sdk/source/common/commoniids.cpp
-	${vst3sdk}/public.sdk/source/vst/vstinitiids.cpp)
+	${vst3sdk}/public.sdk/source/vst/vstinitiids.cpp
+	src/pluginhost/vst3/runloopids.cpp)
 target_link_libraries(vst3-interfaces PUBLIC vst3-sdk)
 # Linked into plugin modules too: position-independent, and exporting nothing.
 set_target_properties(vst3-interfaces PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden)

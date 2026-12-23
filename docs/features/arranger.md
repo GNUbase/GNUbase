@@ -52,6 +52,10 @@ reference manual pp. 164, 404-413).
   next event directly follows, or the chain's end) counts none. `arranger.goToStep` and `arranger.trigger` while
   playing punch the running passes out at once, where playback was, when the jump applies at once (the jump mode
   none); queued for a jump point with another jump mode, they leave the turn to the audio thread's count.
+- **Offline renders.** `audio.render` follows the chain as playback does. `mixdown.export`, the export queue, freeze,
+  render in place and the project preview render the timeline, and `mixdown.quickExport` the active chain once
+  ([mixdown.md](mixdown.md)). The first four and the quick export have a snapshot of their own; the preview plays on
+  the live transport, which gets no plan meanwhile (`AudioEngine::m_linear`).
 - **Jump mode** (pp. 411-412): `arranger.goToStep` (the chain list, Previous and Next Chain Step, First and Last Repeat)
   and `arranger.trigger` (an event from the events list, by its id or with `number` the Nth in timeline order, which
   then loops until another one is chosen) take over at once while stopped or with the jump mode `none`, through a
@@ -144,11 +148,11 @@ The result lists the new files as `projects` ({file, name, chain}), empty for `d
   the element under the release the event `arrangerdrop` (`ui::g_arrangerDrop`), with the ids, and moves the events
   only if nothing takes it. The arranger editor's list, in a window of its own, takes them too: a release outside
   the project window goes to the lane's `GlobalEventLane::onDropElsewhere`, which `AppUi` hands to the element of the
-  editor's window under the mouse, through the screen as the sample editor's regions go into the project window. A
-  release outside the window hovers no element, so no mouseup comes: an arranger event is RmlUi's drag element
-  (`drag: drag`), whose `dragend` comes wherever the button goes up, and a press on it propagates, as RmlUi starts
-  drags only then; the event display leaves presses on arranger events alone, and the lane stops RmlUi's double
-  click, as it tells a double click itself.
+  editor's window under the mouse, as the sample editor's regions go into the project window
+  ([cross-window-drags.md](cross-window-drags.md)). A release outside the window hovers no element, so no mouseup
+  comes: an arranger event is RmlUi's drag element (`drag: drag`), whose `dragend` comes wherever the button goes up,
+  and a press on it propagates, as RmlUi starts drags only then; the event display leaves presses on arranger events
+  alone, and the lane stops RmlUi's double click, as it tells a double click itself.
 - **Renaming arranger events in a chain list** (p. 405): in the inspector's and the arranger editor's Current Arranger
   Chain list a step's name is a disabled `textdisplay` that Alt and a double click open, and a plain double click
   doesn't; Enter renames the step's event (`arranger.set`), an empty name keeps the old one. The editor doesn't build

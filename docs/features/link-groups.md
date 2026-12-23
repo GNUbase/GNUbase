@@ -54,6 +54,8 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
   take `absolute` and `quickLink` alike (the plugins' parameters and the quick controls): with `absolute` the linked
   channels, and a plugin's parameter in the same slot of theirs, take the value as given; the channels of `quickLink`
   take the change with the channels linked to them, also the pre section's parameters and the combined panner's sides.
+  `channel.set`'s and `parameter.set`'s `from` gives the values that a move counts from in place of the channel's static
+  ones: what the control showed, such as what its automation plays (#2874).
 - **VCA faders** (pp. 515–519). A group with a VCA fader doesn't link the volume, and only the `sends` and the `routing`
   stay on: giving it one turns the other links the group had off and refuses the ones given in the same call, as the
   volume is (p. 458), taking it away turns `volume` back on (p. 518), and `volume` with a VCA fader is refused. The VCA

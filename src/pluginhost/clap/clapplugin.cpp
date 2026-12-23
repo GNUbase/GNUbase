@@ -3,6 +3,7 @@
 
 #include "platform/log.h"
 #include "plugin/remote/protocol.h"
+#include "pluginhost/popupitems.h"
 
 #include <algorithm>
 #include <cctype>
@@ -689,6 +690,7 @@ namespace gnubase::pluginhost::clap
 		m_hostNotePorts = plugin::extension<plugin::HostNotePorts>(m_host);
 		m_hostGui = plugin::extension<plugin::HostGui>(m_host);
 		m_hostContextMenu = plugin::extension<plugin::HostContextMenu>(m_host);
+		m_hostMenuPopup = plugin::extension<plugin::HostMenuPopup>(m_host);
 		m_hostTimers = plugin::extension<plugin::HostTimers>(m_host);
 		m_hostTrackInfo = plugin::extension<plugin::HostTrackInfo>(m_host);
 #ifndef _WIN32
@@ -840,6 +842,7 @@ namespace gnubase::pluginhost::clap
 			(id == plugin::ContextMenu::extensionId() &&
 				(m_contextMenu == nullptr || m_contextMenu->populate == nullptr ||
 					m_contextMenu->perform == nullptr)) ||
+			(id == plugin::MenuPopup::extensionId() && m_hostMenuPopup == nullptr) ||
 			(id == plugin::Gui::extensionId() && m_gui == nullptr) ||
 			(id == plugin::Timers::extensionId() && m_timerSupport == nullptr) ||
 			(id == plugin::FileDescriptors::extensionId() && m_fdSupport == nullptr) ||
@@ -849,8 +852,9 @@ namespace gnubase::pluginhost::clap
 			return nullptr;
 		return plugin::provide<plugin::AudioPorts, plugin::ConfigurableAudioPorts, plugin::AudioPortsActivation,
 			plugin::NotePorts, plugin::Params, plugin::State, plugin::Presets, plugin::Latency, plugin::Tail,
-			plugin::Voices, plugin::Render, plugin::NoteNames, plugin::RemoteControls, plugin::ContextMenu, plugin::Gui,
-			plugin::Timers, plugin::FileDescriptors, plugin::TrackInfoListener>(this, id);
+			plugin::Voices, plugin::Render, plugin::NoteNames, plugin::RemoteControls, plugin::ContextMenu,
+			plugin::MenuPopup, plugin::Gui, plugin::Timers, plugin::FileDescriptors, plugin::TrackInfoListener>(
+			this, id);
 	}
 
 	void ClapPlugin::onMainThread()
@@ -2167,35 +2171,53 @@ namespace gnubase::pluginhost::clap
 		return m_contextMenu->perform(m_plugin, target, action);
 	}
 
+	void ClapPlugin::hostMenuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept
+	{
+		if (popup == 0 || popup != m_popup)
+			return;
+		m_popup = 0;
+		if (chosen)
+			static_cast<void>(performContextMenuAction(m_popupParam, action));
+	}
+
 	// ---- Editors ----
 
+	// Embedded editors need a frame window of the host process, which it has on Windows only so far
+	// (pluginhost/editorframes.h, #69).
 	bool ClapPlugin::guiIsApiSupported(plugin::WindowApi api, bool floating) const
 	{
-		if (m_gui == nullptr || m_gui->is_api_supported == nullptr || !floating)
+		if (m_gui == nullptr || m_gui->is_api_supported == nullptr)
+			return false;
+		if (!floating && api != plugin::WindowApi::Win32)
 			return false;
 		const char* name = clapWindowApi(api);
-		return name != nullptr && m_gui->is_api_supported(m_plugin, name, true);
+		return name != nullptr && m_gui->is_api_supported(m_plugin, name, floating);
 	}
 
 	bool ClapPlugin::guiCreate(plugin::WindowApi api, bool floating)
 	{
-		if (m_gui == nullptr || m_gui->create == nullptr || !floating || m_guiCreated)
+		if (m_gui == nullptr || m_gui->create == nullptr || m_guiCreated)
+			return false;
+		if (!floating && api != plugin::WindowApi::Win32)
 			return false;
 		const char* name = clapWindowApi(api);
 		if (name == nullptr)
 			return false;
-		if (m_gui->is_api_supported != nullptr && !m_gui->is_api_supported(m_plugin, name, true))
+		if (m_gui->is_api_supported != nullptr && !m_gui->is_api_supported(m_plugin, name, floating))
 			return false;
-		if (!m_gui->create(m_plugin, name, true))
+		if (!m_gui->create(m_plugin, name, floating))
 			return false;
 		m_guiCreated = true;
-		if (m_gui->suggest_title != nullptr && !m_descriptor.name.empty())
+		m_guiFloating = floating;
+		// CLAP has the title for floating editors only; the frame of an embedded one has its own.
+		if (floating && m_gui->suggest_title != nullptr && !m_descriptor.name.empty())
 			m_gui->suggest_title(m_plugin, m_descriptor.name.c_str());
 		return true;
 	}
 
 	void ClapPlugin::guiDestroy()
 	{
+		m_popup = 0; // the editor's popup goes with it
 		if (m_gui != nullptr && m_guiCreated && m_gui->destroy != nullptr)
 			m_gui->destroy(m_plugin);
 		m_guiCreated = false;
@@ -2223,31 +2245,36 @@ namespace gnubase::pluginhost::clap
 
 	bool ClapPlugin::guiCanResize() const
 	{
-		// CLAP allows can_resize and get_resize_hints only on embedded editors; the adapter creates floating ones.
-		return false;
+		// CLAP allows can_resize, adjust_size, set_size and set_parent only on embedded editors.
+		return embedded() && m_gui->can_resize != nullptr && m_gui->can_resize(m_plugin);
 	}
 
-	bool ClapPlugin::guiAdjustSize(uint32_t& /*width*/, uint32_t& /*height*/) const
+	bool ClapPlugin::guiAdjustSize(uint32_t& width, uint32_t& height) const
 	{
-		// adjust_size is embedded-only in CLAP, like guiCanResize.
-		return false;
+		uint32_t w = width;
+		uint32_t h = height;
+		if (!embedded() || m_gui->adjust_size == nullptr || !m_gui->adjust_size(m_plugin, &w, &h))
+			return false;
+		width = w;
+		height = h;
+		return true;
 	}
 
-	bool ClapPlugin::guiSetSize(uint32_t /*width*/, uint32_t /*height*/)
+	bool ClapPlugin::guiSetSize(uint32_t width, uint32_t height)
 	{
-		// set_size is embedded-only in CLAP, like guiCanResize.
-		return false;
+		return embedded() && m_gui->set_size != nullptr && m_gui->set_size(m_plugin, width, height);
 	}
 
-	bool ClapPlugin::guiSetParent(const plugin::WindowHandle& /*parent*/)
+	bool ClapPlugin::guiSetParent(const plugin::WindowHandle& parent)
 	{
-		// Embedded editors need the host process's frame window and the editor window design of #69.
-		return false;
+		clap_window_t window{};
+		return embedded() && m_gui->set_parent != nullptr && clapWindow(parent, window) &&
+			m_gui->set_parent(m_plugin, &window);
 	}
 
 	bool ClapPlugin::guiSetTransient(const plugin::WindowHandle& owner)
 	{
-		if (m_gui == nullptr || !m_guiCreated || m_gui->set_transient == nullptr)
+		if (m_gui == nullptr || !m_guiCreated || !m_guiFloating || m_gui->set_transient == nullptr)
 			return false;
 		clap_window_t window{};
 		if (!clapWindow(owner, window))
@@ -2413,7 +2440,30 @@ namespace gnubase::pluginhost::clap
 		uint32_t param = plugin::g_noParam;
 		if (!menuTargetParam(target, param))
 			return false;
-		return m_hostContextMenu->hostContextMenuPopup(param, x, y);
+		try
+		{
+			// The plugin's own entries go with GNUbase's, if it has any and the host can show them.
+			std::vector<plugin::MenuItem> items;
+			if (m_hostMenuPopup != nullptr && populateContextMenu(param, items))
+				items = popupItems(std::move(items));
+			if (m_hostMenuPopup == nullptr || items.empty())
+			{
+				if (!m_hostContextMenu->hostContextMenuPopup(param, x, y))
+					return false;
+				m_popup = 0; // it replaced one with the plugin's entries
+				return true;
+			}
+			const uint32_t popup = m_hostMenuPopup->popUpHostMenu(param, items, x, y);
+			if (popup == 0)
+				return false; // a popup that is still open stays
+			m_popup = popup;
+			m_popupParam = param;
+			return true;
+		}
+		catch (const std::exception&)
+		{
+			return false;
+		}
 	}
 
 	bool ClapPlugin::registerFileDescriptor(int fd, clap_posix_fd_flags_t flags) noexcept

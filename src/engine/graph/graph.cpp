@@ -152,6 +152,17 @@ namespace gnubase::engine::graph
 			if (post)
 				outputNode[i] = postSplitBefore ? -1 : postPrevious;
 		}
+		// Routes a node's audio to the first side-chain input of a plugin on a channel (#74): one in a slot, or the
+		// instrument the channel's first node runs. One that doesn't run, as on a frozen track, takes none.
+		const auto toSideChain = [&](int from, ObjectId plugin, int channel)
+		{
+			const auto slot = slotNodes.find(plugin);
+			if (slot != slotNodes.end())
+				graph.audio.push_back({from, slot->second, 0});
+			else if (const RenderChannel& hosting = snapshot.channels[static_cast<size_t>(channel)];
+				hosting.id == plugin && hosting.instrumentSlot)
+				graph.audio.push_back({from, entry[static_cast<size_t>(channel)], 0});
+		};
 		// A split slot's output: each side to its mono destination's first node, mapped channel to channel, so that
 		// the destination's own inserts, fader and routing take that side. Both sides may go to the same channel.
 		for (const SplitOutput& split : splits)
@@ -213,6 +224,8 @@ namespace gnubase::engine::graph
 				if (outputNode[static_cast<size_t>(channel.inputMix.index)] >= 0)
 					graph.audio.push_back({outputNode[static_cast<size_t>(channel.inputMix.index)], entry[i]});
 				break;
+			case RenderTarget::Kind::SideChain: // only an output's or a send's
+				break;
 			}
 			if (channel.type == TrackType::Midi)
 			{
@@ -227,6 +240,8 @@ namespace gnubase::engine::graph
 				case RenderTarget::Kind::Channel:
 					if (node >= 0)
 						graph.events.push_back({node, entry[static_cast<size_t>(channel.output.index)]});
+					break;
+				case RenderTarget::Kind::SideChain: // only an audio channel's
 					break;
 				}
 			}
@@ -251,6 +266,10 @@ namespace gnubase::engine::graph
 						if (node >= 0)
 							graph.audio.push_back({node, entry[static_cast<size_t>(target.index)]});
 						break;
+					case RenderTarget::Kind::SideChain:
+						if (node >= 0)
+							toSideChain(node, target.plugin, target.index);
+						break;
 					}
 				}
 			}
@@ -262,7 +281,7 @@ namespace gnubase::engine::graph
 			const int from = firstChannel + static_cast<int>(i); // the channel node, after the pre-fader slots
 			const int out = outputNode[i];                       // after the post-fader slots too
 			const ChannelFormat output = pannerOutput(channel.panner);
-			const auto addSend = [&](int destination, int bus, uint32_t identity)
+			const auto addSend = [&](int destination, int bus, uint32_t identity, ObjectId sideChain)
 			{
 				const int node = static_cast<int>(graph.nodes.size());
 				const ChannelFormat target = bus >= 0 ? snapshot.busses[static_cast<size_t>(bus)].format
@@ -271,7 +290,10 @@ namespace gnubase::engine::graph
 					pannerFor(channel.format, target) == Panner::Mono ? ChannelFormat::Stereo : channel.format;
 				graph.nodes.push_back({NodeKind::Send, channel.id, format, nullptr, ChannelFormat::None, identity});
 				graph.events.push_back({from, node});
-				graph.audio.push_back({node, bus >= 0 ? bus : entry[static_cast<size_t>(destination)]});
+				if (sideChain != 0)
+					toSideChain(node, sideChain, destination);
+				else
+					graph.audio.push_back({node, bus >= 0 ? bus : entry[static_cast<size_t>(destination)]});
 			};
 			if (switchesDirectRoutes(channel) && out >= 0)
 				for (const RenderDirectRoute& route : channel.directRoutes)
@@ -281,16 +303,20 @@ namespace gnubase::engine::graph
 						{NodeKind::DirectRoute, channel.id, output == ChannelFormat::None ? channel.format : output,
 							nullptr, ChannelFormat::None, static_cast<uint32_t>(route.slot)});
 					graph.audio.push_back({out, node});
-					graph.audio.push_back({node,
-						route.target.kind == RenderTarget::Kind::Bus ? route.target.index
-																	 : entry[static_cast<size_t>(route.target.index)]});
+					if (route.target.kind == RenderTarget::Kind::SideChain)
+						toSideChain(node, route.target.plugin, route.target.index);
+					else
+						graph.audio.push_back({node,
+							route.target.kind == RenderTarget::Kind::Bus
+								? route.target.index
+								: entry[static_cast<size_t>(route.target.index)]});
 				}
 			for (const RenderSend& send : channel.sends)
-				addSend(send.destination, send.bus, static_cast<uint32_t>(send.number));
+				addSend(send.destination, send.bus, static_cast<uint32_t>(send.number), send.sideChain);
 			for (const FadingSend& send : fadingSends)
 				if (send.channel == static_cast<int>(i))
-					addSend(
-						send.destination, send.bus, static_cast<uint32_t>(g_maxSends) + (send.number * 2) + send.slot);
+					addSend(send.destination, send.bus,
+						static_cast<uint32_t>(g_maxSends) + (send.number * 2) + send.slot, send.sideChain);
 			for (const RenderCueSend& cue : channel.cueSends)
 			{
 				if (cue.destination < 0 || cue.destination >= static_cast<int>(snapshot.busses.size()))
@@ -778,6 +804,7 @@ namespace gnubase::engine::graph
 				for (const SideChainBus& bus : node.sideChains)
 					for (const SideChainSource& source : bus.inputs)
 						latency = std::max(latency, m_nodes[static_cast<size_t>(source.from)].pathLatency);
+				node.inputLatency = latency;
 				node.pathLatency = latency + (node.processor != nullptr ? node.processor->latency() : 0);
 			}
 		};

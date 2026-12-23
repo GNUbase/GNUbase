@@ -2271,6 +2271,55 @@ TEST_CASE("a send's destination list leaves out the channels whose audio would c
 	CHECK(options(guitar.channel) == std::vector<std::string>{"0", id(drums), id(bus), id(reverb), "add"});
 }
 
+TEST_CASE("the mixer's output and send lists offer plugins with side-chaining on", "[ui]")
+{
+	test::UiApp app({1200, 900});
+	app.appUi().showProject();
+	const Added kick = addTrack(app, "audio", "Kick");
+	const Added bass = addTrack(app, "audio", "Bass");
+	const uint64_t slot = app.call("plugin.insert", {{"channel", bass.channel}, {"plugin", "builtin:compressor"}})
+							  .at("slot")
+							  .at("id")
+							  .get<uint64_t>();
+	const Window window = openMixer(app, 1);
+	REQUIRE(app.waitUntil([&] { return strips(app, window).size() == 4; }));
+	const auto select = [&](uint64_t channel, const char* param)
+	{
+		return dynamic_cast<Rml::ElementFormControlSelect*>(
+			findElement(app, window, strip(channel) + " [param=\"" + param + "\"]"));
+	};
+	// The text of the plugin's option in a list, or nothing.
+	const auto offered = [&](uint64_t channel, const char* param) -> std::string
+	{
+		if (Rml::ElementFormControlSelect* list = select(channel, param))
+			for (int option = 0; option < list->GetNumOptions(); ++option)
+				if (list->GetOption(option)->GetAttribute<Rml::String>("value", "") == std::to_string(slot))
+					return list->GetOption(option)->GetInnerRML();
+		return {};
+	};
+	// Not before side-chaining is on: the plugin has a source (reference manual p. 559).
+	REQUIRE(app.waitUntil([&] { return select(kick.channel, "output") != nullptr; }));
+	CHECK(offered(kick.channel, "output").empty());
+	app.call("plugin.set", {{"slot", slot}, {"sideChain", {{{"channel", kick.channel}}}}});
+	REQUIRE(app.waitUntil([&] { return !offered(kick.channel, "output").empty(); }));
+	CHECK(offered(kick.channel, "output").find("Bass / ") == 0);
+	CHECK(offered(kick.channel, "output").find(" Side-Chain") != std::string::npos);
+	CHECK(offered(kick.channel, "sends.1.destination") == offered(kick.channel, "output"));
+	// The plugin's own channel can't play into it.
+	CHECK(offered(bass.channel, "output").empty());
+	CHECK(offered(bass.channel, "sends.1.destination").empty());
+
+	select(kick.channel, "output")->SetValue(std::to_string(slot));
+	REQUIRE(app.waitUntil([&] { return channelJson(app, kick.channel).at("output") == slot; }));
+	select(kick.channel, "sends.1.destination")->SetValue(std::to_string(slot));
+	REQUIRE(app.waitUntil([&] { return channelJson(app, kick.channel).at("sends").at(0).at("destination") == slot; }));
+	// A route keeps the plugin in the lists without a source.
+	app.call("plugin.set", {{"slot", slot}, {"sideChain", nullptr}});
+	app.call("channel.set", {{"channel", kick.channel}, {"output", 0}});
+	REQUIRE(app.waitUntil([&] { return select(kick.channel, "output")->GetValue() == "0"; }));
+	CHECK(!offered(kick.channel, "output").empty());
+}
+
 TEST_CASE("the mixer's Routing section picks a channel's input and output bus", "[ui]")
 {
 	test::UiApp app({1200, 900});

@@ -56,6 +56,16 @@
 	padding: 0 6dp;
 }
 
+/* The body and, over it, the project cursor's row. */
+.list-editor-events
+{
+	position: relative;
+	flex: 1 1 0;
+	display: flex;
+	flex-direction: column;
+	min-height: 0;
+}
+
 .list-editor-body
 {
 	flex: 1 1 0;
@@ -161,18 +171,45 @@
 	line-height: 20dp;
 }
 
-/* The header keeps the room of the body's scrollbar, which always shows, without showing one: its columns, the
-   ruler among them, stay over the rows' columns. */
-.list-editor-header
+/* The header and the project cursor's row keep the room of the body's scrollbar, which always shows, without showing
+   one: their columns, the ruler among them, stay over the rows' columns. */
+.list-editor-header, .list-row.list-cursor-row
 {
 	white-space: nowrap;
 	overflow-x: hidden;
 	overflow-y: scroll;
 }
 
-.list-editor-header scrollbarvertical
+.list-editor-header scrollbarvertical, .list-cursor-row scrollbarvertical
 {
 	visibility: hidden;
+}
+
+/* The project cursor in the event display (p. 1245): a row of the rows' columns over the body, which the mouse
+   passes through; code places the line in percent of its event display, and .off takes it away outside the stretch
+   shown. The themes color it. */
+.list-row.list-cursor-row
+{
+	position: absolute;
+	left: 0;
+	top: 0;
+	right: 0;
+	bottom: 0;
+	height: auto;
+	pointer-events: none;
+}
+
+.list-cursor-row .project-cursor
+{
+	position: absolute;
+	top: 0;
+	bottom: 0;
+	width: 1dp;
+}
+
+.list-cursor-row .project-cursor.off
+{
+	display: none;
 }
 
 /* The ruler over the event display (#719): code sets the stretch it shows; a drag in its lower half zooms, also past

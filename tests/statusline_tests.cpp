@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The project window's status line (#407, docs/features/status-line.md) on the dummy device: the record format with a
-// sample rate mismatch, a silent and a lost audio device, as they follow audio.changed; the remaining record time
-// (#104).
+// sample rate mismatch, a silent, a lost and an inputless audio device, as they follow audio.changed; the remaining
+// record time (#104).
 #include "uiapp.h"
 
 #include "engine/engine.h"
@@ -60,6 +60,7 @@ namespace
 	struct HeldDriver
 	{
 		std::atomic<bool> silent{false};
+		std::atomic<bool> withoutInputs{false};
 		std::atomic<audio::DummyDevice*> device{nullptr}; // the device opened last
 	};
 
@@ -74,6 +75,11 @@ namespace
 		std::string silenceReason() const override
 		{
 			return m_driver.silent ? "another client holds the clock at 44100 Hz" : "";
+		}
+
+		std::string missingInputReason() const override
+		{
+			return m_driver.withoutInputs ? "Mic: another application uses it" : "";
 		}
 
 	private:
@@ -127,7 +133,7 @@ TEST_CASE("the status line highlights a sample rate mismatch and shows a lost au
 	CHECK(app.waitUntil([&] { return has(app, "#lost-device", "hidden"); }, std::chrono::seconds(10)));
 }
 
-TEST_CASE("the status line says why a running audio device plays silence", "[ui]")
+TEST_CASE("the status line says why a running audio device plays silence or has no inputs", "[ui]")
 {
 	const auto driver = std::make_shared<HeldDriver>();
 	std::vector<std::unique_ptr<audio::Backend>> backends;
@@ -149,6 +155,18 @@ TEST_CASE("the status line says why a running audio device plays silence", "[ui]
 	driver->silent = false;
 	driver->device.load()->reportLatencyChange();
 	CHECK(app.waitUntil([&] { return has(app, "#silent-device", "hidden"); }));
+
+	// Opened without its inputs, until a reset opens them (#2935).
+	CHECK(has(app, "#missing-input", "hidden"));
+	driver->withoutInputs = true;
+	app.call("audio.reset");
+	CHECK(app.waitUntil([&] { return !has(app, "#missing-input", "hidden"); }));
+	CHECK(text(app, "#missing-input") == "Audio Device Without Inputs: Dummy device");
+	CHECK(element(app, "#missing-input").at("attributes").at("title") == "Mic: another application uses it");
+	CHECK(has(app, "#silent-device", "hidden"));
+	driver->withoutInputs = false;
+	app.call("audio.reset");
+	CHECK(app.waitUntil([&] { return has(app, "#missing-input", "hidden"); }));
 	app.call("audio.stop");
 }
 
@@ -167,6 +185,14 @@ TEST_CASE(
 	};
 	run("project.save", {{"path", (dir.path() / "time.dawproject").u8string()}});
 	Json time = run("recording.remainingTime");
+	// No space while the disk is still being measured, then the last measurement.
+	const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
+	while (time.at("availableBytes").is_null() && std::chrono::steady_clock::now() < deadline)
+	{
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		time = run("recording.remainingTime");
+	}
+	REQUIRE(time.at("availableBytes").is_number());
 	CHECK(time.at("seconds").is_null()); // nothing armed
 	CHECK(time.at("channels") == 0);
 	CHECK(time.at("availableBytes").get<double>() > 0.0);
