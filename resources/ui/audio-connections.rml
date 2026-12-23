@@ -12,7 +12,7 @@
 		dialog.preset = ""
 		local events = {"bus.added", "bus.changed", "bus.removed", "project.reset", "audio.changed",
 			"audio.portsChanged", "settings.changed", "track.added", "track.changed", "track.removed",
-			"channel.changed"}
+			"channel.changed", "cue.added", "cue.changed", "cue.removed"}
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
@@ -48,11 +48,11 @@
 		-- The list shows at most three users, then how many more, as the device port menu does (p. 36).
 		local function portLabel(port)
 			local label = port.showAs
-			for index, id in ipairs(port.busses) do
-				if index > 3 then break end
-				label = label .. " [" .. (dialog.busses[id] and dialog.busses[id].name or tostring(id)) .. "]"
-			end
-			if #port.busses > 3 then label = label .. " (+" .. (#port.busses - 3) .. ")" end
+			local users = {}
+			for _, id in ipairs(port.busses) do users[#users + 1] = dialog.busses[id] or {name = id} end
+			for _, id in ipairs(port.cueMixes) do users[#users + 1] = dialog.cueMixes[id] or {name = id} end
+			for index = 1, math.min(#users, 3) do label = label .. " [" .. users[index].name .. "]" end
+			if #users > 3 then label = label .. " (+" .. (#users - 3) .. ")" end
 			return label
 		end
 
@@ -196,6 +196,8 @@
 			dialog.busses = {}
 			dialog.resolved = {}
 			for _, bus in ipairs(project.busses) do dialog.busses[bus.id] = bus end
+			dialog.cueMixes = {}
+			for _, cue in ipairs(project.cueMixes) do dialog.cueMixes[cue.id] = cue end
 			for _, bus in ipairs(ports.busses) do dialog.resolved[bus.bus] = bus.ports end
 			local status = gnubase.audio.get()
 			local device = status.device and status.device.name
