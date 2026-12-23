@@ -1037,6 +1037,35 @@ TEST_CASE("Media > Insert into Project inserts the selected pool clips at the cu
 	CHECK(app.call("project.get").at("tracks").size() == 2);
 }
 
+TEST_CASE("pool clips drag from a window of the pool's own into audio lanes on native Wayland", "[ui]")
+{
+	const test::TempDir dir;
+	test::UiApp app({1200, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const uint64_t clip = addClip(app, writeAudio(dir.path() / "a.wav", 48000));
+	const uint64_t track = app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	app.call("snap.set", {{"on", false}});
+	openPool(app, 2);
+	app.appUi().docking().setFloating("pool", true);
+	const std::string row = "#pool [value='c" + std::to_string(clip) + "'] span.used";
+	const auto pool = [&app]
+	{
+		const ui::Window* window = app.appUi().docking().windowOf("pool");
+		return window == nullptr ? ui::WindowId{0} : window->id();
+	};
+	REQUIRE(app.waitUntil([&] { return pool() != 0 && !app.ui().dom(pool(), row, 0).at("elements").empty(); }));
+	REQUIRE(app.waitUntil([&display] { return !display.laneTracks().empty(); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	const Json lanes = elements(app, "event-lanes.events").at(0).at("box");
+	app.dragAcross(pool(), {row, 0, std::nullopt}, app.main().id(),
+		{lanes.at("x").get<int>() + 80, lanes.at("y").get<int>() + 20});
+	const auto events = [&app] { return app.call("project.get").at("audioEvents"); };
+	REQUIRE(app.waitUntil([&events] { return events().size() == 1; }));
+	CHECK(events()[0].at("clip") == clip);
+	CHECK(events()[0].at("track") == track);
+	CHECK(events()[0].at("position").get<int64_t>() > 0);
+}
+
 TEST_CASE("pool clips drag into audio lanes, below the tracks and onto events with Shift", "[ui]")
 {
 	const test::TempDir dir;

@@ -477,7 +477,7 @@
 		end
 	</script>
 </head>
-<body onshow="AddTrack.load(document)" data-i18n-document-title="addTrack.title">
+<body data-i18n-help="help.dialog.addTrack" onshow="AddTrack.load(document)" data-i18n-document-title="addTrack.title">
 	<dialog id="add-track-dialog">
 		<div class="dialog-titlebar" data-i18n="addTrack.title"/>
 		<div class="content">

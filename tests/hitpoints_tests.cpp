@@ -744,6 +744,49 @@ TEST_CASE("the beats filter follows the project's tempo and signature or a clip'
 	CHECK(active() == Json::array({8000}));
 }
 
+TEST_CASE("the beats filter counts a clip's stretch, also when no event plays the clip", "[unit]")
+{
+	engine::Engine engine;
+	engine::Client client(engine);
+	const auto call = [&](const std::string& command, const Json& parameters = Json::object())
+	{
+		const engine::Result result = client.call(command, parameters);
+		INFO(command << ": " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	};
+	const Json track = call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
+	const Json media =
+		call("media.add", {{"path", "missing-loop.wav"}, {"sampleRate", 48000}, {"channels", 1}, {"length", 192000}})
+			.at("media")
+			.at("id");
+	const Json clip = call("clip.add", {{"media", media}}).at("clip").at("id");
+	const Json event =
+		call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 192000}})
+			.at("event")
+			.at("id");
+	Json hitpoints = Json::array();
+	for (const int64_t position : {0, 6000, 12000, 24000, 36000})
+		hitpoints.push_back({{"position", position}, {"peak", -3.0}, {"intensity", 1.0}});
+	call("clip.setHitpoints", {{"clip", clip}, {"hitpoints", hitpoints}});
+	call("clip.setHitpointFilter", {{"clip", clip}, {"beats", "1/4"}, {"beatsTolerance", 10.0}});
+	const auto active = [&]
+	{
+		Json positions = Json::array();
+		const Json project = call("project.get");
+		for (const Json& hitpoint : project.at("clips").at(0).at("hitpoints"))
+			if (hitpoint.at("active").get<bool>())
+				positions.push_back(hitpoint.at("position"));
+		return positions;
+	};
+	CHECK(active() == Json::array({0, 24000}));
+	// Twice as long, 12000 frames play for a quarter.
+	call("event.resize", {{"events", {event}}, {"edge", "end"}, {"delta", 192000}, {"mode", "timeStretch"}});
+	CHECK(active() == Json::array({0, 12000, 24000, 36000}));
+	call("event.remove", {{"events", {event}}});
+	CHECK(active() == Json::array({0, 12000, 24000, 36000}));
+}
+
 TEST_CASE("each beat value keeps the hitpoints up to its tolerance from a grid line and none past it", "[unit]")
 {
 	engine::Engine engine;

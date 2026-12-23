@@ -958,7 +958,7 @@
 		end
 	</script>
 </head>
-<body onload="KeyCommands.open(document)" onunload="KeyCommands.closed()"
+<body data-i18n-help="help.dialog.keyCommands" onload="KeyCommands.open(document)" onunload="KeyCommands.closed()"
 	data-i18n-document-title="keyCommands.title">
 	<dialog id="key-commands">
 		<div class="dialog-titlebar" data-i18n="keyCommands.title"/>

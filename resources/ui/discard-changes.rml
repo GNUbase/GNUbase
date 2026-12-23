@@ -28,7 +28,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="files.unsavedTitle">
+<body data-i18n-help="help.dialog.discardChanges" data-i18n-document-title="files.unsavedTitle">
 	<dialog id="discard-changes-dialog">
 		<div class="dialog-titlebar" data-i18n="files.unsavedTitle"/>
 		<div class="row" data-i18n="files.unsavedQuestion"/>

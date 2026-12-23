@@ -15,7 +15,8 @@ gnubase_target_defaults(gnubase-pluginhost-vst3)
 # The CLAP adapter (clap/clapformat.h): the only code that talks to CLAP plugins, with the CLAP SDK's headers.
 add_library(gnubase-pluginhost-clap STATIC
 	clap/clapformat.cpp clap/clapformat.h
-	clap/clapplugin.cpp clap/clapplugin.h)
+	clap/clapplugin.cpp clap/clapplugin.h
+	noteconverter.cpp noteconverter.h)
 target_include_directories(gnubase-pluginhost-clap PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(gnubase-pluginhost-clap PUBLIC gnubase-plugin gnubase-platform clap-sdk
 	PRIVATE gnubase-plugin-remote ${CMAKE_DL_LIBS})

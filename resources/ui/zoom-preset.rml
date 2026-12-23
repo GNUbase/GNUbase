@@ -32,7 +32,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="zoomPreset.title">
+<body data-i18n-help="help.dialog.zoomPreset" data-i18n-document-title="zoomPreset.title">
 	<dialog id="zoom-preset-dialog">
 		<div class="dialog-titlebar" data-i18n="zoomPreset.title"/>
 		<div class="row"><input type="text" id="zoom-preset-name" autofocus="autofocus"/></div>

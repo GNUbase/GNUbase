@@ -112,8 +112,15 @@ namespace gnubase::ui
 		WindowSystem& windowSystem() { return m_windows; }
 		// A point in one window's pixels (also outside it, as captured mouse input is) in another window's pixels.
 		// Null when the window system doesn't know where its windows are on the desktop (native Wayland), or for a
-		// window that isn't open or has no size.
+		// window that isn't open or has no size. There, while a drag that onDragOut handed to the window system is
+		// dropped, the point is where it was dropped on the other window, whatever x and y; null for other windows.
 		std::optional<Rml::Vector2f> windowPoint(WindowId from, WindowId to, float x, float y) const;
+
+		// Where the window system doesn't know window positions, asks handler whether the drag that just left the
+		// window with the mouse may end in another window. If so, the window system's drag-and-drop goes on with it
+		// (WindowSystem::beginDrag). The window's context sees the drag move while the mouse is over the window, and
+		// end where it is dropped: outside the window for another one, whose windowPoint then says where.
+		void onDragOut(std::function<bool(Window&)> handler) { m_dragOut = std::move(handler); }
 
 		// Brings the window in front of the others with the keyboard focus, restoring it if it is minimized
 		// (WindowSystem::raise). Runs onRaise's handler first, for UI tests of hidden windows to see raise requests.
@@ -285,6 +292,10 @@ namespace gnubase::ui
 		};
 
 		void handle(const WindowEvent& event);
+		// Hands a drag that left the window to the window system, if onDragOut's handler wants that.
+		void dragOut(Window& window, Point at);
+		// Ends the drag in the context it started in, dropped where event says, or nowhere.
+		void endDrag(const WindowEvent& event);
 		void refresh(Window& window);
 		void draw(Window& window);
 		void update(Window& window); // its context, with the afterUpdate tasks
@@ -328,6 +339,16 @@ namespace gnubase::ui
 		std::function<void(Window&)> m_signalQuit;
 		std::function<void(Window&)> m_menuBarToggled;
 		std::function<void()> m_keymapChanged;
+		std::function<bool(Window&)> m_dragOut;
+		// A drag that the window system carries between the windows.
+		struct Drag
+		{
+			WindowId source = 0;
+			Point out;           // where it left the window, in its pixels: outside
+			WindowId target = 0; // the window it is being dropped on
+			Point dropped;       // where, in that window's pixels
+		};
+		std::optional<Drag> m_drag;
 		std::function<void(WindowId)> m_raise;
 	};
 }
