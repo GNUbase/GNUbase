@@ -1217,7 +1217,10 @@ namespace
 		void ready()
 		{
 			if (slot != channel)
-				return gnubase::test::waitForPlugin(client, slot);
+			{
+				gnubase::test::waitForPlugin(client, slot);
+				return;
+			}
 			run(client, "audio.updatePlugins");
 			engine.pluginHosts().run([] {}).get();
 			run(client, "audio.updatePlugins");
@@ -1456,7 +1459,9 @@ TEST_CASE("redoing an apply to A and B after undoing past it gives both banks wh
 		run(g.client, "history.undo", {{"steps", 2}});
 		g.plays(false, -9.0);
 		if (atOnce)
+		{
 			run(g.client, "history.redo", {{"steps", 2}});
+		}
 		else
 		{
 			run(g.client, "history.redo");
@@ -1485,6 +1490,7 @@ TEST_CASE("undoing a preset load gives a hosted instrument its own changes back"
 	run(g.client, "channel.set", {{"channel", g.channel}, {"volume", -3.0}});
 	g.turn(12.0); // which parameter.get has too
 	CHECK(g.live() == 12.0);
+	presetsReady(g.client, g.slot, "test:gain");
 	g.finish(g.start("plugin.loadPreset", {{"name", "Bright"}, {"source", "plugin"}}));
 	const auto plays = [&g](double gain)
 	{

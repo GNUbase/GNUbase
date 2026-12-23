@@ -1032,7 +1032,9 @@ namespace gnubase::engine
 					before.push_back(turn->second);
 			uint64_t number = 0;
 			if (before.empty())
+			{
 				begin();
+			}
 			else
 			{
 				number = ++*lastBegin;
@@ -1829,6 +1831,7 @@ namespace gnubase::engine
 				const std::string name = parameters.at("name").get<std::string>();
 				const std::filesystem::path file = fxChainPresetFile(engine, name);
 				std::vector<PresetSlot> chain;
+				chain.reserve(channel.slots.size());
 				for (const ObjectId id : channel.slots)
 					chain.push_back(presetSlot(m_project, id));
 				struct ChainStart
