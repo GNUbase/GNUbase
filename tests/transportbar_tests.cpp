@@ -426,6 +426,8 @@ TEST_CASE(
 			for (int i = 0; i < section->GetNumChildren(); ++i)
 			{
 				Rml::Element* control = section->GetChild(i);
+				if (!control->IsVisible(true)) // the punch position fields while locked to the locators
+					continue;
 				INFO(control->GetId());
 				const Rml::Vector2f middle(control->GetAbsoluteLeft() + (control->GetOffsetWidth() / 2.0F),
 					control->GetAbsoluteTop() + (control->GetOffsetHeight() / 2.0F));
@@ -905,8 +907,9 @@ namespace
 		test::FakeUi ui{{{1, "Monitor", {0, 0, 1920, 1080}, {0, 0, 1920, 1040}, 1.0F}}};
 		ui::WindowId main = ui.shell.open({}).id();
 		ui::EngineBinding binding{engine, [this] { ui.shell.wake(); }};
-		ui::Docking docking{
-			engine, binding, ui.shell, std::filesystem::path(GNUBASE_RESOURCES_DIR) / "ui" / "panel-window.rml"};
+		ui::StringTable strings{std::filesystem::path(GNUBASE_RESOURCES_DIR) / "strings" / "en.json"};
+		ui::Docking docking{engine, binding, ui.shell, strings,
+			std::filesystem::path(GNUBASE_RESOURCES_DIR) / "ui" / "panel-window.rml"};
 		ui::TransportPanelFit fit{ui.shell, docking};
 		ui::Window* panel = nullptr;
 		Rml::Element* second = nullptr;

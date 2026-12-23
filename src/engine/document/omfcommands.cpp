@@ -153,6 +153,7 @@ namespace gnubase::engine
 									.u8string();
 							written.push_back(mediaPath);
 							omf::copyMedia(fs::u8path(path), media, fs::u8path(mediaPath));
+							noteWrittenFile(fs::u8path(mediaPath));
 						}
 						catch (const std::exception& problem)
 						{

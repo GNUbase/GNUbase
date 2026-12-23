@@ -641,6 +641,7 @@ namespace gnubase::engine
 			}
 			const ObjectId original = clip.sourceMedia != 0 ? clip.sourceMedia : clip.media;
 			clip.sourceMedia = stack.empty() ? 0 : original;
+			project.replacedMedia.insert(clip.media); // the last rendering, or the original, which stays the source
 			clip.media = original;
 			if (parameters.contains("rendered"))
 			{
@@ -822,8 +823,10 @@ namespace gnubase::engine
 		model.addEdit(engine,
 			{"clip.makeProcessingPermanent", 1,
 				"Makes a clip's offline processing permanent (reference manual pp. 588-589): the rendered file is "
-				"the clip's file for good, the processes and the link to the original file are gone, and the original "
-				"stays in the pool. One undo step, which brings the processes back. Emits clip.changed.",
+				"the clip's file for good, the processes and the link to the original file are gone. Unless another "
+				"clip uses the original file, it stays in the pool only until the project closes, and saved projects "
+				"and "
+				"backups leave it out. One undo step, which brings the processes back. Emits clip.changed.",
 				objectSchema({{"clip", integer}}, {"clip"}), objectSchema({{"clip", integer}}, {"clip"}), false},
 			"Make offline processing permanent",
 			[](Project& project, CommandContext& context)
@@ -833,6 +836,7 @@ namespace gnubase::engine
 				Clip& clip = found->second;
 				require(!clip.processes.empty(), "the clip has no offline processing");
 				clip.processes.clear();
+				project.replacedMedia.insert(clip.sourceMedia);
 				clip.sourceMedia = 0;
 				context.emit("clip.changed", {{"clip", toJson(project, clip)}});
 				return Json{{"clip", clip.id}};

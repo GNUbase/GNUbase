@@ -326,6 +326,7 @@ namespace gnubase::engine
 			m_recordAt = -1;
 			m_stopAt = -1;
 			m_stopAtPostRoll = false;
+			m_punchedOut = false; // a playback that starts again in this block is a new one
 			if (m_settings.returnToStart)
 				m_position = m_start;
 			return;
@@ -374,6 +375,7 @@ namespace gnubase::engine
 				m_recording = false;
 				m_recordAt = -1;
 				m_countingIn = false;
+				m_punchedOut = false;
 				return;
 			}
 			m_stopAt = -1; // recording again during the post-roll
@@ -411,7 +413,8 @@ namespace gnubase::engine
 			}
 			else
 			{
-				m_recordAt = m_settings.punchInPoint();
+				// Where playback gets to it: in a cycle that skips it, at the left locator.
+				m_recordAt = recordStart(m_settings, m_position, m_position);
 			}
 			return;
 		}
@@ -595,9 +598,13 @@ namespace gnubase::engine
 				until(m_settings.punchOutPoint());
 			if (m_stopAt >= 0)
 				until(m_stopAt);
+			// After an automatic punch out in a cycle whose punch in comes around again.
+			const bool punchedOut = m_punchedOut && !m_recording && cycles && m_position < m_settings.right &&
+				m_settings.punchIn && m_settings.punchInPoint() >= m_settings.left &&
+				m_settings.punchInPoint() < m_settings.right;
 			m_segments[m_block.segmentCount++] = {offset, length, m_position, m_recording, m_position == m_lapAt,
 				m_laps.load(std::memory_order_relaxed), m_arrangerJumps.load(std::memory_order_relaxed), m_locate,
-				m_lapFrom, m_arrangerJumpFrom.load(std::memory_order_relaxed)};
+				m_lapFrom, m_arrangerJumpFrom.load(std::memory_order_relaxed), punchedOut};
 			m_lapAt = -1;
 			m_block.recording = m_block.recording || m_recording;
 			offset += length;
@@ -607,6 +614,7 @@ namespace gnubase::engine
 			if (m_recording && punchesOut && m_position == m_settings.punchOutPoint())
 			{
 				m_recording = false;
+				m_punchedOut = true;
 				if (m_settings.stopAfterPunchOut && !loops)
 				{
 					m_stopAt = m_settings.punchOutPoint() + (m_settings.postRoll ? m_settings.postRollAmount : 0);
@@ -690,7 +698,8 @@ namespace gnubase::engine
 			for (uint32_t i = 0; i < segment.frames; ++i)
 			{
 				m_positions[(start + segment.offset + i) % size] = segment.position + i;
-				m_recording[(start + segment.offset + i) % size] = segment.recording ? 1 : 0;
+				m_recording[(start + segment.offset + i) % size] =
+					static_cast<uint8_t>(segment.punchedOut ? 2 : static_cast<int>(segment.recording));
 				m_laps[(start + segment.offset + i) % size] = m_lap;
 			}
 		}
@@ -713,8 +722,19 @@ namespace gnubase::engine
 	time::Samples PlayedPositions::recordedAt(int64_t frame) const noexcept
 	{
 		const time::Samples position = at(frame);
-		return position >= 0 && m_recording[static_cast<size_t>(frame % static_cast<int64_t>(m_recording.size()))] != 0
+		return position >= 0 && m_recording[static_cast<size_t>(frame % static_cast<int64_t>(m_recording.size()))] == 1
 			? position
 			: -1;
+	}
+
+	time::Samples PlayedPositions::recorderAt(int64_t frame) const noexcept
+	{
+		const time::Samples position = at(frame);
+		if (position < 0)
+			return -1;
+		const uint8_t state = m_recording[static_cast<size_t>(frame % static_cast<int64_t>(m_recording.size()))];
+		if (state == 2)
+			return g_punchedOut;
+		return state == 1 ? position : -1;
 	}
 }

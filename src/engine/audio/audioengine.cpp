@@ -904,6 +904,15 @@ namespace gnubase::engine
 		{
 			setup.cycleLeft = transport.left;
 			setup.cycleRight = transport.right;
+			// When recording punches out and in again in the cycle, a lap also goes from punch out to punch in.
+			const time::Samples in = transport.punchInPoint();
+			const time::Samples out = transport.punchOutPoint();
+			if (transport.punchIn && transport.punchOut && !transport.lockRecord && transport.left <= in && in < out &&
+				out <= transport.right)
+			{
+				setup.punchIn = in;
+				setup.punchOut = out;
+			}
 		}
 		setup.midiFilter = MidiRecordFilter::fromJson(m_settings.value("midi.recordFilter"));
 		setup.snapToBars = m_settings.get(settings::g_midiSnapPartsToBars);
@@ -5612,9 +5621,9 @@ namespace gnubase::engine
 			"input still on its way has come in and the files are closed, the engine runs recording.add, which "
 			"announces recording.added; a file that can't be created or written is announced with recording.failed. "
 			"Wait for recording.added before project.save, or the project is saved without the takes; it follows "
-			"unless no file could be written, which only recording.failed reports. project.load, project.new or "
-			"project.revert before it drop them with recording.failed, and their files stay in the old project's "
-			"media folder.",
+			"unless no file could be written, which only recording.failed reports. project.load, project.new, "
+			"project.revert or project.close before it drop them with recording.failed, and their files stay in the "
+			"old project's media folder.",
 			R"({"type": "object", "additionalProperties": false, "properties": {"confirmed": {"type": "boolean"}}})",
 			[this, unlocked](const Json& parameters)
 			{
@@ -5643,12 +5652,13 @@ namespace gnubase::engine
 		command("transport.toggle",
 			"Stops playback if it plays (including MIDI reset with midi.resetOnStop on), otherwise starts it. "
 			"With setting, switches that on or off instead: cycle, "
-			"punchIn, punchOut, preRoll, postRoll, metronome (see transport.set), or record (on as transport.record, "
+			"punchIn, punchOut, lockPunchToLocators, preRoll, postRoll, metronome (see transport.set), or record (on "
+			"as transport.record, "
 			"off punches out, or cancels a recording that waits for its own start; with punchIn on, playback still "
 			"punches in at the punch in position). While lockRecord is on, it neither stops nor punches out a "
 			"recording unless it gets confirmed.",
 			R"({"type": "object", "additionalProperties": false, "properties": {"setting": {"type": "string",
-				"enum": ["cycle", "punchIn", "punchOut", "preRoll", "postRoll", "metronome", "record"]},
+				"enum": ["cycle", "punchIn", "punchOut", "lockPunchToLocators", "preRoll", "postRoll", "metronome", "record"]},
 				"confirmed": {"type": "boolean"}}})",
 			[this, unlocked](const Json& parameters)
 			{
@@ -5672,6 +5682,8 @@ namespace gnubase::engine
 						value = &settings.punchIn;
 					else if (setting == "punchOut")
 						value = &settings.punchOut;
+					else if (setting == "lockPunchToLocators")
+						value = &settings.lockPunchToLocators;
 					else if (setting == "preRoll")
 						value = &settings.preRoll;
 					else if (setting == "postRoll")
@@ -5708,9 +5720,14 @@ namespace gnubase::engine
 			"returnToStart: on stop, return to where playback started. lockPunchToLocators: Lock Punch Points to "
 			"Locators, on by default: while it is on, the punch points are the locators; while it is off, "
 			"punchInPosition and punchOutPosition (samples, 0 to 2^48, or \"cursor\" for the cursor position) are "
-			"the punch points, independent of the locators. punchIn: playback that reaches the punch in position "
+			"the punch points, independent of the locators; while locked, punchInPosition and punchOutPosition given "
+			"here are ignored. punchIn: playback that reaches the punch in position "
 			"starts recording there. punchOut: recording that reaches the punch out position ends there and playback "
-			"goes on, or stops with the user setting audio.stopAfterPunchOut, unless it cycles. preRoll and "
+			"goes on, or stops with the user setting audio.stopAfterPunchOut, unless it cycles. In a cycle that "
+			"punches in again (punchIn, with the punch in position between the locators) the recording stays open over "
+			"the "
+			"punch out instead: its takes come with recording.added when it ends, so wait for that event before "
+			"project.save. preRoll and "
 			"preRollAmount (samples, up to an hour at 768 kHz): playback starts that much before the cursor. postRoll "
 			"and postRollAmount (the same): after an automatic punch out with audio.stopAfterPunchOut, playback goes "
 			"on that much longer before it stops. Recording that "

@@ -22,10 +22,18 @@ they are.
   their patch (program and bank), or with `keep` `channel` or `patch` only one of them (p. 238): the file has the other
   at its default and says which one it kept (the project's `presetKeeps`, in GNUbase's entry of the file), so that
   loading the preset leaves the other as the track has it and new tracks from it have the default. `keep` without a MIDI
-  track among the tracks is refused, so a preset of audio tracks never says it keeps one.
+  track among the tracks is refused, so a preset of audio tracks never says it keeps one. Saving announces
+  `track.presetsChanged` with `name`.
 - **Listing them.** `track.presets` lists the presets by name with their file and the types of their tracks, top to
   bottom, and of a preset that keeps only one of a MIDI track's channel and patch which one (`keeps`), which the Load
   dialog shows after its name ("Keys (Patch only)"). A file that isn't a readable DAWproject file is left out.
+- **Renaming and removing them.** `track.renamePreset` `{name, newName}` renames the preset's file and
+  `track.removePreset` `{name}` deletes it, from the settings folder's `Track Presets` directory. Renaming to the same
+  name changes nothing, while a change of letter case only renames, also on file systems that ignore case; both refuse
+  an unknown preset or an invalid name, and a rename onto another preset. Neither
+  changes the project or the undo history. Both announce `track.presetsChanged` (with the new name for a rename).
+  Media files that a load extracted next to the preset stay and `media.cleanup` removes them when nothing uses them
+  ([pool.md](pool.md)).
 - **Loading a preset** (pp. 239-243). `track.loadPreset` `{tracks, name}` gives tracks the preset's sound, in one undo
   step (the reference can't undo it; GNUbase can, as every edit): the pre section, the equalizer, the strip, the fader
   and pan, the inserts (copies of the preset's, which replace the track's own and the automation of their plugins, as
@@ -206,13 +214,16 @@ The track preset dialog (`resources/ui/track-preset.rml`) gets the mode and the 
 does the rest in its Lua through the engine's commands: a name field for Save, with MIDI tracks among the selected ones
 a choice of what they keep, Channel and Patch, Channel or Patch (`keep`), a list of the presets for Add, and for Load
 only the presets whose track types are those of the selected tracks in their order, a preset that keeps only one of a
-MIDI track's channel and patch named with it ("Keys (Patch only)"). When the engine refuses, its message shows and the
-dialog stays open.
+MIDI track's channel and patch named with it ("Keys (Patch only)"). In Load and Add modes the dialog also offers Rename
+Preset, which edits the selected preset's name in place with OK and Cancel, and Remove, which deletes it; both refresh
+the list. When the engine refuses, its message shows and the dialog stays open.
 
 ```
 #track-preset-dialog
   #preset-title     Save Track Preset, Load Track Preset or Add Track from Preset
   #preset-row       #preset-name (Save) or #preset-list (Load, Add)
+  #preset-manage-row  #preset-rename, #preset-remove (Load, Add)
+  #preset-rename-row  #preset-rename-name, #preset-rename-ok, #preset-rename-cancel
   #preset-keep-row  #preset-keep (Save with MIDI tracks): "", channel or patch
   #preset-message   the engine's message when it refuses
   #preset-confirm   OK
@@ -223,14 +234,13 @@ dialog stays open.
 Of the Import Options dialog: Range cuts nothing, so events and parts that start in it come whole, and musical positions
 move by the same time rather than by bars and beats when Bars+Beats is the primary time format (p. 204); tracks inside
 an imported folder are all imported or none; the media files are copied and converted after the import, as undo steps of
-their own. Importing chord, signature and tempo tracks, VCA tracks and link
-groups; the Export Selected Tracks dialog with Reference Media Files (the engine's `copyMedia` false); routing of
-exported tracks to tracks that weren't exported; frozen tracks keep their freeze file only in their own project, so
-they import unfrozen; shared copies of MIDI parts import as parts of their own. Presets: the media browser with
-attributes, previews, the type subfolders, renaming and removing presets, factory presets, instrument plugin presets
-and extracting the sound of an instrument (p. 241), loading only the inserts or the equalizer of a preset (p. 243), drum
-maps and Input Transformer settings in presets, pattern banks, dragging presets onto tracks, and the inspector's Load
-Track Preset button.
+their own. Importing chord, signature and tempo tracks, VCA tracks and link groups; the Export Selected Tracks dialog
+with Reference Media Files (the engine's `copyMedia` false); routing of exported tracks to tracks that weren't exported;
+frozen tracks keep their freeze file only in their own project, so they import unfrozen; shared copies of MIDI parts
+import as parts of their own. Presets: the media browser with attributes, previews, the type subfolders, factory
+presets, instrument plugin presets and extracting the sound of an instrument (p. 241), loading only the inserts or the
+equalizer of a preset (p. 243), drum maps and Input Transformer settings in presets, pattern banks, dragging presets
+onto tracks, and the inspector's Load Track Preset button.
 
 ## Checks
 
@@ -279,4 +289,6 @@ Track Preset button.
   again with Use Locators, and imports a range from the locators' timecodes at Relative Position; the engine's refusals
   of an export in the project error dialog and the tracks it left out in the dialog titled Export Selected Tracks; and
   the track preset dialog's Save, with a MIDI track's patch alone and no choice for an audio track, Load (with only
-  matching presets listed, the one that keeps the patch alone named so) and Add.
+  matching presets listed, the one that keeps the patch alone named so) and Add; `track.renamePreset` and
+  `track.removePreset` change the preset library without touching the project or its undo history, and the dialog
+  renames and removes presets and shows a refusal.

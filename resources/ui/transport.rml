@@ -22,6 +22,9 @@
 </div>
 <div class="transport-section" section="punchPoints" data-i18n-label="transport.section.punchPoints" data-i18n-title="transport.section.punchPoints">
 	<button id="punch-in" class="icon-only" command="transport.toggle" parameters='{"setting": "punchIn"}' state="punchIn" data-i18n-title="transport.punchIn"><svg class="icon" src="../icons/transport-punch-in.svg"/></button>
+	<textdisplay id="punch-in-position" class="display" time="punchInPosition" data-i18n-title="transport.punchInPosition"/>
+	<button id="lock-punch" class="icon-only" command="transport.toggle" parameters='{"setting": "lockPunchToLocators"}' state="lockPunchToLocators" data-i18n-title="transport.lockPunch"><svg class="icon" src="../icons/general-lock.svg"/></button>
+	<textdisplay id="punch-out-position" class="display" time="punchOutPosition" data-i18n-title="transport.punchOutPosition"/>
 	<button id="punch-out" class="icon-only" command="transport.toggle" parameters='{"setting": "punchOut"}' state="punchOut" data-i18n-title="transport.punchOut"><svg class="icon" src="../icons/transport-punch-out.svg"/></button>
 </div>
 <div class="transport-section" section="transportControls" data-i18n-label="transport.section.transportControls" data-i18n-title="transport.section.transportControls">

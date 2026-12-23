@@ -736,8 +736,11 @@ namespace gnubase::engine
 				// a track preset with a missing file can still be saved (#1567). One that the file system can't say is
 				// there, such as in a folder without permission, is embedded, and reading it fails the save (#1614).
 				std::set<std::string> taken;
+				const std::set<ObjectId> superseded = project.supersededMedia();
 				for (const auto& [id, media] : project.media)
 				{
+					if (superseded.count(id) != 0)
+						continue; // only undo brings it back: the file leaves it out (#2831)
 					std::error_code error;
 					if (embed && !std::filesystem::exists(pathOf(media.path), error) && !error)
 					{
@@ -2606,6 +2609,11 @@ namespace gnubase::engine
 		Json media = Json::object();
 		for (const auto& [id, mediaPath] : exporter.mediaPaths())
 			media[std::to_string(id)] = mediaPath;
+		// The project lists the same media files as the file has paths for.
+		Json& listed = document["media"];
+		for (auto item = listed.begin(); item != listed.end();)
+			item =
+				exporter.mediaPaths().count(item->at("id").get<ObjectId>()) != 0 ? std::next(item) : listed.erase(item);
 		// Frozen tracks' freeze files go with the media files: into the file, or else referred to relative to the file
 		// if they are in its folder, so that they move with it. Files from before "frozen" have only the paths in the
 		// project. One that isn't there to embed is referred to by its absolute path: a relative one could name an
