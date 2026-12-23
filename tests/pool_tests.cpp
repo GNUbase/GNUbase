@@ -370,6 +370,138 @@ TEST_CASE("pool.removeUnused removes the clips that no event uses and the files 
 	CHECK(run(song.client, "project.get").at("media").size() == 3);
 }
 
+TEST_CASE("pool.remove removes clips with the files no other clip uses, and folders, as one undo step", "[integration]")
+{
+	// #2885, reference manual pp. 746-747.
+	SavedProject song;
+	writeFile(song.library / "kick.wav", 480);
+	writeFile(song.library / "snare.wav", 480);
+	const uint64_t kick = song.clip(song.library / "kick.wav");
+	const uint64_t snare = song.clip(song.library / "snare.wav");
+	const uint64_t kickMedia = song.mediaOf(kick);
+	const uint64_t snareMedia = song.mediaOf(snare);
+	const uint64_t snareAgain =
+		run(song.client, "clip.add", {{"media", snareMedia}}).at("clip").at("id").get<uint64_t>();
+	const Json folder = run(song.client, "poolFolder.add", {{"name", "Drums"}}).at("folder").at("id");
+	const Json inner = run(song.client, "poolFolder.add", {{"parent", folder}}).at("folder").at("id");
+	run(song.client, "clip.set", {{"clip", snareAgain}, {"folder", inner}});
+	const Json before = run(song.client, "project.get");
+	const size_t undoSteps = steps(song.client);
+
+	const Json removed =
+		run(song.client, "pool.remove", {{"clips", {kick, snare, kick}}, {"folders", {folder, inner}}});
+	CHECK(removed.at("clips") == Json::array({kick, snare}));
+	CHECK(removed.at("media") == Json::array({kickMedia})); // the other clip still plays the snare's
+	CHECK(removed.at("folders") == Json::array({folder, inner}));
+	CHECK(removed.at("events").empty());
+	const Json pool = run(song.client, "pool.get");
+	REQUIRE(pool.at("clips").size() == 1);
+	CHECK(pool.at("clips")[0].at("id") == snareAgain);
+	CHECK(pool.at("clips")[0].at("folder") == 0); // out of the folders into the Audio folder
+	CHECK(pool.at("folders").empty());
+	CHECK(pool.at("audioFiles") == 1);
+	CHECK(fs::exists(song.library / "kick.wav"));
+	CHECK(steps(song.client) == undoSteps + 1);
+	CHECK(run(song.client, "history.get").at("steps").back().at("action") == "Remove from pool");
+	run(song.client, "history.undo");
+	CHECK(run(song.client, "project.get") == before);
+
+	// All or nothing: an unknown clip or folder removes none of the others.
+	CHECK_THAT(reject(song.client, "pool.remove", {{"clips", {kick, 9999}}}), ContainsSubstring("9999"));
+	CHECK_THAT(reject(song.client, "pool.remove", {{"clips", {kick}}, {"folders", {0}}}), ContainsSubstring("folder"));
+	CHECK(run(song.client, "project.get") == before);
+}
+
+TEST_CASE("pool.remove removes a used clip only with its events, in every track version", "[integration]")
+{
+	SavedProject song;
+	writeFile(song.library / "take.wav", 48000);
+	writeFile(song.library / "next.wav", 48000);
+	const uint64_t take = song.clip(song.library / "take.wav");
+	const uint64_t next = song.clip(song.library / "next.wav");
+	const Json track = run(song.client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
+	const Json from =
+		run(song.client, "audioEvent.add", {{"track", track}, {"clip", take}, {"position", 0}}).at("event").at("id");
+	const Json to = run(song.client, "audioEvent.add", {{"track", track}, {"clip", next}, {"position", 24000}})
+						.at("event")
+						.at("id");
+	run(song.client, "crossfade.set", {{"from", from}, {"to", to}});
+	run(song.client, "trackVersion.duplicate", {{"tracks", {track}}}); // the first version holds two events of its own
+	const Json before = run(song.client, "project.get");
+	REQUIRE(byId(run(song.client, "pool.get").at("clips"), take).at("audioEvents") == 2);
+
+	CHECK_THAT(reject(song.client, "pool.remove", {{"clips", {take}}}), ContainsSubstring("\"take\" is used"));
+	const Json removed = run(song.client, "pool.remove", {{"clips", {take}}, {"withEvents", true}});
+	CHECK(removed.at("events").size() == 2);
+	const Json project = run(song.client, "project.get");
+	REQUIRE(project.at("audioEvents").size() == 1);
+	CHECK(project.at("audioEvents")[0].at("crossfade").is_null());
+	const Json pool = run(song.client, "pool.get");
+	REQUIRE(pool.at("clips").size() == 1);
+	CHECK(pool.at("clips")[0].at("audioEvents") == 2);
+	// The first version's crossfade from its event that went is gone too.
+	const Json versions = byId(project.at("tracks"), track).at("versions");
+	run(song.client, "trackVersion.activate", {{"tracks", {track}}, {"version", versions.at(0).at("id")}});
+	const Json first = run(song.client, "project.get").at("audioEvents");
+	REQUIRE(first.size() == 1);
+	CHECK(first[0].at("clip") == next);
+	CHECK(first[0].at("crossfade").is_null());
+	run(song.client, "history.undo");
+	run(song.client, "history.undo");
+	CHECK(run(song.client, "project.get") == before);
+}
+
+TEST_CASE("pool.remove refuses clips that locked events, sampler tracks and drum pads play", "[integration]")
+{
+	SavedProject song;
+	writeFile(song.library / "take.wav", 48000);
+	writeFile(song.library / "free.wav", 48000);
+	const uint64_t take = song.clip(song.library / "take.wav");
+	const uint64_t free = song.clip(song.library / "free.wav");
+	const auto refused = [&song, take, free]
+	{ return reject(song.client, "pool.remove", {{"clips", {free, take}}, {"withEvents", true}}); };
+
+	const Json track = run(song.client, "track.add", {{"type", "audio"}}).at("track").at("id");
+	const Json event =
+		run(song.client, "audioEvent.add", {{"track", track}, {"clip", take}, {"position", 0}}).at("event").at("id");
+	run(song.client, "event.set", {{"events", {event}}, {"lock", true}});
+	CHECK_THAT(refused(), ContainsSubstring("locked"));
+	run(song.client, "event.set", {{"events", {event}}, {"lock", false}});
+	const Json part = run(song.client, "event.toPart", {{"events", {event}}}).at("events").at(0);
+	run(song.client, "event.set", {{"events", {part}}, {"lock", true}});
+	CHECK_THAT(refused(), ContainsSubstring("locked"));
+	run(song.client, "event.set", {{"events", {part}}, {"lock", false}});
+
+	run(song.client, "sampler.create", {{"clip", take}, {"name", "Keys"}});
+	CHECK_THAT(refused(), ContainsSubstring("\"take\" is played by sampler track \"Keys\""));
+	run(song.client, "history.undo");
+	const Json drums = run(song.client, "drum.create", {{"name", "Kit"}}).at("track").at("id");
+	run(song.client, "drum.loadPad", {{"track", drums}, {"pad", 36}, {"clip", take}});
+	CHECK_THAT(refused(), ContainsSubstring("\"take\" is played by drum track \"Kit\""));
+	CHECK(run(song.client, "project.get").at("clips").size() == 2);
+
+	run(song.client, "drum.resetPad", {{"track", drums}, {"pad", 36}});
+	run(song.client, "pool.remove", {{"clips", {free, take}}, {"withEvents", true}});
+	CHECK(run(song.client, "project.get").at("clips").empty());
+}
+
+TEST_CASE("pool.remove names the sampler track that plays a clip before events that play another", "[integration]")
+{
+	// withEvents removes the events but can't help with the sampler track (#2885).
+	SavedProject song;
+	writeFile(song.library / "kick.wav", 48000);
+	writeFile(song.library / "snare.wav", 48000);
+	const uint64_t kick = song.clip(song.library / "kick.wav");
+	const uint64_t snare = song.clip(song.library / "snare.wav");
+	REQUIRE(kick < snare);
+	const Json track = run(song.client, "track.add", {{"type", "audio"}}).at("track").at("id");
+	run(song.client, "audioEvent.add", {{"track", track}, {"clip", kick}, {"position", 0}});
+	run(song.client, "sampler.create", {{"clip", snare}, {"name", "Keys"}});
+	CHECK_THAT(reject(song.client, "pool.remove", {{"clips", {kick, snare}}}),
+		ContainsSubstring("\"snare\" is played by sampler track \"Keys\""));
+	CHECK(run(song.client, "project.get").at("clips").size() == 2);
+}
+
 TEST_CASE("media.cleanup looks in the media folder that a load of the project file extracts into", "[integration]")
 {
 	// Named after the file as its versions are (#798): Mix v2.1 media for a file Mix v2.1, not Mix v2 media, which is
