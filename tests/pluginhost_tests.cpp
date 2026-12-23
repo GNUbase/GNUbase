@@ -160,7 +160,7 @@ namespace
 			if ((what & plugin::HostParams::Values) != 0)
 				++valueRescans;
 		}
-		void requestParamFlush() override {}
+		void requestParamFlush() override { ++flushRequests; }
 		void rescanNotePorts(uint32_t what) override { notePortRescans.fetch_or(what); }
 		void rescanAudioPorts() override { ++audioPortRescans; }
 		void voiceInfoChanged() override { ++voiceChanges; }
@@ -175,6 +175,7 @@ namespace
 		std::atomic<int> restarts{0};
 		std::atomic<int> latencyChanges{0};
 		std::atomic<int> valueRescans{0};
+		std::atomic<int> flushRequests{0};
 		std::atomic<uint32_t> paramRescans{0};
 		std::atomic<uint32_t> notePortRescans{0};
 		std::atomic<int> audioPortRescans{0};
@@ -1070,6 +1071,44 @@ TEST_CASE("a remote plugin's parameter rescan reaches the engine host with fresh
 			return (engineHost.paramRescans.load() & plugin::HostParams::Values) != 0 && proxy.paramValue(2, value) &&
 				std::abs(value - 0.75) < 1e-9;
 		}));
+}
+
+TEST_CASE("a remote plugin's parameter texts are kept until a parameter changes", "[integration]")
+{
+	plugins::HostManager manager(patientOptions());
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		createRemote(manager, {"test:touch", "", "GNUbase"}); // its texts of Value count the queries it got
+	const auto textOf = [&](double value)
+	{
+		std::string text;
+		CHECK(remote->paramValueToText(2, value, text));
+		return text;
+	};
+	CHECK(textOf(0.25) == "Text 0");
+	CHECK(textOf(0.75) == "Text 1");
+	CHECK(textOf(0.25) == "Text 0");
+	CHECK(!remote->paramTextUnanswered());
+
+	// A text may depend on any parameter, so another one's change asks the plugin again; the same value doesn't.
+	flush(*remote, {paramEvent(3, 1.0)});
+	CHECK(textOf(0.25) == "Text 2");
+	CHECK(textOf(0.25) == "Text 2");
+
+	// And so does a state.
+	REQUIRE(remote->loadState(stateOf(*remote).data(), stateOf(*remote).size(), plugin::StateContext::Project));
+	CHECK(textOf(0.25) == "Text 3");
+}
+
+TEST_CASE("a plugin that doesn't process asks the engine host for a parameter flush", "[integration]")
+{
+	plugins::HostManager manager(patientOptions());
+	EngineHost engineHost;
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		manager.load({"test:touch", "", "GNUbase"}, &engineHost).get();
+	REQUIRE(remote);
+	CHECK(engineHost.flushRequests == 0);
+	flush(*remote, {paramEvent(1, 1.0)});
+	CHECK(eventually([&] { return engineHost.flushRequests > 0; }));
 }
 
 TEST_CASE("remote controls pass through a host process in every hosting mode", "[integration]")

@@ -191,8 +191,10 @@ namespace gnubase::engine
 				for (const auto& [input, through] : inputs[node])
 					pending.emplace_back(static_cast<size_t>(input), through);
 			}
-			// Every field as it is, so that one added later isn't left at its default (#1850), but the three lists.
+			// Every field as it is, so that one added later isn't left at its default (#1850), but the three lists and
+			// the arranger plan: a render plays the timeline range it is asked for, also in arranger mode (#2948).
 			RenderSnapshot result = snapshot;
+			result.arranger = std::make_shared<const ArrangerPlan>();
 			result.busses.clear();
 			result.channels.clear();
 			result.media.clear();
@@ -1348,8 +1350,8 @@ namespace gnubase::engine
 			}
 			// With leadIn from the project's start, so that the files have what still sounds from before the range and
 			// every free-running state as an export from 0 has them (reference manual p. 1490): nothing tells how far
-			// back either reaches. Arranger mode plays its chain, not the timeline before the range.
-			const bool fromZero = parameters.value("leadIn", false) && !snapshot.arranger->plays();
+			// back either reaches. A quick export of an arranger chain, not the timeline, has no leadIn.
+			const bool fromZero = parameters.value("leadIn", false);
 			const time::Samples begin = fromZero ? std::min<time::Samples>(start, 0) : start;
 			Json result = exportRange(context, targets, begin, start, end, tail, format, point);
 			reserved.done = true;
@@ -1446,6 +1448,15 @@ namespace gnubase::engine
 		else
 		{
 			prepared->snapshot = renderSnapshot(snapshot, objects);
+		}
+		if (request.value("arrangerChain", false))
+		{
+			// Private quick export input: the range follows the chain. Its repeats count, its repeat modes don't
+			// (reference manual p. 1481), so nothing pauses or loops for good.
+			auto chain = std::make_shared<ArrangerPlan>(*snapshot.arranger);
+			for (ArrangerPlanStep& step : chain->steps)
+				step.mode = ArrangerRepeat::Normal;
+			prepared->snapshot.arranger = std::move(chain);
 		}
 		prepared->project = project;
 		prepared->settings = m_settings.values();
@@ -1569,7 +1580,8 @@ namespace gnubase::engine
 			{"mixdown.export", 2,
 				"Exports an audio mixdown (reference manual pp. 1479-1502): renders the range from start to end, in "
 				"project samples (default: the left to the right locator), offline as transport.locate, "
-				"transport.play and audio.render would, without cycle, pre-roll and click, and writes what each of "
+				"transport.play and audio.render would, without cycle, pre-roll, click and arranger mode (the timeline "
+				"plays, not the chain), and writes what each of "
 				"channels (output busses and audio, instrument, group and effect channels, after their fader and "
 				"panner; default: the main mix) puts out into a file of its own in folder, which is created if "
 				"needed. The file is called name, or name - <channel name> for several channels, with the format's "
@@ -1614,8 +1626,7 @@ namespace gnubase::engine
 				"doesn't hold as silence. What still sounds at start from before it, such as reverb, echoes and "
 				"releases, is in the files (reference manual p. 1490): the render plays from the project's start and "
 				"leaves out what comes before start, so a late range takes about as long as the project up to its end; "
-				"mute an event to keep its tail out. In arranger mode it plays from start. namingScheme names the "
-				"files "
+				"mute an event to keep its tail out. namingScheme names the files "
 				"by attributes instead (see mixdown.namingPreview); name stays the one the name attribute adds. "
 				"realTime (default false) "
 				"renders as slowly as playback would take, from up to 30 s before start, with the plugins in real-time "
@@ -1690,6 +1701,8 @@ namespace gnubase::engine
 				"s, to the last sample a 24-bit file doesn't hold as silence), to the WAV file at path with 24-bit "
 				"samples at the project's sample rate, as mixdown.export does, including skipping the main mix's "
 				"path latency, with a private render that leaves the live graph, plugins and transport as they are. "
+				"In arranger mode with a chain that has steps it writes the active chain once instead, from its first "
+				"step to its last with their repeats but not their repeat modes, without a tail. "
 				"Refused for a project without events, while recording, "
 				"without an audio device, and while the device runs at another sample rate than the project. An "
 				"existing file is replaced. Returns a cancellable job immediately; progress and completion are "
@@ -1710,14 +1723,26 @@ namespace gnubase::engine
 					for (const RenderNote& note : channel.notes)
 						first = std::min(first.value_or(note.start), note.start);
 				}
-				const time::Samples end = projectEnd();
+				time::Samples end = projectEnd();
 				if (!first || end <= *first)
 					throw CommandError("the project has no events to export");
+				// An active arranger chain is the range, without a tail (reference manual p. 1478).
+				const ArrangerPlan& chain = *snapshot.arranger;
+				if (chain.plays())
+				{
+					const auto section = [&chain](const ArrangerPlanStep& step) -> const ArrangerSection&
+					{ return chain.sections.at(static_cast<size_t>(step.section)); };
+					first = section(chain.steps.front()).start;
+					end = *first;
+					for (const ArrangerPlanStep& step : chain.steps)
+						end += (section(step).end - section(step).start) * step.repeats;
+				}
 				// mixdown.export's private render as a job, so that the command thread doesn't wait for the plugin
 				// hosts while its plugins are made and destroyed (#718).
 				const fs::path path = fs::u8path(context.parameters().at("path").get<std::string>());
 				const Json request = {{"path", path.u8string()}, {"folder", path.parent_path().u8string()},
-					{"start", *first}, {"end", end}, {"tail", g_maxTailSeconds}, {"conflicts", "overwrite"}};
+					{"start", *first}, {"end", end}, {"tail", chain.plays() ? 0.0 : g_maxTailSeconds},
+					{"arrangerChain", chain.plays()}, {"conflicts", "overwrite"}};
 				return engine.startJob("mixdown.quickExport",
 					[work = mixdownWork(request, context.call("project.get"))](JobContext& job)
 					{

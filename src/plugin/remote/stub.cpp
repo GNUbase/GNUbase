@@ -350,7 +350,7 @@ namespace gnubase::plugin::remote
 #endif
 	}
 
-	bool PluginStub::handle(Message type, Reader& request, Writer& reply, std::string& error)
+	bool PluginStub::handleRequest(Message type, Reader& request, Writer& reply, std::string& error)
 	{
 		if (!m_plugin)
 		{
@@ -1038,6 +1038,7 @@ namespace gnubase::plugin::remote
 				(*m_plugin).reset(); // the plugin's reset, not the pointer's
 			if ((info.flags & Start) != 0 && !processing)
 			{
+				static_cast<void>(m_requestDone.load(std::memory_order_acquire));
 				processing = m_plugin->startProcessing();
 				m_processing.store(processing, std::memory_order_release);
 				status = processing ? ProcessStatus::Continue : ProcessStatus::Error;

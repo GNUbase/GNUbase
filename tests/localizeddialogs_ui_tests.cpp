@@ -643,6 +643,11 @@ TEST_CASE("the Audio Connections dialog has no untranslated text in pseudo mode"
 	// Group/Effect: tracks, their output lists and a mapped child bus.
 	click(app, window, "#connections-groups");
 	audit(app, "audio-connections", "#audio-connections");
+	// Control Room: a cue mix with a missing port.
+	app.call("cue.add", {{"name", "Singer"}, {"ports", {"Output 1", "Absent"}}});
+	click(app, window, "#connections-cues");
+	REQUIRE(app.waitUntil([&] { return !app.ui().dom(window, ".connection-cue", 0).at("elements").empty(); }));
+	audit(app, "audio-connections", "#audio-connections");
 	// A refused edit's message beside the translated controls.
 	click(app, window, "#connections-inputs");
 	click(app, window, "#bus-preset-save");

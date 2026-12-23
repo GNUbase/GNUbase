@@ -512,6 +512,26 @@ TEST_CASE("a mixdown refuses what it can't export and leaves no files", "[integr
 	CHECK(fs::directory_iterator(project.folder.path()) == fs::directory_iterator());
 }
 
+TEST_CASE("an export has the bus fader's gain from its first frame (#2950)", "[integration]")
+{
+	Session project;
+	project.addTrack("Ramp", 0);
+	const Json range = {{"start", 3000}, {"end", 5000}, {"sampleFormat", "float32"}};
+	const std::vector<float> unity = readFile(project.exportedFile(range)).samples;
+	REQUIRE(peakOf(unity) > 0.5f);
+	const Json busses = run(project.client, "project.get").at("busses");
+	const auto main =
+		std::find_if(busses.begin(), busses.end(), [](const Json& bus) { return bus.at("mainMix") == true; });
+	REQUIRE(main != busses.end());
+	const double volume = GENERATE(-12.0, 6.0);
+	INFO("the main mix's fader at " << volume << " dB");
+	run(project.client, "bus.set", {{"bus", main->at("id")}, {"volume", volume}});
+	std::vector<float> expected = unity;
+	for (float& sample : expected)
+		sample *= static_cast<float>(std::pow(10.0, volume / 20.0));
+	CHECK(firstDifference(readFile(project.exportedFile(range)).samples, expected) == -1);
+}
+
 TEST_CASE("a quick export writes the main mix of every event", "[integration]")
 {
 	Session project;
@@ -1711,17 +1731,18 @@ TEST_CASE("cancelling a real-time mixdown before it reaches its range leaves no 
 	CHECK(fs::directory_iterator(project.folder.path()) == fs::directory_iterator());
 }
 
-TEST_CASE("a mixdown in arranger mode plays its chain from the range's start (#2860)", "[integration]")
+TEST_CASE("a mixdown in arranger mode has the tail of an event before its range on the timeline (#2860, #2948)",
+	"[integration]")
 {
-	// What comes before a position in the chain isn't what is before it on the timeline.
 	Session project;
 	insertDelay(project, project.addTrack("Ramp", 1000, 4800));
 	const Json event = run(project.client, "arranger.add", {{"position", 0}, {"end", 1720320 * 4}}).at("event");
 	run(project.client, "arranger.setChain", {{"addEvents", {event.at("id")}}});
 	const Json range = {{"start", g_tailStart}, {"end", g_tailEnd}, {"sampleFormat", "float32"}};
-	CHECK(peakOf(readFile(project.exportedFile(range)).samples) > 0.01F);
+	const std::vector<float> timeline = readFile(project.exportedFile(range)).samples;
+	CHECK(peakOf(timeline) > 0.01F);
 	run(project.client, "arranger.setMode", {{"mode", true}});
-	CHECK(peakOf(readFile(project.exportedFile(range)).samples) == 0.0F);
+	CHECK(firstDifference(readFile(project.exportedFile(range)).samples, timeline) == -1);
 }
 
 TEST_CASE("a mixdown plays direct routing switch lanes with channels and busses left out",

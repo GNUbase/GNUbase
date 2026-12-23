@@ -95,9 +95,10 @@ namespace gnubase::plugin::remote
 		GuiRequestHide = 11,  // HostGui::guiRequestHide
 		GuiClosed = 12,       // HostGui::guiClosed; detail: 1 if the editor was destroyed
 		GuiKeyUnhandled = 13, // HostGui::guiKeyUnhandled; detail: the scancode, extra: packKey's character and flags
+		ParamFlush = 14,      // HostParams::requestParamFlush while the plugin doesn't process
 	};
 
-	inline constexpr uint32_t g_lastNotification = static_cast<uint32_t>(Notification::GuiKeyUnhandled);
+	inline constexpr uint32_t g_lastNotification = static_cast<uint32_t>(Notification::ParamFlush);
 
 	// A KeyEvent's character and flags in one value: the character in the low 21 bits (Unicode ends at 0x10FFFF), then
 	// the modifiers (4 bits), down and repeat. The scancode travels as the notification's detail.

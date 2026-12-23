@@ -691,6 +691,58 @@ TEST_CASE("a count-in that the command thread restarts after it ended doesn't pu
 	CHECK(transport.recording());
 }
 
+TEST_CASE("a lost device ends recording, and the playback that goes on doesn't punch in again (#2952)", "[unit]")
+{
+	constexpr uint32_t blockSize = 64;
+	Transport transport;
+	TransportSettings settings = cycle(1000, 2000);
+	settings.punchIn = true;
+	REQUIRE(transport.set(settings));
+	REQUIRE(transport.record(true)); // waits for the left locator
+	transport.advance(blockSize);
+	REQUIRE(transport.sync() == false);
+	CHECK(transport.recordWaits());
+	transport.endRecording();
+	CHECK(transport.sync());
+	CHECK(!transport.recordWaits());
+	CHECK(transport.playing());
+	CHECK(recordedPositions(transport, 3000, blockSize).empty());
+
+	// Recording again is the user's, and so is punch in switched on again.
+	REQUIRE(transport.locate(1500));
+	REQUIRE(transport.record(true));
+	CHECK(recordedPositions(transport, 100, 100) == range(1500, 1600));
+	REQUIRE(transport.sync() == false);
+	transport.endRecording();
+	CHECK(transport.sync());
+	CHECK(!transport.recording());
+	CHECK(recordedPositions(transport, 1000, blockSize).empty());
+	settings.punchIn = false;
+	REQUIRE(transport.set(settings));
+	settings.punchIn = true;
+	REQUIRE(transport.set(settings));
+	CHECK(recordedPositions(transport, 600, 100) == range(1000, 1200));
+
+	// So is playback that starts anew.
+	transport.endRecording();
+	REQUIRE(transport.stop());
+	REQUIRE(transport.locate(900));
+	REQUIRE(transport.play());
+	CHECK(recordedPositions(transport, 200, 100) == range(1000, 1100));
+	REQUIRE(transport.stop());
+
+	// A count-in ends without playback.
+	graph::CountIn countIn;
+	countIn.length = 600;
+	REQUIRE(transport.record(true, countIn));
+	transport.advance(blockSize);
+	transport.endRecording();
+	CHECK(transport.sync());
+	CHECK(!transport.countingIn());
+	CHECK(!transport.playing());
+	CHECK(recordedPositions(transport, 1000, blockSize).empty());
+}
+
 TEST_CASE("pre-roll starts playback before the cursor, and recording from stop at the cursor", "[unit]")
 {
 	const uint32_t blockSize = GENERATE(32u, 100u, 257u);

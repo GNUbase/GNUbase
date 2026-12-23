@@ -176,6 +176,15 @@ namespace gnubase::audio
 		// doesn't change; empty while it plays. A change is reported as a latency change. Not on the audio thread.
 		virtual std::string silenceReason() const { return {}; }
 
+		// Why the device opened without the inputs it should have, e.g. because another application holds them; empty
+		// if it has them, or there are none. Stays the same while the device is open.
+		virtual std::string missingInputReason() const { return {}; }
+
+		// Which input the device records from, the same whenever that input is opened; empty without inputs. A device
+		// that follows the system's default keeps its id while its input changes, so its backend says which it opened.
+		// Stays the same while the device is open.
+		virtual std::string inputId() const { return format().inputChannels > 0 ? info().id : std::string(); }
+
 		// Opens the driver's control panel, if it has one (DeviceInfo::controlPanel).
 		virtual void openControlPanel() {}
 

@@ -66,11 +66,11 @@ so MCP and Lua scripts can do all it does.
 - **Opening it.** The UI command `window.projectSetup` opens it, modal, in the window it runs in
   (`app::AppUi::openProjectSetup`): Project > Project Setup... and a click on the status line's record format (p. 71)
   run it. The manual names no key for it, so it has none. As for the studio setup dialog, there is one: running the
-  command while it is open brings it to the front. With the user setting `project.runSetupOnCreateNewProject` on (the
-  General page of the preferences, p. 128), it opens after the user creates a new project in the start screen: Create
-  Empty Project, Create with a template, and File > New Project's start screen. Opening an existing project, startup,
-  and internal project creation that is not the user creating a new project don't open it; Cancel leaves the new
-  project as it is.
+  command while it is open brings it and the window it is in to the front. With the user setting
+  `project.runSetupOnCreateNewProject` on (the General page of the preferences, p. 128), it opens after the user
+  creates a new project in the start screen: Create Empty Project, Create with a template, and File > New Project's
+  start screen. Opening an existing project, startup, and internal project creation that is not the user creating a new
+  project don't open it; Cancel leaves the new project as it is.
 - **What it shows.** The reference's sections: Project Duration (Start, Length, as timecodes at the project's frame
   rate), Project Frame Rate, Project Time Displays (Time Format, Bar Offset), Record File Format (Sample Rate, Conform
   Audio Files, Bit Depth, Record File Type) and Other Project Settings (Stereo Pan Law, Volume Max). A value the lists

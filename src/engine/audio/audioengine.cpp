@@ -355,6 +355,8 @@ namespace gnubase::engine
 			cue.arrangerState = arrangerState;
 			cue.arrangerState.entering = true;
 		}
+		if (m_linear)
+			cue.arranger = nullptr;
 		cue.enter = enter;
 		cue.playsOn = playsOn;
 		cue.starting = starting;
@@ -632,7 +634,9 @@ namespace gnubase::engine
 				// without a gesture of its own while one is open.
 				if (m_openPluginGestures > 0)
 					session = m_pluginGestureSession;
-				if (change.kind == plugins::ParameterChange::Kind::GestureEnd && m_openPluginGestures > 0)
+				// An end without a gesture had its begin dropped, so it was never counted, or the slot ended it before.
+				if (change.kind == plugins::ParameterChange::Kind::GestureEnd && change.gesture != 0 &&
+					m_openPluginGestures > 0)
 					--m_openPluginGestures;
 			}
 			groups[{change.slot, change.parameter}].push_back({change, session});
@@ -3123,10 +3127,11 @@ namespace gnubase::engine
 			}
 		}
 		m_playback.beginBlock();
+		const ArrangerPlan* const arranger = m_linear ? nullptr : program.arranger.get();
 		m_sync.follow(m_midi.timecode(), static_cast<int64_t>(block.position), block.frames,
 			m_outputLatency.load(std::memory_order_relaxed), m_transport, program.sampleRate, program.frameRate,
-			program.startTime, program.arranger.get());
-		graph::TransportBlock transport = m_transport.advance(block.frames, program.arranger.get(), program.generation);
+			program.startTime, arranger);
+		graph::TransportBlock transport = m_transport.advance(block.frames, arranger, program.generation);
 		const bool midiPlaying = transport.playing || transport.countInFrames != 0;
 		const bool reset = m_midiReset.exchange(false, std::memory_order_acq_rel);
 		const uint64_t stops = m_transport.stoppedRequests();
@@ -3683,6 +3688,8 @@ namespace gnubase::engine
 		m_recordOffset = recordOffset();
 		m_outputLatency = m_device->latency().output;
 		m_silenceReason = m_device->silenceReason();
+		if (const std::string reason = m_device->missingInputReason(); !reason.empty())
+			logging::warning("The audio device {} plays without inputs: {}", info.name, reason);
 		m_played =
 			PlayedPositions(static_cast<size_t>(g_maxRecordOffset + g_maxInputLatency) + m_device->format().blockSize);
 		m_recorder.prepare(m_device->format().inputChannels, m_device->format().blockSize);
@@ -3709,6 +3716,7 @@ namespace gnubase::engine
 		const std::optional<Lost> lost = m_lost;
 		const bool fellBack = lost && m_device;
 		const bool running = m_device ? m_device->running() : lost && lost->restart;
+		const std::optional<std::string> input = m_device ? std::optional(inputIdentity()) : std::nullopt;
 		const std::string backend = lost ? lost->backend : m_backend;
 		const Json parameters = lost ? lost->parameters : m_parameters;
 		const std::string id = lost ? lost->device : m_device->info().id;
@@ -3729,10 +3737,12 @@ namespace gnubase::engine
 			measured = m_meter.data();
 			dropouts = m_deviceOverloadsKept + (m_device->overloads() - m_deviceOverloadsBefore);
 		}
-		const std::string fallbackBefore = fellBack ? m_backend + " " + m_device->info().id : std::string();
+		const std::string fallbackBefore = fellBack ? deviceIdentity() : std::string();
 		try
 		{
 			setDevice(parameters, true); // the loudness measurement goes on too
+			if (input && inputIdentity() != *input)
+				endRecording();
 			if (measured)
 			{
 				m_meter.resume(*measured);
@@ -3752,12 +3762,15 @@ namespace gnubase::engine
 				logging::warning(
 					"The audio device ({} {}) is lost, trying again until it returns: {}", backend, id, error.what());
 				m_lostListing = Json();
+				endRecording();
 			}
 			m_lost = Lost{backend, parameters, id, name, error.what(), running};
-			failOver();
+			failOver(fellBack ? input : std::nullopt);
+			if (fellBack && !m_device)
+				endRecording(); // the fallback is gone too
 			waitForDevice();
 			// A try that fails as before and opens the same fallback again changes nothing (#467).
-			const std::string fallbackAfter = m_device ? m_backend + " " + m_device->info().id : std::string();
+			const std::string fallbackAfter = m_device ? deviceIdentity() : std::string();
 			// One that fails for another reason is announced and logged once, as lost.reason changes.
 			return !lost || fallbackAfter != fallbackBefore || lost->reason != m_lost->reason;
 		}
@@ -3766,6 +3779,23 @@ namespace gnubase::engine
 		if (running && !loseIfStartFails)
 			startDevice();
 		return true;
+	}
+
+	std::string AudioEngine::deviceIdentity() const
+	{
+		return m_backend + " " + m_device->info().id + " " + m_device->inputId();
+	}
+
+	std::string AudioEngine::inputIdentity() const
+	{
+		return m_backend + " " + m_device->inputId();
+	}
+
+	void AudioEngine::endRecording()
+	{
+		m_transport.endRecording();
+		if (m_engine != nullptr)
+			m_engine->post("transport.update"); // announces it
 	}
 
 	bool AudioEngine::reconnect()
@@ -3832,7 +3862,7 @@ namespace gnubase::engine
 		return Listed::No;
 	}
 
-	void AudioEngine::failOver()
+	void AudioEngine::failOver(const std::optional<std::string>& input)
 	{
 		const std::string fallback = m_settings.get(settings::g_audioFallbackDevice);
 		if (fallback == "none" || !m_lost)
@@ -3858,6 +3888,8 @@ namespace gnubase::engine
 				m_failingOver = false;
 				m_lost = lost;
 				m_nextTry = std::chrono::steady_clock::now() + g_uncertainReconnectInterval;
+				if (input && inputIdentity() != *input)
+					endRecording(); // the fallback that recorded is lost too
 				if (lost.restart)
 					startDevice();
 				logging::info("Playing on {} {} until the audio device returns", m_backend, m_device->info().id);
@@ -4288,6 +4320,7 @@ namespace gnubase::engine
 		const audio::DeviceLatency latency = m_device->latency();
 		Json device = toJson(m_device->info());
 		const std::string silenceReason = m_device->silenceReason();
+		const std::string missingInputReason = m_device->missingInputReason();
 		device.update({{"backend", m_backend}, {"sampleRate", format.sampleRate}, {"blockSize", format.blockSize},
 			{"inputChannels", format.inputChannels}, {"outputChannels", format.outputChannels},
 			{"inputLatency", latency.input}, {"outputLatency", latency.output}, {"recordShift", m_recordShift},
@@ -4295,7 +4328,8 @@ namespace gnubase::engine
 			{"recordOffset", m_recordOffset.load(std::memory_order_relaxed)}, {"directMonitoring", m_directMonitoring},
 			{"externallyClocked", m_parameters.value("externallyClocked", false)}, {"projectSampleRate", projectRate},
 			{"sampleRateMismatch", format.sampleRate != projectRate},
-			{"silenceReason", silenceReason.empty() ? Json(nullptr) : Json(silenceReason)}});
+			{"silenceReason", silenceReason.empty() ? Json(nullptr) : Json(silenceReason)},
+			{"missingInputReason", missingInputReason.empty() ? Json(nullptr) : Json(missingInputReason)}});
 		return {{"device", std::move(device)}, {"running", m_device->running()}, {"position", m_device->position()},
 			{"projectSampleRate", projectRate}, {"recordBitDepth", recordBitDepth},
 			{"capturedFrames", m_dummy != nullptr ? m_dummy->capturedFrames() : 0},
@@ -4679,7 +4713,9 @@ namespace gnubase::engine
 				"it doesn't support the project's, was asked for another or is externallyClocked, and plays faster or "
 				"slower, and silenceReason why a running device plays silence (e.g. a PipeWire graph that another "
 				"client holds at "
-				"another rate), or null, which sends audio.changed when it changes; a new project "
+				"another rate), or null, which sends audio.changed when it changes; missingInputReason says why the "
+				"device opened without inputs although it should have some (the default device on Windows, when its "
+				"input can't be opened), or null; a new project "
 				"sample rate sends audio.changed. recordBitDepth is the project's (see project.set), for the record "
 				"format; a new one also sends audio.changed. lost: the device that went away (its backend, device id, "
 				"its name "
@@ -4698,8 +4734,10 @@ namespace gnubase::engine
 				"then resets on its own. A device that can't be opened, e.g. because it was unplugged, or that ran "
 				"and opens but doesn't start again, is lost (lost in audio.get): the engine goes on without it and "
 				"tries again about every half second until it opens (audio.reconnect), then restarts it if it ran, "
-				"so playback goes on where it stopped; "
-				"audio.start and audio.stop meanwhile decide whether it does. With the user setting "
+				"so playback goes on where it stopped; audio.start and audio.stop meanwhile decide whether it does. A "
+				"recording or a count-in ends, keeping the take up to then, when the device is lost, and when the "
+				"reset opens another input than the one that recorded, e.g. of a new default device, or none. With "
+				"the user setting "
 				"audio.fallbackDevice, a fallback device plays meanwhile and the engine switches back once the lost "
 				"device opens; a reset while one plays tries the lost device and opens the fallback again if that "
 				"fails. audio.setDevice ends the wait. The "
@@ -5137,12 +5175,13 @@ namespace gnubase::engine
 	void AudioEngine::play(time::Samples from, time::Samples stopAt)
 	{
 		const ArrangerPlan& plan = *m_snapshots.latest().arranger;
+		const bool arranged = plan.plays() && !m_linear;
 		// While playing, Play ends a Repeat Forever loop (reference manual p. 407): playback goes on with the next
 		// step, or past the chain if the looping step is the last one.
 		if (from < 0 && !m_transport.playing() && m_transport.settings().startMode == StartMode::Selection &&
 			m_selectionStart < 0)
 			throw CommandError("startMode selection needs a selection");
-		if (plan.plays() && m_transport.playing())
+		if (arranged && m_transport.playing())
 		{
 			const ArrangerState state = m_transport.arranger();
 			const auto step = static_cast<size_t>(state.step);
@@ -5165,7 +5204,7 @@ namespace gnubase::engine
 		// cursor, the left locator, the selection start per startMode), and a triggered event that loops there counts
 		// as inside too, so Play keeps it instead of the chain's first step (#880).
 		time::Samples chainFrom = -1; // with a start outside the chain: the chain's first step's start
-		if (plan.plays() && !m_transport.playing())
+		if (arranged && !m_transport.playing())
 		{
 			const time::Samples at = m_transport.playStart(from);
 			const ArrangerState state = m_transport.arranger();
@@ -5548,6 +5587,7 @@ namespace gnubase::engine
 		};
 		const auto restore = [&]
 		{
+			m_linear = false;
 			offline(false);
 			sent(m_transport.stop());
 			sent(m_transport.set(settings));
@@ -5565,6 +5605,7 @@ namespace gnubase::engine
 			sent(m_transport.set(plain));
 			if (playing)
 				sent(m_transport.stop());
+			m_linear = true;
 			cue(from, false, format.blockSize, true);
 			sent(m_transport.locate(from));
 			play();

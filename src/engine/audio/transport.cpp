@@ -287,6 +287,7 @@ namespace gnubase::engine
 		m_lapFrom = -1;
 		m_inPreRoll = m_position < m_start; // the pre-roll plays toward the start
 		m_playing = true;
+		m_punchInHeld = false;
 		m_stopAt = stopAt >= 0 ? std::min(stopAt, g_maxPosition) : -1;
 		m_stopAtPostRoll = false;
 		m_arranger.entering = true;
@@ -319,6 +320,7 @@ namespace gnubase::engine
 		if (position >= 0)
 		{
 			locateTo(std::min(position, g_maxPosition));
+			m_punchInHeld = m_punchInHeld && m_playing;
 			m_playing = true;
 			if (m_recordAt >= 0) // waiting for the record start: it moves along, as for a locate
 				m_recordAt = recordStart(m_settings, m_position, m_position);
@@ -382,6 +384,8 @@ namespace gnubase::engine
 				m_recordAt = recordStart(m_settings, request.position, request.position);
 			return;
 		case Request::Type::Set:
+			if (request.settings.punchIn && !m_settings.punchIn)
+				m_punchInHeld = false;
 			m_settings = request.settings;
 			if (!m_settings.stopAfterPunchOut && m_stopAtPostRoll)
 			{
@@ -442,6 +446,7 @@ namespace gnubase::engine
 				return;
 			}
 			m_stopAt = -1; // recording again during the post-roll
+			m_punchInHeld = false;
 			if (m_countingIn)
 			{
 				if (request.countIn.length > 0) // from where playback now starts
@@ -534,6 +539,14 @@ namespace gnubase::engine
 		m_appliedRequests.store(m_appliedRequests.load(std::memory_order_relaxed) + applied, std::memory_order_release);
 	}
 
+	void Transport::endRecording() noexcept
+	{
+		update();
+		m_punchInHeld = true;
+		apply({Request::Type::Record, 0, {}, 0}); // off
+		publish(true);
+	}
+
 	const graph::TransportBlock& Transport::advance(
 		uint32_t frames, const ArrangerPlan* plan, uint64_t program) noexcept
 	{
@@ -597,12 +610,12 @@ namespace gnubase::engine
 		const bool loops = !arranged && m_settings.cycle && m_settings.left != m_settings.right;
 		const bool cycles = loops && m_stopAt < 0;
 		m_block.cycle = cycles;
+		const bool punchesIn = m_settings.punchIn && !m_punchInHeld;
 		const bool punchesOut = m_settings.punchOut && !m_settings.lockRecord; // Lock Record ignores it
 		while (offset < frames)
 		{
 			// Punching in where recording from stop starts or at the punch in position.
-			if (!m_recording &&
-				(m_position == m_recordAt || (m_settings.punchIn && m_position == m_settings.punchInPoint())))
+			if (!m_recording && (m_position == m_recordAt || (punchesIn && m_position == m_settings.punchInPoint())))
 			{
 				m_recording = true;
 				m_recordAt = -1;
@@ -658,7 +671,7 @@ namespace gnubase::engine
 			};
 			if (!m_recording && m_recordAt >= 0)
 				until(m_recordAt);
-			if (!m_recording && m_settings.punchIn)
+			if (!m_recording && punchesIn)
 				until(m_settings.punchInPoint());
 			if (m_recording && punchesOut)
 				until(m_settings.punchOutPoint());
