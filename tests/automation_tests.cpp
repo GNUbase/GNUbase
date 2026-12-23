@@ -1686,13 +1686,23 @@ TEST_CASE("projects whose automation or channels have values out of range or not
 	refused([](Json& p) { p["automation"][0]["points"][0]["shape"] = "wobble"; });
 	refused([](Json& p) { p["automation"][1]["points"][0]["value"] = 1.5; });
 	refused([](Json& p) { p["automation"][0]["track"] = 9999; });
-	refused([midi](Json& p) { p["automation"][0]["track"] = midi; });   // a MIDI track has no volume
-	refused([audio](Json& p) { p["automation"][1]["track"] = audio; }); // nor an audio track controllers
 	refused([](Json& p) { p["automation"][0]["target"]["type"] = "brightness"; });
 	refused([](Json& p) { p["automation"][1]["target"]["number"] = 300; });
 	refused([](Json& p) { p["automation"][1]["target"]["channel"] = 16; });
 	refused([](Json& p) { p["channels"][0]["volume"] = 1000.0; });
 	refused([nan](Json& p) { p["channels"][0]["pan"] = nan; });
+
+	// A lane whose track lacks the target is left out alone, with a warning (#2954): a MIDI track has no volume, nor an
+	// audio track controllers.
+	for (const auto& [lane, track] : {std::pair{0, midi}, std::pair{1, audio}})
+	{
+		Json bad = good;
+		bad["automation"][lane]["track"] = track;
+		std::vector<std::string> warnings;
+		CHECK(projectFromJson(bad, &warnings).automation.size() == 1);
+		REQUIRE(warnings.size() == 1);
+		CHECK(warnings[0].find("was dropped") != std::string::npos);
+	}
 }
 
 namespace

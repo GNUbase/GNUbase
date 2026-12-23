@@ -1976,6 +1976,24 @@ TEST_CASE("a hosted instrument's parameters are listed, set, undone and saved", 
 		if (each.at("id") == channel)
 			kept = each.at("instrumentParameters") == Json::array({{{"parameter", 1}, {"value", -24.0}}});
 	CHECK(kept);
+
+	// Named as a plugin's parameter in the slot with the channel's id, it writes its instrument lane: a plugin lane's
+	// slot would be none the loader finds (#2954).
+	run(client, "track.set", {{"track", track.at("track").at("id")}, {"writeAutomation", true}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 4800}});
+	run(client, "parameter.set",
+		{{"channel", channel}, {"target", {{"type", "plugin"}, {"slot", channel}, {"parameter", 1}}},
+			{"value", -30.0}});
+	run(client, "transport.stop");
+	const Json written = run(client, "project.get");
+	REQUIRE(written.at("automation").size() == 1);
+	CHECK(written.at("automation").at(0).at("target") == target);
+	CHECK(written.at("automation").at(0).at("points").at(0).at("value") == -24.0); // before the write
+	CHECK(written.at("automation").at(0).at("points").back().at("value") == -30.0);
+	run(client, "project.save", {{"path", file}});
+	CHECK(run(client, "project.load", {{"path", file}}).at("warnings").empty());
+	CHECK(run(client, "project.get").at("automation") == written.at("automation"));
 }
 #endif
 

@@ -1094,8 +1094,36 @@ namespace gnubase::engine
 		bool stepCurve(const Project& project, const AutomationLane& lane)
 		{
 			const std::optional<processors::ParameterInfo> parameter = automatedParameter(project, lane);
-			return isLatchingAutomation(lane.target.type) || lane.target.type == AutomationTargetType::SendOn ||
-				lane.target.type == AutomationTargetType::SendPreFader || (parameter.has_value() && parameter->stepped);
+			return isSwitchAutomation(lane.target.type) || (parameter.has_value() && parameter->stepped);
+		}
+
+		// The mode a lane's passes end by: on/off switches always latch, whatever the write mode (reference manual
+		// pp. 493, 887).
+		AutomationWriteMode writeModeOf(const Project& project, const AutomationLane& lane, AutomationWriteMode mode)
+		{
+			const std::optional<processors::ParameterInfo> parameter = automatedParameter(project, lane);
+			const bool onOff = isSwitchAutomation(lane.target.type) ||
+				(parameter && parameter->stepped && parameter->stepCount <= 1 &&
+					parameter->maximum - parameter->minimum == 1.0);
+			return onOff ? AutomationWriteMode::Latch : mode;
+		}
+
+		// Whether a track or a bus (owner) can have a lane for a target: what automationLane.add takes, so that a write
+		// adds no lane that the project's loader leaves out (#2954).
+		bool canAutomate(const Project& project, ObjectId owner, const AutomationTarget& target)
+		{
+			try
+			{
+				if (const auto track = project.trackById.find(owner); track != project.trackById.end())
+					automationTarget(project, track->second, toJson(target));
+				else
+					busAutomationTarget(toJson(target));
+				return true;
+			}
+			catch (const CommandError&)
+			{
+				return false;
+			}
 		}
 
 		// The values a lane's points can have, in its target's unit.
@@ -1448,9 +1476,7 @@ namespace gnubase::engine
 			const std::pair<double, double> range = trim ? trimRange(project, lane) : automationRange(project, lane);
 			const std::optional<processors::ParameterInfo> parameter =
 				trim ? std::nullopt : automatedParameter(project, lane);
-			const bool stepped = !trim &&
-				(isLatchingAutomation(lane.target.type) || lane.target.type == AutomationTargetType::SendOn ||
-					lane.target.type == AutomationTargetType::SendPreFader || (parameter && parameter->stepped));
+			const bool stepped = !trim && (isSwitchAutomation(lane.target.type) || (parameter && parameter->stepped));
 			const Track& track = laneTrack(project, lane);
 			std::vector<AutomationPoint> points;
 			for (size_t i = 0; i < items.size(); ++i)
@@ -1479,9 +1505,7 @@ namespace gnubase::engine
 			const std::pair<double, double> range = trim ? trimRange(project, lane) : automationRange(project, lane);
 			const std::optional<processors::ParameterInfo> parameter =
 				trim ? std::nullopt : automatedParameter(project, lane);
-			const bool stepped = !trim &&
-				(isLatchingAutomation(lane.target.type) || lane.target.type == AutomationTargetType::SendOn ||
-					lane.target.type == AutomationTargetType::SendPreFader || (parameter && parameter->stepped));
+			const bool stepped = !trim && (isSwitchAutomation(lane.target.type) || (parameter && parameter->stepped));
 			const Track& track = laneTrack(project, lane);
 			std::map<ObjectId, AutomationPoint>& edited = editedPoints(lane, trim);
 			std::vector<AutomationPoint> points;
@@ -5197,10 +5221,8 @@ namespace gnubase::engine
 	}
 
 	void ProjectModel::writeChangedChannelAutomation(
-		Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections)
+		Project& project, CommandContext& context, const Json& parameters, const Channel& before)
 	{
-		if (!writesAutomation(project))
-			return;
 		const ObjectId channelId = parameters.at("channel").get<ObjectId>();
 		const auto channel = project.channels.find(channelId);
 		if (channel == project.channels.end())
@@ -5210,38 +5232,22 @@ namespace gnubase::engine
 			return;
 		const Json transport = context.call("transport.get");
 		const Channel& after = channel->second;
-		const std::pair<const char*, AutomationTargetType> targets[] = {{"volume", AutomationTargetType::Volume},
-			{"pan", AutomationTargetType::Pan}, {"panLeft", AutomationTargetType::PanLeft},
-			{"panRight", AutomationTargetType::PanRight}, {"mute", AutomationTargetType::Mute}};
-		for (const auto& [key, type] : targets)
+		const auto write = [&](const AutomationTarget& target, double old, double value)
 		{
-			if (!parameters.contains(key))
-				continue;
-			AutomationTarget target;
-			target.type = type;
-			double value = 0.0;
-			switch (type)
-			{
-			case AutomationTargetType::Volume:
-				value = after.volume;
-				break;
-			case AutomationTargetType::Pan:
-				value = after.pan;
-				break;
-			case AutomationTargetType::PanLeft:
-				value = after.panLeft;
-				break;
-			case AutomationTargetType::PanRight:
-				value = after.panRight;
-				break;
-			case AutomationTargetType::Mute:
-				value = after.mute ? 1.0 : 0.0;
-				break;
-			default:
-				break;
-			}
-			writeAutomationPoint(project, context, track->first, target, value, transport);
-		}
+			AutomationWrite change;
+			change.before = old;
+			writeAutomationPoint(project, context, track->first, target, value, transport, change);
+		};
+		const std::tuple<const char*, AutomationTargetType, double Channel::*> values[] = {
+			{"volume", AutomationTargetType::Volume, &Channel::volume},
+			{"pan", AutomationTargetType::Pan, &Channel::pan},
+			{"panLeft", AutomationTargetType::PanLeft, &Channel::panLeft},
+			{"panRight", AutomationTargetType::PanRight, &Channel::panRight}};
+		for (const auto& [key, type, member] : values)
+			if (parameters.contains(key))
+				write({type, 0, 0, 0, 0}, before.*member, after.*member);
+		if (parameters.contains("mute"))
+			write({AutomationTargetType::Mute, 0, 0, 0, 0}, before.mute ? 1.0 : 0.0, after.mute ? 1.0 : 0.0);
 		if (parameters.contains("sends"))
 			for (const Json& send : parameters.at("sends"))
 				for (const auto& [key, type] :
@@ -5250,25 +5256,29 @@ namespace gnubase::engine
 					if (send.contains(key))
 					{
 						const auto number = send.at("send").get<uint8_t>();
-						const Send& value = after.sends[number - 1];
-						double changed = value.level;
-						if (type == AutomationTargetType::SendOn)
-							changed = value.on ? 1.0 : 0.0;
-						if (type == AutomationTargetType::SendPreFader)
-							changed = value.preFader ? 1.0 : 0.0;
-						writeAutomationPoint(
-							project, context, track->first, {type, 0, number, 0, 0}, changed, transport);
+						const auto valueOf = [type = type](const Send& value)
+						{
+							if (type == AutomationTargetType::SendOn)
+								return value.on ? 1.0 : 0.0;
+							if (type == AutomationTargetType::SendPreFader)
+								return value.preFader ? 1.0 : 0.0;
+							return value.level;
+						};
+						write({type, 0, number, 0, 0}, valueOf(before.sends[number - 1]),
+							valueOf(after.sends[number - 1]));
 					}
-		// The pre, eq and strip keys: the section parameters whose values they changed (sections is how they were).
+		// The pre, eq and strip keys: the section parameters whose values they changed.
 		if (parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip"))
 			for (const processors::ParameterInfo& info : stripParameters())
-				if (const double value = stripValue(after.sections, info.id); value != stripValue(sections, info.id))
-					writeAutomationPoint(project, context, track->first,
-						{AutomationTargetType::Strip, info.id, 0, 0, 0}, value, transport);
+			{
+				const double old = stripValue(before.sections, info.id);
+				if (const double value = stripValue(after.sections, info.id); value != old)
+					write({AutomationTargetType::Strip, info.id, 0, 0, 0}, old, value);
+			}
 	}
 
-	void ProjectModel::writeDirectRouteSwitches(
-		Project& project, CommandContext& context, const std::map<ObjectId, uint8_t>& actives, uint8_t named)
+	void ProjectModel::writeDirectRouteSwitches(Project& project, CommandContext& context,
+		const std::map<ObjectId, uint8_t>& actives, uint8_t named, uint8_t on)
 	{
 		if (actives.empty() || !writesAutomation(project))
 			return;
@@ -5288,8 +5298,8 @@ namespace gnubase::engine
 			for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
 				if ((slot == 0 ? after.output : after.directRouting.destinations[slot - 1]) != 0)
 					configured |= static_cast<uint8_t>(1u << slot);
-			if (id != source && (named & ~configured) != 0)
-				continue; // a channel without a named slot's destination can't take the switch
+			if (id != source && (on & ~configured) != 0)
+				continue; // a channel without the destination of a slot to switch on can't take the switch
 			// The stored slots aren't what plays while the lanes do: without Summing Mode every configured slot is
 			// written, so that no other lane keeps playing beside the chosen one.
 			const uint8_t before = actives.at(id);
@@ -5371,6 +5381,14 @@ namespace gnubase::engine
 		// The values text and the static values follow the plugin, as its own changes reach it. They are no part of the
 		// undo step.
 		context.ignorePluginParameters();
+		std::optional<double> before; // the value before the changes
+		if (const auto reported = project.pluginParameters.find(slotId); reported != project.pluginParameters.end())
+			for (const PluginParameter& each : reported->second)
+				if (each.id == target.parameter)
+				{
+					const auto set = slot->second.parameters.find(target.parameter);
+					before = each.fromPlugin || set == slot->second.parameters.end() ? each.value : set->second;
+				}
 		if (auto reported = project.pluginParameters.find(slotId); reported != project.pluginParameters.end())
 			for (const Json& change : parameters.at("changes"))
 				if (change.at("kind") == "value")
@@ -5416,6 +5434,7 @@ namespace gnubase::engine
 			// A value inside a gesture is a touch that stays held until the gesture's end; one without a gesture is
 			// no held control.
 			write.held = change.value("gesture", uint64_t{0}) != 0;
+			write.before = before;
 			if (kind == "begin")
 				touchParameter(project, channel->second.id, toJson(target), context);
 			else
@@ -5496,8 +5515,12 @@ namespace gnubase::engine
 		const Json transport = context.call("transport.get");
 		for (const processors::ParameterInfo& info : stripParameters())
 			if (const double value = stripValue(bus.sections, info.id); value != stripValue(sections, info.id))
+			{
+				AutomationWrite write;
+				write.before = stripValue(sections, info.id);
 				writeAutomationPoint(
-					project, context, id, {AutomationTargetType::Strip, info.id, 0, 0, 0}, value, transport);
+					project, context, id, {AutomationTargetType::Strip, info.id, 0, 0, 0}, value, transport, write);
+			}
 	}
 
 	void ProjectModel::releaseChangedBusAutomation(Project& project, CommandContext& context, const Json& parameters)
@@ -5525,8 +5548,7 @@ namespace gnubase::engine
 			// end carries its sample (#70). In latch and cross-over mode a release must not punch the pass out, so the
 			// pass goes on, but its control is no longer held: a jump from here blocks only passes whose control is
 			// held (p. 894).
-			const AutomationWriteMode mode =
-				isLatchingAutomation(lane->target.type) ? AutomationWriteMode::Latch : m_automationSettings.writeMode;
+			const AutomationWriteMode mode = writeModeOf(project, *lane, m_automationSettings.writeMode);
 			if (mode == AutomationWriteMode::Touch)
 				punchOutLane(project, context, *lane, pass->second, context.call("transport.get"), false, write);
 			else
@@ -5559,9 +5581,11 @@ namespace gnubase::engine
 		// An arranger turn before the write stays in its stamp: the pass punches out there and the write is placed.
 		const bool playing = stamp != nullptr ? stamp->playing : transport.at("playing").get<bool>();
 		// A write-enabled track writes every parameter of its channel, and one without a lane gets one, which reads
-		// (reference manual pp. 870-871); trim mode changes only existing curves, so it adds no volume lane.
+		// (reference manual pp. 870-871); trim mode changes only existing curves, so it adds no volume lane. What
+		// can't be automated, such as a VCA fader's mute, gets none.
 		if (lane == nullptr && writesAll && playing &&
-			(!inTrimMode(track) || target.type != AutomationTargetType::Volume))
+			(!inTrimMode(track) || target.type != AutomationTargetType::Volume) &&
+			canAutomate(project, trackId, target))
 		{
 			AutomationLane added;
 			added.id = project.newId();
@@ -5608,21 +5632,22 @@ namespace gnubase::engine
 			return true;
 		}
 		pass.held = write.held; // a parameter write is a touch: the control is held; controller input isn't
-		// A switch's first write on a lane without points: the lane plays its first point's value before it, so the
-		// state before the switch gets a point at the project's start (reference manual pp. 493, 872).
-		if (!pass.active && write.before && lane->points.empty() && !project.virginTerritory && at > 0)
-		{
-			AutomationPoint start;
-			start.id = project.newId();
-			start.position = {track.timeBase, 0};
-			start.value = *write.before;
-			start.shape = AutomationShape::Step;
-			lane->points[start.id] = start;
-		}
 		// Trim mode (p. 888) writes the change to the curve of a previous pass, on volume lanes. It changes only
 		// existing automation: where the lane has no curve, or a gap, nothing is written.
 		const bool trims =
 			pass.active ? pass.trim : inTrimMode(track) && lane->target.type == AutomationTargetType::Volume;
+		const std::pair<double, double> range = automationRange(project, *lane);
+		// The first write on a lane without points: the lane plays its first point's value before it, so the value
+		// before the write gets a point at the project's start, the initial value (reference manual pp. 872, 881).
+		if (!pass.active && !trims && write.before && lane->points.empty() && !project.virginTerritory && at > 0)
+		{
+			AutomationPoint start;
+			start.id = project.newId();
+			start.position = {track.timeBase, 0};
+			start.value = std::clamp(*write.before, range.first, range.second);
+			start.shape = AutomationShape::Step;
+			lane->points[start.id] = start;
+		}
 		const std::optional<double> original = curveValueAt(project, pass.active ? pass.before : lane->points, at);
 		if (trims && !original)
 			return false;
@@ -5652,9 +5677,8 @@ namespace gnubase::engine
 		}
 		// The point at the cursor; one at the same position is replaced, the last one at a position being the value
 		// from there on.
-		const std::pair<double, double> range = automationRange(project, *lane);
 		const std::optional<processors::ParameterInfo> parameter = automatedParameter(project, *lane);
-		const bool stepped = isLatchingAutomation(lane->target.type) || (parameter && parameter->stepped);
+		const bool stepped = isSwitchAutomation(lane->target.type) || (parameter && parameter->stepped);
 		double written = std::clamp(value, range.first, range.second);
 		if (parameter && parameter->stepped)
 			written =
@@ -5689,8 +5713,7 @@ namespace gnubase::engine
 		}
 		// Cross-Over: the pass ends as soon as a re-touched control crosses the previous curve (p. 887). The first
 		// write of a pass never crosses it. On/off switches like the mute always latch, whatever the write mode.
-		const AutomationWriteMode mode =
-			isLatchingAutomation(lane->target.type) ? AutomationWriteMode::Latch : m_automationSettings.writeMode;
+		const AutomationWriteMode mode = writeModeOf(project, *lane, m_automationSettings.writeMode);
 		bool crossed = false;
 		if (mode == AutomationWriteMode::Crossover && pass.lastAt >= 0 && pass.lastAt < at && previous)
 		{
@@ -5815,9 +5838,8 @@ namespace gnubase::engine
 		};
 		// On/off switches like the mute always latch, whatever the write mode (p. 887), and so does a control still
 		// held.
-		const AutomationWriteMode mode = isLatchingAutomation(lane.target.type) || held
-			? AutomationWriteMode::Latch
-			: m_automationSettings.writeMode;
+		const AutomationWriteMode mode =
+			held ? AutomationWriteMode::Latch : writeModeOf(project, lane, m_automationSettings.writeMode);
 		// The shape the previous curve (in trim mode the previous trim curve, 0 before its first point) goes on with
 		// from a position: a point returning to it there keeps its steps.
 		const auto previousShape = [&](int64_t position)
@@ -7966,9 +7988,10 @@ namespace gnubase::engine
 					if (const auto instrument = context.parameters().at("instrument").get<std::string>();
 						!instrument.empty() && processors::findBuiltin(instrument) == nullptr)
 						requireInstrumentPlugin(manager, hosts, instrument);
-				const auto before = project.channels.find(context.parameters().at("channel").get<ObjectId>());
-				const ChannelSections sections =
-					before != project.channels.end() ? before->second.sections : ChannelSections{};
+				std::optional<Channel> before; // for the automation it writes
+				if (const auto found = project.channels.find(context.parameters().at("channel").get<ObjectId>());
+					found != project.channels.end() && writesAutomation(project))
+					before = found->second;
 				std::map<ObjectId, uint8_t> actives;
 				if (context.parameters().contains("directRouting"))
 					for (const auto& [id, each] : project.channels)
@@ -8007,13 +8030,20 @@ namespace gnubase::engine
 					context.emit("automation.touched", touchedParametersJson());
 				// A parameter change on a write-enabled lane while playback runs is written as a point of the
 				// lane's write pass (reference manual p. 871).
-				writeChangedChannelAutomation(project, context, parameters, sections);
-				uint8_t named = 0; // the slots the command switches
+				if (before)
+					writeChangedChannelAutomation(project, context, parameters, *before);
+				uint8_t named = 0; // the slots the command switches, and those of them it switches on
+				uint8_t on = 0;
 				if (!actives.empty())
 					for (const Json& route : parameters.at("directRouting").value("routes", Json::array()))
 						if (route.contains("active"))
-							named |= static_cast<uint8_t>(1u << (route.at("slot").get<unsigned>() - 1));
-				writeDirectRouteSwitches(project, context, actives, named);
+						{
+							const auto slot = static_cast<uint8_t>(1u << (route.at("slot").get<unsigned>() - 1));
+							named |= slot;
+							if (route.at("active").get<bool>())
+								on |= slot;
+						}
+				writeDirectRouteSwitches(project, context, actives, named, on);
 				// The control released (released: the mouse button up): a lane a jump punched out while its
 				// control was held writes again from the next touch, and in touch mode the release punches a
 				// running pass out (p. 894).
@@ -8432,8 +8462,7 @@ namespace gnubase::engine
 				"sendLevel is an audio send level in dB, with target.number 1-16. sendOn and sendPreFader are stepped "
 				"send controls, 0 off/post-fader and 1 on/pre-fader, with target.number 1-16. directRoute is a stepped "
 				"direct routing destination switch of an audio channel, 0 off and 1 on, with target.number the slot "
-				"1-8; "
-				"it always latches. "
+				"1-8. On/off switches always latch, whatever the write mode. "
 				"A track has one lane per target. read (default true): the curve plays; without it, or without points, "
 				"the parameter keeps its static value. write (default false): parameter changes on the lane's target "
 				"while playback runs are written as points of a write pass at the project cursor (see automation.set's "

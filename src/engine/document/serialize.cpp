@@ -2345,8 +2345,10 @@ namespace gnubase::engine
 
 		// An automation lane from a file, checked as far as the automation commands check what they get without
 		// the instrument (whose parameters may have changed): the track it fits, the target's numbers and its
-		// points. NaN or a curve that overflows exp() would otherwise reach the audio.
-		AutomationLane automationLaneFromJson(const Project& project, const Json& item)
+		// points. NaN or a curve that overflows exp() would otherwise reach the audio. None for a target its track
+		// lacks, which older builds could write (#2954): the lane is left out with a warning.
+		std::optional<AutomationLane> automationLaneFromJson(
+			const Project& project, const Json& item, std::vector<std::string>* warnings)
 		{
 			AutomationLane lane;
 			lane.id = item.at("id").get<ObjectId>();
@@ -2460,7 +2462,12 @@ namespace gnubase::engine
 				break;
 			}
 			if (!fits)
-				throw std::invalid_argument(name + " has a target that track " + std::to_string(track.id) + " lacks");
+			{
+				if (warnings != nullptr)
+					warnings->push_back(name + " was dropped: its track " + std::to_string(track.id) +
+						" has no such parameter (" + target.dump() + ")");
+				return std::nullopt;
+			}
 
 			const auto read =
 				[&](const Json& list, std::map<ObjectId, AutomationPoint>& points, double low, double high)
@@ -4228,7 +4235,10 @@ namespace gnubase::engine
 		chordPadsFromJson(project, json.value("chordPads", Json::object())); // and before #174
 		for (const Json& item : json.value("automation", Json::array()))
 		{
-			AutomationLane lane = automationLaneFromJson(project, item);
+			std::optional<AutomationLane> read = automationLaneFromJson(project, item, warnings);
+			if (!read)
+				continue;
+			AutomationLane lane = std::move(*read);
 			// Step curves have steps with whole values, as automationPoint.add makes them; files from before #621 and
 			// other applications' may have ramps there.
 			if (hasStepCurve(project, lane))

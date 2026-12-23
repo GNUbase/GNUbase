@@ -714,14 +714,14 @@ namespace gnubase::engine
 		// Whether a write can happen: a lane or a track writes, or a pass runs or is blocked.
 		bool writesAutomation(const Project& project) const;
 		// Writes the parameters channel.set changed as points of their lanes' write passes, if the lanes write;
-		// sections: the channel's strip sections before the command, for its pre, eq and strip keys.
+		// before: the channel before the command.
 		void writeChangedChannelAutomation(
-			Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections);
+			Project& project, CommandContext& context, const Json& parameters, const Channel& before);
 		// Writes a direct routing switch of channel.set or parameter.set as points of the slots' lanes, on every
 		// channel the switch goes on to (reference manual p. 493). actives has each channel's active slots before the
-		// command, named the slots the command switches.
-		void writeDirectRouteSwitches(
-			Project& project, CommandContext& context, const std::map<ObjectId, uint8_t>& actives, uint8_t named);
+		// command, named the slots the command switches, on those of them it switches on.
+		void writeDirectRouteSwitches(Project& project, CommandContext& context,
+			const std::map<ObjectId, uint8_t>& actives, uint8_t named, uint8_t on);
 		// The same for bus.set's pre, eq and strip keys (#2339): sections is the bus's before the command.
 		void writeChangedBusAutomation(
 			Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections);
