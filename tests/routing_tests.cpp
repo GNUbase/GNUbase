@@ -2176,7 +2176,9 @@ TEST_CASE("direct routing switches are recorded in write passes, for every chann
 		command["value"] = 1.0;
 	}
 	else
+	{
 		command["directRouting"] = slot2({{"active", true}});
+	}
 	run(mixer.client, parameter ? "parameter.set" : "channel.set", command);
 	// Releasing the button keeps the switch, in touch mode too: switches latch.
 	run(mixer.client, "channel.set", {{"channel", mixer.track}, {"released", true}});
