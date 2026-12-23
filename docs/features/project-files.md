@@ -11,7 +11,11 @@ saved, opened or started: `project.revision` has `modified`. The commands are in
 and `projectfiles.cpp` (the rest); none of them is an undo step.
 
 - **New.** `project.new` starts an empty project with the default busses, or with `template` a copy of that project
-  template. Either way it has no file until it is saved, and the undo history is cleared. A template name must be a
+  template. Either way it has no file until it is saved, and the undo history is cleared. With `folder` it is made in
+  that project folder (#2924), which is created if it isn't there: `project.location` has it as `folder` and its
+  `Audio` as `mediaFolder` from the start, so recordings, imports, conversions, renders and freeze files go into it
+  before the first save. Without it they go into a folder of the user's until then ([backup.md](backup.md)). A template
+  name must be a
   file name, as for `project.saveTemplate`, so that only templates in `Project Templates` open.
 - **Open.** `project.load` opens a DAWproject file. Media files embedded in it are extracted next to it, into
   `<name> media`. A file that is there already with the entry's size and CRC-32 stays as it is, write time included,
@@ -73,14 +77,16 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   uses where it is, as `audioFile.import` and `media.locate` can, has its older note dropped. An export made after the
   save and imported from where it is does count. Nor is a file listed that the saved project uses (also a missing one,
   whose name a new file may take), one that a template saved since refers to, or one outside those folders, such as a
-  render into a chosen folder. The engine keeps the list in memory, from each save and open.
+  render into a chosen folder. The engine keeps the list in memory, from each save and open. A project without a file
+  has new files if it was made in a project folder.
 - **Close** (reference manual pp. 132-133). `project.close` discards unsaved changes, as `project.new` does, and leaves
-  an empty project without a file, which stands for no project open. It stops a playing project preview and the test
+  an empty project without a file, which stands for no project open. With `deleteNewFiles`, and `files` for those the
+  user saw, it deletes the project's new files, as `project.revert` does. It stops a playing project preview and the test
   signal. With the user setting `project.createPreviewWhenClosing`, a project with a file and no unsaved changes first
   gets a new preview and is saved (`previewSaved`). Only Close Project does that: opening another project, New Project
   and Quit make no preview. A project with unsaved changes isn't written, so that the changes the user discards don't
   end up in its file, and neither is one without a file, or one that misses a media file, freeze file or track picture
-  it uses, whose embedded copy saving would drop; a preview that can't be made, such as of a project without audio,
+  it uses, whose embedded copy saving would drop; the file keeps its media in it or refers to them, as it did; a preview that can't be made, such as of a project without audio,
   doesn't keep the project open.
 - **Recent projects.** Every file saved (not auto saved) or opened becomes the first of the recent projects, at most 10,
   kept in `recent-projects.json` in the settings folder ([settings.md](settings.md)), so they are the user's, not the
@@ -192,7 +198,7 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   saves copies of the project file (pp. 134, 1608), and going on as the project file next to `Auto Saves` would
   overwrite that file on Save with what may be an older copy that the user only wanted to look at. A `.bak` elsewhere
   isn't an auto save and opens as the project's file.
-- **Project folder.** The folder of the project's file. GNUbase puts the media folder `Audio` ([backup.md](backup.md))
+- **Project folder.** The folder of the project's file, or the one a project without a file was made in. GNUbase puts the media folder `Audio` ([backup.md](backup.md))
   and `Auto Saves` into it; the other folders of the reference (Edits, Images) come with their features. Track
   pictures go into the project's media folder, as freeze files do ([mixer-window.md](mixer-window.md)).
 
@@ -205,7 +211,7 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 |---|---|---|---|
 | New Project | `file.new` | Mod+N | opens the start screen |
 | Open... | `file.open` | Mod+O | an open dialog for a DAWproject file, then `project.load` |
-| Save | `file.save` | Mod+S | `project.save`, or Save As for a project without a file |
+| Save | `file.save` | Mod+S | `project.save`, or Save As for a project without a file. Like Save As and Save New Version it refers to the media instead of copying them into the file, unless `project.embedMedia` is on |
 | Save As... | `file.saveAs` | Mod+Shift+S | a save dialog, then `project.save` with the path (`.dawproject` added unless the name ends with it, in any case: `Song v1.2` is saved as `Song v1.2.dawproject`, `Mix.DAWPROJECT` as it is; dots and spaces at the end of the name go first, as Windows drops them and the dialogs of Linux return a name as typed: `Song.` and `Song.dawproject.` as `Song.dawproject`). A name of nothing but dots and spaces is `Untitled.dawproject`. A name that Windows keeps for a device, such as `NUL`, is saved as the user chose it: with the extension it is a file like any other on Linux, macOS and Windows 11. If the file saved to isn't the one the dialog named and is there, GNUbase asks before it replaces it (`replace-file.rml`, #798), as the dialogs of Linux ask about the name as typed: `Song.` or `Song` next to `Song.dawproject` |
 | Back up Project... | `file.backup` | | a folder dialog, then the Back up Project Options dialog, then `project.backup` into it ([backup.md](backup.md)) |
 | Save as Template... | `file.saveTemplate` | | the Save as Template dialog (`save-template.rml`) for the name, then `project.saveTemplate` |
@@ -222,6 +228,9 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 - **New files on Revert.** After the unsaved changes question, `file.revert` asks `project.newFiles`. If there are
   any, the dialog `revert-files.rml` names them and asks: Delete and Keep both revert, with and without
   `deleteNewFiles`; Cancel or Escape leaves the project and the files as they are. Without new files it reverts at once.
+  A project made in a folder and never saved leaves its recordings there when it goes, by Close, Open, New Project or
+  Quit: once the user discarded its changes, the same dialog names them under Unsaved Changes. Delete closes the
+  project with `project.close`'s `deleteNewFiles` first, Keep leaves them, Cancel keeps the project open.
 - **Unsaved changes.** Opening a project (Open, the start screen), creating one, closing, reverting and quitting first
   ask `project.revision`; if the project is modified, the dialog `discard-changes.rml` asks whether to discard the
   changes, and only Discard goes on. A question that waited for another dialog to close asks `project.revision` again
@@ -293,11 +302,10 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 - **Project location** (reference manual pp. 120, 122, 124). Create and Create Empty Project ask for the project's
   folder in a folder dialog (Select Project Folder) and make it, unless the user setting `hub.useDefaultLocation` is on:
   then the project goes into `hub.projectFolderName`, or `Untitled` without one, in `hub.defaultLocation` without
-  asking (a Default Location left empty asks too). Cancel goes back to the start screen and creates nothing. The engine
-  doesn't keep the folder, since a project without a file has none (its recordings go where those of every untitled
-  project go): the UI remembers it until the next `project.reset`, and Save and Save As propose a file named after it
-  in it, `Song/Song.dawproject`. A project made otherwise, such as with `project.new` through MCP or Lua, has no folder
-  until it is saved, and Save proposes `Untitled.dawproject` as before. Scripts save it where they want with
+  asking (a Default Location left empty asks too). Cancel goes back to the start screen and creates nothing. The folder
+  goes to `project.new` as `folder`, and Save and Save As propose a file named after it in it, `Song/Song.dawproject`.
+  Saved elsewhere, the project takes its media along, as the first save's copies. A project made without `folder`, such
+  as through MCP or Lua, has none until it is saved, and Save proposes `Untitled.dawproject`. Scripts save it where they want with
   `project.save`'s `path`. With the user setting `project.runSetupOnCreateNewProject` on (General page, p. 128),
   creating a project in the start screen opens the Project Setup dialog for it ([project-setup.md](project-setup.md));
   Cancel leaves the new project as it is.
@@ -464,6 +472,13 @@ opens, new projects and projects forgotten elsewhere (`tests/mainmenu_tests.cpp`
 `ui_file_dialog` and `ui_close`, `tests/lua/ui/dialog.lua` the unsaved changes question through `gnubase.ui.close`, and
 `tests/widgets_tests.cpp` `ui::closeDialog`. `tests/clock_tests.cpp` checks the clock's ticks and `advance` on their
 own.
+
+`tests/projectfolder_tests.cpp` covers projects saved without their media (the file's size, moving the folder with
+frozen tracks and a picture, the first save's copies with an edit, another save and another project while they are made,
+the files that other versions refer to) and projects made in a folder (recording and importing into it, saving in and
+outside it, closing with and without deleting the new files). `tests/transportstate_tests.cpp` covers the transport's
+state in project files, and `tests/projectfiles_tests.cpp` in the UI `project.embedMedia`, the question about a
+discarded project's files, the windows' titles and dropped project files; `tests/app_tests.cpp` the file argument.
 
 `tests/projectfiles_tests.cpp` covers startup with `project.openLastProjectOnStartup`: the start screen by default,
 the most recent project opening without it when the setting is on, and the start screen again when its file is gone or

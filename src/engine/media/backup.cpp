@@ -410,11 +410,6 @@ namespace gnubase::engine
 		};
 	}
 
-	fs::path mediaFolderFor(const fs::path& projectFile)
-	{
-		return fs::absolute(projectFile).parent_path() / "Audio";
-	}
-
 	fs::path unsavedMediaFolder(const fs::path& settingsDirectory)
 	{
 		if (!settingsDirectory.empty())

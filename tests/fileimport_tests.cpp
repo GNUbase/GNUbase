@@ -210,6 +210,29 @@ TEST_CASE("File > Import > Audio File imports through the Import Options dialog 
 	CHECK(elements(app, "#import-one-track")[0].value("attributes", Json::object()).contains("checked"));
 }
 
+TEST_CASE("an import into a new project with a folder copies the file there before any save", "[ui]")
+{
+	const test::TempDir dir;
+	const std::string kick = writeAudio(dir.path() / "kick.wav", 4800);
+	test::UiApp app({900, 640});
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.call("project.new", {{"folder", (dir.path() / "Song").u8string()}});
+	display.importFiles({kick});
+	REQUIRE(app.waitUntil([&app] { return dialogShown(app); }));
+	CHECK(!disabled(app, "#import-convert"));
+	CHECK(!disabled(app, "#import-split"));
+	CHECK(elements(app, "#import-copy")[0].value("attributes", Json::object()).contains("checked")); // the default
+	click(app, "#import-options-dialog button.primary");
+	const std::filesystem::path copy = dir.path() / "Song" / "Audio" / "kick.wav";
+	REQUIRE(app.waitUntil(
+		[&app, &copy]
+		{
+			const Json media = app.call("project.get").at("media");
+			return media.size() == 1 && media[0].at("path") == copy.u8string();
+		}));
+	CHECK(app.call("project.location").at("file").is_null());
+}
+
 TEST_CASE("files dropped on the event display are imported where they are dropped", "[ui]")
 {
 	const test::TempDir dir;

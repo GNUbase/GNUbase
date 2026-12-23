@@ -628,8 +628,7 @@ namespace gnubase::engine
 			std::filesystem::path folder;
 			if (render)
 			{
-				folder = model.file().empty() ? unsavedMediaFolder(engine.settingsDirectory())
-											  : mediaFolderFor(std::filesystem::u8path(model.file()));
+				folder = model.writeFolder();
 				require(!folder.empty(), "there is no folder for the processed audio: save the project first");
 			}
 			Json processes = Json::array();

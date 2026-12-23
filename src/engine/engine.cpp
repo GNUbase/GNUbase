@@ -267,9 +267,9 @@ namespace gnubase::engine
 		m_audio->setSelectionSolo([this](CommandContext& context, const std::vector<ObjectId>& tracks)
 			{ m_project->beginSelectionSolo(tracks, context); },
 			[this](CommandContext& context) { m_project->restoreSelectionSolo(context); });
-		const auto recordSetup = [this, recordings = unsavedMediaFolder(settingsDirectory)]
+		const auto recordSetup = [this]
 		{
-			// Into the project's media folder, or for an unsaved project a folder of the user's.
+			// Into the project's media folder, or for a project without a project folder one of the user's.
 			const Project& project = m_project->project();
 			RecordSetup setup;
 			setup.project = m_project->openedRevision();
@@ -288,8 +288,7 @@ namespace gnubase::engine
 				setup.format.text = text;
 			if (m_settings->get(settings::g_audioWaveOver4GB) == "split")
 				setup.format.rf64 = Rf64::Never;
-			const std::string& file = m_project->file();
-			setup.folder = file.empty() ? recordings : mediaFolderFor(std::filesystem::u8path(file));
+			setup.folder = m_project->writeFolder();
 			// With the chord track record-enabled, MIDI and instrument tracks that only monitor play in chord events
 			// too (reference manual p. 1345).
 			const bool chords = project.chords.recordEnable &&
@@ -334,7 +333,7 @@ namespace gnubase::engine
 				"audio tracks can record before the disk with the record folder is full, at the project's "
 				"sample rate and record bit depth; null while no track would record. With the space "
 				"available there in bytes, the channels that would record and the record folder: the "
-				"project's media folder Audio, or for an unsaved project a folder of the user's. The disk "
+				"project's media folder Audio, or for a project without a project folder one of the user's. The disk "
 				"is measured off the command thread: each question starts a measurement unless one runs and "
 				"answers with the folder's last one at once; only while the folder has none yet does it "
 				"wait up to a quarter of a second for it, and both are null while there is none.",

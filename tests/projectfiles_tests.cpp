@@ -1702,14 +1702,13 @@ TEST_CASE("Save, Save As and Save New Version refer to the media, or copy them i
 	CHECK(!saved("file.save", dir.path() / "Song-01.dawproject"));
 
 	app.call("settings.set", {{"key", "project.embedMedia"}, {"value", true}});
-	app.settle();
 	CHECK(saved("file.saveNewVersion", dir.path() / "Song-02.dawproject"));
 	app.call("track.add", {{"type", "audio"}});
 	CHECK(saved("file.save", dir.path() / "Song-02.dawproject"));
 	fileMenu(app, "file.saveAs");
 	answer(app, {dir.path() / "Whole.dawproject"});
-	REQUIRE(app.waitUntil([&app, whole = utf8(fs::absolute(dir.path() / "Whole.dawproject"))]
-		{ return location(app) == whole; }));
+	REQUIRE(app.waitUntil(
+		[&app, whole = utf8(fs::absolute(dir.path() / "Whole.dawproject"))] { return location(app) == whole; }));
 	CHECK(dawProjectEmbedsMedia(utf8(dir.path() / "Whole.dawproject")));
 }
 
@@ -3185,6 +3184,47 @@ TEST_CASE("creating a project asks for its folder, or takes the hub's default lo
 	CHECK(fs::is_regular_file(dir.path() / "Before.dawproject"));
 	click(app, "#project-error-dialog button[result=ok]");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "#project-error-dialog"); }));
+}
+
+TEST_CASE("discarding a project that was never saved asks whether to delete or keep the files made for it", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	test::writeWav(dir.path() / "take.wav", {std::vector<float>(480, 0.5F), 1, 48000});
+	const fs::path copy = dir.path() / "Song" / "Audio" / "take.wav";
+	const auto closeWithFile = [&]
+	{
+		app.call("project.new", {{"folder", utf8(dir.path() / "Song")}});
+		app.call("media.add", {{"path", utf8(dir.path() / "take.wav")}, {"copy", true}});
+		REQUIRE(app.waitUntil([&] { return app.call("project.newFiles").at("files") == Json::array({utf8(copy)}); }));
+		fileMenu(app, "file.close");
+		click(app, "#discard-changes");
+		REQUIRE(app.waitUntil([&app] { return shown(app, "#revert-files-dialog"); }));
+		CHECK(elements(app, "#revert-files-list").at(0).at("text") == "take.wav");
+	};
+	const auto closed = [&app]
+	{ return shown(app, "#start-screen") && app.call("project.location").at("folder").is_null(); };
+
+	closeWithFile();
+	click(app, "#revert-files-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#revert-files-dialog"); }));
+	CHECK(app.call("project.get").at("media").size() == 1);
+	CHECK(fs::exists(copy));
+
+	fs::remove(copy);
+	closeWithFile();
+	click(app, "#revert-files-dialog button[result=keep]");
+	REQUIRE(app.waitUntil(closed));
+	CHECK(fs::exists(copy));
+	click(app, "#start-screen button[result=cancel]");
+	fs::remove(copy);
+
+	closeWithFile();
+	click(app, "#revert-files-dialog button[result=delete]");
+	REQUIRE(app.waitUntil(closed));
+	CHECK(!fs::exists(copy));
+	CHECK(fs::exists(dir.path() / "take.wav"));
 }
 
 TEST_CASE("Save right after a new or opened project goes by the file that comes with its reset", "[ui]")

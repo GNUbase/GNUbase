@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// A project and its folder (#2882, docs/features/project-files.md): project files that refer to the media in the
-// project folder instead of having copies of them.
+// A project and its folder (#2882, #2924, docs/features/project-files.md): project files that refer to the media in the
+// project folder instead of having copies of them, and projects made in a folder before they are saved.
 #include "engine/dawproject/dawproject.h"
 #include "engine/engine.h"
 #include "platform/audio/device.h"
@@ -218,4 +218,92 @@ TEST_CASE("files that a saved version refers to aren't deleted with an unfreeze 
 		run(client, "project.new");
 		CHECK(!fs::exists(freeze));
 	}
+}
+
+TEST_CASE("a project made in a folder records and imports into it before it is saved", "[integration]")
+{
+	const test::TempDir dir;
+	const fs::path folder = dir.path() / "Song";
+	writeTone(dir.path() / "elsewhere" / "kick.wav");
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"blockSize", 64}, {"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 440.0}}}}}});
+	run(client, "project.new", {{"folder", utf8(folder)}});
+	const Json location = run(client, "project.location");
+	CHECK(location.at("file").is_null());
+	CHECK(location.at("folder") == utf8(folder));
+	CHECK(location.at("mediaFolder") == utf8(folder / "Audio"));
+	CHECK(fs::is_directory(folder));
+
+	const Json added = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	run(client, "channel.set", {{"channel", added.at("channel").at("id")}, {"recordEnable", true}});
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 640}});
+	run(client, "transport.stop");
+	run(client, "audio.render", {{"frames", 640}});
+	REQUIRE(test::waitForEvent(client, "recording.added"));
+	const fs::path take = fs::u8path(mediaPath(client));
+	CHECK(take.parent_path() == folder / "Audio");
+	const Json import = run(client, "audioFile.import",
+		{{"files", Json::array({utf8(dir.path() / "elsewhere" / "kick.wav")})}, {"copy", true}});
+	const Json imported = test::waitForJob(client, import.at("job").at("id").get<uint64_t>());
+	REQUIRE(imported.at("state") == "done");
+	finish(client, imported.at("result"));
+	const fs::path kick = folder / "Audio" / "kick.wav";
+	CHECK(fs::exists(kick));
+
+	SECTION("saved, its folder can move")
+	{
+		CHECK(run(client, "project.save", {{"path", utf8(folder / "Song.dawproject")}, {"embedMedia", false}})
+				.at("job")
+				.is_null());
+		run(client, "project.new");
+		fs::rename(folder, dir.path() / "Moved");
+		run(client, "project.load", {{"path", utf8(dir.path() / "Moved" / "Song.dawproject")}});
+		const Json pool = run(client, "pool.get");
+		CHECK(pool.at("missingFiles") == 0);
+		CHECK(pool.at("externalFiles") == 0);
+	}
+	SECTION("saved elsewhere, its media go along")
+	{
+		const fs::path other = dir.path() / "Other";
+		fs::create_directories(other);
+		finish(client, run(client, "project.save", {{"path", utf8(other / "Song.dawproject")}, {"embedMedia", false}}));
+		CHECK(mediaPath(client) == utf8(other / "Audio" / take.filename()));
+		CHECK(run(client, "pool.get").at("externalFiles") == 0);
+	}
+	SECTION("closed without saving, it deletes only the files made for it, if asked to")
+	{
+		writeTone(folder / "Audio" / "mine.wav"); // the user's
+		play(client, folder / "Audio" / "mine.wav");
+		const Json files = run(client, "project.newFiles").at("files");
+		CHECK(files.size() == 2);
+		SECTION("it isn't")
+		{
+			CHECK(run(client, "project.close").at("deleted").empty());
+			CHECK(fs::exists(take));
+		}
+		SECTION("it is")
+		{
+			CHECK(run(client, "project.close", {{"deleteNewFiles", true}}).at("deleted") == files);
+			CHECK(!fs::exists(take));
+			CHECK(!fs::exists(kick));
+		}
+		CHECK(fs::exists(folder / "Audio" / "mine.wav"));
+		CHECK(run(client, "project.location").at("folder").is_null());
+	}
+}
+
+TEST_CASE("a project isn't made in a folder that can't be made", "[integration]")
+{
+	const test::TempDir dir;
+	std::ofstream(dir.path() / "file") << "x";
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "track.add", {{"type", "midi"}});
+	const Result result = client.call("project.new", {{"folder", utf8(dir.path() / "file" / "Song")}});
+	REQUIRE(!result.ok());
+	CHECK_THAT(result.error, ContainsSubstring("can't be made"));
+	CHECK(run(client, "project.get").at("tracks").size() == 1);
 }

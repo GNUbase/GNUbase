@@ -17,11 +17,9 @@ namespace gnubase::engine
 	class JobContext;
 	class Jobs;
 
-	// The folder where a project keeps its audio files: "Audio" in the folder of its project file.
-	std::filesystem::path mediaFolderFor(const std::filesystem::path& projectFile);
-
-	// Where a project without a file keeps the audio files it makes (recordings, imported files converted to WAV):
-	// "Recordings" in the settings folder, or without one in the temporary folder; empty if there is none of either.
+	// Where a project without a project folder (ProjectModel::projectFolder) keeps the audio files it makes
+	// (recordings, imported files converted to WAV): "Recordings" in the settings folder, or without one in the
+	// temporary folder; empty if there is none of either.
 	std::filesystem::path unsavedMediaFolder(const std::filesystem::path& settingsDirectory);
 
 	// Whether file is somewhere inside folder. Compares the absolute paths as they are written, without following
@@ -82,9 +80,9 @@ namespace gnubase::engine
 	// {copied:
 	// [{media or tracks, from, to}], missing: [{media or tracks, path}], changed: [media], changedTracks: [track]}.
 	// Picture entries have picture: true; changedTracks lists each track once, whether its freeze or picture changed.
-	// With save, the project file that was just saved refers to the files (project.save without embedMedia): the job then
-	// points it at the copies too (project.saveCopies), also if another project was opened meanwhile, and keeps those it
-	// refers to. Returns the job.
+	// With save, the project file that was just saved refers to the files (project.save without embedMedia): the job
+	// then points it at the copies too (project.saveCopies), also if another project was opened meanwhile, and keeps
+	// those it refers to. Returns the job.
 	Json startMediaCopy(Jobs& jobs, std::string kind, std::vector<MediaCopy> files, std::filesystem::path folder,
 		std::string action, uint64_t project, bool save = false);
 

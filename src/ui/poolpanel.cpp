@@ -290,13 +290,13 @@ namespace gnubase::ui
 	void PoolPanel::prepareArchive()
 	{
 		// The reference asks before it copies files from outside the project folder (reference manual p. 135). A
-		// project without a file has no folder to copy into: the engine says so.
+		// project that has none has no folder to copy into: the engine says so.
 		m_binding.send("project.location", Json::object(),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& location)
 			{
 				if (alive.expired())
 					return;
-				if (!location.ok() || location.value.at("file").is_null())
+				if (!location.ok() || location.value.at("folder").is_null())
 				{
 					m_binding.send("media.prepareArchive");
 					return;

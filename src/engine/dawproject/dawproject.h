@@ -58,8 +58,8 @@ namespace gnubase::engine
 	// Whether the file has a preview, without reading it. Throws DawProjectError for a file that isn't a project.
 	bool dawProjectHasPreview(const std::string& path);
 
-	// Whether the file has copies of its media, freeze files or track pictures, as saveDawProject with embedMedia writes
-	// them. Throws DawProjectError for a file that isn't a project.
+	// Whether the file has copies of its media, freeze files or track pictures, as saveDawProject with embedMedia
+	// writes them. Throws DawProjectError for a file that isn't a project.
 	bool dawProjectEmbedsMedia(const std::string& path);
 
 	// project.xml gets everything DAWproject can describe. gnubase.json gets the whole project and a checksum of

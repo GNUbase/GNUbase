@@ -283,9 +283,9 @@ namespace gnubase::engine
 	std::vector<std::string> ProjectModel::newFiles() const
 	{
 		std::vector<std::string> created;
-		if (m_file.empty())
+		const fs::path audio = mediaFolder();
+		if (audio.empty())
 			return created;
-		const fs::path audio = mediaFolderFor(fs::u8path(m_file));
 		const fs::path freeze = audio.parent_path() / "Freeze";
 		for (const std::string& path : m_newFiles)
 		{
@@ -296,6 +296,64 @@ namespace gnubase::engine
 				created.push_back(path);
 		}
 		return created;
+	}
+
+	std::vector<std::string> ProjectModel::chosenNewFiles(const Json& parameters) const
+	{
+		std::vector<std::string> chosen;
+		if (!parameters.value("deleteNewFiles", false))
+			return chosen;
+		chosen = newFiles();
+		if (parameters.contains("files"))
+		{
+			std::set<std::string> shown;
+			for (const Json& file : parameters.at("files"))
+				shown.insert(fileKey(fs::u8path(file.get<std::string>())));
+			chosen.erase(std::remove_if(chosen.begin(), chosen.end(),
+							 [&shown](const std::string& path) { return shown.count(fileKey(fs::u8path(path))) == 0; }),
+				chosen.end());
+		}
+		return chosen;
+	}
+
+	Json ProjectModel::deleteNewFiles(const std::vector<std::string>& files) const
+	{
+		Json deleted = Json::array();
+		Json failed = Json::array();
+		// Never one that the project now open uses, whatever wrote its file since this run saved it.
+		const std::set<files::FileIdentity> used = identities(usedFiles(m_project));
+		for (const std::string& path : files)
+		{
+			const fs::path file = fs::u8path(path);
+			if (const auto identity = files::fileIdentity(file); !identity || used.count(*identity) != 0)
+				continue;
+			std::error_code error;
+			if (!fs::remove(file, error))
+			{
+				failed.push_back(path);
+				continue;
+			}
+			deleted.push_back(path);
+			fs::remove(fs::u8path(path + ".gbpeaks"), error); // its peak file goes with it
+		}
+		return Json{{"deleted", std::move(deleted)}, {"failed", std::move(failed)}};
+	}
+
+	fs::path ProjectModel::projectFolder() const
+	{
+		return m_file.empty() ? m_newFolder : fs::u8path(m_file).parent_path();
+	}
+
+	fs::path ProjectModel::mediaFolder() const
+	{
+		const fs::path folder = projectFolder();
+		return folder.empty() ? folder : folder / "Audio";
+	}
+
+	fs::path ProjectModel::writeFolder() const
+	{
+		const fs::path folder = mediaFolder();
+		return folder.empty() ? unsavedMediaFolder(m_settingsDirectory) : folder;
 	}
 
 	void ProjectModel::noteNewFiles(const ProjectChange& change, bool internal)
@@ -332,15 +390,17 @@ namespace gnubase::engine
 	std::vector<MediaCopy> ProjectModel::mediaToGather(const std::string& file) const
 	{
 		std::vector<MediaCopy> gathered;
-		const fs::path unsaved = unsavedMediaFolder(m_settingsDirectory);
-		if (unsaved.empty() || isInside(file, unsaved)) // not from a project folder inside that folder
-			return gathered;
 		const std::set<ObjectId> superseded = m_project.supersededMedia();
-		for (const auto& [id, media] : m_project.media)
-			if (superseded.count(id) == 0 && isInside(media.path, unsaved))
-				gathered.push_back({id, media.path, {}, {}});
-		addFreezeCopies(m_project, unsaved, true, gathered);
-		addPictureCopies(m_project, unsaved, true, gathered);
+		for (const fs::path& from : {unsavedMediaFolder(m_settingsDirectory), m_newFolder})
+		{
+			if (from.empty() || isInside(file, from)) // not from a project folder inside that folder
+				continue;
+			for (const auto& [id, media] : m_project.media)
+				if (superseded.count(id) == 0 && isInside(media.path, from))
+					gathered.push_back({id, media.path, {}, {}});
+			addFreezeCopies(m_project, from, true, gathered);
+			addPictureCopies(m_project, from, true, gathered);
+		}
 		return gathered;
 	}
 
@@ -420,7 +480,7 @@ namespace gnubase::engine
 		return true;
 	}
 
-	void ProjectModel::opened(Project project, const std::string& file, CommandContext& context)
+	void ProjectModel::opened(Project project, const std::string& file, CommandContext& context, const fs::path& folder)
 	{
 		if (!m_trackRenders.empty())
 			throw CommandError("the project contains tracks being rendered");
@@ -432,6 +492,7 @@ namespace gnubase::engine
 		project.lastAppliedColor = std::move(m_project.lastAppliedColor);
 		m_project = std::move(project);
 		m_file = autoSave ? std::string() : file;
+		m_newFolder = folder;
 		m_autoSaveOf = autoSave ? projectFileOf(fs::u8path(file), m_settingsDirectory) : std::string();
 		m_preview.reset();
 		m_autoSaveSeries.clear();
@@ -449,6 +510,7 @@ namespace gnubase::engine
 		// With where the project is now, as project.location has it, so that a listener knows it with the reset.
 		context.emit("project.reset",
 			{{"file", m_file.empty() ? Json() : Json(m_file)},
+				{"folder", projectFolder().empty() ? Json() : Json(projectFolder().u8string())},
 				{"autoSaveOf", m_autoSaveOf.empty() ? Json() : Json(m_autoSaveOf)}});
 		if (m_chordPadsOpened)
 			m_chordPadsOpened(context);
@@ -566,16 +628,16 @@ namespace gnubase::engine
 		const Json fileList = {{"type", "array"}, {"items", stringSchema}};
 		addControl(engine,
 			{"project.saveCopies", 1,
-				"Points the project file that the last project.save without embedMedia wrote at the copies that its job "
-				"made in the project folder (files, each from and to), so that the file refers to them without another "
-				"save; it stays as it was saved otherwise. Does nothing if the file was saved again or changed since "
+				"Points the project file that the last project.save without embedMedia wrote at the copies that its "
+				"job made in the project folder (files, each from and to), so that the file refers to them without "
+				"another save; it stays as it was saved otherwise. Does nothing if the file was saved again or changed "
+				"since "
 				"(saved false). project is the project that was saved (project.revision's project). Posted by that job "
 				"only.",
 				objectSchema(
 					{{"files",
 						 {{"type", "array"},
-							 {"items",
-								 objectSchema({{"from", stringSchema}, {"to", stringSchema}}, {"from", "to"})}}},
+							 {"items", objectSchema({{"from", stringSchema}, {"to", stringSchema}}, {"from", "to"})}}},
 						{"project", {{"type", "integer"}}}},
 					{"files", "project"}),
 				objectSchema({{"saved", booleanSchema}}, {"saved"}), false},
@@ -583,8 +645,8 @@ namespace gnubase::engine
 			{
 				require(context.internal(), "only the job of a save can point its file at the copies");
 				const Json& parameters = context.parameters();
-				return Json{{"saved",
-					saveCopies(parameters.at("files"), parameters.at("project").get<uint64_t>(), context)}};
+				return Json{
+					{"saved", saveCopies(parameters.at("files"), parameters.at("project").get<uint64_t>(), context)}};
 			});
 
 		addControl(engine,
@@ -595,7 +657,8 @@ namespace gnubase::engine
 				"came into the project since, also if they were removed or undone again, as an export made since and "
 				"imported from where it is does. Not a file that something else made or that was there before the "
 				"save, one that the saved project uses or one that a template saved since refers to. None for a "
-				"project without a file.",
+				"project without a file or a project folder that project.new made it in, whose files project.close can "
+				"delete.",
 				objectSchema({}), objectSchema({{"files", fileList}}, {"files"}), true},
 			[this](CommandContext&) { return Json{{"files", newFiles()}}; });
 
@@ -612,37 +675,9 @@ namespace gnubase::engine
 			[this](CommandContext& context)
 			{
 				require(!m_file.empty(), "the project has no file to revert to");
-				std::vector<std::string> created =
-					context.parameters().value("deleteNewFiles", false) ? newFiles() : std::vector<std::string>();
-				if (context.parameters().contains("files"))
-				{
-					std::set<std::string> shown;
-					for (const Json& file : context.parameters().at("files"))
-						shown.insert(fileKey(fs::u8path(file.get<std::string>())));
-					created.erase(std::remove_if(created.begin(), created.end(), [&shown](const std::string& path)
-									  { return shown.count(fileKey(fs::u8path(path))) == 0; }),
-						created.end());
-				}
+				const std::vector<std::string> created = chosenNewFiles(context.parameters());
 				context.call("project.load", {{"path", m_file}});
-				Json deleted = Json::array();
-				Json failed = Json::array();
-				// Never one that the reverted project uses, whatever wrote its file since this run saved it.
-				const std::set<files::FileIdentity> used = identities(usedFiles(m_project));
-				for (const std::string& path : created)
-				{
-					const fs::path file = fs::u8path(path);
-					if (const auto identity = files::fileIdentity(file); !identity || used.count(*identity) != 0)
-						continue;
-					std::error_code error;
-					if (!fs::remove(file, error))
-					{
-						failed.push_back(path);
-						continue;
-					}
-					deleted.push_back(path);
-					fs::remove(fs::u8path(path + ".gbpeaks"), error); // its peak file goes with it
-				}
-				return Json{{"deleted", std::move(deleted)}, {"failed", std::move(failed)}};
+				return deleteNewFiles(created);
 			});
 
 		addControl(engine,
@@ -654,8 +689,12 @@ namespace gnubase::engine
 				"with unsaved changes isn't written, so that they stay discarded, and neither is one that misses a "
 				"media file, freeze file or track picture it uses, so that its file keeps what it embeds of them. A "
 				"preview that can't be made or saved doesn't keep the project open. previewSaved says whether one was "
-				"saved.",
-				objectSchema({}), objectSchema({{"previewSaved", booleanSchema}}, {"previewSaved"}), false},
+				"saved. deleteNewFiles and files delete the new files (project.newFiles), as project.revert does; "
+				"without them they stay. Returns those deleted and those that couldn't be removed (failed).",
+				objectSchema({{"deleteNewFiles", booleanSchema}, {"files", fileList}}),
+				objectSchema({{"previewSaved", booleanSchema}, {"deleted", fileList}, {"failed", fileList}},
+					{"previewSaved", "deleted", "failed"}),
+				false},
 			[this](CommandContext& context)
 			{
 				bool previewSaved = false;
@@ -676,8 +715,11 @@ namespace gnubase::engine
 				}
 				context.call("project.stopPreview");
 				context.call("audio.testSignal", {{"enabled", false}});
+				const std::vector<std::string> created = chosenNewFiles(context.parameters());
 				context.call("project.new");
-				return Json{{"previewSaved", previewSaved}};
+				Json result = deleteNewFiles(created);
+				result["previewSaved"] = previewSaved;
+				return result;
 			});
 
 		addControl(engine,

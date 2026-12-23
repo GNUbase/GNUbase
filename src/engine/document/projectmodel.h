@@ -319,6 +319,13 @@ namespace gnubase::engine
 		}
 		// The project file it was last saved as or loaded from, absolute; empty for none. Only on the command thread.
 		const std::string& file() const { return m_file; }
+		// The project folder: that of the project's file, or for a project without a file the one project.new made it
+		// in; empty for neither. The media folder Audio in it, empty without one. And where the project's new audio
+		// files go: into the media folder, or without one the unsaved media folder, which may be empty too. Only on
+		// the command thread.
+		std::filesystem::path projectFolder() const;
+		std::filesystem::path mediaFolder() const;
+		std::filesystem::path writeFolder() const;
 		// Identifies the open project: the revision at which it was loaded or started (project.revision's project).
 		uint64_t openedRevision() const { return m_openedRevision; }
 
@@ -568,27 +575,36 @@ namespace gnubase::engine
 		void registerChordPadEditCommands(Engine& engine);
 		void registerChordPadStepCommands(Engine& engine);
 		void registerChordPadPlayCommands(Engine& engine, const std::shared_ptr<ChordPadRemote>& remote);
-		// After the project was replaced by a new or loaded one (from file, or none): clears the undo history,
-		// announces project.reset with the file and autoSaveOf (as project.location has them), counts as saved and adds
+		// After the project was replaced by a new or loaded one (from file, or none, then maybe in a project folder):
+		// clears the undo history, announces project.reset with the file, folder and autoSaveOf (as project.location
+		// has them), counts as saved and adds
 		// the file to the recent projects. An auto save (a .bak in an Auto Saves folder) opens without a file instead,
 		// as unsaved and not a recent project.
-		void opened(Project project, const std::string& file, CommandContext& context);
+		void opened(Project project, const std::string& file, CommandContext& context,
+			const std::filesystem::path& folder = {});
 		// After the project was saved as file: it is the project's file now and a recent project. Announces
 		// project.saved.
 		void saved(const std::string& file, CommandContext& context);
-		// Saves the project as path (project.save and project.saveNewVersion) and returns the media and freeze files that
-		// are missing. Without embedMedia, remembers the save if the file refers to media that are still to be gathered
-		// (mediaToGather). Throws CommandError.
+		// Saves the project as path (project.save and project.saveNewVersion) and returns the media and freeze files
+		// that are missing. Without embedMedia, remembers the save if the file refers to media that are still to be
+		// gathered (mediaToGather). Throws CommandError.
 		std::vector<std::string> writeProject(const std::string& path, bool embedMedia, CommandContext& context);
-		// The media, freeze files and track pictures that a save as file gathers into its project folder, as the project
-		// got them while it had no file (reference manual p. 360): those in the unsaved media folder.
+		// The media, freeze files and track pictures that a save as file gathers into its project folder, as the
+		// project got them while it had no file (reference manual p. 360): those in the unsaved media folder, and in
+		// the project folder it was made in if it is saved elsewhere.
 		std::vector<MediaCopy> mediaToGather(const std::string& file) const;
 		// Points the project file that the last save wrote at the copies its job made (project.saveCopies). False if it
 		// was saved again or changed since.
 		bool saveCopies(const Json& files, uint64_t project, CommandContext& context);
 		// project.newFiles: those of the files brought in (noteNewFiles) that are in the project folder's Audio or
-		// Freeze folder and are no kept files, sorted. None for a project without a file.
+		// Freeze folder and are no kept files, sorted. None for a project without a project folder.
 		std::vector<std::string> newFiles() const;
+		// The new files, only those among files if given: what deleteNewFiles deletes for project.revert and
+		// project.close.
+		std::vector<std::string> chosenNewFiles(const Json& parameters) const;
+		// Deletes the files, but none that the open project uses, with their peak files; returns the files deleted and
+		// those that couldn't be removed (failed).
+		Json deleteNewFiles(const std::vector<std::string>& files) const;
 		// Remembers the media and freeze files that a recorded change brings into the project, if GNUbase wrote them
 		// (takeWrittenFile): a file that something else made is none of them. One written before the save or open is
 		// one only with a step the engine posted itself (internal), whose job or recorder may have written it.
@@ -665,6 +681,7 @@ namespace gnubase::engine
 
 		Project m_project;
 		std::string m_file; // the project file it was last saved as or loaded from, absolute; empty for none
+		std::filesystem::path m_newFolder; // the project folder that project.new made it in, absolute; empty for none
 		// The project's preview, which project.save writes into the file; none if it has none.
 		std::optional<DawProjectPreview> m_preview;
 		std::function<PreviewAudio(double seconds, std::optional<time::Samples> start)> m_renderPreview;

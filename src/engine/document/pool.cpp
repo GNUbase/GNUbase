@@ -995,7 +995,7 @@ namespace gnubase::engine
 				"The pool (reference manual pp. 739-744): its folders, and every clip with the folder it is in, the "
 				"number of audio events and sampler tracks that use it (used), its media file's path, sample rate, "
 				"channel count and length in sample frames, whether the file is missing and whether it is external, "
-				"outside the project folder (every file of a project that has no file yet). The totals of the info "
+				"outside the project folder (every file of a project that has none yet). The totals of the info "
 				"line: audioFiles, usedFiles (media files that an event plays), missingFiles, externalFiles and "
 				"totalSize, the bytes of the files on disk; and missingExternalFiles, how many of the external files "
 				"are missing, which Prepare Archive can't copy. missingMedia has the ids of the media files that are "
@@ -1014,7 +1014,7 @@ namespace gnubase::engine
 				true},
 			[this](Project& project, CommandContext&)
 			{
-				const fs::path projectFolder = m_file.empty() ? fs::path() : fs::u8path(m_file).parent_path();
+				const fs::path projectFolder = this->projectFolder();
 				const auto external = [&projectFolder](const MediaFile& media)
 				{ return projectFolder.empty() || !isInside(media.path, projectFolder); };
 				// Each media file is looked at on disk once, for whether it is there and its size, not once per clip
@@ -1464,9 +1464,9 @@ namespace gnubase::engine
 				ConformTarget target;
 				if (!files.empty())
 				{
-					require(!m_file.empty(),
-						"save the project first: files are conformed into the folder of its project file");
-					target.folder = mediaFolderFor(fs::u8path(m_file));
+					target.folder = mediaFolder();
+					require(
+						!target.folder.empty(), "save the project first: files are conformed into its project folder");
 				}
 				target.sampleRate = m_project.sampleRate;
 				target.project = m_openedRevision;

@@ -148,7 +148,7 @@ namespace gnubase::ui
 		void closeDialog(const std::string& result);
 		// Asks the engine for the project's file, and for the file an auto save was made of (project.location).
 		void readLocation();
-		// Takes file and autoSaveOf from project.location's result or project.reset's data.
+		// Takes file, folder and autoSaveOf from project.location's result or project.reset's data.
 		void takeLocation(const engine::Json& location);
 		// A command's done that shows its error in a dialog in the window if it failed (project-error.rml), so that a
 		// failed save isn't taken for done, and which media files a save found missing (missingMedia).
@@ -198,6 +198,13 @@ namespace gnubase::ui
 		// the new files (project.newFiles, revert-files.rml) if there are any, and reverts with sendRevert, which shows
 		// in the window why it failed or which files couldn't be deleted.
 		void revert(WindowId window);
+		// Asks in the window whether to delete or keep the new files (revert-files.rml): answered runs with whether to
+		// delete them, not after Cancel. ofUnsaved: the files of a project that was never saved, which goes.
+		void askNewFiles(
+			WindowId window, const engine::Json& files, bool ofUnsaved, std::function<void(bool deleteThem)> answered);
+		// Runs action, which discards the project's unsaved changes. The new files of a project that was never saved
+		// go with it if the user agrees (askNewFiles, project.close); Cancel keeps the project.
+		void discardProject(WindowId window, const std::function<void()>& action);
 		void sendRevert(WindowId window, bool deleteNewFiles, const engine::Json& files);
 		void saveAs(Window& window);
 		// Asks for the backup's options in the window (backup-project.rml) and backs the project up into folder.
@@ -252,8 +259,8 @@ namespace gnubase::ui
 		void showStereoOutput(Rml::ElementDocument& dialog, const engine::Json& current);
 		void setStereoOutput(Rml::ElementDocument& dialog, const Rml::Element* select);
 		// The hub (reference manual pp. 120-125): createProject runs project.new with the parameters once it knows the
-		// project's folder, from the hub.* settings in m_hub or a folder dialog, and makes the folder; Save proposes it
-		// until the project has a file. openHubSettings opens the Hub Settings dialog, then the start screen again.
+		// project's folder, from the hub.* settings in m_hub or a folder dialog, which the engine makes; Save proposes
+		// it until the project has a file. openHubSettings opens the Hub Settings dialog, then the start screen again.
 		// browseDefaultLocation asks for the Default Location of a dialog with the hub's fields.
 		void createProject(Window& window, const engine::Json& parameters);
 		void openHubSettings(Window& window);
@@ -333,7 +340,7 @@ namespace gnubase::ui
 		std::shared_ptr<std::vector<uint64_t>> m_outputShows; // while the Output Level meter shows the main mix
 		std::optional<Subscription> m_outputLevel;
 		engine::Json m_hub = engine::Json::object(); // the hub.* settings, by key, as the start screen last read them
-		std::filesystem::path m_newProjectFolder;    // the folder createProject made the project in, until a reset
+		std::filesystem::path m_newProjectFolder;    // the folder a project without a file was made in
 		std::function<void(const std::filesystem::path&)> m_reveal; // revealWith
 		std::function<void(Window&)> m_openProjectSetup;            // setProjectSetupOpener
 

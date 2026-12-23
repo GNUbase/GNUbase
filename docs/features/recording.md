@@ -55,7 +55,7 @@ transport's record state and the record mode setting.
 - **Files.** The disk thread writes one file per track, named after the track (`Audio 1.wav`, `Audio 1-2.wav` if that is
   taken; characters that file systems refuse become `_`, and `_` follows a name that Windows reserves for a device,
   whatever its case and extension: `CON_.wav`, `lpt1_.take.wav`), into the project's media folder `Audio`; an unsaved
-  project records into `Recordings` in the settings folder (the temporary folder without one; `unsavedMediaFolder`,
+  project made in no project folder records into `Recordings` in the settings folder (the temporary folder without one; `unsavedMediaFolder`,
   where its imported MP3 and Ogg Vorbis files are converted too, [file-import.md](file-import.md)), and its files are
   referenced from there until it is saved: `project.save` then copies them into its media folder as a job and points the
   media at the copies as an undo step of its own (#611), as it does with the files the project rendered, flattened and

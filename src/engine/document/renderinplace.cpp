@@ -848,8 +848,8 @@ namespace gnubase::engine
 		std::set<files::FileIdentity> referred;
 		try
 		{
-			if (!m_file.empty())
-				referred = filesReferredBy(projectFilesIn(fs::u8path(m_file).parent_path()));
+			if (!projectFolder().empty())
+				referred = filesReferredBy(projectFilesIn(projectFolder()));
 		}
 		catch (const CommandError& error)
 		{
@@ -882,8 +882,7 @@ namespace gnubase::engine
 		// without a file into the folder its recordings go to; without that folder there is none (#2001).
 		const auto freezeFolder = [this]
 		{
-			const fs::path folder = m_file.empty() ? unsavedMediaFolder(m_settingsDirectory)
-												   : fs::absolute(fs::u8path(m_file)).parent_path();
+			const fs::path folder = projectFolder().empty() ? unsavedMediaFolder(m_settingsDirectory) : projectFolder();
 			require(!folder.empty(), "there is no folder for the freeze files: save the project first");
 			return folder / "Freeze";
 		};
@@ -1226,8 +1225,7 @@ namespace gnubase::engine
 				if (parameters.contains("folder"))
 					folder = fs::u8path(parameters.at("folder").get<std::string>());
 				else
-					folder =
-						m_file.empty() ? unsavedMediaFolder(m_settingsDirectory) : mediaFolderFor(fs::u8path(m_file));
+					folder = writeFolder();
 				require(!folder.empty(), "there is no folder to render into: save the project first");
 				auto render = std::make_shared<TrackRender>();
 				render->parameters = parameters;

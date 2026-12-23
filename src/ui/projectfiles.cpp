@@ -577,9 +577,6 @@ namespace gnubase::ui
 			  [this](const engine::Event& event)
 			  {
 				  autoSaveWorks();
-				  // A project that createProject made comes with its own reset, before project.new answers: another one
-				  // has no folder until it is saved.
-				  m_newProjectFolder.clear();
 				  // From the reset itself, not from a project.location sent now: until that answered, Save would go by
 				  // the file of the project before, e.g. send project.save without a path for a new project.
 				  takeLocation(event.data);
@@ -1528,20 +1525,14 @@ namespace gnubase::ui
 			unlessUnsaved(window,
 				[this, parameters, folder, id = window.id(), done = reportFailure(window)]
 				{
-					std::error_code error;
-					std::filesystem::create_directories(folder, error);
-					if (error)
-					{
-						showError(id, "The project folder " + folder.u8string() + " can't be made: " + error.message());
-						return;
-					}
-					m_binding.send("project.new", parameters,
-						[this, folder, id, done](const engine::Result& result)
+					Json created = parameters;
+					created["folder"] = folder.u8string();
+					m_binding.send("project.new", created,
+						[this, id, done](const engine::Result& result)
 						{
 							done(result);
 							if (!result.ok())
 								return;
-							m_newProjectFolder = folder;
 							if (m_runSetupOnCreateNewProject && m_openProjectSetup)
 								if (Window* window = m_shell.find(id); window != nullptr)
 									m_openProjectSetup(*window);
@@ -2101,6 +2092,7 @@ namespace gnubase::ui
 			return value.is_string() ? value.get<std::string>() : std::string();
 		};
 		m_file = field("file");
+		m_newProjectFolder = m_file.empty() ? std::filesystem::u8path(field("folder")) : std::filesystem::path();
 		m_autoSaveOf = field("autoSaveOf");
 	}
 
@@ -2325,10 +2317,10 @@ namespace gnubase::ui
 										}
 									});
 							},
-							[action](Rml::ElementDocument&, const std::string& answer)
+							[this, id, action](Rml::ElementDocument&, const std::string& answer)
 							{
 								if (answer == "ok")
-									action();
+									discardProject(id, action);
 							});
 					});
 			});
@@ -2467,26 +2459,83 @@ namespace gnubase::ui
 					sendRevert(window, false, files);
 					return;
 				}
-				openDialog(
-					window, "revert-files.rml",
-					[files](Rml::ElementDocument* dialog)
-					{
-						Rml::Element* list = dialog != nullptr ? dialog->GetElementById("revert-files-list") : nullptr;
-						if (list == nullptr)
-							return;
-						std::string names;
-						for (const Json& file : files)
-							names += "<div data-i18n-user=\"\">" +
-								Rml::StringUtilities::EncodeRml(
-									std::filesystem::u8path(file.get<std::string>()).filename().u8string()) +
-								"</div>";
-						list->SetInnerRML(names);
-					},
+				askNewFiles(window, files, false,
 					// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's copy of the Json; out of memory only
-					[this, window, files](Rml::ElementDocument&, const std::string& answer)
+					[this, window, files](bool deleteThem) { sendRevert(window, deleteThem, files); });
+			});
+	}
+
+	void ProjectFiles::askNewFiles(
+		WindowId window, const Json& files, bool ofUnsaved, std::function<void(bool deleteThem)> answered)
+	{
+		openDialog(
+			window, "revert-files.rml",
+			// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's copy of the Json; out of memory only
+			[this, files, ofUnsaved](Rml::ElementDocument* dialog)
+			{
+				if (dialog == nullptr)
+					return;
+				const auto show = [dialog](const char* id, const std::string& rml)
+				{
+					if (Rml::Element* element = dialog->GetElementById(id))
+						element->SetInnerRML(rml);
+				};
+				if (ofUnsaved)
+				{
+					show("revert-files-title", Rml::StringUtilities::EncodeRml(m_strings.text("files.unsavedTitle")));
+					show("revert-files-question",
+						Rml::StringUtilities::EncodeRml(m_strings.text("files.unsavedFilesQuestion")));
+				}
+				std::string names;
+				for (const Json& file : files)
+					names += "<div data-i18n-user=\"\">" +
+						Rml::StringUtilities::EncodeRml(
+							std::filesystem::u8path(file.get<std::string>()).filename().u8string()) +
+						"</div>";
+				show("revert-files-list", names);
+			},
+			[answered = std::move(answered)](Rml::ElementDocument&, const std::string& answer)
+			{
+				if (answer == "delete" || answer == "keep")
+					answered(answer == "delete");
+			});
+	}
+
+	void ProjectFiles::discardProject(WindowId window, const std::function<void()>& action)
+	{
+		if (m_newProjectFolder.empty()) // it has a file, or its recordings stay in the user's folder
+		{
+			action();
+			return;
+		}
+		m_binding.send("project.newFiles", Json::object(),
+			[this, window, action](const engine::Result& result)
+			{
+				if (!result.ok() || result.value.at("files").empty())
+				{
+					action();
+					return;
+				}
+				const Json files = result.value.at("files");
+				askNewFiles(window, files, true,
+					// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's copy of the Json; out of memory only
+					[this, window, files, action](bool deleteThem)
 					{
-						if (answer == "delete" || answer == "keep")
-							sendRevert(window, answer == "delete", files);
+						if (!deleteThem)
+						{
+							action();
+							return;
+						}
+						m_binding.send("project.close", {{"deleteNewFiles", true}, {"files", files}},
+							[this, window, action](const engine::Result& closed)
+							{
+								if (!closed.ok())
+								{
+									showError(window, closed.error);
+									return;
+								}
+								action();
+							});
 					});
 			});
 	}
