@@ -34,7 +34,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="tempo.calculateTitle">
+<body data-i18n-help="help.dialog.calculateTempo" data-i18n-document-title="tempo.calculateTitle">
 	<dialog id="calculate-tempo-dialog">
 		<div class="dialog-titlebar" data-i18n="tempo.calculateTitle"/>
 		<div class="row">

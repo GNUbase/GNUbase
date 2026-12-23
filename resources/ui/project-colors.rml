@@ -405,7 +405,7 @@
 		end
 	</script>
 </head>
-<body onload="ProjectColors.load(document)" data-i18n-document-title="projectColors.title">
+<body data-i18n-help="help.dialog.projectColors" onload="ProjectColors.load(document)" data-i18n-document-title="projectColors.title">
 	<dialog id="project-colors-dialog">
 		<div class="dialog-titlebar" data-i18n="projectColors.title">Project Colors Setup</div>
 		<tabset id="project-colors-tabs">

@@ -29,7 +29,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="backup.title">
+<body data-i18n-help="help.dialog.backupProgress" data-i18n-document-title="backup.title">
 	<dialog id="backup-progress-dialog">
 		<div class="dialog-titlebar" data-i18n="backup.title"/>
 		<div class="row" data-i18n="backup.running"/>

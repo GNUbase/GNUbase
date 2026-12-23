@@ -26,6 +26,7 @@
 #include <cstring>
 #include <exception>
 #include <functional>
+#include <future>
 #include <map>
 #include <numeric>
 #include <set>
@@ -1159,6 +1160,29 @@ namespace gnubase::engine
 			tracks.push_back({channel.id, std::move(playlist)});
 		}
 		m_playback.setTracks(std::move(tracks), std::move(paths), snapshot.sampleRate, std::move(warps));
+		// For tests (renderAcrossNextGraph). built goes first, so that the block also ends when the build throws.
+		std::future<void> inFlight;
+		std::promise<void> built;
+		if (const uint64_t frames = std::exchange(m_acrossFrames, 0);
+			frames != 0 && m_programs && m_dummy != nullptr && !m_dummy->running())
+		{
+			const auto taken = std::make_shared<std::promise<void>>();
+			const std::future<void> took = taken->get_future();
+			// Only the first block holds, so that one after a build that threw goes on.
+			m_programTaken = [taken, done = built.get_future().share(), held = false]() mutable
+			{
+				if (std::exchange(held, true))
+					return;
+				taken->set_value();
+				done.wait();
+			};
+			inFlight = std::async(std::launch::async, [this, frames] { m_dummy->render(*this, frames); });
+			took.wait();
+		}
+		// Read once: a block that takes a graph after this takes the newest one or a later one.
+		const uint64_t newest = m_programs ? m_programs->latest().generation : 0;
+		const Program* playing = m_programs ? m_programs->used() : nullptr;
+		m_blocks = {playing != nullptr ? playing->generation : newest, newest};
 		const uint64_t generation = ++m_generation;
 		attachSlots(snapshot, desc);
 		attachMidi(snapshot, desc, generation);
@@ -1348,6 +1372,12 @@ namespace gnubase::engine
 			m_programs = std::make_unique<rt::SnapshotPublisher<Program>>(std::move(program));
 		if (m_slots)
 			m_slots->retire(generation);
+		if (inFlight.valid())
+		{
+			built.set_value();
+			inFlight.get();
+			m_programTaken = nullptr;
+		}
 	}
 
 	std::string AudioEngine::midiOutputPort(const RenderChannel& channel) const
@@ -1788,6 +1818,7 @@ namespace gnubase::engine
 			const std::shared_ptr<MidiSequencer> sequencer =
 				kept != m_sequencers.end() ? kept->second : std::make_shared<MidiSequencer>();
 			auto sequence = std::make_unique<MidiSequence>();
+			sequence->generation = generation;
 			sequence->notes = channel.notes;
 			sequence->controllers = channel.controllers;
 			sequence->expressions = channel.expressions;
@@ -1842,7 +1873,7 @@ namespace gnubase::engine
 				for (const ObjectId source : sources[channel.id])
 					if (!routed.at(source)->muted || m_channelStates.count(source) != 0)
 						sequence->chase.push_back(chaseTrack(*routed.at(source), *sequence, true));
-			sequencer->setSequence(std::move(sequence));
+			sequencer->setSequence(std::move(sequence), m_blocks);
 			sequencer->setChase(m_chase);
 			sequencers[channel.id] = sequencer;
 			// A track keeps its input transformer once it had rules, so the notes they changed end where they sound.
@@ -1965,7 +1996,10 @@ namespace gnubase::engine
 							[](const PlayedLane& lane) { return lane.target.type != AutomationTargetType::Mute; }),
 						automation->lanes.end());
 					if (!automation->sameContent(state->automation.latest()))
-						state->automation.setAutomation(std::move(automation));
+					{
+						automation->generation = generation;
+						state->automation.setAutomation(std::move(automation), m_blocks);
+					}
 					auto strip = std::make_shared<ChannelStrip>(state,
 						std::make_shared<MidiSendTap>(sequencers.at(channel.id), s), Panning{}, std::nullopt,
 						channel.quiet);
@@ -2226,7 +2260,10 @@ namespace gnubase::engine
 								lane.staticValue != old.staticValue);
 			}
 			if (kept == m_channelStates.end() || !automation->sameContent(state->automation.latest()))
-				state->automation.setAutomation(std::move(automation));
+			{
+				automation->generation = m_generation;
+				state->automation.setAutomation(std::move(automation), m_blocks);
+			}
 			const Panning panning{channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw};
 			// The limiter's look-ahead counts while it is on or its automation could turn it on.
 			const bool lookAhead = channel.sections.limiter.on ||
@@ -2480,7 +2517,10 @@ namespace gnubase::engine
 								(lane.glides() && lane.target == old.target && lane.points.empty() &&
 									old.points.empty() && lane.staticValue != old.staticValue);
 				if (kept == m_channelStates.end() || !automation->sameContent(state->automation.latest()))
-					state->automation.setAutomation(std::move(automation));
+				{
+					automation->generation = m_generation;
+					state->automation.setAutomation(std::move(automation), m_blocks);
+				}
 				const bool lookAhead = renderBus.sections.limiter.on ||
 					std::any_of(renderBus.automation.begin(), renderBus.automation.end(),
 						[](const RenderAutomationLane& lane)
@@ -2786,6 +2826,8 @@ namespace gnubase::engine
 		if (m_resetPerformance.exchange(false, std::memory_order_acq_rel))
 			m_meter.reset();
 		const Program& program = m_programs->acquire();
+		if (m_programTaken) // a test's (renderAcrossNextGraph)
+			m_programTaken();
 		const double deviceRate = m_device->format().sampleRate;
 		// MIDI output goes out one output latency ahead, to sound with the audio of its frames.
 		const HostTime portTime = block.time +
@@ -2910,6 +2952,7 @@ namespace gnubase::engine
 				transform.processor->process(program.sequencers[i].second->input(), transform.rules);
 		transport.tempo = program.tempo.bpmAt(program.tempo.toTicks(transport.position, program.sampleRate));
 		transport.tempoMap = &program.tempo;
+		transport.generation = program.generation;
 		program.graph.process(block.frames, transport, m_workers.get());
 		captureControllerAutomation(block, program, transport);
 		// In the order of the channels, so that the ports get the same for any number of threads.
@@ -3706,42 +3749,45 @@ namespace gnubase::engine
 				const Json setting = saved.value(portKey(input, name), Json::object());
 				const std::string showAs = setting.value("showAs", std::string());
 				ports.push_back({{"name", name}, {"showAs", showAs.empty() ? name : showAs},
-					{"visible", setting.value("visible", true)}, {"busses", Json::array()}});
+					{"visible", setting.value("visible", true)}, {"busses", Json::array()},
+					{"cueMixes", Json::array()}});
 			}
 			return ports;
 		};
 		Json inputs = list(m_inputPorts, true);
 		Json outputs = list(m_outputPorts, false);
 		Json busses = Json::array();
+		Json cueMixes = Json::array();
 		Json missing = Json::array();
 		Json beyond = Json::array();
 		Json mainMix = nullptr;
 		for (size_t b = 0; b < snapshot.busses.size(); ++b)
 		{
 			const RenderBus& bus = snapshot.busses[b];
-			if (bus.cue)
-				continue;
 			const bool input = bus.direction == BusDirection::Input;
+			// Lists the bus or cue mix as a user of a port or missing port, once.
+			const auto addUser = [&bus](Json& port)
+			{
+				Json& users = port[bus.cue ? "cueMixes" : "busses"];
+				if (users.empty() || users.back() != bus.id)
+					users.push_back(bus.id);
+			};
 			if (bus.mainMix)
 				mainMix = bus.id;
 			const std::vector<std::string>& names = input ? m_inputPorts : m_outputPorts;
 			Json ports = Json::array();
 			for (const int port : used[b])
 				ports.push_back(port >= 0 ? Json(names[static_cast<size_t>(port)]) : Json(nullptr));
-			busses.push_back({{"bus", bus.id}, {"ports", std::move(ports)}});
+			(bus.cue ? cueMixes : busses).push_back({{bus.cue ? "cue" : "bus", bus.id}, {"ports", std::move(ports)}});
 			if (bus.parent >= 0 || bus.parentChannel != 0)
 				continue; // child busses use their parent's
 			for (const int port : used[b])
-			{
-				if (port < 0)
-					continue;
-				Json& users = (input ? inputs : outputs)[static_cast<size_t>(port)]["busses"];
-				if (users.empty() || users.back() != bus.id)
-					users.push_back(bus.id);
-			}
-			// A bus on consecutive ports has no names that could be missing: its channels past the device's ports.
+				if (port >= 0)
+					addUser((input ? inputs : outputs)[static_cast<size_t>(port)]);
+			// A bus on consecutive ports has no names that could be missing: its channels past the device's ports. A
+			// cue mix without ports has none on purpose.
 			Json silent = Json::array();
-			for (size_t c = 0; bus.ports.empty() && c < used[b].size(); ++c)
+			for (size_t c = 0; bus.ports.empty() && !bus.cue && c < used[b].size(); ++c)
 				if (used[b][c] < 0)
 					silent.push_back(c);
 			if (!silent.empty())
@@ -3757,22 +3803,23 @@ namespace gnubase::engine
 				const auto at = std::find(names.begin(), names.end(), name);
 				if (at != names.end())
 				{
-					Json& users = (input ? inputs : outputs)[static_cast<size_t>(at - names.begin())]["busses"];
-					if (users.empty() || users.back() != bus.id)
-						users.push_back(bus.id);
+					addUser((input ? inputs : outputs)[static_cast<size_t>(at - names.begin())]);
 					continue;
 				}
-				const auto entry = std::find_if(missing.begin(), missing.end(), [&name, input](const Json& port)
+				auto entry = std::find_if(missing.begin(), missing.end(), [&name, input](const Json& port)
 					{ return port.at("name") == name && (port.at("direction") == "input") == input; });
 				if (entry == missing.end())
-					missing.push_back(
-						{{"name", name}, {"direction", input ? "input" : "output"}, {"busses", {bus.id}}});
-				else if (entry->at("busses").back() != bus.id)
-					entry->at("busses").push_back(bus.id);
+				{
+					missing.push_back({{"name", name}, {"direction", input ? "input" : "output"},
+						{"busses", Json::array()}, {"cueMixes", Json::array()}});
+					entry = std::prev(missing.end());
+				}
+				addUser(*entry);
 			}
 		}
 		return {{"inputs", std::move(inputs)}, {"outputs", std::move(outputs)}, {"busses", std::move(busses)},
-			{"missing", std::move(missing)}, {"beyondDevice", std::move(beyond)}, {"mainMix", std::move(mainMix)}};
+			{"cueMixes", std::move(cueMixes)}, {"missing", std::move(missing)}, {"beyondDevice", std::move(beyond)},
+			{"mainMix", std::move(mainMix)}};
 	}
 
 	std::string AudioEngine::portKey(bool input, const std::string& name) const
@@ -4280,24 +4327,27 @@ namespace gnubase::engine
 		engine.registerCommand(
 			{"audio.ports", 1,
 				"The audio device's ports by name, in order, each with the name it is shown as and whether it is "
-				"visible (audio.setPort), and the busses that use it (the bus ids); each "
-				"bus's ports on this device, null where it has none (a child bus's are its parent's); and the missing "
-				"ports: port names that busses use but the device doesn't have, with those busses. bus.remapPorts "
-				"re-routes them. beyondDevice: busses without ports of their own (consecutive ports in bus order) "
+				"visible (audio.setPort), and the busses and cue mixes that use it (busses and cueMixes: their ids); "
+				"each bus's (bus) and cue mix's (cue) ports on this device, null where it has none (a child bus's are "
+				"its parent's); and the missing ports: port names that busses and cue mixes use but the device doesn't "
+				"have, with those busses and cue mixes. bus.remapPorts re-routes them. beyondDevice: busses without "
+				"ports of their own (consecutive ports in bus order) "
 				"whose channels run past the device's ports, with those channels, which are silent; bus.set gives "
 				"them ports. mainMix: the id of the main mix bus, null without one. Without a device there are no "
 				"ports.",
 				noParameters(), Json::parse(R"({"type": "object", "properties": {"inputs": {"type": "array"},
-					"outputs": {"type": "array"}, "busses": {"type": "array"}, "missing": {"type": "array"},
+					"outputs": {"type": "array"}, "busses": {"type": "array"}, "cueMixes": {"type": "array"},
+					"missing": {"type": "array"},
 					"beyondDevice": {"type": "array"}, "mainMix": {"type": ["integer", "null"]}},
-					"required": ["inputs", "outputs", "busses", "missing", "beyondDevice", "mainMix"]})"),
+					"required": ["inputs", "outputs", "busses", "cueMixes", "missing", "beyondDevice", "mainMix"]})"),
 				true},
 			[this](CommandContext&) { return ports(); });
 		engine.registerCommand(
 			{"audio.setPort", 1,
 				"Changes how a port of the audio device is shown, given by whether it is an input and its system name "
 				"(name in audio.ports). showAs: the name routing menus show; empty shows the system name. visible: "
-				"whether routing menus offer it; busses on a hidden port keep it. The settings are kept per device "
+				"whether routing menus offer it; busses and cue mixes on a hidden port keep it. The settings are kept "
+				"per device "
 				"in the user setting audio.portSettings, so they come back with the device, also after a restart. "
 				"Returns the port as audio.ports lists it. If that changes the setting, sends audio.ports as the event "
 				"audio.portsChanged, as settings.set and settings.reset on audio.portSettings do.",
@@ -4305,8 +4355,9 @@ namespace gnubase::engine
 					"properties": {"input": {"type": "boolean"}, "name": {"type": "string"},
 					"showAs": {"type": "string"}, "visible": {"type": "boolean"}}})"),
 				Json::parse(R"({"type": "object", "properties": {"name": {"type": "string"},
-					"showAs": {"type": "string"}, "visible": {"type": "boolean"}, "busses": {"type": "array"}},
-					"required": ["name", "showAs", "visible", "busses"]})"),
+					"showAs": {"type": "string"}, "visible": {"type": "boolean"}, "busses": {"type": "array"},
+					"cueMixes": {"type": "array"}},
+					"required": ["name", "showAs", "visible", "busses", "cueMixes"]})"),
 				false},
 			[this, &engine](CommandContext& context) { return setPort(engine, context); });
 		engine.registerCommand(

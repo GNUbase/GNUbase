@@ -55,7 +55,7 @@
 	z-index: 1;
 }
 
-.se-overview-event, .se-overview-selection, .se-overview-view, .se-overview-snap
+.se-overview-event, .se-overview-selection, .se-overview-view, .se-overview-snap, .se-cursor, .se-overview-cursor
 {
 	position: absolute;
 	top: 0;
@@ -65,6 +65,19 @@
 .se-overview-snap, .se-snap-point
 {
 	min-width: 1dp;
+}
+
+/* The project cursor, over everything else; presses go through it. */
+.se-cursor, .se-overview-cursor
+{
+	width: 1dp;
+	pointer-events: none;
+	z-index: 2;
+}
+
+#se-audition-volume
+{
+	width: 40dp;
 }
 
 .se-body

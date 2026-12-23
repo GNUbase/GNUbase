@@ -6,18 +6,19 @@ by dropping them from the OS's file manager onto the event display.
 ## Audio files
 
 `audioFile.import` (`src/engine/document/audiofilecommands.cpp`) imports audio files in every format the engine reads:
-WAV (also RF64 and Wave64), AIFF, FLAC, Ogg Vorbis and MP3. Each file becomes a media file, a clip named after it and an
-audio event at `position` (sample frames from the project start, rebased to the track's time base), each on an audio
-track of its own: the first on `track` if given, the others on new audio tracks named after them with their channel
-format (stereo beyond 8 channels), all at `position`. With `oneTrack` the files go one after another on one track:
-`track`, or a new one. Files that are split (below) aren't placed by either: `track` takes the first file that isn't.
-Before #480, `track` alone put every file on that track; `oneTrack` with `track` does that now. The command's result is
-the job (version 3, since #611), whose result has the tracks, media files and events.
+WAV (also RF64 and Wave64), AIFF, FLAC, Ogg Vorbis, MP3 and AAC in M4A, MP4 and ADTS files
+([aac-import.md](aac-import.md), #1872). Each file becomes a media file, a clip named after it and an audio event at
+`position` (sample frames from the project start, rebased to the track's time base), each on an audio track of its own:
+the first on `track` if given, the others on new audio tracks named after them with their channel format (stereo beyond
+8 channels), all at `position`. With `oneTrack` the files go one after another on one track: `track`, or a new one.
+Files that are split (below) aren't placed by either: `track` takes the first file that isn't. Before #480, `track`
+alone put every file on that track; `oneTrack` with `track` does that now. The command's result is the job (version 3,
+since #611), whose result has the tracks, media files and events.
 
-MP3 and Ogg Vorbis files are always converted, whatever the options say (reference manual p. 360): each is written as
-a 32-bit float WAV file at its own sample rate into the media folder, and the media file, clip and event use the WAV
-file, while the clip and track keep the name of the file imported. FLAC files stay as they are. A project without a
-file has no media folder yet, so its MP3 and Ogg Vorbis files go where its recordings go: `Recordings` in the settings
+MP3, Ogg Vorbis and AAC files are always converted, whatever the options say (reference manual p. 360): each is written
+as a 32-bit float WAV file at its own sample rate into the media folder, and the media file, clip and event use the WAV
+file, while the clip and track keep the name of the file imported. FLAC files stay as they are. A project without a file
+has no media folder yet, so its MP3, Ogg Vorbis and AAC files go where its recordings go: `Recordings` in the settings
 folder, or the temporary folder without one (`unsavedMediaFolder` in `src/engine/media/backup.h`,
 [recording.md](recording.md)), and are referenced from there; without either folder the import refuses them. Saving the
 project copies them into its media folder, as it does its recordings, so that they end up in the project's `Audio`
@@ -104,10 +105,10 @@ All of it is the one undo step of the import.
   selection (#480). MIDI File... asks first whether to create a new project, and the file goes to
   `ui::EventDisplay::importMidi`, at the project start or the left locator ([MIDI file import](#midi-file-import)).
 - **Refused imports** say why: when the engine refuses `audioFile.import` or `midiFile.import` from the project window,
-  such as for a file that can't be read or, with the signature track locked, a MIDI file in another time signature, the
-  event display tells the app (`EventDisplay::onImportFailed`), which shows the error in the dialog the project file
-  commands use (`project-error.rml`, [project-files.md](project-files.md)); without the app it is logged. So do File >
-  Import > Tempo Track and Markers and their exports ([tempo-track.md](tempo-track.md)) (#1976).
+  such as for a file that can't be read or, with the signature or tempo track locked, a MIDI file in another time
+  signature or tempo, the event display tells the app (`EventDisplay::onImportFailed`), which shows the error in the
+  dialog the project file commands use (`project-error.rml`, [project-files.md](project-files.md)); without the app it
+  is logged. So do File > Import > Tempo Track and Markers and their exports ([tempo-track.md](tempo-track.md)) (#1976).
 - **The selected track** (reference manual p. 360): audio files go onto the selected track, and onto new tracks only
   when no track is selected. The manual describes one file and one selected track; for the other cases GNUbase
   follows the pool's Insert into Project (pp. 745-746), which inserts clips onto one track or each onto a different

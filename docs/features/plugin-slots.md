@@ -198,6 +198,18 @@ active bank's parameters as before. `plugin.compare` keeps a bank's parameters s
 `plugin.loadPreset` or changed by the host alike, and captures changes the plugin makes in its own editor through its
 live state, so switching plays the settings of the bank it shows.
 
+`plugin.applyCompare` (`slot`) applies the current settings to both banks (p. 564): a background job saves the live
+state, and `plugin.finishApplyCompare` stores it and the active parameter values in both banks, in one undo step named
+Apply plugin settings to A and B. A value set before the plugin changed it itself is replaced by the plugin's current
+one. The active bank stays; a slot without banks gets both, with A active.
+
+In the insert rack, a loaded slot's control panel has, after the Preset Management pop-up, Load Previous and Load Next
+Program (`.insert-step`, `plugin.stepPreset`), the A/B switch and Apply Current Settings to A and B
+(`.insert-ab-apply`, labeled A→B or B→A). The slot's context menu has Copy and Paste <plug-in> Setting
+(`.insert-menu-copy`, `.insert-menu-paste`). The inspector's Inserts section header has a context menu,
+`#inspector-chain-menu`: Save FX Chain Preset... (`.insert-chain-save`, a name dialog), Load FX Chain Preset
+(pp. 570-571) and Delete FX Chain Preset, the last two listing `channel.fxChainPresets`.
+
 Tests: `tests/pluginpresets_tests.cpp` steps through a plugin's factory presets in `plugin.presets`' order and both
 wraps, follows a preset loaded with `plugin.loadPreset`, steps into user presets after the factory ones, undoes a step
 in one undo step, and refuses a missing slot and a direction other than 1 or -1; `plugin.copySettings` and
@@ -465,7 +477,11 @@ the divider is after every slot.
   and reported values in one undo step each; `channel.saveFxChainPreset`, `channel.fxChainPresets`,
   `channel.loadFxChainPreset` and `channel.removeFxChainPreset` save a channel's insert effects with their live states
   and settings in a JSON preset, list and remove it, apply it to another channel with its `preFaderSlots` in one undo
-  step that undoes and redoes, and refuse invalid names, missing presets and MIDI channels.
+  step that undoes and redoes, and refuse invalid names, missing presets and MIDI channels. `plugin.applyCompare` puts
+  the current settings in both banks in one undo step, keeps the active one, and keeps a plugin's own later change of a
+  set value in both, also after saving and loading.
+- `tests/inserts_ui_tests.cpp`: in the inspector, the program buttons, Apply Current Settings, the context menu's Copy
+  and Paste Setting and the Inserts header's FX chain preset menu.
 - `tests/pluginhost_tests.cpp` (`the gui extension reaches a plugin in every hosting mode`): compares every `Gui` call
   in process and through a host process in every hosting mode, including window handles and a host crash with the
   editor open.
@@ -505,15 +521,16 @@ the divider is after every slot.
   987-988) are not in this slice; side-chain sources are set through the engine API (`plugin.set` and
   `instrument.setSideChain`). Routing a channel's output or an existing send directly to a side-chain input (reference
   manual pp. 996-997), and side-chains of built-in instruments, are not in this slice either.
+- The FX chain preset menu is only in the inspector; the reference manual has it in the mixer's Inserts section too
+  (p. 478).
 - Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops
   before post-fader slots, so a channel with post-fader slots renders without them there; a full mixdown includes them.
-- Renaming and favorites of plugin presets, and a full preset browser UI including the Inserts section header's FX
-  chain preset controls, are not in this slice. FX chain presets work through the engine API only; the insert rack
-  offers each insert slot's presets in its control panel's Preset Management pop-up, and the instrument rack's and
-  panel's preset browser offers a hosted instrument's ([instrument-rack.md](instrument-rack.md)). The A/B settings' and
-  default preset's other UI controls (Apply current settings to A and B, and the Default Preset menu item) and key
-  commands are not in this slice either. The built-in instruments keep `instrument.loadProgram`, `instrument.presets`,
-  `instrument.savePreset` and `instrument.loadPreset` for their programs and sounds.
+- Renaming and favorites of plugin presets, and a full preset browser, are not in the UI. The insert rack offers each
+  insert slot's presets in its control panel's Preset Management pop-up, and the instrument rack's and panel's preset
+  browser offers a hosted instrument's ([instrument-rack.md](instrument-rack.md)). The insert rack has no Default
+  Preset menu item, and there are no preset key commands. The built-in instruments keep `instrument.loadProgram`,
+  `instrument.presets`, `instrument.savePreset` and `instrument.loadPreset` for their programs and sounds.
+- Dragging an insert to another slot or channel (pp. 546-547) and Alt/Opt-click on Bypass to deactivate (p. 547).
 
 ## Files
 

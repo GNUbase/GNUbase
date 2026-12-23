@@ -50,7 +50,7 @@
 		end
 	</script>
 </head>
-<body onshow="AddRackInstrument.load(document)" data-i18n-document-title="rack.addTitle">
+<body data-i18n-help="help.dialog.addRackInstrument" onshow="AddRackInstrument.load(document)" data-i18n-document-title="rack.addTitle">
 	<dialog id="add-rack-instrument-dialog">
 		<div class="dialog-titlebar" data-i18n="rack.addTitle"/>
 		<div class="rack-field"><label for="rack-instrument" data-i18n="rack.instrument"/>

@@ -64,6 +64,8 @@ add_library(gnubase-ui STATIC
 	fonts.h
 	gpurenderer.cpp
 	gpurenderer.h
+	helppanel.cpp
+	helppanel.h
 	historypanel.cpp
 	historypanel.h
 	image.cpp

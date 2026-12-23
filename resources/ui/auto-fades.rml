@@ -185,7 +185,7 @@
 		end
 	</script>
 </head>
-<body onshow="AutoFades.load(document)" data-i18n-document-title="autoFades.title">
+<body data-i18n-help="help.dialog.autoFades" onshow="AutoFades.load(document)" data-i18n-document-title="autoFades.title">
 	<dialog id="auto-fades">
 		<div class="dialog-titlebar" id="auto-fades-title" data-i18n="autoFades.title">Auto Fades</div>
 		<div id="auto-fades-fields"/>

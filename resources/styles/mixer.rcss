@@ -343,9 +343,22 @@ menu input.mixer-find-search
 	padding-left: 4dp;
 }
 
+/* A strip is narrow: the pop-up takes a line, the program and A/B buttons the next, and in a strip of the default
+   width the apply button a third one. */
+.mixer-inserts .insert-panel .insert-panel-controls
+{
+	flex-wrap: wrap;
+	gap: 2dp;
+}
+
+.mixer-inserts .insert-panel .insert-step
+{
+	width: 16dp;
+}
+
 .mixer-inserts .insert-panel .insert-presets
 {
-	flex: 1 1 0;
+	flex: 1 1 100%;
 	min-width: 0;
 	overflow: hidden;
 	white-space: nowrap;
