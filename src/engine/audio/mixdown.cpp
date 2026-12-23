@@ -1583,7 +1583,9 @@ namespace gnubase::engine
 				exports.push_back({{"channel", channel}, {"stem", *stem++}});
 				if (!complete)
 					continue;
-				// The output bus, with the channel alone playing into it: a render of its own for each channel.
+				// The output bus, with the channel alone playing into it: a render of its own for each channel. Each
+				// compiles the project on the command thread before the job starts, which many channels times many
+				// ranges would make slow: compile once per channel then.
 				MixdownRender alone = render;
 				const ObjectId bus = signalPathBus(document, channel);
 				require(bus != 0, nameOf(project, channel).value_or("") + " plays into no output bus");
@@ -1753,14 +1755,12 @@ namespace gnubase::engine
 				"these instead of start to end, each channel into a file per range (reference manual pp. 1480-1481); "
 				"with several ranges the names end in the marker's or chain's name, and each file result has its "
 				"cycleMarker or arrangerChain. A chain plays its steps with their repeats in their order, without "
-				"their "
-				"repeat modes. processing (reference manual p. 1484): insertsAndStrip (the default) is what each "
-				"channel "
-				"puts out; dry is source of point, before the plugin slots, EQ and panner, for channels only; "
-				"completeSignalPath is what the channel plays alone into its output bus, through its groups and "
+				"their repeat modes. processing (reference manual p. 1484): insertsAndStrip (the default) is what "
+				"each channel puts out; dry is source of point, before the plugin slots, EQ and panner, for channels "
+				"only; completeSignalPath is what the channel plays alone into its output bus, through its groups and "
 				"effect channels, before the bus's own settings, and completeSignalPathMasterFx after them. "
-				"broadcastWave gives WAV files a Broadcast Wave chunk: its "
-				"description, author and reference default to the preferences audio.broadcastDescription, "
+				"broadcastWave gives WAV files a Broadcast Wave chunk: its description, author and reference default "
+				"to the preferences audio.broadcastDescription, "
 				"audio.broadcastAuthor and audio.broadcastReference and are cut to 256, 32 and 32 bytes; it has the "
 				"date and time of the export and as its time reference where the file starts plus the project's start "
 				"time. point renders channels from inside their strip instead of after "
@@ -1796,8 +1796,7 @@ namespace gnubase::engine
 				"The files that exist already where an export would write its files (reference manual p. 1482, Always "
 				"Ask), as absolute paths: of settings, mixdown.export's parameters, whatever their conflicts say, or "
 				"without settings, of the saved export queue's entries whose conflicts are ask. Ask the user what to "
-				"do "
-				"with them, then export with the conflicts unique or overwrite. Changes nothing.",
+				"do with them, then export with the conflicts unique or overwrite. Changes nothing.",
 				{{"type", "object"}, {"additionalProperties", false},
 					{"properties", {{"settings", mixdownParameters()}}}},
 				Json::parse(R"({"type": "object", "required": ["files"], "properties": {"files": {"type": "array",
@@ -1807,8 +1806,10 @@ namespace gnubase::engine
 			{
 				const Json project = context.call("project.get");
 				std::vector<Json> exports;
-				if (const auto settings = context.parameters().find("settings"); settings != context.parameters().end())
-					exports.push_back(*settings);
+				if (context.parameters().contains("settings"))
+				{
+					exports.push_back(context.parameters().at("settings"));
+				}
 				else
 				{
 					const Json queue = context.call("mixdown.queueGet");
@@ -1831,13 +1832,10 @@ namespace gnubase::engine
 				"empty ones: name, freeText (with its text), channelNumber (the position of the bus among the "
 				"busses or of the track among those with a channel, from 1), channelType (the track's type, or bus), "
 				"channelName, projectName, cycleMarkerName and cycleMarkerId (its number) of the exported cycle "
-				"marker, "
-				"and counter, which counts the channels of each range from counterStart (default 1) padded with zeros "
-				"to "
-				"digits (default 1). With cycleMarkers, as in mixdown.export, the names are of every channel in the "
-				"first "
-				"marker, then in the next. With channelMode split, mixdown.export gives all files of a channel "
-				"its name and counter and adds the speaker's suffix (-L). Changes nothing.",
+				"marker, and counter, which counts the channels of each range from counterStart (default 1) padded "
+				"with zeros to digits (default 1). With cycleMarkers, as in mixdown.export, the names are of every "
+				"channel in the first marker, then in the next. With channelMode split, mixdown.export gives all "
+				"files of a channel its name and counter and adds the speaker's suffix (-L). Changes nothing.",
 				[]
 				{
 					Json schema = Json::parse(R"({"type": "object", "additionalProperties": false,
