@@ -425,10 +425,10 @@ namespace gnubase::engine
 		std::array<ParameterRamp, g_sendControls> sendLevels;
 		StripSections sections;
 		std::shared_ptr<ChannelFader> fader = std::make_shared<ChannelFader>();
-		// An input or output bus's fader, as a linear gain: the bus node's BusStrip glides along it, and it keeps
-		// across graph rebuilds, so a bus.set volume while playing ramps instead of jumping. It starts at unity gain
-		// (0 dB), so a bus's first graph doesn't fade in from silence.
-		ParameterRamp busVolume{1.0, 1.0, 1.0, 0, 0};
+		// Audio thread: an input or output bus's fader, as a linear gain. The bus node's BusStrip glides along it, and
+		// it keeps across graph rebuilds, so a bus.set volume while playing ramps instead of jumping. -1 before the
+		// bus's first block, which takes the volume at once (#2950).
+		ParameterRamp busVolume{-1.0, -1.0, -1.0, 0, 0};
 		// Command thread: once processing is used in this project, keep graph capture even after defaults return,
 		// so a recording keeps the same feed while gain ramps and filter tails finish.
 		bool busGraphCapture = false;

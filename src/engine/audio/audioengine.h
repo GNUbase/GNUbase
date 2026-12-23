@@ -205,10 +205,11 @@ namespace gnubase::engine
 		void sync();
 
 		// Command thread: the project's preview (reference manual pp. 132-133). renderPreview renders the main mix
-		// offline for seconds seconds from start samples, or from a middle section of the project without one, and
-		// fails without a device, a stereo main mix or audio to play. playPreview plays samples at sampleRate, named as
-		// file, on the device's first two outputs, replacing what played; stopPreview stops it; previewPlaying and
-		// previewFile say whether one plays and which. The preview belongs to the hub, not to the open project.
+		// offline for seconds seconds from start samples, or from a middle section of the project without one, on the
+		// timeline also in arranger mode, and fails without a device, a stereo main mix or audio to play. playPreview
+		// plays samples at sampleRate, named as file, on the device's first two outputs, replacing what played;
+		// stopPreview stops it; previewPlaying and previewFile say whether one plays and which. The preview belongs to
+		// the hub, not to the open project.
 		PreviewAudio renderPreview(double seconds, std::optional<time::Samples> start);
 		void playPreview(std::vector<float> samples, int channels, double sampleRate, std::string file);
 		void stopPreview();
@@ -474,6 +475,9 @@ namespace gnubase::engine
 		// loseIfStartFails is false: then it stays open and stopped and the start's DeviceError is thrown. While a
 		// device is lost, opens it instead of the fallback that plays. True if the status changed.
 		bool reset(bool loseIfStartFails = true);
+		// Ends recording while no device runs, as the one that recorded or its input is gone: it would go on from
+		// another input, or as silence, over what is there (#2952).
+		void endRecording();
 		// audio.reconnect: while a fallback plays, only once the lost device is listed as available again, so that
 		// tries don't interrupt the fallback, or every g_uncertainReconnectInterval while it is listed as unavailable
 		// by a backend that doesn't know whether it is there. A listed device that still fails is tried less often,
@@ -491,7 +495,14 @@ namespace gnubase::engine
 		// listing: what the list says, to notice when it changes.
 		Listed lostDeviceListed(Json& listing) const;
 		// Opens the fallback device for the lost device (audio.fallbackDevice) and starts it if the lost one ran.
-		void failOver();
+		// input: the inputIdentity of the fallback that played until now, if one did; opening another one ends
+		// recording.
+		void failOver(const std::optional<std::string>& input);
+		// Tells the open device from another one, also from one with the same id but another input or none.
+		std::string deviceIdentity() const;
+		// Tells the open device's input from another device's: a recording goes on across a reset only if it stays the
+		// same (#2952).
+		std::string inputIdentity() const;
 		// Starts trying to open the lost device again, every g_reconnectInterval, with audio.reconnect: one try at a
 		// time, so that tries don't queue up behind a long command and reset the device again once it is back.
 		void waitForDevice();
@@ -945,6 +956,9 @@ namespace gnubase::engine
 		void startPresetDiscovery(const PluginPresetKey& key);
 		std::map<ObjectId, int> m_sourceNodes; // rebuild: per channel
 		Transport m_transport;                 // advanced by the audio thread
+		// While the project's preview renders: playback is linear, also in arranger mode (#2948). Set on the command
+		// thread only while the device is stopped, so that no block runs meanwhile.
+		bool m_linear = false;
 		MidiPorts m_midi;
 		SyncOutput m_sync; // MIDI clock and timecode to the ports
 		// The block's events from all MIDI inputs: MIDI thru (MidiTap::thru), the recorder.
