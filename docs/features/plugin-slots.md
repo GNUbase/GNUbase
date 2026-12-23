@@ -198,6 +198,18 @@ active bank's parameters as before. `plugin.compare` keeps a bank's parameters s
 `plugin.loadPreset` or changed by the host alike, and captures changes the plugin makes in its own editor through its
 live state, so switching plays the settings of the bank it shows.
 
+`plugin.applyCompare` (`slot`) applies the current settings to both banks (p. 564): a background job saves the live
+state, and `plugin.finishApplyCompare` stores it and the active parameter values in both banks, in one undo step named
+Apply plugin settings to A and B. A value set before the plugin changed it itself is replaced by the plugin's current
+one. The active bank stays; a slot without banks gets both, with A active.
+
+In the insert rack, a loaded slot's control panel has, after the Preset Management pop-up, Load Previous and Load Next
+Program (`.insert-step`, `plugin.stepPreset`), the A/B switch and Apply Current Settings to A and B
+(`.insert-ab-apply`, labeled A→B or B→A). The slot's context menu has Copy and Paste <plug-in> Setting
+(`.insert-menu-copy`, `.insert-menu-paste`). The inspector's Inserts section header has a context menu,
+`#inspector-chain-menu`: Save FX Chain Preset... (`.insert-chain-save`, a name dialog), Load FX Chain Preset
+(pp. 570-571) and Delete FX Chain Preset, the last two listing `channel.fxChainPresets`.
+
 Tests: `tests/pluginpresets_tests.cpp` steps through a plugin's factory presets in `plugin.presets`' order and both
 wraps, follows a preset loaded with `plugin.loadPreset`, steps into user presets after the factory ones, undoes a step
 in one undo step, and refuses a missing slot and a direction other than 1 or -1; `plugin.copySettings` and
@@ -250,8 +262,8 @@ A plugin can ask its host for the same through `HostGui`: `guiRequestResize` upd
 and `height` and announces `plugin.editorResized` when they change, `guiRequestShow` and `guiRequestHide` change `shown`
 and announce `plugin.editorShown` or `plugin.editorHidden` once each, and `guiClosed` closes the tracked editor and
 announces `plugin.editorClosed`; it always destroys the GUI and hides it only when the plugin didn't report destroying
-it itself. Requests for a slot without an open editor are ignored. Real OS windows, editor frames and embedding are not
-in this slice; the test format's fake editor records the `Gui` calls and its size so tests run without a window.
+it itself. Requests for a slot without an open editor are ignored. A plugin that only has the other kind of editor than
+`floating` asks for opens that one. The windows are described in [plugin-editor-windows.md](plugin-editor-windows.md).
 `plugin.openEditor`, `plugin.resizeEditor` and `plugin.closeEditor` address both a channel's insert slots and its hosted
 instrument slot, whose slot id is the channel's id (#73): a hosted instrument's editor opens, resizes and closes like an
 insert slot's, follows its plugin's visibility and closes once when another instrument loads.
@@ -288,8 +300,10 @@ built-in effects of `processor.list` and the third-party effects of `plugins.get
 hidden and are in the active effect collection (not the instruments) — with a search field and favorites (the user
 setting `ui.effectFavorites`), and sends the chosen one with `plugin.insert` at the end of the packed slot list when the
 row is empty past the last plugin, while a loaded slot's selector replaces its effect in one undo step (`plugin.remove`
-and `plugin.insert` in one `history.transaction`) and offers No Effect to remove it; a loaded slot's name or its edit
-button opens its control panel, whose parameter controls send `parameter.set`. Bypass and Activate per slot send
+and `plugin.insert` in one `history.transaction`) and offers No Effect to remove it; a loaded slot's name opens its
+control panel, whose parameter controls send `parameter.set`, and so does its edit button for a built-in effect. For a
+hosted plugin the edit button opens and closes the plugin's own editor window ([#69](plugin-editor-windows.md)), or the
+control panel if the plugin can't open one. Bypass and Activate per slot send
 `plugin.set`, and a slot's context menu selects an effect for the slot or removes it. Its labels, tooltips and selector
 text come from the string table (`inserts.*`), with plugin, parameter and track names as user data
 ([localization.md](localization.md)).
@@ -342,7 +356,8 @@ the divider is after every slot.
   Preset Management pop-up, its preset menu, its preset save dialog and its slot context menu. It also scans test
   plugins and checks that the effect selector lists the scanned third-party effect and not the scanned instrument,
   searches it, marks it as a favorite, inserts it, leaves it out while hidden or outside the active effect collection,
-  and lists it again.
+  and lists it again, and that the edit button opens and closes a hosted effect's own editor, or the control panel when
+  its host process is gone.
 - `tests/plugincommands_tests.cpp` (`channel.set divides a channel's insert slots between pre-fader and post-fader`):
   `preFaderSlots` starts at 16, `channel.set` changes it and announces `channel.changed`, slots report their `preFader`
   by index and new slots take the position of theirs, undo and redo restore it, values outside 0 to 16 and MIDI channels
@@ -465,7 +480,11 @@ the divider is after every slot.
   and reported values in one undo step each; `channel.saveFxChainPreset`, `channel.fxChainPresets`,
   `channel.loadFxChainPreset` and `channel.removeFxChainPreset` save a channel's insert effects with their live states
   and settings in a JSON preset, list and remove it, apply it to another channel with its `preFaderSlots` in one undo
-  step that undoes and redoes, and refuse invalid names, missing presets and MIDI channels.
+  step that undoes and redoes, and refuse invalid names, missing presets and MIDI channels. `plugin.applyCompare` puts
+  the current settings in both banks in one undo step, keeps the active one, and keeps a plugin's own later change of a
+  set value in both, also after saving and loading.
+- `tests/inserts_ui_tests.cpp`: in the inspector, the program buttons, Apply Current Settings, the context menu's Copy
+  and Paste Setting and the Inserts header's FX chain preset menu.
 - `tests/pluginhost_tests.cpp` (`the gui extension reaches a plugin in every hosting mode`): compares every `Gui` call
   in process and through a host process in every hosting mode, including window handles and a host crash with the
   editor open.
@@ -493,29 +512,24 @@ the divider is after every slot.
 
 ## Not yet
 
-- Real plugin editor windows, frames, embedding, editor screenshots, editor input and key forwarding are still #69's;
-  `plugin.openEditor`, `plugin.resizeEditor` and `plugin.closeEditor` reach a plugin's `Gui` extension in its host
-  process and `HostGui` requests update the engine's editor state, but there is no OS window yet, and the MCP UI tools
-  reach them later.
-- `plugin.openEditor`, `plugin.resizeEditor` and `plugin.closeEditor` address insert slots and hosted instrument slots;
-  editor headers are follow-ups in #69.
+- Editor windows on macOS and Linux, editors of VST3 plugins, editor headers, screenshots, input and key forwarding are
+  still #69's ([plugin-editor-windows.md](plugin-editor-windows.md)).
 - An instrument slot hosts a plugin instrument already (#73), with its parameters, state, presets and automation
   wired; its extra outputs (Activate Outputs) and its A/B settings are not in this slice.
 - The Side-Chain Routing panel and the instrument control panel's side-chain controls (reference manual pp. 560-561,
   987-988) are not in this slice; side-chain sources are set through the engine API (`plugin.set` and
   `instrument.setSideChain`). Routing a channel's output or an existing send directly to a side-chain input (reference
   manual pp. 996-997), and side-chains of built-in instruments, are not in this slice either.
-- The effect control panel reads the parameters of built-in effects from `processor.list`; a slot holding a
-  third-party effect has no parameter controls in its panel yet, only its Preset Management pop-up.
+- The FX chain preset menu is only in the inspector; the reference manual has it in the mixer's Inserts section too
+  (p. 478).
 - Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops
   before post-fader slots, so a channel with post-fader slots renders without them there; a full mixdown includes them.
-- Renaming and favorites of plugin presets, and a full preset browser UI including the Inserts section header's FX
-  chain preset controls and hosted instrument preset controls, are not in this slice; FX chain presets and hosted
-  instrument presets work through the engine API, and the insert rack offers each insert slot's presets in its control
-  panel's Preset Management pop-up. The A/B settings' and default preset's UI controls (the effect control panel's A/B
-  button, Apply current settings to A and B, and Default Preset menu item) and key commands are not in this slice
-  either. The built-in instruments keep `instrument.loadProgram`, `instrument.presets`, `instrument.savePreset` and
-  `instrument.loadPreset` for their programs and sounds.
+- Renaming and favorites of plugin presets, and a full preset browser, are not in the UI. The insert rack offers each
+  insert slot's presets in its control panel's Preset Management pop-up, and the instrument rack's and panel's preset
+  browser offers a hosted instrument's ([instrument-rack.md](instrument-rack.md)). The insert rack has no Default
+  Preset menu item, and there are no preset key commands. The built-in instruments keep `instrument.loadProgram`,
+  `instrument.presets`, `instrument.savePreset` and `instrument.loadPreset` for their programs and sounds.
+- Dragging an insert to another slot or channel (pp. 546-547) and Alt/Opt-click on Bypass to deactivate (p. 547).
 
 ## Files
 

@@ -95,6 +95,8 @@ namespace gnubase::ui
 		{
 			m_dropElsewhere = std::move(handler);
 		}
+		// Whether an event is being dragged, not one of its edges.
+		bool draggingEvent() const { return m_drag.has_value() && m_edge == Edge::None; }
 
 	private:
 		struct Event

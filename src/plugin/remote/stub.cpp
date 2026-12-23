@@ -121,18 +121,24 @@ namespace gnubase::plugin::remote
 
 	bool PluginStub::guiRequestResize(uint32_t width, uint32_t height)
 	{
+		if (m_frame && width != 0 && height != 0)
+			m_frame->setSize(width, height);
 		m_guiResize.store((static_cast<uint64_t>(width) << 32) | height, std::memory_order_release);
 		return true;
 	}
 
 	bool PluginStub::guiRequestShow()
 	{
+		if (m_frame && m_framed)
+			m_frame->show();
 		notify(Notification::GuiRequestShow);
 		return true;
 	}
 
 	bool PluginStub::guiRequestHide()
 	{
+		if (m_frame)
+			m_frame->hide();
 		notify(Notification::GuiRequestHide);
 		return true;
 	}
@@ -147,6 +153,72 @@ namespace gnubase::plugin::remote
 		const std::scoped_lock lock(m_keysMutex);
 		if (m_keys.size() < g_maxPendingKeys)
 			m_keys.push_back(key);
+	}
+
+	// ---- The frame of an embedded editor ----
+
+	bool PluginStub::createEditor(Gui& gui, WindowApi api, bool floating)
+	{
+		if (!gui.guiCreate(api, floating))
+			return false;
+		m_framed = false;
+		m_frame = floating || !m_frames ? nullptr : m_frames(api, m_plugin->descriptor().name, *this);
+		if (!floating && m_frames && !m_frame && api == WindowApi::Win32)
+		{
+			gui.guiDestroy(); // Windows gave the host no window
+			return false;
+		}
+		return true;
+	}
+
+	bool PluginStub::showEditor(Gui& gui)
+	{
+		if (m_frame && !m_framed)
+		{
+			// As late as this, so that the editor knows its scale before it gets its window, which has its size.
+			m_frame->setResizable(gui.guiCanResize());
+			fitFrame(gui);
+			if (!gui.guiSetParent(m_frame->window()))
+				return false;
+			m_framed = true;
+		}
+		if (!gui.guiShow())
+			return false;
+		if (m_frame)
+			m_frame->show();
+		return true;
+	}
+
+	void PluginStub::fitFrame(const Gui& gui)
+	{
+		uint32_t width = 0;
+		uint32_t height = 0;
+		if (m_frame && gui.guiSize(width, height))
+			m_frame->setSize(width, height);
+	}
+
+	void PluginStub::frameAdjustSize(uint32_t& width, uint32_t& height)
+	{
+		if (const auto* gui = gnubase::plugin::extension<Gui>(*m_plugin))
+			static_cast<void>(gui->guiAdjustSize(width, height));
+	}
+
+	void PluginStub::frameResized(uint32_t width, uint32_t height)
+	{
+		auto* gui = gnubase::plugin::extension<Gui>(*m_plugin);
+		if (gui == nullptr || width == 0 || height == 0)
+			return;
+		static_cast<void>(gui->guiAdjustSize(width, height));
+		static_cast<void>(gui->guiSetSize(width, height));
+		// The editor may have taken another size, or refused.
+		if (gui->guiSize(width, height))
+			static_cast<void>(guiRequestResize(width, height));
+	}
+
+	void PluginStub::frameClosed()
+	{
+		m_frame->hide();
+		guiClosed(false); // the engine then destroys the editor
 	}
 
 	// ---- Timers and file descriptor watches ----
@@ -420,7 +492,7 @@ namespace gnubase::plugin::remote
 			}
 			const auto api = static_cast<WindowApi>(raw);
 			const bool result = type == Message::GuiIsApiSupported ? gui->guiIsApiSupported(api, floating)
-																   : gui->guiCreate(api, floating);
+																   : createEditor(*gui, api, floating);
 			reply.u8(result ? 1 : 0);
 			return true;
 		}
@@ -433,6 +505,7 @@ namespace gnubase::plugin::remote
 				return false;
 			}
 			gui->guiDestroy();
+			m_frame = nullptr;
 			return true;
 		}
 		case Message::GuiSetScale:
@@ -500,7 +573,10 @@ namespace gnubase::plugin::remote
 				error = gui == nullptr ? "the plugin has no editor" : "invalid size";
 				return false;
 			}
-			reply.u8(gui->guiSetSize(width, height) ? 1 : 0);
+			const bool sized = gui->guiSetSize(width, height);
+			if (sized)
+				fitFrame(*gui);
+			reply.u8(sized ? 1 : 0);
 			return true;
 		}
 		case Message::GuiSetParent:
@@ -516,6 +592,8 @@ namespace gnubase::plugin::remote
 			}
 			const bool result =
 				type == Message::GuiSetParent ? gui->guiSetParent(window) : gui->guiSetTransient(window);
+			if (type == Message::GuiSetParent && result)
+				m_frame = nullptr; // the engine has a window for it
 			reply.u8(result ? 1 : 0);
 			return true;
 		}
@@ -528,7 +606,9 @@ namespace gnubase::plugin::remote
 				error = "the plugin has no editor";
 				return false;
 			}
-			const bool result = type == Message::GuiShow ? gui->guiShow() : gui->guiHide();
+			const bool result = type == Message::GuiShow ? showEditor(*gui) : gui->guiHide();
+			if (type == Message::GuiHide && m_frame)
+				m_frame->hide();
 			reply.u8(result ? 1 : 0);
 			return true;
 		}

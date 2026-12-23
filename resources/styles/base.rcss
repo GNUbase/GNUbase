@@ -3242,8 +3242,8 @@ splitter.column .splitter-grip-horizontal
 	display: block;
 }
 
-/* The Preset Management pop-up and A/B settings switch at the top of a loaded slot's control panel (reference manual
-   pp. 563-569, docs/features/inspector.md). */
+/* The Preset Management pop-up, program buttons and A/B settings buttons at the top of a loaded slot's control panel
+   (reference manual pp. 563-569, docs/features/inspector.md). */
 .insert-panel-controls
 {
 	display: flex;
@@ -3252,16 +3252,23 @@ splitter.column .splitter-grip-horizontal
 	margin-bottom: 2dp;
 }
 
-.insert-panel .insert-presets, .insert-panel .insert-ab
+.insert-panel .insert-presets, .insert-panel .insert-ab, .insert-panel .insert-ab-apply,
+.insert-panel .insert-step
 {
 	min-width: 0;
 	height: 20dp;
 	padding: 2dp 8dp;
 }
 
-.insert-panel .insert-ab
+.insert-panel .insert-ab, .insert-panel .insert-step
 {
 	width: 24dp;
+	padding: 2dp 0;
+}
+
+.insert-panel .insert-ab-apply
+{
+	width: 34dp;
 	padding: 2dp 0;
 }
 
@@ -4110,6 +4117,27 @@ colorpicker valuefield
 .automation-panel .automation-page.hidden
 {
 	display: none;
+}
+
+.automation-panel .automation-group
+{
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: 4dp 8dp;
+}
+
+.automation-panel.vertical .automation-group
+{
+	flex-direction: column;
+	flex-wrap: nowrap;
+	align-items: stretch;
+}
+
+.automation-panel .automation-group-label
+{
+	font-weight: bold;
 }
 
 .automation-panel .automation-option

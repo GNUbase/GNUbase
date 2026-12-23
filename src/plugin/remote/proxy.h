@@ -39,7 +39,8 @@ namespace gnubase::plugin::remote
 		// Quick main-thread calls, which the command thread may make: value texts, flushing parameters, process mode.
 		std::chrono::milliseconds query{std::chrono::seconds(2)};
 		// Slow main-thread calls, which run as jobs (engine::plugins::HostManager): create, activate, deactivate,
-		// states, rescans, destroy.
+		// states, rescans, destroy, and the editor calls in which plugins build their editor: guiIsApiSupported,
+		// guiCreate, guiSetParent.
 		std::chrono::milliseconds job{std::chrono::seconds(30)};
 
 		// These deadlines with a real-time block as patient as an offline one: a render that runs the plugins in

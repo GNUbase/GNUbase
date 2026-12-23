@@ -4,6 +4,7 @@
 #include "ipc/connection.h"
 #include "plugin/remote/protocol.h"
 #include "plugin/remote/stub.h"
+#include "pluginhost/editorframes.h"
 #include "pluginhost/formats.h"
 
 #include <atomic>
@@ -27,8 +28,8 @@ namespace gnubase::pluginhost
 	{
 	public:
 		// `control` is the engine's control connection, opened. With `scanPath`, the host is a scan host: it reports
-		// that file's plugins on the engine's Scan request and then exits.
-		PluginHost(ipc::Connection control, Formats formats, std::string scanPath = {});
+		// that file's plugins on the engine's Scan request and then exits. visibleEditors: see EditorFrames.
+		PluginHost(ipc::Connection control, Formats formats, std::string scanPath = {}, bool visibleEditors = false);
 		~PluginHost();
 		PluginHost(const PluginHost&) = delete;
 		PluginHost& operator=(const PluginHost&) = delete;
@@ -40,6 +41,9 @@ namespace gnubase::pluginhost
 		int run();
 
 	private:
+		// Answers the engine's requests that wait and sends what the plugins asked of the engine. Does nothing when
+		// called from within itself: a plugin's own message loop runs in a request.
+		void serve();
 		void handle(const plugin::remote::ControlMessage& message);
 		bool create(
 			uint32_t instance, plugin::remote::Reader& request, plugin::remote::Writer& reply, std::string& error);
@@ -54,8 +58,12 @@ namespace gnubase::pluginhost
 
 		ipc::Connection m_control;
 		plugin::remote::MessageWriter m_writer;
-		Formats m_formats;      // before the stubs: plugin files stay loaded until their instances are gone
-		std::string m_scanPath; // empty: a host for plugins, not a scan
+		plugin::remote::MessageReader m_reader;
+		plugin::remote::ControlMessage m_message;
+		bool m_serving = false;
+		EditorFrames m_editorFrames; // before the stubs, which own frames, and the plugin files
+		Formats m_formats;           // before the stubs: plugin files stay loaded until their instances are gone
+		std::string m_scanPath;      // empty: a host for plugins, not a scan
 		std::map<uint32_t, std::unique_ptr<plugin::remote::PluginStub>> m_stubs;
 		bool m_greeted = false;
 		int m_exitCode = -1; // set when the loop should end
@@ -66,9 +74,9 @@ namespace gnubase::pluginhost
 		std::thread m_watchdog;
 	};
 
-	// The plugin host program: parses the command line (--connect <connection> [--log <file name>]), opens the
-	// connection and runs a PluginHost with the formats. Returns the exit code: 0 the engine is gone, 1 unexpected
-	// error, 2 invalid command line, 3 the connection can't be opened or broke, 4 the engine speaks another protocol
-	// version.
+	// The plugin host program: parses the command line (--connect <connection> [--log <file name>] [--editors
+	// visible|hidden]), opens the connection and runs a PluginHost with the formats. Returns the exit code: 0 the
+	// engine is gone, 1 unexpected error, 2 invalid command line, 3 the connection can't be opened or broke, 4 the
+	// engine speaks another protocol version.
 	int runPluginHost(int argc, char** argv, Formats formats);
 }

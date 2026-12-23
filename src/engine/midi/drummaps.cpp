@@ -17,6 +17,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <optional>
 #include <sstream>
 #include <stdexcept>
 #include <string>
@@ -122,8 +123,8 @@ namespace gnubase::engine::midi
 			return result;
 		}
 
-		// Create Drum Map from Instrument (p. 1238): a map named after the drum machine's track, with the sounds of its
-		// playing pads, named as the pads, on their own notes at the top of the list.
+		// Create Drum Map from Instrument (p. 1238): a map named after the instrument's track, with the sounds it plays
+		// (instrumentSounds), named as it names them, on their own notes at the top of the list.
 		Json mapFromInstrument(Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
@@ -133,20 +134,21 @@ namespace gnubase::engine::midi
 			Track& track = found->second;
 			require(track.type == TrackType::Midi || track.type == TrackType::Instrument,
 				"only MIDI and instrument tracks have a drum map");
-			const Channel* drums = playedDrums(project, id);
-			require(drums != nullptr, "track " + std::to_string(id) + " plays no instrument that tells its sounds");
-			const std::vector<int> pads = playingDrumPads(*drums);
-			require(!pads.empty(), "the instrument of track " + std::to_string(id) + " has no sounds");
+			const std::optional<InstrumentSounds> instrument = instrumentSounds(project, id);
+			if (!instrument)
+				throw CommandError("track " + std::to_string(id) + " plays no instrument that tells its sounds");
+			require(!instrument->names.empty(), "the instrument of track " + std::to_string(id) + " has no sounds");
 			DrumMap map = emptyDrumMap();
-			map.name = project.trackById.at(drums->track).name;
+			map.name = project.trackById.at(instrument->track).name;
 			size_t row = 0;
-			for (const int pad : pads)
+			for (const auto& [pitch, name] : instrument->names)
 			{
-				map.sounds.at(static_cast<size_t>(pad)).name = drumPadName(project, *drums, pad);
-				map.order.at(row++) = static_cast<uint8_t>(pad);
+				if (!name.empty()) // else it keeps its Empty Map name
+					map.sounds.at(static_cast<size_t>(pitch)).name = name;
+				map.order.at(row++) = static_cast<uint8_t>(pitch);
 			}
 			for (int pitch = 0; pitch < g_drumSounds; ++pitch)
-				if (!std::binary_search(pads.begin(), pads.end(), pitch))
+				if (instrument->names.count(pitch) == 0)
 					map.order.at(row++) = static_cast<uint8_t>(pitch);
 			map.id = project.newId();
 			project.drumMaps[map.id] = map;
@@ -446,10 +448,11 @@ namespace gnubase::engine::midi
 		model.addEdit(engine,
 			{"drumMap.fromInstrument", 1,
 				"Create Drum Map from Instrument (reference manual p. 1238): adds a drum map for the sounds of the "
-				"instrument that track plays, a drum track's built-in drum machine or the one a MIDI track plays "
-				"to: a sound for each pad that plays something, named as the pad and on its own note, at the top "
-				"of the drum sound list, then the other pitches as Empty Map has them. The map is named after the "
-				"drum track. With use true, track then uses it, in the same undo step. Refused for tracks "
+				"instrument that track plays, its own or the one a MIDI track plays to: a sound for each pad of the "
+				"built-in drum machine that plays something, or for each key a plugin instrument names, named as "
+				"there and on its own note, at the top of the drum sound list, then the other pitches as Empty Map "
+				"has them. The map is named after the instrument's track. With use true, track then uses it, in the "
+				"same undo step. Refused for tracks "
 				"without such an instrument. Emits drumMap.added, track.changed with use, and returns the map.",
 				object({{"track", idSchema}, {"use", {{"type", "boolean"}}}}, {"track"}), mapResult, false},
 			"Create drum map from instrument", mapFromInstrument);

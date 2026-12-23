@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "pluginhost/clap/clapplugin.h"
 
+#include "platform/log.h"
 #include "plugin/remote/protocol.h"
 
 #include <algorithm>
@@ -563,9 +564,15 @@ namespace gnubase::pluginhost::clap
 			ClapPlugin::host(host).presetLoaded();
 		}
 
+		void hostLog(const clap_host_t* host, clap_log_severity severity, const char* message) noexcept
+		{
+			ClapPlugin::host(host).log(severity, message);
+		}
+
 		const clap_host_preset_load_t g_hostPresetLoad = {hostPresetError, hostPresetLoaded};
 		const clap_host_timer_support_t g_hostTimers = {registerTimer, unregisterTimer};
 		const clap_host_track_info_t g_hostTrackInfo = {trackInfo};
+		const clap_host_log_t g_hostLog = {hostLog};
 #ifndef _WIN32
 		// POSIX file descriptors don't exist on Windows, so the host offers neither the extension nor the watches
 		// there.
@@ -756,13 +763,7 @@ namespace gnubase::pluginhost::clap
 		m_inputs.assign(audioPortCount(true), clap_audio_buffer_t{});
 		m_outputs.assign(audioPortCount(false), clap_audio_buffer_t{});
 		m_sampleRate = sampleRate;
-		m_midi2Input = false;
-		if (m_notePorts != nullptr)
-		{
-			clap_note_port_info_t port{};
-			if (m_notePorts->get(m_plugin, 0, true, &port))
-				m_midi2Input = (port.supported_dialects & CLAP_NOTE_DIALECT_MIDI2) != 0;
-		}
+		readNoteInputs();
 		if (!m_plugin->activate(m_plugin, sampleRate, minFrames, maxFrames))
 			return false;
 		m_active = true;
@@ -811,6 +812,9 @@ namespace gnubase::pluginhost::clap
 	{
 		if (!m_active)
 			return;
+		for (NoteInput& port : m_noteInputs)
+			if (port.converter)
+				port.converter->reset();
 		const AudioScope scope(*this);
 		m_plugin->reset(m_plugin);
 	}
@@ -945,8 +949,24 @@ namespace gnubase::pluginhost::clap
 			while (segment < segmentCount && segments[segment].offset <= event.offset)
 				addTransport(segments[segment++]);
 			const bool param = event.type == plugin::EventType::ParamValue || event.type == plugin::EventType::ParamMod;
-			if (!paramsOnly || param)
+			if (paramsOnly && !param)
+				continue;
+			NoteInput* port = param || event.type == plugin::EventType::Sysex ? nullptr : noteInput(event.port);
+			if (port == nullptr || !port->converter)
+			{
 				addEvent(event, events);
+				continue;
+			}
+			m_converted.clear();
+			port->converter->convert(event, m_converted);
+			for (const plugin::Event& converted : m_converted)
+			{
+				// The last places are for what one event stays one event, above all the ends of notes.
+				const uint32_t status = converted.type == plugin::EventType::Midi ? converted.data[0] & 0xF0U
+																				  : (converted.data[0] >> 16) & 0xF0U;
+				if (status == 0x80U || m_inCount + g_maxInputEvents + NoteConverter::g_maxVoices < m_in.size())
+					addEvent(converted, m_converted);
+			}
 		}
 		while (segment < segmentCount)
 			addTransport(segments[segment++]);
@@ -966,7 +986,8 @@ namespace gnubase::pluginhost::clap
 		{
 			const uint8_t attributeType =
 				event.type == plugin::EventType::NoteOn ? plugin::noteAttributeType(event) : 0;
-			if (attributeType != 0 && m_midi2Input)
+			const NoteInput* port = noteInput(event.port);
+			if (attributeType != 0 && port != nullptr && port->midi2)
 			{
 				// A MIDI 2.0 note-on attribute goes in a MIDI 2.0 note-on packet (#1862).
 				const uint32_t velocity =
@@ -1178,6 +1199,36 @@ namespace gnubase::pluginhost::clap
 	int16_t ClapPlugin::notePort(int16_t port) noexcept
 	{
 		return port < 0 ? int16_t{0} : port;
+	}
+
+	void ClapPlugin::readNoteInputs()
+	{
+		m_noteInputs.clear();
+		bool converts = false;
+		for (uint32_t i = 0; i < notePortCount(true); ++i)
+		{
+			plugin::NotePortInfo info;
+			NoteInput& port = m_noteInputs.emplace_back();
+			if (!notePortInfo(true, i, info))
+				continue;
+			port.midi2 = (info.dialects & plugin::NotePortInfo::Midi2) != 0;
+			const plugin::NotePortInfo::Dialect dialect = noteDialect(info.dialects, info.preferred);
+			if (dialect == plugin::NotePortInfo::Notes)
+				continue;
+			port.converter.emplace(dialect);
+			converts = true;
+		}
+		if (!converts)
+			return;
+		m_converted = plugin::EventList(NoteConverter::g_maxOutputs, 0, 0);
+		// A note's start is four messages in MPE; the rest of the room is for what fillInput() keeps it for.
+		m_in.resize((g_maxInputEvents * 5) + NoteConverter::g_maxVoices);
+	}
+
+	ClapPlugin::NoteInput* ClapPlugin::noteInput(int16_t port) noexcept
+	{
+		const auto index = static_cast<size_t>(notePort(port));
+		return index < m_noteInputs.size() ? &m_noteInputs[index] : nullptr;
 	}
 
 	// ---- Audio and note ports ----
@@ -1863,7 +1914,7 @@ namespace gnubase::pluginhost::clap
 			{CLAP_EXT_AMBISONIC_COMPAT, &g_hostAmbisonic}, {CLAP_EXT_NOTE_PORTS, &g_hostNotePorts},
 			{CLAP_EXT_GUI, &g_hostGui}, {CLAP_EXT_TIMER_SUPPORT, &g_hostTimers},
 			{CLAP_EXT_PRESET_LOAD, &g_hostPresetLoad}, {CLAP_EXT_TRACK_INFO, &g_hostTrackInfo},
-			{CLAP_EXT_TRACK_INFO_COMPAT, &g_hostTrackInfo}};
+			{CLAP_EXT_TRACK_INFO_COMPAT, &g_hostTrackInfo}, {CLAP_EXT_LOG, &g_hostLog}};
 		for (const auto& [name, extension] : extensions)
 		{
 			if (std::strcmp(id, name) == 0)
@@ -1882,6 +1933,25 @@ namespace gnubase::pluginhost::clap
 	bool ClapPlugin::isAudioThread() const noexcept
 	{
 		return g_audioPlugin == this;
+	}
+
+	void ClapPlugin::log(clap_log_severity severity, const char* message) const noexcept
+	{
+		if (message == nullptr)
+			return;
+		logging::Level level = logging::Level::Error;
+		if (severity == CLAP_LOG_DEBUG)
+			level = logging::Level::Debug;
+		else if (severity == CLAP_LOG_INFO)
+			level = logging::Level::Info;
+		else if (severity == CLAP_LOG_WARNING)
+			level = logging::Level::Warning;
+		const char* blame = "";
+		if (severity == CLAP_LOG_HOST_MISBEHAVING)
+			blame = "the host misbehaves: ";
+		else if (severity == CLAP_LOG_PLUGIN_MISBEHAVING)
+			blame = "the plugin misbehaves: ";
+		logging::write(level, "{}: {}{}", m_descriptor.name, blame, message);
 	}
 
 	bool ClapPlugin::trackInfo(clap_track_info_t& info) const noexcept
@@ -2099,27 +2169,35 @@ namespace gnubase::pluginhost::clap
 
 	// ---- Editors ----
 
+	// Embedded editors need a frame window of the host process, which it has on Windows only so far
+	// (pluginhost/editorframes.h, #69).
 	bool ClapPlugin::guiIsApiSupported(plugin::WindowApi api, bool floating) const
 	{
-		if (m_gui == nullptr || m_gui->is_api_supported == nullptr || !floating)
+		if (m_gui == nullptr || m_gui->is_api_supported == nullptr)
+			return false;
+		if (!floating && api != plugin::WindowApi::Win32)
 			return false;
 		const char* name = clapWindowApi(api);
-		return name != nullptr && m_gui->is_api_supported(m_plugin, name, true);
+		return name != nullptr && m_gui->is_api_supported(m_plugin, name, floating);
 	}
 
 	bool ClapPlugin::guiCreate(plugin::WindowApi api, bool floating)
 	{
-		if (m_gui == nullptr || m_gui->create == nullptr || !floating || m_guiCreated)
+		if (m_gui == nullptr || m_gui->create == nullptr || m_guiCreated)
+			return false;
+		if (!floating && api != plugin::WindowApi::Win32)
 			return false;
 		const char* name = clapWindowApi(api);
 		if (name == nullptr)
 			return false;
-		if (m_gui->is_api_supported != nullptr && !m_gui->is_api_supported(m_plugin, name, true))
+		if (m_gui->is_api_supported != nullptr && !m_gui->is_api_supported(m_plugin, name, floating))
 			return false;
-		if (!m_gui->create(m_plugin, name, true))
+		if (!m_gui->create(m_plugin, name, floating))
 			return false;
 		m_guiCreated = true;
-		if (m_gui->suggest_title != nullptr && !m_descriptor.name.empty())
+		m_guiFloating = floating;
+		// CLAP has the title for floating editors only; the frame of an embedded one has its own.
+		if (floating && m_gui->suggest_title != nullptr && !m_descriptor.name.empty())
 			m_gui->suggest_title(m_plugin, m_descriptor.name.c_str());
 		return true;
 	}
@@ -2153,31 +2231,36 @@ namespace gnubase::pluginhost::clap
 
 	bool ClapPlugin::guiCanResize() const
 	{
-		// CLAP allows can_resize and get_resize_hints only on embedded editors; the adapter creates floating ones.
-		return false;
+		// CLAP allows can_resize, adjust_size, set_size and set_parent only on embedded editors.
+		return embedded() && m_gui->can_resize != nullptr && m_gui->can_resize(m_plugin);
 	}
 
-	bool ClapPlugin::guiAdjustSize(uint32_t& /*width*/, uint32_t& /*height*/) const
+	bool ClapPlugin::guiAdjustSize(uint32_t& width, uint32_t& height) const
 	{
-		// adjust_size is embedded-only in CLAP, like guiCanResize.
-		return false;
+		uint32_t w = width;
+		uint32_t h = height;
+		if (!embedded() || m_gui->adjust_size == nullptr || !m_gui->adjust_size(m_plugin, &w, &h))
+			return false;
+		width = w;
+		height = h;
+		return true;
 	}
 
-	bool ClapPlugin::guiSetSize(uint32_t /*width*/, uint32_t /*height*/)
+	bool ClapPlugin::guiSetSize(uint32_t width, uint32_t height)
 	{
-		// set_size is embedded-only in CLAP, like guiCanResize.
-		return false;
+		return embedded() && m_gui->set_size != nullptr && m_gui->set_size(m_plugin, width, height);
 	}
 
-	bool ClapPlugin::guiSetParent(const plugin::WindowHandle& /*parent*/)
+	bool ClapPlugin::guiSetParent(const plugin::WindowHandle& parent)
 	{
-		// Embedded editors need the host process's frame window and the editor window design of #69.
-		return false;
+		clap_window_t window{};
+		return embedded() && m_gui->set_parent != nullptr && clapWindow(parent, window) &&
+			m_gui->set_parent(m_plugin, &window);
 	}
 
 	bool ClapPlugin::guiSetTransient(const plugin::WindowHandle& owner)
 	{
-		if (m_gui == nullptr || !m_guiCreated || m_gui->set_transient == nullptr)
+		if (m_gui == nullptr || !m_guiCreated || !m_guiFloating || m_gui->set_transient == nullptr)
 			return false;
 		clap_window_t window{};
 		if (!clapWindow(owner, window))

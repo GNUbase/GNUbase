@@ -2,8 +2,8 @@
 // The automation panel (#123, docs/features/automation-panel.md, reference manual pp. 882-894) in the app's project
 // window, driven with ui::Automation as MCP's UI tools drive it: opening it with F6, Project > Automation and the
 // toolbar's Open Automation Panel button in the right zone, the horizontal and vertical views and the Operations and
-// Settings pages, the Settings page's options, the Automation Functions menu, and the last touched parameters in the
-// parameter selector.
+// Settings pages, the Operations page's write mode, Trim and Fill (labelled Fill) buttons, the Settings page's
+// options, the Automation Functions menu, and the last touched parameters in the parameter selector.
 #include "uiapp.h"
 
 #include "engine/engine.h"
@@ -492,4 +492,78 @@ TEST_CASE("Show at Top moves the last touched parameter's automation track to th
 	REQUIRE(shown.size() == 2);
 	CHECK(shown.at(0).value("text", "") == "Volume");
 	CHECK(shown.at(1).value("text", "") == "Pan");
+}
+
+TEST_CASE("the automation panel's Operations page shows and changes the write mode, Trim and Fill options", "[ui]")
+{
+	Panel f;
+	const auto isChecked = [&](const std::string& selector) -> bool
+	{
+		const Json found = elements(f.app, selector);
+		return !found.empty() && hasClass(found.at(0), "checked");
+	};
+	const auto fill = [](const char* name) { return std::string("button[setting=\"") + name + "\"]"; };
+
+	// The Operations page shows the write modes and the Trim and Fill toggles (reference manual pp. 884-891).
+	// Auto-Latch is the default write mode, Trim and all Fill options are off.
+	REQUIRE(f.app.waitUntil([&] { return !elements(f.app, "button[mode=\"latch\"]").empty(); }));
+	REQUIRE(f.app.waitUntil([&] { return isChecked("button[mode=\"latch\"]"); }));
+	CHECK(!isChecked("button[mode=\"touch\"]"));
+	CHECK(!isChecked("button[mode=\"crossover\"]"));
+	CHECK(!isChecked("button[setting=\"trim\"]"));
+	for (const char* name : {"fillToPunch", "fillToStart", "fillToEnd", "fillLoop", "fillGaps"})
+		CHECK(!isChecked(fill(name)));
+
+	// The Fill buttons sit in a group of their own labelled Fill (pp. 883-884), Loop and Gaps titled Fill Loop and
+	// Fill Gaps (p. 891).
+	const Json labels = elements(f.app, ".automation-group-label");
+	REQUIRE(labels.size() == 1);
+	CHECK(labels.at(0).value("text", "") == "Fill");
+	for (const char* name : {"fillToPunch", "fillToStart", "fillToEnd", "fillLoop", "fillGaps"})
+		CHECK(elements(f.app, ".automation-group " + fill(name)).size() == 1);
+	CHECK(elements(f.app, fill("fillLoop")).at(0).at("attributes").value("title", "") == "Fill Loop");
+	CHECK(elements(f.app, fill("fillGaps")).at(0).at("attributes").value("title", "") == "Fill Gaps");
+
+	// The mode buttons choose the global write mode (pp. 885-887).
+	const auto chooseMode = [&](const char* mode)
+	{
+		click(f.app, std::string("button[mode=\"") + mode + "\"]");
+		REQUIRE(f.app.waitUntil([&, mode] { return f.app.call("automation.get").at("writeMode") == mode; }));
+		REQUIRE(f.app.waitUntil([&, mode] { return isChecked(std::string("button[mode=\"") + mode + "\"]"); }));
+		for (const char* other : {"touch", "latch", "crossover"})
+			if (std::string(other) != mode)
+				CHECK(!isChecked(std::string("button[mode=\"") + other + "\"]"));
+	};
+	chooseMode("touch");
+	chooseMode("crossover");
+	chooseMode("latch");
+
+	// Trim is a toggle of its own (p. 888).
+	click(f.app, "button[setting=\"trim\"]");
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("automation.get").at("trim") == true; }));
+	REQUIRE(f.app.waitUntil([&] { return isChecked("button[setting=\"trim\"]"); }));
+	click(f.app, "button[setting=\"trim\"]");
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("automation.get").at("trim") == false; }));
+	REQUIRE(f.app.waitUntil([&] { return !isChecked("button[setting=\"trim\"]"); }));
+
+	// Each Fill option toggles its own setting (pp. 890-891).
+	for (const char* name : {"fillToPunch", "fillToStart", "fillToEnd", "fillLoop", "fillGaps"})
+	{
+		click(f.app, fill(name));
+		REQUIRE(f.app.waitUntil([&] { return f.app.call("automation.get").at(name) == true; }));
+		REQUIRE(f.app.waitUntil([&] { return isChecked(fill(name)); }));
+		click(f.app, fill(name));
+		REQUIRE(f.app.waitUntil([&] { return f.app.call("automation.get").at(name) == false; }));
+		REQUIRE(f.app.waitUntil([&] { return !isChecked(fill(name)); }));
+	}
+
+	// A change from another client shows in the panel: write mode, Trim and one Fill option.
+	f.app.call("automation.set", {{"writeMode", "touch"}, {"trim", true}, {"fillToEnd", true}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return isChecked("button[mode=\"touch\"]") && !isChecked("button[mode=\"latch\"]") &&
+				isChecked("button[setting=\"trim\"]") && isChecked(fill("fillToEnd")) &&
+				!isChecked(fill("fillToPunch"));
+		}));
 }
