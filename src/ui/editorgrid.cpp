@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/editorgrid.h"
+
+#include "ui/canvas.h"
+#include "ui/timeformat.h"
+
+#include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/StringUtilities.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <string>
+#include <utility>
+
+namespace gnubase::ui
+{
+	namespace
+	{
+		constexpr float g_wholeHeight = 100000.0F; // dp: one lane down the whole display
+		constexpr double g_rounding = 1e-9;        // lines exactly the minimum apart stay
+
+		// The bar the ticks are in: its start and the next one's.
+		std::pair<time::Ticks, time::Ticks> barAt(const time::SignatureMap& signatures, double ticks)
+		{
+			const int64_t bar = signatures.toBarsBeats(static_cast<time::Ticks>(std::floor(ticks))).bar;
+			return {signatures.barStart(bar), signatures.barStart(bar + 1)};
+		}
+
+		void show(Rml::Element* element, const std::vector<std::vector<time::Ticks>>& lines, float height,
+			std::pair<double, double> axis, const time::TempoMap* tempo)
+		{
+			auto* canvas = dynamic_cast<EventLanes*>(element);
+			if (canvas == nullptr)
+				return;
+			for (const auto& [name, value] : {std::pair{"start", axis.first}, std::pair{"end", axis.second}})
+				if (const std::string text = Rml::CreateString("%.17g", value);
+					canvas->GetAttribute<Rml::String>(name, "") != text)
+					canvas->SetAttribute(name, text);
+			std::vector<EventLanes::Lane> lanes;
+			lanes.reserve(lines.size());
+			for (const std::vector<time::Ticks>& row : lines)
+			{
+				lanes.push_back({height, {}});
+				lanes.back().events.reserve(row.size());
+				for (const time::Ticks line : row)
+				{
+					const auto ticks = static_cast<double>(line);
+					lanes.back().events.push_back({tempo != nullptr ? tempo->toSecondsExact(ticks) : ticks, 0.0});
+				}
+			}
+			const std::vector<EventLanes::Lane>& shown = canvas->lanes();
+			const auto sameSpan = [](const TimeSpan& a, const TimeSpan& b) { return a.start == b.start; };
+			const auto sameLane = [&sameSpan](const EventLanes::Lane& a, const EventLanes::Lane& b)
+			{
+				return a.height == b.height &&
+					std::equal(a.events.begin(), a.events.end(), b.events.begin(), b.events.end(), sameSpan);
+			};
+			if (!std::equal(lanes.begin(), lanes.end(), shown.begin(), shown.end(), sameLane))
+				canvas->setLanes(std::move(lanes));
+		}
+	}
+
+	time::Ticks gridLineBefore(const time::SignatureMap& signatures, double ticks, time::Ticks step)
+	{
+		const time::Ticks bar = barAt(signatures, ticks).first;
+		return bar +
+			(static_cast<time::Ticks>(std::floor((ticks - static_cast<double>(bar)) / static_cast<double>(step))) *
+				step);
+	}
+
+	time::Ticks nearestGridLine(const time::SignatureMap& signatures, double ticks, time::Ticks step)
+	{
+		const time::Ticks before = gridLineBefore(signatures, ticks, step);
+		const time::Ticks after = std::min(before + step, barAt(signatures, ticks).second);
+		return ticks - static_cast<double>(before) < static_cast<double>(after) - ticks ? before : after;
+	}
+
+	EditorGrid editorGrid(const time::SignatureMap& signatures, time::Ticks from, time::Ticks to,
+		const time::TempoMap* tempo, const std::vector<time::Ticks>& steps, double minimum)
+	{
+		EditorGrid grid;
+		grid.steps.resize(steps.size());
+		const auto at = [&](time::Ticks ticks) { return axisFraction(static_cast<double>(ticks), from, to, tempo); };
+		const time::Ticks first = std::max<time::Ticks>(from, 0);
+		int64_t bar = signatures.toBarsBeats(first).bar;
+		for (time::Ticks start = signatures.barStart(bar); start <= to; start = signatures.barStart(++bar))
+		{
+			const time::Ticks end = signatures.barStart(bar + 1);
+			const double place = at(start);
+			if (start >= first && (grid.bars.empty() || place - at(grid.bars.back()) >= minimum - g_rounding))
+				grid.bars.push_back(start);
+			const time::Ticks beat = 4 * time::g_ticksPerQuarter / signatures.signatureAt(start).denominator;
+			const auto fits = [&](time::Ticks step)
+			{ return step > 0 && at(start + step) - place >= minimum - g_rounding; };
+			const bool beats = fits(beat);
+			const auto add = [&](time::Ticks step, bool offBeat, std::vector<time::Ticks>& lines)
+			{
+				// From the first of them in view: a bar can be much longer than the stretch shown.
+				const time::Ticks skipped = std::max<time::Ticks>((first - start + step - 1) / step, 1);
+				for (time::Ticks line = start + (skipped * step); line < end && line <= to; line += step)
+					if (!offBeat || (line - start) % beat != 0)
+						lines.push_back(line);
+			};
+			if (beats)
+				add(beat, false, grid.beats);
+			for (size_t i = 0; i < steps.size(); ++i)
+				if (fits(steps[i]))
+					add(steps[i], beats, grid.steps[i]);
+		}
+		return grid;
+	}
+
+	void placeEditorGrid(
+		Rml::Element& layer, const EditorGrid& grid, time::Ticks from, time::Ticks to, const time::TempoMap* tempo)
+	{
+		const auto unit = [tempo](time::Ticks ticks)
+		{
+			const auto exact = static_cast<double>(ticks);
+			return tempo != nullptr ? tempo->toSecondsExact(exact) : exact;
+		};
+		const std::pair<double, double> axis{unit(from), unit(to)};
+		show(layer.QuerySelector(".grid-steps"), grid.steps, grid.steps.size() > 1 ? grid.rowHeight : g_wholeHeight,
+			axis, tempo);
+		show(layer.QuerySelector(".grid-beats"), {grid.beats}, g_wholeHeight, axis, tempo);
+		show(layer.QuerySelector(".grid-bars"), {grid.bars}, g_wholeHeight, axis, tempo);
+	}
+}

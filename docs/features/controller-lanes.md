@@ -165,7 +165,9 @@ track, the lanes keep their height.
                                       with poly pressure events and those of the lanes (p. 1180)
       .controller-lane-area[lane]     .controller-bar[part][note] per note (note lanes), .controller-step[part]
                                       [controller] per event, as wide as until the next one; .selected, .inactive,
-                                      .muted for an event the mute tool muted, which playback skips
+                                      .muted for an event the mute tool muted, which playback skips; behind them the
+                                      note display's lines, .editor-grid (key-editor.md), and the marker lines
+  .controller-lanes-cursor            over the lanes' areas, with the .project-cursor (not in the in-place editor)
   .controller-lanes-footer            in an in-place editor a double click on the strip, not on its buttons,
                                       closes the editor (p. 1261, in-place-editor.md); its buttons are as high
                                       as it, 22 dp (#1774)

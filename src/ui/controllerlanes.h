@@ -3,6 +3,7 @@
 
 #include "engine/engine.h"
 #include "ui/controllernames.h"
+#include "ui/editorgrid.h"
 #include "ui/enginebinding.h"
 #include "ui/timeformat.h"
 
@@ -82,6 +83,9 @@ namespace gnubase::ui
 		// editor tells the lanes where the markers its user setting ui.markerLines shows are, as it draws them in the
 		// note display. They take no mouse input.
 		void setMarkers(std::vector<int64_t> ticks);
+		// The note display's lines of bars, beats and the grid (#2895), which the lanes show from the next show or
+		// setRange on.
+		void setGrid(EditorGrid grid) { m_gridLines = std::move(grid); }
 		// The key editor's tool by name (keyToolName) and the line tool's mode: line, parabola, sine, triangle, square
 		// or paint.
 		void setTool(std::string tool, std::string lineMode);
@@ -90,7 +94,8 @@ namespace gnubase::ui
 		// The project cursor in project ticks, as the lanes follow it (transport.changed, and the playback position
 		// while playing): where the note context menu's Paste goes.
 		int64_t cursorTicks() const { return m_time.tempo.toTicks(m_cursor, m_time.sampleRate); }
-		// Called when the project cursor moves, for the note context menu's Paste state.
+		bool playing() const { return m_playing; }
+		// Called when the project cursor moves and when playback starts or stops.
 		void setCursorChanged(std::function<void()> changed) { m_cursorChanged = std::move(changed); }
 		// Acoustic Feedback for velocity edits (reference manual p. 1259): while the view has acousticFeedback on, a
 		// gesture on the velocity lane calls it with the pitch and MIDI velocity of the note it edits, whenever they
@@ -229,6 +234,7 @@ namespace gnubase::ui
 		// Fills the menus again, as the hidden controllers, the names or the track's device changed them.
 		void refreshMenus();
 		void followPlayback(); // watches the playback position while playing
+		void placeCursor();    // the project cursor over the lanes (#2880), but in the in-place editor
 		void openPresetDialog(const char* file);
 		void dialogEvent(Rml::Event& event);
 		// The pitchbend lane's controls (reference manual pp. 1174-1175): Snap Pitchbend Events toggles the track's
@@ -292,7 +298,7 @@ namespace gnubase::ui
 		std::optional<size_t> laneAt(Rml::Element* target) const;
 		std::pair<double, double> at(const Rml::Event& event, size_t lane) const;
 		int64_t snap(double ticks, bool off) const;
-		static int64_t cell(double ticks, int64_t step); // the start of the step the ticks are in
+		int64_t cell(double ticks, int64_t step) const; // the start of the step the ticks are in
 		int64_t grid() const;
 		int64_t lengthQuantize() const;
 		// The editable part at the ticks, the active one first; with a map, only the parts whose track has it.
@@ -373,6 +379,7 @@ namespace gnubase::ui
 		int64_t m_to = 1;
 		const time::TempoMap* m_tempo = nullptr; // setRange's
 		std::vector<int64_t> m_markers;          // setMarkers'
+		EditorGrid m_gridLines;                  // setGrid's
 		std::string m_rml;                       // the lanes' elements as last set
 		std::vector<std::vector<Item>> m_items;  // each lane's bars or steps as last rendered
 		engine::Json m_presets = engine::Json::array();
