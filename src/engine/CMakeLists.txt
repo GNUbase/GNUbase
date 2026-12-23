@@ -78,6 +78,17 @@ endif()
 # assembler, SSE and decoder parts; what its configure script finds out is given below.
 set(vorbis ${PROJECT_SOURCE_DIR}/ext/vorbis)
 set(ogg ${PROJECT_SOURCE_DIR}/ext/ogg)
+# For 5.1, libvorbis's encoder sets up the LFE channel's residue once per block size, both in the same place, and leaks
+# the first one. The build compiles a copy of the file that frees it (docs/dependencies.md).
+set(vorbisResidue "  vorbis_info_residue0 *r=ci->residue_param[number]=\n")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${vorbis}/lib/vorbisenc.c)
+file(READ ${vorbis}/lib/vorbisenc.c source)
+string(REPLACE "\r\n" "\n" source "${source}") # Git may check text files out with CRLF line endings
+string(REPLACE "${vorbisResidue}" "  _ogg_free(ci->residue_param[number]);\n${vorbisResidue}" patched "${source}")
+if(patched STREQUAL source)
+	message(FATAL_ERROR "The fix for the residue leak no longer applies to ${vorbis}/lib/vorbisenc.c")
+endif()
+file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/vorbis/vorbisenc.c CONTENT "${patched}")
 add_library(gnubase-vorbis STATIC
 	${ogg}/src/bitwise.c
 	${ogg}/src/framing.c
@@ -100,9 +111,9 @@ add_library(gnubase-vorbis STATIC
 	${vorbis}/lib/sharedbook.c
 	${vorbis}/lib/smallft.c
 	${vorbis}/lib/synthesis.c
-	${vorbis}/lib/vorbisenc.c
 	${vorbis}/lib/vorbisfile.c
 	${vorbis}/lib/window.c
+	${CMAKE_CURRENT_BINARY_DIR}/vorbis/vorbisenc.c
 )
 # libogg's fixed-size integer types, which its build generates (Windows and macOS don't use the file).
 set(INCLUDE_INTTYPES_H 1)
