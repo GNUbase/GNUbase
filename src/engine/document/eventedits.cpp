@@ -651,7 +651,8 @@ namespace gnubase::engine
 		// event sized back plays unstretched. sized is the stretch by what was asked for, without that rounding: an
 		// audio part's factor, or what the edge moves by. Events sized alike get the same one wherever in a sample
 		// they start, and can go on sharing a clip, so it may end them a sample or two off, and so may the stretch the
-		// command gave another event of the clip.
+		// command gave another event of the clip, and none where sized isn't known: an edge sized out and back was
+		// rounded twice.
 		void stretchEvent(const Project& project, AudioEvent& event, const time::Position& start,
 			const time::Position& end, bool movesStart, Stretches& stretches, std::optional<double> sized)
 		{
@@ -684,7 +685,7 @@ namespace gnubase::engine
 				stretch = *sized;
 			else if (off(now) == 0.0)
 				stretch = now;
-			else if (off(1.0) == 0.0)
+			else if (off(1.0) <= (sized ? 0.0 : rounding))
 				stretch = 1.0;
 			else
 				for (const auto& [id, given] : stretches)

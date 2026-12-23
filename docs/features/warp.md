@@ -61,12 +61,13 @@ or gets none, when that ends the event on the same sample, so an edge that doesn
 sized back plays unstretched. A size in the clip's own unit (ticks in musical mode, else samples) changes the stretch by
 exactly that much, not by where the rounded edges lie. So events sized alike get the same stretch and go on sharing the
 clip wherever in a sample they start, and an edge may end up a sample or two from where it was asked for; in the other
-unit they take the stretch of the first. The clip's tempo stays that of its audio: a stretched clip without a tempo of its own has
-the project's times the stretch (`definitionTempo`), the tempo that, stretched, plays at the project's. Turning
-musical mode on (`clip.setWarp`) sets `stretch` back to 1, so such a clip plays on unchanged and one with a tempo
-follows the project's; Set Definition from Tempo takes the stretch into the definition too. `event.unstretch`
-removes the stretch, `clip.removeWarpMarkers` leaves it. The limits of a section between warp markers count the stretch.
-Sizing stops where a section would leave them, with what the tempo stretches the section by in musical mode and without.
+unit they get no stretch when that ends them within two samples of it, else the stretch of the first. The clip's tempo
+stays that of its audio: a stretched clip without a tempo of its own has the project's times the stretch
+(`definitionTempo`), the tempo that, stretched, plays at the project's. Turning musical mode on (`clip.setWarp`) sets
+`stretch` back to 1, so such a clip plays on unchanged and one with a tempo follows the project's; Set Definition from
+Tempo takes the stretch into the definition too. `event.unstretch` removes the stretch, `clip.removeWarpMarkers` leaves
+it. The limits of a section between warp markers count the stretch. Sizing stops where a section would leave them, with
+what the tempo stretches the section by in musical mode and without.
 
 ## DAWproject
 
