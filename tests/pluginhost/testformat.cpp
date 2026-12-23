@@ -10,12 +10,19 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <memory>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
 
 #ifdef _WIN32
 #include "platform/winutf8.h"
+
+#include <combaseapi.h>
+#endif
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
 #endif
 
 // Every test plugin defines pluginDescriptor() and createPlugin(); tests/plugins/CMakeLists.txt prefixes them with the
@@ -612,6 +619,104 @@ namespace gnubase::testformat
 			return descriptor;
 		}
 
+		// Whether this thread is a COM apartment for windows, which file dialogs and drag and drop need. Always true
+		// where there is no COM.
+		bool hasComApartment()
+		{
+#ifdef _WIN32
+			APTTYPE type = APTTYPE_CURRENT;
+			APTTYPEQUALIFIER qualifier = APTTYPEQUALIFIER_NONE;
+			return CoGetApartmentType(&type, &qualifier) == S_OK && (type == APTTYPE_STA || type == APTTYPE_MAINSTA);
+#else
+			return true;
+#endif
+		}
+
+		// test:mainloop, only in this format: posts work to its main thread when it is made, as a message to a window
+		// of its own on Windows and a block for the main run loop on macOS, and sets its parameter once that ran.
+		class MainLoop final : public testplugins::TestPlugin
+		{
+		public:
+			explicit MainLoop(testplugins::Host& host) : TestPlugin({ranParam()}), m_host(host)
+			{
+#ifdef _WIN32
+				WNDCLASSEXW window = {};
+				window.cbSize = sizeof(window);
+				window.lpfnWndProc = &MainLoop::procedure;
+				window.hInstance = GetModuleHandleW(nullptr);
+				window.lpszClassName = L"GNUbaseTestMainLoop";
+				RegisterClassExW(&window); // fails for the second plugin, which uses the first one's
+				m_window = CreateWindowExW(
+					0, window.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, window.hInstance, nullptr);
+				SetWindowLongPtrW(m_window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+				PostMessageW(m_window, WM_APP, 0, 0);
+#endif
+#ifdef __APPLE__
+				const std::weak_ptr<MainLoop*> self = m_self;
+				CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopDefaultMode, ^{
+				  if (const std::shared_ptr<MainLoop*> plugin = self.lock())
+					  (*plugin)->ran();
+				});
+#endif
+			}
+
+			~MainLoop() override
+			{
+#ifdef _WIN32
+				DestroyWindow(m_window);
+#endif
+			}
+
+			MainLoop(const MainLoop&) = delete;
+			MainLoop& operator=(const MainLoop&) = delete;
+			MainLoop(MainLoop&&) = delete;
+			MainLoop& operator=(MainLoop&&) = delete;
+
+		private:
+			static testplugins::ParamInfo ranParam()
+			{
+				testplugins::ParamInfo info;
+				info.id = 1;
+				info.name = "Ran";
+				return info;
+			}
+
+			void ran()
+			{
+				setParam(1, 1.0);
+				m_host.requestValuesRescan();
+			}
+
+#ifdef _WIN32
+			static LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
+			{
+				if (message != WM_APP)
+					return DefWindowProcW(window, message, wParam, lParam);
+				reinterpret_cast<MainLoop*>(GetWindowLongPtrW(window, GWLP_USERDATA))->ran();
+				return 0;
+			}
+
+			HWND m_window = nullptr;
+#endif
+#ifdef __APPLE__
+			std::shared_ptr<MainLoop*> m_self =
+				std::make_shared<MainLoop*>(this); // for the block, which may outlive it
+#endif
+			testplugins::Host& m_host;
+		};
+
+		const testplugins::Descriptor& mainLoopDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{
+				"org.gnubase.test.mainloop", "GNUbase Test Main Loop", "Posts work to its main thread", false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createMainLoop(testplugins::Host& host)
+		{
+			return std::make_unique<MainLoop>(host);
+		}
+
 		const std::array g_entries{
 			Entry{"analyzer", testplugins::analyzerPluginDescriptor, testplugins::analyzerCreatePlugin},
 			Entry{"gain", testplugins::gainPluginDescriptor, testplugins::gainCreatePlugin},
@@ -630,6 +735,7 @@ namespace gnubase::testformat
 				testplugins::sidechaininstrumentCreatePlugin, false, false, 0, 0, 0, 0, true},
 			Entry{"gateinstrument", gateInstrumentDescriptor, createGateInstrument, false, false, 0, 0, 0, 0, true},
 			Entry{"rescan", rescanDescriptor, createRescan},
+			Entry{"mainloop", mainLoopDescriptor, createMainLoop},
 			Entry{"editor", editorDescriptor, createEditorRequests},
 			Entry{"latencyinstrument", latencyInstrumentDescriptor, createLatencyInstrument},
 			Entry{"plaininstrument", plainInstrumentDescriptor, createPlainInstrument},
@@ -1434,6 +1540,9 @@ namespace gnubase::testformat
 			}
 			std::unique_ptr<Factory> load(const std::string& path) override
 			{
+				// In plugin hosts and scan hosts alike, which hosts of tests then notice as plugins that don't load.
+				if (!hasComApartment())
+					throw std::runtime_error("the host didn't initialize COM before it loads a plugin file");
 				// A scan's path names the plugin in its file: "crash.test" is the crash plugin, and the scan triggers
 				// it; a path that names none gives the whole format, as before the scan (#66).
 				const std::string name = std::filesystem::path(path).stem().string();

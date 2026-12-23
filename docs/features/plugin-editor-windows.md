@@ -30,8 +30,9 @@ supported, so only plug-ins with floating editors open one.
 
 ## Windows
 
+- OLE is initialized on the main thread of every host process, scan hosts too, before a plug-in file is loaded.
 - The host process's main loop handles the window messages of its main thread between the engine's requests, 50 times a
-  second. While the user moves or resizes a frame or has its menu open, Windows runs a message loop of its own; a timer
+  second, whether an editor is open or not: plug-ins also post work to that thread or use timers (#2941). While the user moves or resizes a frame or has its menu open, Windows runs a message loop of its own; a timer
   of the frame then serves the engine's requests. They wait while a plug-in runs a loop of its own, such as a menu.
 - The frames have no owner, since that would attach the input queues of the two processes, and stay off the taskbar
   (`WS_EX_TOOLWINDOW`). To be in front of GNUbase's windows, the host's windows are topmost while GNUbase or one of its
@@ -47,6 +48,12 @@ process). Headless runs and tests open the same frames where no monitor shows th
 paint, so screenshots (below) need another place for them. A floating editor is the plug-in's own window and shows
 wherever the plug-in puts it, also in a headless run.
 
+## macOS
+
+The host process's main loop runs the main run loop, and with it the main dispatch queue, between the engine's requests,
+50 times a second and without waiting in it, so that plug-ins get their blocks, timers and other sources (#2941).
+Dispatching AppKit's events to windows comes with the frames.
+
 ## Tests
 
 - `tests/editorframes_tests.cpp` (Windows) drives the frame of the test format's editor from outside the host process:
@@ -56,6 +63,8 @@ wherever the plug-in puts it, also in a headless run.
   requests while Windows runs a message loop of its own.
 - `tests/clap_adapter_tests.cpp` checks the adapter's embedded editors.
 - `tests/inserts_ui_tests.cpp` checks the edit button.
+- `tests/pluginhost_tests.cpp` checks that work a plug-in posts to its main thread runs without an editor, on Windows
+  and macOS. On Windows the test format refuses to load a plug-in file before COM is initialized, in scan hosts too.
 
 ## Not yet
 

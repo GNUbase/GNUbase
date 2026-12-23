@@ -1072,6 +1072,24 @@ TEST_CASE("a remote plugin's parameter rescan reaches the engine host with fresh
 		}));
 }
 
+#if defined(_WIN32) || defined(__APPLE__)
+TEST_CASE("work that a plugin posts to its main thread runs in the host process", "[integration]")
+{
+	plugins::HostManager manager(testOptions());
+	EngineHost engineHost;
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		manager.load({"test:mainloop", "", "GNUbase"}, &engineHost).get();
+	REQUIRE(remote);
+	// The engine asks nothing of the plugin meanwhile, and it has no editor.
+	CHECK(eventually(
+		[&]
+		{
+			double ran = 0.0;
+			return engineHost.valueRescans.load() > 0 && remote->paramValue(1, ran) && ran == 1.0;
+		}));
+}
+#endif
+
 TEST_CASE("remote controls pass through a host process in every hosting mode", "[integration]")
 {
 	plugins::HostManager manager(patientOptions());

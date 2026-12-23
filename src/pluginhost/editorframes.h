@@ -9,8 +9,9 @@
 namespace gnubase::pluginhost
 {
 	// The windows of the plugin host process: it makes the frames for the plugins' editors, runs the window messages of
-	// the main thread and keeps the editors in front of GNUbase's windows (docs/features/plugin-editor-windows.md). On
-	// Windows so far; elsewhere there are no frames and no messages. One per process, used on its main thread.
+	// the main thread and keeps the editors in front of GNUbase's windows (docs/features/plugin-editor-windows.md).
+	// Frames are on Windows so far. One per process, made on its main thread before any plugin file is loaded, since it
+	// initializes OLE there, and used on that thread.
 	class EditorFrames
 	{
 	public:
@@ -27,7 +28,8 @@ namespace gnubase::pluginhost
 		// The frames must go before the EditorFrames.
 		const plugin::remote::EditorFrameFactory& factory() const { return m_factory; }
 
-		// Handles the window messages that wait: those of the frames, and of the windows plugins opened themselves.
+		// Handles the window messages that wait: those of the frames, and of the windows plugins opened themselves. On
+		// macOS it runs the main run loop, for the blocks, timers and sources of plugins. Never waits.
 		static void pump();
 
 	private:
