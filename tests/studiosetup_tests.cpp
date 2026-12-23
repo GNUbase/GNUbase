@@ -69,13 +69,22 @@ namespace
 	class FakeDevice : public audio::DummyDevice
 	{
 	public:
-		FakeDevice() : DummyDevice(audio::DeviceFormat{}, 0) {}
+		explicit FakeDevice(std::string missingInput = {})
+			: DummyDevice(audio::DeviceFormat{}, 0), m_missingInput(std::move(missingInput))
+		{
+		}
 		audio::DeviceInfo info() const override { return fakeInfo(); }
+		std::string missingInputReason() const override { return m_missingInput; }
+
+	private:
+		std::string m_missingInput;
 	};
 
 	class FakeBackend : public audio::Backend
 	{
 	public:
+		explicit FakeBackend(std::string missingInput = {}) : m_missingInput(std::move(missingInput)) {}
+
 		std::string name() const override { return "fake"; }
 		std::vector<audio::DeviceInfo> devices() override { return {fakeInfo()}; }
 
@@ -83,15 +92,18 @@ namespace
 		{
 			if (!config.device.empty() && config.device != "fake-1")
 				throw audio::DeviceError("no device " + config.device);
-			return std::make_unique<FakeDevice>();
+			return std::make_unique<FakeDevice>(m_missingInput);
 		}
+
+	private:
+		std::string m_missingInput; // why its device has no inputs
 	};
 
 	// The fake interface's driver before the dummy device's.
-	std::vector<std::unique_ptr<audio::Backend>> fakeInterface()
+	std::vector<std::unique_ptr<audio::Backend>> fakeInterface(const std::string& missingInput = {})
 	{
 		std::vector<std::unique_ptr<audio::Backend>> backends;
-		backends.push_back(std::make_unique<FakeBackend>());
+		backends.push_back(std::make_unique<FakeBackend>(missingInput));
 		backends.push_back(std::make_unique<audio::DummyBackend>());
 		return backends;
 	}
@@ -575,6 +587,15 @@ TEST_CASE("the studio setup dialog says why the device chosen last can't be used
 	click(app, "#apply");
 	CHECK(app.call("audio.get").at("failed").is_null());
 	CHECK(element(app, "#studio-setup-message").value("text", "").empty());
+}
+
+TEST_CASE("the studio setup dialog says why the audio device plays without inputs (#2935)", "[ui]")
+{
+	test::UiApp app({900, 640}, keyboard(), fakeInterface("Mic: another application uses it"));
+	app.call("audio.setDevice", {{"backend", "fake"}});
+	openDialog(app);
+	CHECK(element(app, "#studio-setup-message").value("text", "") ==
+		"fake - Fake interface plays without inputs: Mic: another application uses it");
 }
 
 TEST_CASE("a fallback to the dummy device is shown as a notice outside studio setup", "[ui]")

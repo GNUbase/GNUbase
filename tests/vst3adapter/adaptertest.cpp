@@ -507,6 +507,28 @@ namespace
 		uint32_t m_notes = 0;
 	};
 
+	int g_menuTargets = 0;     // of all controllers
+	int g_menuTargetsLeft = 0; // those that lived when a controller terminated: the host must have let go of them
+
+	// The target of the controller's own entry in the host's menu: reports its tag in MenuResult.
+	class OwnMenuTarget final : public vst::U::Implements<vst::U::Directly<sv::IContextMenuTarget>>
+	{
+	public:
+		explicit OwnMenuTarget(std::string& result) : m_result(result) { ++g_menuTargets; }
+		~OwnMenuTarget() override { --g_menuTargets; }
+		OwnMenuTarget(const OwnMenuTarget&) = delete;
+		OwnMenuTarget& operator=(const OwnMenuTarget&) = delete;
+
+		tresult PLUGIN_API executeMenuItem(vst::int32 tag) override
+		{
+			m_result += ";mine=" + std::to_string(tag);
+			return kResultOk;
+		}
+
+	private:
+		std::string& m_result;
+	};
+
 	// ---- The editor: a view without a window that logs what its host does ----
 
 	class View;
@@ -783,6 +805,7 @@ namespace
 		}
 		tresult PLUGIN_API terminate() override
 		{
+			g_menuTargetsLeft += g_menuTargets;
 			if (m_view->view != nullptr)
 				std::abort(); // the host must close the editor before
 			m_handler = nullptr;
@@ -879,7 +902,8 @@ namespace
 			}
 			else if (id == MenuResult)
 			{
-				copy(text.data(), m_menuResult.empty() ? "none" : m_menuResult.c_str(), text.size());
+				const std::string none = g_menuTargetsLeft == 0 ? "none" : "targets left at terminate";
+				copy(text.data(), m_menuResult.empty() ? none.c_str() : m_menuResult.c_str(), text.size());
 			}
 			else if (id == ViewLog)
 			{
@@ -1028,6 +1052,14 @@ namespace
 						m_menuResult += std::to_string(execResult == kResultOk ? 1 : 0);
 						m_menuResult += ";popup=";
 						m_menuResult += std::to_string(popupResult == kResultOk ? 1 : 0);
+						// The SDK's way: an entry of its own, the popup, and no reference kept to the target or the
+						// menu.
+						sv::IContextMenuItem own{};
+						copy(own.name, "Mine");
+						own.tag = 9;
+						const auto target = vst::IPtr<sv::IContextMenuTarget>::adopt(new OwnMenuTarget(m_menuResult));
+						const bool shown = menu->addItem(own, target) == kResultOk && menu->popup(56, 78) == kResultOk;
+						m_menuResult += shown ? ";own=1" : ";own=0";
 					}
 				}
 			}

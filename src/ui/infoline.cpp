@@ -1156,7 +1156,14 @@ namespace gnubase::ui
 						base.minimum = info.at("minimum").get<double>();
 						base.maximum = info.at("maximum").get<double>();
 					}
-			for (const Json& json : lane.at("points"))
+			// The trim curve's, changes of at most the whole range, while the automation track edits that (p. 888).
+			base.trim = m_display.editsTrim(base.lane);
+			if (base.trim)
+			{
+				base.maximum -= base.minimum;
+				base.minimum = -base.maximum;
+			}
+			for (const Json& json : lane.value(base.trim ? "trim" : "points", Json::array()))
 				if (selected->second.count(json.at("id").get<uint64_t>()) != 0)
 				{
 					Point point = base;
@@ -1199,7 +1206,8 @@ namespace gnubase::ui
 		for (Rml::Element* field : fields)
 		{
 			const auto name = field->GetAttribute<Rml::String>("info-field", "");
-			setClass(*field, "unavailable", name != "start" && name != "value" && name != "terminator");
+			setClass(*field, "unavailable",
+				name != "start" && name != "value" && (name != "terminator" || first.trim)); // a trim curve has no gaps
 		}
 	}
 
@@ -1243,7 +1251,7 @@ namespace gnubase::ui
 		Json commands = Json::array();
 		for (auto& [lane, points] : changes)
 			commands.push_back({{"command", "automationPoint.set"},
-				{"parameters", {{"lane", lane}, {"points", std::move(points)}, {"trim", false}}}});
+				{"parameters", {{"lane", lane}, {"points", std::move(points)}, {"trim", m_display.editsTrim(lane)}}}});
 		if (commands.empty())
 		{
 			show(); // the value that holds

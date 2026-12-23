@@ -8,6 +8,7 @@
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Event.h>
+#include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
@@ -157,7 +158,8 @@ namespace gnubase::ui
 			R"(</div></div><div class="drum-page" id="drum-page-content"/></div></div>)");
 		for (const Rml::EventId id : g_events)
 			element.AddEventListener(id, this);
-		element.AddEventListener(Rml::EventId::Blur, this, true); // blur doesn't bubble
+		element.AddEventListener(Rml::EventId::Blur, this, true);    // blur doesn't bubble
+		element.AddEventListener(Rml::EventId::Keydown, this, true); // before the name field takes Escape
 		element.AddEventListener(m_dropEvent, this);
 		if (Rml::ElementDocument* document = element.GetOwnerDocument())
 		{
@@ -170,6 +172,15 @@ namespace gnubase::ui
 			{
 				if (!alive.expired() && result.ok())
 					build(result.value);
+			});
+		m_automationPlays = m_binding.on("automation.values",
+			[this](const engine::Event&)
+			{
+				if (!m_channel.is_object() ||
+					m_binding.moved(m_channel.at("id").get<uint64_t>()).count("instrumentParameters") == 0)
+					return;
+				readValues();
+				show();
 			});
 		show();
 	}
@@ -194,6 +205,7 @@ namespace gnubase::ui
 			for (const Rml::EventId id : g_events)
 				root->RemoveEventListener(id, this);
 			root->RemoveEventListener(Rml::EventId::Blur, this, true);
+			root->RemoveEventListener(Rml::EventId::Keydown, this, true);
 			root->RemoveEventListener(m_dropEvent, this);
 		}
 	}
@@ -339,6 +351,15 @@ namespace gnubase::ui
 		return m_stepOwner + "channel " + m_channel.value("id", Json()).dump() + " instrument " + std::to_string(id);
 	}
 
+	void DrumMachinePanel::readValues()
+	{
+		m_values.clear();
+		if (m_channel.is_object())
+			for (const Json& item :
+				m_binding.playing(m_channel, "instrumentParameters").value("instrumentParameters", Json::array()))
+				m_values[item.at("parameter").get<uint32_t>()] = item.at("value").get<double>();
+	}
+
 	void DrumMachinePanel::update(uint64_t track, const Json& project, uint64_t loads, uint64_t read)
 	{
 		m_read = read;
@@ -357,14 +378,11 @@ namespace gnubase::ui
 		}
 		m_track = channel != nullptr ? track : 0;
 		m_channel = channel != nullptr ? *channel : Json();
-		std::map<uint32_t, double> values;
 		std::map<int, std::string> names;
 		std::map<int, int> sounds;
 		std::map<int, std::string> colors;
 		if (channel != nullptr)
 		{
-			for (const Json& item : channel->value("instrumentParameters", Json::array()))
-				values[item.at("parameter").get<uint32_t>()] = item.at("value").get<double>();
 			for (const Json& pad : channel->value("pads", Json::array()))
 			{
 				std::string name = pad.value("name", std::string());
@@ -378,7 +396,7 @@ namespace gnubase::ui
 					colors[pad.value("pad", 0)] = std::move(color);
 			}
 		}
-		m_values = std::move(values);
+		readValues();
 		m_names = std::move(names);
 		m_sounds = std::move(sounds);
 		m_colors = std::move(colors);
@@ -539,12 +557,25 @@ namespace gnubase::ui
 		Rml::Element* target = event.GetTargetElement();
 		if (target != nullptr && target->GetId() == "drum-pad-name")
 		{
-			// A new name goes out with Enter or when the field loses the focus (Rename Pad, p. 943).
-			const bool done = event == Rml::EventId::Blur ||
-				(event == Rml::EventId::Change && event.GetParameter<bool>("linebreak", false));
-			const auto text = target->GetAttribute<Rml::String>("value", "");
-			if (done && m_track != 0 && text != padName(m_pad))
-				m_binding.send("drum.setPad", {{"track", m_track}, {"pad", m_pad}, {"name", text}});
+			// A new name goes out when the field loses the focus (Rename Pad, p. 943). Enter and Escape leave it, which
+			// Escape does with the old name (#2963).
+			if (event == Rml::EventId::Blur)
+			{
+				const auto text = target->GetAttribute<Rml::String>("value", "");
+				if (m_track != 0 && text != padName(m_pad))
+					m_binding.send("drum.setPad", {{"track", m_track}, {"pad", m_pad}, {"name", text}});
+			}
+			else if (event == Rml::EventId::Change && event.GetParameter<bool>("linebreak", false))
+			{
+				target->Blur();
+			}
+			else if (event == Rml::EventId::Keydown &&
+				event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN) == Rml::Input::KI_ESCAPE)
+			{
+				target->SetAttribute("value", padName(m_pad));
+				target->Blur();
+				event.StopPropagation();
+			}
 			return;
 		}
 		switch (event.GetId())

@@ -248,6 +248,42 @@ TEST_CASE("the drum machine panel shows another track's own value while a turned
 	CHECK(value() == turned);
 }
 
+TEST_CASE("the drum machine panel's controls and pads follow the automation", "[ui]")
+{
+	Fixture f;
+	const auto automate = [&](uint32_t parameter, double before, double after)
+	{
+		const Json lane = f.app
+							  .call("automationLane.add",
+								  {{"track", f.track}, {"target", {{"type", "instrument"}, {"parameter", parameter}}}})
+							  .at("lane")
+							  .at("id");
+		f.app.call("automationPoint.add",
+			{{"lane", lane},
+				{"points",
+					{{{"position", 0}, {"value", before}, {"shape", "step"}},
+						{{"position", 1920}, {"value", after}, {"shape", "step"}}}}});
+	};
+	automate((36 * g_padStride) + g_level, -6.0, -12.0);
+	automate((36 * g_padStride) + g_mute, 0.0, 1.0);
+	f.open();
+	const std::string level = "#drum-parameter-" + std::to_string((36 * g_padStride) + g_level);
+	const auto shows = [&](double value, bool muted)
+	{
+		return f.app.waitUntil(
+			[&]
+			{
+				return std::abs(test::controlValue(f.app, std::nullopt, level) - value) < 1e-3 &&
+					f.has(Fixture::pad(36), "muted") == muted;
+			});
+	};
+	CHECK(shows(-6.0, false));
+	f.app.call("transport.locate", {{"position", 96000}});
+	CHECK(shows(-12.0, true));
+	f.app.call("transport.locate", {{"position", 0}});
+	CHECK(shows(-6.0, false));
+}
+
 TEST_CASE("the drum machine panel renames, copies, cuts, pastes, resets and loads pads", "[ui]")
 {
 	Fixture f;
@@ -262,6 +298,24 @@ TEST_CASE("the drum machine panel renames, copies, cuts, pastes, resets and load
 	REQUIRE(f.app.waitUntil([&] { return f.padName(37) == "Rim"; }));
 	REQUIRE(f.app.waitUntil(
 		[&] { return f.elements(Fixture::pad(37) + " .drum-pad-name").at(0).value("text", "") == "Rim"; }));
+
+	// Enter left the field, so Space starts and stops playback instead of typing, and Escape leaves it without a new
+	// name (#2963).
+	const auto spacePlays = [&]
+	{
+		for (const bool playing : {true, false})
+		{
+			f.app.ui().key(std::nullopt, "Space");
+			REQUIRE(f.app.waitUntil([&] { return f.app.call("transport.get").at("playing") == playing; }));
+		}
+	};
+	spacePlays();
+	f.click("#drum-pad-name");
+	f.app.ui().text(std::nullopt, "Shot");
+	f.app.ui().key(std::nullopt, "Escape");
+	CHECK(f.elements("#drum-pad-name").at(0).at("attributes").at("value") == "Rim");
+	spacePlays();
+	CHECK(f.padName(37) == "Rim");
 
 	// Set Color: the project's colors, the first after No Color; the pad shows it in its strip.
 	const std::string first = f.app.call("project.get").at("colors").at(0).at("color").get<std::string>();

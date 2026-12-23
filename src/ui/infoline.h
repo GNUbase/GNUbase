@@ -110,6 +110,7 @@ namespace gnubase::ui
 			double value = 0.0;
 			bool terminator = false;
 			bool linear = false;       // its track's time base
+			bool trim = false;         // of its lane's trim curve
 			double minimum = -1.0e300; // its parameter's range, from automationLane.targets
 			double maximum = 1.0e300;
 		};

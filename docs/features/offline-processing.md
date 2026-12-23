@@ -20,8 +20,10 @@ with the project like any media file. Saved projects and backups leave out the r
 the source after the processing was made permanent, unless a clip still uses them ([project-files.md](project-files.md),
 #2831).
 
-All events that play the clip hear its processing, shared copies included. Locked events or parts and frozen tracks
-refuse it. Processes keep the clip's length, so events, regions, hitpoints, fades and warp stay where they are.
+All events that play the clip hear its processing, shared copies included, unless one event gets a new version of the
+clip (below). Locked events or parts and frozen tracks that play the clip refuse it; for a new version only the event's
+own lock, part and track count. Processes keep the clip's length, so events, regions, hitpoints, fades and warp stay
+where they are.
 
 | Command | What it does | Reference |
 |---|---|---|
@@ -33,6 +35,23 @@ refuse it. Processes keep the clip's length, so events, regions, hitpoints, fade
 
 Each of the first four returns a job whose result has `clip`, `media` and `processes`. The clip's JSON (`project.get`,
 `clip.changed`) has `sourceMedia` and `processes`, each with `id`, `type`, `bypass`, `start`, `end` and `settings`.
+
+## One event of a shared clip
+
+The first four commands take either the `clip`, whose processing all its users hear, or an audio `event` that plays it.
+With an event, `sharedCopies` says what happens to the other users of the clip (#2870, reference manual pp. 387-388,
+575), as in `sampleEditor.process` ([sample-editor.md](sample-editor.md)):
+
+- `newVersion` gives the event a new version of the clip with the changed processes, in the same undo step. The new clip
+  has regions and processes with IDs of its own and is the job result's `clip`; the other users keep the old one and
+  its audio, bit for bit. Only the event's own lock, part and track can refuse it. In a shared copy of an audio part,
+  the event's counterparts in the other copies get the new version too, as those parts stay alike, also in a locked
+  part or on a frozen track.
+- `all` processes the clip for all its users, as with `clip`.
+
+Without `sharedCopies` the command fails with "choose sharedCopies: newVersion or all" while another event (those of
+inactive track versions included), a sampler track or a drum pad uses the clip. An event that is the clip's only user
+needs no choice.
 
 ## Processes
 
@@ -62,8 +81,14 @@ process of the selected clips away. `src/app/appaudioprocesses.cpp` finds what t
 | The sample editor, Process section > Processes | The selection range, or without one the event's section |
 
 An event's offset and length are frames of its source, warped or not, so a warped event processes the source frames it
-plays. Sections of a clip that overlap, as those of shared copies do, are processed once, as one section. All events
-that play the clip hear the result.
+plays. Sections of a clip that overlap, as those of shared copies do, are processed once, as one section.
+
+When something outside the selection uses a selected event's clip too (another event, a sampler track or a drum pad, by
+`pool.get`'s `used`), the dialog asks before it processes anything (#2870, pp. 387-388, 575): New Version gives each
+selected event of such a clip a version of its own (`sharedCopies` `newVersion`), Continue processes the clip for all its
+users, Cancel changes nothing. While it asks, the dialog names the first such clip and hides the settings. One answer
+counts for all selected events, and Remove Processing asks the same way. Clips selected in the pool are processed for
+all their users without a question.
 
 | UI command | What it does |
 |---|---|
@@ -93,8 +118,10 @@ Make Processing Permanent asks nothing first: the reference warns there because 
   #audio-process-clip           the clip processed, and "(1 of 2)" with several sections
   #audio-process-fields         a .field per setting: #audio-process-shape, -gain, -channels, -mode, -peak, -loudness,
                                 -semitones, -cents, -preset, -formants
+  #audio-process-question       New Version or Continue, shown while the dialog has the class asking
   #audio-process-message        the progress, or why it failed
   #audio-process-cancel, #audio-process-ok
+  #audio-process-new-version, #audio-process-continue   in the place of OK while it asks
 ```
 
 ## Other edits and files
@@ -121,8 +148,9 @@ Make Processing Permanent asks nothing first: the reference warns there because 
   Tail and Extend Process Range.
 - Sample editor edits (Cut, Paste, Draw) as processes of the stack: the sample editor's `sampleEditor.process` refuses a
   processed clip until its processing is made permanent.
-- Processing a clip for one event only (New Version of a shared copy), a selection range over several events, favorites
-  and batches, Auto Apply and Audition.
+- Processing a selection range over several events, favorites and batches, Auto Apply and Audition.
+- The preference that answers New Version or Continue without asking (On Processing Shared Clips, reference manual
+  p. 1597).
 - The offline processing window with the process list, the envelope process in the UI, and their key commands.
 - One undo step for a process applied to several clips.
 
@@ -131,7 +159,9 @@ Make Processing Permanent asks nothing first: the reference warns there because 
 `tests/audioprocesses_ui_tests.cpp` drives the UI: Reverse and Normalize from the Audio menu on the part of the clip that
 the event plays, with undo; the type, settings and section that each command sends; the last used settings; overlapping
 sections processed once and several clips one after the other; progress and Cancel with a held job; the refusal for a
-locked event and a frozen track; disabled items; Remove Processing and Make Processing Permanent with undo; the sample
+locked event and a frozen track; New Version, Continue and Cancel for a shared clip, also for several events, a drum
+pad as the other user and Remove Processing; disabled items; Remove Processing and Make Processing Permanent with undo;
+the sample
 editor's range, and its edits after making the processing permanent; a warped event; the pool's clips and the audio part
 editor's events. `tests/localizeddialogs_ui_tests.cpp` audits the dialog's text.
 
@@ -140,4 +170,6 @@ stale revision, making processing permanent with undo, saving and loading the st
 source, processes left out of a project file with warnings and new ids, sections and envelope points moving with
 `media.conform` and `media.relinkResampled`, relinking a source to another length refused, and `media.removeMissing`
 removing a processed clip whose source is missing. It also checks that saved projects and backups leave out the
-replaced renderings, and the source after the processing was made permanent, also in a loaded project (#2831).
+replaced renderings, and the source after the processing was made permanent, also in a loaded project (#2831),
+and processing one event of a shared clip: a new version or all copies with undo and redo, sampler tracks and drum pads
+as users, and locks (#2870).

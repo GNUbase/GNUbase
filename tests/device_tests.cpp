@@ -196,6 +196,7 @@ void checkDeviceContract(Backend& backend, bool openFirst)
 		CHECK(format.blockSize > 0);
 		CHECK(info.inputs.size() == static_cast<size_t>(format.inputChannels));
 		CHECK(info.outputs.size() == static_cast<size_t>(format.outputChannels));
+		CHECK(device->inputId().empty() == info.inputs.empty());
 		CHECK(contains(info.sampleRates, format.sampleRate));
 		CHECK(contains(info.blockSizes, format.blockSize));
 		CHECK(info.clockSource >= (info.clockSources.empty() ? -1 : 0));
@@ -645,6 +646,34 @@ TEST_CASE("the WASAPI backends list their devices and refuse unknown ones", "[un
 		}
 		CHECK_THROWS_AS(backend->open(config("no such device")), DeviceError);
 	}
+}
+
+// CI has no endpoints, so open stands in for the streams: its input fails to initialize.
+TEST_CASE("the default WASAPI device opens with its output alone while its input can't be opened (#2935)", "[unit]")
+{
+	bool inputFails = true;
+	bool outputFails = false;
+	std::vector<std::string> missing; // the reasons given to the opens that succeeded
+	const auto open = [&](bool input, const std::string& reason) -> std::unique_ptr<Device>
+	{
+		if (outputFails)
+			throw DeviceError("no output");
+		if (input && inputFails)
+			throw DeviceError("Mic: another application uses it");
+		missing.push_back(reason);
+		DeviceFormat format;
+		format.inputChannels = input ? 2 : 0;
+		return std::make_unique<DummyDevice>(format, 0);
+	};
+	CHECK(openWithInput(true, open)->format().inputChannels == 0);
+	CHECK(missing == std::vector<std::string>{"Mic: another application uses it"});
+	// A pair of endpoints that the user chose needs both.
+	CHECK_THROWS_WITH(openWithInput(false, open), "Mic: another application uses it");
+	inputFails = false; // the next open, such as a reset's, has the input again
+	CHECK(openWithInput(true, open)->format().inputChannels == 2);
+	CHECK(missing.back().empty());
+	outputFails = true;
+	CHECK_THROWS_WITH(openWithInput(true, open), "no output");
 }
 
 // The thread can't be driven without an endpoint that fails, so this checks its decision (#431).

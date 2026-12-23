@@ -25,7 +25,7 @@ presets to preferences and clients can tell them from the settings that have a p
 
 - **Opening it.** The UI command `window.preferences` opens `resources/ui/preferences.rml`, modal, in the window it
   runs in (`app::AppUi::openPreferences`): Edit > Preferences... runs it. The manual names no key for it, so it has
-  none. Running it while the dialog is open brings it to the front.
+  none. Running it while the dialog is open brings it and the window it is in to the front (`AppUi::openOnce`, #2962).
 - **Pages.** A tree on the left, in the reference's order, with the pages that have preferences in GNUbase; a page whose
   own preferences GNUbase doesn't have yet would only hold the pages under it. Each preference is a check box, a
   drop-down list or a number field, from its setting's schema, labelled as in the manual:
@@ -67,7 +67,9 @@ presets to preferences and clients can tell them from the settings that have a p
     (`project.openLastProjectOnStartup`, [project-files.md](project-files.md), p. 1609).
   - MIDI: Chase Events for notes, controllers, program changes and pitch bend, and Chase not limited to Part Boundaries
     (`midi.chase*`); Reset on Stop (`midi.resetOnStop`, [midi-output.md](midi-output.md), p. 1610), which resets
-    instruments and open MIDI ports when playback stops. MIDI Filter: the Record section's message types, the channels
+    instruments and open MIDI ports when playback stops; Never Reset Chased Controllers
+    (`midi.neverResetChasedControllers`, [playback.md](playback.md), p. 1610), which leaves the pedals, modulation and
+    pitch bend as playback left them at a stop or a jump. MIDI Filter: the Record section's message types, the channels
     and the controllers (`midi.recordFilter`); the Thru section waits for MIDI thru filtering. MIDI File: the Export
     Options (`midi.export*`) and Import Options (`midi.import*`, [file-import.md](file-import.md)).
   - Metering: Meters' Peak Hold Time (`meter.peakHoldTime`) and Meters' Fallback (`meter.fallback`),

@@ -339,6 +339,15 @@ namespace gnubase::ui
 			menu->AddEventListener(Rml::EventId::Click, this);
 			m_envelopeMenu = menu->GetObserverPtr();
 		}
+		m_subscriptions.push_back(m_binding.on("automation.values",
+			[this](const engine::Event&)
+			{
+				if (!m_channel.is_object() ||
+					m_binding.moved(m_channel.at("id").get<uint64_t>()).count("instrumentParameters") == 0)
+					return;
+				readValues();
+				show();
+			}));
 		for (const char* name : {"media.peaksProgress", "media.peaksReady"})
 			m_subscriptions.push_back(m_binding.on(name,
 				[this](const engine::Event& event)
@@ -595,6 +604,15 @@ namespace gnubase::ui
 		return m_stepOwner + "channel " + m_channel.value("id", Json()).dump() + " bar " + bar;
 	}
 
+	void SamplerPanel::readValues()
+	{
+		m_values.clear();
+		if (m_channel.is_object())
+			for (const Json& item :
+				m_binding.playing(m_channel, "instrumentParameters").value("instrumentParameters", Json::array()))
+				m_values[item.at("parameter").get<uint32_t>()] = item.at("value").get<double>();
+	}
+
 	void SamplerPanel::update(uint64_t track, const Json& project, uint64_t loads, uint64_t read)
 	{
 		m_read = read;
@@ -630,11 +648,7 @@ namespace gnubase::ui
 		showHistory();
 		m_channel = channel != nullptr ? *channel : Json();
 		listen(m_track != 0);
-		std::map<uint32_t, double> values;
-		if (channel != nullptr)
-			for (const Json& item : channel->value("instrumentParameters", Json::array()))
-				values[item.at("parameter").get<uint32_t>()] = item.at("value").get<double>();
-		m_values = std::move(values);
+		readValues();
 		m_lanes.clear();
 		m_reading = true;
 		if (const auto lanes = project.find("automation"); channel != nullptr && lanes != project.end())
@@ -1180,9 +1194,13 @@ namespace gnubase::ui
 			[this, alive = std::weak_ptr<bool>(m_alive), marker, gesture, track = m_track, id = found->id](
 				const engine::Result& result)
 			{
-				if (alive.expired() || !result.ok() || track != m_track)
+				if (alive.expired())
 					return;
-				set(id, ordered(marker, result.value.at("positions").at(0).get<double>()), gesture);
+				if (result.ok() && track == m_track)
+					set(id, ordered(marker, result.value.at("positions").at(0).get<double>()), gesture);
+				m_binding.endGesture(gesture);
+				if (!result.ok() || track != m_track)
+					return;
 				showMarkers();
 			});
 	}
@@ -1197,10 +1215,16 @@ namespace gnubase::ui
 			{{"track", m_track}, {"positions", {value(bar->from), value(bar->to)}}},
 			[this, alive = std::weak_ptr<bool>(m_alive), id, gesture, track = m_track](const engine::Result& result)
 			{
-				if (alive.expired() || !result.ok() || track != m_track)
+				if (alive.expired())
 					return;
-				const Json& positions = result.value.at("positions");
-				setBar(id, positions.at(0).get<double>(), positions.at(1).get<double>(), gesture);
+				if (result.ok() && track == m_track)
+				{
+					const Json& positions = result.value.at("positions");
+					setBar(id, positions.at(0).get<double>(), positions.at(1).get<double>(), gesture);
+				}
+				m_binding.endGesture(gesture);
+				if (!result.ok() || track != m_track)
+					return;
 				showMarkers();
 			});
 	}
@@ -1602,6 +1626,8 @@ namespace gnubase::ui
 				snapToZero(m_dragged, m_gesture);
 			else if (m_snapToZero && !m_bar.empty())
 				snapBarToZero(m_bar, m_gesture);
+			else
+				m_binding.endGesture(m_gesture); // the drag's controls are let go; snapping does it once it answers
 			if (!m_dragged.empty() || !m_bar.empty())
 			{
 				m_dragged.clear();
