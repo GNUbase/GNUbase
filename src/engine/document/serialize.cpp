@@ -959,6 +959,8 @@ namespace gnubase::engine
 					{"active", (bus.directRouting.actives & (1u << slot)) != 0}});
 			}
 			json["directRouting"] = {{"summing", bus.directRouting.summing}, {"routes", std::move(routes)}};
+			json["slots"] = bus.slots;
+			json["preFaderSlots"] = bus.preFaderSlots;
 		}
 		return json;
 	}
@@ -3490,6 +3492,13 @@ namespace gnubase::engine
 				project.busses.back().writeAutomation = item.value("writeAutomation", false);
 				if (item.contains("directRouting"))
 					changeHardwareRouting(project.busses.back(), item.at("directRouting"));
+				if (const InsertChain chain = insertChain(project, project.busses.back().id)) // none before #2911
+				{
+					*chain.slots = item.value("slots", std::vector<ObjectId>());
+					if (item.contains("preFaderSlots"))
+						*chain.preFaderSlots = static_cast<size_t>(checkedInteger(item, "preFaderSlots",
+							static_cast<int64_t>(g_maxSlots), "bus " + std::to_string(project.busses.back().id)));
+				}
 			}
 			if (std::count_if(
 					project.busses.begin(), project.busses.end(), [](const Bus& bus) { return bus.mainMix; }) > 1)
@@ -3882,8 +3891,8 @@ namespace gnubase::engine
 		for (const Bus& bus : project.busses)
 			if (const std::string problem = busProblem(project, bus); !problem.empty())
 				throw std::invalid_argument("bus " + std::to_string(bus.id) + ": " + problem);
-		// Every slot is in the list of its channel, which has audio, once, and no channel lists more than it may. A
-		// VCA channel's go with its list.
+		// Every slot is in the list of its channel, which has audio, or output bus, once, and none lists more than it
+		// may. A VCA channel's go with its list.
 		for (const Json& item : json.value("slots", Json::array()))
 		{
 			Slot slot = slotFromJson(item);
@@ -3892,29 +3901,34 @@ namespace gnubase::engine
 				if (const auto track = project.trackById.find(channel->second.track);
 					track != project.trackById.end() && track->second.type == TrackType::Vca)
 					continue;
-			if (channel == project.channels.end() || channel->second.format == ChannelFormat::None)
-				throw std::invalid_argument("slot " + std::to_string(slot.id) + " is on no channel with audio");
+			if (!insertChain(project, slot.channel))
+				throw std::invalid_argument(
+					"slot " + std::to_string(slot.id) + " is on no channel with audio or output bus");
 			const ObjectId id = slot.id;
 			if (!project.slots.emplace(id, std::move(slot)).second)
 				throw std::invalid_argument("slot " + std::to_string(id) + " is there twice");
 		}
 		size_t listed = 0;
-		for (const auto& [id, channel] : project.channels)
+		const auto checkSlots = [&project, &listed](
+									const std::string& name, ObjectId id, const std::vector<ObjectId>& slots)
 		{
-			const std::string name = "channel " + std::to_string(id);
-			if (channel.slots.size() > g_maxSlots)
+			if (slots.size() > g_maxSlots)
 				throw std::invalid_argument(name + " has more than " + std::to_string(g_maxSlots) + " slots");
-			for (auto slot = channel.slots.begin(); slot != channel.slots.end(); ++slot)
+			for (auto slot = slots.begin(); slot != slots.end(); ++slot)
 			{
 				const auto found = project.slots.find(*slot);
 				if (found == project.slots.end() || found->second.channel != id ||
-					std::find(channel.slots.begin(), slot, *slot) != slot)
+					std::find(slots.begin(), slot, *slot) != slot)
 					throw std::invalid_argument(name + " lists slot " + std::to_string(*slot) + " that isn't its own");
 			}
-			listed += channel.slots.size();
-		}
+			listed += slots.size();
+		};
+		for (const auto& [id, channel] : project.channels)
+			checkSlots("channel " + std::to_string(id), id, channel.slots);
+		for (const Bus& bus : project.busses)
+			checkSlots("bus " + std::to_string(bus.id), bus.id, bus.slots);
 		if (listed != project.slots.size())
-			throw std::invalid_argument("a slot is in no channel's list");
+			throw std::invalid_argument("a slot is in no channel's or bus's list");
 		// The drum maps, whose sounds' instrument outputs count in the loop checks too, aren't read yet, so no route
 		// goes for one of those: with a route it would close a loop with, the sound doesn't play (compile).
 		disconnectBadOutputs(project);
@@ -3939,9 +3953,10 @@ namespace gnubase::engine
 		{
 			const auto left = project.channels.find(slot.splitLeft);
 			const auto right = project.channels.find(slot.splitRight);
-			const bool ok = slot.splitLeft != 0 && slot.splitRight != 0 && left != project.channels.end() &&
-				right != project.channels.end() && left->second.format == ChannelFormat::Mono &&
-				right->second.format == ChannelFormat::Mono && !routingLoops(project, slot.channel, slot.splitLeft) &&
+			const bool ok = slot.splitLeft != 0 && slot.splitRight != 0 && !isBus(project, slot.channel) &&
+				left != project.channels.end() && right != project.channels.end() &&
+				left->second.format == ChannelFormat::Mono && right->second.format == ChannelFormat::Mono &&
+				!routingLoops(project, slot.channel, slot.splitLeft) &&
 				!routingLoops(project, slot.channel, slot.splitRight);
 			if (!ok)
 			{

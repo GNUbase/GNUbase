@@ -481,8 +481,13 @@ namespace gnubase::engine
 		for (const char* key : {"sampleRate", "tempo", "panLaw", "rootKey", "transpose", "autoFades"})
 			if (whole.contains(key))
 				input[key] = whole.at(key);
-		if (complete) // the output bus the complete signal path ends in, its fader with + Master FX
+		if (complete) // the output bus the complete signal path ends in, its settings with + Master FX
+		{
 			input["busses"] = whole.at("busses");
+			for (const Bus& bus : project.busses)
+				for (const ObjectId slot : bus.slots)
+					input["slots"].push_back(toJson(project.slots.at(slot)));
+		}
 		std::set<ObjectId> tracks;
 		std::map<ObjectId, std::set<size_t>> ranges;
 		for (size_t i = 0; i < render.tracks.size(); ++i)
@@ -1246,16 +1251,33 @@ namespace gnubase::engine
 					render->sampleRate = project.sampleRate;
 				}
 				// The complete signal path renders the output bus with the track soloed alone, so that its groups and
-				// effect channels play only what it plays into them; without + Master FX at 0 dB, before the bus's
-				// settings (pp. 1472-1473).
+				// effect channels play only what it plays into them; without + Master FX at 0 dB and without its
+				// sections and inserts, before the bus's settings (pp. 1472-1473).
 				Json whole;
 				if (complete)
 				{
 					whole = toJson(project);
 					if (mode != "completeSignalPathMasterFx")
+					{
+						std::set<ObjectId> plain;
 						for (Json& bus : whole.at("busses"))
 							if (bus.at("parent") == 0)
+							{
+								plain.insert(bus.at("id").get<ObjectId>());
 								bus["volume"] = 0.0;
+								for (const char* key : {"pre", "eq", "strip", "slots"})
+									bus.erase(key);
+							}
+						const auto drop = [&](const char* list, const char* owner)
+						{
+							Json& items = whole.at(list);
+							items.erase(std::remove_if(items.begin(), items.end(), [&](const Json& item)
+											{ return plain.count(item.value(owner, ObjectId{0})) != 0; }),
+								items.end());
+						};
+						drop("slots", "channel");
+						drop("automation", "bus");
+					}
 				}
 				for (size_t i = 0; i < tracks.size(); ++i)
 				{

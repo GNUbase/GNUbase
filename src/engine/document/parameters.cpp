@@ -160,10 +160,34 @@ namespace gnubase::engine
 			std::set<ObjectId> m_unanswered;
 		};
 
+		// What a parameter command's channel names: a channel, or a top-level output bus (#2911), for which busSlots
+		// becomes a channel without a track that has the bus's id and insert slots. Only its plugins' parameters are
+		// parameters here: bus.set changes a bus's fader and sections.
+		Channel& parameterChannel(Project& project, const Json& parameters, Channel& busSlots)
+		{
+			const auto id = parameters.at("channel").get<ObjectId>();
+			if (!isBus(project, id))
+				return findChannel(project, parameters);
+			const InsertChain chain = insertChain(project, id);
+			require(
+				static_cast<bool>(chain), "bus " + idText(id) + " is no top-level output bus: it has no parameters");
+			busSlots.id = id;
+			busSlots.slots = *chain.slots;
+			return busSlots;
+		}
+
+		void addPluginParameters(
+			const Project& project, const Channel& channel, std::vector<ChannelParameter>& parameters);
+
 		// A channel's parameters, in the order parameter.list returns them.
 		std::vector<ChannelParameter> channelParameters(const Project& project, const Channel& channel)
 		{
 			std::vector<ChannelParameter> parameters;
+			if (channel.track == 0) // an output bus's slots (parameterChannel)
+			{
+				addPluginParameters(project, channel, parameters);
+				return parameters;
+			}
 			const ChannelParameter mute{
 				{AutomationTargetType::Mute, 0, 0, 0, 0}, {0, "Mute", 0.0, 1.0, 0.0, {}, true, 1, {"Off", "On"}}};
 			if (channel.format != ChannelFormat::None)
@@ -237,8 +261,15 @@ namespace gnubase::engine
 					for (const processors::ParameterInfo& parameter : effect->parameters)
 						parameters.push_back(
 							{{AutomationTargetType::MidiEffect, parameter.id, number, 0, 0}, parameter});
-			// The plugins in its slots, top to bottom: built-in ones, and what the plugins reported when the engine
-			// made them (plugin.parameters, #70), for a plugin that isn't built in or has parameters of its own.
+			addPluginParameters(project, channel, parameters);
+			return parameters;
+		}
+
+		// The parameters of the plugins in its slots, top to bottom: built-in ones, and what the plugins reported when
+		// the engine made them (plugin.parameters, #70), for a plugin that isn't built in or has parameters of its own.
+		void addPluginParameters(
+			const Project& project, const Channel& channel, std::vector<ChannelParameter>& parameters)
+		{
 			for (const ObjectId id : channel.slots)
 			{
 				std::set<uint32_t> listed;
@@ -271,7 +302,6 @@ namespace gnubase::engine
 					parameters.push_back(std::move(each));
 				}
 			}
-			return parameters;
 		}
 
 		void setInstrumentValue(Project& project, Channel& channel, uint32_t id, double value)
@@ -421,6 +451,7 @@ namespace gnubase::engine
 					"channel " + idText(channel.id) + " has no slot " + idText(target.slot));
 				throw CommandError(slot->second.plugin + " has no parameter " + std::to_string(target.parameter));
 			}
+			require(channel.track != 0, "an output bus only has its plugins' parameters: bus.set changes the others");
 			if (target.type == AutomationTargetType::Strip && channel.format != ChannelFormat::None)
 				throw CommandError("the channel strip has no parameter " + std::to_string(target.parameter));
 			if (target.type == AutomationTargetType::MidiEffect)
@@ -710,7 +741,7 @@ namespace gnubase::engine
 			{
 				// The inserts link at the slot level (p. 460): the parameter goes on to the same slot of the linked
 				// channels that have the same plugin in it.
-				const std::vector<ObjectId>& slots = project.channels.at(channel.id).slots;
+				const std::vector<ObjectId>& slots = channel.slots;
 				const auto at = std::find(slots.begin(), slots.end(), parameter.target.slot);
 				if (at == slots.end())
 					return;
@@ -811,7 +842,8 @@ namespace gnubase::engine
 
 		Json listParameters(const ProjectModel& model, Project& project, CommandContext& context)
 		{
-			const Channel& channel = findChannel(project, context.parameters());
+			Channel busSlots;
+			const Channel& channel = parameterChannel(project, context.parameters(), busSlots);
 			SlotTexts texts(model);
 			Json parameters = Json::array();
 			for (const ChannelParameter& parameter : channelParameters(project, channel))
@@ -947,7 +979,8 @@ namespace gnubase::engine
 		Json getParameter(const ProjectModel& model, Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
-			const Channel& channel = findChannel(project, parameters);
+			Channel busSlots;
+			const Channel& channel = parameterChannel(project, parameters, busSlots);
 			SlotTexts texts(model);
 			return {{"parameter",
 				describe(project, channel, findParameter(project, channel, target(parameters.at("target"))), texts)}};
@@ -993,7 +1026,8 @@ namespace gnubase::engine
 		Json setParameter(Project& project, CommandContext& context, const ProjectModel& model)
 		{
 			const Json& parameters = context.parameters();
-			Channel& channel = findChannel(project, parameters);
+			Channel busSlots;
+			Channel& channel = parameterChannel(project, parameters, busSlots);
 			const ChannelParameter parameter = findParameter(project, channel, target(parameters.at("target")));
 			return applyParameterValue(project, context, model, channel, parameter, parameters);
 		}
@@ -1539,20 +1573,26 @@ namespace gnubase::engine
 				"value and text, the value as it is displayed: for a parameter a plugin reported, the plugin's own "
 				"text (Params::paramValueToText), else generic number text. Automation overrides the static value "
 				"while it plays. MIDI channels have only mute, which silences their notes and controllers, and their "
-				"MIDI effects: their volume and pan are MIDI controllers (channel.set midiVolume and midiPan).",
+				"MIDI effects: their volume and pan are MIDI controllers (channel.set midiVolume and midiPan). With "
+				"the "
+				"id of a top-level output bus as channel, the parameters of the plugins in its slots; they have no "
+				"automation, and bus.set changes the bus's other settings.",
 				objectSchema({{"channel", idSchema}}, {"channel"}),
 				{{"type", "object"}, {"properties", {{"parameters", {{"type", "array"}}}}},
 					{"required", {"parameters"}}},
 				true},
 			[this](Project& project, CommandContext& context) { return listParameters(*this, project, context); });
 		add(engine,
-			{"parameter.get", 1, "One parameter of a channel, named by its target, as parameter.list returns it.",
+			{"parameter.get", 1,
+				"One parameter of a channel, or of a plugin on an output bus, named by its target, as parameter.list "
+				"returns it.",
 				objectSchema({{"channel", idSchema}, {"target", targetSchema}}, {"channel", "target"}), parameterResult,
 				true},
 			[this](Project& project, CommandContext& context) { return getParameter(*this, project, context); });
 		add(engine,
 			{"parameter.set", 1,
-				"Sets the static value of a channel's parameter (see parameter.list), named by its target, from "
+				"Sets the static value of a channel's parameter, or of one of a plugin on an output bus (see "
+				"parameter.list), named by its target, from "
 				"either value or text: the name of one of its options, or a number, optionally followed by its unit, "
 				"in any case (\"-6 dB\"); for a parameter a plugin reported, the plugin's own text conversion "
 				"(Params::paramTextToValue) is tried first, then the generic number and unit text. Values beyond the "
@@ -1594,6 +1634,9 @@ namespace gnubase::engine
 			{
 				const Json& parameters = context.parameters();
 				const bool released = parameters.value("released", false);
+				// An output bus's plugins have no automation lanes (#2911).
+				const auto found = project.channels.find(parameters.at("channel").get<ObjectId>());
+				const ObjectId track = found != project.channels.end() ? found->second.track : 0;
 				Json result;
 				if (parameters.contains("value") || parameters.contains("text"))
 				{
@@ -1608,24 +1651,24 @@ namespace gnubase::engine
 					// A change on a write-enabled lane while playback runs is written as a point of the lane's write
 					// pass, as channel.set's are (reference manual p. 871): instrument, plugin, strip and MIDI effect
 					// parameters too.
-					const Channel& channel = project.channels.at(parameters.at("channel").get<ObjectId>());
 					if (!actives.empty())
 					{
 						writeDirectRouteSwitches(project, context, actives,
 							static_cast<uint8_t>(1u << (target(parameters.at("target")).number - 1u)));
 					}
-					else if (writesAutomation(project) && project.trackById.count(channel.track) != 0)
+					else if (writesAutomation(project) && project.trackById.count(track) != 0)
 					{
 						AutomationWrite write;
 						write.held = parameters.value("held", true);
-						writeAutomationPoint(project, context, channel.track, target(parameters.at("target")),
+						writeAutomationPoint(project, context, track, target(parameters.at("target")),
 							result.at("parameter").at("value").get<double>(), context.call("transport.get"), write);
 					}
 				}
 				else
 				{
 					require(released, "give a value or text, or released");
-					const Channel& channel = findChannel(project, parameters);
+					Channel busSlots;
+					const Channel& channel = parameterChannel(project, parameters, busSlots);
 					const ChannelParameter parameter = findParameter(project, channel, target(parameters.at("target")));
 					SlotTexts texts(*this);
 					result = {{"parameter", describe(project, channel, parameter, texts)}};
@@ -1633,10 +1676,8 @@ namespace gnubase::engine
 				// The control released (released: the mouse button up): a lane a jump punched out while its
 				// control was held writes again from the next touch, and in touch mode the release punches a
 				// running pass out (p. 894).
-				if (released)
-					releaseAutomationLane(project, context,
-						project.channels.at(parameters.at("channel").get<ObjectId>()).track,
-						target(parameters.at("target")));
+				if (released && track != 0)
+					releaseAutomationLane(project, context, track, target(parameters.at("target")));
 				return result;
 			});
 		add(engine,
