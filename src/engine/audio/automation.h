@@ -693,6 +693,9 @@ namespace gnubase::engine
 			m_midiOutput = output;
 			m_sentAgain = graph::EventBuffer(graph::g_maxEventsPerBlock);
 		}
+		// Command thread, before the graph compiles, on the strip of a MIDI track's send to another instrument track:
+		// the send's ProcessEvent::send. Silencing the track ends what the send holds there, not what others do.
+		void playsSend(uint32_t send) { m_send = send; }
 		// Command thread, before the graph compiles: the instrument channel of an instrument track or standalone
 		// return, if it is the strip's source, whose note-ons and controllers light the channel's MIDI activity
 		// (ChannelState::midiActivity).
@@ -752,6 +755,7 @@ namespace gnubase::engine
 		std::shared_ptr<const MidiSequencer> m_chaser;
 		uint64_t m_project = 0;                        // see playsProject
 		ObjectId m_midiOutput = 0;                     // this graph's MIDI destination (playsMidiTrack)
+		uint32_t m_send = 0;                           // see playsSend
 		std::vector<float> m_midiLevel;                // a block of meterMidi's levels, on a MIDI track's strip
 		std::shared_ptr<SoundPortEvents> m_soundPorts; // see playsSoundPorts
 	};

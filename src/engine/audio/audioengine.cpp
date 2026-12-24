@@ -1291,7 +1291,7 @@ namespace gnubase::engine
 		program->sequencers.assign(m_sequencers.begin(), m_sequencers.end()); // ordered by channel id
 		for (const auto& entry : program->sequencers)
 			program->midiStates.push_back(m_channelStates.at(entry.first));
-		for (const auto& entry : m_portSends)
+		for (const auto& entry : m_stripSends)
 			program->midiStates.push_back(entry.second.state);
 		for (const auto& [channel, instrument] : m_instruments)
 		{
@@ -1488,9 +1488,9 @@ namespace gnubase::engine
 			for (size_t s = 0; s < channel.midiSends.slots.size(); ++s)
 			{
 				const midi::EffectSlot& send = channel.midiSends.slots[s];
-				const auto found = m_portSends.find({channel.id, s});
+				const auto found = m_stripSends.find({channel.id, s});
 				if (!channel.midiSends.bypass && send.on && !send.effect.empty() && send.port != own &&
-					found != m_portSends.end())
+					found != m_stripSends.end())
 					attach(channel.id, found->second.node, send.port, nullptr, {}, s + 1);
 			}
 		}
@@ -1969,7 +1969,8 @@ namespace gnubase::engine
 						std::any_of(source.midiSendOutputs.begin(), source.midiSendOutputs.end(), [&](int output)
 							{ return output >= 0 && snapshot.channels[static_cast<size_t>(output)].id == channel.id; });
 					if (sends || sources[channel.id].count(source.id) != 0)
-						sequence->liveSources.push_back({sequencers.at(source.id)->liveControls(), !sends});
+						sequence->liveSources.push_back(
+							{sequencers.at(source.id)->liveControls(), !sends || source.type == TrackType::Midi});
 				}
 			sequencer->setSequence(std::move(sequence), m_blocks);
 			sequencer->setChase(m_chase);
@@ -2080,7 +2081,28 @@ namespace gnubase::engine
 		// The MIDI sends to other instrument tracks, in the order of their nodes (graph::describe). A send keeps its
 		// way while it plays to the same instrument; one that goes leaves its notes to end there.
 		size_t sendNode = 0;
-		std::map<std::pair<ObjectId, size_t>, PortSend> portSends;
+		std::map<std::pair<ObjectId, size_t>, StripSend> stripSends;
+		// A send's own strip around its tap, which silences it with the track.
+		const auto sendStrip = [&](const RenderChannel& channel, const std::shared_ptr<ChannelState>& state,
+								   std::shared_ptr<MidiSendTap> tap)
+		{
+			// Only the track's mute automation: its controllers already went through the send effect.
+			std::unique_ptr<ChannelAutomation> automation = channelAutomation(channel, snapshot.maxVolume);
+			automation->lanes.erase(
+				std::remove_if(automation->lanes.begin(), automation->lanes.end(),
+					[](const PlayedLane& lane) { return lane.target.type != AutomationTargetType::Mute; }),
+				automation->lanes.end());
+			if (!automation->sameContent(state->automation.latest()))
+			{
+				automation->generation = generation;
+				state->automation.setAutomation(std::move(automation), m_blocks);
+			}
+			auto strip = std::make_shared<ChannelStrip>(state, std::move(tap), Panning{}, std::nullopt, channel.quiet);
+			strip->playsMidiTrack();
+			strip->chasedWhenHeard({}, sequencers.at(channel.id));
+			strip->playsProject(snapshot.opened);
+			return strip;
+		};
 		for (const RenderChannel& channel : snapshot.channels)
 			for (size_t s = 0; s < channel.midiSendOutputs.size(); ++s)
 			{
@@ -2092,30 +2114,14 @@ namespace gnubase::engine
 				{
 					const std::pair<ObjectId, size_t> key{channel.id, s};
 					const std::string& port = channel.midiSends.slots[s].port;
-					const auto old = m_portSends.find(key);
+					const auto old = m_stripSends.find(key);
 					const auto state =
-						old != m_portSends.end() && old->second.port == port && m_opened == snapshot.opened
+						old != m_stripSends.end() && old->second.port == port && m_opened == snapshot.opened
 						? old->second.state
 						: std::make_shared<ChannelState>();
-					// Only the track's mute automation: its controllers already went through the send effect.
-					std::unique_ptr<ChannelAutomation> automation = channelAutomation(channel, snapshot.maxVolume);
-					automation->lanes.erase(
-						std::remove_if(automation->lanes.begin(), automation->lanes.end(),
-							[](const PlayedLane& lane) { return lane.target.type != AutomationTargetType::Mute; }),
-						automation->lanes.end());
-					if (!automation->sameContent(state->automation.latest()))
-					{
-						automation->generation = generation;
-						state->automation.setAutomation(std::move(automation), m_blocks);
-					}
-					auto strip = std::make_shared<ChannelStrip>(state,
-						std::make_shared<MidiSendTap>(sequencers.at(channel.id), s), Panning{}, std::nullopt,
-						channel.quiet);
-					strip->playsMidiTrack();
-					strip->chasedWhenHeard({}, sequencers.at(channel.id));
-					strip->playsProject(snapshot.opened);
-					portSends[key] = {static_cast<int>(sendNode), port, state};
-					desc.nodes[sendNode++].processor = std::move(strip);
+					stripSends[key] = {static_cast<int>(sendNode), port, state};
+					desc.nodes[sendNode++].processor =
+						sendStrip(channel, state, std::make_shared<MidiSendTap>(sequencers.at(channel.id), s));
 					continue;
 				}
 				const ObjectId target = snapshot.channels[static_cast<size_t>(channel.midiSendOutputs[s])].id;
@@ -2126,11 +2132,33 @@ namespace gnubase::engine
 				if (old != m_instruments.end() && old->second.channel == instrument.channel)
 					if (const auto kept = old->second.sends.find(key); kept != old->second.sends.end())
 						tap = kept->second;
+				const bool stays = tap != nullptr;
 				if (!tap)
-					tap = std::make_shared<MidiSendTap>(sequencers.at(channel.id), s);
+					tap = std::make_shared<MidiSendTap>(sequencers.at(channel.id), s, ++m_sendSerial);
 				instrument.sends[key] = tap;
-				desc.nodes[sendNode++].processor = tap;
+				// Solo and disable don't silence what an instrument track sends, only its audio, nor does its mute.
+				if (channel.type != TrackType::Midi)
+				{
+					desc.nodes[sendNode++].processor = tap;
+					continue;
+				}
+				const auto oldStrip = m_stripSends.find(key);
+				const auto state = stays && oldStrip != m_stripSends.end() && oldStrip->second.port.empty()
+					? oldStrip->second.state
+					: std::make_shared<ChannelState>();
+				stripSends[key] = {static_cast<int>(sendNode), {}, state};
+				auto strip = sendStrip(channel, state, tap);
+				strip->playsSend(tap->id());
+				desc.nodes[sendNode++].processor = std::move(strip);
 			}
+		for (const auto& [id, instrument] : instruments)
+		{
+			std::vector<std::shared_ptr<MidiSendTap>> taps;
+			taps.reserve(instrument.sends.size());
+			for (const auto& entry : instrument.sends)
+				taps.push_back(entry.second);
+			instrument.channel->playsSends(std::move(taps), generation, m_blocks);
+		}
 		for (const auto& [id, old] : m_instruments)
 		{
 			const auto now = instruments.find(id);
@@ -2193,7 +2221,7 @@ namespace gnubase::engine
 		m_sequencers = std::move(sequencers);
 		m_inputTransformers = std::move(transformers);
 		m_instruments = std::move(instruments);
-		m_portSends = std::move(portSends);
+		m_stripSends = std::move(stripSends);
 		m_soundPorts = std::move(soundEvents);
 		m_opened = snapshot.opened;
 		updateSamples();
