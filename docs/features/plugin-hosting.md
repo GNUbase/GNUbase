@@ -27,8 +27,9 @@ it starts, before it loads a plugin (`platform::disableErrorDialogs`), in every 
 a scan and in the tests' host. The load then fails at once, and the error reaches the engine as always. The host sets
 the error mode of its process, which threads that plugins start follow, and that of its main thread, which loads the
 plugins and keeps its own mode when a plugin changes the process's. Crashes are reported as before
-([crash-reports.md](crash-reports.md)): `SEM_NOGPFAULTERRORBOX` stays as it was. This concerns Windows only; macOS and
-Linux show no such messages.
+([crash-reports.md](crash-reports.md)): `SEM_NOGPFAULTERRORBOX` stays as it was. Programs that a plugin starts inherit
+the host's mode. The VST3 adapter converts the system's text about a failed load to UTF-8 (`moduleErrorToUtf8`), as the
+SDK reports it in the ANSI code page. This concerns Windows only; macOS and Linux show no such messages.
 
 ## VST3 adapter
 

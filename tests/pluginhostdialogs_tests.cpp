@@ -57,7 +57,8 @@ namespace
 
 	// Looks for the system's message about a program and closes it, so that a failing test leaves none open: the
 	// message belongs to the system and can outlive the program it is about. The system shows one message at a time. If
-	// it shows another program's, this one isn't seen, but the load waits all the same.
+	// it shows another program's, this one isn't seen, but the load waits all the same. The title is that of an English
+	// Windows: in another language a failing test may leave its message open.
 	class BadImageWatch
 	{
 	public:
