@@ -1020,6 +1020,18 @@ namespace gnubase::engine
 			{"channels", channelCount(cue.format)}, {"ports", cue.ports}};
 	}
 
+	Json directRoutingJson(const Channel& channel, uint8_t actives)
+	{
+		Json routes = Json::array();
+		if (channel.format != ChannelFormat::None)
+			for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
+				routes.push_back(
+					{{"destination", slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1]},
+						{"active", ((actives >> slot) & 1) != 0}});
+		return {{"summing", channel.format != ChannelFormat::None && channel.directRouting.summing},
+			{"routes", std::move(routes)}};
+	}
+
 	Json toJson(const Channel& channel)
 	{
 		const auto list = [](const std::map<uint32_t, double>& values)
@@ -1068,16 +1080,7 @@ namespace gnubase::engine
 					{"preFader", send.preFader}});
 			}
 		json["cueSends"] = std::move(cueSends);
-		Json routes = Json::array();
-		if (channel.format != ChannelFormat::None)
-		{
-			routes.push_back({{"destination", channel.output}, {"active", (channel.directRouting.actives & 1) != 0}});
-			for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
-				routes.push_back({{"destination", channel.directRouting.destinations[slot - 1]},
-					{"active", ((channel.directRouting.actives >> slot) & 1) != 0}});
-		}
-		json["directRouting"] = {
-			{"summing", channel.format != ChannelFormat::None && channel.directRouting.summing}, {"routes", routes}};
+		json["directRouting"] = directRoutingJson(channel, channel.directRouting.actives);
 		Json pads = Json::array();
 		for (const auto& [pad, drum] : channel.pads)
 			pads.push_back({{"pad", pad}, {"name", drum.name}, {"sample", drum.sample}, {"sound", drum.sound},
@@ -1285,7 +1288,7 @@ namespace gnubase::engine
 			{"color", colorJson(event.color)}, {"part", event.part}, {"lane", event.lane},
 			{"volumeCurve", toJson(event.volumeCurve)}, {"front", event.front}, {"rank", event.rank},
 			{"rootKey", rootKeyName(event.rootKey)}, {"globalTranspose", event.independent ? "independent" : "follow"},
-			{"transpose", event.transpose}};
+			{"transpose", event.transpose}, {"group", event.group}};
 		// Only an origin in the event's time base still counts (#145): one from before the track's time base changed
 		// is gone, as the event isn't where quantizing put it.
 		if (const auto& origin = event.quantizeOrigin; origin &&
@@ -1306,7 +1309,7 @@ namespace gnubase::engine
 	{
 		return {{"id", part.id}, {"track", part.track}, {"name", part.name}, {"position", part.position.value},
 			{"length", part.length}, {"mute", part.mute}, {"lock", part.lock}, {"color", colorJson(part.color)},
-			{"lane", part.lane}, {"shared", part.shared}};
+			{"lane", part.lane}, {"shared", part.shared}, {"group", part.group}};
 	}
 
 	Json toJson(const NoteLyric& lyric)
@@ -1504,7 +1507,7 @@ namespace gnubase::engine
 	{
 		Json json = {{"id", part.id}, {"track", part.track}, {"name", part.name}, {"position", part.position.value},
 			{"length", part.length}, {"mute", part.mute}, {"lock", part.lock}, {"shared", part.shared},
-			{"color", colorJson(part.color)}, {"lane", part.lane}, {"transpose", part.transpose},
+			{"group", part.group}, {"color", colorJson(part.color)}, {"lane", part.lane}, {"transpose", part.transpose},
 			{"velocity", part.velocity}, {"rootKey", rootKeyName(part.rootKey)},
 			{"globalTranspose", part.independent ? "independent" : "follow"}, {"pattern", part.pattern},
 			{"patternOffset", part.patternOffset}, {"notes", toJsonArray(part.notes)},
@@ -2116,6 +2119,20 @@ namespace gnubase::engine
 			return number;
 		}
 
+		// A level in dB: one beyond the faders' range, as files from before #2956 have above a maximum volume that
+		// was lowered, comes to its end with a warning, so that the project keeps everything else.
+		double levelFromJson(
+			const Json& value, double maxVolume, const std::string& name, std::vector<std::string>* warnings)
+		{
+			const double level =
+				checkedNumber(value, std::numeric_limits<double>::lowest(), std::numeric_limits<double>::max(), name);
+			const double limited = std::clamp(level, g_minChannelVolume, maxVolume);
+			if (limited != level && warnings != nullptr)
+				warnings->push_back(name + " was set from " + numberText(level) + " to " + numberText(limited) +
+					" dB, the faders' limit");
+			return limited;
+		}
+
 		// A bus's or channel's format; files from before formats have only a channel count.
 		ChannelFormat formatFromJson(const Json& json)
 		{
@@ -2371,8 +2388,11 @@ namespace gnubase::engine
 
 		// An automation lane from a file, checked as far as the automation commands check what they get without
 		// the instrument (whose parameters may have changed): the track it fits, the target's numbers and its
-		// points. NaN or a curve that overflows exp() would otherwise reach the audio.
-		AutomationLane automationLaneFromJson(const Project& project, const Json& item)
+		// points. NaN or a curve that overflows exp() would otherwise reach the audio. Levels beyond the faders' range
+		// come to its end with a warning for the lane, as levelFromJson does it. None for a target its track lacks,
+		// which older builds could write (#2954): the lane is left out with a warning.
+		std::optional<AutomationLane> automationLaneFromJson(
+			const Project& project, const Json& item, std::vector<std::string>* warnings)
 		{
 			AutomationLane lane;
 			lane.id = item.at("id").get<ObjectId>();
@@ -2486,8 +2506,16 @@ namespace gnubase::engine
 				break;
 			}
 			if (!fits)
-				throw std::invalid_argument(name + " has a target that track " + std::to_string(track.id) + " lacks");
+			{
+				if (warnings != nullptr)
+					warnings->push_back(name + " was dropped: its track " + std::to_string(track.id) +
+						" has no such parameter (" + target.dump() + ")");
+				return std::nullopt;
+			}
 
+			const bool levels =
+				lane.target.type == AutomationTargetType::Volume || lane.target.type == AutomationTargetType::SendLevel;
+			bool limited = false;
 			const auto read =
 				[&](const Json& list, std::map<ObjectId, AutomationPoint>& points, double low, double high)
 			{
@@ -2499,7 +2527,11 @@ namespace gnubase::engine
 					point.position = {track.timeBase, p.at("position").get<int64_t>()};
 					if (point.position.value < 0)
 						throw std::invalid_argument(pointName + " has a negative position");
-					point.value = checkedNumber(p.at("value"), low, high, pointName + " value");
+					const double value =
+						checkedNumber(p.at("value"), levels ? std::numeric_limits<double>::lowest() : low,
+							levels ? std::numeric_limits<double>::max() : high, pointName + " value");
+					point.value = std::clamp(value, low, high);
+					limited = limited || point.value != value;
 					const std::optional<AutomationShape> shape =
 						automationShapeFromName(p.at("shape").get<std::string>());
 					if (!shape.has_value())
@@ -2519,6 +2551,8 @@ namespace gnubase::engine
 			if (!trim.empty() && lane.target.type != AutomationTargetType::Volume)
 				throw std::invalid_argument(name + " has a trim curve, which only volume lanes have");
 			read(trim, lane.trim, minimum - maximum, maximum - minimum);
+			if (limited && warnings != nullptr)
+				warnings->push_back(name + " had levels beyond the faders' limits, which were set to them");
 			return lane;
 		}
 	}
@@ -3465,7 +3499,8 @@ namespace gnubase::engine
 		}
 
 		// Cue sends came with #1865; older files have none.
-		void readCueSends(const Json& item, Channel& channel, double maxVolume, const std::string& name)
+		void readCueSends(const Json& item, Channel& channel, double maxVolume, const std::string& name,
+			std::vector<std::string>* warnings)
 		{
 			if (channel.format == ChannelFormat::None)
 				return;
@@ -3476,14 +3511,14 @@ namespace gnubase::engine
 					continue;
 				CueSend& parsed = channel.cueSends[static_cast<size_t>(cue - 1)];
 				parsed.on = send.value("on", false);
-				parsed.level = checkedNumber(
-					send.value("level", Json(0.0)), g_minChannelVolume, maxVolume, name + " cue send level");
+				parsed.level = levelFromJson(send.value("level", Json(0.0)), maxVolume,
+					name + " cue send " + std::to_string(cue) + " level", warnings);
 				parsed.pan = checkedNumber(send.value("pan", Json(0.0)), -1.0, 1.0, name + " cue send pan");
 				parsed.preFader = send.value("preFader", false);
 			}
 		}
 
-		void readBusses(Project& project, const Json& json)
+		void readBusses(Project& project, const Json& json, std::vector<std::string>* warnings)
 		{
 			// Files from before ports have only the first four.
 			for (const Json& item : json.at("busses"))
@@ -3492,7 +3527,9 @@ namespace gnubase::engine
 					item.at("direction") == "input" ? BusDirection::Input : BusDirection::Output, formatFromJson(item),
 					item.value("ports", std::vector<std::string>()), item.value("parent", ObjectId{0}),
 					parentChannelsFromJson(item.value("parentChannels", Json::array())), item.value("mainMix", false),
-					item.value("volume", 0.0), sectionsFromJson(item)});
+					levelFromJson(item.value("volume", Json(0.0)), project.maxVolume,
+						"bus " + item.at("id").dump() + " volume", warnings),
+					sectionsFromJson(item)});
 				project.busses.back().writeAutomation = item.value("writeAutomation", false);
 				if (item.contains("directRouting"))
 					changeHardwareRouting(project.busses.back(), item.at("directRouting"));
@@ -3699,7 +3736,7 @@ namespace gnubase::engine
 		// Files from before the project setup have its defaults.
 		project.setup = projectSetupFromJson(json);
 
-		readBusses(project, json);
+		readBusses(project, json, warnings);
 		// Tracks come from top to bottom, folders before what they contain.
 		for (const Json& item : json.at("tracks"))
 		{
@@ -3715,7 +3752,7 @@ namespace gnubase::engine
 			Channel channel{id, item.at("track").get<ObjectId>(), formatFromJson(item),
 				item.at("input").get<ObjectId>(), item.at("output").get<ObjectId>(),
 				item.value("instrument", std::string()),
-				checkedNumber(item.value("volume", Json(0.0)), g_minChannelVolume, project.maxVolume, name + " volume"),
+				levelFromJson(item.value("volume", Json(0.0)), project.maxVolume, name + " volume", warnings),
 				checkedNumber(item.value("pan", Json(0.0)), -1.0, 1.0, name + " pan")};
 			// Files from before the combined panner and pan bypass have the defaults.
 			channel.panner =
@@ -3851,13 +3888,13 @@ namespace gnubase::engine
 			{
 				const Json& send = sends[s];
 				channel.sends[s] = {send.value("destination", ObjectId{0}), send.value("on", false),
-					checkedNumber(
-						send.value("level", Json(0.0)), g_minChannelVolume, project.maxVolume, name + " send level"),
+					levelFromJson(send.value("level", Json(0.0)), project.maxVolume,
+						name + " send " + std::to_string(s + 1) + " level", warnings),
 					send.value("preFader", false)};
 				readSendPanning(channel.sends[s], send);
 			}
 			linkSendPannersLikeTheFile(channel.sends, sends.size());
-			readCueSends(item, channel, project.maxVolume, name);
+			readCueSends(item, channel, project.maxVolume, name, warnings);
 			// Files from before direct routing have the main output alone.
 			if (channel.format != ChannelFormat::None && item.contains("directRouting") &&
 				item.at("directRouting").is_object())
@@ -3954,8 +3991,8 @@ namespace gnubase::engine
 				slot.splitLeft = 0;
 				slot.splitRight = 0;
 			}
-			// Side-chain sources from channels that aren't there or can't carry audio, at levels out of range, or
-			// that would close a loop go (#74), like a send's destination.
+			// Side-chain sources from channels that aren't there or can't carry audio, or that would close a loop go
+			// (#74), like a send's destination.
 			std::vector<SideChainSource>& sources = slot.sideChain;
 			const ObjectId slotId = id;
 			sources.erase(std::remove_if(sources.begin(), sources.end(),
@@ -3964,10 +4001,12 @@ namespace gnubase::engine
 								  const auto found = project.channels.find(source.channel);
 								  return found == project.channels.end() ||
 									  found->second.format == ChannelFormat::None ||
-									  source.level < g_minChannelVolume || source.level > project.maxVolume ||
 									  routingLoops(project, source.channel, slotId);
 							  }),
 				sources.end());
+			for (SideChainSource& source : sources)
+				source.level = levelFromJson(
+					source.level, project.maxVolume, "slot " + std::to_string(id) + " side-chain level", warnings);
 		}
 		// A return plays another instrument's output only without an instrument of its own, and only one that is there
 		// and that its audio doesn't come back to (#73).
@@ -4003,10 +4042,12 @@ namespace gnubase::engine
 								  const auto found = project.channels.find(source.channel);
 								  return found == project.channels.end() ||
 									  found->second.format == ChannelFormat::None ||
-									  source.level < g_minChannelVolume || source.level > project.maxVolume ||
 									  routingLoops(project, source.channel, channelId);
 							  }),
 				sources.end());
+			for (SideChainSource& source : sources)
+				source.level = levelFromJson(
+					source.level, project.maxVolume, "channel " + std::to_string(id) + " side-chain level", warnings);
 		}
 		for (const Json& item : json.at("media"))
 		{
@@ -4129,6 +4170,7 @@ namespace gnubase::engine
 			event.rootKey = rootKeyFromName(item.value("rootKey", std::string())).value_or(-1);
 			event.independent = item.value("globalTranspose", std::string("follow")) == "independent";
 			event.transpose = std::clamp(item.value("transpose", 0), -24, 24); // nor from before #1555 a Transpose
+			event.group = item.value("group", ObjectId{0});                    // nor from before #2908 groups
 			if (const auto origin = item.find("quantizeOrigin"); origin != item.end()) // files from before #145
 				event.quantizeOrigin = EventQuantizeOrigin{
 					eventTimingFrom(origin->at("original"), event), eventTimingFrom(origin->at("quantized"), event)};
@@ -4157,6 +4199,7 @@ namespace gnubase::engine
 			part.color = eventColorFrom(item);
 			part.lane = std::max(0, item.value("lane", 0));
 			part.shared = item.value("shared", ObjectId{0});
+			part.group = item.value("group", ObjectId{0}); // files from before #2908 have no groups
 			return part;
 		};
 		for (const Json& item : json.value("audioParts", Json::array()))
@@ -4180,6 +4223,7 @@ namespace gnubase::engine
 			part.mute = item.value("mute", false);
 			part.lock = item.value("lock", false);
 			part.shared = item.value("shared", ObjectId{0});
+			part.group = item.value("group", ObjectId{0}); // files from before #2908 have no groups
 			part.color = eventColorFrom(item);
 			part.lane = std::max(0, item.value("lane", 0));
 			// Files from before #134 have neither.
@@ -4295,7 +4339,10 @@ namespace gnubase::engine
 		chordPadsFromJson(project, json.value("chordPads", Json::object())); // and before #174
 		for (const Json& item : json.value("automation", Json::array()))
 		{
-			AutomationLane lane = automationLaneFromJson(project, item);
+			std::optional<AutomationLane> read = automationLaneFromJson(project, item, warnings);
+			if (!read)
+				continue;
+			AutomationLane lane = std::move(*read);
 			// Step curves have steps with whole values, as automationPoint.add makes them; files from before #621 and
 			// other applications' may have ramps there.
 			if (hasStepCurve(project, lane))

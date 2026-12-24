@@ -13,11 +13,14 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
 
 - **Lifecycle:** init, activate and deactivate, start and stop processing, reset, destroy; `setProcessMode` sets the render extension's mode (offline for offline blocks, real time for real-time and prefetch blocks).
 - **Process:** audio buffers per port with their constant masks both ways, steady time, and CLAP's process status. The first transport segment is the block's `clap_event_transport`, each further one a transport event at its offset, before the events at that offset. Positions in beats are quarter notes. The seconds timeline (the song position in seconds) is claimed only while the cycle is off, since the loop's seconds would need the tempo map.
-- **Events, both ways:** notes (on, off, choke, end), the seven common note expressions (CLAP has no others, so GNUbase's MIDI expressions and plugins' own are dropped), parameter values and modulation with their note match and the parameter's cookie, gestures (outputs), MIDI 1.0, MIDI 2.0 and system exclusive messages, and the live and don't-record flags. Output transport events and events of other spaces are ignored.
+- **Events, both ways:** notes (on, off, choke, end), the seven common note expressions (CLAP has no others, so GNUbase's MIDI expressions and plugins' own are dropped) with their note match, their values kept in CLAP's ranges and values that are no finite numbers dropped (a volume of 0 stays 0, for silence, though CLAP's range starts just above it: the value is a gain, and no smallest gain is defined that could stand for silence), parameter values and modulation with their note match and the parameter's cookie, gestures (outputs), MIDI 1.0, MIDI 2.0 and system exclusive messages, and the live and don't-record flags. Output transport events and events of other spaces are ignored.
 - **MIDI 2.0 note-on attributes** (#1862): a `NoteOn` event with an orchestral articulation profile attribute goes as
   a `CLAP_EVENT_MIDI2` MIDI 2.0 note-on packet (its type in word 0's low byte, its 16-bit data in word 1's low 16 bits)
   when the plugin's note input port supports the MIDI 2.0 dialect; otherwise the attribute is dropped and the note goes
   as a CLAP note event.
+- **MIDI 2.0 per-note messages from a plugin** (#1516): a per-note pitch bend and the registered per-note controllers of
+  the table below come back as note expressions of their channel and key; other packets stay packets. The engine's
+  plugin slots don't take expressions from hosted plugins yet.
 - **Note dialects:** a note input port that takes CLAP notes gets them, whatever it prefers, since they carry note ids and
   every expression. For a port that takes only MIDI, `NoteConverter` (`src/pluginhost/noteconverter.h`, for every
   format's adapter) turns the port's notes, expressions and MIDI messages into the dialect the port prefers, else into
@@ -32,7 +35,7 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
   | brightness | dropped | CC 74 | per-note controller 74 |
   | volume, pan, vibrato, expression | dropped | dropped | per-note controllers 7, 10, 77 and 11 |
   | MIDI 1.0 messages | as they are | channel messages on the manager channel, poly pressure to its note | scaled up |
-  | MIDI 2.0 packets | scaled down | scaled down, then as above | as they are |
+  | MIDI 2.0 packets | scaled down; per-note ones dropped | scaled down, then as above; per-note ones as the expressions they are | as they are |
 
   Expressions that would change every note of a MIDI 1.0 channel are dropped. A note that starts on a channel and key
   that already sound ends that note first, and a note-off for a note that doesn't sound sends nothing. The first event

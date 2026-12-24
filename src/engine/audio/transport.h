@@ -11,6 +11,7 @@
 #include <array>
 #include <atomic>
 #include <cstdint>
+#include <limits>
 #include <vector>
 
 namespace gnubase::engine
@@ -167,6 +168,9 @@ namespace gnubase::engine
 		// Command thread: whether recording runs, not counting in, as sync() would take it over: also after a punch
 		// in that the audio thread made on its own since the last sync.
 		bool recordingNow() const;
+		// Command thread: whether recording runs, waits for where it starts or counts in, or playback will punch in on
+		// its own (willPunchIn), also between a cycle's punch out and the next punch in, as of the last block.
+		bool recordsOrWill() const;
 		// Command thread: where play(from) starts playback.
 		time::Samples startPosition(time::Samples from = -1) const;
 		time::Samples playStart(time::Samples from = -1) const; // the same without the pre-roll
@@ -214,7 +218,8 @@ namespace gnubase::engine
 		bool rolling() const { return (m_state.load(std::memory_order_acquire) & 1U) != 0; }
 
 		// Audio thread, or the command thread while no audio thread runs: applies the waiting requests.
-		void update() noexcept;
+		// In arranger mode with the plan that the next block plays along.
+		void update(const ArrangerPlan* plan = nullptr) noexcept;
 		// Command thread, while no audio thread runs because the device is lost (#2952): applies the waiting requests
 		// and ends recording, one that waits for where it starts, or a count-in, as an automatic punch out does: the
 		// command thread takes it over with sync(). Playback that goes on doesn't punch in on its own any more until
@@ -270,7 +275,9 @@ namespace gnubase::engine
 		void start(time::Samples from = -1, time::Samples stopAt = -1) noexcept;
 		void startRecording() noexcept;
 		void autoStop() noexcept;
-		void publish(bool changed) noexcept;
+		void publish(bool changed, const ArrangerPlan* plan = nullptr) noexcept;
+		// Whether this playback, which doesn't record, gets to the punch in position with punch in on, not held.
+		bool willPunchIn(const ArrangerPlan* plan) const noexcept;
 
 		// Command thread.
 		rt::SpscQueue<Request> m_requests;
@@ -319,8 +326,8 @@ namespace gnubase::engine
 		// Written by the audio thread: m_locate and m_position after each block. Each pair is read whole, so the cursor
 		// never mixes one locate's count with another's target, or one block's position with another's locate.
 		rt::SeqLockPair<uint64_t, time::Samples> m_applied;
-		// Written by the audio thread: how many requests it applied, whether it plays (1), records (2), counts in (4)
-		// and waits to record (8), changes(), and countInStart().
+		// Written by the audio thread: how many requests it applied, whether it plays (1), records (2), counts in
+		// (4), waits to record (8) and will punch in (16), changes(), and countInStart().
 		std::atomic<uint64_t> m_appliedRequests{0};
 		std::atomic<time::Samples> m_countInStart{-1};
 		std::atomic<uint8_t> m_state{0};
@@ -386,6 +393,8 @@ namespace gnubase::engine
 		time::Samples recordedAt(int64_t frame) const noexcept;
 		// Audio thread: the same, but g_punchedOut between a cycle's automatic punch out and the next punch in.
 		time::Samples recorderAt(int64_t frame) const noexcept;
+		// Audio thread: the device frame after the last one that the transport recorded, or the lowest value.
+		int64_t recordedEnd() const noexcept { return m_recordedEnd; }
 		// Audio thread: the cycle lap (TransportSegment::cycleLaps) and the playback pass that the device frame played
 		// in, with the locators the lap jumped between, or the current ones if the frame isn't kept.
 		PlayedLap lapAt(int64_t frame) const noexcept;
@@ -400,8 +409,9 @@ namespace gnubase::engine
 		std::vector<PlayedLap> m_laps;          // the same ring: the lap and pass of the frame
 		PlayedLap m_lap;                        // the current ones; lap continues the transport's count
 		Stops m_stops;
-		time::Samples m_played = -1; // the position after the last frame that played
-		bool m_playing = false;      // the last block played
-		int64_t m_end = 0;           // the device frame after the last one added
+		time::Samples m_played = -1;                                 // the position after the last frame that played
+		bool m_playing = false;                                      // the last block played
+		int64_t m_end = 0;                                           // the device frame after the last one added
+		int64_t m_recordedEnd = std::numeric_limits<int64_t>::min(); // recordedEnd()
 	};
 }

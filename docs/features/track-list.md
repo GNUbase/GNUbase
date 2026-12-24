@@ -22,7 +22,8 @@ the project (#491).
   instead, gliding over 5 ms like mute automation, so that switching between the two is seamless. A soloed-out or
   disabled MIDI track's notes and controllers are left out of the snapshot, as a muted part's are, so they don't reach
   its instrument. In the block in which it goes silent, its strip ends the notes and releases the pedals it holds on its
-  instrument or MIDI output port, as a mute does, and drops what still comes (`ChannelState::midiSilenced`); heard
+  instrument or MIDI output port, as a mute does, and drops what still comes (`ChannelState::midiSilenced`), and
+  so do the strips of its MIDI sends to ports and to other instrument tracks ([midi-effects.md](midi-effects.md)); heard
   again, the chase below sets the pedals to where its parts have them by then, or, if playback neither moved nor ran,
   the strip presses them again. A muted MIDI track's play into its strip, whose mute drops them, and so do the events of the MIDI
   input it monitors: the reference manual (p. 466) only says that mute silences a channel, and a muted audio track
