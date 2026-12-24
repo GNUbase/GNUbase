@@ -2006,9 +2006,14 @@ TEST_CASE("the mouse pointer shows what a press with the modifier keys held does
 	CHECK(pointer() == "objectSelection");
 	context.ProcessKeyUp(Rml::Input::KI_LMETA, 0);
 
+	// Ctrl and Alt, Slip Event Content's, over an event show where a drag moves its content (#2905).
+	moveTo(x == 200 ? 201 : 200, 60, Rml::Input::KM_CTRL | Rml::Input::KM_ALT);
+	CHECK(pointer() == "resize");
+
 	// The tool modifiers are the user's: with Split Event on Ctrl and Alt, Alt alone splits nothing, and the drag
 	// copies instead, Alt being the copy modifier's.
-	f.call("settings.set", {{"key", "ui.toolModifiers"}, {"value", {{"select.splitEvent", "ctrl+alt"}}}});
+	f.call("settings.set",
+		{{"key", "ui.toolModifiers"}, {"value", {{"select.splitEvent", "ctrl+alt"}, {"select.slipContent", ""}}}});
 	REQUIRE(f.waitUntil(
 		[&]
 		{
@@ -6321,8 +6326,7 @@ TEST_CASE("Events to Front and to Back restack the selected events, and the disp
 {
 	Fixture f;
 	// A second event over the last half of the first: from 2.25 to 2.75 seconds, in front as added last.
-	const auto second =
-		f.call("event.copy", {{"events", {f.event}}, {"delta", 12000}}).at("events")[0].get<uint64_t>();
+	const auto second = f.call("event.copy", {{"events", {f.event}}, {"delta", 12000}}).at("events")[0].get<uint64_t>();
 	const auto drawn = [&f](const char* lanes)
 	{
 		std::vector<std::pair<double, double>> spans;
@@ -6404,7 +6408,8 @@ TEST_CASE("grouped events are selected and edited together and show an icon (#29
 	{
 		f.click(700, 60);
 		f.click(225, 60, {"alt"});
-		REQUIRE(f.waitUntil([&f] { return f.parts().size() == 2 && f.audioEvents().size() == 2; }));
+		REQUIRE(f.waitUntil([&f] { return f.display.project().at("midiParts").size() == 2; }));
+		CHECK(f.audioEvents().size() == 2);
 		CHECK(f.parts()[1].at("group") == f.audioEvents()[1].at("group"));
 		f.call("history.undo");
 		REQUIRE(f.waitUntil([&f] { return f.display.project().at("midiParts").size() == 1; }));
@@ -6499,6 +6504,11 @@ TEST_CASE("Ctrl, Alt and a drag slips the content of the selected events under t
 		REQUIRE(f.waitUntil([&f] { return f.display.snap().on && f.display.snap().grid() == engine::GridType::Beat; }));
 		f.drag(225, 20, 155, 20, keys); // 0.7 seconds to the left, a beat
 		REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("offset") == 24000; }));
+		// A snap type without the grid leaves the distance as it is.
+		f.call("snap.set", {{"type", "events"}});
+		REQUIRE(f.waitUntil([&f] { return f.display.snap().type == engine::SnapType::Events; }));
+		f.drag(225, 20, 215, 20, keys);
+		REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("offset") == 28800; }));
 	}
 	SECTION("Escape cancels it, and a click only toggles the selection")
 	{
@@ -6547,8 +6557,7 @@ TEST_CASE("time-stretched audio events and parts show the waveform icon until th
 	Fixture f;
 	const auto mark = [&f](uint64_t id)
 	{ return f.document.QuerySelector(".part-mark.stretched[part=" + std::to_string(id) + "]"); };
-	const auto other =
-		f.call("event.copy", {{"events", {f.event}}, {"delta", 96000}}).at("events")[0].get<uint64_t>();
+	const auto other = f.call("event.copy", {{"events", {f.event}}, {"delta", 96000}}).at("events")[0].get<uint64_t>();
 	REQUIRE(f.waitUntil([&f] { return f.display.project().at("audioEvents").size() == 2; }));
 	CHECK(mark(f.event) == nullptr);
 	f.call("event.resize", {{"events", {f.event}}, {"edge", "end"}, {"delta", 12000}, {"mode", "timeStretch"}});

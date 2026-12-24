@@ -110,26 +110,28 @@ nothing if it fails.
 ## Groups
 
 Grouped audio events, audio parts and MIDI parts, on the same or different tracks, are edited as one (#2908, reference
-manual p. 274). They have the same `group` id, 0 for none, which `gnubase.json` keeps; `project.xml` has no place for it.
+manual p. 274). They have the same `group` id, 0 for none, which `gnubase.json` keeps; `project.xml` has no place for
+it.
 
 - **`event.group`** gives the events, and those they are grouped with already, a new group; `event.ungroup` dissolves
   the whole groups of the events it names. An audio event in an audio part has no group of its own, its part does.
 - **`wholeGroups`**: with it, `event.move`, `event.copy`, `event.duplicate`, `event.fillLoop`, `event.resize`,
-  `event.previewResize`, `event.split`, `event.set`, `event.remove` and `audioEvent.setFades` edit the other events of
-  their events' groups too, as the project window does; without it, only the events named. A locked one among them
-  refuses the edit. `event.move` and `event.copy` put the events they name onto `track`, or each onto its own of
-  `tracks`, while the others stay on their tracks. Fades are as long in seconds, as far as they fit.
-- **Copies** made together, by a copy, a duplicate or fill loop round or a paste, form a group of their own where several
-  come from one group; the copy of a single one is in none. A duplicated track's events don't join their originals'
-  groups. Another version of a track ([track-versions.md](track-versions.md)) keeps the groups of its events, and those
-  that play are edited together.
-- **Splitting**: where a position cuts several events of a group (`event.split`, `range.split`), the pieces after it form
-  a group of their own, so that either side can be edited alone; events it doesn't cut stay with the pieces before it.
-  Where it cuts one, both pieces stay in the group. The other range commands leave what they cut in its group.
+  `event.previewResize`, `event.slip`, `event.previewSlip`, `event.split`, `event.set`, `event.remove` and
+  `audioEvent.setFades` edit the other events of their events' groups too, as the project window does; without it, only
+  the events named. A locked one among them refuses the edit. `event.move` and `event.copy` put the events they name
+  onto `track`, or each onto its own of `tracks`, while the others stay on their tracks. Fades are as long in seconds,
+  as far as they fit.
+- **Copies** made together, by a copy, a duplicate or fill loop round or a paste, form a group of their own where
+  several come from one group; the copy of a single one is in none. A duplicated track's events don't join their
+  originals' groups. Another version of a track ([track-versions.md](track-versions.md)) keeps the groups of its
+  events, and those that play are edited together.
+- **Splitting**: where a position cuts several events of a group (`event.split`, `range.split`), the pieces after it
+  form a group of their own, so that either side can be edited alone; events it doesn't cut stay with the pieces before
+  it. Where it cuts one, both pieces stay in the group. The other range commands leave what they cut in its group.
 - **Gluing** keeps the first event's group. An audio part made of events takes the first one's, and Dissolve Part gives
   its events the part's.
-- **Group Editing** on a folder ([folder-tracks.md](folder-tracks.md)) overrides the groups of the events in it (p. 275):
-  they aren't edited with the others of their group, nor those with them.
+- **Group Editing** on a folder ([folder-tracks.md](folder-tracks.md)) overrides the groups of the events in it
+  (p. 275): they aren't edited with the others of their group, nor those with them.
 
 In the project window, Edit > Group (`edit.group`, Mod+G) and Edit > Ungroup (`edit.ungroup`, Mod+U), also in the
 context menu, group and ungroup the selected events. Selecting an event selects its group, Ctrl and a click takes the
@@ -279,10 +281,10 @@ while the mouse keeps the snap grid (p. 258).
   and in the display.
 - **Slipping the content** (pp. 273-274, #2905) by dragging with the tool modifier Slip Event Content
   (`select.slipContent`, Ctrl or Cmd and Alt by default) shows the content where the release leaves it through
-  `event.previewSlip`, as resizing does through `event.previewResize`, and is one `event.slip`, one undo step. With snap
-  on the distance is a whole number of grid steps, wherever the event starts. Slip Event Content Left and Right
-  (`edit.slipContentLeft`, `edit.slipContentRight`, no keys by default) slip the selected events' content by a step of
-  the nudge grid.
+  `event.previewSlip`, as resizing does through `event.previewResize`, and is one `event.slip`, one undo step. With
+  snap on and a snap type that has the grid, the distance is a whole number of grid steps, wherever the event starts.
+  Slip Event Content Left and Right (`edit.slipContentLeft`, `edit.slipContentRight`, no keys by default) slip the
+  selected events' content by a step of the nudge grid.
 - **An info tip during drags** (#799, pp. 69, 256, 265). While events are moved or copied (once the drag delay has
   passed and the mouse moved) and while an edge is dragged, a tip at the mouse (`.drag-info`, with the tooltip's
   look) shows the pressed event's new start, end and length, in the ruler's time format: rows `.start`, `.end` and

@@ -480,11 +480,10 @@ namespace gnubase::ui
 
 	void EventDisplay::edit(const std::string& command, Json parameters, bool selectResult)
 	{
-		// What the reference lists as group edits (#2908, manual p. 274) take the whole groups along, with the events on
-		// hidden tracks, which can't be selected.
-		static const std::set<std::string> groupEdits = {
-			"event.move", "event.copy", "event.duplicate", "event.fillLoop", "event.resize", "event.slip", "event.split",
-			"event.remove"};
+		// What the reference lists as group edits (#2908, manual p. 274) take the whole groups along, with the events
+		// on hidden tracks, which can't be selected.
+		static const std::set<std::string> groupEdits = {"event.move", "event.copy", "event.duplicate",
+			"event.fillLoop", "event.resize", "event.slip", "event.split", "event.remove"};
 		if (parameters.contains("events") &&
 			(groupEdits.count(command) != 0 ||
 				(command == "event.set" && (parameters.contains("mute") || parameters.contains("lock")))))
@@ -873,7 +872,7 @@ namespace gnubase::ui
 				std::map<uint64_t, std::vector<uint64_t>> byTrack;
 				for (size_t i = 0; i < from.size(); ++i)
 					byTrack[(*to)[i]] = events[i];
-				moveOnto({{"delta", 0}}, std::move(byTrack), false);
+				moveOnto({{"delta", 0}}, byTrack, false);
 			};
 		};
 		const std::map<std::string, std::function<void()>> actions = {
@@ -1147,8 +1146,8 @@ namespace gnubase::ui
 		if (action == "edit.group")
 			return m_selection.size() > 1;
 		if (action == "edit.ungroup")
-			return std::any_of(m_selection.begin(), m_selection.end(),
-				[this](uint64_t id) { return m_grouped.count(id) != 0; });
+			return std::any_of(
+				m_selection.begin(), m_selection.end(), [this](uint64_t id) { return m_grouped.count(id) != 0; });
 		const auto found = m_rangeActions.find(action);
 		return found == m_rangeActions.end() || (m_range && (!found->second || m_range->end > m_range->start));
 	}
@@ -1893,16 +1892,18 @@ namespace gnubase::ui
 		const double distance = std::abs(dx) * m_view.scale;
 		Json parameters = {{"events", m_selection}, {"wholeGroups", true}};
 		const int64_t sign = dx < 0.0 ? -1 : 1;
-		if (!m_snap.on)
+		const engine::SnapType type = m_snap.type;
+		if (!m_snap.on ||
+			(type != engine::SnapType::Grid && type != engine::SnapType::GridRelative &&
+				type != engine::SnapType::GridCursor && type != engine::SnapType::EventsGridCursor))
 		{
 			parameters["delta"] = sign * samples(distance);
 			return parameters;
 		}
 		const time::Position step = engine::gridStep(m_snap.grid(), snapGrid(), samples(m_resizeFrom));
 		const bool musical = step.base == time::TimeBase::Musical;
-		const int64_t by = musical
-			? m_time.tempo.toTicks(m_resizeFrom + distance) - m_time.tempo.toTicks(m_resizeFrom)
-			: samples(distance);
+		const int64_t by = musical ? m_time.tempo.toTicks(m_resizeFrom + distance) - m_time.tempo.toTicks(m_resizeFrom)
+								   : samples(distance);
 		parameters[musical ? "ticks" : "delta"] = sign * ((by + (step.value / 2)) / step.value) * step.value;
 		return parameters;
 	}
@@ -2152,10 +2153,10 @@ namespace gnubase::ui
 			if (std::binary_search(m_selection.begin(), m_selection.end(), shown.id))
 				byTrack[m_laneTracks[static_cast<size_t>(static_cast<int64_t>(shown.lane) + lanes)]].push_back(
 					shown.id);
-		moveOnto(std::move(shift), std::move(byTrack), copy);
+		moveOnto(std::move(shift), byTrack, copy);
 	}
 
-	void EventDisplay::moveOnto(Json shift, std::map<uint64_t, std::vector<uint64_t>> byTrack, bool copy)
+	void EventDisplay::moveOnto(Json shift, const std::map<uint64_t, std::vector<uint64_t>>& byTrack, bool copy)
 	{
 		const char* command = copy ? "event.copy" : "event.move";
 		if (byTrack.empty())

@@ -859,7 +859,8 @@ namespace gnubase::ui
 		// the preview of them that the display shows while the edge is dragged; the release, which sends them; and
 		// Escape, which cancels the drag if it is one of edges.
 		engine::Json resizeParameters(double dx, Drag drag) const;
-		// event.slip's for a drag of the content dx dp across: the distance snaps to whole grid steps.
+		// event.slip's for a drag of the content dx dp across: with a snap type that has the grid, the distance snaps
+		// to whole grid steps.
 		engine::Json slipParameters(double dx) const;
 		void previewResize(engine::Json parameters);
 		void askResizePreview();
@@ -877,7 +878,7 @@ namespace gnubase::ui
 		// Sends the move or copy of the selection: the shift's parameters (event.move's delta or ticks), lanes down.
 		void moveSelection(engine::Json shift, int lanes, bool copy, bool shared);
 		// Sends the move or copy of events onto other tracks, by the track each goes onto, in one undo step.
-		void moveOnto(engine::Json shift, std::map<uint64_t, std::vector<uint64_t>> byTrack, bool copy);
+		void moveOnto(engine::Json shift, const std::map<uint64_t, std::vector<uint64_t>>& byTrack, bool copy);
 		void doubleClick(Rml::Event& event);
 		void showSelection();
 		// Sends an event.* command for the selection; with selectResult, the events it returns become the selection.
@@ -890,8 +891,7 @@ namespace gnubase::ui
 		// Group Editing of folder tracks (#1579, reference manual p. 274): each track's outermost folder with Group
 		// Editing on, for the tracks that have one; the events and parts with those of their folder's other tracks
 		// that have the same start, end and lane, or on other tracks the others of their group (#2908); and a range's
-		// tracks with the other tracks of their folders, in the
-		// project's order.
+		// tracks with the other tracks of their folders, in the project's order.
 		std::map<uint64_t, uint64_t> editGroups() const;
 		std::vector<uint64_t> withEditGroups(std::vector<uint64_t> events) const;
 		std::vector<uint64_t> withEditGroupTracks(const std::vector<uint64_t>& tracks) const;
@@ -1357,8 +1357,8 @@ namespace gnubase::ui
 		std::vector<bool> m_laneLinear;                         // and whether its time base is linear
 		std::vector<Shown> m_events;
 		std::vector<std::pair<size_t, TimeSpan>> m_mutedPieces; // by lane: what shows of covered muted events
-		// By audio event: what its track's lane shows of it, where none in front covers it. A selected event shows there
-		// too, so that one behind another doesn't look like the one that plays (#2906).
+		// By audio event: what its track's lane shows of it, where none in front covers it. A selected event shows
+		// there too, so that one behind another doesn't look like the one that plays (#2906).
 		std::map<uint64_t, std::vector<TimeSpan>> m_pieces;
 		std::vector<uint64_t> m_selection;
 		int64_t m_sentSelectionStart = -1;
@@ -1378,7 +1378,7 @@ namespace gnubase::ui
 		std::set<uint64_t> m_locked;
 		std::set<uint64_t> m_shared;
 		std::set<uint64_t> m_stretched;
-		std::set<uint64_t> m_grouped;             // events whose group (#2908) has others
+		std::set<uint64_t> m_grouped;               // events whose group (#2908) has others
 		std::map<uint64_t, uint64_t> m_eventGroups; // the group of each event that has one, on hidden tracks too
 		std::map<uint64_t, AudioEventSpan> m_audioSpans;
 		// The recording in progress (recording.changed / recording.get), shown as events until recording.added or

@@ -2552,8 +2552,8 @@ namespace gnubase::engine
 		// Every track id from top to bottom, folders before the tracks they contain.
 		std::vector<ObjectId> trackOrder() const;
 
-		// Whether a folder around the track has Group Editing on, which overrides the groups (#2908) of the events in it
-		// (reference manual p. 275).
+		// Whether a folder around the track has Group Editing on, which overrides the groups (#2908) of the events in
+		// it (reference manual p. 275).
 		bool inEditGroup(ObjectId track) const;
 
 		// The tempo track's tempo events, in either tempo mode.
@@ -2948,8 +2948,8 @@ namespace gnubase::engine
 
 	inline bool operator==(const AudioPart& a, const AudioPart& b)
 	{
-		return std::tie(a.id, a.track, a.name, a.position, a.length, a.mute, a.lock, a.color, a.lane, a.shared,
-				   a.group) ==
+		return std::tie(
+				   a.id, a.track, a.name, a.position, a.length, a.mute, a.lock, a.color, a.lane, a.shared, a.group) ==
 			std::tie(b.id, b.track, b.name, b.position, b.length, b.mute, b.lock, b.color, b.lane, b.shared, b.group);
 	}
 

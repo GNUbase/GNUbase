@@ -1381,12 +1381,12 @@ TEST_CASE("the context menu's To Front lists the overlapping events there, and U
 	// From 1 to 3 and from 2 to 4 seconds, 100 to 300 and 200 to 400 dp: the second is in front.
 	const auto add = [&](int64_t position, const char* name)
 	{
-		const auto id = app.call("audioEvent.add",
-							   {{"track", track.at("id")}, {"clip", clip.at("id")}, {"position", position},
-								   {"length", 96000}})
-							.at("event")
-							.at("id")
-							.get<uint64_t>();
+		const auto id =
+			app.call("audioEvent.add",
+				   {{"track", track.at("id")}, {"clip", clip.at("id")}, {"position", position}, {"length", 96000}})
+				.at("event")
+				.at("id")
+				.get<uint64_t>();
 		app.call("event.set", {{"events", {id}}, {"name", name}});
 		return id;
 	};
@@ -1401,26 +1401,22 @@ TEST_CASE("the context menu's To Front lists the overlapping events there, and U
 	const Json lanes = element(app, "event-lanes.events").at("box");
 	const auto press = [&](int x, ui::MouseButton button)
 	{
-		app.ui().click(std::nullopt,
-			{"", 0, ui::Point{lanes.at("x").get<int>() + x, lanes.at("y").get<int>() + 20}}, button, 1, {});
+		app.ui().click(std::nullopt, {"", 0, ui::Point{lanes.at("x").get<int>() + x, lanes.at("y").get<int>() + 20}},
+			button, 1, {});
 		app.shell().step(std::chrono::milliseconds(0));
 	};
+	// Whether the event is in front of the other one: by its place in the stack, then its rank there.
 	const auto front = [&app](uint64_t event)
 	{
 		const Json project = app.call("project.get");
-		uint64_t highest = 0;
-		uint64_t found = 0;
+		std::pair<std::pair<uint64_t, int64_t>, uint64_t> highest;
 		for (const Json& each : project.at("audioEvents"))
 		{
 			const auto id = each.at("id").get<uint64_t>();
-			const uint64_t place = each.at("front") != 0 ? each.at("front").get<uint64_t>() : id;
-			if (place > highest)
-			{
-				highest = place;
-				found = id;
-			}
+			const auto place = each.at("front") != 0 ? each.at("front").get<uint64_t>() : id;
+			highest = std::max(highest, {{place, each.at("rank").get<int64_t>()}, id});
 		}
-		return found == event;
+		return highest.second == event;
 	};
 
 	// Only one event there: no submenu.
@@ -1432,8 +1428,9 @@ TEST_CASE("the context menu's To Front lists the overlapping events there, and U
 	press(250, ui::MouseButton::Right);
 	CHECK(display.selection() == std::vector<uint64_t>{chorus});
 	REQUIRE(visible(app, "#to-front-submenu"));
-	REQUIRE(count(app, "#to-front-submenu menuitem") == 2); // the one in front first
-	CHECK(element(app, "#to-front-submenu menuitem").at("text") == "Chorus");
+	const Json items = app.ui().dom(std::nullopt, "#to-front-submenu menuitem", 0).at("elements");
+	REQUIRE(items.size() == 2);
+	CHECK(items[0].at("text") == "Chorus"); // the one in front first
 	app.ui().move(std::nullopt, selector("#to-front-submenu"));
 	click(app, menuItem(app, "#to-front-submenu > menu", "Verse"));
 	REQUIRE(app.waitUntil([&] { return front(verse); }));

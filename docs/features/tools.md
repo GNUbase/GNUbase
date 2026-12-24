@@ -98,7 +98,8 @@ default. A modifier applies when exactly its keys are held. The display reads th
 | `range.selectFullVertical` | Alt+Shift | A range takes every track |
 | `range.audioSegmentEditing` | Ctrl+Shift | With the range tool, a click or drag encompasses whole audio segments, and dragging a range's start or end moves it to a segment's start or end |
 
-The reference's other modifiers belong to features that come later (slipping a selection range's content, time warp, trim, the info line).
+The reference's other modifiers belong to features that come later (slipping a selection range's content, time warp,
+trim, the info line).
 
 ## Toolbar and keys
 

@@ -22,13 +22,14 @@ namespace
 {
 	constexpr int64_t g_quarter = gnubase::time::g_ticksPerQuarter;
 
-	// An audio event from second 1 to 3 on one linear audio track, an audio part from second 2 to 3 on another one and a
-	// MIDI part from second 1 to 3 on a MIDI track.
+	// An audio event from second 1 to 3 on one linear audio track, an audio part from second 2 to 3 on another one and
+	// a MIDI part from second 1 to 3 on a MIDI track.
 	struct Fixture
 	{
 		Fixture()
 		{
-			const auto idOf = [](const Json& result, const char* kind) { return result.at(kind).at("id").get<int64_t>(); };
+			const auto idOf = [](const Json& result, const char* kind)
+			{ return result.at(kind).at("id").get<int64_t>(); };
 			for (int64_t& track : audioTracks)
 				track = idOf(call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}), "track");
 			midiTrack = idOf(call("track.add", {{"type", "midi"}}), "track");
@@ -131,7 +132,7 @@ TEST_CASE("event.group groups events and parts of several tracks, saved and undo
 	const gnubase::test::TempDir dir;
 	const std::string path = (dir.path() / "groups.dawproject").u8string();
 	f.call("project.save", {{"path", path}, {"embedMedia", false}});
-	f.call("project.open", {{"path", path}});
+	f.call("project.load", {{"path", path}});
 	for (const int64_t id : f.all)
 		CHECK(f.groupOf(id) == f.groupOf(other));
 
@@ -177,8 +178,8 @@ TEST_CASE("with wholeGroups, edits of one event reach its group, in one undo ste
 		CHECK(f.span(f.event) == Span{1.0, 2.5});
 		CHECK(f.span(f.audioPart) == Span{2.0, 2.5});
 		CHECK(f.span(f.midiPart) == Span{1.0, 2.5});
-		const Json preview = f.call("event.previewResize",
-			{{"events", {f.event}}, {"edge", "end"}, {"delta", 24000}, {"wholeGroups", true}});
+		const Json preview = f.call(
+			"event.previewResize", {{"events", {f.event}}, {"edge", "end"}, {"delta", 24000}, {"wholeGroups", true}});
 		CHECK(preview.at("midiParts").size() == 1);
 		CHECK(preview.at("audioParts").size() == 1);
 	}
@@ -270,10 +271,10 @@ TEST_CASE("copies of a group form a group of their own", "[unit]")
 
 	ownGroup(f.edit("event.copy", {{"delta", 480000}}).at("events"));
 	// Each onto its own track.
-	const Json moved = f.call("event.copy",
-							 {{"events", f.all}, {"tracks", {f.audioTracks[1], f.audioTracks[0], f.midiTrack}},
-								 {"delta", 960000}})
-						   .at("events");
+	const Json moved =
+		f.call("event.copy",
+			 {{"events", f.all}, {"tracks", {f.audioTracks[1], f.audioTracks[0], f.midiTrack}}, {"delta", 960000}})
+			.at("events");
 	ownGroup(moved);
 	CHECK(f.info(moved.at(0).get<int64_t>()).at("track") == f.audioTracks[1]);
 	CHECK(f.info(moved.at(1).get<int64_t>()).at("track") == f.audioTracks[0]);
@@ -283,7 +284,7 @@ TEST_CASE("copies of a group form a group of their own", "[unit]")
 	REQUIRE(twice.size() == 6);
 	ownGroup(Json(std::vector<Json>(twice.begin(), twice.begin() + 3)));
 	ownGroup(Json(std::vector<Json>(twice.begin() + 3, twice.end())));
-	ownGroup(f.edit("event.fillLoop", {{"start", 1440000}, {"end", 1536000}}).at("events"));
+	ownGroup(f.edit("event.fillLoop", {{"start", 1488000}, {"end", 1584000}}).at("events"));
 
 	// Cut, copied and pasted.
 	f.call("range.copy", {{"events", f.all}});

@@ -51,7 +51,8 @@ own, and works the same on takes and overlapping events put on lanes by hand (`e
 The acceptance test records nothing: it puts two takes of a ramp file on lanes 0 and 1, comps lane 0 from 300 to
 600 samples, renders through the dummy device and finds every sample of the first take in the range and of the
 second around it; undo brings back the second take everywhere, redo the comp (`tests/comping_tests.cpp`, which also
-checks `event.toFront` and `event.toBack` on audio and MIDI takes, splits, the project file and undo, the stack order of takes copied,
+checks `event.toFront` and `event.toBack` on audio and MIDI takes, splits, the project file and undo, the stack order of
+takes copied,
 pasted or brought to the front together, `lane` on the commands that add events and parts, and that a muted take in
 front silences the take behind it only with `editing.treatMutedAudioLikeDeleted` off, also where the take behind
 crossfades into it). It also renders the overlap of a split's pieces before and after a second split, after undo, redo

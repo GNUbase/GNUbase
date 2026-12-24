@@ -700,8 +700,8 @@ namespace gnubase::engine
 		// end. An audio event keeps its section of its clip, whose stretch changes (applyStretches), within the
 		// real-time stretcher's range.
 
-		// Slip Event Content (#2905, reference manual p. 273): the content moves by shift under the event's borders. How
-		// far that is from the event's start in the other unit; backwards, as far as forwards.
+		// Slip Event Content (#2905, reference manual p. 273): the content moves by shift under the event's borders.
+		// How far that is from the event's start in the other unit; backwards, as far as forwards.
 		int64_t shiftIn(const Project& project, const time::Position& from, const Shift& shift, bool musical)
 		{
 			if (shift.ticks == musical)
@@ -1311,8 +1311,8 @@ namespace gnubase::engine
 		// copy would lie on the one before.
 		constexpr const char* g_tooShort = "the events are too short to repeat";
 
-		// Where event.move and event.copy put the events they name: all onto track, or each onto its own of tracks. Those
-		// wholeGroups adds stay on their tracks.
+		// Where event.move and event.copy put the events they name: all onto track, or each onto its own of tracks.
+		// Those wholeGroups adds stay on their tracks.
 		std::map<ObjectId, ObjectId> targetTracks(const Json& parameters)
 		{
 			std::map<ObjectId, ObjectId> targets;
@@ -2144,8 +2144,7 @@ namespace gnubase::engine
 					{"start", start}, {"end", samples(project, end)}, {"length", samples(project, end) - start},
 					{"startTicks", ticks(project, item.position())}, {"endTicks", ticks(project, end)},
 					{"mute", item.mute()}, {"lock", item.locked()}, {"lane", item.lane()}, {"shared", shared},
-					{"group", item.group()},
-					{"invertPhase", item.audio != nullptr && item.audio->invertPhase},
+					{"group", item.group()}, {"invertPhase", item.audio != nullptr && item.audio->invertPhase},
 					{"color", item.color().empty() ? Json() : Json(item.color())}};
 				result.push_back(std::move(info));
 			}
@@ -4740,8 +4739,7 @@ namespace gnubase::engine
 				schema({{"audioEvents", objects}, {"audioParts", objects}, {"midiParts", objects}},
 					{"audioEvents", "audioParts", "midiParts"}),
 				true},
-			{},
-			[](Project& project, CommandContext& context) { return preview(project, context, resizeEvents); });
+			{}, [](Project& project, CommandContext& context) { return preview(project, context, resizeEvents); });
 
 		Json slipParameters = shift;
 		slipParameters["events"] = events();
@@ -4752,7 +4750,8 @@ namespace gnubase::engine
 				"samples or by ticks, later (above 0) or earlier, while they start and end where they do. An audio "
 				"event's content stops where its clip starts or ends, so one that plays its whole clip doesn't change; "
 				"an audio part's events move, none before the project start; a MIDI part's notes, controllers and note "
-				"expression move, hidden while they lie before its start (event.resize), and a pattern event's pattern. "
+				"expression move, hidden while they lie before its start (event.resize), and a pattern event's "
+				"pattern. "
 				"An audio part or MIDI part leaves its shared copies. Locked events don't change." +
 					wholeGroups + " Returns the events.",
 				schema(slipParameters, {"events"}), eventsResult(), false},
@@ -4822,10 +4821,10 @@ namespace gnubase::engine
 				"the phase of the audio events among them, or gives them their phase back (reference manual pp. "
 				"276-277); parts and MIDI parts have no phase of their own and stay as they are." +
 					wholeGroups + " Returns the events.",
-				schema({{"events", events()}, {"mute", boolean()}, {"lock", boolean()}, {"name", {{"type", "string"}}},
-						   {"color", {{"type", {"string", "null"}}}}, {"invertPhase", boolean()},
-						   {"lane", {{"type", "integer"}, {"minimum", 0}, {"maximum", 1000}}},
-						   {"wholeGroups", boolean()}},
+				schema(
+					{{"events", events()}, {"mute", boolean()}, {"lock", boolean()}, {"name", {{"type", "string"}}},
+						{"color", {{"type", {"string", "null"}}}}, {"invertPhase", boolean()},
+						{"lane", {{"type", "integer"}, {"minimum", 0}, {"maximum", 1000}}}, {"wholeGroups", boolean()}},
 					{"events"}),
 				eventsResult(), false},
 			"Change events", setEvents);
@@ -4878,8 +4877,7 @@ namespace gnubase::engine
 			"Comp", comp);
 
 		addEdit(engine,
-			{"event.remove", 1,
-				"Removes audio events and MIDI parts. Locked ones can't be removed." + wholeGroups,
+			{"event.remove", 1, "Removes audio events and MIDI parts. Locked ones can't be removed." + wholeGroups,
 				schema({{"events", events()}, {"wholeGroups", boolean()}}, {"events"}), {{"type", "object"}}, false},
 			"Delete", removeEvents);
 

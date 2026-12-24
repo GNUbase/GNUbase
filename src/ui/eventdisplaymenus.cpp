@@ -660,8 +660,7 @@ namespace gnubase::ui
 
 	void EventDisplay::showToFrontMenu(double x, double y)
 	{
-		Rml::Element* submenu =
-			m_contextMenu != nullptr ? m_contextMenu->QuerySelector("#to-front-submenu") : nullptr;
+		Rml::Element* submenu = m_contextMenu != nullptr ? m_contextMenu->QuerySelector("#to-front-submenu") : nullptr;
 		Rml::Element* menu = submenu != nullptr ? submenu->QuerySelector("menu") : nullptr;
 		if (menu == nullptr)
 			return;
@@ -680,8 +679,14 @@ namespace gnubase::ui
 		if (found.size() < 2)
 			return;
 		for (const Shown* shown : found)
-			menu->AppendChild(menuElement(*menu, "menuitem", "to-front-event", std::to_string(shown->id),
-				shown->name.empty() ? m_strings.text("eventDisplay.unnamedEvent") : shown->name));
+		{
+			const bool named = !shown->name.empty();
+			Rml::ElementPtr item = menuElement(*menu, "menuitem", "to-front-event", std::to_string(shown->id),
+				named ? shown->name : m_strings.text("eventDisplay.unnamedEvent"));
+			if (named)
+				item->SetAttribute("data-i18n-user", "");
+			menu->AppendChild(std::move(item));
+		}
 	}
 
 	namespace

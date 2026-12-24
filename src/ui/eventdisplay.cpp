@@ -840,7 +840,8 @@ namespace gnubase::ui
 				m_tracks[lanes[track]].events.push_back(span);
 				m_trackNames[lanes[track]].names.push_back({start, end - start, nameOf(event), id, mute});
 			}
-			m_events.push_back({id, lanes[track], start, end, mute, std::nullopt, !wholeSpan, !wholeSpan, {}, nameOf(event)});
+			m_events.push_back(
+				{id, lanes[track], start, end, mute, std::nullopt, !wholeSpan, !wholeSpan, {}, nameOf(event)});
 			if (const std::optional<size_t> taken = takeLane(event))
 			{
 				m_tracks[*taken].events.push_back(span);
@@ -1520,8 +1521,8 @@ namespace gnubase::ui
 			std::string marks;
 			for (const auto& [ids, kind, icon] : {std::tuple{&m_stretched, "stretched", "part-stretched"},
 					 std::tuple{&m_independent, "independent", "part-independent"},
-					 std::tuple{&m_grouped, "grouped", "part-grouped"},
-					 std::tuple{&m_locked, "locked", "general-lock"}, std::tuple{&m_shared, "shared", "general-link"}})
+					 std::tuple{&m_grouped, "grouped", "part-grouped"}, std::tuple{&m_locked, "locked", "general-lock"},
+					 std::tuple{&m_shared, "shared", "general-link"}})
 				if (ids->count(shown.id) != 0)
 					marks += std::string(R"(<div class="part-mark )") + kind + R"(" part=")" +
 						std::to_string(shown.id) + R"("><svg class="icon" src="../icons/)" + icon + R"(.svg"/></div>)";

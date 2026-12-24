@@ -134,11 +134,11 @@ TEST_CASE("event.slip moves the section of its clip that an audio event plays, w
 	f.call("event.set", {{"events", {event}}, {"lock", true}});
 	CHECK_THAT(f.fails("event.slip", {{"events", {event}}, {"delta", 100}}), ContainsSubstring("is locked"));
 	const Json clip = f.audio(low).at("clip");
-	const auto whole = f.call("audioEvent.add",
-							{{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 240000}})
-						   .at("event")
-						   .at("id")
-						   .get<int64_t>();
+	const auto whole =
+		f.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 240000}})
+			.at("event")
+			.at("id")
+			.get<int64_t>();
 	const Json unmoved = f.audio(whole);
 	f.slip(whole, "delta", 4800);
 	f.slip(whole, "delta", -4800);
@@ -179,18 +179,18 @@ TEST_CASE("event.slip moves a MIDI part's notes, controllers and expression, hid
 {
 	Fixture f;
 	const int64_t track = f.track("midi", "musical");
-	const auto part =
-		f.call("midiPart.add", {{"track", track}, {"position", 4 * g_quarter}, {"length", 4 * g_quarter}})
-			.at("part")
-			.at("id")
-			.get<int64_t>();
+	const auto part = f.call("midiPart.add", {{"track", track}, {"position", 4 * g_quarter}, {"length", 4 * g_quarter}})
+						  .at("part")
+						  .at("id")
+						  .get<int64_t>();
 	Json notes = Json::array();
 	for (int64_t i = 0; i < 4; ++i)
 		notes.push_back({{"position", i * g_quarter}, {"length", g_quarter}, {"pitch", 60 + i}, {"velocity", 1.0}});
+	notes[1]["expressions"] = Json::array({{{"type", "volume"}, {"position", 100}, {"value", 0.5}}});
 	f.call("note.add", {{"part", part}, {"notes", notes}});
 	f.call("controller.add",
 		{{"part", part},
-			{"controllers", {{{"position", g_quarter}, {"type", "controlChange"}, {"number", 1}, {"value", 0.5}}}}});
+			{"controllers", {{{"position", g_quarter}, {"type", "controller"}, {"number", 1}, {"value", 0.5}}}}});
 	const Json before = f.midi(part);
 
 	// A quarter later: the last note moves out of the part, which doesn't cut it.
