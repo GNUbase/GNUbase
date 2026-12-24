@@ -551,6 +551,32 @@ TEST_CASE("controller input goes into the MIDI part when the record destination 
 	CHECK_FALSE(controllerLane(client, setup.track, 1).is_object());
 }
 
+TEST_CASE("controller input goes into the MIDI part while Suspend Write has others (p. 1184)", "[integration]")
+{
+	const bool duringTake = GENERATE(false, true);
+	INFO("suspended during the take: " << duringTake);
+	Setup setup(true);
+	Client& client = setup.client;
+	run(client, "ccAutomation.set", {{"recordDestinationOnConflict", "automationTrack"}});
+	const Json suspend = {{"suspendWrite", {"others"}}};
+	if (!duringTake)
+		run(client, "automation.set", suspend);
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 500}});
+	if (duringTake)
+		run(client, "automation.set", suspend);
+	setup.inject({message(1000, {0xB0, 1, 100})});
+	run(client, "audio.render", {{"frames", 4000}});
+	run(client, "automation.writeInput");
+	setup.stopAndWait();
+
+	const std::vector<Json> parts = setup.parts();
+	REQUIRE(parts.size() == 1);
+	REQUIRE(parts[0].at("controllers").size() == 1);
+	CHECK(parts[0].at("controllers")[0].at("number") == 1);
+	CHECK_FALSE(controllerLane(client, setup.track, 1).is_object());
+}
+
 TEST_CASE("an individual controller setting picks the destination for its controller only", "[integration]")
 {
 	Setup setup(true);

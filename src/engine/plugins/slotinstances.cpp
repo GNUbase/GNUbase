@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/plugins/slotinstances.h"
+#include "engine/audio/externaleffects.h"
 
 #include "engine/plugins/hostmanager.h"
 #include "engine/processors/builtinplugin.h"
@@ -61,6 +62,11 @@ namespace gnubase::engine::plugins
 			return processors::BuiltinFactory(channels).create(plugin, host);
 		}
 
+		bool sameSetup(const ExternalEffectSetup* one, const ExternalEffectSetup* other)
+		{
+			return one == other || (one != nullptr && other != nullptr && *one == *other);
+		}
+
 		plugin::WindowApi editorWindowApi()
 		{
 #ifdef _WIN32
@@ -87,15 +93,19 @@ namespace gnubase::engine::plugins
 		// a plugin host process (#73, #282).
 		Made make(const SlotInstances::Factory& factory, const SlotInstances::RemoteFactory& remote, plugin::Host& host,
 			const RenderSlot& wanted, uint32_t channels, double sampleRate, uint32_t maxFrames,
-			plugin::ProcessMode mode, rt::MpmcQueue<ParameterChange>* changes)
+			plugin::ProcessMode mode, rt::MpmcQueue<ParameterChange>* changes, const ExternalEffectSetup* external)
 		{
-			std::unique_ptr<plugin::Plugin> plugin =
-				factory ? factory(wanted.plugin, channels, host) : makeBuiltin(wanted.plugin, channels, host);
+			std::unique_ptr<plugin::Plugin> plugin;
+			const std::optional<std::string> effect = externalEffectName(wanted.plugin);
+			if (effect && external != nullptr)
+				plugin = std::make_unique<ExternalEffect>(*effect, *external, channels);
+			else if (!effect)
+				plugin = factory ? factory(wanted.plugin, channels, host) : makeBuiltin(wanted.plugin, channels, host);
 			// The remote factory (HostManager::loadHere) creates the plugin already initialized; initializing it
 			// again would make a second instance in the host process and orphan the first, whose listener then
 			// points at a proxy that is freed once the slot goes (#73). Built-in ids stay local, so an audio slot
 			// that names a built-in MIDI effect stays unavailable instead of being sent to a host process.
-			const bool fromRemote = !plugin && !factory && remote && wanted.plugin.rfind("builtin:", 0) != 0;
+			const bool fromRemote = !plugin && !effect && !factory && remote && wanted.plugin.rfind("builtin:", 0) != 0;
 			if (fromRemote)
 				plugin = remote(wanted.plugin, host);
 			if (!plugin)
@@ -110,9 +120,13 @@ namespace gnubase::engine::plugins
 				logging::warning("Plugin slot {}: {} doesn't take its saved state", wanted.id, wanted.plugin);
 			processor->setParameters(setParameters(wanted));
 			processor->setBypass(wanted.bypass);
+			processor->setOutputs(wanted.outputs);
 			processor->setProcessMode(mode); // which activate passes on to the plugin
 			if (!wanted.active)
+			{
+				processor->flushParameters();
 				return {std::move(processor), "inactive"};
+			}
 			const bool active = sampleRate > 0.0 && processor->activate(sampleRate, maxFrames);
 			return {std::move(processor), active ? "active" : "failed"};
 		}
@@ -171,12 +185,14 @@ namespace gnubase::engine::plugins
 		uint32_t channels = 2;
 		bool instrument = false; // an instrument track's instrument (#73), not an insert effect
 		std::shared_ptr<const std::vector<uint8_t>> state; // what it was made with
+		std::shared_ptr<const ExternalEffectSetup> external;
 		std::shared_ptr<std::atomic<bool>> restart = std::make_shared<std::atomic<bool>>(false);
 		std::shared_ptr<EngineHost> host; // the plugin's, outlives it
 		std::atomic<uint32_t> rescans{0}; // HostParams::Rescan flags not yet posted to the document
 		// Preset and state loads whose job hasn't released its hold yet: their rescans wait, as the finish command
 		// brings the loaded parameters into the document.
 		std::atomic<uint32_t> pendingLoads{0};
+		std::atomic<bool> flushing{false}; // a job that flushes the inactive plugin's parameters waits (postFlush)
 
 		// Set by jobs, read by the command thread.
 		mutable std::mutex mutex;
@@ -272,6 +288,7 @@ namespace gnubase::engine::plugins
 					break;
 				case Action::Deactivate:
 					current->deactivate();
+					current->flushParameters();
 					set({current, "inactive"});
 					break;
 				case Action::Reactivate:
@@ -293,6 +310,19 @@ namespace gnubase::engine::plugins
 			}
 		}
 	};
+
+	void SlotInstances::postFlush(Shared& shared, const std::shared_ptr<Instance>& instance)
+	{
+		if (instance->flushing.exchange(true, std::memory_order_acq_rel))
+			return; // the job that waits does it
+		static_cast<void>(shared.jobs.run(
+			[instance]
+			{
+				instance->flushing.store(false, std::memory_order_release);
+				if (const std::shared_ptr<PluginSlot> processor = instance->currentProcessor())
+					processor->flushParameters();
+			}));
+	}
 
 	// What a slot's plugin asks of the engine. A restart takes the plugin out of the graph, deactivates it and
 	// activates it again. A parameter rescan re-reads the slot's parameters on the plugin's main thread and posts them
@@ -345,7 +375,14 @@ namespace gnubase::engine::plugins
 			instance->rescans.fetch_or(what, std::memory_order_release);
 			m_shared->changed();
 		}
-		void requestParamFlush() override {}
+		void requestParamFlush() override
+		{
+			// An active plugin reports its changes with its next block. While a plugin is inactive, it asks on its main
+			// thread, e.g. for a knob turned in its editor.
+			const std::shared_ptr<Instance> instance = m_instance.lock();
+			if (instance && !rt::isRealtimeContext() && !m_shared->closing)
+				postFlush(*m_shared, instance);
+		}
 
 		// HostGui: the plugin's editor asks its host to resize, show, hide or close its window. The engine records the
 		// change and announces it as an editor event; the host process's frame window (or the UI) follows the events.
@@ -516,7 +553,7 @@ namespace gnubase::engine::plugins
 		const uint32_t maxFrames = m_maxFrames;
 		post(
 			[shared, instance, slot = std::make_shared<const RenderSlot>(*wanted.slot), channels = wanted.channels,
-				sampleRate, maxFrames]
+				external = wanted.external, sampleRate, maxFrames]
 			{
 				if (shared->closing)
 					return;
@@ -524,7 +561,7 @@ namespace gnubase::engine::plugins
 				{
 					const auto [factory, remote] = shared->factories();
 					instance->set(make(factory, remote, *instance->host, *slot, channels, sampleRate, maxFrames,
-						shared->mode.load(), shared->changes));
+						shared->mode.load(), shared->changes, external.get()));
 					instance->readNoteNames();
 				}
 				catch (const std::exception& error)
@@ -551,10 +588,11 @@ namespace gnubase::engine::plugins
 				continue; // retire comes first
 			if (instance &&
 				(instance->plugin != slot.plugin || instance->channels != want.channels ||
-					instance->instrument != want.instrument || instance->state != slot.state))
+					instance->instrument != want.instrument || instance->state != slot.state ||
+					!sameSetup(instance->external.get(), want.external.get())))
 			{
-				// Another plugin, the channel's format changed or another state, e.g. from another file: a new
-				// instance.
+				// Another plugin, the channel's format changed, another state, e.g. from another file, or an external
+				// effect that is connected in another way: a new instance.
 				if (instance->clearEditor())
 					recordClosed(m_closedEditors, slot.id);
 				instance->action = Action::Destroy;
@@ -570,6 +608,7 @@ namespace gnubase::engine::plugins
 				instance->channels = want.channels;
 				instance->instrument = want.instrument;
 				instance->state = slot.state;
+				instance->external = want.external;
 				instance->host = std::make_shared<EngineHost>(m_shared, instance->restart, instance);
 				instance->triedRate = sampleRate;
 				instance->triedFrames = maxFrames;
@@ -586,9 +625,13 @@ namespace gnubase::engine::plugins
 			}
 			if (status == "loading" || !processor)
 				continue; // a job is on it, or there is no plugin
-			processor->setParameters(setParameters(slot));
+			const bool valuesChanged = processor->setParameters(setParameters(slot));
 			processor->setBypass(slot.bypass);
-			const bool restart = instance->restart->exchange(false);
+			if (valuesChanged && status == "inactive")
+				postFlush(*m_shared, instance); // no block takes the values to the plugin
+			// Other output ports: the plugin switches them only while inactive.
+			const bool outputs = processor->setOutputs(slot.outputs);
+			const bool restart = instance->restart->exchange(false) || outputs;
 			const bool ready = status == "active" && processor->activeFor(sampleRate, maxFrames) && !restart;
 			if (slot.active && ready)
 			{
@@ -674,6 +717,14 @@ namespace gnubase::engine::plugins
 			return {};
 		const std::scoped_lock lock(found->second->mutex);
 		return found->second->processor ? found->second->processor->parameters() : std::vector<PluginParameter>{};
+	}
+
+	std::vector<plugin::AudioPortInfo> SlotInstances::outputPorts(uint64_t slot) const
+	{
+		const auto found = m_instances.find(slot);
+		const std::shared_ptr<PluginSlot> processor =
+			found != m_instances.end() ? found->second->currentProcessor() : nullptr;
+		return processor ? processor->outputPorts() : std::vector<plugin::AudioPortInfo>{};
 	}
 
 	std::vector<plugin::RemoteControlsPage> SlotInstances::remoteControls(uint64_t slot) const

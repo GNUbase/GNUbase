@@ -116,7 +116,9 @@ namespace gnubase::engine::graph
 			const int channelNode = firstChannel + static_cast<int>(i);
 			entry[i] = channelNode;
 			outputNode[i] = channelNode;
-			if (channel.slots.empty())
+			// An instrument whose further outputs play on returns has a source node too: their path branches off
+			// after the instrument, before the latency of the channel's own strip.
+			if (channel.slots.empty() && (!channel.instrumentSlot || channel.instrumentSlot->outputs.empty()))
 				continue;
 			const auto addSlot = [&](const RenderSlot& slot, int& previous, bool& splitBefore, bool postFader)
 			{
@@ -152,6 +154,11 @@ namespace gnubase::engine::graph
 			if (post)
 				outputNode[i] = postSplitBefore ? -1 : postPrevious;
 		}
+		// A return that plays a further output of an instrument reads it from the instrument's processor, which it
+		// follows by an event connection, as a pre-fader send follows its channel.
+		for (size_t i = 0; i < snapshot.channels.size(); ++i)
+			if (const int instrument = snapshot.channels[i].outputOf; instrument >= 0)
+				graph.events.push_back({entry[static_cast<size_t>(instrument)], entry[i]});
 		// Routes a node's audio to the first side-chain input of a plugin on a channel (#74): one in a slot, or the
 		// instrument the channel's first node runs. One that doesn't run, as on a frozen track, takes none.
 		const auto toSideChain = [&](int from, ObjectId plugin, int channel)

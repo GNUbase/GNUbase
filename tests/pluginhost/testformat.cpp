@@ -67,6 +67,11 @@ namespace gnubase::testformat
 			bool remoteControls = true;              // RemoteControls extension
 			bool customRemotePage = false;           // RemoteControls: remotePage instead of the first 8 parameters
 			std::array<uint32_t, 8> remotePage{};    // the page's parameter ids, 0 for an unused control
+			// Two further outputs, "Bass" (stereo) and "Click" (mono), which play the main one's signal at a half and
+			// at minus a quarter while they are active, and are inactive until the host activates them.
+			bool moreOutputs = false;
+			// The outputs it flags as main ones, which are active from the start.
+			std::array<bool, 3> mainOutputs{true, false, false};
 		};
 
 		// test:stall's parameters.
@@ -221,6 +226,95 @@ namespace gnubase::testformat
 		std::unique_ptr<testplugins::TestPlugin> createTextStall(testplugins::Host& /*host*/)
 		{
 			return std::make_unique<TextStall>();
+		}
+
+		// test:touch, only in this format (testformat.h).
+		constexpr uint32_t g_touchId = 1;
+		constexpr uint32_t g_touchValueId = 2;
+		constexpr uint32_t g_touchStallId = 3;
+
+		class Touch final : public testplugins::TestPlugin
+		{
+		public:
+			explicit Touch(testplugins::Host& host) : TestPlugin(params()), m_host(host) {}
+
+			bool valueToText(uint32_t id, double value, char* text, size_t size) const override
+			{
+				if (id != g_touchValueId)
+					return TestPlugin::valueToText(id, value, text, size);
+				std::snprintf(text, size, "Text %d", m_texts.fetch_add(1));
+				return true;
+			}
+
+			void process(const testplugins::ProcessBlock& block) override
+			{
+				TestPlugin::process(block);
+				if (block.outEvents != nullptr)
+					turnKnob(*block.outEvents);
+			}
+
+			// The output events of a Touch that changed, in a block or a flush.
+			void turnKnob(testplugins::EventOutput& out)
+			{
+				const int touch = m_touch.exchange(0);
+				if (touch == 0)
+					return;
+				testplugins::Event event;
+				event.paramId = g_touchValueId;
+				if (touch == 2)
+				{
+					event.type = testplugins::EventType::GestureEnd;
+					out.push(event);
+					return;
+				}
+				setParam(g_touchValueId, 0.5);
+				event.type = testplugins::EventType::GestureBegin;
+				out.push(event);
+				event.type = testplugins::EventType::ParamValue;
+				event.value = 0.5;
+				out.push(event);
+			}
+
+		protected:
+			void paramChanged(uint32_t id, double value) override
+			{
+				if (id == g_touchStallId)
+					std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(value));
+				if (id != g_touchId)
+					return;
+				m_touch = value >= 0.5 ? 1 : 2;
+				m_host.requestParamFlush();
+			}
+
+		private:
+			static std::vector<testplugins::ParamInfo> params()
+			{
+				std::vector<testplugins::ParamInfo> list(3);
+				list[0].id = g_touchId;
+				list[0].name = "Touch";
+				list[1].id = g_touchValueId;
+				list[1].name = "Value";
+				list[2].id = g_touchStallId;
+				list[2].name = "Stall";
+				list[2].maxValue = 10000.0;
+				return list;
+			}
+
+			testplugins::Host& m_host;
+			std::atomic<int> m_touch{0}; // 1: Touch went on, 2: off
+			mutable std::atomic<int> m_texts{0};
+		};
+
+		const testplugins::Descriptor& touchDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{
+				"org.gnubase.test.touch", "GNUbase Test Touch", "Turns a knob of its own on demand", false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createTouch(testplugins::Host& host)
+		{
+			return std::make_unique<Touch>(host);
 		}
 
 		// test:rescan's parameters.
@@ -520,6 +614,37 @@ namespace gnubase::testformat
 			return std::make_unique<LatencyInstrument>(host, 128.0);
 		}
 
+		// test:multioutput: the latency instrument with two further outputs (Entry::moreOutputs).
+		const testplugins::Descriptor& multiOutputDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.multioutput", "GNUbase Test Multi Output",
+				"Plays a steady tone on its active outputs while a note is held", true};
+			return descriptor;
+		}
+
+		// The same with other outputs flagged as main ones (Entry::mainOutputs): all, as many VST3 instruments do,
+		// none, or the second.
+		const testplugins::Descriptor& allMainDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.multioutputallmain",
+				"GNUbase Test All Main", "Multi Output with every output flagged as a main one", true};
+			return descriptor;
+		}
+
+		const testplugins::Descriptor& noMainDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.multioutputnomain",
+				"GNUbase Test No Main", "Multi Output with no output flagged as a main one", true};
+			return descriptor;
+		}
+
+		const testplugins::Descriptor& secondMainDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.multioutputsecondmain",
+				"GNUbase Test Second Main", "Multi Output with its second output flagged as the main one", true};
+			return descriptor;
+		}
+
 		const testplugins::Descriptor& plainInstrumentDescriptor()
 		{
 			static const testplugins::Descriptor descriptor{"org.gnubase.test.plaininstrument",
@@ -630,12 +755,21 @@ namespace gnubase::testformat
 				testplugins::sidechaininstrumentCreatePlugin, false, false, 0, 0, 0, 0, true},
 			Entry{"gateinstrument", gateInstrumentDescriptor, createGateInstrument, false, false, 0, 0, 0, 0, true},
 			Entry{"rescan", rescanDescriptor, createRescan},
+			Entry{"touch", touchDescriptor, createTouch},
 			Entry{"editor", editorDescriptor, createEditorRequests},
 			Entry{"latencyinstrument", latencyInstrumentDescriptor, createLatencyInstrument},
 			Entry{"plaininstrument", plainInstrumentDescriptor, createPlainInstrument},
 			Entry{"remotepage", remotePageDescriptor, createRemotePage, false, false, 0, 0, 0, 0, false, 0, true, true,
 				{3, 0, 1, 0, 0, 0, 0, 0}},
 			Entry{"noremote", noRemoteDescriptor, createRemotePage, false, false, 0, 0, 0, 0, false, 0, false},
+			Entry{"multioutput", multiOutputDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0, false, 0,
+				true, false, {}, true},
+			Entry{"multioutputallmain", allMainDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0, false, 0,
+				true, false, {}, true, {true, true, true}},
+			Entry{"multioutputnomain", noMainDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0, false, 0,
+				true, false, {}, true, {false, false, false}},
+			Entry{"multioutputsecondmain", secondMainDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0,
+				false, 0, true, false, {}, true, {false, true, false}},
 		};
 
 		Descriptor describe(const Entry& entry)
@@ -857,6 +991,17 @@ namespace gnubase::testformat
 				block.events = &in;
 				block.outEvents = &out;
 				m_core->process(block);
+				for (uint32_t port = 1; port < process.audioOutputCount; ++port)
+				{
+					AudioBuffer& output = process.audioOutputs[port];
+					float gain = port == 1 ? 0.5f : -0.25f;
+					if (!m_activeOutputs[port])
+						gain = 0.0f;
+					output.constantMask = 0;
+					for (uint32_t c = 0; c < output.channelCount; ++c)
+						for (uint32_t i = 0; i < process.frames; ++i)
+							output.channels[c][i] = block.outputs[0][i] * gain;
+				}
 				return ProcessStatus::Continue;
 			}
 
@@ -875,6 +1020,8 @@ namespace gnubase::testformat
 			// for one. ConfigurableAudioPorts changes the channel counts and layouts while inactive.
 			uint32_t audioPortCount(bool input) const override
 			{
+				if (!input && m_entry.moreOutputs)
+					return 3;
 				if (input && m_instrument)
 					return m_entry.sideChainInput ? 1 : 0;
 				return input && m_entry.sideChainInput ? 2 : 1;
@@ -893,7 +1040,14 @@ namespace gnubase::testformat
 					info.name = index == 0 ? "Main In" : "Side-chain In";
 				info.channelCount = input ? m_inputChannels : m_outputChannels;
 				info.layout = input ? m_inputLayout : m_outputLayout;
-				const bool main = index == 0 && (!input || !m_instrument);
+				if (!input && index > 0)
+				{
+					info.id = index;
+					info.name = index == 1 ? "Bass" : "Click";
+					info.channelCount = index == 1 ? 2 : 1;
+					info.layout = index == 1 ? ChannelLayout::Stereo : ChannelLayout::Mono;
+				}
+				const bool main = input ? index == 0 && !m_instrument : m_entry.mainOutputs[index];
 				info.flags = main ? AudioPortInfo::Main : AudioPortInfo::Optional;
 				return true;
 			}
@@ -938,8 +1092,10 @@ namespace gnubase::testformat
 			// can. The side-chain's state lands in a parameter, so tests can read it through the plugin's state.
 			bool audioPortsActivatableWhileProcessing() const override { return m_entry.activatableWhileProcessing; }
 
-			bool setAudioPortActive(bool /*input*/, uint32_t /*index*/, bool active) override
+			bool setAudioPortActive(bool input, uint32_t index, bool active) override
 			{
+				if (!input && index < m_activeOutputs.size())
+					m_activeOutputs[index] = active;
 				if (m_entry.sidechainParam != 0)
 					m_core->setParam(m_entry.sidechainParam, active ? 1.0 : 0.0);
 				return true;
@@ -1183,12 +1339,17 @@ namespace gnubase::testformat
 
 			bool paramChangesInterpolated() const override { return false; }
 
-			void flushParams(const EventList& in, EventList& /*out*/) noexcept override
+			void flushParams(const EventList& in, EventList& out) noexcept override
 			{
 				for (const Event& event : in)
 				{
 					if (event.space == g_coreEventSpace && event.type == EventType::ParamValue && !isPerNote(event))
 						m_core->setParam(event.param, event.value);
+				}
+				if (auto* touch = dynamic_cast<Touch*>(m_core.get()))
+				{
+					EventOutput output(out);
+					touch->turnKnob(output);
 				}
 			}
 
@@ -1318,6 +1479,11 @@ namespace gnubase::testformat
 				if (m_hostGui != nullptr)
 					static_cast<void>(m_hostGui->guiRequestResize(width, height));
 			}
+			void requestParamFlush() override
+			{
+				if (m_hostParams != nullptr)
+					m_hostParams->requestParamFlush();
+			}
 			void requestEditorShow() override
 			{
 				if (m_hostGui != nullptr)
@@ -1377,6 +1543,7 @@ namespace gnubase::testformat
 			uint32_t m_reportedLatency = 0; // as for a CLAP host, no latency until the plugin says so
 			uint32_t m_inputChannels = testplugins::g_channels;
 			uint32_t m_outputChannels = testplugins::g_channels;
+			std::array<bool, 3> m_activeOutputs{m_entry.mainOutputs}; // of the further outputs: setAudioPortActive
 			ChannelLayout m_inputLayout = ChannelLayout::Stereo;
 			ChannelLayout m_outputLayout = ChannelLayout::Stereo;
 			std::unique_ptr<testplugins::TestPlugin> m_core;

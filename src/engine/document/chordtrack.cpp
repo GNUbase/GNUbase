@@ -427,16 +427,16 @@ namespace gnubase::engine
 			return names;
 		}
 
-		// An audio event's audio, mixed to mono, from a project sample on for some project samples, at the media
-		// file's sample rate.
+		// An audio event's audio, mixed to mono, that it plays from a project sample on for some project samples, at
+		// the media file's sample rate: as the file has it, not stretched as the event's warp plays it (#2975).
 		std::vector<float> eventAudio(const Project& project, const AudioEvent& event, AudioFileReader& reader,
-			const MediaFile& media, time::Samples from, time::Samples count)
+			time::Samples from, time::Samples count)
 		{
-			const double ratio = media.sampleRate / project.sampleRate;
-			const time::Samples start = eventSpan(project, event).start;
-			const auto frame =
-				event.offset + static_cast<time::Samples>(std::llround(static_cast<double>(from - start) * ratio));
-			const auto frames = static_cast<size_t>(std::llround(static_cast<double>(count) * ratio));
+			const auto start = static_cast<double>(from - eventSpan(project, event).start);
+			const time::Samples frame = event.offset + std::llround(eventFrames(project, event, start));
+			const time::Samples end =
+				event.offset + std::llround(eventFrames(project, event, start + static_cast<double>(count)));
+			const auto frames = static_cast<size_t>(std::max<time::Samples>(end - frame, 0));
 			const auto channels = static_cast<size_t>(std::max(reader.info().channels, 1));
 			std::vector<float> interleaved(frames * channels);
 			reader.seek(std::clamp<time::Samples>(frame, 0, reader.info().frames));
@@ -1222,7 +1222,7 @@ namespace gnubase::engine
 						const time::Samples first = project.tempo.toSamples(start, project.sampleRate);
 						const time::Samples count = project.tempo.toSamples(end, project.sampleRate) - first;
 						const std::array<double, 12> chroma =
-							chromaOf(eventAudio(project, event, *reader, media, first, count), media.sampleRate);
+							chromaOf(eventAudio(project, event, *reader, first, count), media.sampleRate);
 						const std::vector<std::string> found = chordsOf(chroma);
 						if (found.empty())
 							continue;

@@ -189,6 +189,10 @@ the Edit menu's items act on that lane. For every other command it counts as the
 | Right, Left | `keyEditor.stepRight`, `keyEditor.stepLeft` | Step input: the step input cursor a step on or back, or the held chord a step longer or shorter; with step input off the next or previous event (`edit.selectNext`, `edit.selectPrevious`) (p. 1220) |
 | Shift+M, Shift+U | `edit.mute`, `edit.unmute` | Mute, Unmute: the selected notes, dimmed, the notes of several parts in one undo step (pp. 1139, 1243, [key-editor.md](key-editor.md)) |
 
+The pool is the focus zone `pool` ([pool.md](pool.md), #2885), in the lower zone or a window of its own. There Delete
+and Backspace (`edit.delete`) remove its selected clips and folders, never the project's events; the lower zone has the
+same keys, so that they also do with the focus on the pool's tab.
+
 The sampler panel is the focus zone `sampler` ([sampler-track.md](sampler-track.md), #1122), which a press in its
 display gives the focus, in the lower zone or a window of its own; there the project window's zoom keys zoom its
 display (p. 717):

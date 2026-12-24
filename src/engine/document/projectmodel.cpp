@@ -494,7 +494,7 @@ namespace gnubase::engine
 			if (project.trackById.at(channel.track).type == TrackType::Midi)
 			{
 				const auto target = project.channels.find(output);
-				require(target != project.channels.end() &&
+				require(target != project.channels.end() && target->second.instrumentOutput.channel == 0 &&
 						hostsInstrument(project.trackById.at(target->second.track).type),
 					"a MIDI channel's output must be an instrument channel");
 				return;
@@ -669,15 +669,28 @@ namespace gnubase::engine
 	void changeSampleRate(Project& project, double sampleRate, CommandContext* context)
 	{
 		const double factor = sampleRate / project.sampleRate;
+		const auto rescalePosition = [factor](time::Position& position)
+		{
+			if (position.base == time::TimeBase::Linear)
+				position.value = rescale(position.value, factor);
+		};
 		// Only linear positions are in samples; the inactive versions' events and parts change without an event, since
 		// nothing shows them. An audio event's offset and length stay: they are frames of its file.
 		forEveryEventAndPart(
 			project,
 			[&](AudioEvent& event, bool plays)
 			{
+				// Where it was before quantizing and before slicing too, which resetting puts it back to (#2957).
+				if (event.quantizeOrigin)
+				{
+					rescalePosition(event.quantizeOrigin->original.position);
+					rescalePosition(event.quantizeOrigin->quantized.position);
+				}
+				if (event.sliceOrigin)
+					rescalePosition(event.sliceOrigin->timing.position);
 				if (event.position.base != time::TimeBase::Linear)
 					return;
-				event.position.value = rescale(event.position.value, factor);
+				rescalePosition(event.position);
 				if (context != nullptr && plays)
 					context->emit("audioEvent.changed", {{"event", toJson(event)}});
 			},
@@ -1641,6 +1654,8 @@ namespace gnubase::engine
 				changed.instrument = parameters.at("instrument").get<std::string>();
 				require(hostsInstrument(type) || changed.instrument.empty(),
 					"only an instrument track's or rack return's channel plays an instrument");
+				require(changed.instrument.empty() || changed.instrumentOutput.channel == 0,
+					"channel " + idText(changed.id) + " plays an output of another instrument");
 				if (!changed.instrument.empty())
 				{
 					const processors::BuiltinInfo* info = processors::findBuiltin(changed.instrument);
@@ -2030,7 +2045,11 @@ namespace gnubase::engine
 				const bool sideChain = channel.instrumentSideChain.size() != sideChains;
 				if (input)
 					channel.input = 0;
-				if (input || routes || send || sideChain)
+				const bool instrument =
+					channel.instrumentOutput.channel != 0 && isGone(channel.instrumentOutput.channel);
+				if (instrument)
+					channel.instrumentOutput = {};
+				if (input || routes || send || sideChain || instrument)
 					context.emit("channel.changed", {{"channel", toJson(channel)}});
 			}
 			// A slot's split output to a channel that goes is turned off, like a send's destination (#638), and its
@@ -2286,6 +2305,7 @@ namespace gnubase::engine
 				channel.track = copy.id;
 				// The copy's instrument side-chain connections stay with the source channel (#74).
 				channel.instrumentSideChain.clear();
+				channel.instrumentOutput = {}; // duplicateTrack connects it to a copied instrument (#73)
 				for (ObjectId& slotId : channel.slots)
 				{
 					Slot slot = project.slots.at(slotId);
@@ -2468,6 +2488,10 @@ namespace gnubase::engine
 				for (midi::EffectSlot& slot : channel.midiSends.slots)
 					if (const auto output = channels.find(slot.output); output != channels.end())
 						slot.output = output->second;
+				// And a copied return plays the output of the copied instrument (#73).
+				const InstrumentOutput played = project.channels.at(original).instrumentOutput;
+				if (const auto instrument = channels.find(played.channel); instrument != channels.end())
+					channel.instrumentOutput = {instrument->second, played.output};
 			}
 			std::vector<ObjectId>& list = siblings(project, parent);
 			list.insert(std::next(std::find(list.begin(), list.end(), id)), copy);
@@ -2869,8 +2893,8 @@ namespace gnubase::engine
 		// much as they moved, the switches as they are now; and its input and output routing as given, to each channel
 		// that can take them. With absolute (Abs, p. 460) every value goes on as it is now. The channels of quickLink
 		// (Q-Link, p. 461) take every change as if a group linked them all, with the channels linked to them, and also
-		// the pre section, the combined panner and the MIDI pan, which no group links. Returns the channels the solo
-		// went on to.
+		// the pre section, the combined panner, the MIDI pan and the cue sends, which no group links. Returns the
+		// channels the solo went on to.
 		std::set<ObjectId> passOn(
 			Project& project, const Channel& before, ObjectId id, const Json& parameters, CommandContext& context)
 		{
@@ -2952,6 +2976,29 @@ namespace gnubase::engine
 					to = trial;
 				}
 			}
+			// The cue sends, which no group links: Q-Link only. Levels and pans by as much as they moved, the switches
+			// as they are now.
+			for (const Json& item : parameters.value("cueSends", Json::array()))
+				for (const ObjectId other : quick)
+				{
+					Channel& to = follower(other);
+					if (to.format == ChannelFormat::None)
+						continue;
+					const size_t slot = item.at("cue").get<size_t>() - 1;
+					const CueSend& now = channel.cueSends[slot];
+					const CueSend& then = before.cueSends[slot];
+					CueSend& send = to.cueSends[slot];
+					if (item.contains("on"))
+						send.on = now.on;
+					if (item.contains("preFader"))
+						send.preFader = now.preFader;
+					if (item.contains("level"))
+						send.level = absolute
+							? now.level
+							: std::clamp(send.level + now.level - then.level, g_minChannelVolume, project.maxVolume);
+					if (item.contains("pan"))
+						send.pan = absolute ? now.pan : std::clamp(send.pan + now.pan - then.pan, -1.0, 1.0);
+				}
 			// The routing (p. 458): the input and output go on as they are given, to each channel that can take them.
 			for (const char* key : {"input", "output"})
 			{
@@ -3284,7 +3331,7 @@ namespace gnubase::engine
 						"a MIDI send without an effect has no output");
 					const auto target = project.channels.find(slot.output);
 					require(slot.output == 0 ||
-							(target != project.channels.end() &&
+							(target != project.channels.end() && target->second.instrumentOutput.channel == 0 &&
 								hostsInstrument(project.trackById.at(target->second.track).type)),
 						"a MIDI send's output must be an instrument track's channel, or 0 for the track's output");
 					require(slot.output == 0 || !midiEventLoops(project, changed.id, slot.output),
@@ -4939,6 +4986,7 @@ namespace gnubase::engine
 			{"quickControl.clear", "Remove all quick control assignments"},
 			{"quickControl.loadDefaults", "Get default quick controls"},
 			{"instrument.loadProgram", "Load program"},
+			{"instrument.setOutputActive", "Activate instrument output"},
 			{"instrument.setSideChain", "Change instrument side-chain"},
 			{"plugin.insert", "Insert plugin"},
 			{"plugin.remove", "Remove plugin"},
@@ -5464,6 +5512,12 @@ namespace gnubase::engine
 				releaseAutomationLane(project, context, channel->second.track, target, stale ? nullptr : &write);
 				continue;
 			}
+			// A begin writes nothing, so its stamp doesn't matter. A flush of a plugin that is off has none.
+			if (kind == "begin")
+			{
+				touchParameter(project, channel->second.id, toJson(target), context);
+				continue;
+			}
 			// A change queued before a locate that reaches the writer after it belongs to the playback before the
 			// locate: writing it would open or extend a pass at its old position and erase the lane's points there
 			// (#2541).
@@ -5472,12 +5526,9 @@ namespace gnubase::engine
 			// A value inside a gesture is a touch that stays held until the gesture's end; one without a gesture is
 			// no held control.
 			write.held = change.value("gesture", uint64_t{0}) != 0;
-			if (kind == "begin")
-				touchParameter(project, channel->second.id, toJson(target), context);
-			else
-				wrote = writeAutomationPoint(project, context, channel->second.track, target,
-							change.at("value").get<double>(), transport, write) ||
-					wrote;
+			wrote = writeAutomationPoint(project, context, channel->second.track, target,
+						change.at("value").get<double>(), transport, write) ||
+				wrote;
 		}
 		return wrote;
 	}
@@ -5596,6 +5647,9 @@ namespace gnubase::engine
 	bool ProjectModel::writeAutomationPoint(Project& project, CommandContext& context, ObjectId trackId,
 		const AutomationTarget& target, double value, const Json& transport, const AutomationWrite& write)
 	{
+		// Suspend Write (pp. 892-893) keeps the parameter's group out of every pass, also of lanes not there yet.
+		if (project.automationSettings.suspendWrite.count(automationGroup(target)) != 0)
+			return false;
 		AutomationLane* lane = laneOf(project, trackId, target);
 		// trackId is a bus when no track has it (#2339); a bus has the default track's musical time base.
 		const bool onBus = project.trackById.count(trackId) == 0;
@@ -6003,6 +6057,41 @@ namespace gnubase::engine
 			writeTrim(project, lane, pass.before, pass.trimCurve);
 		m_automationPasses.erase(lane.id);
 		context.emit("automationLane.changed", {{"lane", toJson(lane)}});
+		// A one-shot fill option is off again after its pass, once no lane of it writes any more (pp. 891-892).
+		if (held ||
+			std::any_of(m_automationPasses.begin(), m_automationPasses.end(),
+				[](const auto& each) { return each.second.active; }))
+			return;
+		bool spent = false;
+		for (const FillSetting& fill : g_fillSettings)
+			if (m_automationSettings.*fill.once)
+			{
+				m_automationSettings.*fill.on = false;
+				m_automationSettings.*fill.once = false;
+				spent = true;
+			}
+		if (spent)
+			context.emit("automation.changed", automationSettingsJson());
+	}
+
+	Json ProjectModel::automationSettingsJson() const
+	{
+		const AutomationUserSettings& settings = m_automationSettings;
+		Json result = toJson(m_project.automationSettings);
+		result.update({{"followsEvents", settings.followsEvents}, {"virginTerritory", m_project.virginTerritory},
+			{"writeMode", automationWriteModeName(settings.writeMode)}, {"trim", settings.trim}});
+		for (const FillSetting& fill : g_fillSettings)
+		{
+			result[fill.name] = settings.*fill.on;
+			result[fill.onceName] = settings.*fill.once;
+		}
+		Json writing = Json::array();
+		for (const auto& [id, pass] : m_automationPasses)
+			if (pass.active)
+				writing.push_back(id);
+		result["writingLanes"] = std::move(writing);
+		result["writingDeltas"] = writingDeltas();
+		return result;
 	}
 
 	std::vector<ObjectId> ProjectModel::punchOutPasses(
@@ -6012,6 +6101,10 @@ namespace gnubase::engine
 		for (const auto& [id, pass] : m_automationPasses)
 			if (pass.active)
 				running.push_back(id);
+		// The released lanes first: a held lane's pass goes on, so it has to run still when the last released one
+		// asks whether a one-shot fill option is spent.
+		std::stable_partition(running.begin(), running.end(),
+			[this, held](ObjectId id) { return !(held && m_automationPasses.at(id).held); });
 		for (const ObjectId id : running)
 		{
 			// The pass ends keeping the last value, without the fill options, only where its own control is still
@@ -6302,7 +6395,7 @@ namespace gnubase::engine
 		}
 		if (info.name == "track.add" || info.name == "channel.set" || info.name == "instrument.createRack")
 		{
-			handler = [this, edit = std::move(handler)](Project& project, CommandContext& context)
+			handler = [this, &engine, edit = std::move(handler)](Project& project, CommandContext& context)
 			{
 				std::map<ObjectId, std::string> instruments;
 				for (const auto& [id, channel] : project.channels)
@@ -6318,7 +6411,17 @@ namespace gnubase::engine
 				if (!m_instrumentLoaded || m_runningEdits > 0)
 					return result;
 				for (const ObjectId id : loaded)
+				{
 					m_instrumentLoaded(project, id, context);
+					// A hosted instrument starts with its plugin's default preset (#72), as an insert slot's plugin
+					// does.
+					Channel& channel = project.channels.at(id);
+					if (processors::findBuiltin(channel.instrument) != nullptr)
+						continue;
+					channel.instrumentState = defaultPluginState(engine, channel.instrument);
+					if (channel.instrumentState)
+						context.emit("channel.changed", {{"channel", toJson(channel)}});
+				}
 				// The result shows the channel as the default preset left it.
 				if (result.is_object() && result.contains("channel") && result.at("channel").is_object())
 					if (const auto id = result.at("channel").value("id", ObjectId{0});
@@ -7963,8 +8066,9 @@ namespace gnubase::engine
 				"fader, pan, equalizer, dynamics and send levels take the values as given instead. quickLink (Q-Link, "
 				"p. 461): channel ids that take the change too, with the channels linked to them, as if a group linked "
 				"them "
-				"all, also while linked is false; they also take the pre section, panLeft, panRight, panBypass and "
-				"midiPan, which no group links. A group that links the routing, and quickLink, pass directRouting "
+				"all, also while linked is false; they also take the pre section, panLeft, panRight, panBypass, "
+				"midiPan and cueSends, which no group links. A group that links the routing, and quickLink, pass "
+				"directRouting "
 				"on as given, to each audio channel that can take it (Summing Mode, destinations and activations; "
 				"a channel that can't, such as one without a destination in the slot to activate, keeps its own). With "
 				"released (default false) the command also says that the control "
@@ -8509,7 +8613,8 @@ namespace gnubase::engine
 				"the parameter keeps its static value. write (default false): parameter changes on the lane's target "
 				"while playback runs are written as points of a write pass at the project cursor (see automation.set's "
 				"writeMode and automation.punchOut). suspendRead and suspendWrite (default false) suspend the reading "
-				"and the writing of this lane (reference manual p. 892): a suspended lane doesn't play, and punches "
+				"and the writing of this lane (reference manual pp. 892-893): a suspended lane doesn't play, and "
+				"punches "
 				"out of a running write pass. On a track whose channel is in a link group that links the automation "
 				"read/write (linkGroup.add), read also goes on to the linked channels' lanes for the same target, "
 				"unless linked is false. Instead of a track, bus is an input or output bus (#2339), which has lanes "
@@ -8527,7 +8632,7 @@ namespace gnubase::engine
 				"Changes an automation lane: read, write, suspendRead and suspendWrite (see automationLane.add), and "
 				"linked, which on a track whose channel is in a link group that links the automation read/write "
 				"(linkGroup.add) passes read on to the linked channels' lanes for the same target. Turning write off, "
-				"or suspending the writing, punches a running write pass out (reference manual pp. 885, 892). trim "
+				"or suspending the writing, punches a running write pass out (reference manual pp. 885, 892-893). trim "
 				"replaces the trim curve of a volume lane (reference manual p. 888), which write passes in trim mode "
 				"write and which the lane keeps apart from its points until it is frozen (automation.freezeTrim): "
 				"points as automationPoint.add takes them, without terminators, whose values are changes in dB, at "
@@ -8628,9 +8733,12 @@ namespace gnubase::engine
 
 		// The automation settings (automation.get and automation.set). followsEvents, the write mode, trim and the
 		// fill options of the Operations page (#122, reference manual pp. 884-891) are the user's, kept across
-		// projects; virginTerritory and the Settings page's options (pp. 893-894) are the project's.
+		// projects; virginTerritory, Suspend Read and Suspend Write (pp. 892-893) and the Settings page's options
+		// (pp. 893-894) are the project's.
 		const Json writeModeSchema = enumSchema({"touch", "latch", "crossover"});
-		const Json settingsProperties = {{"followsEvents", booleanSchema}, {"virginTerritory", booleanSchema},
+		const Json groupsSchema =
+			arraySchema(enumSchema({"volume", "pan", "eq", "dynamics", "sends", "inserts", "mute", "others"}));
+		Json settingsProperties = {{"followsEvents", booleanSchema}, {"virginTerritory", booleanSchema},
 			{"writeMode", writeModeSchema}, {"trim", booleanSchema}, {"fillToPunch", booleanSchema},
 			{"fillToStart", booleanSchema}, {"fillToEnd", booleanSchema}, {"fillLoop", booleanSchema},
 			{"fillGaps", booleanSchema}, {"showDataOnTracks", booleanSchema},
@@ -8639,12 +8747,11 @@ namespace gnubase::engine
 			{"returnTime", {{"type", "number"}, {"minimum", 0.0}, {"maximum", 10.0}}},
 			{"reductionLevel", {{"type", "number"}, {"minimum", 0.0}, {"maximum", 100.0}}},
 			{"spikeDetectionRange", {{"type", "number"}, {"minimum", 0.0}, {"maximum", 200.0}}},
-			{"freezeTrim", enumSchema({"manually", "onPassEnd", "onLeavingTrimMode"})}};
-		const Json settings = objectSchema(settingsProperties,
-			{"followsEvents", "virginTerritory", "writeMode", "trim", "fillToPunch", "fillToStart", "fillToEnd",
-				"fillLoop", "fillGaps", "showDataOnTracks", "continueOnTransportJump", "revealOnWrite",
-				"lastTouchedParameter", "returnTime", "reductionLevel", "spikeDetectionRange", "freezeTrim"});
-		const Json settingsResult = {{"type", "object"},
+			{"freezeTrim", enumSchema({"manually", "onPassEnd", "onLeavingTrimMode"})}, {"suspendRead", groupsSchema},
+			{"suspendWrite", groupsSchema}};
+		for (const FillSetting& fill : g_fillSettings)
+			settingsProperties[fill.onceName] = booleanSchema;
+		Json settingsResult = {{"type", "object"},
 			{"properties",
 				{{"followsEvents", booleanSchema}, {"virginTerritory", booleanSchema}, {"writeMode", writeModeSchema},
 					{"trim", booleanSchema}, {"fillToPunch", booleanSchema}, {"fillToStart", booleanSchema},
@@ -8662,23 +8769,14 @@ namespace gnubase::engine
 				{"followsEvents", "virginTerritory", "writeMode", "trim", "fillToPunch", "fillToStart", "fillToEnd",
 					"fillLoop", "fillGaps", "showDataOnTracks", "continueOnTransportJump", "revealOnWrite",
 					"lastTouchedParameter", "returnTime", "reductionLevel", "spikeDetectionRange", "freezeTrim",
-					"writingLanes", "writingDeltas"}}};
-		const auto settingsJson = [this]()
+					"suspendRead", "suspendWrite", "writingLanes", "writingDeltas"}}};
+		for (const char* name : {"suspendRead", "suspendWrite"})
+			settingsResult["properties"][name] = groupsSchema;
+		for (const FillSetting& fill : g_fillSettings)
 		{
-			const AutomationUserSettings& settings = m_automationSettings;
-			Json result = toJson(m_project.automationSettings);
-			result.update({{"followsEvents", settings.followsEvents}, {"virginTerritory", m_project.virginTerritory},
-				{"writeMode", automationWriteModeName(settings.writeMode)}, {"trim", settings.trim},
-				{"fillToPunch", settings.fillToPunch}, {"fillToStart", settings.fillToStart},
-				{"fillToEnd", settings.fillToEnd}, {"fillLoop", settings.fillLoop}, {"fillGaps", settings.fillGaps}});
-			Json writing = Json::array();
-			for (const auto& [id, pass] : m_automationPasses)
-				if (pass.active)
-					writing.push_back(id);
-			result["writingLanes"] = std::move(writing);
-			result["writingDeltas"] = writingDeltas();
-			return result;
-		};
+			settingsResult["properties"][fill.onceName] = booleanSchema;
+			settingsResult["required"].push_back(fill.onceName);
+		}
 		addControl(engine,
 			{"automation.get", 1,
 				"The automation settings. followsEvents (default false): when an audio event or MIDI part moves, the "
@@ -8698,7 +8796,18 @@ namespace gnubase::engine
 				"curve (automationLane.set's trim), kept apart from the curve until it is frozen, see freezeTrim. "
 				"fillToPunch, fillToStart, fillToEnd, "
 				"fillLoop and fillGaps (default false; pp. 890-891): the fill options, what a punch out writes across "
-				"their sections of a lane. The rest are the automation panel's Settings page (reference manual "
+				"their sections of a lane. fillToPunchOnce, fillToStartOnce, fillToEndOnce, fillLoopOnce and "
+				"fillGapsOnce (default false; pp. 891-892): the fill option is one shot, on for the next write pass "
+				"only and off, with this flag, once no lane writes any more; without it, it stays on (continuous "
+				"fill). suspendRead and suspendWrite (default none; pp. 892-893): the parameter groups whose "
+				"automation "
+				"doesn't play, or isn't written, on any track or bus, as if each of their lanes had "
+				"automationLane.set's flag, and also lanes added later: volume, pan, eq (the equalizer's "
+				"parameters), dynamics (the channel strip's gate, compressor and limiter), sends, inserts (the "
+				"plugins in insert slots), mute and others (the pre section, the direct routing switches, "
+				"instruments, MIDI effects and MIDI controllers). They are saved with the project. The rest are the "
+				"automation panel's Settings page "
+				"(reference manual "
 				"pp. 893-894), saved with the project: showDataOnTracks (default true), whether audio waveforms or "
 				"MIDI "
 				"events show on automation tracks; continueOnTransportJump (default false), whether writing automation "
@@ -8723,19 +8832,22 @@ namespace gnubase::engine
 				"showDataOnTracks and revealOnWrite have no effect yet: they are stored until the behavior "
 				"they belong to exists.",
 				objectSchema({}), settingsResult, true},
-			[settingsJson](CommandContext&) { return settingsJson(); });
+			[this](CommandContext&) { return automationSettingsJson(); });
 		// Only a change of virginTerritory or the Settings page's options changes the project (project.revision): the
 		// rest are the user's settings.
 		// A transaction can run it, and if the transaction fails, addEdit puts them back.
 		CommandInfo setInfo{"automation.set", 1,
 			"Changes the automation settings (see automation.get). The user's settings (followsEvents, the write "
-			"mode, trim and the fill options) stay when a new project starts; virginTerritory and the Settings page's "
-			"options are saved with the project. None is an undo step, and run on its own only a change of the "
-			"project's changes the project (project.revision); in a transaction, the transaction counts as a "
-			"change.",
+			"mode, trim and the fill options) stay when a new project starts; virginTerritory, the Settings page's "
+			"options, suspendRead and suspendWrite are saved with the project. What is given changes: suspendRead "
+			"and suspendWrite replace their lists, a fill option switched off loses its one-shot flag, and "
+			"suspending the writing of a group punches its running write passes out. None of the settings is an undo "
+			"step; only such a punch out is one (Punch out automation write). Run on its own, only a change of the "
+			"project's or a punch out changes the project (project.revision); in a transaction, the transaction "
+			"counts as a change.",
 			// What is given changes; the rest stays as it is.
 			objectSchema(settingsProperties), settingsResult, false};
-		Handler set = [this, settingsJson](Project& project, CommandContext& context)
+		Handler set = [this](Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
 			AutomationUserSettings& settings = m_automationSettings;
@@ -8745,12 +8857,20 @@ namespace gnubase::engine
 			if (parameters.contains("writeMode"))
 				settings.writeMode = automationWriteModeFromName(parameters.at("writeMode").get<std::string>());
 			settings.trim = parameters.value("trim", settings.trim);
-			settings.fillToPunch = parameters.value("fillToPunch", settings.fillToPunch);
-			settings.fillToStart = parameters.value("fillToStart", settings.fillToStart);
-			settings.fillToEnd = parameters.value("fillToEnd", settings.fillToEnd);
-			settings.fillLoop = parameters.value("fillLoop", settings.fillLoop);
-			settings.fillGaps = parameters.value("fillGaps", settings.fillGaps);
-			Json result = settingsJson();
+			for (const FillSetting& fill : g_fillSettings)
+			{
+				settings.*fill.on = parameters.value(fill.name, settings.*fill.on);
+				settings.*fill.once = settings.*fill.on && parameters.value(fill.onceName, settings.*fill.once);
+			}
+			std::vector<ObjectId> suspended;
+			for (const auto& [id, pass] : m_automationPasses)
+				if (pass.active &&
+					project.automationSettings.suspendWrite.count(automationGroup(project.automation.at(id).target)) !=
+						0)
+					suspended.push_back(id);
+			for (const ObjectId id : suspended)
+				endPassOfLane(project, context, id);
+			Json result = automationSettingsJson();
 			context.emit("automation.changed", result);
 			return result;
 		};
@@ -8761,12 +8881,26 @@ namespace gnubase::engine
 				const bool virginTerritory = m_project.virginTerritory;
 				const bool trim = m_automationSettings.trim;
 				const Json before = toJson(m_project.automationSettings);
-				Json result = set(m_project, context);
-				if (m_project.virginTerritory != virginTerritory || toJson(m_project.automationSettings) != before)
+				const auto writing = [this]
 				{
+					return std::count_if(m_automationPasses.begin(), m_automationPasses.end(),
+						[](const auto& each) { return each.second.active; });
+				};
+				const auto running = writing();
+				std::optional<Project> old; // Suspend Write punches running passes out: an undo step, as punchOut's
+				if (running != 0)
+					old = m_project;
+				Json result = set(m_project, context);
+				const bool punchedOut = old.has_value() && writing() != running;
+				if (punchedOut)
+					record("Punch out automation write", *old, std::nullopt, context);
+				const bool changed = punchedOut || m_project.virginTerritory != virginTerritory ||
+					toJson(m_project.automationSettings) != before;
+				if (changed)
 					publish();
-					announceAutomationValues(context); // virgin territory leaves gaps before and after the points
-				}
+				announceWriting(context);
+				if (changed)
+					announceAutomationValues(context); // virgin territory leaves gaps, Suspend Read whole lanes out
 				// Freeze Trim On Leaving Trim Mode (reference manual p. 894): trim switched off freezes the trim
 				// curves of the tracks that leave trim mode, those without one of their own, an undo step of its own.
 				Json leaving = Json::array();

@@ -1156,6 +1156,56 @@ TEST_CASE("renaming or removing an articulation does so in the parts of the trac
 	CHECK(partNamed(f.part) == before);
 }
 
+TEST_CASE("renaming or removing an articulation does so in what a part hides before its start", "[unit]")
+{
+	// #2958.
+	Fixture f;
+	const auto id = f.strings();
+	f.call("controller.add",
+		{{"part", f.part},
+			{"controllers", {{{"position", 0}, {"type", "articulation"}, {"articulation", "Pizzicato"}}}}});
+	f.call("note.add",
+		{{"part", f.part},
+			{"notes",
+				{{{"position", 0}, {"length", 60}, {"pitch", 60}, {"velocity", 0.5},
+					{"articulations", {"Staccato"}}}}}});
+	const auto size = [&f](int64_t ticks)
+	{ f.call("event.resize", {{"events", {f.part}}, {"edge", "start"}, {"ticks", ticks}}); };
+	const auto part = [&f]
+	{
+		const Json project = f.call("project.get");
+		REQUIRE(project.at("midiParts").size() == 1);
+		return project.at("midiParts").at(0);
+	};
+	size(120);
+	const Json sized = part();
+	REQUIRE(sized.at("hiddenNotes").size() == 1);
+	REQUIRE(sized.at("hiddenControllers").size() == 1);
+
+	Json settings = stringsSettings();
+	settings["articulations"][1]["name"] = "Pizz";
+	settings["articulations"][2]["name"] = "Stacc";
+	settings["slots"][1]["articulations"] = {"Pizz"};
+	settings["slots"][2]["articulations"] = {"Stacc"};
+	settings["slots"][3]["articulations"] = {"Pizz", "Stacc"};
+	settings["map"] = id;
+	f.call("articulationMap.set", settings);
+	size(-120);
+	CHECK(part().at("controllers").at(0).at("articulation") == "Pizz");
+	CHECK(part().at("notes").at(0).at("articulations") == Json{"Stacc"});
+	f.call("history.undo");
+	f.call("history.undo"); // with the map, in one step
+	CHECK(part() == sized);
+
+	f.call("articulationMap.set",
+		{{"map", id}, {"articulations", {stringsSettings().at("articulations").at(0)}},
+			{"slots", {stringsSettings().at("slots").at(0)}}});
+	size(-120);
+	CHECK(part().at("controllers").empty());
+	REQUIRE(part().at("notes").size() == 1);
+	CHECK(!part().at("notes").at(0).contains("articulations"));
+}
+
 TEST_CASE("renaming or removing an articulation does so in shared copies and other track versions", "[unit]")
 {
 	Fixture f;

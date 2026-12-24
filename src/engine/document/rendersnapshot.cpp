@@ -595,6 +595,7 @@ namespace gnubase::engine
 			const time::Samples start = toSamples(project, part.position);
 			const time::Samples end =
 				toSamples(project, time::Position{part.position.base, part.position.value + part.length});
+			event.partEnd = end;
 			const auto frames = [ratio](time::Samples samples)
 			{ return static_cast<time::Samples>(std::llround(static_cast<double>(samples) / ratio)); };
 			if (const time::Samples cut = frames(start - event.start); cut > 0)
@@ -763,9 +764,10 @@ namespace gnubase::engine
 
 		// Mute, solo and disabled tracks: with a channel soloed, only soloed channels, those they play into and those
 		// that play into them are heard, and channels with solo defeat with those they play into (feeds: the channels
-		// each channel plays or sends into, by index). Pre-fader sends don't follow the mute button, so only a channel
-		// that isn't heard or is on a disabled track silences them.
-		void markSilent(const Project& project, const std::vector<std::vector<size_t>>& feeds,
+		// each channel plays or sends into, by index, but for an instrument the returns that play its further outputs).
+		// Pre-fader sends don't follow the mute button, so only a channel that isn't heard or is on a disabled track
+		// silences them.
+		void markSilent(const Project& project, std::vector<std::vector<size_t>> feeds,
 			const std::set<ObjectId>& unsilenced, RenderSnapshot& snapshot)
 		{
 			const size_t count = snapshot.channels.size();
@@ -786,6 +788,16 @@ namespace gnubase::engine
 				for (size_t i = 0; i < count; ++i)
 					for (const size_t to : feeds[i])
 						fedBy[to].push_back(i);
+				// A return that plays an instrument's further output is heard with the instrument, but not the
+				// instrument's own channel with the return, so that one output can be heard alone (reference manual p.
+				// 466): the plugin plays while its channel is silent. What plays the instrument is heard with both.
+				for (size_t i = 0; i < count; ++i)
+					if (const int instrument = snapshot.channels[i].outputOf; instrument >= 0)
+					{
+						const std::vector<size_t>& players = fedBy[static_cast<size_t>(instrument)];
+						fedBy[i].insert(fedBy[i].end(), players.begin(), players.end());
+						feeds[static_cast<size_t>(instrument)].push_back(i);
+					}
 				heard.assign(count, false);
 				const auto reach = [&heard](const std::vector<std::vector<size_t>>& links, std::vector<size_t> pending)
 				{
@@ -813,7 +825,8 @@ namespace gnubase::engine
 			// tracks' mute lanes don't play (compile leaves them out).
 			std::set<ObjectId> automated;
 			for (const auto& [id, lane] : project.automation)
-				if (lane.target.type == AutomationTargetType::Mute && readsAutomation(lane) && !lane.points.empty() &&
+				if (lane.target.type == AutomationTargetType::Mute &&
+					readsAutomation(lane, project.automationSettings) && !lane.points.empty() &&
 					!folderHas(project, lane.track, &Track::mute))
 					automated.insert(lane.track);
 			for (size_t i = 0; i < count; ++i)
@@ -1514,11 +1527,11 @@ namespace gnubase::engine
 		{
 			const Channel& each = project.channels.at(id);
 			const auto lane = std::find_if(project.automation.begin(), project.automation.end(),
-				[&each](const auto& entry)
+				[&each, &project](const auto& entry)
 				{
 					const AutomationLane& candidate = entry.second;
 					return candidate.track == each.track && candidate.target.type == AutomationTargetType::Volume &&
-						readsAutomation(candidate) && !candidate.points.empty();
+						readsAutomation(candidate, project.automationSettings) && !candidate.points.empty();
 				});
 			if (lane == project.automation.end())
 				factor *= volumeGain(each.volume);
@@ -1755,7 +1768,8 @@ namespace gnubase::engine
 			render.recordEnable = channel.recordEnable;
 			render.latencyCompensation = channel.latencyCompensation;
 			if (render.recordEnable && track.writeAutomation &&
-				(track.type == TrackType::Midi || track.type == TrackType::Instrument))
+				(track.type == TrackType::Midi || track.type == TrackType::Instrument) &&
+				project.automationSettings.suspendWrite.count("others") == 0)
 				for (size_t controller = 0; controller < 128; ++controller)
 					render.controllersToAutomation.set(controller,
 						project.ccAutomation.recordDestination(static_cast<uint8_t>(controller)) ==
@@ -1982,6 +1996,16 @@ namespace gnubase::engine
 			// The hosted instrument's side-chain sources, by their channels' indices and levels.
 			if (render.instrumentSlot)
 				resolveSideChain(channel.instrumentSideChain, render.instrumentSlot->sideChain);
+			// The instrument output a return plays (markSilent links the two for solo).
+			if (const auto source = channelIndex.find(channel.instrumentOutput.channel); source != channelIndex.end())
+				if (std::optional<RenderSlot>& slot =
+						snapshot->channels[static_cast<size_t>(source->second)].instrumentSlot;
+					slot.has_value())
+				{
+					render.outputOf = source->second;
+					render.outputPort = channel.instrumentOutput.output;
+					slot->outputs.insert(render.outputPort);
+				}
 			// A slot's split output plays into its two destinations, as a send's does, so solo keeps them heard
 			// together.
 			for (const RenderSlot& slot : render.slots)
@@ -2007,7 +2031,7 @@ namespace gnubase::engine
 				if (from != channelIndex.end() && to != channelIndex.end())
 					feeds[static_cast<size_t>(from->second)].push_back(static_cast<size_t>(to->second));
 			}
-		markSilent(project, feeds, unsilenced, *snapshot);
+		markSilent(project, std::move(feeds), unsilenced, *snapshot);
 
 		// A frozen track's events and parts don't play: its freeze file does.
 		const auto plays = [&project](ObjectId track)
@@ -2140,7 +2164,7 @@ namespace gnubase::engine
 			if (lane.bus != 0)
 			{
 				// A bus's strip parameters (#2339): playedPoints' gaps are the sections' static values.
-				if (readsAutomation(lane) && !lane.points.empty())
+				if (readsAutomation(lane, project.automationSettings) && !lane.points.empty())
 					snapshot->busses[static_cast<size_t>(busIndex.at(lane.bus))].automation.push_back(
 						{lane.target, playedPoints(project, lane, 0.0, false)});
 				continue;
@@ -2164,7 +2188,8 @@ namespace gnubase::engine
 				channel = instrument != nullptr && !instrument->frozen ? trackChannel.find(instrument->id)
 																	   : trackChannel.end();
 			}
-			if (!readsAutomation(lane) || lane.points.empty() || (channel == trackChannel.end() && !vca) ||
+			if (!readsAutomation(lane, project.automationSettings) || lane.points.empty() ||
+				(channel == trackChannel.end() && !vca) ||
 				(track.frozen && !afterFreeze(lane.target, *track.frozen, project.channels.at(track.channel))))
 				continue;
 			// A muted folder wins over the mute lanes of the tracks inside it (#2726).
