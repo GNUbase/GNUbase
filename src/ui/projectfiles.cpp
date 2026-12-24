@@ -39,6 +39,7 @@ namespace gnubase::ui
 		constexpr const char* g_replaced = "replaced";
 		// The document that shows an error or a notice (showError, showNotice).
 		constexpr const char* g_errorDialog = "project-error.rml";
+		constexpr const char* g_startScreen = "start-screen.rml";
 		constexpr const char* g_replaceFileDialog = "replace-file.rml";
 		// The result with which a backup's progress dialog closes once the backup ended.
 		constexpr const char* g_backupDone = "done";
@@ -841,12 +842,10 @@ namespace gnubase::ui
 
 	void ProjectFiles::openStartScreen(Window& window)
 	{
-		m_startScreenComing = true; // it may wait for another dialog
 		openDialog(
-			window.id(), "start-screen.rml",
+			window.id(), g_startScreen,
 			[this](Rml::ElementDocument* dialog)
 			{
-				m_startScreenComing = false;
 				if (dialog == nullptr)
 					return;
 				dialog->AddEventListener(Rml::EventId::Dblclick, this);
@@ -990,6 +989,22 @@ namespace gnubase::ui
 			m_startScreenLeft();
 	}
 
+	bool ProjectFiles::startScreenComing() const
+	{
+		return m_startScreenComing ||
+			std::any_of(m_waitingDialogs.begin(), m_waitingDialogs.end(),
+				[](const WaitingDialog& waiting) { return std::string_view(waiting.file) == g_startScreen; });
+	}
+
+	void ProjectFiles::leadsToStartScreen(const Rml::ElementDocument* dialog)
+	{
+		m_leadsToStartScreen = dialog != nullptr;
+		if (dialog != nullptr || m_quitting)
+			return;
+		m_startScreenComing = false;
+		projectKept();
+	}
+
 	std::function<void(const engine::Result&)> ProjectFiles::thenStartScreen(Window& window)
 	{
 		m_startScreenComing = true;
@@ -1004,8 +1019,12 @@ namespace gnubase::ui
 	void ProjectFiles::reopenStartScreen(WindowId id)
 	{
 		m_startScreenComing = false;
-		if (Window* window = m_shell.find(id); window != nullptr && !m_quitting)
+		if (m_quitting)
+			return;
+		if (Window* window = m_shell.find(id))
 			openStartScreen(*window);
+		else
+			projectKept();
 	}
 
 	void ProjectFiles::askRename(Window& window, const std::string& title, const std::string& label,
@@ -1013,8 +1032,9 @@ namespace gnubase::ui
 	{
 		openDialog(
 			window.id(), "save-template.rml",
-			[name, title, label](Rml::ElementDocument* dialog)
+			[this, name, title, label](Rml::ElementDocument* dialog)
 			{
+				leadsToStartScreen(dialog);
 				if (dialog == nullptr)
 					return;
 				if (Rml::Element* titlebar = dialog->QuerySelector(".dialog-titlebar"))
@@ -1053,8 +1073,9 @@ namespace gnubase::ui
 	{
 		openDialog(
 			window.id(), "delete-template.rml",
-			[title, message](Rml::ElementDocument* dialog)
+			[this, title, message](Rml::ElementDocument* dialog)
 			{
+				leadsToStartScreen(dialog);
 				if (dialog == nullptr)
 					return;
 				if (Rml::Element* titlebar = dialog->QuerySelector(".dialog-titlebar"))
@@ -1583,6 +1604,7 @@ namespace gnubase::ui
 			window.id(), "hub-settings.rml",
 			[this](Rml::ElementDocument* dialog)
 			{
+				leadsToStartScreen(dialog);
 				if (dialog == nullptr)
 					return;
 				dialog->AddEventListener(Rml::EventId::Click, this);
@@ -1914,6 +1936,7 @@ namespace gnubase::ui
 			m_dialog = dialog->GetObserverPtr();
 			m_closed = std::move(next.closed);
 			m_autoSaveErrorOpen = false;
+			m_leadsToStartScreen = false;
 			if (next.shown)
 				next.shown(dialog);
 		}
@@ -1948,11 +1971,18 @@ namespace gnubase::ui
 			// next update and calls OnDetach on its listeners then, which may be after the teardown (#985).
 			if (event.GetId() == Rml::EventId::Unload)
 				event.GetCurrentElement()->RemoveEventListener(Rml::EventId::Unload, this);
+			// Still the open dialog, it goes with its window: closing it would have reset m_dialog, and called
+			// m_closed, which opens the start screen again.
+			const bool gone = event.GetId() == Rml::EventId::Unload && event.GetCurrentElement() == m_dialog.get();
+			if (gone && m_leadsToStartScreen)
+				m_startScreenComing = false;
 			// The dialog is still in its context while it unloads.
 			m_shell.post(
-				[this]
+				[this, gone]
 				{
 					openWaiting();
+					if (gone && !m_quitting)
+						projectKept();
 					showWaitingError();
 				});
 			return;

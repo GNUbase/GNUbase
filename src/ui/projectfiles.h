@@ -101,7 +101,7 @@ namespace gnubase::ui
 		void onStartScreenLeft(std::function<void()> listener) { m_startScreenLeft = std::move(listener); }
 		// Whether the start screen is about to open without showing yet: File > Close Project closes the project first,
 		// it waits for another dialog, or one that it opened in its place, such as Rename's, leads back to it.
-		[[nodiscard]] bool startScreenComing() const { return m_startScreenComing; }
+		[[nodiscard]] bool startScreenComing() const;
 
 	private:
 		using Closed = std::function<void(Rml::ElementDocument& dialog, const std::string& result)>;
@@ -281,6 +281,9 @@ namespace gnubase::ui
 			engine::Json parameters);
 		void reopenStartScreen(WindowId id);
 		void projectKept(); // calls onStartScreenLeft's listener
+		// For the shown of a dialog that reopenStartScreen follows: no start screen comes once it goes with its window,
+		// or if it can't open (null).
+		void leadsToStartScreen(const Rml::ElementDocument* dialog);
 		std::function<void(const engine::Result&)> thenStartScreen(Window& window);
 
 		EngineBinding& m_binding;
@@ -316,7 +319,8 @@ namespace gnubase::ui
 		std::deque<WaitingDialog> m_waitingDialogs; // the dialogs that wait for it, oldest first
 		uint64_t m_questions = 0; // how often unlessUnsaved asked the engine, so that a question knows a newer one came
 		std::function<void()> m_startScreenLeft;
-		bool m_startScreenComing = false;              // startScreenComing
+		bool m_startScreenComing = false;              // startScreenComing, unless it waits in m_waitingDialogs
+		bool m_leadsToStartScreen = false;             // the open dialog does (leadsToStartScreen)
 		bool m_quitting = false;                       // a quit request waits for the engine to say whether to ask
 		bool m_signalQuitting = false;                 // a signal's auto save is on its way, and GNUbase quits after it
 		Rml::ObserverPtr<Rml::Element> m_quitQuestion; // and then for the question, while it is m_dialog

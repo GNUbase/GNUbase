@@ -320,6 +320,57 @@ TEST_CASE("Missing Ports waits for the start screen that Close Project opens and
 	CHECK(elements(app, ".missing-port").size() == 4);
 }
 
+TEST_CASE("Missing Ports doesn't wait for a start screen whose dialog went with its window", "[ui]")
+{
+	const std::string dialog = GENERATE("hub-settings-dialog", "save-template-dialog", "delete-template-dialog");
+	const bool heldBack = GENERATE(false, true);
+	CAPTURE(dialog, heldBack);
+	const test::TempDir dir;
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	openDevice(app, 4);
+	const std::string file = studioProject(app, dir);
+	if (heldBack)
+		setPorts(app, "output", {"Studio 1", "Studio 2"});
+
+	// The start screen in a panel's own window, and a dialog that leads back to it.
+	app.appUi().docking().setFloating("history", true);
+	const ui::Window* floating = app.appUi().docking().windowOf("history");
+	REQUIRE(floating != nullptr);
+	const ui::WindowId panel = floating->id();
+	ui::Window* window = app.shell().find(panel);
+	REQUIRE(window != nullptr);
+	app.keys().run("file.new", Json::object(), *window, nullptr);
+	const auto inPanel = [&app, panel](const std::string& selector)
+	{ return !app.ui().dom(panel, selector, 0).at("elements").empty(); };
+	REQUIRE(app.waitUntil([&inPanel] { return inPanel("#start-recent listitem"); }));
+	const auto clickInPanel = [&app, panel](const std::string& selector, ui::MouseButton button)
+	{
+		app.ui().click(panel, {selector, 0, std::nullopt}, button, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	if (dialog == "hub-settings-dialog")
+	{
+		clickInPanel("#hub-settings", ui::MouseButton::Left);
+	}
+	else
+	{
+		clickInPanel("#start-recent listitem", ui::MouseButton::Right);
+		clickInPanel(dialog == "save-template-dialog" ? "#rename-recent" : "#delete-recent", ui::MouseButton::Left);
+	}
+	REQUIRE(app.waitUntil([&inPanel, &dialog] { return inPanel("#" + dialog); }));
+	if (heldBack)
+	{
+		openDevice(app, 6);
+		CHECK(!shown(app));
+	}
+	app.ui().close(panel, false);
+	REQUIRE(app.waitUntil([&app, panel] { return app.shell().find(panel) == nullptr; }));
+	if (!heldBack)
+		app.call("project.load", {{"path", file}});
+	REQUIRE(app.waitUntil([&app] { return shown(app); }));
+}
+
 TEST_CASE("Missing Ports waits while a fallback plays, until the user keeps that device", "[ui]")
 {
 	const test::TempDir dir;
