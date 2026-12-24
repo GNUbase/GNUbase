@@ -819,6 +819,52 @@ TEST_CASE("turning MIDI thru off releases the keys and pedals it holds", "[integ
 	CHECK(std::find(played.begin(), played.end(), std::vector<int>{0xB0, 64, 0}) != played.end());
 }
 
+// Its releases can't come any more (#2938).
+TEST_CASE("unplugging a MIDI input ends the note and the pedal held on it, also in the recording", "[integration]")
+{
+	auto dummy = std::make_unique<gnubase::midi::DummyBackend>();
+	gnubase::midi::DummyBackend& backend = *dummy;
+	backend.addLoopback("Keys");
+	std::vector<std::unique_ptr<gnubase::midi::Backend>> midi;
+	midi.push_back(std::move(dummy));
+	Setup setup(64, std::move(midi));
+	Client& client = setup.client;
+	run(client, "midi.ports"); // opens the inputs
+	run(client, "settings.set", {{"key", "midi.snapPartsToBars"}, {"value", false}});
+	const auto keys = backend.openOutput("Keys");
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 64}});
+	constexpr gnubase::HostTime second = 1000000000;
+	for (const std::array<uint8_t, 3>& bytes : {std::array<uint8_t, 3>{0x90, 60, 100}, {0xB0, 64, 127}})
+	{
+		gnubase::audio::MidiMessage held;
+		held.size = 3;
+		held.bytes = bytes;
+		keys->send(held, gnubase::hostTime() - second); // the next block's first frame
+	}
+	run(client, "audio.render", {{"frames", 6400}});
+	run(client, "midi.capture", {{"start", true}});
+
+	backend.removeLoopback("Keys");
+	run(client, "midi.refresh");
+	run(client, "audio.render", {{"frames", 128}});
+	std::vector<std::vector<int>> played;
+	const Json capture = run(client, "midi.capture");
+	for (const Json& captured : capture.at("captured"))
+		played.push_back(captured.at("bytes").get<std::vector<int>>());
+	CHECK(played == std::vector<std::vector<int>>{{0x80, 60, 64}, {0xB0, 64, 0}});
+
+	run(client, "audio.render", {{"frames", 6400}});
+	REQUIRE(setup.stop().is_object());
+	const std::vector<Json> parts = setup.parts();
+	REQUIRE(parts.size() == 1);
+	REQUIRE(parts[0].at("notes").size() == 1);
+	// About 6400 frames: until the input went, not until the recording stopped.
+	CHECK(parts[0].at("notes")[0].at("length").get<int64_t>() < 7000 * g_beatTicks / g_beat);
+	REQUIRE(parts[0].at("controllers").size() == 2);
+	CHECK(parts[0].at("controllers")[1].at("value") == 0.0);
+}
+
 TEST_CASE("a jump puts the modulation and pitch bend that MIDI thru left behind back to rest", "[integration]")
 {
 	const bool port = GENERATE(false, true); // the MIDI input changes, else monitoring ends

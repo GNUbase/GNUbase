@@ -1384,10 +1384,11 @@ namespace gnubase::engine
 			type == AutomationTargetType::SendPreFader;
 	}
 
-	// On/off switches that always latch, whatever the write mode (reference manual pp. 493, 887).
-	inline bool isLatchingAutomation(AutomationTargetType type)
+	// The channel's on/off switches, whose lanes have step curves.
+	inline bool isSwitchAutomation(AutomationTargetType type)
 	{
-		return type == AutomationTargetType::Mute || type == AutomationTargetType::DirectRoute;
+		return type == AutomationTargetType::Mute || type == AutomationTargetType::SendOn ||
+			type == AutomationTargetType::SendPreFader || type == AutomationTargetType::DirectRoute;
 	}
 
 	struct AutomationTarget

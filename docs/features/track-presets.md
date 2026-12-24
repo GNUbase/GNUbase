@@ -120,7 +120,8 @@ they are.
   content, the entry going beside it under a numbered name. The result lists the media files the import added as
   `media`.
   Linear positions from a file at another sample rate are rescaled to keep their time, as `project.set` does; faders,
-  send levels and volume automation above the project's fader top come down to it, from presets too. When what is
+  send and cue send levels and volume and send level automation above the project's fader top come down to it, from
+  presets too. When what is
   imported ends after the project's end (its length in the project setup), the end moves to where it ends, up to the
   setup's 24 hours (the note on Import Position, p. 204): its events, parts, markers (a cycle marker's end too) and
   automation points, not those of versions that aren't active.

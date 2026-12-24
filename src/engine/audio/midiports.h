@@ -54,14 +54,18 @@ namespace gnubase::engine
 	// MIDI command that needs the ports, or the first channel that plays to an output port, lists them and opens the
 	// visible inputs, so an engine that never uses MIDI leaves the hardware alone. Their messages reach the audio
 	// thread, which places them in its blocks. A port that disappears is listed as not present and opens again when it
-	// comes back. Only the command thread changes ports; outputs open once something plays to them (outputSlot), and a
-	// thread of their own sends them what the audio thread queued (send).
+	// comes back. What is held from an input when it closes or leaves all MIDI inputs, notes and the pedals that hold
+	// them, ends then, as its releases can't come any more (#2938). Only the command thread changes ports; outputs open
+	// once something plays to them (outputSlot), and a thread of their own sends them what the audio thread queued
+	// (send).
 	class MidiPorts
 	{
 	public:
 		// The user settings are the engine's; only the command thread reads them.
 		MidiPorts(const settings::Store& settings, std::vector<std::unique_ptr<gnubase::midi::Backend>> backends);
-		~MidiPorts(); // closes the ports
+		// Closes the ports. Once no audio thread runs: the outputs first get what is still queued and the note-offs and
+		// pedal releases of what they hold (#2944), for which it waits a second at most.
+		~MidiPorts();
 		MidiPorts(const MidiPorts&) = delete;
 		MidiPorts& operator=(const MidiPorts&) = delete;
 
@@ -201,11 +205,15 @@ namespace gnubase::engine
 		uint64_t activity() const { return m_activityCount.load(std::memory_order_relaxed); }
 
 		// Drops the input that waits for the audio thread, and what midi.activity hasn't taken yet. Only while no
-		// audio thread takes, on the command thread. The next post hears that notes went before its own (cleared), as
-		// their note-offs may have.
+		// audio thread takes, on the command thread. The next take ends what is held from every input, as its releases
+		// may have been dropped, and the next post hears that notes went before its own (cleared), as their note-offs
+		// may have.
 		void clear()
 		{
 			m_queue.clear();
+			for (const Port& port : m_ports)
+				if (port.slot >= 0)
+					m_queue.push(port.slot, g_inputClosed, 0);
 			dropActivity();
 			if (m_notesListen.load(std::memory_order_relaxed))
 				m_notesCleared = true;
@@ -240,8 +248,41 @@ namespace gnubase::engine
 			int slot = -1; // an input's index in m_allInputs and in the input queue
 			std::unique_ptr<gnubase::midi::Input> input;
 		};
+		// The notes and the pedals (graph::holdsNotes) that MIDI messages hold down.
+		struct Held
+		{
+			HeldNotes notes;
+			std::bitset<size_t{16} * 3> pedals; // by MIDI channel * 3 + the pedal's index in g_pedals
+			static constexpr std::array<uint8_t, 3> g_pedals = {64, 66, 69};
 
-		void sendQueued(); // the sender thread
+			void follow(const audio::MidiMessage& message) noexcept;
+			bool any() const noexcept { return notes.any() || pedals.any(); }
+			void add(const Held& other) noexcept
+			{
+				notes |= other.notes;
+				pedals |= other.pedals;
+			}
+			// Gives send the note-offs and pedal releases for what it holds and staying doesn't, then holds nothing.
+			template <typename Send> void release(const Held& staying, Send send);
+		};
+		// Audio thread: what is held from an input.
+		struct InputHeld
+		{
+			Held port;             // of what the port plays to the tracks
+			Held all;              // of what went into all MIDI inputs
+			std::bitset<128> pads; // the keys that the chord pads took
+		};
+		struct OpenOutput
+		{
+			std::unique_ptr<gnubase::midi::Output> port; // null while it isn't there
+			Held held;                                   // of what was sent to it
+			HostTime last = 0;                           // when the last message sent to it is due
+		};
+
+		void sendQueued();  // the sender thread
+		void sendPending(); // what is queued, to the outputs
+		// Sends to an output unless its port isn't there, with m_outputMutex held. False if it didn't take the message.
+		static bool sendTo(OpenOutput& output, const audio::MidiMessage& message, HostTime time);
 		// Command thread: the output port with this key, or null while it isn't there.
 		const Port* presentOutput(const std::string& key) const;
 		// Opens it; null if it isn't there or doesn't open.
@@ -252,6 +293,9 @@ namespace gnubase::engine
 
 		static constexpr int g_keyboardSlot = -1; // the on-screen keyboard's in the input queue
 		static constexpr int g_padsSlot = -2;     // the chord pads' first player's, the others' below it
+		// In the input queue behind an input's last message, once it closed, and for every input after clear(): a
+		// message without bytes, which ends what is held from the input.
+		static constexpr audio::MidiMessage g_inputClosed{};
 		// What the audio thread received, for the monitor.
 		struct Received
 		{
@@ -264,6 +308,7 @@ namespace gnubase::engine
 		// that Filter Notes keeps; false for others.
 		bool playPad(const audio::MidiMessage& message, const ChordPadKeys& keys, PadBuffers& pads) noexcept;
 		void open(Port& port);
+		void closeInput(Port& port);
 		void listOnce();
 		// Adds new ports, marks the others present or not and closes the inputs that are another device now; true if
 		// that changed any.
@@ -284,6 +329,12 @@ namespace gnubase::engine
 		// Audio thread: the same into allInputs if inAll, and into the buffer of ports that has the slot's port.
 		void deliver(int slot, const audio::MidiMessage& message, bool inAll, graph::EventBuffer& allInputs,
 			PortInputs& ports) noexcept;
+		// Audio thread: the buffer of ports that has the slot's port, or null.
+		graph::EventBuffer* portBuffer(int slot, PortInputs& ports) const noexcept;
+		// Audio thread: ends what is held from the slot's input in all MIDI inputs, but for what another input holds
+		// there too, and what its chord pad keys play.
+		void endInAllInputs(size_t slot, uint32_t offset, graph::EventBuffer& allInputs) noexcept;
+		void endPadKeys(size_t slot, uint32_t offset, const ChordPadKeys& keys, PadBuffers& pads) noexcept;
 		Json toJson(const Port& port) const;
 		Json list() const;
 
@@ -299,6 +350,8 @@ namespace gnubase::engine
 		std::array<std::atomic<uint64_t>, g_maxInputs> m_mpeSetups{};
 		std::vector<midi::MpeInput> m_mpeInputs;
 		std::array<uint64_t, g_maxInputs> m_mpeApplied{};
+		std::vector<InputHeld> m_inputHeld; // audio thread: by input slot, the on-screen keyboard's last
+		size_t m_usedInputs = 0;            // audio thread: the slots below it got messages
 		rt::SpscQueue<Received> m_monitor;
 		rt::SpscQueue<Received> m_activity; // what the inputs received, for midi.activity
 		std::atomic<uint64_t> m_activityCount{0};
@@ -374,7 +427,7 @@ namespace gnubase::engine
 		// sends to them, woken by the audio thread.
 		rt::SpscQueue<Outgoing> m_outgoing{4096};
 		std::mutex m_outputMutex; // guards m_outputs between the command thread and the sender
-		std::vector<std::unique_ptr<gnubase::midi::Output>> m_outputs; // null while its port isn't there
+		std::vector<OpenOutput> m_outputs;
 		std::vector<std::string> m_outputDevices; // command thread: PortInfo::device of each when it opened
 		std::map<std::string, int> m_outputSlots;
 		std::atomic<int> m_outputCount{0}; // published for queueReset; slots never go away
