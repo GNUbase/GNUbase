@@ -1208,9 +1208,9 @@ namespace gnubase::ui
 					whole.start = std::min(whole.start, each.start);
 					whole.length = end - whole.start;
 				}
+				const double step = repeated.value_or(TimeSpan{}).length; // a repeat drag's copies, back to back
 				for (int copy = 0; copy <= (repeated ? m_repeatCount : 0); ++copy)
-					selected[part.lane].events.push_back(
-						{whole.start + (repeated ? copy * repeated->length : 0.0), whole.length});
+					selected[part.lane].events.push_back({whole.start + (copy * step), whole.length});
 			}
 		}
 		for (const Shown& shown : m_events)

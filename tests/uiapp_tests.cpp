@@ -1541,20 +1541,23 @@ TEST_CASE("the Edit menu's Cut Time, Delete Time and Insert Silence wait for a r
 	using Parts = std::vector<std::pair<int64_t, int64_t>>;
 	REQUIRE(app.waitUntil([&disabled] { return !disabled("fillRange"); }));
 	run("fillRange");
-	REQUIRE(app.waitUntil([&parts, q] { return parts() == Parts{{2 * q, 4 * q}, {3 * q, (3 * q) / 2}}; }));
+	const Parts filled{{2 * q, 4 * q}, {3 * q, (3 * q) / 2}};
+	REQUIRE(app.waitUntil([&parts, &filled] { return parts() == filled; }));
 	app.call("history.undo");
 	run("cutHead");
-	REQUIRE(app.waitUntil([&parts, q] { return parts() == Parts{{3 * q, 3 * q}}; }));
+	const Parts headless{{3 * q, 3 * q}};
+	REQUIRE(app.waitUntil([&parts, &headless] { return parts() == headless; }));
 	run("cutTail");
-	REQUIRE(app.waitUntil([&parts, q] { return parts() == Parts{{3 * q, (3 * q) / 2}}; }));
+	const Parts middle{{3 * q, (3 * q) / 2}};
+	REQUIRE(app.waitUntil([&parts, &middle] { return parts() == middle; }));
 	// The Select submenu's entries: the range's sides go to the cursor, which is at the project start, and All on
 	// Selected Tracks takes the selected track's part.
 	run("leftSelectionSideToCursor", "#select-submenu");
-	REQUIRE(display.range());
-	CHECK(display.range()->start == 0);
-	CHECK(display.range()->end == 108000);
+	const auto range = [&display] { return display.range().value_or(ui::RangeSelection{-1, -1, {}}); };
+	CHECK(range().start == 0);
+	CHECK(range().end == 108000);
 	run("rightSelectionSideToCursor", "#select-submenu");
-	CHECK(display.range()->end == 0);
+	CHECK(range().end == 0);
 	CHECK(disabled("fillRange"));
 	click(app, selector("#track-list listitem .track-name"));
 	run("selectOnSelectedTracks", "#select-submenu");

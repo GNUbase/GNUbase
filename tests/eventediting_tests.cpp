@@ -3696,8 +3696,7 @@ TEST_CASE("Cut Head and Cut Tail cut at the range, or at the cursor the selected
 	f.run("edit.cutTail");
 	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("length") == 14400; }));
 	CHECK(f.parts()[0].at("length") == 4 * g_quarter);
-	REQUIRE(f.display.range());
-	CHECK(f.display.range()->start == 100800); // ranges stay after edits
+	CHECK(f.display.range().value_or(ui::RangeSelection{}).start == 100800); // ranges stay after edits
 }
 
 TEST_CASE("Fill Range from Clipboard fills the range, whose sides go to the cursor", "[unit]")
@@ -3716,13 +3715,14 @@ TEST_CASE("Fill Range from Clipboard fills the range, whose sides go to the curs
 	// The cursor at 4 seconds: the right side goes there, then the left side past it, which makes it the right one.
 	f.call("transport.locate", {{"position", 192000}});
 	REQUIRE(f.waitUntil([&f] { return f.display.cursor() == 4.0; }));
+	const auto range = [&f] { return f.display.range().value_or(ui::RangeSelection{}); };
 	f.run("edit.rightSelectionSideToCursor");
-	CHECK(f.display.range()->start == 96000);
-	CHECK(f.display.range()->end == 192000);
+	CHECK(range().start == 96000);
+	CHECK(range().end == 192000);
 	f.display.setRange(ui::RangeSelection{132000, 144000, {audio}});
 	f.run("edit.leftSelectionSideToCursor");
-	CHECK(f.display.range()->start == 144000);
-	CHECK(f.display.range()->end == 192000);
+	CHECK(range().start == 144000);
+	CHECK(range().end == 192000);
 
 	// Copies of 24000 samples, the last one of three cut.
 	f.display.setRange(ui::RangeSelection{144000, 204000, {audio}});

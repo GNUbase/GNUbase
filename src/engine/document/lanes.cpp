@@ -498,6 +498,7 @@ namespace gnubase::engine
 				project.midiParts[part.id] = std::move(part);
 			}
 			std::vector<ObjectId> made;
+			made.reserve(tracks.size());
 			for (const auto& [lane, id] : tracks)
 				made.push_back(id);
 			return made;

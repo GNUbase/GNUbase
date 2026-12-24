@@ -5064,7 +5064,7 @@ namespace gnubase::engine
 			"Paste", [this](Project& project, CommandContext& context)
 			{ return pasteRange(project, context, m_clipboard.get()); });
 
-		Json fillParameters = {{"start", integer()}, {"end", integer()}, {"splitNotes", boolean()},
+		const Json fillParameters = {{"start", integer()}, {"end", integer()}, {"splitNotes", boolean()},
 			{"track", integer()}, {"selectedTrack", integer()}};
 		addEdit(engine,
 			{"range.fill", 1,
