@@ -523,6 +523,16 @@ namespace gnubase::ui
 				}
 		}
 
+		// A speaker of a bus (its JSON's speakers) as the input lists name it.
+		std::string speakerLabel(const std::string& speaker)
+		{
+			static const std::map<std::string, std::string> names = {{"L", "Left"}, {"R", "Right"}, {"C", "Center"},
+				{"Ls", "Left Surround"}, {"Rs", "Right Surround"}, {"Cs", "Center Surround"}, {"Sl", "Side Left"},
+				{"Sr", "Side Right"}};
+			const auto found = names.find(speaker);
+			return found != names.end() ? found->second : speaker;
+		}
+
 		widgets::Options sendDestinations(
 			const Json& project, const std::vector<MixerChannel>& channels, uint64_t own, bool add)
 		{
@@ -701,10 +711,18 @@ namespace gnubase::ui
 	widgets::Options inputChoices(const Json& project, uint64_t channel)
 	{
 		widgets::Options options{{"0", "No Bus"}};
+		const Json& channels = project.at("channels");
+		const bool mono = std::any_of(channels.begin(), channels.end(),
+			[channel](const Json& each) { return each.at("id") == channel && each.at("format") == "mono"; });
 		for (const Json& bus : project.at("busses"))
 			if (bus.at("direction") == "input" && bus.at("parent") == 0)
 			{
-				options.emplace_back(std::to_string(bus.at("id").get<uint64_t>()), bus.at("name"));
+				const std::string id = std::to_string(bus.at("id").get<uint64_t>());
+				options.emplace_back(id, bus.at("name"));
+				const Json& speakers = bus.at("speakers");
+				for (size_t c = 0; mono && speakers.size() > 1 && c < speakers.size(); ++c)
+					options.emplace_back(id + ":" + std::to_string(c),
+						bus.at("name").get<std::string>() + " - " + speakerLabel(speakers[c].get<std::string>()));
 				childChoices(
 					options, project, bus.at("id").get<uint64_t>(), bus.at("name").get<std::string>(), channel, true);
 			}
@@ -726,6 +744,22 @@ namespace gnubase::ui
 				childChoices(options, project, id, track.at("name").get<std::string>(), channel, true);
 			}
 		return options;
+	}
+
+	std::string inputChoice(const Json& channel)
+	{
+		const std::string input = std::to_string(channel.at("input").get<uint64_t>());
+		const Json single = channel.value("inputChannel", Json());
+		return single.is_number() ? input + ":" + std::to_string(single.get<int>()) : input;
+	}
+
+	Json inputRoute(const std::string& choice)
+	{
+		const size_t colon = choice.find(':');
+		return {{"input", std::strtoull(choice.c_str(), nullptr, 10)},
+			{"inputChannel",
+				colon != std::string::npos ? Json(std::strtol(choice.c_str() + colon + 1, nullptr, 10))
+										   : Json(nullptr)}};
 	}
 
 	widgets::Options midiOutputPortChoices(const Json& ports, const std::string& selected)
@@ -3085,7 +3119,7 @@ namespace gnubase::ui
 					widgets::fill(*control,
 						param == "input" ? inputChoices(m_project, channel.id)
 										 : outputChoices(m_project, channel.type, channel.id),
-						std::to_string(value.get<uint64_t>()));
+						param == "input" ? inputChoice(json) : std::to_string(value.get<uint64_t>()));
 			}
 			else if (param.rfind("directRouting.routes.", 0) == 0 && gnubase::text::endsWith(param, ".destination"))
 			{
@@ -3548,8 +3582,10 @@ namespace gnubase::ui
 		strip.SetProperty("background-color", color + digits.at(byte / 16) + digits.at(byte % 16));
 	}
 
-	void Mixer::setRouting(const MixerChannel& source, const std::string& param, uint64_t destination)
+	void Mixer::setRouting(const MixerChannel& source, const std::string& param, const std::string& destination)
 	{
+		const auto route = [&param](const std::string& value)
+		{ return param == "input" ? inputRoute(value) : Json{{param, std::strtoull(value.c_str(), nullptr, 10)}}; };
 		const auto answered = [this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 		{
 			if (!alive.expired() && !result.ok())
@@ -3557,19 +3593,24 @@ namespace gnubase::ui
 		};
 		if ((!m_routeAll && !m_routeIncrement) || m_selected.count(source.id) == 0)
 		{
-			Json parameters = {{"channel", source.id}, {param, destination}};
+			Json parameters = route(destination);
+			parameters["channel"] = source.id;
 			applyLinkModes(parameters);
 			m_binding.send("channel.set", std::move(parameters), answered);
 			return;
 		}
 		Json commands = Json::array();
-		const std::string destinationValue = std::to_string(destination);
-		// The opened list defines the sequence. No Bus disconnects the selection, without incrementing.
-		const bool increment = m_routeIncrement && destination != 0;
-		const widgets::Options destinations =
+		// The opened list defines the sequence. No Bus disconnects the selection, without incrementing. A whole bus
+		// goes on with whole busses, one channel of a bus with single channels.
+		const bool increment = m_routeIncrement && destination != "0" && !destination.empty();
+		widgets::Options destinations =
 			param == "input" ? inputChoices(m_project, source.id) : outputChoices(m_project, source.type, source.id);
+		const auto isSingle = [](const std::string& value) { return value.find(':') != std::string::npos; };
+		destinations.erase(std::remove_if(destinations.begin(), destinations.end(),
+							   [&](const auto& choice) { return isSingle(choice.first) != isSingle(destination); }),
+			destinations.end());
 		auto next = std::find_if(destinations.begin(), destinations.end(),
-			[&destinationValue](const auto& choice) { return choice.first == destinationValue; });
+			[&destination](const auto& choice) { return choice.first == destination; });
 		for (const MixerChannel& channel : m_channels)
 		{
 			if (m_selected.count(channel.id) == 0 || channel.channel == nullptr || channel.type == "vca")
@@ -3577,7 +3618,7 @@ namespace gnubase::ui
 			// Only audio tracks have Input Routing; MIDI outputs take instruments instead of audio destinations.
 			if (param == "input" ? channel.type != "audio" : (channel.type == "midi") != (source.type == "midi"))
 				continue;
-			std::string value = destinationValue;
+			std::string value = destination;
 			if (increment)
 			{
 				// Our end-of-list policy: leave later routes unchanged. The manual does not specify this case.
@@ -3593,7 +3634,8 @@ namespace gnubase::ui
 			if (std::none_of(
 					choices.begin(), choices.end(), [&value](const auto& choice) { return choice.first == value; }))
 				continue;
-			Json parameters = {{"channel", channel.id}, {param, std::stoull(value)}};
+			Json parameters = route(value);
+			parameters["channel"] = channel.id;
 			applyLinkModes(parameters, false); // the selection takes its routes from here, not from Q-Link
 			commands.push_back({{"command", "channel.set"}, {"parameters", std::move(parameters)}});
 		}
@@ -4393,7 +4435,7 @@ namespace gnubase::ui
 				if ((param == "input" || param == "output") && same)
 				{
 					if (const MixerChannel* channel = channelOf(control))
-						setRouting(*channel, param, idAttribute(*option, "value"));
+						setRouting(*channel, param, attribute(*option, "value"));
 				}
 				else if (m_routeAll && same && param.rfind("directRouting.routes.", 0) == 0 &&
 					gnubase::text::endsWith(param, ".destination"))
@@ -4580,7 +4622,7 @@ namespace gnubase::ui
 					const std::string command = bus ? "bus.set" : "channel.set";
 					if (param == "input" || param == "output")
 					{
-						setRouting(*channel, param, std::stoull(given->Get<Rml::String>("0")));
+						setRouting(*channel, param, given->Get<Rml::String>("0"));
 						break;
 					}
 					if (target->GetTagName() == "select" && given->Get<Rml::String>() == g_addEffect)

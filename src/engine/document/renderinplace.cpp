@@ -526,7 +526,7 @@ namespace gnubase::engine
 			input["tracks"].push_back(value);
 			Json channel = toJson(project.channels.at(track.channel));
 			for (const char* key : {"notes", "listen", "solo", "soloDefeat", "monitor", "recordEnable", "input",
-					 "midiInput", "inputTransformer"})
+					 "inputChannel", "midiInput", "inputTransformer"})
 				channel.erase(key);
 			if (preFader && track.type != TrackType::Midi)
 			{

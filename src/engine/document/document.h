@@ -444,6 +444,9 @@ namespace gnubase::engine
 		double panLeft = -1.0; // the combined panner's positions of the left and the right channel, -1 to 1
 		double panRight = 1.0;
 		bool panBypass = false; // mono channels play at the center, stereo ones hard left and right
+		// Mono audio tracks: the one channel of their input bus that they take (reference manual p. 472), counted from
+		// 0, or none: the whole input. singleInputChannel says whether it applies.
+		std::optional<int> inputChannel = std::nullopt;
 		// MIDI channels: the MIDI volume (CC 7) and pan (CC 10, 64 is the center) sent to the instrument, 0 to 127;
 		// none sends nothing, which leaves the instrument's own.
 		std::optional<int> midiVolume = std::nullopt;
@@ -2734,6 +2737,9 @@ namespace gnubase::engine
 	// would come back to the track is routingLoops's.
 	bool isInputSource(const Project& project, ObjectId source);
 
+	// The channel's inputChannel if it can take it: it is mono and its input is an input bus that has that channel.
+	std::optional<int> singleInputChannel(const Project& project, const Channel& channel);
+
 	// The MIDI insert (number 0 to 3) or send (4 to 7) slot of a channel, as AutomationTarget::number counts them.
 	inline const midi::EffectSlot& midiEffectSlot(const Channel& channel, uint8_t number)
 	{
@@ -2783,15 +2789,15 @@ namespace gnubase::engine
 			(a.instrumentState && b.instrumentState && *a.instrumentState == *b.instrumentState);
 		return sameInstrumentState &&
 			std::tie(a.id, a.track, a.format, a.input, a.output, a.instrument, a.volume, a.pan, a.panner, a.panLeft,
-				a.panRight, a.panBypass, a.midiVolume, a.midiPan, a.program, a.bank, a.midiChannel, a.device,
-				a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
+				a.panRight, a.panBypass, a.inputChannel, a.midiVolume, a.midiPan, a.program, a.bank, a.midiChannel,
+				a.device, a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
 				a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
 				a.midiInput, a.latencyCompensation, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.preFaderSlots,
 				a.notes, a.sections, a.sends, a.cueSends, a.directRouting, a.instrumentActive, a.instrumentSideChain,
 				a.instrumentOutput) ==
 			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
-				b.panRight, b.panBypass, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel, b.device,
-				b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
+				b.panRight, b.panBypass, b.inputChannel, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel,
+				b.device, b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
 				b.instrumentParameters, b.sample, b.settingsB, b.otherParameters, b.pads, b.monitor, b.recordEnable,
 				b.midiInput, b.latencyCompensation, b.mute, b.solo, b.soloDefeat, b.listen, b.slots, b.preFaderSlots,
 				b.notes, b.sections, b.sends, b.cueSends, b.directRouting, b.instrumentActive, b.instrumentSideChain,

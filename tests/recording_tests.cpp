@@ -422,6 +422,46 @@ TEST_CASE("input bus sections are printed into recordings while track sections a
 	}
 }
 
+TEST_CASE("a mono track records only the channel of a stereo input bus that it takes", "[integration]")
+{
+	const bool processed = GENERATE(false, true); // from the device's port, or after the bus's sections
+	CAPTURE(processed);
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});
+	Client& client = setup.client;
+	// The left channel has no port, the right one the sine.
+	const ObjectId input = run(client, "project.get").at("channels")[0].at("input").get<ObjectId>();
+	run(client, "bus.set", {{"bus", input}, {"ports", {"", "Input 2"}}});
+	if (processed)
+		run(client, "bus.set", {{"bus", input}, {"pre", {{"phase", true}}}});
+	run(client, "channel.set", {{"channel", setup.channel}, {"format", "mono"}});
+	const auto addTrack = [&](int channel)
+	{
+		const Json added = run(client, "track.add",
+			{{"type", "audio"}, {"timeBase", "linear"}, {"format", "mono"}, {"inputChannel", channel}});
+		run(client, "channel.set", {{"channel", idOf(added, "channel")}, {"recordEnable", true}});
+		return idOf(added, "track");
+	};
+	const ObjectId left = addTrack(0);
+	const ObjectId right = addTrack(1);
+
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 4800}});
+	REQUIRE(setup.stop().is_object());
+	const auto file = [&](ObjectId track)
+	{
+		const std::vector<Json> events = eventsOn(client, track);
+		REQUIRE(events.size() == 1);
+		return channelOf(pathOf(client, events[0]), 0);
+	};
+	std::vector<float> sine = recorded(client, 1, 0, 4800);
+	if (processed)
+		std::transform(sine.begin(), sine.end(), sine.begin(), [](float sample) { return -sample; });
+	const std::vector<float> silence(4800, 0.0f);
+	CHECK((file(right) == sine));
+	CHECK((file(left) == silence));
+	CHECK((file(setup.track) == silence)); // the whole bus: its first channel, as before
+}
+
 TEST_CASE("an input bus's own latency doesn't make its recordings late", "[integration]")
 {
 	const bool adjust = GENERATE(true, false);

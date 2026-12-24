@@ -78,7 +78,12 @@ namespace gnubase::ui
 	// doesn't come back to it. The inspector's and the mixer's routing lists (reference manual pp. 471-473). An audio
 	// channel can also play into side-chain inputs (sideChainChoices).
 	widgets::Options outputChoices(const engine::Json& project, const std::string& type, uint64_t channel);
+	// A mono track can also take one channel of a stereo or surround input bus (p. 472): "Stereo In - Left".
 	widgets::Options inputChoices(const engine::Json& project, uint64_t channel);
+	// inputChoices' value for what a channel (project.get's JSON) records from, the input's id or for one channel of a
+	// bus "id:channel", and such a value as channel.set's input and inputChannel.
+	std::string inputChoice(const engine::Json& channel);
+	engine::Json inputRoute(const std::string& choice);
 
 	// Adds the plugins whose side-chain input an audio channel can play or send into (#74, reference manual pp. 559,
 	// 997), by their slot's id or their hosted instrument's channel's: those with side-chaining on, which have a source
@@ -332,7 +337,8 @@ namespace gnubase::ui
 		void applyLinkModes(engine::Json& parameters, bool quick = true) const;
 		// Input or Output Routing, with Shift+Alt for one destination on the selection and Shift for consecutive
 		// destinations (p. 471), in one transaction. Each channel must offer its assigned destination in its list.
-		void setRouting(const MixerChannel& source, const std::string& param, uint64_t destination);
+		// destination: a value of the list, see inputChoices and outputChoices.
+		void setRouting(const MixerChannel& source, const std::string& param, const std::string& destination);
 		// The selected channels' tracks, in mixer order, without those inside other selected folders.
 		std::vector<uint64_t> selectedTracks() const;
 		// The visibility agents that work on the selection, the tracks' data or a channel's connections (reference

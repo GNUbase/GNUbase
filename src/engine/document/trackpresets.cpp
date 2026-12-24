@@ -231,6 +231,7 @@ namespace gnubase::engine
 					channel.input = bus(original.input, BusDirection::Input);
 					if (channel.input == 0)
 						channel.input = destination(original.input, false);
+					channel.inputChannel = singleInputChannel(m_to, channel);
 					channel.output = destination(original.output, false);
 					for (ObjectId& direct : channel.directRouting.destinations)
 						direct = destination(direct, false);
@@ -346,6 +347,7 @@ namespace gnubase::engine
 				}
 				// Routed in connect.
 				channel.input = original.input;
+				channel.inputChannel = original.inputChannel;
 				channel.output = original.output;
 				channel.id = m_to.newId();
 				channel.track = track;

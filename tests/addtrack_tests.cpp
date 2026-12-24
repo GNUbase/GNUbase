@@ -149,6 +149,40 @@ namespace
 	};
 }
 
+TEST_CASE("the add track dialog gives a mono audio track one channel of a stereo input bus", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	click(app, "#add-track");
+	REQUIRE(app.waitUntil([&app] { return open(app); }));
+	const auto inputs = [&app]
+	{
+		std::vector<std::string> texts;
+		for (const Json& option : test::selectOptions(app, "#track-input"))
+			texts.push_back(option.at("text").get<std::string>());
+		return texts;
+	};
+	const std::vector<std::string> busses{"No Bus", "Stereo In"};
+	CHECK(inputs() == busses);
+	choose(app, "#track-format", -1); // mono, before stereo
+	CHECK(inputs() == std::vector<std::string>{"No Bus", "Stereo In", "Stereo In - Left", "Stereo In - Right"});
+	CHECK(test::selectedOption(app, "#track-input") == "Stereo In");
+	choose(app, "#track-input", 2);
+	CHECK(test::selectedOption(app, "#track-input") == "Stereo In - Right");
+
+	// Another configuration has whole busses again, with the bus kept.
+	choose(app, "#track-format", 1);
+	CHECK(inputs() == busses);
+	CHECK(test::selectedOption(app, "#track-input") == "Stereo In");
+	choose(app, "#track-format", -1);
+	choose(app, "#track-input", 2);
+	click(app, "#add-track-confirm");
+	REQUIRE(app.waitUntil([&app] { return !open(app); }));
+	const Json channel = app.call("project.get").at("channels").at(0);
+	CHECK(channel.at("format") == "mono");
+	CHECK(channel.at("inputChannel") == 1);
+}
+
 TEST_CASE("the add track dialog adds every track type as MCP's track_add does", "[ui]")
 {
 	test::UiApp app({900, 640});

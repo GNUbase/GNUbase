@@ -88,6 +88,16 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   channel that would come back to the track is refused with "would make a loop", as for outputs and sends; a command
   that changes an input and an output is checked as it leaves both. A project read from a file drops an input that
   isn't one of those or would close a loop.
+- **One channel of an input bus** (p. 472, #2912). A mono audio track can take a single channel of a stereo or surround
+  input bus, such as the microphone in the right input of "Stereo In": `channel.set` and `track.add` `inputChannel`,
+  counted from 0 in the bus's `speakers`, or null for the whole bus. The track then records and monitors that channel
+  only, after the bus's sections and fader, also with direct monitoring. With the whole bus a mono track monitors its
+  downmix and records its first channel. An `input` without an `inputChannel` takes the whole bus, as do a track that
+  stops being mono, a linked channel that can't take the channel and a bus preset whose bus at that place doesn't have
+  it; removing the bus clears both. In the graph the bus's edge to the track maps that channel alone
+  (`GraphDesc::channelMaps`). The input lists of the inspector, the mixer and the add track dialog offer a mono track
+  each channel by name after its bus, "Stereo In - Left"; Shift in the mixer's list gives the selected tracks one after
+  the other the single channels that follow, or the busses after a bus.
 - **Group Track and Effect Track to Selected Tracks** (pp. 546, 554). `track.add` with `tracks` for a group track
   routes those tracks' outputs to the new group channel; for an effect track, each of them sends to the new effect
   channel with the send given by `send` (Add Effect Track to Send, p. 553), or else its first send without a
@@ -426,6 +436,10 @@ release and belong to milestone M19.
 - `tests/inspector_tests.cpp`: audio sends, child destination labels and feedback exclusion, On and pre/post edits with
   undo, the configured default send level, delayed level gestures with no project reads, selected-track effect creation
   and the section unavailable on MIDI tracks.
+- One channel of an input bus: `tests/monitoring_tests.cpp` (heard through the graph and directly, undone, saved,
+  refused where it doesn't apply, bus presets and removal, `track.add` and Q-Link), `tests/recording_tests.cpp` (the
+  file, from the device's port and after the bus's sections) and the lists in `tests/inspector_tests.cpp`,
+  `tests/mixerwindow_tests.cpp` and `tests/addtrack_tests.cpp`.
 - `tests/audioconnections_ui_tests.cpp`: opening with F4 and the Studio menu without changing the busses; adding and
   renaming an output bus, Main Mix, removing a bus, undo and reopening; editing speaker ports, resolving automatic
   ports, keeping hidden and missing assignments, following renamed ports and showing child ports as inherited; saving,
