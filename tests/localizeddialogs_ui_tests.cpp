@@ -1418,7 +1418,7 @@ TEST_CASE("the Transport and Studio menus have no untranslated text in pseudo mo
 	test::UiApp app({1024, 700}, true);
 	app.setDpRatio(0.7F);
 	app.appUi().showProject();
-	CHECK(auditMenu(app, "transport-menu") == 8);
+	CHECK(auditMenu(app, "transport-menu") == 9);
 	CHECK(auditMenu(app, "studio-menu") == 1);
 }
 
