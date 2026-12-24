@@ -9007,7 +9007,8 @@ namespace gnubase::engine
 				"goes on when playback locates (transport.locate to a position or target) instead of punching out and "
 				"waiting for automation.punchOut, the control's release; revealOnWrite (default false), whether the "
 				"automation track of a parameter "
-				"written reveals itself; lastTouchedParameter (default off, also atTop or nextAutomationTrack), how "
+				"written shows as its writing begins; lastTouchedParameter (default off, also atTop or "
+				"nextAutomationTrack), how "
 				"the last touched parameter shows, see automation.touched; returnTime (default 0, seconds, up to 10), "
 				"how fast an automated parameter returns to a previously automated value when the control is "
 				"released in touch mode; reductionLevel (default 50, percent 0 to 100), how much punching out reduces "
@@ -9021,9 +9022,8 @@ namespace gnubase::engine
 				"own, not in a transaction), and for a track when its trimAutomation is switched off while trim is. "
 				"writingLanes: the lanes a write pass of which is running now, which with their write flag is the "
 				"write status a W button shows (off, enabled, writing); the event automation.writing announces the "
-				"list, as writingLanes, whenever it changes. Of the Settings page's options, "
-				"showDataOnTracks and revealOnWrite have no effect yet: they are stored until the behavior "
-				"they belong to exists.",
+				"list, as writingLanes, whenever it changes. "
+				"showDataOnTracks and revealOnWrite act in the project window.",
 				objectSchema({}), settingsResult, true},
 			[this](CommandContext&) { return automationSettingsJson(); });
 		// Only a change of virginTerritory or the Settings page's options changes the project (project.revision): the

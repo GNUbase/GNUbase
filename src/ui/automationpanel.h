@@ -23,9 +23,9 @@ namespace gnubase::ui
 	// The automation panel (#123, docs/features/automation-panel.md, reference manual pp. 882-894): its Operations and
 	// Settings pages in the project window's right zone or a window of their own, in a horizontal or the more compact
 	// vertical view (the user setting ui.automationPanel). The Operations page has the Read, Write and Suspend buttons
-	// for all tracks, the write mode, Trim, Fill and Suspend controls and the Automation Functions menu; its settings
-	// and the Settings page's options are the ones automation.get and automation.set carry. Use it on the UI thread;
-	// the binding must outlive it.
+	// for all tracks, the write mode, Trim, Fill, Suspend and Show controls and the Automation Functions menu; its
+	// settings and the Settings page's options are the ones automation.get and automation.set carry. Use it on the UI
+	// thread; the binding must outlive it.
 	class AutomationPanel final : private Rml::EventListener
 	{
 	public:
@@ -45,6 +45,7 @@ namespace gnubase::ui
 		void showSettings(const engine::Json& settings);
 		void requestPanelState();
 		void showPanelState(const engine::Json& state);
+		void savePanelState(); // shows it and keeps it in ui.automationPanel
 		void setPage(const std::string& page);
 		void setView(const std::string& view);
 		void changeSetting(const std::string& name, const engine::Json& value);
@@ -66,8 +67,9 @@ namespace gnubase::ui
 		Rml::ObserverPtr<Rml::Element> m_root;
 		Rml::ObserverPtr<Rml::Element> m_menu; // #automation-functions-menu in the panel's document
 		std::function<void(const std::string&)> m_runCommand;
-		std::string m_view = "horizontal"; // ui.automationPanel's view and page
+		std::string m_view = "horizontal"; // ui.automationPanel's view, page and usedOnly
 		std::string m_page = "operations";
+		bool m_usedOnly = false;
 		engine::Json m_suspendRead = engine::Json::array(); // the suspended groups, as automation.get has them
 		engine::Json m_suspendWrite = engine::Json::array();
 		int m_suspendsOut = 0;                            // the panel's changes of the lists not answered yet

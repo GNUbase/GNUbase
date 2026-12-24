@@ -1819,12 +1819,14 @@ namespace gnubase::engine::settings
 				{"ui.automationPanel",
 					"The automation panel's own state (reference manual pp. 882-883, "
 					"docs/features/automation-panel.md): "
-					"view, horizontal (default) or the more compact vertical, and page, operations (default) or "
-					"settings. What it leaves out has its default.",
+					"view, horizontal (default) or the more compact vertical, page, operations (default) or "
+					"settings, and usedOnly (default false), whether the Show options (p. 893) open only automation "
+					"tracks with automation. What it leaves out has its default.",
 					Json{{"type", "object"},
 						{"properties",
 							{{"view", {{"type", "string"}, {"enum", {"horizontal", "vertical"}}}},
-								{"page", {{"type", "string"}, {"enum", {"operations", "settings"}}}}}}},
+								{"page", {{"type", "string"}, {"enum", {"operations", "settings"}}}},
+								{"usedOnly", {{"type", "boolean"}}}}}},
 					Json{{"view", "horizontal"}, {"page", "operations"}}},
 				{"ui.chordPads",
 					"The chord pads zone's display settings (reference manual pp. 1390-1391): primary and secondary, "

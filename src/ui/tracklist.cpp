@@ -925,6 +925,18 @@ namespace gnubase::ui
 				m_display.showLanes(track, show);
 		};
 		m_actions["track.hideAllAutomation"] = [this] { m_display.hideAllAutomation(); };
+		// The automation panel's Show options (reference manual p. 893), whose Used Only the panel's setting has.
+		for (const auto& [name, group] : {std::pair{"Volume", "volume"}, std::pair{"Pan", "pan"}, std::pair{"Eq", "eq"},
+				 std::pair{"Dynamics", "dynamics"}, std::pair{"Sends", "sends"}, std::pair{"Inserts", "inserts"}})
+			m_actions[std::string("automation.show") + name] = [this, group = std::string(group)]
+			{
+				m_binding.send("settings.get", {{"key", "ui.automationPanel"}},
+					[this, group, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+					{
+						if (!alive.expired() && result.ok())
+							m_display.showAutomationGroup(group, result.value.at("value").value("usedOnly", false));
+					});
+			};
 		// Copying automation to other tracks (#125, reference manual pp. 878-879), between the locators, which the
 		// engine takes.
 		for (const char* which : {"copy", "paste"})

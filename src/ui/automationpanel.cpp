@@ -40,6 +40,7 @@ namespace gnubase::ui
 			return groups;
 		}
 
+		// A button as the panel's pages have them; it is on while it has the attribute checked.
 		std::string toggleButton(const std::string& attributes, const std::string& title, const std::string& label)
 		{
 			return R"(<button class="toggle text" )" + attributes + R"( title=")" + title + R"(">)" + label +
@@ -83,7 +84,17 @@ namespace gnubase::ui
 					rml += toggleButton(attribute + group + "\"", std::string(heading) + " " + label, label);
 				rml += toggleButton(attribute + "all\"", std::string(heading) + " Set All", "Set All") + "</div>";
 			}
-			return rml + "</div>";
+			// The Show options (p. 893), UI commands of the project window but for Used Only, a setting of the panel.
+			rml += R"(<div class="automation-column show"><span class="automation-heading">Show</span>)";
+			const std::array<std::pair<const char*, const char*>, 6> shows = {{{"automation.showVolume", "Volume"},
+				{"automation.showPan", "Pan"}, {"automation.showEq", "EQ"}, {"automation.showDynamics", "Dynamics"},
+				{"automation.showSends", "Sends"}, {"automation.showInserts", "Inserts"}}};
+			for (const auto& [command, label] : shows)
+				rml += toggleButton(std::string("run=\"") + command + "\"", std::string("Show ") + label, label);
+			rml += toggleButton("option=\"usedOnly\"", "Show Used Only", "Used Only") +
+				toggleButton("run=\"track.showUsedAutomation\"", "Show Used", "Show Used") +
+				toggleButton("run=\"track.hideAllAutomation\"", "Hide All", "Hide All");
+			return rml + "</div></div>";
 		}
 
 		// The panel's own markup: the Operations and Settings pages (reference manual pp. 882-883), the view switch,
@@ -280,6 +291,17 @@ namespace gnubase::ui
 				if (const auto page = up->GetAttribute<Rml::String>("page", ""); !page.empty())
 				{
 					setPage(page);
+					return;
+				}
+				if (const auto command = up->GetAttribute<Rml::String>("run", ""); !command.empty())
+				{
+					m_runCommand(command);
+					return;
+				}
+				if (up->GetAttribute<Rml::String>("option", "") == "usedOnly")
+				{
+					m_usedOnly = !m_usedOnly;
+					savePanelState();
 					return;
 				}
 				if (up->IsClassSet("automation-view"))
@@ -527,10 +549,13 @@ namespace gnubase::ui
 	{
 		m_view = state.value("view", "horizontal");
 		m_page = state.value("page", "operations");
+		m_usedOnly = state.value("usedOnly", false);
 		if (!m_root)
 			return;
 		Rml::Element& root = *m_root.get();
 		setClass(root, "vertical", m_view == "vertical");
+		if (Rml::Element* button = root.QuerySelector("button[option=\"usedOnly\"]"))
+			setChecked(*button, m_usedOnly);
 		for (const char* each : {"operations", "settings"})
 		{
 			if (Rml::Element* tab = root.QuerySelector(std::string(".automation-tab[page=\"") + each + "\"]"))
@@ -540,14 +565,19 @@ namespace gnubase::ui
 		}
 	}
 
+	void AutomationPanel::savePanelState()
+	{
+		const Json state = {{"view", m_view}, {"page", m_page}, {"usedOnly", m_usedOnly}};
+		showPanelState(state);
+		m_binding.send("settings.set", {{"key", g_panelStateKey}, {"value", state}});
+	}
+
 	void AutomationPanel::setPage(const std::string& page)
 	{
 		if (page == m_page || (page != "operations" && page != "settings"))
 			return;
 		m_page = page;
-		if (m_root)
-			showPanelState(Json{{"view", m_view}, {"page", m_page}});
-		m_binding.send("settings.set", {{"key", g_panelStateKey}, {"value", {{"view", m_view}, {"page", m_page}}}});
+		savePanelState();
 	}
 
 	void AutomationPanel::setView(const std::string& view)
@@ -555,9 +585,7 @@ namespace gnubase::ui
 		if (view == m_view || (view != "horizontal" && view != "vertical"))
 			return;
 		m_view = view;
-		if (m_root)
-			showPanelState(Json{{"view", m_view}, {"page", m_page}});
-		m_binding.send("settings.set", {{"key", g_panelStateKey}, {"value", {{"view", m_view}, {"page", m_page}}}});
+		savePanelState();
 	}
 
 	void AutomationPanel::changeSetting(const std::string& name, const Json& value)

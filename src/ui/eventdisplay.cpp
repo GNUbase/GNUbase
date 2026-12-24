@@ -1051,6 +1051,19 @@ namespace gnubase::ui
 					}
 				}
 			}
+		// Show Data on Tracks (reference manual p. 893): the automation tracks show the waveforms and the parts'
+		// contents of their track's own lane behind their curves.
+		const auto dataLane = [this, &lanes](size_t lane)
+		{ return m_dataOnTracks && m_laneAutomation[lane] != 0 ? lanes.at(m_laneTracks[lane]) : lane; };
+		const size_t ownWaves = waves.size();
+		for (size_t lane = 0; lane < m_laneAutomation.size(); ++lane)
+			for (size_t i = 0; dataLane(lane) != lane && i < ownWaves; ++i)
+				if (waves[i].lane == dataLane(lane))
+				{
+					EventWaveforms::Event wave = waves[i];
+					wave.lane = lane;
+					waves.push_back(wave);
+				}
 		m_waveforms->setEvents(waves);
 		for (const auto& [id, part] : audioParts)
 			if (part.independent)
@@ -1133,6 +1146,9 @@ namespace gnubase::ui
 		for (PartContents::Lane& lane : m_trackContents)
 			std::stable_sort(lane.parts.begin(), lane.parts.end(),
 				[](const PartContents::Part& a, const PartContents::Part& b) { return a.start < b.start; });
+		for (size_t lane = 0; lane < m_laneAutomation.size(); ++lane)
+			if (dataLane(lane) != lane)
+				m_trackContents[lane] = m_trackContents[dataLane(lane)];
 		// The folder parts (#2910): the blocks joined.
 		m_folderParts.clear();
 		for (auto& [lane, inside] : folderEvents)
@@ -1977,6 +1993,8 @@ namespace gnubase::ui
 			{
 				if (moving && selected(held.id))
 				{
+					if (laneShift != 0 && m_laneAutomation[lane] != 0)
+						continue; // leaves the track whose data the automation track shows
 					const int64_t target = static_cast<int64_t>(lane) + laneShift;
 					if (target < 0 || target >= static_cast<int64_t>(lanes.size()))
 						continue;

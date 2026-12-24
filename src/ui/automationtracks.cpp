@@ -243,10 +243,19 @@ namespace gnubase::ui
 		m_subscriptions.push_back(m_binding.on("automation.writing",
 			[this](const engine::Event& event)
 			{
-				m_writingLanes.clear();
+				const std::set<uint64_t> before = std::exchange(m_writingLanes, {});
 				for (const Json& lane : event.data.at("writingLanes"))
-					m_writingLanes.insert(lane.get<uint64_t>());
-				showAutomationLanes();
+				{
+					const auto id = lane.get<uint64_t>();
+					m_writingLanes.insert(id);
+					// Reveal Parameter on Write (p. 894); not again while it writes, so that it can be hidden.
+					if (m_revealOnWrite && before.count(id) == 0)
+						m_toReveal.insert(id);
+				}
+				if (revealWritten())
+					reload();
+				else
+					showAutomationLanes();
 			}));
 		// The last touched parameters: the parameter selector lists them at the top (p. 880), and Show at Top moves
 		// the touched parameter's automation track to the top of the track's.
@@ -271,6 +280,7 @@ namespace gnubase::ui
 			[this, readSettings](const engine::Event&)
 			{
 				m_writingLanes.clear(); // the old project's write passes
+				m_toReveal.clear();
 				readSettings();
 			}));
 		readSettings();
@@ -281,8 +291,15 @@ namespace gnubase::ui
 	{
 		m_lastTouchedParameter = settings.value("lastTouchedParameter", m_lastTouchedParameter);
 		m_followsEvents = settings.value("followsEvents", m_followsEvents);
-		if (const bool trim = settings.value("trim", m_trimAll); std::exchange(m_trimAll, trim) != trim)
-			reload(); // the volume lanes' tools edit the other curve
+		m_revealOnWrite = settings.value("revealOnWrite", m_revealOnWrite);
+		const bool trim = settings.value("trim", m_trimAll);
+		const bool data = settings.value("showDataOnTracks", m_dataOnTracks);
+		// The volume lanes' tools edit the other curve, or the events show on the automation tracks or no longer.
+		const bool changed = trim != m_trimAll || data != m_dataOnTracks;
+		m_trimAll = trim;
+		m_dataOnTracks = data;
+		if (changed)
+			reload();
 		m_writeMode = settings.value("writeMode", m_writeMode);
 		showAutomationMode();
 	}
@@ -450,8 +467,31 @@ namespace gnubase::ui
 		}
 		for (auto lane = m_selectedPoints.begin(); lane != m_selectedPoints.end();)
 			lane = lane->second.empty() ? m_selectedPoints.erase(lane) : std::next(lane);
+		revealWritten();
 		requestChangedTargets();
 		requestTouched(); // the last touched parameters (#123)
+	}
+
+	bool EventDisplay::revealWritten()
+	{
+		bool revealed = false;
+		for (auto id = m_toReveal.begin(); id != m_toReveal.end();)
+		{
+			const auto lane = m_automation.find(*id);
+			if (lane == m_automation.end())
+			{
+				++id; // its writing began before the project with it was read
+				continue;
+			}
+			std::vector<uint64_t>& open = m_openAutomation[lane->second.track];
+			if (std::find(open.begin(), open.end(), *id) == open.end())
+			{
+				open.push_back(*id);
+				revealed = true;
+			}
+			id = m_toReveal.erase(id);
+		}
+		return revealed;
 	}
 
 	void EventDisplay::requestChangedTargets()
@@ -589,6 +629,7 @@ namespace gnubase::ui
 	void EventDisplay::showUsedAutomation()
 	{
 		// The automation tracks that show stay, unused ones too.
+		m_shownGroup.clear();
 		for (const auto& [id, lane] : m_automation)
 			if (lane.used)
 				if (std::vector<uint64_t>& open = m_openAutomation[lane.track];
@@ -627,7 +668,83 @@ namespace gnubase::ui
 
 	void EventDisplay::hideAllAutomation()
 	{
+		m_shownGroup.clear();
 		m_openAutomation.clear();
+		reload();
+	}
+
+	void EventDisplay::showAutomationGroup(const std::string& group, bool usedOnly)
+	{
+		if (!m_project.is_object())
+			return;
+		// Every track's targets as the engine has them now; the last answer shows the group.
+		std::vector<Json> requests;
+		for (const Json& track : m_project.at("tracks"))
+			if (track.at("type") == "bus")
+				requests.push_back({{"bus", track.at("id")}});
+			else if (track.value("channel", uint64_t{0}) != 0)
+				requests.push_back({{"track", track.at("id")}});
+		const auto open = std::make_shared<size_t>(requests.size());
+		for (const Json& request : requests)
+			m_binding.send("automationLane.targets", request,
+				[this, group, usedOnly, open, track = request.front().get<uint64_t>(),
+					alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				{
+					if (alive.expired())
+						return;
+					if (result.ok()) // refused for a track removed meanwhile
+						m_targets[track] = result.value.at("targets");
+					if (--*open == 0)
+						openAutomationGroup(group, usedOnly);
+				});
+	}
+
+	void EventDisplay::openAutomationGroup(const std::string& group, bool usedOnly)
+	{
+		struct Found
+		{
+			uint64_t track = 0;
+			uint64_t lane = 0; // 0 for a parameter without one
+			Json target;
+		};
+		std::map<uint64_t, std::vector<Found>> sets; // the group's, by number
+		for (const Json& each : m_project.at("tracks"))
+		{
+			const auto track = each.at("id").get<uint64_t>();
+			const Json* targets = automationTargets(track);
+			if (targets == nullptr)
+				continue;
+			for (const Json& target : *targets)
+			{
+				if (target.at("parameterGroup") != group)
+					continue;
+				uint64_t lane = 0;
+				bool used = false;
+				for (const auto& [id, known] : m_automation)
+					if (known.track == track && known.target == target.at("target"))
+					{
+						lane = id;
+						used = known.used;
+					}
+				if (used || !usedOnly)
+					sets[target.at("parameterSet").get<uint64_t>()].push_back({track, lane, target.at("target")});
+			}
+		}
+		// The set after the one that shows, and after the last the first again.
+		auto next = sets.begin();
+		if (m_shownGroup == group)
+			next = sets.upper_bound(m_shownSet);
+		if (next == sets.end())
+			next = sets.begin();
+		m_shownGroup = group;
+		m_openAutomation.clear();
+		if (next != sets.end())
+		{
+			m_shownSet = next->first;
+			for (const Found& found : next->second)
+				m_openAutomation[found.track].push_back(
+					found.lane != 0 ? found.lane : addUnaddedLane(found.track, found.target));
+		}
 		reload();
 	}
 

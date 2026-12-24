@@ -830,6 +830,25 @@ namespace gnubase::engine
 			return {{"parameters", std::move(parameters)}};
 		}
 
+		// The parameter set of its group that a target is in, from 1, or 0 for the groups without sets: the equalizer's
+		// bands (the first with the bypass), the gate, the compressor and the limiter, the sends, and the pan before
+		// the combined panner's sides. The automation panel's Show options step through them (reference manual p. 893).
+		// Plugins' depend on the channel: see listAutomationTargets.
+		uint32_t automationSet(const AutomationTarget& target)
+		{
+			if (target.type == AutomationTargetType::Pan)
+				return 1;
+			if (target.type == AutomationTargetType::PanLeft || target.type == AutomationTargetType::PanRight)
+				return 2;
+			if (isSendAutomation(target.type))
+				return target.number;
+			if (target.type != AutomationTargetType::Strip || isPreSection(target.parameter))
+				return 0;
+			const uint32_t first =
+				target.parameter < StripParameter::GateOn ? StripParameter::EqBypass : StripParameter::GateOn;
+			return ((target.parameter - first) / 10) + 1;
+		}
+
 		// What a track's automation tracks can show (reference manual p. 880): its channel's parameters, a MIDI track's
 		// instrument's, and on MIDI and instrument tracks pitch bend, channel pressure, the controllers and each
 		// pitch's poly pressure, each with the lane the track has for it.
@@ -852,7 +871,8 @@ namespace gnubase::engine
 				targets.push_back({{"target", toJson(target)}, {"name", info.name}, {"module", ""},
 					{"minimum", info.minimum}, {"maximum", info.maximum}, {"default", info.defaultValue},
 					{"unit", info.unit}, {"stepped", info.stepped}, {"options", info.options}, {"value", current},
-					{"text", processors::valueToText(info, current)}, {"group", sectionName(info.id)}, {"lane", lane}});
+					{"text", processors::valueToText(info, current)}, {"group", sectionName(info.id)}, {"lane", lane},
+					{"parameterGroup", automationGroup(target)}, {"parameterSet", automationSet(target)}});
 			}
 			return {{"targets", std::move(targets)}};
 		}
@@ -871,6 +891,11 @@ namespace gnubase::engine
 			Json targets = Json::array();
 			if (track->second.channel == 0)
 				return {{"targets", std::move(targets)}};
+			const Channel& channel = project.channels.at(track->second.channel);
+			// A plugin's parameters come in sets of eight, numbered so that the slots of all channels line up.
+			constexpr uint32_t setSize = 8;
+			constexpr uint32_t slotSets = 100000;          // the sets a slot has numbers for
+			std::map<ObjectId, uint32_t> pluginParameters; // by slot, how many were added
 			const auto add = [&](const AutomationTarget& target, Json description, const std::string& group)
 			{
 				ObjectId lane = 0;
@@ -879,9 +904,17 @@ namespace gnubase::engine
 						lane = laneId;
 				description["group"] = group;
 				description["lane"] = lane;
+				description["parameterGroup"] = automationGroup(target);
+				uint32_t set = automationSet(target);
+				if (target.type == AutomationTargetType::Plugin)
+				{
+					const auto slot = std::find(channel.slots.begin(), channel.slots.end(), target.slot);
+					set = (static_cast<uint32_t>(slot - channel.slots.begin()) * slotSets) +
+						(pluginParameters[target.slot]++ / setSize) + 1;
+				}
+				description["parameterSet"] = set;
 				targets.push_back(std::move(description));
 			};
-			const Channel& channel = project.channels.at(track->second.channel);
 			SlotTexts texts(model);
 			for (const ChannelParameter& parameter : channelParameters(project, channel))
 			{
@@ -1758,13 +1791,14 @@ namespace gnubase::engine
 		// and lane.
 		const Json number = {{"type", "number"}};
 		const Json text = {{"type", "string"}};
-		const Json targetItem =
-			objectSchema({{"target", {{"type", "object"}}}, {"name", text}, {"module", text}, {"minimum", number},
-							 {"maximum", number}, {"default", number}, {"unit", text},
-							 {"stepped", {{"type", "boolean"}}}, {"options", {{"type", "array"}, {"items", text}}},
-							 {"value", number}, {"text", text}, {"group", text}, {"lane", idSchema}},
-				{"target", "name", "minimum", "maximum", "default", "unit", "stepped", "options", "value", "text",
-					"group", "lane"});
+		const Json targetItem = objectSchema(
+			{{"target", {{"type", "object"}}}, {"name", text}, {"module", text}, {"minimum", number},
+				{"maximum", number}, {"default", number}, {"unit", text}, {"stepped", {{"type", "boolean"}}},
+				{"options", {{"type", "array"}, {"items", text}}}, {"value", number}, {"text", text}, {"group", text},
+				{"lane", idSchema}, {"parameterGroup", {{"type", "string"}, {"enum", g_automationGroups}}},
+				{"parameterSet", {{"type", "integer"}, {"minimum", 0}}}},
+			{"target", "name", "minimum", "maximum", "default", "unit", "stepped", "options", "value", "text", "group",
+				"lane", "parameterGroup", "parameterSet"});
 		add(engine,
 			{"automationLane.targets", 1,
 				"What a track's automation lanes can automate, in the order automation tracks offer them: its "
@@ -1775,7 +1809,11 @@ namespace gnubase::engine
 				"track whose midiChannel is set, channel.set, plays them on that channel). "
 				"Each also has group (Channel, the instrument's or plugin's name, a plugin parameter's module path "
 				"when it has one, Pre, Equalizer or Strip for the channel strip's sections, or MIDI) and lane, the "
-				"id of the track's automation lane for it, or 0. Tracks without a channel have none. With bus instead "
+				"id of the track's automation lane for it, or 0; parameterGroup, its group of automation.set's "
+				"suspendRead, and parameterSet, which numbers the sets that the automation panel's Show options step "
+				"through in their order: an equalizer band, the gate, the compressor or the limiter, a send, the pan "
+				"or its sides, eight parameters of an insert, 0 for groups without sets. "
+				"Tracks without a channel have none. With bus instead "
 				"of track (an input or output bus, #2339), the parameters of its pre, equalizer and strip "
 				"sections, with the bus's lanes.",
 				objectSchema({{"track", idSchema}, {"bus", idSchema}}),
