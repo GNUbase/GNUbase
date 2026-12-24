@@ -11,6 +11,7 @@
 #include "ui/timeformat.h"
 #include "ui/timelinezoom.h"
 #include "ui/toolbox.h"
+#include "ui/wheel.h"
 #include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
@@ -789,9 +790,7 @@ namespace gnubase::ui
 			(withClass(target, "se-display", m_root.get()) == nullptr &&
 				withClass(target, "se-ruler", m_root.get()) == nullptr))
 			return;
-		const auto lines = event.GetParameter<float>("wheel_delta_y", 0.0F);
-		// A wheel or trackpad turned across, as some systems also turn it with Shift.
-		const double turned = lines != 0.0F ? lines : event.GetParameter<float>("wheel_delta_x", 0.0F);
+		const double turned = wheelTurn(event); // a wheel or trackpad turned across scrolls too
 		if (modifier(event, "ctrl_key") || modifier(event, "meta_key"))
 		{
 			zoom(std::pow(TimelineZoom<double>::g_wheelZoom, -turned), frameAt(event));

@@ -101,6 +101,8 @@ add_library(gnubase-ui STATIC
 	meterpanel.h
 	midieditor.cpp
 	midieditor.h
+	midievents.cpp
+	midievents.h
 	midipatches.cpp
 	midipatches.h
 	mixer.cpp
@@ -167,6 +169,7 @@ add_library(gnubase-ui STATIC
 	uisettings.h
 	valuewidgets.cpp
 	viewwidgets.cpp
+	wheel.h
 	widgets.cpp
 	widgets.h
 	widgetutils.h

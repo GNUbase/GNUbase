@@ -1229,8 +1229,6 @@
 	"menu.edit.scriptConsole": "Script Console",
 	"menu.edit.scripts": "Scripts",
 	"menu.edit.select": "Select",
-	"menu.edit.selectAll": "Select All",
-	"menu.edit.selectNone": "Select None",
 	"menu.edit.selectedTracks": "Selected Tracks...",
 	"menu.edit.selectedTracksWithCurrentSettings": "Selected Tracks (with Current Settings)",
 	"menu.edit.split": "Split",
