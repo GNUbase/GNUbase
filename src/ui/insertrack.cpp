@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <iterator>
 #include <limits>
 #include <optional>
 #include <string>
@@ -190,6 +191,7 @@ namespace gnubase::ui
 																					m_dragDivider = -1;
 																					m_dragChannel = 0;
 																					m_dragContainer = nullptr;
+																					m_dragSlot = 0;
 																					m_parametersKey.clear();
 																					m_parameters.clear();
 																					m_slotStatuses.clear();
@@ -542,7 +544,8 @@ namespace gnubase::ui
 
 	const Json* InsertRack::projectChannel(uint64_t id) const
 	{
-		return findIn(m_project, "channels", id);
+		const Json* channel = findIn(m_project, "channels", id);
+		return channel != nullptr ? channel : findIn(m_project, "busses", id);
 	}
 
 	const Json* InsertRack::slotAt(const Json& channel, int index) const
@@ -625,9 +628,10 @@ namespace gnubase::ui
 			return;
 		m_showing = true;
 		const uint64_t channelId = channel.at("id").get<uint64_t>();
+		const bool bus = channel.contains("direction"); // an output bus can't split a slot's output
 		const int preFaderSlots =
 			static_cast<int>(channel.value("preFaderSlots", static_cast<int64_t>(engine::g_maxSlots)));
-		const widgets::Options destinations = splitDestinations(project, channelId);
+		const widgets::Options destinations = bus ? widgets::Options() : splitDestinations(project, channelId);
 		const std::string channelText = std::to_string(channelId);
 		const std::string hostedKey = hostedSlotsKey(channel);
 		if (hostedKey.empty())
@@ -674,10 +678,10 @@ namespace gnubase::ui
 				setClass(*edit, "unavailable", !loaded);
 			if (Rml::Element* splitRow = box->QuerySelector(".insert-split"))
 			{
-				setClass(*splitRow, "unavailable", !loaded);
+				setClass(*splitRow, "unavailable", !loaded || bus);
 				if (Rml::Element* on = box->QuerySelector("button[control=" + name + "-split]"))
 					checked(*on, split);
-				if (loaded)
+				if (loaded && !bus)
 				{
 					std::string leftValue;
 					std::string rightValue;
@@ -1512,7 +1516,7 @@ namespace gnubase::ui
 				static_cast<int>(channel->value("preFaderSlots", static_cast<int64_t>(engine::g_maxSlots)));
 			if (to == current)
 				return;
-			m_binding.send("channel.set", {{"channel", m_menuChannel}, {"preFaderSlots", to}}, whenRefused());
+			setPreFaderSlots(m_menuChannel, to);
 			return;
 		}
 		if (target.IsClassSet("insert-menu-select"))
@@ -1553,6 +1557,7 @@ namespace gnubase::ui
 		{
 		case Rml::EventId::Mousedown:
 		{
+			m_dragSlot = 0; // of a drag whose element went before it ended
 			if (event.GetParameter<int>("button", 0) != 1 || m_insertMenu == nullptr)
 				break;
 			if (const Rml::Element* header =
@@ -1583,7 +1588,8 @@ namespace gnubase::ui
 				const std::vector<std::string> path = control != nullptr
 					? controlPath(control->GetAttribute<Rml::String>("control", ""))
 					: std::vector<std::string>();
-				if (path.size() == 4 && path[0] == "inserts" && path[2] == "parameter")
+				// A bus has no track, whose quick controls the items assign.
+				if (m_menuTrack != 0 && path.size() == 4 && path[0] == "inserts" && path[2] == "parameter")
 				{
 					const auto id = static_cast<uint32_t>(std::strtoul(path[3].c_str(), nullptr, 10));
 					const Json* builtin = builtinEffect(m_processors, slot->at("plugin").get<std::string>());
@@ -1664,7 +1670,8 @@ namespace gnubase::ui
 				Rml::Element* nameButton = target->IsClassSet("insert-name") || target->IsClassSet("insert-edit")
 					? target
 					: target->Closest(".insert-name, .insert-edit");
-				if (nameButton == nullptr)
+				// The release of a drag that ends on the slot it started from is no click.
+				if (nameButton == nullptr || m_dragSlot != 0)
 					break;
 				Rml::Element* box = nameButton->IsClassSet("insert") ? nameButton : nameButton->Closest(".insert");
 				if (box == nullptr)
@@ -1716,6 +1723,7 @@ namespace gnubase::ui
 		case Rml::EventId::Dragstart:
 		case Rml::EventId::Drag:
 		case Rml::EventId::Dragend:
+			dragInsert(*target, event);
 			dragDivider(*target, event);
 			break;
 		default:
@@ -1840,6 +1848,89 @@ namespace gnubase::ui
 			return;
 		const int current = static_cast<int>(channel->value("preFaderSlots", static_cast<int64_t>(engine::g_maxSlots)));
 		if (current != to)
-			m_binding.send("channel.set", {{"channel", channelId}, {"preFaderSlots", to}}, whenRefused());
+			setPreFaderSlots(channelId, to);
+	}
+
+	void InsertRack::setPreFaderSlots(uint64_t channel, int count)
+	{
+		const bool bus = findIn(m_project, "busses", channel) != nullptr;
+		m_binding.send(bus ? "bus.set" : "channel.set", {{bus ? "bus" : "channel", channel}, {"preFaderSlots", count}},
+			whenRefused());
+	}
+
+	std::optional<InsertRack::Drop> InsertRack::dropAt(const Rml::Event& event) const
+	{
+		Rml::Context* context = m_root ? m_root->GetContext() : nullptr;
+		const Json* dragged = findIn(m_project, "slots", m_dragSlot);
+		if (context == nullptr || dragged == nullptr)
+			return std::nullopt;
+		Rml::Element* over =
+			context->GetElementAtPoint({event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F)});
+		// A row, or a gap between two, which counts as the row below it.
+		while (over != nullptr && !over->IsClassSet("insert") && !over->IsClassSet("insert-divider"))
+			over = over->GetParentNode();
+		if (over == nullptr || !m_root->Contains(over))
+			return std::nullopt;
+		const int row = over->GetAttribute<int>(over->IsClassSet("insert") ? "slot" : "gap", 0);
+		Drop drop;
+		drop.channel = std::strtoull(over->GetAttribute<Rml::String>("channel", "").c_str(), nullptr, 10);
+		drop.copy = event.GetParameter("alt_key", 0) != 0;
+		drop.rack = over->GetParentNode();
+		const Json* channel = projectChannel(drop.channel);
+		if (channel == nullptr)
+			return std::nullopt;
+		const Json slots = channel->value("slots", Json::array());
+		const int count = static_cast<int>(slots.size());
+		if (dragged->at("channel") == drop.channel && !drop.copy)
+		{
+			// The index counts the slots without the moved one, which is where it ends up.
+			const int from = static_cast<int>(
+				std::distance(slots.begin(), std::find(slots.begin(), slots.end(), dragged->at("id"))));
+			drop.index = std::min(row, count - 1);
+			drop.gap = drop.index > from ? drop.index + 1 : drop.index;
+			return drop.index != from ? std::optional(drop) : std::nullopt;
+		}
+		if (count >= static_cast<int>(engine::g_maxSlots))
+			return std::nullopt;
+		drop.index = drop.gap = std::min(row, count);
+		return drop;
+	}
+
+	void InsertRack::showDrop(const std::optional<Drop>& drop)
+	{
+		Rml::Element* line = drop && drop->rack != nullptr
+			? drop->rack->QuerySelector(".insert-divider[gap=" + std::to_string(drop->gap) + "]")
+			: nullptr;
+		Rml::ElementList shown;
+		if (m_root)
+			m_root->QuerySelectorAll(shown, ".insert-divider.drop");
+		for (Rml::Element* each : shown)
+			if (each != line)
+				each->SetClass("drop", false);
+		if (line != nullptr)
+			setClass(*line, "drop", true);
+	}
+
+	void InsertRack::dragInsert(const Rml::Element& target, const Rml::Event& event)
+	{
+		if (event.GetId() == Rml::EventId::Dragstart)
+		{
+			const Json* slot = target.IsClassSet("insert-name") ? slotOf(target) : nullptr;
+			m_dragSlot = slot != nullptr ? slot->at("id").get<uint64_t>() : 0;
+			return;
+		}
+		if (m_dragSlot == 0)
+			return;
+		const std::optional<Drop> drop = dropAt(event);
+		if (event.GetId() == Rml::EventId::Drag)
+		{
+			showDrop(drop);
+			return;
+		}
+		showDrop(std::nullopt);
+		const uint64_t slot = std::exchange(m_dragSlot, 0);
+		if (drop)
+			m_binding.send(drop->copy ? "plugin.copy" : "plugin.move",
+				{{"slot", slot}, {"channel", drop->channel}, {"index", drop->index}}, whenRefused());
 	}
 }
