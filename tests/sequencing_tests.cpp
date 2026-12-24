@@ -1814,9 +1814,20 @@ namespace
 		int64_t origin = 0;
 	};
 
-	const std::vector<int> g_noteOff{0x80, 64, 0};
-	const std::vector<int> g_pedalUp{0xB0, 64, 0};
-	const std::vector<int> g_pedalDown{0xB0, 64, 127};
+	std::vector<int> noteOff()
+	{
+		return {0x80, 64, 0};
+	}
+
+	std::vector<int> pedalUp()
+	{
+		return {0xB0, 64, 0};
+	}
+
+	std::vector<int> pedalDown()
+	{
+		return {0xB0, 64, 127};
+	}
 }
 
 TEST_CASE("silencing a MIDI track ends the notes and releases the pedals its MIDI send holds on another instrument",
@@ -1845,11 +1856,11 @@ TEST_CASE("silencing a MIDI track ends the notes and releases the pedals its MID
 			run(song.client, "track.set", {{"track", song.midi}, {"enabled", !on}});
 	};
 	sends.start();
-	CHECK(sends.render(1000) == std::vector<Played>{{100, g_pedalDown}, {400, {0x90, 64}}});
+	CHECK(sends.render(1000) == std::vector<Played>{{100, pedalDown()}, {400, {0x90, 64}}});
 	silence(true);
-	CHECK(sends.render(600) == std::vector<Played>{{1000, g_noteOff}, {1000, g_pedalUp}});
+	CHECK(sends.render(600) == std::vector<Played>{{1000, noteOff()}, {1000, pedalUp()}});
 	silence(false);
-	CHECK(sends.render(1000) == std::vector<Played>{{1600, released ? g_pedalUp : g_pedalDown}});
+	CHECK(sends.render(1000) == std::vector<Played>{{1600, released ? pedalUp() : pedalDown()}});
 }
 
 TEST_CASE("silencing a MIDI track keeps what others hold on the instrument its MIDI send plays to", "[integration]")
@@ -1877,7 +1888,7 @@ TEST_CASE("silencing a MIDI track keeps what others hold on the instrument its M
 		sends.muteFrom(song.midi, 1900);
 		sends.start();
 		CHECK(sends.render(1000).size() == 4);
-		CHECK(sends.render(3000) == std::vector<Played>{{1950, g_noteOff}, {1950, g_pedalUp}});
+		CHECK(sends.render(3000) == std::vector<Played>{{1950, noteOff()}, {1950, pedalUp()}});
 	}
 	SECTION("not after those ended")
 	{
@@ -1885,7 +1896,7 @@ TEST_CASE("silencing a MIDI track keeps what others hold on the instrument its M
 		sends.start();
 		CHECK(sends.render(1000).size() == 4);
 		CHECK(sends.render(3000) ==
-			std::vector<Played>{{1950, g_noteOff}, {1950, g_pedalUp}, {1975, g_noteOff}, {1975, g_pedalUp}});
+			std::vector<Played>{{1950, noteOff()}, {1950, pedalUp()}, {1975, noteOff()}, {1975, pedalUp()}});
 	}
 }
 
@@ -1904,7 +1915,7 @@ TEST_CASE("the last of two MIDI tracks silenced at once ends the note their send
 	sends.start();
 	CHECK(sends.render(1000).size() == 4);
 	run(song.client, "channel.set", {{"channel", channelOf(song.client, third)}, {"solo", true}});
-	CHECK(sends.render(1000) == std::vector<Played>{{1000, g_noteOff}, {1000, g_pedalUp}});
+	CHECK(sends.render(1000) == std::vector<Played>{{1000, noteOff()}, {1000, pedalUp()}});
 }
 
 TEST_CASE("a pedal that a jump put back to rest doesn't keep a silenced MIDI send's pedal down", "[integration]")
@@ -1923,7 +1934,7 @@ TEST_CASE("a pedal that a jump put back to rest doesn't keep a silenced MIDI sen
 	sends.mute(song.midi);
 	const std::vector<Played> played = sends.render(blockSize == 64 ? 64 : 200);
 	REQUIRE(!played.empty());
-	CHECK(played.front().bytes == g_pedalUp);
+	CHECK(played.front().bytes == pedalUp());
 }
 
 TEST_CASE("a muted MIDI track's send doesn't hold a note on an instrument that another send leaves", "[integration]")
@@ -1940,7 +1951,7 @@ TEST_CASE("a muted MIDI track's send doesn't hold a note on an instrument that a
 	const bool retargeted = GENERATE(false, true); // else switched off
 	CAPTURE(retargeted);
 	sends.send(other, retargeted ? Json{{"output", 0}} : Json{{"on", false}});
-	CHECK(sends.render(1000) == std::vector<Played>{{1000, g_noteOff}});
+	CHECK(sends.render(1000) == std::vector<Played>{{1000, noteOff()}});
 }
 
 TEST_CASE("a stop and a jump leave nothing for a silenced MIDI send to end", "[integration]")
@@ -1957,7 +1968,7 @@ TEST_CASE("a stop and a jump leave nothing for a silenced MIDI send to end", "[i
 		run(song.client, "transport.stop");
 	else
 		run(song.client, "transport.locate", {{"position", 9000}});
-	CHECK(sends.render(640) == std::vector<Played>{{1024, g_noteOff}, {1024, g_pedalUp}});
+	CHECK(sends.render(640) == std::vector<Played>{{1024, noteOff()}, {1024, pedalUp()}});
 	sends.mute(song.midi);
 	CHECK(sends.render(640).empty());
 	sends.mute(song.midi, false);
@@ -1984,11 +1995,11 @@ TEST_CASE("a silenced MIDI track's send gets the pedals that are down where play
 	sends.start();
 	sends.render(1024);
 	silence(true);
-	CHECK(sends.render(640) == std::vector<Played>{{1024, g_pedalUp}});
+	CHECK(sends.render(640) == std::vector<Played>{{1024, pedalUp()}});
 	run(song.client, "transport.locate", {{"position", down ? 3000 : 9000}});
 	CHECK(sends.render(640).empty());
 	silence(false);
-	CHECK(sends.render(640) == std::vector<Played>{{2304, down ? g_pedalDown : g_pedalUp}});
+	CHECK(sends.render(640) == std::vector<Played>{{2304, down ? pedalDown() : pedalUp()}});
 }
 
 TEST_CASE("a pedal held on a silenced MIDI track's input doesn't stay down where its send plays", "[integration]")
@@ -2002,10 +2013,10 @@ TEST_CASE("a pedal held on a silenced MIDI track's input doesn't stay down where
 			{"messages", {{{"position", 0}, {"bytes", {0xB0, 64, 127}}}}}});
 	CHECK(sends.render(512).size() == 1);
 	sends.mute(song.midi);
-	CHECK(sends.render(128) == std::vector<Played>{{512, g_pedalUp}});
+	CHECK(sends.render(128) == std::vector<Played>{{512, pedalUp()}});
 	CHECK(sends.render(1024).size() == 2); // the target's own note and pedal
 	run(song.client, "transport.locate", {{"position", 100}});
-	CHECK(sends.render(64) == std::vector<Played>{{1664, g_noteOff}, {1664, g_pedalUp}});
+	CHECK(sends.render(64) == std::vector<Played>{{1664, noteOff()}, {1664, pedalUp()}});
 }
 
 TEST_CASE("an instrument track's MIDI send plays on while the track is muted or soloed out", "[integration]")
@@ -2021,7 +2032,7 @@ TEST_CASE("an instrument track's MIDI send plays on while the track is muted or 
 	CHECK(sends.render(1000) == std::vector<Played>{{400, {0x90, 64}}});
 	run(song.client, "channel.set",
 		{{"channel", mute ? channelOf(song.client, song.instrument) : sends.target}, {mute ? "mute" : "solo", true}});
-	CHECK(sends.render(1000) == std::vector<Played>{{1500, g_noteOff}});
+	CHECK(sends.render(1000) == std::vector<Played>{{1500, noteOff()}});
 }
 
 TEST_CASE("silenced MIDI sends play the same for any number of processing threads", "[integration]")
@@ -2049,7 +2060,7 @@ TEST_CASE("silenced MIDI sends play the same for any number of processing thread
 	const std::vector<Played> alone = played(1);
 	REQUIRE(alone.size() >= 2);
 	// The target's own release at 1700 goes through as ever; the last send's end comes at its mute.
-	CHECK(alone.back() == Played{2100, g_pedalUp});
+	CHECK(alone.back() == Played{2100, pedalUp()});
 	CHECK(played(4) == alone);
 }
 
