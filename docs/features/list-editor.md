@@ -254,7 +254,7 @@ doesn't have (#1580).
   the ruler, unsnapped, in the ruler's time format; and Current Chord Display, the chord that the notes of
   the editor's parts sounding at the project cursor make (`engine::midi::recognizeChord`, as the inspector's Chord
   Type), empty where they make none, also while playing. It works only while it shows.
-- **Open List Editor** (`editor.openList`, Mod+G in the project window and MIDI > Open List Editor, p. 1243) opens the
+- **Open List Editor** (`editor.openList`, MIDI > Open List Editor, p. 1243) opens the
   selected MIDI parts in the editor window's list editor. Open in Lower Zone and Open in Separate Window keep the
   content.
 

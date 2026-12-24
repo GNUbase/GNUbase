@@ -6332,6 +6332,108 @@ TEST_CASE("Events to Front and to Back restack the selected events, and the disp
 	REQUIRE(f.waitUntil([&] { return drawn("events") == Spans{{2.0, 2.5}, {2.5, 2.75}}; }));
 }
 
+TEST_CASE("grouped events are selected and edited together and show an icon (#2908)", "[unit]")
+{
+	Fixture f;
+	const auto mark = [&f](uint64_t id)
+	{ return f.document.QuerySelector(".part-mark.grouped[part=" + std::to_string(id) + "]"); };
+	const std::vector<uint64_t> both = {f.event, f.part};
+	CHECK(!f.display.canRun("edit.group"));
+	f.display.select({f.event});
+	CHECK(!f.display.canRun("edit.group")); // one event is no group
+	f.display.select(both);
+	CHECK(f.display.canRun("edit.group"));
+	CHECK(!f.display.canRun("edit.ungroup"));
+	f.run("edit.group");
+	REQUIRE(f.waitUntil([&] { return mark(f.event) != nullptr && mark(f.part) != nullptr; }));
+	const auto steps = [&f] { return f.call("history.get").at("steps").size(); };
+	const size_t before = steps();
+
+	// A click on one selects both, Ctrl and a click takes both out and adds both.
+	f.click(700, 60);
+	CHECK(f.display.selection().empty());
+	f.click(150, 60);
+	CHECK(f.display.selection() == both);
+	f.click(225, 20, {"ctrl"});
+	CHECK(f.display.selection().empty());
+	f.click(225, 20, {"ctrl"});
+	CHECK(f.display.selection() == both);
+
+	SECTION("a drag moves both, in one undo step")
+	{
+		f.click(700, 60);
+		f.drag(150, 60, 250, 60);
+		REQUIRE(f.waitUntil([&f] { return f.parts()[0].at("position") == 4 * g_quarter; }));
+		CHECK(f.audioEvents()[0].at("position") == 144000);
+		CHECK(steps() == before + 1);
+	}
+	SECTION("Alt and a drag copies both, onto other tracks too, as a group of their own")
+	{
+		f.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+		f.call("track.add", {{"type", "midi"}});
+		REQUIRE(f.waitUntil([&f] { return f.lanes("events").size() == 4; }));
+		const size_t tracks = steps();
+		f.drag(150, 60, 450, 140, {"alt"});
+		REQUIRE(f.waitUntil([&f] { return f.parts().size() == 2 && f.audioEvents().size() == 2; }));
+		CHECK(steps() == tracks + 1);
+		const Json project = f.call("project.get");
+		CHECK(f.parts()[1].at("track") == project.at("tracks")[3].at("id"));
+		CHECK(f.audioEvents()[1].at("track") == project.at("tracks")[2].at("id"));
+		CHECK(f.parts()[1].at("group") != 0);
+		CHECK(f.parts()[1].at("group") == f.audioEvents()[1].at("group"));
+		CHECK(f.parts()[1].at("group") != f.parts()[0].at("group"));
+	}
+	SECTION("Alt and a click splits both, the erase and mute tools edit both")
+	{
+		f.click(700, 60);
+		f.click(225, 60, {"alt"});
+		REQUIRE(f.waitUntil([&f] { return f.parts().size() == 2 && f.audioEvents().size() == 2; }));
+		CHECK(f.parts()[1].at("group") == f.audioEvents()[1].at("group"));
+		f.call("history.undo");
+		REQUIRE(f.waitUntil([&f] { return f.display.project().at("midiParts").size() == 1; }));
+		f.display.setTool(ui::Tool::Mute);
+		f.click(225, 20);
+		REQUIRE(f.waitUntil([&f] { return f.parts()[0].at("mute") == true; }));
+		CHECK(f.audioEvents()[0].at("mute") == true);
+		f.display.setTool(ui::Tool::Erase);
+		f.click(225, 20);
+		REQUIRE(f.waitUntil([&f] { return f.parts().empty(); }));
+		CHECK(f.audioEvents().empty());
+	}
+	SECTION("a drag of an edge sizes both, and the preview shows it")
+	{
+		f.automation.press(std::nullopt, f.at(248, 35), ui::MouseButton::Left);
+		f.automation.move(std::nullopt, f.at(268, 35));
+		REQUIRE(f.waitUntil(
+			[&f]
+			{
+				const auto& part = f.lanes("selected-events")[1].events;
+				return part.size() == 1 && std::abs(part[0].end() - 3.2) < 1e-3;
+			}));
+		f.automation.release(std::nullopt, f.at(268, 35), ui::MouseButton::Left);
+		REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("length") == 33600; }));
+		CHECK(f.parts()[0].at("length") > 4 * g_quarter);
+		CHECK(steps() == before + 1);
+	}
+	SECTION("one on a hidden track moves too")
+	{
+		f.display.setHiddenTracks({f.parts()[0].at("track").get<uint64_t>()});
+		REQUIRE(f.waitUntil([&f] { return f.lanes("events").size() == 1; }));
+		f.drag(225, 20, 325, 20);
+		REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("position") == 144000; }));
+		CHECK(f.parts()[0].at("position") == 4 * g_quarter);
+	}
+	SECTION("ungrouped, each is on its own again")
+	{
+		CHECK(f.display.canRun("edit.ungroup"));
+		f.run("edit.ungroup");
+		REQUIRE(f.waitUntil([&] { return mark(f.event) == nullptr && mark(f.part) == nullptr; }));
+		f.click(700, 60);
+		f.click(150, 60);
+		CHECK(f.display.selection() == std::vector<uint64_t>{f.part});
+	}
+}
+
 TEST_CASE("time-stretched audio events and parts show the waveform icon until they are unstretched (#2904)", "[unit]")
 {
 	Fixture f;

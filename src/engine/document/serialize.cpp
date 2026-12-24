@@ -1279,7 +1279,7 @@ namespace gnubase::engine
 			{"color", colorJson(event.color)}, {"part", event.part}, {"lane", event.lane},
 			{"volumeCurve", toJson(event.volumeCurve)}, {"front", event.front}, {"rank", event.rank},
 			{"rootKey", rootKeyName(event.rootKey)}, {"globalTranspose", event.independent ? "independent" : "follow"},
-			{"transpose", event.transpose}};
+			{"transpose", event.transpose}, {"group", event.group}};
 		// Only an origin in the event's time base still counts (#145): one from before the track's time base changed
 		// is gone, as the event isn't where quantizing put it.
 		if (const auto& origin = event.quantizeOrigin; origin &&
@@ -1300,7 +1300,7 @@ namespace gnubase::engine
 	{
 		return {{"id", part.id}, {"track", part.track}, {"name", part.name}, {"position", part.position.value},
 			{"length", part.length}, {"mute", part.mute}, {"lock", part.lock}, {"color", colorJson(part.color)},
-			{"lane", part.lane}, {"shared", part.shared}};
+			{"lane", part.lane}, {"shared", part.shared}, {"group", part.group}};
 	}
 
 	Json toJson(const NoteLyric& lyric)
@@ -1498,7 +1498,7 @@ namespace gnubase::engine
 	{
 		Json json = {{"id", part.id}, {"track", part.track}, {"name", part.name}, {"position", part.position.value},
 			{"length", part.length}, {"mute", part.mute}, {"lock", part.lock}, {"shared", part.shared},
-			{"color", colorJson(part.color)}, {"lane", part.lane}, {"transpose", part.transpose},
+			{"group", part.group}, {"color", colorJson(part.color)}, {"lane", part.lane}, {"transpose", part.transpose},
 			{"velocity", part.velocity}, {"rootKey", rootKeyName(part.rootKey)},
 			{"globalTranspose", part.independent ? "independent" : "follow"}, {"pattern", part.pattern},
 			{"patternOffset", part.patternOffset}, {"notes", toJsonArray(part.notes)},
@@ -4122,6 +4122,7 @@ namespace gnubase::engine
 			event.rootKey = rootKeyFromName(item.value("rootKey", std::string())).value_or(-1);
 			event.independent = item.value("globalTranspose", std::string("follow")) == "independent";
 			event.transpose = std::clamp(item.value("transpose", 0), -24, 24); // nor from before #1555 a Transpose
+			event.group = item.value("group", ObjectId{0});                    // nor from before #2908 groups
 			if (const auto origin = item.find("quantizeOrigin"); origin != item.end()) // files from before #145
 				event.quantizeOrigin = EventQuantizeOrigin{
 					eventTimingFrom(origin->at("original"), event), eventTimingFrom(origin->at("quantized"), event)};
@@ -4150,6 +4151,7 @@ namespace gnubase::engine
 			part.color = eventColorFrom(item);
 			part.lane = std::max(0, item.value("lane", 0));
 			part.shared = item.value("shared", ObjectId{0});
+			part.group = item.value("group", ObjectId{0}); // files from before #2908 have no groups
 			return part;
 		};
 		for (const Json& item : json.value("audioParts", Json::array()))
@@ -4173,6 +4175,7 @@ namespace gnubase::engine
 			part.mute = item.value("mute", false);
 			part.lock = item.value("lock", false);
 			part.shared = item.value("shared", ObjectId{0});
+			part.group = item.value("group", ObjectId{0}); // files from before #2908 have no groups
 			part.color = eventColorFrom(item);
 			part.lane = std::max(0, item.value("lane", 0));
 			// Files from before #134 have neither.

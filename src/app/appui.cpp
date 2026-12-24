@@ -243,7 +243,7 @@ namespace gnubase::app
 			const char* keys;
 		};
 
-		constexpr std::array<ProjectCommand, 110> g_projectCommands{{
+		constexpr std::array<ProjectCommand, 112> g_projectCommands{{
 			{"zoom.in", "Zooms the project window, or the focused audio part or sample editor, in.", "H"},
 			{"zoom.out", "Zooms the project window, or the focused audio part or sample editor, out.", "G"},
 			{"zoom.inVertically", "Makes the project window's tracks taller.", "Shift+H"},
@@ -270,6 +270,8 @@ namespace gnubase::app
 			{"edit.unmute", "Unmutes the selected events.", "Shift+U"},
 			{"edit.lock", "Locks the selected events.", "Mod+Shift+L"},
 			{"edit.unlock", "Unlocks the selected events.", "Mod+Shift+U"},
+			{"edit.group", "Groups the selected events, so that they are edited together.", "Mod+G"},
+			{"edit.ungroup", "Dissolves the groups of the selected events.", "Mod+U"},
 			{"edit.splitAtCursor", "Splits the selected events, or all there, at the project cursor.", "Alt+X"},
 			{"edit.splitLoop", "Splits the selected events, or all there, at the locators.", nullptr},
 			{"edit.glue", "Glues the selected events together.", nullptr},
@@ -3743,7 +3745,7 @@ namespace gnubase::app
 		m_keys.bind({"Mod+E", "editor.openClose", engine::Json::object(), "project"});
 		m_keys.bind({"Return", "editor.openClose", engine::Json::object(), "project"});
 		// The MIDI menu's Open Key Editor (reference manual p. 1189), Open Drum Editor (p. 1221) and Open List Editor
-		// (Mod+G, p. 1243): the selected MIDI parts in the editor window, with that editor.
+		// (p. 1243): the selected MIDI parts in the editor window, with that editor.
 		for (const auto& [command, content, description] : {
 				 std::tuple{"editor.openKey", "key", "Opens the selected MIDI parts in the key editor window."},
 				 std::tuple{"editor.openDrum", "drum", "Opens the selected MIDI parts in the drum editor window."},
@@ -3851,7 +3853,6 @@ namespace gnubase::app
 					if (ui::MidiEditor* editor = midiEditorOf(window, zone))
 						editor->activatePart(next);
 				}});
-		m_keys.bind({"Mod+G", "editor.openList", engine::Json::object(), "project"});
 	}
 
 	ui::MidiEditor* AppUi::midiEditorOf(ui::Window& window, Rml::Element* zone)

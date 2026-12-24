@@ -22,6 +22,7 @@ nothing if it fails.
 | `event.split` | Splits at `positions` (project samples): the events, or every unlocked event a position cuts | pp. 268–269 |
 | `event.glue` | Glues events of one track into the first | p. 269 |
 | `event.set` | Mutes or unmutes, locks or unlocks, renames (an audio event's own name; empty for its clip's, #1313), and inverts the phase of audio events | pp. 276–277 |
+| `event.group`, `event.ungroup` | Groups events, and dissolves the groups they are in (see below) | p. 274 |
 | `event.remove` | Deletes | p. 255 |
 | `event.toRealCopy` | Turns shared copies into real ones: a part's own notes, an audio event's own clip, an audio part out of its group with its events' own clips | p. 272 |
 | `event.get` | Where events are, in project samples and ticks, their name, mute, lock, shared group and inverted phase | p. 72 |
@@ -94,6 +95,35 @@ nothing if it fails.
   (`audioEvent.set`, `midiPart.set`) stay low-level and don't check locks. The reference's lock attributes (position,
   length, other) come with the preferences.
 - **Copies.** A copy is unlocked and has no crossfade; copies of audio events play the same clip.
+
+## Groups
+
+Grouped audio events, audio parts and MIDI parts, on the same or different tracks, are edited as one (#2908, reference
+manual p. 274). They have the same `group` id, 0 for none, which `gnubase.json` keeps; `project.xml` has no place for it.
+
+- **`event.group`** gives the events, and those they are grouped with already, a new group; `event.ungroup` dissolves
+  the whole groups of the events it names. An audio event in an audio part has no group of its own, its part does.
+- **`wholeGroups`**: with it, `event.move`, `event.copy`, `event.duplicate`, `event.fillLoop`, `event.resize`,
+  `event.previewResize`, `event.split`, `event.set`, `event.remove` and `audioEvent.setFades` edit the other events of
+  their events' groups too, as the project window does; without it, only the events named. A locked one among them
+  refuses the edit. `event.move` and `event.copy` put the events they name onto `track`, or each onto its own of
+  `tracks`, while the others stay on their tracks. Fades are as long in seconds, as far as they fit.
+- **Copies** made together, by a copy, a duplicate or fill loop round or a paste, form a group of their own where several
+  come from one group; the copy of a single one is in none. A duplicated track's events don't join their originals'
+  groups. Another version of a track ([track-versions.md](track-versions.md)) keeps the groups of its events, and those
+  that play are edited together.
+- **Splitting**: where a position cuts several events of a group (`event.split`, `range.split`), the pieces after it form
+  a group of their own, so that either side can be edited alone; events it doesn't cut stay with the pieces before it.
+  Where it cuts one, both pieces stay in the group. The other range commands leave what they cut in its group.
+- **Gluing** keeps the first event's group. An audio part made of events takes the first one's, and Dissolve Part gives
+  its events the part's.
+- **Group Editing** on a folder ([folder-tracks.md](folder-tracks.md)) overrides the groups of the events in it (p. 275):
+  they aren't edited with the others of their group, nor those with them.
+
+In the project window, Edit > Group (`edit.group`, Mod+G) and Edit > Ungroup (`edit.ungroup`, Mod+U), also in the
+context menu, group and ungroup the selected events. Selecting an event selects its group, Ctrl and a click takes the
+whole group out, and every edit named above takes it along, also with the tools and for events on hidden tracks. Grouped
+events show an icon in their upper right corner (`.part-mark.grouped`).
 
 ## Shared copies
 
@@ -266,6 +296,10 @@ Not yet: the info line (#89, which `event.get` feeds).
   splitting at the cursor and the locators, with and without splitting notes; gluing; filling the locators, also with a
   partial last round that copies only some items; `event.get`; `event.previewResize` agreeing with `event.resize` at
   the clip's limits, in every mode, for parts and audio parts, and changing, announcing and recording nothing.
+- `tests/eventgroups_tests.cpp`: grouping and ungrouping with undo, a save and a load; every command with `wholeGroups`
+  in one undo step; copies, duplicates, fill loop rounds, pastes and a duplicated track; Group Editing overriding
+  groups. `tests/eventediting_tests.cpp` selects, drags, copies onto other tracks, splits, sizes, mutes and erases a
+  group with the mouse, and moves one with an event on a hidden track.
 - `tests/document_tests.cpp`: positions and lengths at and past the longest project, refused by the commands and cut
   by loading, a native project and a DAWproject from elsewhere, resizes kept within it, markers refused past it on
   linear and musical marker tracks (#686), and the playlist of a clip at a far lower rate than the project's (#1906).

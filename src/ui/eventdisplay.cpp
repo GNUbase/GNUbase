@@ -691,6 +691,8 @@ namespace gnubase::ui
 		m_locked.clear();
 		m_shared.clear();
 		m_stretched.clear();
+		m_grouped.clear();
+		m_eventGroups.clear();
 		m_audioSpans.clear();
 		m_mutedPieces.clear();
 		m_pieces.clear();
@@ -706,7 +708,15 @@ namespace gnubase::ui
 					continue;
 				int& top = topLanes[item.at("track").get<uint64_t>()];
 				top = std::max(top, item.value("lane", 0));
+				if (const auto group = item.value("group", uint64_t{0}); group != 0)
+					m_eventGroups[item.at("id").get<uint64_t>()] = group;
 			}
+		std::map<uint64_t, int> members;
+		for (const auto& [id, group] : m_eventGroups)
+			++members[group];
+		for (const auto& [id, group] : m_eventGroups)
+			if (members.at(group) > 1)
+				m_grouped.insert(id);
 		std::map<std::pair<uint64_t, int>, size_t> takeLanes;
 		for (const Json& track : project.at("tracks"))
 		{
@@ -1510,6 +1520,7 @@ namespace gnubase::ui
 			std::string marks;
 			for (const auto& [ids, kind, icon] : {std::tuple{&m_stretched, "stretched", "part-stretched"},
 					 std::tuple{&m_independent, "independent", "part-independent"},
+					 std::tuple{&m_grouped, "grouped", "part-grouped"},
 					 std::tuple{&m_locked, "locked", "general-lock"}, std::tuple{&m_shared, "shared", "general-link"}})
 				if (ids->count(shown.id) != 0)
 					marks += std::string(R"(<div class="part-mark )") + kind + R"(" part=")" +

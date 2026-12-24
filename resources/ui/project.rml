@@ -355,6 +355,8 @@
 				<menuitem command="edit.toBack" data-i18n="menu.edit.eventsToBack">Events to Back</menuitem>
 			</menu>
 		</menuitem>
+		<menuitem command="edit.group" data-i18n="menu.edit.group">Group</menuitem>
+		<menuitem command="edit.ungroup" data-i18n="menu.edit.ungroup">Ungroup</menuitem>
 		<menuseparator/>
 		<!-- Render in place and freeze (reference manual pp. 219-220, 1471-1477, docs/features/render-in-place.md) -->
 		<menuitem data-i18n-help="help.renderInPlace" help-link="render-in-place.md" id="render-in-place-submenu"><span data-i18n="menu.edit.renderInPlace">Render in Place</span>
@@ -1065,6 +1067,9 @@
 		</menuitem>
 		<menuitem command="edit.toFront" data-i18n="menu.edit.eventsToFront">Events to Front</menuitem>
 		<menuitem command="edit.toBack" data-i18n="menu.edit.eventsToBack">Events to Back</menuitem>
+		<menuseparator/>
+		<menuitem command="edit.group" data-i18n="menu.edit.group">Group</menuitem>
+		<menuitem command="edit.ungroup" data-i18n="menu.edit.ungroup">Ungroup</menuitem>
 	</menu>
 	<menu data-i18n-help="help.autoScrollMenu" help-link="event-display.md" id="auto-scroll-menu">
 		<menuitem id="page-scroll" data-i18n="autoScroll.page">Page Scroll</menuitem>

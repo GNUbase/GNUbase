@@ -534,9 +534,9 @@ TEST_CASE("event.toBack puts audio events and audio parts behind the others, whi
 	plays(0);
 
 	// The project file keeps the order: first, third, second from the front.
-	const std::filesystem::path project = dir.path() / "stack.dawproject";
-	f.call("project.saveAs", {{"path", project.u8string()}});
-	f.call("project.open", {{"path", project.u8string()}});
+	const std::string project = (dir.path() / "stack.dawproject").u8string();
+	f.call("project.save", {{"path", project}, {"embedMedia", false}});
+	f.call("project.open", {{"path", project}});
 	plays(0);
 	f.call("event.remove", {{"events", {first}}});
 	plays(2000);

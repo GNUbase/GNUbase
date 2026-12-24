@@ -456,7 +456,8 @@ namespace gnubase::ui
 		// zoom.full, zoom.undo, zoom.redo and view.autoScroll (on or off); locate.nudgeCursorLeft and
 		// locate.nudgeCursorRight move the project cursor by a grid step; and the edits of parts and events:
 		// edit.delete, edit.mute, edit.unmute, edit.lock, edit.unlock, edit.splitAtCursor, edit.splitLoop, edit.glue,
-		// edit.duplicate, edit.repeat (opens the Repeat Events dialog), edit.fillLoop, edit.toRealCopy, edit.nudgeLeft,
+		// edit.duplicate, edit.repeat (opens the Repeat Events dialog), edit.fillLoop, edit.toRealCopy, edit.group,
+		// edit.ungroup, edit.nudgeLeft,
 		// edit.nudgeRight, edit.nudgeStartLeft, edit.nudgeStartRight, edit.nudgeEndLeft, edit.nudgeEndRight,
 		// edit.nudgeTopUp, edit.nudgeTopDown, edit.nudgeBottomUp, edit.nudgeBottomDown,
 		// edit.moveStartToCursor, edit.moveEndToCursor, edit.toFront, edit.toBack, edit.selectAll, edit.selectNone,
@@ -885,7 +886,8 @@ namespace gnubase::ui
 		void selectWhere(const std::function<bool(const Shown&)>& selected);
 		// Group Editing of folder tracks (#1579, reference manual p. 274): each track's outermost folder with Group
 		// Editing on, for the tracks that have one; the events and parts with those of their folder's other tracks
-		// that have the same start, end and lane; and a range's tracks with the other tracks of their folders, in the
+		// that have the same start, end and lane, or on other tracks the others of their group (#2908); and a range's
+		// tracks with the other tracks of their folders, in the
 		// project's order.
 		std::map<uint64_t, uint64_t> editGroups() const;
 		std::vector<uint64_t> withEditGroups(std::vector<uint64_t> events) const;
@@ -1366,12 +1368,15 @@ namespace gnubase::ui
 		// The .part-mark icons (attribute part, its id) in a .part-marks-of at the upper right corner of each MIDI part
 		// and audio event shown: .independent if it is excluded from global transpose (#168, #1368, reference manual
 		// p. 421), .locked if it is locked (#384, p. 276), .shared if it is a shared copy (p. 272), .stretched if it
-		// plays time-stretched (#2904, p. 266), and for an audio part if one of its events does.
+		// plays time-stretched (#2904, p. 266), and for an audio part if one of its events does, .grouped if it is
+		// grouped with others (#2908, p. 274).
 		Rml::Element* m_partMarks = nullptr;
 		std::set<uint64_t> m_independent;
 		std::set<uint64_t> m_locked;
 		std::set<uint64_t> m_shared;
 		std::set<uint64_t> m_stretched;
+		std::set<uint64_t> m_grouped;             // events whose group (#2908) has others
+		std::map<uint64_t, uint64_t> m_eventGroups; // the group of each event that has one, on hidden tracks too
 		std::map<uint64_t, AudioEventSpan> m_audioSpans;
 		// The recording in progress (recording.changed / recording.get), shown as events until recording.added or
 		// recording.failed: its temporary media ids and stable display event ids for each file and take.

@@ -364,6 +364,19 @@ namespace gnubase::ui
 	std::vector<uint64_t> EventDisplay::withEditGroups(std::vector<uint64_t> events) const
 	{
 		const std::map<uint64_t, uint64_t> groups = editGroups();
+		// The others of the events' own groups (#2908, reference manual p. 274): Group Editing overrides them on the
+		// tracks of an edit group (p. 275).
+		std::set<uint64_t> own;
+		for (const Shown& shown : m_events)
+			if (const auto group = m_eventGroups.find(shown.id); group != m_eventGroups.end() &&
+				std::find(events.begin(), events.end(), shown.id) != events.end() &&
+				groups.count(m_laneTracks[shown.lane]) == 0)
+				own.insert(group->second);
+		if (!own.empty())
+			for (const Shown& shown : m_events)
+				if (const auto group = m_eventGroups.find(shown.id); group != m_eventGroups.end() &&
+					own.count(group->second) != 0 && groups.count(m_laneTracks[shown.lane]) == 0)
+					events.push_back(shown.id);
 		if (groups.empty() || events.empty())
 			return events;
 		// The lane on its track that each event and part plays on: where events overlap, the playback priority.
@@ -467,6 +480,14 @@ namespace gnubase::ui
 
 	void EventDisplay::edit(const std::string& command, Json parameters, bool selectResult)
 	{
+		// What the reference lists as group edits (#2908, manual p. 274) take the whole groups along, with the events on
+		// hidden tracks, which can't be selected.
+		static const std::set<std::string> groupEdits = {
+			"event.move", "event.copy", "event.duplicate", "event.fillLoop", "event.resize", "event.split", "event.remove"};
+		if (parameters.contains("events") &&
+			(groupEdits.count(command) != 0 ||
+				(command == "event.set" && (parameters.contains("mute") || parameters.contains("lock")))))
+			parameters["wholeGroups"] = true;
 		m_binding.send(command, std::move(parameters),
 			[this, selectResult, slices = command == "event.closeGaps", alive = std::weak_ptr<bool>(m_alive)](
 				const engine::Result& result)
@@ -960,6 +981,9 @@ namespace gnubase::ui
 						openDialog("calculate-tempo.rml");
 				}},
 			{"edit.toRealCopy", onSelection("event.toRealCopy", Json::object())},
+			// Group and Ungroup (reference manual p. 274).
+			{"edit.group", onSelection("event.group", Json::object())},
+			{"edit.ungroup", onSelection("event.ungroup", Json::object())},
 			// Audio parts (reference manual p. 250): the selected audio events into a part, the selected audio parts
 			// back into events.
 			{"audio.eventsToPart",
@@ -1103,6 +1127,11 @@ namespace gnubase::ui
 			return m_copied;
 		if (action == "edit.cut" || action == "edit.copy")
 			return m_range ? m_range->end > m_range->start : !m_selection.empty() && projectHasFocus();
+		if (action == "edit.group")
+			return m_selection.size() > 1;
+		if (action == "edit.ungroup")
+			return std::any_of(m_selection.begin(), m_selection.end(),
+				[this](uint64_t id) { return m_grouped.count(id) != 0; });
 		const auto found = m_rangeActions.find(action);
 		return found == m_rangeActions.end() || (m_range && (!found->second || m_range->end > m_range->start));
 	}
@@ -1827,6 +1856,7 @@ namespace gnubase::ui
 		parameters["edge"] = drag == Drag::ResizeStart ? "start" : "end";
 		parameters["mode"] = g_sizingModes.at(static_cast<size_t>(m_sizing));
 		parameters["zeroCrossing"] = m_snap.zeroCrossing;
+		parameters["wholeGroups"] = true;
 		return parameters;
 	}
 
@@ -2082,41 +2112,16 @@ namespace gnubase::ui
 		const char* command = copy ? "event.copy" : "event.move";
 		if (byTrack.empty())
 			return;
-		if (byTrack.size() == 1)
-		{
-			shift["events"] = byTrack.begin()->second;
-			shift["track"] = byTrack.begin()->first;
-			edit(command, std::move(shift), copy);
-			return;
-		}
-		// A command per track, in one undo step.
-		Json commands = Json::array();
+		// Each event onto its own track, in one command, so that copies of a group stay one (#2908).
+		shift["events"] = Json::array();
+		shift["tracks"] = Json::array();
 		for (const auto& [track, events] : byTrack)
-		{
-			Json parameters = shift;
-			parameters["events"] = events;
-			parameters["track"] = track;
-			commands.push_back({{"command", command}, {"parameters", std::move(parameters)}});
-		}
-		m_binding.send("history.transaction",
-			{{"description", copy ? "Copy" : "Move"}, {"commands", std::move(commands)}},
-			[this, copy, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			for (const uint64_t event : events)
 			{
-				if (alive.expired())
-					return;
-				if (!result.ok())
-				{
-					showRefusal(result.error);
-					return;
-				}
-				if (!copy)
-					return;
-				std::vector<uint64_t> copies;
-				for (const Json& done : result.value.at("results"))
-					for (const Json& id : done.at("events"))
-						copies.push_back(id.get<uint64_t>());
-				select(std::move(copies));
-			});
+				shift["events"].push_back(event);
+				shift["tracks"].push_back(track);
+			}
+		edit(command, std::move(shift), copy);
 	}
 
 	void EventDisplay::doubleClick(Rml::Event& event)

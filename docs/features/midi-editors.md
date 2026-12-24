@@ -138,7 +138,7 @@ sends `editor.*` commands.
   focus (p. 100), as with `window.lowerZoneEditor` ([docking.md](docking.md)). A double click on an audio event opens
   the sample editor window, which the lower zone doesn't have yet.
   The MIDI menu's `editor.openKey` (Open Key Editor, p. 1189), `editor.openDrum` (Open Drum Editor, p. 1221) and
-  `editor.openList` (Open List Editor, Mod+G, p. 1243) open the selected MIDI parts in the editor window's key, drum or
+  `editor.openList` (Open List Editor, p. 1243) open the selected MIDI parts in the editor window's key, drum or
   list editor (#719).
 - **Its window comes to the front.** When the user opens parts in the editor window with any of these, or with Open in
   Separate Window, and the window is open already, it is raised with the keyboard focus, restored if it is minimized

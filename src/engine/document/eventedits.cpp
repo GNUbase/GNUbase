@@ -67,6 +67,7 @@ namespace gnubase::engine
 			std::string& color() const { return pick(&AudioEvent::color, &AudioPart::color, &MidiPart::color); }
 			std::string& name() const { return pick(&AudioEvent::name, &AudioPart::name, &MidiPart::name); }
 			int& lane() const { return pick(&AudioEvent::lane, &AudioPart::lane, &MidiPart::lane); }
+			ObjectId& group() const { return pick(&AudioEvent::group, &AudioPart::group, &MidiPart::group); }
 			bool locked() const { return lock(); }
 			time::Position& position() const
 			{
@@ -164,7 +165,39 @@ namespace gnubase::engine
 			return order;
 		}
 
-		// The items a command names in events, each once. Editing ones must not be locked.
+		// The other events and parts of the items' groups (#2908, reference manual p. 274), but for those whose folder
+		// overrides them, unless all.
+		std::vector<Item> groupMates(Project& project, const std::vector<Item>& items, bool all = false)
+		{
+			const auto counts = [&project, all](const Item& item)
+			{ return item.group() != 0 && (all || !project.inEditGroup(item.track())); };
+			std::set<ObjectId> groups;
+			std::set<ObjectId> named;
+			for (const Item& item : items)
+			{
+				named.insert(item.id());
+				if (counts(item))
+					groups.insert(item.group());
+			}
+			std::vector<Item> mates;
+			if (groups.empty())
+				return mates;
+			const auto add = [&](const Item& item)
+			{
+				if (groups.count(item.group()) != 0 && named.count(item.id()) == 0 && counts(item))
+					mates.push_back(item);
+			};
+			for (auto& [id, event] : project.audioEvents)
+				add(audioItem(event));
+			for (auto& [id, part] : project.audioParts)
+				add(audioPartItem(part));
+			for (auto& [id, part] : project.midiParts)
+				add({nullptr, &part});
+			return mates;
+		}
+
+		// The items a command names in events, each once, and with wholeGroups then the others of their groups. Editing
+		// ones must not be locked.
 		std::vector<Item> itemsFrom(Project& project, const Json& parameters, bool editing)
 		{
 			const auto ids = parameters.at("events").get<std::vector<ObjectId>>();
@@ -175,10 +208,15 @@ namespace gnubase::engine
 			for (const ObjectId id : ids)
 			{
 				require(seen.insert(id).second, "event " + std::to_string(id) + " is named twice");
-				const Item item = findItem(project, id);
-				require(!editing || !item.locked(), "event " + std::to_string(id) + " is locked");
-				items.push_back(item);
+				items.push_back(findItem(project, id));
 			}
+			if (parameters.value("wholeGroups", false))
+			{
+				const std::vector<Item> mates = groupMates(project, items);
+				items.insert(items.end(), mates.begin(), mates.end());
+			}
+			for (const Item& item : items)
+				require(!editing || !item.locked(), "event " + std::to_string(item.id()) + " is locked");
 			return items;
 		}
 
@@ -448,6 +486,21 @@ namespace gnubase::engine
 			}
 			const ObjectId id = copy.id;
 			return {nullptr, &(project.midiParts[id] = std::move(copy))};
+		}
+
+		// Copies made together: those of a group form a group of their own, a single one leaves it (#2908).
+		void groupCopies(Project& project, const std::vector<Item>& copies)
+		{
+			std::map<ObjectId, std::vector<Item>> groups;
+			for (const Item& copy : copies)
+				if (copy && copy.group() != 0)
+					groups[copy.group()].push_back(copy);
+			for (const auto& [group, members] : groups)
+			{
+				const ObjectId own = members.size() > 1 ? project.newId() : 0;
+				for (const Item& member : members)
+					member.group() = own;
+			}
 		}
 
 		// Moves a part's notes or controllers by ticks: those that then start before the part are hidden, and hidden
@@ -1099,6 +1152,7 @@ namespace gnubase::engine
 			right.patternOffset = part.pattern != 0 ? part.patternOffset + offset : 0; // it continues the pattern
 			right.independent = part.independent;
 			right.fromHitpoints = part.fromHitpoints;
+			right.group = part.group;
 			std::map<ObjectId, ObjectId> newIds; // of the notes that go into the part after the split
 			for (auto it = part.notes.begin(); it != part.notes.end();)
 			{
@@ -1183,15 +1237,37 @@ namespace gnubase::engine
 		// copy would lie on the one before.
 		constexpr const char* g_tooShort = "the events are too short to repeat";
 
+		// Where event.move and event.copy put the events they name: all onto track, or each onto its own of tracks. Those
+		// wholeGroups adds stay on their tracks.
+		std::map<ObjectId, ObjectId> targetTracks(const Json& parameters)
+		{
+			std::map<ObjectId, ObjectId> targets;
+			const auto events = parameters.at("events").get<std::vector<ObjectId>>();
+			const auto tracks = parameters.value("tracks", std::vector<ObjectId>());
+			require(!parameters.contains("tracks") || !parameters.contains("track"), "give track or tracks, not both");
+			require(!parameters.contains("tracks") || tracks.size() == events.size(), "give a track for each event");
+			for (size_t i = 0; i < events.size(); ++i)
+				if (!tracks.empty() || parameters.contains("track"))
+					targets[events[i]] = tracks.empty() ? parameters.at("track").get<ObjectId>() : tracks[i];
+			return targets;
+		}
+
+		ObjectId targetOf(const std::map<ObjectId, ObjectId>& targets, const Item& item)
+		{
+			const auto target = targets.find(item.id());
+			return target != targets.end() ? target->second : item.track();
+		}
+
 		Json moveEvents(Project& project, CommandContext& context, bool follow)
 		{
 			const Json& parameters = context.parameters();
 			const std::vector<Item> items = itemsFrom(project, parameters, true);
 			const Shift shift = shiftFrom(parameters);
+			const std::map<ObjectId, ObjectId> targets = targetTracks(parameters);
 			for (const Item& item : items)
 			{
 				const ObjectId from = item.track();
-				const ObjectId track = parameters.value("track", from);
+				const ObjectId track = targetOf(targets, item);
 				checkTrack(project, item, track);
 				const time::Position start = item.position();
 				const time::Position end = endOf(project, item);
@@ -1209,18 +1285,22 @@ namespace gnubase::engine
 			const std::vector<Item> items = itemsFrom(project, parameters, false);
 			const Shift shift = shiftFrom(parameters);
 			const bool shared = parameters.value("shared", false);
+			const std::map<ObjectId, ObjectId> targets = targetTracks(parameters);
 			// Copied in the order they are stacked, so that the copies keep it; returned in the order named.
+			const std::vector<size_t> order = stackOrder(project, items);
 			std::vector<Item> copies(items.size());
-			for (const size_t index : stackOrder(project, items))
+			for (const size_t index : order)
 			{
 				const Item& item = items[index];
-				const ObjectId track = parameters.value("track", item.track());
+				const ObjectId track = targetOf(targets, item);
 				checkTrack(project, item, track);
 				const Item copy = copyOf(project, item, shared, context);
 				place(project, copy, shift, track);
-				announce(project, context, copy, "added");
 				copies[index] = copy;
 			}
+			groupCopies(project, copies);
+			for (const size_t index : order)
+				announce(project, context, copies[index], "added");
 			return {{"events", idsOf(copies)}};
 		}
 
@@ -1244,9 +1324,11 @@ namespace gnubase::engine
 				{
 					const Item copy = copyOf(project, items[index], shared, context);
 					place(project, copy, {k * (end - start), musical}, copy.track());
-					announce(project, context, copy, "added");
 					round[index] = copy;
 				}
+				groupCopies(project, round);
+				for (const size_t index : order)
+					announce(project, context, round[index], "added");
 				copies.insert(copies.end(), round.begin(), round.end());
 			}
 			return {{"events", idsOf(copies)}};
@@ -1300,9 +1382,12 @@ namespace gnubase::engine
 					place(project, copy, {k * length, musical}, copy.track());
 					if (inUnit(project, endOf(project, copy), musical) > to)
 						setEnd(project, copy, {time::TimeBase::Linear, right}, false);
-					announce(project, context, copy, "added");
 					round[index] = copy;
 				}
+				groupCopies(project, round);
+				for (const size_t index : order)
+					if (round[index])
+						announce(project, context, round[index], "added");
 				for (const Item& copy : round)
 					if (copy)
 						copies.push_back(copy);
@@ -1390,6 +1475,33 @@ namespace gnubase::engine
 			return result;
 		}
 
+		// The pieces a split made, by the position it was asked at.
+		using Pieces = std::map<time::Samples, std::vector<Item>>;
+
+		// Where a split cuts several events of a group, the pieces after it form a group of their own (#2908), so that
+		// either side can be edited alone. A single piece stays in its event's group.
+		void groupPieces(Project& project, const Pieces& pieces, CommandContext& context)
+		{
+			for (const auto& [at, cut] : pieces)
+			{
+				std::map<ObjectId, std::vector<Item>> groups;
+				for (const Item& piece : cut)
+					if (piece.group() != 0)
+						groups[piece.group()].push_back(piece);
+				for (const auto& [group, members] : groups)
+				{
+					if (members.size() < 2)
+						continue;
+					const ObjectId own = project.newId();
+					for (const Item& member : members)
+					{
+						member.group() = own;
+						announce(project, context, member, "changed");
+					}
+				}
+			}
+		}
+
 		Json splitEvents(Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
@@ -1419,6 +1531,7 @@ namespace gnubase::engine
 						items.push_back({nullptr, &part});
 			}
 			std::vector<Item> added;
+			Pieces pieces;
 			for (const Item& item : items)
 			{
 				Item current = item;
@@ -1437,6 +1550,7 @@ namespace gnubase::engine
 					{
 						announce(project, context, right, "added");
 						added.push_back(right);
+						pieces[position].push_back(right);
 						current = right;
 						split = true;
 					}
@@ -1444,6 +1558,7 @@ namespace gnubase::engine
 				if (split)
 					announce(project, context, item, "changed");
 			}
+			groupPieces(project, pieces, context);
 			return {{"events", idsOf(added)}};
 		}
 
@@ -1465,6 +1580,7 @@ namespace gnubase::engine
 				created.id = project.newId();
 				created.track = track.id;
 				created.name = track.name;
+				created.group = items[0].group(); // as a glue keeps the first event's (#2908)
 				part = &(project.audioParts[created.id] = created);
 			}
 			else
@@ -1484,6 +1600,7 @@ namespace gnubase::engine
 				if (item.audio != nullptr)
 				{
 					item.audio->part = part->id;
+					item.audio->group = 0;
 					continue;
 				}
 				if (item.audioPart == part)
@@ -1855,6 +1972,7 @@ namespace gnubase::engine
 						continue;
 					}
 					kept.audio->part = 0;
+					kept.audio->group = item.audioPart->group;
 					kept.audio->mute = kept.audio->mute || item.audioPart->mute;
 					announce(project, context, kept, kept.id() == original ? "changed" : "added");
 					events.push_back(kept.id());
@@ -1864,6 +1982,42 @@ namespace gnubase::engine
 				context.emit("audioPart.removed", {{"part", part}});
 			}
 			return {{"events", events}};
+		}
+
+		// Group (reference manual p. 274): the events, and those grouped with them already, are one group from now on.
+		Json groupEvents(Project& project, CommandContext& context)
+		{
+			std::vector<Item> items = itemsFrom(project, context.parameters(), false);
+			for (const Item& item : items)
+				require(item.audio == nullptr || item.audio->part == 0,
+					"event " + std::to_string(item.id()) + " is in an audio part: group the part");
+			const std::vector<Item> mates = groupMates(project, items, true);
+			items.insert(items.end(), mates.begin(), mates.end());
+			require(items.size() > 1, "a group needs at least two events");
+			const ObjectId group = project.newId();
+			for (const Item& item : items)
+			{
+				item.group() = group;
+				announce(project, context, item, "changed");
+			}
+			return {{"group", group}, {"events", idsOf(items)}};
+		}
+
+		// Ungroup: the groups the events are in are no more.
+		Json ungroupEvents(Project& project, CommandContext& context)
+		{
+			std::vector<Item> items = itemsFrom(project, context.parameters(), false);
+			const std::vector<Item> mates = groupMates(project, items, true);
+			items.insert(items.end(), mates.begin(), mates.end());
+			items.erase(std::remove_if(items.begin(), items.end(), [](const Item& item) { return item.group() == 0; }),
+				items.end());
+			require(!items.empty(), "the events aren't grouped");
+			for (const Item& item : items)
+			{
+				item.group() = 0;
+				announce(project, context, item, "changed");
+			}
+			return {{"events", idsOf(items)}};
 		}
 
 		// What the info line shows of an event or part (reference manual p. 72): where it is in project samples and
@@ -1900,6 +2054,7 @@ namespace gnubase::engine
 					{"start", start}, {"end", samples(project, end)}, {"length", samples(project, end) - start},
 					{"startTicks", ticks(project, item.position())}, {"endTicks", ticks(project, end)},
 					{"mute", item.mute()}, {"lock", item.locked()}, {"lane", item.lane()}, {"shared", shared},
+					{"group", item.group()},
 					{"invertPhase", item.audio != nullptr && item.audio->invertPhase},
 					{"color", item.color().empty() ? Json() : Json(item.color())}};
 				result.push_back(std::move(info));
@@ -3138,12 +3293,15 @@ namespace gnubase::engine
 		{
 			const Range range = rangeFrom(project, context, false);
 			std::vector<Item> added = splitTracks(project, range.tracks, range.start, range.splitNotes, false, context);
+			Pieces pieces = {{range.start, added}};
 			if (range.end > range.start)
 			{
 				const std::vector<Item> more =
 					splitTracks(project, range.tracks, range.end, range.splitNotes, false, context);
 				added.insert(added.end(), more.begin(), more.end());
+				pieces[range.end] = more;
 			}
+			groupPieces(project, pieces, context);
 			return {{"events", idsOf(added)}};
 		}
 
@@ -3395,6 +3553,7 @@ namespace gnubase::engine
 						{ return automationOwner(entry.second) == owner && entry.second.target == copied.target; }))
 					automation.push_back(copied);
 			}
+			groupCopies(project, added);
 			const Gap landed = landing(project, added, shift, clipboard.startTicks, at, tick);
 			for (const Item& item : added)
 			{
@@ -4405,11 +4564,16 @@ namespace gnubase::engine
 		Json moveParameters = shift;
 		moveParameters["events"] = events();
 		moveParameters["track"] = integer();
+		moveParameters["tracks"] = events();
+		moveParameters["wholeGroups"] = boolean();
+		const std::string wholeGroups =
+			" With wholeGroups, the other events of their groups (event.group) too, as the project window edits them.";
 		addEdit(engine,
 			{"event.move", 1,
 				"Moves audio events and MIDI parts (events, by id) by delta project samples or by ticks, which are "
-				"exact on musical tracks, keeping their positions relative to each other, and onto track if given, "
-				"which must be of their type. Locked events don't move. Returns the events.",
+				"exact on musical tracks, keeping their positions relative to each other, and onto track if given, or "
+				"each onto its own of tracks, which must be of their type. Locked events don't move." +
+					wholeGroups + " Those stay on their tracks. Returns the events.",
 				schema(moveParameters, {"events"}), eventsResult(), false},
 			"Move", [this](Project& project, CommandContext& context)
 			{ return moveEvents(project, context, m_automationSettings.followsEvents); });
@@ -4421,7 +4585,8 @@ namespace gnubase::engine
 				"Copies audio events and MIDI parts, moved by delta project samples or by ticks and onto track as "
 				"event.move moves them. Copies of audio events play the same clip; shared copies of MIDI parts share "
 				"their notes and controllers with the original, those of audio parts their events, so that editing "
-				"one edits all. Returns the copies.",
+				"one edits all. Copies of several events of a group form a group of their own." +
+					wholeGroups + " Returns the copies.",
 				schema(copyParameters, {"events"}), eventsResult(), false},
 			"Copy", copyEvents);
 
@@ -4429,17 +4594,21 @@ namespace gnubase::engine
 			{"event.duplicate", 1,
 				"Duplicates audio events and MIDI parts count times (default 1, at most 1000; Edit > Repeat) "
 				"one after the other, from the end of the last one, keeping their positions relative to each other; "
-				"shared makes shared copies of parts. Returns the copies.",
-				schema({{"events", events()}, {"count", integer()}, {"shared", boolean()}}, {"events"}), eventsResult(),
-				false},
+				"shared makes shared copies of parts. Each round's copies of a group form a group of their own." +
+					wholeGroups + " Returns the copies.",
+				schema({{"events", events()}, {"count", integer()}, {"shared", boolean()}, {"wholeGroups", boolean()}},
+					{"events"}),
+				eventsResult(), false},
 			"Duplicate", duplicateEvents);
 
 		addEdit(engine,
 			{"event.fillLoop", 1,
 				"Fills the range from start to end (project samples, default the locators) with copies of audio "
 				"events and MIDI parts, one after the other on the grid of their length, cutting the last one at "
-				"end. shared makes shared copies of parts. Returns the copies.",
-				schema({{"events", events()}, {"start", integer()}, {"end", integer()}, {"shared", boolean()}},
+				"end. shared makes shared copies of parts. Each round's copies of a group form a group of their own." +
+					wholeGroups + " Returns the copies.",
+				schema({{"events", events()}, {"start", integer()}, {"end", integer()}, {"shared", boolean()},
+						   {"wholeGroups", boolean()}},
 					{"events"}),
 				eventsResult(), false},
 			"Fill Loop", fillLoop);
@@ -4449,6 +4618,7 @@ namespace gnubase::engine
 		resizeParameters["edge"] = {{"type", "string"}, {"enum", {"start", "end"}}};
 		resizeParameters["mode"] = {{"type", "string"}, {"enum", {"normal", "moveContents", "timeStretch"}}};
 		resizeParameters["zeroCrossing"] = boolean();
+		resizeParameters["wholeGroups"] = boolean();
 		addEdit(engine,
 			{"event.resize", 1,
 				"Moves the start or the end (edge) of audio events and MIDI parts by delta project samples or by "
@@ -4464,7 +4634,8 @@ namespace gnubase::engine
 				"MIDI part's notes, controllers and note expression move and stretch with it; pattern events size "
 				"normally. With zeroCrossing, normal sizing moves audio "
 				"events' edges to the nearest point within 50 ms where the audio crosses zero. Locked events don't "
-				"change. Returns the events.",
+				"change." +
+					wholeGroups + " Returns the events.",
 				schema(resizeParameters, {"events", "edge"}), eventsResult(), false},
 			"Resize", resizeEvents);
 
@@ -4491,9 +4662,11 @@ namespace gnubase::engine
 				"pattern (patternOffset). The piece of a quantized audio event after the split keeps where it "
 				"was before quantizing, shifted by the split, so that quantize.reset puts both pieces back, or "
 				"removes the piece after a split past the original's length, which has nothing of it. "
-				"Returns the new events after the splits.",
+				"Where a position cuts several events of a group (event.group), the pieces after it form a group of "
+				"their own." +
+					wholeGroups + " Returns the new events after the splits.",
 				schema({{"events", events()}, {"positions", {{"type", "array"}, {"items", integer()}}},
-						   {"splitNotes", boolean()}, {"zeroCrossing", boolean()}},
+						   {"splitNotes", boolean()}, {"zeroCrossing", boolean()}, {"wholeGroups", boolean()}},
 					{"positions"}),
 				eventsResult(), false},
 			"Split", splitEvents);
@@ -4531,13 +4704,33 @@ namespace gnubase::engine
 				"audio part on that lane of the part, as the audio part editor shows them. Locked ones stay on their "
 				"lane: lane is refused for them unless lock false unlocks them in the same call. invertPhase inverts "
 				"the phase of the audio events among them, or gives them their phase back (reference manual pp. "
-				"276-277); parts and MIDI parts have no phase of their own and stay as they are. Returns the events.",
+				"276-277); parts and MIDI parts have no phase of their own and stay as they are." +
+					wholeGroups + " Returns the events.",
 				schema({{"events", events()}, {"mute", boolean()}, {"lock", boolean()}, {"name", {{"type", "string"}}},
 						   {"color", {{"type", {"string", "null"}}}}, {"invertPhase", boolean()},
-						   {"lane", {{"type", "integer"}, {"minimum", 0}, {"maximum", 1000}}}},
+						   {"lane", {{"type", "integer"}, {"minimum", 0}, {"maximum", 1000}}},
+						   {"wholeGroups", boolean()}},
 					{"events"}),
 				eventsResult(), false},
 			"Change events", setEvents);
+
+		addEdit(engine,
+			{"event.group", 1,
+				"Groups audio events, audio parts and MIDI parts on the same or different tracks (Edit > Group), with "
+				"the events they are grouped with already: they get a new group id (group in project.get). The project "
+				"window selects and edits them together, and so do the event commands with wholeGroups, but for events "
+				"on tracks in a folder with Group Editing, which overrides groups. Audio events in an audio part can't "
+				"be grouped, the part can. Needs at least two events. Returns the group's id and events.",
+				schema({{"events", events()}}, {"events"}),
+				schema({{"group", integer()}, {"events", events()}}, {"group", "events"}), false},
+			"Group", groupEvents);
+
+		addEdit(engine,
+			{"event.ungroup", 1,
+				"Dissolves the groups that the events are in (Edit > Ungroup). Fails if none of them is grouped. "
+				"Returns the events that were grouped.",
+				schema({{"events", events()}}, {"events"}), eventsResult(), false},
+			"Ungroup", ungroupEvents);
 
 		addEdit(engine,
 			{"event.toFront", 1,
@@ -4569,8 +4762,9 @@ namespace gnubase::engine
 			"Comp", comp);
 
 		addEdit(engine,
-			{"event.remove", 1, "Removes audio events and MIDI parts. Locked ones can't be removed.",
-				schema({{"events", events()}}, {"events"}), {{"type", "object"}}, false},
+			{"event.remove", 1,
+				"Removes audio events and MIDI parts. Locked ones can't be removed." + wholeGroups,
+				schema({{"events", events()}, {"wholeGroups", boolean()}}, {"events"}), {{"type", "object"}}, false},
 			"Delete", removeEvents);
 
 		addEdit(engine,
@@ -4579,7 +4773,8 @@ namespace gnubase::engine
 				"audioPart or midi), track, name (an audio event's clip's), start, end and length in project samples, "
 				"start and end "
 
-				"in ticks, mute, lock, lane, its shared copies' group (0: none), its own color (null: it follows its "
+				"in ticks, mute, lock, lane, its shared copies' group (shared, 0: none), its group "
+				"(event.group, 0: none), its own color (null: it follows its "
 				"track's) and, for an audio event, whether its phase is inverted.",
 				schema({{"events", events()}}, {"events"}),
 				schema({{"events", {{"type", "array"}, {"items", {{"type", "object"}}}}}}, {"events"}), true},
