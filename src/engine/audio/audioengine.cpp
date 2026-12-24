@@ -1806,7 +1806,11 @@ namespace gnubase::engine
 
 	void AudioEngine::pluginsFound()
 	{
-		if (m_slots && (m_slots->anyFound() || (m_slots->anyUnknown() && !m_engine->pluginManager().scanning())))
+		if (!m_slots)
+			return;
+		const bool scanning = m_engine->pluginManager().scanning();
+		const bool turned = std::exchange(m_scanningPlugins, scanning) != scanning; // slotStatus has another answer
+		if (m_slots->anyFound() || (turned && m_slots->anyUnknown()))
 			m_engine->post("audio.updatePlugins");
 	}
 
@@ -4838,7 +4842,8 @@ namespace gnubase::engine
 				"Builds the processing graph again with the plugins of the slots as they are now. The engine runs it "
 				"on "
 				"its own when a plugin is ready after it was loaded or activated, failed, asked to be restarted or "
-				"asked for a parameter rescan, when a scan found a plugin that a slot couldn't get before, or when "
+				"asked for a parameter rescan, when a scan found a plugin that a slot couldn't get before, when a "
+				"scan starts or ends while a slot waits for a plugin the engine doesn't know, or when "
 				"the keys an instrument names changed; a "
 				"slot's audio passes its plugin unchanged until then. Also when a plugin marked its state as changed, "
 				"which counts as a change of the project (project.revision's modified). Emits "
@@ -4889,7 +4894,9 @@ namespace gnubase::engine
 					Json noteNames = Json::array();
 					for (const plugin::NoteName& each : m_slots->noteNames(slot))
 						noteNames.push_back({{"key", each.key}, {"name", each.name}});
-					if (parameters.empty() && !rescanned && noteNames.empty())
+					// A plugin that runs may have neither, also as it took its names back.
+					const std::string made = m_slots->status(slot);
+					if (parameters.empty() && !rescanned && noteNames.empty() && made != "active" && made != "inactive")
 						continue;
 					Json entry = {{"slot", slot}, {"generation", m_slots->slotGeneration(slot)},
 						{"parameters", reportedParametersJson(parameters)}, {"noteNames", std::move(noteNames)}};

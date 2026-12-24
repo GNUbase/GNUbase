@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A project with plugins that this computer doesn't have (#2933, docs/features/plugin-slots.md): one notice lists them
 // once the project is open, and the insert racks and the instrument rack mark them.
+#include "engine/dawproject/dawproject.h"
+#include "engine/document/document.h"
+#include "engine/engine.h"
 #include "testutils/missingplugins.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
@@ -40,13 +43,15 @@ namespace
 		return elements(app, selector, window).at(0).at("attributes").at("title").get<std::string>();
 	}
 
-	// Steps until the engine has tried all plugins and the UI has heard so.
+	// Steps until the engine has tried all plugins, the UI has every answer it asked for since it heard so, and the
+	// notice that showNotice posts would be open.
 	void settle(test::UiApp& app)
 	{
 		REQUIRE(app.waitUntil([&] { return app.call("plugin.problems").at("settled") == true; }));
 		bool answered = false;
 		app.appUi().binding().send("plugin.problems", Json::object(), [&](const engine::Result&) { answered = true; });
 		REQUIRE(app.waitUntil([&] { return answered; }));
+		REQUIRE(app.waitUntil([&] { return app.appUi().binding().waiting() == 0; }));
 		app.shell().step(std::chrono::milliseconds(0));
 	}
 }
@@ -107,4 +112,37 @@ TEST_CASE("a project with plugins that aren't installed opens with one notice an
 	settle(app);
 	CHECK(!shown(app, "#project-error-dialog"));
 	CHECK(!shown(app, ".not-loaded"));
+}
+
+TEST_CASE("the notice names each track with a plugin that isn't installed once", "[ui]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "song.dawproject";
+	const test::MissingPlugins missing = test::saveWithMissingPlugins(file);
+	{
+		// The effect is in two slots of its track, and so it is on a second track of the same name.
+		engine::Project project = engine::loadDawProject(file.u8string(), dir.path().u8string());
+		engine::Slot second = project.slots.at(missing.slot);
+		second.id = project.newId();
+		project.channels.at(missing.effectChannel).slots.push_back(second.id);
+		project.slots[second.id] = second;
+		REQUIRE(engine::saveDawProject(project, file.u8string(), {}).empty());
+		engine::Engine engine;
+		engine::Client client(engine);
+		REQUIRE(client.call("project.load", {{"path", file.u8string()}}).ok());
+		const engine::Result copied = client.call("track.duplicate", {{"track", missing.effectTrack}});
+		INFO(copied.error);
+		REQUIRE(copied.ok());
+		REQUIRE(client.call("track.set", {{"track", copied.value.at("track").at("id")}, {"name", "Vocals"}}).ok());
+		REQUIRE(client.call("project.save", {{"path", file.u8string()}}).ok());
+	}
+
+	test::UiApp app({1280, 800});
+	app.appUi().showProject();
+	app.call("audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}});
+	app.call("project.load", {{"path", file.u8string()}});
+	REQUIRE(app.waitUntil([&] { return shown(app, "#project-error-dialog"); }));
+	CHECK(app.call("plugin.problems").at("plugins").size() == 5);
+	CHECK_THAT(elements(app, "#project-error-message").at(0).at("text").get<std::string>(),
+		ContainsSubstring("Lost Reverb (Vocals, Vocals):"));
 }

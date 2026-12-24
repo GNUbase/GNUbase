@@ -425,7 +425,7 @@ The tables name each format's own functions and flags. Where a format has no equ
 | MIDI output | output events | output event bus | MIDI output callback / block | output atom port | `audioMasterProcessEvents` |
 | `HostNotePorts` | `note-ports.rescan` | `restartComponent(kIoChanged)` | property listeners | none | `audioMasterIOChanged` |
 | `NoteNames` | `note-name` | `IUnitInfo` program pitch names | none | midnam extension | none |
-| `HostNoteNames` | `note-name.changed` | none: read again after a parameter rescan | none | none | none |
+| `HostNoteNames` | `note-name.changed` | `IUnitHandler::notifyProgramListChange`, passed on as a parameter rescan, after which the engine reads the names again | none | midnam extension's host feature `update`, called from `run()` | none |
 | `KeySwitches` | none | `IKeyswitchController`: each key switch's title and `keyswitchMin` | none | none | none |
 
 ### Parameters

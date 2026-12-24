@@ -946,6 +946,8 @@ namespace gnubase::engine::plugins
 			++m_unfinishedScans;
 		}
 		m_scanWake.notify_one();
+		if (m_onFound)
+			m_onFound();
 	}
 
 	Json PluginManager::applyScans(CommandContext& context)

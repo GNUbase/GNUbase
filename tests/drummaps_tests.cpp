@@ -12,6 +12,7 @@
 #include "engine/time/tempomap.h"
 #include "platform/audio/device.h"
 #include "platform/midi/dummyport.h"
+#include "plugin/extensions.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
@@ -29,6 +30,7 @@
 #include <memory>
 #include <set>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -1117,3 +1119,81 @@ TEST_CASE("a plugin instrument that only reports changed key names brings its ne
 	CHECK(announced.value_or(Json()).at("soundNames").at(41) == "Patch 1");
 }
 #endif
+
+TEST_CASE("a plugin instrument without parameters takes its key names back", "[integration]")
+{
+	// It names a kick until forget, which it reports with HostNoteNames alone.
+	class NamedKick final : public gnubase::plugin::Plugin, public gnubase::plugin::NoteNames
+	{
+	public:
+		explicit NamedKick(gnubase::plugin::Host& host) : m_host(host) {}
+		void forget()
+		{
+			m_named = false;
+			gnubase::plugin::extension<gnubase::plugin::HostNoteNames>(m_host)->noteNamesChanged();
+		}
+		const gnubase::plugin::Descriptor& descriptor() const override
+		{
+			static const gnubase::plugin::Descriptor descriptor{
+				"test:kick", "test", "kick", "Kick", "GNUbase", "1", {"instrument"}};
+			return descriptor;
+		}
+		bool init() override { return true; }
+		bool activate(double /*sampleRate*/, uint32_t /*minFrames*/, uint32_t /*maxFrames*/) override { return true; }
+		void deactivate() override {}
+		bool startProcessing() noexcept override { return true; }
+		void stopProcessing() noexcept override {}
+		void reset() noexcept override {}
+		gnubase::plugin::ProcessStatus process(const gnubase::plugin::Process& /*process*/) noexcept override
+		{
+			return gnubase::plugin::ProcessStatus::Continue;
+		}
+		void* extension(std::string_view id) override
+		{
+			return gnubase::plugin::provide<gnubase::plugin::NoteNames>(this, id);
+		}
+		std::vector<gnubase::plugin::NoteName> noteNames() override
+		{
+			if (!m_named)
+				return {};
+			return {gnubase::plugin::NoteName{"Kick", -1, -1, 36}};
+		}
+
+	private:
+		gnubase::plugin::Host& m_host;
+		bool m_named = true;
+	};
+
+	NamedKick* kick = nullptr; // on the plugin job thread
+	Fixture f;
+	f.engine.setRenderPluginFactory(
+		[&kick](const std::string& /*plugin*/, uint32_t /*channels*/, gnubase::plugin::Host& host)
+		{
+			auto plugin = std::make_unique<NamedKick>(host);
+			kick = plugin.get();
+			return plugin;
+		});
+	gnubase::plugin::Descriptor descriptor;
+	descriptor.id = "test:kick";
+	descriptor.format = "test";
+	descriptor.formatId = "kick";
+	descriptor.name = "Kick";
+	descriptor.vendor = "GNUbase";
+	descriptor.features = {"instrument"};
+	f.engine.pluginManager().noteLoaded({"test:kick", "", "GNUbase"}, descriptor);
+	f.call("audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}});
+	f.call("track.set", {{"track", f.track}, {"nameList", "pads"}});
+	f.call("editor.open", {{"editor", "window"}, {"parts", {f.part}}, {"content", "drum"}});
+	f.call("channel.set", {{"channel", f.trackJson().at("channel")}, {"instrument", "test:kick"}});
+	REQUIRE(gnubase::test::waitForEvent(f.client, "editor.changed",
+		[](const Json& view)
+		{
+			return view.at("soundsInUse") == Json::array({36});
+		}).has_value());
+
+	f.engine.pluginHosts().run([&kick] { kick->forget(); }).get();
+	const auto announced = gnubase::test::waitForEvent(
+		f.client, "editor.changed", [](const Json& view) { return view.at("soundsInUse").is_null(); });
+	REQUIRE(announced.has_value());
+	CHECK(announced.value_or(Json()).at("soundNames").is_null());
+}

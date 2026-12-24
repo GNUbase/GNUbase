@@ -258,8 +258,8 @@ namespace gnubase::engine
 		// Command thread: what the channel.latency command reports for a slot's plugin: its latency in samples and
 		// whether latency constraining turned it off (off) or switched it to its low-latency mode (lowLatency).
 		Json slotLatency(ObjectId slot) const;
-		// Command thread: a scan found plugins that were not known, or is done; makes those that slots wait for, or
-		// announces that they weren't found.
+		// Command thread: a scan found plugins that were not known, starts or is done; makes those that slots wait for,
+		// or announces that they are loading again or weren't found.
 		void pluginsFound();
 		// Command thread: the plugins of the slots that couldn't be loaded, as plugin.problems reports them but for the
 		// names, and whether the engine tried all plugins (settled).
@@ -961,6 +961,7 @@ namespace gnubase::engine
 		std::map<ObjectId, std::string> m_slotStatuses; // as announced last
 		bool m_slotsHadDevice = false;                  // whether a device was open when they were announced last
 		Json m_problems = Json::array();                // pluginProblems' plugins as announced last
+		bool m_scanningPlugins = false;                 // whether a plugin scan ran at the last pluginsFound
 		bool m_problemsSettled = false; // what clients know: false since pluginProblems wasn't settled at some time
 		// Cached plugin presets, by plugin id and its file's modification time and size; command thread only.
 		struct PluginPresetKey

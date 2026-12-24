@@ -2650,29 +2650,36 @@ namespace gnubase::app
 		m_pluginsTried = true;
 		if (m_pluginProblems.plugins().empty())
 			return;
-		// A line for each plugin and reason, with the tracks that use it.
-		std::vector<std::pair<const engine::Json*, std::string>> lines;
+		// A line for each plugin and reason, with the tracks that use it, each once.
+		struct Line
+		{
+			const engine::Json* problem = nullptr;
+			std::set<uint64_t> tracks;
+			std::string names;
+		};
+		std::vector<Line> lines;
 		for (const engine::Json& problem : m_pluginProblems.plugins())
 		{
-			const auto track = problem.at("trackName").get<std::string>();
+			const auto track = problem.at("track").get<uint64_t>();
+			const auto name = problem.at("trackName").get<std::string>();
 			const auto same = std::find_if(lines.begin(), lines.end(),
 				[&problem](const auto& line)
 				{
-					return line.first->at("plugin") == problem.at("plugin") &&
-						line.first->at("reason") == problem.at("reason") &&
-						line.first->at("error") == problem.at("error");
+					return line.problem->at("plugin") == problem.at("plugin") &&
+						line.problem->at("reason") == problem.at("reason") &&
+						line.problem->at("error") == problem.at("error");
 				});
 			if (same == lines.end())
-				lines.emplace_back(&problem, track);
-			else
-				same->second += ", " + track;
+				lines.push_back({&problem, {track}, name});
+			else if (same->tracks.insert(track).second)
+				same->names += ", " + name;
 		}
 		std::string message = m_strings.text("plugin.notLoaded.intro");
-		for (const auto& [problem, tracks] : lines)
+		for (const Line& line : lines)
 			message += "\n" +
 				m_strings.text("plugin.notLoaded.line",
-					{{"name", problem->at("name").get<std::string>()}, {"tracks", tracks},
-						{"reason", m_pluginProblems.reason(*problem)}});
+					{{"name", line.problem->at("name").get<std::string>()}, {"tracks", line.names},
+						{"reason", m_pluginProblems.reason(*line.problem)}});
 		m_files.showNotice(m_main.id(), "notices.pluginsNotLoaded", message);
 	}
 

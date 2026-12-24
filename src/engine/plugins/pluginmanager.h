@@ -68,8 +68,8 @@ namespace gnubase::engine::plugins
 		// so that a project that opens next finds them, and starts a scan of the folders, as plugins.scan without
 		// paths does; quiet when there is nothing to scan.
 		void startStartupScan();
-		// Called on the command thread when a scan found plugins that were not known, and when a scan is done. Set it
-		// before the first scan.
+		// Called on the command thread when a scan found plugins that were not known, and when a scan starts or is done
+		// (scanning). Set it before the first scan.
 		void onFound(std::function<void()> handler) { m_onFound = std::move(handler); }
 		// [command thread] Whether a scan runs or waits, which may still find a plugin.
 		bool scanning() const { return m_unfinishedScans != 0; }

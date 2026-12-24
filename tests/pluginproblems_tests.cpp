@@ -5,6 +5,7 @@
 #include "engine/document/document.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
 #include "platform/audio/device.h"
 #include "platform/midi/port.h"
@@ -14,6 +15,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <filesystem>
+#include <fstream>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -155,3 +157,77 @@ TEST_CASE("plugin.problems says why a plugin wasn't loaded", "[integration]")
 		CHECK(listed.at(1).at("reason") == "missing");
 	}
 }
+
+TEST_CASE("track.import brings the names of instruments that aren't installed", "[integration]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "song.dawproject";
+	const test::MissingPlugins missing = test::saveWithMissingPlugins(file);
+
+	Engine engine;
+	Client client(engine);
+	openDevice(client);
+	run(client, "track.import", {{"path", file.u8string()}});
+	const Json listed = settledProblems(client);
+	REQUIRE(listed.size() == 2);
+	CHECK(listed.at(1).at("plugin") == missing.instrument);
+	CHECK(listed.at(1).at("name") == "Lost Synth");
+	const std::filesystem::path again = dir.path() / "again.dawproject";
+	run(client, "project.save", {{"path", again.u8string()}});
+	CHECK(load(again).instrumentNames.at(missing.instrument) == "Lost Synth");
+}
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("plugins that aren't known are loading while a scan runs", "[integration]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "song.dawproject";
+	const test::MissingPlugins missing = test::saveWithMissingPlugins(file);
+	const std::filesystem::path hang = dir.path() / "hang.test";
+	std::ofstream(hang) << "hang";
+
+	Engine engine;
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	Client client(engine);
+	const auto announced = [&client, &missing](const std::string& status)
+	{
+		return test::waitForEvent(client, "plugin.changed", [&](const Json& changed)
+			{ return changed.at("slot").at("id") == missing.slot && changed.at("slot").at("status") == status; })
+			.has_value();
+	};
+	const auto settled = [&client](bool value)
+	{
+		return test::waitForEvent(
+			client, "plugin.problemsChanged", [value](const Json& changed) { return changed.at("settled") == value; })
+			.has_value();
+	};
+	const auto status = [&client, &missing]
+	{ return run(client, "plugin.get", {{"slot", missing.slot}}).at("slot").at("status").get<std::string>(); };
+	run(client, "project.load", {{"path", file.u8string()}});
+	openDevice(client);
+	REQUIRE(settled(true));
+	const Json listed = settledProblems(client);
+	REQUIRE(listed.size() == 2);
+	CHECK(status() == "failed");
+	while (client.poll())
+	{
+	} // what loading announced
+
+	// The scan of the hanging plugin runs for its timeout and may find any plugin until then.
+	const Json nothingYet = {{"settled", false}, {"plugins", Json::array()}};
+	run(client, "plugins.scan", {{"paths", Json::array({hang.string()})}, {"timeout", 5000}});
+	REQUIRE(announced("loading"));
+	REQUIRE(settled(false));
+	CHECK(status() == "loading");
+	CHECK(run(client, "plugin.problems") == nothingYet);
+
+	// So a project that opens meanwhile, as right after the start, has no problems yet.
+	run(client, "project.load", {{"path", file.u8string()}});
+	CHECK(status() == "loading");
+	CHECK(run(client, "plugin.problems") == nothingYet);
+
+	REQUIRE(announced("failed"));
+	REQUIRE(settled(true));
+	CHECK(settledProblems(client) == listed);
+}
+#endif

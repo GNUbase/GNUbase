@@ -388,8 +388,8 @@ The built-in plugins are left out: the slot's parameter values are all they have
 A slot reports its plugin's status: `loading`, `active`, `inactive`, `failed`, `unavailable` or, without an open
 audio device, `noDevice`. `plugin.changed` announces a slot whenever its status changes:
 
-- after `audio.updatePlugins`, which the engine runs when a plugin is ready, failed or asked to be restarted, or when
-  a scan found one that a slot waits for;
+- after `audio.updatePlugins`, which the engine runs when a plugin is ready, failed or asked to be restarted, when a
+  scan found one that a slot waits for, or when a scan starts or ends without the plugin that a slot waits for;
 - when the device closes or opens: `audio.setDevice`, `audio.set`, `audio.reset`, `audio.reconnect`, and a new
   project sample rate that the device follows. A device that goes away turns every slot to `noDevice`; one that
   returns with the same format brings back the statuses the slots had, and slots added while there was none are
@@ -512,9 +512,10 @@ the divider is after every slot.
   and lists it again, and that the edit button opens and closes a hosted effect's own editor, or the control panel when
   its host process is gone.
 - `tests/pluginproblems_tests.cpp` loads a project whose effect and instrument aren't installed, reads `plugin.problems`
-  before and after a device opens and a scan ends, and checks that saving keeps their states, names and automation, and
-  each reason. `tests/pluginproblems_ui_tests.cpp` checks the notice, also in pseudo mode, the marks in the inspector,
-  the mixer and the instrument rack, and that a project without such plugins shows neither.
+  before and after a device opens, while a scan runs and after it, and checks that saving and `track.import` keep their
+  states, names and automation, and each reason. `tests/pluginproblems_ui_tests.cpp` checks the notice, also in pseudo
+  mode and with a plugin in two slots of a track, the marks in the inspector, the mixer and the instrument rack, and
+  that a project without such plugins shows neither.
 - `tests/plugincommands_tests.cpp` (`channel.set divides a channel's insert slots between pre-fader and post-fader`):
   `preFaderSlots` starts at 16, `channel.set` changes it and announces `channel.changed`, slots report their `preFader`
   by index and new slots take the position of theirs, undo and redo restore it, values outside 0 to 16 and MIDI channels
