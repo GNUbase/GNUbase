@@ -28,10 +28,11 @@
 // gesture on Value (id 2) and moves it to 0.5, and set to 0 ends it; Stall (id 3) is test:stall's, and each text of
 // Value counts the texts asked for before;
 // test:editor, which asks its host through HostGui to resize (1), show (2), hide (3) or close (4) its editor;
-// test:activatecrash, which crashes while it is activated below 48 kHz and refuses to be above; test:manyparams, with
-// 5000 parameters (ids 1 to 5000) and Stall (id 0), which holds a block until its state was saved; test:lateparams,
-// whose state has a value of its parameters 1 to 8 only once it processed a block with it, and whose Hold (id 8) holds
-// calls on its main thread; and test:toowide, whose ports have more channels than the engine takes.
+// test:activatecrash, which crashes while it is activated below 48 kHz, refuses to be above and has the number of its
+// activations as its state; test:manyparams, with 5000 parameters (ids 1 to 5000) and Stall (id 0), which holds a block
+// until its state was saved; test:lateparams, whose state has a value of its parameters 1 to 8 only once it processed a
+// block with it, whose Hold (id 8) holds calls on its main thread and whose state can name a file that holds its
+// loading; and test:toowide, whose ports have more channels than the engine takes.
 //
 // Like a format adapter, it passes on what a plugin asks of its host: a restart request, a changed latency when the
 // plugin is activated, and a values rescan after a state was loaded.

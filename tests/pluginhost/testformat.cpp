@@ -13,6 +13,7 @@
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -79,8 +80,8 @@ namespace gnubase::testformat
 			bool moreOutputs = false;
 			// The outputs it flags as main ones, which are active from the start.
 			std::array<bool, 3> mainOutputs{true, false, false};
-			double maximumRate = 0.0;                // activate refuses a higher sample rate, unless 0
-			uint32_t channels = 2;                   // of each main port
+			double maximumRate = 0.0; // activate refuses a higher sample rate, unless 0
+			uint32_t channels = 2;    // of each main port
 		};
 
 		// test:stall's parameters.
@@ -746,7 +747,8 @@ namespace gnubase::testformat
 			return descriptor;
 		}
 
-		// test:activatecrash: crashes while it is activated for a sample rate below 48 kHz, and refuses one above.
+		// test:activatecrash: crashes while it is activated for a sample rate below 48 kHz, and refuses one above. Its
+		// state is how often it was activated, which loading a state doesn't change.
 		class ActivateCrash final : public testplugins::TestPlugin
 		{
 		public:
@@ -757,7 +759,13 @@ namespace gnubase::testformat
 				if (sampleRate < 48000.0)
 					testplugins::crashNow();
 				TestPlugin::activate(sampleRate, maxFrames);
+				++m_activations;
 			}
+			std::vector<uint8_t> saveState() const override { return {m_activations}; }
+			bool loadState(const uint8_t* /*data*/, size_t /*size*/) override { return true; }
+
+		private:
+			uint8_t m_activations = 0;
 		};
 
 		const testplugins::Descriptor& activateCrashDescriptor()
@@ -840,8 +848,9 @@ namespace gnubase::testformat
 
 		// test:lateparams: its state has the parameter values its last block had, as a VST3 processor's does. Hold
 		// (id 8) makes one call on its main thread slow: 1 the next saveState, and 2 a values rescan it asks for; both
-		// ask to be processed, which tells a test that they began, and wait for the next block with audio. 3 saves a
-		// state that takes 8 seconds to load.
+		// ask to be processed, which tells a test that they began, and wait for the next block with audio. A state may
+		// name a file after the values, in UTF-8, and the plugin saves the name with its own: loading such a state
+		// waits until the file is gone, for 2 minutes at most.
 		class LateParams final : public testplugins::TestPlugin
 		{
 		public:
@@ -856,18 +865,27 @@ namespace gnubase::testformat
 			std::vector<uint8_t> saveState() const override
 			{
 				hold(1);
-				return {m_processed.begin(), m_processed.end()};
+				std::vector<uint8_t> state(m_processed.begin(), m_processed.end());
+				state.insert(state.end(), m_gate.begin(), m_gate.end());
+				return state;
 			}
 			bool loadState(const uint8_t* data, size_t size) override
 			{
-				if (size != m_processed.size())
+				if (size < m_processed.size())
 					return false;
-				for (uint32_t i = 0; i < size; ++i)
+				for (uint32_t i = 0; i < m_processed.size(); ++i)
 					setParam(i + 1, data[i]);
 				m_hold = 0;
 				takeOver();
-				if (data[size - 1] == 3)
-					std::this_thread::sleep_for(std::chrono::seconds(8));
+				m_gate.assign(data + m_processed.size(), data + size);
+				if (!m_gate.empty())
+					waitFor(
+						[path = std::filesystem::u8path(m_gate)]
+						{
+							std::error_code error;
+							return !std::filesystem::exists(path, error);
+						},
+						std::chrono::minutes(2));
 				return true;
 			}
 			// What a rescan reads after the parameter values.
@@ -921,6 +939,7 @@ namespace gnubase::testformat
 			std::array<std::atomic<uint8_t>, 8> m_processed{};
 			std::atomic<uint32_t> m_blocks{0};
 			mutable std::atomic<int> m_hold{0};
+			std::string m_gate; // main thread: the file whose removal ends the loading of its state, or none
 		};
 
 		const testplugins::Descriptor& lateParamsDescriptor()

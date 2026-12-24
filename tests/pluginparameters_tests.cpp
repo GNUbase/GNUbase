@@ -2282,6 +2282,42 @@ TEST_CASE("a plugin's reported parameters are grouped by module in automation ta
 }
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("a late block's own value doesn't replace the newer one the next block set", "[integration]")
+{
+	plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	options.deadlines.realtimeMinimum = std::chrono::seconds(1);
+	options.deadlines.realtimeMaximum = std::chrono::seconds(1);
+	options.deadlines.hang = std::chrono::seconds(60);
+	plugins::HostManager manager(options);
+	std::unique_ptr<gnubase::plugin::remote::RemotePlugin> remote = manager.create({"test:touch", "", "GNUbase"});
+	REQUIRE(remote->init());
+	const gnubase::plugin::remote::RemotePlugin& plugin = *remote;
+	gnubase::rt::MpmcQueue<plugins::ParameterChange> queue{64};
+	plugins::PluginSlot slot(std::move(remote), 7, &queue);
+	REQUIRE(slot.activate(48000.0, 100));
+	SlotPlayer player(slot);
+	player.play({{1, 1.0}, {3, 1500.0}}); // begins a gesture and moves Value to 0.5, later than its deadline
+	REQUIRE(slot.failed());
+	player.play({{2, 0.75}});
+	std::vector<plugins::ParameterChange> changes = take(queue);
+	CHECK(until(
+		[&]
+		{
+			if (changes.empty())
+				player.play();
+			for (const plugins::ParameterChange& change : take(queue))
+				changes.push_back(change);
+			return !changes.empty();
+		}));
+	REQUIRE(changes.size() == 1);
+	CHECK(changes[0].kind == Kind::GestureBegin);
+	double value = 0.0;
+	CHECK(plugin.paramValue(2, value));
+	CHECK(value == 0.75);
+	slot.destroy();
+}
+
 TEST_CASE("a hosted instrument's parameters are listed, set, undone and saved", "[integration]")
 {
 	Engine engine;
