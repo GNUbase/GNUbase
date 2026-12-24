@@ -104,6 +104,8 @@ add_executable(gnubase-tests
 	eventdisplay_tests.cpp
 	eventedit_tests.cpp
 	eventediting_tests.cpp
+	eventgroups_tests.cpp
+	eventslip_tests.cpp
 	exportqueue_tests.cpp
 	externaleffects_tests.cpp
 	fade_tests.cpp

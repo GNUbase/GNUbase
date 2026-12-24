@@ -184,8 +184,9 @@ namespace
 		double m_value = 0.0;
 	};
 
-	// An instrument that blocks the audio thread when it plays controller 1 while armed, so that a locate command can
-	// run while a block from before it is still processing.
+	// An instrument that blocks the audio thread when it plays controller 1 at its highest value while armed, so that a
+	// locate command can run while a block from before it is still processing. Other values don't block: the track
+	// plays its lane's controller 1 too, from the first block on, where the transport is already ahead of the graph.
 	struct InputGate
 	{
 		std::atomic<bool> armed{false};
@@ -213,16 +214,16 @@ namespace
 		gnubase::plugin::ProcessStatus process(const gnubase::plugin::Process& process) noexcept override
 		{
 			m_gate->blocks.fetch_add(1, std::memory_order_release);
-			bool controller = false;
+			bool injected = false;
 			for (const gnubase::plugin::Event& event : process.eventsIn)
 			{
 				if (event.space != gnubase::plugin::g_coreEventSpace || event.type != gnubase::plugin::EventType::Midi)
 					continue;
 				const uint32_t word = event.data[0];
-				if ((word & 0xF0U) == 0xB0U && ((word >> 8U) & 0x7FU) == 1U)
-					controller = true;
+				if ((word & 0xF0U) == 0xB0U && ((word >> 8U) & 0x7FU) == 1U && ((word >> 16U) & 0x7FU) == 127U)
+					injected = true;
 			}
-			if (controller && m_gate->armed.load(std::memory_order_acquire))
+			if (injected && m_gate->armed.load(std::memory_order_acquire))
 			{
 				m_gate->entered.store(true, std::memory_order_release);
 				while (!m_gate->release.load(std::memory_order_acquire))
@@ -752,7 +753,7 @@ TEST_CASE("controller input queued before a locate doesn't erase points when it 
 	}
 	REQUIRE(playing);
 	// Arm the gate and inject a controller event; the audio thread blocks in the block that plays it, before it
-	// queues the controller input.
+	// queues the controller input. The gate tells it by its value from the lane's 0.5, which the first block plays.
 	gate.armed.store(true, std::memory_order_release);
 	run(client, "midi.inject", {{"channel", channel}, {"messages", {{{"position", 0}, {"bytes", {0xB0, 1, 127}}}}}});
 	while (!gate.entered.load(std::memory_order_acquire) && std::chrono::steady_clock::now() < deadline)

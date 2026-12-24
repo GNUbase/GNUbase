@@ -10,9 +10,11 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <system_error>
 #include <thread>
 #include <vector>
 
@@ -79,6 +81,9 @@ namespace gnubase::testformat
 			bool moreOutputs = false;
 			// The outputs it flags as main ones, which are active from the start.
 			std::array<bool, 3> mainOutputs{true, false, false};
+			double maximumRate = 0.0; // activate refuses a higher sample rate, unless 0
+			uint32_t channels = 2;    // of each main port
+			uint32_t crashParam = 0;  // AudioPortsActivation: switching a port crashes while this parameter is 1
 		};
 
 		// test:stall's parameters.
@@ -235,10 +240,21 @@ namespace gnubase::testformat
 			return std::make_unique<TextStall>();
 		}
 
+		// Waits on the plugin's own thread until the condition is true, for the time at most.
+		template <typename Condition>
+		void waitFor(const Condition& condition, std::chrono::duration<double, std::milli> atMost)
+		{
+			const auto start = std::chrono::steady_clock::now();
+			while (!condition() && std::chrono::steady_clock::now() - start < atMost)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+
 		// test:touch, only in this format (testformat.h).
 		constexpr uint32_t g_touchId = 1;
 		constexpr uint32_t g_touchValueId = 2;
 		constexpr uint32_t g_touchStallId = 3;
+		constexpr uint32_t g_touchHoldId = 4;
+		constexpr uint32_t g_touchTurnId = 5;
 
 		class Touch final : public testplugins::TestPlugin
 		{
@@ -247,6 +263,8 @@ namespace gnubase::testformat
 
 			bool valueToText(uint32_t id, double value, char* text, size_t size) const override
 			{
+				if (id == g_touchHoldId)
+					m_released = value;
 				if (id != g_touchValueId)
 					return TestPlugin::valueToText(id, value, text, size);
 				std::snprintf(text, size, "Text %d", m_texts.fetch_add(1));
@@ -255,19 +273,30 @@ namespace gnubase::testformat
 
 			void process(const testplugins::ProcessBlock& block) override
 			{
+				m_inBlock = true;
 				TestPlugin::process(block);
+				m_inBlock = false;
 				if (block.outEvents != nullptr)
 					turnKnob(*block.outEvents);
 			}
 
-			// The output events of a Touch that changed, in a block or a flush.
+			// The output events of a Turn or a Touch that changed, in a block or a flush.
 			void turnKnob(testplugins::EventOutput& out)
 			{
+				testplugins::Event event;
+				event.paramId = g_touchValueId;
+				if (const double turned = m_turn.exchange(0.0); turned > 0.0)
+				{
+					setParam(g_touchValueId, turned);
+					event.type = testplugins::EventType::ParamValue;
+					event.value = turned / 2.0;
+					out.push(event);
+					event.value = turned;
+					out.push(event);
+				}
 				const int touch = m_touch.exchange(0);
 				if (touch == 0)
 					return;
-				testplugins::Event event;
-				event.paramId = g_touchValueId;
 				if (touch == 2)
 				{
 					event.type = testplugins::EventType::GestureEnd;
@@ -287,6 +316,10 @@ namespace gnubase::testformat
 			{
 				if (id == g_touchStallId)
 					std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(value));
+				if (id == g_touchHoldId && m_inBlock)
+					waitFor([this, value] { return m_released > value; }, std::chrono::minutes(2));
+				if (id == g_touchTurnId)
+					m_turn = value;
 				if (id != g_touchId)
 					return;
 				m_touch = value >= 0.5 ? 1 : 2;
@@ -296,7 +329,7 @@ namespace gnubase::testformat
 		private:
 			static std::vector<testplugins::ParamInfo> params()
 			{
-				std::vector<testplugins::ParamInfo> list(3);
+				std::vector<testplugins::ParamInfo> list(5);
 				list[0].id = g_touchId;
 				list[0].name = "Touch";
 				list[1].id = g_touchValueId;
@@ -304,11 +337,19 @@ namespace gnubase::testformat
 				list[2].id = g_touchStallId;
 				list[2].name = "Stall";
 				list[2].maxValue = 10000.0;
+				list[3].id = g_touchHoldId;
+				list[3].name = "Hold";
+				list[3].maxValue = 100.0;
+				list[4].id = g_touchTurnId;
+				list[4].name = "Turn";
 				return list;
 			}
 
 			testplugins::Host& m_host;
-			std::atomic<int> m_touch{0}; // 1: Touch went on, 2: off
+			std::atomic<int> m_touch{0};     // 1: Touch went on, 2: off
+			std::atomic<double> m_turn{0.0}; // what Turn was set to, until a block turned the knob
+			std::atomic<bool> m_inBlock{false};
+			mutable std::atomic<double> m_released{0.0}; // the last value of Hold whose text was asked for
 			mutable std::atomic<int> m_texts{0};
 		};
 
@@ -744,6 +785,204 @@ namespace gnubase::testformat
 			return descriptor;
 		}
 
+		// test:activatecrash: crashes while it is activated for a sample rate below 48 kHz, and refuses one above. Its
+		// state is how often it was activated, which loading a state doesn't change.
+		class ActivateCrash final : public testplugins::TestPlugin
+		{
+		public:
+			ActivateCrash() : TestPlugin({}) {}
+
+			void activate(double sampleRate, uint32_t maxFrames) override
+			{
+				if (sampleRate < 48000.0)
+					testplugins::crashNow();
+				TestPlugin::activate(sampleRate, maxFrames);
+				++m_activations;
+			}
+			std::vector<uint8_t> saveState() const override { return {m_activations}; }
+			bool loadState(const uint8_t* /*data*/, size_t /*size*/) override { return true; }
+
+		private:
+			uint8_t m_activations = 0;
+		};
+
+		const testplugins::Descriptor& activateCrashDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.activatecrash",
+				"GNUbase Test Activate Crash", "Crashes while it is activated below 48 kHz", false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createActivateCrash(testplugins::Host& /*host*/)
+		{
+			return std::make_unique<ActivateCrash>();
+		}
+
+		// test:manyparams: more parameters than a block or a flush has room for (remote::g_maxEvents). The parameters
+		// 1 to 5000 do nothing; Stall (id 0) set in a block makes the block wait until the plugin's state was saved
+		// once, for that many milliseconds at most.
+		class ManyParams final : public testplugins::TestPlugin
+		{
+		public:
+			ManyParams() : TestPlugin(params()) {}
+
+			void process(const testplugins::ProcessBlock& block) override
+			{
+				m_inBlock = true;
+				TestPlugin::process(block);
+				m_inBlock = false;
+			}
+			std::vector<uint8_t> saveState() const override
+			{
+				std::vector<uint8_t> state = TestPlugin::saveState();
+				m_saved = true;
+				return state;
+			}
+
+		protected:
+			void paramChanged(uint32_t id, double value) override
+			{
+				if (id == 0 && m_inBlock)
+					waitFor([this] { return m_saved.load(); }, std::chrono::duration<double, std::milli>(value));
+			}
+
+		private:
+			static std::vector<testplugins::ParamInfo> params()
+			{
+				std::vector<testplugins::ParamInfo> params(5001);
+				for (uint32_t i = 0; i < params.size(); ++i)
+				{
+					params[i].id = i;
+					params[i].name = i == 0 ? "Stall" : "Parameter";
+					params[i].maxValue = 10000.0;
+				}
+				return params;
+			}
+
+			std::atomic<bool> m_inBlock{false};
+			mutable std::atomic<bool> m_saved{false};
+		};
+
+		const testplugins::Descriptor& manyParamsDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{
+				"org.gnubase.test.manyparams", "GNUbase Test Many Parameters", "Has 5001 parameters", false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createManyParams(testplugins::Host& /*host*/)
+		{
+			return std::make_unique<ManyParams>();
+		}
+
+		// test:lateparams: its state has the parameter values its last block had, as a VST3 processor's does. Hold
+		// (id 8) makes one call on its main thread slow: 1 the next saveState, and 2 a values rescan it asks for; both
+		// ask to be processed, which tells a test that they began, and wait for the next block with audio. A state may
+		// name a file after the values, in UTF-8, and the plugin saves the name with its own: loading such a state
+		// waits until the file is gone, for 2 minutes at most.
+		class LateParams final : public testplugins::TestPlugin
+		{
+		public:
+			explicit LateParams(testplugins::Host& host) : TestPlugin(params()), m_host(host) {}
+
+			void process(const testplugins::ProcessBlock& block) override
+			{
+				TestPlugin::process(block);
+				takeOver();
+				++m_blocks;
+			}
+			std::vector<uint8_t> saveState() const override
+			{
+				hold(1);
+				std::vector<uint8_t> state(m_processed.begin(), m_processed.end());
+				state.insert(state.end(), m_gate.begin(), m_gate.end());
+				return state;
+			}
+			bool loadState(const uint8_t* data, size_t size) override
+			{
+				if (size < m_processed.size())
+					return false;
+				for (uint32_t i = 0; i < m_processed.size(); ++i)
+					setParam(i + 1, data[i]);
+				m_hold = 0;
+				takeOver();
+				m_gate.assign(data + m_processed.size(), data + size);
+				if (!m_gate.empty())
+					waitFor(
+						[path = std::filesystem::u8path(m_gate)]
+						{
+							std::error_code error;
+							return !std::filesystem::exists(path, error);
+						},
+						std::chrono::minutes(2));
+				return true;
+			}
+			// What a rescan reads after the parameter values.
+			uint32_t latency() const override
+			{
+				hold(2);
+				return 0;
+			}
+
+		protected:
+			void paramChanged(uint32_t id, double value) override
+			{
+				if (id != 8)
+					return;
+				m_hold = static_cast<int>(value);
+				if (m_hold == 2)
+					m_host.requestValuesRescan();
+			}
+
+		private:
+			void hold(int what) const
+			{
+				if (!m_hold.compare_exchange_strong(what, 0))
+					return;
+				const uint32_t blocks = m_blocks;
+				m_host.requestProcess();
+				waitFor([this, blocks] { return m_blocks != blocks; }, std::chrono::seconds(10));
+			}
+			static std::vector<testplugins::ParamInfo> params()
+			{
+				std::vector<testplugins::ParamInfo> params(8);
+				for (uint32_t i = 0; i < params.size(); ++i)
+				{
+					params[i].id = i + 1;
+					params[i].name = i == 7 ? "Hold" : "Parameter";
+					params[i].maxValue = 255.0;
+				}
+				return params;
+			}
+			void takeOver()
+			{
+				for (uint32_t i = 0; i < m_processed.size(); ++i)
+				{
+					double value = 0.0;
+					paramValue(i + 1, value);
+					m_processed[i] = static_cast<uint8_t>(value);
+				}
+			}
+
+			testplugins::Host& m_host;
+			std::array<std::atomic<uint8_t>, 8> m_processed{};
+			std::atomic<uint32_t> m_blocks{0};
+			mutable std::atomic<int> m_hold{0};
+			std::string m_gate; // main thread: the file whose removal ends the loading of its state, or none
+		};
+
+		const testplugins::Descriptor& lateParamsDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.lateparams",
+				"GNUbase Test Late Parameters", "Saves the parameter values of its last block", false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createLateParams(testplugins::Host& host)
+		{
+			return std::make_unique<LateParams>(host);
+		}
+
 		// Whether this thread is a COM apartment for windows, which file dialogs and drag and drop need. Always true
 		// where there is no COM.
 		bool hasComApartment()
@@ -942,6 +1181,12 @@ namespace gnubase::testformat
 				testplugins::sidechaininstrumentCreatePlugin, false, false, 0, 0, 0, 0, true},
 			Entry{"gateinstrument", gateInstrumentDescriptor, createGateInstrument, false, false, 0, 0, 0, 0, true},
 			Entry{"rescan", rescanDescriptor, createRescan},
+			Entry{"activatecrash", activateCrashDescriptor, createActivateCrash, false, false, 0, 0, 0, 0, false, 0,
+				true, false, {}, false, {true, false, false}, 48000.0},
+			Entry{"manyparams", manyParamsDescriptor, createManyParams},
+			Entry{"lateparams", lateParamsDescriptor, createLateParams},
+			Entry{"toowide", testplugins::gainPluginDescriptor, testplugins::gainCreatePlugin, false, false, 0, 0, 0, 0,
+				false, 0, true, false, {}, false, {true, false, false}, 0.0, 300},
 			Entry{"mainloop", mainLoopDescriptor, createMainLoop},
 			Entry{"patch", patchDescriptor, createPatch},
 			Entry{"patchsynth", patchSynthDescriptor, createPatch},
@@ -954,6 +1199,8 @@ namespace gnubase::testformat
 			Entry{"noremote", noRemoteDescriptor, createRemotePage, false, false, 0, 0, 0, 0, false, 0, false},
 			Entry{"multioutput", multiOutputDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0, false, 0,
 				true, false, {}, true},
+			Entry{"switchcrash", multiOutputDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0, false, 0,
+				true, false, {}, true, {true, false, false}, 0.0, 2, g_latencyInstrumentId},
 			Entry{"multioutputallmain", allMainDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0, false, 0,
 				true, false, {}, true, {true, true, true}},
 			Entry{"multioutputnomain", noMainDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0, false, 0,
@@ -1096,6 +1343,7 @@ namespace gnubase::testformat
 								 public Tail,
 								 public Render,
 								 public KeySwitches,
+								 public NoteExpressions,
 								 public Voices,
 								 public LowLatency,
 								 public ContextMenu,
@@ -1132,6 +1380,8 @@ namespace gnubase::testformat
 
 			bool activate(double sampleRate, uint32_t /*minFrames*/, uint32_t maxFrames) override
 			{
+				if (m_entry.maximumRate > 0.0 && sampleRate > m_entry.maximumRate)
+					return false;
 				m_core->activate(sampleRate, maxFrames);
 				// As a CLAP plugin does: a latency that changed is reported while activating.
 				const uint32_t latency = m_core->latency();
@@ -1203,7 +1453,7 @@ namespace gnubase::testformat
 					return nullptr;
 				return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params,
 					State, Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, MenuPopup, RemoteControls,
-					Gui, TrackInfoListener, LowLatency>(this, id);
+					Gui, TrackInfoListener, LowLatency, NoteExpressions>(this, id);
 			}
 
 			// AudioPorts: one stereo output, one stereo input for effects, and a side-chain input if the entry asks
@@ -1284,6 +1534,9 @@ namespace gnubase::testformat
 
 			bool setAudioPortActive(bool input, uint32_t index, bool active) override
 			{
+				double crash = 0.0;
+				if (m_entry.crashParam != 0 && m_core->paramValue(m_entry.crashParam, crash) && crash == 1.0)
+					testplugins::crashNow();
 				if (!input && index < m_activeOutputs.size())
 					m_activeOutputs[index] = active;
 				if (m_entry.sidechainParam != 0)
@@ -1600,6 +1853,31 @@ namespace gnubase::testformat
 			// KeySwitches: none, but the extension is there for the coverage tests.
 			std::vector<KeySwitch> keySwitches() override { return {}; }
 
+			// NoteExpressions: a common one and one of its own that are right, among broken ones the proxy leaves out.
+			std::vector<NoteExpressionInfo> noteExpressions(uint32_t /*port*/, uint32_t /*channel*/) override
+			{
+				constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+				constexpr double infinity = std::numeric_limits<double>::infinity();
+				constexpr uint32_t own = g_firstPluginExpression;
+				const auto info = [](uint32_t id, const char* name, double low, double high, double initial)
+				{
+					NoteExpressionInfo each;
+					each.id = id;
+					each.name = name;
+					each.minValue = low;
+					each.maxValue = high;
+					each.defaultValue = initial;
+					return each;
+				};
+				return {info(expressionId(NoteExpression::Pressure), "Pressure", 0.0, 1.0, 0.0),
+					info(own, "No minimum", nan, 1.0, 0.5), info(own, "No maximum", 0.0, infinity, 0.5),
+					info(own, "No default", 0.0, 1.0, nan), info(own, "Reversed", 1.0, 0.0, 0.5),
+					info(own, "Empty", 0.5, 0.5, 0.5), info(own, "Default below", 0.0, 1.0, -0.1),
+					info(own, "Default above", 0.0, 1.0, 1.1),
+					info(expressionId(NoteExpression::MidiPitchBend), "The engine's", 0.0, 1.0, 0.0),
+					info(own - 1, "Unassigned", 0.0, 1.0, 0.0), info(own, "Own", -2.0, 2.0, 2.0)};
+			}
+
 			// LowLatency: records the mode and, on the stall plugin, shows it in a parameter for tests.
 			bool setLowLatency(bool enabled) override
 			{
@@ -1674,6 +1952,7 @@ namespace gnubase::testformat
 				m_host.requestCallback();
 			}
 			void requestCallback() override { m_host.requestCallback(); }
+			void requestProcess() override { m_host.requestProcess(); }
 			void requestEditorResize(uint32_t width, uint32_t height) override
 			{
 				if (m_hostGui != nullptr)
@@ -1741,8 +2020,8 @@ namespace gnubase::testformat
 			HostTrackInfo* m_hostTrackInfo = nullptr;
 			HostGui* m_hostGui = nullptr;
 			uint32_t m_reportedLatency = 0; // as for a CLAP host, no latency until the plugin says so
-			uint32_t m_inputChannels = testplugins::g_channels;
-			uint32_t m_outputChannels = testplugins::g_channels;
+			uint32_t m_inputChannels = m_entry.channels;
+			uint32_t m_outputChannels = m_entry.channels;
 			std::array<bool, 3> m_activeOutputs{m_entry.mainOutputs}; // of the further outputs: setAudioPortActive
 			ChannelLayout m_inputLayout = ChannelLayout::Stereo;
 			ChannelLayout m_outputLayout = ChannelLayout::Stereo;
