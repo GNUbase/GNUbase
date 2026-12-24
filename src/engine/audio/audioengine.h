@@ -244,6 +244,10 @@ namespace gnubase::engine
 		plugins::SlotInstances::PendingLoad loadSlot(ObjectId slot, std::function<bool(plugins::PluginSlot&)> action);
 		// Command thread: starts saving the slot's plugin state on the plugin job thread.
 		plugins::SlotInstances::PendingSave saveSlotState(ObjectId slot, plugin::StateContext context);
+		// Command thread: starts fetching what the hosted plugins of these slots, or of all, hold now (#2937).
+		plugins::SlotInstances::PendingStates saveSlotStates(const std::optional<std::vector<ObjectId>>& slots) const;
+		// Called on the command thread when a slot's plugin marked its state as changed.
+		void setPluginStateChanged(std::function<void()> changed) { m_pluginStateChanged = std::move(changed); }
 		// Command thread: starts opening, closing or resizing the slot's plugin editor on the plugin job thread.
 		plugins::SlotInstances::PendingEditor openSlotEditor(ObjectId slot, bool floating, double scale);
 		plugins::SlotInstances::PendingEditor closeSlotEditor(ObjectId slot);
@@ -258,6 +262,8 @@ namespace gnubase::engine
 		// Command thread: what the channel.latency command reports for a slot's plugin: its latency in samples and
 		// whether latency constraining turned it off (off) or switched it to its low-latency mode (lowLatency).
 		Json slotLatency(ObjectId slot) const;
+		// Command thread: a scan found plugins that were not known; makes those that slots wait for.
+		void pluginsFound();
 		// Command thread: describes a slot for the plugin.changed that audio.updatePlugins and the device commands emit
 		// when the status of its plugin changed (ProjectModel::describeSlot).
 		void setSlotDescriber(std::function<Json(ObjectId slot)> describe) { m_describeSlot = std::move(describe); }
@@ -984,6 +990,7 @@ namespace gnubase::engine
 		uint64_t m_pluginGestureSession = 0;
 		size_t m_openPluginGestures = 0;
 		std::atomic<bool> m_updatingPlugins{false}; // an audio.updatePlugins it posted hasn't run yet
+		std::function<void()> m_pluginStateChanged;
 		std::function<Json(ObjectId)> m_describeSlot;
 		std::map<ObjectId, std::string> m_slotStatuses; // as announced last
 		bool m_slotsHadDevice = false;                  // whether a device was open when they were announced last

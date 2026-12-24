@@ -3889,6 +3889,13 @@ TEST_CASE("Quantize and Reset Quantize act on the selected events of the audio p
 	// the engine's selection a step later: a command run before it has no events to act on.
 	REQUIRE(f.app.waitUntil([&] { return f.app.keys().canRun("edit.quantize", *window, editorZone); }));
 	CHECK(f.app.keys().canRun("edit.resetQuantize", *window, editorZone));
+	// The MIDI menu has nothing to run on here, and Delete nothing that it deletes (#2899, #3004).
+	for (const char* command : {"editor.openKey", "editor.openDrum", "editor.openList", "midi.transposeSetup",
+			 "midi.functionsLegato", "midi.calculateTempo", "edit.delete"})
+	{
+		INFO(command);
+		CHECK(!f.app.keys().canRun(command, *window, editorZone));
+	}
 	const size_t before = f.steps();
 	f.app.keys().run("edit.quantize", Json::object(), *window, editorZone);
 	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("position") == 0; }));

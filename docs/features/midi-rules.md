@@ -85,6 +85,8 @@ input plays (the input transformers). A preset library holds named rules for bot
 
 MIDI > Rule Editor... (`midi.ruleEditor`) opens the rule editor (`resources/ui/rule-editor.rml`) for what the MIDI
 functions work on ([midi-functions.md](midi-functions.md)): an editor's selected notes, or the selected MIDI parts.
+The rule editor, the input transformers and the project rule editor share the document, whose Lua keeps its state in one
+table, so one of them is open at a time in all windows (`AppUi::openOnce`).
 Project > Project Input Transformer... (`project.inputTransformer`) opens the same document for the project's
 modules, with a Module list (1 to 4) and its On switch; the inspector's Input Transformer, Open Panel..., opens it for
 the project's modules or, in track mode, as Track Input Transformer for the track's own ([inspector.md](inspector.md)).

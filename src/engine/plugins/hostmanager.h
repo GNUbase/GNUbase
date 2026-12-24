@@ -140,6 +140,8 @@ namespace gnubase::engine::plugins
 		// The deadlines for the blocks of the plugins made from now on; set before any is made. For tests: patient
 		// deadlines, so a host process a loaded machine doesn't run for a few milliseconds is never late (#950).
 		void setDeadlines(plugin::remote::Deadlines deadlines) { m_options.deadlines = deadlines; }
+		// [command thread] How long a command waits for the plugins' states (Deadlines::states).
+		std::chrono::milliseconds statesDeadline() const { return m_options.deadlines.states; }
 
 		// [any] Runs `job` on the job thread after the jobs before it. The future reports its exception, if any.
 		std::future<void> run(std::function<void()> job);

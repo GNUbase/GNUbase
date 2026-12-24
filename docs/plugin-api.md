@@ -257,9 +257,9 @@ a hung host stalls a command at most once.
 
 - `State::saveState` and `loadState` exchange the plugin's whole state as bytes, with a context: project, preset (no project-specific data such as sample paths) or duplicate (copying the plugin to another slot).
 - **The state is the format's own preset file:** a `.vstpreset` for VST3 (it holds both the component and the
-  controller state), an `.aupreset` property list for AU, the plugin's state stream for CLAP, the Turtle of LV2's
-  state interface, and an `.fxp` for FST (the chunk, or the parameter values). A GNUbase user preset of a plugin is
-  the same file (#72).
+  controller state, or the parameter values in place of the component's if it has none), an `.aupreset` property list
+  for AU, the plugin's state stream for CLAP, the Turtle of LV2's state interface, and an `.fxp` for FST (the chunk, or
+  the parameter values). A GNUbase user preset of a plugin is the same file (#72).
 - **In a DAWproject file** each slot is a device in `project.xml`: a `BuiltinDevice` for a built-in processor, and a
   `Vst3Plugin`, `ClapPlugin`, `AuPlugin` or `Vst2Plugin` for another format, whose `deviceID` is the plugin's id
   without the format prefix. The device's `State` element refers to the state bytes in the container under

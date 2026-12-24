@@ -64,9 +64,12 @@ namespace gnubase::engine::plugins
 
 		void registerCommands(Engine& engine);
 
-		// [startup] Starts a scan of the configured plugin folders, as plugins.scan without paths does; quiet when
-		// there is nothing to scan.
+		// [startup] Makes the plugins known that earlier scans found in the configured plugin folders (the scan cache),
+		// so that a project that opens next finds them, and starts a scan of the folders, as plugins.scan without
+		// paths does; quiet when there is nothing to scan.
 		void startStartupScan();
+		// Called on the command thread when a scan found plugins that were not known. Set it before the first scan.
+		void onFound(std::function<void()> handler) { m_onFound = std::move(handler); }
 
 		// [command thread] Adds a plugin to the blocklist (plugins.blocklist) with its id, its file and why, unless it
 		// is on it already, and emits plugins.changed with its entry. The plugin scan (#66) writes its entries through
@@ -106,20 +109,27 @@ namespace gnubase::engine::plugins
 			plugin::Descriptor descriptor;
 			std::string path;
 			std::optional<FileStamp> stamp;
+			bool cached = false; // from the scan cache at startup; no scan has looked at its file yet
 		};
 
 		std::optional<Known> lookup(const std::string& id) const;
+		// [startup] Makes the plugins of the scan cache known whose files are still in the folders.
+		void loadCache(const std::vector<std::filesystem::path>& folders);
+		// [command thread] A scan is done with a file and found these plugins in it: those known from the cache are
+		// confirmed if they are still the same, and forgotten otherwise. Returns the ids that the file no longer has.
+		std::vector<std::string> confirmCached(const std::string& path, const std::vector<plugin::Descriptor>& found);
 		static Json kindValue(const Json& setting, const std::string& kind);
 		Json get() const;
 		// [command thread] Scans the files on the plugin scan thread, so the scan never holds up the command thread or
 		// plugin loads, and returns at once. With no paths, scans the plugin files in folders.
-		// The results wait until the engine runs plugins.check. A startup scan leaves out the files that failed a scan
-		// and did not change since, and is dropped when no file is left.
+		// Each file's result waits until the engine runs plugins.check. A startup scan leaves out the files that failed
+		// a scan and did not change since, and isn't reported when no file is left.
 		void startScan(std::vector<std::string> paths, std::vector<std::filesystem::path> folders,
 			std::chrono::milliseconds timeout, bool useCache, bool startup);
 		void scanJobs();
-		// [command thread] Applies the scans that finished since the last call, on the command thread where the
-		// settings, the cache and the known plugins belong, emits plugins.scanned for each and returns them.
+		// [command thread] Applies the files that scans are done with since the last call, on the command thread where
+		// the settings, the cache and the known plugins belong, emits plugins.scanned for each scan that finished and
+		// returns those.
 		Json applyScans(CommandContext& context);
 		// What the scan jobs found, shared with them because a job may outlive this manager while the engine shuts
 		// down.
@@ -143,6 +153,9 @@ namespace gnubase::engine::plugins
 		mutable std::mutex m_mutex;           // guards m_known, which the job thread adds to
 		std::map<std::string, Known> m_known; // by plugin id
 		std::shared_ptr<PendingScans> m_pendingScans;
+		std::function<void()> m_onFound;
+		uint64_t m_scans = 0;                   // started so far: command thread
+		std::map<uint64_t, Json> m_scanReports; // plugins.scanned's data of the scans that still run: command thread
 		std::atomic<bool> m_scanStopping{false};
 		std::mutex m_scanMutex;
 		std::condition_variable m_scanWake;

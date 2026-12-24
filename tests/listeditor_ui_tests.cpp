@@ -1748,6 +1748,27 @@ TEST_CASE("Delete and Backspace delete the selected events, but not while a valu
 	CHECK(f.app.waitUntil([&] { return f.types().size() == 5; }));
 }
 
+TEST_CASE("the editor window's Edit > Delete deletes the list editor's selected events", "[ui]")
+{
+	// #3004: not the part, which is selected in the project window.
+	Fixture f;
+	f.app.appUi().docking().setVisible("editorWindow", "menuBar", true);
+	const std::string item = "#edit-menu menuitem[command=\"edit.delete\"]";
+	const auto disabled = [&] { return f.elements(item).at(0).at("attributes").contains("disabled"); };
+	f.click(of(row("note", f.low) + " .list-type"));
+	f.click(of(row("controller", f.events[0]) + " .list-type"), 1, {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("controllerSelection").size() == 1; }));
+	REQUIRE(f.app.waitUntil([&] { return !disabled(); }));
+	const size_t before = f.steps();
+	const size_t parts = f.app.call("project.get").at("midiParts").size();
+	f.click(of("#menu-bar button[menu=edit-menu]"));
+	f.click(of(item));
+	REQUIRE(f.app.waitUntil([&] { return f.types().size() == 6; }));
+	CHECK(f.steps() == before + 1);
+	CHECK(f.app.call("project.get").at("midiParts").size() == parts);
+	CHECK(f.app.waitUntil([&] { return disabled(); }));
+}
+
 TEST_CASE("Alt and a drag in the event display copy the selected events", "[ui]")
 {
 	Fixture f;

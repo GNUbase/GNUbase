@@ -1615,6 +1615,12 @@ namespace gnubase::engine
 		return m_slots->saveState(slot, context);
 	}
 
+	plugins::SlotInstances::PendingStates AudioEngine::saveSlotStates(
+		const std::optional<std::vector<ObjectId>>& slots) const
+	{
+		return m_slots ? m_slots->saveStates(slots) : plugins::SlotInstances::PendingStates{};
+	}
+
 	plugins::SlotInstances::PendingEditor AudioEngine::openSlotEditor(ObjectId slot, bool floating, double scale)
 	{
 		if (!m_slots)
@@ -1721,10 +1727,24 @@ namespace gnubase::engine
 		Engine* engine = m_engine;
 		return [engine, patient](const std::string& plugin, plugin::Host& host) -> std::unique_ptr<plugin::Plugin>
 		{
-			const std::optional<plugins::PluginRef> known = engine->pluginManager().ref(plugin);
-			const plugins::PluginRef ref{plugin, std::string(), std::string()};
-			return engine->pluginHosts().loadHere(known.value_or(ref), &host, patient);
+			if (const std::optional<plugins::PluginRef> known = engine->pluginManager().ref(plugin))
+				return engine->pluginHosts().loadHere(*known, &host, patient);
+			try
+			{
+				// A format that needs no file may still have it.
+				return engine->pluginHosts().loadHere({plugin, std::string(), std::string()}, &host, patient);
+			}
+			catch (const std::exception& error)
+			{
+				throw plugins::UnknownPlugin(error.what());
+			}
 		};
+	}
+
+	void AudioEngine::pluginsFound()
+	{
+		if (m_slots && m_slots->anyFound())
+			m_engine->post("audio.updatePlugins");
 	}
 
 	void AudioEngine::attachSlots(const RenderSnapshot& snapshot, graph::GraphDesc& desc)
@@ -4383,7 +4403,8 @@ namespace gnubase::engine
 			},
 			[this](uint64_t generation)
 			{ return m_started.load(std::memory_order_acquire) >= generation || !m_deviceRunning; },
-			plugins::SlotInstances::Factory{}, remoteFactory(), &m_parameterChanges);
+			plugins::SlotInstances::Factory{}, remoteFactory(), &m_parameterChanges,
+			[this](const std::string& plugin) { return m_engine->pluginManager().ref(plugin).has_value(); });
 		// A failed command's events go nowhere: if it closed the device or opened it again before it failed, clients
 		// still learn the status it left.
 		const auto announcingFailure = [this](const std::function<void()>& change)
@@ -4774,8 +4795,10 @@ namespace gnubase::engine
 				"Builds the processing graph again with the plugins of the slots as they are now. The engine runs it "
 				"on "
 				"its own when a plugin is ready after it was loaded or activated, failed, asked to be restarted or "
-				"asked for a parameter rescan, or when a preset or state load changed the keys an instrument names; a "
-				"slot's audio passes its plugin unchanged until then. Emits "
+				"asked for a parameter rescan, when a scan found a plugin that a slot couldn't get before, or when a "
+				"preset or state load changed the keys an instrument names; a "
+				"slot's audio passes its plugin unchanged until then. Also when a plugin marked its state as changed, "
+				"which counts as a change of the project (project.revision's modified). Emits "
 				"plugin.changed for the slots whose plugin's status changed. Each list plugin.parameters then "
 				"gets carries the generation of the slot's plugin instance it came from. Left out of "
 				"engine.commandLog.",
@@ -4789,6 +4812,8 @@ namespace gnubase::engine
 					rebuild();
 					announceSlots(&context);
 				}
+				if (m_slots->takeStateDirty() && m_pluginStateChanged)
+					m_pluginStateChanged();
 				// What the plugins that are now made or asked for a rescan report of their parameters, for
 				// parameter.list and automation (#70). Posted after this command, so a client that reacts to
 				// plugin.changed reads them.
