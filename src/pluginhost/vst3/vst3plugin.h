@@ -266,6 +266,8 @@ namespace gnubase::pluginhost::vst3
 		void stopComponent() noexcept;
 		// [main] Has the processor learn the value with its next block.
 		void tellProcessor(vst::Vst::ParamID id, double normalized);
+		// [main] The controller learns the values that the processor got or reported.
+		void updateController();
 		void readBuses();
 		void readParams();
 		void readMidiMapping();

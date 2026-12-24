@@ -848,7 +848,11 @@ namespace gnubase::pluginhost::vst3
 		Deferred call;
 		while (m_deferred.tryPop(call))
 			runDeferred(call);
-		// The controller learns the values the processor got or reported.
+		updateController();
+	}
+
+	void Vst3Plugin::updateController()
+	{
 		uint32_t index = 0;
 		while (m_toController != nullptr && m_toController->tryPop(index))
 		{
@@ -2074,6 +2078,7 @@ namespace gnubase::pluginhost::vst3
 	{
 		if (!m_initialized)
 			return false;
+		updateController(); // whose values may be all that is saved
 		MemoryStream component;
 		const vst::tresult saved = m_component->getState(&component);
 		// The SDK's base class answers so for a plugin without a state of its own, such as a simple meter.
@@ -2102,6 +2107,7 @@ namespace gnubase::pluginhost::vst3
 		if (!m_initialized || !readPresetFile(data, size, preset) ||
 			!sameClassId(preset.classId, classIdText(m_classId)))
 			return false;
+		updateController(); // so that older values don't come after the state's
 		if (const std::optional<ParameterValues> values = readParameterValues(preset.component))
 		{
 			setParameterValues(*values);

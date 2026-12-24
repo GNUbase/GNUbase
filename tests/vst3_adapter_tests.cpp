@@ -1198,6 +1198,22 @@ TEST_CASE(
 	pluginhost::vst3::PresetFile loaded;
 	REQUIRE(pluginhost::vst3::readPresetFile(again.data(), again.size(), loaded));
 	CHECK(loaded.controller == preset.controller);
+
+	// A value that a block took to the processor is saved before the main thread has told the controller, and one from
+	// before a state is loaded doesn't come after the state's.
+	const std::unique_ptr<plugin::Plugin> fourth = create();
+	start(*fourth);
+	Runner runner(*fourth);
+	runner.run(input, {paramEvent(0, Gain, 0.75)});
+	REQUIRE(ext<plugin::State>(*fourth).saveState(again, plugin::StateContext::Project));
+	runner.run(input, {paramEvent(0, Gain, 0.1)});
+	REQUIRE(ext<plugin::State>(*fourth).loadState(again.data(), again.size(), plugin::StateContext::Project));
+	fourth->onMainThread();
+	CHECK(valueOf(*fourth, Gain) == 0.75);
+	runner.run(input); // the value may take a block to arrive
+	const std::vector<float> loadedGain = runner.run(input);
+	stop(*fourth);
+	CHECK(loadedGain[g_defaultLatency + 10] / input[10] == Approx(1.5));
 }
 
 TEST_CASE("a state loaded while a VST3 plugin is inactive replaces the values set before", "[integration]")
