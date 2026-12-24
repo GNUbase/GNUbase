@@ -192,7 +192,8 @@ it, which may be older than it, leaves that selection as it is.
   editor. Freezes and renders in place (`track.freeze`, `track.renderInPlace`) don't follow it, as they don't follow
   channel solo: they compile the project without it ([render-in-place.md](render-in-place.md)). Several editors solo
   their parts together. It changes what plays, not the project: no undo step, and the project stays as saved.
-  MIDI tracks and instruments play as before.
+  MIDI tracks and instruments play as before, unless a MIDI editor soloes its parts too, and that editor's solo alone
+  silences every audio event ([midi-editors.md](midi-editors.md)).
 - **Audition Volume** (p. 694): the slider next to the Audition button, -40 to 0 dB, is the `level` that the Audition
   button's and the play tool's `audition.start` pass (none at 0 dB) from the next audition on, not one that plays: the
   engine can't change the level of a playing audition.

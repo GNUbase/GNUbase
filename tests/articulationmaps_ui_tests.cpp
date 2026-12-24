@@ -887,7 +887,9 @@ TEST_CASE("the in-place editor has the Articulations lane", "[ui]")
 	REQUIRE(app.waitUntil([&] { return elements(lane + " .sound-slot").size() == 2; }));
 	CHECK(elements(slot).at(0).at("attributes").at("title") == "Arco");
 
-	// The draw tool adds a direction in its row, where the second note starts.
+	// The draw tool adds a direction in its row, where the second note starts: the project window's Snap is the
+	// in-place editor's (p. 1261).
+	app.call("snap.set", {{"on", true}});
 	const std::string triangle =
 		".track-list listitem[value=\"" + std::to_string(track) + "\"] .in-place-toolbar-toggle";
 	REQUIRE(app.waitUntil([&] { return visible(triangle); }));

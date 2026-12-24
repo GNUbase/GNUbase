@@ -8,6 +8,7 @@
 #include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/canvas.h"
+#include "ui/eventdisplay.h"
 #include "ui/fonts.h"
 #include "ui/gpurenderer.h"
 #include "ui/pseudolocale.h"
@@ -703,6 +704,36 @@ TEST_CASE("mouse input reaches the document of the window it happened in", "[ui]
 	gpu.shell->step(milliseconds(0));
 	CHECK(window.frames() == frames + 1);
 	CHECK(near(at(gpu.screenshot(window, "hover-after"), window.dpRatio(), 60.0F, 45.0F), g_green));
+}
+
+TEST_CASE("a wheel turned across scrolls the project window across, also with Shift as macOS turns it", "[ui]")
+{
+	test::UiApp app({1024, 600});
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.shell().step(std::chrono::milliseconds(0));
+	app.ui().move(std::nullopt, {".event-area", 0, std::nullopt});
+	const auto wheel = [&app](float x, float y)
+	{
+		SDL_Event event{};
+		event.type = SDL_EVENT_MOUSE_WHEEL;
+		event.wheel.windowID = app.main().id();
+		event.wheel.x = x;
+		event.wheel.y = y;
+		REQUIRE(SDL_PushEvent(&event));
+	};
+	const double start = display.view().start;
+	wheel(2.0F, 0.0F);
+	REQUIRE(app.waitUntil([&] { return display.view().start > start; }));
+	const double step = (display.view().start - start) / 2.0;
+	wheel(-1.0F, 0.0F);
+	CHECK(app.waitUntil([&] { return std::abs(display.view().start - start - step) < step / 100.0; }));
+	const SDL_Keymod modifiers = SDL_GetModState();
+	SDL_SetModState(SDL_KMOD_LSHIFT);
+	wheel(1.0F, 0.0F);
+	const bool scrolled =
+		app.waitUntil([&] { return std::abs(display.view().start - start - (2.0 * step)) < step / 100.0; });
+	SDL_SetModState(modifiers);
+	CHECK(scrolled);
 }
 
 TEST_CASE("UI automation takes screenshots of single elements and hovers over them", "[ui]")
