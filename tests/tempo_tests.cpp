@@ -288,6 +288,39 @@ TEST_CASE("notes and controllers in parts on linear tracks keep their time when 
 	CHECK(near(times(linear), before));
 }
 
+TEST_CASE("what a part on a linear track hides before its start keeps its time when the tempo changes", "[unit]")
+{
+	// #2958: a note from the ninth to the tenth quarter and a controller at the tenth, hidden by sizing the start.
+	Engine engine;
+	Client client(engine);
+	run(client, "project.set", {{"tempoTrackActive", true}});
+	const ObjectId track = addTrack(client, {{"type", "midi"}, {"timeBase", "linear"}});
+	const ObjectId part = addPartWithNote(client, track, 8 * g_quarterSamples);
+	const auto size = [&client, part](int64_t samples)
+	{ run(client, "event.resize", {{"events", {part}}, {"edge", "start"}, {"delta", samples}}); };
+	size(3 * g_quarterSamples);
+	const Json sized = midiPartJson(client, part);
+	REQUIRE(sized.at("notes").empty());
+	REQUIRE(sized.at("hiddenNotes").size() == 1);
+	REQUIRE(sized.at("hiddenControllers").size() == 1);
+
+	// Half the tempo from the fourth quarter, and a ramp up to within the part.
+	run(client, "tempo.add", point(4, 60.0));
+	run(client, "tempo.add", point(7, 90.0, true));
+	CHECK(midiPartJson(client, part).at("hiddenNotes") != sized.at("hiddenNotes"));
+	size(-3 * g_quarterSamples);
+	const RenderChannel& channel = renderChannel(engine.renderSnapshots().acquire(), track);
+	REQUIRE(channel.notes.size() == 1);
+	REQUIRE(channel.controllers.size() == 1);
+	CHECK(std::abs(channel.notes.at(0).start - (9 * g_quarterSamples)) <= 1);
+	CHECK(std::abs(channel.notes.at(0).end - (10 * g_quarterSamples)) <= 1);
+	CHECK(std::abs(channel.controllers.at(0).position - (10 * g_quarterSamples)) <= 1);
+	run(client, "history.undo");
+	run(client, "history.undo");
+	run(client, "history.undo");
+	CHECK(midiPartJson(client, part) == sized);
+}
+
 TEST_CASE(
 	"shared copies of a linear part become real copies when a tempo change retimes their notes differently", "[unit]")
 {

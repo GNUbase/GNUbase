@@ -1062,6 +1062,40 @@ TEST_CASE("quickLink also passes on the pre section, the combined panner and the
 	CHECK(channelJson(client, b).at("mute") == false);
 }
 
+TEST_CASE("quickLink passes the cue sends on, which no group links (Q-Link, p. 461)", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId a = add(client, "audio");
+	const ObjectId b = add(client, "audio");
+	const ObjectId m = add(client, "midi");
+	run(client, "cue.add");
+	run(client, "cue.add");
+	const auto change = [&](ObjectId channel, Json send, Json more = Json::object())
+	{
+		more["channel"] = channel;
+		more["cueSends"] = Json::array({std::move(send)});
+		run(client, "channel.set", std::move(more));
+	};
+	const auto cue = [&](ObjectId channel, size_t slot)
+	{ return channelJson(client, channel).at("cueSends").at(slot - 1); };
+	change(b, {{"cue", 2}, {"level", -10.0}, {"pan", 0.5}});
+
+	// Levels and pans by as much as they moved, stopping at their ends, the switches as they are, in one undo step.
+	change(a, {{"cue", 2}, {"on", true}, {"level", -4.0}, {"pan", 0.75}, {"preFader", true}}, {{"quickLink", {b, m}}});
+	CHECK(cue(b, 2) == Json{{"cue", 2}, {"on", true}, {"level", -14.0}, {"pan", 1.0}, {"preFader", true}});
+	CHECK(cue(b, 1) == cue(a, 1));
+	run(client, "history.undo");
+	CHECK(cue(b, 2) == Json{{"cue", 2}, {"on", false}, {"level", -10.0}, {"pan", 0.5}, {"preFader", false}});
+	// Only what the command gives goes on; with absolute as given.
+	change(a, {{"cue", 2}, {"level", -3.0}}, {{"quickLink", {b}}, {"absolute", true}});
+	CHECK(cue(b, 2) == Json{{"cue", 2}, {"on", false}, {"level", -3.0}, {"pan", 0.5}, {"preFader", false}});
+	// A group doesn't link them.
+	run(client, "linkGroup.add", {{"channels", {a, b}}, {"sends", true}});
+	change(a, {{"cue", 2}, {"level", 0.0}});
+	CHECK(cue(b, 2).at("level") == -3.0);
+}
+
 TEST_CASE("a link group with a VCA fader links only the sends and the routing (p. 458)", "[unit]")
 {
 	Engine engine;

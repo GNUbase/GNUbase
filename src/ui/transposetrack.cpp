@@ -86,6 +86,8 @@ namespace gnubase::ui
 			});
 		m_subscriptions.push_back(
 			m_binding.on(command(".changed"), [this](const engine::Event& event) { read(event.data); }));
+		// The new project's events may have the same ids (#2960).
+		m_subscriptions.push_back(m_binding.on("project.reset", [this](const engine::Event&) { deselect(); }));
 		follow();
 	}
 

@@ -14,6 +14,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -140,10 +141,19 @@ namespace gnubase::engine::plugins
 		// plugin failed.
 		std::vector<plugin::NoteName> noteNames() const;
 
+		// [command thread] The plugin's audio output ports, as they were when it was made or last activated. Only the
+		// one that plays as the node's audio is flagged Main, whatever the plugin flags.
+		std::vector<plugin::AudioPortInfo> outputPorts() const;
+		// [command thread] The further output ports to activate beside the main one (AudioPortsActivation), from the
+		// next activate on. Returns whether they changed.
+		bool setOutputs(const std::set<uint32_t>& outputs);
+		// [audio] The last block of a further output port as a node's audio, or silence if the plugin didn't play it.
+		void copyOutput(uint32_t port, const graph::ProcessContext& context) const noexcept;
+
 		// [main] Activates the plugin for blocks of up to maxFrames at the sample rate, unless it is active for them
 		// already. Returns whether it is active.
 		bool activate(double sampleRate, uint32_t maxFrames);
-		// [main] Deactivates the plugin; then the slot outputs silence.
+		// [main] Deactivates the plugin; then the slot outputs silence. Gestures the plugin has open end.
 		void deactivate();
 		// [main] Deactivates and destroys the plugin, e.g. a remote one's instance in its host process.
 		void destroy();
@@ -166,8 +176,13 @@ namespace gnubase::engine::plugins
 		// that changed since the last call reach the plugin as parameter changes at the block's start, up to half a
 		// block's events per block and the rest in the blocks after it. A parameter
 		// that has no value any more goes back to its default; others keep what the plugin has, e.g. from its state.
-		// Values of parameters the plugin doesn't have are ignored.
-		void setParameters(const std::map<uint32_t, double>& values);
+		// Values of parameters the plugin doesn't have are ignored. Returns whether a value changed.
+		bool setParameters(const std::map<uint32_t, double>& values);
+
+		// [main] While the plugin is inactive, so that no block takes the values of setParameters to it: hands them
+		// over with Params::flushParams, and reports what the plugin changed itself, e.g. in its editor. Does nothing
+		// while the plugin is active, as its next block does both.
+		void flushParameters();
 
 		// [any] From the next block on, the slot outputs its input while the plugin keeps processing, crossfading over
 		// that block. The input is delayed by the plugin's latency, which the slot keeps reporting, so bypassing
@@ -193,14 +208,27 @@ namespace gnubase::engine::plugins
 		};
 
 		void allocate(bool input, uint32_t maxFrames);
+		std::vector<plugin::AudioPortInfo> readOutputs() const;
+		void captureOutputs();
+		void activateOutputs();
 		void addParameterChanges() noexcept;
 		bool readParameters(std::vector<PluginParameter>& parameters) const;
 		void captureParameters();
 		// What playback had at a frame of the block: where it played, the cycle lap and the arranger turns, or
 		// not playing.
 		static TransportStamp stampAt(const graph::ProcessContext& context, uint32_t offset) noexcept;
-		// Reports the plugin's own parameter changes and gestures for the document and the automation. Real-time safe.
-		void reportParameterChanges(const graph::ProcessContext& context) noexcept;
+		// Reports the plugin's own parameter changes and gestures for the document and the automation: those of a
+		// block, or without a context those of a flush, which didn't play. Leaves out gestures of parameters the slot
+		// doesn't know. Real-time safe.
+		void reportParameterChanges(const graph::ProcessContext* context) noexcept;
+		// Queues a change for the engine. A gesture's end that doesn't fit waits for the next block, with every change
+		// after it. Returns whether the change is on its way. Real-time safe.
+		bool report(const ParameterChange& change) noexcept;
+		// Ends the gestures the plugin has open, as it can't any more: it was deactivated, destroyed or failed, or its
+		// parameter list changes. Without their end, touch automation would go on recording. Real-time safe.
+		void endGestures(const TransportStamp& stamp) noexcept;
+		// Whether the plugin won't answer any more, as opposed to a single block its host process answered too late.
+		bool gone() const noexcept;
 		// The plugin's main output as the node's audio, and its notes unless bypassed.
 		void output(const graph::ProcessContext& context, bool bypass) noexcept;
 		void convertEvents(const graph::ProcessContext& context) noexcept;
@@ -240,6 +268,7 @@ namespace gnubase::engine::plugins
 		plugin::EventList m_eventsOut;
 		std::vector<plugin::TransportSegment> m_transport;
 		bool m_started = false;
+		bool m_played = false;   // the last block filled m_outputs
 		bool m_dropping = false; // the last block dropped events
 		int64_t m_steadyTime = 0;
 		// The input, delayed by the plugin's latency for bypass: a ring of g_maxAudioChannels × m_dryLength.
@@ -254,13 +283,34 @@ namespace gnubase::engine::plugins
 		mutable std::mutex m_parameterMutex;
 		std::vector<PluginParameter> m_parameters;
 		std::vector<std::pair<uint32_t, uint32_t>> m_parameterIndex; // id → index in m_parameters, sorted by id
+		std::vector<plugin::AudioPortInfo> m_outputInfos;            // guarded by m_parameterMutex
+		std::set<uint32_t> m_wantedOutputs;                          // the same; see setOutputs
+		std::set<uint32_t> m_activeOutputs;                          // [main] the ones activateOutputs switched on
 		// Guards m_plugin's lifetime against main-thread queries and destroy. Lock order: before the remote proxy's
 		// m_callMutex; the proxy calls the engine's slot callbacks without holding its call lock.
 		mutable std::mutex m_pluginMutex;
 		// Audio thread: the gesture each parameter has open, if any, and the ids of the gestures reported.
 		std::vector<uint64_t> m_openGestures;
 		uint64_t m_nextGesture = 0;
+		std::vector<ParameterChange> m_waitingEnds; // ends the engine's queue had no room for, within its capacity
+		TransportStamp m_lastStamp;                 // the last frame processed
 		size_t m_droppedChanges = 0;
 		bool m_droppingChanges = false; // the last block dropped parameter changes
+	};
+
+	// Plays a further output of an instrument's plugin on another channel (#73): the graph processes it after the node
+	// that runs the slot.
+	class PluginSlotOutput final : public graph::Processor
+	{
+	public:
+		PluginSlotOutput(std::shared_ptr<const PluginSlot> slot, uint32_t port) : m_slot(std::move(slot)), m_port(port)
+		{
+		}
+
+		void process(const graph::ProcessContext& context) noexcept override { m_slot->copyOutput(m_port, context); }
+
+	private:
+		std::shared_ptr<const PluginSlot> m_slot;
+		uint32_t m_port;
 	};
 }

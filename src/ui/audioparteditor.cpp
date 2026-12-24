@@ -190,14 +190,16 @@ namespace gnubase::ui
 	}
 
 	AudioPartEditor::AudioPartEditor(EngineBinding& binding, const StringTable& strings, Rml::Element& root,
-		std::string view, std::function<void(const std::string&, Rml::Element*)> runCommand)
+		std::string view, std::function<void(const std::string&, Rml::Element*)> runCommand,
+		std::function<void(uint64_t)> openSample)
 		: m_binding(binding), m_strings(strings), m_userFrames(binding,
 													  [this](int)
 													  {
 														  if (!m_view.empty())
 															  render();
 													  }),
-		  m_root(root.GetObserverPtr()), m_name(std::move(view)), m_runCommand(std::move(runCommand))
+		  m_root(root.GetObserverPtr()), m_name(std::move(view)), m_runCommand(std::move(runCommand)),
+		  m_openSample(std::move(openSample))
 	{
 		root.SetId("audio-part-editor-" + m_name);
 		root.SetAttribute("focuszone", "audioPartEditor"); // the nudge key commands act on the focused one
@@ -2699,7 +2701,12 @@ namespace gnubase::ui
 			handle != nullptr && handle->IsClassSet("ape-resize-handle"))
 			return;
 		cancel(); // the second press's move
-		if (const Event* pressed = eventOf(event.GetTargetElement()); pressed != nullptr)
+		const Event* pressed = eventOf(event.GetTargetElement());
+		if (pressed == nullptr)
+			return;
+		if (m_openSample)
+			m_openSample(pressed->id);
+		else
 			m_binding.send("sampleEditor.open", {{"event", pressed->id}});
 	}
 }

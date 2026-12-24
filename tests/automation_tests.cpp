@@ -48,7 +48,9 @@ namespace
 	{
 		return {{"followsEvents", followsEvents}, {"virginTerritory", virginTerritory}, {"writeMode", "latch"},
 			{"trim", false}, {"fillToPunch", false}, {"fillToStart", false}, {"fillToEnd", false}, {"fillLoop", false},
-			{"fillGaps", false}, {"showDataOnTracks", true}, {"continueOnTransportJump", false},
+			{"fillGaps", false}, {"fillToPunchOnce", false}, {"fillToStartOnce", false}, {"fillToEndOnce", false},
+			{"fillLoopOnce", false}, {"fillGapsOnce", false}, {"suspendRead", Json::array()},
+			{"suspendWrite", Json::array()}, {"showDataOnTracks", true}, {"continueOnTransportJump", false},
 			{"revealOnWrite", false}, {"lastTouchedParameter", "off"}, {"returnTime", 0.0}, {"reductionLevel", 50.0},
 			{"spikeDetectionRange", 0.0}, {"freezeTrim", "manually"}, {"writingLanes", Json::array()},
 			{"writingDeltas", Json::array()}};
@@ -4563,7 +4565,9 @@ namespace
 	{
 		return {{"followsEvents", false}, {"virginTerritory", false}, {"writeMode", "latch"}, {"trim", false},
 			{"fillToPunch", false}, {"fillToStart", false}, {"fillToEnd", false}, {"fillLoop", false},
-			{"fillGaps", false}, {"showDataOnTracks", true}, {"continueOnTransportJump", false},
+			{"fillGaps", false}, {"fillToPunchOnce", false}, {"fillToStartOnce", false}, {"fillToEndOnce", false},
+			{"fillLoopOnce", false}, {"fillGapsOnce", false}, {"suspendRead", Json::array()},
+			{"suspendWrite", Json::array()}, {"showDataOnTracks", true}, {"continueOnTransportJump", false},
 			{"revealOnWrite", false}, {"lastTouchedParameter", "off"}, {"returnTime", 0.0}, {"reductionLevel", 50.0},
 			{"spikeDetectionRange", 0.0}, {"freezeTrim", "manually"}, {"writingLanes", Json::array()},
 			{"writingDeltas", Json::array()}};
@@ -6260,6 +6264,44 @@ TEST_CASE("spike detection removes a sudden change and back within its range (p.
 			{0, 0.0}, {100, 0.0}, {200, 0.0}, {1000, 0.0}, {1100, 6.0}, {1600, 0.0}});
 	removeSpikes(points, 0); // off
 	CHECK(points.size() == 6);
+}
+
+TEST_CASE(
+	"Suspend Read of a parameter group stops its lanes playing, saved with the project (pp. 892-893)", "[integration]")
+{
+	Mixer mixer(64);
+	run(mixer.client, "channel.set", {{"channel", mixer.channel}, {"volume", -6.0}});
+	const ObjectId lane = mixer.lane({{"type", "volume"}});
+	mixer.add(lane, {{0, -60.0, "step"}});
+	// The groups come back sorted by name, whatever the order given; an unknown one is refused.
+	CHECK(run(mixer.client, "automation.set", {{"suspendRead", {"mute", "volume"}}}).at("suspendRead") ==
+		Json{"mute", "volume"});
+	reject(mixer.client, "automation.set", {{"suspendRead", {"loudness"}}});
+
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", 2000}});
+	Mixer reference(64);
+	run(reference.client, "channel.set", {{"channel", reference.channel}, {"volume", -6.0}});
+	run(reference.client, "audio.render", {{"frames", 2000}});
+	CHECK(mixer.capture(0, 2000) == reference.capture(0, 2000));
+
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "suspended.dawproject").u8string();
+	run(mixer.client, "project.save", {{"path", path}});
+	run(mixer.client, "project.new");
+	CHECK(run(mixer.client, "automation.get").at("suspendRead") == Json::array());
+	run(mixer.client, "project.load", {{"path", path}});
+	CHECK(run(mixer.client, "automation.get").at("suspendRead") == Json{"mute", "volume"});
+
+	// Reading again plays the curve.
+	run(mixer.client, "automation.set", {{"suspendRead", Json::array()}});
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", 2000}});
+	const std::vector<float> played =
+		run(mixer.client, "audio.capture", {{"channel", 0}, {"start", 2000}, {"frames", 2000}})
+			.at("samples")
+			.get<std::vector<float>>(); // the second render's frames
+	CHECK(std::all_of(played.begin(), played.end(), [](float sample) { return std::abs(sample) <= 1e-3f; })); // -60 dB
 }
 
 TEST_CASE("a suspended lane does not read, and the lane flags round-trip through the project file", "[integration]")

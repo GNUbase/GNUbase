@@ -5147,6 +5147,38 @@ TEST_CASE("Nudge Left and Right move the selected curve points by the nudge grid
 	CHECK(f.audioEvents()[0].at("position") == 96000);
 }
 
+TEST_CASE("opening another project deselects the volume curve points of an event with the same id", "[unit]")
+{
+	// #2960: the project loaded has the same ids and curve; with its event selected, Delete removes the event, not
+	// the point selected before.
+	const test::TempDir dir;
+	Fixture f;
+	f.call("audioEvent.setVolumeCurve",
+		{{"event", f.event},
+			{"points",
+				{{{"position", 4800}, {"volume", -6.0}, {"curve", 0.0}},
+					{{"position", 14400}, {"volume", -6.0}, {"curve", 0.0}}}}});
+	const std::string path = (dir.path() / "song.dawproject").u8string();
+	f.call("project.save", {{"path", path}, {"embedMedia", false}});
+	f.display.setTool(ui::Tool::Draw);
+	f.display.select({f.event});
+	REQUIRE(f.waitUntil(
+		[&f]
+		{
+			return !fadeLines(f).lanes().empty() && fadeLines(f).lanes()[0].volumes.size() == 1 &&
+				fadeLines(f).lanes()[0].volumes[0].points.size() == 2;
+		}));
+	f.click(210, 30); // selects the first point
+	REQUIRE(fadeLines(f).lanes()[0].volumes[0].selected == std::vector<size_t>{0});
+	const uint64_t answers = f.display.answers();
+	f.call("project.load", {{"path", path}});
+	REQUIRE(f.waitUntil([&f, answers] { return f.display.answers() > answers; }));
+	CHECK(f.display.selection().empty());
+	f.display.select({f.event});
+	f.run("edit.delete");
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents().empty(); }));
+}
+
 TEST_CASE("Nudge Left and Right move the selected curve points by a grid step instead of the event", "[unit]")
 {
 	// Reference manual p. 400: select curve points and use the Nudge buttons.
