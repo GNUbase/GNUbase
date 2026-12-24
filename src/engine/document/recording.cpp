@@ -533,7 +533,8 @@ namespace gnubase::engine
 				"until the recording ends. Record enable that follows the selection is no undo step, isn't saved and "
 				"doesn't mark the project as modified. Returns the tracks enabled this way, and whether the selection "
 				"waits for a recording's end.",
-				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["tracks"], "properties": {
+				Json::parse(
+					R"({"type": "object", "additionalProperties": false, "required": ["tracks"], "properties": {
 					"tracks": {"type": "array", "items": {"type": "integer"}}}})"),
 				Json::parse(R"({"type": "object", "required": ["tracks", "waiting"], "properties": {
 					"tracks": {"type": "array", "items": {"type": "integer"}}, "waiting": {"type": "boolean"}}})"),
