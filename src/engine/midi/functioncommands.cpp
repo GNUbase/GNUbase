@@ -7,6 +7,7 @@
 #include "engine/midi/drummaps.h"
 #include "engine/midi/functions.h"
 #include "engine/midi/quantizesettings.h"
+#include "engine/midi/trackloop.h"
 
 #include <algorithm>
 #include <cmath>
@@ -548,6 +549,41 @@ namespace gnubase::engine::midi
 				"Of notes with the same pitch, channel and position, keeps the longest (the first added on a tie).",
 				Json::object(), {}, true, [](const Json&) -> PartFunction
 				{ return [](Project&, MidiPart& part, const NoteSelection& notes) { deleteDoubles(part, notes); }; }},
+			{"midi.repeatLoop", "Repeat loop",
+				"Repeat Loop (reference manual p. 1123): repeats the events from start to end, project ticks such as "
+				"editor.get's trackLoopStart and trackLoopEnd, up to the part's end, in place of those after end. The "
+				"parts must end after end.",
+				{{"start", integerSchema}, {"end", integerSchema}}, {"start", "end"}, false,
+				[](const Json& parameters) -> PartFunction
+				{
+					const auto start = parameters.at("start").get<Ticks>();
+					const auto end = parameters.at("end").get<Ticks>();
+					if (start < 0 || end - start < g_minTrackLoop)
+						throw CommandError(
+							"the loop must be at least " + std::to_string(g_minTrackLoop) + " ticks long");
+					return [=](Project& project, MidiPart& part, const NoteSelection&)
+					{
+						if (part.pattern != 0) // it plays its pattern's steps, which go on by themselves
+							return;
+						const Ticks from = time::toTicks(part.position, project.tempo, project.sampleRate);
+						const Ticks length = lengthInTicks(project, part);
+						if (from + length <= end)
+							throw CommandError("MIDI part " + std::to_string(part.id) + " ends before the loop does");
+						MidiPart filled = repeatedLoop(part, start - from, end - from, length);
+						const auto take = [&project](auto& into, auto& events)
+						{
+							into.clear();
+							for (auto& [id, event] : events)
+							{
+								if (id > g_lastEventId)
+									event.id = project.newId();
+								into[event.id] = std::move(event);
+							}
+						};
+						take(part.notes, filled.notes);
+						take(part.controllers, filled.controllers);
+					};
+				}},
 			{"midi.oNoteConversion", "O-Note conversion",
 				"O-Note Conversion (reference manual p. 1240): gives the notes of a track with a drum map their "
 				"sound's O-note as their pitch (drumMap.set), so that they play the same sounds without the map. "

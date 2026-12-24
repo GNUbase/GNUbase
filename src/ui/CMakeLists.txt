@@ -153,6 +153,8 @@ add_library(gnubase-ui STATIC
 	timelinezoom.h
 	toolbox.cpp
 	toolbox.h
+	trackloop.cpp
+	trackloop.h
 	tracklist.cpp
 	tracklist.h
 	trackvisibility.cpp

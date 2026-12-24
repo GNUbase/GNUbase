@@ -1323,6 +1323,7 @@
 	"menu.midi.openKeyEditor": "Open Key Editor",
 	"menu.midi.openListEditor": "Open List Editor",
 	"menu.midi.pedalsToNoteLength": "Pedals to Note Length",
+	"menu.midi.repeatLoop": "Repeat Loop",
 	"menu.midi.reset": "Reset",
 	"menu.midi.restrictPolyphony": "Restrict Polyphony...",
 	"menu.midi.reverse": "Reverse",

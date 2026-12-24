@@ -22,6 +22,7 @@
 #include "ui/timeformat.h"
 #include "ui/timelinezoom.h"
 #include "ui/toolbox.h"
+#include "ui/trackloop.h"
 #include "ui/wheel.h"
 #include "ui/widgetutils.h"
 
@@ -537,7 +538,8 @@ namespace gnubase::ui
 							R"(<button class="key-solo-mode icon-only" menu="key-solo-menu)" +
 								m_menuSuffix +
 								R"(" title="Solo Editor Mode"><svg class="icon" src="../icons/general-arrow-down.svg"/>)"
-								R"(</button>)")) +
+								R"(</button>)") +
+						section("trackLoop", "Independent Track Loop", trackLoopControls())) +
 			section("lengthQuantize", "Length Quantize",
 				R"(<button id="key-length-quantize" menu="key-length-menu)" + m_menuSuffix +
 					R"(" title="Length Quantize"/>)") +
@@ -1816,6 +1818,7 @@ namespace gnubase::ui
 					button->SetAttribute("disabled", "");
 			}
 		}
+		showTrackLoop(*root, m_view, m_project, projectTime(m_project, m_userFramesPerSecond));
 		const std::string length = m_view.value("lengthQuantize", std::string("link"));
 		setInner(
 			root->QuerySelector("#key-length-quantize"), lengthLabel(length) != nullptr ? lengthLabel(length) : length);
@@ -3707,7 +3710,16 @@ namespace gnubase::ui
 			break;
 		case Rml::EventId::Change:
 			if (target->HasAttribute("field"))
+			{
 				editInfo(attribute(*target, "field"), event.GetParameter<Rml::String>("value", ""));
+			}
+			else if (target->HasAttribute("loop-field"))
+			{
+				if (std::optional<Json> loop =
+						typedTrackLoop(attribute(*target, "loop-field"), event.GetParameter<Rml::String>("value", ""),
+							m_view, m_project, projectTime(m_project, m_userFramesPerSecond)))
+					setView(std::move(*loop));
+			}
 			else if (const Rml::Element* row = withAttribute(target, "pitch", m_root.get());
 				row != nullptr && target->HasAttribute("sound-field"))
 				editSound(std::stoi(attribute(*row, "pitch")), attribute(*target, "sound-field"),

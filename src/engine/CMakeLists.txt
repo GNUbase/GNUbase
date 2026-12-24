@@ -401,6 +401,7 @@ add_library(gnubase-engine STATIC
 	midi/quantizecommands.cpp midi/quantizecommands.h
 	midi/quantizesettings.cpp midi/quantizesettings.h
 	midi/trackchannel.h
+	midi/trackloop.cpp midi/trackloop.h
 	midifile/midiconvert.cpp midifile/midiconvert.h
 	midifile/smf.cpp midifile/smf.h
 	omf/omf.cpp omf/omf.h

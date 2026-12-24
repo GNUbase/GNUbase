@@ -4,12 +4,12 @@
 
 #include "engine/midi/midivalues.h"
 #include "engine/midi/trackchannel.h"
+#include "engine/midi/trackloop.h"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
 #include <iterator>
-#include <limits>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -148,7 +148,7 @@ namespace gnubase::engine::midi
 		// On the track's own channel the channel here doesn't matter, so one event is enough.
 		if (channels.empty() || trackMidiChannel(project, part.track).has_value())
 			channels = {uint8_t{0}};
-		ObjectId id = std::numeric_limits<ObjectId>::max(); // ids no event of a project has
+		ObjectId id = g_lastEventId; // ids no event of a project has
 		const auto send = [&](time::Ticks position, int number, int value)
 		{
 			for (const uint8_t channel : channels)

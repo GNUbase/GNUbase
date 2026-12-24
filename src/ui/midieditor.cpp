@@ -692,6 +692,14 @@ namespace gnubase::ui
 			heading->SetClass("hidden", !headingMatches);
 	}
 
+	void MidiEditor::repeatLoop()
+	{
+		if (canRepeatLoop())
+			m_binding.send("midi.repeatLoop",
+				{{"parts", Json::array({m_view.at("activePart")})}, {"start", m_view.at("trackLoopStart")},
+					{"end", m_view.at("trackLoopEnd")}});
+	}
+
 	void MidiEditor::activatePart(bool next)
 	{
 		const Json parts = m_view.value("parts", Json::array());

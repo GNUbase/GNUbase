@@ -322,15 +322,24 @@ namespace gnubase::engine
 		{
 			m_soloPartsSource = std::move(source);
 		}
+		// The same for Project::trackLoops, the editors' Independent Track Loop.
+		void setTrackLoopsSource(std::function<std::vector<TrackLoop>()> source)
+		{
+			m_trackLoopsSource = std::move(source);
+		}
+		// Project::cycle, from the transport: the project cycle's start and end, or none while it is off. A loop that
+		// plays starts anew with it, so a render snapshot is published then. Only on the command thread.
+		void setCycle(std::optional<std::pair<time::Samples, time::Samples>> cycle);
 		// Runs after every change of the project: an edit, an undo or redo, another project opened. For view state kept
 		// outside the project, such as the editor views (editors.cpp), to announce what the change did to it.
 		void setChangeFollower(std::function<void(CommandContext& context)> follower)
 		{
 			m_changeFollower = std::move(follower);
 		}
-		// Sets Project::soloNotes and Project::soloParts from their sources, for the editor views when they change:
-		// Solo Instrument and Solo Editor change what plays, not the project, so it publishes a render snapshot but
-		// leaves the project as saved and auto saved as it was. Only on the command thread.
+		// Sets Project::soloNotes, Project::soloParts and Project::trackLoops from their sources, for the editor views
+		// when they change: Solo Instrument, Solo Editor and Independent Track Loop change what plays, not the project,
+		// so it publishes a render snapshot but leaves the project as saved and auto saved as it was. Only on the
+		// command thread.
 		void updateSoloNotes();
 		// Sets Project::workspaces, for the workspace commands (#163), which aren't edits either: the project file
 		// saves the project workspaces and the active one, so a change advances the revision as setQuantizePreset's
@@ -660,6 +669,8 @@ namespace gnubase::engine
 		void publish();
 		// The same with them as they are.
 		void compileAndPublish();
+		// compileAndPublish for what changes how the project plays, not the project: it stays saved and auto saved.
+		void publishAsSaved();
 
 		struct TrackRender;
 		static Json renderInput(const Project& project, const TrackRender& render);
@@ -937,6 +948,8 @@ namespace gnubase::engine
 		std::optional<AutomationClipboard> m_automationClipboard;
 		std::function<std::vector<std::pair<ObjectId, ObjectId>>()> m_soloNotesSource;
 		std::function<std::optional<std::vector<ObjectId>>()> m_soloPartsSource;
+		std::function<std::vector<TrackLoop>()> m_trackLoopsSource;
+		std::optional<std::pair<time::Samples, time::Samples>> m_cycle; // setCycle's, also for the next project
 		// The channels' solo states before Play Selection Solo or Loop Selection Solo, while it runs; empty otherwise.
 		std::map<ObjectId, bool> m_selectionSoloBefore;
 		bool m_selectionSoloActive = false;

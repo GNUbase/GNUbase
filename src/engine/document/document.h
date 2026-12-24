@@ -2486,6 +2486,20 @@ namespace gnubase::engine
 	};
 
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
+	// The independent track loop of an editor: its MIDI parts, whose events from start to end, project ticks, play
+	// again and again (#719).
+	struct TrackLoop
+	{
+		std::vector<ObjectId> parts;
+		time::Ticks start = 0;
+		time::Ticks end = 0;
+	};
+
+	inline bool operator==(const TrackLoop& a, const TrackLoop& b)
+	{
+		return std::tie(a.parts, a.start, a.end) == std::tie(b.parts, b.start, b.end);
+	}
+
 	struct Project
 	{
 		std::string name = "Untitled";
@@ -2582,6 +2596,11 @@ namespace gnubase::engine
 		// only the events of these parts play, and with a MIDI part among them of the MIDI parts only these; none until
 		// an editor soloes. Set from the editor views (editors.cpp); not part of undo or the file.
 		std::optional<std::vector<ObjectId>> soloParts;
+		// Independent Track Loop (reference manual pp. 700-701, 1142): the loops of the editors that have it on, and
+		// the project cycle's start and end while it is on, which starts the loops anew. Set from the editor views and
+		// the transport; not part of undo or the file.
+		std::vector<TrackLoop> trackLoops;
+		std::optional<std::pair<time::Samples, time::Samples>> cycle;
 		// What each mixer hides (#106), by mixer: lower, window1 to window4. Settings, not part of undo.
 		std::map<std::string, MixerView> mixers;
 		// Undo and Redo Visibility Change (reference manual p. 457), by mixer: the views before its last visibility

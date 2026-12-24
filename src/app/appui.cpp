@@ -3990,6 +3990,19 @@ namespace gnubase::app
 					if (ui::MidiEditor* editor = midiEditorOf(window, zone))
 						editor->activatePart(next);
 				}});
+		m_keys.add({"editor.repeatLoop",
+			"Fills the focused editor's active MIDI part up with the events of its independent track loop.",
+			[this](ui::Window& window, Rml::Element* zone)
+			{
+				if (ui::MidiEditor* editor = midiEditorOf(window, zone))
+					editor->repeatLoop();
+			}});
+		m_keys.enableWhen("editor.repeatLoop",
+			[this](ui::Window& window, Rml::Element* zone)
+			{
+				const ui::MidiEditor* editor = midiEditorOf(window, zone);
+				return editor != nullptr && editor->canRepeatLoop();
+			});
 		m_keys.bind({"Mod+G", "editor.openList", engine::Json::object(), "project"});
 	}
 

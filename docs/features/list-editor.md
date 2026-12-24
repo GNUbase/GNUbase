@@ -62,7 +62,7 @@ message as `data` into one (p. 1258).
     #list-layout                    Set up Window Layout, menu #list-layout-menu
                                     (menuitem[layout=showFilters|showStatusLine|showValueDisplay], [checked]
                                     while it shows)
-  .status-line.list-editor-status   the status line: span.status-field[status=mouse|chord]
+  .status-line.list-editor-status   the status line: span.status-field[status=mouse|chord|loopStart|loopEnd]
   .toolbar.list-editor-filters
     #list-focus                     the Focus menu #list-focus-menu (menuitem[focus=none|type|subtype|channel], the
                                     User Presets submenu #list-focus-presets-menu (menuitem[focus-preset], [checked]
@@ -274,8 +274,8 @@ doesn't have (#1580).
 
 The setup panes of the toolbar and the info line (p. 1575), which only the project window and the key, drum and in-place
 editors have so far ([docking.md](docking.md)); zooming with H and
-G; the zoom tool's rectangle and the zoom history; the status line's Track Loop Start/End, as there is no independent
-track loop yet; windows of their own for the key and list editors, which share the editor window.
+G; the zoom tool's rectangle and the zoom history; windows of their own for the key and list editors, which share the
+editor window.
 
 ## Checks
 

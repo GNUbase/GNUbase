@@ -79,14 +79,14 @@ TEST_CASE("a MIDI editor opens with several parts on several tracks, in the trac
 		{"globalTracks", Json::array()}};
 	// The key editor's settings (tests/keyeditor_tests.cpp) and the list editor's (tests/listeditor_tests.cpp) aside.
 	Json shown = f.view("window");
-	for (const char* key :
-		{"selection", "range", "stepInput", "midiInput", "stepPosition", "moveInsert", "recordPitch", "recordVelocity",
-			"recordReleaseVelocity", "keepNotes", "insertVelocity", "lengthQuantize", "content", "lanes", "showLanes",
-			"soundSlotsLane", "collapsedGroups", "autoSelectControllers", "controllerSelection", "eventSelection",
-			"pitchVisibility", "reverseSounds", "visibleSounds", "soundsInUse", "soundNames", "soloInstrument",
-			"soloEditor", "soloEditorMode", "showNoteLength", "gridType", "showExpression", "expressionDoubleClick",
-			"expressionType", "acousticFeedback", "snap", "eventColors", "indicateTranspositions", "transpositions",
-			"showFilters", "showValueDisplay", "showStatusLine", "timeFormat", "lanesHeight"})
+	for (const char* key : {"selection", "range", "stepInput", "midiInput", "stepPosition", "moveInsert", "recordPitch",
+			 "recordVelocity", "recordReleaseVelocity", "keepNotes", "insertVelocity", "lengthQuantize", "content",
+			 "lanes", "showLanes", "soundSlotsLane", "collapsedGroups", "autoSelectControllers", "controllerSelection",
+			 "eventSelection", "pitchVisibility", "reverseSounds", "visibleSounds", "soundsInUse", "soundNames",
+			 "soloInstrument", "soloEditor", "soloEditorMode", "trackLoop", "trackLoopStart", "trackLoopEnd",
+			 "showNoteLength", "gridType", "showExpression", "expressionDoubleClick", "expressionType",
+			 "acousticFeedback", "snap", "eventColors", "indicateTranspositions", "transpositions", "showFilters",
+			 "showValueDisplay", "showStatusLine", "timeFormat", "lanesHeight"})
 		shown.erase(key);
 	CHECK(shown == closed);
 

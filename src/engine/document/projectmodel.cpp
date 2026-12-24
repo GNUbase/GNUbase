@@ -6896,12 +6896,28 @@ namespace gnubase::engine
 			return;
 		auto soloNotes = m_soloNotesSource();
 		auto soloParts = m_soloPartsSource ? m_soloPartsSource() : std::nullopt;
-		if (soloNotes == m_project.soloNotes && soloParts == m_project.soloParts)
+		auto trackLoops = m_trackLoopsSource ? m_trackLoopsSource() : std::vector<TrackLoop>();
+		if (soloNotes == m_project.soloNotes && soloParts == m_project.soloParts && trackLoops == m_project.trackLoops)
 			return;
-		const bool saved = m_savedRevision == m_revision;
-		const bool autoSaved = m_autoSavedRevision == m_revision;
 		m_project.soloNotes = std::move(soloNotes);
 		m_project.soloParts = std::move(soloParts);
+		m_project.trackLoops = std::move(trackLoops);
+		publishAsSaved();
+	}
+
+	void ProjectModel::setCycle(std::optional<std::pair<time::Samples, time::Samples>> cycle)
+	{
+		if (cycle == m_cycle)
+			return;
+		m_cycle = cycle;
+		if (!m_project.trackLoops.empty())
+			publishAsSaved();
+	}
+
+	void ProjectModel::publishAsSaved()
+	{
+		const bool saved = m_savedRevision == m_revision;
+		const bool autoSaved = m_autoSavedRevision == m_revision;
 		compileAndPublish();
 		if (saved)
 			m_savedRevision = m_revision;
@@ -6915,11 +6931,14 @@ namespace gnubase::engine
 			m_project.soloNotes = m_soloNotesSource();
 		if (m_soloPartsSource)
 			m_project.soloParts = m_soloPartsSource();
+		if (m_trackLoopsSource)
+			m_project.trackLoops = m_trackLoopsSource();
 		compileAndPublish();
 	}
 
 	void ProjectModel::compileAndPublish()
 	{
+		m_project.cycle = m_cycle;
 		m_snapshots.publish(compile(m_project, ++m_revision, &m_snapshots.latest(), m_openedRevision));
 		const RenderSnapshot& snapshot = m_snapshots.latest();
 		const auto plays = [](const auto& each) { return !each.automation.empty(); };

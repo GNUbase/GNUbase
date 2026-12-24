@@ -1409,6 +1409,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".list-editor-rows .list-row", {"border-bottom-width": f"{widths['hairline']}px",
                                          "border-bottom-color": mix(c["surface"], c["border"], .5)}),
         (".list-editor-body", {"background-color": c["surface"]}),
+        # The independent track loop in an editor's ruler (reference manual p. 1142), in the second accent, apart from
+        # the project's cycle
+        (".ruler-track-loop", {"background-color": c["accent2"] + "80"}),
         (".list-row.selected", {"background-color": mix(c["surface"], c["accent"], .25)}),
         (".list-row.inactive", {"color": c["textMuted"]}),
         (".list-event", {"background-color": mix(c["surfaceRaised"], c["accent"], .6),

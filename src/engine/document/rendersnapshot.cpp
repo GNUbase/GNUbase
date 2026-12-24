@@ -18,6 +18,7 @@
 #include "engine/midi/midivalues.h"
 #include "engine/midi/patterns.h"
 #include "engine/midi/trackchannel.h"
+#include "engine/midi/trackloop.h"
 #include "engine/processors/builtin.h"
 #include "engine/processors/drummachine.h"
 
@@ -528,6 +529,7 @@ namespace gnubase::engine
 				channel.notes.push_back({noteStart - early, toSamples(project, noteEnd) - early, pitch, velocity,
 					played, false, 0, soundOutput(channel, sound)});
 				RenderNote& rendered = channel.notes.back();
+				rendered.repeated = id > midi::g_lastEventId;
 				if (slot != nullptr)
 				{
 					const midi::NoteAttribute attribute = midi::slotAttribute(*slot);
@@ -588,7 +590,8 @@ namespace gnubase::engine
 					continue;
 				channel.controllers.push_back({toSamples(project, start + controller.position), controller.type, number,
 					controller.value, midiChannel, controller.data, index, output,
-					controller.curve == ControllerCurve::Ramp && canCurve(controller.type), controller.bend});
+					controller.curve == ControllerCurve::Ramp && canCurve(controller.type), controller.bend,
+					id > midi::g_lastEventId});
 			}
 			expandRamps(channel.controllers, firstController, channel.notes, firstNote);
 		}
@@ -2130,7 +2133,10 @@ namespace gnubase::engine
 			}
 			// Its dynamics as the track's dynamics mapping plays them (#737).
 			const std::optional<MidiPart> dynamics = midi::playedDynamics(project, isPattern ? played : part);
-			const MidiPart& compiled = dynamics.has_value() ? *dynamics : (isPattern ? played : part);
+			const MidiPart& mapped = dynamics.has_value() ? *dynamics : (isPattern ? played : part);
+			// In the Independent Track Loop of an editor that shows it (#719).
+			const std::optional<MidiPart> looped = midi::playedLoop(project, mapped);
+			const MidiPart& compiled = looped.has_value() ? *looped : mapped;
 			// The layers of a layered instrument whose source holds the part play it too (#1854), unless the source's
 			// own mute button mutes it: a layer's own mute and solo are its channel's.
 			if (!channel.muted)

@@ -15,6 +15,7 @@
 #include "ui/controllerlanes.h"
 #include "ui/cursors.h"
 #include "ui/timeformat.h"
+#include "ui/trackloop.h"
 #include "ui/wheel.h"
 
 #include <RmlUi/Core/Context.h>
@@ -413,7 +414,7 @@ namespace gnubase::ui
 			R"(<svg class="icon" src="../icons/track-solo.svg"/></button>)"
 			R"(<button id="list-solo-mode" class="icon-only" menu="list-solo-menu" title="Solo Editor Mode">)"
 			R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button><span class="separator"/>)" +
-			tools +
+			tools + R"(<span class="separator"/>)" + trackLoopControls() +
 			R"(<span class="separator"/><button id="list-insert-type" menu="list-insert-type-menu" )"
 			R"(title="Insert Event Type"/><button id="list-length-quantize" menu="list-length-menu" )"
 			R"(title="Length Quantize"/><valuefield id="list-insert-velocity" min="1" max="127" default="100" )"
@@ -433,13 +434,15 @@ namespace gnubase::ui
 			R"(title="Show/Hide Value Display"><svg class="icon" src="../icons/layout-right-zone.svg"/></button>)"
 			R"(<button id="list-layout" class="icon-only" menu="list-layout-menu" title="Set up Window Layout">)"
 			R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
-			// The status line (p. 1250): Mouse Time Position and Current Chord Display.
+			// The status line (p. 1250): Mouse Time Position, Current Chord Display and Track Loop Start/End.
 			R"(<div class="status-line list-editor-status"><span class="status-field" status="mouse" )"
 			R"(title="Mouse Time Position"/><span class="status-field" status="chord" title="Current Chord Display"/>)"
+			R"(<span class="status-field" status="loopStart" title="Track Loop Start"/>)"
+			R"(<span class="status-field" status="loopEnd" title="Track Loop End"/>)"
 			R"(</div>)"
 			R"(<div class="toolbar list-editor-filters"><button id="list-focus" menu="list-focus-menu" title="Focus"/>)" +
 			filters + R"(</div><div class="list-editor-header list-row">)" + header +
-			R"(<div class="list-event-lane"><ruler class="list-ruler"/>)"
+			R"(<div class="list-event-lane"><ruler class="list-ruler"/><div class="ruler-track-loop"/>)"
 			R"(<button class="ruler-format list-ruler-format icon-only" menu="list-ruler-format-menu" )"
 			R"(title="Ruler Time Format"><svg class="icon" src="../icons/general-arrow-down.svg"/></button></div>)"
 			R"(<div class="list-value-lane"/></div>)"
@@ -963,6 +966,7 @@ namespace gnubase::ui
 		setClass(root, "no-status-line", !status);
 		setClass(root->QuerySelector("#list-value-display"), "checked", values);
 		setClass(root->QuerySelector("#list-solo"), "checked", m_view.value("soloEditor", false));
+		showTrackLoop(*root, m_view, m_project, m_time);
 		Rml::ElementList buttons;
 		root->QuerySelectorAll(buttons, ".list-tool");
 		for (Rml::Element* button : buttons)
@@ -1148,6 +1152,20 @@ namespace gnubase::ui
 		setAttribute(ruler, "start", Rml::CreateString("%.17g", static_cast<double>(m_zoom.from()) / quarter));
 		setAttribute(ruler, "end", Rml::CreateString("%.17g", static_cast<double>(m_zoom.to()) / quarter));
 		const auto range = static_cast<double>(m_zoom.length());
+		// The independent track loop in the ruler (p. 1142), as far as it shows there.
+		if (Rml::Element* loop = root->QuerySelector(".ruler-track-loop"))
+		{
+			const auto share = [&](const char* field)
+			{
+				return std::clamp(
+					static_cast<double>(m_view.value(field, int64_t{0}) - m_zoom.from()) / range, 0.0, 1.0);
+			};
+			const double left = share("trackLoopStart");
+			const double right = share("trackLoopEnd");
+			setClass(loop, "shown", m_view.value("trackLoop", false) && right > left);
+			loop->SetProperty(Rml::PropertyId::Left, percent(left * 100.0));
+			loop->SetProperty(Rml::PropertyId::Width, percent((right - left) * 100.0));
+		}
 		// The rows' elements are those of m_starts, in its order: the event display's is each one's first event.
 		const int count = std::min(rows->GetNumChildren(), static_cast<int>(m_starts.size()));
 		for (int i = 0; i < count; ++i)
@@ -2056,6 +2074,12 @@ namespace gnubase::ui
 				showNudgeButtons(!m_nudgeButtonsShown);
 				return;
 			}
+			if (button->HasAttribute("setting"))
+			{
+				const std::string setting = attribute(*button, "setting");
+				setView({{setting, !m_view.value(setting, false)}});
+				return;
+			}
 			if (button->GetId() == "list-solo")
 			{
 				setView({{"soloEditor", !m_view.value("soloEditor", false)}});
@@ -2471,6 +2495,12 @@ namespace gnubase::ui
 			if (target->GetId() == "list-insert-velocity")
 				setView({{"insertVelocity",
 					std::clamp(event.GetParameter<float>("value", 100.0F) / g_maxVelocity, 0.0, 1.0)}});
+			else if (target->HasAttribute("loop-field"))
+			{
+				if (std::optional<Json> loop = typedTrackLoop(attribute(*target, "loop-field"),
+						event.GetParameter<Rml::String>("value", ""), m_view, m_project, m_time))
+					setView(std::move(*loop));
+			}
 			else if (const Row* row = rowOf(target); row != nullptr && target->HasAttribute("field"))
 				editField(*row, attribute(*target, "field"), event.GetParameter<Rml::String>("value", ""));
 			break;
@@ -2548,6 +2578,16 @@ namespace gnubase::ui
 		Rml::Element* target = event.GetTargetElement();
 		if (Rml::Element* ruler = closest(target, "list-ruler", root))
 		{
+			// While the independent track loop is on, Ctrl (Cmd) and a click set its start, Alt (Opt) and a click its
+			// end (p. 1142).
+			const bool setsStart = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+			if (m_view.value("trackLoop", false) && (setsStart || event.GetParameter("alt_key", 0) != 0))
+			{
+				const double at = ticksAt(event, ruler->GetAbsoluteOffset(Rml::BoxArea::Border).x,
+					std::max(ruler->GetBox().GetSize(Rml::BoxArea::Border).x, 1.0F));
+				setView({{setsStart ? "trackLoopStart" : "trackLoopEnd", std::max<int64_t>(0, snap(at))}});
+				return;
+			}
 			// A drag down in the ruler's lower half zooms in, up zooms out, around where it started, which stays under
 			// the mouse as it goes across (#719, p. 101). The upper half is for the locators.
 			if (event.GetParameter("mouse_y", 0.0F) < ruler->GetAbsoluteOffset(Rml::BoxArea::Border).y +

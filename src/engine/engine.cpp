@@ -262,6 +262,12 @@ namespace gnubase::engine
 		m_audio->setTransportHook(
 			[this](CommandContext& context, const std::string& command, const Json& before, const Json& status)
 			{
+				const auto left = status.at("left").get<time::Samples>();
+				const auto right = status.at("right").get<time::Samples>();
+				// The editors' track loops start anew with the cycle (#719).
+				m_project->setCycle(status.at("cycle").get<bool>() && left < right
+						? std::make_optional(std::make_pair(left, right))
+						: std::nullopt);
 				m_project->transportCommandRan(context, command, before, status);
 				m_project->announceAutomationValues(context); // what plays at the cursor now (#2874)
 			});

@@ -1919,6 +1919,10 @@
 	{
 		background-color: #000000;
 	}
+	.ruler-track-loop
+	{
+		background-color: #00ffff80;
+	}
 	.list-row.selected
 	{
 		background-color: #404000;
