@@ -3516,7 +3516,7 @@ TEST_CASE("the Dynamics lane adds symbols and changes them with their menu, the 
 	f.click(f.at(1, 5.0, 0.3));
 	REQUIRE(f.app.waitUntil([&] { return f.elements(event + ".selected").size() == 1; }));
 	const auto info = [&f](const std::string& field)
-	{ return f.elements("textdisplay[field=" + field + "]").at(0).at("attributes").value("value", "?"); };
+	{ return f.elements("textdisplay[field=" + field + "]").at(0).at("attributes").value("value", ""); };
 	CHECK(info("controllerType") == "Dynamics");
 	CHECK(info("controllerValue") == "mf");
 	CHECK(info("controllerChannel").empty());
