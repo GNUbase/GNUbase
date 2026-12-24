@@ -310,15 +310,16 @@ namespace gnubase::engine
 		// of them, after the device's inputs).
 		struct GraphFeed
 		{
-			int node = 0;
+			int node = -1; // -1: silence
 			int channel = 0;
 		};
 
 		// A track's input that the graph feeds (reference manual pp. 472-473): the channel or output bus it records.
 		struct RecordSource
 		{
-			ObjectId channel = 0;     // the channel of the track that records it
-			int node = -1;            // the node of the channel or bus whose audio it records
+			ObjectId channel = 0;     // the channel of the track that records it, 0 if none is armed any longer
+			ObjectId source = 0;      // the channel or bus whose audio it records
+			int node = -1;            // its node, or -1 once it is gone
 			int base = -1;            // the first of Recorder::g_graphChannels it takes, or -1 if there was no room
 			int channels = 0;         // how many of them it takes
 			bool deviceInput = false; // input bus feeds already arrived through the device latency
@@ -733,7 +734,10 @@ namespace gnubase::engine
 		// Command thread: the tracks' inputs that the graph feeds, in the order the recorder's graph channels carry
 		// them (reference manual pp. 472-473).
 		bool processedInput(const RenderSnapshot& snapshot, int index) const;
+		// While a recording runs, the feeds it started with stay on their graph channels (#2998).
 		std::vector<RecordSource> recordSources(const RenderSnapshot& snapshot) const;
+		// Whether audio is recorded now, or what was recorded is still on its way to the recorder.
+		bool recordsAudio() const { return m_transport.recordingNow() || m_recorder.sending(); }
 
 		rt::SnapshotPublisher<RenderSnapshot>& m_snapshots;
 		uint64_t m_revision = 0;
@@ -831,6 +835,8 @@ namespace gnubase::engine
 		std::array<const float*, g_graphChannels> m_recordGraph{};
 		Recorder m_recorder;                              // records the record-enabled audio tracks
 		RecordSetup m_recordSetup;                        // what it was told last
+		std::vector<RecordSource> m_recordSources;        // what the latest program feeds it
+		bool m_recordSourcesHeld = false;                 // ... made while a recording ran: rebuilt after it
 		std::function<RecordSetup()> m_describeRecording; // setRecordSetup
 		Playback m_playback;                              // before m_programs: their track players use it
 		Audition m_audition;

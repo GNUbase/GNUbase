@@ -12,7 +12,10 @@ transport's record state and the record mode setting.
   input plays with the same number, the source's after its fader; input-bus Pre/EQ/Strip settings are printed into the
   file (#636). A source with fewer channels gives the others its last one, so a mono input fills both channels of a
   stereo track. The tracks are those armed when recording starts; arming one during a recording takes effect with the
-  next one.
+  next one. While a recording runs, and until its last input has come in, what the graph feeds its tracks stays on the
+  graph channels it started on, whatever is armed, disarmed or removed meanwhile (`AudioEngine::recordSources`): other
+  tracks' sources go onto free ones, and a source that is removed feeds silence (#2998). Disarming every track ends the
+  recording there; disarming them right after a stop doesn't cut off the input still on its way.
 - **Where each frame goes.** The audio thread places input as `audio.captureInput` does: an input frame belongs where
   the transport played the frame the record offset before it, and it is recorded only if the transport recorded then
   (`PlayedPositions::recordedAt`). So input still on its way when recording stops or punches out goes into the take, and

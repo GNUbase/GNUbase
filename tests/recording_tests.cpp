@@ -14,6 +14,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cmath>
@@ -638,6 +639,124 @@ TEST_CASE("a track that records a group channel or an output bus records what it
 	SECTION("an output bus as input")
 	{
 		record(true);
+	}
+}
+
+TEST_CASE("a recording keeps its sources while tracks are armed and disarmed (#2998)", "[integration]")
+{
+	// Two tracks that each record a group channel of their own, first above second, and two players that play the same
+	// ramp into the groups, the second one 100 frames later, so that every frame tells which group it is from.
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"inputLatency", 100}, {"outputLatency", 157}});
+	Client& client = setup.client;
+	const Json below = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}});
+	const std::array<ObjectId, 2> tracks = {setup.track, idOf(below, "track")};
+	const std::array<ObjectId, 2> channels = {setup.channel, idOf(below, "channel")};
+	const ObjectId media = idOf(run(client, "media.add", {{"path", writeRamp(setup.dir, 9000)}}), "media");
+	const ObjectId clip = idOf(run(client, "clip.add", {{"media", media}}), "clip");
+	std::array<ObjectId, 2> groups{};
+	for (size_t i = 0; i < 2; ++i)
+	{
+		const Json group = run(client, "track.add", {{"type", "group"}});
+		groups.at(i) = idOf(group, "channel");
+		run(client, "channel.set", {{"channel", channels.at(i)}, {"input", groups.at(i)}});
+		const Json player = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}});
+		run(client, "channel.set", {{"channel", idOf(player, "channel")}, {"output", groups.at(i)}});
+		run(client, "audioEvent.add", {{"track", idOf(player, "track")}, {"clip", clip}, {"position", 100 * i}});
+	}
+	const auto arm = [&](size_t index, bool on)
+	{ run(client, "channel.set", {{"channel", channels.at(index)}, {"recordEnable", on}}); };
+	// The newest event of the track, from position on, has the ramp of the track's own group from there to its end,
+	// or up to silentFrom and silence after it.
+	const auto check = [&](size_t index, int64_t position, int64_t length, int64_t silentFrom = 1 << 20)
+	{
+		const std::vector<Json> events = eventsOn(client, tracks.at(index));
+		REQUIRE(!events.empty());
+		CHECK(events.back().at("position") == position);
+		CHECK(events.back().at("length") == length);
+		const std::string path = pathOf(client, events.back());
+		for (int c = 0; c < 2; ++c)
+		{
+			const std::vector<float> samples = channelOf(path, c);
+			REQUIRE(samples.size() == static_cast<size_t>(length));
+			for (int64_t f = 0; f < length; ++f)
+			{
+				const int64_t frame = position + f - (100 * static_cast<int64_t>(index));
+				const float expected = frame < 0 || position + f >= silentFrom ? 0.0f : ramp(frame, c);
+				if (samples[static_cast<size_t>(f)] != expected)
+					FAIL("track " << index << " channel " << c << " frame " << f << ": "
+								  << samples[static_cast<size_t>(f)] << " != " << expected);
+			}
+		}
+	};
+
+	SECTION("a track above the recording one is armed")
+	{
+		arm(0, false);
+		arm(1, true);
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 2400}});
+		arm(0, true);
+		run(client, "audio.render", {{"frames", 2400}});
+		REQUIRE(setup.stop().is_object());
+		CHECK(eventsOn(client, tracks[0]).empty()); // not armed when it started
+		check(1, 0, 4800);
+
+		// The next recording takes both, each its own.
+		run(client, "transport.locate", {{"position", 6000}});
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 1600}});
+		REQUIRE(setup.stop().is_object());
+		check(0, 6000, 1600);
+		check(1, 6000, 1600);
+	}
+	SECTION("a recording track is disarmed while another one goes on")
+	{
+		arm(1, true);
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 2400}});
+		arm(0, false);
+		run(client, "audio.render", {{"frames", 2400}});
+		REQUIRE(setup.stop().is_object());
+		check(0, 0, 4800);
+		check(1, 0, 4800);
+	}
+	SECTION("a track is armed after the stop, before the input still on its way has come in")
+	{
+		arm(0, false);
+		arm(1, true);
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 4800}});
+		run(client, "transport.stop");
+		run(client, "audio.render", {{"frames", 64}});
+		arm(0, true);
+		run(client, "audio.render", {{"frames", 640}});
+		REQUIRE(waitForRecording(client).is_object());
+		check(1, 0, 4800);
+	}
+	SECTION("every track is disarmed after the stop, before the input still on its way has come in")
+	{
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 4800}});
+		run(client, "transport.stop");
+		run(client, "audio.render", {{"frames", 64}});
+		arm(0, false);
+		run(client, "audio.render", {{"frames", 640}});
+		REQUIRE(waitForRecording(client).is_object());
+		check(0, 0, 4800);
+	}
+	SECTION("the group a track records is removed")
+	{
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 2400}});
+		Json group;
+		const Json project = run(client, "project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("id") == groups[0])
+				group = channel.at("track");
+		run(client, "track.remove", {{"track", group}});
+		run(client, "audio.render", {{"frames", 2400}});
+		REQUIRE(setup.stop().is_object());
+		check(0, 0, 4800, 2400);
 	}
 }
 

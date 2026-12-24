@@ -895,7 +895,8 @@ namespace gnubase::engine
 				meterPosition() != m_meterPosition || eqQuick() != m_eqQuick || deviceOutputs() != m_deviceOutputs ||
 				m_settings.value("audio.externalEffects") != m_externalEffects ||
 				m_settings.get(settings::g_editingTreatMutedAudioLikeDeleted) != m_treatMutedAudioLikeDeleted ||
-				constrainLatency() != m_constrainLatency || constrainThreshold() != m_constrainThreshold))
+				constrainLatency() != m_constrainLatency || constrainThreshold() != m_constrainThreshold ||
+				(m_recordSourcesHeld && !recordsAudio())))
 			rebuild();
 		updateRecorder();
 	}
@@ -947,7 +948,6 @@ namespace gnubase::engine
 			if (channel.type == TrackType::Midi || channel.type == TrackType::Instrument)
 				setup.midiLatencyCompensation[channel.id] = channel.latencyCompensation;
 		const std::vector<std::vector<int>> ports = devicePorts(snapshot.busses, m_inputPorts, m_outputPorts);
-		const std::vector<RecordSource> sources = recordSources(snapshot);
 		const int deviceChannels = m_device->format().inputChannels;
 		std::vector<RecordTrack> tracks;
 		bool crowded = false; // a track that records a channel or bus the graph's channels had no room for
@@ -958,9 +958,9 @@ namespace gnubase::engine
 			if (channel == snapshot.channels.end())
 				continue;
 			const int channels = channelCount(channel->format);
-			const auto source = std::find_if(sources.begin(), sources.end(),
+			const auto source = std::find_if(m_recordSources.begin(), m_recordSources.end(),
 				[&channel](const RecordSource& candidate) { return candidate.channel == channel->id; });
-			const bool missing = source == sources.end() || source->channels == 0;
+			const bool missing = source == m_recordSources.end();
 			if (channel->input >= 0 && missing)
 			{
 				// An input bus that cannot fit still records its device ports, without bus processing.
@@ -1008,7 +1008,29 @@ namespace gnubase::engine
 	std::vector<AudioEngine::RecordSource> AudioEngine::recordSources(const RenderSnapshot& snapshot) const
 	{
 		std::vector<RecordSource> sources;
-		int base = 0; // the graph channel the next source's first channel takes
+		std::bitset<g_graphChannels> taken; // the graph channels that a source has
+		const auto take = [&taken](const RecordSource& source)
+		{
+			for (int c = 0; c < source.channels; ++c)
+				taken.set(static_cast<size_t>(source.base + c));
+		};
+		if (recordsAudio())
+			for (RecordSource held : m_recordSources)
+			{
+				if (std::any_of(sources.begin(), sources.end(),
+						[&held](const RecordSource& previous) { return previous.source == held.source; }))
+					continue; // tracks that share it
+				held.channel = 0;
+				held.node = -1;
+				for (size_t b = 0; b < snapshot.busses.size(); ++b)
+					if (snapshot.busses[b].id == held.source)
+						held.node = static_cast<int>(b);
+				for (size_t c = 0; c < snapshot.channels.size(); ++c)
+					if (snapshot.channels[c].id == held.source)
+						held.node = static_cast<int>(snapshot.busses.size() + c);
+				take(held);
+				sources.push_back(held);
+			}
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
 		{
 			const RenderChannel& channel = snapshot.channels[i];
@@ -1024,19 +1046,22 @@ namespace gnubase::engine
 			{
 				// Input and output busses are recorded after their sections and faders.
 				source.node = channel.input >= 0 ? channel.input : channel.inputMix.index;
-				channels = channelCount(snapshot.busses[static_cast<size_t>(source.node)].format);
+				const RenderBus& bus = snapshot.busses[static_cast<size_t>(source.node)];
+				source.source = bus.id;
+				channels = channelCount(bus.format);
 			}
 			else
 			{
 				// The node of the channel it records, after its fader: its panner's output if that is wider.
 				const RenderChannel& played = snapshot.channels[static_cast<size_t>(channel.inputMix.index)];
 				source.node = static_cast<int>(snapshot.busses.size() + static_cast<size_t>(channel.inputMix.index));
+				source.source = played.id;
 				channels = channelCount(played.format);
 				if (const ChannelFormat panned = pannerOutput(played.panner); panned != ChannelFormat::None)
 					channels = std::max(channels, channelCount(panned));
 			}
 			const auto shared = std::find_if(sources.begin(), sources.end(),
-				[&source](const RecordSource& previous) { return previous.node == source.node; });
+				[&source](const RecordSource& previous) { return previous.source == source.source; });
 			if (shared != sources.end())
 			{
 				source.base = shared->base;
@@ -1044,11 +1069,23 @@ namespace gnubase::engine
 				sources.push_back(source);
 				continue;
 			}
+			// The first graph channels free in a row for all of its channels.
+			int base = 0;
+			for (int free = 0; free < channels && base + channels <= g_graphChannels;)
+				if (taken.test(static_cast<size_t>(base + free)))
+				{
+					base += free + 1;
+					free = 0;
+				}
+				else
+				{
+					++free;
+				}
 			if (channels == 0 || base + channels > g_graphChannels)
 				continue; // updateRecorder falls back to device input; other sources record nothing
 			source.base = base;
 			source.channels = channels;
-			base += channels;
+			take(source);
 			sources.push_back(source);
 		}
 		return sources;
@@ -1257,16 +1294,19 @@ namespace gnubase::engine
 		program->releases = releases();
 		// What the graph feeds the tracks that record a channel or an output bus, per graph channel of the recorder's
 		// chunks (updateRecorder reads the same list for the tracks' ports).
-		for (const RecordSource& source : recordSources(snapshot))
-			if (source.base == static_cast<int>(program->recordSources.size()))
-				for (int c = 0; c < source.channels; ++c)
-				{
-					const size_t slot = program->recordSources.size();
-					program->recordInputs.set(slot, source.deviceInput);
-					program->recordSources.push_back({source.node, c});
-					program->recordLatencies[slot] =
-						m_adjustRecordLatency && source.node >= 0 ? program->graph.pathLatency(source.node) : 0;
-				}
+		m_recordSourcesHeld = recordsAudio();
+		m_recordSources = recordSources(snapshot);
+		for (const RecordSource& source : m_recordSources)
+			for (int c = 0; c < source.channels; ++c)
+			{
+				const auto slot = static_cast<size_t>(source.base + c);
+				if (program->recordSources.size() <= slot)
+					program->recordSources.resize(slot + 1);
+				program->recordInputs.set(slot, source.deviceInput);
+				program->recordSources[slot] = {source.node, c};
+				program->recordLatencies[slot] =
+					m_adjustRecordLatency && source.node >= 0 ? program->graph.pathLatency(source.node) : 0;
+			}
 		if (m_adjustRecordLatency)
 			for (const RenderChannel& channel : snapshot.channels)
 				if (channel.type == TrackType::Audio && channel.input >= 0)
@@ -3175,7 +3215,7 @@ namespace gnubase::engine
 		for (size_t s = 0; s < program.recordSources.size(); ++s)
 		{
 			const GraphFeed& feed = program.recordSources[s];
-			m_recordGraph[s] = feed.channel < program.graph.outputChannels(feed.node)
+			m_recordGraph[s] = feed.node >= 0 && feed.channel < program.graph.outputChannels(feed.node)
 				? program.graph.audio(feed.node)[feed.channel]
 				: nullptr;
 		}

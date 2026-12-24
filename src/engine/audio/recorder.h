@@ -272,6 +272,10 @@ namespace gnubase::engine
 		// Command thread, before the next recording: where the tracks' peaks go while their files grow.
 		void setPeakCache(peaks::PeakCache* peaks) { m_peaks = peaks; }
 
+		// Whether an audio recording is open for the audio thread: from its first block to the last one of the input
+		// that was still on its way when the transport stopped recording.
+		bool sending() const { return m_sending.load(std::memory_order_acquire); }
+
 		// Input frames lost because the disk thread fell behind.
 		uint64_t dropped() const { return m_dropped.load(std::memory_order_relaxed); }
 		// MIDI input events lost because the disk thread fell behind: a block found no free MIDI chunk.
@@ -435,7 +439,7 @@ namespace gnubase::engine
 
 		// Audio thread.
 		// The disk thread waits for the end: the last chunk sent was recorded, or punched out with the recording open.
-		bool m_sending = false;
+		std::atomic<bool> m_sending{false}; // the command thread reads it (sending)
 		bool m_midiSending = false; // the same for MIDI
 		// Where the recorded MIDI run that was handed over last goes on, or -1 or g_punchedOut after one that wasn't
 		// recorded.

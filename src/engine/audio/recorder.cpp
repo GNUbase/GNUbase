@@ -505,7 +505,9 @@ namespace gnubase::engine
 			static_cast<size_t>(m_channels));
 		processMidi(block, played, sequencers, allInputs,
 			midiLatency); // first: a MIDI recording ends before the audio one it goes with
-		if (!m_armed.load(std::memory_order_acquire))
+		// Disarmed after the transport stopped recording, the input still on its way goes into the take all the same.
+		if (!m_armed.load(std::memory_order_acquire) &&
+			(!m_sending || played.recorderAt(static_cast<int64_t>(block.position)) != -1))
 		{
 			// Disarmed while recording: the disk thread ends the recording on a chunk that isn't recorded.
 			if (m_sending && send(block, 0, 0, -1))
@@ -569,11 +571,10 @@ namespace gnubase::engine
 		const size_t mask = m_graphStride - 1;
 		for (size_t c = 0; c < channels; ++c)
 		{
-			if (audio[c] == nullptr)
-				continue;
+			// A source that is gone feeds silence, not what the ring held last.
 			float* ring = m_graph.data() + ((first + c) * m_graphStride);
 			for (uint32_t i = 0; i < frames; ++i)
-				ring[(position + i) & mask] = audio[c][i];
+				ring[(position + i) & mask] = audio[c] != nullptr ? audio[c][i] : 0.0f;
 		}
 	}
 
