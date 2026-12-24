@@ -1,7 +1,7 @@
 # Plugin slots
 
-Each channel with audio and each top-level output bus has up to 16 plugin slots (#282, #2911). The `plugin.*` commands change them in the document; the
-audio engine makes and runs their plugins from the render snapshot.
+Each channel with audio and each top-level output bus has up to 16 plugin slots (#282, #2911). The `plugin.*` commands
+change them in the document; the audio engine makes and runs their plugins from the render snapshot.
 
 ## Plugins in the engine
 
@@ -476,7 +476,6 @@ no line, and the drop does nothing.
   side-chain source; `plugin.copy`; a split that a move turns off; and that a new order is what plays.
 - `tests/inserts_ui_tests.cpp` and `tests/inspector_tests.cpp`: the rack on an output bus's strip, and dragging inserts:
   the drop line, reordering, moving to another channel and a bus, copying with Alt, refused drops, undo.
-
 - `tests/dawproject_tests.cpp`: a built-in device and plugins of every DAWproject format become slots from `project.xml`
   alone, with their states as `State` files that come back byte for byte after a save and load, also from a file without
   GNUbase's entry; the state of the state blob test plugin saved in this process and through a host process in every
