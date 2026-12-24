@@ -364,6 +364,17 @@ audio taps and the control buffer are prepared even before automation is enabled
 graph immediately. A replacement tap chases only send controls, including while stopped and on flat curves; an unchanged
 instrument keeps its program and MIDI controllers.
 
+## Missing Ports
+
+A project whose busses name ports that the audio device doesn't have is silent on them (pp. 41, 132,
+[busses.md](busses.md)). When a project opens or is created, or another audio device opens, and `audio.ports` lists
+missing ports, the Missing Ports dialog opens (`resources/ui/missing-ports.rml`, #2918, `AppUi::showMissingPorts`): a
+row per missing port with its direction, its name and the busses and cue mixes that use it, and a list of the device's
+visible ports of that direction. OK sends `bus.remapPorts` with the ports chosen, one undo step per direction; those
+left at Keep as Missing keep their names, and Cancel keeps all of them. It opens once per project and device, not after
+bus edits. It doesn't open while the device has no port to offer or a fallback stands in for a lost or failed device,
+whose ports may come back; over the start screen it waits until that is closed with the open project kept.
+
 ## Not yet
 
 Automating destination switches on output busses (p. 493), bulk direct routing of output busses (their destinations
@@ -436,6 +447,10 @@ release and belong to milestone M19.
 - `tests/inspector_tests.cpp`: audio sends, child destination labels and feedback exclusion, On and pre/post edits with
   undo, the configured default send level, delayed level gestures with no project reads, selected-track effect creation
   and the section unavailable on MIDI tracks.
+- `tests/missingports_ui_tests.cpp`: a project with a studio's port names opens Missing Ports, re-routing plays on the
+  chosen output with an undo step per direction, Cancel keeps the names and only another project or device asks again,
+  no dialog for ports the device has or busses without names, none under the start screen or while the device is lost,
+  and its text from the string table.
 - One channel of an input bus: `tests/monitoring_tests.cpp` (heard through the graph and directly, undone, saved,
   refused where it doesn't apply, bus presets and removal, `track.add` and Q-Link), `tests/recording_tests.cpp` (the
   file, from the device's port and after the bus's sections) and the lists in `tests/inspector_tests.cpp`,

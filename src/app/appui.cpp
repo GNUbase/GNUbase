@@ -4,6 +4,7 @@
 #include "app/uitools.h"
 #include "platform/files.h"
 #include "platform/log.h"
+#include "platform/text.h"
 #include "ui/automationpanel.h"
 #include "ui/chordpads.h"
 #include "ui/displays.h"
@@ -775,6 +776,7 @@ namespace gnubase::app
 				  m_projectDialogs.clear();
 				  ++m_resets;
 				  showMissingFiles();
+				  showMissingPorts();
 			  })),
 		  m_pluginFailedEvent(
 			  m_binding.on("plugin.failed", [this](const engine::Event& event) { showPluginFailed(event.data); })),
@@ -784,10 +786,23 @@ namespace gnubase::app
 			  "plugin.reloadFailed", [this](const engine::Event& event) { pluginReloaded(event.data, false); })),
 		  m_audioFallbackEvent(m_binding.on("audio.fallback", [this](const engine::Event& event)
 			  { showAudioFallback(event.data.at("failed"), event.data.at("device")); })),
+		  m_audioChangedEvent(
+			  m_binding.on("audio.changed", [this](const engine::Event& event) { followAudioDevice(event.data); })),
 		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui")
 	{
 		m_strings.setPseudoLocalized(pseudoLocalized);
 		m_files.setProjectSetupOpener([this](ui::Window& window) { openProjectSetup(window); });
+		m_files.onStartScreenLeft(
+			[this]
+			{
+				// Once the start screen is gone.
+				m_shell.post(
+					[this]
+					{
+						if (m_askPortsLater)
+							showMissingPorts();
+					});
+			});
 		ui::registerLocalization(m_rmlui, m_strings);
 		ui::registerWidgets(m_rmlui, m_strings, &m_keys);
 		m_rmlui.loadCursors(resources / "cursors");
@@ -809,7 +824,10 @@ namespace gnubase::app
 		m_binding.send("audio.get", engine::Json::object(),
 			[this](const engine::Result& result)
 			{
-				if (result.ok() && result.value.at("failed").is_object())
+				if (!result.ok())
+					return;
+				followAudioDevice(result.value);
+				if (result.value.at("failed").is_object())
 					showAudioFallback(result.value.at("failed"), result.value.at("device"));
 			});
 	}
@@ -4584,6 +4602,46 @@ namespace gnubase::app
 				if (result.ok() && !result.value.at("missingMedia").empty())
 					openMissingFiles(m_main);
 			});
+	}
+
+	void AppUi::showMissingPorts()
+	{
+		Rml::Context& context = m_main.context();
+		m_askPortsLater = false;
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			m_askPortsLater =
+				m_askPortsLater || text::endsWith(context.GetDocument(i)->GetSourceURL(), "start-screen.rml");
+		if (m_askPortsLater || m_audioStandsIn)
+			return;
+		m_binding.send("audio.ports", engine::Json::object(),
+			[this](const engine::Result& result)
+			{
+				if (!result.ok())
+					return;
+				const engine::Json& missing = result.value.at("missing");
+				if (std::none_of(missing.begin(), missing.end(), [&result](const engine::Json& port)
+						{ return !result.value.at(port.at("direction") == "input" ? "inputs" : "outputs").empty(); }))
+					return;
+				// It lists the open project's busses: it closes with it.
+				m_projectDialogs.push_back(openOnce(m_main, "missing-ports.rml", m_missingPorts).GetObserverPtr());
+			});
+	}
+
+	void AppUi::followAudioDevice(const engine::Json& status)
+	{
+		m_audioStandsIn = status.at("lost").is_object() || status.at("failed").is_object();
+		std::string device;
+		if (const engine::Json& now = status.at("device"); now.is_object())
+			device =
+				engine::Json{now.at("backend"), now.at("id"), now.at("inputChannels"), now.at("outputChannels")}.dump();
+		const bool changed = m_audioDevice.has_value() && *m_audioDevice != device;
+		m_audioDevice = device;
+		if (!changed)
+			return;
+		if (auto* open = dynamic_cast<Rml::ElementDocument*>(m_missingPorts.get());
+			open != nullptr && open->GetParentNode() != nullptr)
+			open->Close(); // it lists the ports of the device before
+		showMissingPorts();
 	}
 
 	void AppUi::chooseMissingPath(uint64_t media, const std::string& name)

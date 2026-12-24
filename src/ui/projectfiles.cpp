@@ -975,6 +975,10 @@ namespace gnubase::ui
 							localizedRml(m_strings, "files.deleteProjectNamed", {{"file", file}}), "project.deleteFile",
 							{{"file", file}});
 				}
+				else if (result == "cancel" && !m_quitting && m_startScreenLeft)
+				{
+					m_startScreenLeft();
+				}
 			});
 	}
 

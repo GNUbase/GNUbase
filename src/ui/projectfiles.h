@@ -95,6 +95,8 @@ namespace gnubase::ui
 		// Opens the Project Setup dialog after creating a new project when the user setting
 		// project.runSetupOnCreateNewProject is on (AppUi's openProjectSetup).
 		void setProjectSetupOpener(std::function<void(Window&)> open) { m_openProjectSetup = std::move(open); }
+		// Calls the listener when the start screen is closed without choosing anything, which leaves the open project.
+		void onStartScreenLeft(std::function<void()> listener) { m_startScreenLeft = std::move(listener); }
 
 	private:
 		using Closed = std::function<void(Rml::ElementDocument& dialog, const std::string& result)>;
@@ -307,7 +309,8 @@ namespace gnubase::ui
 		Closed m_closed;
 		std::deque<WaitingDialog> m_waitingDialogs; // the dialogs that wait for it, oldest first
 		uint64_t m_questions = 0; // how often unlessUnsaved asked the engine, so that a question knows a newer one came
-		bool m_quitting = false;  // a quit request waits for the engine to say whether to ask
+		std::function<void()> m_startScreenLeft;
+		bool m_quitting = false;                       // a quit request waits for the engine to say whether to ask
 		bool m_signalQuitting = false;                 // a signal's auto save is on its way, and GNUbase quits after it
 		Rml::ObserverPtr<Rml::Element> m_quitQuestion; // and then for the question, while it is m_dialog
 		WindowId m_quitQuestionWindow = 0;             // the window it opens in
