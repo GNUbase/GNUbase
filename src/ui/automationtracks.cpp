@@ -1536,8 +1536,8 @@ namespace gnubase::ui
 				{"parameters", {{isBus(lane.track) ? "bus" : "track", lane.track}, {"target", lane.target}}}};
 			m_binding.send("history.transaction",
 				{{"description", description}, {"merge", merge}, {"commands", Json::array({add})}},
-				[this, refused, description, merge, commands, alive = std::weak_ptr<bool>(m_alive)](
-					const engine::Result& result)
+				[this, refused = refused, description = description, merge = merge, commands = std::move(commands),
+					alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 				{
 					if (alive.expired() || refused(result))
 						return;
