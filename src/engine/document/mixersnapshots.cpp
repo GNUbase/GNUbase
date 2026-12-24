@@ -9,9 +9,12 @@
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "engine/processors/builtin.h"
 
 #include <algorithm>
 #include <cstddef>
+#include <cstdint>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -34,7 +37,7 @@ namespace gnubase::engine
 		}
 
 		// The settings of the busses and of the channels with audio, and the VCA faders; MIDI channels have none.
-		std::vector<SnapshotChannel> capture(const Project& project)
+		std::vector<SnapshotChannel> capture(const Project& project, const plugins::SlotInstances::LiveStates& states)
 		{
 			std::vector<SnapshotChannel> channels;
 			for (const Bus& bus : project.busses)
@@ -63,7 +66,7 @@ namespace gnubase::engine
 					saved.sections = channel.sections;
 					saved.sends = channel.sends;
 					for (const ObjectId slot : channel.slots)
-						saved.slots.push_back(project.slots.at(slot));
+						saved.slots.push_back(liveSlot(project, states, slot));
 					saved.preFaderSlots = channel.preFaderSlots;
 				}
 				channels.push_back(std::move(saved));
@@ -105,7 +108,8 @@ namespace gnubase::engine
 			}
 		}
 
-		// Whether the channel's inserts are the saved ones, apart from their ids.
+		// Whether the channel's inserts are the saved ones, apart from their ids and from what their hosted plugins
+		// hold, if the snapshot has it (restorePlugins).
 		bool sameInserts(const Project& project, const Channel& channel, const std::vector<Slot>& saved)
 		{
 			if (channel.slots.size() != saved.size())
@@ -116,10 +120,37 @@ namespace gnubase::engine
 				Slot slot = saved[i];
 				slot.id = current.id;
 				slot.channel = current.channel;
+				if (slot.state && processors::findBuiltinPlugin(slot.plugin) == nullptr)
+				{
+					slot.state = current.state;
+					slot.parameters = current.parameters;
+				}
 				if (!(slot == current))
 					return false;
 			}
 			return true;
+		}
+
+		// Gives the hosted plugins of inserts that are the saved ones the settings saved, unless they have them. The
+		// slots stay, with their automation: a plugin's state often differs only by what automation played last.
+		void restorePlugins(const ProjectModel& model, Project& project, const Channel& channel,
+			const std::vector<Slot>& saved, const plugins::SlotInstances::LiveStates& states, CommandContext& context)
+		{
+			for (size_t i = 0; i < saved.size(); ++i)
+			{
+				Slot& slot = project.slots.at(channel.slots[i]);
+				if (!saved[i].state || processors::findBuiltinPlugin(slot.plugin) != nullptr)
+					continue;
+				const Slot now = liveSlot(project, states, slot.id);
+				if (now.state && *now.state == *saved[i].state && now.parameters == saved[i].parameters)
+					continue;
+				// A copy, as the plugin may have been made with this very state and changed itself since: only another
+				// one makes it again (SlotInstances::update).
+				slot.state = std::make_shared<const std::vector<uint8_t>>(*saved[i].state);
+				slot.parameters = saved[i].parameters;
+				project.pluginParameters.erase(slot.id); // the new plugin reports its own
+				context.emit("plugin.changed", {{"slot", model.describeSlot(project, slot.id)}});
+			}
 		}
 
 		void recallBus(Project& project, Bus& bus, const SnapshotChannel& saved, const RecallSettings& what,
@@ -138,8 +169,8 @@ namespace gnubase::engine
 		// Inserts that are as saved stay, so that their plugins keep their automation. The sends' destinations are
 		// checked once every recalled channel has its saved sends (keepSendableDestinations). Returns whether the
 		// inserts were replaced.
-		bool recallChannel(Project& project, ObjectId id, const SnapshotChannel& saved, const RecallSettings& what,
-			CommandContext& context)
+		bool recallChannel(const ProjectModel& model, Project& project, ObjectId id, const SnapshotChannel& saved,
+			const RecallSettings& what, const plugins::SlotInstances::LiveStates& states, CommandContext& context)
 		{
 			Channel& channel = project.channels.at(id);
 			if (what.volume)
@@ -166,7 +197,10 @@ namespace gnubase::engine
 			if (saved.preFaderSlots != channel.preFaderSlots)
 				channel.preFaderSlots = saved.preFaderSlots;
 			if (sameInserts(project, channel, saved.slots))
+			{
+				restorePlugins(model, project, channel, saved.slots, states, context);
 				return false;
+			}
 			replaceSlots(project, context, id, saved.slots);
 			return true;
 		}
@@ -305,7 +339,7 @@ namespace gnubase::engine
 					{"additionalProperties", false}},
 				snapshotSchema, false},
 			"Save Mixer Snapshot",
-			[](Project& project, CommandContext& context)
+			[&model](Project& project, CommandContext& context)
 			{
 				require(project.mixerSnapshots.size() < g_maxMixerSnapshots,
 					"there are " + std::to_string(g_maxMixerSnapshots) +
@@ -316,7 +350,7 @@ namespace gnubase::engine
 					parameters.value("name", "Snapshot " + std::to_string(project.mixerSnapshots.size() + 1));
 				require(!snapshot.name.empty(), "a snapshot needs a name");
 				snapshot.notes = parameters.value("notes", std::string());
-				snapshot.channels = capture(project);
+				snapshot.channels = capture(project, model.liveStates());
 				project.mixerSnapshots.push_back(std::move(snapshot));
 				return announce(project, project.mixerSnapshots.size() - 1, context);
 			});
@@ -330,10 +364,10 @@ namespace gnubase::engine
 					"as modified.",
 				numberOnly, snapshotSchema, false},
 			"Update Mixer Snapshot",
-			[](Project& project, CommandContext& context)
+			[&model](Project& project, CommandContext& context)
 			{
 				const size_t index = snapshotIndex(project, context.parameters());
-				std::vector<SnapshotChannel> channels = capture(project);
+				std::vector<SnapshotChannel> channels = capture(project, model.liveStates());
 				// The snapshot the settings already have changes nothing (#1258).
 				if (channels == project.mixerSnapshots[index].channels)
 				{
@@ -382,11 +416,13 @@ namespace gnubase::engine
 					"modules), sends, pan and volume, all true by default; channels (ids of channels and busses), "
 					"when given, recalls only those (Selected Channels only). Channels and busses added after the save "
 					"stay as they are, those removed since are left out. Inserts that are as saved stay, with the "
-					"automation of their plugins; the others are replaced by copies of the saved ones, whose plugins' "
+					"automation of their plugins, and so do those where only hosted plugins' settings differ, which "
+					"get the saved ones; the others are replaced by copies of the saved ones, whose plugins' "
 					"automation goes. A send keeps its destination only if the channel may still send there. Emits "
 					"channel.changed, bus.volume.changed, bus.sections.changed, automationLane.removed, "
 					"plugin.removed, "
-					"plugin.added and mixer.snapshotRecalled with the snapshot, its name, the recalled channels and "
+					"plugin.added, plugin.changed and mixer.snapshotRecalled with the snapshot, its name, the recalled "
+					"channels and "
 					"busses and those of them that had automation data. Returns the channels and busses recalled, and "
 					"of them the ones that contain automation data (automation): snapshots don't save automation, so a "
 					"recall to one of them warns (pp. 452-454).",
@@ -418,6 +454,13 @@ namespace gnubase::engine
 				// Read before the recall changes any of it; mixer.snapshotAutomation answers the same without
 				// recalling.
 				Json automation = automationOf(project, snapshot, only);
+				std::vector<ObjectId> slots;
+				if (what.inserts)
+					for (const SnapshotChannel& saved : snapshot.channels)
+						if (const auto channel = project.channels.find(saved.id);
+							channel != project.channels.end() && (!only || only->count(saved.id) != 0))
+							slots.insert(slots.end(), channel->second.slots.begin(), channel->second.slots.end());
+				const plugins::SlotInstances::LiveStates states = model.liveStates(slots);
 				Json recalled = Json::array();
 				std::vector<std::pair<Channel, bool>> changed; // each recalled channel before, and if its inserts went
 				for (const SnapshotChannel& saved : snapshot.channels)
@@ -434,7 +477,7 @@ namespace gnubase::engine
 					else if (const auto channel = project.channels.find(saved.id); channel != project.channels.end())
 					{
 						Channel before = channel->second;
-						const bool replaced = recallChannel(project, saved.id, saved, what, context);
+						const bool replaced = recallChannel(model, project, saved.id, saved, what, states, context);
 						changed.emplace_back(std::move(before), replaced);
 						recalled.push_back(saved.id);
 					}

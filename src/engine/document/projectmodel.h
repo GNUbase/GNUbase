@@ -532,6 +532,12 @@ namespace gnubase::engine
 		// A slot of the project as the plugin.* commands and their plugin.changed events describe it, with its index
 		// and status; null for no such slot. Only on the command thread.
 		Json describeSlot(const Project& project, ObjectId slot) const;
+		// What the hosted plugins of these slots, a hosted instrument's as its channel's id, or of all hold now, for
+		// what stores or copies them (LiveState::store). Waits for them, but not for good: one that doesn't answer has
+		// what it saved last, if anything, and is among outdated (asSaved). project: the one that has their automation
+		// lanes, if not the project now. Only on the command thread.
+		plugins::SlotInstances::LiveStates liveStates(const std::optional<std::vector<ObjectId>>& slots = std::nullopt,
+			std::vector<ObjectId>* outdated = nullptr, const Project* project = nullptr) const;
 		// Announces what changed from before to after with the events that redoing it would send, for an edit that
 		// changes much at once, such as track.import.
 		void announceChange(const Project& before, const Project& after, CommandContext& context) const;
@@ -550,11 +556,20 @@ namespace gnubase::engine
 	private:
 		// Makes a copy of the project what asSaved returns.
 		void useSaved(Project& project, std::vector<ObjectId>* outdated = nullptr) const;
-		// What the hosted plugins of these slots, or of all, hold now. Waits for them, but not for good: one that
-		// doesn't answer has what it saved last, if anything, and is among outdated (asSaved).
-		plugins::SlotInstances::LiveStates liveStates(const std::optional<std::vector<ObjectId>>& slots = std::nullopt,
-			std::vector<ObjectId>* outdated = nullptr) const;
-
+		// The two halves of liveStates, for a job that collects them later: starts saving, and waits and collects.
+		// automated: the static values of the parameters that automation lanes play, by slot; none: the project's now.
+		using StaticValues = std::map<ObjectId, std::map<uint32_t, double>>;
+		plugins::SlotInstances::PendingStates saveLiveStates(const std::optional<std::vector<ObjectId>>& slots) const;
+		plugins::SlotInstances::LiveStates collectLiveStates(const plugins::SlotInstances::PendingStates& pending,
+			std::optional<StaticValues> automated = std::nullopt, std::vector<ObjectId>* outdated = nullptr) const;
+		// After an edit that changed the project from before: keeps what the hosted plugins hold that it stops, as
+		// their slot went, their track was frozen or their channel got another format, in before, for undo, and in the
+		// project, for the plugins that are made anew (#3038).
+		void keepStoppedPlugins(Project& before, CommandContext& context);
+		// The same for a step that undo or redo applies: a plugin that goes with it comes back as it is now.
+		void applyStep(HistoryStep& step, Direction direction, CommandContext& context);
+		// Announces a slot, or a hosted instrument's channel, whose set values its plugin's state took over.
+		void announceStored(ObjectId id, CommandContext& context) const;
 		// Registers a query, or a command that changes the project. Such a command runs on the project, and if it
 		// fails the project is restored from a copy, so a failed command changes nothing. If it succeeds, what it
 		// changed becomes an undo step, named after the command (see g_actions in the .cpp) or, for a

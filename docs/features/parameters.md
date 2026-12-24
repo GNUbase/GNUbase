@@ -59,12 +59,12 @@ then its defaults.
   block size the plugin was active for last. A built-in effect gets its values from its automation lanes' static values,
   which only a block sends, so it gets them all right before its state is saved. A parameter the user changes in such a
   plugin's own editor reaches the document the same way (`HostParams::requestParamFlush`), without writing automation.
-- **Hung or failed plugins.** A slot whose plugin has failed (`PluginSlot::failed()`, e.g. a crashed or hung host)
 - **Undo of a hosted plugin's values** (#3029). Undoing a `parameter.set` gives the plugin the value the parameter had
   before: one set, or the plugin's own, such as a preset's or a knob's in its editor. The document keeps the latter as a
   value set (`applyReported` in `history.cpp`), as the plugin wouldn't get its own report back otherwise. Undo and redo
   change only the parameters the step changed; what the plugin changed itself of others stays, in the document and in
   the plugin.
+- **Hung or failed plugins.** A slot whose plugin has failed (`PluginSlot::failed()`, e.g. a crashed or hung host)
   isn't asked for value or text conversion, so its parameters use the generic texts. When a plugin in a host process
   gets no answer to one conversion query, the rest of that command's parameters of that plugin use the generic texts
   too, without asking the plugin again, so a hung host stalls `parameter.list`, `parameter.get`,

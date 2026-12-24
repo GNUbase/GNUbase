@@ -267,11 +267,11 @@ namespace gnubase::engine::plugins
 		std::vector<uint32_t> m_parameterIds;
 		std::vector<double> m_defaults;
 		std::vector<std::optional<double>> m_set; // command thread: what was set last
+		std::vector<bool> m_own;                  // the same: the plugin changed it itself since
 		std::unique_ptr<std::atomic<double>[]> m_targets;
 		std::unique_ptr<std::atomic<bool>[]> m_changed;
 		std::atomic<uint64_t> m_changes{0};    // counts setParameters calls that changed a value
 		uint64_t m_seenChanges = 0;            // audio thread
-		std::vector<bool> m_own;                  // the same: the plugin changed it itself since
 		std::atomic<bool> m_delivering{false}; // the audio thread took values that the plugin's block doesn't have yet
 		std::set<uint32_t> m_flushed;          // main thread: the parameters flushed since the last block
 		std::atomic<bool> m_processed{false};  // a block ran since the last flush, so m_flushed is over

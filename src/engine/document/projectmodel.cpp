@@ -6286,12 +6286,24 @@ namespace gnubase::engine
 		}
 	}
 
-	plugins::SlotInstances::LiveStates ProjectModel::liveStates(
-		const std::optional<std::vector<ObjectId>>& slots, std::vector<ObjectId>* outdated) const
+	plugins::SlotInstances::PendingStates ProjectModel::saveLiveStates(
+		const std::optional<std::vector<ObjectId>>& slots) const
 	{
-		if (!m_slotPresets.saveStates)
-			return {};
-		const plugins::SlotInstances::PendingStates pending = m_slotPresets.saveStates(slots);
+		return m_slotPresets.saveStates ? m_slotPresets.saveStates(slots) : plugins::SlotInstances::PendingStates{};
+	}
+
+	plugins::SlotInstances::LiveStates ProjectModel::liveStates(const std::optional<std::vector<ObjectId>>& slots,
+		std::vector<ObjectId>* outdated, const Project* project) const
+	{
+		return collectLiveStates(
+			saveLiveStates(slots), automatedStaticValues(project != nullptr ? *project : m_project), outdated);
+	}
+
+	plugins::SlotInstances::LiveStates ProjectModel::collectLiveStates(
+		const plugins::SlotInstances::PendingStates& pending, std::optional<StaticValues> automated,
+		std::vector<ObjectId>* outdated) const
+	{
+		StaticValues values = automated ? std::move(*automated) : automatedStaticValues(m_project);
 		pending.wait();
 		std::vector<ObjectId> late;
 		plugins::SlotInstances::LiveStates states = pending.get(&late);
@@ -6299,10 +6311,205 @@ namespace gnubase::engine
 			logging::warning("{} plugins didn't tell their state in time; what they saved last is used", late.size());
 		if (outdated != nullptr)
 			*outdated = std::move(late);
-		std::map<ObjectId, std::map<uint32_t, double>> automated = automatedStaticValues(m_project);
 		for (auto& [id, live] : states)
-			live.automated = std::move(automated[id]);
+			live.automated = std::move(values[id]);
 		return states;
+	}
+
+	namespace
+	{
+		// How the engine makes the plugin of a slot, or of a hosted instrument by its channel's id: another way, or
+		// none any more, and it makes a new plugin (SlotInstances::update).
+		struct PluginInstance
+		{
+			std::string plugin;
+			int channels = 0;
+			std::shared_ptr<const std::vector<uint8_t>> state;
+		};
+
+		// The format a channel's post-fader slots run in: its panner's output, which depends on what the channel plays
+		// into first (compile).
+		ChannelFormat postFaderFormat(const Project& project, const Channel& channel)
+		{
+			ObjectId output = channel.output;
+			for (size_t slot = 1; output == 0 && slot < g_maxDirectRoutes; ++slot)
+				if (((channel.directRouting.actives >> slot) & 1) != 0)
+					output = channel.directRouting.destinations[slot - 1];
+			ChannelFormat width = ChannelFormat::None;
+			if (const auto bus = std::find_if(project.busses.begin(), project.busses.end(),
+					[output](const Bus& each) { return each.id == output; });
+				bus != project.busses.end())
+				width = bus->format;
+			else if (const auto played = project.channels.find(routedObject(project, output));
+				played != project.channels.end())
+				width = played->second.format;
+			const ChannelFormat panned =
+				width == ChannelFormat::None ? ChannelFormat::None : pannerOutput(pannerFor(channel.format, width));
+			return panned == ChannelFormat::None ? channel.format : panned;
+		}
+
+		// The hosted plugins that run for a project, without the built-in ones, whose parameters are all they have.
+		// As compile and AudioEngine::attachSlots pick them.
+		std::map<ObjectId, PluginInstance> pluginInstances(const Project& project)
+		{
+			std::map<ObjectId, PluginInstance> instances;
+			for (const auto& [id, track] : project.trackById)
+			{
+				const auto found = project.channels.find(track.channel);
+				if (found == project.channels.end())
+					continue;
+				const Channel& channel = found->second;
+				if (channel.instrumentActive && !track.frozen &&
+					hostedInstrumentChannel(project, channel.id) != nullptr)
+					instances[channel.id] = {channel.instrument, channelCount(channel.format), channel.instrumentState};
+				for (size_t i = 0; i < channel.slots.size(); ++i)
+				{
+					const Slot& slot = project.slots.at(channel.slots[i]);
+					const bool preFader = i < channel.preFaderSlots;
+					if (processors::findBuiltinPlugin(slot.plugin) != nullptr ||
+						(track.frozen && track.frozen->inserts && preFader))
+						continue;
+					ChannelFormat format = preFader ? channel.format : postFaderFormat(project, channel);
+					if (format == ChannelFormat::Mono && slot.splitLeft != 0 && slot.splitRight != 0)
+						format = ChannelFormat::Stereo;
+					instances[slot.id] = {slot.plugin, channelCount(format), slot.state};
+				}
+			}
+			return instances;
+		}
+
+		// The plugins that stop between the two, also those that come back as new ones.
+		std::vector<ObjectId> stoppedPlugins(
+			const std::map<ObjectId, PluginInstance>& before, const std::map<ObjectId, PluginInstance>& after)
+		{
+			std::vector<ObjectId> stopped;
+			for (const auto& [id, was] : before)
+				if (const auto now = after.find(id); now == after.end() ||
+					std::tie(now->second.plugin, now->second.channels, now->second.state) !=
+						std::tie(was.plugin, was.channels, was.state))
+					stopped.push_back(id);
+			return stopped;
+		}
+
+		// Gives a slot, or the channel of a hosted instrument, its plugin's state (LiveState::store). Returns whether
+		// that changed the values set.
+		bool storeLive(Project& project, ObjectId id, const plugins::SlotInstances::LiveState& live)
+		{
+			const auto store = [&live](const std::string& plugin, plugins::SlotInstances::LiveState::State& state,
+								   std::map<uint32_t, double>& parameters)
+			{
+				const std::map<uint32_t, double> before = parameters;
+				live.store(plugin, state, parameters);
+				return parameters != before;
+			};
+			if (const auto slot = project.slots.find(id); slot != project.slots.end())
+				return store(slot->second.plugin, slot->second.state, slot->second.parameters);
+			if (const auto channel = project.channels.find(id); channel != project.channels.end())
+				return store(
+					channel->second.instrument, channel->second.instrumentState, channel->second.instrumentParameters);
+			return false;
+		}
+	}
+
+	void ProjectModel::announceStored(ObjectId id, CommandContext& context) const
+	{
+		if (m_project.slots.count(id) != 0)
+			context.emit("plugin.changed", {{"slot", describeSlot(m_project, id)}});
+		else
+			context.emit("channel.changed", {{"channel", toJson(m_project.channels.at(id))}});
+	}
+
+	void ProjectModel::keepStoppedPlugins(Project& before, CommandContext& context)
+	{
+		const auto states = [](const Project& project, ObjectId id)
+		{
+			const auto slot = project.slots.find(id);
+			const auto channel = project.channels.find(id);
+			if (slot != project.slots.end())
+				return slot->second.state;
+			return channel != project.channels.end() ? channel->second.instrumentState : nullptr;
+		};
+		std::vector<ObjectId> stopped = stoppedPlugins(pluginInstances(before), pluginInstances(m_project));
+		if (m_liveSettings) // which has them already
+			stopped.erase(std::remove(stopped.begin(), stopped.end(), m_liveSettings->first), stopped.end());
+		if (stopped.empty())
+			return;
+		for (const auto& [id, live] : liveStates(stopped, nullptr, &before))
+		{
+			// One that comes back, such as a frozen track's, unless the edit gave it another state.
+			const bool kept = states(before, id) == states(m_project, id);
+			storeLive(before, id, live);
+			if (kept && storeLive(m_project, id, live))
+				announceStored(id, context);
+		}
+	}
+
+	void ProjectModel::applyStep(HistoryStep& step, Direction direction, CommandContext& context)
+	{
+		const std::map<ObjectId, PluginInstance> before = pluginInstances(m_project);
+		StaticValues automated = automatedStaticValues(m_project);
+		// What the step can take away.
+		std::map<ObjectId, Slot> slots;
+		std::map<ObjectId, Channel> channels;
+		for (const ObjectChange<Slot>& change : step.change.slots)
+			if (const auto slot = m_project.slots.find(change.id); slot != m_project.slots.end())
+				slots.insert(*slot);
+		for (const ObjectChange<Channel>& change : step.change.channels)
+			if (before.count(change.id) != 0)
+				channels.insert(*m_project.channels.find(change.id));
+
+		apply(m_project, step.change, direction);
+		std::vector<ObjectId> stopped = stoppedPlugins(before, pluginInstances(m_project));
+		// Settings that the step replaces are the step's own: redo gives the ones it stored (#2986).
+		stopped.erase(std::remove_if(stopped.begin(), stopped.end(),
+						  [this, &before](ObjectId id)
+						  {
+							  const auto slot = m_project.slots.find(id);
+							  const auto channel = m_project.channels.find(id);
+							  const PluginInstance& was = before.at(id);
+							  if (slot != m_project.slots.end())
+								  return slot->second.plugin == was.plugin && slot->second.state != was.state;
+							  return channel != m_project.channels.end() && channel->second.instrument == was.plugin &&
+								  channel->second.instrumentState != was.state;
+						  }),
+			stopped.end());
+		if (stopped.empty())
+			return;
+		plugins::SlotInstances::LiveStates states = collectLiveStates(saveLiveStates(stopped), std::move(automated));
+		for (const ObjectId id : stopped)
+		{
+			const auto live = states.find(id);
+			// One that stays, such as an unfrozen track's that is frozen again.
+			const std::string& plugin = before.at(id).plugin;
+			const auto slot = m_project.slots.find(id);
+			const auto channel = m_project.channels.find(id);
+			if ((slot != m_project.slots.end() && slot->second.plugin == plugin) ||
+				(channel != m_project.channels.end() && channel->second.instrument == plugin))
+			{
+				if (live != states.end() && storeLive(m_project, id, live->second))
+					announceStored(id, context);
+				continue;
+			}
+			// One that goes, such as an insert that is undone: the step puts it back as it is now.
+			const auto keep = [&](auto& changes, auto& taken, auto state, auto parameters, auto name)
+			{
+				const auto old = taken.find(id);
+				const auto change =
+					std::find_if(changes.begin(), changes.end(), [id](const auto& each) { return each.id == id; });
+				if (old == taken.end() || change == changes.end())
+					return;
+				auto& gone = direction == Direction::Undo ? change->after : change->before;
+				if (!gone || (*gone).*name != plugin)
+					return;
+				if (live != states.end())
+					live->second.store(plugin, old->second.*state, old->second.*parameters);
+				(*gone).*state = old->second.*state;
+				(*gone).*parameters = old->second.*parameters;
+			};
+			keep(step.change.slots, slots, &Slot::state, &Slot::parameters, &Slot::plugin);
+			keep(step.change.channels, channels, &Channel::instrumentState, &Channel::instrumentParameters,
+				&Channel::instrument);
+		}
 	}
 
 	void ProjectModel::restoreSelectionSolo(CommandContext& context)
@@ -6585,6 +6792,7 @@ namespace gnubase::engine
 						before.pluginParameters = m_project.pluginParameters;
 					if (m_liveSettings)
 						takeLiveSettings(before, m_liveSettings->first, m_liveSettings->second);
+					keepStoppedPlugins(before, context);
 					syncSharedParts(sharedPartsOf(before), m_project, context);
 					midi::adoptPatterns(m_project, context);
 					followTrackFolders(m_project, context, before);
@@ -6932,7 +7140,7 @@ namespace gnubase::engine
 			for (UnfrozenFile& file : m_unfrozenFiles)
 				if (file.step == step.id)
 					file.done = !undo;
-			apply(m_project, step.change, direction);
+			applyStep(m_history.step(undo ? m_history.position() : m_history.position() - 1), direction, context);
 			announce(*this, m_project, step.change, direction, context);
 		}
 		announceWarpedEvents(before, m_project, context);
