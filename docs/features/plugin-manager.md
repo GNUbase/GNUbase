@@ -38,6 +38,10 @@ every plugin in the file in turn. A file whose plugins crash or hang while they 
 with `crashed` or `hung` as the reason, and the scan goes on with the next file. A file that times out or cannot be
 loaded for another reason goes on it with the host's error. The plugins a scan finds become known.
 
+A damaged file, or one that is no plugin, fails at once: on Windows the host turns off the system's message about it,
+which would hold up the scan until somebody closes it
+([plugin-hosting.md](plugin-hosting.md#system-messages-on-windows)).
+
 What a scan finds is cached in the `plugins.scanCache` user setting, by the file's path, modification time and size. A
 scan of a file whose path, modification time and size are the entry's skips its host process and reports `cached: true`;
 a new or changed file is scanned. A file that loads comes off the blocklist, as the scan for new and blocked plug-ins

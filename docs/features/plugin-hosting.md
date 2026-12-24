@@ -18,6 +18,18 @@ so they keep sounding the same; `pluginhost.changed` follows when the moves are 
 move in `errors`. Changing the settings with `settings.set` or `settings.reset` applies the same moves through
 `Engine::applySettings`, so settings files, MCP and Lua scripts all reach the host manager.
 
+## System messages on Windows
+
+When a program loads a file that is no library, such as a damaged plugin file, Windows may show a message ("Bad Image")
+that stays on top of all windows, and the load waits until somebody presses OK. Whether it does depends on the program's
+error mode, which a process inherits from the one that starts it. A plugin host therefore turns these messages off when
+it starts, before it loads a plugin (`platform::disableErrorDialogs`), in every use of `runPluginHost`: for plugins, for
+a scan and in the tests' host. The load then fails at once, and the error reaches the engine as always. The host sets
+the error mode of its process, which threads that plugins start follow, and that of its main thread, which loads the
+plugins and keeps its own mode when a plugin changes the process's. Crashes are reported as before
+([crash-reports.md](crash-reports.md)): `SEM_NOGPFAULTERRORBOX` stays as it was. This concerns Windows only; macOS and
+Linux show no such messages.
+
 ## VST3 adapter
 
 The VST3 adapter's host context (`HostApplication`) answers `IPlugInterfaceSupport`, which the component and the
@@ -131,6 +143,10 @@ to one vendor's plugins while the number of processes stays small.
   `pluginhost.changed` event; "the plugin host benchmark runs every hosting mode at every block size" runs
   `gnubase-bench --quick --case pluginHosts` and checks the modes' host process counts, that every measurement is a
   positive number, and that the overhead and the budget's verdict follow from the times, whatever these are.
+- `tests/pluginhostdialogs_tests.cpp` (Windows only): a scan of a file that is no library, once as `.clap` and once as
+  `.vst3`, in a host started with the error mode 0 fails with the host's error and shows no system message; and a thread
+  that turned the messages off loads such a file without one after the process's error mode was set back to 0. The
+  programs run as copies with a name of their own, so that their messages can be found, and closed when a test fails.
 - `tests/pluginhostcounts_tests.cpp`: "a hosted plugin carries fixed IPC counts per block in every hosting mode" asserts
   the messages, block transfers and bytes copied per block and instance in every hosting mode.
 - `tests/settings_tests.cpp`: "the default hosting mode equals the documented one" checks that the default in the
