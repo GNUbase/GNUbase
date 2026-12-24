@@ -278,7 +278,8 @@ namespace gnubase::engine
 			{"mixdown.setLastExport", 1,
 				"Keeps settings with the project as those of its last export, for mixdown.lastExport. The export "
 				"dialog does so for every export it starts; mixdown.export itself doesn't. settings uses "
-				"mixdown.export's parameters with explicit channels; a range in them is left out, and defaults are captured now, "
+				"mixdown.export's parameters with explicit channels; a range in them is left out, and defaults are "
+				"captured now, "
 				"including the output sample rate. Marks the project modified if they changed, without an undo step. "
 				"Not allowed in history.transaction.",
 				object({{"settings", settingsSchema()}}, {"settings"}), object(Json::object(), Json::array()), false},

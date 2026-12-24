@@ -1896,21 +1896,22 @@ namespace gnubase::engine
 		start->settings = m_settings.values();
 		std::set<std::string> paths;
 		std::vector<ObjectId> hosted;
-		const auto add = [&](const RenderSlot& slot, bool plays)
+		const auto add = [&](ObjectId slot, bool plays)
 		{
-			hosted.push_back(slot.id);
-			if (plays && m_slots && (m_slots->status(slot.id) == "active" || m_slots->status(slot.id) == "loading"))
-				start->activeSlots.insert(slot.id);
+			hosted.push_back(slot);
+			if (plays && m_slots && (m_slots->status(slot) == "active" || m_slots->status(slot) == "loading"))
+				start->activeSlots.insert(slot);
 		};
 		for (const RenderChannel& channel : snapshot.channels)
-		{
 			for (const std::string& path : channel.samples)
 				if (!path.empty())
 					paths.insert(path);
+		for (const RenderChannel& channel : snapshot.channels)
+		{
 			if (channel.instrumentSlot)
-				add(*channel.instrumentSlot, true);
+				add(channel.instrumentSlot->id, true);
 			for (const RenderSlot& slot : channel.slots)
-				add(slot, slot.active && !externalEffectName(slot.plugin));
+				add(slot.id, slot.active && !externalEffectName(slot.plugin));
 		}
 		start->states = saveSlotStates(hosted);
 		start->hosts = &m_engine->pluginHosts();
