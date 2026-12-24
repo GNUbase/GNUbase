@@ -340,8 +340,8 @@ namespace gnubase::ui
 		void agent(const std::string& agent);
 		// Move Selected Channels (reference manual p. 496): newFolder, previous, next, first or last.
 		void moveSelected(const std::string& command);
-		// Leaves the notepad being typed in, whose blur sends its text: before its strip or the mixer goes, and on
-		// project.reset, which drops it.
+		// Leaves the notepad or the name being typed in, whose blur sends its text: before its strip or the mixer goes,
+		// and on project.reset, which drops it.
 		void leaveNotes();
 		// Dragging channels (reference manual pp. 496-497): the dragged channels take the place of the one dropped
 		// on, after it when they came from the left, before it otherwise; busses keep their places.

@@ -101,7 +101,7 @@ cursor (`automation.values`, [automation.md](automation.md), #2874) in place of 
     .mixer-locked-zone[side=left]    the strips the Zones tab locked to the left of the fader section
     .mixer-channels[channel-width][section-height]   the fader section, scrolled sideways, with the zoom steps
       .mixer-channel[sections=channel][channel=<id>][type=<type>]   a strip per channel it shows
-      .mixer-top                     the top row: .mixer-channel-name[color] (the track's color, .colored while it has
+      .mixer-top                     the top row: textdisplay.mixer-channel-name[color] (the track's color, .colored while it has
                                    one, .bright on a bright color) and on an audio or instrument track
                                    button[control=freeze] (Freeze Channel, .checked while the track is frozen)
       .mixer-picture[section=picture]   Pictures, hidden by default
