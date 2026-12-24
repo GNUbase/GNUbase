@@ -423,13 +423,14 @@ what automation plays, and `quickControl.set` writes no automation.
 ## Checks
 
 - `tests/automationvalues_tests.cpp`: `automation.values` and its event after a locate, an edit, an undo, a change of
-  virgin territory or a merge mode, suspended reading, in a gap and for a bus and a channel with a VCA fader, without
+  virgin territory or a merge mode, suspended reading, in a gap, for a bus and a channel with a VCA fader, and the
+  direct routing switches as their lanes play them, which the mixer and the channel settings follow (#3018), without
   changing the project; `automation.release` in touch and latch mode, switches that latch in touch mode, and
   `parameter.set`'s `held`; linked channels counting from `from`; `channel.set` and `bus.set` writing a static value
   where the lane plays another one; and in the app a fader dragged in touch mode punches out on release, faders, wheel
   turns and mute clicks write again after a cycle lap, the wheel lets go with the mouse still on the fader, a linked
   channel moves as the dragged fader does, a click writes a strip's switch, and faders, panners, send levels, mute
-  buttons, direct routing switches and a bus's strip follow their lanes. The sampler's, the drum machine's and the insert slots' panels following
+  buttons and a bus's strip follow their lanes. The sampler's, the drum machine's and the insert slots' panels following
   theirs are in those panels' UI tests.
 - `tests/ccautomation_tests.cpp`: the CC Automation Setup settings' defaults, changes that are no undo step, the refusal
   of a global Use Global Settings, of a controller number out of range and of a controller listed twice, the refusal of
