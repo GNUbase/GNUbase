@@ -152,15 +152,16 @@ namespace gnubase::engine
 
 		void useLiveStates(RenderSnapshot& snapshot, plugins::SlotInstances::LiveStates states)
 		{
-			for (RenderChannel& channel : snapshot.channels)
+			const auto useIn = [&states](std::optional<RenderSlot>* instrument, std::vector<RenderSlot>& slots,
+								   const std::vector<RenderAutomationLane>& automation)
 			{
-				const auto use = [&states, &channel](RenderSlot& slot, AutomationTargetType type)
+				const auto use = [&](RenderSlot& slot, AutomationTargetType type)
 				{
 					const auto live = states.find(slot.id);
 					if (live == states.end())
 						return;
 					// The gaps of the lanes play the values set (channelAutomation).
-					for (const RenderAutomationLane& lane : channel.automation)
+					for (const RenderAutomationLane& lane : automation)
 						if (lane.target.type == type &&
 							(type == AutomationTargetType::Instrument || lane.target.slot == slot.id))
 							if (const auto set = slot.parameters.find(lane.target.parameter);
@@ -168,11 +169,15 @@ namespace gnubase::engine
 								live->second.automated.insert(*set);
 					live->second.store(slot.plugin, slot.state, slot.parameters);
 				};
-				if (channel.instrumentSlot)
-					use(*channel.instrumentSlot, AutomationTargetType::Instrument);
-				for (RenderSlot& slot : channel.slots)
+				if (instrument != nullptr && instrument->has_value())
+					use(**instrument, AutomationTargetType::Instrument);
+				for (RenderSlot& slot : slots)
 					use(slot, AutomationTargetType::Plugin);
-			}
+			};
+			for (RenderChannel& channel : snapshot.channels)
+				useIn(&channel.instrumentSlot, channel.slots, channel.automation);
+			for (RenderBus& bus : snapshot.busses)
+				useIn(nullptr, bus.slots, bus.automation);
 		}
 
 		struct PreparedMixdown
@@ -1554,9 +1559,9 @@ namespace gnubase::engine
 		{
 			if (channel.instrumentSlot)
 				hosted.push_back(channel.instrumentSlot->id);
-			for (const RenderSlot& slot : channel.slots)
-				hosted.push_back(slot.id);
 		}
+		forEachSlot(
+			prepared->snapshot, [&hosted](ObjectId /*owner*/, const RenderSlot& slot) { hosted.push_back(slot.id); });
 		const plugins::SlotInstances::PendingStates states = saveSlotStates(hosted);
 		SampleLoader* samples = &m_sampleLoader;
 		const auto lease = std::make_shared<SampleLoader::Lease>(*samples, std::move(paths));

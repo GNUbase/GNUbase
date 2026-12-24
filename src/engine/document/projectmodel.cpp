@@ -5062,7 +5062,7 @@ namespace gnubase::engine
 			{"plugin.insert", "Insert plugin"},
 			{"plugin.remove", "Remove plugin"},
 			{"plugin.move", "Move plugin"},
-			{"plugin.finishCopy", "Copy plugin"},
+			{"plugin.copy", "Copy plugin"},
 			{"plugin.set", "Change plugin"},
 			{"plugin.compare", "Switch plugin A/B settings"},
 			{"plugin.finishCompare", "Switch plugin A/B settings"},

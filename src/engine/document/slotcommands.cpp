@@ -264,37 +264,28 @@ namespace gnubase::engine
 			return {{"slot", std::move(described)}};
 		}
 
-		// Puts a copy of a slot at an index of a channel or bus (plugin.finishCopy): with the state its running plugin
-		// saved, if it did, and the values the plugin changed itself since they were set. Like a pasted channel's
-		// slots (replaceSlots) it has no split output and no side-chain connections.
+		// Puts a copy of a slot at an index of a channel or bus, with what its hosted plugin holds now (states). Like a
+		// pasted channel's slots (replaceSlots) it has no split output and no side-chain connections.
 		Json copyPlugin(Project& project, CommandContext& context, const SlotStatus& status,
-			const std::optional<std::vector<uint8_t>>& state)
+			const std::function<plugins::SlotInstances::LiveStates(ObjectId slot)>& states)
 		{
 			const Json& parameters = context.parameters();
 			Slot copy = findSlot(project, parameters);
-			const ObjectId original = copy.id;
 			const ObjectId to = parameters.value("channel", copy.channel);
 			std::vector<ObjectId>& slots = *slotsOn(project, to).slots;
 			requireRoom(slots);
 			const auto index = parameters.at("index").get<int64_t>();
 			requireIndex(index, slots.size());
-			if (state)
-				copy.state = std::make_shared<const std::vector<uint8_t>>(*state);
-			// The project has all of a built-in plugin's settings.
-			if (const auto reported = project.pluginParameters.find(original);
-				reported != project.pluginParameters.end() && processors::findBuiltinPlugin(copy.plugin) == nullptr)
-				for (const PluginParameter& parameter : reported->second)
-					// The saved state has the plugin's own values; without it they are set.
-					if (parameter.fromPlugin && !parameter.readOnly &&
-						(!state || copy.parameters.count(parameter.id) != 0))
-						copy.parameters[parameter.id] = parameter.value;
+			const plugins::SlotInstances::LiveStates live = states(copy.id);
+			if (const auto state = live.find(copy.id); state != live.end())
+				state->second.store(copy.plugin, copy.state, copy.parameters);
 			copy.id = project.newId();
 			copy.channel = to;
 			copy.splitLeft = 0;
 			copy.splitRight = 0;
 			copy.sideChain.clear();
-			slots.insert(slots.begin() + index, copy.id);
 			const ObjectId id = copy.id;
+			slots.insert(slots.begin() + index, id);
 			project.slots[id] = std::move(copy);
 			announceSlotOwner(project, context, to);
 			Json described = describe(project, project.slots.at(id), status);
@@ -951,65 +942,21 @@ namespace gnubase::engine
 				objectSchema({{"slot", idSchema}, {"channel", idSchema}, {"index", indexSchema}}, {"slot", "index"}),
 				slotResult, false},
 			with(movePlugin));
-		addControl(engine,
+		add(engine,
 			{"plugin.copy", 1,
 				"Copies a slot to index on its channel or on another channel with audio or top-level output bus "
-				"(channel) as a background job and returns its job (Copying Insert Effects, reference manual p. 546); "
-				"the slot at the index and those below it move down. The copy has the plugin's settings as they are "
-				"now: its parameters, bypass, active and A/B settings, and for a plugin that isn't built in the state "
-				"the running plugin saves with the duplicate state context (one that isn't running or saves none is "
-				"copied as the project has it). It is independent of the original, and has no split output, no "
-				"side-chain connections and no automation. Refused, at once or when the job ends, if there is no such "
-				"slot, a MIDI channel or a full one. On success the job's result has the new slot, in one undo step "
-				"named Copy plugin that emits channel.changed or bus.changed and plugin.added.",
+				"(channel; Copying Insert Effects, reference manual p. 546); the slot at the index and those below it "
+				"move down. The copy has the plugin's settings: its parameters, bypass, active and A/B settings, and a "
+				"hosted plugin is copied as it is now, with what was changed in its editor. It is independent of the "
+				"original, and has no split output, no side-chain connections and no automation. Refuses a MIDI "
+				"channel and one with 16 slots. Emits channel.changed or bus.changed, then plugin.added with the new "
+				"slot. Returns the new slot.",
 				objectSchema({{"slot", idSchema}, {"channel", idSchema}, {"index", indexSchema}}, {"slot", "index"}),
-				objectSchema({{"job", Jobs::schema()}}, {"job"}), false},
-			[this, &engine](CommandContext& context)
-			{
-				Json request = context.parameters();
-				const Slot& slot = findSlot(m_project, request);
-				const ConstInsertChain chain =
-					slotsOn(std::as_const(m_project), request.value("channel", slot.channel));
-				requireRoom(*chain.slots);
-				requireIndex(request.at("index").get<int64_t>(), chain.slots->size());
-				request["plugin"] = slot.plugin;
-				std::shared_ptr<std::future<plugins::SlotInstances::StateResult>> result;
-				// The project has all of a built-in plugin's settings.
-				if (processors::findBuiltinPlugin(slot.plugin) == nullptr && m_slotPresets.saveState)
-					result = std::make_shared<std::future<plugins::SlotInstances::StateResult>>(
-						m_slotPresets.saveState(slot.id, plugin::StateContext::Duplicate).result);
-				return engine.startJob("plugin.copy",
-					[request = std::move(request), result](JobContext& job) mutable
-					{
-						if (result)
-							if (const plugins::SlotInstances::StateResult saved = result->get(); saved.ok)
-								request["state"] = toBase64(saved.data);
-						return job.command("plugin.finishCopy", request);
-					});
-			});
-		addEdit(engine,
-			{"plugin.finishCopy", 1,
-				"Internal job completion of plugin.copy: puts the copy into its channel or bus, with the state the job "
-				"saved, in one undo step named Copy plugin. Refuses a slot that has another plugin by then. Emits "
-				"plugin.added with the slot and returns it. Engine-posted work only.",
-				objectSchema({{"slot", idSchema}, {"channel", idSchema}, {"index", indexSchema},
-								 {"plugin", {{"type", "string"}}}, {"state", {{"type", "string"}}}},
-					{"slot", "index", "plugin"}),
 				slotResult, false},
-			"Copy plugin",
 			[this](Project& project, CommandContext& context)
 			{
-				require(context.internal(), "only a plugin copy job can finish it");
-				const Json& parameters = context.parameters();
-				require(findSlot(project, parameters).plugin == parameters.at("plugin").get<std::string>(),
-					"the slot's plugin changed while it was copied");
-				std::optional<std::vector<uint8_t>> state;
-				if (parameters.contains("state"))
-				{
-					state = fromBase64(parameters.at("state").get<std::string>());
-					require(state.has_value(), "state isn't base64");
-				}
-				return copyPlugin(project, context, m_slotStatus, state);
+				return copyPlugin(project, context, m_slotStatus,
+					[this](ObjectId slot) { return liveStates(std::vector<ObjectId>{slot}); });
 			});
 		add(engine,
 			{"plugin.set", 1,

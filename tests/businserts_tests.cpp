@@ -115,16 +115,6 @@ namespace
 			.get<double>();
 	}
 
-	// Copies a slot and returns the copy.
-	Json copy(Client& client, const Json& parameters)
-	{
-		const Json job = gnubase::test::waitForJob(
-			client, run(client, "plugin.copy", parameters).at("job").at("id").get<uint64_t>());
-		INFO(job.dump());
-		REQUIRE(job.at("state") == "done");
-		return job.at("result").at("slot");
-	}
-
 	// The names of the events since the last call that are about busses, channels and slots.
 	std::vector<std::string> events(Client& client)
 	{
@@ -666,10 +656,10 @@ TEST_CASE("plugin.copy puts an independent copy with the plugin's settings into 
 	setParameter(client, channel, gain, g_gain, -3.0);
 	run(client, "plugin.set", {{"slot", gain}, {"bypass", true}, {"active", false}});
 
-	// Onto another channel: the effect there moves down one slot. Waiting for the job uses up its client's events.
-	Client listener(engine);
-	const Json made = copy(client, {{"slot", gain}, {"channel", other}, {"index", 0}});
-	CHECK(events(listener) == std::vector<std::string>{"channel.changed", "plugin.added"});
+	// Onto another channel: the effect there moves down one slot.
+	events(client);
+	const Json made = run(client, "plugin.copy", {{"slot", gain}, {"channel", other}, {"index", 0}}).at("slot");
+	CHECK(events(client) == std::vector<std::string>{"channel.changed", "plugin.added"});
 	const auto id = made.at("id").get<ObjectId>();
 	CHECK(slotIds(client, other) == std::vector<ObjectId>{id, eq});
 	CHECK(slotIds(client, channel) == std::vector<ObjectId>{gain});
@@ -689,9 +679,9 @@ TEST_CASE("plugin.copy puts an independent copy with the plugin's settings into 
 	CHECK(slotIds(client, other) == std::vector<ObjectId>{eq}); // one step
 
 	// On its own channel, without a channel given, and onto an output bus.
-	const auto below = copy(client, {{"slot", gain}, {"index", 1}}).at("id").get<ObjectId>();
+	const auto below = run(client, "plugin.copy", {{"slot", gain}, {"index", 1}}).at("slot").at("id").get<ObjectId>();
 	CHECK(slotIds(client, channel) == std::vector<ObjectId>{gain, below});
-	copy(client, {{"slot", gain}, {"channel", main}, {"index", 0}});
+	run(client, "plugin.copy", {{"slot", gain}, {"channel", main}, {"index", 0}});
 	CHECK(slotIds(client, main).size() == 1);
 
 	// Refused without a change.
@@ -700,7 +690,6 @@ TEST_CASE("plugin.copy puts an independent copy with the plugin's settings into 
 		reject(client, "plugin.copy", {{"slot", gain}, {"channel", midi}, {"index", 0}}), ContainsSubstring("MIDI"));
 	reject(client, "plugin.copy", {{"slot", gain}, {"index", 3}});
 	reject(client, "plugin.copy", {{"slot", 999999}, {"index", 0}});
-	reject(client, "plugin.finishCopy", {{"slot", gain}, {"index", 0}, {"plugin", "builtin:gainPan"}});
 	while (slotIds(client, other).size() < 16)
 		insert(client, other, "builtin:eq");
 	CHECK_THAT(reject(client, "plugin.copy", {{"slot", gain}, {"channel", other}, {"index", 0}}),
@@ -746,7 +735,8 @@ TEST_CASE("the order of a channel's inserts after a move is the one that plays",
 	CHECK_THAT(peakDb(client), WithinAbs(-12.0, 0.5)); // limited last
 	run(client, "plugin.move", {{"slot", gain}, {"index", 1}});
 	CHECK_THAT(peakDb(client), WithinAbs(-6.0, 0.5)); // the gain after the limiter
-	const ObjectId copied = copy(client, {{"slot", limiter}, {"index", 2}}).at("id").get<ObjectId>();
+	const ObjectId copied =
+		run(client, "plugin.copy", {{"slot", limiter}, {"index", 2}}).at("slot").at("id").get<ObjectId>();
 	waitForPlugin(client, copied);
 	CHECK_THAT(peakDb(client), WithinAbs(-12.0, 0.5));
 }

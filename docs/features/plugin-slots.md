@@ -67,10 +67,9 @@ as an output or send, its output can't be split, and its parameters have no auto
 pp. 546-547). A move to another channel drops the plugin's automation and side-chain connections, and a split output
 that would close a loop from there or be on a bus.
 
-`plugin.copy` puts a copy there, as a background job: a hosted plugin's settings are what the running plugin saves, as
-its own editor may have changed them, so the job asks it for its state and `plugin.finishCopy` adds the slot in one undo
-step. A plugin that isn't running, or saves no state, is copied from the project with the parameter values it reported.
-The copy keeps bypass, active and the A/B settings, and has no split, side-chain connections or automation.
+`plugin.copy` puts a copy there. A hosted plugin is asked for its state, as `track.duplicate` does, since its own editor
+may have changed it. The copy keeps bypass, active and the A/B settings, and has no split, side-chain connections or
+automation.
 
 ## Instrument slots (#73)
 
