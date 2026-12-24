@@ -137,6 +137,14 @@ TEST_CASE("the first save refers to the copies of the recordings, also without a
 		CHECK(!modified(client));
 		CHECK(run(client, "project.newFiles").at("files").empty()); // the saved file refers to the copy
 	}
+	SECTION("and closing without saving gives a copy that was renamed since its saved name back")
+	{
+		finish(client, run(client, "project.save", save));
+		const Json clip = run(client, "project.get").at("clips").at(0).at("id");
+		run(client, "clip.set", {{"clip", clip}, {"name", "Vocals"}});
+		CHECK(mediaPath(client) == utf8(copy.parent_path() / "Vocals.wav"));
+		CHECK(!fs::exists(copy));
+	}
 	SECTION("with an edit while they are made, which stays unsaved")
 	{
 		test::HeldJob held(engine, "project.save");

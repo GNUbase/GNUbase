@@ -543,6 +543,8 @@ namespace gnubase::engine
 		if (m_openedRevision != project || m_file != save.file)
 			return true; // another project is open
 		keepUsedFiles(save.project);
+		for (const auto& [from, to] : copies)
+			m_newFiles.erase(to); // the file has it under this name, so a rename notes it for closing without saving
 		// Without an edit since the save, only the step that points the project at the copies came, which the file has.
 		// With outdated plugins, or one that changed its state since, the project stays modified.
 		if (m_savedRevision == save.revision && m_revision == save.revision + 1)
