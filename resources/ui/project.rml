@@ -287,11 +287,13 @@
 				<menuitem command="pool.insertSeparateTracks" data-i18n="menu.media.insertSeparateTracks">Each on Its Own Track</menuitem>
 			</menu>
 		</menuitem>
+		<menuitem command="pool.selectInProject" data-i18n="menu.media.selectInProject">Select in Project</menuitem>
 		<menuseparator/>
 		<menuitem command="pool.import" data-i18n="menu.media.importMedium">Import Medium...</menuitem>
 		<menuitem command="poolFolder.add" data-i18n="menu.media.createFolder">Create Folder</menuitem>
 		<menuseparator/>
-		<menuitem command="pool.removeUnused" data-i18n="menu.media.removeUnusedMedia">Remove Unused Media</menuitem>
+		<menuitem command="pool.removeUnusedMedia" data-i18n="menu.media.removeUnusedMedia">Remove Unused Media...</menuitem>
+		<menuitem command="pool.emptyTrash" data-i18n="menu.media.emptyTrash">Empty Trash...</menuitem>
 		<menuitem command="pool.findMissing" data-i18n="menu.media.findMissingFiles">Find Missing Files...</menuitem>
 		<menuitem command="media.removeMissing" data-i18n="menu.media.removeMissingFiles">Remove Missing Files</menuitem>
 		<menuitem command="media.conform" data-i18n="menu.media.conformFiles">Conform Files</menuitem>
@@ -590,6 +592,8 @@
 		</menuitem>
 		<menuitem command="audio.spectrumAnalyzer" data-i18n="menu.audio.spectrumAnalyzer">Spectrum Analyzer</menuitem>
 		<menuitem command="audio.statistics" data-i18n="menu.audio.statistics">Statistics</menuitem>
+		<!-- The pool's clips of the selected events (reference manual p. 748, docs/features/pool.md) -->
+		<menuitem command="audio.findSelectedInPool" data-i18n="menu.audio.findSelectedInPool">Find Selected in Pool</menuitem>
 		<!-- Sampler tracks (reference manual p. 711, docs/features/sampler-track.md) -->
 		<menuitem command="audio.createSamplerTrack" data-i18n="menu.audio.createSamplerTrack">Create Sampler Track</menuitem>
 		<!-- Warping (reference manual pp. 657-658, docs/features/warp.md) -->

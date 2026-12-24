@@ -1354,6 +1354,84 @@ namespace gnubase::app
 				if (const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock())
 					pool->cleanup();
 			}});
+		addPoolCommands();
+	}
+
+	void AppUi::addPoolCommands()
+	{
+		m_keys.add({"pool.removeUnusedMedia",
+			"Removes the clips that nothing uses from the pool or moves them to its Trash, after asking in the pool, "
+			"which opens for it.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{
+				m_docking.open("pool");
+				if (const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock())
+					pool->removeUnused();
+			}});
+		m_keys.add({"pool.emptyTrash",
+			"Deletes the files of the clips in the pool's Trash from the disk, after asking in the pool, which opens "
+			"for it.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{
+				m_docking.open("pool");
+				if (const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock())
+					pool->emptyTrash();
+			}});
+		m_keys.add({"pool.selectInProject", "Selects the events that play the pool's selected clips.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{
+				const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock();
+				if (!pool || !m_eventDisplay)
+					return;
+				// An event inside an audio part can't be selected in the project window: its part is.
+				std::vector<uint64_t> events;
+				for (const engine::Json* event : m_eventDisplay->eventsPlaying(pool->selectedClips()))
+				{
+					const auto part = event->value("part", uint64_t{0});
+					events.push_back(part != 0 ? part : event->at("id").get<uint64_t>());
+				}
+				if (events.empty())
+					pool->showMessage(m_strings.text("pool.notInProject"), false);
+				else
+					m_eventDisplay->select(std::move(events));
+			}});
+		m_keys.enableWhen("pool.selectInProject",
+			[this](ui::Window&, Rml::Element*)
+			{
+				const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock();
+				return pool != nullptr && !pool->selectedClips().empty();
+			});
+		m_keys.add({"audio.findSelectedInPool", "Shows the clips of the selected audio events in the pool.",
+			[this](ui::Window& /*window*/, Rml::Element* zone)
+			{
+				std::vector<uint64_t> clips = clipsOfSelection(zone);
+				if (clips.empty())
+					return;
+				m_docking.open("pool");
+				if (const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock())
+					pool->reveal(std::move(clips));
+			}});
+		m_keys.enableWhen("audio.findSelectedInPool",
+			[this](ui::Window&, Rml::Element* zone) { return !clipsOfSelection(zone).empty(); });
+	}
+
+	std::vector<uint64_t> AppUi::clipsOfSelection(Rml::Element* zone)
+	{
+		std::vector<uint64_t> clips;
+		if (!m_eventDisplay || !m_eventDisplay->project().is_object())
+			return clips;
+		const ui::AudioPartEditor* editor = audioPartEditorOf(zone);
+		const std::vector<uint64_t>& selection = editor != nullptr ? editor->selection() : m_eventDisplay->selection();
+		if (selection.empty())
+			return clips; // the main menu asks in every frame
+		const std::set<uint64_t> selected(selection.begin(), selection.end());
+		std::set<uint64_t> found;
+		for (const engine::Json& event : m_eventDisplay->project().at("audioEvents"))
+			if (selected.count(event.at("id").get<uint64_t>()) != 0 ||
+				(editor == nullptr && selected.count(event.value("part", uint64_t{0})) != 0))
+				found.insert(event.at("clip").get<uint64_t>());
+		clips.assign(found.begin(), found.end());
+		return clips;
 	}
 
 	void AppUi::setupFileCommands()
@@ -2162,6 +2240,16 @@ namespace gnubase::app
 					[this] { return m_docking.showing("pool"); });
 				pool->onClipDrop([this](const std::vector<uint64_t>& clips, float x, float y, bool shift)
 					{ dropPoolClips(clips, x, y, shift); });
+				pool->onClipOpen(
+					[this](uint64_t clip)
+					{
+						const auto events =
+							m_eventDisplay ? m_eventDisplay->eventsPlaying({clip}) : std::vector<const engine::Json*>();
+						if (events.empty())
+							return false;
+						openSampleEditor(events.front()->at("id").get<uint64_t>());
+						return true;
+					});
 				m_pool = pool;
 				return pool;
 			}});
