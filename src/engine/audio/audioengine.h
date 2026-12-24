@@ -181,6 +181,14 @@ namespace gnubase::engine
 		using TransportHook = std::function<void(
 			CommandContext& context, const std::string& command, const Json& before, const Json& status)>;
 		void setTransportHook(TransportHook hook) { m_transportHook = std::move(hook); }
+		// Command thread: whether the transport records, or counts in to a recording.
+		bool records() const
+		{
+			// In a cycle that punches in again the recording stays open while it is punched out.
+			const TransportSettings& settings = m_transport.settings();
+			return m_transport.recording() || m_transport.countingIn() || m_transport.recordingNow() ||
+				(m_transport.playing() && settings.cycle && settings.punchIn);
+		}
 		// Before a device starts: whether any automation plays, for the cue thread to post automation.syncValues.
 		void setPlaysAutomation(std::function<bool()> plays) { m_playsAutomation = std::move(plays); }
 		// Temporarily solos the tracks of a selection for Play Selection Solo and restores the solo state when playback

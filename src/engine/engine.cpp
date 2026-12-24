@@ -270,6 +270,7 @@ namespace gnubase::engine
 		m_audio->setSelectionSolo([this](CommandContext& context, const std::vector<ObjectId>& tracks)
 			{ m_project->beginSelectionSolo(tracks, context); },
 			[this](CommandContext& context) { m_project->restoreSelectionSolo(context); });
+		m_project->setRecords([this] { return m_audio->records(); });
 		const auto recordSetup = [this, recordings = unsavedMediaFolder(settingsDirectory)]
 		{
 			// Into the project's media folder, or for an unsaved project a folder of the user's.
@@ -305,7 +306,7 @@ namespace gnubase::engine
 				if (!track.enabled || channel == project.channels.end())
 					continue;
 				const bool notes = track.type == TrackType::Midi || track.type == TrackType::Instrument;
-				if (!channel->second.recordEnable)
+				if (!channel->second.armed())
 				{
 					if (notes && chords && channel->second.monitor)
 						setup.midiTracks.push_back({id, track.channel, true, {}});

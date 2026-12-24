@@ -63,6 +63,8 @@ namespace gnubase::ui
 		// as tracks'; everything else works on tracks only.
 		std::vector<uint64_t> selectedRows() const;
 		void select(const std::vector<uint64_t>& tracks);
+		// Selects tracks that were just added, once the list shows them.
+		void selectAdded(std::vector<uint64_t> tracks);
 		// The selected automation tracks' lanes (#125): a click on an automation track's row, beside its buttons,
 		// selects it, Ctrl or Shift adds or removes it, a click on a track's own row deselects them. Unadded lanes
 		// (#1918) only with unadded, for the paste, which adds them: they have no automation to copy.
@@ -105,6 +107,8 @@ namespace gnubase::ui
 		// Down, in the list too, which also select the first event on the new track while the event display has one
 		// selected, unless ui.upDownSelectsTracksOnly), track.rename (the first selected track),
 		// track.removeSelected (asks first for tracks that aren't empty, see warnsBeforeRemoving),
+		// track.muteSelected, track.soloSelected, track.recordEnableSelected, track.monitorSelected and
+		// track.writeSelected (the selected tracks' switches, toggleSelected),
 		// track.duplicateSelected, track.disableSelected, track.enableSelected, track.toggleFolding (the selected
 		// folders), track.foldAll, track.unfoldAll and track.flipFolding; track.freezeSelected (freezes the selected
 		// audio and instrument tracks, or unfreezes them if every one is frozen), track.freezeSelectedSettings (the
@@ -227,6 +231,15 @@ namespace gnubase::ui
 		// done: a refused command shows the engine's state again.
 		std::function<void(const engine::Result&)> showClick(
 			Rml::Element& button, uint64_t track, const std::string& name, bool checked, bool defeated = false);
+		// The same without the button, for a switch that a command changed: showState shows it.
+		std::function<void(const engine::Result&)> switchSent(
+			uint64_t track, const std::string& name, bool checked, bool defeated);
+		// Whether a track's switch is on, by the display's project: mute, solo, record, monitor, write and the other
+		// channel switches, and the chord and transpose tracks' own.
+		bool switchedOn(const Row& row, const engine::Json& track, const std::string& name) const;
+		// Mute, Solo, Record Enable, Monitor and Write of the selected tracks (reference manual pp. 1562-1564): all on
+		// if one of them is off, else all off, as one undo step. Tracks without the switch are left out.
+		void toggleSelected(const std::string& name, const std::string& description);
 		// The click a switch shows instead of the display's project, or null once the project has caught up with it.
 		const PendingClick* pendingClick(uint64_t track, const std::string& name) const;
 		// A marker chosen in a marker track's Locate, Cycle or Zoom list.
@@ -419,6 +432,7 @@ namespace gnubase::ui
 			bool defeated = false; // solo defeat
 		};
 		std::map<std::pair<uint64_t, std::string>, PendingClick> m_pendingClicks;
+		std::vector<uint64_t> m_added; // selectAdded: the tracks the list doesn't show yet
 		SoloHold m_soloHold;
 
 		std::map<std::string, std::function<void()>> m_actions;

@@ -2798,6 +2798,8 @@
 	"preferences.latencyCompensationDefault": "ASIO Latency Compensation Active by Default",
 	"preferences.recordCatchRange": "MIDI Record Catch Range in ms",
 	"preferences.recordSection": "Record",
+	"preferences.recordSelectedAudio": "Enable Record on Selected Audio Track",
+	"preferences.recordSelectedMidi": "Enable Record on Selected MIDI Track",
 	"preferences.removeTracksWarning": "Display Warning before Deleting Non-Empty Tracks",
 	"preferences.rename": "Rename",
 	"preferences.replaceModifiers": {

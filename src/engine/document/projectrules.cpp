@@ -856,7 +856,7 @@ namespace gnubase::engine
 						{
 							// The channel's button and its key in channel.set.
 							const std::array<std::pair<const char*, bool>, 4> buttons{{{"mute", own->mute},
-								{"solo", own->solo}, {"recordEnable", own->recordEnable}, {"monitor", own->monitor}}};
+								{"solo", own->solo}, {"recordEnable", own->armed()}, {"monitor", own->monitor}}};
 							const auto& [key, current] =
 								buttons[static_cast<size_t>(action.operation) - static_cast<size_t>(O::Mute)];
 							const bool now = channel.contains(key) ? channel.at(key).get<bool>() : current;

@@ -20,6 +20,16 @@ undo step.
   from its input. When its MIDI thru goes off (record enable and monitor off, or `midiInput` set to `none` or
   `chordPads`), the keys and pedals held through it are released (`MidiSequencer::thru`), so that no note hangs until
   the next stop.
+- **Record enable follows the selection** (#2887, pp. 336, 1600). The project window tells the engine its selected
+  tracks with `recording.followSelection` whenever they change. With the user setting `editing.recordSelectedMidi`
+  (Enable Record on Selected MIDI Track, on by default) the MIDI and instrument tracks newly selected are
+  record-enabled, so a new instrument track plays the keyboard at once, and go off again when they are no longer
+  selected; `editing.recordSelectedAudio` (off by default) does the same for audio tracks. A track enabled with its
+  button stays enabled, and one switched off with it stays off until it is selected anew. It is a state of its own in
+  the channel (`Channel::recordFollows`), which isn't compared or saved, so it makes no undo step, comes back with none
+  and doesn't mark the project as modified; frozen tracks are left alone. While the transport records or counts in, the
+  selection waits: the recording keeps the tracks it started with. Tests: `tests/midirecording_tests.cpp`,
+  `tests/tracklist_tests.cpp`.
 - **What records.** A MIDI or instrument track records while the transport records if it is record-enabled and enabled:
   everything its MIDI input plays, injected or from the ports, with a MIDI 2.0 input port's note-on attribute kept for
   the track's articulation map (`recording.add`, [articulation-maps.md](articulation-maps.md)). The tracks are those

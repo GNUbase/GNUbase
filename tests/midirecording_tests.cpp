@@ -233,7 +233,7 @@ TEST_CASE("recording.get and recording.changed show what MIDI tracks record so f
 		const Json grown = run(client, "recording.get").at("tracks").at(0);
 		CHECK(grown.at("takes").at(0).at("length") == 9600);
 		CHECK(grown.at("notes").at(1).at("length") == 6600);
-		setup.inject({message(400, {0x80, 64, 0})});
+		setup.inject({message(9600 + 400, {0x80, 64, 0})});
 		run(client, "audio.render", {{"frames", 3200}});
 		const Json released = recorded([](const Json& each) { return !each.at("notes").at(1).contains("held"); });
 		CHECK(released.at("notes").at(1).at("length") == 7000);
@@ -878,6 +878,96 @@ TEST_CASE("MIDI and instrument tracks play all MIDI inputs while they monitor or
 	REQUIRE(setup.stop().is_object());
 	REQUIRE(setup.parts().size() == 1);
 	CHECK(setup.parts()[0].at("notes").size() == 1);
+}
+
+TEST_CASE("record enable follows the track selection without an undo step (#2887)", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	const auto midi = run(client, "track.add", {{"type", "midi"}}).at("track");
+	const auto audio = run(client, "track.add", {{"type", "audio"}}).at("track");
+	const auto armed = [&](const Json& channel)
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& each : project.at("channels"))
+			if (each.at("id") == channel)
+				return each.at("recordEnable").get<bool>();
+		FAIL("no such channel");
+		return false;
+	};
+	const auto select = [&](const Json& tracks)
+	{ return run(client, "recording.followSelection", {{"tracks", tracks}}).at("tracks"); };
+	const Json instrument = setup.channel;
+	run(client, "channel.set", {{"channel", instrument}, {"recordEnable", false}});
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "follow.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	const Json history = run(client, "history.get").at("position");
+
+	// By default MIDI and instrument tracks follow, audio tracks don't.
+	CHECK(select({setup.track}) == Json::array({setup.track}));
+	CHECK(armed(instrument));
+	CHECK(select({midi.at("id"), audio.at("id")}) == Json::array({midi.at("id")}));
+	CHECK(!armed(instrument));
+	CHECK(armed(midi.at("channel")));
+	CHECK(!armed(audio.at("channel")));
+	CHECK(run(client, "project.revision").at("modified") == false);
+	CHECK(run(client, "history.get").at("position") == history);
+	run(client, "project.save");
+
+	// The saved project doesn't have it, and an undo step made meanwhile doesn't bring it back.
+	{
+		Engine other;
+		Client reader(other);
+		run(reader, "project.load", {{"path", file}});
+		const Json loaded = run(reader, "project.get");
+		for (const Json& channel : loaded.at("channels"))
+			CHECK(channel.at("recordEnable") == false);
+	}
+	run(client, "channel.set", {{"channel", midi.at("channel")}, {"mute", true}});
+	select(Json::array());
+	CHECK(!armed(midi.at("channel")));
+	run(client, "history.undo");
+	CHECK(!armed(midi.at("channel")));
+
+	// The button's word counts: on stays on without the selection, off stays off while the track is selected.
+	run(client, "channel.set", {{"channel", instrument}, {"recordEnable", true}});
+	select({setup.track});
+	select(Json::array());
+	CHECK(armed(instrument));
+	select({setup.track, midi.at("id")});
+	run(client, "channel.set", {{"channel", midi.at("channel")}, {"recordEnable", false}});
+	CHECK(!armed(midi.at("channel")));
+	select({setup.track, midi.at("id"), audio.at("id")});
+	CHECK(!armed(midi.at("channel")));
+	run(client, "channel.set", {{"channel", instrument}, {"recordEnable", false}});
+	CHECK(!armed(instrument));
+
+	// A recording keeps the tracks it started with; the selection takes effect once it has ended.
+	select(Json::array());
+	select({setup.track});
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 640}});
+	CHECK(run(client, "recording.followSelection", {{"tracks", {midi.at("id")}}}).at("waiting") == true);
+	const auto now = run(client, "audio.get").at("position").get<int64_t>();
+	setup.inject({message(now + 100, {0x90, 60, 100}), message(now + 300, {0x80, 60, 0})});
+	run(client, "audio.render", {{"frames", 640}});
+	CHECK(armed(instrument));
+	CHECK(!armed(midi.at("channel")));
+	REQUIRE(setup.stop().is_object());
+	CHECK(setup.parts().size() == 1);
+	CHECK(!armed(instrument));
+	CHECK(armed(midi.at("channel")));
+
+	// The settings: off, nothing follows; the audio one takes audio tracks along.
+	run(client, "settings.set",
+		{{"values", {{"editing.recordSelectedMidi", false}, {"editing.recordSelectedAudio", true}}}});
+	CHECK(select({midi.at("id"), audio.at("id")}) == Json::array({audio.at("id")}));
+	CHECK(!armed(midi.at("channel")));
+	CHECK(armed(audio.at("channel")));
+	run(client, "settings.set", {{"key", "editing.recordSelectedAudio"}, {"value", false}});
+	CHECK(select({midi.at("id"), audio.at("id")}).empty());
+	CHECK(!armed(audio.at("channel")));
 }
 
 TEST_CASE("turning MIDI thru off releases the keys and pedals it holds", "[integration]")

@@ -746,6 +746,7 @@ TEST_CASE("a recording keeps its sources while tracks are armed and disarmed (#2
 	}
 	SECTION("the group a track records is removed")
 	{
+		arm(1, true); // without a track that has an input the recording would end
 		run(client, "transport.record");
 		run(client, "audio.render", {{"frames", 2400}});
 		Json group;
@@ -2482,11 +2483,12 @@ TEST_CASE("Re-Record throws the recording away and starts it again from where it
 	const auto toggle = [&] { return run(client, "transport.toggle", {{"setting", "record"}}); };
 	const auto play = [&](int pitch, int64_t frames)
 	{
+		const auto from = run(client, "audio.get").at("position").get<int64_t>() + before;
 		run(client, "midi.inject",
 			{{"channel", idOf(keys, "channel")},
 				{"messages",
-					{{{"position", before + 300}, {"bytes", {0x90, pitch, 100}}},
-						{{"position", before + 700}, {"bytes", {0x80, pitch, 0}}}}}});
+					{{{"position", from + 300}, {"bytes", {0x90, pitch, 100}}},
+						{{"position", from + 700}, {"bytes", {0x80, pitch, 0}}}}}});
 		run(client, "audio.render", {{"frames", before + frames}});
 	};
 	run(client, "transport.locate", {{"position", lead == "punched in" ? start - 640 : start}});
@@ -2500,6 +2502,8 @@ TEST_CASE("Re-Record throws the recording away and starts it again from where it
 		play(60, 3200);
 
 	CHECK(toggle().at("playing") == true);
+	play(62, 1600);
+	CHECK(run(client, "transport.get").at("position") == start + 1600);
 	if (lead != "twice")
 	{
 		const Json discarded = waitFor(client, "recording.discarded");
@@ -2508,8 +2512,6 @@ TEST_CASE("Re-Record throws the recording away and starts it again from where it
 		CHECK(discarded.at("events").empty());
 		CHECK(run(client, "history.get").at("steps").size() == steps);
 	}
-	play(62, 1600);
-	CHECK(run(client, "transport.get").at("position") == start + 1600);
 	REQUIRE(setup.stop().is_object());
 
 	const std::vector<Json> events = eventsOn(client, setup.track);
@@ -2575,7 +2577,9 @@ TEST_CASE("a recording from stop starts at the cursor, the left locator or the s
 		run(client, "transport.record");
 		run(client, "midi.inject",
 			{{"channel", idOf(keys, "channel")},
-				{"messages", Json::array({{{"position", preRoll + 100}, {"bytes", {0x90, 60, 100}}}})}});
+				{"messages",
+					Json::array({{{"position", run(client, "audio.get").at("position").get<int64_t>() + preRoll + 100},
+						{"bytes", {0x90, 60, 100}}}})}});
 		run(client, "audio.render", {{"frames", preRoll + 1600}});
 		REQUIRE(setup.stop().is_object());
 		const Json event = eventsOn(client, setup.track).at(0);

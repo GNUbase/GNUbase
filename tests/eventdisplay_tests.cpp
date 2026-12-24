@@ -567,7 +567,7 @@ TEST_CASE("the event display shows a growing MIDI part with its notes while reco
 	CHECK(fixture.call("project.get").at("midiParts").empty());
 	fixture.call("audio.render", {{"frames", 24000}});
 	REQUIRE(fixture.waitUntil([&] { return shows(2, 1.0, 0.7); }));
-	inject(4800, {0x80, 64, 0});
+	inject(48000 + 4800, {0x80, 64, 0});
 	fixture.call("audio.render", {{"frames", 24000}});
 	REQUIRE(fixture.waitUntil([&] { return shows(2, 1.5, 0.8); }));
 

@@ -464,7 +464,7 @@ namespace gnubase::app
 		}
 
 		// The track list's commands (ui::TrackList::actions, docs/features/track-list.md) and their keys.
-		constexpr std::array<ProjectCommand, 42> g_trackCommands{{
+		constexpr std::array<ProjectCommand, 47> g_trackCommands{{
 			{"track.selectPrevious",
 				"Selects the track above the topmost selected track, and its first event while an event is selected "
 				"(unless ui.upDownSelectsTracksOnly).",
@@ -479,6 +479,15 @@ namespace gnubase::app
 				"is off.",
 				nullptr},
 			{"track.duplicateSelected", "Duplicates the selected tracks with their contents.", nullptr},
+			// The selected tracks' switches (reference manual pp. 1563-1564).
+			{"track.muteSelected", "Mutes the selected tracks, or unmutes them if every one is muted.", "M"},
+			{"track.soloSelected", "Solos the selected tracks, or turns their solo off if every one is soloed.", "S"},
+			{"track.recordEnableSelected",
+				"Record-enables the selected tracks, or turns their record enable off if every one has it on.", "R"},
+			{"track.monitorSelected",
+				"Turns monitoring on for the selected tracks, or off if every one of them monitors.", nullptr},
+			{"track.writeSelected",
+				"Turns writing automation on for the selected tracks, or off if every one of them writes.", "W"},
 			{"track.disableSelected", "Disables the selected audio, instrument and MIDI tracks.", nullptr},
 			{"track.enableSelected", "Enables the selected tracks again.", nullptr},
 			// Render in place and freeze (docs/features/render-in-place.md).
@@ -938,6 +947,12 @@ namespace gnubase::app
 							{"track", first == 0 ? engine::Json(nullptr) : engine::Json(first)}};
 						m_binding.send("quickControl.remoteFocus", focus);
 						m_binding.send("genericRemote.focus", focus);
+					}
+					// Enable Record on Selected MIDI and Audio Track (reference manual p. 1600).
+					if (tracks != m_recordFocus)
+					{
+						m_recordFocus = tracks;
+						m_binding.sendState("recording.followSelection", {{"tracks", tracks}});
 					}
 					if (const std::shared_ptr<ui::Inspector> inspector = m_inspector.lock())
 						inspector->update(
@@ -1775,6 +1790,14 @@ namespace gnubase::app
 					m_markerLines->pick(events.empty() ? ids("markers") : std::vector<uint64_t>{});
 				return engine::Json::object();
 			});
+		// The Add Track dialog selects the tracks it added.
+		m_lua.addFunction("ui.selectAddedTracks",
+			[this](const engine::Json& parameters)
+			{
+				if (m_trackList)
+					m_trackList->selectAdded(parameters.at("tracks").get<std::vector<uint64_t>>());
+				return engine::Json::object();
+			});
 		// For documents' buttons and menu items: gnubase.ui.command{command = "project.addTrack"} runs a key command
 		// as its keys would, in the window of the document that called it (callingWindow), else the main window. A
 		// command that doesn't exist or parameters it doesn't take are a Lua error at the call (KeyCommands::check), in
@@ -2420,6 +2443,9 @@ namespace gnubase::app
 				const engine::Json& values = event.data.at("values");
 				if (const auto value = values.find("mixer.snapshotRecall"); value != values.end())
 					*m_snapshotRecall = *value;
+				// Whether the selected tracks are record-enabled changes with these at once.
+				if (values.contains("editing.recordSelectedMidi") || values.contains("editing.recordSelectedAudio"))
+					m_recordFocus.reset();
 			}));
 	}
 

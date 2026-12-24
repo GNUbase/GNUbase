@@ -1994,6 +1994,15 @@ namespace gnubase::engine::settings
 					"controls (ui.trackControls), groups (ui.trackControlGroups) and widths (ui.trackWidths) it "
 					"sets. Switch Presets in the track list recalls one of them.",
 					Json{{"type", "object"}, {"additionalProperties", {{"type", "object"}}}}, Json::object()},
+				{"editing.recordSelectedMidi",
+					"Enable Record on Selected MIDI Track (reference manual p. 1600): whether a MIDI or instrument track "
+					"is record-enabled while it is selected, so that it plays its MIDI input at once "
+					"(recording.followSelection). On by default.",
+					Json{{"type", "boolean"}}, true, true},
+				{"editing.recordSelectedAudio",
+					"Enable Record on Selected Audio Track (reference manual p. 1600): whether an audio track is "
+					"record-enabled while it is selected (recording.followSelection). Off by default.",
+					Json{{"type", "boolean"}}, false, true},
 				{"ui.upDownSelectsTracksOnly",
 					"Whether Up and Down (track.selectPrevious, track.selectNext) only select tracks; when off, while "
 					"an event or part is selected they also select the first one on the newly selected track "

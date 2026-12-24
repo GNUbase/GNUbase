@@ -134,6 +134,7 @@ UI commands are added after the key map, so their keys are bound where the app a
 | Left, Right | `edit.selectPrevious`, `edit.selectNext` | Navigate Left, Right |
 | Up, Down | `track.selectPrevious`, `track.selectNext`, and the first event on the track while an event is selected, unless `ui.upDownSelectsTracksOnly` ([track-list.md](track-list.md)) | Navigate Up, Down |
 | Alt+F2 | `track.rename` | Rename Track |
+| M, S, R, W | `track.muteSelected`, `track.soloSelected`, `track.recordEnableSelected`, `track.writeSelected` | Mute, Solo, Record Enable, Write: the selected tracks (below) |
 | Mod+E, Return | `editor.openClose` | Open/Close Editor ([midi-editors.md](midi-editors.md)) |
 | Mod+G | `editor.openList` | Open List Editor ([list-editor.md](list-editor.md)) |
 | Mod+Shift+I | `editor.editInPlace` | Edit In-Place ([in-place-editor.md](in-place-editor.md)) |
@@ -149,6 +150,12 @@ UI commands are added after the key map, so their keys are bound where the app a
 | F9, F10 | `tool.previous`, `tool.next` | Select Previous/Next Tool |
 | Alt+Shift+1 | `tool.combineSelectionTools` | Combine Selection Tools |
 | Alt+N, Alt+B | `locate.nextHitpoint`, `locate.previousHitpoint` | Locate to Next/Previous Hitpoint ([hitpoints.md](hitpoints.md)) |
+
+M, S, R and W switch the selected tracks as their buttons do ([track-list.md](track-list.md), #2889), and
+`track.monitorSelected`, which has no default key, switches their Monitor: all on if one of them is off, otherwise all
+off, in one undo step (`ui::TrackList::toggleSelected`). Tracks without the switch are left out, and frozen ones for
+Record Enable and Monitor; the chord and transpose tracks switch their own Mute, the chord track also its Record Enable.
+An editor zone that binds one of these keys keeps it.
 
 The other edit commands ([parts-and-events.md](parts-and-events.md)) have no default keys in the reference. The
 transport controls' commands (F2, the enter commands, Exchange Time Formats, P for Locators to Selection) are in

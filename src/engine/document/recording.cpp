@@ -8,6 +8,7 @@
 #include "engine/document/document.h"
 #include "engine/document/hitpoints.h"
 #include "engine/document/projectmodel.h"
+#include "engine/document/renderinplace.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/jobs/jobs.h"
@@ -516,6 +517,87 @@ namespace gnubase::engine
 					{"required", {"media", "clips", "events", "parts"}}},
 				false},
 			[this, &jobs](Project& project, CommandContext& context) { return addRecording(project, context, jobs); });
+	}
+
+	void ProjectModel::registerSelectionCommands(Engine& engine)
+	{
+		addControl(engine,
+			{"recording.followSelection", 1,
+				"Tells which tracks are selected, as the project window does whenever its track selection changes. With "
+				"the user settings editing.recordSelectedMidi (on by default, MIDI and instrument tracks) and "
+				"editing.recordSelectedAudio (off by default, audio tracks), the tracks of that kind that are newly "
+				"selected are record-enabled, and those that this enabled go off again once they are no longer selected "
+				"(reference manual pp. 336, 1600). A track enabled with its button (channel.set recordEnable) stays "
+				"enabled, and one switched off with it stays off until it is selected anew; frozen tracks are left "
+				"alone. While the transport records or counts in, the tracks stay as they are until the recording ends. "
+				"Record enable that follows the selection is no undo step, isn't saved and doesn't mark the project as "
+				"modified. Returns the tracks enabled this way, and whether the selection waits for a recording's end.",
+				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["tracks"], "properties": {
+					"tracks": {"type": "array", "items": {"type": "integer"}}}})"),
+				Json::parse(R"({"type": "object", "required": ["tracks", "waiting"], "properties": {
+					"tracks": {"type": "array", "items": {"type": "integer"}}, "waiting": {"type": "boolean"}}})"),
+				false},
+			[this](CommandContext& context)
+			{
+				const auto tracks = context.parameters().at("tracks").get<std::set<ObjectId>>();
+				m_waitingSelection.reset();
+				if (m_records && m_records())
+					m_waitingSelection = tracks;
+				else
+					followSelection(tracks, context);
+				return Json{{"tracks", m_followedTracks}, {"waiting", m_waitingSelection.has_value()}};
+			});
+	}
+
+	void ProjectModel::followSelection(const std::set<ObjectId>& tracks, CommandContext& context)
+	{
+		const auto follows = [&context](const char* key)
+		{ return context.call("settings.get", {{"key", key}}).at("value").get<bool>(); };
+		const bool midi = follows("editing.recordSelectedMidi");
+		const bool audio = follows("editing.recordSelectedAudio");
+		std::set<ObjectId> followed;
+		for (const ObjectId id : tracks)
+		{
+			const auto track = m_project.trackById.find(id);
+			if (track == m_project.trackById.end())
+				continue;
+			const TrackType type = track->second.type;
+			const bool notes = type == TrackType::Midi || type == TrackType::Instrument;
+			// A track that stays selected keeps what its button made of it since, unless the setting came on.
+			const bool selected = m_selectedTracks.count(id) != 0 && (notes ? m_midiFollows : m_audioFollows);
+			if ((notes ? midi : audio && type == TrackType::Audio) && (!selected || m_followedTracks.count(id) != 0))
+				followed.insert(id);
+		}
+		m_selectedTracks = tracks;
+		m_followedTracks = std::move(followed);
+		m_midiFollows = midi;
+		m_audioFollows = audio;
+		if (!showFollowed(&context))
+			return;
+		const bool saved = m_savedRevision == m_revision;
+		const bool autoSaved = m_autoSavedRevision == m_revision;
+		publish();
+		if (saved)
+			m_savedRevision = m_revision;
+		if (autoSaved)
+			m_autoSavedRevision = m_revision;
+		announceHistory(context, true); // so that views take the channels in; the history stays as it was
+	}
+
+	bool ProjectModel::showFollowed(CommandContext* context)
+	{
+		bool changed = false;
+		for (auto& [id, channel] : m_project.channels)
+		{
+			const bool armed = channel.armed();
+			channel.recordFollows = m_followedTracks.count(channel.track) != 0 && !lockedByFreeze(m_project, channel);
+			if (channel.armed() == armed)
+				continue;
+			changed = true;
+			if (context != nullptr)
+				context->emit("channel.changed", {{"channel", toJson(channel)}});
+		}
+		return changed;
 	}
 
 	Json ProjectModel::addRecording(Project& project, CommandContext& context, Jobs& jobs)

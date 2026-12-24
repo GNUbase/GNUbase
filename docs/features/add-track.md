@@ -46,7 +46,9 @@ studio setup dialog ([studio-setup.md](studio-setup.md)).
   instrument channels among the outputs, for adding more of another type, below the tracks it just added; tracks that
   went into the project's Group, FX or VCA folder leave `below` where it was, so the next tracks go below the selection, not
   into that folder. A track the engine refuses, such as an eleventh marker track, adds nothing, and the dialog stays
-  open with the engine's message. Cancel and Escape close it.
+  open with the engine's message. Cancel and Escape close it. The tracks added are selected then
+  (`ui::TrackList::selectAdded`), so a new instrument or MIDI track is record-enabled at once
+  ([midi-recording.md](midi-recording.md), #2887).
 
 - **For selected tracks.** Group Track, Effect Track and VCA Track to Selected Tracks (p. 517) in the track list's
   context menu open the dialog on the group, effect or VCA page with the document attributes `type` and `tracks` (the
@@ -71,7 +73,7 @@ track adds a track, as a double click in the empty part of the reference's track
 - Without a selected track, a MIDI track at the end of the project.
 
 `ui::TrackList` adds it (`EventDisplay::onAddTrack` hands it the event display's double click), with one
-`track.add`; a selected MIDI track whose MIDI input is none takes a `channel.set` for the new channel after it,
+`track.add`, and selects it; a selected MIDI track whose MIDI input is none takes a `channel.set` for the new channel after it,
 which `track.add` doesn't take, in the same undo step (both go as `history.transaction`s whose merge key joins
 them).
 
