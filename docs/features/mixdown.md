@@ -9,8 +9,8 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
 `src/engine/audio/mixdown.cpp` registers the export and file-format preset commands on the audio engine.
 
 - **`mixdown.export`** renders a range of the project, in project samples (by default from the left to the right
-  locator), and writes a file per bus or channel in `channels`: output busses, and audio, instrument, group and effect
-  channels after their fader and panner, so a mono track panned into a stereo output gives a stereo file (the
+  locator), and writes a file per bus or channel in `channels`: output busses, and audio, instrument, rack instrument,
+  group and effect channels and folder tracks' group channels after their fader and panner, so a mono track panned into a stereo output gives a stereo file (the
   reference's "Inserts and Strip", p. 1484). By default it exports the main mix. A MIDI channel has no audio and is
   refused, as are channels named twice.
 - **Background rendering.** `mixdown.export` returns a cancellable job immediately, using the existing jobs machinery
@@ -297,7 +297,8 @@ and export include this file. Unreadable preset entries are reported in `problem
 ## In the UI
 
 - **File > Export > Audio Mixdown...** (`file.exportMixdown`) opens `resources/ui/export-mixdown.rml`. Its Lua lists the
-  output busses and the audio, instrument, group and effect tracks' channels as checkboxes, with the main mix checked;
+  output busses and the channels of the audio, instrument, rack instrument, group and effect tracks and of the folder
+  tracks with a group channel as checkboxes, in track order, with the main mix checked;
   the name (the project file's name, or Mixdown), the path (the project's folder, or the home folder, with `Mixdown` in
   it, as the reference's Mixdown folder, p. 1482), the file type, sample rate (the project's), bit depth (24 bits),
   Dither (only for 16 and 24 bits, which the engine dithers), and Normalize with the peak. Start and End show whole

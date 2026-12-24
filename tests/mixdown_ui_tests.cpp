@@ -1635,6 +1635,52 @@ TEST_CASE("the mixdown dialog lists only the channels selected in the mixer or t
 	REQUIRE(app.waitUntil([&] { return listed(main) && listed(lead) && listed(channel); }));
 }
 
+TEST_CASE("the mixdown dialog lists rack instruments and folders with a group channel in track order", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.setDpRatio(1);
+	const test::TempDir dir;
+	const auto add = [&app](const Json& parameters)
+	{ return app.call("track.add", parameters).at("channel").at("id").get<uint64_t>(); };
+	const uint64_t rack = add({{"type", "rackInstrument"}, {"instrument", "testSynth"}, {"name", "Rack"}});
+	const uint64_t lead = addTrack(app, dir);
+	const uint64_t drums =
+		add({{"type", "folder"}, {"groupChannel", true}, {"format", "stereo"}, {"name", "Drums"}});
+	app.call("track.add", {{"type", "folder"}, {"name", "Plain"}});
+	app.call("transport.set", {{"left", 0}, {"right", 1000}});
+	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open(app); }));
+	std::vector<std::string> names;
+	const Json rows = elements(app, "#mixdown-channels .channel");
+	for (const Json& row : rows)
+		names.push_back(row.at("attributes").at("data-name").get<std::string>());
+	REQUIRE(names.size() == 4);
+	CHECK(std::vector<std::string>(names.begin() + 1, names.end()) == std::vector<std::string>{"Rack", "Lead", "Drums"});
+
+	click(app, "#mixdown-channel-" + std::to_string(mainMixId(app)));
+	click(app, "#mixdown-channel-" + std::to_string(rack));
+	click(app, "#mixdown-channel-" + std::to_string(drums));
+	type(app, "#mixdown-name", "stem");
+	type(app, "#mixdown-folder", dir.path().u8string());
+	// A saved job shows them by their names.
+	click(app, "#mixdown-queue-toggle");
+	click(app, "#mixdown-queue-add");
+	REQUIRE(app.waitUntil([&] { return app.call("mixdown.queueGet").at("entries").size() == 1; }));
+	click(app, "#mixdown-channel-" + std::to_string(rack));
+	click(app, "#mixdown-job-1");
+	CHECK(element(app, "#mixdown-channel-" + std::to_string(rack)).at("attributes").contains("checked"));
+	CHECK(!element(app, "#mixdown-channel-" + std::to_string(lead)).at("attributes").contains("checked"));
+	CHECK(elements(app, "#mixdown-missing-channels .channel").empty());
+	click(app, "#mixdown-export");
+	REQUIRE(app.waitUntil([&] { return !open(app); }));
+	const Json files = exported(app, app.call("job.list").at("jobs").at(0).at("id"));
+	REQUIRE(files.size() == 2);
+	CHECK(files.at(0).at("channel") == rack);
+	CHECK(files.at(1).at("channel") == drums);
+	CHECK(std::filesystem::exists(dir.path() / "stem - Rack.wav"));
+	CHECK(std::filesystem::exists(dir.path() / "stem - Drums.wav"));
+}
+
 TEST_CASE("mixdown MP3 and Ogg Vorbis controls affect presets, queued jobs and exported files (#2412)", "[ui]")
 {
 	test::UiApp app({1024, 600});
