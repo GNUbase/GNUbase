@@ -1309,6 +1309,17 @@ TEST_CASE("the instrument selector and Add Rack Instrument offer scanned third-p
 	click(app, menu + " input.insert-search");
 	app.ui().text(std::nullopt, "gnubase");
 	REQUIRE(app.waitUntil([&] { return shown("test:synth") && !shown("noteProbe"); }));
+
+	// A change of the plugins while the user searches keeps the search field's focus and text, and filters the new
+	// items.
+	app.call("plugins.setHidden", {{"plugin", "test:synth"}, {"hidden", true}});
+	REQUIRE(app.waitUntil([&] { return elements(app, item("test:synth")).empty(); }));
+	CHECK(!shown("noteProbe"));
+	app.call("plugins.setHidden", {{"plugin", "test:synth"}, {"hidden", false}});
+	REQUIRE(app.waitUntil([&] { return shown("test:synth"); }));
+	app.ui().text(std::nullopt, " test");
+	REQUIRE(app.waitUntil([&] { return shown("test:synth") && !shown("noteProbe"); }));
+	CHECK(elements(app, menu + " input.insert-search")[0].at("value") == "gnubase test");
 	app.ui().key(std::nullopt, "Mod+A");
 	app.ui().key(std::nullopt, "Backspace");
 	REQUIRE(app.waitUntil([&] { return shown("test:synth") && shown("noteProbe"); }));

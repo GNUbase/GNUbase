@@ -15,6 +15,7 @@
 #include "engine/media/backup.h"
 #include "engine/processors/builtin.h"
 #include "platform/files.h"
+#include "platform/log.h"
 
 #include <miniz.h>
 #include <pugixml.hpp>
@@ -2865,8 +2866,8 @@ namespace gnubase::engine
 		return zip.containsFolder("audio") || zip.containsFolder("freeze") || zip.containsFolder("pictures");
 	}
 
-	Project loadDawProject(
-		const std::string& path, const std::string& mediaFolder, bool extractMedia, std::vector<std::string>* warnings)
+	Project loadDawProject(const std::string& path, const std::string& mediaFolder, bool extractMedia,
+		std::vector<std::string>* warnings, bool* unread)
 	{
 		ZipReader zip(path);
 		const std::string xml = zip.text("project.xml");
@@ -2884,11 +2885,30 @@ namespace gnubase::engine
 		cutAtLongest(fromXml);
 		if (!zip.contains(g_extensionEntry))
 			return fromXml;
+		const size_t warned = warnings != nullptr ? warnings->size() : 0;
+		// project.xml still describes the project, without what only GNUbase's data has.
+		const auto fallBack = [&](const std::string& reason)
+		{
+			const std::string warning =
+				reason + " The project was opened from its project.xml, without what only GNUbase's data has.";
+			logging::warning("{}: {}", path, warning);
+			if (warnings != nullptr)
+			{
+				warnings->resize(warned); // repairs of the data that isn't used
+				warnings->push_back(warning);
+			}
+			if (unread != nullptr)
+				*unread = true;
+			return std::move(fromXml);
+		};
 		try
 		{
 			Json extension = Json::parse(zip.text(g_extensionEntry));
-			if (extension.value("format", 0) != g_extensionFormat || extension.value("projectXml", "") != checksum(xml))
-				return fromXml;
+			if (const Json format = extension.value("format", Json(0)); format != g_extensionFormat)
+				return fallBack("GNUbase's data in the file has the format " + format.dump() +
+					", which this version doesn't know.");
+			if (extension.value("projectXml", "") != checksum(xml))
+				return fallBack("Another application changed the file since GNUbase saved it.");
 			Json& native = extension.at("project");
 			const double sampleRate = native.at("sampleRate").get<double>();
 			const double repairedRate = std::clamp(sampleRate, g_lowestSampleRate, g_highestSampleRate);
@@ -2945,9 +2965,9 @@ namespace gnubase::engine
 			// fallback.
 			throw;
 		}
-		catch (const std::exception&)
+		catch (const std::exception& error)
 		{
-			return fromXml; // a damaged extension entry: project.xml still describes the project
+			return fallBack(std::string("GNUbase's data in the file can't be read: ") + error.what() + ".");
 		}
 	}
 

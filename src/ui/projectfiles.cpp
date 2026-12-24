@@ -2133,6 +2133,32 @@ namespace gnubase::ui
 		m_file = field("file");
 		m_newProjectFolder = m_file.empty() ? std::filesystem::u8path(field("folder")) : std::filesystem::path();
 		m_autoSaveOf = field("autoSaveOf");
+		if (const Json& warnings = location.at("warnings"); !warnings.empty())
+			showLoadWarnings(warnings);
+	}
+
+	void ProjectFiles::showLoadWarnings(const Json& warnings)
+	{
+		std::string lines;
+		for (const Json& warning : warnings)
+			lines +=
+				"<div data-i18n-user=\"\">" + Rml::StringUtilities::EncodeRml(warning.get<std::string>()) + "</div>";
+		// The dialog that opened the project may still be closing.
+		m_shell.post(
+			// NOLINTNEXTLINE(bugprone-exception-escape): only MSVC's std::string; out of memory only
+			[this, lines]
+			{
+				if (const Window* main = mainWindow(); main != nullptr)
+					openDialog(
+						main->id(), "load-warnings.rml",
+						[lines](Rml::ElementDocument* dialog)
+						{
+							if (Rml::Element* list =
+									dialog != nullptr ? dialog->GetElementById("load-warnings-list") : nullptr)
+								list->SetInnerRML(lines);
+						},
+						[](Rml::ElementDocument&, const std::string&) {});
+			});
 	}
 
 	std::function<void(const engine::Result&)> ProjectFiles::reportFailure(Window& window)

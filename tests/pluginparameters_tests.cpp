@@ -1494,7 +1494,10 @@ TEST_CASE("a plugin gesture that crosses a cycle lap punches out at the right lo
 	INFO(points.dump());
 	const Json* punched = pointAt(points, 1000);
 	REQUIRE(punched != nullptr);
-	CHECK_THAT(punched->at("value").get<double>(), WithinAbs(3.0, 1e-9));
+	// Touch returns to the value from before the gesture, which the lane has from the project's start (#2990).
+	CHECK_THAT(punched->at("value").get<double>(), WithinAbs(0.0, 1e-9));
+	REQUIRE(pointAt(points, 0) != nullptr);
+	CHECK_THAT(pointAt(points, 0)->at("value").get<double>(), WithinAbs(0.0, 1e-9));
 	const Json* written = pointAt(points, 50);
 	REQUIRE(written != nullptr);
 	CHECK_THAT(written->at("value").get<double>(), WithinAbs(3.0, 1e-9));
@@ -1560,7 +1563,7 @@ TEST_CASE(
 	const Json* punched = pointAt(points, 24000);
 	REQUIRE(punched != nullptr);
 	CHECK_THAT(punched->at("value").get<double>(), WithinAbs(3.0, 1e-9));
-	CHECK(points.size() == 2);
+	CHECK(points.size() == 3); // the first one is the value from before the gesture (#2990)
 	CHECK(run(client, "automation.get").at("writingLanes") == Json::array());
 	run(client, "transport.stop");
 	run(client, "audio.stop");
@@ -2368,6 +2371,39 @@ TEST_CASE("a hosted instrument's parameters are listed, set, undone and saved", 
 		if (each.at("id") == channel)
 			kept = each.at("instrumentParameters") == Json::array({{{"parameter", 1}, {"value", -24.0}}});
 	CHECK(kept);
+
+	// Named as a plugin's parameter in the slot with the channel's id, it writes its instrument lane: a plugin lane's
+	// slot would be none the loader finds (#2954).
+	run(client, "track.set", {{"track", track.at("track").at("id")}, {"writeAutomation", true}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 4800}});
+	run(client, "parameter.set",
+		{{"channel", channel}, {"target", {{"type", "plugin"}, {"slot", channel}, {"parameter", 1}}},
+			{"value", -30.0}});
+	run(client, "transport.stop");
+	const Json written = run(client, "project.get");
+	REQUIRE(written.at("automation").size() == 1);
+	CHECK(written.at("automation").at(0).at("target") == target);
+	CHECK(written.at("automation").at(0).at("points").at(0).at("value") == -24.0); // before the write
+	CHECK(written.at("automation").at(0).at("points").back().at("value") == -30.0);
+	run(client, "project.save", {{"path", file}});
+
+	// automation.release takes the same name for it.
+	const auto writing = [&] { return !run(client, "automation.get").at("writingLanes").empty(); };
+	run(client, "automation.set", {{"writeMode", "touch"}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 4800}});
+	const Json control = {{"channel", channel}, {"target", {{"type", "plugin"}, {"slot", channel}, {"parameter", 1}}}};
+	Json change = control;
+	change["value"] = -36.0;
+	run(client, "parameter.set", change);
+	CHECK(writing());
+	run(client, "automation.release", {{"controls", {control}}});
+	CHECK(!writing());
+	run(client, "transport.stop");
+
+	CHECK(run(client, "project.load", {{"path", file}}).at("warnings").empty());
+	CHECK(run(client, "project.get").at("automation") == written.at("automation"));
 }
 #endif
 

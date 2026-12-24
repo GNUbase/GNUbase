@@ -96,9 +96,15 @@ directly or through a MIDI device, and so can the metronome's MIDI click.
   command has yet (`MidiPorts::outputSlot`). The port opens then if it is there, and otherwise once it is plugged in:
   `midi.refresh`, which runs on its own when a backend's ports change, opens the slots' ports that came and closes
   those that went, so a port plugged in after the routing plays at once and one that went and came back opens again.
-  Meanwhile what the slot gets is dropped. The outputs close with the engine.
+  Meanwhile what the slot gets is dropped.
+- **Quitting** (#2944). The outputs close with the engine, also during playback. Once the audio device has stopped,
+  `MidiPorts` sends what is still queued, then the note-offs and pedal releases (CC 64, 66 and 69) of what each output
+  holds, which it knows from what it sent there, due 10 ms after the last message, as ports that schedule by time may
+  swap messages due at the same time. It then waits, a second at most, until the ports have sent it all
+  (`midi::Output::flush`), as a port that closes drops what is due later.
 
-Tests: `tests/midioutput_tests.cpp` plays MIDI tracks to dummy loopback ports through the dummy device, offline, and
+Tests: `tests/midioutput_tests.cpp` plays MIDI tracks to dummy loopback ports through the dummy device, offline, quits
+during playback with a note and a pedal held, and
 checks the messages' times, the output latency and MIDI channel, that one and four processing threads give the same
 messages at the same times, the note-offs of a channel that leaves the port, a port that isn't connected, undo, saving
 and loading, and the routing's rules; a port plugged in after the routing, and one unplugged and plugged in again, whose

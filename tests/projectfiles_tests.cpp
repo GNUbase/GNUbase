@@ -37,6 +37,7 @@
 #include <filesystem>
 #include <fstream>
 #include <future>
+#include <map>
 #include <memory>
 #include <mutex>
 #include <optional>
@@ -5229,6 +5230,171 @@ TEST_CASE("project.close leaves an empty project without a file, saving a previe
 	const std::string before = test::readText(file);
 	closed(false);
 	CHECK(test::readText(file) == before);
+}
+
+TEST_CASE("a project whose GNUbase data can't be read opens with a warning, and saving it keeps a copy of its file",
+	"[integration]")
+{
+	const test::TempDir dir;
+	const fs::path file = dir.path() / "Song.dawproject";
+	const fs::path copy = dir.path() / "Song original.dawproject";
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice", {{"sampleRate", 48000}, {"blockSize", 64}, {"outputChannels", 2}});
+	const ObjectId media = run(client, "media.add", {{"path", utf8(writeSilence(dir.path() / "silence.wav"))}})
+							   .at("media")
+							   .at("id")
+							   .get<ObjectId>();
+	const ObjectId clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id").get<ObjectId>();
+	const ObjectId track =
+		run(client, "track.add", {{"type", "audio"}, {"name", "Vocals"}, {"timeBase", "linear"}, {"channels", 2}})
+			.at("track")
+			.at("id")
+			.get<ObjectId>();
+	run(client, "audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 4800}});
+	run(client, "project.save", {{"path", utf8(file)}});
+	CHECK(run(client, "project.load", {{"path", utf8(file)}}).at("warnings").empty());
+
+	std::map<std::string, std::string> entries = test::readZip(utf8(file));
+	Json extension = Json::parse(entries.at("gnubase.json"));
+	std::string reason;
+	SECTION("a value that the loader refuses")
+	{
+		extension.at("project").at("channels").at(0)["pan"] = 5.0;
+		entries["gnubase.json"] = extension.dump();
+		reason = "pan must be a number";
+	}
+	SECTION("a damaged entry")
+	{
+		entries["gnubase.json"].resize(entries["gnubase.json"].size() / 2);
+		reason = "can't be read";
+	}
+	SECTION("an unknown format")
+	{
+		extension["format"] = 99;
+		entries["gnubase.json"] = extension.dump();
+		reason = "format 99";
+	}
+	SECTION("a project.xml that another application changed")
+	{
+		entries["project.xml"] += "<!-- edited -->";
+		reason = "Another application changed the file";
+	}
+	test::writeZip(utf8(file), entries);
+	const std::string original = test::readText(file);
+	const auto load = [&client, &file, &reason]
+	{
+		const Json warnings = run(client, "project.load", {{"path", utf8(file)}}).at("warnings");
+		REQUIRE(warnings.size() == 1);
+		CHECK_THAT(warnings.at(0).get<std::string>(), ContainsSubstring(reason));
+		CHECK_THAT(warnings.at(0).get<std::string>(), ContainsSubstring("keeps a copy"));
+		CHECK(run(client, "project.location").at("warnings") == warnings);
+		CHECK(trackCount(client) == 1); // from project.xml
+	};
+	load();
+
+	// The preview that closing the project makes isn't saved over the file, though it could be made.
+	run(client, "project.createPreview");
+	load();
+	run(client, "settings.set", {{"key", "project.createPreviewWhenClosing"}, {"value", true}});
+	CHECK(run(client, "project.close").at("previewSaved") == false);
+	CHECK(run(client, "project.location").at("warnings").empty());
+	CHECK(test::readText(file) == original);
+	CHECK(!fs::exists(copy));
+
+	// Neither a new version nor a save as another file touches it.
+	load();
+	CHECK(run(client, "project.saveNewVersion").at("file") == utf8(dir.path() / "Song-01.dawproject"));
+	load();
+	CHECK(run(client, "project.save", {{"path", utf8(dir.path() / "Other.dawproject")}}).at("original").is_null());
+	CHECK(test::readText(file) == original);
+	CHECK(!fs::exists(copy));
+
+	// The first save over it keeps a copy, the next one doesn't.
+	load();
+	CHECK(run(client, "project.save").at("original") == utf8(copy));
+	CHECK(test::readText(copy) == original);
+	CHECK(run(client, "project.location").at("warnings").empty());
+	CHECK(run(client, "project.save").at("original").is_null());
+	CHECK(run(client, "project.load", {{"path", utf8(file)}}).at("warnings").empty());
+	CHECK(run(client, "project.save").at("original").is_null());
+	CHECK(!fs::exists(dir.path() / "Song original-2.dawproject"));
+
+	// A copy that is there already stays.
+	test::writeZip(utf8(file), entries);
+	load();
+	CHECK(run(client, "project.save", {{"path", utf8(file)}}).at("original") ==
+		utf8(dir.path() / "Song original-2.dawproject"));
+	CHECK(test::readText(copy) == original);
+}
+
+TEST_CASE("a template whose GNUbase data can't be read opens with a warning", "[integration]")
+{
+	const test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "track.add", {{"type", "audio"}});
+	run(client, "project.saveTemplate", {{"name", "Band"}});
+	run(client, "project.new", {{"template", "Band"}});
+	CHECK(run(client, "project.location").at("warnings").empty());
+
+	const fs::path file = dir.path() / "settings" / "Project Templates" / "Band.dawproject";
+	std::map<std::string, std::string> entries = test::readZip(utf8(file));
+	entries.at("gnubase.json") = "{";
+	test::writeZip(utf8(file), entries);
+	std::mutex mutex;
+	Json announced;
+	const Listener listener(engine,
+		[&](const Event& event)
+		{
+			const std::scoped_lock lock(mutex);
+			if (event.name == "project.reset")
+				announced = event.data.at("warnings");
+		});
+	run(client, "project.new", {{"template", "Band"}});
+	CHECK(trackCount(client) == 1); // from project.xml
+	const Json location = run(client, "project.location");
+	CHECK(location.at("file").is_null());
+	REQUIRE(location.at("warnings").size() == 1);
+	CHECK_THAT(location.at("warnings").at(0).get<std::string>(), ContainsSubstring("can't be read"));
+	CHECK_THAT(location.at("warnings").at(0).get<std::string>(), !ContainsSubstring("keeps a copy"));
+	{
+		const std::scoped_lock lock(mutex);
+		CHECK(announced == location.at("warnings"));
+	}
+
+	run(client, "project.new");
+	CHECK(run(client, "project.location").at("warnings").empty());
+}
+
+TEST_CASE("opening a project whose GNUbase data can't be read shows why in a dialog", "[ui]")
+{
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const test::TempDir dir;
+	const fs::path file = dir.path() / "Song.dawproject";
+	app.call("track.add", {{"type", "audio"}});
+	app.call("project.save", {{"path", utf8(file)}});
+	std::map<std::string, std::string> entries = test::readZip(utf8(file));
+	entries["gnubase.json"] = "{";
+	test::writeZip(utf8(file), entries);
+
+	// Whichever client opened it.
+	app.call("project.load", {{"path", utf8(file)}});
+	REQUIRE(app.waitUntil([&app] { return shown(app, "#load-warnings-dialog"); }));
+	const std::string warning = app.call("project.location").at("warnings").at(0).get<std::string>();
+	CHECK_THAT(app.ui().dom(std::nullopt, "#load-warnings-list", 2).dump(), ContainsSubstring("can't be read"));
+	CHECK_THAT(warning, ContainsSubstring("can't be read"));
+	click(app, "#load-warnings-dialog button[result=ok]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "#load-warnings-dialog"); }));
+
+	// Save keeps a copy; opened again, the project has nothing to tell.
+	app.keys().run("file.save", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&dir] { return fs::exists(dir.path() / "Song original.dawproject"); }));
+	REQUIRE(app.waitUntil([&app] { return app.call("project.location").at("warnings").empty(); }));
+	app.call("project.load", {{"path", utf8(file)}});
+	settle(app);
+	CHECK(!shown(app, "#load-warnings-dialog"));
 }
 
 TEST_CASE("File > Close Project asks about unsaved changes and shows the start screen", "[ui]")
