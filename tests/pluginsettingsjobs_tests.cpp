@@ -365,12 +365,14 @@ TEST_CASE("plugin.stepPreset goes on from what the jobs before it left", "[integ
 		HeldJob held(s.engine, "plugin.stepPreset");
 		const uint64_t first = s.step(slot);
 		const uint64_t second = s.step(slot);
+		const uint64_t third = s.step(slot);
 		REQUIRE(held.waitUntilHeld());
 		REQUIRE(held.release());
 		CHECK_THAT(s.ends(first, "failed"), ContainsSubstring("cannot load the preset Two"));
 		s.ends(second, "done");
-		CHECK(s.value(slot) == 2.0);
-		CHECK(s.position() == position + 1);
+		s.ends(third, "done");
+		CHECK(s.value(slot) == 3.0);
+		CHECK(s.position() == position + 2);
 	}
 
 	SECTION("a step cancelled before its turn loads nothing")

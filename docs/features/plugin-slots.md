@@ -281,8 +281,9 @@ slot has no such job; otherwise its job waits for the one before it and then run
 which starts them. Copies and pastes also wait for each other, whatever their slots. What depends on the earlier jobs is
 chosen at that point: the preset of a step and the settings of a paste. So a command that has to wait can't refuse a
 plugin without presets, an empty clipboard or another plugin's settings; its job fails with the same message. A job
-sends `job.progress` when its turn comes. Cancelled before that, it does nothing; once it loads, it goes on to its end,
-so that the document has what the plugin has.
+sends `job.progress` when its turn comes. One that is cancelled while it waits for an earlier job does nothing and ends as
+cancelled when its turn comes. A load that has begun goes on to its end, so that the document has what the plugin has; a
+cancelled copy leaves the clipboard as it was.
 
 `plugin.applyCompare` (`slot`) applies the current settings to both banks (p. 564): a background job saves the live
 state, and `plugin.finishApplyCompare` stores it and the active parameter values in both banks, in one undo step named
