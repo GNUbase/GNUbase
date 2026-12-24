@@ -273,6 +273,53 @@ TEST_CASE("Missing Ports opens when the start screen's choice is cancelled or fa
 	CHECK(elements(app, ".missing-port").size() == 2);
 }
 
+TEST_CASE("Missing Ports waits for the start screen that Close Project opens and for the dialogs it opens", "[ui]")
+{
+	const test::TempDir dir;
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	openDevice(app, 4);
+	app.call("project.load", {{"path", studioProject(app, dir)}});
+	REQUIRE(app.waitUntil([&app] { return shown(app); }));
+	click(app, "#missing-ports-cancel");
+	REQUIRE(app.waitUntil([&app] { return !shown(app); }));
+
+	// The empty project keeps the closed one's busses.
+	app.keys().run("file.close", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&app] { return !elements(app, "#start-recent listitem").empty(); }));
+	settle(app);
+	CHECK(!shown(app));
+
+	// Another device while Rename shows in its place, and Rename's error, which the start screen waits for.
+	app.ui().click(std::nullopt, {"#start-recent listitem", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
+	click(app, "#rename-recent");
+	REQUIRE(app.waitUntil([&app] { return !elements(app, "#save-template-dialog").empty(); }));
+	openDevice(app, 6);
+	CHECK(!shown(app));
+	app.ui().text(std::nullopt, "a/b");
+	click(app, "#save-template-dialog button[result=ok]");
+	REQUIRE(app.waitUntil([&app] { return !elements(app, "#project-error-message").empty(); }));
+	settle(app);
+	CHECK(!shown(app));
+	click(app, "#project-error-dialog button[result=ok]");
+	REQUIRE(app.waitUntil([&app] { return !elements(app, "#start-screen").empty(); }));
+	settle(app);
+	CHECK(!shown(app));
+
+	click(app, "#hub-settings");
+	REQUIRE(app.waitUntil([&app] { return !elements(app, "#hub-settings-dialog").empty(); }));
+	openDevice(app, 4);
+	CHECK(!shown(app));
+	click(app, "#hub-settings-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return !elements(app, "#start-screen").empty(); }));
+	settle(app);
+	CHECK(!shown(app));
+
+	click(app, "#start-screen button[result=cancel]");
+	REQUIRE(app.waitUntil([&app] { return shown(app); }));
+	CHECK(elements(app, ".missing-port").size() == 4);
+}
+
 TEST_CASE("Missing Ports waits while a fallback plays, until the user keeps that device", "[ui]")
 {
 	const test::TempDir dir;

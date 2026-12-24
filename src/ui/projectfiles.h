@@ -99,6 +99,9 @@ namespace gnubase::ui
 		// choosing anything, or its choice cancelled in the file dialog or the unsaved changes question, or failed. The
 		// same dialogs of the File menu call it too, so the listener checks whether it waits for that.
 		void onStartScreenLeft(std::function<void()> listener) { m_startScreenLeft = std::move(listener); }
+		// Whether the start screen is about to open without showing yet: File > Close Project closes the project first,
+		// it waits for another dialog, or one that it opened in its place, such as Rename's, leads back to it.
+		[[nodiscard]] bool startScreenComing() const { return m_startScreenComing; }
 
 	private:
 		using Closed = std::function<void(Rml::ElementDocument& dialog, const std::string& result)>;
@@ -313,6 +316,7 @@ namespace gnubase::ui
 		std::deque<WaitingDialog> m_waitingDialogs; // the dialogs that wait for it, oldest first
 		uint64_t m_questions = 0; // how often unlessUnsaved asked the engine, so that a question knows a newer one came
 		std::function<void()> m_startScreenLeft;
+		bool m_startScreenComing = false;              // startScreenComing
 		bool m_quitting = false;                       // a quit request waits for the engine to say whether to ask
 		bool m_signalQuitting = false;                 // a signal's auto save is on its way, and GNUbase quits after it
 		Rml::ObserverPtr<Rml::Element> m_quitQuestion; // and then for the question, while it is m_dialog

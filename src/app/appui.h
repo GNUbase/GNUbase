@@ -246,7 +246,7 @@ namespace gnubase::app
 		// busses or cue mixes use ports that the audio device doesn't have, and has others for: after every
 		// project.reset and change of the device, and for a project loaded before the UI was there. Not while a
 		// fallback stands in for a device that was lost or can't open, whose ports may come back, and under the start
-		// screen only once that is left with the project it opened over.
+		// screen, also one that is about to open, only once that is left with the project it opened over.
 		void showMissingPorts();
 
 		// The transport controls (#90, docs/features/transport-bar.md): the project window's transport bar, once it

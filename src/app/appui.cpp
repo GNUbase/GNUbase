@@ -4607,7 +4607,7 @@ namespace gnubase::app
 	void AppUi::showMissingPorts()
 	{
 		Rml::Context& context = m_main.context();
-		m_askPortsLater = false;
+		m_askPortsLater = m_files.startScreenComing();
 		for (int i = 0; i < context.GetNumDocuments(); ++i)
 			m_askPortsLater =
 				m_askPortsLater || text::endsWith(context.GetDocument(i)->GetSourceURL(), "start-screen.rml");

@@ -841,10 +841,12 @@ namespace gnubase::ui
 
 	void ProjectFiles::openStartScreen(Window& window)
 	{
+		m_startScreenComing = true; // it may wait for another dialog
 		openDialog(
 			window.id(), "start-screen.rml",
 			[this](Rml::ElementDocument* dialog)
 			{
+				m_startScreenComing = false;
 				if (dialog == nullptr)
 					return;
 				dialog->AddEventListener(Rml::EventId::Dblclick, this);
@@ -990,6 +992,7 @@ namespace gnubase::ui
 
 	std::function<void(const engine::Result&)> ProjectFiles::thenStartScreen(Window& window)
 	{
+		m_startScreenComing = true;
 		return [this, done = reportFailure(window), id = window.id()](const engine::Result& result)
 		{
 			done(result);
@@ -1000,6 +1003,7 @@ namespace gnubase::ui
 
 	void ProjectFiles::reopenStartScreen(WindowId id)
 	{
+		m_startScreenComing = false;
 		if (Window* window = m_shell.find(id); window != nullptr && !m_quitting)
 			openStartScreen(*window);
 	}
@@ -1574,6 +1578,7 @@ namespace gnubase::ui
 
 	void ProjectFiles::openHubSettings(Window& window)
 	{
+		m_startScreenComing = true;
 		openDialog(
 			window.id(), "hub-settings.rml",
 			[this](Rml::ElementDocument* dialog)
@@ -2374,6 +2379,7 @@ namespace gnubase::ui
 				waiting->shown(nullptr);
 			waiting = m_waitingDialogs.erase(waiting);
 		}
+		m_startScreenComing = false;
 		m_quitting = true; // again: the asked of a question that went may have cleared it
 		// Quitting closes every window, so it waits until the event that asked for it is done with them.
 		unlessUnsaved(
@@ -2432,11 +2438,13 @@ namespace gnubase::ui
 
 	void ProjectFiles::closeProject(WindowId window)
 	{
+		m_startScreenComing = true; // before the project.reset that project.close emits
 		m_binding.send("project.close", Json::object(),
 			[this, window](const engine::Result& result)
 			{
 				if (!result.ok())
 				{
+					m_startScreenComing = false;
 					showError(window, result.error);
 					return;
 				}
@@ -2444,6 +2452,7 @@ namespace gnubase::ui
 				m_binding.send("project.revision", Json::object(),
 					[this](const engine::Result& revision)
 					{
+						m_startScreenComing = false;
 						if (revision.ok())
 							m_startProject = revision.value.at("project");
 						// In the main window, as the window that asked may go with the project, like an editor's.

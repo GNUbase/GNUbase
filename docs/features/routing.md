@@ -374,7 +374,9 @@ visible ports of that direction. OK sends `bus.remapPorts` with the ports chosen
 left at Keep as Missing keep their names, and Cancel keeps all of them. It opens once per project and device, not after
 bus edits. It doesn't open while the device has no port to offer or a fallback stands in for a lost or failed device,
 whose ports may come back; it opens once that device is back or the user keeps the fallback as the device. Over the
-start screen it waits until that is left with the open project kept, also by cancelling what was chosen there.
+start screen it waits until that is left with the open project kept, also by cancelling what was chosen there. A start
+screen that is about to open counts too: the one Close Project opens, and the one that Rename, Delete and Hub Settings
+lead back to.
 
 ## Not yet
 
@@ -452,7 +454,8 @@ release and belong to milestone M19.
   chosen output with an undo step per direction, Cancel keeps the names and only another project or device asks again,
   no dialog for ports the device has or busses without names, none under the start screen, while the device is lost or
   while a fallback plays, also one the UI hears of only after it asked, but once the start screen's choice is cancelled
-  or fails or the fallback is kept, and its text from the string table.
+  or fails or the fallback is kept, none before Close Project's start screen or behind its Rename and Hub Settings, and
+  its text from the string table.
 - One channel of an input bus: `tests/monitoring_tests.cpp` (heard through the graph and directly, undone, saved,
   refused where it doesn't apply, bus presets and removal, `track.add` and Q-Link), `tests/trackpresets_tests.cpp`
   (`track.import` onto a stereo and a mono bus), `tests/recording_tests.cpp` (the file, from the device's port and after
