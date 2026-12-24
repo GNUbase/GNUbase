@@ -194,6 +194,7 @@ namespace gnubase::ui
 						m_selection.clear();
 						m_located = 0;
 						m_inputsFor = 0;
+						m_outputs = Json::array();
 						m_inputsShown.clear();
 						if (m_inputsMenu)
 							m_inputsMenu->SetInnerRML("");
@@ -417,7 +418,8 @@ namespace gnubase::ui
 			if (track.at("type") != "instrument" && track.at("type") != "rackInstrument")
 				continue;
 			const auto channel = channels.find(track.at("channel").get<uint64_t>());
-			if (channel == channels.end())
+			// A return that plays a further output of another instrument is a mixer channel, not an instrument.
+			if (channel == channels.end() || channel->second->contains("instrumentOutput"))
 				continue;
 			const auto instrument = channel->second->at("instrument").get<std::string>();
 			if (!instrument.empty() || track.at("type") == "rackInstrument")
@@ -1009,6 +1011,13 @@ namespace gnubase::ui
 		}
 		if (rml.empty())
 			rml = R"(<menuitem class="instrument-input-empty" disabled>No MIDI inputs routed</menuitem>)";
+		if (!m_outputs.empty())
+			rml += R"(<menuseparator/><menuitem class="instrument-group" disabled>)" +
+				localizedText(m_strings, "instrumentRack.activateOutputs") + "</menuitem>";
+		for (const Json& output : m_outputs)
+			rml += R"(<menuitem class="instrument-output" output=")" + output.at("output").dump() + R"(")" +
+				(output.at("return") != 0 ? " checked" : "") + R"( data-i18n-user="">)" +
+				Rml::StringUtilities::EncodeRml(output.at("name").get<std::string>()) + "</menuitem>";
 		if (rml != m_inputsShown)
 		{
 			m_inputsShown = std::move(rml);
@@ -1216,13 +1225,43 @@ namespace gnubase::ui
 		if (button->IsClassSet("instrument-inputs"))
 		{
 			m_inputsFor = button->GetAttribute<uint64_t>("channel", 0);
+			m_outputs = Json::array();
 			updateInputs();
+			Rml::Vector2f position = button->GetAbsoluteOffset(Rml::BoxArea::Border);
+			position.y += button->GetBox().GetSize(Rml::BoxArea::Border).y;
 			if (m_inputsMenu)
-			{
-				Rml::Vector2f position = button->GetAbsoluteOffset(Rml::BoxArea::Border);
-				position.y += button->GetBox().GetSize(Rml::BoxArea::Border).y;
 				openMenu(*m_inputsMenu.get(), position);
-			}
+			// A plugin instrument with further outputs lists them below, to activate them (reference manual p. 987);
+			// the longer menu is placed again.
+			m_binding.send("instrument.outputs", {{"channel", m_inputsFor}},
+				[this, position, channel = m_inputsFor, alive = std::weak_ptr<bool>(m_alive)](
+					const engine::Result& result)
+				{
+					// A built-in instrument has no further outputs, and the menu may be closed by now.
+					if (alive.expired() || !result.ok() || channel != m_inputsFor || !m_inputsMenu ||
+						!m_inputsMenu->IsClassSet("open"))
+						return;
+					m_outputs = Json::array();
+					for (const Json& output : result.value.at("outputs"))
+						if (output.at("main") == false)
+							m_outputs.push_back(output);
+					if (m_outputs.empty())
+						return;
+					updateInputs();
+					openMenu(*m_inputsMenu.get(), position);
+				});
+			return;
+		}
+		if (button->IsClassSet("instrument-output"))
+		{
+			m_binding.send("instrument.setOutputActive",
+				{{"channel", m_inputsFor}, {"output", button->GetAttribute<uint32_t>("output", 0)},
+					{"active", !button->HasAttribute("checked")}},
+				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				{
+					if (!alive.expired())
+						message(result.error);
+				});
 			return;
 		}
 		if (button->IsClassSet("instrument-input-select"))

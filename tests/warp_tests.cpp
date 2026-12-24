@@ -1619,6 +1619,54 @@ TEST_CASE("warped events reach other applications through DAWproject's Warps", "
 		checkClicks(render(client, 4 * g_quarter), moved);
 	}
 
+	// #2975.
+	SECTION("a stretch of the whole clip in seconds")
+	{
+		const Loop loop = addLoop(client, dir, clicks({1000, 25000, 52000, 73000}, 4 * g_quarter), "linear");
+		run(client, "event.resize",
+			{{"events", {loop.event}}, {"edge", "end"}, {"delta", 4 * g_quarter}, {"mode", "timeStretch"}});
+		const std::vector<double> slow{2000.0, 50000.0, 104000.0, 146000.0};
+		checkClicks(render(client, 8 * g_quarter), slow);
+		const auto [unit, warp] = throughProjectXml();
+		CHECK(unit == "seconds");
+		CHECK(warp.at("stretch") == 2.0);
+		CHECK(warp.at("markers").empty());
+		CHECK(run(client, "project.get").at("audioEvents").at(0).at("playedLength") == 8 * g_quarter);
+		checkClicks(render(client, 8 * g_quarter), slow);
+	}
+
+	SECTION("a stretch with warp markers in seconds")
+	{
+		const Loop loop = addLoop(client, dir, clicks({1000, 25000, 52000, 73000}, 4 * g_quarter), "linear");
+		run(client, "clip.addWarpMarker", {{"clip", loop.clip}, {"position", 52000}, {"target", 49000}});
+		run(client, "event.resize",
+			{{"events", {loop.event}}, {"edge", "end"}, {"delta", 2 * g_quarter}, {"mode", "timeStretch"}});
+		const std::vector<double> moved{1.5 * 1000.0 * 49000.0 / 52000.0, 1.5 * 25000.0 * 49000.0 / 52000.0,
+			1.5 * 49000.0, 1.5 * (49000.0 + (21000.0 * 47000.0 / 44000.0))};
+		checkClicks(render(client, 6 * g_quarter), moved);
+		const Json warp = throughProjectXml().second;
+		CHECK(warp.at("stretch") == 1.5);
+		REQUIRE(warp.at("markers").size() == 1);
+		CHECK(std::abs(warp.at("markers")[0].at("position").get<int64_t>() - 52000) <= 1);
+		CHECK(std::abs(warp.at("markers")[0].at("target").get<int64_t>() - 49000) <= 1);
+		checkClicks(render(client, 6 * g_quarter), moved);
+	}
+
+	SECTION("a stretched section of a clip in seconds")
+	{
+		const Loop loop = addLoop(client, dir, clicks({1000, 30000, 52000, 73000}, 4 * g_quarter), "linear");
+		run(client, "audioEvent.set", {{"event", loop.event}, {"offset", g_quarter}, {"length", 2 * g_quarter}});
+		run(client, "event.resize",
+			{{"events", {loop.event}}, {"edge", "end"}, {"delta", g_quarter}, {"mode", "timeStretch"}});
+		const std::vector<double> slow{1.5 * 6000.0, 1.5 * 28000.0};
+		checkClicks(render(client, 3 * g_quarter), slow);
+		const Json warp = throughProjectXml().second;
+		CHECK(warp.at("stretch") == 1.5);
+		CHECK(warp.at("markers").empty());
+		CHECK(run(client, "project.get").at("audioEvents").at(0).at("offset") == g_quarter);
+		checkClicks(render(client, 3 * g_quarter), slow);
+	}
+
 	SECTION("beats beyond the tempo range leave the event unwarped, and load promptly")
 	{
 		const Loop loop = addLoop(client, dir, clicks({1000, 49000, 97000, 145000}, 8 * g_quarter));
@@ -1666,6 +1714,39 @@ TEST_CASE("warped events reach other applications through DAWproject's Warps", "
 			CHECK(warpOf(client, project.at("audioEvents").at(0).at("clip").get<ObjectId>()).at("musical") == false);
 		}
 	}
+}
+
+// #2975: from 1 to 3 s and 2 to 4 s, stretched to double length in their part, they play from 1 to 5 s and 3 to 7 s.
+TEST_CASE("project.xml has the crossfade of stretched events as long as they overlap", "[integration]")
+{
+	const test::TempDir dir;
+	engine::Engine engine;
+	engine::Client client(engine);
+	constexpr int64_t second = 48000;
+	const Loop loop = addLoop(client, dir, sine(8 * second), "linear");
+	run(client, "audioEvent.set", {{"event", loop.event}, {"position", second}, {"length", 2 * second}});
+	const Json next = run(client, "audioEvent.add",
+		{{"track", loop.track}, {"clip", loop.clip}, {"position", 2 * second}, {"offset", 4 * second},
+			{"length", 2 * second}})
+						  .at("event")
+						  .at("id");
+	run(client, "crossfade.set", {{"from", loop.event}, {"to", next}});
+	const Json part = run(client, "event.glue", {{"events", {loop.event, next}}}).at("event");
+	run(client, "event.resize", {{"events", {part}}, {"edge", "end"}, {"delta", 3 * second}, {"mode", "timeStretch"}});
+	const std::string file = (dir.path() / "crossfade.dawproject").u8string();
+	run(client, "project.save", {{"path", file}, {"embedMedia", false}});
+	pugi::xml_document document;
+	const std::string xml = test::readZip(file).at("project.xml");
+	REQUIRE(document.load_string(xml.c_str()));
+	std::vector<double> fades;
+	for (const pugi::xpath_node& node : document.select_nodes("//Clip[Warps]"))
+		for (const char* fade : {"fadeInTime", "fadeOutTime"})
+			fades.push_back(node.node().attribute(fade).as_double());
+	REQUIRE(fades.size() == 4);
+	CHECK(fades[0] == 0.0);
+	CHECK(std::abs(fades[1] - 2.0) < 1e-3);
+	CHECK(std::abs(fades[2] - 2.0) < 1e-3);
+	CHECK(fades[3] == 0.0);
 }
 
 // Follow-ups of #965 (#1183).

@@ -414,6 +414,19 @@ namespace gnubase::engine
 		}
 	};
 
+	// The further output of a hosted instrument that a rack return plays (#73, Activate Outputs, reference manual pp.
+	// 74, 987): an audio output port of the plugin on another channel.
+	struct InstrumentOutput
+	{
+		ObjectId channel = 0; // the instrument's channel, or 0 for none
+		uint32_t output = 0;  // the plugin's output port
+
+		bool operator==(const InstrumentOutput& other) const
+		{
+			return channel == other.channel && output == other.output;
+		}
+	};
+
 	// The mixer channel of a track. MIDI tracks have a MIDI channel: no audio channels, and their output is an
 	// instrument track's or standalone rack instrument's channel.
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
@@ -476,6 +489,9 @@ namespace gnubase::engine
 		// order.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see above
 		std::vector<SideChainSource> instrumentSideChain = {};
+		// Rack returns without an instrument of their own: the further output of another channel's instrument they
+		// play. NOLINTNEXTLINE(readability-redundant-member-init): see above
+		InstrumentOutput instrumentOutput = {};
 		// A hosted plugin instrument's own state from a file (#73), loaded before instrumentParameters; none: its
 		// defaults. Shared, since copies of the project (undo, render snapshots) don't change it.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
@@ -1274,6 +1290,11 @@ namespace gnubase::engine
 		int lane = 0;      // the track's lane it is on, from 0: cycle recordings put their takes on lanes (#98)
 		std::map<ObjectId, Note> notes;
 		std::map<ObjectId, Controller> controllers;
+		// The notes and controllers that start before the part, since its start was sized later (#2958): at negative
+		// positions, apart from the others, so that nothing plays, exports or edits them. A start sized back shows
+		// them again.
+		std::map<ObjectId, Note> hiddenNotes;
+		std::map<ObjectId, Controller> hiddenControllers;
 		// Added to the track's MIDI modifiers' transpose and velocity shift as it plays (reference manual p. 1107),
 		// -127 to 127: the info line's Transpose and Velocity.
 		int transpose = 0;
@@ -2598,12 +2619,18 @@ namespace gnubase::engine
 	// on a channel that has it. A channel with audio has both, a VCA fader's channel only the fader.
 	void followLinkedMove(const Project& project, Channel& to, const std::string& key, double moved);
 
-	// Gives a part's notes and controllers new ids.
+	// Gives a part's notes and controllers new ids, hidden ones too.
 	void renumber(Project& project, MidiPart& part);
 
 	// Takes a part out of its shared copies before its contents change for its own sake: its events get new ids
 	// (renumber), so that it no longer shares them.
 	void detach(Project& project, MidiPart& part);
+
+	// Moves a note or a controller by ticks in its part, as when the part's start moves or it goes into another part:
+	// where it was before quantizing, and where quantizing put it, move along, so that resetting still puts it back
+	// (#2957).
+	void moveWithOrigin(Note& note, time::Ticks by);
+	void moveWithOrigin(Controller& controller, time::Ticks by);
 
 	// What is wrong with a bus of the project, or empty: its number of ports, a child bus's parent and channels.
 	std::string busProblem(const Project& project, const Bus& bus);
@@ -2761,13 +2788,15 @@ namespace gnubase::engine
 				a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
 				a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
 				a.midiInput, a.latencyCompensation, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.preFaderSlots,
-				a.notes, a.sections, a.sends, a.cueSends, a.directRouting, a.instrumentActive, a.instrumentSideChain) ==
+				a.notes, a.sections, a.sends, a.cueSends, a.directRouting, a.instrumentActive, a.instrumentSideChain,
+				a.instrumentOutput) ==
 			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
 				b.panRight, b.panBypass, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel, b.device,
 				b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
 				b.instrumentParameters, b.sample, b.settingsB, b.otherParameters, b.pads, b.monitor, b.recordEnable,
 				b.midiInput, b.latencyCompensation, b.mute, b.solo, b.soloDefeat, b.listen, b.slots, b.preFaderSlots,
-				b.notes, b.sections, b.sends, b.cueSends, b.directRouting, b.instrumentActive, b.instrumentSideChain);
+				b.notes, b.sections, b.sends, b.cueSends, b.directRouting, b.instrumentActive, b.instrumentSideChain,
+				b.instrumentOutput);
 	}
 
 	inline bool operator==(const Slot& a, const Slot& b)
@@ -2953,6 +2982,22 @@ namespace gnubase::engine
 				   a.transpose, a.velocity, a.rootKey, a.independent, a.pattern, a.patternOffset, a.fromHitpoints) ==
 			std::tie(b.id, b.track, b.name, b.position, b.length, b.mute, b.lock, b.shared, b.color, b.lane,
 				b.transpose, b.velocity, b.rootKey, b.independent, b.pattern, b.patternOffset, b.fromHitpoints);
+	}
+
+	// Whether two MIDI parts hold the same notes and controllers, hidden ones too, as shared copies do.
+	inline bool sameContents(const MidiPart& a, const MidiPart& b)
+	{
+		return a.notes == b.notes && a.controllers == b.controllers && a.hiddenNotes == b.hiddenNotes &&
+			a.hiddenControllers == b.hiddenControllers;
+	}
+
+	// Gives a MIDI part the notes and controllers of another one, hidden ones too, with their ids.
+	inline void copyContents(const MidiPart& from, MidiPart& to)
+	{
+		to.notes = from.notes;
+		to.controllers = from.controllers;
+		to.hiddenNotes = from.hiddenNotes;
+		to.hiddenControllers = from.hiddenControllers;
 	}
 
 	inline bool operator==(const ProjectColor& a, const ProjectColor& b)

@@ -772,7 +772,8 @@ namespace gnubase::engine
 			"The project's preview (reference manual pp. 132-133): a 5-second stereo mixdown of the main mix, from "
 			"the preview start (see project.setPreviewStart) or from a middle section of the project without one, "
 			"which project.save then writes into the project file. The hub plays it without opening the project. "
-			"Needs a stereo output bus as the main mix and audio to play.";
+			"Needs a stereo output bus as the main mix and audio to play, and is refused while an external effect "
+			"that isn't bypassed is on the way to the main mix.";
 		const auto previewStart = [this] { return m_project.previewStart ? Json(*m_project.previewStart) : Json(); };
 		const auto previewJson = [this, previewStart]
 		{
