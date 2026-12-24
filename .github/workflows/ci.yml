@@ -102,7 +102,7 @@ jobs:
       - name: Install packages (Linux)
         timeout-minutes: 15
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_PACKAGES
+        run: tools/ci-apt-install.sh $LINUX_PACKAGES
 
       - name: Install packages (macOS)
         timeout-minutes: 15
@@ -408,7 +408,7 @@ jobs:
 
       - name: Install packages
         timeout-minutes: 15
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_PACKAGES
+        run: tools/ci-apt-install.sh $LINUX_PACKAGES
 
       - name: Allow sanitizer memory layout
         run: sudo sysctl vm.mmap_rnd_bits=28 # newer kernels randomize more address bits than ASan/TSan support
@@ -508,7 +508,7 @@ jobs:
       - name: Install packages
         timeout-minutes: 15
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_PACKAGES
+          tools/ci-apt-install.sh $LINUX_PACKAGES
           pipx install clang-tidy==22.1.8 # same major version as Visual Studio 2026 bundles
 
       # The shard's passes, so that it checks only what changed (tools/clang-tidy-cache.sh): empty files, a few KB.
@@ -570,7 +570,7 @@ jobs:
 
       - name: Install packages
         timeout-minutes: 15
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_PACKAGES
+        run: tools/ci-apt-install.sh $LINUX_PACKAGES
 
       - name: Restore the compiler cache
         uses: actions/cache/restore@v6

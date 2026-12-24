@@ -331,6 +331,7 @@ add_library(gnubase-engine STATIC
 	document/omfcommands.cpp document/omfcommands.h
 	document/parameters.cpp
 	document/pool.cpp
+	document/poolfiles.cpp
 	document/projectfiles.cpp
 	document/slotcommands.cpp
 	document/projectmodel.cpp document/projectmodel.h

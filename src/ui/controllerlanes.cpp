@@ -2150,7 +2150,8 @@ namespace gnubase::ui
 			return;
 		m_lane = *lane;
 		m_pressedAt = at(event, m_lane);
-		m_snapOff = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+		m_ctrl = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+		m_snapOff = m_ctrl == (!m_snaps || m_snaps());
 		const bool shift = event.GetParameter("shift_key", 0) != 0;
 		const Lane& shown = m_lanes[m_lane];
 		if (shown.type == "articulations")
@@ -2219,18 +2220,18 @@ namespace gnubase::ui
 				return;
 			}
 			Item& pressed = *m_pressed;
-			if (!notes && (shift || m_snapOff || !pressed.selected))
+			if (!notes && (shift || m_ctrl || !pressed.selected))
 			{
 				// A click selects the event, Shift or Ctrl (Cmd) and a click adds or removes it.
 				Json selection = Json::array();
-				if (shift || m_snapOff)
+				if (shift || m_ctrl)
 					for (const Json& each : m_view.value("controllerSelection", Json::array()))
 						if (each.at("part") != pressed.part || each.at("controller") != pressed.id)
 							selection.push_back(each);
-				if (!(shift || m_snapOff) || !pressed.selected)
+				if (!(shift || m_ctrl) || !pressed.selected)
 					selection.push_back({{"part", pressed.part}, {"controller", pressed.id}});
 				setView({{"controllerSelection", selection}});
-				if (shift || m_snapOff)
+				if (shift || m_ctrl)
 					return;
 				pressed.selected = true;
 			}
@@ -2241,7 +2242,7 @@ namespace gnubase::ui
 		{
 			m_gesture = Gesture::Paint;
 			m_editExisting =
-				m_tool == "draw" && shown.type == "polyPressure" && m_snapOff && event.GetParameter("alt_key", 0) != 0;
+				m_tool == "draw" && shown.type == "polyPressure" && m_ctrl && event.GetParameter("alt_key", 0) != 0;
 			m_painted.emplace_back(std::llround(m_pressedAt.first), m_pressedAt.second);
 			feedback(m_pressed, m_pressedAt.second);
 		}
@@ -2781,7 +2782,7 @@ namespace gnubase::ui
 		if (rect->from == rect->to && rect->valueFrom == rect->valueTo)
 		{
 			// A click beside the events, which deselects them; with the mute tool it changes and selects nothing.
-			if (!snapOff && m_tool == "objectSelection")
+			if (!m_ctrl && m_tool == "objectSelection")
 				setView({{"controllerSelection", Json::array()}});
 			return;
 		}
@@ -3105,7 +3106,7 @@ namespace gnubase::ui
 			row != nullptr && (row->HasAttribute("controller") || row->HasAttribute("note")) ? row : nullptr;
 		if (m_tool == "objectSelection")
 		{
-			selectArticulation(item, event.GetParameter("shift_key", 0) != 0 || m_snapOff);
+			selectArticulation(item, event.GetParameter("shift_key", 0) != 0 || m_ctrl);
 			return;
 		}
 		if (m_tool == "mute")

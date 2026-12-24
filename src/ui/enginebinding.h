@@ -138,6 +138,11 @@ namespace gnubase::ui
 		uint64_t m_id = 0;
 	};
 
+	// The step of a change of a quick control's parameter, a slot as quickControl.list and quickControl.globalList
+	// return it, to a number or the text of an option: a parameter.set, which the binding lets go of and counts from
+	// the playing value as every other control's. None for a slot without a parameter.
+	engine::Json quickControlStep(const engine::Json& slot, const engine::Json& value);
+
 	// The UI's connection to the engine, used on the UI thread only. It goes through an engine client named "ui",
 	// so the UI can do nothing that MCP and Lua can't, and its commands show in the command log (engine.commandLog).
 	class EngineBinding
@@ -231,6 +236,11 @@ namespace gnubase::ui
 		const engine::Json& playing(const engine::Json& channel, const std::string& key) const;
 		// What the automation plays for one parameter of a channel, by its target as parameter.list names it.
 		std::optional<double> playing(uint64_t channel, const engine::Json& target) const;
+		// A quick control slot as quickControl.list and quickControl.globalList return it, with the value and text that
+		// the automation plays for its parameter, on whichever track that is, in place of the static ones (#2985).
+		engine::Json playingSlot(engine::Json slot) const;
+		// Whether the automation.values handed on now changed what automation plays on the channel of one of the slots.
+		bool movedSlots(const engine::Json& slots) const;
 		// The keys of a channel or bus whose playing values changed with the automation.values handed on now, or came
 		// or went; "values" among them if any target's did.
 		const std::set<std::string>& moved(uint64_t channel) const;

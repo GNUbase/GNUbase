@@ -172,7 +172,7 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
 ## Not yet
 
 VCA mute automation. The mixer's Abs and Q-Link reach only its own changes, which go out as `channel.set`: the plugin
-panels and the quick controls in the inspector send `parameter.set` and `quickControl.set` without them.
+panels and the quick controls in the inspector send `parameter.set` without them.
 
 ## Checks
 

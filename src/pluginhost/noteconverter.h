@@ -14,6 +14,20 @@ namespace gnubase::pluginhost
 	// in the dialect it prefers, else in the richest it takes. Notes for a port that names none.
 	plugin::NotePortInfo::Dialect noteDialect(uint32_t dialects, plugin::NotePortInfo::Dialect preferred) noexcept;
 
+	// Semitones of MIDI 2.0's per-note pitch bend each way: MPE's default for member channels.
+	inline constexpr uint32_t g_perNoteBendRange = 48;
+
+	// Brings a NoteExpression event's value into the range of its common expression (plugin::NoteExpression). A
+	// plugin's own expressions have ranges only the plugin knows, so their values stay. False for a value that isn't a
+	// finite number, which no plugin should get. Real-time safe.
+	bool limitExpression(plugin::Event& event) noexcept;
+
+	// Reads a MIDI 2.0 packet with a per-note pitch bend, over g_perNoteBendRange, or with a registered per-note
+	// controller that NoteConverter sends for a common expression (7, 10, 11, 74 and 77) as that expression, addressed
+	// by channel and key. False for every other packet, also poly pressure, which is a message of its own in every
+	// format. Real-time safe.
+	bool expressionFromPacket(const plugin::Event& packet, plugin::Event& expression) noexcept;
+
 	// Turns one note port's events into MIDI for a plugin that takes no notes, for every format's adapter
 	// (docs/plugin-api.md, "Events and notes"): MIDI 1.0, MPE's lower zone or MIDI 2.0. Memory is part of the object,
 	// so converting is real-time safe.
@@ -59,7 +73,7 @@ namespace gnubase::pluginhost
 		// fromPacket: the note came as a MIDI 2.0 packet.
 		void noteOn(const plugin::Event& event, plugin::EventList& out, bool fromPacket = false) noexcept;
 		void noteOff(const plugin::Event& event, plugin::EventList& out) noexcept;
-		void expression(const plugin::Event& event, plugin::EventList& out) const noexcept;
+		void expression(plugin::Event event, plugin::EventList& out) const noexcept;
 		void midi1(const plugin::Event& event, plugin::EventList& out) noexcept;
 		void midi2(const plugin::Event& event, plugin::EventList& out) noexcept;
 		// Ends the voice at the index in the plugin and forgets it.

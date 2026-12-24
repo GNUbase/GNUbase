@@ -232,13 +232,6 @@ namespace gnubase::engine
 			return context.call("settings.get", {{"key", key}}).at("value");
 		}
 
-		// How the kept files name a file: its absolute path, in any ASCII case.
-		std::string fileKey(const fs::path& file)
-		{
-			std::error_code error;
-			return foldedName(fs::absolute(file, error).lexically_normal());
-		}
-
 		// The media and freeze files that project uses.
 		std::vector<std::string> usedFiles(const Project& project)
 		{
@@ -328,19 +321,44 @@ namespace gnubase::engine
 			m_keptFiles.insert(fileKey(fs::u8path(path)));
 	}
 
-	void ProjectModel::opened(Project project, const std::string& file, CommandContext& context)
+	std::string ProjectModel::keepUnreadFile(const fs::path& target) const
+	{
+		const fs::path file = fs::u8path(m_file);
+		std::error_code error;
+		if (!m_fileUnread || !fs::equivalent(target, file, error))
+			return {};
+		const fs::path copy =
+			createFreeFile(file.parent_path(), fs::u8path(projectFileStem(file) + " original" + g_extension));
+		if (!fs::copy_file(file, copy, fs::copy_options::overwrite_existing, error))
+		{
+			std::error_code ignored;
+			fs::remove(copy, ignored);
+			throw std::runtime_error("can't keep a copy of " + m_file + ", whose GNUbase data couldn't be read, as " +
+				copy.u8string() + ": " + error.message());
+		}
+		return copy.u8string();
+	}
+
+	void ProjectModel::opened(Project project, const std::string& file, CommandContext& context,
+		const std::vector<std::string>& warnings, bool unread)
 	{
 		if (!m_trackRenders.empty())
 			throw CommandError("the project contains tracks being rendered");
+		requireFileNamesRestorable(context);
 		// An auto save opens untitled and unsaved, so that saving it neither overwrites the auto save nor makes Auto
 		// Saves the project folder.
 		const bool autoSave = isAutoSave(fs::u8path(file));
 		deleteUnfrozenFiles(true, &project); // the project closes, but keeps what either project is frozen with
+		restoreFileNames(&project);
 		// The color the user last applied is the application's (reference manual p. 1621), not the project's.
 		project.lastAppliedColor = std::move(m_project.lastAppliedColor);
 		m_project = std::move(project);
 		m_file = autoSave ? std::string() : file;
 		m_autoSaveOf = autoSave ? projectFileOf(fs::u8path(file), m_settingsDirectory) : std::string();
+		m_fileUnread = unread && !m_file.empty();
+		m_loadWarnings = warnings;
+		if (m_fileUnread && !m_loadWarnings.empty()) // keepUnreadFile
+			m_loadWarnings.back() += " The next save first keeps a copy of the file as it is now.";
 		m_preview.reset();
 		m_autoSaveSeries.clear();
 		m_history.clear();
@@ -357,7 +375,7 @@ namespace gnubase::engine
 		// With where the project is now, as project.location has it, so that a listener knows it with the reset.
 		context.emit("project.reset",
 			{{"file", m_file.empty() ? Json() : Json(m_file)},
-				{"autoSaveOf", m_autoSaveOf.empty() ? Json() : Json(m_autoSaveOf)}});
+				{"autoSaveOf", m_autoSaveOf.empty() ? Json() : Json(m_autoSaveOf)}, {"warnings", m_loadWarnings}});
 		if (m_chordPadsOpened)
 			m_chordPadsOpened(context);
 		announceHistory(context);
@@ -381,12 +399,15 @@ namespace gnubase::engine
 		if (!m_autoSaveSeries.empty())
 			removeSeries(m_settingsDirectory / g_autoSaves, m_autoSaveSeries);
 		m_file = file;
+		m_fileUnread = false;
+		m_loadWarnings.clear();
 		m_autoSaveOf.clear();
 		m_autoSaveSeries.clear();
 		m_savedRevision = m_autoSavedRevision = outdated.empty() ? m_revision : 0;
 		m_lastSave = m_clock->now();
 		m_autoSaveFailure.reset(); // it may have moved to another folder
 		resetNewFiles();
+		m_savedFileNames.clear();
 		context.emit("project.saved", {{"file", m_file}});
 		if (remember(file))
 			context.emit("project.recentChanged");
@@ -416,7 +437,7 @@ namespace gnubase::engine
 		}
 	}
 
-	Project ProjectModel::loadTemplate(const std::string& name) const
+	Project ProjectModel::loadTemplate(const std::string& name, std::vector<std::string>& warnings) const
 	{
 		const std::string problem = pathNameProblem(name); // a template saved before device names were refused opens
 		require(problem.empty(), problem);
@@ -426,7 +447,8 @@ namespace gnubase::engine
 		try
 		{
 			// Templates have no media of their own (project.saveTemplate), so nothing is extracted.
-			return loadDawProject(file.u8string(), (file.parent_path() / fs::u8path(name + " media")).u8string());
+			return loadDawProject(
+				file.u8string(), (file.parent_path() / fs::u8path(name + " media")).u8string(), true, &warnings);
 		}
 		catch (const std::exception& problem)
 		{
@@ -505,7 +527,8 @@ namespace gnubase::engine
 				"the new files (project.newFiles) from the disk, which can't be undone; without it they stay. With "
 				"files, as a client passes those it showed the user, it removes only those of them that are new, so "
 				"that a file that became new meanwhile stays. Returns the files deleted and those that couldn't be "
-				"removed (failed).",
+				"removed (failed), under the names they had then: a new file that had taken the saved name of a "
+				"renamed one gives it back first and gets a free name.",
 				objectSchema({{"deleteNewFiles", booleanSchema}, {"files", fileList}}),
 				objectSchema({{"deleted", fileList}, {"failed", fileList}}, {"deleted", "failed"}), false},
 			[this](CommandContext& context)
@@ -527,8 +550,11 @@ namespace gnubase::engine
 				Json failed = Json::array();
 				// Never one that the reverted project uses, whatever wrote its file since this run saved it.
 				const std::set<files::FileIdentity> used = identities(usedFiles(m_project));
-				for (const std::string& path : created)
+				for (const std::string& name : created)
 				{
+					// One that had the saved name of a renamed file made way for it.
+					const auto moved = m_movedAside.find(name);
+					const std::string& path = moved != m_movedAside.end() ? moved->second : name;
 					const fs::path file = fs::u8path(path);
 					if (const auto identity = files::fileIdentity(file); !identity || used.count(*identity) != 0)
 						continue;
@@ -551,15 +577,16 @@ namespace gnubase::engine
 				"signal. With the user setting project.createPreviewWhenClosing, a project that has a file and no "
 				"unsaved changes first gets a new preview (project.createPreview) and is saved (project.save); one "
 				"with unsaved changes isn't written, so that they stay discarded, and neither is one that misses a "
-				"media file, freeze file or track picture it uses, so that its file keeps what it embeds of them. A "
-				"preview that can't be made or saved doesn't keep the project open. previewSaved says whether one was "
+				"media file, freeze file or track picture it uses, so that its file keeps what it embeds of them, or "
+				"one whose file has GNUbase data that couldn't be read (see project.load). A preview that can't be "
+				"made or saved doesn't keep the project open. previewSaved says whether one was "
 				"saved.",
 				objectSchema({}), objectSchema({{"previewSaved", booleanSchema}}, {"previewSaved"}), false},
 			[this](CommandContext& context)
 			{
 				bool previewSaved = false;
 				if (userSetting(context, "project.createPreviewWhenClosing").get<bool>() && !m_file.empty() &&
-					m_revision == m_savedRevision && !missesFiles(m_project))
+					m_revision == m_savedRevision && !m_fileUnread && !missesFiles(m_project))
 				{
 					try
 					{
