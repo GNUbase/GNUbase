@@ -157,6 +157,23 @@ namespace
 			step();
 		}
 
+		// A drag with Alt, which copies, that Ctrl, pressed once it started, restricts: held at the press too, the two
+		// slip the content (#2905).
+		void restrictedCopy(double x, double y, double toX, double toY)
+		{
+			auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
+			REQUIRE(clock != nullptr);
+			clock->freeze(true);
+			automation.press(std::nullopt, at(x, y), ui::MouseButton::Left, {"alt"});
+			clock->advance(1.0); // past the drag delay
+			automation.move(std::nullopt, at((x + toX) / 2.0, (y + toY) / 2.0), {"ctrl", "alt"});
+			automation.move(std::nullopt, at(toX, toY), {"ctrl", "alt"});
+			automation.release(std::nullopt, at(toX, toY), ui::MouseButton::Left, {"ctrl", "alt"});
+			clock->advance(1.0); // no double click with the next press
+			clock->freeze(false);
+			step();
+		}
+
 		Json parts() { return call("project.get").at("midiParts"); }
 		Json audioEvents() { return call("project.get").at("audioEvents"); }
 		Json audioParts() { return call("project.get").at("audioParts"); }
@@ -3116,7 +3133,7 @@ TEST_CASE("Ctrl and a drag moves or copies events only across or only up and dow
 	CHECK(f.parts()[0].at("position") == 4 * g_quarter);
 	// With Alt too, a copy two seconds later on the same track, though the mouse ends lower.
 	REQUIRE(f.waitUntil([&f] { return f.lanes("events")[2].events.size() == 1; })); // once the display shows it
-	f.drag(250, 100, 450, 130, {"ctrl", "alt"});
+	f.restrictedCopy(250, 100, 450, 130);
 	REQUIRE(f.waitUntil([&f] { return f.parts().size() == 2; }));
 	CHECK(f.parts()[1].at("position") == 8 * g_quarter);
 	CHECK(f.parts()[1].at("track") == midi.at("id"));
@@ -3125,15 +3142,15 @@ TEST_CASE("Ctrl and a drag moves or copies events only across or only up and dow
 	REQUIRE(f.waitUntil([&f] { return f.lanes("events")[2].events.size() == 2; }));
 	f.click(450, 100, {"ctrl"});
 	CHECK(f.display.selection().empty());
-	// Ctrl and Alt on an event that isn't selected copies it alone, as Alt does, rather than adding it.
+	// On an event that isn't selected, it copies that one alone.
 	f.display.select({f.event});
-	f.drag(300, 100, 500, 105, {"ctrl", "alt"});
+	f.restrictedCopy(300, 100, 500, 105);
 	REQUIRE(f.waitUntil([&f] { return f.parts().size() == 3; }));
 	CHECK(f.parts()[2].at("position") == 8 * g_quarter);
 	CHECK(f.audioEvents().size() == 1);
 }
 
-TEST_CASE("a Ctrl, Alt and a drag mostly up or down copies only onto a track it can land on", "[unit]")
+TEST_CASE("an Alt drag restricted with Ctrl mostly up or down copies only onto a track it can land on", "[unit]")
 {
 	Fixture f;
 	const Json below = f.call("track.add", {{"type", "midi"}}).at("track");
@@ -3144,7 +3161,7 @@ TEST_CASE("a Ctrl, Alt and a drag mostly up or down copies only onto a track it 
 	// Mostly down onto the MIDI track below: a copy at the same time, selected.
 	f.display.select({f.part});
 	f.step();
-	f.drag(150, 60, 160, 100, {"ctrl", "alt"});
+	f.restrictedCopy(150, 60, 160, 100);
 	REQUIRE(f.waitUntil([&f] { return f.parts().size() == 2; }));
 	CHECK(f.parts()[1].at("track") == below.at("id"));
 	CHECK(f.parts()[1].at("position") == 2 * g_quarter);
@@ -3154,14 +3171,14 @@ TEST_CASE("a Ctrl, Alt and a drag mostly up or down copies only onto a track it 
 	// Mostly down but staying on its own track: nothing, not a copy on top of the original.
 	f.display.select({f.part});
 	f.step();
-	f.drag(150, 60, 152, 65, {"ctrl", "alt"});
+	f.restrictedCopy(150, 60, 152, 65);
 	f.step();
 	CHECK(f.parts().size() == 2);
 	CHECK(steps() == before + 1);
 	CHECK(f.display.selection() == std::vector<uint64_t>{f.part});
 
 	// Mostly up onto the audio track: its type doesn't fit, so nothing.
-	f.drag(150, 60, 152, 20, {"ctrl", "alt"});
+	f.restrictedCopy(150, 60, 152, 20);
 	f.step();
 	CHECK(f.parts().size() == 2);
 	CHECK(steps() == before + 1);
@@ -6431,6 +6448,97 @@ TEST_CASE("grouped events are selected and edited together and show an icon (#29
 		f.click(700, 60);
 		f.click(150, 60);
 		CHECK(f.display.selection() == std::vector<uint64_t>{f.part});
+	}
+}
+
+TEST_CASE("Ctrl, Alt and a drag slips the content of the selected events under their borders (#2905)", "[unit]")
+{
+	Fixture f;
+	f.call("snap.set", {{"on", false}});
+	f.call("audioEvent.set", {{"event", f.event}, {"offset", 48000}});
+	f.call("note.add",
+		{{"part", f.part},
+			{"notes", {{{"position", g_quarter}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 1.0}}}}});
+	REQUIRE(f.waitUntil(
+		[&f]
+		{
+			const Json& project = f.display.project();
+			return project.at("audioEvents")[0].at("offset") == 48000 &&
+				!project.at("midiParts")[0].at("notes").empty() && !f.display.snap().on;
+		}));
+	const auto steps = [&f] { return f.call("history.get").at("steps").size(); };
+	const size_t before = steps();
+	const std::vector<std::string> keys = {"ctrl", "alt"};
+	const auto* contents = dynamic_cast<ui::PartContents*>(f.document.QuerySelector("part-contents.part-contents"));
+	REQUIRE(contents != nullptr);
+	const auto drawnNote = [contents] { return contents->lanes()[1].parts.at(0).notes.at(0).start; };
+	REQUIRE(std::abs(drawnNote() - 1.5) < 1e-6);
+
+	// The part from 1 to 3 seconds, half a second to the right: its note shows where it goes while the mouse is down.
+	f.automation.press(std::nullopt, f.at(150, 60), ui::MouseButton::Left, keys);
+	f.automation.move(std::nullopt, f.at(200, 60), keys);
+	CHECK(f.waitUntil([&] { return std::abs(drawnNote() - 2.0) < 1e-6; }));
+	CHECK(f.lanes("selected-events")[1].events.at(0).start == 1.0);
+	CHECK(steps() == before);
+	f.automation.release(std::nullopt, f.at(200, 60), ui::MouseButton::Left, keys);
+	REQUIRE(f.waitUntil([&f] { return f.parts()[0].at("notes")[0].at("position") == 2 * g_quarter; }));
+	CHECK(f.parts()[0].at("position") == 2 * g_quarter);
+	CHECK(f.parts().size() == 1); // no copy
+	CHECK(steps() == before + 1);
+
+	// The audio event, as far as its clip goes: a second before it.
+	f.drag(225, 20, 245, 20, keys);
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("offset") == 38400; }));
+	CHECK(f.audioEvents()[0].at("position") == 96000);
+	f.drag(225, 20, 625, 20, keys);
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("offset") == 0; }));
+
+	SECTION("with snap on, by whole grid steps")
+	{
+		f.call("snap.set", {{"on", true}, {"grid", "beat"}});
+		REQUIRE(f.waitUntil([&f] { return f.display.snap().on && f.display.snap().grid() == engine::GridType::Beat; }));
+		f.drag(225, 20, 155, 20, keys); // 0.7 seconds to the left, a beat
+		REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("offset") == 24000; }));
+	}
+	SECTION("Escape cancels it, and a click only toggles the selection")
+	{
+		const size_t slipped = steps();
+		f.automation.press(std::nullopt, f.at(150, 60), ui::MouseButton::Left, keys);
+		f.automation.move(std::nullopt, f.at(100, 60), keys);
+		REQUIRE(f.waitUntil([&] { return std::abs(drawnNote() - 1.5) < 1e-6; }));
+		f.automation.key(std::nullopt, "Escape");
+		CHECK(f.waitUntil([&] { return std::abs(drawnNote() - 2.0) < 1e-6; }));
+		f.automation.release(std::nullopt, f.at(100, 60), ui::MouseButton::Left, keys);
+		f.display.select({f.part});
+		f.click(120, 60, keys);
+		CHECK(f.display.selection().empty());
+		CHECK(steps() == slipped);
+	}
+	SECTION("a locked event doesn't change")
+	{
+		f.call("event.set", {{"events", {f.event}}, {"lock", true}});
+		REQUIRE(f.waitUntil([&f] { return f.display.project().at("audioEvents")[0].at("lock") == true; }));
+		f.drag(225, 20, 205, 20, keys);
+		f.step();
+		CHECK(f.audioEvents()[0].at("offset") == 0);
+	}
+	SECTION("the commands slip by a step of the nudge grid")
+	{
+		f.call("snap.set", {{"grid", "beat"}});
+		REQUIRE(f.waitUntil([&f] { return f.display.snap().grid() == engine::GridType::Beat; }));
+		f.display.select({f.event, f.part});
+		f.run("edit.slipContentLeft");
+		REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("offset") == 24000; }));
+		CHECK(f.parts()[0].at("notes")[0].at("position") == g_quarter);
+		f.run("edit.slipContentRight");
+		REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("offset") == 0; }));
+	}
+	SECTION("with other keys from the settings")
+	{
+		f.call("settings.set", {{"key", "ui.toolModifiers"}, {"value", {{"select.slipContent", "ctrl+shift"}}}});
+		f.step();
+		f.drag(225, 20, 205, 20, {"ctrl", "shift"});
+		REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("offset") == 9600; }));
 	}
 }
 

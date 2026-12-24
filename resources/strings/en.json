@@ -2645,6 +2645,7 @@
 	"preferences.actionSelectFullVertical": "Select Full Vertical",
 	"preferences.actionSetCursorPosition": "Set Cursor Position",
 	"preferences.actionSharedCopy": "Shared Copy",
+	"preferences.actionSlipEventContent": "Slip Event Content",
 	"preferences.actionSplitEvent": "Split Event",
 	"preferences.actionSplitRepeated": "Split repeated",
 	"preferences.aftertouch": "Aftertouch",

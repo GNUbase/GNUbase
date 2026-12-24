@@ -2466,6 +2466,7 @@ namespace gnubase::ui
 		case Drag::Events:
 		case Drag::ResizeStart:
 		case Drag::ResizeEnd:
+		case Drag::Slip:
 		case Drag::Rectangle:
 		case Drag::Range:
 		case Drag::RangeMove:

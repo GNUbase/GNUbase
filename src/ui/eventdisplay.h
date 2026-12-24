@@ -457,7 +457,7 @@ namespace gnubase::ui
 		// locate.nudgeCursorRight move the project cursor by a grid step; and the edits of parts and events:
 		// edit.delete, edit.mute, edit.unmute, edit.lock, edit.unlock, edit.splitAtCursor, edit.splitLoop, edit.glue,
 		// edit.duplicate, edit.repeat (opens the Repeat Events dialog), edit.fillLoop, edit.toRealCopy, edit.group,
-		// edit.ungroup, edit.nudgeLeft,
+		// edit.ungroup, edit.slipContentLeft, edit.slipContentRight, edit.nudgeLeft,
 		// edit.nudgeRight, edit.nudgeStartLeft, edit.nudgeStartRight, edit.nudgeEndLeft, edit.nudgeEndRight,
 		// edit.nudgeTopUp, edit.nudgeTopDown, edit.nudgeBottomUp, edit.nudgeBottomDown,
 		// edit.moveStartToCursor, edit.moveEndToCursor, edit.toFront, edit.toBack, edit.selectAll, edit.selectNone,
@@ -572,6 +572,7 @@ namespace gnubase::ui
 			Events,        // moves or copies the selection
 			ResizeStart,   // the start of the selection
 			ResizeEnd,     // its end
+			Slip,          // the content of the selection, under its borders (#2905)
 			Rectangle,     // a rectangle that selects, mutes or zooms
 			Range,         // a selection range
 			RangeMove,     // the selection range's contents, or a copy of them, from m_dragRange
@@ -858,6 +859,8 @@ namespace gnubase::ui
 		// the preview of them that the display shows while the edge is dragged; the release, which sends them; and
 		// Escape, which cancels the drag if it is one of edges.
 		engine::Json resizeParameters(double dx, Drag drag) const;
+		// event.slip's for a drag of the content dx dp across: the distance snaps to whole grid steps.
+		engine::Json slipParameters(double dx) const;
 		void previewResize(engine::Json parameters);
 		void askResizePreview();
 		void endResize(); // drops the preview and the answers still on their way

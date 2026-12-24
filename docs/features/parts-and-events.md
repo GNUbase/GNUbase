@@ -19,6 +19,8 @@ nothing if it fails.
 | `event.fillLoop` | Copies on the grid of the events' length from `start` to `end` (default the locators), the last cut | p. 272 |
 | `event.resize` | Moves the `edge` (start or end) by `delta` or `ticks`; `mode` normal, moveContents or timeStretch | pp. 264–268 |
 | `event.previewResize` | What `event.resize` with the same parameters would make of the events, changing nothing | p. 265 |
+| `event.slip` | Moves the content of events by `delta` or `ticks`, while they start and end where they do | pp. 273–274 |
+| `event.previewSlip` | What `event.slip` with the same parameters would make of the events, changing nothing | p. 273 |
 | `event.split` | Splits at `positions` (project samples): the events, or every unlocked event a position cuts | pp. 268–269 |
 | `event.glue` | Glues events of one track into the first | p. 269 |
 | `event.set` | Mutes or unmutes, locks or unlocks, renames (an audio event's own name; empty for its clip's, #1313), and inverts the phase of audio events | pp. 276–277 |
@@ -66,6 +68,15 @@ nothing if it fails.
     pattern event sizes normally: its pattern plays at the project's tempo.
   - An audio part's events move in proportion and are stretched with it, as far as all of them can be; it leaves its
     group of shared copies. Hidden audio that would come before the project start is cut off.
+- **Slipping** the content (`event.slip`, Slip Event Content, #2905) moves what an event plays under its borders.
+  - An audio event plays another section of its clip: its `offset` moves, and the content stops at the clip's start and
+    end, so an event that plays its whole clip doesn't change. Volume curve and snap point stay on the audio, the fades
+    at the event's edges. An event of a warped clip gets the length in frames that ends it where it ended. Where
+    quantizing found it moves along, so quantizing again and resetting keep the slipped content.
+  - A MIDI part's notes, controllers and note expression move, hidden ones too; those that come before its start are
+    hidden, as sizing the start later hides them, and show again when they come back. A pattern event's pattern moves.
+  - An audio part's events move in it, none before the project start.
+  - A part leaves its group of shared copies, as when its start is sized.
 - **Splitting** an audio event gives the piece before the split its fade in, the piece after it its fade out; an event
   that crossfaded from it now crossfades from the piece it overlaps. The pieces play what the event played, also of a
   clip at another sample rate than the project's ([playback.md](playback.md), #2965). A MIDI part's notes stay in the part they start in,
@@ -180,6 +191,7 @@ modifiers, which change the keys below):
 | Drag within 6 dp of an event's lower left or right corner, the lower half of its lane | Resizes the selection: normal sizing, sizing moves contents or sizing applies time stretch (`setSizing`); Escape cancels the drag | pp. 265-266 |
 | Drag of the repeat handle to the right; with Shift | Repeats the selection: real copies, shared ones with Shift (see below) | p. 271 |
 | Alt and a drag of the last selected event's lower right corner to the right; with Shift too | The same: real copies, shared ones with Alt and Shift | p. 271 |
+| Ctrl (Cmd), Alt and a drag of an event, except at its lower corners | Slips the content of the selection under its borders; the events show it while dragging, and Escape cancels the drag | p. 273 |
 | Alt and a click | Splits the event there | p. 268 |
 | Double click on an empty MIDI or instrument lane | Adds a one-bar part at the bar, or one between the locators when the click is between them | p. 251 |
 | Double click on an empty audio lane between the locators | Adds an audio part from one locator to the other | p. 250 |
@@ -242,8 +254,9 @@ while the mouse keeps the snap grid (p. 258).
   setting `ui.toolModifiers` action `dragDrop.constraintDirection`), a move or copy goes across, keeping its tracks, or
   up and down, keeping its time, whichever way the mouse went further. The modifier held at the press counts too: a
   click, also one that moved a little before the drag delay, still adds the event to the selection or takes it out. With
-  a copy's tool modifier and the constraint modifier (Alt and Ctrl by default), the press acts as with the tool modifier
-  alone and the copy is restricted. The constraint modifier doesn't restrict when the keys held are a copy's tool
+  a copy's tool modifier and the constraint modifier, the press acts as with the tool modifier alone and the copy is
+  restricted; the defaults of both, Alt and Ctrl, are Slip Event Content's when held at the press, so Ctrl goes down
+  once the Alt drag has started. The constraint modifier doesn't restrict when the keys held are a copy's tool
   modifier themselves ([tools.md](tools.md)). A restricted copy up or down copies onto another track of its type; when
   it stays on its own track or points at a track of the wrong type, it does nothing rather than copy onto the original.
 - **Onto other tracks.** Every selected event goes as many tracks up or down as the mouse, onto the lanes shown
@@ -264,6 +277,12 @@ while the mouse keeps the snap grid (p. 258).
   moved with the start by sizing that moves the contents. An audio event whose clip a time stretch would copy names
   the clip it plays now, as the copy isn't there yet. Every step copies the whole project, on the command thread
   and in the display.
+- **Slipping the content** (pp. 273-274, #2905) by dragging with the tool modifier Slip Event Content
+  (`select.slipContent`, Ctrl or Cmd and Alt by default) shows the content where the release leaves it through
+  `event.previewSlip`, as resizing does through `event.previewResize`, and is one `event.slip`, one undo step. With snap
+  on the distance is a whole number of grid steps, wherever the event starts. Slip Event Content Left and Right
+  (`edit.slipContentLeft`, `edit.slipContentRight`, no keys by default) slip the selected events' content by a step of
+  the nudge grid.
 - **An info tip during drags** (#799, pp. 69, 256, 265). While events are moved or copied (once the drag delay has
   passed and the mouse moved) and while an edge is dragged, a tip at the mouse (`.drag-info`, with the tooltip's
   look) shows the pressed event's new start, end and length, in the ruler's time format: rows `.start`, `.end` and
@@ -296,6 +315,10 @@ Not yet: the info line (#89, which `event.get` feeds).
   splitting at the cursor and the locators, with and without splitting notes; gluing; filling the locators, also with a
   partial last round that copies only some items; `event.get`; `event.previewResize` agreeing with `event.resize` at
   the clip's limits, in every mode, for parts and audio parts, and changing, announcing and recording nothing.
+- `tests/eventslip_tests.cpp`: slipping audio events within their clips, at other sample rates, stretched and between
+  warp markers, whole clips and locked events; MIDI parts with hidden notes, shared copies and audio parts; the preview;
+  and quantizing and resetting a slipped event. `tests/eventediting_tests.cpp` drags it with and without snap, checks
+  the preview, Escape, a click with the keys, the commands and another tool modifier.
 - `tests/eventgroups_tests.cpp`: grouping and ungrouping with undo, a save and a load; every command with `wholeGroups`
   in one undo step; copies, duplicates, fill loop rounds, pastes and a duplicated track; Group Editing overriding
   groups. `tests/eventediting_tests.cpp` selects, drags, copies onto other tracks, splits, sizes, mutes and erases a

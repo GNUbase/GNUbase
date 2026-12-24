@@ -483,7 +483,8 @@ namespace gnubase::ui
 		// What the reference lists as group edits (#2908, manual p. 274) take the whole groups along, with the events on
 		// hidden tracks, which can't be selected.
 		static const std::set<std::string> groupEdits = {
-			"event.move", "event.copy", "event.duplicate", "event.fillLoop", "event.resize", "event.split", "event.remove"};
+			"event.move", "event.copy", "event.duplicate", "event.fillLoop", "event.resize", "event.slip", "event.split",
+			"event.remove"};
 		if (parameters.contains("events") &&
 			(groupEdits.count(command) != 0 ||
 				(command == "event.set" && (parameters.contains("mute") || parameters.contains("lock")))))
@@ -594,6 +595,20 @@ namespace gnubase::ui
 			if (edgeName != nullptr)
 				parameters["edge"] = edgeName;
 			edit(edgeName == nullptr ? "event.move" : "event.resize", std::move(parameters));
+		};
+		// Slip Event Content Left and Right (p. 274): the selected events' content by a step of the nudge grid.
+		const auto slip = [this, edge](int direction)
+		{
+			return [this, edge, direction]
+			{
+				if (m_selection.empty())
+					return;
+				const time::Position step =
+					engine::gridStep(nudgeGridType(), snapGrid(nudgeFormat()), samples(edge(false).value_or(0.0)));
+				edit("event.slip",
+					{{"events", m_selection},
+						{step.base == time::TimeBase::Musical ? "ticks" : "delta", direction * step.value}});
+			};
 		};
 		const auto nudge = [this, nudgeStepped, nudgeEvents](const char* edgeName, int direction)
 		{
@@ -1006,6 +1021,8 @@ namespace gnubase::ui
 
 			{"locate.nudgeCursorLeft", nudgeCursor(-1)},
 			{"locate.nudgeCursorRight", nudgeCursor(1)},
+			{"edit.slipContentLeft", slip(-1)},
+			{"edit.slipContentRight", slip(1)},
 			{"edit.nudgeLeft", nudge(nullptr, -1)},
 			{"edit.nudgeRight", nudge(nullptr, 1)},
 			{"edit.nudgeStartLeft", nudge("start", -1)},
@@ -1373,7 +1390,9 @@ namespace gnubase::ui
 		// modifier, a restricted copy. A drag's tool modifiers that are Ctrl or Shift do so only when the press
 		// becomes a drag (#474).
 		const bool clickModifier = modifiers("select.setCursorPosition") || modifiers("select.splitEvent");
-		const bool toolModifier = clickModifier || copyKeys(m_pressed) ||
+		// Slip Event Content (p. 273), but at an edge, which a drag sizes.
+		const bool slips = edge == 0 && modifiers("select.slipContent");
+		const bool toolModifier = clickModifier || slips || copyKeys(m_pressed) ||
 			copyKeys(withoutModifier("dragDrop.constraintDirection", m_pressed)) ||
 			((atStart || atEnd) && modifiers("sizeObjects.disableSnapping"));
 		// A fade handle (reference manual p. 383), or the event volume control (p. 401).
@@ -1381,7 +1400,7 @@ namespace gnubase::ui
 			return;
 		// A smart control of the volume curve editor, if it shows at x and y (reference manual pp. 400-401), or a
 		// rectangle onto the volume curve, which selects the curve points in it (p. 400).
-		if (curveEditorDown(x, y) || curveRectangleDown(*shown, x, y))
+		if (!slips && (curveEditorDown(x, y) || curveRectangleDown(*shown, x, y)))
 			return;
 		if (add && !toolModifier)
 		{
@@ -1415,8 +1434,8 @@ namespace gnubase::ui
 		else if (atEnd)
 			m_drag = Drag::ResizeEnd;
 		else
-			m_drag = Drag::Events;
-		m_resizeFrom = atStart ? shown->start : shown->end;
+			m_drag = slips ? Drag::Slip : Drag::Events;
+		m_resizeFrom = atStart || slips ? shown->start : shown->end;
 	}
 
 	std::string EventDisplay::pointerAt(double x, double y, const std::string& keys) const
@@ -1456,11 +1475,14 @@ namespace gnubase::ui
 		const bool add = keys.find("ctrl") != std::string::npos || keys.find("shift") != std::string::npos;
 		const bool toolModifier = modifiers("select.setCursorPosition", keys) || split || copyKeys(keys) ||
 			copyKeys(withoutModifier("dragDrop.constraintDirection", keys)) ||
+			(edge == 0 && modifiers("select.slipContent", keys)) ||
 			(edge != 0 && modifiers("sizeObjects.disableSnapping", keys));
 		if (add && !toolModifier) // adds the event to the selection or takes it out
 			return toolName(tool);
 		if (edge != 0) // resizes it, unless the press drags a fade
 			return toolModifier || fadeHandleAt(*shown, x, y) == 0 ? "resize" : toolName(tool);
+		if (modifiers("select.slipContent", keys)) // a drag slips its content across (p. 273)
+			return "resize";
 		// A press drags the event, and with the copy tool modifier the drag copies it (reference manual p. 270): the
 		// copy pointer wins over Split Event's where the same keys are both, as a press drags.
 		if (copyKeys(keys) || copyKeys(withoutModifier("dragDrop.constraintDirection", keys)))
@@ -1543,6 +1565,12 @@ namespace gnubase::ui
 			narrowToPressed();
 			previewResize(resizeParameters(dx, m_drag));
 			showDragInfo(); // at the mouse also while the preview's size stays the same
+			return;
+		}
+		if (m_drag == Drag::Slip)
+		{
+			narrowToPressed();
+			previewResize(slipParameters(dx));
 			return;
 		}
 		if (m_drag == Drag::Repeat)
@@ -1724,7 +1752,7 @@ namespace gnubase::ui
 				repeat(count, m_repeatShared);
 			return;
 		}
-		if (drag != Drag::Events && drag != Drag::ResizeStart && drag != Drag::ResizeEnd)
+		if (drag != Drag::Events && drag != Drag::ResizeStart && drag != Drag::ResizeEnd && drag != Drag::Slip)
 			return;
 		const bool moved = std::exchange(m_dragMoved, false);
 		const bool started = std::exchange(m_dragStarted, false) || now() - m_pressTime >= m_dragDelay;
@@ -1803,7 +1831,7 @@ namespace gnubase::ui
 				showProject();
 				return;
 			}
-			resizeUp(resizeParameters(dx, drag));
+			resizeUp(drag == Drag::Slip ? slipParameters(dx) : resizeParameters(dx, drag));
 			return;
 		}
 		// Released before the drag delay: neither a move nor a click.
@@ -1860,6 +1888,25 @@ namespace gnubase::ui
 		return parameters;
 	}
 
+	Json EventDisplay::slipParameters(double dx) const
+	{
+		const double distance = std::abs(dx) * m_view.scale;
+		Json parameters = {{"events", m_selection}, {"wholeGroups", true}};
+		const int64_t sign = dx < 0.0 ? -1 : 1;
+		if (!m_snap.on)
+		{
+			parameters["delta"] = sign * samples(distance);
+			return parameters;
+		}
+		const time::Position step = engine::gridStep(m_snap.grid(), snapGrid(), samples(m_resizeFrom));
+		const bool musical = step.base == time::TimeBase::Musical;
+		const int64_t by = musical
+			? m_time.tempo.toTicks(m_resizeFrom + distance) - m_time.tempo.toTicks(m_resizeFrom)
+			: samples(distance);
+		parameters[musical ? "ticks" : "delta"] = sign * ((by + (step.value / 2)) / step.value) * step.value;
+		return parameters;
+	}
+
 	void EventDisplay::previewResize(Json parameters)
 	{
 		m_resizeWanted = std::move(parameters);
@@ -1873,7 +1920,7 @@ namespace gnubase::ui
 			return;
 		m_resizeAsked = m_resizeWanted;
 		m_resizeAsking = true;
-		m_binding.send("event.previewResize", m_resizeAsked,
+		m_binding.send(m_resizeAsked.contains("edge") ? "event.previewResize" : "event.previewSlip", m_resizeAsked,
 			[this, gesture = m_resizeGesture, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired())
@@ -1941,7 +1988,8 @@ namespace gnubase::ui
 			m_releasedPreview = m_resizePreview;
 		endResize();
 		m_resizeLanded = false;
-		m_binding.send("event.resize", std::move(parameters),
+		const char* command = parameters.contains("edge") ? "event.resize" : "event.slip";
+		m_binding.send(command, std::move(parameters),
 			[this, previewed, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired())
@@ -1958,7 +2006,7 @@ namespace gnubase::ui
 
 	bool EventDisplay::cancelResize()
 	{
-		if (m_drag != Drag::ResizeStart && m_drag != Drag::ResizeEnd)
+		if (m_drag != Drag::ResizeStart && m_drag != Drag::ResizeEnd && m_drag != Drag::Slip)
 			return false;
 		m_drag = Drag::None;
 		m_dragMoved = false;

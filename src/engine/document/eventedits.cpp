@@ -700,6 +700,80 @@ namespace gnubase::engine
 		// end. An audio event keeps its section of its clip, whose stretch changes (applyStretches), within the
 		// real-time stretcher's range.
 
+		// Slip Event Content (#2905, reference manual p. 273): the content moves by shift under the event's borders. How
+		// far that is from the event's start in the other unit; backwards, as far as forwards.
+		int64_t shiftIn(const Project& project, const time::Position& from, const Shift& shift, bool musical)
+		{
+			if (shift.ticks == musical)
+				return shift.value;
+			const time::TimeBase base = shift.ticks ? time::TimeBase::Musical : time::TimeBase::Linear;
+			const int64_t start = inUnit(project, from, shift.ticks);
+			const int64_t forwards = inUnit(project, {base, start + std::abs(shift.value)}, musical) -
+				inUnit(project, {base, start}, musical);
+			return shift.value < 0 ? -forwards : forwards;
+		}
+
+		void slipAudio(Project& project, AudioEvent& event, const Shift& shift)
+		{
+			const time::Samples media = project.media.at(project.clips.at(event.clip).media).length;
+			const time::Samples before = event.offset;
+			const auto by = static_cast<double>(shiftIn(project, event.position, shift, false));
+			const auto frames = std::llround(std::copysign(eventFrames(project, event, std::abs(by)), by));
+			if (!warped(project.clips.at(event.clip)))
+			{
+				event.offset = std::clamp<time::Samples>(before - frames, 0, media - event.length);
+			}
+			else
+			{
+				// Another section of a warped clip is another number of frames long in the same time.
+				const double plays = eventSamples(project, event, static_cast<double>(event.length));
+				event.offset = std::clamp<time::Samples>(before - frames, 0, media - 1);
+				const auto length = std::llround(eventFrames(project, event, plays));
+				if (event.offset + length > media)
+				{
+					event.length = media - event.offset;
+					event.offset = offsetEndingAt(project, event, plays);
+					event.length = media - event.offset;
+				}
+				else if (std::llround(eventSamples(project, event, static_cast<double>(event.length))) !=
+					std::llround(plays))
+				{
+					event.length = std::max<time::Samples>(length, 1);
+				}
+			}
+			// Quantizing again and resetting it go on from the content where it is now.
+			if (event.quantizeOrigin)
+				for (EventTiming* timing : {&event.quantizeOrigin->original, &event.quantizeOrigin->quantized})
+					timing->offset = std::clamp<time::Samples>(
+						timing->offset + event.offset - before, 0, std::max<time::Samples>(media - timing->length, 0));
+		}
+
+		void slip(Project& project, const Item& item, const Shift& shift)
+		{
+			if (item.audio != nullptr)
+			{
+				slipAudio(project, *item.audio, shift);
+				return;
+			}
+			time::Ticks by = shiftIn(project, item.position(), shift, true);
+			if (item.audioPart != nullptr)
+			{
+				// ponytail: no event goes before the project start, so a part near it slips left only that far; an
+				// offset of the part's own would let it.
+				for (const AudioEvent* event : eventsIn(project, item.id()))
+					by = std::max(by, -ticks(project, event->position));
+				if (by == 0)
+					return;
+				item.audioPart->shared = 0; // its events move against its start: they are its own now
+				shiftEvents(project, *item.audioPart, by);
+				return;
+			}
+			if (by == 0)
+				return;
+			detach(project, *item.part);
+			shiftContents(*item.part, by);
+		}
+
 		// The stretch each audio event's clip gets, by the event's id.
 		using Stretches = std::map<ObjectId, double>;
 
@@ -1435,13 +1509,29 @@ namespace gnubase::engine
 			return {{"events", idsOf(items)}};
 		}
 
-		// What event.resize would make of the events, on a copy of the project: the event display shows it while an
-		// edge is dragged (#732). The copy's announcements go nowhere.
-		Json previewResize(Project& project, CommandContext& context)
+		Json slipEvents(Project& project, CommandContext& context)
+		{
+			const std::vector<Item> items = itemsFrom(project, context.parameters(), true);
+			const Shift shift = shiftFrom(context.parameters());
+			const int64_t longest =
+				longestPosition(project, shift.ticks ? time::TimeBase::Musical : time::TimeBase::Linear);
+			require(shift.value >= -longest && shift.value <= longest,
+				"the content must move by at most " + std::to_string(longest) + ", the longest project");
+			for (const Item& item : items)
+			{
+				slip(project, item, shift);
+				announce(project, context, item, "changed");
+			}
+			return {{"events", idsOf(items)}};
+		}
+
+		// What event.resize or event.slip (edit) would make of the events, on a copy of the project: the event display
+		// shows it while an edge or the content is dragged (#732). The copy's announcements go nowhere.
+		Json preview(Project& project, CommandContext& context, Json (*edit)(Project&, CommandContext&))
 		{
 			Project copy = project;
 			CommandContext inner(context.parameters());
-			resizeEvents(copy, inner);
+			edit(copy, inner);
 			syncSharedParts(sharedPartsOf(project), copy, inner); // as ProjectModel does after the edit
 			Json result = {{"audioEvents", Json::array()}, {"audioParts", Json::array()}, {"midiParts", Json::array()}};
 			// With a warped event's playedLength and the derived rootKeyTranspose, as project.get gives them.
@@ -4650,7 +4740,33 @@ namespace gnubase::engine
 				schema({{"audioEvents", objects}, {"audioParts", objects}, {"midiParts", objects}},
 					{"audioEvents", "audioParts", "midiParts"}),
 				true},
-			{}, previewResize);
+			{},
+			[](Project& project, CommandContext& context) { return preview(project, context, resizeEvents); });
+
+		Json slipParameters = shift;
+		slipParameters["events"] = events();
+		slipParameters["wholeGroups"] = boolean();
+		addEdit(engine,
+			{"event.slip", 1,
+				"Slip Event Content: moves the content of audio events, audio parts and MIDI parts by delta project "
+				"samples or by ticks, later (above 0) or earlier, while they start and end where they do. An audio "
+				"event's content stops where its clip starts or ends, so one that plays its whole clip doesn't change; "
+				"an audio part's events move, none before the project start; a MIDI part's notes, controllers and note "
+				"expression move, hidden while they lie before its start (event.resize), and a pattern event's pattern. "
+				"An audio part or MIDI part leaves its shared copies. Locked events don't change." +
+					wholeGroups + " Returns the events.",
+				schema(slipParameters, {"events"}), eventsResult(), false},
+			"Slip Event Content", slipEvents);
+
+		addEdit(engine,
+			{"event.previewSlip", 1,
+				"Tells what event.slip with the same parameters would make of the events, without changing them, as "
+				"event.previewResize does for event.resize. Fails where event.slip would.",
+				schema(slipParameters, {"events"}),
+				schema({{"audioEvents", objects}, {"audioParts", objects}, {"midiParts", objects}},
+					{"audioEvents", "audioParts", "midiParts"}),
+				true},
+			{}, [](Project& project, CommandContext& context) { return preview(project, context, slipEvents); });
 
 		addEdit(engine,
 			{"event.split", 1,
