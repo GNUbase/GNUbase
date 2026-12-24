@@ -372,6 +372,7 @@ TEST_CASE("the editor window's MIDI menu opens its other dialogs over it and its
 							   .at("id")
 							   .get<uint64_t>();
 	REQUIRE(f.app.waitUntil([&] { return f.display.project().at("midiParts").size() == 2; }));
+	f.app.call("articulationMap.add", {{"name", "Strings"}});
 	f.display.select({other});
 	f.openEditor();
 	f.selectNotes({f.notes[0]});
@@ -396,6 +397,17 @@ TEST_CASE("the editor window's MIDI menu opens its other dialogs over it and its
 			setup = window->context().GetDocument(i);
 	REQUIRE(setup != nullptr);
 	CHECK(setup->GetAttribute<uint64_t>("track", 0) == f.track); // the edited part's, not the one selected
+	// Its file dialogs open over that window too.
+	for (const char* button : {"#articulation-map-import", "#articulation-map-export"})
+	{
+		INFO(button);
+		f.click(button);
+		REQUIRE(f.app.waitUntil([&] { return f.app.shell().fileDialogs().size() == 1; }));
+		const auto [id, dialog] = *f.app.shell().fileDialogs().begin();
+		CHECK(dialog.parent == f.app.appUi().editorWindowId());
+		f.app.shell().answerFileDialog(id, {});
+		f.app.shell().step(std::chrono::milliseconds(0));
+	}
 	setup->Close();
 	f.app.shell().step(std::chrono::milliseconds(0));
 
@@ -419,6 +431,40 @@ TEST_CASE("the editor window's MIDI menu opens its other dialogs over it and its
 		CHECK(view().at("parts") == Json::array({f.part}));
 		CHECK(view().at("selection").size() == 1);
 	}
+}
+
+TEST_CASE("the rule editor opens once for the project window and the editor window", "[ui]")
+{
+	// #2899: its Lua keeps its state in one table, which a second document would take over.
+	Fixture f;
+	f.display.select({f.part});
+	f.openEditor();
+	const std::optional<ui::WindowId> editor = f.window;
+	f.window.reset();
+	f.menu("midi.ruleEditor");
+	REQUIRE(f.app.waitUntil([&] { return f.shown("#rule-editor"); }));
+	const auto once = [&]
+	{
+		f.app.shell().step(std::chrono::milliseconds(0));
+		CHECK(f.app.ui().dom(std::nullopt, "#rule-editor", 0).at("elements").size() == 1);
+		CHECK(f.app.ui().dom(editor, "#rule-editor", 0).at("elements").empty());
+	};
+	f.window = editor;
+	f.menu("midi.ruleEditor");
+	once();
+	for (const char* command : {"project.inputTransformer", "project.ruleEditor"})
+	{
+		INFO(command);
+		f.app.keys().run(command, Json::object(), f.app.main(), nullptr);
+		once();
+	}
+	// Closed, it opens over the editor window.
+	f.app.ui().key(std::nullopt, "Escape");
+	f.window.reset();
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#rule-editor").empty(); }));
+	f.window = editor;
+	f.menu("midi.ruleEditor");
+	CHECK(f.app.waitUntil([&] { return f.shown("#rule-editor"); }));
 }
 
 TEST_CASE("the editor window's Edit menu resets quantized notes and opens the quantize panel", "[ui]")

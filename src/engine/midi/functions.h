@@ -344,11 +344,12 @@ namespace gnubase::engine::midi
 	// Freeze MIDI Modifiers (reference manual pp. 1103-1104): writes what a MIDI or instrument track's parts play into
 	// them, as merge with includeInserts does, and sets back what played it: the track's MIDI modifiers, its MIDI
 	// inserts below the divider, which are switched off, and its program and bank, which become a program change at the
-	// start of its first part unless there is one, the parts' transpose and velocity, and the notes' play probability
-	// and velocity variance (pp. 1171, 1173). The parts stay, with their root keys and Global Transpose settings; one
-	// whose transposed notes don't fit 0-127 becomes Independent, a pattern event an ordinary part, and a shared copy
-	// leaves its copies. Muted parts and parts that play as they are stay as they are, and so do bypassed modifiers and
-	// inserts and events that don't play for lying outside their part or, on a track with inserts, being muted.
+	// start of its first part that plays unless that plays one there, the parts' transpose and velocity, and the notes'
+	// play probability and velocity variance (pp. 1171, 1173). The parts stay, with their root keys and Global
+	// Transpose settings; one whose transposed notes don't fit 0-127 becomes Independent, a pattern event an ordinary
+	// part, and a shared copy leaves its copies. Muted parts are frozen too and stay muted. Parts that play as they are
+	// stay as they are, and so do bypassed modifiers and inserts and events that don't play for lying outside their
+	// part, for their drum sound being muted or, on a track with inserts, being muted themselves.
 	PartChanges freezeModifiers(Project& project, ObjectId track);
 
 	enum class DissolveBy : uint8_t

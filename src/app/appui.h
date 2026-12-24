@@ -683,6 +683,7 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_addRack;             // the open rack instrument dialog
 		Rml::ObserverPtr<Rml::Element> m_instrumentPresets;   // the user sound preset browser
 		Rml::ObserverPtr<Rml::Element> m_midiFunction;        // the open dialog of the MIDI menu's
+		Rml::ObserverPtr<Rml::Element> m_ruleEditor;          // the open rule editor or input transformer
 		Rml::ObserverPtr<Rml::Element> m_articulationMaps;    // the articulation map setup (openOnce)
 		Rml::ObserverPtr<Rml::Element> m_drumMaps;            // the open drum map setup's document
 

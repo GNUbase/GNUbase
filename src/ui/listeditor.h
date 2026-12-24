@@ -200,9 +200,6 @@ namespace gnubase::ui
 		// Asks the engine which events the applied preset's filters find (midi.findByRules, preset): only those
 		// show while a preset is applied.
 		void findPresetEvents();
-		// The Focus menu's Setup: the rule editor for the editor's parts and its selected notes, as MIDI > Rule
-		// Editor opens it (docs/features/midi-rules.md).
-		void openRulesSetup();
 		// The MIDI SysEx Editor (sysex-editor.rml, p. 1258) of a SysEx event, from a click on its Attributes column.
 		void openSysexEditor(const Row& row);
 		// A modal dialog of resources/ui, with its attributes, over the list editor's document; null if it can't load.

@@ -113,8 +113,8 @@ Functions that edit MIDI parts as a whole (#133, #838).
   another one, or a part of the track that stays, on its lane moves to the next lane free of them. So everything plays
   as before. The track's MIDI modifiers stay on the track, and the copied notes get new ids, so play probability and
   velocity variance, drawn from part and note ids, draw anew. A controller event that ramps gets the values between it
-  and the event before it written too, as playback interpolates them, unless the track's MIDI inserts play its
-  controllers. A poly pressure ramp's values are written only while a note of its pitch plays, so none fall in a gap
+  and the event before it written too, as playback interpolates them; where the track's MIDI inserts play its
+  controllers, they play the values that playback sends, and what they make of them is written. A poly pressure ramp's values are written only while a note of its pitch plays, so none fall in a gap
   between such notes (#2550). Merge MIDI in Loop and Bounce MIDI write poly pressure, which presses the key of its note
   as playback does (`midi::PressedNotes`, [midi-modifiers.md](midi-modifiers.md)), on the merged or bounced note it
   presses, in that note's part, leave it out with a note that is left out, and move pressure without such a note by the
@@ -157,8 +157,8 @@ Functions that edit MIDI parts as a whole (#133, #838).
 - **In the editor window** (#2899) the MIDI menu has the items that take edited notes and parts
   ([main-menu.md](main-menu.md)): they run on the notes selected there, or without any on those of the editable parts,
   and their dialogs open over that window.
-- **One dialog at a time.** Dialogs whose Lua keeps its state in a global table open with `AppUi::openOnce`, which takes the document's attributes: while one is open, opening it again, from another window or through MCP, brings it to the front as it is. The MIDI menu's dialogs, Add Track and Auto Fades work this way; the fade and crossfade editors already open one at a time through `EventDisplay::openFadeDialog`.
-- **Not done yet:** an articulation map's transpose, velocity, channel and output events in merged and bounced notes; the MIDI effects' automation in merged notes (they play with their slots' values), and the dialog's Convert VST3. The notes that the arpeggiator and the chord generator play get no attributes in merged notes, except a chord's root: those effects don't pass the event that tells which note played them on with their own notes, while playback applies the sound slot before them; this lasts until they move the notes' expression (#1516). Chase options beyond controllers; note names in Transpose Setup's range fields.
+- **One dialog at a time.** Dialogs whose Lua keeps its state in a global table open with `AppUi::openOnce`, which takes the document's attributes: while one is open, opening it again, from another window or through MCP, brings it to the front as it is. The MIDI menu's dialogs, the rule editor with the input transformers and the project rule editor, Add Track and Auto Fades work this way; the fade and crossfade editors already open one at a time through `EventDisplay::openFadeDialog`.
+- **Not done yet:** an articulation map's transpose, velocity, channel and output events in merged and bounced notes; the MIDI effects' automation in merged and frozen notes (they play with their slots' values), and the dialog's Convert VST3. The notes that the arpeggiator and the chord generator play get no attributes in merged notes, except a chord's root: those effects don't pass the event that tells which note played them on with their own notes, while playback applies the sound slot before them; this lasts until they move the notes' expression (#1516). Chase options beyond controllers; note names in Transpose Setup's range fields.
 ## Checks
 `tests/midifunctions_tests.cpp` has a test for each function — strum's spreads a C major chord up, down and alternating
 with the expected starts and unchanged ends, leaves single notes, notes on another channel and notes outside the chord

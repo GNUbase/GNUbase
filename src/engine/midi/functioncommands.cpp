@@ -805,16 +805,21 @@ namespace gnubase::engine::midi
 			{"midi.freezeModifiers", 1,
 				"Freezes the MIDI modifiers of MIDI and instrument tracks: writes what their parts play into the "
 				"parts' "
-				"notes and controllers and sets back what played it, so that the parts sound the same. That is the "
+				"notes and controllers and sets back what played it, so that the parts sound the same, but for two "
+				"cases: the inserts play with their slots' values, not their automation, and MIDI sends with Pre get "
+				"the frozen notes from then on, not the unmodified ones. What it writes is what the "
 				"tracks' MIDI modifiers (channel.set modifiers, with the random values playback draws), their MIDI "
 				"insert effects below the divider (midiInserts), which are switched off, their program and bank, which "
-				"become a program change at the start of the first part unless it has one there, the parts' transpose "
+				"become a program change at the start of the first part that plays unless it plays one there on that "
+				"channel, the parts' transpose "
 				"and velocity, and the notes' play probability and velocity variance. Notes and controllers are "
 				"written as midi.merge writes them with includeInserts, with new ids; the parts keep their root keys "
 				"and Global Transpose settings, but one whose transposed notes don't fit 0-127 becomes Independent. A "
-				"pattern event becomes an ordinary part and a shared copy leaves its copies. Muted parts, bypassed "
+				"pattern event becomes an ordinary part and a shared copy leaves its copies. Muted parts are frozen "
+				"too and stay muted. Bypassed "
 				"modifiers and inserts, MIDI sends and parts that play as they are stay as they are, and events that "
-				"don't play, as they lie outside their part or are muted on a track with inserts, stay unchanged." +
+				"don't play, as they lie outside their part, are muted on a track with inserts or play a muted sound "
+				"of the drum map, stay unchanged." +
 					returns,
 				objectSchema({{"tracks", ids}}, {"tracks"}), changesResult, false},
 			"Freeze MIDI modifiers", runFreezeModifiers);

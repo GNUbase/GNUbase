@@ -343,7 +343,7 @@ namespace gnubase::app
 				for (const char* key : {"parts", "notes"})
 					if (parameters.contains(key))
 						attributes.emplace_back(key, listOf(parameters.at(key).get<std::vector<uint64_t>>()));
-				openDialog(window, "rule-editor.rml", attributes);
+				openOnce(window, "rule-editor.rml", m_ruleEditor, attributes);
 			}});
 		m_keys.enableWhen("midi.ruleEditor", hasTarget);
 		// The articulation map setup (#175, pp. 1264-1283, docs/features/articulation-maps.md), and the file dialogs of
@@ -358,7 +358,7 @@ namespace gnubase::app
 				ui::FileDialog dialog;
 				dialog.title = "Import Articulation Map";
 				dialog.filters = {{"Articulation maps", "articulationmap"}, {"All files", "*"}};
-				dialog.parent = m_main.id();
+				dialog.parent = callingWindow().id();
 				m_shell.showFileDialog(dialog,
 					[this](const ui::FileDialogResult& result)
 					{
@@ -383,7 +383,7 @@ namespace gnubase::app
 				dialog.filters = {{"Articulation maps", "articulationmap"}};
 				dialog.location = std::filesystem::u8path(
 					engine::safeFileName(parameters.value("name", std::string("Map"))) + ".articulationmap");
-				dialog.parent = m_main.id();
+				dialog.parent = callingWindow().id();
 				chooseProjectFile(dialog,
 					[this, map](std::filesystem::path file)
 					{
@@ -514,7 +514,7 @@ namespace gnubase::app
 		m_keys.add({"project.inputTransformer",
 			"Opens the project input transformer, which changes what MIDI input plays on the tracks that use it.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
-			{ openDialog(window, "rule-editor.rml", {{"target", "project"}}); }});
+			{ openOnce(window, "rule-editor.rml", m_ruleEditor, {{"target", "project"}}); }});
 		// MIDI Controller Setup (#737, pp. 1165, 1302): Controller Lane Setup's Set up Available Controllers and the
 		// Note Expression section's Show Additional Functions open it.
 		m_keys.add({"midi.controllerSetup",

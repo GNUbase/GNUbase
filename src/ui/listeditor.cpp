@@ -2077,7 +2077,8 @@ namespace gnubase::ui
 		}
 		else if (target.HasAttribute("focus-setup"))
 		{
-			openRulesSetup();
+			// The rule editor for the notes selected here or the parts edited, as MIDI > Rule Editor opens it.
+			runCommand("midi.ruleEditor");
 			return;
 		}
 		else if (target.HasAttribute("length"))
@@ -2236,20 +2237,6 @@ namespace gnubase::ui
 					render();
 				}
 			});
-	}
-
-	void ListEditor::openRulesSetup()
-	{
-		std::string parts;
-		for (const Json& id : m_view.value("parts", Json::array()))
-			parts += (parts.empty() ? "" : ",") + std::to_string(id.get<uint64_t>());
-		std::vector<std::pair<std::string, std::string>> attributes{{"parts", parts}};
-		std::string notes;
-		for (const Json& selected : m_view.value("selection", Json::array()))
-			notes += (notes.empty() ? "" : ",") + std::to_string(selected.at("note").get<uint64_t>());
-		if (!notes.empty())
-			attributes.emplace_back("notes", notes);
-		openDialog("rule-editor.rml", attributes);
 	}
 
 	void ListEditor::openSysexEditor(const Row& row)

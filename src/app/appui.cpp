@@ -1733,7 +1733,7 @@ namespace gnubase::app
 		m_keys.add({"project.ruleEditor",
 			"Opens the project rule editor, which finds tracks, parts and events and changes, deletes or selects them.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
-			{ openDialog(window, "rule-editor.rml", {{"target", "projectRules"}}); }});
+			{ openOnce(window, "rule-editor.rml", m_ruleEditor, {{"target", "projectRules"}}); }});
 		addConvertTracks();
 		m_lua.addFunction("ui.projectSelection",
 			[this](const engine::Json& /*parameters*/)
@@ -4491,10 +4491,10 @@ namespace gnubase::app
 					[this, track, project]
 					{
 						if (project)
-							openDialog(m_main, "rule-editor.rml", {{"target", "project"}});
+							openOnce(m_main, "rule-editor.rml", m_ruleEditor, {{"target", "project"}});
 						else
-							openDialog(
-								m_main, "rule-editor.rml", {{"target", "track"}, {"track", std::to_string(track)}});
+							openOnce(m_main, "rule-editor.rml", m_ruleEditor,
+								{{"target", "track"}, {"track", std::to_string(track)}});
 					});
 			},
 			[this] { m_shell.post([this] { openArranger(); }); });
