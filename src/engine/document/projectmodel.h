@@ -248,6 +248,13 @@ namespace gnubase::engine
 	class Jobs;
 	struct ChordPadRemote; // chordpads.cpp: what the remote's input and chordPads.listen keep
 
+	// For the descriptions of the remote controls' input commands (ProjectModel::remoteMovement).
+	constexpr const char* g_remoteMovementText =
+		"One movement is one undo step, also of several controls at once and of the track and global quick controls' "
+		"and the generic remote's inputs together: a call joins the last call's step unless something else changed "
+		"the project since or its time, when its messages came in, in ms on any steady clock (left out, now), is more "
+		"than 500 ms later.";
+
 	class ProjectModel
 	{
 	public:
@@ -270,6 +277,9 @@ namespace gnubase::engine
 		// Registers a command that manages the project or its history and records no undo step, such as the clipboards'
 		// copies.
 		static void addControl(Engine& engine, CommandInfo info, std::function<Json(CommandContext& context)> handler);
+		// The merge key of the undo steps that the remote controls' input makes (#2936): the same for the calls of one
+		// movement, a new one after a pause. Only on the command thread, once for each call that changed something.
+		std::string remoteMovement(const Json& parameters);
 		// Runs a command registered with addEdit as part of the command running: on its project, with its events
 		// going out with that command's and its changes in that command's undo step. Checks parameter and result
 		// schemas and synchronizes shared parts before returning, so the next edit sees their current contents.
@@ -583,6 +593,8 @@ namespace gnubase::engine
 		// What a lane of a track's channel or of a bus plays at a position (samples); none where it plays nothing.
 		std::optional<double> playedValue(ObjectId owner, const AutomationTarget& target, int64_t at) const;
 		Json m_announcedValues = Json::array(); // as automation.values last announced them
+		double m_remoteTime = 0.0;              // when the remote controls last changed something, see remoteMovement
+		uint64_t m_remoteMovement = 0;
 		std::atomic<bool> m_playsAutomation{false};
 		void registerQuickControlCommands(Engine& engine); // parameters.cpp: quickControl.* (#195)
 		void registerSlotCommands(Engine& engine);         // slotcommands.cpp: plugin.*
@@ -667,6 +679,38 @@ namespace gnubase::engine
 		void deleteUnfrozenFiles(bool closing, const Project* opening = nullptr);
 		// Ties the unfreezes not yet in a step to this one, or forgets them for 0 (the edit failed or changed nothing).
 		void tieUnfrozenFiles(uint64_t step);
+
+		// poolfiles.cpp: what the pool does to files on the disk (#2892, #2890).
+		// Renames clip's media file after the clip, under a free name, if it is in the project folder and nothing else
+		// uses it. Throws CommandError if the file is missing or can't be renamed.
+		void renameClipFile(Project& project, const Clip& clip, CommandContext& context);
+		// Keeps the names that a rename on the disk changes: the new and the kept files' and the ones as saved.
+		void followRename(const std::string& from, const std::string& to);
+		// Renames a media file on the disk if no other file has the name to; whether it did.
+		bool moveMediaFile(const std::string& from, const std::string& to);
+		// Renames the files of the running command (m_renamedFiles) back, as it failed.
+		void takeBackRenames();
+		// Renames the files of a step back or again. One that can't be, such as a missing or locked file or one whose
+		// name another file took, keeps its name, and so do the steps: undo and redo never fail for a file.
+		void renameStepFiles(size_t step, Direction direction);
+		// The project closes without its unsaved changes: the files that its project file, or the templates and auto
+		// saves made of it, refer to get the names back that they had when it was saved, except those opening uses. A
+		// file that took such a name since, as a new recording can, makes way for it.
+		void restoreFileNames(const Project* opening = nullptr);
+		// Throws CommandError if the project can't close now, as it has names to give back (restoreFileNames) while an
+		// export, a render or a backup reads its files, another job writes files or a recording runs.
+		void requireFileNamesRestorable(CommandContext& context) const;
+		// Renames the file that has the name to, which file is to get, to a free name; whether it did.
+		bool makeWay(const std::filesystem::path& file, const std::filesystem::path& to);
+		// The running job that reads the project's files by their names, such as an export, which must keep them; empty
+		// for none. It leaves out that many running backups.
+		std::string fileReader(int backups = 0) const;
+		void registerPoolFileCommands(Engine& engine, const Jobs& jobs);
+		Json emptyTrash(CommandContext& context);
+		std::vector<FileRename> m_renamedFiles;              // by the command being recorded
+		std::map<std::string, std::string> m_savedFileNames; // by the name now, the name when the project was saved
+		std::map<std::string, std::string> m_movedAside; // the new files that made way (makeWay), by the name before
+		const Jobs* m_jobs = nullptr;                    // the engine's, for fileReader
 		uint64_t m_nextRender = 0;
 		uint64_t m_applyingRender = 0;
 		std::vector<ObjectId> m_movingTracks; // explicit moves made by the command being recorded
@@ -863,6 +907,15 @@ namespace gnubase::engine
 		// Gives the pending tracks their defaults whose hosted instrument reported its parameters; whether any track
 		// changed.
 		bool resolvePendingDefaultQuickControls(Project& project, CommandContext& context);
+		// The settings that the running plugin of a slot, or of a hosted instrument's channel, has right before a
+		// command replaces them, as its saved state: they go into the project and into what undoing the command
+		// restores, so that the plugin's own changes since GNUbase last stored its state aren't lost (#2986). A value
+		// set with parameter.set that the plugin changed itself since becomes the plugin's (#2973).
+		void keepLiveSettings(Project& project, ObjectId id, std::shared_ptr<const std::vector<uint8_t>> state);
+		static void takeLiveSettings(
+			Project& project, ObjectId id, const std::shared_ptr<const std::vector<uint8_t>>& state);
+		// What the command running gave keepLiveSettings, for its undo step.
+		std::optional<std::pair<ObjectId, std::shared_ptr<const std::vector<uint8_t>>>> m_liveSettings;
 		std::function<Json(ObjectId slot)> m_slotLatency;
 		SlotPresets m_slotPresets;
 		SlotEditors m_slotEditors;

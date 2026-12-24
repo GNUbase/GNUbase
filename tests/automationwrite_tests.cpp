@@ -472,6 +472,81 @@ TEST_CASE("automation.syncLaps punches out the passes a cycle lap ended, without
 	}
 }
 
+TEST_CASE("quickControl.set writes automation, touches its parameter and lets go of it as parameter.set does", "[unit]")
+{
+	Offline offline;
+	Client& client = offline.client;
+	// The slot's parameter is on the track itself, or on another track's channel (reference manual p. 1012).
+	const bool elsewhere = GENERATE(false, true);
+	const ObjectId track = elsewhere
+		? run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<ObjectId>()
+		: offline.track;
+	Json assigned = volumeTarget();
+	if (elsewhere)
+		assigned["track"] = offline.track;
+	run(client, "quickControl.assign", {{"track", track}, {"slot", 2}, {"target", assigned}});
+	run(client, "automationLane.add", {{"track", offline.track}, {"target", volumeTarget()}, {"write", true}});
+	run(client, "automation.set", {{"writeMode", "touch"}});
+	const auto set = [&](Json parameters)
+	{
+		parameters["track"] = track;
+		parameters["slot"] = 2;
+		return run(client, "quickControl.set", parameters).at("parameter");
+	};
+	const auto points = [&] { return offline.lane(volumeTarget()).at("points"); };
+
+	set({{"value", -3.0}}); // stopped: nothing to write
+	CHECK(points().empty());
+	const Json touched = run(client, "automation.touched").at("touched").at(0);
+	CHECK(touched.at("track") == offline.track);
+	CHECK(touched.at("target") == volumeTarget());
+
+	offline.play(4800);
+	set({{"value", -6.0}});
+	CHECK(offline.writing(offline.lane(volumeTarget())));
+	REQUIRE(!points().empty());
+	CHECK(points().back().at("position") == 4800);
+	CHECK(points().back().at("value") == -6.0);
+	run(client, "audio.render", {{"frames", 4800}});
+
+	SECTION("with a last value")
+	{
+		CHECK(set({{"value", -9.0}, {"released", true}}).at("value") == -9.0);
+	}
+	SECTION("without a value, which leaves the parameter as it is")
+	{
+		CHECK(set({{"released", true}}).at("value") == -6.0);
+	}
+	CHECK(!offline.writing(offline.lane(volumeTarget()))); // Touch mode punches out
+	const Result refused = client.call("quickControl.set", {{"track", track}, {"slot", 2}});
+	CHECK(!refused.ok());
+}
+
+TEST_CASE("the quick controls' remote control writes automation without holding its lane", "[unit]")
+{
+	Offline offline;
+	Client& client = offline.client;
+	run(client, "quickControl.assign", {{"track", offline.track}, {"slot", 0}, {"target", volumeTarget()}});
+	run(client, "quickControl.setRemote",
+		{{"controls",
+			Json::array({Json{{"channel", 0}, {"controller", 7}}, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+				nullptr})}});
+	run(client, "quickControl.remoteFocus", {{"track", offline.track}});
+	run(client, "automationLane.add", {{"track", offline.track}, {"target", volumeTarget()}, {"write", true}});
+	const auto turn = [&](int value)
+	{ run(client, "quickControl.remoteInput", {{"events", {{{"channel", 0}, {"controller", 7}, {"value", value}}}}}); };
+	run(client, "transport.set", {{"left", 0}, {"right", 24000}, {"cycle", true}});
+	offline.play(4800);
+	turn(127);
+	CHECK(offline.writing(offline.lane(volumeTarget())));
+	CHECK(offline.lane(volumeTarget()).at("points").back().at("value") == 6.0);
+	run(client, "audio.render", {{"frames", 24000}});
+	run(client, "automation.syncLaps");
+	CHECK(!offline.writing(offline.lane(volumeTarget())));
+	turn(0); // a MIDI control has no release, so the lap didn't block the lane
+	CHECK(offline.writing(offline.lane(volumeTarget())));
+}
+
 TEST_CASE("a one-shot fill option is off again once its pass ends (pp. 891-892)", "[unit]")
 {
 	Offline offline;

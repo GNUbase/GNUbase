@@ -490,10 +490,20 @@ TEST_CASE(
 	REQUIRE(f.app.waitUntil([&] { return f.processes(f.clip) == 0 && f.processes(other) == 0; }));
 	f.waitClosed();
 	CHECK(f.clipJson(f.clip) == original);
+	// Make Processing Permanent takes the clips that the UI shows as processed. Each undo brings back only one, so the
+	// UI has to show both, and not from before they were removed.
+	const auto shownProcessed = [&]
+	{
+		const Json& clips = f.display.project().at("clips");
+		return std::count_if(
+			clips.begin(), clips.end(), [](const Json& each) { return !each.at("processes").empty(); });
+	};
+	REQUIRE(f.app.waitUntil([&] { return shownProcessed() == 0; }));
 	f.app.call("history.undo");
 	f.app.call("history.undo");
 	REQUIRE(f.processes(f.clip) == 2);
 	REQUIRE(f.processes(other) == 2);
+	REQUIRE(f.app.waitUntil([&] { return shownProcessed() == 2; }));
 
 	const Json rendered = f.clipJson(f.clip).at("media");
 	f.menu("audio.makeProcessingPermanent");
