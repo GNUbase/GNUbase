@@ -72,8 +72,10 @@ namespace gnubase::engine::plugins
 		std::string name;
 		std::string path;
 		uint32_t process = 0;
-		std::string reason;  // "crashed", "hung" or "protocol"
-		uint32_t repeat = 0; // how often the plugin itself failed and was counted since the engine started; 0 if not
+		std::string reason; // "crashed", "hung" or "protocol"
+		// How often the plugin itself failed and was counted since the engine started or the plugin was reactivated; 0
+		// if it wasn't.
+		uint32_t repeat = 0;
 		bool blocklisted = false; // it failed often enough to be put on the blocklist
 	};
 
@@ -203,6 +205,11 @@ namespace gnubase::engine::plugins
 		// The engine's id of a plugin this manager created.
 		uint64_t instanceOf(const plugin::remote::RemotePlugin& plugin) const;
 
+		// [any] Starts the failure counts of the plugins that `matches` accepts (by id and file) at 0 again, when they
+		// come off the blocklist. A failure from before that nobody took yet no longer puts them on it. Calls `matches`
+		// with a lock held: it must not call the manager.
+		void resetFailures(const std::function<bool(const std::string& id, const std::string& path)>& matches);
+
 		// Failures that were not taken yet, oldest first.
 		std::vector<PluginFailure> takeFailures();
 		// Reloads that are done and were not taken yet, oldest first.
@@ -246,6 +253,13 @@ namespace gnubase::engine::plugins
 			bool busy = false; // a job uses the plugin: it isn't destroyed meanwhile
 		};
 
+		// How often a plugin failed itself, and its file.
+		struct FailureCount
+		{
+			uint32_t count = 0;
+			std::string path;
+		};
+
 		// What the remote plugins share with the manager; they unregister themselves, even after it is gone.
 		struct Shared
 		{
@@ -257,7 +271,7 @@ namespace gnubase::engine::plugins
 			std::vector<PluginFailure> failures;
 			std::vector<PluginRecovery> recoveries;
 			std::vector<std::vector<std::string>> moves;
-			std::map<std::string, uint32_t> failureCounts; // by plugin id
+			std::map<std::string, FailureCount> failureCounts; // by plugin id
 			HostingMode mode = g_defaultHostingMode;
 			std::map<std::string, HostingMode> overrides;
 			uint64_t nextInstance = 1;
