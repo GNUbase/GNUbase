@@ -22,7 +22,10 @@ changed. The app shows it in the main zone of the project window (`resources/ui/
     .overview-view              the part the view shows
   .timeline
     ruler.timeline-ruler        the ruler, in the chosen time format
+      .locator-range            the locator range, in the upper half
+      .locator-handle           two, .left-locator and .right-locator
     .event-area
+      .locator-area             the locator range, behind everything
       event-lanes.grid-lines    the grid's lines, behind everything (snap.md)
       event-lanes.grid-accents  four, .accent-1 to .accent-4: the grid lines on metronome clicks (snap.md)
       event-lanes.events        a lane per track
@@ -143,6 +146,27 @@ timecode count from its start time and bars from its bar offset ([project-setup.
 rulers and info lines, the markers window and ruler tracks show user frames at the same setting. Its mode "bars and
 beats linear" (p. 70), which keeps bars evenly spaced across tempo changes, comes with the tempo track (#155).
 
+## Locators in the ruler
+
+The locator range (#2879, #2902, reference manual pp. 313-315) shows in the ruler's upper half, with a handle at each
+locator, and behind the events. It follows `transport.changed`, whoever set the locators or cycle mode. The themes
+color it by the state classes `.cycle` (cycle mode is on) and `.reversed` (the right locator is before the left one:
+cycle mode skips the range) of `.locator-range`, `.locator-area` and `.locator-handle`. With both locators at one
+position only the handles show.
+
+| Mouse, in the ruler's upper half | Does |
+|---|---|
+| Drag, outside the range | a new range, from the earlier to the later end, whichever way it is dragged |
+| Drag a handle | moves that locator, also past the other one |
+| Drag inside the range, under a hand pointer | moves the range; its earlier end snaps and its length stays |
+| Click inside the range | cycle mode on or off |
+| Ctrl/Cmd-click, Alt/Opt-click | the left, the right locator there; with both keys both locators |
+
+Positions snap as the event display's other drags do ([snap.md](snap.md)). Each gesture sends `transport.set`, which is
+no undo step. A press becomes a drag after 3 dp, so that a click with a shaky hand still switches cycle mode. The
+lower half locates and zooms as before, and has the unlocked punch points' handles
+([transport-bar.md](transport-bar.md)).
+
 ## Zoom and scrolling
 
 | Action | Command (`actions()`) | Keys | Mouse |
@@ -214,6 +238,11 @@ beats linear" (p. 70), which keeps bars evenly spaced across tempo changes, come
   notes, names and contents on a track's lanes while shown, the name at the start of each piece of an audio event partly
   behind another, and a preference changed before the display's settings.get answers (#1313, #1830); a take being
   recorded with its growing waveform and its replacement by the project's events.
+- `tests/locators_ui_tests.cpp`: every mouse gesture on the locators with snap on and off, a click switching cycle
+  mode, the lower half of the ruler, the range and handles following `transport.set`, zoom, scrolling and a tempo
+  change, golden images of the range with cycle mode off and on and with the locators reversed
+  (`tests/golden/ui/locators.png`, `locators-cycle.png`, `locators-reversed.png`); Zoom to Selection with events and a
+  range, by key and from Edit > Zoom, as one step in the zoom history, and disabled without a selection.
 - `tests/settings_tests.cpp`: `zoom.savePreset`, `zoom.renamePreset` and `zoom.removePreset` change one preset of
   `ui.zoomPresets` at a time and keep what another GNUbase process saved; `zoom.applyPresets` applies removals and
   renames together, including a swap, a chain and a refusal that changes nothing.

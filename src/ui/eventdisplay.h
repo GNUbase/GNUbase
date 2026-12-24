@@ -593,6 +593,10 @@ namespace gnubase::ui
 			Repeat,        // repeats the selection to the right, m_repeatCount times (#2009)
 			PunchIn,       // the ruler's punch in handle
 			PunchOut,      // its punch out handle
+			LocatorLeft,   // the ruler's left locator handle
+			LocatorRight,  // its right locator handle
+			LocatorRange,  // draws a new locator range in the ruler's upper half
+			LocatorMove,   // moves the locator range; without a move, a click that switches cycle mode
 		};
 
 		// An automation lane of the project as the display shows it: points in seconds, values from 0 (bottom) to 1.
@@ -664,6 +668,12 @@ namespace gnubase::ui
 		void mouseDown(Rml::Event& event, Rml::Element& target);
 		void dragEndedOutside(Rml::Event& event);
 		void mouseMove(Rml::Event& event);
+		// The locators in the ruler's upper half (reference manual pp. 313-315): a press there, a drag dx dp from it,
+		// its release, and the range and the handles where the locators are.
+		void locatorDown(Rml::Event& event, const Rml::Element& target);
+		void locatorMove(double dx);
+		void locatorUp();
+		void placeLocators();
 		void wheel(Rml::Event& event);
 
 		// Elements live while the root does.
@@ -1385,6 +1395,12 @@ namespace gnubase::ui
 		std::string m_folderMode = "always"; // ui.folderData
 		int64_t m_left = 0;                  // the locators, in samples
 		int64_t m_right = 0;
+		bool m_cycle = false;
+		std::array<int64_t, 2> m_pressLocators{};        // the locators when a drag of them started
+		std::array<int64_t, 2> m_wantedLocators{};       // where that drag has them now
+		Rml::Element* m_locatorRange = nullptr;          // the range in the ruler
+		Rml::Element* m_locatorArea = nullptr;           // and behind the events
+		std::array<Rml::Element*, 2> m_locatorHandles{}; // the left and the right locator's
 		// The punch points and their handles in the ruler, in and out, which show while the points are unlocked from
 		// the locators (reference manual p. 319).
 		std::array<int64_t, 2> m_punch{};

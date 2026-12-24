@@ -112,6 +112,8 @@ sections fit 1280 dp, a 1920-pixel display at 150 % (#1450).
   take positions as the locators' do, and the project window's ruler has a handle at each, which dragging moves,
   snapped to the grid while snap is on (`transport.set` `punchInPosition`, `punchOutPosition`). The handles show
   whether or not Punch In and Punch Out are on.
+- **The locators** also show in the project window's ruler, where the mouse sets them and switches cycle mode
+  ([event-display.md](event-display.md)).
 - **The locator range** shows the length from the left to the right locator: in bars and beats counted from zero,
   "1.1.0.0" for a bar and a beat, in the other formats as a time (`ui::formatLength`). A length typed moves the right
   locator.

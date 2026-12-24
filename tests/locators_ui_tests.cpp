@@ -157,6 +157,184 @@ namespace
 	};
 }
 
+TEST_CASE("the ruler's upper half sets the locators with the mouse, without snap", "[ui]")
+{
+	Window window(false);
+
+	// A drag defines the range, in either direction; a click outside it changes nothing.
+	window.drag(window.at(g_bar), window.at(2 * g_bar));
+	CHECK(window.locators(g_bar, 2 * g_bar));
+	window.drag(window.at(3 * g_bar), window.at((2 * g_bar) + 24000));
+	CHECK(window.locators((2 * g_bar) + 24000, 3 * g_bar));
+	const Json before = window.app.call("transport.get");
+	window.click(window.at(24000));
+	window.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(window.app.call("transport.get") == before);
+
+	// The handles move one locator each, also past the other one.
+	window.setLocators(g_bar, 2 * g_bar);
+	window.drag({window.at(g_bar).x + 2, window.at(g_bar).y}, {window.at(g_bar + 24000).x + 2, window.at(g_bar).y});
+	CHECK(window.locators(g_bar + 24000, 2 * g_bar));
+	CHECK(window.transport("right") == 2 * g_bar);
+	const int64_t left = window.transport("left");
+	REQUIRE(window.showsAt(".locator-handle.left-locator", left));
+	window.drag({window.at(2 * g_bar).x - 3, window.at(0).y}, {window.at(24000).x - 3, window.at(0).y});
+	CHECK(window.locators(left, 24000));
+	CHECK(window.transport("left") == left);
+
+	// A drag inside the range moves it, with its length, and not before the project start.
+	window.setLocators(g_bar, 2 * g_bar);
+	window.drag(window.at(g_bar + 48000), window.at(g_bar + 48000 + 36000));
+	CHECK(window.locators(g_bar + 36000, (2 * g_bar) + 36000));
+	CHECK(window.transport("right") - window.transport("left") == g_bar);
+	window.setLocators(24000, 24000 + g_bar);
+	window.drag(window.at(g_bar), window.at(0));
+	CHECK(window.locators(0, g_bar, true));
+
+	// A click with Ctrl (Cmd) sets the left locator, with Alt the right one, with both both.
+	window.click(window.at(3 * g_bar), {"Mod"});
+	CHECK(window.locators(3 * g_bar, g_bar));
+	CHECK(window.transport("right") == g_bar);
+	window.click(window.at((3 * g_bar) + 48000), {"Alt"});
+	CHECK(window.locators(3 * g_bar, (3 * g_bar) + 48000));
+	window.click(window.at(24000), {"Mod", "Alt"});
+	CHECK(window.locators(24000, 24000));
+	CHECK(window.transport("left") == window.transport("right"));
+
+	// None of it switched cycle mode or moved the cursor.
+	CHECK(window.app.call("transport.get").at("cycle") == false);
+	CHECK(window.transport("position") == 0);
+}
+
+TEST_CASE("the locators snap to the grid in the ruler while snap is on", "[ui]")
+{
+	Window window(true);
+	const int off = 12000; // less than half a bar beside the grid lines
+	window.drag(window.at(g_bar + off), window.at((2 * g_bar) - off));
+	CHECK(window.locators(g_bar, 2 * g_bar, true));
+
+	// The handles, held a few pixels inside the range.
+	REQUIRE(window.showsAt(".locator-handle.right-locator", 2 * g_bar, 8));
+	window.drag({window.at(2 * g_bar).x - 3, window.at(0).y}, {window.at((3 * g_bar) - off).x, window.at(0).y});
+	CHECK(window.locators(g_bar, 3 * g_bar, true));
+	REQUIRE(window.showsAt(".locator-handle.left-locator", g_bar));
+	window.drag({window.at(g_bar).x + 3, window.at(0).y}, {window.at(off).x, window.at(0).y});
+	CHECK(window.locators(0, 3 * g_bar, true));
+
+	// Moving a range that isn't on the grid puts its start there and keeps its length.
+	window.setLocators(g_bar + 10000, (2 * g_bar) + 30000);
+	window.drag(window.at((2 * g_bar) - 24000), window.at((3 * g_bar) - 30000));
+	CHECK(window.locators(2 * g_bar, (3 * g_bar) + 20000, true));
+
+	window.click(window.at(g_bar - off), {"Mod"});
+	CHECK(window.locators(g_bar, (3 * g_bar) + 20000, true));
+	window.click(window.at((2 * g_bar) + off), {"Alt"});
+	CHECK(window.locators(g_bar, 2 * g_bar, true));
+	window.click(window.at((3 * g_bar) + off), {"Mod", "Alt"});
+	CHECK(window.locators(3 * g_bar, 3 * g_bar, true));
+}
+
+TEST_CASE("a click on the locator range switches cycle mode, and the lower half of the ruler still locates", "[ui]")
+{
+	Window window(false);
+	window.setLocators(g_bar, 2 * g_bar);
+	const auto cycles = [&](bool on)
+	{ return window.app.waitUntil([&] { return window.hasClass(".locator-range", "cycle") == on; }); };
+	window.click(window.at(g_bar + 48000));
+	CHECK(cycles(true));
+	CHECK(window.app.call("transport.get").at("cycle") == true);
+	window.click(window.at(g_bar + 48000));
+	CHECK(cycles(false));
+	CHECK(window.app.call("transport.get").at("cycle") == false);
+	CHECK(window.locators(g_bar, 2 * g_bar, true));
+
+	// Under the range, a click locates and a drag down zooms.
+	window.click(window.at(g_bar + 48000, g_lower));
+	CHECK(window.app.waitUntil(
+		[&]
+		{
+			return static_cast<double>(window.transport("position")) ==
+				Approx(g_bar + 48000).margin(2.0 * window.samplesPerPixel());
+		}));
+	const double scale = window.display.view().scale;
+	const ui::Point from = window.at(g_bar + 48000, g_lower);
+	window.drag(from, {from.x, from.y + 40});
+	CHECK(window.display.view().scale == Approx(scale / 2.0));
+	CHECK(window.locators(g_bar, 2 * g_bar, true));
+	CHECK(window.app.call("transport.get").at("cycle") == false);
+}
+
+TEST_CASE("the locator range follows the engine, zoom, scrolling and the tempo", "[ui]")
+{
+	Window window(false);
+	CHECK_FALSE(window.visible(".locator-range")); // both locators at the project start
+	const auto shown = [&](int64_t left, int64_t right)
+	{
+		return window.showsAt(".locator-handle.left-locator", left) &&
+			window.showsAt(".locator-handle.right-locator", right, 8) &&
+			window.showsAt(".locator-range", std::min(left, right)) &&
+			window.showsAt(".locator-area", std::min(left, right)) &&
+			std::abs(window.element(".locator-range").at("box").at("width").get<double>() -
+				(static_cast<double>(std::abs(right - left)) / window.samplesPerPixel())) <= 1.5;
+	};
+	window.setLocators(g_bar, 2 * g_bar);
+	CHECK(window.visible(".locator-range"));
+	CHECK(window.visible(".locator-area"));
+	CHECK(shown(g_bar, 2 * g_bar));
+
+	window.display.zoomTo(1.0, 5.0);
+	CHECK(shown(g_bar, 2 * g_bar));
+	window.display.scrollTo(1.5);
+	CHECK(shown(g_bar, 2 * g_bar));
+	// Locators are positions in samples: at another tempo they stay at their times.
+	window.app.call("project.set", {{"tempo", 90.0}});
+	window.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(shown(g_bar, 2 * g_bar));
+
+	// The right locator before the left one: the range shows from it, marked as skipped.
+	CHECK_FALSE(window.hasClass(".locator-range", "reversed"));
+	window.app.call("transport.exchangeLocators");
+	REQUIRE(window.app.waitUntil([&] { return window.hasClass(".locator-range", "reversed"); }));
+	CHECK(window.hasClass(".locator-area", "reversed"));
+	CHECK(shown(2 * g_bar, g_bar));
+}
+
+TEST_CASE("the locator range looks different with cycle mode on and with the locators reversed", "[ui]")
+{
+	test::UiApp app({800, 300});
+	app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.call("project.set", {{"length", 60.0}});
+	const Json track = app.call("track.add", {{"type", "midi"}}).at("track");
+	app.call("midiPart.add",
+		{{"track", track.at("id")}, {"position", 2 * time::g_ticksPerQuarter},
+			{"length", 4 * time::g_ticksPerQuarter}});
+	const auto has = [&app](const char* name)
+	{
+		const Rml::Element* range = app.main().context().GetDocument(0)->QuerySelector(".locator-range");
+		return range != nullptr && range->IsClassSet("shown") && range->IsClassSet(name);
+	};
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			auto* lanes =
+				dynamic_cast<ui::EventLanes*>(app.main().context().GetDocument(0)->QuerySelector("event-lanes.events"));
+			return lanes != nullptr && !lanes->lanes().empty() && !lanes->lanes()[0].events.empty();
+		}));
+	app.call("transport.set", {{"left", 24000}, {"right", 120000}});
+	REQUIRE(app.waitUntil([&] { return has("shown"); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	test::UiApp::checkGolden("locators", app.screenshot("locators", {800, 300}));
+	app.call("transport.set", {{"cycle", true}});
+	REQUIRE(app.waitUntil([&] { return has("cycle"); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	test::UiApp::checkGolden("locators-cycle", app.screenshot("locators-cycle", {800, 300}));
+	app.call("transport.exchangeLocators");
+	REQUIRE(app.waitUntil([&] { return has("reversed"); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	test::UiApp::checkGolden("locators-reversed", app.screenshot("locators-reversed", {800, 300}));
+}
+
 TEST_CASE("Locators to Selection takes the selection range, or else the selected events", "[ui]")
 {
 	Window window(false);
