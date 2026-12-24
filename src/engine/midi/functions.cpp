@@ -1132,8 +1132,13 @@ namespace gnubase::engine::midi
 					pitchOf[noteId] = copy.pitch;
 					copy.id = partIds[noteId] = project.newId();
 					moveWithOrigin(copy, shift);
-					copy.length =
-						std::min(combinedStart + copy.position + note.length, partTo) - (combinedStart + copy.position);
+					// It ends with its part, also where Reset Quantize puts it back.
+					const auto cut = [end = partTo - combinedStart](Ticks position, Ticks noteLength)
+					{ return std::max<Ticks>(std::min(noteLength, end - position), 1); };
+					copy.length = cut(copy.position, copy.length);
+					if (copy.origin)
+						for (NoteTiming* timing : {&copy.origin->original, &copy.origin->quantized})
+							timing->length = cut(timing->position, timing->length);
 					if (bounced.velocityInNotes && part.velocity != 0)
 					{
 						// As playback shifts it: in MIDI 1.0 velocities, a note-on staying at least 1.

@@ -491,7 +491,8 @@ namespace gnubase::engine
 		// tries don't interrupt the fallback, or every g_uncertainReconnectInterval while it is listed as unavailable
 		// by a backend that doesn't know whether it is there. A listed device that still fails is tried less often,
 		// up to every g_uncertainReconnectInterval, until the backend's list changes (#467). None while the fallback
-		// records, waits to or counts in (#3019). True if the status changed.
+		// records, waits to, counts in or will punch in, or while recorded input is still on its way (#3019). True if
+		// the status changed.
 		bool reconnect();
 		// Whether the lost device is available again, as far as its backend's device list says: Maybe if it is listed
 		// as unavailable by a backend whose list doesn't say whether it is there (Backend::listsPresence).

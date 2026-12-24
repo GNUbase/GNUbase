@@ -13,8 +13,10 @@ quantized and what quantizing made of it (`Note::origin`): quantizing again star
 the quantized one was changed by other means, such as `note.set`, so its original no longer counts; other commands don't
 need to know about quantizing. Only those that move a part's notes for the part's sake, splitting, gluing and sizing
 it, Bounce MIDI and Dissolve Part (#3033), take both timings along (`moveWithOrigin`, #2957; time stretch stretches
-them), so that resetting still puts the notes back. A note played before where its part starts since, as after a split at the beat it was quantized to, resets to the
-part's start and ends where it did, since the part plays nothing before its start. The commands are `quantize.*` (`quantizecommands.h`), registered through
+them), so that resetting still puts the notes back. Bounce MIDI also cuts both timings' lengths at the end of the note's
+part, where the note stopped. A note played before where its part starts since, as after a split at the beat it was
+quantized to, resets to the part's start and ends where it did, since the part plays nothing before its start. The
+commands are `quantize.*` (`quantizecommands.h`), registered through
 `ProjectModel::addEdit`. The project keeps its current quantize settings and the auto quantize switch, saved in the
 DAWproject extension entry but not undo steps; recording applies auto quantize ([midi-recording.md](midi-recording.md)).
 A `quantize.set` given the settings the project has changes nothing: no event, and the revision stays (#1258). Presets

@@ -156,6 +156,7 @@ namespace
 		std::atomic<bool> second{false};    // fake-2 is connected, and the default device
 		std::atomic<bool> sharedId{false};  // both devices call themselves "default", as one that follows the default
 		std::atomic<bool> sharedMic{false}; // both devices record from the same microphone
+		std::atomic<uint32_t> latency{0};   // more input latency than the blocks'
 	};
 
 	DeviceInfo fakeInfo(const FakeDriver& driver)
@@ -207,7 +208,10 @@ namespace
 			return m_driver.sharedMic ? "Mic" : m_id;
 		}
 
-		DeviceLatency latency() const override { return {format().blockSize, 2 * format().blockSize}; }
+		DeviceLatency latency() const override
+		{
+			return {format().blockSize + m_driver.latency, 2 * format().blockSize};
+		}
 		void openControlPanel() override { ++m_driver.controlPanels; }
 		std::string silenceReason() const override { return m_driver.silent ? "the clock is held elsewhere" : ""; }
 
@@ -301,6 +305,19 @@ namespace
 		backends.push_back(std::make_unique<FakeBackend>(driver));
 		backends.push_back(std::make_unique<DummyBackend>());
 		return backends;
+	}
+
+	// Whether the condition comes true in time.
+	bool comes(const std::function<bool()>& condition)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+		while (!condition())
+		{
+			if (std::chrono::steady_clock::now() > deadline)
+				return false;
+			std::this_thread::sleep_for(std::chrono::milliseconds(20));
+		}
+		return true;
 	}
 
 	// A project whose output depends on routing: the input through an audio track and a group to the output, and a
@@ -1463,12 +1480,13 @@ TEST_CASE("a recording on the fallback device ends when its input changes or the
 	run(client, "audio.stop");
 }
 
-TEST_CASE(
-	"tries to open a lost device leave a recording on the fallback alone, and go on after it (#3019)", "[integration]")
+TEST_CASE("tries to open a lost device leave a recording on the fallback alone, and go on after it (#3019)",
+	"[integration][slow]")
 {
 	const auto driver = std::make_shared<FakeDriver>();
 	const bool opens = GENERATE(false, true); // it opens but doesn't start, or doesn't open
-	const std::string records = GENERATE(as<std::string>{}, "recording", "counting in", "waiting");
+	const std::string records = GENERATE(as<std::string>{}, "recording", "counting in", "waiting",
+		"punched out until the next lap", "playing before the punch in");
 	CAPTURE(opens, records);
 	Engine engine(fakeBackends(driver));
 	Client client(engine);
@@ -1476,33 +1494,29 @@ TEST_CASE(
 	run(client, "audio.setDevice", {{"backend", "fake"}, {"start", true}});
 	if (records == "counting in")
 		run(client, "metronome.set", {{"countIn", {{"enabled", true}, {"bars", 16}}}});
-	else if (records == "waiting") // for a punch in far away
+	else if (records == "punched out until the next lap")
+		run(client, "transport.set",
+			{{"lockPunchToLocators", false}, {"cycle", true}, {"left", 0}, {"right", 48000 * 3600}, {"punchIn", true},
+				{"punchInPosition", 0}, {"punchOut", true}, {"punchOutPosition", 4800}});
+	else if (records != "recording") // for a punch in far away
 		run(client, "transport.set",
 			{{"lockPunchToLocators", false}, {"punchIn", true}, {"punchInPosition", 48000 * 3600}});
 	(opens ? driver->failStart : driver->busy) = true; // listed as available all along
 	run(client, "audio.reset");
 	REQUIRE(run(client, "audio.get").at("device").at("backend") == "dummy");
-	run(client, "transport.record");
+	run(client, records == "playing before the punch in" ? "transport.play" : "transport.record");
 	const int tries = driver->opens;
+	if (records == "punched out until the next lap")
+		REQUIRE(comes([&] { return run(client, "transport.get").at("recording") == false; }));
 	const Json before = run(client, "transport.get");
+	REQUIRE(before.at("playing") == true);
 	REQUIRE(before.at("countingIn") == (records == "counting in"));
 	REQUIRE(before.at("recordWaiting") == (records == "waiting"));
-	REQUIRE((records == "waiting" || before.at("recording") == true));
+	REQUIRE(before.at("recording") == (records == "recording" || records == "counting in"));
 
 	// The device's position starts over at 0 whenever the fallback opens again. It gets past the 3 seconds that are
 	// the most between two tries, and a try asked for does nothing either.
 	const int64_t from = run(client, "audio.get").at("position").get<int64_t>();
-	const auto comes = [](const std::function<bool()>& condition)
-	{
-		const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
-		while (!condition())
-		{
-			if (std::chrono::steady_clock::now() > deadline)
-				return false;
-			std::this_thread::sleep_for(std::chrono::milliseconds(20));
-		}
-		return true;
-	};
 	CHECK(comes(
 		[&]
 		{
@@ -1521,6 +1535,37 @@ TEST_CASE(
 	driver->busy = driver->failStart = false;
 	CHECK(comes([&] { return run(client, "audio.get").at("lost").is_null(); }));
 	CHECK(run(client, "audio.get").at("device").at("backend") == "fake");
+	run(client, "audio.stop");
+}
+
+TEST_CASE(
+	"a lost device returns once the last input of a recording on the fallback has come in (#3019)", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const auto driver = std::make_shared<FakeDriver>();
+	driver->second = true;
+	driver->latency = 24000; // half a second, longer than the take
+	Engine engine(fakeBackends(driver));
+	Client client(engine);
+	run(client, "settings.set", {{"key", "audio.fallbackDevice"}, {"value", "default"}});
+	run(client, "audio.setDevice", {{"backend", "fake"}, {"device", "fake-1"}, {"start", true}});
+	run(client, "project.save", {{"path", (dir.path() / "take.dawproject").u8string()}});
+	const Json track = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+	run(client, "channel.set", {{"channel", track.at("channel").at("id")}, {"recordEnable", true}});
+	run(client, "transport.set", {{"returnToStart", false}});
+	driver->connected = false;
+	REQUIRE(run(client, "audio.reset").at("device").at("id") == "fake-2");
+	run(client, "transport.record");
+	driver->connected = true; // listed again
+	REQUIRE(comes([&] { return run(client, "transport.get").at("position").get<int64_t>() > 4800; }));
+	run(client, "transport.stop");
+	CHECK(comes([&] { return run(client, "audio.reconnect").at("lost").is_null(); }));
+
+	REQUIRE(waitForEvent(client, "recording.added"));
+	const Json events = run(client, "project.get").at("audioEvents");
+	REQUIRE(events.size() == 1);
+	CHECK(events.at(0).at("position") == 0);
+	CHECK(events.at(0).at("length") == run(client, "transport.get").at("position"));
 	run(client, "audio.stop");
 }
 

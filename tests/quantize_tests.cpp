@@ -1345,6 +1345,33 @@ TEST_CASE("reset quantize puts notes and controllers back after Bounce MIDI and 
 		CHECK(playing("controllers") == controllers);
 	}
 
+	SECTION("a note that sounded past its part's end still stops there after bounce and reset")
+	{
+		// Of a quarter note played at 3.3 and quantized to 3, in a part that ends at 3.5; the part after it makes the
+		// bounced part go on.
+		const ObjectId cut = f.addPart(quarters(20), quarters(35, 10));
+		const ObjectId after = f.addPart(quarters(24), quarters(4));
+		run(f.client, "note.add",
+			{{"part", cut},
+				{"notes",
+					{{{"position", quarters(33, 10)}, {"length", quarters(1)}, {"pitch", 60}, {"velocity", 0.5}}}}});
+		run(f.client, "quantize.apply", {{"parts", {cut}}, {"settings", {{"grid", "1/4"}}}});
+		run(f.client, "midi.bounce", {{"parts", {cut, after}}});
+		const auto bounced = [&f]
+		{
+			const Json project = run(f.client, "project.get");
+			for (const Json& p : project.at("midiParts"))
+				if (p.at("position") == quarters(20))
+					return p.at("notes").at(0);
+			return Json();
+		};
+		REQUIRE(bounced().at("position") == quarters(3));
+		CHECK(bounced().at("length") == quarters(5, 10));
+		resetPlaying();
+		CHECK(bounced().at("position") == quarters(33, 10));
+		CHECK(bounced().at("length") == quarters(35, 10) - quarters(33, 10));
+	}
+
 	SECTION("a bounced part's velocity stays in the notes, also in those whose velocity a groove changed")
 	{
 		run(f.client, "midiPart.set", {{"part", second}, {"velocity", 10}});
