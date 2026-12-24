@@ -88,7 +88,7 @@ namespace gnubase::ui
 			R"(<svg class="icon" src="../icons/general-undo.svg"/></button>)"
 			R"(</div>)"
 			R"(<div class="inspector-row" row="volume"><span class="inspector-label">Volume</span>)"
-			R"(<valuefield control="volume" min="-144" max="6" default="0" step="0.5" decimals="1" unit="dB"/></div>)"
+			R"(<valuefield control="volume" scale="volume" min="-144" max="6" default="0" step="0.5" decimals="1" unit="dB"/></div>)"
 			R"(<div class="inspector-row" row="pan"><span class="inspector-label">Pan</span>)"
 			R"(<valuefield control="pan" min="-100" max="100" default="0" step="1" decimals="0"/></div>)"
 			R"(</div></div>)"
@@ -899,7 +899,7 @@ namespace gnubase::ui
 					.append(R"(on">On</button>)");
 				rml.append(R"(<button type="toggle" class="toggle text" control=")").append(prefix);
 				rml.append(R"(preFader" title="Pre-/Post-Fader">Pre</button><valuefield control=")").append(prefix);
-				rml += R"(level" min="-144" max="6" default="0" step="0.5" decimals="1" unit="dB"/>)"
+				rml += R"(level" scale="volume" min="-144" max="6" default="0" step="0.5" decimals="1" unit="dB"/>)"
 					   R"(</div></div>)";
 			}
 			section->SetInnerRML(rml + "</div>");

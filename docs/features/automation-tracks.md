@@ -83,7 +83,7 @@ the project or its undo history.
   top of its track's ([automation-panel.md](automation-panel.md)).
 - **Curves** (p. 870): ramps for continuous parameters, steps for on/off and stepped ones, as the engine plays them.
   A lane's values fill its height from its parameter's minimum to its maximum; volume from -60 dB to the project's
-  maximum, like the mixer's fader, with silence at the bottom. A lane that doesn't read is grayed out (`.off`).
+  maximum in a straight line, with silence at the bottom. A lane that doesn't read is grayed out (`.off`).
   Gaps (p. 881, [virgin-territory.md](virgin-territory.md)) have no line: from a terminator point up to the next
   point, and with virgin territory before the first point and after the last one (`ui::CurvePoint`'s `terminator`,
   `ui::Curve::setVirginTerritory`). The display asks for the project again on `automation.changed`, since virgin

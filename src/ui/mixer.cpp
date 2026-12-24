@@ -67,8 +67,6 @@ namespace gnubase::ui
 			{"output", "Output Channels"},
 		}};
 
-		constexpr double g_silence = -144.0;       // engine::g_minChannelVolume
-		constexpr double g_sendKnobMin = -60.0;    // a send level knob's lowest level, as the fader's
 		constexpr float g_meterEnd = 0.001f;       // -60 dB, where a channel meter's bar ends
 		constexpr int g_sends = 16;                // engine::g_maxSends
 		constexpr int g_cueSends = 8;              // engine::g_maxCueMixes
@@ -147,7 +145,7 @@ namespace gnubase::ui
 		// The fader's value as the strip shows it, e.g. "-6.0", or "-inf" for silence.
 		std::string decibels(double volume)
 		{
-			if (volume <= g_silence)
+			if (volume <= widgets::g_silence)
 				return "-inf";
 			std::ostringstream text;
 			text.imbue(std::locale::classic());
@@ -357,6 +355,12 @@ namespace gnubase::ui
 					R"(" max=")" + number(range.maximum) + R"(" default=")" + number(range.fallback) + R"(" step=")" +
 					number((range.maximum - range.minimum) / 200.0) + R"("/>)";
 			};
+			// A send level, on the volume faders' scale; updateStrip sets the maximum and the default.
+			const auto level = [](const std::string& param, const char* title)
+			{
+				return R"(<knob param=")" + param + R"(" title=")" + title +
+					R"(" scale="volume" min="-144" max="6" default="0" step="0.5"/>)";
+			};
 			const auto toggle = [](const std::string& param, const char* title, const std::string& label)
 			{
 				return R"(<button type="toggle" class="toggle" param=")" + param + R"(" title=")" + title + R"(">)" +
@@ -398,7 +402,7 @@ namespace gnubase::ui
 				std::string controls = toggle(path + "on", "Send on/off", std::to_string(send));
 				controls += R"(<select param=")" + path + R"(destination" title="Send Destination"/>)";
 				controls += toggle(path + "preFader", "Pre-Fader", "Pre");
-				controls += knob(path + "level", "Send Level", {g_sendKnobMin, 6.0, 0.0});
+				controls += level(path + "level", "Send Level");
 				sends.append(R"(<div class="mixer-row" send=")")
 					.append(std::to_string(send))
 					.append(R"(" contextmenu="mixer-send-slot-menu">)")
@@ -447,7 +451,7 @@ namespace gnubase::ui
 					rml += toggle(path + "on", "Cue Send on/off", slot);
 					rml += R"(<span class="mixer-cue-name" data-i18n-user=""/><div class="mixer-cue-controls">)";
 					rml += toggle(path + "preFader", "Pre-Fader", "Pre");
-					rml += knob(path + "level", "Cue Send Level", {g_sendKnobMin, 6.0, 0.0});
+					rml += level(path + "level", "Cue Send Level");
 					rml += knob(path + "pan", "Cue Send Pan", {-1.0, 1.0, 0.0}) + "</div></div>";
 				}
 				rml += "</div>";
@@ -2564,7 +2568,7 @@ namespace gnubase::ui
 			// Edit Channel Settings (reference manual p. 500).
 			if (channel->channel != nullptr && m_kind != MixerKind::ChannelSettings && m_actions.editChannel)
 				rml += R"(<button class="mixer-edit" edit="" title="Edit Channel Settings">e</button>)";
-			// The fader, from -60 dB, linear until the channel strip's dB law (#107), and the meter of an audio or MIDI
+			// The fader, on the volume scale (widgets::volumePosition), and the meter of an audio or MIDI
 			// channel, of a VCA fader's channels summed (p. 516) or of an input or output bus, whose bars come once the
 			// engine measured it (showMeters). MIDI channels have no fader; a bus has one (p. 440) and a clipping
 			// indicator over its meter (p. 468).
@@ -2574,7 +2578,8 @@ namespace gnubase::ui
 			{
 				rml += std::string(bus ? R"(<div class="mixer-clip" title="Clipping Indicator"/>)" : "") +
 					R"(<div class="mixer-level">)" +
-					(midi ? "" : R"(<fader min="-60" max="6" default="0" step="0.1"/>)") + channelMeterScale() +
+					(midi ? "" : R"(<fader scale="volume" min="-144" max="6" default="0" step="0.1"/>)") +
+					channelMeterScale() +
 					R"(<div class="mixer-meter" contextmenu="mixer-meter-menu"/></div>)"
 					R"(<div class="mixer-readouts"><span class="mixer-volume"/>)"
 					R"(<span class="mixer-peak" title="Meter Peak Level"/></div>)";
@@ -3027,9 +3032,9 @@ namespace gnubase::ui
 		Rml::ElementList controls;
 		strip.QuerySelectorAll(controls, "[param]");
 		m_updating = true; // filling a drop-down list sends a change
-		// A send level's Ctrl-click value follows the default send level, also while its knob is ahead, and also below
-		// the knob's -60 dB, so that it gives a send the level track.add gives it. The knob goes up to the project's
-		// maximum volume, as the fader does; its travel stays the same whatever the default send level is.
+		// A send level's Ctrl-click value follows the default send level, also while its knob is ahead, so that it
+		// gives a send the level track.add gives it. The knob goes up to the project's maximum volume, as the fader
+		// does.
 		const std::string level = widgets::format(static_cast<float>(m_defaultSendLevel));
 		const std::string highest = widgets::format(m_project.value("maxVolume", 6.0F));
 		const widgets::Options destinations =

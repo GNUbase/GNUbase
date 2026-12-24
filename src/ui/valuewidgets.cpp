@@ -39,6 +39,8 @@ namespace gnubase::ui
 		constexpr float g_dragRange = 200.0F;
 		// Shift makes drags, wheel turns and arrow keys this much finer.
 		constexpr float g_fine = 0.1F;
+		// The level below which a step of a volume goes to silence, in dB.
+		constexpr float g_lowestVolumeStep = -60.0F;
 		// How long after the last wheel turn the control counts as let go, in seconds: a wheel has no release.
 		constexpr double g_wheelRelease = 0.5;
 
@@ -65,7 +67,8 @@ namespace gnubase::ui
 		// gesture, to the document, which let go of the control for the automation it writes (#2873); turns after the
 		// pause take it again, still in the same gesture. During a drag it shows the drag's value: a value
 		// set meanwhile, such as the engine's answer to an earlier step, shows when the drag ends, unless the drag
-		// changed the value after it came (#716).
+		// changed the value after it came (#716). With scale="volume" its travel is a volume fader's scale
+		// (widgets::volumePosition), whose bottom is silence.
 		class ValueControl : public Rml::Element
 		{
 		public:
@@ -106,7 +109,8 @@ namespace gnubase::ui
 				}
 				if (kind != Rml::EventId::Mousescroll || !active())
 					return;
-				change(value() - (event.GetParameter("wheel_delta_y", 0.0F) * step() * fineness(event)), true, true);
+				change(stepped(value(), -event.GetParameter("wheel_delta_y", 0.0F) * step() * fineness(event)), true,
+					true);
 				event.StopPropagation(); // the wheel turns the widget, it doesn't scroll what's around it
 			}
 
@@ -135,9 +139,8 @@ namespace gnubase::ui
 					const float pixels = std::max(travel(), 1.0F);
 					// From where the drag would be without rounding: a document that rounds each change to a step
 					// would otherwise hold back moves smaller than half a step (#691).
-					m_unrounded =
-						std::clamp(m_unrounded + ((at - m_last) / pixels * (maximum() - minimum()) * fineness(event)),
-							std::min(minimum(), maximum()), std::max(minimum(), maximum()));
+					m_unrounded = std::clamp(moved(m_unrounded, (at - m_last) / pixels, fineness(event)),
+						std::min(minimum(), maximum()), std::max(minimum(), maximum()));
 					change(m_unrounded);
 					m_last = at;
 					break;
@@ -146,9 +149,9 @@ namespace gnubase::ui
 				{
 					const auto key = event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN);
 					if (key == Rml::Input::KI_UP || key == Rml::Input::KI_RIGHT)
-						change(value() + (step() * fineness(event)));
+						change(stepped(value(), step() * fineness(event)));
 					else if (key == Rml::Input::KI_DOWN || key == Rml::Input::KI_LEFT)
-						change(value() - (step() * fineness(event)));
+						change(stepped(value(), -step() * fineness(event)));
 					else
 						break;
 					event.StopPropagation(); // the widget used the key: no key command runs for it
@@ -174,9 +177,30 @@ namespace gnubase::ui
 					std::min(minimum(), maximum()), std::max(minimum(), maximum()));
 			}
 
+			bool volumeScale() const { return GetAttribute<Rml::String>("scale", "") == "volume"; }
+
+			// A value moved by a fraction of the travel.
+			float moved(float from, float by, float fine) const
+			{
+				if (volumeScale())
+					return widgets::volumeAt(widgets::volumePosition(from, maximum()) + (by * fine), maximum());
+				return from + (by * (maximum() - minimum()) * fine);
+			}
+
+			// A value a number of units on. A volume goes from -60 dB to silence and back in one step.
+			float stepped(float from, float by) const
+			{
+				const float to = from + by;
+				if (!volumeScale() || to >= g_lowestVolumeStep || by == 0.0F)
+					return to;
+				return by < 0.0F ? widgets::g_silence : g_lowestVolumeStep;
+			}
+
 			// Where the value is between min and max, 0 to 1.
 			float fraction() const
 			{
+				if (volumeScale())
+					return widgets::volumePosition(value(), maximum());
 				const float range = maximum() - minimum();
 				return range == 0.0F ? 0.0F : std::clamp((value() - minimum()) / range, 0.0F, 1.0F);
 			}
@@ -562,7 +586,7 @@ namespace gnubase::ui
 				if (arrow)
 					steps = key == Rml::Input::KI_UP ? 1.0F : -1.0F;
 				const std::optional<float> typed = m_typed ? parse(m_input->GetValue()) : std::nullopt;
-				change(typed.value_or(value()) + (steps * step() * fineness(event)), true, !arrow);
+				change(stepped(typed.value_or(value()), steps * step() * fineness(event)), true, !arrow);
 				m_input->SetValue(format(value(), decimals()));
 				m_typed = false; // after SetValue, as in startEditing
 				m_input->Select();

@@ -364,6 +364,30 @@ TEST_CASE("fader caps follow the mouse, data-value binds faders, and the wheel t
 	CHECK(app.waitUntil([&scrolled] { return scrolled.GetScrollTop() > 0.0F; }));
 }
 
+TEST_CASE("the volume scale has silence at the bottom, 0 dB at three quarters and is finest around it", "[unit]")
+{
+	for (const float maximum : {6.0F, 12.0F})
+	{
+		CHECK(ui::widgets::volumePosition(-144.0F, maximum) == 0.0F);
+		CHECK(ui::widgets::volumePosition(0.0F, maximum) == 0.75F);
+		CHECK(ui::widgets::volumePosition(maximum, maximum) == 1.0F);
+		CHECK(ui::widgets::volumeAt(-0.1F, maximum) == -144.0F);
+		CHECK(ui::widgets::volumeAt(0.75F, maximum) == 0.0F);
+		CHECK(ui::widgets::volumeAt(1.1F, maximum) == maximum);
+		// Each step down the scale covers at least as many dB as the one above it, below 0 dB.
+		float span = 0.0F;
+		for (int percent = 74; percent >= 0; --percent)
+		{
+			const float at = static_cast<float>(percent) / 100.0F;
+			const float level = ui::widgets::volumeAt(at, maximum);
+			CHECK(ui::widgets::volumePosition(level, maximum) == Catch::Approx(at).margin(1e-5));
+			const float next = ui::widgets::volumeAt(at + 0.01F, maximum) - level;
+			CHECK(next > span - 0.001F);
+			span = next;
+		}
+	}
+}
+
 TEST_CASE("slider thumbs follow the mouse, with the track filled up to them", "[ui]")
 {
 	test::UiApp app;

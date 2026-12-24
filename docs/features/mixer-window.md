@@ -130,8 +130,9 @@ cursor (`automation.values`, [automation.md](automation.md), #2874) in place of 
 - **Channels** (p. 438): the input busses first, then the channels of the tracks from top to bottom (audio,
   instrument, MIDI, group and effect tracks, and folders with a group channel), then the output busses, as in the
   reference, where input and output channels have fixed places. MIDI channels have mute and solo but no fader; busses
-  have a fader but no mute or solo (p. 440). The fader goes from -60 dB to the project's maximum volume, linear in dB
-  until the channel strip's dB law (#107); its value and dB text show the channel's volume, and a bus's its bus volume
+  have a fader but no mute or solo (p. 440). The fader goes from silence to the project's maximum volume on the
+  volume scale ([widgets.md](widgets.md), #2916), with 0 dB at three quarters of its travel. The dB marks beside it are
+  the meter's and stay on the meter's own scale; its value and dB text show the channel's volume, and a bus's its bus volume
   (`bus.set` `volume`, which the engine applies to the bus in the graph and saves with the project,
   [busses.md](busses.md)).
 - **Read, Write and Trim Automation** (pp. 870–871, 888, #122): the strip of a channel of a track has R, W and T
@@ -461,6 +462,8 @@ workspaces ([workspaces.md](workspaces.md)).
   channel or a type reaches both windows, a channel locked in one window doesn't shift the chain, and the lower
   zone's mixer stays unlinked.
 
+- `tests/mixercontrols_ui_tests.cpp`: the volume scale (#2916): the fader's cap at a few levels, drags to the bottom,
+  which render silence, the wheel around it, Ctrl-click and Shift, and the same for a send level knob.
 - `tests/mixerwindow_tests.cpp`: a strip's name is bright at the threshold colors (`#757575` not bright, `#767676` and
   upper-case `#F0E060` bright); a track color that isn't `#rrggbb` counts as no color on the track's mixer strip; and
   the mixer's Mute and Solo show their click at once while the engine is held, keep it against a project read from

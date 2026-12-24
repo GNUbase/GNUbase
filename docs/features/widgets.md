@@ -46,9 +46,14 @@ Widgets with a number share their behaviour (reference manual p. 1598, "Editing 
 - **Fine adjust.** With Shift held, drags, wheel turns and arrow keys change the value ten times more finely.
 - **Wheel and keys.** One wheel line or arrow key (Up and Right for more) changes it by a step. Over a widget the wheel
   turns it rather than scrolling what's around it. The widgets take the focus when clicked, and with Tab.
-- **Reset.** Ctrl-click (Cmd-click on macOS) sets the default, which may lie outside `min` and `max`, as a send knob's
-  default send level below -60 dB does ([routing.md](routing.md)). A value outside them shows at the nearer end, and a
-  drag, the wheel or a key changes it from there.
+- **Reset.** Ctrl-click (Cmd-click on macOS) sets the default, which may lie outside `min` and `max`. A value outside
+  them shows at the nearer end, and a drag, the wheel or a key changes it from there.
+- **Volume scale** (#2916). With `scale="volume"`, for volume faders and send levels in dB with `min="-144"`, the
+  travel isn't linear in dB (`widgets::volumePosition`): the bottom is silence, -60 dB is at 3 % of the travel, -24 dB
+  at 25 %, -12 dB at 42 %, -6 dB at 55 %, 0 dB at 75 % and the maximum at the top, with straight lines between, so that
+  a drag is finest around 0 dB. The wheel and the arrow keys still step in dB, except that one step goes from -60 dB to
+  silence and back. The mixers' faders and send knobs, the track list's volume slider and the inspector's volume and
+  send level fields have it.
 - **Gestures.** `change` also sends `gesture`, an integer: the changes of one drag, of wheel turns until the mouse
   leaves the widget, of an arrow key until it is released, and a typed value each have one, and the next gesture of any
   widget has a higher one. Documents make a gesture one undo step with it (`EngineBinding::sendStep`,
@@ -92,8 +97,7 @@ playback. The transport controls use it for positions ([transport-bar.md](transp
 Code places the parts from the value (the pointer's rotation, the cap's and the thumb's position, the fill's width),
 which is geometry from data; the shared style sheet lays out the rest. Value fields parse and print numbers in the C
 locale, "-6.5", whatever the system's. Not yet: the reference's other knob and slider modes (circular, jump, ramp),
-value fields that step on clicks, non-linear scales such as a fader's dB law, and the touch and release events that
-automation writing will need.
+value fields that step on clicks, and the touch and release events that automation writing will need.
 
 ## Meters
 
