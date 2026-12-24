@@ -408,7 +408,9 @@ channel's static value. All of this allocates nothing on the audio thread.
   `shown`, the channel's keys as `project.get` has them with those values in them. The values come from the curves of
   the newest render snapshot, so they are what plays: a frozen track lists only the lanes that play after its freeze
   file, such as volume, pan and mute, a MIDI track's instrument lanes show on the instrument's channel, but not those of
-  a silent MIDI track, and a target in a gap isn't listed. Only a fader shows its own curve, without its VCA faders'
+  a silent MIDI track, and a target in a gap isn't listed. `directRouting` in `shown` has each switch as its lane plays
+  it, on its own whatever Summing Mode says, those without a lane static and those of slots without a destination off
+  (#3018). Only a fader shows its own curve, without its VCA faders'
   (`RenderSnapshot::faders`). The event `automation.values` announces the list whenever it changed, after edits, undo,
   transport commands and settings that shape the curves (virgin territory, the controllers' merge modes), and while the
   device plays about 25 times a second: the cue thread posts `automation.syncValues` then, if any lane plays, so the
@@ -434,7 +436,8 @@ Nothing of the CC automation input (#2502, #2542) is left open.
 ## Checks
 
 - `tests/automationvalues_tests.cpp`: `automation.values` and its event after a locate, an edit, an undo, a change of
-  virgin territory or a merge mode, suspended reading, in a gap and for a bus and a channel with a VCA fader, without
+  virgin territory or a merge mode, suspended reading, in a gap, for a bus and a channel with a VCA fader, and the
+  direct routing switches as their lanes play them, which the mixer and the channel settings follow (#3018), without
   changing the project; `automation.release` in touch and latch mode, switches that latch in touch mode, and
   `parameter.set`'s `held`; linked channels counting from `from`; `channel.set` and `bus.set` writing a static value
   where the lane plays another one; and in the app a fader dragged in touch mode punches out on release, faders, wheel
