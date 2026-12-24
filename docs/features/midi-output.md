@@ -99,8 +99,9 @@ directly or through a MIDI device, and so can the metronome's MIDI click.
   Meanwhile what the slot gets is dropped.
 - **Quitting** (#2944). The outputs close with the engine, also during playback. Once the audio device has stopped,
   `MidiPorts` sends what is still queued, then the note-offs and pedal releases (CC 64, 66 and 69) of what each output
-  holds, which it knows from what it sent there, due after the last message. It then waits, a second at most, until
-  the ports have sent it all (`midi::Output::flush`), as a port that closes drops what is due later.
+  holds, which it knows from what it sent there, due 10 ms after the last message, as ports that schedule by time may
+  swap messages due at the same time. It then waits, a second at most, until the ports have sent it all
+  (`midi::Output::flush`), as a port that closes drops what is due later.
 
 Tests: `tests/midioutput_tests.cpp` plays MIDI tracks to dummy loopback ports through the dummy device, offline, quits
 during playback with a note and a pedal held, and

@@ -205,13 +205,14 @@ namespace gnubase::engine
 		uint64_t activity() const { return m_activityCount.load(std::memory_order_relaxed); }
 
 		// Drops the input that waits for the audio thread, and what midi.activity hasn't taken yet. Only while no
-		// audio thread takes, on the command thread. The next post hears that notes went before its own (cleared), as
-		// their note-offs may have.
+		// audio thread takes, on the command thread. The next take ends what is held from every input, as its releases
+		// may have been dropped, and the next post hears that notes went before its own (cleared), as their note-offs
+		// may have.
 		void clear()
 		{
 			m_queue.clear();
 			for (const Port& port : m_ports)
-				if (port.closed) // what the input held may not have ended yet
+				if (port.slot >= 0)
 					m_queue.push(port.slot, g_inputClosed, 0);
 			dropActivity();
 			if (m_notesListen.load(std::memory_order_relaxed))
@@ -246,7 +247,6 @@ namespace gnubase::engine
 			bool present = true;
 			int slot = -1; // an input's index in m_allInputs and in the input queue
 			std::unique_ptr<gnubase::midi::Input> input;
-			bool closed = false; // the input closed at least once
 		};
 		// The notes and the pedals (graph::holdsNotes) that MIDI messages hold down.
 		struct Held
@@ -293,7 +293,8 @@ namespace gnubase::engine
 
 		static constexpr int g_keyboardSlot = -1; // the on-screen keyboard's in the input queue
 		static constexpr int g_padsSlot = -2;     // the chord pads' first player's, the others' below it
-		// In the input queue behind an input's last message, once it closed: a message without bytes.
+		// In the input queue behind an input's last message, once it closed, and for every input after clear(): a
+		// message without bytes, which ends what is held from the input.
 		static constexpr audio::MidiMessage g_inputClosed{};
 		// What the audio thread received, for the monitor.
 		struct Received

@@ -1397,6 +1397,9 @@ TEST_CASE("what is held from a MIDI input ends when the input closes or leaves a
 	const HeldInputs::Events ended = {{0x80, 60, 0}, {0x83, 62, 0}, {0xB0, 64, 0}, {0xB0, 69, 0}};
 	const HeldInputs::Events allEnded = {
 		{0x80, 60, 0}, {0x80, 64, 0}, {0x83, 62, 0}, {0xB0, 64, 0}, {0xB0, 69, 0}, {0xB3, 66, 0}};
+	// What both inputs hold: what was dropped as a device starts may have released any of it.
+	const HeldInputs::Events everythingEnded = {
+		{0x80, 60, 0}, {0x83, 62, 0}, {0xB0, 64, 0}, {0xB0, 69, 0}, {0x80, 64, 0}, {0x80, 70, 0}, {0xB3, 66, 0}};
 	SECTION("unplugged")
 	{
 		inputs.unplugKeys();
@@ -1415,8 +1418,22 @@ TEST_CASE("what is held from a MIDI input ends when the input closes or leaves a
 	{
 		inputs.unplugKeys();
 		inputs.ports->clear(); // as a device starts
-		CHECK(inputs.take() == ended);
+		CHECK(inputs.take() == everythingEnded);
 		CHECK(inputs.single == allEnded);
+	}
+	SECTION("released while no audio device runs")
+	{
+		HeldInputs::send(*inputs.keys, {0x80, 60, 0});
+		inputs.ports->clear(); // drops the release, though the input is still open
+		CHECK(inputs.take() == everythingEnded);
+		CHECK(inputs.single == allEnded);
+		// Keys no longer seems to hold the note, so it ends with the other input.
+		HeldInputs::send(*inputs.other, {0x90, 60, 100});
+		CHECK(inputs.take().size() == 1);
+		inputs.backend->removeLoopback("Other");
+		inputs.ports->refresh();
+		CHECK(inputs.take() == HeldInputs::Events{{0x80, 60, 0}});
+		return;
 	}
 	SECTION("hidden")
 	{

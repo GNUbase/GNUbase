@@ -208,7 +208,9 @@ TEST_CASE("a MIDI track routed to a MIDI output port plays its notes there at th
 TEST_CASE(
 	"quitting during playback ends the notes and pedals held on a MIDI output port before it closes", "[integration]")
 {
-	std::vector<std::vector<int>> arrived; // read once the engine is gone, and the thread that sends with it
+	// Read once the engine is gone, and the thread that sends with it.
+	std::vector<std::vector<int>> arrived;
+	std::vector<gnubase::HostTime> times;
 	std::unique_ptr<gnubase::midi::Input> input;
 	{
 		Setup setup;
@@ -221,8 +223,11 @@ TEST_CASE(
 					{{{"position", g_quarter / 32}, {"number", 64}, {"value", 1.0}},
 						{{"position", 3 * g_quarter}, {"number", 64}, {"value", 0.0}}}}});
 		input = setup.backend.openInput("Synth",
-			[&arrived](const gnubase::audio::MidiMessage& message, gnubase::HostTime /*time*/)
-			{ arrived.push_back({message.bytes[0], message.bytes[1], message.bytes[2]}); });
+			[&arrived, &times](const gnubase::audio::MidiMessage& message, gnubase::HostTime time)
+			{
+				arrived.push_back({message.bytes[0], message.bytes[1], message.bytes[2]});
+				times.push_back(time);
+			});
 		run(client, "audio.render", {{"frames", 64}}); // the new graph
 		run(client, "transport.play");
 		run(client, "audio.render", {{"frames", 4096}});
@@ -231,6 +236,10 @@ TEST_CASE(
 	CHECK(arrived[3] == std::vector<int>{0x80, 64, arrived[3][2]});
 	CHECK(arrived[4] == std::vector<int>{0x80, 60, 64});
 	CHECK(arrived[5] == std::vector<int>{0xB0, 64, 0});
+	// Later than the last message by more than a timer tick, as ports that schedule by time may swap what is due at
+	// the same time.
+	CHECK(times[4] - times[3] >= 10000000);
+	CHECK(times[5] - times[3] >= 10000000);
 }
 
 TEST_CASE("a MIDI track on a MIDI output port heard again after a move is chased there", "[integration]")

@@ -22,6 +22,9 @@ namespace gnubase::engine
 		constexpr size_t g_monitorSize = 4096;         // messages midi.monitor keeps between two reads
 		constexpr size_t g_activitySize = 256;         // messages midi.activity keeps between two runs
 		constexpr HostTime g_closingTime = 1000000000; // the longest the outputs may take to send their last messages
+		// How long after an output's last message its releases are due on closing: well over a timer tick, as ports
+		// that schedule by time may swap messages that are due at the same time.
+		constexpr HostTime g_releaseDelay = 10000000;
 
 		Json portsSchema()
 		{
@@ -50,7 +53,7 @@ namespace gnubase::engine
 		for (OpenOutput& output : m_outputs)
 		{
 			// Behind the messages that are due later, as the port sends those too.
-			const HostTime due = std::max(now, output.last);
+			const HostTime due = std::max(now, output.last + g_releaseDelay);
 			output.held.release(
 				{}, [&output, due](const audio::MidiMessage& message) { sendTo(output, message, due); });
 		}
@@ -126,7 +129,6 @@ namespace gnubase::engine
 	void MidiPorts::closeInput(Port& port)
 	{
 		port.input.reset(); // no message of it comes after this
-		port.closed = true;
 		m_queue.push(port.slot, g_inputClosed, hostTime());
 	}
 
@@ -647,7 +649,8 @@ namespace gnubase::engine
 				m_usedInputs = std::max(m_usedInputs, index + 1);
 				if (message.size == g_inputClosed.size)
 				{
-					// The input closed: what is held from it ends, as its releases can't come any more (#2938).
+					// The input closed, or clear() dropped what waited: what is held from it ends, as its releases
+					// can't come any more (#2938).
 					if (graph::EventBuffer* const single = portBuffer(slot, ports))
 						held.port.release({}, [&message, single](const audio::MidiMessage& release)
 							{ single->addEnd(MidiTap::toEvent(release, message.offset)); });
