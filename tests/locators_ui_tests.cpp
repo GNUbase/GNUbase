@@ -489,3 +489,82 @@ TEST_CASE("the Transport menu has Go to Project End and Return to Start Position
 	window.app.call("transport.set", {{"returnToStart", false}}); // another client's change shows too
 	CHECK(window.app.waitUntil([&] { return !window.has(item, "checked"); }));
 }
+
+TEST_CASE("Zoom to Selection fills the view with the selected events or the selection range", "[ui]")
+{
+	Window window(false);
+	std::array<uint64_t, 12> tracks{};
+	for (uint64_t& track : tracks)
+		track = window.addTrack();
+	const uint64_t upper = window.addPart(tracks[6], 2 * g_bar, g_bar);
+	const uint64_t lower = window.addPart(tracks[8], 3 * g_bar, g_bar);
+	const ui::TimelineView before = window.display.view();
+	const auto same = [&](const ui::TimelineView& view)
+	{
+		const ui::TimelineView& now = window.display.view();
+		return now.start == Approx(view.start) && now.scale == Approx(view.scale) && now.top == Approx(view.top) &&
+			now.trackZoom == Approx(view.trackZoom);
+	};
+
+	// Whether from and to are just inside the view's edges, within a twentieth of it.
+	const auto fills = [&](double from, double to)
+	{
+		const double length = window.display.visibleLength();
+		const double left = (from - window.display.view().start) / length;
+		const double right = (window.display.view().start + length - to) / length;
+		return left >= 0.0 && left < 0.05 && right >= 0.0 && right < 0.05;
+	};
+	const auto fillsDown = [&](size_t first, size_t last)
+	{
+		const double height = window.element("event-lanes.events").at("box").at("height").get<double>();
+		const double above = window.display.laneTops().at(first) - window.display.view().top;
+		const double below = window.display.view().top + height - window.display.laneTops().at(last + 1);
+		return above >= 0.0 && above < 0.05 * height && below >= 0.0 && below < 0.05 * height;
+	};
+
+	// Without a selection the commands are disabled, and so are Undo and Redo Zoom without steps to go to.
+	window.openSubmenu("edit-menu", "zoom-submenu", "#edit-zoom-selection");
+	for (const char* item : {"#edit-zoom-selection", "#edit-zoom-selection-horizontally", "#edit-zoom-redo"})
+		CHECK(window.app.waitUntil([&] { return window.has(item, "disabled"); }));
+	for (const char* item :
+		{"#edit-zoom-in", "#edit-zoom-out", "#edit-zoom-full", "#edit-zoom-in-vertically", "#edit-zoom-out-vertically"})
+		CHECK_FALSE(window.has(item, "disabled"));
+	window.app.ui().key(std::nullopt, "Escape");
+	window.app.ui().key(std::nullopt, "Escape");
+	window.app.ui().key(std::nullopt, "Alt+S");
+	CHECK(same(before));
+
+	// Selected events, across and down; one step in the zoom history.
+	window.display.select({upper, lower});
+	window.app.ui().key(std::nullopt, "Alt+S");
+	REQUIRE(window.app.waitUntil([&] { return !same(before); }));
+	CHECK(fills(4.0, 8.0));
+	CHECK(fillsDown(6, 8));
+	CHECK(window.display.undoZoom());
+	CHECK(same(before));
+
+	// Only across, from the menu.
+	window.clickItem("edit-menu", "zoom-submenu", "#edit-zoom-selection-horizontally");
+	REQUIRE(window.app.waitUntil([&] { return !same(before); }));
+	CHECK(fills(4.0, 8.0));
+	CHECK(window.display.view().trackZoom == before.trackZoom);
+	CHECK(window.display.view().top == before.top);
+	window.clickItem("edit-menu", "zoom-submenu", "#edit-zoom-undo");
+	CHECK(window.app.waitUntil([&] { return same(before); }));
+	window.clickItem("edit-menu", "zoom-submenu", "#edit-zoom-redo");
+	CHECK(window.app.waitUntil([&] { return fills(4.0, 8.0); }));
+	CHECK(window.display.undoZoom());
+
+	// A selection range, on its tracks; one of no length zooms nothing.
+	window.display.setTool(ui::Tool::RangeSelection);
+	window.display.setRange(ui::RangeSelection{g_bar, g_bar, {tracks[2]}});
+	window.app.ui().key(std::nullopt, "Alt+S");
+	CHECK(same(before));
+	window.display.setRange(ui::RangeSelection{g_bar, g_bar + 24000, {tracks[2], tracks[3], tracks[4], tracks[5]}});
+	window.clickItem("edit-menu", "zoom-submenu", "#edit-zoom-selection");
+	REQUIRE(window.app.waitUntil([&] { return !same(before); }));
+	CHECK(fills(2.0, 2.5));
+	CHECK(fillsDown(2, 5));
+	CHECK(window.display.undoZoom());
+	CHECK(same(before));
+}

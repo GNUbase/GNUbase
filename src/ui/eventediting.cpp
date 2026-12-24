@@ -1088,6 +1088,12 @@ namespace gnubase::ui
 		if (action == "edit.paste" || action == "edit.pasteTime" || action == "edit.pasteAtOrigin" ||
 			action == "edit.pasteRelative")
 			return m_copied;
+		if (action == "zoom.toSelection" || action == "zoom.toSelectionHorizontally")
+			return hasSelection();
+		if (action == "zoom.undo")
+			return !m_undo.empty();
+		if (action == "zoom.redo")
+			return !m_redo.empty();
 		if (action == "edit.cut" || action == "edit.copy")
 			return m_range ? m_range->end > m_range->start : !m_selection.empty() && projectHasFocus();
 		const auto found = m_rangeActions.find(action);

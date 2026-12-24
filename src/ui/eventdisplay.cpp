@@ -171,8 +171,9 @@ namespace gnubase::ui
 		m_actions = {{"zoom.in", [this] { zoomIn(); }}, {"zoom.out", [this] { zoomOut(); }},
 			{"zoom.inVertically", [this] { zoomInVertically(); }},
 			{"zoom.outVertically", [this] { zoomOutVertically(); }}, {"zoom.full", [this] { zoomFull(); }},
-			{"zoom.undo", [this] { undoZoom(); }}, {"zoom.redo", [this] { redoZoom(); }},
-			{"view.autoScroll", [this] { setAutoScroll(!m_autoScroll); }}};
+			{"zoom.toSelection", [this] { zoomToSelection(true); }},
+			{"zoom.toSelectionHorizontally", [this] { zoomToSelection(false); }}, {"zoom.undo", [this] { undoZoom(); }},
+			{"zoom.redo", [this] { redoZoom(); }}, {"view.autoScroll", [this] { setAutoScroll(!m_autoScroll); }}};
 		addEditActions();
 		addFadeActions();
 		addVolumeActions();
@@ -1412,6 +1413,52 @@ namespace gnubase::ui
 		TimelineView view = m_view;
 		view.start = from;
 		view.scale = std::clamp((to - from) / width(), g_minScale, g_maxScale);
+		setView(view);
+	}
+
+	void EventDisplay::zoomToSelection(bool vertically)
+	{
+		const std::optional<SelectionBounds> bounds = selectionBounds();
+		if (!bounds || bounds->end <= bounds->start || !(width() > 0.0))
+			return;
+		remember();
+		TimelineView view = m_view;
+		const double start = static_cast<double>(bounds->start) / m_time.sampleRate;
+		const double end = static_cast<double>(bounds->end) / m_time.sampleRate;
+		const double margin = (end - start) * g_selectionMargin;
+		view.start = std::max(start - margin, 0.0);
+		view.scale = std::clamp((end + margin - view.start) / width(), g_minScale, g_maxScale);
+		if (vertically)
+		{
+			// From the first to the last lane of the range's tracks or of the selected events.
+			double top = m_laneTops.back();
+			double bottom = 0.0;
+			const auto reach = [this, &top, &bottom](size_t lane)
+			{
+				top = std::min(top, m_laneTops[lane]);
+				bottom = std::max(bottom, m_laneTops[lane + 1]);
+			};
+			if (m_range)
+			{
+				for (size_t lane = 0; lane < m_laneTracks.size(); ++lane)
+					if (std::find(m_range->tracks.begin(), m_range->tracks.end(), m_laneTracks[lane]) !=
+						m_range->tracks.end())
+						reach(lane);
+			}
+			else
+			{
+				for (const Shown& shown : m_events)
+					if (std::binary_search(m_selection.begin(), m_selection.end(), shown.id))
+						reach(shown.lane);
+			}
+			const double above = height() * g_selectionMargin;
+			if (bottom > top && height() > 0.0)
+			{
+				view.trackZoom = std::clamp(
+					m_view.trackZoom * (height() - (2.0 * above)) / (bottom - top), g_minTrackZoom, g_maxTrackZoom);
+				view.top = (top * view.trackZoom / m_view.trackZoom) - above;
+			}
+		}
 		setView(view);
 	}
 

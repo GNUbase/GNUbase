@@ -353,6 +353,21 @@
 				<menuitem command="edit.toSelectedTrack" data-i18n="menu.edit.eventRangeToSelectedTrack">Event/Range to Selected Track</menuitem>
 			</menu>
 		</menuitem>
+		<!-- Zooming the project window (reference manual pp. 102-104, docs/features/event-display.md) -->
+		<menuitem data-i18n-help="help.zoom" help-link="event-display.md" id="zoom-submenu"><span data-i18n="menu.edit.zoom">Zoom</span>
+			<menu>
+				<menuitem id="edit-zoom-in" command="zoom.in" data-i18n="menu.edit.zoomIn">Zoom In</menuitem>
+				<menuitem id="edit-zoom-out" command="zoom.out" data-i18n="menu.edit.zoomOut">Zoom Out</menuitem>
+				<menuitem id="edit-zoom-full" command="zoom.full" data-i18n="menu.edit.zoomFull">Zoom Full</menuitem>
+				<menuitem id="edit-zoom-selection" command="zoom.toSelection" data-i18n="menu.edit.zoomToSelection">Zoom to Selection</menuitem>
+				<menuitem id="edit-zoom-selection-horizontally" command="zoom.toSelectionHorizontally" data-i18n="menu.edit.zoomToSelectionHorizontally">Zoom to Selection (Horiz.)</menuitem>
+				<menuitem id="edit-zoom-in-vertically" command="zoom.inVertically" data-i18n="menu.edit.zoomInVertically">Zoom In Vertically</menuitem>
+				<menuitem id="edit-zoom-out-vertically" command="zoom.outVertically" data-i18n="menu.edit.zoomOutVertically">Zoom Out Vertically</menuitem>
+				<menuseparator/>
+				<menuitem id="edit-zoom-undo" command="zoom.undo" data-i18n="menu.edit.undoZoom">Undo Zoom</menuitem>
+				<menuitem id="edit-zoom-redo" command="zoom.redo" data-i18n="menu.edit.redoZoom">Redo Zoom</menuitem>
+			</menu>
+		</menuitem>
 		<menuseparator/>
 		<!-- Render in place and freeze (reference manual pp. 219-220, 1471-1477, docs/features/render-in-place.md) -->
 		<menuitem data-i18n-help="help.renderInPlace" help-link="render-in-place.md" id="render-in-place-submenu"><span data-i18n="menu.edit.renderInPlace">Render in Place</span>

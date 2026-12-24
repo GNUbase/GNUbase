@@ -174,6 +174,8 @@ lower half locates and zooms as before, and has the unlocked punch points' handl
 | Zoom in, zoom out by 2, around the project cursor, or onto it when it's out of view | `zoom.in`, `zoom.out` | H, G | Ctrl (Cmd) and the wheel, around the mouse, 1.25 per line; drag down or up in the ruler's lower half, around where the drag started, 2 per 40 dp |
 | Track heights by 1.25 | `zoom.inVertically`, `zoom.outVertically` | Shift+H, Shift+G | Ctrl and Shift and the wheel |
 | The whole project: from its start to the end of the project setup's length, or of its last event if that is later | `zoom.full` | Shift+F | |
+| Zoom to Selection: the selection range, or else the selected events, across and down | `zoom.toSelection` | Alt+S | |
+| Zoom to Selection (Horiz.): only across | `zoom.toSelectionHorizontally` | | |
 | Undo and redo zoom | `zoom.undo`, `zoom.redo` | | |
 | Auto-scroll on or off | `view.autoScroll` | F | |
 | Scroll | `scrollTo`, `scrollVertically` | | the wheel down, Shift and the wheel across (a tenth of the view per line) |
@@ -199,7 +201,13 @@ lower half locates and zooms as before, and has the unlocked punch points' handl
   whose name can be edited and which a Delete button marks deleted. OK sends `zoom.applyPresets` with the removals and
   renames as shown; on a refusal it shows why in `#edit-refused` and reads the presets again. Cancel and Escape drop the
   changes. The dialogs load from the folder of the display's document.
-- Zoom to selection waits for selections (#85); the track height presets menu isn't there yet.
+- **Zoom to Selection** (#2907, p. 102) leaves a fiftieth of the view free at each side. Down, it shows the lanes from
+  the first to the last one of the range's tracks or the selected events, as far as track heights zoom: one track alone
+  doesn't fill a high window. Without a selected event or a range with a length both commands are disabled, and Undo
+  and Redo Zoom are without a step to go to (`EventDisplay::canRun`).
+- **Edit > Zoom** (pp. 102-103) has Zoom In, Zoom Out, Zoom Full, the two above, Zoom In and Out Vertically, and Undo
+  and Redo Zoom. Zoom In Tracks, Zoom Out Tracks and Zoom Selected Tracks aren't there yet, nor is the track height
+  presets menu.
 
 ## Overview line, cursors and auto-scroll
 

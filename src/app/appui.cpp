@@ -243,7 +243,7 @@ namespace gnubase::app
 			const char* keys;
 		};
 
-		constexpr std::array<ProjectCommand, 108> g_projectCommands{{
+		constexpr std::array<ProjectCommand, 110> g_projectCommands{{
 			{"zoom.in", "Zooms the project window, or the focused audio part or sample editor, in.", "H"},
 			{"zoom.out", "Zooms the project window, or the focused audio part or sample editor, out.", "G"},
 			{"zoom.inVertically", "Makes the project window's tracks taller.", "Shift+H"},
@@ -252,6 +252,9 @@ namespace gnubase::app
 				"Shows the whole project in the project window, or the whole range of the focused audio part or sample "
 				"editor.",
 				"Shift+F"},
+			{"zoom.toSelection", "Zooms the project window so that the selection fills it, across and down.", "Alt+S"},
+			{"zoom.toSelectionHorizontally", "Zooms the project window so that the selection fills it across.",
+				nullptr},
 			{"zoom.undo", "Undoes the last zoom of the project window or the focused audio part or sample editor.",
 				nullptr},
 			{"zoom.redo",

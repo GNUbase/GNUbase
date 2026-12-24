@@ -180,6 +180,9 @@ namespace gnubase::ui
 		void zoomOutVertically();
 		void zoomFull();
 		void zoomTo(double from, double to); // seconds, e.g. a cycle marker's range
+		// The selection range or the selected events fill the view across, but for a small margin, and with
+		// vertically their lanes fill it down as far as track heights zoom; nothing without a selection.
+		void zoomToSelection(bool vertically);
 		bool undoZoom();
 		bool redoZoom();
 
@@ -456,7 +459,8 @@ namespace gnubase::ui
 		void importMidi(const std::vector<std::string>& files, bool newProject = false);
 
 		// The commands that key commands bind to, by id: zoom.in, zoom.out, zoom.inVertically, zoom.outVertically,
-		// zoom.full, zoom.undo, zoom.redo and view.autoScroll (on or off); locate.nudgeCursorLeft and
+		// zoom.full, zoom.toSelection, zoom.toSelectionHorizontally, zoom.undo, zoom.redo and view.autoScroll (on or
+		// off); locate.nudgeCursorLeft and
 		// locate.nudgeCursorRight move the project cursor by a grid step; and the edits of parts and events:
 		// edit.delete, edit.mute, edit.unmute, edit.lock, edit.unlock, edit.splitAtCursor, edit.splitLoop, edit.glue,
 		// edit.duplicate, edit.repeat (opens the Repeat Events dialog), edit.fillLoop, edit.toRealCopy, edit.nudgeLeft,
@@ -502,7 +506,8 @@ namespace gnubase::ui
 		// top and bottom nudges) need a range, all but edit.splitRange and the nudges one with a length; edit.cut and
 		// edit.copy a range with a length or, without a range, selected events; edit.paste, edit.pasteTime,
 		// edit.pasteAtOrigin and edit.pasteRelative need something copied, a rangeClipboard.changed since the project
-		// opened. The others always can.
+		// opened. Zoom to Selection needs a selection (hasSelection), and Undo and Redo Zoom a step in the zoom
+		// history. The others always can.
 		bool canRun(const std::string& action) const;
 
 		// Automation tracks (#121, automationtracks.cpp, docs/features/automation-tracks.md): lanes of their own below
