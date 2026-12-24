@@ -41,17 +41,16 @@ namespace gnubase::ui
 	// file.open, file.save, file.saveAs, file.saveNewVersion, file.saveTemplate, file.backup, file.revert and
 	// file.close, plus file.quit. They ask through the OS's file dialogs (Shell::showFileDialog) and GNUbase's own
 	// (the documents start-screen.rml, save-template.rml, delete-template.rml, backup-project.rml,
-	// backup-progress.rml, discard-changes.rml, revert-files.rml, replace-file.rml and project-error.rml in folder),
-	// and do everything with engine commands.
-	// Opening another project, closing, reverting and quitting ask first if the project has unsaved changes, saving
-	// first leaves the text fields being typed in, so that what they send on blur is saved too, and a command that
-	// fails shows its error, as does an auto save that fails. A dialog that comes while another is open, such as the
-	// unsaved changes question or an error, waits for it instead of being dropped; an error, and the question before
-	// Save As replaces a file, whose window went while it waited shows in the main window. A backup shows its progress,
-	// which Cancel stops, and whether it couldn't read files or open the backup. Quitting asks however it is asked for:
-	// File > Quit, the main window's close button or the OS (Shell::onQuitRequest). The dialogs' text that it writes
-	// comes from the string table. Use it on the UI thread; the key commands, the binding, the meter reader, the shell
-	// and the strings must outlive it.
+	// backup-progress.rml, discard-changes.rml, revert-files.rml, load-warnings.rml, replace-file.rml and
+	// project-error.rml in folder), and do everything with engine commands. Opening another project, closing, reverting
+	// and quitting ask first if the project has unsaved changes, saving first leaves the text fields being typed in, so
+	// that what they send on blur is saved too, and a command that fails shows its error, as does an auto save that
+	// fails. A dialog that comes while another is open, such as the unsaved changes question or an error, waits for it
+	// instead of being dropped; an error, and the question before Save As replaces a file, whose window went while it
+	// waited shows in the main window. A backup shows its progress, which Cancel stops, and whether it couldn't read
+	// files or open the backup. Quitting asks however it is asked for: File > Quit, the main window's close button or
+	// the OS (Shell::onQuitRequest). The dialogs' text that it writes comes from the string table. Use it on the UI
+	// thread; the key commands, the binding, the meter reader, the shell and the strings must outlive it.
 	class ProjectFiles final : private Rml::EventListener
 	{
 	public:
@@ -148,8 +147,11 @@ namespace gnubase::ui
 		void closeDialog(const std::string& result);
 		// Asks the engine for the project's file, and for the file an auto save was made of (project.location).
 		void readLocation();
-		// Takes file and autoSaveOf from project.location's result or project.reset's data.
+		// Takes file and autoSaveOf from project.location's result or project.reset's data, and shows its warnings.
 		void takeLocation(const engine::Json& location);
+		// Lists what couldn't be opened as it was saved in a dialog in the main window (load-warnings.rml), whichever
+		// client opened the project.
+		void showLoadWarnings(const engine::Json& warnings);
 		// A command's done that shows its error in a dialog in the window if it failed (project-error.rml), so that a
 		// failed save isn't taken for done, and which media files a save found missing (missingMedia).
 		std::function<void(const engine::Result&)> reportFailure(Window& window);

@@ -2549,10 +2549,14 @@ namespace gnubase::engine
 			CommandContext& context)
 		{
 			const time::TimeBase base = automationTimeBase(project, lane);
+			const bool levels =
+				lane.target.type == AutomationTargetType::Volume || lane.target.type == AutomationTargetType::SendLevel;
 			std::vector<AutomationPoint> points;
 			for (const auto& [id, each] : copied.points)
 			{
 				AutomationPoint point = each;
+				if (levels) // the maximum volume may be lower than when it was copied (#2956)
+					point.value = std::min(point.value, project.maxVolume);
 				point.position =
 					rebased(project, shifted(project, each.position, shift.shift(each.position.base, 1), false), base);
 				points.push_back(point);
