@@ -1051,7 +1051,7 @@ namespace
 		app.keys().run("window.mixer", Json::object(), app.main(), nullptr);
 		REQUIRE(app.waitUntil([&] { return app.appUi().mixer(1) != nullptr; }));
 		const Window window = app.appUi().mixerWindow(1);
-		REQUIRE(app.waitUntil([&] { return elements(app, window, "[section=inserts]").size() > 0; }));
+		REQUIRE(app.waitUntil([&] { return !elements(app, window, "[section=inserts]").empty(); }));
 		click(app, window, "#mixer-layout");
 		click(app, window, "#mixer-layout-pane [setup-section=inserts]");
 		REQUIRE(app.waitUntil([&] { return elements(app, window, "[section=inserts].hidden").empty(); }));

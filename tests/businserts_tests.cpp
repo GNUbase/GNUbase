@@ -260,7 +260,7 @@ TEST_CASE("the strip's pre section runs before a bus's inserts and its dynamics 
 TEST_CASE("latency on an output bus delays tracks, metronome and other outputs alike, on any number of threads",
 	"[integration]")
 {
-	constexpr int64_t frames = 30000; // more than a beat at 120 bpm
+	static constexpr int64_t frames = 30000; // more than a beat at 120 bpm
 	const auto render = [](bool limited, int preFaderSlots, int threads)
 	{
 		Engine engine;
