@@ -230,9 +230,11 @@ namespace gnubase::engine
 				const MidiPart& from = old != nullptr ? *old : empty;
 				const MidiPart& to = now != nullptr ? *now : empty;
 				MidiPartChange part{id, properties(old), properties(now), differences(from.notes, to.notes),
-					differences(from.controllers, to.controllers)};
+					differences(from.controllers, to.controllers), differences(from.hiddenNotes, to.hiddenNotes),
+					differences(from.hiddenControllers, to.hiddenControllers)};
 				const bool propertiesChanged = old == nullptr || now == nullptr || !sameProperties(*old, *now);
-				if (propertiesChanged || !part.notes.empty() || !part.controllers.empty())
+				if (propertiesChanged || !part.notes.empty() || !part.controllers.empty() ||
+					!part.hiddenNotes.empty() || !part.hiddenControllers.empty())
 					change.midiParts.push_back(std::move(part));
 			});
 
@@ -351,6 +353,8 @@ namespace gnubase::engine
 			part.fromHitpoints = target->fromHitpoints;
 			applyObjects(part.notes, partChange.notes, direction);
 			applyObjects(part.controllers, partChange.controllers, direction);
+			applyObjects(part.hiddenNotes, partChange.hiddenNotes, direction);
+			applyObjects(part.hiddenControllers, partChange.hiddenControllers, direction);
 		}
 		for (const AutomationLaneChange& laneChange : change.automation)
 		{

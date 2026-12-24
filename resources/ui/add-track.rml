@@ -173,8 +173,10 @@
 		local function outputs(project, type)
 			if type == "midi" then
 				local options = {option(0, gnubase.ui.translate{id="addTrack.notConnected"}, true)}
+				local returns = {} -- the returns that play a further output of an instrument take no MIDI
+				for _, channel in ipairs(project.channels) do returns[channel.id] = channel.instrumentOutput end
 				for _, track in ipairs(project.tracks) do
-					if track.type == "instrument" or track.type == "rackInstrument" then
+					if (track.type == "instrument" or track.type == "rackInstrument") and not returns[track.channel] then
 						options[#options + 1] = option(track.channel, track.name, false, true)
 					end
 				end

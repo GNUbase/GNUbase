@@ -98,6 +98,8 @@ namespace gnubase::ui
 		engine::Json m_plugins;     // plugins.get: the collections and each plugin's vendor and features
 		uint64_t m_inputsFor = 0;
 		std::string m_inputsShown;
+		engine::Json m_outputs =
+			engine::Json::array(); // the instrument's further outputs, listed under its inputs (instrument.outputs)
 		engine::Json m_project = engine::Json::object();
 		engine::Json m_entries = engine::Json::array();
 		std::map<std::string, std::string> m_names; // processor id to display name, from processor.list

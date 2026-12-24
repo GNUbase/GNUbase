@@ -45,7 +45,7 @@ namespace gnubase::engine::dsp
 	}
 
 	WarpReader::WarpReader(std::unique_ptr<AudioFileReader> source, std::vector<WarpPoint> map, StretchPreset preset,
-		const std::vector<PitchPoint>& pitch)
+		const std::vector<PitchPoint>& pitch, time::Samples tail)
 		: m_source(std::move(source)), m_map(std::move(map))
 	{
 		if (m_map.size() < 2)
@@ -53,7 +53,7 @@ namespace gnubase::engine::dsp
 		for (const PitchPoint& point : pitch)
 			m_pitch.emplace_back(std::llround(point.target), point.semitones);
 		m_info = m_source->info();
-		m_info.frames = std::max<time::Samples>(0, std::llround(m_map.back().target));
+		m_info.frames = std::max<time::Samples>(0, std::llround(m_map.back().target)) + tail;
 		StretchSettings settings;
 		settings.channels = m_info.channels;
 		settings.sampleRate = m_info.sampleRate;

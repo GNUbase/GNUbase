@@ -33,6 +33,8 @@ namespace gnubase::engine
 		std::optional<MidiPart> after;
 		std::vector<ObjectChange<Note>> notes;
 		std::vector<ObjectChange<Controller>> controllers;
+		std::vector<ObjectChange<Note>> hiddenNotes;
+		std::vector<ObjectChange<Controller>> hiddenControllers;
 	};
 
 	// An automation lane's own properties (with its points left out) and its changed points.

@@ -374,7 +374,8 @@ namespace
           <Clip time="8" duration="4" playStart="1" name="Riff">
             <Lanes id="riff">
               <Notes id="notes">
-                <Note time="1" duration="0.5" key="60" vel="0.5" channel="0"/>
+                <Note time="0.5" duration="1" key="59" vel="0.5" channel="0"/>
+                <Note time="0.999999" duration="0.5" key="60" vel="0.5" channel="0"/>
                 <Note time="2.5" duration="1" key="64" vel="1" channel="0"/>
               </Notes>
               <Points id="modulation" unit="normalized">
@@ -881,13 +882,16 @@ TEST_CASE("folders, groups, nested clips, markers and tempo changes load from pr
 	CHECK(loopEvent.at("length") == 22050);
 	CHECK(withId(project.at("media"), "sampleRate", 44100.0).at("path") == utf8(dir.path() / "loop.wav"));
 
-	// Notes and controllers count from the clip's playStart, one beat in.
+	// Notes and controllers count from the clip's playStart, one beat in; what starts before it is hidden (#2958).
 	const Json part = withId(project.at("midiParts"), "track", track("Keys").at("id"));
 	CHECK(part.at("name") == "Riff");
 	CHECK(part.at("position") == 8 * g_ticksPerQuarter);
 	CHECK(withId(part.at("notes"), "pitch", 60).at("position") == 0);
 	CHECK(withId(part.at("notes"), "pitch", 64).at("position") == 3 * g_ticksPerQuarter / 2);
 	CHECK(withId(part.at("notes"), "pitch", 64).at("velocity").get<double>() == 1.0);
+	CHECK(part.at("notes").size() == 2);
+	REQUIRE(part.at("hiddenNotes").size() == 1);
+	CHECK(part.at("hiddenNotes")[0].at("position") == -g_ticksPerQuarter / 2);
 	REQUIRE(part.at("controllers").size() == 1);
 	CHECK(part.at("controllers")[0].at("position") == 0);
 	CHECK(std::abs(part.at("controllers")[0].at("value").get<double>() - 0.25) < 1e-9);
