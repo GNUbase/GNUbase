@@ -301,9 +301,9 @@ namespace gnubase::engine
 		// p. 112): trims the history, drops the files of unfreezes it drops, and with context emits history.changed.
 		void setMaxUndoSteps(size_t maxSteps, CommandContext* context = nullptr);
 		// Takes the user settings editing.automationFollowsEvents and editing.automationWriteMode, which automation.get
-		// and automation.set carry too; with context emits automation.changed if they changed.
-		void setAutomationUserSettings(
-			bool followsEvents, AutomationWriteMode writeMode, CommandContext* context = nullptr);
+		// and automation.set carry too, none for one that stays; with context emits automation.changed if they changed.
+		void setAutomationUserSettings(std::optional<bool> followsEvents, std::optional<AutomationWriteMode> writeMode,
+			CommandContext* context = nullptr);
 		// Sets Project::quantizePreset, for the quantize preset commands, which change presets, not the project's
 		// content, so they aren't edits. The project file saves the name, though: a new one advances the revision, so
 		// that the project counts as modified and is auto saved. Only on the command thread.

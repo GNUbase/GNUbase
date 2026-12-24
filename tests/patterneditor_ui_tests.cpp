@@ -7,6 +7,7 @@
 #include "ui/eventdisplay.h"
 #include "ui/midieditor.h"
 #include "ui/patterneditor.h"
+#include "ui/tracklist.h"
 #include "uiapp.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -665,6 +666,14 @@ TEST_CASE("the step selection tool selects and deletes steps, and the edit funct
 	f.app.ui().key(f.window, "Delete");
 	f.app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(f.app.waitUntil([&] { return f.steps(42) == std::vector<int>{0}; }));
+	// With no step selected any more, Shift+Delete does nothing, not even to the project's selected track (#2934).
+	f.app.appUi().showProject();
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().trackList() != nullptr; }));
+	f.app.appUi().trackList()->select({f.track});
+	f.app.ui().key(f.window, "Shift+Delete");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.app.ui().dom(std::nullopt, "#remove-tracks-dialog", 0).at("elements").empty());
+	CHECK(f.steps(42) == std::vector<int>{0});
 	// So does Edit > Delete, with a step selected (#3004).
 	ui::Window* window = f.app.shell().find(f.app.appUi().editorWindowId());
 	REQUIRE(window != nullptr);

@@ -499,7 +499,7 @@ namespace gnubase::app
 			{"track.removeSelected",
 				"Removes the selected tracks, asking first for tracks that aren't empty unless ui.removeTracksWarning "
 				"is off.",
-				"Shift+Delete"},
+				nullptr}, // Shift+Delete, everywhere (setupTrackKeys)
 			{"track.duplicateSelected", "Duplicates the selected tracks with their contents.", nullptr},
 			{"track.disableSelected", "Disables the selected audio, instrument and MIDI tracks.", nullptr},
 			{"track.enableSelected", "Enables the selected tracks again.", nullptr},
@@ -2027,6 +2027,8 @@ namespace gnubase::app
 			if (command.keys != nullptr)
 				m_keys.bind({command.keys, command.id, engine::Json::object(), "project"});
 		}
+		// Not in the project zone: a key the user gave either works everywhere and has to replace this one.
+		m_keys.bind({"Shift+Delete", "track.removeSelected"});
 		for (const ProjectCommand& command : g_trackVersionCommands)
 		{
 			m_keys.add(

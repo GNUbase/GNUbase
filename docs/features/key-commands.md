@@ -105,7 +105,9 @@ The reference's defaults for the commands GNUbase has so far (`ui::defaultKeyMap
 | Mod+Z | `history.undo` | Undo |
 | Mod+Shift+Z | `history.redo` | Redo |
 
-The user's own keys go over these ([below](#the-users-key-commands-and-macros)).
+The user's own keys go over these, and over a zone's below only in that zone
+([below](#the-users-key-commands-and-macros)): a key of the user's that counts everywhere loses to a default of the zone
+it is pressed in.
 
 UI commands are added after the key map, so their keys are bound where the app adds them. The project window's
 (`app::AppUi`, [event-display.md](event-display.md)), in the zone `project`:
@@ -226,7 +228,8 @@ display (p. 717):
 
 The UI command `file.quit` (Quit, in the main menu's File menu) has Mod+Q, everywhere, and `window.onScreenKeyboard`
 (Show/Hide On-Screen Keyboard, [onscreen-keyboard.md](onscreen-keyboard.md)) Alt+K. These have their keys everywhere
-too, except Remove Selected Tracks, whose key is the project window's (zone `project`, #2934, pp. 1561-1573):
+too (#2934, pp. 1561-1573), so that a key the user gave another command goes over them, and a key of the user's for one
+of them works in every window:
 
 | Keys | Command | Reference |
 |---|---|---|
@@ -238,6 +241,10 @@ too, except Remove Selected Tracks, whose key is the project window's (zone `pro
 | Mod+Num0 | `window.addWorkspace` | New workspace ([workspaces.md](workspaces.md)) |
 | Alt+U | `window.updateWorkspace` | Update Workspace |
 
+Shift+Delete also removes the selected tracks from an editor's or the mixer's window, asking first for tracks that
+aren't empty, as from the track list. Text fields, the list, pattern and tempo editors and the sampler's envelopes take
+it as Delete.
+
 Read and Write for All Tracks (`automation.readAll`, `automation.writeAll`), the write modes (`automation.set` with
 `writeMode`), punching out (`automation.punchOut`) and Automation Follows Events (`automation.followsEvents`,
 [automation-panel.md](automation-panel.md)) have no default keys (#2877). Commands that come with their
@@ -247,7 +254,8 @@ rest of the reference's tables.
 ## Checks
 
 `tests/keycommands_tests.cpp`: the keys of #2934 bound to their commands and to no other in the app, running them in the
-project window and not in a text field; keys read and written per platform (`Mod` as Cmd on macOS, Ctrl elsewhere; every key
+project window and not in a text field; the user's own Shift+Delete on another command, and an own key for Remove
+Selected Tracks in the mixer window; keys read and written per platform (`Mod` as Cmd on macOS, Ctrl elsewhere; every key
 name reads back as written); the default key map passes the engine's schemas on every platform and binds no keys twice
 in a zone; UI commands, replacing bindings and refusing unknown commands, bad parameters and unknown keys; `check`
 refusing a typo in a command, parameters an engine command doesn't take or of the wrong type, and parameters for a UI

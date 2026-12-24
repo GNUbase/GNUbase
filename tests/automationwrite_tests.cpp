@@ -4,12 +4,14 @@
 #include "engine/document/document.h"
 #include "engine/engine.h"
 #include "platform/audio/device.h"
+#include "platform/files.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -747,6 +749,114 @@ TEST_CASE("automation.switchAll switches reading and writing on every track and 
 	CHECK(writers(true));
 
 	CHECK(!offline.client.call("automation.switchAll", Json::object()).ok());
+}
+
+TEST_CASE("automation.switchAll's toggle turns all off while anything reads or writes, else on", "[unit]")
+{
+	Offline offline;
+	run(offline.client, "automationLane.add", {{"track", offline.track}, {"target", volumeTarget()}, {"read", false}});
+	run(offline.client, "automationLane.add", {{"track", offline.track}, {"target", preGainTarget()}, {"read", true}});
+	const ObjectId bus = run(offline.client, "bus.add", {{"direction", "output"}}).at("bus").at("id").get<ObjectId>();
+	const auto toggle = [&](const char* what) { run(offline.client, "automation.switchAll", {{"toggle", what}}); };
+	const auto reading = [&]
+	{
+		const Json lanes = offline.lanes();
+		return std::count_if(lanes.begin(), lanes.end(), [](const Json& lane) { return lane.at("read") == true; });
+	};
+	const auto trackWrites = [&]
+	{ return run(offline.client, "project.get").at("tracks").at(0).at("writeAutomation").get<bool>(); };
+	toggle("read"); // one lane reads
+	CHECK(reading() == 0);
+	toggle("read");
+	CHECK(reading() == 2);
+
+	// Whatever writes, a track, a bus or a lane, all goes off.
+	toggle("write");
+	CHECK(trackWrites());
+	toggle("write");
+	CHECK(!trackWrites());
+	run(offline.client, "bus.set", {{"bus", bus}, {"writeAutomation", true}});
+	toggle("write");
+	CHECK(!trackWrites());
+	run(offline.client, "automationLane.set", {{"lane", offline.lane(volumeTarget()).at("id")}, {"write", true}});
+	toggle("write");
+	CHECK(!trackWrites());
+	CHECK(offline.lane(volumeTarget()).at("write") == false);
+
+	// While automation is being written, it punches out, and the tracks stay write-enabled (p. 872).
+	toggle("write");
+	offline.play(4800);
+	run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -6.0}});
+	REQUIRE(offline.writing(offline.lane(volumeTarget())));
+	toggle("write");
+	CHECK(!offline.writing(offline.lane(volumeTarget())));
+	CHECK(trackWrites());
+	toggle("write");
+	CHECK(!trackWrites());
+
+	CHECK(!offline.client.call("automation.switchAll", {{"toggle", "read"}, {"write", true}}).ok());
+	CHECK(!offline.client.call("automation.switchAll", {{"toggle", "trim"}}).ok());
+}
+
+TEST_CASE("Write turned off for all tracks releases a lane that a jump blocked, as for one track (p. 894)", "[unit]")
+{
+	const bool all = GENERATE(false, true);
+	INFO((all ? "all tracks" : "one track"));
+	Offline offline;
+	const auto enable = [&](bool on)
+	{
+		if (all)
+			run(offline.client, "automation.switchAll", {{"write", on}});
+		else
+			run(offline.client, "track.set", {{"track", offline.track}, {"writeAutomation", on}});
+	};
+	const auto write = [&](double decibels)
+	{ run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", decibels}}); };
+	enable(true);
+	offline.play(4800);
+	write(-6.0);
+	REQUIRE(offline.writing(offline.lane(volumeTarget())));
+	run(offline.client, "transport.locate", {{"position", 0}});
+	write(-7.0); // the control is still held: the lane writes nothing
+	REQUIRE(!offline.writing(offline.lane(volumeTarget())));
+	enable(false);
+	enable(true);
+	write(-8.0);
+	CHECK(offline.writing(offline.lane(volumeTarget())));
+}
+
+TEST_CASE("automation.set saves only the setting it changed, leaving another GNUbase's choice alone", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Engine first(gnubase::audio::makeBackends(), dir.path());
+	Engine second(gnubase::audio::makeBackends(), dir.path());
+	Client firstClient(first);
+	Client secondClient(second);
+	run(firstClient, "automation.set", {{"writeMode", "touch"}});
+	run(secondClient, "automation.set", {{"followsEvents", true}});
+	Engine third(gnubase::audio::makeBackends(), dir.path());
+	Client client(third);
+	const Json settings = run(client, "automation.get");
+	CHECK(settings.at("writeMode") == "touch");
+	CHECK(settings.at("followsEvents") == true);
+
+	// The second one's own write mode stays too when only its Automation Follows Events changes.
+	CHECK(run(secondClient, "automation.get").at("writeMode") == "latch");
+}
+
+TEST_CASE("an automation write mode that couldn't be saved stays when the other setting is saved", "[unit][slow]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	{
+		// Another process writes the settings, for longer than the engine waits for it.
+		const gnubase::files::FileLock held(dir.path() / "settings.lock", std::chrono::milliseconds(0));
+		run(client, "automation.set", {{"writeMode", "crossover"}});
+	}
+	REQUIRE(run(client, "settings.get", {{"key", "editing.automationWriteMode"}}).at("value") == "latch");
+	run(client, "automation.set", {{"followsEvents", true}});
+	CHECK(run(client, "automation.get").at("writeMode") == "crossover");
 }
 
 TEST_CASE("the automation write mode and Automation Follows Events survive a restart", "[unit]")

@@ -785,6 +785,20 @@ TEST_CASE("Read All and Write All on the project window's and the mixer's toolba
 	press(mixer, ".mixer-toolbar" + button("automation.readAll"));
 	REQUIRE(app.waitUntil([&] { return reading() == 2 && lit("automation.readAll", true); }));
 
+	// Two quick presses, the second before the first one's answer, turn all off and on again.
+	const auto switches = [&]
+	{
+		const Json log = app.call("engine.commandLog").at("commands");
+		return std::count_if(
+			log.begin(), log.end(), [](const Json& entry) { return entry.at("command") == "automation.switchAll"; });
+	};
+	const auto switched = switches();
+	for (int i = 0; i < 2; ++i)
+		app.keys().run("automation.readAll", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return switches() == switched + 2; }));
+	CHECK(reading() == 2);
+	REQUIRE(app.waitUntil([&] { return lit("automation.readAll", true); }));
+
 	// The same for one track's Write Automation, a lane's own and a bus's.
 	app.call("track.set", {{"track", second}, {"writeAutomation", true}});
 	REQUIRE(app.waitUntil([&] { return lit("automation.writeAll", true); }));
@@ -815,6 +829,30 @@ TEST_CASE("Read All and Write All on the project window's and the mixer's toolba
 	REQUIRE(app.waitUntil([&] { return app.call("automation.get").at("writingLanes").empty(); }));
 	CHECK(writing() > 2);
 	app.call("transport.stop");
+}
+
+TEST_CASE("a narrow project window's toolbar gives up R and W before M, S and L", "[ui]")
+{
+	test::UiApp app({1024, 600});
+	app.appUi().showProject();
+	const auto visible = [&app](const std::string& attribute)
+	{
+		const Json found = elements(app, "#toolbar [section=states] button[" + attribute + "]");
+		return found.size() == 1 && found.at(0).at("visible").get<bool>();
+	};
+	// Windows of 1024 pixels, which CI's monitors have room for, as wide in dp as the ratio makes them.
+	REQUIRE(app.main().pixelSize().width == 1024);
+	for (const auto& [dp, states, automation] :
+		{std::tuple{1700.0F, true, true}, std::tuple{1330.0F, true, false}, std::tuple{1024.0F, false, false}})
+	{
+		INFO(dp << " dp");
+		app.setDpRatio(1024.0F / dp);
+		app.shell().step(std::chrono::milliseconds(0));
+		for (const char* state : {"mute", "solo", "listen"})
+			CHECK(visible(std::string("deactivate=") + state) == states); // the section goes as a whole
+		CHECK(visible("automation-all=read") == automation);
+		CHECK(visible("automation-all=write") == automation);
+	}
 }
 
 TEST_CASE("key commands for all tracks' Read and Write, the write modes and Punch Out (pp. 885-886)", "[ui]")

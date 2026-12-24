@@ -496,6 +496,8 @@ TEST_CASE(
 	const auto showing = [&app](const char* panel) { return app.appUi().docking().showing(panel); };
 	const auto tracks = [&app] { return app.call("project.get").at("tracks").size(); };
 
+	const auto updatesWorkspace = [&app] { return !lastCommand(app, "workspace.update").is_null(); };
+
 	// A text field keeps them: they type or do nothing.
 	Rml::ElementDocument* document = app.main().context().GetFocusElement()->GetOwnerDocument();
 	Rml::ElementPtr made = document->CreateElement("input");
@@ -507,15 +509,18 @@ TEST_CASE(
 	app.appUi().trackList()->select({track});
 	const size_t before = tracks();
 	const bool pads = showing("chordPads");
+	REQUIRE(!showing("instruments"));
 	field->Focus();
 	for (const auto& [keys, command] : defaults)
 		press(app, keys);
 	app.shell().step(std::chrono::milliseconds(0));
 	CHECK(!exists("#add-track-dialog"));
-	CHECK(!exists("#project-setup-message"));
+	CHECK(!exists("#project-setup"));
 	CHECK(!exists("#workspace-name"));
 	CHECK(showing("chordPads") == pads);
-	CHECK(tracks() == before);
+	CHECK(!showing("instruments"));
+	CHECK(tracks() == before); // answered after any command a key sent
+	CHECK(!updatesWorkspace());
 	field->Blur();
 	document->RemoveChild(field);
 	document->Focus();
@@ -527,10 +532,45 @@ TEST_CASE(
 	REQUIRE(app.waitUntil([&] { return showing("chordPads") != pads; }));
 	press(app, "Shift+Delete"); // an empty track goes without a question
 	REQUIRE(app.waitUntil([&] { return tracks() == before - 1; }));
+	press(app, "Alt+U");
+	REQUIRE(app.waitUntil(updatesWorkspace));
+	press(app, "Shift+S");
+	REQUIRE(app.waitUntil([&] { return exists("#project-setup"); }));
+	click(app, "#setup-cancel");
+	REQUIRE(app.waitUntil([&] { return !exists("#project-setup"); }));
 	press(app, "T");
 	REQUIRE(app.waitUntil([&] { return exists("#add-track-dialog"); }));
 	click(app, "#add-track-cancel");
 	REQUIRE(app.waitUntil([&] { return !exists("#add-track-dialog"); }));
 	press(app, "Mod+Num0");
 	REQUIRE(app.waitUntil([&] { return exists("#workspace-name"); }));
+}
+
+TEST_CASE("the user's own Shift+Delete replaces Remove Selected Tracks', whose own key works in every window", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	app.appUi().showProject();
+	const uint64_t track = app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	const auto tracks = [&app] { return app.call("project.get").at("tracks").size(); };
+	const size_t before = tracks();
+	REQUIRE(app.waitUntil([&app] { return app.appUi().trackList() != nullptr; }));
+	app.appUi().trackList()->select({track});
+
+	// Shift+Delete on a command without a default key, as a user may have set it before GNUbase bound it (#2934).
+	Json keys = Json::array({{{"command", "automation.punchOut"}, {"keys", {"Shift+Delete"}}}});
+	app.call("settings.set", {{"key", "ui.keyCommands"}, {"value", keys}});
+	REQUIRE(app.waitUntil([&app] { return !app.keys().keysFor("automation.punchOut").empty(); }));
+	press(app, "Shift+Delete");
+	REQUIRE(app.waitUntil([&app] { return !lastCommand(app, "automation.punchOut").is_null(); }));
+	CHECK(tracks() == before);
+
+	// The mixer window has no project zone around its focus.
+	keys.push_back({{"command", "track.removeSelected"}, {"keys", {"Mod+Alt+F9"}}});
+	app.call("settings.set", {{"key", "ui.keyCommands"}, {"value", keys}});
+	REQUIRE(app.waitUntil([&app] { return !app.keys().keysFor("track.removeSelected").empty(); }));
+	app.keys().run("window.mixer", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&app] { return app.appUi().mixer(1) != nullptr; }));
+	app.appUi().trackList()->select({track});
+	app.ui().key(app.appUi().mixerWindow(1), "Mod+Alt+F9"); // an empty track goes without a question
+	REQUIRE(app.waitUntil([&] { return tracks() == before - 1; }));
 }

@@ -25,13 +25,16 @@ The code is `src/ui/automationpanel.{h,cpp}`, registered in `src/app/appui.cpp` 
   `"write"`) in the State Buttons section of the project window's toolbar and on the mixer's run the key commands
   `automation.readAll` and `automation.writeAll`, which have no default keys. Unlike the panel's buttons, they are
   `.checked` as soon as any lane reads, or any track, bus or lane writes; a click then turns all off, else on. While
-  automation is being written, W punches out instead (`automation.punchOut`) and the tracks stay write-enabled, as a
-  track's own W (p. 872). A project window too narrow for all its sections gives up W and R before any section
-  (`fit="spare"`, [docking.md](docking.md)). The code is `src/app/appautomation.cpp`.
+  automation is being written, W punches out instead and the tracks stay write-enabled, as a track's own W (p. 872).
+  Both send `automation.switchAll` with `toggle`. A project window too narrow for all its sections gives up W and R
+  before any section (`fit="spare"`, [docking.md](docking.md)): with the default sections below about 1430 and 1410 dp,
+  and the whole section, M, S and L too, below about 1260 dp. The code is `src/app/appautomation.cpp`.
 - **`automation.switchAll`** with `read` or `write` switches every track and bus in one undo step: `read` every lane's
   reading; `write` the Write Automation of every track with a channel and of every bus, which turns the lanes' reading
-  on with it, and off also the lanes' own `write`, punching running passes out. It makes no step when nothing changes.
-  The panel's R and W and the toolbars' use it.
+  on with it, and off also the lanes' own `write`, punching running passes out and releasing the lanes that a jump of
+  playback blocked, as `track.set` does. It makes no step when nothing changes. `toggle` with `read` or `write` alone
+  lets the engine work out the new state, so that two quick presses switch twice. The panel's R and W and the toolbars'
+  use it.
 - **Edit > Automation Follows Events** (p. 874, `automation.followsEvents`) switches the same setting as the toolbar's
   toggle, checked while it is on.
 - **Views** (p. 883): the view switch in the panel's tab row switches between the horizontal view, where the pages lay
@@ -153,12 +156,13 @@ Parameter on Write, which act in the panel once their behavior exists.
   the terminator's value, one undo step that undo takes back, a mute lane's filled gap in steps, leaving the curve's
   end, the tracks not given and, with nothing to fill, the history and the project's revision as they were.
 - `tests/automationwrite_tests.cpp`: `automation.switchAll` on lanes, tracks and busses, its undo step, none without a
-  change, and the punch out; the write mode and Automation Follows Events after a restart, set alone, in a transaction
-  and as user settings, and unchanged by a failed transaction; a one-shot fill option off again once no lane writes, and Suspend Write punching a
+  change, the punch out, its `toggle` and a lane blocked by a jump released; the write mode and Automation Follows
+  Events after a restart, set alone, in a transaction and as user settings, unchanged by a failed transaction, each
+  saved without the other, and a mode that couldn't be saved kept; a one-shot fill option off again once no lane writes, and Suspend Write punching a
   group out and keeping it out of passes; `tests/automation_tests.cpp`: Suspend Read of a group not playing, saved with
   the project.
-- `tests/automationpanel_ui_tests.cpp`: R and W on both toolbars, lit by one lane, track or bus, switching all and
-  punching out; the key commands; Edit > Automation Follows Events, also after a restart; F6, the Project menu and the toolbar's Open Automation Panel button, in its
+- `tests/automationpanel_ui_tests.cpp`: R and W on both toolbars, lit by one lane, track or bus, switching all, twice
+  in a row too, and punching out, and gone from a narrow window's toolbar before M, S and L; the key commands; Edit > Automation Follows Events, also after a restart; F6, the Project menu and the toolbar's Open Automation Panel button, in its
   Automation Mode section hidden by default, open the panel in the right zone; the section's Automation Follows Events
   toggle and Global Automation Mode menu setting `followsEvents` and `writeMode` and showing a change from another
   client; the horizontal and vertical views and the two pages, kept in `ui.automationPanel`; the Operations page's write

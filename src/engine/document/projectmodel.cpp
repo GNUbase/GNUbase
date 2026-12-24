@@ -6212,11 +6212,41 @@ namespace gnubase::engine
 	Json ProjectModel::switchAllAutomation(Project& project, CommandContext& context)
 	{
 		const Json& parameters = context.parameters();
-		require(parameters.contains("read") || parameters.contains("write"), "give read or write");
-		const bool switchesWrite = parameters.contains("write");
-		const bool write = parameters.value("write", false);
+		const std::string toggle = parameters.value("toggle", std::string());
+		require(toggle.empty() ? parameters.contains("read") || parameters.contains("write") : parameters.size() == 1,
+			"give read or write, or toggle alone");
+		Json lanes = Json::array();
 		Json tracks = Json::array();
 		Json busses = Json::array();
+		const bool running = std::any_of(
+			m_automationPasses.begin(), m_automationPasses.end(), [](const auto& each) { return each.second.active; });
+		const auto endPasses = [&]
+		{
+			for (const auto& entry : project.automation)
+				endPassOfLane(project, context, entry.first);
+		};
+		if (toggle == "write" && running) // as a track's own W (p. 872)
+		{
+			for (const auto& [id, pass] : m_automationPasses)
+				if (pass.active)
+					lanes.push_back(id);
+			endPasses();
+			return {{"lanes", std::move(lanes)}, {"tracks", std::move(tracks)}, {"busses", std::move(busses)}};
+		}
+		std::optional<bool> reads;
+		if (toggle == "read")
+			reads = std::none_of(project.automation.begin(), project.automation.end(),
+				[](const auto& each) { return each.second.read; });
+		else if (parameters.contains("read"))
+			reads = parameters.at("read").get<bool>();
+		const bool switchesWrite = parameters.contains("write") || toggle == "write";
+		const bool write = toggle == "write" ? std::none_of(project.automation.begin(), project.automation.end(),
+												   [](const auto& each) { return each.second.write; }) &&
+				std::none_of(project.trackById.begin(), project.trackById.end(),
+					[](const auto& each) { return each.second.writeAutomation; }) &&
+				std::none_of(
+					project.busses.begin(), project.busses.end(), [](const Bus& bus) { return bus.writeAutomation; })
+											 : parameters.value("write", false);
 		if (switchesWrite)
 		{
 			for (auto& [id, track] : project.trackById)
@@ -6235,11 +6265,10 @@ namespace gnubase::engine
 				}
 			announceBusses(previous, project.busses, context);
 		}
-		Json lanes = Json::array();
 		for (auto& [id, lane] : project.automation)
 		{
 			// Turning Write Automation on turns reading on, as for a single track (p. 871).
-			const bool read = parameters.value("read", (switchesWrite && write) || lane.read);
+			const bool read = reads.value_or((switchesWrite && write) || lane.read);
 			const bool writes = lane.write && (!switchesWrite || write);
 			if (lane.read == read && lane.write == writes)
 				continue;
@@ -6248,13 +6277,11 @@ namespace gnubase::engine
 			context.emit("automationLane.changed", {{"lane", toJson(lane)}});
 			lanes.push_back(id);
 		}
-		const bool punchesOut = switchesWrite && !write && // (p. 885)
-			std::any_of(m_automationPasses.begin(), m_automationPasses.end(),
-				[](const auto& each) { return each.second.active; });
-		if (punchesOut)
-			for (const auto& entry : project.automation)
-				endPassOfLane(project, context, entry.first);
-		if (lanes.empty() && tracks.empty() && busses.empty() && !punchesOut)
+		// Punches the running passes out (p. 885) and releases the lanes that a jump blocked, as track.set does.
+		const bool turnsWriteOff = switchesWrite && !write;
+		if (turnsWriteOff)
+			endPasses();
+		if (lanes.empty() && tracks.empty() && busses.empty() && !(turnsWriteOff && running))
 			context.markUnchanged(); // no undo step for what is so already
 		return {{"lanes", std::move(lanes)}, {"tracks", std::move(tracks)}, {"busses", std::move(busses)}};
 	}
@@ -6689,12 +6716,14 @@ namespace gnubase::engine
 	}
 
 	void ProjectModel::setAutomationUserSettings(
-		bool followsEvents, AutomationWriteMode writeMode, CommandContext* context)
+		std::optional<bool> followsEvents, std::optional<AutomationWriteMode> writeMode, CommandContext* context)
 	{
-		if (m_automationSettings.followsEvents == followsEvents && m_automationSettings.writeMode == writeMode)
+		AutomationUserSettings& settings = m_automationSettings;
+		if (followsEvents.value_or(settings.followsEvents) == settings.followsEvents &&
+			writeMode.value_or(settings.writeMode) == settings.writeMode)
 			return;
-		m_automationSettings.followsEvents = followsEvents;
-		m_automationSettings.writeMode = writeMode;
+		settings.followsEvents = followsEvents.value_or(settings.followsEvents);
+		settings.writeMode = writeMode.value_or(settings.writeMode);
 		if (context != nullptr)
 			context->emit("automation.changed", automationSettingsJson());
 	}
@@ -6702,14 +6731,17 @@ namespace gnubase::engine
 	void ProjectModel::keepAutomationUserSettings(
 		Engine& engine, CommandContext& context, const AutomationUserSettings& before) const
 	{
-		if (m_automationSettings.followsEvents == before.followsEvents &&
-			m_automationSettings.writeMode == before.writeMode)
+		// Only what changed: another GNUbase may have saved the other one since this one read the settings.
+		Json changed = Json::object();
+		if (m_automationSettings.followsEvents != before.followsEvents)
+			changed["editing.automationFollowsEvents"] = m_automationSettings.followsEvents;
+		if (m_automationSettings.writeMode != before.writeMode)
+			changed["editing.automationWriteMode"] = automationWriteModeName(m_automationSettings.writeMode);
+		if (changed.empty())
 			return;
 		try
 		{
-			engine.setSettings(context,
-				{{"editing.automationFollowsEvents", m_automationSettings.followsEvents},
-					{"editing.automationWriteMode", automationWriteModeName(m_automationSettings.writeMode)}});
+			engine.setSettings(context, changed);
 		}
 		catch (const settings::SettingsError& error)
 		{
@@ -9208,9 +9240,14 @@ namespace gnubase::engine
 				"automation lane's read. write sets the Write Automation of every track with a channel and of every "
 				"bus (track.set's and bus.set's writeAutomation): on, it turns the reading of every lane on too, "
 				"unless read says otherwise; off, it also turns the lanes' own write off and punches the running "
-				"write passes out. Give at least one. One undo step, and none if everything is as asked already. "
+				"write passes out and releases the lanes that a jump of playback blocked. Give at least one of them, "
+				"or "
+				"toggle alone: with read it turns the reading off while any lane reads, else on; with write the "
+				"writing off while any track, bus or lane has write on, else on, but while a write pass runs it only "
+				"punches the running passes out. One undo step, and none if everything is as asked already. "
 				"Returns the lanes, tracks and busses that changed.",
-				needsOne(objectSchema({{"read", booleanSchema}, {"write", booleanSchema}})),
+				needsOne(objectSchema({{"read", booleanSchema}, {"write", booleanSchema},
+					{"toggle", {{"type", "string"}, {"enum", {"read", "write"}}}}})),
 				objectSchema(
 					{{"lanes", idList}, {"tracks", idList}, {"busses", idList}}, {"lanes", "tracks", "busses"}),
 				false},
