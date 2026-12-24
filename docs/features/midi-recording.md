@@ -57,6 +57,13 @@ undo step.
   project samples. A recording of MIDI tracks only runs `recording.add` at once; with audio tracks, the MIDI tracks
   join the audio recording's `recording.add`, which ends later by the record offset. A cycle recording mixes every
   lap into one part by default; the MIDI cycle record modes decide otherwise ([cycle-recording.md](cycle-recording.md)).
+- **While recording** (#2884). `recording.get` and `recording.changed` ([recording.md](recording.md)) also list the
+  MIDI and instrument tracks that record: their takes, the notes and controller events so far, and the notes still held,
+  with `held`. The recorder's disk thread announces them at most every 40 ms while input comes, less often the more
+  events there are. It hears of a take only when input comes, so `recording.get` ends a take that goes on
+  (`recording`), and its held notes, where the transport plays, and the event display at the project cursor, where it
+  draws them as growing parts ([event-display.md](event-display.md)). A recording that recorded nothing ends with a
+  `recording.changed` without tracks. Tests: `tests/midirecording_tests.cpp`, `tests/eventdisplay_tests.cpp`.
 - **MIDI record modes** (p. 352). `transport.set` with `midiRecordMode`, which `transport.get` reports and the
   Transport menu's MIDI Record Mode sets: `newParts` (the default) puts the recording into a part of its own from the
   first take's start to the last one's end; `merge` adds it to the first unlocked part on the track that this range

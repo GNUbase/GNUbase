@@ -63,6 +63,27 @@ namespace gnubase::engine
 	inline constexpr std::array<const char*, 5> g_midiCycleRecordModes = {
 		"mix", "overwrite", "keepLast", "stacked", "mixStacked"};
 
+	// What Record does while a recording runs (reference manual p. 339).
+	enum class RecordMode : uint8_t
+	{
+		PunchInOut, // punches out
+		ReRecord,   // throws the recording away and starts it again from where it started
+	};
+
+	// The modes' names, by RecordMode.
+	inline constexpr std::array<const char*, 2> g_recordModes = {"punchInOut", "reRecord"};
+
+	// Where a recording from stop starts (reference manual p. 339).
+	enum class RecordStart : uint8_t
+	{
+		Cursor,      // where playback starts, per StartMode: the project cursor
+		LeftLocator, // the left locator, or the punch in position with punch in
+		Selection,   // the current selection's start
+	};
+
+	// The names, by RecordStart.
+	inline constexpr std::array<const char*, 3> g_recordStarts = {"cursor", "leftLocator", "selection"};
+
 	struct TransportSettings
 	{
 		time::Samples left = 0;  // the left locator
@@ -95,6 +116,9 @@ namespace gnubase::engine
 		// Lock Record (reference manual p. 356): the commands refuse to stop or punch out a recording unless the stop
 		// is confirmed, and recording ignores the automatic punch out.
 		bool lockRecord = false;
+		// The common record modes (reference manual p. 339), which AudioEngine::record follows.
+		RecordMode recordMode = RecordMode::PunchInOut;
+		RecordStart recordStart = RecordStart::Cursor;
 	};
 
 	// The project cursor, play and stop, recording, and cycle playback. The command thread sends requests; the audio
@@ -126,15 +150,20 @@ namespace gnubase::engine
 		// with from at or after 0, from there less the pre-roll instead: where the arranger puts playback (#880).
 		// With stopAt at or after 0, playback stops at that position, at its exact sample.
 		bool play(time::Samples from = -1, time::Samples stopAt = -1);
-		bool stop(); // ends recording or a count-in; returns to the start if returnToStart is set
+		// Ends recording or a count-in; returns to the start if returnToStart is set. With discard, a recording that
+		// runs is thrown away (Re-Record): TransportBlock::discards counts it.
+		bool stop(bool discard = false);
 		// While playing: punches in, or with punchIn before the punch in position lets the punch in start recording
 		// there; off punches out. Stopped, on starts playback as play does and recording where play would start
 		// without the pre-roll, or at the punch in position with punchIn if that comes later; off does nothing. With a
 		// count-in (#101),
 		// recording from stop counts in first, and playback starts at the exact sample where it ends. While it counts
 		// in, on with a count-in starts it again (after a locate or a new pre-roll), on without one changes nothing,
-		// and off ends it as stop does.
-		bool record(bool on, const graph::CountIn& countIn = {});
+		// and off ends it as stop does. With from at or after 0, recording from stop starts there, less the pre-roll,
+		// and not where play would; a locate while it counts in moves it.
+		bool record(bool on, const graph::CountIn& countIn = {}, time::Samples from = -1);
+		// Command thread: where the recording that runs started, or -1 while a request still waits to be applied.
+		time::Samples recordedFrom() const;
 		// Positions and locators are clamped to 0 to g_maxPosition.
 		bool locate(time::Samples position);         // also the new start position for returnToStart
 		bool set(const TransportSettings& settings); // new locators and modes
@@ -254,10 +283,11 @@ namespace gnubase::engine
 			};
 
 			Type type = Type::Play;
-			time::Samples position = 0; // Play: where to start, -1 for the settings' start; Locate: where to go
+			// Play and Record from stop: where to start, -1 for the settings' start; Locate: where to go
+			time::Samples position = 0;
 			TransportSettings settings;
 			uint64_t locate = 0;             // Locate: which one, counted from 1
-			bool record = false;             // Record: punch in, or out
+			bool record = false;             // Record: punch in, or out; Stop: discard
 			graph::CountIn countIn{};        // Record from stop
 			ArrangerState arranger{};        // Arrange; record: pending
 			uint64_t arrangerGeneration = 0; // Arrange: the generation of the plan the state's indices walk
@@ -268,7 +298,9 @@ namespace gnubase::engine
 		void apply(const Request& request) noexcept;
 		void locateTo(time::Samples position) noexcept;
 		void start(time::Samples from = -1, time::Samples stopAt = -1) noexcept;
-		void startRecording() noexcept;
+		void startRecording(time::Samples from) noexcept;
+		void beginRecording() noexcept;                // recording starts at the position
+		time::Samples countedInStart() const noexcept; // where a count-in ends, without the pre-roll
 		void autoStop() noexcept;
 		void publish(bool changed) noexcept;
 
@@ -279,6 +311,7 @@ namespace gnubase::engine
 		bool m_requestedRecording = false;
 		bool m_requestedCountingIn = false;
 		bool m_requestedRecordWaits = false;
+		time::Samples m_requestedFrom = -1; // record's from, for the count-in that runs
 		uint64_t m_locates = 0;      // how many locates were sent
 		uint64_t m_sentRequests = 0; // how many requests were sent
 		time::Samples m_playbackStart = 0;
@@ -291,6 +324,7 @@ namespace gnubase::engine
 		uint64_t m_stoppedRequests = 0;
 		graph::CountIn m_countIn;
 		time::Samples m_countedIn = 0; // samples of the count-in done
+		time::Samples m_countInFrom = -1; // record's from, for the count-in that runs
 		time::Samples m_position = 0;
 		time::Samples m_start = 0;     // where playback started or was last located to
 		bool m_inPreRoll = false;      // the pre-roll plays: the position hasn't reached m_start yet
@@ -326,6 +360,7 @@ namespace gnubase::engine
 		std::atomic<uint8_t> m_state{0};
 		std::atomic<uint64_t> m_changes{0};
 		std::atomic<uint64_t> m_laps{0}; // laps()
+		std::atomic<time::Samples> m_recordedFrom{-1}; // where recording last started
 		std::atomic<time::Samples> m_selectionStart{
 			-1}; // the project window's selection start, for the selection modes
 		// Written by the audio thread, before it publishes the cursor after an arranger turn: arrangerJumps() and
@@ -393,6 +428,9 @@ namespace gnubase::engine
 		// the one after its input before finds where that one stopped (#2157).
 		using Stops = std::array<PassStop, 16>;
 		const Stops& stops() const noexcept { return m_stops; }
+		// Audio thread: the device frame at which the last recording was thrown away (Transport::stop's discard), or -1:
+		// what played before it isn't recorded any longer.
+		int64_t discardedAt() const noexcept { return m_discardedAt; }
 
 	private:
 		std::vector<time::Samples> m_positions; // a ring, by device frame
@@ -402,6 +440,8 @@ namespace gnubase::engine
 		Stops m_stops;
 		time::Samples m_played = -1; // the position after the last frame that played
 		bool m_playing = false;      // the last block played
+		uint64_t m_discards = 0;     // TransportBlock::discards of the last block
+		int64_t m_discardedAt = -1;
 		int64_t m_end = 0;           // the device frame after the last one added
 	};
 }

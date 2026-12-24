@@ -2455,6 +2455,163 @@ namespace
 	}
 }
 
+TEST_CASE("Re-Record throws the recording away and starts it again from where it started (#2893)", "[integration]")
+{
+	const std::string lead = GENERATE(as<std::string>(), "none", "pre-roll", "count-in", "punched in", "twice");
+	INFO("lead: " << lead);
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 4}, {"inputLatency", 100}, {"outputLatency", 157},
+		{"input", sineInput()}});
+	Client& client = setup.client;
+	const Json keys = run(client, "track.add", {{"type", "instrument"}});
+	run(client, "channel.set", {{"channel", idOf(keys, "channel")}, {"recordEnable", true}});
+	run(client, "settings.set", {{"key", "midi.snapPartsToBars"}, {"value", false}});
+	constexpr int64_t start = 96000; // the second bar
+	int64_t before = 0;              // frames before the recording goes on again
+	if (lead == "pre-roll")
+	{
+		before = 500;
+		run(client, "transport.set", {{"preRoll", true}, {"preRollAmount", before}});
+	}
+	if (lead == "count-in")
+	{
+		before = 96000;
+		run(client, "metronome.set", {{"countIn", {{"enabled", true}, {"bars", 1}}}});
+	}
+	run(client, "transport.set", {{"recordMode", "reRecord"}});
+	const auto steps = run(client, "history.get").at("steps").size();
+	const auto toggle = [&] { return run(client, "transport.toggle", {{"setting", "record"}}); };
+	const auto play = [&](int pitch, int64_t frames)
+	{
+		run(client, "midi.inject",
+			{{"channel", idOf(keys, "channel")},
+				{"messages",
+					{{{"position", before + 300}, {"bytes", {0x90, pitch, 100}}},
+						{{"position", before + 700}, {"bytes", {0x80, pitch, 0}}}}}});
+		run(client, "audio.render", {{"frames", before + frames}});
+	};
+	run(client, "transport.locate", {{"position", lead == "punched in" ? start - 640 : start}});
+	if (lead == "punched in")
+	{
+		run(client, "transport.play");
+		run(client, "audio.render", {{"frames", 640}});
+	}
+	toggle();
+	if (lead != "twice")
+		play(60, 3200);
+
+	CHECK(toggle().at("playing") == true);
+	if (lead != "twice")
+	{
+		const Json discarded = waitFor(client, "recording.discarded");
+		REQUIRE(discarded.is_object());
+		CHECK(discarded.at("media").size() == 1);
+		CHECK(discarded.at("events").empty());
+		CHECK(run(client, "history.get").at("steps").size() == steps);
+	}
+	play(62, 1600);
+	CHECK(run(client, "transport.get").at("position") == start + 1600);
+	REQUIRE(setup.stop().is_object());
+
+	const std::vector<Json> events = eventsOn(client, setup.track);
+	REQUIRE(events.size() == 1);
+	CHECK(events[0].at("position") == start);
+	CHECK(events[0].at("length") == 1600);
+	CHECK(channelOf(pathOf(client, events[0]), 0) == recorded(client, 0, start, 1600));
+	const Json project = run(client, "project.get");
+	REQUIRE(project.at("midiParts").size() == 1);
+	REQUIRE(project.at("midiParts").at(0).at("notes").size() == 1);
+	CHECK(project.at("midiParts").at(0).at("notes").at(0).at("pitch") == 62);
+
+	// The file of the first pass stays in the pool, also after an undo, which has one step for the recording.
+	const size_t kept = lead == "twice" ? 0 : 1;
+	CHECK(project.at("media").size() == kept + 1);
+	CHECK(run(client, "history.get").at("steps").size() == steps + 1);
+	run(client, "history.undo");
+	CHECK(eventsOn(client, setup.track).empty());
+	CHECK(run(client, "project.get").at("midiParts").empty());
+	CHECK(run(client, "project.get").at("media").size() == kept);
+}
+
+TEST_CASE("Record goes on punching out, and Re-Record asks Lock Record first (#2893)", "[integration]")
+{
+	Setup setup({{"blockSize", 64}, {"input", sineInput()}});
+	Client& client = setup.client;
+	run(client, "transport.toggle", {{"setting", "record"}});
+	run(client, "audio.render", {{"frames", 1600}});
+	const Json state = run(client, "transport.toggle", {{"setting", "record"}});
+	CHECK(state.at("recordMode") == "punchInOut");
+	CHECK(state.at("recording") == false);
+	CHECK(state.at("playing") == true);
+	run(client, "audio.render", {{"frames", 640}});
+	REQUIRE(waitForRecording(client).is_object());
+
+	run(client, "transport.set", {{"recordMode", "reRecord"}, {"lockRecord", true}});
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 1600}});
+	CHECK_THAT(reject(client, "transport.record"), ContainsSubstring("locked"));
+	CHECK_THAT(reject(client, "transport.toggle", {{"setting", "record"}}), ContainsSubstring("locked"));
+	run(client, "transport.record", {{"confirmed", true}});
+	run(client, "audio.render", {{"frames", 1600}});
+	CHECK(waitFor(client, "recording.discarded").is_object());
+	// Punching out stays possible with record false.
+	CHECK(run(client, "transport.record", {{"record", false}, {"confirmed", true}}).at("recording") == false);
+	run(client, "audio.render", {{"frames", 640}});
+	CHECK(waitForRecording(client).is_object());
+	CHECK(eventsOn(client, setup.track).size() == 2);
+}
+
+TEST_CASE("a recording from stop starts at the cursor, the left locator or the selection (#2893)", "[integration]")
+{
+	Setup setup({{"blockSize", 64}, {"input", sineInput()}});
+	Client& client = setup.client;
+	const Json keys = run(client, "track.add", {{"type", "instrument"}});
+	run(client, "channel.set", {{"channel", idOf(keys, "channel")}, {"recordEnable", true}});
+	run(client, "settings.set", {{"key", "midi.snapPartsToBars"}, {"value", false}});
+	run(client, "transport.set", {{"left", 48000}, {"right", 96000}});
+	// Records 1600 frames and returns where the audio event and the MIDI part start, in samples.
+	const auto recordedAt = [&](int64_t preRoll = 0)
+	{
+		run(client, "transport.locate", {{"position", 2400}});
+		run(client, "transport.record");
+		run(client, "midi.inject",
+			{{"channel", idOf(keys, "channel")},
+				{"messages", Json::array({{{"position", preRoll + 100}, {"bytes", {0x90, 60, 100}}}})}});
+		run(client, "audio.render", {{"frames", preRoll + 1600}});
+		REQUIRE(setup.stop().is_object());
+		const Json event = eventsOn(client, setup.track).at(0);
+		const Json project = run(client, "project.get");
+		CHECK(event.at("length") == 1600);
+		// 1720320 ticks are a beat of 24000 samples at 120 BPM.
+		const auto part = project.at("midiParts").at(0).at("position").get<int64_t>() * 24000 / 1720320;
+		run(client, "history.undo");
+		return std::pair{event.at("position").get<int64_t>(), part};
+	};
+	const auto both = [](int64_t position) { return std::pair{position, position}; };
+	CHECK(run(client, "transport.get").at("recordStart") == "cursor");
+	CHECK(recordedAt() == both(2400));
+
+	run(client, "transport.set", {{"recordStart", "leftLocator"}});
+	CHECK(recordedAt() == both(48000));
+	run(client, "transport.set", {{"preRoll", true}, {"preRollAmount", 4800}});
+	CHECK(recordedAt(4800) == both(48000));
+	run(client, "transport.set", {{"preRoll", false}, {"punchIn", true}, {"lockPunchToLocators", false}});
+	run(client, "transport.set", {{"punchInPosition", 72000}});
+	CHECK(recordedAt() == both(72000));
+	run(client, "transport.set", {{"punchIn", false}});
+
+	run(client, "transport.set", {{"recordStart", "selection"}});
+	CHECK_THAT(reject(client, "transport.record"), ContainsSubstring("selection"));
+	run(client, "transport.setSelection", {{"start", 24000}, {"end", 30000}, {"tracks", Json::array()}});
+	CHECK(recordedAt() == both(24000));
+	// Playback still starts where the start mode says.
+	run(client, "transport.locate", {{"position", 2400}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 640}});
+	CHECK(run(client, "transport.get").at("position") == 3040);
+	CHECK_THAT(reject(client, "transport.set", {{"recordStart", "end"}}), ContainsSubstring("recordStart"));
+	CHECK_THAT(reject(client, "transport.set", {{"recordMode", "again"}}), ContainsSubstring("recordMode"));
+}
+
 TEST_CASE("losing the audio device ends the recording, with a fallback device and without one (#2952)", "[integration]")
 {
 	const std::string fallback = GENERATE("none", "default", "dummy");

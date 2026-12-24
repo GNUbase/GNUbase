@@ -773,6 +773,16 @@
 			</menu>
 		</menuitem>
 		<menuseparator/>
+		<menuitem data-i18n-help="help.commonRecordModes" help-link="recording.md" id="common-record-modes-submenu"><span data-i18n="menu.transport.commonRecordModes">Common Record Modes</span>
+			<menu>
+				<menuitem id="record-mode-punch-in-out" command="transport.set" parameters='{"recordMode": "punchInOut"}' data-i18n="menu.transport.punchInOut">Punch In/Out</menuitem>
+				<menuitem id="record-mode-re-record" command="transport.set" parameters='{"recordMode": "reRecord"}' data-i18n="menu.transport.reRecord">Re-Record</menuitem>
+				<menuseparator/>
+				<menuitem id="record-start-cursor" command="transport.set" parameters='{"recordStart": "cursor"}' data-i18n="menu.transport.recordAtCursor">Start Recording at Project Cursor Position</menuitem>
+				<menuitem id="record-start-left-locator" command="transport.set" parameters='{"recordStart": "leftLocator"}' data-i18n="menu.transport.recordAtLeftLocator">Start Recording at Left Locator/Punch In Position</menuitem>
+				<menuitem id="record-start-selection" command="transport.set" parameters='{"recordStart": "selection"}' data-i18n="menu.transport.recordAtSelection">Start Recording at Selection</menuitem>
+			</menu>
+		</menuitem>
 		<menuitem data-i18n-help="help.audioRecordMode" help-link="cycle-recording.md" id="audio-record-mode-submenu"><span data-i18n="menu.transport.audioRecordMode">Audio Record Mode</span>
 			<menu>
 				<menuitem id="audio-record-mode-keep-history" command="transport.set" parameters='{"audioRecordMode": "keepHistory"}' data-i18n="menu.transport.keepHistory">Keep History</menuitem>

@@ -551,8 +551,8 @@ TEST_CASE("the event display shows a growing MIDI part with its notes while reco
 	};
 	const auto inject = [&](int position, std::vector<int> bytes)
 	{
-		fixture.call("midi.inject",
-			{{"channel", channel}, {"messages", {{{"position", position}, {"bytes", std::move(bytes)}}}}});
+		const Json message = {{"position", position}, {"bytes", std::move(bytes)}};
+		fixture.call("midi.inject", {{"channel", channel}, {"messages", Json::array({message})}});
 	};
 	fixture.call("transport.record");
 	inject(4800, {0x90, 60, 100});

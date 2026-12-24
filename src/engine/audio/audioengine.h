@@ -576,11 +576,16 @@ namespace gnubase::engine
 		void sent(bool accepted);                              // after a transport request
 		bool syncTransport(CommandContext* context = nullptr); // Transport::sync; whether anything changed
 		void play(time::Samples from = -1, time::Samples stopAt = -1);
+		// Off punches out; on while a recording runs starts it again with the record mode Re-Record.
 		void record(bool on);
-		// Cues where a recording from stop starts playback and returns its count-in (length 0 for none).
-		graph::CountIn cueCountIn();
-		// The count-in of a recording whose playback starts at from (length 0 for none).
-		graph::CountIn countInAt(time::Samples from) const;
+		// Where a recording from stop starts by the setting recordStart, or -1 for where playback would.
+		time::Samples recordFrom() const;
+		// Cues where a recording from stop starts playback, less the pre-roll before from or where play would start,
+		// and returns its count-in (length 0 for none).
+		graph::CountIn cueCountIn(time::Samples from = -1);
+		// The count-in of a recording whose playback starts at first, with the pre-roll before from (length 0 for
+		// none).
+		graph::CountIn countInAt(time::Samples first, time::Samples from = -1) const;
 		// The count-in again from where playback now starts, for one that runs: the cue thread cues there.
 		void restartCountIn();
 		// New transport settings; a count-in that runs starts again if they move where playback starts.

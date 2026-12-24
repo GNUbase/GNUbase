@@ -175,10 +175,24 @@ transport's record state and the record mode setting.
   and `seconds` and `availableBytes` are null while there is none. It starts no second measurement while one runs. Tests: `tests/statusline_tests.cpp`. The
   status line shows it, and the Max. Record Time window ([status-line.md](status-line.md)).
 
+- **Common record modes** (#2893, pp. 339-340), transport settings that the Transport menu's Common Record Modes sets.
+  `transport.set` with `recordMode` decides what Record (`transport.toggle` with `record`, `transport.record`) does
+  while a recording runs: `punchInOut` (the default) punches out, `reRecord` throws the recording away and starts it
+  again from where it started, with the pre-roll and the count-in. The command thread sends a stop that discards
+  (`Transport::stop`) and a record request with the position; the audio thread counts the discard
+  (`TransportBlock::discards`), and the recorder ends the recording there (`Recorder::Chunk::discard`) and records
+  nothing more of its input still on its way. Nothing of it lands in the project but its files, which stay in the pool:
+  `recording.add` with `discarded` adds them as media files and clips without an undo step and announces
+  `recording.discarded`. While Lock Record is on, Re-Record needs `confirmed`; the dialog that asks offers to punch out.
+  Record during a count-in or while the recording waits for its start still cancels it.
+  `recordStart` decides where a recording from stop starts: `cursor` (the default: where the start mode starts
+  playback), `leftLocator` (the left locator, or the punch in position with punch in) or `selection` (the start of the
+  selection that `transport.setSelection` tells; refused without one). Tests: `tests/recording_tests.cpp`,
+  `tests/mainmenu_tests.cpp`.
+
 ## Not yet
 
-Record folders per track (p. 343); the common record modes (Punch In/Out, Re-Record, starting at the left locator or the
-selection, p. 339); moving undone recordings' files to the pool's trash; with record folders per track, the remaining
+Record folders per track (p. 343); moving undone recordings' files to the pool's trash; with record folders per track, the remaining
 record time of the fullest disk (p. 356).
 
 ## Checks

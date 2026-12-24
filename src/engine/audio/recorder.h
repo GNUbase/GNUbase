@@ -322,6 +322,7 @@ namespace gnubase::engine
 			std::vector<MidiInput> events;
 			size_t eventCount = 0;
 			uint64_t setup = 0;           // the latest setup when it was sent (m_setupCount)
+			bool discard = false;         // ends the recording, which Re-Record throws away
 			PlayedPositions::Stops stops; // MIDI: PlayedPositions::stops
 		};
 
@@ -388,14 +389,15 @@ namespace gnubase::engine
 		void write(const float* samples, uint32_t frames);
 		// m_files[index] is full: the frames in m_trackSamples go into a new file for its track.
 		void goOn(size_t index, uint32_t frames);
-		void end();
+		// With discard its files still go to the project's pool, but its takes don't.
+		void end(bool discard = false);
 		void keepHistory(const Chunk& chunk);
 		void fail(const std::string& reason);
 		void handleMidi(const Chunk& chunk);
 		void beginMidi(const Chunk& chunk);
 		// Adds the catch range's input before the chunk to its take.
 		void catchInput(const Chunk& chunk);
-		void endMidi();
+		void endMidi(bool discard = false);
 		// Holding m_mutex: the recording in progress, for state() and recording.changed.
 		Json recordingJson() const;
 		void storeRecordingState(Json state);
@@ -415,7 +417,8 @@ namespace gnubase::engine
 		// Allocates the pre-record history for the next recording, empty; reports a failure and keeps none then.
 		void resetHistory();
 		// Audio thread: hands frames frames from offset in the block on, or false if no chunk is free.
-		bool send(const audio::DeviceBlock& block, uint32_t offset, uint32_t frames, time::Samples position) noexcept;
+		bool send(const audio::DeviceBlock& block, uint32_t offset, uint32_t frames, time::Samples position,
+			bool discard = false) noexcept;
 		// Audio thread: keeps channels of the block's audio, the device's inputs or what the graph feeds the tracks
 		// that record a channel or a bus, in the rings from first on, for the chunks that read them some frames back.
 		void keep(
@@ -424,7 +427,7 @@ namespace gnubase::engine
 			const MidiTap::Sequencers& sequencers, const graph::EventBuffer& allInputs, int64_t midiLatency) noexcept;
 		bool sendMidi(const audio::DeviceBlock& block, const PlayedPositions& played,
 			const MidiTap::Sequencers& sequencers, const graph::EventBuffer& allInputs, uint32_t offset,
-			uint32_t frames, time::Samples position, int64_t midiLatency) noexcept;
+			uint32_t frames, time::Samples position, int64_t midiLatency, bool discard = false) noexcept;
 		// The channels of each frame of a chunk: the device's inputs, then the graph's (g_graphChannels).
 		size_t stride() const { return static_cast<size_t>(m_channels) + static_cast<size_t>(g_graphChannels); }
 
@@ -449,6 +452,7 @@ namespace gnubase::engine
 		// The disk thread waits for the end: the last chunk sent was recorded, or punched out with the recording open.
 		std::atomic<bool> m_sending{false}; // the command thread reads it (sending)
 		bool m_midiSending = false; // the same for MIDI
+		int64_t m_discardedAt = -1; // PlayedPositions::discardedAt, once the disk thread was told of it
 		// Where the recorded MIDI run that was handed over last goes on, or -1 or g_punchedOut after one that wasn't
 		// recorded.
 		time::Samples m_midiNext = -1;

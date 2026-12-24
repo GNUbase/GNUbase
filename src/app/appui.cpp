@@ -1955,7 +1955,7 @@ namespace gnubase::app
 					return false;
 				const std::string key = parameters.begin().key();
 				return (key == "audioRecordMode" || key == "midiRecordMode" || key == "midiCycleRecordMode" ||
-						   key == "startMode") &&
+						   key == "recordMode" || key == "recordStart" || key == "startMode") &&
 					m_transport.value(key, engine::Json()) == parameters.begin().value();
 			});
 		// Play Project Range acts on the project window's current selection.

@@ -1115,7 +1115,8 @@ TEST_CASE("transport commands play, stop, locate and set the locators", "[integr
 			{"punchIn", false}, {"punchOut", false}, {"lockPunchToLocators", true}, {"punchInPosition", 0},
 			{"punchOutPosition", 0}, {"preRoll", false}, {"preRollAmount", 0}, {"postRoll", false},
 			{"postRollAmount", 0}, {"metronome", false}, {"audioRecordMode", "keepHistory"},
-			{"midiRecordMode", "newParts"}, {"midiCycleRecordMode", "mix"}, {"lockRecord", false},
+			{"midiRecordMode", "newParts"}, {"midiCycleRecordMode", "mix"}, {"recordMode", "punchInOut"},
+			{"recordStart", "cursor"}, {"lockRecord", false},
 			{"recordWaiting", false}, {"laps", 0}, {"locates", 0}, {"arrangerJumps", 0}, {"arrangerJumpFrom", -1},
 			{"arranger", {{"step", -1}, {"repeat", 0}, {"event", 0}}}});
 

@@ -6318,8 +6318,14 @@ namespace gnubase::engine
 		// A locate while playing, and an arranger jump while playing (arranger.goToStep, arranger.trigger), are
 		// transport jumps for write passes (reference manual p. 894 names the arranger functions next to cycle mode).
 		const bool arrangerJump = command == "arranger.goToStep" || command == "arranger.trigger";
-		const bool jumped =
-			(command == "transport.locate" || arrangerJump) && before.at("playing").get<bool>() && !stopped;
+		// Re-Record (p. 339) jumps back to where the recording started.
+		const Json& parameters = context.parameters();
+		const bool again = before.at("recording").get<bool>() && !before.at("countingIn").get<bool>() &&
+			transport.at("recordMode") == "reRecord" &&
+			((command == "transport.record" && parameters.value("record", true)) ||
+				(command == "transport.toggle" && parameters.value("setting", "") == "record"));
+		const bool jumped = (command == "transport.locate" || arrangerJump || again) &&
+			before.at("playing").get<bool>() && !stopped;
 		if (!stopped && !jumped)
 			return;
 		// Controller input and the parameter changes a plugin made itself that playback played before the stop or jump

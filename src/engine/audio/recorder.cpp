@@ -331,6 +331,7 @@ namespace gnubase::engine
 		m_maxFrames = maxFrames;
 		m_sending = false;
 		m_midiSending = false;
+		m_discardedAt = -1;
 		m_chunks.clear();
 		m_midiChunks.clear();
 		m_free.reset();
@@ -520,6 +521,20 @@ namespace gnubase::engine
 		keep(block.position, block.frames, block.inputs, static_cast<size_t>(m_channels), 0);
 		keep(block.position, block.frames, graph, std::min(graphSources, static_cast<size_t>(g_graphChannels)),
 			static_cast<size_t>(m_channels));
+		if (const int64_t discardedAt = played.discardedAt(); discardedAt != m_discardedAt)
+		{
+			// Re-Record threw the recording away: the disk thread ends it before anything of the next one comes.
+			if (m_midiSending)
+				m_midiSending = !sendMidi(block, played, sequencers, allInputs, 0, 0, -1, midiLatency, true);
+			if (m_sending)
+				m_sending = !send(block, 0, 0, -1, true);
+			if (m_midiSending || m_sending)
+			{
+				m_dropped.fetch_add(block.frames, std::memory_order_relaxed);
+				return; // no free chunk: at the next block
+			}
+			m_discardedAt = discardedAt;
+		}
 		processMidi(block, played, sequencers, allInputs,
 			midiLatency); // first: a MIDI recording ends before the audio one it goes with
 		// Disarmed after the transport stopped recording, the input still on its way goes into the take all the same.
@@ -533,11 +548,14 @@ namespace gnubase::engine
 		}
 		// Runs of frames that are recorded at consecutive positions, or not recorded, one chunk each.
 		const auto deviceFrame = static_cast<int64_t>(block.position);
+		// The input still on its way when a recording was thrown away belongs to it.
+		const auto recordedAt = [&played, this](int64_t frame)
+		{ return frame < m_discardedAt ? time::Samples{-1} : played.recorderAt(frame); };
 		uint32_t start = 0;
-		time::Samples first = played.recorderAt(deviceFrame - offset);
+		time::Samples first = recordedAt(deviceFrame - offset);
 		for (uint32_t i = 1; i <= block.frames; ++i)
 		{
-			const time::Samples position = i < block.frames ? played.recorderAt(deviceFrame + i - offset) : -1;
+			const time::Samples position = i < block.frames ? recordedAt(deviceFrame + i - offset) : -1;
 			if (i < block.frames && (first < 0 ? position == first : position == first + (i - start)))
 				continue;
 			if (send(block, start, i - start, first))
@@ -549,8 +567,8 @@ namespace gnubase::engine
 		}
 	}
 
-	bool Recorder::send(
-		const audio::DeviceBlock& block, uint32_t offset, uint32_t frames, time::Samples position) noexcept
+	bool Recorder::send(const audio::DeviceBlock& block, uint32_t offset, uint32_t frames, time::Samples position,
+		bool discard) noexcept
 	{
 		Chunk* chunk = nullptr;
 		if (!m_free->tryPop(chunk))
@@ -559,6 +577,7 @@ namespace gnubase::engine
 		chunk->position = position;
 		chunk->frames = frames;
 		chunk->setup = m_latestSetup.load(std::memory_order_relaxed); // at least the one that armed it (acquire)
+		chunk->discard = discard;
 		// The device's inputs the input delay back, and the graph's fed audio the record offset more, where the
 		// transport played it, as the device's inputs come back there too; each feed less its own latency.
 		const size_t channels = stride();
@@ -642,7 +661,7 @@ namespace gnubase::engine
 
 	bool Recorder::sendMidi(const audio::DeviceBlock& block, const PlayedPositions& played,
 		const MidiTap::Sequencers& sequencers, const graph::EventBuffer& allInputs, uint32_t offset, uint32_t frames,
-		time::Samples position, int64_t midiLatency) noexcept
+		time::Samples position, int64_t midiLatency, bool discard) noexcept
 	{
 		// Drum sounds auditioned in the drum editor (midi.inject drumSounds) play but are no MIDI input: neither
 		// recorded nor kept for retrospective recording.
@@ -670,6 +689,7 @@ namespace gnubase::engine
 			chunk->frames = frames;
 			chunk->midiLatency = midiLatency;
 			chunk->setup = m_latestSetup.load(std::memory_order_relaxed);
+			chunk->discard = discard;
 			chunk->eventCount = 0;
 			chunk->stops = played.stops();
 			size_t index = 0;
@@ -748,7 +768,7 @@ namespace gnubase::engine
 			if (m_recording && chunk.position == g_punchedOut)
 				m_punchedOut = true;
 			else if (m_recording)
-				end();
+				end(chunk.discard);
 			keepHistory(chunk);
 			return;
 		}
@@ -986,7 +1006,7 @@ namespace gnubase::engine
 		m_files.push_back(std::move(next)); // full is no longer valid
 	}
 
-	void Recorder::end()
+	void Recorder::end(bool discard)
 	{
 		m_recording = false;
 		Json tracks = Json::array();
@@ -1025,11 +1045,18 @@ namespace gnubase::engine
 				if (from > take.offset) // the track's previous file holds the take's start (#2102)
 					takes.back()["continues"] = true;
 			}
+			if (discard)
+				takes = Json::array();
 			tracks.push_back({{"track", file.track.track}, {"path", file.path}, {"takes", std::move(takes)}});
 		}
 		m_files.clear();
 		Json data = {{"project", m_current.project},
 			{"mode", g_audioRecordModes.at(static_cast<size_t>(m_current.mode))}, {"cycle", m_cycled}};
+		if (discard)
+		{
+			data["discarded"] = true;
+			m_pendingMidi = Json::array();
+		}
 		if (!m_pendingMidi.empty())
 		{
 			data["cycle"] = m_cycled || m_pendingMidiCycled;
@@ -1043,7 +1070,10 @@ namespace gnubase::engine
 		}
 		data["tracks"] = std::move(tracks);
 		m_reported = -1;
-		storeRecordingState(recordingJson()); // MIDI tracks may record on
+		if (discard)
+			announceMidi(true); // no recording.added follows
+		else
+			storeRecordingState(recordingJson()); // MIDI tracks may record on
 		if (!data.at("tracks").empty() && m_notify)
 			m_notify("recording.finished", data);
 	}
@@ -1063,7 +1093,7 @@ namespace gnubase::engine
 		{
 			if (m_midiRecording && chunk.position != g_punchedOut)
 			{
-				endMidi();
+				endMidi(chunk.discard);
 			}
 			else if (m_midiRecording && !m_midiPunchedOut)
 			{
@@ -1178,9 +1208,15 @@ namespace gnubase::engine
 		}
 	}
 
-	void Recorder::endMidi()
+	void Recorder::endMidi(bool discard)
 	{
 		m_midiRecording = false;
+		if (discard)
+		{
+			m_midiBuilders.clear();
+			announceMidi(true); // no recording.added follows
+			return;
+		}
 		const Take& last = m_midiTakes.back();
 		Json tracks = Json::array();
 		for (const MidiRecordTrack& track : m_midiCurrent.midiTracks)

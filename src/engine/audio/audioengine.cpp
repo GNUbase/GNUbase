@@ -156,6 +156,8 @@ namespace gnubase::engine
 				"midiRecordMode": {"type": "string", "enum": ["newParts", "merge", "replace"]},
 				"midiCycleRecordMode": {"type": "string",
 					"enum": ["mix", "overwrite", "keepLast", "stacked", "mixStacked"]},
+				"recordMode": {"type": "string", "enum": ["punchInOut", "reRecord"]},
+				"recordStart": {"type": "string", "enum": ["cursor", "leftLocator", "selection"]},
 				"lockRecord": {"type": "boolean"}, "recordWaiting": {"type": "boolean"}, "laps": {"type": "integer"},
 				"locates": {"type": "integer"}, "arrangerJumps": {"type": "integer"},
 				"arrangerJumpFrom": {"type": "integer"},
@@ -164,7 +166,7 @@ namespace gnubase::engine
 			"required": ["playing", "recording", "countingIn", "position", "start", "left", "right", "cycle", "startMode",
 				"returnToStart", "punchIn", "punchOut", "lockPunchToLocators", "punchInPosition", "punchOutPosition",
 				"preRoll", "preRollAmount", "postRoll", "postRollAmount", "metronome", "audioRecordMode",
-				"midiRecordMode", "midiCycleRecordMode", "lockRecord", "recordWaiting", "laps", "locates",
+				"midiRecordMode", "midiCycleRecordMode", "recordMode", "recordStart", "lockRecord", "recordWaiting", "laps", "locates",
 				"arrangerJumps", "arrangerJumpFrom", "arranger"]})");
 		}
 
@@ -5290,22 +5292,41 @@ namespace gnubase::engine
 		return countIn;
 	}
 
-	graph::CountIn AudioEngine::cueCountIn()
+	graph::CountIn AudioEngine::cueCountIn(time::Samples from)
 	{
-		const time::Samples from = m_transport.startPosition();
+		const time::Samples first = m_transport.startPosition(from);
 		if (m_device)
 		{
 			const time::Samples on = playsOn(); // until the audio thread applies a stop sent just now
-			cueStart(from, -1);
-			cue(from, false, m_device->format().blockSize, true, -1, on);
+			cueStart(first, -1);
+			cue(first, false, m_device->format().blockSize, true, -1, on);
 		}
-		return countInAt(from);
+		return countInAt(first, from);
 	}
 
-	graph::CountIn AudioEngine::countInAt(time::Samples from) const
+	graph::CountIn AudioEngine::countInAt(time::Samples first, time::Samples from) const
 	{
 		const TransportSettings& settings = m_transport.settings();
-		return countInFrom(from, Transport::recordStart(settings, m_transport.playStart(), from));
+		return countInFrom(first, Transport::recordStart(settings, m_transport.playStart(from), first));
+	}
+
+	time::Samples AudioEngine::recordFrom() const
+	{
+		const TransportSettings& settings = m_transport.settings();
+		switch (settings.recordStart)
+		{
+		case RecordStart::LeftLocator:
+			return settings.punchIn ? settings.punchInPoint() : settings.left;
+		case RecordStart::Selection:
+			if (m_selectionStart < 0)
+				throw CommandError("recordStart selection needs a selection");
+			return m_selectionStart;
+		case RecordStart::Cursor:
+			break;
+		}
+		if (settings.startMode == StartMode::Selection && m_selectionStart < 0)
+			throw CommandError("startMode selection needs a selection");
+		return -1;
 	}
 
 	void AudioEngine::restartCountIn()
@@ -5320,18 +5341,29 @@ namespace gnubase::engine
 	{
 		if (on && m_transport.countingIn())
 			return; // already on its way
-		if (on && !m_transport.playing() && m_transport.settings().startMode == StartMode::Selection &&
-			m_selectionStart < 0)
-			throw CommandError("startMode selection needs a selection");
+		time::Samples from = -1;
+		if (on && !m_transport.playing())
+		{
+			from = recordFrom();
+		}
+		else if (on && m_transport.recording() && m_transport.settings().recordMode == RecordMode::ReRecord)
+		{
+			// From the exact same position, with the pre-roll and the count-in (reference manual p. 339). A recording
+			// that the audio thread hasn't started yet starts where a new one does.
+			from = m_transport.recordedFrom();
+			if (from < 0)
+				from = recordFrom();
+			sent(m_transport.stop(true));
+		}
 		graph::CountIn countIn;
 		if (on && !m_transport.playing())
 		{
-			countIn = cueCountIn();
+			countIn = cueCountIn(from);
 			// Playback that starts at once waits for the samplers' samples, as with play; a count-in doesn't (#1200).
 			if (m_device && countIn.length == 0)
 				waitForSamples(g_startWait);
 		}
-		sent(m_transport.record(on, countIn));
+		sent(m_transport.record(on, countIn, from));
 	}
 
 	void AudioEngine::setTransportSettings(const TransportSettings& settings)
@@ -5381,6 +5413,8 @@ namespace gnubase::engine
 			{"audioRecordMode", g_audioRecordModes.at(static_cast<size_t>(settings.audioRecordMode))},
 			{"midiRecordMode", g_midiRecordModes.at(static_cast<size_t>(settings.midiRecordMode))},
 			{"midiCycleRecordMode", g_midiCycleRecordModes.at(static_cast<size_t>(settings.midiCycleRecordMode))},
+			{"recordMode", g_recordModes.at(static_cast<size_t>(settings.recordMode))},
+			{"recordStart", g_recordStarts.at(static_cast<size_t>(settings.recordStart))},
 			{"lockRecord", settings.lockRecord}, {"recordWaiting", m_transport.recordWaits()},
 			{"laps", m_transport.laps()}, // after the position: at least as new (a braced list runs in order)
 			{"locates", m_transport.locates()},
@@ -5833,6 +5867,22 @@ namespace gnubase::engine
 				"midiCycleRecordMode must be mix, overwrite, keepLast, stacked or mixStacked");
 			settings.midiCycleRecordMode = static_cast<MidiCycleRecordMode>(index);
 		}
+		if (const auto mode = parameters.find("recordMode"); mode != parameters.end())
+		{
+			const auto index = static_cast<size_t>(
+				std::find(g_recordModes.begin(), g_recordModes.end(), mode->get<std::string>()) -
+				g_recordModes.begin());
+			require(index < g_recordModes.size(), "recordMode must be punchInOut or reRecord");
+			settings.recordMode = static_cast<RecordMode>(index);
+		}
+		if (const auto start = parameters.find("recordStart"); start != parameters.end())
+		{
+			const auto index = static_cast<size_t>(
+				std::find(g_recordStarts.begin(), g_recordStarts.end(), start->get<std::string>()) -
+				g_recordStarts.begin());
+			require(index < g_recordStarts.size(), "recordStart must be cursor, leftLocator or selection");
+			settings.recordStart = static_cast<RecordStart>(index);
+		}
 		setTransportSettings(settings);
 	}
 
@@ -6008,7 +6058,10 @@ namespace gnubase::engine
 			});
 		command("transport.record",
 			"Starts recording (record true, the default): playback starts as with transport.play if it stood, and "
-			"recording where playback would start without the pre-roll; or recording punches in where it plays. With "
+			"recording where playback would start without the pre-roll, or where recordStart (transport.set) says; or "
+			"recording punches in where it plays. While a recording runs it does nothing, or with recordMode reRecord "
+			"throws that recording away and starts it again from where it started, with the pre-roll and the count-in; "
+			"its files stay in the pool (recording.discarded). With "
 			"punchIn before the punch in position, recording starts at the punch in position instead. From stop, with "
 			"the metronome's count-in on (metronome.set countIn), the metronome counts in first and playback starts at "
 			"the exact sample where the count-in ends; transport.stop ends a count-in. record false punches out "
@@ -6021,7 +6074,7 @@ namespace gnubase::engine
 			[this, unlocked](const Json& parameters)
 			{
 				const bool on = parameters.value("record", true);
-				if (!on)
+				if (!on || m_transport.settings().recordMode == RecordMode::ReRecord)
 					unlocked(parameters, true);
 				record(on);
 			});
@@ -6030,7 +6083,8 @@ namespace gnubase::engine
 			"With setting, switches that on or off instead: cycle, "
 			"punchIn, punchOut, lockPunchToLocators, preRoll, postRoll, metronome (see transport.set), or record (on "
 			"as transport.record, "
-			"off punches out, or cancels a recording that waits for its own start; with punchIn on, playback still "
+			"off punches out, or with recordMode reRecord starts the recording again as transport.record does, or "
+			"cancels a recording that waits for its own start; with punchIn on, playback still "
 			"punches in at the punch in position). While lockRecord is on, it neither stops nor punches out a "
 			"recording unless it gets confirmed.",
 			R"({"type": "object", "additionalProperties": false, "properties": {"setting": {"type": "string",
@@ -6045,7 +6099,10 @@ namespace gnubase::engine
 					const bool on = m_transport.recording() || m_transport.countingIn() || m_transport.recordWaits();
 					if (on)
 						unlocked(parameters, true);
-					record(!on);
+					// Re-Record: Record starts the recording that runs again.
+					const bool again = m_transport.recording() && !m_transport.countingIn() &&
+						m_transport.settings().recordMode == RecordMode::ReRecord;
+					record(!on || again);
 					return;
 				}
 				if (!setting.empty())
@@ -6114,7 +6171,12 @@ namespace gnubase::engine
 			"recording.add): keepHistory (the default), cycleHistoryReplace or replace. midiRecordMode: what a MIDI "
 			"recording does to the MIDI parts it overlaps (see recording.add): newParts (the default), merge or "
 			"replace. midiCycleRecordMode: what a MIDI cycle recording makes of its laps (see recording.add): mix "
-			"(the default), overwrite, keepLast, stacked or mixStacked. lockRecord: Lock Record, which "
+			"(the default), overwrite, keepLast, stacked or mixStacked. recordMode: what Record does while a recording "
+			"runs: punchInOut (the default) punches out, reRecord starts it again (see transport.record). recordStart: "
+			"where a recording from stop starts, less the pre-roll: cursor (the default: where startMode starts "
+			"playback, the project cursor), leftLocator (the left locator, or the punch in position with punchIn) or "
+			"selection (the selection's start, transport.setSelection; recording is refused without one). "
+			"lockRecord: Lock Record, which "
 			"keeps a recording from stopping or punching out by accident: transport.stop, transport.record and "
 			"transport.toggle stop it or punch out only with confirmed, and recording ignores the automatic punch out; "
 			"it stays on until it is set off. A count-in isn't a recording yet: they end it without confirmed.",
@@ -6131,6 +6193,7 @@ namespace gnubase::engine
 				"metronome": {"type": "boolean"},
 				"audioRecordMode": {"type": "string"}, "midiRecordMode": {"type": "string"},
 				"midiCycleRecordMode": {"type": "string"},
+				"recordMode": {"type": "string"}, "recordStart": {"type": "string"},
 				"lockRecord": {"type": "boolean"}}})",
 			[this](const Json& parameters) { setTransport(parameters); });
 		command("transport.exchangeLocators", "Swaps the left and right locators.", nullptr,

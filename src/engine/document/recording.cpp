@@ -494,6 +494,9 @@ namespace gnubase::engine
 				"chords that each take's notes make replace the chord events over that take, take after take; a MIDI "
 				"or instrument track with chordsOnly only monitored while the chord track recorded: its notes make "
 				"chord events and no part. chordEvents false (midi.insertRetrospective) makes none. "
+				"discarded: Re-Record (transport.set recordMode) threw the recording away: its files only go to the "
+				"pool, as media files and clips without events, MIDI tracks are left out, recording.discarded is "
+				"announced instead of recording.added, and the engine's own call records no undo step. "
 				"One undo step. "
 				"Announces recording.added with the result: the media files, clips and events added and the MIDI "
 				"parts recorded into. project, as project.revision reports it, is the project the recording was made "
@@ -506,7 +509,8 @@ namespace gnubase::engine
 							{"midiMode", {{"type", "string"}, {"enum", g_midiRecordModes}}},
 							{"cycleMode", {{"type", "string"}, {"enum", g_midiCycleRecordModes}}},
 							{"cycle", {{"type", "boolean"}}}, {"snapToBars", {{"type", "boolean"}}},
-							{"chordEvents", {{"type", "boolean"}}}, {"tracks", {{"type", "array"}, {"items", track}}}}},
+							{"chordEvents", {{"type", "boolean"}}}, {"discarded", {{"type", "boolean"}}},
+							{"tracks", {{"type", "array"}, {"items", track}}}}},
 					{"required", {"tracks"}}},
 				{{"type", "object"}, {"properties", {{"media", ids}, {"clips", ids}, {"events", ids}, {"parts", ids}}},
 					{"required", {"media", "clips", "events", "parts"}}},
@@ -523,6 +527,7 @@ namespace gnubase::engine
 		const std::string cycleMode =
 			cycle ? parameters.value("cycleMode", std::string(g_midiCycleRecordModes[0])) : std::string("mix");
 		const bool snap = parameters.value("snapToBars", false);
+		const bool discarded = parameters.value("discarded", false);
 		const Run run = [this, &project, &context](const char* command, const Json& commandParameters)
 		{ return runEdit(command, project, commandParameters, context); };
 
@@ -590,7 +595,7 @@ namespace gnubase::engine
 			{
 				require(!entry.contains("path"),
 					"track " + std::to_string(trackId) + " isn't an audio track: it records MIDI, not a file");
-				if (entry.value("chordsOnly", false))
+				if (entry.value("chordsOnly", false) || discarded)
 					continue; // its notes only make chord events, below
 				for (const Json& part : addMidiRecording(project, run, found->second, entry, midiMode, cycleMode, snap))
 					parts.push_back(part);
@@ -627,6 +632,8 @@ namespace gnubase::engine
 				startDetectHitpointsJob(*this, jobs, clip, false);
 			media.push_back(added.at("id"));
 			clips.push_back(clip);
+			if (discarded)
+				continue;
 			// A cycle recording divides its clip into regions, one per take (reference manual p. 226), named by lap.
 			if (cycle && takeCount[trackId] > 1)
 				for (size_t index = 0; index < takes.size(); ++index)
@@ -702,7 +709,7 @@ namespace gnubase::engine
 		// Recording chord events (#933, reference manual p. 1345): with the chord track record-enabled, the chords
 		// that the notes recorded in each take make replace the chord events over that take, so that the laps of a
 		// cycle recording don't mix and the last lap that recorded notes wins.
-		if (project.chords.recordEnable && parameters.value("chordEvents", true))
+		if (project.chords.recordEnable && parameters.value("chordEvents", true) && !discarded)
 		{
 			struct Lap
 			{
@@ -743,7 +750,15 @@ namespace gnubase::engine
 		if (!changed)
 			context.markUnchanged(); // every track is gone: the project isn't modified (#546)
 		Json result = {{"media", media}, {"clips", clips}, {"events", events}, {"parts", parts}};
-		context.emit("recording.added", result);
+		if (discarded)
+		{
+			context.markUnrecorded(); // undo doesn't bring it back (reference manual p. 340)
+			ProjectChange added;
+			for (const Json& id : media)
+				added.media.push_back({id.get<ObjectId>(), std::nullopt, project.media.at(id.get<ObjectId>())});
+			noteNewFiles(added, context.internal()); // as an undo step would (project.newFiles)
+		}
+		context.emit(discarded ? "recording.discarded" : "recording.added", result);
 		return result;
 	}
 }
