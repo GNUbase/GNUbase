@@ -20,6 +20,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -28,6 +29,10 @@
 #include <thread>
 #include <utility>
 #include <vector>
+
+#ifdef _WIN32
+#include <share.h>
+#endif
 
 using namespace gnubase::engine;
 namespace test = gnubase::test;
@@ -111,6 +116,11 @@ namespace
 			return byId(run(client, "project.get").at("clips"), clip).at("media").get<uint64_t>();
 		}
 
+		fs::path pathOf(uint64_t clip)
+		{
+			return fs::u8path(byId(run(client, "pool.get").at("clips"), clip).at("path").get<std::string>());
+		}
+
 		Json event(const Json& id) { return byId(run(client, "project.get").at("audioEvents"), id); }
 
 		// Loads the saved project again, e.g. after files moved while it was closed.
@@ -120,6 +130,11 @@ namespace
 			run(client, "project.load", {{"path", utf8(file)}});
 		}
 	};
+
+	int64_t framesOf(const fs::path& file)
+	{
+		return AudioFileReader::open(utf8(file))->info().frames;
+	}
 
 	// The WAV files in folder. The peak files that the peak worker writes next to them whenever it gets to them, and
 	// the temporary files it writes them through, don't count.
@@ -2362,4 +2377,646 @@ TEST_CASE("track picture relinking checks its source and destination before appl
 		run(song.client, "history.redo");
 		CHECK(run(song.client, "project.get").at("tracks").at(0).at("picture") == utf8(copy));
 	}
+}
+
+TEST_CASE("clip.set renames the clip's file in the project folder, and undo and redo rename it again", "[integration]")
+{
+	// #2892, reference manual p. 745.
+	SavedProject song;
+	writeFile(song.media / "take_01.wav", 48000);
+	const uint64_t take = song.clip(song.media / "take_01.wav");
+	const Json track = run(song.client, "track.add", {{"type", "audio"}}).at("track").at("id");
+	run(song.client, "audioEvent.add", {{"track", track}, {"clip", take}, {"position", 0}});
+	song.settle();
+	REQUIRE(fs::exists(song.media / "take_01.wav.gbpeaks"));
+	song.save();
+	const size_t undoSteps = steps(song.client);
+
+	run(song.client, "clip.set", {{"clip", take}, {"name", "Lead: Vox"}});
+	const fs::path renamed = song.media / "Lead_ Vox.wav";
+	CHECK(song.pathOf(take) == renamed);
+	CHECK(fs::exists(renamed));
+	CHECK(fs::exists(song.media / "Lead_ Vox.wav.gbpeaks"));
+	CHECK(!fs::exists(song.media / "take_01.wav"));
+	CHECK(!fs::exists(song.media / "take_01.wav.gbpeaks"));
+	CHECK(steps(song.client) == undoSteps + 1);
+	run(song.client, "history.undo");
+	CHECK(song.pathOf(take) == song.media / "take_01.wav");
+	CHECK(fs::exists(song.media / "take_01.wav"));
+	CHECK(!fs::exists(renamed));
+	run(song.client, "history.redo");
+	CHECK(song.pathOf(take) == renamed);
+	CHECK(fs::exists(renamed));
+
+	// The saved project finds it.
+	song.save();
+	song.reopen();
+	const Json clip = byId(run(song.client, "pool.get").at("clips"), take);
+	CHECK(clip.at("missing") == false);
+	CHECK(clip.at("name") == "Lead: Vox");
+	CHECK(song.pathOf(take) == renamed);
+}
+
+TEST_CASE("clip.set gives a renamed file a free name, and its own name in other letters", "[integration]")
+{
+	SavedProject song;
+	writeFile(song.media / "take.wav", 480);
+	writeFile(song.media / "Kick.wav", 240); // not in the project
+	const uint64_t take = song.clip(song.media / "take.wav");
+	song.settle();
+	run(song.client, "clip.set", {{"clip", take}, {"name", "Kick"}});
+	CHECK(song.pathOf(take) == song.media / "Kick-2.wav");
+	CHECK(fs::file_size(song.media / "Kick.wav") < fs::file_size(song.media / "Kick-2.wav"));
+	run(song.client, "clip.set", {{"clip", take}, {"name", "Snare.WAV"}}); // typed with the extension
+	CHECK(song.pathOf(take) == song.media / "Snare.wav");
+	run(song.client, "clip.set", {{"clip", take}, {"name", "snare"}});
+	CHECK(song.pathOf(take) == song.media / "snare.wav");
+	CHECK(filesIn(song.media) == 2);
+	// Moving it into a folder renames nothing.
+	const Json folder = run(song.client, "poolFolder.add").at("folder").at("id");
+	run(song.client, "clip.set", {{"clip", take}, {"folder", folder}});
+	CHECK(song.pathOf(take) == song.media / "snare.wav");
+	run(song.client, "history.undo", {{"steps", 5}});
+	CHECK(song.pathOf(take) == song.media / "take.wav");
+	CHECK(fs::exists(song.media / "take.wav"));
+}
+
+TEST_CASE("clip.set keeps the names of external and shared files", "[integration]")
+{
+	SavedProject song;
+	const auto rename = [&song](uint64_t clip, const std::string& name)
+	{
+		const fs::path before = song.pathOf(clip);
+		run(song.client, "clip.set", {{"clip", clip}, {"name", name}});
+		CHECK(byId(run(song.client, "pool.get").at("clips"), clip).at("name") == name);
+		CHECK(song.pathOf(clip) == before);
+		CHECK(fs::exists(before));
+	};
+	writeFile(song.library / "outside.wav", 480);
+	rename(song.clip(song.library / "outside.wav"), "External");
+
+	writeFile(song.media / "shared.wav", 480);
+	const uint64_t shared = song.clip(song.media / "shared.wav");
+	run(song.client, "clip.add", {{"media", song.mediaOf(shared)}});
+	rename(shared, "Two clips");
+
+	writeFile(song.media / "twice.wav", 480);
+	const uint64_t twice = song.clip(song.media / "twice.wav");
+	song.clip(song.media / "twice.wav"); // another media file of the pool, the same on the disk
+	rename(twice, "Two media files");
+
+	// A project that has no file has no folder.
+	Engine engine;
+	Client client(engine);
+	const Json media = run(client, "media.add", {{"path", utf8(song.library / "outside.wav")}}).at("media").at("id");
+	const Json clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id");
+	run(client, "clip.set", {{"clip", clip}, {"name", "Unsaved"}});
+	CHECK(fs::exists(song.library / "outside.wav"));
+}
+
+TEST_CASE("clip.set refuses a name when the file is missing or can't be renamed", "[integration]")
+{
+	SavedProject song;
+	writeFile(song.media / "take.wav", 480);
+	writeFile(song.media / "gone.wav", 480);
+	const uint64_t take = song.clip(song.media / "take.wav");
+	const uint64_t gone = song.clip(song.media / "gone.wav");
+	song.settle();
+	fs::remove(song.media / "gone.wav");
+	const Json before = run(song.client, "project.get");
+	CHECK_THAT(reject(song.client, "clip.set", {{"clip", gone}, {"name", "Vox"}}), ContainsSubstring("is missing"));
+	// No file system has names this long.
+	CHECK_THAT(reject(song.client, "clip.set", {{"clip", take}, {"name", std::string(400, 'x')}}),
+		ContainsSubstring("can't rename"));
+#ifdef _WIN32
+	{
+		// Open in an application that shares it with no one.
+		std::FILE* locked = _wfsopen((song.media / "take.wav").c_str(), L"rb", _SH_DENYRW);
+		REQUIRE(locked != nullptr);
+		CHECK_THAT(reject(song.client, "clip.set", {{"clip", take}, {"name", "Vox"}}), ContainsSubstring("take.wav"));
+		std::fclose(locked);
+	}
+#endif
+	// A transaction that fails after the rename takes it back.
+	reject(song.client, "history.transaction",
+		{{"description", "Rename"},
+			{"commands",
+				{{{"command", "clip.set"}, {"parameters", {{"clip", take}, {"name", "Vox"}}}},
+					{{"command", "clip.set"}, {"parameters", {{"clip", 9999}, {"name", "Vox"}}}}}}});
+	CHECK(run(song.client, "project.get") == before);
+	CHECK(fs::exists(song.media / "take.wav"));
+	CHECK(filesIn(song.media) == 1);
+}
+
+TEST_CASE("undoing a clip's rename leaves the file its name when another took the old one", "[integration]")
+{
+	SavedProject song;
+	writeFile(song.media / "take.wav", 480);
+	const uint64_t take = song.clip(song.media / "take.wav");
+	song.settle();
+	run(song.client, "clip.set", {{"clip", take}, {"name", "Vox"}});
+	run(song.client, "clip.set", {{"clip", take}, {"name", "Lead"}});
+	writeFile(song.media / "take.wav", 240); // a new recording, for example
+	const uint64_t next = song.clip(song.media / "take.wav");
+	song.settle();
+	run(song.client, "history.undo", {{"steps", 4}});
+	CHECK(byId(run(song.client, "pool.get").at("clips"), take).at("name") == "take");
+	CHECK(song.pathOf(take) == song.media / "Vox.wav");
+	CHECK(fs::exists(song.media / "Vox.wav"));
+	run(song.client, "history.redo", {{"steps", 4}});
+	CHECK(song.pathOf(take) == song.media / "Lead.wav");
+	CHECK(song.pathOf(next) == song.media / "take.wav");
+	CHECK(fs::exists(song.media / "Lead.wav"));
+	CHECK(filesIn(song.media) == 2);
+}
+
+TEST_CASE("closing a project without saving gives renamed files their saved names back", "[integration]")
+{
+	SavedProject song;
+	writeFile(song.media / "a.wav", 480);
+	writeFile(song.media / "b.wav", 960);
+	const uint64_t a = song.clip(song.media / "a.wav");
+	const uint64_t b = song.clip(song.media / "b.wav");
+	song.settle();
+	song.save();
+	// a gets b's name, so b has to get it back first.
+	run(song.client, "clip.set", {{"clip", b}, {"name", "c"}});
+	run(song.client, "clip.set", {{"clip", a}, {"name", "b"}});
+	REQUIRE(song.pathOf(a) == song.media / "b.wav");
+	writeFile(song.media / "new.wav", 240);
+	const uint64_t added = song.clip(song.media / "new.wav");
+	song.settle();
+	run(song.client, "clip.set", {{"clip", added}, {"name", "Take"}});
+	// A file recorded since the save isn't in the saved project: it is a new file under its new name.
+	CHECK(run(song.client, "project.newFiles").at("files") == Json::array({utf8(song.media / "Take.wav")}));
+
+	const Json reverted = run(song.client, "project.revert", {{"deleteNewFiles", true}});
+	CHECK(reverted.at("deleted") == Json::array({utf8(song.media / "Take.wav")}));
+	for (const auto& [clip, name] : {std::pair{a, "a"}, std::pair{b, "b"}})
+	{
+		const Json found = byId(run(song.client, "pool.get").at("clips"), clip);
+		CHECK(found.at("name") == name);
+		CHECK(found.at("missing") == false);
+	}
+	CHECK(byId(run(song.client, "pool.get").at("clips"), b).at("length") == 960);
+	CHECK(filesIn(song.media) == 2);
+}
+
+TEST_CASE("closing without saving gives a file its name back that a new recording took", "[integration]")
+{
+	SavedProject song;
+	writeFile(song.media / "Vocals.wav", 480);
+	const uint64_t vocals = song.clip(song.media / "Vocals.wav");
+	song.settle();
+	song.save();
+	run(song.client, "clip.set", {{"clip", vocals}, {"name", "Good"}});
+	writeFile(song.media / "Vocals.wav", 240);
+	const uint64_t take = song.clip(song.media / "Vocals.wav");
+	song.settle();
+	const std::string created = utf8(song.media / "Vocals.wav");
+	const std::string moved = utf8(song.media / "Vocals-2.wav");
+	CHECK(run(song.client, "project.newFiles").at("files") == Json::array({created}));
+	const auto lengthOf = [&song](uint64_t clip)
+	{
+		const Json found = byId(run(song.client, "pool.get").at("clips"), clip);
+		CHECK(found.at("missing") == false);
+		return framesOf(fs::u8path(found.at("path").get<std::string>()));
+	};
+
+	SECTION("Revert that keeps the new files")
+	{
+		CHECK(run(song.client, "project.revert").at("deleted").empty());
+		CHECK(lengthOf(vocals) == 480);
+		CHECK(framesOf(fs::u8path(moved)) == 240);
+		CHECK(filesIn(song.media) == 2);
+	}
+	SECTION("Revert that deletes them")
+	{
+		const Json reverted =
+			run(song.client, "project.revert", {{"deleteNewFiles", true}, {"files", Json::array({created})}});
+		CHECK(reverted.at("deleted") == Json::array({moved}));
+		CHECK(reverted.at("failed").empty());
+		CHECK(lengthOf(vocals) == 480);
+		CHECK(filesIn(song.media) == 1);
+	}
+	SECTION("another project")
+	{
+		song.reopen();
+		CHECK(song.pathOf(vocals) == song.media / "Vocals.wav");
+		CHECK(lengthOf(vocals) == 480);
+	}
+	SECTION("an auto save, which has the files under their new names")
+	{
+		const Json saved = run(song.client, "project.autoSave").at("file");
+		run(song.client, "project.load", {{"path", saved}});
+		CHECK(song.pathOf(vocals) == song.media / "Good.wav");
+		CHECK(lengthOf(vocals) == 480);
+		CHECK(song.pathOf(take) == song.media / "Vocals.wav");
+		CHECK(lengthOf(take) == 240);
+	}
+}
+
+TEST_CASE("closing without saving gives clips that swapped names their files back", "[integration]")
+{
+	SavedProject song;
+	writeFile(song.media / "a.wav", 480);
+	writeFile(song.media / "b.wav", 960);
+	const uint64_t a = song.clip(song.media / "a.wav");
+	const uint64_t b = song.clip(song.media / "b.wav");
+	song.settle();
+	song.save();
+	for (const auto& [clip, name] : {std::pair{b, "c"}, std::pair{a, "b"}, std::pair{b, "a"}})
+		run(song.client, "clip.set", {{"clip", clip}, {"name", name}});
+	REQUIRE(song.pathOf(a) == song.media / "b.wav");
+	REQUIRE(song.pathOf(b) == song.media / "a.wav");
+	run(song.client, "project.revert");
+	CHECK(song.pathOf(a) == song.media / "a.wav");
+	CHECK(song.pathOf(b) == song.media / "b.wav");
+	CHECK(framesOf(song.media / "a.wav") == 480);
+	CHECK(framesOf(song.media / "b.wav") == 960);
+	CHECK(filesIn(song.media) == 2);
+}
+
+TEST_CASE("closing without saving gives a file renamed to other letters its saved ones back", "[integration]")
+{
+	SavedProject song;
+	writeFile(song.media / "snare.wav", 480);
+	const uint64_t snare = song.clip(song.media / "snare.wav");
+	song.settle();
+	song.save();
+	const auto onDisk = [&song](const std::string& name)
+	{
+		return std::any_of(fs::directory_iterator(song.media), fs::directory_iterator(),
+			[&name](const fs::directory_entry& entry) { return utf8(entry.path().filename()) == name; });
+	};
+	run(song.client, "clip.set", {{"clip", snare}, {"name", "Snare"}});
+	REQUIRE(onDisk("Snare.wav"));
+	run(song.client, "project.revert");
+	CHECK(onDisk("snare.wav"));
+	CHECK(byId(run(song.client, "pool.get").at("clips"), snare).at("missing") == false);
+}
+
+TEST_CASE("a project with renamed files can't close while an export reads them", "[integration]")
+{
+	SavedProject song;
+	run(song.client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	writeFile(song.media / "take.wav", 48000);
+	const uint64_t take = song.clip(song.media / "take.wav");
+	const Json track = run(song.client, "track.add", {{"type", "audio"}}).at("track").at("id");
+	run(song.client, "audioEvent.add", {{"track", track}, {"clip", take}, {"position", 0}});
+	song.settle();
+	song.save();
+	run(song.client, "clip.set", {{"clip", take}, {"name", "Vox"}});
+	const Json before = run(song.client, "project.get");
+	const Json finished = test::whileHeld(song.engine, song.client, "mixdown.export",
+		{{"folder", utf8(song.dir.path() / "export")}, {"name", "mix"}, {"start", 0}, {"end", 48000},
+			{"sampleFormat", "float32"}},
+		[&](uint64_t /*job*/)
+		{
+			const std::string why = "while mixdown.export reads";
+			CHECK_THAT(reject(song.client, "project.revert", Json::object()), ContainsSubstring(why));
+			CHECK_THAT(reject(song.client, "project.load", {{"path", utf8(song.file)}}), ContainsSubstring(why));
+			CHECK_THAT(reject(song.client, "project.new", Json::object()), ContainsSubstring(why));
+			// Nor does a backup open itself, which only leaves itself out.
+			const Json backup = runJob(
+				song.client, "project.backup", {{"folder", utf8(song.dir.path() / "backup")}, {"activate", true}});
+			CHECK(backup.at("activated") == false);
+			CHECK_THAT(backup.at("activationError").get<std::string>(), ContainsSubstring(why));
+			CHECK(run(song.client, "project.get") == before);
+			CHECK(fs::exists(song.media / "Vox.wav"));
+		});
+	REQUIRE(finished.at("state") == "done");
+	const auto reader = AudioFileReader::open(finished.at("result").at("files").at(0).at("path").get<std::string>());
+	std::vector<float> samples(static_cast<size_t>(reader->info().channels) * 48000);
+	reader->read(samples.data(), 48000);
+	CHECK(std::abs(samples.at(samples.size() / 2)) > 0.01F); // not silent
+	run(song.client, "project.revert");
+	CHECK(song.pathOf(take) == song.media / "take.wav");
+	CHECK(fs::exists(song.media / "take.wav"));
+}
+
+TEST_CASE("a project with renamed files can't close while a job writes files", "[integration]")
+{
+	// The job removes its file by name when the project closed before it was done, and that name can be a saved one.
+	SavedProject song;
+	writeFile(song.media / "take.wav", 4800);
+	writeFile(song.media / "other.wav", 9600);
+	writeFile(song.library / "import.wav", 480, 2, 44100.0);
+	const uint64_t take = song.clip(song.media / "take.wav");
+	const uint64_t other = song.clip(song.media / "other.wav");
+	const uint64_t track = run(song.client, "track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	const Json event =
+		run(song.client, "audioEvent.add", {{"track", track}, {"clip", other}, {"position", 0}}).at("event").at("id");
+	const Json gain = {{"type", "gain"}, {"settings", {{"gain", -6}}}};
+	Json process = gain;
+	process["clip"] = take;
+	test::waitForJob(song.client, run(song.client, "clip.addProcess", process).at("job").at("id").get<uint64_t>());
+	REQUIRE(song.pathOf(take) == song.media / "Processed.wav");
+	song.settle();
+	song.save();
+
+	const auto refusedDuring = [&](const std::string& command, const Json& parameters, const std::string& kind)
+	{
+		CAPTURE(kind);
+		run(song.client, "clip.set", {{"clip", take}, {"name", "Vox"}});
+		REQUIRE(song.pathOf(take) == song.media / "Vox.wav");
+		test::HeldJob held(song.engine, kind); // clip.addProcess starts a clip.process job
+		const auto job = run(song.client, command, parameters).at("job").at("id").get<uint64_t>();
+		REQUIRE(held.waitUntilHeld());
+		const std::string why = "while " + kind + " writes files";
+		CHECK_THAT(reject(song.client, "project.revert", Json::object()), ContainsSubstring(why));
+		CHECK_THAT(reject(song.client, "project.load", {{"path", utf8(song.file)}}), ContainsSubstring(why));
+		CHECK_THAT(reject(song.client, "project.new", Json::object()), ContainsSubstring(why));
+		CHECK(song.pathOf(take) == song.media / "Vox.wav");
+		CHECK(fs::exists(song.media / "Vox.wav"));
+		REQUIRE(held.release());
+		const Json finished = test::waitForJob(song.client, job);
+		CHECK(finished.at("state") == "done");
+		song.settle();
+		run(song.client, "project.revert", {{"deleteNewFiles", true}});
+		CHECK(song.pathOf(take) == song.media / "Processed.wav");
+		CHECK(framesOf(song.media / "Processed.wav") == 4800);
+		CHECK(filesIn(song.media) == 3);
+	};
+
+	process["clip"] = other;
+	refusedDuring("clip.addProcess", process, "clip.process"); // its Processed.wav makes way for the saved one
+	refusedDuring("sampleEditor.process",
+		{{"event", event}, {"operation", "insertSilence"}, {"start", 0}, {"end", 480}}, "sampleEditor.process");
+	refusedDuring("audioFile.import",
+		{{"files", {utf8(song.library / "import.wav")}}, {"clipsOnly", true}, {"convert", true}}, "audioFile.import");
+	refusedDuring("media.convert",
+		{{"media", song.mediaOf(other)}, {"path", utf8(song.media / "Converted.wav")}, {"sampleRate", 44100}},
+		"media.convert");
+}
+
+TEST_CASE("a project with renamed files can't close while a recording runs", "[integration]")
+{
+	SavedProject song;
+	run(song.client, "audio.setDevice", {{"blockSize", 64}});
+	writeFile(song.media / "Vocals.wav", 480);
+	const uint64_t vocals = song.clip(song.media / "Vocals.wav");
+	const Json added = run(song.client, "track.add", {{"type", "audio"}, {"name", "Vocals"}});
+	run(song.client, "channel.set", {{"channel", added.at("channel").at("id")}, {"recordEnable", true}});
+	song.settle();
+	song.save();
+	run(song.client, "clip.set", {{"clip", vocals}, {"name", "Good"}});
+	const auto refused = [&song]
+	{
+		CHECK_THAT(reject(song.client, "project.revert", Json::object()), ContainsSubstring("while a recording runs"));
+		CHECK(fs::exists(song.media / "Good.wav"));
+	};
+	const auto waitUntil = [](const auto& done)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+		while (!done() && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		REQUIRE(done());
+	};
+	run(song.client, "transport.record");
+	refused();
+	run(song.client, "audio.render", {{"frames", 4800}});
+	waitUntil([&song] { return !run(song.client, "recording.get").at("tracks").empty(); });
+	REQUIRE(fs::exists(song.media / "Vocals.wav")); // the new take has the saved name
+	// The file stays open until the input still on its way has come in.
+	REQUIRE(run(song.client, "transport.stop").at("recording") == false);
+	refused();
+	run(song.client, "audio.render", {{"frames", 640}});
+	waitUntil([&song] { return run(song.client, "project.get").at("clips").size() == 2; });
+	song.settle();
+	run(song.client, "project.revert");
+	CHECK(song.pathOf(vocals) == song.media / "Vocals.wav");
+	CHECK(framesOf(song.media / "Vocals.wav") == 480);
+	CHECK(framesOf(song.media / "Vocals-2.wav") == 4800);
+}
+
+TEST_CASE(
+	"a backup that opens itself gives the renamed files of the project it replaces their names back", "[integration]")
+{
+	SavedProject song;
+	writeFile(song.media / "take.wav", 480);
+	const uint64_t take = song.clip(song.media / "take.wav");
+	song.settle();
+	song.save();
+	run(song.client, "clip.set", {{"clip", take}, {"name", "Vox"}});
+	const Json backup =
+		runJob(song.client, "project.backup", {{"folder", utf8(song.dir.path() / "backup")}, {"activate", true}});
+	CHECK(backup.at("activationError") == nullptr);
+	CHECK(backup.at("activated") == true);
+	CHECK(fs::exists(song.media / "take.wav"));
+	CHECK(!fs::exists(song.media / "Vox.wav"));
+	CHECK(byId(run(song.client, "pool.get").at("clips"), take).at("missing") == false);
+}
+
+TEST_CASE("pool.trash moves clips into the Trash folder and clip.set takes them out again", "[integration]")
+{
+	// #2890, reference manual pp. 740, 747.
+	SavedProject song;
+	writeFile(song.media / "kick.wav", 480);
+	writeFile(song.media / "snare.wav", 480);
+	const uint64_t kick = song.clip(song.media / "kick.wav");
+	const uint64_t snare = song.clip(song.media / "snare.wav");
+	const auto inTrash = [&song](uint64_t clip)
+	{ return byId(run(song.client, "pool.get").at("clips"), clip).at("trash").get<bool>(); };
+	const Json folder = run(song.client, "poolFolder.add", {{"name", "Drums"}}).at("folder").at("id");
+	run(song.client, "clip.set", {{"clip", kick}, {"folder", folder}});
+	const Json track = run(song.client, "track.add", {{"type", "audio"}}).at("track").at("id");
+	run(song.client, "audioEvent.add", {{"track", track}, {"clip", snare}, {"position", 0}});
+	const Json before = run(song.client, "project.get");
+
+	CHECK_THAT(reject(song.client, "pool.trash", {{"clips", {kick, snare}}}), ContainsSubstring("\"snare\" is used"));
+	CHECK_THAT(reject(song.client, "clip.set", {{"clip", snare}, {"trash", true}}), ContainsSubstring("in use"));
+	CHECK(run(song.client, "project.get") == before);
+	const Json trashed = run(song.client, "pool.trash", {{"clips", {kick, snare}}, {"withEvents", true}});
+	CHECK(trashed.at("clips") == Json::array({kick, snare}));
+	CHECK(trashed.at("media").empty());
+	CHECK(trashed.at("events").size() == 1);
+	CHECK(inTrash(kick));
+	CHECK(inTrash(snare));
+	CHECK(run(song.client, "history.get").at("steps").back().at("action") == "Move to Trash");
+	CHECK(fs::exists(song.media / "kick.wav"));
+	run(song.client, "history.undo");
+	CHECK(run(song.client, "project.get") == before);
+	run(song.client, "history.redo");
+
+	// Remove Unused Media leaves the Trash alone, the project file keeps it, and a clip taken out has its folder.
+	CHECK(run(song.client, "pool.removeUnused").at("clips").empty());
+	song.save();
+	song.reopen();
+	CHECK(inTrash(kick));
+	run(song.client, "clip.set", {{"clip", kick}, {"trash", false}});
+	CHECK(!inTrash(kick));
+	CHECK(byId(run(song.client, "pool.get").at("clips"), kick).at("folder") == folder);
+}
+
+TEST_CASE("media.emptyTrash deletes the files of trashed clips and clears the undo history", "[integration]")
+{
+	SavedProject song;
+	writeFile(song.media / "kick.wav", 480);
+	writeFile(song.media / "snare.wav", 480);
+	writeFile(song.library / "outside.wav", 480);
+	const uint64_t kick = song.clip(song.media / "kick.wav");
+	const uint64_t snare = song.clip(song.media / "snare.wav");
+	const uint64_t outside = song.clip(song.library / "outside.wav");
+	song.settle();
+	REQUIRE(fs::exists(song.media / "kick.wav.gbpeaks"));
+	CHECK(run(song.client, "media.emptyTrash").at("clips").empty());
+	CHECK(steps(song.client) > 0); // nothing to delete keeps the history
+
+	const std::uintmax_t size = fs::file_size(song.media / "kick.wav");
+	run(song.client, "pool.trash", {{"clips", {kick, outside}}});
+	const Json before = run(song.client, "project.get");
+	const Json listed = run(song.client, "media.emptyTrash", {{"dryRun", true}});
+	CHECK(listed.at("clips") == Json::array({kick, outside}));
+	CHECK(listed.at("files") == Json::array({utf8(song.media / "kick.wav")}));
+	CHECK(listed.at("size") == size);
+	CHECK(run(song.client, "project.get") == before);
+	CHECK(fs::exists(song.media / "kick.wav"));
+
+	CHECK(run(song.client, "media.emptyTrash") == listed);
+	CHECK(!fs::exists(song.media / "kick.wav"));
+	CHECK(!fs::exists(song.media / "kick.wav.gbpeaks"));
+	CHECK(fs::exists(song.media / "snare.wav"));
+	CHECK(fs::exists(song.library / "outside.wav")); // only leaves the pool
+	const Json pool = run(song.client, "pool.get");
+	REQUIRE(pool.at("clips").size() == 1);
+	CHECK(pool.at("clips")[0].at("id") == snare);
+	CHECK(pool.at("audioFiles") == 1);
+	CHECK(steps(song.client) == 0);
+	CHECK(run(song.client, "project.revision").at("modified") == true);
+	// It can't be undone, so no transaction has it.
+	CHECK_THAT(reject(song.client, "history.transaction",
+				   {{"description", "Empty"}, {"commands", {{{"command", "media.emptyTrash"}}}}}),
+		ContainsSubstring("can't be part of a transaction"));
+}
+
+TEST_CASE("media.emptyTrash keeps every file that something else uses", "[integration]")
+{
+	SavedProject song;
+	const auto trash = [&song](const std::string& name)
+	{
+		writeFile(song.media / (name + ".wav"), 48000);
+		const uint64_t clip = song.clip(song.media / (name + ".wav"));
+		run(song.client, "pool.trash", {{"clips", {clip}}});
+		return clip;
+	};
+	const auto kept = [&song](const Json& clips)
+	{
+		song.settle();
+		const Json emptied = run(song.client, "media.emptyTrash");
+		CHECK(emptied.at("files").empty());
+		CHECK(emptied.at("kept") == clips);
+		CHECK(filesIn(song.media) == 1);
+	};
+
+	SECTION("another clip")
+	{
+		const uint64_t clip = trash("take");
+		run(song.client, "clip.add", {{"media", song.mediaOf(clip)}});
+		kept(Json::array());
+	}
+	SECTION("another media file of the pool that is the same file")
+	{
+		trash("take");
+		song.clip(song.media / "take.wav");
+		kept(Json::array());
+	}
+	SECTION("an audio event")
+	{
+		const uint64_t clip = trash("take");
+		run(song.client, "pool.insert", {{"clips", {clip}}, {"position", 0}});
+		kept(Json::array({clip}));
+	}
+	SECTION("an event of an inactive track version")
+	{
+		const uint64_t clip = trash("take");
+		const Json track = run(song.client, "pool.insert", {{"clips", {clip}}, {"position", 0}}).at("tracks").at(0);
+		run(song.client, "trackVersion.add", {{"tracks", {track}}});
+		REQUIRE(run(song.client, "project.get").at("audioEvents").empty());
+		kept(Json::array({clip}));
+	}
+	SECTION("a sampler track")
+	{
+		const uint64_t clip = trash("take");
+		run(song.client, "sampler.create", {{"clip", clip}, {"name", "Keys"}});
+		kept(Json::array({clip}));
+	}
+	SECTION("a drum pad")
+	{
+		const uint64_t clip = trash("take");
+		const Json drums = run(song.client, "drum.create", {{"name", "Kit"}}).at("track").at("id");
+		run(song.client, "drum.loadPad", {{"track", drums}, {"pad", 36}, {"clip", clip}});
+		kept(Json::array({clip}));
+	}
+}
+
+TEST_CASE("media.emptyTrash keeps the source file of a processed clip", "[integration]")
+{
+	SavedProject song;
+	writeFile(song.media / "take.wav", 4800);
+	const uint64_t take = song.clip(song.media / "take.wav");
+	const uint64_t processed =
+		run(song.client, "clip.add", {{"media", song.mediaOf(take)}}).at("clip").at("id").get<uint64_t>();
+	const Json job =
+		run(song.client, "clip.addProcess", {{"clip", processed}, {"type", "gain"}, {"settings", {{"gain", -6}}}})
+			.at("job");
+	REQUIRE(test::waitForJob(song.client, job.at("id").get<uint64_t>()).at("state") == "done");
+	REQUIRE(song.mediaOf(processed) != song.mediaOf(take));
+	song.settle();
+	run(song.client, "pool.trash", {{"clips", {take}}});
+	CHECK(run(song.client, "media.emptyTrash").at("files").empty());
+	CHECK(fs::exists(song.media / "take.wav"));
+	// With the processed clip its rendered file goes too, and the source.
+	run(song.client, "pool.trash", {{"clips", {processed}}});
+	song.settle();
+	CHECK(run(song.client, "media.emptyTrash").at("files").size() == 2);
+	CHECK(filesIn(song.media) == 0);
+}
+
+#ifdef _WIN32
+TEST_CASE("media.emptyTrash keeps a clip in the Trash whose file can't be deleted", "[integration]")
+{
+	SavedProject song;
+	writeFile(song.media / "take.wav", 480);
+	const uint64_t take = song.clip(song.media / "take.wav");
+	run(song.client, "pool.trash", {{"clips", {take}}});
+	song.settle();
+	std::FILE* locked = _wfsopen((song.media / "take.wav").c_str(), L"rb", _SH_DENYNO);
+	REQUIRE(locked != nullptr);
+	const Json emptied = run(song.client, "media.emptyTrash");
+	std::fclose(locked);
+	CHECK(emptied.at("failed") == Json::array({utf8(song.media / "take.wav")}));
+	CHECK(emptied.at("clips").empty());
+	CHECK(steps(song.client) > 0);
+	CHECK(run(song.client, "media.emptyTrash").at("clips") == Json::array({take}));
+	CHECK(!fs::exists(song.media / "take.wav"));
+}
+#endif
+
+TEST_CASE("files are neither renamed nor deleted while a backup reads them", "[integration]")
+{
+	SavedProject song;
+	writeFile(song.media / "kick.wav", 480);
+	writeFile(song.media / "snare.wav", 480);
+	const uint64_t kick = song.clip(song.media / "kick.wav");
+	const uint64_t snare = song.clip(song.media / "snare.wav");
+	song.settle();
+	run(song.client, "pool.trash", {{"clips", {snare}}});
+	run(song.client, "clip.set", {{"clip", kick}, {"name", "Low"}});
+	const Json finished =
+		test::whileHeld(song.engine, song.client, "project.backup", {{"folder", utf8(song.dir.path() / "backup")}},
+			[&](uint64_t /*job*/)
+			{
+				CHECK_THAT(reject(song.client, "clip.set", {{"clip", kick}, {"name", "High"}}),
+					ContainsSubstring("while project.backup reads"));
+				CHECK_THAT(reject(song.client, "media.emptyTrash", Json::object()),
+					ContainsSubstring("while project.backup reads"));
+				// Undo doesn't fail: the clip gets its name back, and the file keeps the one it has.
+				run(song.client, "history.undo");
+				CHECK(byId(run(song.client, "pool.get").at("clips"), kick).at("name") == "kick");
+				CHECK(song.pathOf(kick) == song.media / "Low.wav");
+			});
+	REQUIRE(finished.at("state") == "done");
+	CHECK(finished.at("result").at("missing").empty());
+	CHECK(filesIn(song.media) == 2);
 }

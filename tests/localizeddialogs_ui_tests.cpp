@@ -567,6 +567,19 @@ TEST_CASE("the project file and pool dialogs have no untranslated text in pseudo
 	click(app, app.main().id(), row + " span.used");
 	app.ui().key(std::nullopt, "Delete");
 	auditAndCancel(app, "remove-clips");
+	app.call("pool.trash", {{"clips", {clip}}, {"withEvents", true}});
+	run(app, "pool.emptyTrash");
+	auditAndCancel(app, "empty-trash");
+
+	// What a project whose GNUbase data is damaged lost.
+	const fs::path damaged = dir.path() / "Damaged.dawproject";
+	app.call("project.save", {{"path", damaged.u8string()}});
+	std::map<std::string, std::string> entries = test::readZip(damaged.u8string());
+	entries["gnubase.json"] = "{";
+	test::writeZip(damaged.u8string(), entries);
+	app.call("project.load", {{"path", damaged.u8string()}});
+	click(app, audit(app, "load-warnings"), "#load-warnings-dialog button[result=ok]");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "load-warnings"); }));
 }
 
 TEST_CASE("the add track, add bus and add rack instrument dialogs have no untranslated text in pseudo mode", "[ui]")
@@ -2357,10 +2370,11 @@ TEST_CASE("the editor window's menus have no untranslated text in pseudo mode", 
 			const Json found = app.ui().dom(window, "#menu-bar button[menu=file-menu]", 0).at("elements");
 			return !found.empty() && found[0].at("visible") == true;
 		}));
-	for (const char* menu : {"file-menu", "edit-menu", "window-menu"})
+	for (const auto& [menu, submenus] :
+		{std::pair{"file-menu", 0}, std::pair{"edit-menu", 1}, std::pair{"window-menu", 0}}) // Edit > Select
 	{
 		INFO(menu);
-		CHECK(auditMenu(app, menu, window) == 0);
+		CHECK(auditMenu(app, menu, window) == submenus);
 	}
 }
 
