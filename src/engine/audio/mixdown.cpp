@@ -159,11 +159,10 @@ namespace gnubase::engine
 			std::set<ObjectId> activeSlots;
 		};
 
-		// Keep the upstream closure of the selected outputs, including sends, MIDI routes and child busses.
-		// Formats and panners are already compiled, so removing a downstream destination cannot change them. A
-		// channel that isn't heard (another one's solo, a disabled track) plays silence into it: it is left out, and
-		// its plugins aren't made, unless it sends notes into it (a MIDI send, which plays while it is quiet).
-		RenderSnapshot renderSnapshot(const RenderSnapshot& snapshot, const std::vector<ObjectId>& targets)
+		// The upstream closure of the selected outputs, including sends, MIDI routes and child busses. A channel that
+		// isn't heard (another one's solo, a disabled track) plays silence into it: it is left out, and its plugins
+		// aren't made, unless it sends notes into it (a MIDI send, which plays while it is quiet).
+		std::set<ObjectId> upstreamObjects(const RenderSnapshot& snapshot, const std::vector<ObjectId>& targets)
 		{
 			std::set<ObjectId> quiet;
 			for (const RenderChannel& channel : snapshot.channels)
@@ -191,6 +190,14 @@ namespace gnubase::engine
 				for (const auto& [input, through] : inputs[node])
 					pending.emplace_back(static_cast<size_t>(input), through);
 			}
+			return objects;
+		}
+
+		// Keep what upstreamObjects finds. Formats and panners are already compiled, so removing a downstream
+		// destination cannot change them.
+		RenderSnapshot renderSnapshot(const RenderSnapshot& snapshot, const std::vector<ObjectId>& targets)
+		{
+			const std::set<ObjectId> objects = upstreamObjects(snapshot, targets);
 			// Every field as it is, so that one added later isn't left at its default (#1850), but the three lists and
 			// the arranger plan: a render plays the timeline range it is asked for, also in arranger mode (#2948).
 			RenderSnapshot result = snapshot;
@@ -1358,6 +1365,33 @@ namespace gnubase::engine
 			return result;
 		}
 	}
+	void AudioEngine::requireNoExternalEffects(const RenderSnapshot& snapshot, const Json& project,
+		const std::vector<ObjectId>& objects, const std::string& point) const
+	{
+		std::vector<std::pair<const RenderChannel*, const RenderSlot*>> external;
+		for (const RenderChannel& channel : snapshot.channels)
+			for (const RenderSlot& slot : channel.slots)
+				if (m_slots && slot.active && !slot.bypass && externalEffectName(slot.plugin) &&
+					(m_slots->status(slot.id) == "active" || m_slots->status(slot.id) == "loading"))
+					external.emplace_back(&channel, &slot);
+		if (external.empty())
+			return;
+		// One may only be left out where no render would hold it. For each object that is one on another path, or one
+		// on the rendered channel itself after the point.
+		for (const ObjectId object : objects)
+		{
+			const std::set<ObjectId> upstream = upstreamObjects(snapshot, {object});
+			for (const auto& [channel, slot] : external)
+			{
+				const bool afterPoint =
+					channel->id == object && point != "output" && (point == "source" || !slot->preFader);
+				require(upstream.count(channel->id) == 0 || afterPoint,
+					slotName(project, slot->id) +
+						" is an external effect, which can't be rendered yet: bypass it, or record what it returns");
+			}
+		}
+	}
+
 	Jobs::Work AudioEngine::mixdownWork(
 		const Json& parameters, const Json& project, bool compileProject, std::shared_ptr<MixdownFiles> batch)
 	{
@@ -1394,7 +1428,8 @@ namespace gnubase::engine
 		require(!objects.empty(), "there is no main mix; give channels");
 		const std::set<ObjectId> unique(objects.begin(), objects.end());
 		require(unique.size() == objects.size(), "channels names a channel twice");
-		const bool fromPoint = request.value("point", std::string("output")) != "output";
+		const std::string point = request.value("point", std::string("output"));
+		const bool fromPoint = point != "output";
 		for (const auto object : objects)
 		{
 			const std::optional<std::string> name = nameOf(project, object);
@@ -1406,8 +1441,7 @@ namespace gnubase::engine
 					std::any_of(snapshot.channels.begin(), snapshot.channels.end(),
 						[object](const RenderChannel& channel) { return channel.id == object; }),
 				name.value_or("") + " is a bus: only channels render from a point");
-			const auto& layout =
-				speakers(mixdownFormat(snapshot, object, request.value("point", std::string("output"))));
+			const auto& layout = speakers(mixdownFormat(snapshot, object, point));
 			require(format.channelMode != "leftRight" ||
 					(layout.size() >= 2 && layout[0] == Speaker::L && layout[1] == Speaker::R),
 				name.value_or("") + " has no left and right speakers");
@@ -1474,10 +1508,11 @@ namespace gnubase::engine
 					m_slots->status(channel.instrumentSlot->id) == "loading"))
 				prepared->activeSlots.insert(channel.instrumentSlot->id);
 			for (const auto& slot : channel.slots)
-				if (m_slots && slot.active &&
+				if (m_slots && slot.active && !externalEffectName(slot.plugin) &&
 					(m_slots->status(slot.id) == "active" || m_slots->status(slot.id) == "loading"))
 					prepared->activeSlots.insert(slot.id);
 		}
+		requireNoExternalEffects(prepared->snapshot, project, objects, point);
 		SampleLoader* samples = &m_sampleLoader;
 		const auto lease = std::make_shared<SampleLoader::Lease>(*samples, std::move(paths));
 		const auto sampleWait = m_offlineSampleWait.load();

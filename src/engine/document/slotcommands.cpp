@@ -2,6 +2,7 @@
 // Plugin slots (#282): plugin.insert, plugin.remove, plugin.move and plugin.set change the plugins in a channel's
 // slots, each as one undo step that changes nothing if it fails (ProjectModel::add); plugin.list and plugin.get read
 // them. The engine makes and runs the plugins from the render snapshot.
+#include "engine/audio/externaleffects.h"
 #include "engine/document/channelsettings.h"
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
@@ -167,14 +168,18 @@ namespace gnubase::engine
 			const Json& parameters = context.parameters();
 			Channel& channel = audioChannel(project, parameters.at("channel").get<ObjectId>());
 			const auto plugin = parameters.at("plugin").get<std::string>();
-			const KnownPlugin known = knownPlugin(plugin, manager);
+			const std::optional<std::string> external = externalEffectName(plugin);
+			if (external)
+				require(engine.setting("audio.externalEffects").contains(*external),
+					"there is no external effect " + *external);
+			const KnownPlugin known = external ? KnownPlugin{*external, "effect", false} : knownPlugin(plugin, manager);
 			require(known.kind != "instrument", plugin + " is an instrument, not an effect");
 			require(known.kind == "effect", plugin + " is not an effect");
-			if (!known.builtin)
+			if (!known.builtin && !external)
 				require(!hosts.deactivated(), "third-party plugins are deactivated: GNUbase started in safe mode");
 			// The selectors only offer plugins that are neither hidden nor outside their kind's active collection.
 			require(!manager.hidden(plugin), plugin + " is hidden");
-			require(manager.inActiveCollection(plugin), plugin + " is not in the active collection");
+			require(external || manager.inActiveCollection(plugin), plugin + " is not in the active collection");
 			requireRoom(channel);
 			const auto index = parameters.value("index", static_cast<int64_t>(channel.slots.size()));
 			requireIndex(index, channel.slots.size());
@@ -848,7 +853,8 @@ namespace gnubase::engine
 				"audio passes through the slots from top to bottom, those before the channel's preFaderSlots divider "
 				"before the fader and the others after it. plugin is a built-in effect, "
 				"\"builtin:<id>\" with an id from processor.list that isn't an instrument, or an effect of another "
-				"format the plugin scan knows (\"<format>:<id>\", see plugins.get). The plugin must be one the "
+				"format the plugin scan knows (\"<format>:<id>\", see plugins.get), or an external effect "
+				"(\"external:<name>\", see externalEffect.add). A plugin must be one the "
 				"selectors offer: not hidden (plugins.setHidden) and in its kind's active collection "
 				"(plugins.collectionActivate); in the safe mode third-party plugins are refused. The plugin starts "
 				"with its parameters at their defaults, active and not "

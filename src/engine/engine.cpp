@@ -241,7 +241,7 @@ namespace gnubase::engine
 		// The project's previews (reference manual pp. 132-133): rendered offline through the audio engine, and played
 		// from the hub without opening the project.
 		m_project->setPreviewRenderer([this](double seconds, std::optional<time::Samples> start)
-			{ return m_audio->renderPreview(seconds, start); });
+			{ return m_audio->renderPreview(seconds, start, toJson(m_project->project())); });
 		m_project->setPreviewPlayback(
 			{[this](std::vector<float> samples, int channels, double sampleRate, std::string file)
 				{ m_audio->playPreview(std::move(samples), channels, sampleRate, std::move(file)); },

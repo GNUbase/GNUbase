@@ -357,8 +357,9 @@ instrument keeps its program and MIDI controllers.
 ## Not yet
 
 Automating destination switches on output busses (p. 493), bulk direct routing of output busses (their destinations
-are hardware ports), live automated send-control readback and control-release punch-out. External devices (#1867) and
-Control Room (#191) are outside the first release and belong to milestone M19.
+are hardware ports), live automated send-control readback and control-release punch-out. External
+instruments (#1867; for external effects see `external-hardware.md`) and Control Room (#191) are outside the first
+release and belong to milestone M19.
 
 ## Checks
 
