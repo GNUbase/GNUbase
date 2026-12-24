@@ -113,6 +113,7 @@ namespace gnubase::midi
 			AlsaSeqOutput& operator=(const AlsaSeqOutput&) = delete;
 
 			void send(const audio::MidiMessage& message, HostTime time) override;
+			void flush(HostTime until) override;
 
 		private:
 			AlsaSeqBackend& m_backend;
@@ -250,6 +251,22 @@ namespace gnubase::midi
 					snd_seq_ev_schedule_real(&event, m_queue, 1, &delay); // relative to the queue's now
 				}
 				snd_seq_event_output_direct(m_seq, &event);
+			}
+
+			// Waits until the queue has delivered the client's events, whose cells in its output pool are free then.
+			// snd_seq_sync_output_queue() does the same, but without a limit.
+			void flush(HostTime until)
+			{
+				snd_seq_client_pool_t* pool = nullptr;
+				snd_seq_client_pool_alloca(&pool);
+				const auto waiting = [this, pool]
+				{
+					const std::scoped_lock lock(m_mutex);
+					return snd_seq_get_client_pool(m_seq, pool) >= 0 &&
+						snd_seq_client_pool_get_output_free(pool) < snd_seq_client_pool_get_output_pool(pool);
+				};
+				while (waiting() && hostTime() < until)
+					std::this_thread::sleep_for(std::chrono::milliseconds(1));
 			}
 
 		private:
@@ -404,6 +421,11 @@ namespace gnubase::midi
 		void AlsaSeqOutput::send(const audio::MidiMessage& message, HostTime time)
 		{
 			m_backend.send(m_port, message, time);
+		}
+
+		void AlsaSeqOutput::flush(HostTime until)
+		{
+			m_backend.flush(until);
 		}
 	}
 

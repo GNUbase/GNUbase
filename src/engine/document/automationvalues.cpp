@@ -58,8 +58,10 @@ namespace gnubase::engine
 			std::vector<Send> sends;
 			std::map<uint32_t, double> instrument;
 			std::pair<midi::EffectRack, midi::EffectRack> effects; // the MIDI inserts and sends
+			uint8_t routes = 0;                                    // the direct routing switches that are on, as bits
 			if (channel != nullptr)
 			{
+				routes = channel->directRouting.actives;
 				effects = {channel->midiInserts, channel->midiSends};
 				sends.assign(channel->sends.begin(), channel->sends.end());
 				instrument = channel->instrumentParameters;
@@ -97,6 +99,19 @@ namespace gnubase::engine
 				case AutomationTargetType::SendPreFader:
 					if (send != nullptr)
 						send->preFader = value >= 0.5;
+					break;
+				case AutomationTargetType::DirectRoute:
+					// Each lane plays its own switch, with Summing Mode off too; a slot without a destination is off.
+					if (channel != nullptr && target.number >= 1 && target.number <= g_maxDirectRoutes)
+					{
+						const size_t slot = target.number - 1U;
+						const ObjectId destination =
+							slot == 0 ? channel->output : channel->directRouting.destinations[slot - 1];
+						const auto bit = static_cast<uint8_t>(1U << slot);
+						routes = static_cast<uint8_t>(
+							value >= 0.5 && destination != 0 ? routes | bit : routes & static_cast<uint8_t>(~bit));
+						shown["directRouting"] = nullptr;
+					}
 					break;
 				case AutomationTargetType::Strip:
 					// Within its range, as channel.set takes it: a gain comes back from a linear one.
@@ -143,6 +158,8 @@ namespace gnubase::engine
 				for (const Send& send : sends)
 					shown["sends"].push_back(toJson(send));
 			}
+			if (channel != nullptr && shown.contains("directRouting"))
+				shown["directRouting"] = directRoutingJson(*channel, routes);
 			if (shown.contains("instrumentParameters"))
 			{
 				shown["instrumentParameters"] = Json::array();
@@ -247,7 +264,8 @@ namespace gnubase::engine
 				"MIDI track's instrument lanes on the channel of the instrument they play on; and shown, the keys of "
 				"the channel or bus, as project.get has them, whose controls move, with the played values in them "
 				"(pre, "
-				"eq, strip, sends, midiInserts, midiSends and instrumentParameters whole). A target in a gap of its "
+				"eq, strip, sends, directRouting, midiInserts, midiSends and instrumentParameters whole). A target in "
+				"a gap of its "
 				"curve plays its static value "
 				"and isn't listed. The event automation.values announces the list whenever it changes: about 25 times "
 				"a "

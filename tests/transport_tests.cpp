@@ -477,6 +477,86 @@ TEST_CASE("cycle recording with punch in and out records every lap, nothing befo
 	CHECK(transport.advance(blockSize).playing);
 }
 
+TEST_CASE("the transport says whether a recording runs or is still to come (#3019)", "[unit]")
+{
+	constexpr uint32_t blockSize = 100;
+	Transport transport;
+	TransportSettings settings = cycle(1000, 5000);
+	settings.lockPunchToLocators = false;
+	settings.punchInPosition = 2000;
+	settings.punchOutPosition = 3000;
+	settings.punchIn = true;
+	settings.punchOut = true;
+	const auto recordsAt = [&](Samples position)
+	{
+		REQUIRE(transport.set(settings));
+		REQUIRE(transport.locate(position));
+		REQUIRE(transport.play());
+		CHECK(transport.recordsOrWill() == settings.punchIn); // asked for, not applied yet
+		transport.advance(blockSize);
+		const bool result = transport.recordsOrWill();
+		REQUIRE(transport.stop());
+		CHECK(!transport.recordsOrWill());
+		transport.advance(blockSize);
+		CHECK(!transport.recordsOrWill());
+		return result;
+	};
+	CHECK(!transport.recordsOrWill());
+
+	// The cycle comes back to the punch in, also after the punch out; not from the right locator on.
+	CHECK(recordsAt(500));
+	CHECK(recordsAt(2500));
+	CHECK(recordsAt(4000));
+	CHECK(!recordsAt(5000));
+	settings.punchInPosition = 500; // before the cycle
+	CHECK(recordsAt(200));
+	CHECK(!recordsAt(1000));
+	settings.punchInPosition = 6000; // after it
+	CHECK(!recordsAt(1000));
+	CHECK(recordsAt(5500));
+
+	// A cycle that skips the range from its right to its left locator.
+	settings.left = 5000;
+	settings.right = 1000;
+	CHECK(recordsAt(500));
+	settings.punchInPosition = 2000;
+	CHECK(!recordsAt(500));
+	CHECK(recordsAt(1500));
+
+	settings.cycle = false;
+	CHECK(recordsAt(500));
+	CHECK(!recordsAt(2500));
+	settings.punchIn = false;
+	CHECK(!recordsAt(500));
+
+	// Playback that stops before the punch in; one whose punch in is held.
+	settings.punchIn = true;
+	REQUIRE(transport.set(settings));
+	REQUIRE(transport.locate(0));
+	REQUIRE(transport.play(-1, 1500));
+	transport.advance(blockSize);
+	CHECK(!transport.recordsOrWill());
+	REQUIRE(transport.stop());
+	REQUIRE(transport.play());
+	transport.advance(blockSize);
+	CHECK(transport.recordsOrWill());
+	transport.endRecording();
+	CHECK(!transport.recordsOrWill());
+
+	// Recording by hand, and waiting for the punch in.
+	REQUIRE(transport.record(true));
+	CHECK(transport.recordsOrWill());
+	transport.advance(blockSize);
+	CHECK(transport.recordsOrWill());
+	REQUIRE(transport.locate(2200));
+	REQUIRE(transport.record(true));
+	transport.advance(blockSize);
+	CHECK(transport.recordsOrWill());
+	REQUIRE(transport.record(false));
+	transport.advance(blockSize);
+	CHECK(!transport.recordsOrWill());
+}
+
 TEST_CASE("punch points follow the locators while locked and stay apart when unlocked", "[unit]")
 {
 	const uint32_t blockSize = GENERATE(32u, 100u, 257u);

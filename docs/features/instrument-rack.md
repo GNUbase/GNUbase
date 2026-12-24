@@ -74,8 +74,9 @@ from `plugins.get`) has the text, in any case, and the headers with a kept instr
 separators show only without a search. Plug-in Collections and Options lists the instrument collections and activates
 the one chosen (`plugins.collectionActivate`); for the Default collection, Sort By Category and Sort By Vendor group
 its instruments under a header per category or vendor, and choosing the checked one again turns sorting off. Sorting
-is local to each rack window. The selector follows `plugins.changed`, also while it is closed. The tree's Expand and
-Collapse are left out: its folders and groups are flat headers.
+is local to each rack window. The selector follows `plugins.changed`, also while it is closed; while it is open, its
+search field keeps the focus and the text (`ui::fillSearchMenu`, as in the insert rack's effect selector). The tree's
+Expand and Collapse are left out: its folders and groups are flat headers.
 
 ## Adding tracks
 

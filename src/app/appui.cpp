@@ -244,7 +244,7 @@ namespace gnubase::app
 			const char* keys;
 		};
 
-		constexpr std::array<ProjectCommand, 116> g_projectCommands{{
+		constexpr std::array<ProjectCommand, 122> g_projectCommands{{
 			{"zoom.in", "Zooms the project window, or the focused key, drum, audio part or sample editor, in.", "H"},
 			{"zoom.out", "Zooms the project window, or the focused key, drum, audio part or sample editor, out.", "G"},
 			{"zoom.inVertically", "Makes the project window's tracks taller.", "Shift+H"},
@@ -276,6 +276,8 @@ namespace gnubase::app
 			{"edit.unmute", "Unmutes the selected events.", "Shift+U"},
 			{"edit.lock", "Locks the selected events.", "Mod+Shift+L"},
 			{"edit.unlock", "Unlocks the selected events.", "Mod+Shift+U"},
+			{"edit.group", "Groups the selected events, so that they are edited together.", "Mod+G"},
+			{"edit.ungroup", "Dissolves the groups of the selected events.", "Mod+U"},
 			{"edit.splitAtCursor", "Splits the selected events, or all there, at the project cursor.", "Alt+X"},
 			{"edit.splitLoop", "Splits the selected events, or all there, at the locators.", nullptr},
 			{"edit.glue", "Glues the selected events together.", nullptr},
@@ -336,6 +338,10 @@ namespace gnubase::app
 			// Audio parts (docs/features/audio-parts.md).
 			{"audio.eventsToPart", "Puts the selected audio events into an audio part.", nullptr},
 			{"audio.dissolvePart", "Makes the events of the selected audio parts events of their own.", nullptr},
+			{"edit.slipContentLeft",
+				"Moves the content of the selected events left under their borders by a grid step.", nullptr},
+			{"edit.slipContentRight",
+				"Moves the content of the selected events right under their borders by a grid step.", nullptr},
 			{"edit.nudgeLeft", "Moves the selected events, or the selection range without its contents, left.",
 				"Mod+Left"},
 			{"edit.nudgeRight", "Moves the selected events, or the selection range without its contents, right.",
@@ -357,6 +363,8 @@ namespace gnubase::app
 				"Moves the selected events, or what lies in the selection range, onto the selected track and the "
 				"tracks after it.",
 				nullptr},
+			{"edit.toFront", "Brings the selected events in front of those they overlap.", "U"},
+			{"edit.toBack", "Sends the selected events behind those they overlap.", nullptr},
 			{"edit.nudgeContentsLeft", "Moves what lies in the selection range, or else the selected events, left.",
 				nullptr},
 			{"edit.nudgeContentsRight", "Moves what lies in the selection range, or else the selected events, right.",
@@ -3903,7 +3911,7 @@ namespace gnubase::app
 		m_keys.bind({"Mod+E", "editor.openClose", engine::Json::object(), "project"});
 		m_keys.bind({"Return", "editor.openClose", engine::Json::object(), "project"});
 		// The MIDI menu's Open Key Editor (reference manual p. 1189), Open Drum Editor (p. 1221) and Open List Editor
-		// (Mod+G, p. 1243): the selected MIDI parts in the editor window, with that editor.
+		// (p. 1243): the selected MIDI parts in the editor window, with that editor.
 		const auto editsMidi = [this] // whether the editor window shows MIDI parts
 		{
 			const auto view = m_editorViews.find("window");
@@ -4020,7 +4028,6 @@ namespace gnubase::app
 					if (ui::MidiEditor* editor = midiEditorOf(window, zone))
 						editor->activatePart(next);
 				}});
-		m_keys.bind({"Mod+G", "editor.openList", engine::Json::object(), "project"});
 	}
 
 	ui::MidiEditor* AppUi::midiEditorOf(ui::Window& window, Rml::Element* zone)
