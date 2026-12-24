@@ -90,7 +90,9 @@ sample a 24-bit file doesn't hold as silence, or at the range's end.
   live render, before freezing and after unfreezing.
 - **The track's delay** (#2930, [playback.md](playback.md)) is in the files: freeze and render in place render the
   events where it plays them. A frozen track then plays its file without the delay and refuses another one
-  (`channel.set`), and the tracks that render in place adds have none.
+  (`channel.set`), and the tracks that render in place adds have none. A range is where the events play:
+  `sourceEvents: mute` mutes, and cuts, those of each rendered track that its delay plays there. A part whose notes a
+  negative delay holds at the project's start is rendered to the end of those.
 - **A frozen track neither monitors nor records** (p. 220: its controls are locked): its input would play past the
   freeze file, and its takes wouldn't play. Nor do the MIDI tracks that play a frozen instrument track or rack return,
   whose notes the freeze file plays (`lockedByFreeze` in `renderinplace.h`). The track list and the inspector disable

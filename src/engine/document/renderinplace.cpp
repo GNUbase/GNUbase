@@ -89,6 +89,17 @@ namespace gnubase::engine
 					{ return target >= 0 && snapshot.channels.at(static_cast<size_t>(target)).id == instrument; });
 		}
 
+		// Where the MIDI parts that play end, by id. A part whose notes a negative track delay (#2930) holds at the
+		// project's start plays to the end of those, which can lie after its own end once moved (RenderPart::end).
+		std::map<ObjectId, time::Samples> partEnds(const RenderSnapshot& snapshot)
+		{
+			std::map<ObjectId, time::Samples> ends;
+			for (const RenderChannel& channel : snapshot.channels)
+				for (const RenderPart& part : channel.midiParts)
+					ends[part.id] = std::max(ends[part.id], part.end);
+			return ends;
+		}
+
 		// Event and part boundaries, rather than note boundaries, define separate files and adjacent blocks.
 		std::vector<EventRender> eventRenders(
 			const Project& project, const RenderSnapshot& snapshot, const Track& track, const Json& parameters)
@@ -130,6 +141,7 @@ namespace gnubase::engine
 								static_cast<time::Samples>(std::llround(static_cast<double>(event.length) * ratio)));
 					}
 			}
+			const std::map<ObjectId, time::Samples> ends = partEnds(snapshot);
 			const auto parts = [&](const auto& collection)
 			{
 				for (const auto& [id, part] : collection)
@@ -137,8 +149,12 @@ namespace gnubase::engine
 					{
 						auto end = part.position;
 						end.value += part.length;
-						add(id, time::toSamples(part.position, project.tempo, project.sampleRate) + input->second,
-							time::toSamples(end, project.tempo, project.sampleRate) + input->second);
+						const time::Samples from =
+							time::toSamples(part.position, project.tempo, project.sampleRate) + input->second;
+						time::Samples to = time::toSamples(end, project.tempo, project.sampleRate) + input->second;
+						if (const auto played = ends.find(id); from < 0 && played != ends.end())
+							to = std::max(to, played->second);
+						add(id, from, to);
 					}
 			};
 			parts(project.audioParts);
@@ -470,6 +486,9 @@ namespace gnubase::engine
 		// Range Tool Splits Partly Selected Events when the render started: Mute Source Events of a range cuts the
 		// events at its edges (range.set).
 		bool splitSourceEvents = false;
+		// The rendered tracks by their delay when the render started, which says where the events lie that play in the
+		// range, for Mute Source Events of it.
+		std::map<time::Samples, std::vector<ObjectId>> delays;
 		uint64_t job = 0;
 		std::atomic<bool> ready{false};
 	};
@@ -611,6 +630,7 @@ namespace gnubase::engine
 		std::map<ObjectId, time::Samples> delays; // by track
 		for (const auto& channel : snapshot->channels)
 			delays[channel.track] = channel.delay;
+		const std::map<ObjectId, time::Samples> ends = partEnds(*snapshot);
 		for (const auto& [id, part] : project.midiParts)
 			if (ranges.count(part.track) != 0)
 			{
@@ -620,8 +640,10 @@ namespace gnubase::engine
 					delay;
 				auto finish = part.position;
 				finish.value += part.length;
-				const auto end =
+				auto end =
 					time::rebase(finish, time::TimeBase::Linear, project.tempo, project.sampleRate).value + delay;
+				if (const auto played = ends.find(id); start < 0 && played != ends.end())
+					end = std::max(end, played->second);
 				for (const size_t i : ranges.at(part.track))
 					if (start < render.ends[i] && end > render.starts[i])
 					{
@@ -1195,6 +1217,7 @@ namespace gnubase::engine
 				const WithoutSolo unsoloed = withoutSolo(project, m_snapshots.latest());
 				const RenderSnapshot& snapshot = *unsoloed.snapshot;
 				std::vector<std::vector<EventRender>> groups;
+				std::map<time::Samples, std::vector<ObjectId>> delays;
 				for (const ObjectId id : tracks)
 				{
 					const Track& track = renderable(project, id);
@@ -1209,6 +1232,7 @@ namespace gnubase::engine
 						[&track](const RenderChannel& channel) { return channel.id == track.channel; });
 					require(!complete || render == snapshot.channels.end() || !render->muted,
 						track.name + " is muted: unmute it to render its complete signal path");
+					delays[render == snapshot.channels.end() ? 0 : render->delay].push_back(id);
 					require(!complete || signalPath(project, track.channel).bus != 0,
 						track.name + " plays into no output bus: route it to one to render its complete signal path");
 					if (split)
@@ -1233,6 +1257,7 @@ namespace gnubase::engine
 				require(!folder.empty(), "there is no folder to render into: save the project first");
 				auto render = std::make_shared<TrackRender>();
 				render->parameters = parameters;
+				render->delays = std::move(delays);
 				render->splitSourceEvents = !parameters.contains("events") &&
 					parameters.value("sourceEvents", std::string("keep")) == "mute" &&
 					context.call("settings.get", {{"key", "editing.rangeToolSplitsPartlySelectedEvents"}})
@@ -1490,9 +1515,18 @@ namespace gnubase::engine
 				if (parameters.value("sourceEvents", std::string("keep")) == "mute" && parameters.contains("events"))
 					run("event.set", {{"events", parameters.at("events")}, {"mute", true}});
 				else if (parameters.value("sourceEvents", std::string("keep")) == "mute")
-					run("range.set",
-						{{"start", parameters.at("start")}, {"end", parameters.at("end")}, {"tracks", tracks},
-							{"mute", true}, {"whole", !render->splitSourceEvents}});
+					for (const auto& [delay, delayed] : render->delays)
+					{
+						// Where the events lie that play in the range: one from the project's start on has those too
+						// that a negative delay holds there.
+						const auto from = parameters.at("start").get<time::Samples>();
+						const time::Samples start = from == 0 ? 0 : std::max<time::Samples>(from - delay, 0);
+						const time::Samples end = parameters.at("end").get<time::Samples>() - delay;
+						if (end > start)
+							run("range.set",
+								{{"start", start}, {"end", end}, {"tracks", delayed}, {"mute", true},
+									{"whole", !render->splitSourceEvents}});
+					}
 				const std::string sources = parameters.value("sourceTracks", std::string("keep"));
 				if (parameters.value("hideSourceTracks", false) && sources != "remove")
 				{

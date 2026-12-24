@@ -535,9 +535,11 @@ namespace gnubase::engine
 					const time::Ticks end = i + 1 < progression.size()
 						? progression[i + 1].first
 						: start + project.signatures.barStart(bar + 1) - project.signatures.barStart(bar);
+					// With the track's delay (#2930), from the project's start on.
+					const time::Samples delay = std::max(channel.delay, -samplesOf(start));
 					for (const int pitch : progression[i].second.voicing)
-						channel.notes.push_back({samplesOf(start), samplesOf(end), static_cast<uint8_t>(pitch),
-							static_cast<uint16_t>(49151), on});
+						channel.notes.push_back({samplesOf(start) + delay, samplesOf(end) + delay,
+							static_cast<uint8_t>(pitch), static_cast<uint16_t>(49151), on});
 				}
 		}
 	}

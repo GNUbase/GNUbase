@@ -37,7 +37,8 @@ they are.
 - **Loading a preset** (pp. 239-243). `track.loadPreset` `{tracks, name}` gives tracks the preset's sound, in one undo
   step (the reference can't undo it; GNUbase can, as every edit): the pre section, the equalizer, the strip, the fader
   and pan, the inserts (copies of the preset's, which replace the track's own and the automation of their plugins, as
-  Paste Channel Settings does), the MIDI modifiers, inserts, sends, volume, pan, program, bank and device, the MIDI
+  Paste Channel Settings does), the delay ([playback.md](playback.md)), except on a track where a freeze locks it, the
+  MIDI modifiers, inserts, sends, volume, pan, program, bank and device, the MIDI
   channel (`channel.set` `midiChannel`; of a preset that keeps only one of them, that one), the instrument with its
   parameters, a sampler's sample, a drum machine's pads with their names and samples, and for MIDI and instrument tracks
   the color, and the quick control assignments, a plugin target on the track's copy of its insert

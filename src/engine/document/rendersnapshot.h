@@ -202,7 +202,8 @@ namespace gnubase::engine
 	struct RenderPart
 	{
 		time::Samples start = 0;
-		time::Samples end = 0;
+		time::Samples end = 0; // or that of its last note that a track delay holds at the project's start
+		ObjectId id = 0;
 	};
 
 	// A parameter a slot's plugin reported when the engine made it (document.h, PluginParameter), for the lanes the

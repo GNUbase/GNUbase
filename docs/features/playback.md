@@ -85,13 +85,21 @@ The transport, and how audio, MIDI and instrument tracks play. The processing gr
     the snapshot is what it was. The events in the project, automation, live input, monitoring and the metronome don't
     move; plugin delay compensation is separate and comes on top.
   - **At the project's start** nothing plays earlier: audio that would is cut and plays on from there, notes start there
-    with their length, as with a sound slot's Attack Compensation, and of the controllers the last of each kind goes out.
+    with their length and expression, as with a sound slot's Attack Compensation, which adds to the delay, and of the
+    controllers the last of each kind goes out, but every parameter number and data entry (CC 6, 38 and 96 to 101), so
+    that RPN and NRPN sequences keep their meaning.
   - **Starts, locates and cycle jumps** find the events where they play. A note that a negative delay moved before the
     left locator is chased like one that starts there, and notes just after the right locator play before the jump. A
-    note that then ends before the left locator doesn't sound in the cycle.
+    note that then ends before the left locator doesn't sound in the cycle, and with note chasing off
+    (`midi.chaseNotes`) neither does one on the left locator that a negative delay moves before it.
+  - **Recording** on a track with a delay puts takes where they were played, as live input isn't delayed. They then play
+    with the delay as the track's other events do, so not where they were heard while recording.
   - A **layer** of a layered instrument plays with the source's delay and its own
     ([layered-instruments.md](layered-instruments.md)). A **frozen** track's delay is in its freeze file and can't be
-    changed until it is unfrozen, nor that of a MIDI track that plays into a frozen instrument track. Auditioning and
+    changed until it is unfrozen, nor that of a MIDI track that plays into a frozen instrument track through its output.
+    That of a track that plays a frozen one otherwise, a MIDI track through a MIDI send or a layered instrument's source
+    with a frozen layer, can change, as its events can: the freeze file stays as it is until the track is unfrozen, and
+    what else the source plays moves. Track presets have the delay ([track-presets.md](track-presets.md)). Auditioning and
     scrubbing a track ([audition.md](audition.md)) play its events where they are, without the delay. Links between
     channels don't pass the delay on.
 - **Chase** (#105): where playback starts or jumps (a locate, a cycle jump), each sequencer sends what is in effect

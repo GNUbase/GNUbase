@@ -19,6 +19,7 @@
 #include <map>
 #include <memory>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -633,4 +634,203 @@ TEST_CASE("a layer plays with its source's delay and its own, also once split", 
 	CHECK(starts() == expected);
 	CHECK(song.channel(layers[0]).at("delay") == -150.0);
 	CHECK(song.channel(layers[1]).at("delay") == -50.0);
+}
+
+TEST_CASE("a negative delay keeps the parameter numbers and data entries at the project start", "[integration]")
+{
+	Song song;
+	const Added probe = song.add("instrument", {{"instrument", "noteProbe"}});
+	const ObjectId part = song.addPart(probe, 0);
+	Json controllers = Json::array();
+	const auto add = [&controllers](int64_t at, int number, int value)
+	{ controllers.push_back({{"position", ticks(at)}, {"number", number}, {"value", value / 127.0}}); };
+	// Two registered parameters as plain control changes, each closed with the null parameter: the bend range of 12
+	// semitones and the coarse tuning.
+	for (const auto& [parameter, value] : {std::pair{0, 12}, std::pair{2, 70}})
+		for (const auto& [number, data] : {std::pair{101, 0}, std::pair{100, parameter}, std::pair{6, value},
+				 std::pair{38, 0}, std::pair{101, 127}, std::pair{100, 127}})
+			add(0, number, data);
+	run(song.client, "controller.add", {{"part", part}, {"controllers", controllers}});
+	const auto sent = [&]
+	{
+		std::vector<std::pair<int, uint32_t>> result;
+		for (const RenderController& controller : song.rendered(probe).controllers)
+		{
+			CHECK(controller.position == 0);
+			result.emplace_back(controller.number, controller.value);
+		}
+		return result;
+	};
+	const auto written = sent();
+	REQUIRE(written.size() == 12);
+	song.delay(probe, -0.1);
+	CHECK(sent() == written);
+}
+
+TEST_CASE("a note that a delay moves to the project start keeps its expression", "[integration]")
+{
+	Song song;
+	const Added probe = song.add("instrument", {{"instrument", "noteProbe"}});
+	Json points = Json::array();
+	for (const char* type : {"tuning", "pressure", "brightness"})
+		for (const auto& [at, value] : {std::pair{0, 0.25}, std::pair{1200, 0.5}, std::pair{2400, 0.75}})
+			points.push_back({{"type", type}, {"position", ticks(at)}, {"value", value}});
+	run(song.client, "note.add",
+		{{"part", song.addPart(probe, 0)},
+			{"notes",
+				{{{"position", 0}, {"length", ticks(4800)}, {"pitch", 60}, {"velocity", 0.8},
+					{"expressions", points}}}}});
+	const auto expressions = [&]
+	{
+		std::vector<std::tuple<int64_t, int, double>> result;
+		for (const RenderExpression& point : song.rendered(probe).expressions)
+			result.emplace_back(point.position, static_cast<int>(point.type), point.value);
+		return result;
+	};
+	const auto written = expressions();
+	REQUIRE(written.size() == 9); // and no neutral values
+	song.delay(probe, -40.0);     // 1920 samples
+	CHECK(song.rendered(probe).notes.at(0).end == 4800);
+	CHECK(expressions() == written);
+}
+
+TEST_CASE("Attack Compensation and a delay add up before the project start holds a note", "[integration]")
+{
+	const double ms = GENERATE(100.0, 30.0, -20.0);
+	INFO("delay " << ms);
+	Song song;
+	const Added probe = song.add("instrument", {{"instrument", "noteProbe"}});
+	const Json map = run(song.client, "articulationMap.add",
+		{{"name", "Slow"}, {"groups", {"Technique"}},
+			{"articulations", {{{"name", "Arco"}, {"type", "direction"}, {"group", 0}}}},
+			{"slots",
+				{{{"name", "Arco"}, {"attack", 50},
+					{"outputs", {{{"status", "note"}, {"data1", 24}, {"data2", 100}}}}}}}});
+	run(song.client, "track.set", {{"track", probe.track}, {"articulationMap", map.at("map").at("id")}});
+	song.addNote(song.addPart(probe, 0), 0, 4800, 60);
+	song.delay(probe, ms);
+	const int64_t start = std::max<int64_t>(std::llround((ms - 50.0) * g_ms), 0);
+	const std::vector<RenderNote> notes = song.rendered(probe).notes;
+	REQUIRE(notes.size() == 2);
+	CHECK(notes[0].keySwitch);
+	CHECK(notes[0].start == std::max<int64_t>(start - 1, 0));
+	CHECK(notes[1].start == start);
+	CHECK(notes[1].end == start + 4800);
+}
+
+TEST_CASE("render in place mutes the source events that a delay plays in the range", "[integration]")
+{
+	const double ms = GENERATE(10.0, -10.0);
+	const bool split = GENERATE(true, false);
+	INFO("delay " << ms << ", split " << split);
+	const auto delay = static_cast<int64_t>(ms) * g_ms;
+	Song song;
+	run(song.client, "settings.set", {{"key", "editing.rangeToolSplitsPartlySelectedEvents"}, {"value", split}});
+	const Added audio = song.add("audio");
+	const Added undelayed = song.add("audio");
+	if (split)
+	{
+		song.addAudio(audio, 1000, 0, 6000);
+		song.addAudio(undelayed, 1000, 9000, 6000);
+	}
+	else
+	{
+		song.addAudio(audio, 2000 - delay, 0, 2000);    // just the range
+		song.addAudio(audio, 4000 - delay, 5000, 1000); // after it
+		song.addAudio(audio, 1000 - delay, 7000, 1000); // before it
+	}
+	song.delay(audio, ms);
+	const auto mix = [&] { return song.exported("mixdown.export", {{"start", 0}, {"end", 12000}}); };
+	const std::vector<float> live = mix();
+	run(song.client, "track.renderInPlace",
+		{{"tracks", {audio.track, undelayed.track}}, {"start", 2000}, {"end", 4000}, {"tail", 0},
+			{"sourceEvents", "mute"}});
+	CHECK(firstDifference(mix(), live) == -1);
+}
+
+TEST_CASE("render in place of a range from the project start mutes what a delay holds there", "[integration]")
+{
+	Song song;
+	const Added probe = song.add("instrument", {{"instrument", "noteProbe"}});
+	song.addNote(song.addPart(probe, 0), 0, 2400, 60);
+	song.delay(probe, -100.0); // the note's part ends after the range's end moved by it
+	run(song.client, "track.renderInPlace",
+		{{"tracks", {probe.track}}, {"start", 0}, {"end", 4800}, {"tail", 0}, {"sourceEvents", "mute"}});
+	CHECK(song.rendered(probe).notes.empty());
+}
+
+TEST_CASE("render in place renders notes that a delay holds at the project start to their end", "[integration]")
+{
+	const double ms = GENERATE(-50.0, -200.0); // the part of 150 ms then ends at 100 ms, or before the start
+	INFO("delay " << ms);
+	Song song;
+	const Added probe = song.add("instrument", {{"instrument", "noteProbe"}});
+	const Json part =
+		run(song.client, "midiPart.add", {{"track", probe.track}, {"position", 0}, {"length", 7200}}).at("part");
+	const auto id = part.at("id").get<ObjectId>();
+	song.addNote(id, 0, 7200, 60);
+	song.delay(probe, ms);
+	const Json job = gnubase::test::whileHeld(song.engine, song.client, "track.renderInPlace",
+		{{"tracks", {probe.track}}, {"mode", "separateEvents"}, {"tail", 0}, {"sourceTracks", "mute"}},
+		[&](uint64_t /*job*/)
+		{
+			CHECK_THAT(reject(song.client, "event.set", {{"events", {id}}, {"mute", true}}),
+				ContainsSubstring("being rendered"));
+		});
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	const std::vector<float> played = song.play(0, 9600);
+	CHECK(played[0] == 1.0F);
+	CHECK(played[7199] == 1.0F);
+	CHECK(played[7200] == 0.0F);
+
+	// A range that only the held note reaches into: its part is locked meanwhile all the same.
+	run(song.client, "history.undo");
+	const Json ranged = gnubase::test::whileHeld(song.engine, song.client, "track.renderInPlace",
+		{{"tracks", {probe.track}}, {"start", 6000}, {"end", 7000}, {"tail", 0}},
+		[&](uint64_t /*job*/)
+		{
+			CHECK_THAT(reject(song.client, "event.set", {{"events", {id}}, {"mute", true}}),
+				ContainsSubstring("being rendered"));
+		});
+	CHECK(ranged.at("state") == "done");
+}
+
+TEST_CASE("a track preset has the delay, which a frozen track keeps", "[integration]")
+{
+	const gnubase::test::TempDir settings;
+	Engine engine(gnubase::audio::makeBackends(), settings.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice", {{"inputChannels", 0}});
+	run(client, "project.save", {{"path", (settings.path() / "song.dawproject").u8string()}});
+	const auto add = [&client](const char* type)
+	{
+		const Json added = run(client, "track.add", {{"type", type}});
+		return Added{added.at("track").at("id").get<ObjectId>(), added.at("channel").at("id").get<ObjectId>()};
+	};
+	const auto delayOf = [&client](ObjectId track)
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("track") == track)
+				return channel.at("delay").get<double>();
+		return -1.0;
+	};
+	const Added from = add("instrument");
+	run(client, "channel.set", {{"channel", from.channel}, {"instrument", "testSynth"}, {"delay", 12.5}});
+	run(client, "track.savePreset", {{"tracks", {from.track}}, {"name", "Late"}});
+	const Added to = add("instrument");
+	run(client, "track.loadPreset", {{"tracks", {to.track}}, {"name", "Late"}});
+	CHECK(delayOf(to.track) == 12.5);
+	const Json added = run(client, "track.addFromPreset", {{"name", "Late"}}).at("tracks");
+	CHECK(delayOf(added.at(0).get<ObjectId>()) == 12.5);
+
+	run(client, "channel.set", {{"channel", to.channel}, {"delay", 3.0}});
+	const Json part = run(client, "midiPart.add", {{"track", to.track}, {"position", 0}, {"length", 48000}});
+	run(client, "note.add",
+		{{"part", part.at("part").at("id")},
+			{"notes", {{{"position", 0}, {"length", 4800}, {"pitch", 60}, {"velocity", 0.8}}}}});
+	run(client, "track.freeze", {{"tracks", {to.track}}, {"tail", 0}});
+	run(client, "track.loadPreset", {{"tracks", {to.track}}, {"name", "Late"}});
+	CHECK(delayOf(to.track) == 3.0);
 }
