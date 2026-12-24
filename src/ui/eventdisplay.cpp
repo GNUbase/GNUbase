@@ -1022,7 +1022,8 @@ namespace gnubase::ui
 				if (recorded.contains("takes")) // a MIDI or instrument track
 				{
 					const auto map = drumTracks.find(track);
-					showMidiTakes(recorded, lane->second, color, map != drumTracks.end() ? &drumRows[map->second] : nullptr);
+					showMidiTakes(
+						recorded, lane->second, color, map != drumTracks.end() ? &drumRows[map->second] : nullptr);
 					continue;
 				}
 				for (const Json& file : recorded.value("files", Json::array()))

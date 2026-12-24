@@ -3975,7 +3975,8 @@ TEST_CASE("Select Channel/Track on Solo selects the track on a click on Solo onl
 	CHECK(tracks.list.selection() == std::vector<uint64_t>{b});
 }
 
-TEST_CASE("a new instrument track plays its MIDI input at once, and record enable moves with the selection (#2887)", "[ui]")
+TEST_CASE(
+	"a new instrument track plays its MIDI input at once, and record enable moves with the selection (#2887)", "[ui]")
 {
 	auto dummy = std::make_unique<midi::DummyBackend>();
 	dummy->addLoopback("Keys");

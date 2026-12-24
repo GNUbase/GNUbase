@@ -1419,9 +1419,8 @@ namespace gnubase::ui
 		int64_t m_recordingShown = 0; // the project cursor when showProject last drew them
 		// Draws a MIDI or instrument track's takes as parts with their notes and controller events onto its lane; the
 		// one that records, and its held notes, end at the project cursor.
-		void showMidiTakes(
-			const engine::Json& recorded, size_t lane, uint32_t color, const std::vector<int>* drumRows);
-		void growMidiTakes(); // shows them again once the project cursor has moved on
+		void showMidiTakes(const engine::Json& recorded, size_t lane, uint32_t color, const std::vector<int>* drumRows);
+		void growMidiTakes();                // shows them again once the project cursor has moved on
 		std::string m_partMarksRml;          // what m_partMarks holds
 		Rml::Element* m_cuts = nullptr;      // the .cutting-position lines
 		Rml::Element* m_hitpoints = nullptr; // the selected audio events' .hitpoint markers

@@ -451,8 +451,8 @@ namespace gnubase::engine
 		// Audio thread.
 		// The disk thread waits for the end: the last chunk sent was recorded, or punched out with the recording open.
 		std::atomic<bool> m_sending{false}; // the command thread reads it (sending)
-		bool m_midiSending = false; // the same for MIDI
-		int64_t m_discardedAt = -1; // PlayedPositions::discardedAt, once the disk thread was told of it
+		bool m_midiSending = false;         // the same for MIDI
+		int64_t m_discardedAt = -1;         // PlayedPositions::discardedAt, once the disk thread was told of it
 		// Where the recorded MIDI run that was handed over last goes on, or -1 or g_punchedOut after one that wasn't
 		// recorded.
 		time::Samples m_midiNext = -1;

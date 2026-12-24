@@ -251,10 +251,9 @@ namespace gnubase::engine
 	Json MidiTakeBuilder::noteJson(size_t index, time::Samples end, uint16_t releaseVelocity) const
 	{
 		const Sounding& sounding = m_sounding[index];
-		Json note = {{"position", sounding.position},
-			{"length", std::max<time::Samples>(end - sounding.position, 1)}, {"pitch", index % 128},
-			{"velocity", sounding.velocity / g_maxVelocity}, {"releaseVelocity", releaseVelocity / g_maxVelocity},
-			{"channel", index / 128}, {"take", m_take}};
+		Json note = {{"position", sounding.position}, {"length", std::max<time::Samples>(end - sounding.position, 1)},
+			{"pitch", index % 128}, {"velocity", sounding.velocity / g_maxVelocity},
+			{"releaseVelocity", releaseVelocity / g_maxVelocity}, {"channel", index / 128}, {"take", m_take}};
 		if (sounding.attributeType != 0)
 			note["midi2Attribute"] = {{"type", sounding.attributeType}, {"data", sounding.attributeData}};
 		if (!sounding.expressions.empty())

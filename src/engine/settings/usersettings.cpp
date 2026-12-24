@@ -1995,8 +1995,8 @@ namespace gnubase::engine::settings
 					"sets. Switch Presets in the track list recalls one of them.",
 					Json{{"type", "object"}, {"additionalProperties", {{"type", "object"}}}}, Json::object()},
 				{"editing.recordSelectedMidi",
-					"Enable Record on Selected MIDI Track (reference manual p. 1600): whether a MIDI or instrument track "
-					"is record-enabled while it is selected, so that it plays its MIDI input at once "
+					"Enable Record on Selected MIDI Track (reference manual p. 1600): whether a MIDI or instrument "
+					"track is record-enabled while it is selected, so that it plays its MIDI input at once "
 					"(recording.followSelection). On by default.",
 					Json{{"type", "boolean"}}, true, true},
 				{"editing.recordSelectedAudio",

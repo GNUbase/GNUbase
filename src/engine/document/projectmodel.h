@@ -312,14 +312,14 @@ namespace gnubase::engine
 		{
 			m_soloPartsSource = std::move(source);
 		}
-		// Whether the transport records: recording.followSelection waits for the recording's end.
-		void setRecords(std::function<bool()> records) { m_records = std::move(records); }
 		// Runs after every change of the project: an edit, an undo or redo, another project opened. For view state kept
 		// outside the project, such as the editor views (editors.cpp), to announce what the change did to it.
 		void setChangeFollower(std::function<void(CommandContext& context)> follower)
 		{
 			m_changeFollower = std::move(follower);
 		}
+		// Whether the transport records: recording.followSelection waits for the recording's end.
+		void setRecords(std::function<bool()> records) { m_records = std::move(records); }
 		// Sets Project::soloNotes and Project::soloParts from their sources, for the editor views when they change:
 		// Solo Instrument and Solo Editor change what plays, not the project, so it publishes a render snapshot but
 		// leaves the project as saved and auto saved as it was. Only on the command thread.

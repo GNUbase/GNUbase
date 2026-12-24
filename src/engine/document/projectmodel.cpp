@@ -6328,8 +6328,8 @@ namespace gnubase::engine
 			transport.at("recordMode") == "reRecord" &&
 			((command == "transport.record" && parameters.value("record", true)) ||
 				(command == "transport.toggle" && parameters.value("setting", "") == "record"));
-		const bool jumped = (command == "transport.locate" || arrangerJump || again) &&
-			before.at("playing").get<bool>() && !stopped;
+		const bool jumped =
+			(command == "transport.locate" || arrangerJump || again) && before.at("playing").get<bool>() && !stopped;
 		if (!stopped && !jumped)
 			return;
 		// Controller input and the parameter changes a plugin made itself that playback played before the stop or jump

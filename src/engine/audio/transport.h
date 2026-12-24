@@ -312,8 +312,8 @@ namespace gnubase::engine
 		bool m_requestedCountingIn = false;
 		bool m_requestedRecordWaits = false;
 		time::Samples m_requestedFrom = -1; // record's from, for the count-in that runs
-		uint64_t m_locates = 0;      // how many locates were sent
-		uint64_t m_sentRequests = 0; // how many requests were sent
+		uint64_t m_locates = 0;             // how many locates were sent
+		uint64_t m_sentRequests = 0;        // how many requests were sent
 		time::Samples m_playbackStart = 0;
 
 		// Audio thread.
@@ -323,7 +323,7 @@ namespace gnubase::engine
 		bool m_countingIn = false; // before a recording from stop
 		uint64_t m_stoppedRequests = 0;
 		graph::CountIn m_countIn;
-		time::Samples m_countedIn = 0; // samples of the count-in done
+		time::Samples m_countedIn = 0;    // samples of the count-in done
 		time::Samples m_countInFrom = -1; // record's from, for the count-in that runs
 		time::Samples m_position = 0;
 		time::Samples m_start = 0;     // where playback started or was last located to
@@ -359,7 +359,7 @@ namespace gnubase::engine
 		std::atomic<time::Samples> m_countInStart{-1};
 		std::atomic<uint8_t> m_state{0};
 		std::atomic<uint64_t> m_changes{0};
-		std::atomic<uint64_t> m_laps{0}; // laps()
+		std::atomic<uint64_t> m_laps{0};               // laps()
 		std::atomic<time::Samples> m_recordedFrom{-1}; // where recording last started
 		std::atomic<time::Samples> m_selectionStart{
 			-1}; // the project window's selection start, for the selection modes
@@ -428,8 +428,8 @@ namespace gnubase::engine
 		// the one after its input before finds where that one stopped (#2157).
 		using Stops = std::array<PassStop, 16>;
 		const Stops& stops() const noexcept { return m_stops; }
-		// Audio thread: the device frame at which the last recording was thrown away (Transport::stop's discard), or -1:
-		// what played before it isn't recorded any longer.
+		// Audio thread: the device frame at which the last recording was thrown away (Transport::stop's discard), or
+		// -1: what played before it isn't recorded any longer.
 		int64_t discardedAt() const noexcept { return m_discardedAt; }
 
 	private:
@@ -442,6 +442,6 @@ namespace gnubase::engine
 		bool m_playing = false;      // the last block played
 		uint64_t m_discards = 0;     // TransportBlock::discards of the last block
 		int64_t m_discardedAt = -1;
-		int64_t m_end = 0;           // the device frame after the last one added
+		int64_t m_end = 0; // the device frame after the last one added
 	};
 }

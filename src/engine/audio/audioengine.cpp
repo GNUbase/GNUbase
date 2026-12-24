@@ -166,8 +166,8 @@ namespace gnubase::engine
 			"required": ["playing", "recording", "countingIn", "position", "start", "left", "right", "cycle", "startMode",
 				"returnToStart", "punchIn", "punchOut", "lockPunchToLocators", "punchInPosition", "punchOutPosition",
 				"preRoll", "preRollAmount", "postRoll", "postRollAmount", "metronome", "audioRecordMode",
-				"midiRecordMode", "midiCycleRecordMode", "recordMode", "recordStart", "lockRecord", "recordWaiting", "laps", "locates",
-				"arrangerJumps", "arrangerJumpFrom", "arranger"]})");
+				"midiRecordMode", "midiCycleRecordMode", "recordMode", "recordStart", "lockRecord", "recordWaiting",
+				"laps", "locates", "arrangerJumps", "arrangerJumpFrom", "arranger"]})");
 		}
 
 		Json noParameters()
@@ -5869,17 +5869,17 @@ namespace gnubase::engine
 		}
 		if (const auto mode = parameters.find("recordMode"); mode != parameters.end())
 		{
-			const auto index = static_cast<size_t>(
-				std::find(g_recordModes.begin(), g_recordModes.end(), mode->get<std::string>()) -
-				g_recordModes.begin());
+			const auto index =
+				static_cast<size_t>(std::find(g_recordModes.begin(), g_recordModes.end(), mode->get<std::string>()) -
+					g_recordModes.begin());
 			require(index < g_recordModes.size(), "recordMode must be punchInOut or reRecord");
 			settings.recordMode = static_cast<RecordMode>(index);
 		}
 		if (const auto start = parameters.find("recordStart"); start != parameters.end())
 		{
-			const auto index = static_cast<size_t>(
-				std::find(g_recordStarts.begin(), g_recordStarts.end(), start->get<std::string>()) -
-				g_recordStarts.begin());
+			const auto index =
+				static_cast<size_t>(std::find(g_recordStarts.begin(), g_recordStarts.end(), start->get<std::string>()) -
+					g_recordStarts.begin());
 			require(index < g_recordStarts.size(), "recordStart must be cursor, leftLocator or selection");
 			settings.recordStart = static_cast<RecordStart>(index);
 		}

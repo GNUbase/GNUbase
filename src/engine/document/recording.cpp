@@ -523,15 +523,16 @@ namespace gnubase::engine
 	{
 		addControl(engine,
 			{"recording.followSelection", 1,
-				"Tells which tracks are selected, as the project window does whenever its track selection changes. With "
-				"the user settings editing.recordSelectedMidi (on by default, MIDI and instrument tracks) and "
+				"Tells which tracks are selected, as the project window does whenever its track selection changes. "
+				"With the user settings editing.recordSelectedMidi (on by default, MIDI and instrument tracks) and "
 				"editing.recordSelectedAudio (off by default, audio tracks), the tracks of that kind that are newly "
-				"selected are record-enabled, and those that this enabled go off again once they are no longer selected "
-				"(reference manual pp. 336, 1600). A track enabled with its button (channel.set recordEnable) stays "
-				"enabled, and one switched off with it stays off until it is selected anew; frozen tracks are left "
-				"alone. While the transport records or counts in, the tracks stay as they are until the recording ends. "
-				"Record enable that follows the selection is no undo step, isn't saved and doesn't mark the project as "
-				"modified. Returns the tracks enabled this way, and whether the selection waits for a recording's end.",
+				"selected are record-enabled, and those that this enabled go off again once they are no longer "
+				"selected (reference manual pp. 336, 1600). A track enabled with its button (channel.set "
+				"recordEnable) stays enabled, and one switched off with it stays off until it is selected anew; "
+				"frozen tracks are left alone. While the transport records or counts in, the tracks stay as they are "
+				"until the recording ends. Record enable that follows the selection is no undo step, isn't saved and "
+				"doesn't mark the project as modified. Returns the tracks enabled this way, and whether the selection "
+				"waits for a recording's end.",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["tracks"], "properties": {
 					"tracks": {"type": "array", "items": {"type": "integer"}}}})"),
 				Json::parse(R"({"type": "object", "required": ["tracks", "waiting"], "properties": {

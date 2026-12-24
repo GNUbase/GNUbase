@@ -513,7 +513,7 @@ namespace gnubase::engine
 		bool monitor = false;
 		bool recordEnable = false;
 		// Whether the track is record-enabled because it is selected (recording.followSelection,
-		// docs/features/recording.md). Not saved and not compared (operator==), so that no undo step has it.
+		// docs/features/midi-recording.md). Not saved and not compared (operator==), so that no undo step has it.
 		bool recordFollows = false;
 		bool armed() const { return recordEnable || recordFollows; }
 		// MIDI and instrument tracks: where their MIDI input comes from, "all" (all MIDI inputs), "chordPads" (only
