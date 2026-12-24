@@ -503,32 +503,37 @@ TEST_CASE("a frozen track has its delay in the freeze file and can't change it",
 
 TEST_CASE("render in place renders a track's events where its delay plays them", "[integration]")
 {
-	const double ms = GENERATE(10.0, -10.0, -100.0);
-	INFO("delay " << ms);
+	const double ms = GENERATE(10.0, -10.0, -100.0, 1200.0); // the last one beyond the part's end
+	const std::string mode = GENERATE("oneEvent", "separateEvents");
+	INFO("delay " << ms << ", " << mode);
 	Song song;
 	const Added audio = song.add("audio");
 	song.addAudio(audio, 1000, 0, 5000);
 	const Added synth = song.add("instrument", {{"instrument", "testSynth"}});
-	song.addNote(song.addPart(synth, 2400), 0, 6000, 60);
+	song.addNote(song.addPart(synth, 2400), 600, 6000, 60);
 	song.delay(audio, ms);
 	song.delay(synth, ms);
-	const std::vector<float> live = song.exported("mixdown.export", {{"start", 0}, {"end", 12000}});
-	const Json rendered = run(song.client, "track.renderInPlace",
-		{{"tracks", {audio.track, synth.track}}, {"sourceTracks", "mute"}, {"tail", 0}});
-	REQUIRE(rendered.at("tracks").size() == 2);
+	const auto mix = [&] { return song.exported("mixdown.export", {{"start", 0}, {"end", 66000}}); };
+	const std::vector<float> live = mix();
+	const Json tracks = run(song.client, "track.renderInPlace",
+		{{"tracks", {audio.track, synth.track}}, {"mode", mode}, {"sourceTracks", "mute"}, {"tail", 0}})
+							.at("tracks");
+	REQUIRE(tracks.size() == 2);
+	std::map<Json, int64_t> starts; // by track
 	const Json project = run(song.client, "project.get");
-	const Json first = rendered.at("tracks").at(0);
-	int64_t start = -1;
 	for (const Json& event : project.at("audioEvents"))
-		if (event.at("track") == first)
-			start = event.at("position").get<int64_t>();
-	const int64_t played = 1000 + std::llround(ms * g_ms);
-	CHECK(start == std::max<int64_t>(played, 0));
-	const std::vector<float> after = song.exported("mixdown.export", {{"start", 0}, {"end", 6000}});
-	float difference = 0.0F;
-	for (size_t i = 0; i < after.size(); ++i)
-		difference = std::max(difference, std::abs(live[i] - after[i]));
+		starts[event.at("track")] = event.at("position").get<int64_t>();
+	const int64_t delay = std::llround(ms * g_ms);
+	CHECK(starts.at(tracks.at(0)) == std::max<int64_t>(1000 + delay, 0));
+	// The part's start for an event of its own.
+	if (mode == "separateEvents")
+		CHECK(starts.at(tracks.at(1)) == std::max<int64_t>(2400 + delay, 0));
+	const std::vector<float> after = mix();
 	CHECK(peak(after) > 0.01F);
+	float difference = 0.0F;
+	const size_t release = 2 * static_cast<size_t>(std::max<int64_t>(8000 + delay, 1000)); // there is no tail
+	for (size_t i = 0; i < std::min(release, after.size()); ++i)
+		difference = std::max(difference, std::abs(live[i] - after[i]));
 	CHECK(difference < 1e-5F);
 }
 
