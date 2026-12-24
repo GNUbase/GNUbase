@@ -30,6 +30,15 @@ undo step.
   saved, so it makes no undo step, comes back with none and doesn't mark the project as modified; frozen tracks are left
   alone. While the transport records or counts in, the selection waits: the recording keeps the tracks it started with.
   Tests: `tests/midirecording_tests.cpp`, `tests/tracklist_tests.cpp`.
+- **Inputs that go** (#2938). `MidiPorts` keeps, per input, the notes and pedals (CC 64, 66 and 69) held in all MIDI
+  inputs and at the tracks that play the port alone, and the chord pads' remote keys held on it. When the input closes
+  (unplugged, hidden, no longer a remote control's input), an entry behind its last message in the input queue makes
+  the audio thread release them, as the input's own releases would: at instruments and MIDI outputs, in recordings and
+  at the chord pads. The same entry for every input starts the queue when an audio device starts, open inputs too, as
+  what came in while none ran is dropped, releases included. When the input leaves all MIDI inputs (`midi.setPort`
+  `inAllInputs` false), what it holds there ends, not what it holds at a track that plays it alone. A note, pedal or
+  remote key that another input holds too stays until that one releases it. Tests: `tests/mididevice_tests.cpp`, and
+  `tests/midirecording_tests.cpp` with an instrument and a recording.
 - **What records.** A MIDI or instrument track records while the transport records if it is record-enabled and enabled:
   everything its MIDI input plays, injected or from the ports, with a MIDI 2.0 input port's note-on attribute kept for
   the track's articulation map (`recording.add`, [articulation-maps.md](articulation-maps.md)). The tracks are those
