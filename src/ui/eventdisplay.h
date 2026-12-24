@@ -307,6 +307,15 @@ namespace gnubase::ui
 			m_trackSelection = std::move(selection);
 		}
 
+		// The selected automation tracks' lanes, unadded ones too, e.g. the track list's: Paste puts copied automation
+		// points onto the one selected if they fit it. choose selects one, as a right click on its lane does.
+		void useLaneSelection(
+			std::function<std::vector<uint64_t>()> selection, std::function<void(uint64_t lane)> choose)
+		{
+			m_laneSelection = std::move(selection);
+			m_chooseLane = std::move(choose);
+		}
+
 		// Auto-scroll (reference manual pp. 316-317). Suspended when editing: a click in the event display while
 		// playing suspends it until playback stops or auto-scroll is switched on again.
 		void setAutoScroll(bool on);
@@ -520,9 +529,9 @@ namespace gnubase::ui
 		// selection range (edit.cutTime, edit.deleteTime, edit.insertSilence, edit.cropRange, edit.fillRange,
 		// edit.splitRange, the selection sides to the cursor and the top and bottom nudges) need a range, all but the
 		// last three one with a length, edit.fillRange also something copied; edit.cut and
-		// edit.copy a range with a length or, without a range, selected events; edit.paste, edit.pasteTime,
-		// edit.pasteAtOrigin and edit.pasteRelative need something copied, a rangeClipboard.changed since the project
-		// opened. The others always can.
+		// edit.copy a range with a length or, without a range, selected events or automation points; edit.paste,
+		// edit.pasteTime, edit.pasteAtOrigin and edit.pasteRelative need something copied, a rangeClipboard.changed
+		// since the project opened, or edit.paste an automationPoint.copied. The others always can.
 		bool canRun(const std::string& action) const;
 		// MIDI > Functions > Calculate Tempo from MIDI Events (reference manual pp. 1459-1460) of these MIDI parts:
 		// opens its dialog in the context, the window it was chosen in.
@@ -572,6 +581,8 @@ namespace gnubase::ui
 		// pairs). Selecting events deselects them, and the other way round.
 		const std::map<uint64_t, std::set<uint64_t>>& selectedPoints() const { return m_selectedPoints; }
 		void selectPoints(std::map<uint64_t, std::set<uint64_t>> points);
+		// Select All Events (reference manual p. 875): every point of the lanes that show.
+		void selectAllPoints(const std::vector<uint64_t>& lanes);
 		// Whether the lane's automation track edits its trim curve, as volume lanes' do while Trim is on for their
 		// track (reference manual p. 888): the points selected on it are the trim curve's.
 		bool editsTrim(uint64_t lane) const;
@@ -644,6 +655,7 @@ namespace gnubase::ui
 		{
 			Add,    // a click adds a point there; a drag selects the points in a rectangle
 			Move,   // moves the selected points
+			Copy,   // copies them (Alt)
 			Draw,   // the draw tool's freehand curve
 			Line,   // the line tool
 			Erase,  // removes the point under the mouse
@@ -1244,15 +1256,27 @@ namespace gnubase::ui
 		bool automationDown(double x, double y);
 		void automationMove(double x, double y);
 		void automationUp(double x, double y);
+		// Escape ends a drag on an automation track without an edit, once it shows (reference manual p. 878).
+		bool cancelAutomation();
+		// Cut, Copy and Paste of automation points (#2876). canRunOnPoints: whether they can do that now, or nullopt
+		// where the action is the events' and ranges'.
+		bool showsLane(uint64_t lane) const;     // whether an automation track shows the lane
+		engine::Json selectedPointLanes() const; // automationPoint.copy's lanes
+		void pastePoints();
+		std::optional<bool> canRunOnPoints(const std::string& action) const;
+		// Selects the points of automationPoint.paste's result.
+		void selectPasted(const engine::Json& result);
 		std::optional<EditorBox> editorBox() const;
 		// The smart control of the automation event editor at x and y dp, if it shows there.
 		std::optional<EditorControl> editorControlAt(double x, double y) const;
 		// The selected points of the pressed lane as a drag to x and y dp moves them or the editor changes them, by id.
 		std::vector<std::pair<uint64_t, CurvePoint>> transformed(double x, double y) const;
-		// The other points of the lane that moved points replace: those where a continuous selection lands
-		// (reference manual pp. 877-878).
+		// The points of the lane that moved points replace: the others where a continuous selection lands (reference
+		// manual pp. 877-878), or every one where copies land.
 		std::set<uint64_t> covered(
 			const AutomationView& lane, const std::vector<std::pair<uint64_t, CurvePoint>>& moved) const;
+		// Whether moved points of the lane stay at their times.
+		bool keepsTimes(const AutomationView& lane, const std::vector<std::pair<uint64_t, CurvePoint>>& moved) const;
 		// Shows these points on the display lane's curve while dragging.
 		void preview(size_t lane, std::vector<CurvePoint> points);
 		Curve* automationCurve(size_t lane) const; // the display lane's, or null
@@ -1289,8 +1313,10 @@ namespace gnubase::ui
 		// The pressed lane's trim curve as a drag to y dp moves all of it, from the project start on: the lane's
 		// points, after a new one at the start where it has none there (before its first point a trim curve is 0).
 		std::vector<CurvePoint> movedTrim(const AutomationView& lane, double y) const;
-		// Sends the commands as one undo step; read turns on reading the lane first, as tools do on a click.
-		void automationEdit(const std::string& description, const AutomationView& lane, engine::Json commands);
+		// Sends the commands as one undo step; read turns on reading the lane first, as tools do on a click. then
+		// gets the last command's result, except on an unadded lane, which it adds.
+		void automationEdit(const std::string& description, const AutomationView& lane, engine::Json commands,
+			std::function<void(const engine::Json& result)> then = {});
 		// Replaces the lane's points from start to end, seconds, with these (seconds and display values).
 		void replacePoints(const AutomationView& lane, double start, double end, const std::vector<CurvePoint>& points);
 		void showPointSelection();
@@ -1381,6 +1407,9 @@ namespace gnubase::ui
 		std::function<void()> m_layoutListener;
 		// useTrackSelection
 		std::function<std::vector<uint64_t>()> m_trackSelection;
+		// useLaneSelection
+		std::function<std::vector<uint64_t>()> m_laneSelection;
+		std::function<void(uint64_t)> m_chooseLane;
 		// onDropEvent
 		std::function<bool(uint64_t, Rml::Element&)> m_dropEvent;
 		// onDropEventElsewhere
@@ -1597,6 +1626,8 @@ namespace gnubase::ui
 		std::vector<int> m_laneTakes;               // each display lane's track lane, or -1
 		std::set<uint64_t> m_lanesShown;            // the tracks whose lanes show
 		std::map<uint64_t, std::set<uint64_t>> m_selectedPoints;
+		// automationPoint.copied, while automation points are what was copied last, or null: Paste pastes them.
+		engine::Json m_copiedPoints;
 		Rml::Element* m_automationArea = nullptr; // the curves, a .automation-lane each
 		Rml::Element* m_editor = nullptr;         // .automation-editor around the selected points
 		Rml::Element* m_curveEditor = nullptr;    // .volume-curve-editor around the selected curve points (p. 400)

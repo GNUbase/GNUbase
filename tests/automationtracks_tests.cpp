@@ -25,6 +25,7 @@
 #include <chrono>
 #include <cmath>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -2246,4 +2247,305 @@ TEST_CASE("busses stay below the tracks, keep their row's height, and a selectio
 	};
 	dragRange(1.0, 3.0, second);
 	dragRange(3.0, 2.0, f.bus);
+}
+
+namespace
+{
+	// A volume lane with points at -6 dB from 1 s on, one a second, for Cut, Copy and Paste of points (#2876).
+	struct PointClipboard : Automation
+	{
+		explicit PointClipboard(int count = 4)
+		{
+			Json points = Json::array();
+			for (int i = 1; i <= count; ++i)
+				points.push_back({{"position", i * 48000}, {"value", -6.0}});
+			app.call("automationPoint.add", {{"lane", volume}, {"points", points}});
+			settle(volume);
+		}
+
+		void run(const char* command)
+		{
+			app.keys().run(command, Json::object(), app.main(), nullptr);
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		bool canRun(const char* command) { return app.keys().canRun(command, app.main(), nullptr); }
+
+		// The seconds of a lane's points, on any track.
+		std::vector<double> seconds(uint64_t id)
+		{
+			std::vector<double> found;
+			const Json project = app.call("project.get");
+			for (const Json& each : project.at("automation"))
+				if (each.at("id") == id)
+					for (const Json& point : each.at("points"))
+						found.push_back(point.at("position").get<double>() / 48000.0);
+			return found;
+		}
+
+		std::vector<double> seconds() { return seconds(volume.get<uint64_t>()); }
+
+		// Selects the volume lane's points in these places of its curve.
+		void select(const std::vector<size_t>& places)
+		{
+			const Json points = lane(volume).at("points");
+			std::set<uint64_t> ids;
+			for (const size_t i : places)
+				ids.insert(points.at(i).at("id").get<uint64_t>());
+			display.selectPoints({{volume.get<uint64_t>(), ids}});
+		}
+
+		size_t selected() const
+		{
+			size_t count = 0;
+			for (const auto& [id, points] : display.selectedPoints())
+				count += points.size();
+			return count;
+		}
+
+		void cursor(double at)
+		{
+			app.call("transport.locate", {{"position", std::llround(at * 48000.0)}});
+			REQUIRE(app.waitUntil([&] { return std::abs(display.cursor() - at) < 1e-6; }));
+		}
+
+		Json volume = show();
+	};
+}
+
+TEST_CASE(
+	"Cut, Copy and Paste act on the selected automation points, and on ranges when a range was copied last", "[ui]")
+{
+	PointClipboard f;
+	const uint64_t midi = f.app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	f.app.call("midiPart.add", {{"track", midi}, {"position", 0}, {"length", 480}});
+	const auto parts = [&] { return f.app.call("project.get").at("midiParts").size(); };
+	REQUIRE(f.app.waitUntil([&] { return f.display.laneTracks().size() == 3; }));
+	CHECK(!f.canRun("edit.copy"));
+	CHECK(!f.canRun("edit.paste"));
+
+	f.select({0, 1});
+	CHECK(f.canRun("edit.copy"));
+	f.run("edit.copy");
+	REQUIRE(f.app.waitUntil([&] { return f.canRun("edit.paste"); }));
+	f.cursor(6.0);
+	const size_t steps = f.app.call("history.get").at("steps").size();
+	f.run("edit.paste");
+	REQUIRE(f.app.waitUntil([&] { return f.seconds() == std::vector<double>{1, 2, 3, 4, 6, 7}; }));
+	CHECK(f.app.call("history.get").at("steps").size() == steps + 1);
+	// The pasted points are selected, and what was copied last pastes on without a selection too.
+	f.settle(f.volume);
+	REQUIRE(f.app.waitUntil([&] { return f.selected() == 2; }));
+	const Json points = f.lane(f.volume).at("points");
+	CHECK(f.display.selectedPoints().at(f.volume.get<uint64_t>()) ==
+		std::set<uint64_t>{points.at(4).at("id").get<uint64_t>(), points.at(5).at("id").get<uint64_t>()});
+	f.display.selectPoints({});
+	f.cursor(8.0);
+	f.run("edit.paste");
+	REQUIRE(f.app.waitUntil([&] { return f.seconds() == std::vector<double>{1, 2, 3, 4, 6, 7, 8, 9}; }));
+	CHECK(parts() == 1);
+
+	// Cut takes the points out in one undo step.
+	f.settle(f.volume);
+	f.select({6, 7});
+	f.run("edit.cut");
+	REQUIRE(f.app.waitUntil([&] { return f.seconds() == std::vector<double>{1, 2, 3, 4, 6, 7}; }));
+	REQUIRE(f.app.waitUntil([&] { return f.selected() == 0; }));
+
+	// A range copied since is what Paste pastes, with no points selected and also with some.
+	f.display.setRange(ui::RangeSelection{0, 48000, {midi}});
+	f.run("edit.copy");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.display.setRange(std::nullopt);
+	const std::vector<double> before = f.seconds();
+	f.run("edit.paste");
+	REQUIRE(f.app.waitUntil([&] { return parts() == 2; }));
+	f.select({0});
+	f.cursor(12.0);
+	f.run("edit.paste");
+	REQUIRE(f.app.waitUntil([&] { return parts() == 3; }));
+	CHECK(f.seconds() == before);
+
+	// A new project has nothing to paste.
+	f.select({0});
+	f.run("edit.copy");
+	REQUIRE(f.app.waitUntil([&] { return f.canRun("edit.paste"); }));
+	f.app.call("project.new");
+	REQUIRE(f.app.waitUntil([&] { return !f.canRun("edit.paste"); }));
+}
+
+TEST_CASE("Paste puts automation points onto the selected automation track if its parameter takes them", "[ui]")
+{
+	PointClipboard f(2);
+	const uint64_t other = f.app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	f.app.call("track.set", {{"track", other}, {"timeBase", "linear"}});
+	const auto mute = f.app.call("automationLane.add", {{"track", other}, {"target", {{"type", "mute"}}}})
+						  .at("lane")
+						  .at("id")
+						  .get<uint64_t>();
+	f.app.call("automationPoint.add", {{"lane", mute}, {"points", {{{"position", 0}, {"value", 0.0}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.display.project().at("automation").size() == 2; }));
+	f.display.showAutomationTargets(other, {{{"type", "mute"}}, {{"type", "pan"}}}); // pan has no lane
+	const std::string rows = row(other) + " .automation-row";
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, rows).size() == 2; }));
+	REQUIRE(f.app.waitUntil([&] { return f.display.automationTargets(other) != nullptr; }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const auto choose = [&](size_t i)
+	{
+		const Json box = elements(f.app, rows).at(i).at("box");
+		f.clickAt(box.at("x").get<int>() + 10, box.at("y").get<int>() + (box.at("height").get<int>() / 2));
+		REQUIRE(f.app.appUi().trackList()->selectedLanes(true).size() == 1);
+	};
+
+	// Onto the parameter without a lane, which the paste adds in its one undo step.
+	f.select({0, 1});
+	f.run("edit.copy");
+	REQUIRE(f.app.waitUntil([&] { return f.canRun("edit.paste"); }));
+	f.cursor(3.0);
+	choose(1);
+	const size_t steps = f.app.call("history.get").at("steps").size();
+	f.run("edit.paste");
+	const auto lanes = [&] { return f.app.call("automationLane.list", {{"track", other}}).at("lanes"); };
+	REQUIRE(f.app.waitUntil([&] { return lanes().size() == 2; }));
+	CHECK(f.app.call("history.get").at("steps").size() == steps + 1);
+	const Json pan = lanes().at(1);
+	CHECK(pan.at("target").at("type") == "pan");
+	REQUIRE(pan.at("points").size() == 2);
+	CHECK(pan.at("points").at(1).at("position") == 4 * 48000);
+	CHECK(f.seconds() == std::vector<double>{1, 2});
+
+	// The mute's step curve doesn't take a ramp's points: they go back onto their own lane.
+	choose(0);
+	f.run("edit.paste");
+	REQUIRE(f.app.waitUntil([&] { return f.seconds() == std::vector<double>{1, 2, 3, 4}; }));
+	CHECK(f.seconds(mute) == std::vector<double>{0});
+}
+
+TEST_CASE("an Alt-drag copies the selected automation points, and Escape cancels a drag on an automation track", "[ui]")
+{
+	PointClipboard f;
+	const int y = f.y(f.volume, 54.0 / 66.0);
+	const auto at = [](int x, int y) { return ui::Target{"", 0, ui::Point{x, y}}; };
+	const auto dragTo = [&](int x, int to, const std::vector<std::string>& modifiers)
+	{
+		f.app.ui().press(std::nullopt, at(x, y), ui::MouseButton::Left, modifiers);
+		f.app.ui().move(std::nullopt, at(to, y), modifiers);
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto release = [&](int x)
+	{
+		f.app.ui().release(std::nullopt, at(x, y), ui::MouseButton::Left);
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+	const size_t steps = f.app.call("history.get").at("steps").size();
+
+	// Escape puts everything back: the preview goes, the points and the selection stay, and nothing is edited.
+	f.select({0, 1});
+	for (const std::vector<std::string>& modifiers : {std::vector<std::string>{"alt"}, std::vector<std::string>{}})
+	{
+		dragTo(f.x(1.0), f.x(5.0), modifiers);
+		CHECK(f.curve("automation-curve", f.volume).size() == (modifiers.empty() ? 4 : 6));
+		CHECK(f.curve("automation-curve", f.volume).back().position == Approx(6.0).margin(0.05));
+		f.app.ui().key(std::nullopt, "Escape");
+		f.app.shell().step(std::chrono::milliseconds(0));
+		CHECK(f.curve("automation-curve", f.volume).size() == 4);
+		CHECK(f.curve("automation-curve", f.volume).back().position == Approx(4.0));
+		release(f.x(5.0));
+		CHECK(f.seconds() == std::vector<double>{1, 2, 3, 4});
+		CHECK(f.selected() == 2);
+	}
+	CHECK(f.app.call("history.get").at("steps").size() == steps);
+
+	// The copies replace the points where they land, in the preview and in one undo step, and are selected then.
+	dragTo(f.x(2.0), f.x(3.5), {"alt"});
+	CHECK(f.curve("automation-curve", f.volume).size() == 5);
+	release(f.x(3.5));
+	REQUIRE(f.app.waitUntil([&] { return f.seconds().size() == 5; }));
+	const std::vector<double> copied = f.seconds();
+	CHECK(copied[0] == 1.0);
+	CHECK(copied[1] == 2.0);
+	CHECK(copied[2] == Approx(2.5).margin(0.05));
+	CHECK(copied[3] == Approx(3.5).margin(0.05));
+	CHECK(copied[4] == 4.0);
+	CHECK(f.app.call("history.get").at("steps").size() == f.app.call("history.get").at("position").get<size_t>());
+	const Json step = f.app.call("history.get").at("steps").back();
+	CHECK(step.at("action") == "Copy Automation Points");
+	f.settle(f.volume);
+	const Json points = f.lane(f.volume).at("points");
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return f.display.selectedPoints() ==
+				std::map<uint64_t, std::set<uint64_t>>{{f.volume.get<uint64_t>(),
+					{points.at(2).at("id").get<uint64_t>(), points.at(3).at("id").get<uint64_t>()}}};
+		}));
+	CHECK(points.at(3).at("value") == -6.0);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.seconds() == std::vector<double>{1, 2, 3, 4}; }));
+	f.settle(f.volume);
+
+	// From between the points, inside the box around them.
+	f.select({0, 1});
+	dragTo(f.x(1.4), f.x(5.4), {"alt"});
+	release(f.x(5.4));
+	REQUIRE(f.app.waitUntil([&] { return f.seconds().size() == 6; }));
+	CHECK(f.seconds()[4] == Approx(5.0).margin(0.05));
+	f.settle(f.volume);
+
+	// A drag back to where it began copies nothing; the clipboard was left out of all this.
+	const size_t after = f.app.call("history.get").at("steps").size();
+	f.select({0, 1});
+	dragTo(f.x(1.0), f.x(2.5), {"alt"});
+	f.app.ui().move(std::nullopt, at(f.x(1.0), y), {"alt"});
+	release(f.x(1.0));
+	CHECK(f.app.call("history.get").at("steps").size() == after);
+	CHECK(!f.canRun("edit.paste"));
+
+	// Escape while a rectangle selects points takes it and them away.
+	f.display.selectPoints({});
+	f.app.ui().press(std::nullopt, at(f.x(0.5), y - 5), ui::MouseButton::Left);
+	f.app.ui().move(std::nullopt, at(f.x(2.5), y + 8));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.selected() == 2);
+	f.app.ui().key(std::nullopt, "Escape");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.selected() == 0);
+	release(f.x(2.5));
+	CHECK(f.selected() == 0);
+	CHECK(f.app.call("history.get").at("steps").size() == after);
+}
+
+TEST_CASE("Select All Events in an automation track's context menus selects its points", "[ui]")
+{
+	PointClipboard f;
+	const auto rightClick = [&](int x, int y)
+	{
+		f.app.ui().click(std::nullopt, {"", 0, ui::Point{x, y}}, ui::MouseButton::Right, 1, {});
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+	CHECK(!f.canRun("automation.selectAllEvents"));
+
+	// In the event display, on the lane.
+	rightClick(f.x(2.5), f.y(f.volume, 0.3));
+	REQUIRE(hasClass(elements(f.app, "#event-display-menu").at(0), "open"));
+	CHECK(f.app.appUi().trackList()->selectedLanes() == std::vector<uint64_t>{f.volume.get<uint64_t>()});
+	CHECK(f.canRun("automation.selectAllEvents"));
+	f.click("#event-display-menu menuitem[command=\"automation.selectAllEvents\"]");
+	CHECK(f.selected() == 4);
+	CHECK(f.seconds() == std::vector<double>{1, 2, 3, 4}); // the right click added no point
+
+	// In the track list, on the automation track's row.
+	f.display.selectPoints({});
+	const Json box = elements(f.app, ".automation-row").at(0).at("box");
+	rightClick(box.at("x").get<int>() + 10, box.at("y").get<int>() + (box.at("height").get<int>() / 2));
+	REQUIRE(hasClass(elements(f.app, "#track-list-menu").at(0), "open"));
+	f.click("#track-list-menu menuitem[command=\"automation.selectAllEvents\"]");
+	CHECK(f.selected() == 4);
+
+	// Not on an automation track that no longer shows.
+	f.display.selectPoints({});
+	f.click(row(f.track) + " .automation-toggle");
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-row").empty(); }));
+	f.run("automation.selectAllEvents");
+	CHECK(f.selected() == 0);
 }

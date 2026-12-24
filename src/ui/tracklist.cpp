@@ -960,6 +960,8 @@ namespace gnubase::ui
 				if (const std::vector<uint64_t> tracks = selectedRows(); !tracks.empty())
 					m_binding.send("automation.fillGaps", {{"tracks", tracks}, {"currentValue", currentValue}});
 			};
+		// Select All Events (p. 875): every point of the selected automation tracks.
+		m_actions["automation.selectAllEvents"] = [this] { m_display.selectAllPoints(selectedLanes()); };
 		m_actions["automation.deleteInRange"] = [this]
 		{
 			m_binding.send("transport.get", Json::object(),
@@ -1340,6 +1342,13 @@ namespace gnubase::ui
 		readLayout(false);
 		m_display.onLayout([this] { layout(); });
 		m_display.onAddTrack([this] { addTrack(); });
+		m_display.useLaneSelection([this] { return selectedLanes(true); },
+			[this](uint64_t lane)
+			{
+				if (m_selectedLanes.count(lane) == 0) // as a right click on its row
+					m_selectedLanes = {lane};
+				showLaneSelection();
+			});
 		layout();
 	}
 
@@ -1347,6 +1356,7 @@ namespace gnubase::ui
 	{
 		m_display.onLayout({});
 		m_display.onAddTrack({});
+		m_display.useLaneSelection({}, {});
 		if (auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_removeDialog.get()))
 		{
 			// Nothing removes the tracks any more: the dialog goes too.

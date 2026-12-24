@@ -231,6 +231,28 @@ namespace gnubase::ui
 			m_binding.send("history.transaction",
 				{{"description", "Delete Automation Points"}, {"commands", std::move(commands)}});
 		};
+		// Cut, Copy and Paste act on the selected points too (#2876). Of the points and what the range clipboard has,
+		// Paste takes what was copied last.
+		for (const auto& [action, command] :
+			{std::pair{"edit.cut", "automationPoint.cut"}, std::pair{"edit.copy", "automationPoint.copy"}})
+			m_actions[action] = [this, command = std::string(command), events = m_actions.at(action)]
+			{
+				if (m_selectedPoints.empty())
+					events();
+				else if (projectHasFocus())
+					edit(command, {{"lanes", selectedPointLanes()}});
+			};
+		m_actions["edit.paste"] = [this, events = m_actions.at("edit.paste")]
+		{
+			if (m_copiedPoints.is_null())
+				events();
+			else
+				pastePoints();
+		};
+		m_subscriptions.push_back(m_binding.on(
+			"automationPoint.copied", [this](const engine::Event& event) { m_copiedPoints = event.data; }));
+		for (const char* other : {"rangeClipboard.changed", "project.reset"})
+			m_subscriptions.push_back(m_binding.on(other, [this](const engine::Event&) { m_copiedPoints = nullptr; }));
 		// Virgin territory isn't an undo step: the curves show their gaps anew when the settings change. The Last
 		// Touched Parameter setting comes with the same event (reference manual pp. 880, 894, #123).
 		m_subscriptions.push_back(m_binding.on("automation.changed",
@@ -811,6 +833,74 @@ namespace gnubase::ui
 		showAutomationLanes();
 	}
 
+	void EventDisplay::selectAllPoints(const std::vector<uint64_t>& lanes)
+	{
+		std::map<uint64_t, std::set<uint64_t>> points;
+		for (const uint64_t lane : lanes)
+			if (const auto found = m_automation.find(lane); found != m_automation.end() && showsLane(lane))
+				points[lane].insert(found->second.ids.begin(), found->second.ids.end());
+		selectPoints(std::move(points));
+	}
+
+	bool EventDisplay::showsLane(uint64_t lane) const
+	{
+		return std::find(m_laneAutomation.begin(), m_laneAutomation.end(), lane) != m_laneAutomation.end();
+	}
+
+	Json EventDisplay::selectedPointLanes() const
+	{
+		Json lanes = Json::array();
+		for (const auto& [lane, points] : m_selectedPoints)
+			lanes.push_back({{"lane", lane}, {"points", points}, {"trim", editsTrim(lane)}});
+		return lanes;
+	}
+
+	std::optional<bool> EventDisplay::canRunOnPoints(const std::string& action) const
+	{
+		if ((action == "edit.cut" || action == "edit.copy") && !m_selectedPoints.empty())
+			return projectHasFocus();
+		return action == "edit.paste" && !m_copiedPoints.is_null() ? std::optional<bool>(true) : std::nullopt;
+	}
+
+	void EventDisplay::selectPasted(const Json& result)
+	{
+		std::map<uint64_t, std::set<uint64_t>> points;
+		for (const Json& lane : result.at("lanes"))
+			points[lane.at("lane").get<uint64_t>()] = lane.at("points").get<std::set<uint64_t>>();
+		selectPoints(std::move(points));
+	}
+
+	void EventDisplay::pastePoints()
+	{
+		Json parameters = {{"position", m_cursorSample}};
+		// Onto the selected automation track, if its parameter takes the points of the one lane they came from: a
+		// step curve those of a step curve, a ramp curve those of a ramp curve and a volume lane a trim curve's.
+		const std::vector<uint64_t> selected = m_laneSelection ? m_laneSelection() : std::vector<uint64_t>();
+		const auto lane = selected.size() == 1 ? m_automation.find(selected.front()) : m_automation.end();
+		if (lane != m_automation.end() && showsLane(lane->first) && lane->second.info.is_object() &&
+			m_copiedPoints.at("lanes") == 1 &&
+			(m_copiedPoints.at("trim").get<bool>()
+					? isVolume(lane->second.info)
+					: lane->second.info.value("stepped", false) == m_copiedPoints.at("stepped").get<bool>()))
+		{
+			if (unaddedLane(lane->first) == nullptr)
+				parameters["lane"] = lane->first;
+			else // the paste adds it
+				parameters["target"] = {
+					{isBus(lane->second.track) ? "bus" : "track", lane->second.track}, {"target", lane->second.target}};
+		}
+		m_binding.send("automationPoint.paste", std::move(parameters),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired())
+					return;
+				if (result.ok())
+					selectPasted(result.value);
+				else
+					showRefusal(result.error);
+			});
+	}
+
 	const EventDisplay::AutomationView* EventDisplay::automationAt(size_t lane) const
 	{
 		if (lane >= m_laneAutomation.size() || m_laneAutomation[lane] == 0)
@@ -1228,7 +1318,8 @@ namespace gnubase::ui
 			return points;
 		const double height = m_laneTops[m_gestureLane + 1] - m_laneTops[m_gestureLane];
 		auto [dx, dy] = std::make_pair(x - m_pressX, y - m_pressY);
-		if (m_gesture == AutomationGesture::Move)
+		const bool moves = m_gesture == AutomationGesture::Move || m_gesture == AutomationGesture::Copy;
+		if (moves)
 			std::tie(dx, dy) = restricted(dx, dy, has(m_pressed, "ctrl"));
 		const double dv = height > 0.0 ? -dy / height : 0.0;
 		double first = 0.0;
@@ -1249,7 +1340,7 @@ namespace gnubase::ui
 		// turns snapping off (reference manual p. 877).
 		double dt = dx * m_view.scale;
 		const bool snapOff = has(m_pressed, "ctrl") && (has(m_pressed, "alt") || has(m_pressed, "shift"));
-		if (m_gesture == AutomationGesture::Move && !snapOff)
+		if (moves && !snapOff)
 		{
 			const auto pressed = std::find(lane->ids.begin(), lane->ids.end(), m_dragEvent);
 			if (pressed != lane->ids.end() && dx != 0.0)
@@ -1264,7 +1355,7 @@ namespace gnubase::ui
 		for (auto& [id, point] : points)
 		{
 			const double from = point.value;
-			if (m_gesture == AutomationGesture::Move)
+			if (moves)
 			{
 				point.position = std::max(0.0, point.position + dt);
 				point.value += dv;
@@ -1300,37 +1391,48 @@ namespace gnubase::ui
 		const AutomationView& lane, const std::vector<std::pair<uint64_t, CurvePoint>>& moved) const
 	{
 		std::set<uint64_t> result;
-		if (m_gesture != AutomationGesture::Move || moved.empty())
+		const bool copies = m_gesture == AutomationGesture::Copy;
+		if ((!copies && m_gesture != AutomationGesture::Move) || moved.empty())
 			return result;
-		std::map<uint64_t, double> ids; // where each moved point goes
+		std::set<uint64_t> ids;
 		for (const auto& [id, point] : moved)
-			ids[id] = point.position;
+			ids.insert(id);
 		size_t first = lane.ids.size();
 		size_t last = 0;
-		bool shifted = false;
 		for (size_t i = 0; i < lane.ids.size(); ++i)
-			if (const auto found = ids.find(lane.ids[i]); found != ids.end())
+			if (ids.count(lane.ids[i]) != 0)
 			{
 				first = std::min(first, i);
 				last = i;
-				shifted = shifted || std::abs(found->second - lane.points[i].position) > 0.5 / m_time.sampleRate;
 			}
-		// A move that keeps the times (to half a sample, as a snap back gives them) replaces nothing: the other point
-		// of a jump at the selection's edge stays.
-		if (!shifted)
+		// A move that keeps the times replaces nothing: the other point of a jump at the selection's edge stays.
+		if (keepsTimes(lane, moved))
 			return result;
 		// A selection with unselected points in it replaces nothing; that it can't move past other points (reference
 		// manual p. 878) is not done yet.
-		for (size_t i = first; i <= last && i < lane.ids.size(); ++i)
+		for (size_t i = first; !copies && i <= last && i < lane.ids.size(); ++i)
 			if (ids.count(lane.ids[i]) == 0)
 				return result;
 		const auto [low, high] = std::minmax_element(moved.begin(), moved.end(),
 			[](const auto& a, const auto& b) { return a.second.position < b.second.position; });
 		for (size_t i = 0; i < lane.ids.size(); ++i)
-			if ((i < first || i > last) && lane.points[i].position >= low->second.position &&
+			if ((copies || i < first || i > last) && lane.points[i].position >= low->second.position &&
 				lane.points[i].position <= high->second.position)
 				result.insert(lane.ids[i]);
 		return result;
+	}
+
+	bool EventDisplay::keepsTimes(
+		const AutomationView& lane, const std::vector<std::pair<uint64_t, CurvePoint>>& moved) const
+	{
+		// To half a sample, as a snap back gives them.
+		return std::all_of(moved.begin(), moved.end(),
+			[&](const std::pair<uint64_t, CurvePoint>& each)
+			{
+				const auto at = std::find(lane.ids.begin(), lane.ids.end(), each.first) - lane.ids.begin();
+				return std::abs(each.second.position - lane.points[static_cast<size_t>(at)].position) <=
+					0.5 / m_time.sampleRate;
+			});
 	}
 
 	std::vector<CurvePoint> EventDisplay::replaced(
@@ -1389,7 +1491,8 @@ namespace gnubase::ui
 		return points;
 	}
 
-	void EventDisplay::automationEdit(const std::string& description, const AutomationView& lane, Json commands)
+	void EventDisplay::automationEdit(const std::string& description, const AutomationView& lane, Json commands,
+		std::function<void(const Json& result)> then)
 	{
 		if (unaddedLane(lane.id) != nullptr && !commands.empty())
 		{
@@ -1417,7 +1520,12 @@ namespace gnubase::ui
 			commands.insert(commands.begin(),
 				Json{{"command", "automationLane.set"}, {"parameters", {{"lane", lane.id}, {"read", true}}}});
 		if (!commands.empty())
-			m_binding.send("history.transaction", {{"description", description}, {"commands", std::move(commands)}});
+			m_binding.send("history.transaction", {{"description", description}, {"commands", std::move(commands)}},
+				[then = std::move(then), alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				{
+					if (!alive.expired() && result.ok() && then)
+						then(result.value.at("results").back());
+				});
 	}
 
 	void EventDisplay::replacePoints(
@@ -1468,6 +1576,7 @@ namespace gnubase::ui
 		if (!lane->info.is_object())
 			return true; // its range isn't known yet
 		const bool add = has(m_pressed, "ctrl") || has(m_pressed, "shift");
+		const bool copies = !add && has(m_pressed, "alt"); // Ctrl with Alt moves unsnapped (p. 877)
 		switch (m_tool)
 		{
 		case Tool::ObjectSelection:
@@ -1486,8 +1595,24 @@ namespace gnubase::ui
 				else if (!selected)
 					points = {{lane->id, {id}}};
 				m_dragEvent = id;
-				m_gesture = AutomationGesture::Move;
+				m_gesture = copies ? AutomationGesture::Copy : AutomationGesture::Move;
 				selectPoints(std::move(points));
+				return true;
+			}
+			// With Alt, a drag from anywhere inside the box around the selected points copies them (p. 878); their
+			// first point snaps.
+			if (const std::optional<EditorBox> selection = copies ? editorBox() : std::nullopt; selection &&
+				selection->lane == index && x >= selection->left && x <= selection->right && y >= selection->top &&
+				y <= selection->bottom)
+			{
+				const std::set<uint64_t>& points = m_selectedPoints.at(lane->id);
+				size_t first = lane->ids.size();
+				for (size_t i = 0; i < lane->ids.size(); ++i)
+					if (points.count(lane->ids[i]) != 0 &&
+						(first == lane->ids.size() || lane->points[i].position < lane->points[first].position))
+						first = i;
+				m_dragEvent = lane->ids.at(first);
+				m_gesture = AutomationGesture::Copy;
 				return true;
 			}
 			if (const std::optional<size_t> segment = bendAt(*lane, index, x, y, true))
@@ -1552,6 +1677,22 @@ namespace gnubase::ui
 			selectPoints(std::move(points));
 			break;
 		}
+		case AutomationGesture::Copy:
+		{
+			const std::vector<std::pair<uint64_t, CurvePoint>> copies = transformed(x, y);
+			const std::set<uint64_t> replaced = covered(*lane, copies);
+			std::vector<CurvePoint> points;
+			for (size_t i = 0; i < lane->points.size(); ++i)
+				if (replaced.count(lane->ids[i]) == 0)
+					points.push_back(lane->points[i]);
+			if (keepsTimes(*lane, copies))
+				points = lane->points; // nothing is copied onto itself
+			else
+				for (const auto& [id, point] : copies)
+					points.push_back(point);
+			preview(m_gestureLane, std::move(points));
+			break;
+		}
 		case AutomationGesture::Move:
 		case AutomationGesture::Editor:
 		{
@@ -1598,6 +1739,23 @@ namespace gnubase::ui
 		case AutomationGesture::None:
 			break;
 		}
+	}
+
+	bool EventDisplay::cancelAutomation()
+	{
+		if (m_drag != Drag::Automation || !m_dragMoved)
+			return false;
+		m_drag = Drag::None;
+		m_dragMoved = false;
+		m_dragToggles = false;
+		m_clickSelectsPoint = false;
+		m_drawn.clear();
+		showRectangle(false);
+		if (std::exchange(m_gesture, AutomationGesture::None) == AutomationGesture::Add)
+			selectPoints(m_pointsBase); // without those in the rectangle
+		else
+			showAutomationLanes(); // without the preview
+		return true;
 	}
 
 	void EventDisplay::automationUp(double x, double y)
@@ -1686,6 +1844,41 @@ namespace gnubase::ui
 			const std::vector<CurvePoint> points = linePoints(x, y);
 			if (m_dragMoved && !points.empty())
 				replacePoints(*lane, points.front().position, points.back().position, points);
+			break;
+		}
+		case AutomationGesture::Copy:
+		{
+			if (!m_dragMoved)
+			{
+				if (std::exchange(m_clickSelectsPoint, false))
+					selectPoints({{lane->id, {m_dragEvent}}});
+				break;
+			}
+			const std::vector<std::pair<uint64_t, CurvePoint>> copies = transformed(x, y);
+			if (copies.empty() || keepsTimes(*lane, copies))
+			{
+				showAutomationLanes(); // without the preview
+				break;
+			}
+			Json points = Json::array();
+			for (const auto& [id, point] : copies)
+			{
+				Json copy = {{"id", id}, {"position", pointPosition(*lane, point.position)}};
+				const auto from = std::find(lane->ids.begin(), lane->ids.end(), id) - lane->ids.begin();
+				if (point.value != lane->points[static_cast<size_t>(from)].value)
+					copy["value"] = pointValue(*lane, point.value);
+				points.push_back(std::move(copy));
+			}
+			automationEdit("Copy Automation Points", *lane,
+				Json::array({{{"command", "automationPoint.duplicate"},
+					{"parameters", {{"lane", lane->id}, {"points", std::move(points)}, {"trim", lane->trims}}}}}),
+				[this, id = lane->id](const Json& result)
+				{
+					std::set<uint64_t> copied;
+					for (const Json& point : result.at("points"))
+						copied.insert(point.at("id").get<uint64_t>());
+					selectPoints({{id, std::move(copied)}});
+				});
 			break;
 		}
 		case AutomationGesture::Move:

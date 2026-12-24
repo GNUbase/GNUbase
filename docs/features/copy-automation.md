@@ -12,7 +12,7 @@ cuts and pastes it shares; the track list's commands are in `src/ui/tracklist.cp
 - **`automation.copy`** `{start, end, tracks | lanes}` copies the automation between start and end (project samples,
   default the locators) of every track and every input and output bus, of the tracks (or busses, by id) or of the lanes,
   as `range.copy` copies a range's automation: each lane with points, with the curve's values at the range's edges and
-  its gaps, as it plays with a trim curve it keeps apart. It has a clipboard of its own, apart from the range clipboard,
+  its gaps, as it plays with a trim curve it keeps apart. It has a clipboard of its own, apart from the range and point clipboards,
   keeps it outside the project and its undo history, and returns how many lanes it copied; so does its event
   `automation.copied` `{lanes}`. With tracks it keeps every one of them in their order, also those without automation,
   for the paste onto tracks. A new or loaded project clears this clipboard (`project.reset`).
@@ -60,7 +60,8 @@ cuts and pastes it shares; the track list's commands are in `src/ui/tracklist.cp
 
 ## Not yet
 
-Pasting one parameter's automation onto another parameter. The automation panel's Automation Functions menu runs the
+Pasting one parameter's automation onto another parameter; copied points can go onto another one
+([automation-tracks.md](automation-tracks.md)). The automation panel's Automation Functions menu runs the
 copy and paste commands here (p. 889, [automation-panel.md](automation-panel.md)).
 
 ## Checks

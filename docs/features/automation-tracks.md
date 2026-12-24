@@ -22,6 +22,22 @@ the project or its undo history.
   targets again only when the track, its channel, the channel's plugins, the track's lanes (not their points), a MIDI
   track's instrument channel or the project's maximum volume change.
 
+- **`automationPoint.copy`** and **`automationPoint.cut`** `{lanes: [{lane, points?, trim?}]}` (#2876, p. 878) copy
+  points of one or several lanes, all of a lane's without `points`, to a clipboard of their own, apart from the range
+  clipboard and copied automation; `automationPoint.copied` reports it. Cut removes them too, in one undo step. A new or
+  loaded project empties the clipboard.
+- **`automationPoint.paste`** `{position?, lane? | target?}` pastes them at the project cursor or position in one undo
+  step and returns the new points. Each lane's go back onto their lane, one that is gone being added again, or, copied
+  from one lane, onto `lane` or a `target` (`{track, target}` or `{bus, target}`), whose lane the paste adds if it has
+  none. The copies replace the lane's points from the first copy's position to the last one's and keep their shapes,
+  bends and terminators; the curve outside runs to and from them, without added points, as with a move. Their distances
+  are kept in the time base they were copied in, beats or time, also on a track of the other one. Volume and send level
+  keep decibels; between other parameters a value keeps its place between the minimum and the maximum. A step curve's
+  points go onto a step curve only, a ramp's onto a ramp only, and a trim curve's onto a volume lane's trim curve. A
+  paste past the longest project's end is refused.
+- **`automationPoint.duplicate`** `{lane, points: [{id, position, value, ...}], trim?}` adds copies of points with
+  those changes, replacing the points where they land, without the clipboard.
+
 ## Automation tracks
 
 ```
@@ -120,7 +136,7 @@ places a point and where a moved point lands ([snap.md](snap.md)); Ctrl with Alt
 
 | Tool | Click | Drag |
 |---|---|---|
-| Object Selection | On a point: selects it, on one of several selected points only it (Ctrl or Shift: adds or removes it); elsewhere, but on a Bézier handle (below), adds a point and ends the selection (Ctrl or Shift: keeps it) | A selected point moves the selection in time and value, and a continuous selection replaces the points where it lands (pp. 877-878), none when the times stay, so a jump's other point does; with the keys held at the press, Ctrl: across or up and down only, Ctrl with Alt or Shift: unsnapped. From an empty spot a rectangle selects the points in it (Ctrl or Shift: adds them) |
+| Object Selection | On a point: selects it, on one of several selected points only it (Ctrl or Shift: adds or removes it); elsewhere, but on a Bézier handle (below), adds a point and ends the selection (Ctrl or Shift: keeps it) | A selected point moves the selection in time and value, and a continuous selection replaces the points where it lands (pp. 877-878), none when the times stay, so a jump's other point does; with the keys held at the press, Ctrl: across or up and down only, Alt: copies it (below), Ctrl with Alt or Shift: unsnapped. From an empty spot a rectangle selects the points in it (Ctrl or Shift: adds them) |
 | Draw | Adds a point | Draws a curve: the points drawn, reduced to those that stray more than 2 dp from the line between their neighbours (p. 873), replace the points in its range |
 | Line | | Replaces the points in its range with a line, a parabola (fast at first when drawn rightwards), or a sine, triangle or square wave between the start's and the end's value with periods of the grid as zoom adapts it (p. 874); not on step curves |
 | Erase | Removes the point | |
@@ -144,6 +160,15 @@ places a point and where a moved point lands ([snap.md](snap.md)); Ctrl with Alt
 - **Automation event editor** (p. 876): with two or more points of one ramp curve selected, a box around them. Its
   top border's middle scales them vertically from the box's bottom, its top corners tilt the left or right part, the
   rest of its top moves them up or down, and its bottom border stretches them in time from the box's left.
+- **Copying points** (#2876, p. 878). An Alt-drag of a selected point, or from anywhere inside the event editor's box,
+  copies the selection to where it lands, previewed and in one undo step; one that keeps the times copies nothing. Cut,
+  Copy and Paste (`edit.cut`, `edit.copy`, `edit.paste`) act on the selected points. Paste pastes what was copied last,
+  points or a range, at the project cursor: points onto the one selected automation track if its parameter takes them
+  (unadded, its lane comes in the paste's undo step), else onto the lanes they came from. The copies are selected then.
+- **Select All Events** (`automation.selectAllEvents`) in the context menu of an automation track, in the event display
+  and in the track list, selects all points of the selected automation tracks. A right click on an automation track in
+  the event display selects it.
+- **Escape** cancels a drag on an automation track: nothing is edited, and a rectangle's selection is the one before.
 - **Copying automation to other tracks** (pp. 878–879) selects automation tracks in the track list and copies
   their automation, or that of tracks, between the locators: [copy-automation.md](copy-automation.md).
 - **Other tools.** The zoom and play tools work on automation tracks as on the track's own lane: the play tool
@@ -163,7 +188,7 @@ places a point and where a moved point lands ([snap.md](snap.md)); Ctrl with Alt
 Automation track heights of their own, the automation panel's Show options
 ([automation-panel.md](automation-panel.md)), quick vertical scaling of one segment (p. 877),
 the editor's compress, relative and absolute centre scaling, Range Selection on automation tracks with its added points,
-Alt with the object selection tool to draw, the Fill options while the trim curve is edited by hand in stop mode
+Alt with the object selection tool to draw, Duplicate and Repeat on points, the Fill options while the trim curve is edited by hand in stop mode
 (p. 888; a drag moves all of it whatever they say), a selection with unselected points in it that can't move past other
 points (p. 878), Shift to set the line tool's period, Open Plugin Editor, and automation of the channel strip's sections
 (#658).
@@ -207,6 +232,14 @@ points (p. 878), Shift to set the line tool's period, Open Plugin Editor, and au
   static value line, and the row that goes with the last lane and comes back closed; copying, deleting, pasting onto an
   unadded automation track and renaming a selected bus while no track command takes it, Up and Down; dragging a track
   onto a bus's row, its height, and copying, pasting, deleting and moving a selection range on it.
+  The clipboard: Copy, Cut and Paste of selected points, Paste taking the range or the points copied last, onto a
+  selected unadded automation track in one undo step and past one whose step curve doesn't take them; Alt-drags of a
+  point and from inside the box with their preview, and one back to its start; Escape in a copy, a move and a rectangle;
+  Select All Events from both context menus.
+- `tests/automationclipboard_tests.cpp`: `automationPoint.copy`, `cut`, `paste` and `duplicate`: the replaced range and
+  its edges, shapes, bends, jumps and terminators, several lanes, other parameters and ranges, step curves, musical and
+  linear tracks over a tempo change, busses, targets without a lane, lanes that are gone, trim curves, Automation Follows
+  Events, the longest project's end, the other clipboards, a new project, and what is refused.
 - `tests/inspector_tests.cpp`: the info line with a trim curve's point, its value as a change and no Terminator.
 - `tests/automation_tests.cpp`: `automationCurveAt` gives back the curve from where the segment's middle is.
 - `tests/tracklist_tests.cpp`: a written automation track turning red in the track list and the lane, its delta

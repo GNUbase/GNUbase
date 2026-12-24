@@ -2324,9 +2324,10 @@ namespace gnubase::ui
 			}
 			break;
 		case Rml::EventId::Keydown:
-			// Escape cancels a drag of edges (#732) or a move of events (#799), and does nothing else then.
+			// Escape cancels a drag of edges (#732), a move of events (#799) or a drag on an automation track (#2876),
+			// and does nothing else then.
 			if (event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN) == Rml::Input::KI_ESCAPE &&
-				(cancelResize() || cancelMove()))
+				(cancelResize() || cancelMove() || cancelAutomation()))
 			{
 				event.StopPropagation();
 				break;

@@ -1186,6 +1186,8 @@ namespace gnubase::ui
 				}
 			return false;
 		}
+		if (const std::optional<bool> points = canRunOnPoints(action))
+			return *points;
 		if (action == "edit.paste" || action == "edit.pasteTime" || action == "edit.pasteAtOrigin" ||
 			action == "edit.pasteRelative")
 			return m_copied;
@@ -1361,6 +1363,13 @@ namespace gnubase::ui
 			held(event, "ctrl_key") || held(event, "meta_key") || held(event, "shift_key") || held(event, "alt_key");
 		if (modified != m_toolboxOnRightClick) // the toolbox, which chooses a tool and leaves the selection
 			return;
+		// A right click on an automation track selects it, for Select All Events and Paste (#2876).
+		if (const std::optional<size_t> lane = visibleLaneAt(y); lane && automationAt(*lane) != nullptr)
+		{
+			if (m_chooseLane)
+				m_chooseLane(m_laneAutomation[*lane]);
+			return;
+		}
 		// Where a press selects a range, the context menu acts on the range: an event selected too would show beside
 		// it.
 		if (toolAt(y) == Tool::RangeSelection)

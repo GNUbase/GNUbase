@@ -1498,10 +1498,10 @@ namespace gnubase::engine
 			return {{"points", added}};
 		}
 
-		Json setAutomationPoints(Project& project, CommandContext& context, bool trim)
+		// The points of a lane that a command's points name by id, changed as each says, in the command's order.
+		std::vector<AutomationPoint> changedPoints(
+			const Project& project, AutomationLane& lane, const Json& parameters, bool trim)
 		{
-			const Json& parameters = context.parameters();
-			AutomationLane& lane = find(project.automation, parameters.at("lane").get<ObjectId>(), "automation lane");
 			const Json& items = parameters.at("points");
 			const std::pair<double, double> range = trim ? trimRange(project, lane) : automationRange(project, lane);
 			const std::optional<processors::ParameterInfo> parameter =
@@ -1510,7 +1510,7 @@ namespace gnubase::engine
 				(isLatchingAutomation(lane.target.type) || lane.target.type == AutomationTargetType::SendOn ||
 					lane.target.type == AutomationTargetType::SendPreFader || (parameter && parameter->stepped));
 			const Track& track = laneTrack(project, lane);
-			std::map<ObjectId, AutomationPoint>& edited = editedPoints(lane, trim);
+			const std::map<ObjectId, AutomationPoint>& edited = editedPoints(lane, trim);
 			std::vector<AutomationPoint> points;
 			for (size_t i = 0; i < items.size(); ++i)
 			{
@@ -1524,8 +1524,16 @@ namespace gnubase::engine
 					project, point, items[i], "points[" + std::to_string(i) + "]", track, range, parameter, stepped);
 				points.push_back(point);
 			}
+			return points;
+		}
+
+		Json setAutomationPoints(Project& project, CommandContext& context, bool trim)
+		{
+			const Json& parameters = context.parameters();
+			AutomationLane& lane = find(project.automation, parameters.at("lane").get<ObjectId>(), "automation lane");
+			const std::vector<AutomationPoint> points = changedPoints(project, lane, parameters, trim);
 			for (const AutomationPoint& point : points)
-				edited[point.id] = point;
+				editedPoints(lane, trim)[point.id] = point;
 			Json changed = pointsJson(points);
 			announcePoints(lane, trim, "automationPoint.changed", changed, context);
 			return {{"points", changed}};
@@ -1545,6 +1553,231 @@ namespace gnubase::engine
 				edited.erase(id);
 			announcePoints(lane, trim, "automationPoint.removed", ids, context);
 			return Json::object();
+		}
+
+		// Puts points, at least one, on a curve in place of those from the first one's position to the last one's
+		// (reference manual p. 877). They get new ids, so that those at one position play in the order given.
+		std::vector<AutomationPoint> replaceWithPoints(
+			Project& project, std::map<ObjectId, AutomationPoint>& curve, std::vector<AutomationPoint> points)
+		{
+			std::stable_sort(points.begin(), points.end(),
+				[](const AutomationPoint& a, const AutomationPoint& b) { return a.position.value < b.position.value; });
+			const int64_t from = points.front().position.value;
+			const int64_t to = points.back().position.value;
+			for (auto point = curve.begin(); point != curve.end();)
+				point = point->second.position.value >= from && point->second.position.value <= to ? curve.erase(point)
+																								   : std::next(point);
+			for (AutomationPoint& point : points)
+			{
+				point.id = project.newId();
+				curve[point.id] = point;
+			}
+			return points;
+		}
+
+		Json duplicateAutomationPoints(Project& project, CommandContext& context, bool trim)
+		{
+			const Json& parameters = context.parameters();
+			AutomationLane& lane = find(project.automation, parameters.at("lane").get<ObjectId>(), "automation lane");
+			std::vector<AutomationPoint> points = changedPoints(project, lane, parameters, trim);
+			require(!points.empty(), "give at least one point to copy");
+			std::map<ObjectId, AutomationPoint>& curve = editedPoints(lane, trim);
+			// As the curve plays them: the copies of points at one position keep their order.
+			const auto place = [&curve](const AutomationPoint& point)
+			{ return std::make_pair(curve.at(point.id).position.value, point.id); };
+			std::stable_sort(points.begin(), points.end(),
+				[&place](const AutomationPoint& a, const AutomationPoint& b) { return place(a) < place(b); });
+			points = replaceWithPoints(project, curve, std::move(points));
+			context.emit("automationLane.changed", {{"lane", toJson(lane)}});
+			return {{"points", pointsJson(points)}};
+		}
+
+		// Whether an automationPoint command with these parameters edits its lane's trim curve.
+		using EditsTrim = std::function<bool(const Project& project, const Json& parameters)>;
+
+		// The points that automationPoint.copy and automationPoint.cut name, of each lane those given or all of them.
+		AutomationPointClipboard copyPoints(const Project& project, const Json& parameters, const EditsTrim& editsTrim)
+		{
+			AutomationPointClipboard clipboard;
+			clipboard.sampleRate = project.sampleRate;
+			std::set<ObjectId> lanes;
+			for (const Json& item : parameters.at("lanes"))
+			{
+				const auto id = item.at("lane").get<ObjectId>();
+				const AutomationLane& lane = find(project.automation, id, "automation lane");
+				require(lanes.insert(id).second, "automation lane " + idText(id) + " is given twice");
+				const bool trim = editsTrim(project, item);
+				const std::map<ObjectId, AutomationPoint>& curve = trim ? lane.trim : lane.points;
+				AutomationPointClipboard::Lane copied;
+				if (item.contains("points"))
+				{
+					for (const ObjectId point : item.at("points").get<std::set<ObjectId>>())
+					{
+						const auto found = curve.find(point);
+						require(found != curve.end(),
+							"no " + std::string(trim ? "trim " : "automation ") + "point " + idText(point) +
+								" in automation lane " + idText(id));
+						copied.points.push_back(found->second);
+					}
+				}
+				else
+				{
+					for (const auto& [pointId, point] : curve)
+						copied.points.push_back(point);
+				}
+				if (copied.points.empty())
+					continue;
+				std::stable_sort(copied.points.begin(), copied.points.end(),
+					[](const AutomationPoint& a, const AutomationPoint& b)
+					{ return a.position.value < b.position.value; });
+				copied.owner = automationOwner(lane);
+				copied.target = lane.target;
+				copied.trim = trim;
+				copied.stepped = !trim && stepCurve(project, lane);
+				std::tie(copied.minimum, copied.maximum) =
+					trim ? trimRange(project, lane) : automationRange(project, lane);
+				const time::Position& first = copied.points.front().position;
+				const time::Samples start = time::toSamples(first, project.tempo, project.sampleRate);
+				const time::Ticks startTicks = time::toTicks(first, project.tempo, project.sampleRate);
+				if (clipboard.lanes.empty() ||
+					std::tie(start, startTicks) < std::tie(clipboard.start, clipboard.startTicks))
+				{
+					clipboard.start = start;
+					clipboard.startTicks = startTicks;
+				}
+				clipboard.lanes.push_back(std::move(copied));
+			}
+			require(!clipboard.lanes.empty(), "there are no automation points to copy");
+			return clipboard;
+		}
+
+		// How many lanes and points the clipboard holds, and what decides where they fit.
+		Json pointClipboardInfo(const AutomationPointClipboard& clipboard)
+		{
+			size_t points = 0;
+			bool stepped = true;
+			bool trim = true;
+			for (const AutomationPointClipboard::Lane& lane : clipboard.lanes)
+			{
+				points += lane.points.size();
+				stepped = stepped && lane.stepped;
+				trim = trim && lane.trim;
+			}
+			return {{"lanes", clipboard.lanes.size()}, {"points", points}, {"stepped", stepped}, {"trim", trim}};
+		}
+
+		// The lane of a track or bus (its owner) for a target as automationLane.add takes it, added if it has none.
+		AutomationLane& laneOrAdded(Project& project, ObjectId owner, const Json& target, CommandContext& context)
+		{
+			AutomationLane lane;
+			const auto track = project.trackById.find(owner);
+			if (track != project.trackById.end())
+			{
+				lane.track = owner;
+				lane.target = automationTarget(project, track->second, target);
+			}
+			else
+			{
+				require(busOrNull(project, owner) != nullptr, "no track or bus " + idText(owner));
+				lane.bus = owner;
+				lane.target = busAutomationTarget(target);
+			}
+			if (AutomationLane* has = laneOf(project, owner, lane.target))
+				return *has;
+			lane.id = project.newId();
+			context.emit("automationLane.added", {{"lane", toJson(lane)}});
+			return project.automation[lane.id] = std::move(lane);
+		}
+
+		// A copied value in the range of the lane it goes to. Decibels stay, no further than the range goes; other
+		// values keep their place between the parameter's minimum and maximum.
+		double pastedValue(const AutomationPointClipboard::Lane& copied, const AutomationTarget& target,
+			const std::pair<double, double>& range, double value)
+		{
+			const auto decibels = [](AutomationTargetType type)
+			{ return type == AutomationTargetType::Volume || type == AutomationTargetType::SendLevel; };
+			const double span = copied.maximum - copied.minimum;
+			if (!(decibels(copied.target.type) && decibels(target.type)) && span > 0.0 &&
+				range != std::make_pair(copied.minimum, copied.maximum))
+				value = range.first + ((value - copied.minimum) / span * (range.second - range.first));
+			return std::clamp(value, range.first, range.second);
+		}
+
+		Json pastePoints(
+			Project& project, CommandContext& context, const std::optional<AutomationPointClipboard>& stored)
+		{
+			if (!stored)
+				throw CommandError("nothing to paste: copy automation points first");
+			const AutomationPointClipboard& clipboard = *stored;
+			const Json& parameters = context.parameters();
+			const auto cursor = parameters.contains("position")
+				? parameters.at("position").get<time::Samples>()
+				: context.call("transport.get").at("position").get<time::Samples>();
+			require(cursor >= 0, "position must not be negative");
+			withinLongest(project, time::TimeBase::Linear, cursor, "position");
+			const bool onto = parameters.contains("lane");
+			const Json target = parameters.value("target", Json());
+			require(!onto || target.is_null(), "give lane or target, not both");
+			require((!onto && target.is_null()) || clipboard.lanes.size() == 1,
+				"points of several lanes were copied, which only go back onto their own: leave out lane and target");
+			require(target.is_null() || target.contains("track") != target.contains("bus"),
+				"give either a track or a bus of the target");
+			Json pasted = Json::array();
+			for (const AutomationPointClipboard::Lane& copied : clipboard.lanes)
+			{
+				// Else their own lane, by its track or bus and its parameter: it may be gone, as after an undo of the
+				// points that added it.
+				ObjectId owner = copied.owner;
+				Json owned = toJson(copied.target);
+				if (!target.is_null())
+				{
+					owner = target.at(target.contains("bus") ? "bus" : "track").get<ObjectId>();
+					owned = target.at("target");
+				}
+				AutomationLane& lane = onto
+					? find(project.automation, parameters.at("lane").get<ObjectId>(), "automation lane")
+					: laneOrAdded(project, owner, owned, context);
+				require(!copied.trim || lane.target.type == AutomationTargetType::Volume,
+					"the points are a trim curve's, and only volume lanes have a trim curve");
+				const bool stepped = !copied.trim && stepCurve(project, lane);
+				require(stepped == copied.stepped,
+					stepped ? "the points are a ramp curve's, and the lane has a step curve"
+							: "the points are a step curve's, and the lane has a ramp curve");
+				const std::pair<double, double> range =
+					copied.trim ? trimRange(project, lane) : automationRange(project, lane);
+				const std::optional<processors::ParameterInfo> parameter =
+					stepped ? automatedParameter(project, lane) : std::nullopt;
+				// The points keep their distances in the time base they were copied in, then land in the lane's.
+				const time::TimeBase from = copied.points.front().position.base;
+				const time::TimeBase to = laneTrack(project, lane).timeBase;
+				const auto inBase = [&project](const time::Position& position, time::TimeBase base)
+				{ return time::rebase(position, base, project.tempo, project.sampleRate).value; };
+				const int64_t start = inBase({time::TimeBase::Linear, cursor}, from);
+				std::vector<AutomationPoint> points = copied.points;
+				for (AutomationPoint& point : points)
+				{
+					const int64_t distance = from == time::TimeBase::Musical
+						? point.position.value - clipboard.startTicks
+						: rescale(point.position.value - clipboard.start, project.sampleRate / clipboard.sampleRate);
+					const int64_t at = withinLongest(
+						project, from, start + std::max<int64_t>(distance, 0), "the position of a pasted point");
+					point.position = {
+						to, withinLongest(project, to, inBase({from, at}, to), "the position of a pasted point")};
+					point.value = pastedValue(copied, lane.target, range, point.value);
+					if (stepped)
+						point.value = parameter && parameter->stepped
+							? dsp::clampParameterStep(
+								  point.value, range.first, range.second, parameter->stepCount, parameter->stepped)
+							: std::round(point.value);
+				}
+				points = replaceWithPoints(project, editedPoints(lane, copied.trim), std::move(points));
+				Json ids = Json::array();
+				for (const AutomationPoint& point : points)
+					ids.push_back(point.id);
+				context.emit("automationLane.changed", {{"lane", toJson(lane)}});
+				pasted.push_back({{"lane", lane.id}, {"points", std::move(ids)}});
+			}
+			return {{"lanes", std::move(pasted)}};
 		}
 
 		// Automation follows events: when an event or part moves, the automation of its track in the range it covered
@@ -5144,6 +5377,9 @@ namespace gnubase::engine
 			{"automationPoint.add", "Add automation points"},
 			{"automationPoint.set", "Change automation points"},
 			{"automationPoint.remove", "Remove automation points"},
+			{"automationPoint.duplicate", "Copy automation points"},
+			{"automationPoint.cut", "Cut automation points"},
+			{"automationPoint.paste", "Paste automation points"},
 			{"automation.delete", "Delete automation"},
 			{"automation.punchOut", "Punch out automation write"},
 			{"automation.writeInput", "Write controller automation"},
@@ -8865,6 +9101,87 @@ namespace gnubase::engine
 				noResult, false},
 			[editsTrim](Project& project, CommandContext& context)
 			{ return removeAutomationPoints(project, context, editsTrim(project, context.parameters())); });
+		add(engine,
+			{"automationPoint.duplicate", 1,
+				"Copies points of an automation lane, each changed as automationPoint.set changes it, for example to "
+				"another position, and leaves the originals. The copies replace the lane's points from the first "
+				"copy's position to the last one's, both included, also originals there (reference manual p. 878). "
+				"Emits automationLane.changed and returns the copies. The clipboard stays as it is.",
+				objectSchema(
+					{{"lane", idSchema}, {"points", arraySchema(change)}, {"trim", booleanSchema}}, {"lane", "points"}),
+				pointsResult, false},
+			[editsTrim](Project& project, CommandContext& context)
+			{ return duplicateAutomationPoints(project, context, editsTrim(project, context.parameters())); });
+
+		// Cut, Copy and Paste of automation points (#2876), with a clipboard of their own.
+		const Json copyParameters = objectSchema(
+			{{"lanes",
+				arraySchema(objectSchema(
+					{{"lane", idSchema}, {"points", arraySchema(idSchema)}, {"trim", booleanSchema}}, {"lane"}))}},
+			{"lanes"});
+		const Json copyResult = objectSchema(
+			{{"lanes", idSchema}, {"points", idSchema}, {"stepped", booleanSchema}, {"trim", booleanSchema}},
+			{"lanes", "points", "stepped", "trim"});
+		const std::string copyText =
+			"of lanes, each those given in points (ids) or all of them, with trim those of its trim curve (see "
+			"automationPoint.add), for automationPoint.paste. They have a clipboard of their own, apart from "
+			"range.copy's and automation.copy's, which a new or loaded project empties. Returns how many lanes and "
+			"points it copied and whether all of them are a step curve's (stepped) or a trim curve's (trim), which the "
+			"event automationPoint.copied has too.";
+		addControl(engine,
+			{"automationPoint.copy", 1, "Copies automation points " + copyText + " Changes nothing in the project.",
+				copyParameters, copyResult, false},
+			[this, editsTrim](CommandContext& context)
+			{
+				m_pointClipboard = copyPoints(m_project, context.parameters(), editsTrim);
+				Json result = pointClipboardInfo(*m_pointClipboard);
+				context.emit("automationPoint.copied", result);
+				return result;
+			});
+		add(engine,
+			{"automationPoint.cut", 1, "Removes automation points and copies them: points " + copyText, copyParameters,
+				copyResult, false},
+			[this, editsTrim](Project& project, CommandContext& context)
+			{
+				AutomationPointClipboard clipboard = copyPoints(project, context.parameters(), editsTrim);
+				for (const AutomationPointClipboard::Lane& copied : clipboard.lanes)
+					if (AutomationLane* lane = laneOf(project, copied.owner, copied.target))
+					{
+						for (const AutomationPoint& point : copied.points)
+							editedPoints(*lane, copied.trim).erase(point.id);
+						context.emit("automationLane.changed", {{"lane", toJson(*lane)}});
+					}
+				Json result = pointClipboardInfo(clipboard);
+				m_pointClipboard = std::move(clipboard);
+				context.emit("automationPoint.copied", result);
+				return result;
+			});
+		add(engine,
+			{"automationPoint.paste", 1,
+				"Pastes the points that automationPoint.copy or automationPoint.cut copied, the earliest at position "
+				"(project samples, default the project cursor) and the others as far after it as they were: in ticks "
+				"from musical tracks and busses, in time from linear ones, whatever the time base they land in. They "
+				"go onto the lanes they came from, one that is gone being added again, or, copied from one lane, onto "
+				"lane or target (a parameter of a track or bus, {track, target} or {bus, target} as automationLane.add "
+				"takes them, whose lane is added if it has none), which may be another parameter: volume and send "
+				"levels keep their decibels, other values their place between the parameter's minimum and maximum. A "
+				"step curve takes only a step curve's points and a ramp curve only a ramp curve's. In each lane they "
+				"replace the points from the first "
+				"pasted one's position to the last one's, both included; the curve then runs from the points before "
+				"them to the first and from the last, by its shape, to those after them. Points of a trim curve go "
+				"into a volume lane's trim curve, others into the lane's own points, with Trim on or off. A paste "
+				"past the longest project's end (see audioEvent.add) is refused. Emits automationLane.changed. "
+				"Returns the lanes, each with the pasted points' ids.",
+				objectSchema({{"position", idSchema}, {"lane", idSchema},
+					{"target",
+						objectSchema({{"track", idSchema}, {"bus", idSchema}, {"target", target}}, {"target"})}}),
+				objectSchema({{"lanes",
+								 arraySchema(objectSchema(
+									 {{"lane", idSchema}, {"points", arraySchema(idSchema)}}, {"lane", "points"}))}},
+					{"lanes"}),
+				false},
+			[this](Project& project, CommandContext& context)
+			{ return pastePoints(project, context, m_pointClipboard); });
 
 		// The automation settings (automation.get and automation.set). followsEvents, the write mode, trim and the
 		// fill options of the Operations page (#122, reference manual pp. 884-891) are the user's, kept across
