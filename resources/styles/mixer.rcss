@@ -609,6 +609,20 @@ menu input.mixer-find-search
 	margin-left: 2dp;
 }
 
+/* The fader's marks, whose middles code places where the cap's middle is at their levels: from half a cap under the
+   fader's top to half a cap over its bottom, as the cap's travel. The narrowest strips have no room for them. */
+.mixer-fader-scale
+{
+	position: relative;
+	width: 14dp;
+	margin: 6dp 0;
+}
+
+[channel-width=1] .mixer-fader-scale
+{
+	display: none;
+}
+
 /* The channel meters' scale (+3 dB digital, reference manual pp. 467-468): its marks, whose middles code places at
    their levels' heights, as tall as the bars beside it. */
 .mixer-meter-scale
@@ -618,7 +632,7 @@ menu input.mixer-find-search
 	margin-left: 2dp;
 }
 
-.mixer-meter-scale span
+.mixer-fader-scale span, .mixer-meter-scale span
 {
 	position: absolute;
 	right: 0;

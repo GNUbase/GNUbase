@@ -646,6 +646,17 @@ namespace gnubase::ui
 					hide();
 			}
 
+			// A key was pressed: the tooltip goes, unless an arrow key that changes its widget's value is held, also
+			// once the value reached its end.
+			void keyPressed(Rml::Element* target, int key)
+			{
+				const bool arrow = key == Rml::Input::KI_UP || key == Rml::Input::KI_DOWN ||
+					key == Rml::Input::KI_LEFT || key == Rml::Input::KI_RIGHT;
+				// A click on a widget gives the focus to the part under the mouse.
+				if (!m_changing || !arrow || !m_titled || !m_titled->Contains(target))
+					hide();
+			}
+
 			void hide()
 			{
 				m_changing = false;
@@ -663,6 +674,8 @@ namespace gnubase::ui
 			{
 				Rml::Element::OnUpdate();
 				Rml::Element* titled = m_titled.get();
+				if (titled == nullptr || titled->GetOwnerDocument() == nullptr)
+					m_changing = false; // its widget went in the middle of a gesture, whose end never comes
 				// An element that isn't hovered any more is gone from under the mouse like a destroyed one: an element
 				// taken out and kept has its :hover cleared without a Mouseout reaching the document. RmlUi sets
 				// :hover in the default action of the Mouseover, which a listener that stops the event keeps from
@@ -1153,7 +1166,7 @@ namespace gnubase::ui
 					break;
 				case Rml::EventId::Keydown:
 					if (tooltip != nullptr)
-						tooltip->hide();
+						tooltip->keyPressed(target, key);
 					// Alt alone arms the menu bar, for when it's released; any other key with it disarms it.
 					g_altAlone = isAlt(key) && !otherModifiers(event);
 					// Escape closes the open menus or drop-down list, not the dialog around them.

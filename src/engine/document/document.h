@@ -2617,6 +2617,10 @@ namespace gnubase::engine
 	// channel.set and parameter.set both pass it on (docs/features/link-groups.md): by as much, stopping at its ends,
 	// on a channel that has it. A channel with audio has both, a VCA fader's channel only the fader.
 	void followLinkedMove(const Project& project, Channel& to, const std::string& key, double moved);
+	// By how much the channels linked to one whose volume or send level goes from one level to another move theirs, in
+	// dB: a level below -60 dB, silence too, counts as -60 dB. So a move into silence and back keeps the offsets
+	// between linked channels, and a step out of silence isn't one of 84 dB.
+	double linkedLevelMove(double from, double to);
 
 	// Gives a part's notes and controllers new ids, hidden ones too.
 	void renumber(Project& project, MidiPart& part);

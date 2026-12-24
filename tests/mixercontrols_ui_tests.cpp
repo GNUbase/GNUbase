@@ -10,10 +10,12 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <utility>
 #include <vector>
 
 using namespace gnubase;
@@ -139,6 +141,27 @@ TEST_CASE("a mixer fader goes down to silence and has 0 dB at three quarters of 
 		return position();
 	};
 	const double pixel = 1.5 / height;
+	// Its marks, from the maximum volume down, are where the cap is at their levels.
+	const auto checkMarks = [&](const std::vector<double>& levels)
+	{
+		const Json marks = f.app.ui().dom(f.window, ".mixer-fader-scale span", 0).at("elements");
+		REQUIRE(marks.size() == levels.size());
+		for (size_t i = 0; i < levels.size(); ++i)
+		{
+			CAPTURE(levels[i]);
+			CHECK(std::stod(marks.at(i).at("text").get<std::string>()) == levels[i]);
+			at(levels[i]);
+			const Json& box = marks.at(i).at("box");
+			CHECK(box.at("y").get<double>() + (box.at("height").get<double>() / 2.0) ==
+				Approx(f.middle("fader .fader-cap").y).margin(1.5));
+		}
+	};
+	checkMarks({6.0, 0.0, -6.0, -12.0, -24.0, -48.0});
+	f.app.call("project.set", {{"maxVolume", 12.0}});
+	REQUIRE(f.app.waitUntil([&] { return f.element(fader).at("attributes").at("max") == "12"; }));
+	checkMarks({12.0, 0.0, -6.0, -12.0, -24.0, -48.0});
+	f.app.call("project.set", {{"maxVolume", 6.0}});
+	REQUIRE(f.app.waitUntil([&] { return f.element(fader).at("attributes").at("max") == "6"; }));
 	CHECK(at(-12.0) == Approx(0.42).margin(pixel));
 	CHECK(at(-60.0) == Approx(0.03).margin(pixel));
 	CHECK(at(-144.0) == Approx(0.0).margin(pixel));
@@ -170,6 +193,64 @@ TEST_CASE("a mixer fader goes down to silence and has 0 dB at three quarters of 
 	REQUIRE(f.app.waitUntil([&] { return f.volume() == Approx(6.0 / 25.0).margin(0.02); }));
 	f.drag("fader .fader-cap", 0, -600);
 	REQUIRE(f.app.waitUntil([&] { return f.volume() == 6.0; }));
+}
+
+TEST_CASE("linked channels keep their offsets when a fader or a send level knob goes to silence and back", "[ui]")
+{
+	Settings f;
+	const auto other = f.app.call("track.add", {{"type", "audio"}}).at("channel").at("id").get<uint64_t>();
+	f.app.call("channel.set",
+		{{"channel", other}, {"volume", -10.0}, {"sends", Json::array({Json{{"send", 1}, {"level", -10.0}}})}});
+	f.app.call("linkGroup.add", {{"channels", Json::array({f.channel, other})}, {"volume", true}, {"sends", true}});
+	// The link group's line takes room beside the sections: without the equalizer the fader stays in the window.
+	f.app.appUi().docking().setSectionHidden("channelSettings", "channel", "eq", true);
+	REQUIRE(f.app.waitUntil([&] { return f.element(".mixer-eq").at("visible") == false; }));
+	const auto levels = [&](bool send)
+	{
+		std::pair<double, double> found; // the shown channel's and the linked one's
+		const Json project = f.app.call("project.get");
+		for (const Json& each : project.at("channels"))
+		{
+			const double level = (send ? each.at("sends").at(0).at("level") : each.at("volume")).get<double>();
+			if (each.at("id") == f.channel)
+				found.first = level;
+			else if (each.at("id") == other)
+				found.second = level;
+		}
+		return found;
+	};
+	const auto check = [&](bool send, const std::string& control, const std::string& handle, double travel)
+	{
+		CAPTURE(control);
+		REQUIRE(f.app.waitUntil([&] { return f.value(control) == 0.0; }));
+		// To the bottom and back in one drag.
+		const ui::Point from = f.middle(handle);
+		f.app.ui().press(f.window, {"", 0, from}, ui::MouseButton::Left);
+		f.app.ui().move(f.window, {"", 0, ui::Point{from.x, from.y + static_cast<int>(travel * 0.4)}});
+		f.app.ui().move(f.window, {"", 0, ui::Point{from.x, from.y + static_cast<int>(travel * 0.8)}});
+		REQUIRE(f.app.waitUntil([&] { return levels(send).first == -144.0; }));
+		f.app.ui().move(f.window, {"", 0, ui::Point{from.x, from.y + static_cast<int>(travel * 0.1)}});
+		REQUIRE(f.app.waitUntil([&] { return levels(send).first > -10.0; }));
+		f.app.ui().release(f.window, {}, ui::MouseButton::Left);
+		const auto [back, linked] = levels(send);
+		CHECK(linked - back == Approx(-10.0).margin(1e-3));
+
+		// Into silence and out of it with the wheel.
+		const Json bottom =
+			send ? Json{{"sends", Json::array({Json{{"send", 1}, {"level", -60.0}}})}} : Json{{"volume", -60.0}};
+		f.set(bottom);
+		REQUIRE(f.app.waitUntil([&] { return f.value(control) == -60.0; }));
+		const double before = levels(send).second;
+		CHECK(before == Approx(-70.0).margin(1e-3));
+		f.wheel(control, 1.0F);
+		REQUIRE(f.app.waitUntil([&] { return levels(send).first == -144.0; }));
+		f.wheel(control, -1.0F);
+		REQUIRE(f.app.waitUntil([&] { return levels(send).first == Approx(-60.0); }));
+		CHECK(levels(send).second == Approx(before).margin(1e-3));
+	};
+	check(false, "fader", "fader .fader-cap", f.element("fader .fader-travel").at("box").at("height").get<double>());
+	const std::string knob = "[param=\"sends.1.level\"]";
+	check(true, knob, knob, 200.0);
 }
 
 TEST_CASE("a knob's tooltip shows its value while the mouse rests on it and while it changes", "[ui]")
@@ -206,6 +287,25 @@ TEST_CASE("a knob's tooltip shows its value while the mouse rests on it and whil
 	shows("Gain: 15.0 dB");
 	f.app.ui().release(f.window, {}, ui::MouseButton::Left);
 
+	// A send level and the pan dragged: 200 dp are the send level's scale, and the pan's from L100 to R100.
+	const auto dragBy = [&](const std::string& knob, int up, const std::string& text, const auto& arrived)
+	{
+		const ui::Point from = f.middle(knob);
+		move(from);
+		f.app.ui().press(f.window, {}, ui::MouseButton::Left);
+		move({from.x, from.y - (up / 2)});
+		move({from.x, from.y - up});
+		shows(text);
+		f.app.ui().release(f.window, {}, ui::MouseButton::Left);
+		REQUIRE(f.app.waitUntil(arrived)); // the drag's last step is in the engine
+	};
+	dragBy(level, -66, "Send Level: -12.0 dB",
+		[&f] { return f.engineChannel().at("sends").at(0).at("level").get<double>() == Approx(-12.0).margin(0.01); });
+	dragBy(pan, 20, "Pan: R20", [&f] { return f.engineChannel().at("pan").get<double>() == Approx(0.2); });
+	f.set({{"pan", 0.0}, {"sends", {{{"send", 1}, {"level", 0.0}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.value(pan) == 0.0 && f.value(level) == 0.0; }));
+	move({2, 2});
+
 	// The pan as L, C and R, turned by the wheel; a send level, and silence as -inf.
 	move(f.middle(pan));
 	shows("Pan: C");
@@ -225,6 +325,20 @@ TEST_CASE("a knob's tooltip shows its value while the mouse rests on it and whil
 	f.app.ui().key(f.window, "Up");
 	shows("Send Level: -60.0 dB");
 	CHECK(f.element("tooltip").at("box").at("y").get<int>() > f.middle(level).y);
+	CHECK(f.app.waitUntil([&] { return f.element("tooltip").at("visible") == false; }));
+
+	// A held key's repeats keep the value, also at the end of the range, where they don't change it any more. Other
+	// keys hide it.
+	f.app.ui().key(f.window, "Down", ui::KeyAction::Down);
+	shows("Send Level: -inf dB");
+	for (int repeat = 0; repeat < 3; ++repeat)
+	{
+		f.app.ui().key(f.window, "Down", ui::KeyAction::Repeat);
+		CHECK(f.element("tooltip").at("visible") == true);
+	}
+	CHECK(
+		!f.app.waitUntil([&] { return f.element("tooltip").at("visible") == false; }, std::chrono::milliseconds(1300)));
+	f.app.ui().key(f.window, "Down", ui::KeyAction::Up);
 	CHECK(f.app.waitUntil([&] { return f.element("tooltip").at("visible") == false; }));
 
 	// The ratio and the Q.

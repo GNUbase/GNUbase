@@ -355,6 +355,76 @@ TEST_CASE("channel.set and parameter.set pass a fader and pan move on alike", "[
 	CHECK(to.volume == 12.0);
 }
 
+TEST_CASE("linked faders and send levels keep their offsets through silence", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId a = add(client, "audio");
+	const ObjectId b = add(client, "audio");
+	run(client, "cue.add");
+	const bool parameter = GENERATE(false, true);
+	const std::string level = GENERATE("volume", "send", "cue");
+	if (level == "cue" && parameter)
+		return; // parameter.set has no cue sends
+	CAPTURE(parameter, level);
+	if (level != "cue")
+		run(client, "linkGroup.add", {{"channels", {a, b}}, {"volume", true}, {"sends", true}});
+	const auto levelOf = [&](ObjectId channel)
+	{
+		const Json json = channelJson(client, channel);
+		if (level == "volume")
+			return json.at("volume").get<double>();
+		return json.at(level == "send" ? "sends" : "cueSends").at(0).at("level").get<double>();
+	};
+	const auto set = [&](ObjectId channel, double value, Json more = Json::object())
+	{
+		more["channel"] = channel;
+		if (level == "cue" && channel == a)
+			more["quickLink"] = Json::array({b}); // which no group links
+		if (parameter)
+		{
+			more["target"] = level == "volume" ? Json{{"type", "volume"}} : Json{{"type", "sendLevel"}, {"number", 1}};
+			more["value"] = value;
+		}
+		else if (level == "volume")
+		{
+			more["volume"] = value;
+		}
+		else if (level == "send")
+		{
+			more["sends"] = Json::array({Json{{"send", 1}, {"level", value}}});
+		}
+		else
+		{
+			more["cueSends"] = Json::array({Json{{"cue", 1}, {"level", value}}});
+		}
+		run(client, parameter ? "parameter.set" : "channel.set", std::move(more));
+	};
+
+	// Down to silence and back, at once and in steps: silence counts as -60 dB, the lowest step of the faders.
+	set(b, -10.0, {{"linked", false}});
+	set(a, g_minChannelVolume);
+	CHECK(levelOf(b) == -70.0);
+	set(a, 0.0);
+	CHECK(levelOf(b) == -10.0);
+	for (const double value : {-30.0, -60.0, -100.0, g_minChannelVolume, -80.0, -60.0, -20.0, 0.0})
+		set(a, value);
+	CHECK(levelOf(b) == -10.0);
+
+	// A step out of silence isn't a move of 84 dB.
+	set(a, g_minChannelVolume);
+	set(b, -20.0, {{"linked", false}});
+	set(a, -60.0);
+	CHECK(levelOf(b) == -20.0);
+	set(a, -59.0);
+	CHECK(levelOf(b) == -19.0);
+
+	// With absolute the linked ones take silence as it is, also from -60 dB.
+	set(a, -60.0, {{"absolute", true}});
+	set(a, g_minChannelVolume, {{"absolute", true}});
+	CHECK(levelOf(b) == g_minChannelVolume);
+}
+
 TEST_CASE("VCA faders control one link group each, pass their buttons on and never control themselves", "[unit]")
 {
 	Engine engine;
@@ -865,6 +935,7 @@ TEST_CASE("linked equalizer, dynamics and send changes go on by as much as they 
 	CHECK(sendOf(a).at("level") == -3.0);
 	CHECK(sendOf(b).at("level") == -9.0); // -6 + (-3 - 0)
 	CHECK(sendOf(b).at("on") == false);
+	run(client, "channel.set", {{"channel", b}, {"sends", {{{"send", 1}, {"level", -100.0}}}}, {"linked", false}});
 	setSend(a, Json{{"level", -200.0}});
 	CHECK(sendOf(b).at("level") == g_minChannelVolume); // stopped at the bottom
 

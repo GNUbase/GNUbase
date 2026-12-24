@@ -92,6 +92,20 @@ namespace gnubase::ui
 			return R"(<div class="mixer-meter-scale">)" + meterScaleMarks(channelScale()) + "</div>";
 		}
 
+		// The marks beside a fader, each where the fader's cap stands at its level (widgets::volumePosition).
+		std::string faderMarks(float maximum)
+		{
+			std::vector<float> levels = {0.0F, -6.0F, -12.0F, -24.0F, -48.0F};
+			if (maximum > 0.0F)
+				levels.insert(levels.begin(), maximum);
+			std::string rml;
+			for (const float level : levels)
+				rml += R"(<span style="top: )" +
+					widgets::format((1.0F - widgets::volumePosition(level, maximum)) * 100.0F) + R"(%">)" +
+					widgets::format(level) + "</span>";
+			return rml;
+		}
+
 		std::string encode(const std::string& text)
 		{
 			return Rml::StringUtilities::EncodeRml(text);
@@ -2591,10 +2605,10 @@ namespace gnubase::ui
 			// Edit Channel Settings (reference manual p. 500).
 			if (channel->channel != nullptr && m_kind != MixerKind::ChannelSettings && m_actions.editChannel)
 				rml += R"(<button class="mixer-edit" edit="" title="Edit Channel Settings">e</button>)";
-			// The fader, on the volume scale (widgets::volumePosition), and the meter of an audio or MIDI
-			// channel, of a VCA fader's channels summed (p. 516) or of an input or output bus, whose bars come once the
-			// engine measured it (showMeters). MIDI channels have no fader; a bus has one (p. 440) and a clipping
-			// indicator over its meter (p. 468).
+			// The fader with its marks, on the volume scale (widgets::volumePosition), and the meter of an audio or
+			// MIDI channel, of a VCA fader's channels summed (p. 516) or of an input or output bus, whose bars come
+			// once the engine measured it (showMeters). MIDI channels have no fader; a bus has one (p. 440) and a
+			// clipping indicator over its meter (p. 468).
 			const bool midi = channel->type == "midi";
 			const bool bus = channel->channel == nullptr;
 			if (audio || vca || midi || bus)
@@ -2602,11 +2616,14 @@ namespace gnubase::ui
 				rml += std::string(bus ? R"(<div class="mixer-clip" title="Clipping Indicator"/>)" : "") +
 					R"(<div class="mixer-level">)" +
 					(midi ? ""
-						  : R"(<fader title="Volume" scale="volume" unit="dB" decimals="1" min="-144" max="6" )"
-							R"(default="0" step="0.1"/>)") +
+						  : R"(<div class="mixer-fader-scale">)" + faderMarks(6.0F) +
+								R"(</div><fader title="Volume" scale="volume" unit="dB" decimals="1" min="-144" max="6" )"
+								R"(default="0" step="0.1"/>)") +
 					channelMeterScale() +
 					R"(<div class="mixer-meter" contextmenu="mixer-meter-menu"/></div>)"
-					R"(<div class="mixer-readouts"><textdisplay class="mixer-volume" title="Volume"/>)"
+					R"(<div class="mixer-readouts">)" +
+					(midi ? R"(<span class="mixer-volume"/>)"
+						  : R"(<textdisplay class="mixer-volume" title="Volume"/>)") +
 					R"(<span class="mixer-peak" title="Meter Peak Level"/></div>)";
 				m_metered->push_back(channel->id);
 			}
@@ -2880,7 +2897,11 @@ namespace gnubase::ui
 				: channel.volume;
 			const std::string max = widgets::format(m_project.value("maxVolume", 6.0F));
 			if (attribute(*fader, "max") != max)
+			{
 				fader->SetAttribute("max", max);
+				if (Rml::Element* scale = strip.QuerySelector(".mixer-fader-scale"))
+					scale->SetInnerRML(faderMarks(widgets::number(*fader, "max", 6.0F)));
+			}
 			// Not while the fader is ahead of the engine; a strip made again shows the engine's volume at once.
 			const std::string value = widgets::format(static_cast<float>(volume));
 			if (attribute(*fader, "value") != value &&

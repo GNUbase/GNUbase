@@ -701,11 +701,11 @@ namespace gnubase::engine
 					quick.push_back(other);
 			// By as much as it moved, stopping at the parameter's ends (p. 460), or as it is now with Abs or when
 			// stepped, as the sections' switches go on.
+			const bool level = parameter.target.type == AutomationTargetType::Volume ||
+				parameter.target.type == AutomationTargetType::SendLevel;
+			const double moved = level ? linkedLevelMove(before, newValue) : newValue - before;
 			const auto follow = [&](double old, const processors::ParameterInfo& info)
-			{
-				return absolute || info.stepped ? newValue
-												: std::clamp(old + (newValue - before), info.minimum, info.maximum);
-			};
+			{ return absolute || info.stepped ? newValue : std::clamp(old + moved, info.minimum, info.maximum); };
 			if (parameter.target.type == AutomationTargetType::Plugin)
 			{
 				// The inserts link at the slot level (p. 460): the parameter goes on to the same slot of the linked
@@ -751,8 +751,7 @@ namespace gnubase::engine
 				{
 				case AutomationTargetType::Volume:
 				case AutomationTargetType::Pan:
-					followLinkedMove(
-						project, to, key, absolute ? newValue - value(project, to, parameter) : newValue - before);
+					followLinkedMove(project, to, key, absolute ? newValue - value(project, to, parameter) : moved);
 					break;
 				case AutomationTargetType::PanLeft:
 				case AutomationTargetType::PanRight:
@@ -781,8 +780,8 @@ namespace gnubase::engine
 				case AutomationTargetType::SendLevel: // only a channel with audio has sends
 					if (to.format != ChannelFormat::None)
 					{
-						double& level = to.sends[parameter.target.number - 1].level;
-						level = follow(level, parameter.info);
+						double& sendLevel = to.sends[parameter.target.number - 1].level;
+						sendLevel = follow(sendLevel, parameter.info);
 					}
 					break;
 				default: // a section's parameter, which only a channel with audio has

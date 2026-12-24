@@ -185,10 +185,11 @@ command shows the keys bound to it at the end of the tooltip, or the trailing ex
 and on a click, a key or the wheel. A widget with a number (`widgets::NumberWidget`) shows its value after the title,
 kept up to date: its tooltip stays on a click and the wheel, shows at once when the user changes the value, stays
 through a drag wherever the mouse goes, and shows under the widget when the keyboard changes it, until a second after
-the key is up (#2919). The tooltip goes with its element: no tooltip comes when the element is removed
-while the mouse rests on it, and a shown one goes when its element is removed, as when a list under the mouse is
-rendered anew, or kept elsewhere instead of destroyed. A new element with a title in the removed one's place, under the
-resting mouse, gets its tooltip after the usual rest, without another mouse move; if it has the same title as a shown
+the key is up, also while the key is held at the end of the range (#2919). The tooltip goes with its
+element: no tooltip comes when the element is removed while the mouse rests on it, and a shown one goes when its
+element is removed, as when a list under the mouse is rendered anew, or kept elsewhere instead of destroyed. A new
+element with a title in the removed one's place, under the resting mouse, gets its tooltip after the usual rest, without
+another mouse move; if it has the same title as a shown
 tooltip, the tooltip stays as it is, without hiding and showing again (#1121). When the mouse moves from the element
 onto a part of an ancestor that no other element covers (the gap between a toolbar's buttons), the tooltip goes and, if
 that ancestor has a title, its tooltip comes after the rest, though RmlUi sends no Mouseover there; the same happens

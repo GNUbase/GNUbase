@@ -1441,6 +1441,31 @@ TEST_CASE("a tooltip doesn't outlive the element it belongs to", "[ui][slow]")
 	CHECK(app.waitUntil([&app] { return !visible(app, "tooltip"); }));
 }
 
+TEST_CASE("tooltips come again after a widget is removed in the middle of a drag", "[ui]")
+{
+	test::UiApp app;
+	const ValuesPage page(app);
+	Rml::Element& pan = *page.document->GetElementById("pan");
+	pan.SetAttribute("title", "Pan");
+	pan.SetAttribute("decimals", "0");
+	page.document->GetElementById("volume")->SetAttribute("title", "Volume");
+	const Json box = page.box("#pan");
+	const int x = box.at("x").get<int>() + (box.at("width").get<int>() / 2);
+	const int y = box.at("y").get<int>() + (box.at("height").get<int>() / 2);
+	app.ui().move(std::nullopt, point(x, y));
+	app.ui().press(std::nullopt, {}, ui::MouseButton::Left);
+	app.ui().move(std::nullopt, point(x, y - 10));
+	REQUIRE(app.waitUntil([&app] { return visible(app, "tooltip"); }));
+	CHECK(element(app, "tooltip").at("text") == "Pan: 10");
+	pan.GetParentNode()->RemoveChild(&pan);
+	CHECK(app.waitUntil([&app] { return !visible(app, "tooltip"); }));
+	// The button is still held, so no click or key hides the tooltip.
+	app.ui().move(std::nullopt, at("#volume"));
+	CHECK(app.waitUntil([&app] { return visible(app, "tooltip"); }));
+	CHECK(element(app, "tooltip").at("text") == "Volume");
+	app.ui().release(std::nullopt, {}, ui::MouseButton::Left);
+}
+
 TEST_CASE("an element that replaces the one under a resting mouse gets its tooltip", "[ui]")
 {
 	test::UiApp app;

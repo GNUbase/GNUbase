@@ -1208,7 +1208,7 @@
 		color: #aeb7d0;
 		font-size: 8dp;
 	}
-	.mixer-meter-scale span, .meter-display .meter-scale span
+	.mixer-fader-scale span, .mixer-meter-scale span, .meter-display .meter-scale span
 	{
 		font-size: 8dp;
 	}
@@ -2642,7 +2642,7 @@
 	{
 		decorator: svg-ninepatch(button-pressed.svg, 6 6 6 6);
 	}
-	.mixer-meter-scale span
+	.mixer-fader-scale span, .mixer-meter-scale span
 	{
 		color: #aeb7d0;
 	}

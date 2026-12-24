@@ -1206,7 +1206,7 @@
 		color: #b7bbc0;
 		font-size: 8dp;
 	}
-	.mixer-meter-scale span, .meter-display .meter-scale span
+	.mixer-fader-scale span, .mixer-meter-scale span, .meter-display .meter-scale span
 	{
 		font-size: 8dp;
 	}
@@ -2553,7 +2553,7 @@
 	.mixer-channel button.mixer-edit:active
 	{
 	}
-	.mixer-meter-scale span
+	.mixer-fader-scale span, .mixer-meter-scale span
 	{
 	}
 	.info-line .info-field textdisplay

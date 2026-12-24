@@ -97,8 +97,8 @@ cancels a stale menu's actions. See [routing.md](routing.md).
 
 The channel settings window's left and right zones and their layout as in the reference; the strip's pre- or post-insert
 position (#113), Cue Sends Bypass and the output chain; Go to Last and Next Edited Channel, Search Channels, Go to
-Input, Edit Instrument, track presets and the window's other functions; the equalizer's curve display, its settings
-panel and channel comparison (pp. 509-511); the details views of the strip's modules (pp. 505-508); the places of the
+Input, Edit Instrument, track presets and the window's other functions; the equalizer's settings panel and
+channel comparison (pp. 509-511); the details views of the strip's modules (pp. 505-508); the places of the
 channel settings windows after the first in workspaces; the track list's own Edit Channel Settings button; the channels
 of input and output busses; copying the first selected channel's settings from the mixer's Functions menu, which needs
 channel selection in the mixer.
