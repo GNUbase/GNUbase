@@ -204,7 +204,18 @@ display (p. 717):
 | Shift+F | `samplerPanel.zoomFull` | Zoom Full |
 
 The UI command `file.quit` (Quit, in the main menu's File menu) has Mod+Q, everywhere, and `window.onScreenKeyboard`
-(Show/Hide On-Screen Keyboard, [onscreen-keyboard.md](onscreen-keyboard.md)) Alt+K.
+(Show/Hide On-Screen Keyboard, [onscreen-keyboard.md](onscreen-keyboard.md)) Alt+K. These have their keys everywhere
+too, except Remove Selected Tracks, whose key is the project window's (zone `project`, #2934, pp. 1561-1573):
+
+| Keys | Command | Reference |
+|---|---|---|
+| T | `project.addTrack` | Add Track ([add-track.md](add-track.md)) |
+| Shift+Delete | `track.removeSelected` | Remove Selected Tracks ([track-list.md](track-list.md)) |
+| Shift+S | `window.projectSetup` | Project Setup ([project-setup.md](project-setup.md)) |
+| F11 | `window.instrumentRack` | the instrument rack |
+| Mod+Shift+C | `window.chordPads` | Show/Hide Chord Pads ([chord-pads.md](chord-pads.md)) |
+| Mod+Num0 | `window.addWorkspace` | New workspace ([workspaces.md](workspaces.md)) |
+| Alt+U | `window.updateWorkspace` | Update Workspace |
 
 Read and Write for All Tracks (`automation.readAll`, `automation.writeAll`), the write modes (`automation.set` with
 `writeMode`), punching out (`automation.punchOut`) and Automation Follows Events (`automation.followsEvents`,
@@ -214,7 +225,8 @@ rest of the reference's tables.
 
 ## Checks
 
-`tests/keycommands_tests.cpp`: keys read and written per platform (`Mod` as Cmd on macOS, Ctrl elsewhere; every key
+`tests/keycommands_tests.cpp`: the keys of #2934 bound to their commands and to no other in the app, running them in the
+project window and not in a text field; keys read and written per platform (`Mod` as Cmd on macOS, Ctrl elsewhere; every key
 name reads back as written); the default key map passes the engine's schemas on every platform and binds no keys twice
 in a zone; UI commands, replacing bindings and refusing unknown commands, bad parameters and unknown keys; `check`
 refusing a typo in a command, parameters an engine command doesn't take or of the wrong type, and parameters for a UI

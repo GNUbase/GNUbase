@@ -477,7 +477,7 @@ namespace gnubase::app
 			{"track.removeSelected",
 				"Removes the selected tracks, asking first for tracks that aren't empty unless ui.removeTracksWarning "
 				"is off.",
-				nullptr},
+				"Shift+Delete"},
 			{"track.duplicateSelected", "Duplicates the selected tracks with their contents.", nullptr},
 			{"track.disableSelected", "Disables the selected audio, instrument and MIDI tracks.", nullptr},
 			{"track.enableSelected", "Enables the selected tracks again.", nullptr},
@@ -670,6 +670,7 @@ namespace gnubase::app
 							m_docking.open("instruments");
 						});
 				}});
+		m_keys.bind({"F11", "window.instrumentRack"});
 		// Window > Hide Plug-in Windows and Close All Plug-in Windows (reference manual pp. 983-984): the plug-in
 		// windows are the instrument panels. Hiding minimizes them; the command shows them again while it is checked.
 		m_keys.add({"window.hidePluginWindows",
@@ -1270,6 +1271,7 @@ namespace gnubase::app
 				else
 					m_docking.open("chordPads");
 			}});
+		m_keys.bind({"Mod+Shift+C", "window.chordPads"});
 		addSamplerKeys();
 		m_keys.add({"window.drumMachine", "Shows the drum machine, which edits the selected drum track.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("drumMachine"); }});
@@ -1467,6 +1469,7 @@ namespace gnubase::app
 			"Opens the project setup dialog for the project's sample rate, record format, frame rate, start time, "
 			"length, time display, pan law and maximum volume.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openProjectSetup(window); }});
+		m_keys.bind({"Shift+S", "window.projectSetup"});
 		addMetronomeSetup();
 		// For the project setup dialog: a timecode at a project frame rate (see project.set), and the seconds of one
 		// typed (none for text that isn't one).
@@ -1772,6 +1775,7 @@ namespace gnubase::app
 		m_keys.add({"project.addTrack", "Opens the add track dialog.",
 			[this, below](ui::Window& window, Rml::Element* /*zone*/)
 			{ openOnce(window, "add-track.rml", m_addTrack, below()); }});
+		m_keys.bind({"T", "project.addTrack"});
 		// Add Sampler Track (reference manual pp. 143-144): the add track dialog's Sampler page.
 		m_keys.add({"project.addSamplerTrack", "Opens the add track dialog on its Sampler page.",
 			[this, below](ui::Window& window, Rml::Element* /*zone*/)

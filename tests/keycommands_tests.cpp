@@ -6,6 +6,7 @@
 #include "ui/automation.h"
 #include "ui/enginebinding.h"
 #include "ui/keycommands.h"
+#include "ui/tracklist.h"
 #include "uiapp.h"
 
 #include <RmlUi/Core/Context.h>
@@ -466,4 +467,70 @@ TEST_CASE("the OS's key repeats run only the commands that ask for them, such as
 	}
 	REQUIRE(app.waitUntil([&repeated] { return repeated == 6; })); // F5's come after F6's
 	CHECK(once == 2);
+}
+
+TEST_CASE(
+	"the reference's default keys for tracks, Project Setup, instruments, chord pads and workspaces (#2934)", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	app.appUi().showProject();
+	const auto name = [](const char* keys) { return ui::keyName(ui::parseKeys(keys)); };
+	const std::vector<std::pair<const char*, const char*>> defaults{{"T", "project.addTrack"},
+		{"Shift+Delete", "track.removeSelected"}, {"Shift+S", "window.projectSetup"}, {"F11", "window.instrumentRack"},
+		{"Mod+Shift+C", "window.chordPads"}, {"Mod+Num0", "window.addWorkspace"}, {"Alt+U", "window.updateWorkspace"}};
+	const Json assignments = app.keys().assignments();
+	for (const auto& [keys, command] : defaults)
+	{
+		INFO(keys);
+		CHECK(app.keys().keysFor(command) == Strings{name(keys)});
+		// No other command has them, in any zone.
+		int owners = 0;
+		for (const Json& each : assignments)
+			for (const Json& key : each.at("keys"))
+				owners += key == name(keys) ? 1 : 0;
+		CHECK(owners == 1);
+	}
+
+	const auto exists = [&app](const char* selector)
+	{ return !app.ui().dom(std::nullopt, selector, 0).at("elements").empty(); };
+	const auto showing = [&app](const char* panel) { return app.appUi().docking().showing(panel); };
+	const auto tracks = [&app] { return app.call("project.get").at("tracks").size(); };
+
+	// A text field keeps them: they type or do nothing.
+	Rml::ElementDocument* document = app.main().context().GetFocusElement()->GetOwnerDocument();
+	Rml::ElementPtr made = document->CreateElement("input");
+	made->SetAttribute("type", "text");
+	Rml::Element* field = document->AppendChild(std::move(made));
+	app.shell().step(std::chrono::milliseconds(0));
+	const uint64_t track = app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	REQUIRE(app.waitUntil([&app] { return app.appUi().trackList() != nullptr; }));
+	app.appUi().trackList()->select({track});
+	const size_t before = tracks();
+	const bool pads = showing("chordPads");
+	field->Focus();
+	for (const auto& [keys, command] : defaults)
+		press(app, keys);
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!exists("#add-track-dialog"));
+	CHECK(!exists("#project-setup-message"));
+	CHECK(!exists("#workspace-name"));
+	CHECK(showing("chordPads") == pads);
+	CHECK(tracks() == before);
+	field->Blur();
+	document->RemoveChild(field);
+	document->Focus();
+
+	// Elsewhere they run their commands.
+	press(app, "F11");
+	REQUIRE(app.waitUntil([&] { return showing("instruments"); }));
+	press(app, "Mod+Shift+C");
+	REQUIRE(app.waitUntil([&] { return showing("chordPads") != pads; }));
+	press(app, "Shift+Delete"); // an empty track goes without a question
+	REQUIRE(app.waitUntil([&] { return tracks() == before - 1; }));
+	press(app, "T");
+	REQUIRE(app.waitUntil([&] { return exists("#add-track-dialog"); }));
+	click(app, "#add-track-cancel");
+	REQUIRE(app.waitUntil([&] { return !exists("#add-track-dialog"); }));
+	press(app, "Mod+Num0");
+	REQUIRE(app.waitUntil([&] { return exists("#workspace-name"); }));
 }
