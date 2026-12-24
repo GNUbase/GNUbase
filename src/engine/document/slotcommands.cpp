@@ -654,14 +654,14 @@ namespace gnubase::engine
 
 		SettingsChoice pluginPresetChoice(const plugin::PresetInfo& preset)
 		{
-			return {[preset](plugins::PluginSlot& processor) { return processor.loadPreset(preset); },
+			return {[preset = preset](plugins::PluginSlot& processor) { return processor.loadPreset(preset); },
 				"the plugin cannot load the preset " + preset.name, presetIdentity("plugin", preset)};
 		}
 
 		SettingsChoice userPresetChoice(const std::filesystem::path& file, const std::string& name)
 		{
 			const plugin::PresetInfo preset{name, file.u8string(), {}, {}, plugin::PresetInfo::User};
-			return {[file, name](plugins::PluginSlot& processor)
+			return {[file = file, name = name](plugins::PluginSlot& processor)
 				{ return processor.loadState(readPresetFile(file, name), plugin::StateContext::Preset); },
 				"the plugin cannot load the preset " + name, presetIdentity("user", preset)};
 		}
@@ -1372,7 +1372,7 @@ namespace gnubase::engine
 				const int64_t direction = parameters.at("direction").get<int64_t>();
 				require(direction == 1 || direction == -1, "direction must be 1 (next) or -1 (previous)");
 				return startPresetLoad(slot, "plugin.stepPreset", false,
-					[this, &engine, stepStates, slot, direction]
+					[this, &engine, stepStates, slot = slot, direction]
 					{
 						bool pending = false;
 						const std::vector<PresetStep> steps = presetSteps(engine, slot, m_slotPresets, pending);
