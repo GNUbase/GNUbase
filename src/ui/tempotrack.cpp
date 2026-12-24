@@ -642,6 +642,8 @@ namespace gnubase::ui
 			m_subscriptions.push_back(m_binding.on(event,
 				[this](const engine::Event& changed)
 				{
+					if (changed.name == "project.reset")
+						m_curve.setSelection({}); // the new project may have events there too (#2960)
 					if (!changedOnly(changed, {"channel.changed", "bus.volume.changed", "bus.sections.changed"}))
 						requestProject();
 				}));
@@ -741,6 +743,13 @@ namespace gnubase::ui
 			m_subscriptions.push_back(m_binding.on(event,
 				[this](const engine::Event& changed)
 				{
+					if (changed.name == "project.reset") // the new project may have events there too (#2960)
+					{
+						if (m_curve)
+							m_curve->setSelection({});
+						if (m_signatures)
+							m_signatures->setSelection({});
+					}
 					if (!changedOnly(changed, {"channel.changed", "bus.volume.changed", "bus.sections.changed"}))
 						requestProject();
 				}));

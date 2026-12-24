@@ -471,7 +471,7 @@ namespace gnubase::engine
 	}
 
 	std::vector<std::string> ProjectModel::writeProject(
-		const std::string& path, bool embedMedia, CommandContext& context)
+		const std::string& path, bool embedMedia, std::vector<ObjectId>& outdated, CommandContext& context)
 	{
 		DawProjectSaveOptions options;
 		options.embedMedia = embedMedia;
@@ -483,10 +483,10 @@ namespace gnubase::engine
 		std::optional<Project> written;
 		try
 		{
-			const AsSaved asSaved(*this);
-			missing = saveDawProject(m_project, path, options);
+			Project project = asSaved(&outdated);
+			missing = saveDawProject(project, path, options);
 			if (gathers)
-				written = m_project;
+				written = std::move(project);
 		}
 		catch (const std::exception& error)
 		{
@@ -495,7 +495,7 @@ namespace gnubase::engine
 		// The copies in the file that this replaces may have been the last ones of missing files (#1567).
 		if (dropsCopies)
 			missing = missingFiles(usedFiles(m_project));
-		saved(file, context);
+		saved(file, outdated, context);
 		// Once a save leaves nothing in the folder that the project was made in, later saves elsewhere refer to the
 		// media there, as those of a project that was opened do.
 		if (mediaInNewFolder(file).empty())
@@ -548,7 +548,8 @@ namespace gnubase::engine
 			return true; // another project is open
 		keepUsedFiles(save.project);
 		// Without an edit since the save, only the step that points the project at the copies came, which the file has.
-		if (m_revision == save.revision + 1)
+		// With outdated plugins, or one that changed its state since, the project stays modified.
+		if (m_savedRevision == save.revision && m_revision == save.revision + 1)
 			m_savedRevision = m_autoSavedRevision = m_revision;
 		context.emit("project.saved", {{"file", m_file}});
 		return true;
@@ -615,7 +616,7 @@ namespace gnubase::engine
 		context.emit("project.titleChanged", {{"name", m_announcedTitle.first}, {"modified", m_announcedTitle.second}});
 	}
 
-	void ProjectModel::saved(const std::string& file, CommandContext& context)
+	void ProjectModel::saved(const std::string& file, const std::vector<ObjectId>& outdated, CommandContext& context)
 	{
 		// An untitled project's auto saves are done with once it is in a file, next to which it auto saves (#2142).
 		if (!m_autoSaveSeries.empty())
@@ -623,8 +624,7 @@ namespace gnubase::engine
 		m_file = file;
 		m_autoSaveOf.clear();
 		m_autoSaveSeries.clear();
-		m_savedRevision = m_revision;
-		m_autoSavedRevision = m_revision;
+		m_savedRevision = m_autoSavedRevision = outdated.empty() ? m_revision : 0;
 		m_lastSave = m_clock->now();
 		m_autoSaveFailure.reset(); // it may have moved to another folder
 		resetNewFiles();
@@ -690,6 +690,7 @@ namespace gnubase::engine
 		const Json fileResult = objectSchema({{"file", stringSchema}}, {"file"});
 		Json saveJob = Jobs::schema();
 		saveJob["type"] = {"object", "null"};
+		const Json outdatedPlugins = {{"type", "array"}, {"items", {{"type", "integer"}}}};
 		const Json embedMedia = {{"type", "boolean"},
 			{"description", "Copy the media files into the file (the default), as project.save does."}};
 
@@ -698,20 +699,23 @@ namespace gnubase::engine
 				"Saves the project as a new version of its file and goes on with that: in the same folder, with the "
 				"same name and the next number after the highest one there, \"Song-01.dawproject\" after "
 				"\"Song.dawproject\", \"Song-03.dawproject\" after \"Song-02.dawproject\". The earlier versions stay "
-				"as they are. Returns the new file and, as project.save, the media files that are missing and the job "
-				"that copies media into the project folder. Fails for a project without a file: save it first.",
+				"as they are. Returns the new file and, as project.save, the media files that are missing, the "
+				"outdatedPlugins, with which the project stays modified, and the job that copies media into the "
+				"project folder. Fails for a project without a file: save it first.",
 				objectSchema({{"embedMedia", embedMedia}}),
 				objectSchema({{"file", stringSchema}, {"missing", {{"type", "array"}, {"items", stringSchema}}},
-								 {"job", saveJob}},
-					{"file", "missing", "job"}),
+								 {"outdatedPlugins", outdatedPlugins}, {"job", saveJob}},
+					{"file", "missing", "outdatedPlugins", "job"}),
 				false},
 			[this, &jobs](CommandContext& context)
 			{
 				require(!m_file.empty(), "the project has no file yet: save it with a path first");
 				const fs::path file = nextVersion(fs::u8path(m_file));
 				const bool embedMedia = context.parameters().value("embedMedia", true);
-				const std::vector<std::string> missing = writeProject(file.u8string(), embedMedia, context);
-				return Json{{"file", m_file}, {"missing", missing}, {"job", startGathering(jobs, embedMedia)}};
+				std::vector<ObjectId> outdated;
+				const std::vector<std::string> missing = writeProject(file.u8string(), embedMedia, outdated, context);
+				return Json{{"file", m_file}, {"missing", missing}, {"outdatedPlugins", outdated},
+					{"job", startGathering(jobs, embedMedia)}};
 			});
 
 		const Json fileList = {{"type", "array"}, {"items", stringSchema}};
@@ -826,13 +830,17 @@ namespace gnubase::engine
 				"saving asks for a path; project.location's autoSaveOf names the project file it was made of. With "
 				"due, as the engine asks every 30 seconds, only if the user setting project.autoSave is on and "
 				"project.autoSaveInterval minutes have passed since the project was saved, opened or auto saved, or "
-				"an auto save failed. Returns the file, or null if nothing was saved; emits project.autoSaved with "
-				"the file. If it fails, emits project.autoSaveFailed with the file, the error and repeated, although "
+				"an auto save failed. Returns the file, or null if nothing was saved, and with a file the "
+				"outdatedPlugins, as project.save does: with any, the project stays due for the next auto save. "
+				"Emits project.autoSaved with the file. If it fails, emits project.autoSaveFailed with the file, the "
+				"error and repeated, although "
 				"the command fails: repeated is true if the last auto save failed for the same reason, whatever its "
 				"file, and none succeeded and the project wasn't saved or opened since. A due auto save whose failure "
 				"is repeated stays out of engine.commandLog and the error log, so that only new reasons are logged.",
 				objectSchema({{"due", booleanSchema}}),
-				objectSchema({{"file", {{"type", {"string", "null"}}}}}, {"file"}), false},
+				objectSchema(
+					{{"file", {{"type", {"string", "null"}}}}, {"outdatedPlugins", outdatedPlugins}}, {"file"}),
+				false},
 			[this, &engine](CommandContext& context)
 			{
 				const bool due = context.parameters().value("due", false);
@@ -871,13 +879,13 @@ namespace gnubase::engine
 				const fs::path file =
 					nextAutoSave(folder, name, userSetting(context, "project.autoSaveFiles").get<int>());
 				m_lastSave = current; // also if it fails, so that a due one is tried again only after the interval
+				std::vector<ObjectId> outdated;
 				try
 				{
 					fs::create_directories(folder);
 					DawProjectSaveOptions options;
 					options.embedMedia = false;
-					const AsSaved asSaved(*this);
-					saveDawProject(m_project, file.u8string(), options);
+					saveDawProject(asSaved(&outdated), file.u8string(), options);
 				}
 				catch (const std::exception& error)
 				{
@@ -895,9 +903,9 @@ namespace gnubase::engine
 					throw CommandError(error.what());
 				}
 				m_autoSaveFailure.reset();
-				m_autoSavedRevision = m_revision;
+				m_autoSavedRevision = outdated.empty() ? m_revision : 0;
 				context.emit("project.autoSaved", {{"file", file.u8string()}});
-				return Json{{"file", file.u8string()}};
+				return Json{{"file", file.u8string()}, {"outdatedPlugins", outdated}};
 			});
 
 		const Json recentResult =
@@ -980,7 +988,8 @@ namespace gnubase::engine
 			"The project's preview (reference manual pp. 132-133): a 5-second stereo mixdown of the main mix, from "
 			"the preview start (see project.setPreviewStart) or from a middle section of the project without one, "
 			"which project.save then writes into the project file. The hub plays it without opening the project. "
-			"Needs a stereo output bus as the main mix and audio to play.";
+			"Needs a stereo output bus as the main mix and audio to play, and is refused while an external effect "
+			"that isn't bypassed is on the way to the main mix.";
 		const auto previewStart = [this] { return m_project.previewStart ? Json(*m_project.previewStart) : Json(); };
 		const auto previewJson = [this, previewStart]
 		{
@@ -1283,8 +1292,7 @@ namespace gnubase::engine
 					options.embedMedia = false;
 					options.comment = context.parameters().value("description", std::string());
 					options.templateCategory = context.parameters().value("category", std::string());
-					const AsSaved asSaved(*this);
-					saveDawProject(m_project, file.u8string(), options);
+					saveDawProject(asSaved(), file.u8string(), options);
 				}
 				catch (const std::exception& error)
 				{

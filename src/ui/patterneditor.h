@@ -45,6 +45,9 @@ namespace gnubase::ui
 		void show(const engine::Json& project, const engine::Json& view, uint64_t read);
 		// The project as show() gave it last.
 		const engine::Json& project() const { return m_project; }
+		// Deletes the selected steps (Delete, Backspace and the Edit menu's Delete), when canRemove.
+		void removeSelected();
+		bool canRemove() const { return !m_selection.empty() && m_pattern.is_object(); }
 
 	private:
 		enum class Gesture : uint8_t

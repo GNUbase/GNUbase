@@ -59,7 +59,7 @@ fits them best, one steady tempo. Everything runs on the command thread.
   `-smooth` switch Offbeat Correction and Smooth Tempo on and off, `.checked` while on, each sending `tempo.detect`
   again with them (`EventDisplay::detectTempo`); `#tempo-detection-reset` resets. Close or Escape closes it.
 - **MIDI > Functions > Calculate Tempo from MIDI Events...** (`midi.calculateTempo`, a new MIDI menu) opens
-  `resources/ui/calculate-tempo.rml` for the selected MIDI parts: `select#calculate-tempo-distance` (whole to sixteenth
+  `resources/ui/calculate-tempo.rml` for the selected MIDI parts, or from an editor those it edits (#2899): `select#calculate-tempo-distance` (whole to sixteenth
   notes, triplets and dotted values, a quarter first) and `#calculate-tempo-bar-start`; OK sends `tempo.fromMidi`.
 
 ## Not yet

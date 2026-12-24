@@ -324,6 +324,16 @@ namespace gnubase::engine::midi
 		// Renames (to the new name) or removes (to "") a part's directions and its notes' attributes.
 		void rename(MidiPart& part, const std::map<std::string, std::string>& renamed, CommandContext* context)
 		{
+			// Those hidden before its start as well, which no event announces (#2958).
+			if (!part.hiddenNotes.empty() || !part.hiddenControllers.empty())
+			{
+				MidiPart hidden;
+				hidden.notes = std::move(part.hiddenNotes);
+				hidden.controllers = std::move(part.hiddenControllers);
+				rename(hidden, renamed, nullptr);
+				part.hiddenNotes = std::move(hidden.notes);
+				part.hiddenControllers = std::move(hidden.controllers);
+			}
 			Json changed = Json::array();
 			Json removed = Json::array();
 			for (auto it = part.controllers.begin(); it != part.controllers.end();)

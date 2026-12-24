@@ -122,8 +122,8 @@ and MIDI pages set the Event Type ([add-track.md](add-track.md)).
   In mono mode a step replaces the one at its position on another lane (p. 913); on a tie, the tied steps move to the
   new pitch from the position clicked, all of them at the tie's start.
 - **Step selection tool** (pp. 924-926): a click selects a step, with Shift more, with Ctrl (Cmd) one on or off; a
-  click on an empty cell deselects; a double click adds or removes a step; Delete and Backspace delete the selected
-  steps; Alt draws as the draw tool does. The selection loses the steps the pattern shown no longer has, after a mode
+  click on an empty cell deselects; a double click adds or removes a step; Delete, Backspace and Edit > Delete delete the
+  selected steps; Alt draws as the draw tool does. The selection loses the steps the pattern shown no longer has, after a mode
   switch, a shorter Number of Steps, an undo or a script (#1615), and another part or pattern shown starts without one
   (#1693).
 - **Edit functions** (pp. 903, 910): Tie joins adjacent steps, Split cuts tied steps into single ones, of the selected

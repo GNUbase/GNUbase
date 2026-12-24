@@ -280,31 +280,39 @@ namespace gnubase::engine
 		void renumberShared(Project& project, MidiPart& part, std::map<ObjectId, ObjectId>& noteIds,
 			std::map<ObjectId, ObjectId>& controllerIds)
 		{
-			std::map<ObjectId, Note> notes;
-			for (auto& [id, note] : part.notes)
+			for (auto* notes : {&part.notes, &part.hiddenNotes})
 			{
-				const auto found = noteIds.find(id);
-				note.id = found != noteIds.end() ? found->second : noteIds.emplace(id, project.newId()).first->second;
-				notes[note.id] = note;
-			}
-			part.notes = std::move(notes);
-			std::map<ObjectId, Controller> controllers;
-			for (auto& [id, controller] : part.controllers)
-			{
-				const auto found = controllerIds.find(id);
-				controller.id = found != controllerIds.end() ? found->second
-															 : controllerIds.emplace(id, project.newId()).first->second;
-				if (controller.quantizeOrigin)
+				std::map<ObjectId, Note> renumbered;
+				for (auto& [id, note] : *notes)
 				{
-					const auto note = noteIds.find(controller.quantizeOrigin->note);
-					if (note != noteIds.end())
-						controller.quantizeOrigin->note = note->second;
-					else
-						controller.quantizeOrigin.reset();
+					const auto found = noteIds.find(id);
+					note.id =
+						found != noteIds.end() ? found->second : noteIds.emplace(id, project.newId()).first->second;
+					renumbered[note.id] = note;
 				}
-				controllers[controller.id] = std::move(controller);
+				*notes = std::move(renumbered);
 			}
-			part.controllers = std::move(controllers);
+			for (auto* controllers : {&part.controllers, &part.hiddenControllers})
+			{
+				std::map<ObjectId, Controller> renumbered;
+				for (auto& [id, controller] : *controllers)
+				{
+					const auto found = controllerIds.find(id);
+					controller.id = found != controllerIds.end()
+						? found->second
+						: controllerIds.emplace(id, project.newId()).first->second;
+					if (controller.quantizeOrigin)
+					{
+						const auto note = noteIds.find(controller.quantizeOrigin->note);
+						if (note != noteIds.end())
+							controller.quantizeOrigin->note = note->second;
+						else
+							controller.quantizeOrigin.reset();
+					}
+					renumbered[controller.id] = std::move(controller);
+				}
+				*controllers = std::move(renumbered);
+			}
 		}
 	}
 
