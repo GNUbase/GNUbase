@@ -202,6 +202,7 @@ namespace gnubase::engine::plugins
 		std::shared_ptr<PluginSlot> processor;
 		std::string status = "loading";
 		bool unknown = false;                    // it failed as the engine didn't know the plugin
+		std::string failedWith;                  // the error it failed with, for problem
 		std::vector<plugin::NoteName> noteNames; // an instrument's, as readNoteNames last read them
 		std::optional<EditorResult> editor;      // the open editor, while the slot's current plugin hosts it
 		uint64_t editorEpoch = 0;                // the plugin's host instance epoch when the editor opened
@@ -222,6 +223,7 @@ namespace gnubase::engine::plugins
 			const std::scoped_lock lock(mutex);
 			processor = std::move(made.processor);
 			status = std::move(made.status);
+			failedWith.clear();
 		}
 		void setStatus(std::string value)
 		{
@@ -350,6 +352,8 @@ namespace gnubase::engine::plugins
 			{
 				logging::warning("Plugin slot: changing its plugin failed: {}", error.what());
 				set({current, "failed"});
+				const std::scoped_lock lock(mutex);
+				failedWith = error.what();
 			}
 		}
 	};
@@ -636,6 +640,7 @@ namespace gnubase::engine::plugins
 					instance->set({nullptr, "failed"});
 					const std::scoped_lock lock(instance->mutex);
 					instance->unknown = dynamic_cast<const UnknownPlugin*>(&error) != nullptr;
+					instance->failedWith = error.what();
 				}
 				if (!shared->closing)
 					shared->changed();
@@ -1336,6 +1341,25 @@ namespace gnubase::engine::plugins
 	{
 		return std::any_of(m_instances.begin(), m_instances.end(),
 			[this](const auto& entry) { return entry.second->found(m_shared->known); });
+	}
+
+	bool SlotInstances::anyUnknown() const
+	{
+		return std::any_of(
+			m_instances.begin(), m_instances.end(), [this](const auto& entry) { return problem(entry.first).unknown; });
+	}
+
+	SlotInstances::Problem SlotInstances::problem(uint64_t slot) const
+	{
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end())
+			return {};
+		Problem problem;
+		problem.found = found->second->found(m_shared->known);
+		const std::scoped_lock lock(found->second->mutex);
+		problem.unknown = found->second->unknown;
+		problem.error = found->second->failedWith;
+		return problem;
 	}
 
 	uint64_t SlotInstances::slotGeneration(uint64_t slot) const

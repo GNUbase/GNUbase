@@ -22,6 +22,7 @@
 #include "ui/midieditor.h"
 #include "ui/mixer.h"
 #include "ui/onscreenkeyboard.h"
+#include "ui/pluginproblems.h"
 #include "ui/poolpanel.h"
 #include "ui/projectfiles.h"
 #include "ui/quantizepanel.h"
@@ -653,7 +654,9 @@ namespace gnubase::app
 		ui::Subscription m_pluginReloadFailedEvent; // plugin.reloadFailed
 		ui::Subscription m_audioFallbackEvent;      // audio.fallback
 		ui::ProjectFiles m_files;                   // the File menu's project commands
-		std::unique_ptr<ui::MainMenu> m_menu;       // the project window's
+		ui::PluginProblems m_pluginProblems;
+		bool m_pluginsTried = false;          // the engine has tried to load all plugins of the project since it opened
+		std::unique_ptr<ui::MainMenu> m_menu; // the project window's
 		// The mixer and editor windows' reduced menus (#444).
 		std::map<ui::WindowId, std::unique_ptr<ui::MainMenu>> m_windowMenus;
 		Rml::ObserverPtr<Rml::Element> m_audioConnections;
@@ -716,6 +719,8 @@ namespace gnubase::app
 		};
 		std::vector<PluginFailureNoticeEntry> m_pluginFailures; // the instances the notice lists
 		void updatePluginFailedNotice();
+		// Lists the plugins that couldn't be loaded, once the engine tried all of a project that opened (#2933).
+		void showPluginProblems();
 		void reloadFailedPlugins();
 		MixerWindow m_channelSettings;                    // the first channel settings window
 		std::map<int, MixerWindow> m_moreChannelSettings; // the others, from 2 on, as Edit Channel Settings opened them

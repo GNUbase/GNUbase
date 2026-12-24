@@ -200,6 +200,8 @@ add_executable(gnubase-tests
 	pluginmanager_tests.cpp
 	pluginmanager_ui_tests.cpp
 	pluginpresets_tests.cpp
+	pluginproblems_tests.cpp
+	pluginproblems_ui_tests.cpp
 	pluginscan_tests.cpp
 	pluginslots_tests.cpp
 	peaks_tests.cpp

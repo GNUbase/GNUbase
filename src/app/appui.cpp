@@ -787,6 +787,7 @@ namespace gnubase::app
 						  document->Close();
 				  m_projectDialogs.clear();
 				  ++m_resets;
+				  m_pluginsTried = false;
 				  showMissingFiles();
 			  })),
 		  m_pluginFailedEvent(
@@ -797,7 +798,8 @@ namespace gnubase::app
 			  "plugin.reloadFailed", [this](const engine::Event& event) { pluginReloaded(event.data, false); })),
 		  m_audioFallbackEvent(m_binding.on("audio.fallback", [this](const engine::Event& event)
 			  { showAudioFallback(event.data.at("failed"), event.data.at("device")); })),
-		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui")
+		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui"),
+		  m_pluginProblems(m_binding, m_strings, [this] { showPluginProblems(); })
 	{
 		m_strings.setPseudoLocalized(pseudoLocalized);
 		m_files.setProjectSetupOpener([this](ui::Window& window) { openProjectSetup(window); });
@@ -2551,6 +2553,39 @@ namespace gnubase::app
 			else
 				reload->SetAttribute("disabled", "");
 		}
+	}
+
+	void AppUi::showPluginProblems()
+	{
+		if (m_pluginsTried || !m_pluginProblems.settled())
+			return;
+		m_pluginsTried = true;
+		if (m_pluginProblems.plugins().empty())
+			return;
+		// A line for each plugin and reason, with the tracks that use it.
+		std::vector<std::pair<const engine::Json*, std::string>> lines;
+		for (const engine::Json& problem : m_pluginProblems.plugins())
+		{
+			const auto track = problem.at("trackName").get<std::string>();
+			const auto same = std::find_if(lines.begin(), lines.end(),
+				[&problem](const auto& line)
+				{
+					return line.first->at("plugin") == problem.at("plugin") &&
+						line.first->at("reason") == problem.at("reason") &&
+						line.first->at("error") == problem.at("error");
+				});
+			if (same == lines.end())
+				lines.emplace_back(&problem, track);
+			else
+				same->second += ", " + track;
+		}
+		std::string message = m_strings.text("plugin.notLoaded.intro");
+		for (const auto& [problem, tracks] : lines)
+			message += "\n" +
+				m_strings.text("plugin.notLoaded.line",
+					{{"name", problem->at("name").get<std::string>()}, {"tracks", tracks},
+						{"reason", m_pluginProblems.reason(*problem)}});
+		m_files.showNotice(m_main.id(), "notices.pluginsNotLoaded", message);
 	}
 
 	void AppUi::reloadFailedPlugins()

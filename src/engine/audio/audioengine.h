@@ -258,8 +258,12 @@ namespace gnubase::engine
 		// Command thread: what the channel.latency command reports for a slot's plugin: its latency in samples and
 		// whether latency constraining turned it off (off) or switched it to its low-latency mode (lowLatency).
 		Json slotLatency(ObjectId slot) const;
-		// Command thread: a scan found plugins that were not known; makes those that slots wait for.
+		// Command thread: a scan found plugins that were not known, or is done; makes those that slots wait for, or
+		// announces that they weren't found.
 		void pluginsFound();
+		// Command thread: the plugins of the slots that couldn't be loaded, as plugin.problems reports them but for the
+		// names, and whether the engine tried all plugins (settled).
+		Json pluginProblems();
 		// Command thread: describes a slot for the plugin.changed that audio.updatePlugins and the device commands emit
 		// when the status of its plugin changed (ProjectModel::describeSlot).
 		void setSlotDescriber(std::function<Json(ObjectId slot)> describe) { m_describeSlot = std::move(describe); }
@@ -679,6 +683,9 @@ namespace gnubase::engine
 		// noDevice when the device closed or opened. Without a context, as for a failed command, every client gets it
 		// at once.
 		void announceSlots(CommandContext* context);
+		// Emits plugin.problemsChanged if other plugins couldn't be loaded than at the last call, or if the engine has
+		// tried all plugins now. announceSlots calls it.
+		void announceProblems(CommandContext* context);
 		// External effects (#1867, externaleffects.cpp).
 		void registerExternalEffectCommands(Engine& engine);
 		Json externalEffects() const; // externalEffect.list
@@ -953,6 +960,8 @@ namespace gnubase::engine
 		std::function<Json(ObjectId)> m_describeSlot;
 		std::map<ObjectId, std::string> m_slotStatuses; // as announced last
 		bool m_slotsHadDevice = false;                  // whether a device was open when they were announced last
+		Json m_problems = Json::array();                // pluginProblems' plugins as announced last
+		bool m_problemsSettled = false; // what clients know: false since pluginProblems wasn't settled at some time
 		// Cached plugin presets, by plugin id and its file's modification time and size; command thread only.
 		struct PluginPresetKey
 		{

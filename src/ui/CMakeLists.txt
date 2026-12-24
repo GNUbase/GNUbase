@@ -111,6 +111,8 @@ add_library(gnubase-ui STATIC
 	onscreenkeyboard.h
 	patterneditor.cpp
 	patterneditor.h
+	pluginproblems.cpp
+	pluginproblems.h
 	poolpanel.cpp
 	poolpanel.h
 	popupwidgets.cpp

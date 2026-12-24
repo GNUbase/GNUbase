@@ -93,7 +93,8 @@ namespace gnubase::ui
 		: m_binding(binding), m_reads(reads), m_strings(strings), m_addTrack(std::move(addTrack)),
 		  m_addRack(std::move(addRack)), m_editInstrument(std::move(editInstrument)),
 		  m_selectTrack(std::move(selectTrack)), m_freezeInstrument(std::move(freezeInstrument)),
-		  m_presetInstrument(std::move(presetInstrument)), m_stepOwner(binding.stepOwner("instrument rack"))
+		  m_presetInstrument(std::move(presetInstrument)), m_stepOwner(binding.stepOwner("instrument rack")),
+		  m_problems(binding, strings, [this] { show(); })
 	{
 		const auto text = [this](const char* id) { return localizedText(m_strings, id); };
 		element.SetInnerRML(R"(<div id="instrument-rack" class="instrument-rack" contextmenu="instrument-rack-menu">)"
@@ -464,15 +465,21 @@ namespace gnubase::ui
 				if (entry.at("kind") != kind)
 					continue;
 				const auto instrument = entry.at("instrument").get<std::string>();
-				const std::string instrumentName = displayName(instrument);
+				const Json* problem = m_problems.find(entry.at("channel").get<uint64_t>(), instrument);
+				const std::string instrumentName =
+					problem != nullptr ? problem->at("name").get<std::string>() : displayName(instrument);
 				rml += R"(<div class="instrument-entry)" +
-					std::string(entry.at("track") == m_located ? " located" : "") + R"(" id="instrument-)" +
+					std::string(entry.at("track") == m_located ? " located" : "") +
+					(problem != nullptr ? " not-loaded" : "") + R"(" id="instrument-)" +
 					std::to_string(entry.at("track").get<uint64_t>()) + R"(" kind=")" +
 					entry.at("kind").get<std::string>() + R"("><textdisplay class="display instrument-name" track=")" +
 					std::to_string(entry.at("track").get<uint64_t>()) + R"(" value=")" +
 					Rml::StringUtilities::EncodeRml(entry.at("name").get<std::string>()) +
-					R"("/><div class="instrument-type">)" +
-					Rml::StringUtilities::EncodeRml(instrument.empty() ? "No Instrument" : instrumentName) +
+					R"("/><div class="instrument-type")" +
+					(problem != nullptr
+							? R"( title=")" + Rml::StringUtilities::EncodeRml(m_problems.tip(*problem)) + "\""
+							: std::string()) +
+					">" + Rml::StringUtilities::EncodeRml(instrument.empty() ? "No Instrument" : instrumentName) +
 					R"(</div><button class="instrument-selector" channel=")" + entry.at("channel").dump() +
 					R"(">Select Instrument</button><select class="instrument-program" channel=")" +
 					entry.at("channel").dump() + R"(" title="Factory Program"/><button class="instrument-active")" +

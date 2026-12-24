@@ -218,6 +218,9 @@ mode, and checks the channel settings window's title.
 - **Resolve Missing Files.** The dialog takes its title, buttons, messages and the titles of the OS's file and folder
   dialogs from the table (`missingFiles.*`, `common.stop` and `common.close`); file names and paths are user data marked
   `data-i18n-user`. `tests/missingfiles_ui_tests.cpp` audits the dialog in pseudo mode with a missing file.
+- **Plugins that weren't loaded.** The notice after a project opened and the tooltips of the slots and instruments it is
+  about ([plugin-slots.md](plugin-slots.md)) come from `plugin.notLoaded.*` and `notices.pluginsNotLoaded`; the plugins'
+  and tracks' names and an engine error are arguments. `tests/pluginproblems_ui_tests.cpp` checks them in pseudo mode.
 - **Windows dialog.** Window > Windows takes its title, buttons and drop-down options from the table
   (`windowsDialog.*`); the windows' names come from their documents' titles and are listed as user data. The project
   window, the transport panel and the time display give their documents a translated title

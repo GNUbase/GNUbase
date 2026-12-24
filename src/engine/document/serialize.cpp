@@ -4373,6 +4373,11 @@ namespace gnubase::engine
 		project.automationSettings = automationSettingsFrom(json.value("automationSettings", Json::object()));
 		// Files from before #2502 have none: the defaults, MIDI part and Replace 1.
 		project.ccAutomation = ccAutomationSettingsFrom(json.value("ccAutomation", Json::object()));
+		// Files from before #2933 have no names of the plugin instruments.
+		if (const auto names = json.find("instrumentNames"); names != json.end() && names->is_object())
+			for (const auto& [plugin, name] : names->items())
+				if (name.is_string())
+					project.instrumentNames[plugin] = name.get<std::string>();
 		// Track presets that keep both, and projects, have none.
 		if (const Json keeps = json.value("presetKeeps", Json()); keeps == "channel" || keeps == "patch")
 			project.presetKeeps = keeps.get<std::string>();

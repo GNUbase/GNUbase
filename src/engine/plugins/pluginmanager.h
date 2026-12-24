@@ -68,8 +68,11 @@ namespace gnubase::engine::plugins
 		// so that a project that opens next finds them, and starts a scan of the folders, as plugins.scan without
 		// paths does; quiet when there is nothing to scan.
 		void startStartupScan();
-		// Called on the command thread when a scan found plugins that were not known. Set it before the first scan.
+		// Called on the command thread when a scan found plugins that were not known, and when a scan is done. Set it
+		// before the first scan.
 		void onFound(std::function<void()> handler) { m_onFound = std::move(handler); }
+		// [command thread] Whether a scan runs or waits, which may still find a plugin.
+		bool scanning() const { return m_unfinishedScans != 0; }
 
 		// [command thread] Adds a plugin to the blocklist (plugins.blocklist) with its id, its file and why, unless it
 		// is on it already, and emits plugins.changed with its entry. The plugin scan (#66) writes its entries through
@@ -155,6 +158,7 @@ namespace gnubase::engine::plugins
 		std::shared_ptr<PendingScans> m_pendingScans;
 		std::function<void()> m_onFound;
 		uint64_t m_scans = 0;                   // started so far: command thread
+		uint64_t m_unfinishedScans = 0;         // of these: command thread
 		std::map<uint64_t, Json> m_scanReports; // plugins.scanned's data of the scans that still run: command thread
 		std::atomic<bool> m_scanStopping{false};
 		std::mutex m_scanMutex;

@@ -6249,6 +6249,11 @@ namespace gnubase::engine
 
 	void ProjectModel::useSaved(Project& project, std::vector<ObjectId>* outdated) const
 	{
+		std::map<std::string, std::string> names;
+		for (const auto& [id, channel] : project.channels)
+			if (isPluginId(channel.instrument) && processors::findBuiltin(channel.instrument) == nullptr)
+				names[channel.instrument] = instrumentName(channel.instrument);
+		project.instrumentNames = std::move(names);
 		if (m_selectionSoloActive)
 			for (const auto& [id, solo] : m_selectionSoloBefore)
 				if (const auto channel = project.channels.find(id); channel != project.channels.end())

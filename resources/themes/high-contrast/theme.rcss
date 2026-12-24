@@ -2015,6 +2015,10 @@
 	{
 		color: #c8c8c8;
 	}
+	.insert.not-loaded .insert-name, .instrument-entry.not-loaded .instrument-type
+	{
+		color: #ffb000;
+	}
 	.insert-divider.at .insert-divider-line
 	{
 		background-color: #ffff00;
