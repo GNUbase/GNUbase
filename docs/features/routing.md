@@ -262,7 +262,8 @@ shown with Set up Window Layout, also in the Channel Settings window), with eigh
 slot and a destination list with the channel's output choices, without the channels whose audio comes back
 (`ui::routesTo`) and without the destinations another slot of the same channel already uses, slot 1 mirroring the
 channel's `output`. The section's context menu has Summing Mode, which lets several slots play together. Each control
-sends `channel.set` `directRouting` and follows the engine's values after undo steps and other clients' changes; slot
+sends `channel.set` `directRouting` and follows the engine's values after undo steps and other clients' changes, and
+the slot buttons what the switches' automation lanes play at the cursor (#3018, [automation.md](automation.md)); slot
 1's destination is also the Routing section's output. With several channels selected, a slot's destination list or
 activation button changed with Shift+Alt held (also picking the destination the list already shows) and Summing Mode in
 the section's menu go on to the other selected channels (`quickLink`, one undo step), and to a link group's channels

@@ -157,7 +157,9 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   the main mix stays as it was with the sources muted (tested). With `channelSettings` one new track can't take the
   fader and pan of several tracks: each track renders at `panner`, after its panner without its fader and mute, and the
   new track gets no settings of its own, centred at 0 dB without sends (tested: the same as the complete signal paths
-  with the faders at 0 dB, pan automation included). While it renders, the tracks' pans are locked too.
+  with the faders at 0 dB, pan automation included). Nor can it take the slots behind the faders of several tracks, so
+  with a plugin in a post-fader slot that is active and not bypassed the command refuses the track up front (#3023,
+  tested); the complete signal paths have them in the file. While it renders, the tracks' pans are locked too.
 - `mode` (pp. 1472, 1475): `oneEvent` (the default) combines the input into one file; `separateEvents` writes a file per
   audio event, audio part or MIDI part; `blockEvents` combines adjacent or overlapping events and parts into one file
   per block. All files of a source go onto one destination track, in time order, each at its source range's start. Parts
@@ -173,7 +175,10 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   display's selection (see In the UI).
 - `processing` (p. 1472): `dry` renders at `source`, and the new track gets the channel's plugin slots (copies, with
   their state and pre-/post-fader divider), strip sections, fader, pan and sends; `channelSettings` (the default)
-  renders at `strip`, and the new track gets the fader, pan and sends; `completeSignalPath` renders the output bus that
+  renders at `strip`, and the new track gets the fader, pan and sends, and copies of the post-fader slots behind its
+  fader (#3023): the file ends before them, and in the file they would play before the new track's fader. They are copied
+  as `dry` copies slots, without a split output, side-chain connections and automation (tested, also for a frozen
+  track, whose post-fader slots its freeze file leaves out); `completeSignalPath` renders the output bus that
   the track's output ends in, through its groups, as the bus plays the track alone: the track's fader and panner, its
   groups, its effect channels and the groups after them, before the bus's fader, in the bus's format, so a mono track
   gives a stereo track on a stereo bus. `completeSignalPathMasterFx` (Complete Signal Path + Master FX, pp. 1473, 1476)

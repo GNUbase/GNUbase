@@ -3815,7 +3815,15 @@ namespace gnubase::engine
 			return false;
 		if (!m_device)
 			return reset();
-		// A fallback plays, which every try closes first.
+		// A fallback plays, which every try closes first: that would cut or end a recording on it, or hold back a punch
+		// in to come (#3019), so the lost device waits for the recording's end and is then tried at once. The end comes
+		// with the last input on its way, unless the fallback is stopped: then no more input comes.
+		if (m_transport.recordsOrWill() || (m_device->running() && m_recorder.receiving()))
+		{
+			m_backoff = g_reconnectInterval;
+			m_nextTry = std::chrono::steady_clock::now();
+			return false;
+		}
 		// The listing is kept on every call, so a device that drops out and returns as before counts as a change.
 		Json listing;
 		const Listed listed = lostDeviceListed(listing);
@@ -4795,7 +4803,10 @@ namespace gnubase::engine
 				"try at a time. While a fallback device plays, it tries only once the backend lists the lost device "
 				"as available again, so that the fallback isn't interrupted, or every few seconds if the backend "
 				"learns only by opening it whether it is there (ASIO). A listed device that still doesn't open is "
-				"tried less often, up to every few seconds, until the backend's device list changes. Tries that "
+				"tried less often, up to every few seconds, until the backend's device list changes. While a "
+				"recording, one that waits for where it starts, a count-in, or playback that will punch in runs on "
+				"the fallback, it doesn't try, as that would cut, end or prevent the recording, but does so at once "
+				"after the recording's last input has come in; audio.reset still tries. Tries that "
 				"find the device still gone change nothing and are left out of engine.commandLog. Sends audio.changed "
 				"when the device opens or a try fails for another reason than the last one (lost.reason), and "
 				"plugin.changed for the slots whose plugin's status changed.",
