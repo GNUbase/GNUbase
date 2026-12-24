@@ -23,6 +23,11 @@ saved before #129 get it when they load.
 | `channel` | 0-15, the MIDI channel it plays on, or `null` (or -1, as Lua sends it) for Any: the note's own | p. 1238 |
 | `output` | What it plays on instead of the track's output: a MIDI output port by its key (`backend/out/id`), or an
   instrument track's channel as its decimal id ([midi-output.md](midi-output.md)); empty for the track's (Default) | p. 1238 |
+| `displayNote` | The pitch whose place on a treble staff notation shows the notes at; 0-127 | p. 1237 |
+| `notehead` | The notehead set: `default`, `circled`, `x`, `circleX`, `plus`, `diamond`, `triangleUp`, `triangleDown`, `triangleLeft`, `triangleRight`, `slash`, `rectangular` | p. 1237 |
+| `voice` | Whose stems and beams the notes share: `up1`, `down1`, `up2`, `down2` (Stem Up 1 and so on) | p. 1237 |
+| `instrumentType` | The unpitched percussion instrument, such as `snareDrum`, or `none`: notation leaves the sound's notes out | p. 1237 |
+| `technique` | The playing technique, such as `open` or `sideStick`, or `none` | p. 1237 |
 
 | Command | What it does | Reference |
 |---|---|---|
@@ -38,11 +43,18 @@ saved before #129 get it when they load.
 
 They emit `drumMap.added`, `drumMap.changed` and `drumMap.removed` with the map (its id for removed).
 
+- **Score settings** (p. 1237, #1838, `src/engine/midi/drumscore.h`, which has their choices): how the Scores part data
+  mode ([event-display.md](event-display.md)) shows the notes of tracks with the map. The GM Map has them for all of
+  General MIDI's percussion sounds, with the places, noteheads and stems usual for a drum set on a five-line staff.
+  `drumScoreFor` works them out from a sound's name ("Kick 2", "HiHat Open"), also for projects and drum map files from
+  before the settings. The manual names neither the instrument types nor the techniques; the lists are GNUbase's. An
+  empty map's sounds have the instrument type `none` and their own pitch as the display note.
 - **Create Drum Map from Instrument** (p. 1238, `drumMap.fromInstrument`): for an instrument that can tell its sounds
   (`soundsInUse` below), the built-in drum machine or a plugin instrument that names its keys, played by the track
   itself or the one it plays to; the map is named after the instrument's track and has a sound for each pad or named
   key, named as it is there and on its own note as I-note and O-note, in pitch order at the top of the list, then the
-  other pitches as Empty Map has them (Sound 1 to Sound 128). An instrument that can't tell its sounds, and a drum
+  other pitches as Empty Map has them (Sound 1 to Sound 128). The score settings are those of the sound's name, or for a
+  name that says none those of General MIDI's sound on the note (p. 1237). An instrument that can't tell its sounds, and a drum
   machine whose pads are all off, are refused.
 - **Playback** (`src/engine/document/rendersnapshot.cpp`): the render snapshot plays each note of a track with a map
   as its sound: the O-note on the sound's channel, or the note's own with Any; a muted sound's notes don't play. The
@@ -222,15 +234,17 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
   port that a Default sound auditioned in the setup plays on, starting on the editor's active track's port when it has
   one: a click on a sound's pitch auditions it (`drumMap.audition`), on its own output, or on that port for a Default
   sound, and the note that sounded before ends as it started, with the port, channel and note the note-on sent. The
-  setup follows `midi.changed` too, so the choosers follow the ports.
+  setup follows `midi.changed` too, so the choosers follow the ports. The Score tab has the sounds' score settings
+  instead (`resources/ui/drum-map-score.lua` has the choices' labels): the display note as the I-note is typed, the
+  others as pop-ups, which get their options when they get the focus.
 
 `resources/styles/keyeditor.rcss` lays the list and the diamonds out; the themes color the list's rows
 (`tools/skin/generate.py`).
 
 ## Not yet
 
-The score settings (Display Note, Noteheads, Voice, Instrument Type, Technique), which only a score editor would show;
-importing the reference's own drum map files. A plugin's key names per port and channel: the reference creates the map
+A score editor, which the reference's score settings are made for: GNUbase shows them in the Scores part data mode.
+Importing the reference's own drum map files. A plugin's key names per port and channel: the reference creates the map
 for the kit on the track's MIDI port and channel (p. 1238), GNUbase takes each key's first name.
 
 ## Checks
@@ -258,7 +272,8 @@ for the kit on the track's MIDI port and channel (p. 1238), GNUbase takes each k
 - `tests/drummaps_tests.cpp` also: Create Drum Map from Instrument for a drum track and for a MIDI track playing to
   it, with the pads' names and notes at the top of the order, `use` in one undo step, and its refusals; a plugin
   instrument's named keys as `soundsInUse`, the pads' names and Create Drum Map from Instrument, announced once the
-  plugin is there and gone with another instrument.
+  plugin is there and gone with another instrument; the score settings of the GM Map, of an empty map, of sounds' names,
+  of a map from an instrument and of projects and files from before them, their changes and refusals.
 - `tests/articulationmaps_tests.cpp`: the notes of a drum sound that Solo Instrument silences sending no output events
   of their sound slot, as a muted sound's.
 - `tests/midioutput_tests.cpp`: independent sound outputs for equal played notes and channels, notes moved after the map

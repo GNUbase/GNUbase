@@ -12,6 +12,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <utility>
@@ -227,7 +228,8 @@ namespace gnubase::ui
 	// notes as noteheads with stems on a five-line staff in stroke-color, the clef chosen from their range, with
 	// ledger lines past it, hollow heads for half and whole notes, flags or beams for shorter notes grouped by the
 	// part's time signature, and key-aware spellings and accidentals from its key signature, the noteheads inside the
-	// part's box.
+	// part's box. With a drum map (percussion) the notation has a percussion clef and each note its sound's display
+	// note, notehead, voice and technique, without accidentals; sounds without an instrument type don't show.
 	class PartContents final : public Canvas
 	{
 	public:
@@ -244,6 +246,40 @@ namespace gnubase::ui
 			double position = 0.0;
 			double value = 0.0; // 0 to 1
 		};
+		// The notehead sets of a drum map's sounds, in the order of engine::midi::g_drumNoteheads: each has a hollow,
+		// ringed or bolder head for half and whole notes.
+		enum class Notehead : uint8_t
+		{
+			Default,
+			Circled,
+			X,
+			CircleX,
+			Plus,
+			Diamond,
+			TriangleUp,
+			TriangleDown,
+			TriangleLeft,
+			TriangleRight,
+			Slash,
+			Rectangular,
+		};
+		// What marks a drum sound's playing technique, on the notehead's side away from the stem.
+		enum class TechniqueMark : uint8_t
+		{
+			None,
+			Open,     // a ring
+			HalfOpen, // a ring with a line through it
+			Closed,   // a plus, also for muted
+		};
+		// How notation shows a drum sound's notes: its map's score settings (reference manual p. 1237, #1838).
+		struct DrumNotation
+		{
+			bool shown = false; // it has an instrument type
+			int displayNote = 0;
+			Notehead notehead = Notehead::Default;
+			size_t voice = 0; // 0 to 3, whose stems and beams the notes share: even ones up, odd ones down
+			TechniqueMark mark = TechniqueMark::None;
+		};
 		struct Part
 		{
 			double start = 0.0;
@@ -258,7 +294,14 @@ namespace gnubase::ui
 			int keySignature = 0; // sharps positive, flats negative, for spelling notes
 			int beats = 4;        // the time signature at its start, for grouping beams
 			int beatType = 4;
+			// By pitch, how the track's drum map has notation show its sounds, or none without a map.
+			std::shared_ptr<const std::vector<DrumNotation>> percussion = nullptr;
 
+			// How notation shows a note's sound; null without a drum map.
+			const DrumNotation* drum(const Note& note) const
+			{
+				return percussion == nullptr ? nullptr : &percussion->at(static_cast<size_t>(note.pitch));
+			}
 			double end() const { return start + length; }
 			// A note's row, the highest at the top: its pitch, or with drums its row in the drum map's order.
 			int row(const Note& note) const

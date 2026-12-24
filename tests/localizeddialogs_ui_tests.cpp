@@ -2052,6 +2052,12 @@ TEST_CASE("the Drum Map Setup has no untranslated text in pseudo mode", "[ui]")
 	REQUIRE(elements.size() == 1);
 	INFO(elements.dump());
 	CHECK(test::translatedTree(elements[0]));
+	click(app, window, "#drum-map-score-tab");
+	waitForElement(app, window, "#drum-map-score .sound-row select");
+	click(app, window, "#drum-map-score .sound-row select");
+	const Json score = app.ui().dom(window, "#drum-maps-dialog", 32).at("elements");
+	REQUIRE(score.size() == 1);
+	CHECK(test::translatedTree(score[0]));
 	click(app, window, "#drum-maps-close");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "drum-maps"); }));
 }

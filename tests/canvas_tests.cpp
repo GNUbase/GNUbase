@@ -1154,6 +1154,79 @@ TEST_CASE("part contents draw note values, flags and beams in Scores mode", "[un
 	CHECK(count(vertices, red()) == (2 * (12 + 4)) + (2 * 4));
 }
 
+TEST_CASE("part contents draw a drum map's score settings in Scores mode", "[unit]")
+{
+	// #1838 (reference manual p. 1237): display notes, noteheads, voices and techniques on a percussion staff, without
+	// the sounds that have no instrument type.
+	using Contents = ui::PartContents;
+	OneWindow fixture;
+	fixture.show("part-contents { width: 400dp; height: 100dp; color: #ff0000; stroke-color: #0000ff; "
+				 "stroke-width: 1dp; }",
+		R"(<part-contents id="contents" scale="10"/>)");
+	auto& contents = fixture.element<Contents>("contents");
+	const auto drawPart = [&](std::vector<Contents::Note> notes, const Contents::DrumNotation& kick,
+							  const Contents::DrumNotation& hat = {})
+	{
+		Contents::Part part{1000.0, 2000.0, std::move(notes), {}, false, {}};
+		part.scores = true;
+		std::vector<Contents::DrumNotation> notation(128);
+		notation.at(36) = kick;
+		notation.at(42) = hat;
+		part.percussion = std::make_shared<const std::vector<Contents::DrumNotation>>(std::move(notation));
+		contents.setLanes({{100.0F, {part}}});
+		return fixture.draw();
+	};
+	const std::vector<Contents::Note> quarter = {{1000.0, 100.0, 36, 0, g_quarter}};
+	using Head = Contents::Notehead;
+	using Mark = Contents::TechniqueMark;
+
+	// The percussion clef's two bars of 4 vertices and the five staff lines, on the middle line.
+	const std::vector<Rml::Vertex> vertices = drawPart(quarter, {true, 71, Head::Default, 0, Mark::None});
+	CHECK(count(vertices, blue()) == (2 + 5) * 4);
+	// Pitch 36 at its display note, B4: on the middle line, the stem up in the voice Stem Up 1.
+	CHECK(count(vertices, red()) == 12 + 4);
+	CHECK(extent(vertices, red()) == std::vector<float>{530.0F, 110.0F, 552.0F, 158.0F});
+	// Down in Stem Down 1; and the display note's place: G4, two lines lower.
+	CHECK(extent(drawPart(quarter, {true, 71, Head::Default, 1, Mark::None}), red()) ==
+		std::vector<float>{530.0F, 142.0F, 552.0F, 190.0F});
+	CHECK(extent(drawPart(quarter, {true, 67, Head::Default, 0, Mark::None}), red()) ==
+		std::vector<float>{530.0F, 130.0F, 552.0F, 178.0F});
+	// A display note off the staff's white keys has no accidental.
+	CHECK(count(drawPart(quarter, {true, 66, Head::Default, 0, Mark::None}), red()) == 12 + 4);
+	// Without an instrument type nothing but the staff shows.
+	CHECK(count(drawPart(quarter, {false, 71, Head::Default, 0, Mark::None}), red()) == 0);
+
+	// Each notehead set's vertices for a quarter note, with the stem's 4, and for a whole note, hollow or ringed.
+	struct Shape
+	{
+		Head head;
+		size_t quarter;
+		size_t whole;
+	};
+	for (const Shape& shape : {Shape{Head::Default, 12, 48}, {Head::Circled, 48 + 12, 48}, {Head::X, 8, 48 + 8},
+			 {Head::CircleX, 48 + 8, 48 + 8}, {Head::Plus, 8, 48 + 8}, {Head::Diamond, 4, 16},
+			 {Head::TriangleUp, 3, 12}, {Head::TriangleDown, 3, 12}, {Head::TriangleLeft, 3, 12},
+			 {Head::TriangleRight, 3, 12}, {Head::Slash, 4, 16}, {Head::Rectangular, 4, 16}})
+	{
+		INFO("notehead " << static_cast<int>(shape.head));
+		const Contents::DrumNotation kick{true, 71, shape.head, 0, Mark::None};
+		CHECK(count(drawPart(quarter, kick), red()) == shape.quarter + 4);
+		CHECK(count(drawPart({{1000.0, 100.0, 36, 0, 4 * g_quarter}}, kick), red()) == shape.whole);
+	}
+
+	// The techniques' marks: a ring, a ring with a line, a plus.
+	CHECK(count(drawPart(quarter, {true, 71, Head::Default, 0, Mark::Open}), red()) == 12 + 4 + 48);
+	CHECK(count(drawPart(quarter, {true, 71, Head::Default, 0, Mark::HalfOpen}), red()) == 12 + 4 + 48 + 4);
+	CHECK(count(drawPart(quarter, {true, 71, Head::Default, 0, Mark::Closed}), red()) == 12 + 4 + 8);
+
+	// Two eighths in a beat share a beam in one voice; in two voices each has its own stem and flag.
+	const std::vector<Contents::Note> eighths = {
+		{1000.0, 100.0, 36, 0, g_quarter / 2}, {1800.0, 100.0, 42, g_quarter / 2, g_quarter / 2}};
+	const Contents::DrumNotation kick{true, 65, Head::Default, 0, Mark::None};
+	CHECK(count(drawPart(eighths, kick, {true, 79, Head::Default, 0, Mark::None}), red()) == (2 * (12 + 4)) + 4);
+	CHECK(count(drawPart(eighths, kick, {true, 79, Head::Default, 1, Mark::None}), red()) == 2 * (12 + 4 + 4));
+}
+
 TEST_CASE("root keys map to the major key with fewer accidentals", "[unit]")
 {
 	// #2782: sharp-spelled black-key roots take the enharmonic major key with fewer accidentals, so a common key

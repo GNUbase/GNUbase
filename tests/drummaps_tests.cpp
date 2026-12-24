@@ -5,8 +5,10 @@
 // tests/drumeditor_ui_tests.cpp drives the drum editor in the app.
 #include "engine/document/projectmodel.h"
 #include "engine/document/rendersnapshot.h"
+#include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/midi/drummaps.h"
+#include "engine/midi/drumscore.h"
 #include "engine/plugins/pluginmanager.h"
 #include "engine/time/tempomap.h"
 #include "platform/audio/device.h"
@@ -117,7 +119,8 @@ TEST_CASE("a new project has the GM Map, and drum maps are added, copied, change
 	REQUIRE(gm.at("sounds").size() == 128);
 	CHECK(gm.at("sounds").at(36) ==
 		Json{{"pitch", 36}, {"name", "Bass Drum 1"}, {"snap", "1/16"}, {"mute", false}, {"iNote", 36}, {"oNote", 36},
-			{"channel", 9}, {"output", ""}});
+			{"channel", 9}, {"output", ""}, {"displayNote", 65}, {"notehead", "default"}, {"voice", "down1"},
+			{"instrumentType", "bassDrum"}, {"technique", "none"}});
 	CHECK(gm.at("sounds").at(38).at("name") == "Acoustic Snare");
 	CHECK(gm.at("sounds").at(42).at("name") == "Closed Hi-Hat");
 	CHECK(gm.at("order").size() == 128);
@@ -145,7 +148,8 @@ TEST_CASE("a new project has the GM Map, and drum maps are added, copied, change
 	CHECK(changed.at("name") == "Kit");
 	CHECK(changed.at("sounds").at(36) ==
 		Json{{"pitch", 36}, {"name", "Kick"}, {"snap", "1/8"}, {"mute", true}, {"iNote", 40}, {"oNote", 24},
-			{"channel", nullptr}, {"output", "Drum Module"}});
+			{"channel", nullptr}, {"output", "Drum Module"}, {"displayNote", 65}, {"notehead", "default"},
+			{"voice", "down1"}, {"instrumentType", "bassDrum"}, {"technique", "none"}});
 	CHECK(changed.at("sounds").at(38) == gm.at("sounds").at(38));
 	Json order = Json::array();
 	for (int pitch = 127; pitch >= 0; --pitch)
@@ -197,7 +201,8 @@ TEST_CASE("drum maps export to a file and import from it unchanged", "[integrati
 		{{"map", id}, {"order", order},
 			{"sounds",
 				{{{"pitch", 36}, {"name", "Kick \"Deep\""}, {"snap", "1/8T"}, {"mute", true}, {"iNote", 48},
-					 {"oNote", 35}, {"channel", 2}, {"output", "Module"}},
+					 {"oNote", 35}, {"channel", 2}, {"output", "Module"}, {"displayNote", 60}, {"notehead", "slash"},
+					 {"voice", "up2"}, {"instrumentType", "none"}, {"technique", "rim"}},
 					{{"pitch", 38}, {"snap", "1/4."}, {"channel", nullptr}}, {{"pitch", 0}, {"name", "Zero"}}}}});
 	const Json before = f.map(id);
 	f.call("drumMap.export", {{"map", id}, {"path", file}});
@@ -240,6 +245,95 @@ TEST_CASE("drum maps and the tracks' maps are saved and loaded with the project"
 	const Json after = f.call("project.get");
 	CHECK(after.at("drumMaps") == before.at("drumMaps"));
 	CHECK(f.trackJson().at("drumMap") == id);
+}
+
+TEST_CASE("drum maps have score settings, which the GM Map gives every General MIDI sound", "[unit]")
+{
+	// Display Note, Noteheads, Voice, Instrument Type and Technique (reference manual p. 1237, #1838).
+	Fixture f;
+	const Json gm = f.maps().at(0).at("sounds");
+	for (int pitch = 0; pitch < 128; ++pitch)
+	{
+		INFO(pitch << ": " << gm.at(pitch).dump());
+		CHECK((gm.at(pitch).at("instrumentType") != "none") == (pitch >= 35 && pitch <= 81));
+	}
+	const auto score = [](const Json& sound)
+	{
+		return std::vector<Json>{sound.at("displayNote"), sound.at("notehead"), sound.at("voice"),
+			sound.at("instrumentType"), sound.at("technique")};
+	};
+	CHECK(score(gm.at(37)) == std::vector<Json>{72, "x", "up1", "snareDrum", "sideStick"});
+	CHECK(score(gm.at(44)) == std::vector<Json>{62, "x", "down1", "hiHat", "foot"});
+	CHECK(score(gm.at(46)) == std::vector<Json>{79, "x", "up1", "hiHat", "open"});
+	// The toms from the highest line down, each on its own.
+	std::vector<int> toms;
+	for (const int pitch : {50, 48, 47, 45, 43, 41})
+		toms.push_back(gm.at(pitch).at("displayNote").get<int>());
+	CHECK(toms == std::vector<int>{77, 76, 74, 71, 69, 67});
+
+	// Empty Map's sounds have no instrument type, so that notation leaves them out, and their own pitch.
+	const Json empty = f.call("drumMap.add").at("map");
+	CHECK(score(empty.at("sounds").at(36)) == std::vector<Json>{36, "default", "up1", "none", "none"});
+	const auto id = empty.at("id").get<uint64_t>();
+	const Json changed = f.call("drumMap.set",
+		{{"map", id},
+			{"sounds",
+				{{{"pitch", 36}, {"displayNote", 64}, {"notehead", "triangleUp"}, {"voice", "down2"},
+					{"instrumentType", "surdo"}, {"technique", "mute"}}}}});
+	CHECK(
+		score(changed.at("map").at("sounds").at(36)) == std::vector<Json>{64, "triangleUp", "down2", "surdo", "mute"});
+	CHECK(changed.at("map").at("sounds").at(37) == empty.at("sounds").at(37));
+	for (const char* key : {"notehead", "voice", "instrumentType", "technique"})
+		CHECK_THAT(f.fails("drumMap.set", {{"map", id}, {"sounds", {{{"pitch", 1}, {key, "wrong"}}}}}),
+			ContainsSubstring(key));
+	CHECK_THAT(f.fails("drumMap.set", {{"map", id}, {"sounds", {{{"pitch", 1}, {"displayNote", 128}}}}}),
+		ContainsSubstring("displayNote"));
+}
+
+TEST_CASE("a drum sound's name says its score settings", "[unit]")
+{
+	const auto type = [](const std::string& name)
+	{
+		const engine::DrumScore score = engine::midi::drumScoreFor(name, 1);
+		return score.instrumentType + " " + score.technique;
+	};
+	CHECK(type("KICK_01") == "bassDrum none");
+	CHECK(type("BassDrum") == "bassDrum none");
+	CHECK(type("HiHat Open") == "hiHat open");
+	CHECK(type("Closed Hi-Hat") == "hiHat none");
+	CHECK(type("Cross Stick") == "snareDrum sideStick");
+	CHECK(type("Rim Shot") == "snareDrum rimShot");
+	CHECK(type("Tom1") == "tom none");
+	CHECK(type("Low Floor Tom") == "floorTom none");
+	CHECK(type("Ride Bell") == "rideCymbal bell");
+	CHECK(type("Handclap") == "handClap none");
+	CHECK(type("Bottom") == "none none"); // only at the start of a word
+	CHECK(type("") == "none none");
+	CHECK(engine::midi::drumScoreFor("Sound 2", 1).displayNote == 1);
+}
+
+TEST_CASE("projects and drum map files from before the score settings get those their sounds' names say", "[unit]")
+{
+	Json project = engine::toJson(engine::newProject());
+	Json& sounds = project.at("drumMaps").at(0).at("sounds");
+	const Json gm = sounds;
+	sounds.at(38)["name"] = "Mine";
+	for (Json& sound : sounds)
+		for (const char* key : {"displayNote", "notehead", "voice", "instrumentType", "technique"})
+			sound.erase(key);
+	const engine::Project loaded = engine::projectFromJson(project);
+	const Json after = engine::toJson(loaded).at("drumMaps").at(0).at("sounds");
+	CHECK(after.at(36) == gm.at(36));
+	CHECK(after.at(38).at("instrumentType") == "none");
+	CHECK(after.at(38).at("displayNote") == 38);
+
+	const engine::DrumMap read = engine::midi::readDrumMapFile(
+		R"(<DrumMap><list name="Map" type="list"><item><string name="Name" value="Snare"/></item>)"
+		R"(<item><string name="Name" value="Kick"/><int name="DisplayNote" value="60"/>)"
+		R"(<string name="Notehead" value="unknown"/><string name="Voice" value="up2"/></item></list></DrumMap>)");
+	CHECK(read.sounds.at(0).score.instrumentType == "snareDrum");
+	CHECK(read.sounds.at(1).score == engine::DrumScore{60, "default", "up2", "bassDrum", "none"});
+	CHECK(read.sounds.at(2).score.instrumentType == "none");
 }
 
 TEST_CASE("a track's drum map plays its notes through the O-notes, channels and mutes", "[unit]")
@@ -990,6 +1084,12 @@ TEST_CASE("Create Drum Map from Instrument makes a map of the sounds the drum ma
 	CHECK(added.at("sounds").at(36).at("name") == "Thump");
 	CHECK(added.at("sounds").at(38).at("name") == "Acoustic Snare");
 	CHECK(added.at("sounds").at(38).at("oNote") == 38);
+	// The instrument types are mapped (p. 1237): by the sounds' names, or for a name that says none by General MIDI's
+	// sound on the note; the other pitches have none.
+	CHECK(added.at("sounds").at(38).at("instrumentType") == "snareDrum");
+	CHECK(added.at("sounds").at(36).at("instrumentType") == "bassDrum");
+	CHECK(added.at("sounds").at(36).at("voice") == "down1");
+	CHECK(added.at("sounds").at(37).at("instrumentType") == "none");
 	CHECK(added.at("sounds").at(37).at("name") == "Sound 38");
 	CHECK(f.map(added.at("id").get<uint64_t>()) == added);
 	f.call("history.undo");

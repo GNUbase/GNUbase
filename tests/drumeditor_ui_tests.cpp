@@ -25,6 +25,7 @@
 #include <memory>
 #include <numeric>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -554,6 +555,60 @@ TEST_CASE("the Drum Map Setup lists the maps, renames them and changes their sou
 	// A map added elsewhere shows.
 	f.app.call("drumMap.add", {{"name", "From Lua"}});
 	REQUIRE(f.app.waitUntil([&] { return f.elements("#drum-maps listitem").size() == 3; }));
+}
+
+TEST_CASE("the Drum Map Setup's Score tab changes the sounds' score settings", "[ui]")
+{
+	// Display Note, Noteheads, Voice, Instrument Type and Technique (reference manual p. 1237, #1838).
+	Fixture f;
+	f.click(of("#drum-map"));
+	f.click(of("#drum-map-menu menuitem[drum-map-action=setup]"));
+	REQUIRE(f.app.waitUntil([&] { return f.value("#drum-map-name") == "Kit"; }));
+	f.click(of("#drum-map-score-tab"));
+	const std::string row = "#drum-map-score .sound-row[pitch=\"2\"] ";
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#drum-map-score .sound-row").size() == 128; }));
+	CHECK(f.elements("#drum-map-sounds .sound-row").empty());
+	const auto sound = [&f] { return f.drumMap().at("sounds").at(2); };
+
+	f.write(row + "input[key=displayNote]", "C3");
+	REQUIRE(f.app.waitUntil([&] { return sound().at("displayNote") == 60; }));
+	REQUIRE(f.app.waitUntil([&] { return f.value(row + "input[key=displayNote]") == "C3"; }));
+	f.write(row + "input[key=displayNote]", "H9");
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#drum-maps-message").at(0).value("text", "").empty(); }));
+	CHECK(f.value(row + "input[key=displayNote]") == "C3");
+
+	// Each pop-up offers what drumMap.set takes, once it has the focus.
+	Json properties;
+	const Json commands = f.app.call("engine.commands").at("commands");
+	for (const Json& command : commands)
+		if (command.at("name") == "drumMap.set")
+			properties = command.at("parameters").at("properties").at("sounds").at("items").at("properties");
+	for (const auto& choice : {std::pair<std::string, std::string>{"notehead", "triangleUp"}, {"voice", "down2"},
+			 {"instrumentType", "snareDrum"}, {"technique", "mute"}})
+	{
+		const std::string& key = choice.first;
+		const std::string& value = choice.second;
+		INFO(key);
+		std::string select = row;
+		select.append("select[key=").append(key).append("]");
+		REQUIRE(f.app.waitUntil([&] { return f.options(select).size() == 1; }));
+		f.click(of(select)); // opens it, with its options
+		REQUIRE(f.app.waitUntil([&] { return f.options(select).size() > 1; }));
+		std::set<std::string> offered;
+		for (const Json& option : f.options(select))
+			offered.insert(option.at("value").get<std::string>());
+		CHECK(offered == properties.at(key).at("enum").get<std::set<std::string>>());
+		CHECK(f.options(select).size() == offered.size()); // each once
+		f.click(of(select));                               // and closes it
+		f.choose(select, value);
+		REQUIRE(f.app.waitUntil([&] { return sound().at(key) == value; }));
+		REQUIRE(f.app.waitUntil([&] { return f.value(select) == value; }));
+	}
+
+	f.click(of("#drum-map-sounds-tab"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#drum-map-sounds .sound-row").size() == 128; }));
+	CHECK(f.elements("#drum-map-score .sound-row").empty());
+	CHECK(f.options("#drum-map-output").size() == 1); // shown three times, its port is there once
 }
 
 TEST_CASE("the Drum Map Setup's Output pop-up and auditioning a sound in the setup", "[ui]")

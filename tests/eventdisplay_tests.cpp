@@ -1414,6 +1414,28 @@ TEST_CASE("a MIDI part on a track with a drum map shows drum symbols while drum 
 			return contents->lanes().size() == 2 && contents->lanes()[1].parts.size() == 1 &&
 				contents->lanes()[1].parts[0].scores && !contents->lanes()[1].parts[0].drums;
 		}));
+	// Its notation follows the map's score settings (p. 1237, #1838).
+	using Notation = ui::PartContents::DrumNotation;
+	const auto kick = [contents]() -> const Notation*
+	{
+		const std::vector<ui::PartContents::Part>& parts = contents->lanes()[1].parts;
+		return parts.size() == 1 && !parts[0].notes.empty() ? parts[0].drum(parts[0].notes[0]) : nullptr;
+	};
+	REQUIRE(kick() != nullptr);
+	CHECK(kick()->shown);
+	CHECK(kick()->displayNote == 65);
+	CHECK(kick()->voice == 1);
+	fixture.call("drumMap.set",
+		{{"map", map},
+			{"sounds",
+				{{{"pitch", 36}, {"displayNote", 60}, {"notehead", "rectangular"}, {"voice", "up2"},
+					{"technique", "mute"}}}}});
+	REQUIRE(fixture.waitUntil([&] { return kick() != nullptr && kick()->displayNote == 60; }));
+	CHECK(kick()->notehead == ui::PartContents::Notehead::Rectangular);
+	CHECK(kick()->voice == 2);
+	CHECK(kick()->mark == ui::PartContents::TechniqueMark::Closed);
+	fixture.call("drumMap.set", {{"map", map}, {"sounds", {{{"pitch", 36}, {"instrumentType", "none"}}}}});
+	REQUIRE(fixture.waitUntil([&] { return kick() != nullptr && !kick()->shown; }));
 	fixture.call("settings.set", {{"key", "ui.partDataMode"}, {"value", "lines"}});
 	REQUIRE(fixture.waitUntil([&] { return drums(false); }));
 
