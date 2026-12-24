@@ -19,8 +19,12 @@ namespace gnubase::engine
 {
 	namespace
 	{
-		constexpr size_t g_monitorSize = 4096; // messages midi.monitor keeps between two reads
-		constexpr size_t g_activitySize = 256; // messages midi.activity keeps between two runs
+		constexpr size_t g_monitorSize = 4096;         // messages midi.monitor keeps between two reads
+		constexpr size_t g_activitySize = 256;         // messages midi.activity keeps between two runs
+		constexpr HostTime g_closingTime = 1000000000; // the longest the outputs may take to send their last messages
+		// How long after an output's last message its releases are due on closing: well over a timer tick, as ports
+		// that schedule by time may swap messages that are due at the same time.
+		constexpr HostTime g_releaseDelay = 10000000;
 
 		Json portsSchema()
 		{
@@ -30,8 +34,8 @@ namespace gnubase::engine
 	}
 
 	MidiPorts::MidiPorts(const settings::Store& settings, std::vector<std::unique_ptr<gnubase::midi::Backend>> backends)
-		: m_settings(settings), m_backends(std::move(backends)), m_mpeInputs(g_maxInputs), m_monitor(g_monitorSize),
-		  m_activity(g_activitySize)
+		: m_settings(settings), m_backends(std::move(backends)), m_mpeInputs(g_maxInputs), m_inputHeld(g_maxInputs + 1),
+		  m_monitor(g_monitorSize), m_activity(g_activitySize)
 	{
 	}
 
@@ -43,9 +47,57 @@ namespace gnubase::engine
 			m_sendWake.release();
 			m_sender.join();
 		}
+		const std::scoped_lock lock(m_outputMutex);
+		sendPending();
+		const HostTime now = hostTime();
+		for (OpenOutput& output : m_outputs)
+		{
+			// Behind the messages that are due later, as the port sends those too.
+			const HostTime due = std::max(now, output.last + g_releaseDelay);
+			output.held.release(
+				{}, [&output, due](const audio::MidiMessage& message) { sendTo(output, message, due); });
+		}
+		for (const OpenOutput& output : m_outputs)
+			if (output.port)
+				output.port->flush(now + g_closingTime);
 		m_outputs.clear(); // before their backends
 		for (Port& port : m_ports)
 			port.input.reset(); // before the queue their receivers push into
+	}
+
+	void MidiPorts::Held::follow(const audio::MidiMessage& message) noexcept
+	{
+		if (message.size != 3)
+			return;
+		const size_t channel = message.bytes[0] & 0x0FU;
+		const int status = message.bytes[0] & 0xF0;
+		if (status == 0x90 || status == 0x80)
+			notes.set((channel * 128) + (message.bytes[1] & 0x7FU), status == 0x90 && message.bytes[2] > 0);
+		else if (status == 0xB0)
+			for (size_t i = 0; i < g_pedals.size(); ++i)
+				if (g_pedals.at(i) == message.bytes[1])
+					pedals.set((channel * g_pedals.size()) + i, message.bytes[2] >= 64);
+	}
+
+	template <typename Send> void MidiPorts::Held::release(const Held& staying, Send send)
+	{
+		audio::MidiMessage message;
+		message.size = 3;
+		for (size_t note = 0; notes.any() && note < notes.size(); ++note)
+			if (notes.test(note) && !staying.notes.test(note))
+			{
+				message.bytes = {static_cast<uint8_t>(0x80U | (note / 128)), static_cast<uint8_t>(note % 128), 64};
+				send(message);
+			}
+		for (size_t pedal = 0; pedals.any() && pedal < pedals.size(); ++pedal)
+			if (pedals.test(pedal) && !staying.pedals.test(pedal))
+			{
+				message.bytes = {
+					static_cast<uint8_t>(0xB0U | (pedal / g_pedals.size())), g_pedals.at(pedal % g_pedals.size()), 0};
+				send(message);
+			}
+		notes.reset();
+		pedals.reset();
 	}
 
 	void MidiPorts::open(Port& port)
@@ -74,6 +126,12 @@ namespace gnubase::engine
 		}
 	}
 
+	void MidiPorts::closeInput(Port& port)
+	{
+		port.input.reset(); // no message of it comes after this
+		m_queue.push(port.slot, g_inputClosed, hostTime());
+	}
+
 	int MidiPorts::outputSlot(const std::string& key)
 	{
 		listOnce();
@@ -84,7 +142,7 @@ namespace gnubase::engine
 		m_outputDevices.push_back(port != nullptr ? port->info.device : std::string());
 		const std::scoped_lock lock(m_outputMutex);
 		const auto slot = static_cast<int>(m_outputs.size());
-		m_outputs.push_back(std::move(output));
+		m_outputs.push_back({std::move(output), {}, 0});
 		m_outputSlots[key] = slot;
 		m_outputCount.store(slot + 1, std::memory_order_release);
 		if (!m_sender.joinable())
@@ -121,23 +179,23 @@ namespace gnubase::engine
 		// device that now has another one's id may still be open under its old id, and many open only once.
 		for (const auto& [key, slot] : m_outputSlots)
 		{
-			std::unique_ptr<gnubase::midi::Output>& open = m_outputs.at(static_cast<size_t>(slot));
+			OpenOutput& open = m_outputs.at(static_cast<size_t>(slot));
 			const Port* port = presentOutput(key);
-			if (!open || (port != nullptr && port->info.device == m_outputDevices.at(static_cast<size_t>(slot))))
+			if (!open.port || (port != nullptr && port->info.device == m_outputDevices.at(static_cast<size_t>(slot))))
 				continue;
 			const std::scoped_lock lock(m_outputMutex);
-			open.reset();
+			open = {};
 		}
 		for (const auto& [key, slot] : m_outputSlots)
 		{
-			std::unique_ptr<gnubase::midi::Output>& open = m_outputs.at(static_cast<size_t>(slot));
+			OpenOutput& open = m_outputs.at(static_cast<size_t>(slot));
 			const Port* port = presentOutput(key);
-			if (open || port == nullptr)
+			if (open.port || port == nullptr)
 				continue;
 			m_outputDevices.at(static_cast<size_t>(slot)) = port->info.device;
 			std::unique_ptr<gnubase::midi::Output> output = openOutput(key);
 			const std::scoped_lock lock(m_outputMutex);
-			open = std::move(output);
+			open.port = std::move(output);
 		}
 	}
 
@@ -145,20 +203,15 @@ namespace gnubase::engine
 	{
 		const std::scoped_lock lock(m_outputMutex);
 		const HostTime now = hostTime();
-		for (const std::unique_ptr<gnubase::midi::Output>& output : m_outputs)
-			for (uint8_t channel = 0; output && channel < 16; ++channel)
+		for (OpenOutput& output : m_outputs)
+			for (uint8_t channel = 0; channel < 16; ++channel)
 				for (const uint8_t controller : {uint8_t{123}, uint8_t{121}}) // All Notes Off, Reset All Controllers
-					try
-					{
-						audio::MidiMessage message;
-						message.size = 3;
-						message.bytes = {static_cast<uint8_t>(0xB0 | channel), controller, 0};
-						output->send(message, now);
-					}
-					catch (const std::exception& error)
-					{
-						logging::warning("A MIDI output didn't take a message: {}", error.what());
-					}
+				{
+					audio::MidiMessage message;
+					message.size = 3;
+					message.bytes = {static_cast<uint8_t>(0xB0 | channel), controller, 0};
+					sendTo(output, message, now);
+				}
 	}
 
 	void MidiPorts::queueReset(HostTime time) noexcept
@@ -214,15 +267,7 @@ namespace gnubase::engine
 			control.at("controller").get<uint8_t>(), static_cast<uint8_t>(value)};
 		const int slot = outputSlot(output);
 		const std::scoped_lock lock(m_outputMutex);
-		if (const std::unique_ptr<gnubase::midi::Output>& open = m_outputs.at(static_cast<size_t>(slot)))
-			try
-			{
-				open->send(message, hostTime());
-			}
-			catch (const std::exception& error)
-			{
-				logging::warning("A MIDI output didn't take a message: {}", error.what());
-			}
+		sendTo(m_outputs.at(static_cast<size_t>(slot)), message, hostTime());
 		return true;
 	}
 
@@ -234,19 +279,7 @@ namespace gnubase::engine
 			return false;
 		const int slot = outputSlot(key);
 		const std::scoped_lock lock(m_outputMutex);
-		const std::unique_ptr<gnubase::midi::Output>& open = m_outputs.at(static_cast<size_t>(slot));
-		if (!open)
-			return false;
-		try
-		{
-			open->send(message, hostTime());
-		}
-		catch (const std::exception& error)
-		{
-			logging::warning("A MIDI output didn't take a message: {}", error.what());
-			return false;
-		}
-		return true;
+		return sendTo(m_outputs.at(static_cast<size_t>(slot)), message, hostTime());
 	}
 
 	void MidiPorts::send(int slot, const graph::EventBuffer& events, HostTime time, double sampleRate, HeldNotes& held,
@@ -316,19 +349,33 @@ namespace gnubase::engine
 		{
 			m_sendWake.wait();
 			const std::scoped_lock lock(m_outputMutex);
-			Outgoing next;
-			while (m_outgoing.tryPop(next))
-				try
-				{
-					// Nothing while the port isn't there.
-					if (const auto& output = m_outputs.at(static_cast<size_t>(next.slot)))
-						output->send(next.message, next.time);
-				}
-				catch (const std::exception& error)
-				{
-					logging::warning("A MIDI output didn't take a message: {}", error.what());
-				}
+			sendPending();
 		}
+	}
+
+	void MidiPorts::sendPending()
+	{
+		Outgoing next;
+		while (m_outgoing.tryPop(next))
+			sendTo(m_outputs.at(static_cast<size_t>(next.slot)), next.message, next.time);
+	}
+
+	bool MidiPorts::sendTo(OpenOutput& output, const audio::MidiMessage& message, HostTime time)
+	{
+		if (!output.port)
+			return false;
+		try
+		{
+			output.port->send(message, time);
+		}
+		catch (const std::exception& error)
+		{
+			logging::warning("A MIDI output didn't take a message: {}", error.what());
+			return false;
+		}
+		output.held.follow(message);
+		output.last = std::max(output.last, time);
+		return true;
 	}
 
 	void MidiPorts::listOnce()
@@ -383,8 +430,8 @@ namespace gnubase::engine
 				}
 				else
 				{
-					if (found->info.device != info.device)
-						found->input.reset(); // dead, or another device's; followSettings opens the port again
+					if (found->input && found->info.device != info.device)
+						closeInput(*found); // dead, or another device's; followSettings opens the port again
 					found->info = info;
 					seen[static_cast<size_t>(found - m_ports.begin())] = true;
 				}
@@ -417,7 +464,7 @@ namespace gnubase::engine
 			}
 			if (port.input && !wanted(port))
 			{
-				port.input.reset();
+				closeInput(port);
 				changed = true;
 			}
 		}
@@ -483,13 +530,49 @@ namespace gnubase::engine
 		m_mpeInputs[index].process(midi::MpeSetup::unpack(setup), event, allInputs);
 	}
 
-	void MidiPorts::deliver(int slot, const audio::MidiMessage& message, bool inAll, graph::EventBuffer& allInputs,
-		PortInputs& ports) noexcept
+	graph::EventBuffer* MidiPorts::portBuffer(int slot, PortInputs& ports) const noexcept
 	{
 		const uint64_t hash = m_slotHashes[static_cast<size_t>(slot)].load(std::memory_order_relaxed);
 		const auto port =
 			static_cast<size_t>(std::find(ports.hashes.begin(), ports.hashes.end(), hash) - ports.hashes.begin());
-		if (hash == 0 || port == ports.hashes.size())
+		return hash == 0 || port == ports.hashes.size() ? nullptr : &ports.events.at(port);
+	}
+
+	void MidiPorts::endInAllInputs(size_t slot, uint32_t offset, graph::EventBuffer& allInputs) noexcept
+	{
+		Held staying;
+		for (size_t other = 0; other < m_inputHeld.size(); ++other)
+			if (other != slot)
+				staying.add(m_inputHeld[other].all);
+		m_inputHeld[slot].all.release(staying, [offset, &allInputs](const audio::MidiMessage& message)
+			{ allInputs.addEnd(MidiTap::toEvent(message, offset)); });
+	}
+
+	void MidiPorts::endPadKeys(size_t slot, uint32_t offset, const ChordPadKeys& keys, PadBuffers& pads) noexcept
+	{
+		std::bitset<128> ending = std::exchange(m_inputHeld[slot].pads, {});
+		for (const InputHeld& other : m_inputHeld)
+			ending &= ~other.pads;
+		audio::MidiMessage off;
+		off.offset = offset;
+		off.size = 3;
+		for (size_t key = 0; ending.any() && key < ending.size(); ++key)
+			if (ending.test(key))
+			{
+				off.bytes = {0x80, static_cast<uint8_t>(key), 0};
+				playPad(off, keys, pads);
+			}
+	}
+
+	void MidiPorts::deliver(int slot, const audio::MidiMessage& message, bool inAll, graph::EventBuffer& allInputs,
+		PortInputs& ports) noexcept
+	{
+		InputHeld& held = m_inputHeld[static_cast<size_t>(slot)];
+		held.port.follow(message);
+		if (inAll)
+			held.all.follow(message);
+		graph::EventBuffer* const single = portBuffer(slot, ports);
+		if (single == nullptr)
 		{
 			if (inAll)
 				addInput(slot, message, allInputs);
@@ -509,7 +592,7 @@ namespace gnubase::engine
 		{
 			if (inAll)
 				put(allInputs, event);
-			put(ports.events.at(port), event);
+			put(*single, event);
 		}
 	}
 
@@ -541,6 +624,8 @@ namespace gnubase::engine
 				tellReleased(key);
 			}
 			m_sectionPadOf.fill(0);
+			for (InputHeld& held : m_inputHeld)
+				held.pads.reset();
 		}
 		m_timecode.clear();
 		m_queue.take(block.time, sampleRate, block.frames,
@@ -548,6 +633,7 @@ namespace gnubase::engine
 			{
 				if (slot == g_keyboardSlot)
 				{
+					m_inputHeld.back().all.follow(message);
 					addInput(slot, message, allInputs); // not a port, so not for the monitor
 					return;
 				}
@@ -558,7 +644,23 @@ namespace gnubase::engine
 						pads.at(player).add(message);
 					return;
 				}
-				const bool inAll = m_allInputs[static_cast<size_t>(slot)].load(std::memory_order_relaxed);
+				const auto index = static_cast<size_t>(slot);
+				InputHeld& held = m_inputHeld[index];
+				m_usedInputs = std::max(m_usedInputs, index + 1);
+				if (message.size == g_inputClosed.size)
+				{
+					// The input closed, or clear() dropped what waited: what is held from it ends, as its releases
+					// can't come any more (#2938).
+					if (graph::EventBuffer* const single = portBuffer(slot, ports))
+						held.port.release({}, [&message, single](const audio::MidiMessage& release)
+							{ single->addEnd(MidiTap::toEvent(release, message.offset)); });
+					held.port = {};
+					endInAllInputs(index, message.offset, allInputs);
+					endPadKeys(index, message.offset, padKeys, pads);
+					m_mpeInputs[index].reset();
+					return;
+				}
+				const bool inAll = m_allInputs[index].load(std::memory_order_relaxed);
 				const int status = message.bytes[0] & 0xF0;
 				// The remote keys come from all MIDI inputs, or only from the chosen one, which may be outside them.
 				const uint64_t hash = m_slotHashes[static_cast<size_t>(slot)].load(std::memory_order_relaxed);
@@ -579,6 +681,9 @@ namespace gnubase::engine
 				if (const uint64_t from = m_timecodePort.load(std::memory_order_relaxed);
 					message.bytes[0] == 0xF1 && (from == 0 ? inAll : hash == from))
 					m_timecode.add(message);
+				const bool noteOn = status == 0x90 && message.size == 3 && message.bytes[2] > 0;
+				if (!noteOn && (status == 0x90 || status == 0x80))
+					held.pads.reset(message.bytes[1] & 0x7FU);
 				if (m_padListen.load(std::memory_order_relaxed) && message.size == 3 &&
 					(status == 0x90 || status == 0x80))
 				{
@@ -608,6 +713,10 @@ namespace gnubase::engine
 				{
 					deliver(slot, message, inAll, allInputs, ports);
 				}
+				else if (noteOn)
+				{
+					held.pads.set(message.bytes[1] & 0x7FU);
+				}
 				const Received received{slot, block.position + message.offset, message};
 				// Only while someone listens, and without system real-time messages (clock, active sensing), which
 				// some devices send all the time.
@@ -621,6 +730,16 @@ namespace gnubase::engine
 				if (!m_monitor.tryPush(received))
 					m_monitorDropped.fetch_add(1, std::memory_order_relaxed);
 			});
+		// An input that left all MIDI inputs: its releases don't come there any more (#2938).
+		for (size_t slot = 0; slot < m_usedInputs && block.frames > 0; ++slot)
+		{
+			if (m_allInputs[slot].load(std::memory_order_relaxed))
+				continue;
+			if (m_inputHeld[slot].all.any())
+				endInAllInputs(slot, block.frames - 1, allInputs);
+			if (padKeys.portHash == 0 && m_inputHeld[slot].pads.any())
+				endPadKeys(slot, block.frames - 1, padKeys, pads);
+		}
 	}
 
 	void MidiPorts::notesPlayed(const graph::EventBuffer& allInputs, const PadBuffers& pads) noexcept

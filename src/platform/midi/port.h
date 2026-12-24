@@ -55,6 +55,10 @@ namespace gnubase::midi
 
 		// Sends a message at a host time, or now if that time has passed. Not on audio threads.
 		virtual void send(const audio::MidiMessage& message, HostTime time) = 0;
+
+		// Waits until the messages sent so far are out, those for a later time too, but no longer than until: before
+		// the port closes, which may drop the rest. The default is for ports that hold none.
+		virtual void flush(HostTime /*until*/) {}
 	};
 
 	// A kind of MIDI driver. It lists its ports and opens them.

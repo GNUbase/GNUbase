@@ -24,8 +24,9 @@ The VST3 adapter's host context (`HostApplication`) answers `IPlugInterfaceSuppo
 controller get as the same context when the adapter initializes them. `isPlugInterfaceSupported` asks whether the host
 uses a plug-in interface and returns `kResultTrue` for the interfaces the adapter queries and calls: `IComponent`,
 `IAudioProcessor`, `IEditController`, `IConnectionPoint`, `IUnitInfo`, `IMidiMapping`, `IMidiMapping2`,
-`IKeyswitchController`, `IPlugView`, `IPlugViewContentScaleSupport` and `IProcessContextRequirements`. It returns
-`kResultFalse` for the rest, including `IMidiLearn`, `IAutomationState` and `INoteExpressionController`, which are not
+`IKeyswitchController`, `INoteExpressionController`, `IPlugView`, `IPlugViewContentScaleSupport` and
+`IProcessContextRequirements`. It returns
+`kResultFalse` for the rest, including `IMidiLearn` and `IAutomationState`, which are not
 used.
 
 When the component implements `IProcessContextRequirements`, the adapter asks it once after initialization and before
