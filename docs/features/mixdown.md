@@ -15,7 +15,11 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   refused, as are channels named twice.
 - **Background rendering.** `mixdown.export` returns a cancellable job immediately, using the existing jobs machinery
   ([backup.md](backup.md)). It copies the starting render snapshot, render settings, locator range and target names on
-  the command thread. Its job owns a separate audio engine, disk streams, sampler instruments and plugin instances,
+  the command thread. An export of several ranges or with the complete signal path makes what each of its renders plays,
+  a compiled copy of the starting project with the channel alone or the arranger chain, in the job when the render's
+  turn comes (#3007): the command thread only checks the export and takes the plugins' states, samples and the project
+  once for all renders, so other clients don't wait for many channels times many ranges, and the job holds one copy at a
+  time. Its job owns a separate audio engine, disk streams, sampler instruments and plugin instances,
   sharing only immutable sample reads; the live device, transport and graph keep running and other clients can send
   commands throughout. No tracks are locked for export: subsequent project edits never change the job's starting
   snapshot. The private graph renders block by block as `audio.render` does, with cycle, pre-roll, post-roll, punch and

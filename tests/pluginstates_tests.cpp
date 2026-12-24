@@ -168,12 +168,14 @@ namespace
 			return -1.0;
 		}
 
-		// The samples of the first channel of the main mix from the project's start.
-		std::vector<float> exported(const std::filesystem::path& folder, const std::string& name)
+		// The samples of the first channel of the main mix, or of what else settings export, from the project's start.
+		std::vector<float> exported(
+			const std::filesystem::path& folder, const std::string& name, const Json& settings = Json::object())
 		{
-			const Json started = run(client, "mixdown.export",
-				{{"folder", folder.u8string()}, {"name", name}, {"start", 0}, {"end", 4800},
-					{"sampleFormat", "float32"}});
+			Json parameters = {{"folder", folder.u8string()}, {"name", name}, {"start", 0}, {"end", 4800},
+				{"sampleFormat", "float32"}};
+			parameters.update(settings);
+			const Json started = run(client, "mixdown.export", parameters);
 			const Json job = test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
 			INFO(job.dump());
 			REQUIRE(job.at("state") == "done");
@@ -393,10 +395,10 @@ TEST_CASE("exports and duplicated tracks have what a hosted plugin changed in it
 	Session session(instrument);
 	Client& client = session.client;
 	session.make();
-	const auto exportedPeak = [&session, &dir](const std::string& name)
+	const auto exportedPeak = [&session, &dir](const std::string& name, const Json& settings = Json::object())
 	{
 		float peak = 0.0f;
-		for (const float sample : session.exported(dir.path(), name))
+		for (const float sample : session.exported(dir.path(), name, settings))
 			peak = std::max(peak, std::abs(sample));
 		return peak;
 	};
@@ -408,6 +410,8 @@ TEST_CASE("exports and duplicated tracks have what a hosted plugin changed in it
 	CHECK(one > 0.1f);
 	session.choosePatch(session.slot);
 	CHECK(exportedPeak("two") == Catch::Approx(2.0f * one));
+	CHECK(exportedPeak("path", {{"channels", {session.channel}}, {"processing", "completeSignalPath"}}) ==
+		Catch::Approx(2.0f * one));
 
 	const Json copy = run(client, "track.duplicate", {{"track", session.track}}).at("track");
 	const ObjectId channel = copy.at("channel").get<ObjectId>();
