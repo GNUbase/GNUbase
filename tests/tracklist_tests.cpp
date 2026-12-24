@@ -3191,6 +3191,7 @@ TEST_CASE(
 	// from the .track-color strip that code gives the track's color; a track without a color keeps the theme's
 	// selection. The other themes keep the 4 dp strip and their own selection.
 	test::UiApp app({1000, 680});
+	app.call("settings.set", {{"key", "editing.recordSelectedMidi"}, {"value", false}}); // the colors, not Record
 	app.appUi().showProject();
 	app.setDpRatio(1.0F);
 	const auto add = [&app](const Json& parameters)
@@ -3550,6 +3551,8 @@ TEST_CASE("the track list chooses MIDI output ports and devices with Shift+Alt r
 	Json controls = app.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
 	controls["midi"] = {"output", "program"};
 	app.call("settings.set", {{"key", "ui.trackControls"}, {"value", controls}});
+	// The channels are compared whole: the selection isn't to record-enable them.
+	app.call("settings.set", {{"key", "editing.recordSelectedMidi"}, {"value", false}});
 	const std::string output = row(first) + " select[control=output]";
 	const auto shows = [&](const std::string& value)
 	{

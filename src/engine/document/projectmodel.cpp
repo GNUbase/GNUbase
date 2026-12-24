@@ -6317,8 +6317,9 @@ namespace gnubase::engine
 		const bool stopped = !transport.at("playing").get<bool>();
 		if (stopped)
 			restoreSelectionSolo(context);
-		if (m_waitingSelection && !(m_records && m_records()))
-			followSelection(*std::exchange(m_waitingSelection, std::nullopt), context);
+		if (!(m_records && m_records()))
+			if (const std::optional<std::set<ObjectId>> waiting = std::exchange(m_waitingSelection, std::nullopt))
+				followSelection(*waiting, context);
 		// A locate while playing, and an arranger jump while playing (arranger.goToStep, arranger.trigger), are
 		// transport jumps for write passes (reference manual p. 894 names the arranger functions next to cycle mode).
 		const bool arrangerJump = command == "arranger.goToStep" || command == "arranger.trigger";

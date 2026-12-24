@@ -319,6 +319,8 @@
 			for id in (document:GetAttribute("tracks") or ""):gmatch("%d+") do
 				dialog.tracks[#dialog.tracks + 1] = math.tointeger(tonumber(id))
 			end
+			-- The tracks it was opened for stay selected, as the user goes on with them.
+			dialog.forTracks = #dialog.tracks > 0
 			-- Add Effect Track to Send: the send of the track that goes to the new effect track.
 			local send = tonumber(document:GetAttribute("send") or "")
 			dialog.send = send and math.tointeger(send)
@@ -472,7 +474,9 @@
 			for i = 1, count do
 				added[i] = result.results[i].track.id
 			end
-			gnubase.ui.selectAddedTracks{tracks = added}
+			if not dialog.forTracks then
+				gnubase.ui.selectAddedTracks{tracks = added}
+			end
 			if document:GetElementById("keep-open"):HasAttribute("checked") then
 				if dialog.below ~= nil and not track.projectFolder then
 					dialog.below = added[count]

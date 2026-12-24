@@ -1014,7 +1014,7 @@ namespace gnubase::engine
 		const auto take = [&taken](const RecordSource& source)
 		{
 			for (int c = 0; c < source.channels; ++c)
-				taken.set(static_cast<size_t>(source.base + c));
+				taken.set(static_cast<size_t>(source.base) + static_cast<size_t>(c));
 		};
 		if (recordsAudio())
 			for (RecordSource held : m_recordSources)
@@ -1074,7 +1074,7 @@ namespace gnubase::engine
 			// The first graph channels free in a row for all of its channels.
 			int base = 0;
 			for (int free = 0; free < channels && base + channels <= g_graphChannels;)
-				if (taken.test(static_cast<size_t>(base + free)))
+				if (taken.test(static_cast<size_t>(base) + static_cast<size_t>(free)))
 				{
 					base += free + 1;
 					free = 0;
@@ -1301,7 +1301,7 @@ namespace gnubase::engine
 		for (const RecordSource& source : m_recordSources)
 			for (int c = 0; c < source.channels; ++c)
 			{
-				const auto slot = static_cast<size_t>(source.base + c);
+				const size_t slot = static_cast<size_t>(source.base) + static_cast<size_t>(c);
 				if (program->recordSources.size() <= slot)
 					program->recordSources.resize(slot + 1);
 				program->recordInputs.set(slot, source.deviceInput);

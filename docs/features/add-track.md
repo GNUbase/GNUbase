@@ -48,7 +48,8 @@ studio setup dialog ([studio-setup.md](studio-setup.md)).
   into that folder. A track the engine refuses, such as an eleventh marker track, adds nothing, and the dialog stays
   open with the engine's message. Cancel and Escape close it. The tracks added are selected then
   (`ui::TrackList::selectAdded`), so a new instrument or MIDI track is record-enabled at once
-  ([midi-recording.md](midi-recording.md), #2887).
+  ([midi-recording.md](midi-recording.md), #2887). Opened for selected tracks or a send (below), it leaves the
+  selection as it is.
 
 - **For selected tracks.** Group Track, Effect Track and VCA Track to Selected Tracks (p. 517) in the track list's
   context menu open the dialog on the group, effect or VCA page with the document attributes `type` and `tracks` (the
