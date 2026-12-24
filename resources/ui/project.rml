@@ -317,8 +317,11 @@
 				<menuseparator/>
 				<menuitem command="edit.splitRange" data-i18n="menu.edit.split">Split</menuitem>
 				<menuitem command="edit.cropRange" data-i18n="menu.edit.crop">Crop</menuitem>
+				<menuitem command="edit.cutHead" data-i18n="menu.edit.cutHead">Cut Head</menuitem>
+				<menuitem command="edit.cutTail" data-i18n="menu.edit.cutTail">Cut Tail</menuitem>
 				<menuseparator/>
 				<menuitem command="edit.insertSilence" data-i18n="menu.edit.insertSilence">Insert Silence</menuitem>
+				<menuitem command="edit.fillRange" data-i18n="menu.edit.fillRange">Fill Range from Clipboard</menuitem>
 			</menu>
 		</menuitem>
 		<menuitem data-i18n-help="help.functions" id="functions-submenu"><span data-i18n="menu.edit.functions">Functions</span>
@@ -343,7 +346,11 @@
 				<menuitem command="edit.selectInLoop" data-i18n="menu.edit.inLoop">In Loop</menuitem>
 				<menuitem command="edit.selectFromStartToCursor" data-i18n="menu.edit.fromStartToCursor">From Start to Cursor</menuitem>
 				<menuitem command="edit.selectFromCursorToEnd" data-i18n="menu.edit.fromCursorToEnd">From Cursor to End</menuitem>
+				<menuitem command="edit.selectOnSelectedTracks" data-i18n="menu.edit.allOnSelectedTracks">All on Selected Tracks</menuitem>
 				<menuitem command="edit.selectUnderCursor" data-i18n="menu.edit.eventsUnderCursor">Events under Cursor</menuitem>
+				<menuseparator/>
+				<menuitem command="edit.leftSelectionSideToCursor" data-i18n="menu.edit.leftSelectionSideToCursor">Left Selection Side to Cursor</menuitem>
+				<menuitem command="edit.rightSelectionSideToCursor" data-i18n="menu.edit.rightSelectionSideToCursor">Right Selection Side to Cursor</menuitem>
 			</menu>
 		</menuitem>
 		<menuitem data-i18n-help="help.move" id="move-submenu"><span data-i18n="menu.edit.move">Move</span>

@@ -460,7 +460,8 @@ namespace gnubase::ui
 		// edit.nudgeRight, edit.nudgeStartLeft, edit.nudgeStartRight, edit.nudgeEndLeft, edit.nudgeEndRight,
 		// edit.nudgeTopUp, edit.nudgeTopDown, edit.nudgeBottomUp, edit.nudgeBottomDown,
 		// edit.moveStartToCursor, edit.moveEndToCursor, edit.selectAll, edit.selectNone, edit.invertSelection,
-		// edit.selectInLoop, edit.selectFromStartToCursor, edit.selectFromCursorToEnd, edit.selectUnderCursor, and
+		// edit.selectInLoop, edit.selectFromStartToCursor, edit.selectFromCursorToEnd, edit.selectUnderCursor and
+		// edit.selectOnSelectedTracks (both on useTrackSelection's tracks), and
 		// Left and Right's edit.selectPrevious and edit.selectNext; and edit.locatorsToSelection sets the locators
 		// around the selected events. The Fades menu (#138, docs/features/fades.md): audio.fadeInToRange,
 		// audio.fadeOutFromRange and audio.adjustFadesToRange on the selection range, audio.crossfade (crossfades the
@@ -490,13 +491,17 @@ namespace gnubase::ui
 		// (Event/Range to Selected Track) onto the tracks from the first of useTrackSelection's on; off, they take the
 		// selected events, which edit.toSelectedTrack moves onto those tracks, as many apart as they are. edit.snap
 		// (snap on or off)
+		// edit.cutHead and edit.cutTail delete what is before or after the range on its tracks, or before or after the
+		// cursor of the selected events or without any of everything; edit.fillRange fills the range with copies of
+		// the clipboard; edit.leftSelectionSideToCursor and edit.rightSelectionSideToCursor move its sides,
 		// and edit.snapPointToCursor (the selected audio events' snap points); and the tools: tool.objectSelection,
 		// tool.rangeSelection, tool.draw, tool.erase, tool.split, tool.glue, tool.mute, tool.zoom, tool.line,
 		// tool.play, tool.next, tool.previous and tool.combineSelectionTools (on or off).
 		const std::map<std::string, std::function<void()>>& actions() const { return m_actions; }
 		// Whether the action can do something now, for menus and keys to disable it: the actions that only edit the
-		// selection range (edit.cutTime, edit.deleteTime, edit.insertSilence, edit.cropRange, edit.splitRange and the
-		// top and bottom nudges) need a range, all but edit.splitRange and the nudges one with a length; edit.cut and
+		// selection range (edit.cutTime, edit.deleteTime, edit.insertSilence, edit.cropRange, edit.fillRange,
+		// edit.splitRange, the selection sides to the cursor and the top and bottom nudges) need a range, all but the
+		// last three one with a length, edit.fillRange also something copied; edit.cut and
 		// edit.copy a range with a length or, without a range, selected events; edit.paste, edit.pasteTime,
 		// edit.pasteAtOrigin and edit.pasteRelative need something copied, a rangeClipboard.changed since the project
 		// opened. The others always can.
@@ -877,6 +882,8 @@ namespace gnubase::ui
 
 		// Adds range.paste's selectedTrack, the first of useTrackSelection's tracks, and with snap its snap.
 		void pasteOntoSelectedTrack(engine::Json& parameters, bool snap) const;
+		// The selected tracks (useTrackSelection), with the tracks inside the folders among them.
+		std::set<uint64_t> selectedTracks() const;
 		void selectWhere(const std::function<bool(const Shown&)>& selected);
 		// Group Editing of folder tracks (#1579, reference manual p. 274): each track's outermost folder with Group
 		// Editing on, for the tracks that have one; the events and parts with those of their folder's other tracks

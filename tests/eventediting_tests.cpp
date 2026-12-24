@@ -3451,6 +3451,110 @@ TEST_CASE("the arrow keys scroll the event they select into view", "[unit]")
 	CHECK(std::abs(f.display.view().start - 1.0) < 1e-9);
 }
 
+TEST_CASE("Cut Head and Cut Tail cut at the range, or at the cursor the selected events or everything", "[unit]")
+{
+	Fixture f;
+	const Json tracks = f.call("project.get").at("tracks");
+	const auto audio = tracks[0].at("id").get<uint64_t>();
+	const auto steps = [&f] { return f.call("history.get").at("steps").size(); };
+	f.call("transport.locate", {{"position", 108000}});
+	REQUIRE(f.waitUntil([&f] { return f.display.cursor() == 2.25; }));
+
+	// The selected event only, whose piece stays selected.
+	f.display.select({f.event});
+	const size_t before = steps();
+	f.run("edit.cutHead");
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("position") == 108000; }));
+	CHECK(steps() == before + 1);
+	CHECK(f.parts()[0].at("position") == 2 * g_quarter);
+	const auto piece = f.audioEvents()[0].at("id").get<uint64_t>();
+	REQUIRE(f.waitUntil([&f, piece] { return f.display.selection() == std::vector<uint64_t>{piece}; }));
+	f.call("history.undo");
+
+	// Without a selection, on every track: the part from 1 to 3 seconds and the event from 2 to 2.5 end at 2.25.
+	f.display.select({});
+	f.run("edit.cutTail");
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("length") == 12000; }));
+	CHECK(f.parts()[0].at("length") == (5 * g_quarter) / 2);
+	f.call("history.undo");
+
+	// With a range, what is left or right of it on its tracks.
+	f.display.setTool(ui::Tool::RangeSelection);
+	f.display.setRange(ui::RangeSelection{100800, 115200, {audio}});
+	f.run("edit.cutHead");
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("position") == 100800; }));
+	f.run("edit.cutTail");
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("length") == 14400; }));
+	CHECK(f.parts()[0].at("length") == 4 * g_quarter);
+	REQUIRE(f.display.range());
+	CHECK(f.display.range()->start == 100800); // ranges stay after edits
+}
+
+TEST_CASE("Fill Range from Clipboard fills the range, whose sides go to the cursor", "[unit]")
+{
+	Fixture f;
+	const Json tracks = f.call("project.get").at("tracks");
+	const auto audio = tracks[0].at("id").get<uint64_t>();
+	for (const char* id : {"edit.fillRange", "edit.leftSelectionSideToCursor", "edit.rightSelectionSideToCursor"})
+		CHECK(!f.display.canRun(id));
+	f.display.setTool(ui::Tool::RangeSelection);
+	f.display.setRange(ui::RangeSelection{96000, 120000, {audio}});
+	CHECK(!f.display.canRun("edit.fillRange")); // nothing copied
+	f.run("edit.copy");
+	REQUIRE(f.waitUntil([&f] { return f.display.canRun("edit.fillRange"); }));
+
+	// The cursor at 4 seconds: the right side goes there, then the left side past it, which makes it the right one.
+	f.call("transport.locate", {{"position", 192000}});
+	REQUIRE(f.waitUntil([&f] { return f.display.cursor() == 4.0; }));
+	f.run("edit.rightSelectionSideToCursor");
+	CHECK(f.display.range()->start == 96000);
+	CHECK(f.display.range()->end == 192000);
+	f.display.setRange(ui::RangeSelection{132000, 144000, {audio}});
+	f.run("edit.leftSelectionSideToCursor");
+	CHECK(f.display.range()->start == 144000);
+	CHECK(f.display.range()->end == 192000);
+
+	// Copies of 24000 samples, the last one of three cut.
+	f.display.setRange(ui::RangeSelection{144000, 204000, {audio}});
+	f.run("edit.fillRange");
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents().size() == 4; }));
+	CHECK(f.audioEvents()[3].at("position") == 192000);
+	CHECK(f.audioEvents()[3].at("length") == 12000);
+}
+
+TEST_CASE("All on Selected Tracks and Events under Cursor select on the selected tracks", "[unit]")
+{
+	Fixture f;
+	const Json tracks = f.call("project.get").at("tracks");
+	const auto audio = tracks[0].at("id").get<uint64_t>();
+	const auto midi = tracks[1].at("id").get<uint64_t>();
+	const auto later =
+		f.call("midiPart.add", {{"track", midi}, {"position", 8 * g_quarter}, {"length", g_quarter}}).at("part").at("id");
+	REQUIRE(f.waitUntil([&f] { return f.lanes("events")[1].events.size() == 2; }));
+	std::vector<uint64_t> selected;
+	f.display.useTrackSelection([&selected] { return selected; });
+	f.call("transport.locate", {{"position", 108000}});
+	REQUIRE(f.waitUntil([&f] { return f.display.cursor() == 2.25; }));
+
+	f.run("edit.selectOnSelectedTracks");
+	CHECK(f.display.selection().empty());
+	f.run("edit.selectUnderCursor"); // without a selected track on every track
+	CHECK(f.display.selection() == std::vector<uint64_t>{f.event, f.part});
+	selected = {midi};
+	f.run("edit.selectOnSelectedTracks");
+	CHECK(f.display.selection() == std::vector<uint64_t>{f.part, later.get<uint64_t>()});
+	f.run("edit.selectUnderCursor");
+	CHECK(f.display.selection() == std::vector<uint64_t>{f.part});
+
+	// A selected folder brings the tracks inside it.
+	const auto folder =
+		f.call("track.add", {{"type", "folder"}, {"tracks", {audio}}}).at("track").at("id").get<uint64_t>();
+	REQUIRE(f.waitUntil([&f] { return f.display.laneTracks().size() == 3; }));
+	selected = {folder};
+	f.run("edit.selectOnSelectedTracks");
+	CHECK(f.display.selection() == std::vector<uint64_t>{f.event});
+}
+
 TEST_CASE("the edit commands edit the selection range, and paste pastes at its start", "[unit]")
 {
 	Fixture f;

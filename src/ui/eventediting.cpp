@@ -649,22 +649,73 @@ namespace gnubase::ui
 		// Paste goes to the range's start and first track, or to the project cursor, where it selects what it
 		// pasted: Paste onto the first selected track, an audio event with its snap point there (reference manual
 		// p. 270), Paste Time onto the tracks it was copied from.
-		const auto paste = [this](bool time)
+		const auto ontoRange = [this](Json& parameters)
 		{
-			return [this, time]
+			if (m_range && !m_range->tracks.empty() &&
+				!isBus(m_range->tracks.front())) // a bus's automation goes back onto the bus
+				parameters["track"] = m_range->tracks.front();
+		};
+		const auto paste = [this, ontoRange](bool time)
+		{
+			return [this, ontoRange, time]
 			{
 				Json parameters = {{"position", m_range ? m_range->start : m_cursorSample}, {"time", time}};
-				if (m_range && !m_range->tracks.empty())
-				{
-					if (!isBus(m_range->tracks.front())) // a bus's automation goes back onto the bus
-						parameters["track"] = m_range->tracks.front();
-				}
-				else if (!m_range && !time)
+				ontoRange(parameters);
+				if (!m_range && !time)
 				{
 					pasteOntoSelectedTrack(parameters, true);
 				}
 				edit("range.paste", std::move(parameters), !m_range);
 			};
+		};
+		// Fill Range from Clipboard (reference manual p. 273): copies of the clipboard from the range's start to its
+		// end, onto its first track and those below, as Paste.
+		const auto fillRange = [this, ontoRange]
+		{
+			if (!m_range || m_range->end <= m_range->start)
+				return;
+			Json parameters = {{"start", m_range->start}, {"end", m_range->end}};
+			ontoRange(parameters);
+			edit("range.fill", std::move(parameters));
+		};
+		m_rangeActions["edit.fillRange"] = true;
+		// Cut Head and Cut Tail (reference manual p. 269): everything left or right of the range on its tracks goes, or
+		// without one what is left or right of the project cursor: of the selected events, or without any, as a split
+		// at the cursor cuts, everything.
+		const auto cutSide = [this](bool tail)
+		{
+			return [this, tail]
+			{
+				const char* command = tail ? "range.cutTail" : "range.cutHead";
+				if (m_range)
+				{
+					edit(command,
+						{{"position", tail ? m_range->end : m_range->start}, {"tracks", m_range->tracks}});
+					return;
+				}
+				Json parameters = {{"position", m_cursorSample}};
+				if (!m_selection.empty())
+					parameters["events"] = m_selection;
+				edit(command, std::move(parameters), !m_selection.empty());
+			};
+		};
+		// Left and Right Selection Side to Cursor (reference manual p. 255): a side of the range moves to the project
+		// cursor; past the other side it becomes that one, as dragging it does (p. 288).
+		const auto sideToCursor = [this](const char* action, bool left)
+		{
+			m_rangeActions[action] = false;
+			return std::make_pair(std::string(action),
+				std::function<void()>(
+					[this, left]
+					{
+						if (!m_range)
+							return;
+						RangeSelection range = *m_range;
+						const int64_t other = left ? range.end : range.start;
+						range.start = std::min(m_cursorSample, other);
+						range.end = std::max(m_cursorSample, other);
+						setRange(std::move(range));
+					}));
 		};
 		// The top and bottom nudges take the track above or below the range in, or its top or bottom track out, as
 		// long as one stays (reference manual p. 289).
@@ -871,6 +922,11 @@ namespace gnubase::ui
 			rangeAction("edit.splitRange", "range.split", Json::object(), false),
 			rangeAction("edit.cropRange", "range.crop", Json::object()),
 			{"edit.globalCopy", [this] { edit("range.copy", Json::object()); }},
+			{"edit.fillRange", fillRange},
+			{"edit.cutHead", cutSide(false)},
+			{"edit.cutTail", cutSide(true)},
+			sideToCursor("edit.leftSelectionSideToCursor", true),
+			sideToCursor("edit.rightSelectionSideToCursor", false),
 			{"edit.mute",
 				splitsRangeOr(onRange("range.set", {{"mute", true}}), onSelection("event.set", {{"mute", true}}))},
 			{"edit.unmute",
@@ -1011,7 +1067,7 @@ namespace gnubase::ui
 			{"edit.toSelectedTrack", toSelectedTrack()},
 			{"edit.nudgeContentsLeft", nudgeContents(-1)},
 			{"edit.nudgeContentsRight", nudgeContents(1)},
-			// The select submenu (reference manual pp. 254-255); without track selection (#81), on every track.
+			// The select submenu (reference manual pp. 254-255).
 			{"edit.selectAll", [this] { selectWhere([](const Shown&) { return true; }); }},
 			{"edit.selectNone", [this] { select({}); }},
 			{"edit.invertSelection",
@@ -1050,7 +1106,21 @@ namespace gnubase::ui
 			{"edit.selectUnderCursor",
 				[this]
 				{
-					selectWhere([this](const Shown& shown) { return shown.start <= m_cursor && shown.end > m_cursor; });
+					// On the selected tracks (p. 255), or without any on every track.
+					const std::set<uint64_t> tracks = selectedTracks();
+					selectWhere(
+						[this, &tracks](const Shown& shown)
+						{
+							return shown.start <= m_cursor && shown.end > m_cursor &&
+								(tracks.empty() || tracks.count(m_laneTracks[shown.lane]) != 0);
+						});
+				}},
+			{"edit.selectOnSelectedTracks",
+				[this]
+				{
+					const std::set<uint64_t> tracks = selectedTracks();
+					selectWhere([this, &tracks](const Shown& shown)
+						{ return tracks.count(m_laneTracks[shown.lane]) != 0; });
 				}},
 			{"edit.selectPrevious", [this] { selectNeighbour(-1); }},
 			{"edit.selectNext", [this] { selectNeighbour(1); }},
@@ -1068,6 +1138,22 @@ namespace gnubase::ui
 			if (element->HasAttribute("focuszone"))
 				return element->GetAttribute<Rml::String>("focuszone", "") == "project";
 		return true;
+	}
+
+	std::set<uint64_t> EventDisplay::selectedTracks() const
+	{
+		std::set<uint64_t> tracks;
+		if (!m_trackSelection)
+			return tracks;
+		const std::vector<uint64_t> selected = m_trackSelection();
+		tracks.insert(selected.begin(), selected.end());
+		if (!m_project.is_object())
+			return tracks;
+		// In the project's order a folder comes before the tracks inside it.
+		for (const Json& track : m_project.at("tracks"))
+			if (tracks.count(track.value("parent", uint64_t{0})) != 0)
+				tracks.insert(track.at("id").get<uint64_t>());
+		return tracks;
 	}
 
 	void EventDisplay::pasteOntoSelectedTrack(engine::Json& parameters, bool snap) const
@@ -1098,6 +1184,8 @@ namespace gnubase::ui
 		if (action == "edit.paste" || action == "edit.pasteTime" || action == "edit.pasteAtOrigin" ||
 			action == "edit.pasteRelative")
 			return m_copied;
+		if (action == "edit.fillRange" && !m_copied)
+			return false;
 		if (action == "edit.cut" || action == "edit.copy")
 			return m_range ? m_range->end > m_range->start : !m_selection.empty() && projectHasFocus();
 		const auto found = m_rangeActions.find(action);

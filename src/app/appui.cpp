@@ -243,7 +243,7 @@ namespace gnubase::app
 			const char* keys;
 		};
 
-		constexpr std::array<ProjectCommand, 108> g_projectCommands{{
+		constexpr std::array<ProjectCommand, 114> g_projectCommands{{
 			{"zoom.in", "Zooms the project window, or the focused audio part or sample editor, in.", "H"},
 			{"zoom.out", "Zooms the project window, or the focused audio part or sample editor, out.", "G"},
 			{"zoom.inVertically", "Makes the project window's tracks taller.", "Shift+H"},
@@ -361,7 +361,12 @@ namespace gnubase::app
 			{"edit.selectInLoop", "Selects the events between the locators.", nullptr},
 			{"edit.selectFromStartToCursor", "Selects the events that end before the project cursor.", nullptr},
 			{"edit.selectFromCursorToEnd", "Selects the events that start after the project cursor.", nullptr},
-			{"edit.selectUnderCursor", "Selects the events at the project cursor.", nullptr},
+			{"edit.selectUnderCursor", "Selects the events at the project cursor on the selected tracks.", nullptr},
+			{"edit.selectOnSelectedTracks", "Selects every event on the selected tracks.", nullptr},
+			{"edit.leftSelectionSideToCursor", "Moves the start of the selection range to the project cursor.",
+				nullptr},
+			{"edit.rightSelectionSideToCursor", "Moves the end of the selection range to the project cursor.",
+				nullptr},
 			// Left and Right (reference manual p. 253); Up and Down are the track list's track.selectPrevious and
 			// track.selectNext (p. 218).
 			{"edit.selectPrevious", "Selects the event before the selected one on its track.", "Left"},
@@ -381,6 +386,11 @@ namespace gnubase::app
 			{"edit.splitRange", "Splits the events at the selection range's edges.", "Shift+X"},
 			{"edit.cropRange", "Crops the events that cross the selection range's edges to it.", nullptr},
 			{"edit.globalCopy", "Copies everything between the locators to the clipboard.", nullptr},
+			{"edit.fillRange", "Fills the selection range with copies of the clipboard.", nullptr},
+			{"edit.cutHead",
+				"Deletes everything before the selection range on its tracks, or before the project cursor.", nullptr},
+			{"edit.cutTail",
+				"Deletes everything after the selection range on its tracks, or after the project cursor.", nullptr},
 			// Snap and grid (docs/features/snap.md).
 			{"edit.snap", "Switches snap on or off.", "J"},
 			{"edit.snapPointToCursor", "Sets the snap point of the selected audio events at the project cursor.",
