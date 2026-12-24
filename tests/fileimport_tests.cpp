@@ -832,9 +832,9 @@ TEST_CASE("File > Import > MIDI File asks whether to create a new project and im
 		}));
 	project = app.call("project.get");
 	CHECK(project.at("tempo")[0].at("bpm") == 120.0);
-	// The left locator, 2.4 seconds in, is 4.8 quarter notes at 120 BPM: the part starts at the bar before.
-	CHECK(project.at("midiParts")[0].at("position") == 4 * time::g_ticksPerQuarter);
-	CHECK(project.at("midiParts")[0].at("notes")[0].at("position") == time::g_ticksPerQuarter * 4 / 5);
+	// The new project has its own left locator, at the start, not that of the project before (#2881).
+	CHECK(project.at("midiParts")[0].at("position") == 0);
+	CHECK(project.at("midiParts")[0].at("notes")[0].at("position") == 0);
 }
 
 TEST_CASE("MIDI files dropped on the event display follow the MIDI import settings", "[ui]")
