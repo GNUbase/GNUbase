@@ -67,6 +67,11 @@ namespace gnubase::ui
 		// read: EngineBinding::handed() when project came, so that an older project doesn't take back the snap and
 		// nudge settings that a later snap.changed or nudge.changed brought; 0 for the project shown already.
 		void show(const engine::Json& project, const engine::Json& view, uint64_t read = 0);
+		// Deletes the selected events: Delete and Backspace in the list or the event display (pp. 1255, 1258) and the
+		// Edit menu's Delete (#3004).
+		void eraseSelected();
+		// Whether an event that eraseSelected deletes is selected.
+		bool canErase() const;
 
 	private:
 		// An event of the list: a note or a controller event, with its values in MIDI 1.0's units as the list shows
@@ -196,9 +201,6 @@ namespace gnubase::ui
 		// Asks the engine which events the applied preset's filters find (midi.findByRules, preset): only those
 		// show while a preset is applied.
 		void findPresetEvents();
-		// The Focus menu's Setup: the rule editor for the editor's parts and its selected notes, as MIDI > Rule
-		// Editor opens it (docs/features/midi-rules.md).
-		void openRulesSetup();
 		// The MIDI SysEx Editor (sysex-editor.rml, p. 1258) of a SysEx event, from a click on its Attributes column.
 		void openSysexEditor(const Row& row);
 		// A modal dialog of resources/ui, with its attributes, over the list editor's document; null if it can't load.
@@ -260,8 +262,6 @@ namespace gnubase::ui
 		void toggleMute(const std::set<std::pair<uint64_t, uint64_t>>& rows);
 		// The row's event as the project has it.
 		engine::Json eventJson(const Row& row) const;
-		// Deletes the selected events: Delete and Backspace (pp. 1255, 1258).
-		void eraseSelected();
 
 		EngineBinding& m_binding;
 		UserFramesSetting m_userFrames;

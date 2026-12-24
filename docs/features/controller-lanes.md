@@ -275,6 +275,11 @@ the next event that plays, while the muted one keeps its own span, as a muted di
   display (`KeyEditor::cutSelected`). The lane keeps the keys while a menu is open, when its type changes, except to a
   note lane's, and when other lanes come or go. On a note lane, whose values are the notes', and on the Articulations
   lane, on which nothing pastes, the keys stay the notes'.
+- **Delete and Backspace** (pp. 1139, 1289, #3004): `keyEditor.delete` and Edit > Delete of the menu bars remove the
+  selected controller events of every part while a lane of controller events has the keyboard focus, in one undo step
+  ("Remove controllers"), and the selected notes stay (`KeyEditor::removeSelected`, `ControllerLanes::removeSelected`).
+  On the Articulations lane they remove its selected directions and attributes
+  ([articulation-maps.md](articulation-maps.md)), on a note lane the selected notes.
 - **Bars are thin**: a press on a note lane that misses a bar takes the note starting nearest in the grid cell.
 - **Acoustic Feedback** (p. 1259): while the key editor's `acousticFeedback` is on, a value drag on the velocity lane
   plays the pressed note at its own velocity, then at that velocity moved by as far as the mouse went, which the
@@ -299,8 +304,7 @@ the next event that plays, while the muted one keeps its own span, as a muted di
 ## Not yet
 
 SysEx and dynamics lanes, and the Dynamics Mapping Setup (pp. 1177-1179); a channel per lane (the reference manual pp.
-1157-1188 has none: its lanes show the events of every channel, as ours do); Freeze MIDI Modifiers applying play
-probability and velocity variance. Recording stays plain control changes (p. 1159). The drum editor
+1157-1188 has none: its lanes show the events of every channel, as ours do). Recording stays plain control changes (p. 1159). The drum editor
 ([drum-editor.md](drum-editor.md)) and the in-place editor ([in-place-editor.md](in-place-editor.md)) have the key
 editor's lanes.
 
@@ -344,7 +348,9 @@ editor's lanes.
   headers and the footer's buttons inside the footer in every theme, also with the keyboard focus' frame; Mod+X, Mod+C
   and Mod+V and the Edit menu's items on the lane with the keyboard focus, in the editor window and the lower zone, as
   modulation for notes, not on a note lane, after its type changed, also to a note lane's, and another lane went, and
-  after a press on a button in a lane's header; velocity bars at their notes, dragged, painted and drawn with the line
+  after a press on a button in a lane's header; Delete, Backspace and Edit > Delete there removing the selected events
+  of two parts in one undo step, not the selected note or the project window's selected part, range or marker, and in
+  the note display the note, the item disabled with nothing selected (#3004); velocity bars at their notes, dragged, painted and drawn with the line
   tool; a lane from the Create Controller Lane menu, events drawn, painted, selected, dragged and erased; a muted
   event's `.muted` step and the value before it drawn on through
   it to the next event that plays, and the mute tool's click and rectangle toggling the events of two parts in one undo

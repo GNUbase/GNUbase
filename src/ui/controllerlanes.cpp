@@ -17,7 +17,6 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <RmlUi/Core/Event.h>
-#include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
@@ -155,9 +154,8 @@ namespace gnubase::ui
 
 		// The events the lanes' root hears, also on the header host in the track list's row (setHeaderHost), whose
 		// headers' presses and menus are the lanes' too.
-		constexpr std::array<Rml::EventId, 8> g_laneEvents = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
-			Rml::EventId::Click, Rml::EventId::Dblclick, Rml::EventId::Keydown, Rml::EventId::Focus, Rml::EventId::Blur,
-			Rml::EventId::Drag};
+		constexpr std::array<Rml::EventId, 7> g_laneEvents = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
+			Rml::EventId::Click, Rml::EventId::Dblclick, Rml::EventId::Focus, Rml::EventId::Blur, Rml::EventId::Drag};
 
 		int64_t ticksOf(const Json& track, int64_t value, const TimeContext& time)
 		{
@@ -355,8 +353,9 @@ namespace gnubase::ui
 													  }),
 		  m_root(root.GetObserverPtr()), m_name(std::move(view)), m_menuSuffix(menuIdSuffix(m_name))
 	{
-		// A focus zone in the key editor's: the key editor's Cut, Copy and Paste keys and the menu bars' items, which
-		// run in it while a lane has the keyboard focus, tell the lane from the note display (KeyEditor::cutSelected).
+		// A focus zone in the key editor's: the key editor's Cut, Copy, Paste and Delete keys and the menu bars'
+		// items, which run in it while a lane has the keyboard focus, tell the lane from the note display
+		// (KeyEditor::cutSelected).
 		root.SetAttribute("focuszone", "controllerLanes");
 		root.SetInnerRML(R"(<div class="controller-lanes-divider"/><div class="controller-lane-list"/>)"
 						 R"(<div class="controller-lanes-footer">)"
@@ -1642,18 +1641,6 @@ namespace gnubase::ui
 				showKeyLane();
 			}
 			break;
-		case Rml::EventId::Keydown:
-		{
-			// Delete or Backspace while the Articulations lane has the keyboard focus (pressArticulation).
-			const auto key = static_cast<Rml::Input::KeyIdentifier>(event.GetParameter<int>("key_identifier", 0));
-			if ((key == Rml::Input::KI_DELETE || key == Rml::Input::KI_BACK) && target == m_root.get() && m_keyLane &&
-				*m_keyLane < m_lanes.size() && m_lanes[*m_keyLane].type == "articulations")
-			{
-				deleteArticulations();
-				event.StopPropagation();
-			}
-			break;
-		}
 		case Rml::EventId::Dblclick:
 			if (const Rml::Element* handle = withAttribute(target, "curve-handle", m_root.get()))
 			{
@@ -1856,12 +1843,18 @@ namespace gnubase::ui
 		}
 	}
 
-	const ControllerLanes::Lane* ControllerLanes::pasteLane() const
+	const ControllerLanes::Lane* ControllerLanes::keyLane() const
 	{
 		if (!m_keyLane || *m_keyLane >= m_lanes.size())
 			return nullptr;
 		const Lane& lane = m_lanes[*m_keyLane];
-		return isNoteLane(lane.type) || lane.type == "articulations" ? nullptr : &lane;
+		return isNoteLane(lane.type) ? nullptr : &lane;
+	}
+
+	const ControllerLanes::Lane* ControllerLanes::pasteLane() const
+	{
+		const Lane* lane = keyLane();
+		return lane == nullptr || lane->type == "articulations" ? nullptr : lane;
 	}
 
 	// Cut and Copy (p. 1160): the selected controller events of every part go on the lane clipboard in one command, so
@@ -1888,6 +1881,26 @@ namespace gnubase::ui
 	{
 		if (hasSelection())
 			m_binding.send("controller.copy", {{"copies", selectedCopies()}});
+	}
+
+	bool ControllerLanes::canRemove() const
+	{
+		return controllerLaneFocused() ? hasSelection() : laneFocused() && !articulationRemovals().empty();
+	}
+
+	void ControllerLanes::removeSelected()
+	{
+		if (!laneFocused())
+			return;
+		Json commands = Json::array();
+		if (controllerLaneFocused())
+			for (const Json& each : selectedCopies())
+				commands.push_back({{"command", "controller.remove"}, {"parameters", each}});
+		else
+			commands = articulationRemovals();
+		const bool changesNotes = std::any_of(
+			commands.begin(), commands.end(), [](const Json& each) { return each.at("command") == "note.set"; });
+		edit(changesNotes ? "Change notes" : "Remove controllers", std::move(commands));
 	}
 
 	void ControllerLanes::paste()
@@ -3416,12 +3429,12 @@ namespace gnubase::ui
 		}
 	}
 
-	void ControllerLanes::deleteArticulations()
+	Json ControllerLanes::articulationRemovals() const
 	{
+		Json commands = Json::array();
 		const Json* map = laneMap();
 		if (map == nullptr)
-			return;
-		Json commands = Json::array();
+			return commands;
 		std::map<uint64_t, Json> directions;
 		for (const Item& item : items({"articulations", 0}))
 			if (item.selected && item.editable)
@@ -3449,7 +3462,6 @@ namespace gnubase::ui
 			if (!changes.empty())
 				commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part.id}, {"notes", changes}}}});
 		}
-		const bool changesNotes = commands.size() > directions.size();
-		edit(changesNotes ? "Change notes" : "Remove controllers", std::move(commands));
+		return commands;
 	}
 }

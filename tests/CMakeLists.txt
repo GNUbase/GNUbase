@@ -362,6 +362,7 @@ if(GNUBASE_TEST_PLUGINS)
 	target_sources(gnubase-tests PRIVATE pluginrecovery_ui_tests.cpp)
 	target_sources(gnubase-tests PRIVATE pluginautomationnull_tests.cpp)
 	target_sources(gnubase-tests PRIVATE pluginparameters_tests.cpp)
+	target_sources(gnubase-tests PRIVATE pluginstates_tests.cpp)
 	target_link_libraries(gnubase-tests PRIVATE gnubase-testformat)
 	# The CLAP adapter's tests: the CLAP test plugins through it and through the test format.
 	target_sources(gnubase-tests PRIVATE clap_adapter_tests.cpp)
@@ -449,6 +450,18 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
 	# The ALSA sequencer test makes a sequencer client of its own as a loopback.
 	pkg_check_modules(ALSA REQUIRED IMPORTED_TARGET alsa)
 	target_link_libraries(gnubase-tests PRIVATE PkgConfig::ALSA)
+	# libjack without a server, as PipeWire's JACK layer and as jackd2's, for the JACK MIDI backend's port list (#2942).
+	foreach(variant IN ITEMS pipewire jackd)
+		add_library(gnubase-fakejack-${variant} MODULE fakejack.cpp)
+		target_include_directories(gnubase-fakejack-${variant} SYSTEM PRIVATE ${JACK_INCLUDE_DIRS})
+		set_target_properties(gnubase-fakejack-${variant} PROPERTIES CXX_VISIBILITY_PRESET default)
+		gnubase_target_defaults(gnubase-fakejack-${variant})
+		add_dependencies(gnubase-tests gnubase-fakejack-${variant})
+	endforeach()
+	target_compile_definitions(gnubase-fakejack-pipewire PRIVATE GNUBASE_FAKE_JACK_IS_PIPEWIRE)
+	target_compile_definitions(gnubase-tests PRIVATE
+		GNUBASE_FAKE_JACK_PIPEWIRE="$<TARGET_FILE:gnubase-fakejack-pipewire>"
+		GNUBASE_FAKE_JACK_JACKD="$<TARGET_FILE:gnubase-fakejack-jackd>")
 	# The Wayland tests' compositor. A shared library, since SDL has the client side of the same protocol: the names
 	# that wayland-scanner gives both stay hidden in each.
 	pkg_check_modules(WAYLAND_SERVER REQUIRED IMPORTED_TARGET wayland-server)

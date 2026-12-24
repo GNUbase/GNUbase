@@ -728,6 +728,22 @@ namespace gnubase::ui
 		}
 	}
 
+	void MidiEditor::removeSelected(const Rml::Element* zone)
+	{
+		if (m_keys)
+			m_keys->removeSelected(zone);
+		else if (m_list)
+			m_list->eraseSelected();
+		else if (m_pattern)
+			m_pattern->removeSelected();
+	}
+
+	bool MidiEditor::canRemove(const Rml::Element* zone) const
+	{
+		return m_keys ? m_keys->canRemove(zone)
+					  : (m_list && m_list->canErase()) || (m_pattern && m_pattern->canRemove());
+	}
+
 	bool MidiEditor::owns(const Rml::Element* element) const
 	{
 		const Rml::Element* root = m_root.get();

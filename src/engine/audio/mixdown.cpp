@@ -150,6 +150,31 @@ namespace gnubase::engine
 			return result;
 		}
 
+		void useLiveStates(RenderSnapshot& snapshot, plugins::SlotInstances::LiveStates states)
+		{
+			for (RenderChannel& channel : snapshot.channels)
+			{
+				const auto use = [&states, &channel](RenderSlot& slot, AutomationTargetType type)
+				{
+					const auto live = states.find(slot.id);
+					if (live == states.end())
+						return;
+					// The gaps of the lanes play the values set (channelAutomation).
+					for (const RenderAutomationLane& lane : channel.automation)
+						if (lane.target.type == type &&
+							(type == AutomationTargetType::Instrument || lane.target.slot == slot.id))
+							if (const auto set = slot.parameters.find(lane.target.parameter);
+								set != slot.parameters.end())
+								live->second.automated.insert(*set);
+					live->second.store(slot.plugin, slot.state, slot.parameters);
+				};
+				if (channel.instrumentSlot)
+					use(*channel.instrumentSlot, AutomationTargetType::Instrument);
+				for (RenderSlot& slot : channel.slots)
+					use(slot, AutomationTargetType::Plugin);
+			}
+		}
+
 		struct PreparedMixdown
 		{
 			RenderSnapshot snapshot;
@@ -1515,6 +1540,16 @@ namespace gnubase::engine
 					prepared->activeSlots.insert(slot.id);
 		}
 		requireNoExternalEffects(prepared->snapshot, project, objects, point);
+		// The render's plugins are new instances, which get what the live ones hold now (#2937).
+		std::vector<ObjectId> hosted;
+		for (const RenderChannel& channel : prepared->snapshot.channels)
+		{
+			if (channel.instrumentSlot)
+				hosted.push_back(channel.instrumentSlot->id);
+			for (const RenderSlot& slot : channel.slots)
+				hosted.push_back(slot.id);
+		}
+		const plugins::SlotInstances::PendingStates states = saveSlotStates(hosted);
 		SampleLoader* samples = &m_sampleLoader;
 		const auto lease = std::make_shared<SampleLoader::Lease>(*samples, std::move(paths));
 		const auto sampleWait = m_offlineSampleWait.load();
@@ -1525,11 +1560,14 @@ namespace gnubase::engine
 		const MidiChase chase = m_chase;
 		const uint32_t blockSize = m_device->format().blockSize;
 		plugins::HostManager* hosts = &m_engine->pluginHosts();
-		return [prepared, blockSize, hosts, samples, lease, sampleWait, warpStretch, chase, factory, remote,
+		return [prepared, states, blockSize, hosts, samples, lease, sampleWait, warpStretch, chase, factory, remote,
 				   batch = std::move(batch)](JobContext& job)
 		{
 			(void)lease; // keeps this snapshot's sample reads alive through completion
-			job.checkCancelled();
+			do
+				job.checkCancelled();
+			while (!states.wait(std::chrono::milliseconds(50)));
+			useLiveStates(prepared->snapshot, states.get());
 			rt::SnapshotPublisher<RenderSnapshot> snapshots(std::make_unique<RenderSnapshot>(prepared->snapshot));
 			settings::Store settings(settings::userFormat());
 			settings.set(prepared->settings);

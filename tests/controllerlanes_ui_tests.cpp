@@ -175,6 +175,23 @@ namespace
 			click(of(item));
 		}
 
+		// The Edit menu's item in the window, whose menu bar shows.
+		bool disabled(const std::string& command)
+		{
+			return elements("#edit-menu menuitem[command=\"" + command + "\"]")
+				.at(0)
+				.at("attributes")
+				.contains("disabled");
+		}
+
+		void editMenu(const std::string& command)
+		{
+			INFO(command);
+			REQUIRE(app.waitUntil([&] { return !disabled(command); }));
+			REQUIRE(app.waitUntil([&] { return visible("#menu-bar button[menu=edit-menu]"); }));
+			choose("#menu-bar button[menu=edit-menu]", "#edit-menu menuitem[command=\"" + command + "\"]");
+		}
+
 		size_t steps() { return app.call("history.get").at("steps").size(); }
 
 		// Overlapping notes let the same lane gesture reach one part or two without changing its coordinates.
@@ -332,6 +349,7 @@ TEST_CASE("Articulations lane attributes keep their undo name over one part and 
 	const std::string deleted = GENERATE("attributes", "directions", "both");
 	CAPTURE(both, deleted);
 	Fixture f;
+	f.app.appUi().docking().setVisible("editorWindow", "menuBar", true);
 	const Json selection = f.openNotes(both);
 	const Json map = f.app
 						 .call("articulationMap.add",
@@ -385,7 +403,10 @@ TEST_CASE("Articulations lane attributes keep their undo name over one part and 
 		}));
 	const Json before = f.app.call("project.get").at("midiParts");
 	const size_t beforeDelete = f.steps();
-	f.app.ui().key(f.window, "Delete");
+	if (both) // from the Edit menu as with the key (#3004)
+		f.editMenu("edit.delete");
+	else
+		f.app.ui().key(f.window, "Delete");
 	f.expectStep(beforeDelete, deleted == "directions" ? "Remove controllers" : "Change notes");
 	REQUIRE(f.app.waitUntil(
 		[&] { return f.elements(".articulation-item").size() == (deleted == "directions" ? selection.size() : 0); }));
@@ -2208,16 +2229,8 @@ TEST_CASE("Edit > Cut, Copy and Paste act on the controller lane with the keyboa
 	Fixture f;
 	f.app.appUi().docking().setVisible("editorWindow", "menuBar", true);
 	addLanes(f);
-	const auto item = [](const std::string& command) { return "#edit-menu menuitem[command=\"" + command + "\"]"; };
-	const auto disabled = [&](const std::string& command)
-	{ return f.elements(item(command)).at(0).at("attributes").contains("disabled"); };
-	const auto menu = [&](const std::string& command)
-	{
-		INFO(command);
-		REQUIRE(f.app.waitUntil([&] { return !disabled(command); }));
-		REQUIRE(f.app.waitUntil([&] { return f.visible("#menu-bar button[menu=edit-menu]"); }));
-		f.choose("#menu-bar button[menu=edit-menu]", item(command));
-	};
+	const auto disabled = [&](const std::string& command) { return f.disabled(command); };
+	const auto menu = [&](const std::string& command) { f.editMenu(command); };
 
 	// A selected note doesn't count while the lane has the focus and none of its events are selected.
 	f.click(of(".key-note"));
@@ -2294,6 +2307,98 @@ TEST_CASE("the keys of a controller lane in the lower zone leave the project win
 	// A command bound everywhere still finds the editor around the lanes' zone.
 	f.app.ui().key(f.window, "Q");
 	REQUIRE(f.app.waitUntil([&] { return f.note(note).at("position") == 0; }));
+	// Nor does the project window's Edit > Delete, which acts on the lane too (#3004).
+	REQUIRE(f.app.waitUntil([&] { return f.disabled("edit.delete"); }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-step").size() == 1; }));
+	f.click(of(".controller-step"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-step.selected").size() == 1; }));
+	f.editMenu("edit.delete");
+	REQUIRE(f.app.waitUntil([&] { return f.controllers().empty(); }));
+	CHECK(f.app.call("project.get").at("midiParts").size() == parts);
+	CHECK(f.midiPart().at("notes").size() == 1);
+	CHECK(display.selection() == std::vector<uint64_t>{otherPart});
+}
+
+TEST_CASE("Delete with a controller lane focused removes the selected controller events of every part", "[ui]")
+{
+	// #3004, reference manual p. 1139: with the keys and from the editor window's Edit menu, not the selected notes.
+	// The project window has the edited part, a selection range or a marker selected: none of it is deleted.
+	enum class Selected : uint8_t
+	{
+		Part,
+		Range,
+		Marker,
+	};
+	const auto [with, inProject] = GENERATE(std::pair<std::string, Selected>{"Delete", Selected::Part},
+		std::pair<std::string, Selected>{"Backspace", Selected::Part},
+		std::pair<std::string, Selected>{"menu", Selected::Part},
+		std::pair<std::string, Selected>{"menu", Selected::Range},
+		std::pair<std::string, Selected>{"menu", Selected::Marker});
+	CAPTURE(with, static_cast<int>(inProject));
+	Fixture f;
+	f.app.appUi().docking().setVisible("editorWindow", "menuBar", true);
+	addLanes(f);
+	const uint64_t second = f.app.call("midiPart.add", {{"track", f.track}, {"position", 0}, {"length", g_bar}})
+								.at("part")
+								.at("id")
+								.get<uint64_t>();
+	const Json added = f.app.call("controller.add",
+		{{"part", second}, {"controllers", {{{"position", g_quarter}, {"number", 7}, {"value", 0.5}}}}});
+	f.app.call("editor.set", {{"editor", "window"}, {"parts", {f.part, second}}, {"keepContents", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(1) + " .controller-step").size() == 3; }));
+
+	ui::EventDisplay& display = f.app.appUi().showProject();
+	const uint64_t marker = f.app.call("marker.add", {{"position", 48000}}).at("marker").at("id").get<uint64_t>();
+	REQUIRE(f.app.waitUntil(
+		[&] { return display.project().is_object() && display.project().at("midiParts").size() == 2; }));
+	if (inProject == Selected::Part)
+		display.select({f.part});
+	else if (inProject == Selected::Range)
+		display.setRange(ui::RangeSelection{0, 48000, {f.track}});
+	else
+		f.app.appUi().markerLines()->setSelection({marker});
+
+	// The lane gets the focus, then the events and a note are selected.
+	f.click(f.at(1, 14, 0.95));
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(focusedLane(1)).empty(); }));
+	const uint64_t note = f.midiPart().at("notes").at(0).at("id").get<uint64_t>();
+	f.app.call("editor.set",
+		{{"editor", "window"}, {"selection", {{{"part", f.part}, {"note", note}}}},
+			{"controllerSelection",
+				{{{"part", f.part}, {"controller", f.controllers()[0].at("id")}},
+					{{"part", second}, {"controller", added.at("controllers").at(0).at("id")}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-step.selected").size() == 2; }));
+
+	const size_t before = f.steps();
+	if (with == "menu")
+		f.editMenu("edit.delete");
+	else
+		f.app.ui().key(f.window, with);
+	f.expectStep(before, "Remove controllers");
+	CHECK(f.controllers().size() == 1);
+	const Json project = f.app.call("project.get");
+	REQUIRE(project.at("midiParts").size() == 2);
+	for (const Json& part : project.at("midiParts"))
+		if (part.at("id") == second)
+			CHECK(part.at("controllers").empty());
+	CHECK(f.midiPart().at("notes").size() == 1);
+	CHECK(f.view().at("selection").size() == 1);
+	CHECK(f.app.call("marker.list").at("markers").size() == 1);
+
+	// Nothing is selected on the lane any more, and in the note display the note is.
+	f.click(f.at(1, 14, 0.95));
+	REQUIRE(f.app.waitUntil([&] { return f.disabled("edit.delete"); }));
+	f.click(of(".key-note"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-lane.focused").empty(); }));
+	const size_t notes = f.steps();
+	if (with == "menu")
+		f.editMenu("edit.delete");
+	else
+		f.app.ui().key(f.window, with);
+	f.expectStep(notes, "Remove notes");
+	CHECK(f.midiPart().at("notes").empty());
+	REQUIRE(f.app.waitUntil([&] { return f.disabled("edit.delete"); }));
+	CHECK(f.app.call("project.get").at("midiParts").size() == 2);
 }
 
 TEST_CASE("the lane context menu pastes copied notes as modulation", "[ui]")

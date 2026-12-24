@@ -252,6 +252,7 @@ namespace gnubase::engine::plugins
 			m_targets = std::move(targets);
 			m_changed = std::move(changed);
 		}
+		m_flushed.clear();
 		const std::scoped_lock lock(m_parameterMutex);
 		m_parameters = std::move(parameters);
 		m_parameterIndex = std::move(index);
@@ -275,6 +276,11 @@ namespace gnubase::engine::plugins
 				bool changed = false;
 				for (size_t i = 0; i < parameters.size(); ++i)
 				{
+					// A set value that waits for a block is what the parameter will have, not what the plugin says yet,
+					// e.g. of the state it was just made with.
+					if (const std::optional<double>& set = m_set[i];
+						set && m_changed[i].load(std::memory_order_acquire))
+						parameters[i].value = *set;
 					const double defaultValue = parameters[i].info.defaultValue;
 					if (m_defaults[i] == defaultValue)
 						continue;
@@ -418,6 +424,11 @@ namespace gnubase::engine::plugins
 		return extension != nullptr && extension->saveState(data, context);
 	}
 
+	bool PluginSlot::hasState() const
+	{
+		return m_plugin && plugin::extension<plugin::State>(*m_plugin) != nullptr;
+	}
+
 	bool PluginSlot::loadPreset(const plugin::PresetInfo& preset)
 	{
 		rt::assertNotRealtime("PluginSlot::loadPreset");
@@ -459,15 +470,51 @@ namespace gnubase::engine::plugins
 		auto* params = plugin::extension<plugin::Params>(*m_plugin);
 		if (params == nullptr)
 			return;
+		if (m_processed.exchange(false, std::memory_order_acq_rel))
+			m_flushed.clear();
 		// No block uses the event lists while the plugin is inactive.
 		do
 		{
 			m_eventsIn.clear();
 			m_eventsOut.clear();
 			addParameterChanges();
+			for (const plugin::Event& event : m_eventsIn)
+				m_flushed.insert(event.param);
 			params->flushParams(m_eventsIn, m_eventsOut);
+			m_delivering.store(false, std::memory_order_release);
 			reportParameterChanges(nullptr);
 		} while (!m_eventsIn.empty() && m_seenChanges != m_changes.load(std::memory_order_acquire));
+	}
+
+	std::map<uint32_t, PluginSlot::Delivered> PluginSlot::deliveredParameters() const
+	{
+		rt::assertNotRealtime("PluginSlot::deliveredParameters");
+		std::map<uint32_t, Delivered> delivered;
+		{
+			const std::scoped_lock lock(m_parameterDataMutex);
+			for (size_t i = 0; i < m_parameterIds.size(); ++i)
+				if (const std::optional<double>& set = m_set[i]; set && !m_changed[i].load(std::memory_order_acquire))
+					delivered[m_parameterIds[i]].set = *set;
+		}
+		// Some may be in the block that runs now, which ends soon unless the plugin hangs.
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+		while (m_delivering.load(std::memory_order_acquire))
+		{
+			if (std::chrono::steady_clock::now() > deadline)
+				return {};
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		auto* params = m_plugin ? plugin::extension<plugin::Params>(*m_plugin) : nullptr;
+		if (params == nullptr || m_processed.load(std::memory_order_acquire))
+			return delivered;
+		for (const uint32_t id : m_flushed)
+			if (const auto found = delivered.find(id); found != delivered.end())
+			{
+				double value = found->second.set;
+				params->paramValue(id, value);
+				found->second.reported = value;
+			}
+		return delivered;
 	}
 
 	void PluginSlot::allocate(bool input, uint32_t maxFrames)
@@ -555,13 +602,14 @@ namespace gnubase::engine::plugins
 		const uint64_t changes = m_changes.load(std::memory_order_acquire);
 		if (changes == m_seenChanges)
 			return;
+		m_delivering.store(true, std::memory_order_relaxed); // published by the exchange below
 		// At most half a block's events, so the block's own events have room; the rest follow in the next blocks.
 		size_t room = graph::g_maxEventsPerBlock / 2;
 		for (size_t i = 0; i < m_parameterIds.size(); ++i)
 		{
 			if (room == 0)
 				return; // m_seenChanges stays behind: the next block looks again
-			if (!m_changed[i].exchange(false, std::memory_order_acquire))
+			if (!m_changed[i].exchange(false, std::memory_order_acq_rel))
 				continue;
 			plugin::Event event;
 			event.type = plugin::EventType::ParamValue;
@@ -916,6 +964,8 @@ namespace gnubase::engine::plugins
 			static_cast<uint32_t>(m_outputs.size()), m_eventsIn, m_eventsOut, m_transport.data(),
 			convertTransport(context.transport, m_activeRate.load(std::memory_order_relaxed), m_transport)};
 		const plugin::ProcessStatus status = m_started ? m_plugin->process(process) : plugin::ProcessStatus::Error;
+		m_processed.store(true, std::memory_order_release);
+		m_delivering.store(false, std::memory_order_release);
 		m_steadyTime += context.frames;
 		// Logged once while it lasts, so that a steady overload doesn't fill the logger's queue.
 		const size_t dropped = m_eventsIn.dropped() + m_eventsOut.dropped();
