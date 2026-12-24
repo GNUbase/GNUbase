@@ -1763,7 +1763,8 @@ TEST_CASE("the wheel scrolls the sample editor and with Ctrl zooms it around the
 	CHECK(f.editor().start() == Catch::Approx(start + (visible * 0.1)));
 	wheel(ruler(3000), 0.0F, 1.0F, {"shift"});
 	CHECK(f.editor().start() == Catch::Approx(start + (visible * 0.2)));
-	wheel(f.at(3000), -2.0F, 0.0F, {});
+	// A swipe on a trackpad is never quite level: its larger part counts.
+	wheel(f.at(3000), -2.0F, 0.2F, {});
 	CHECK(f.editor().start() == Catch::Approx(start));
 	CHECK(f.editor().scale() == scale);
 	// Not past the clip's ends, nor out further than the whole clip.
