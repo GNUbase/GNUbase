@@ -336,8 +336,8 @@ TEST_CASE("MIDI that a delay moves before the project start plays at it, notes w
 	song.addNote(part, 500, 1000, 64); // shorter than the delay
 	song.addNote(part, 4800, 7200, 67);
 	Json controllers = Json::array();
-	for (int i = 0; i < 96; ++i)
-		controllers.push_back({{"position", ticks(i * 25)}, {"number", 1}, {"value", i / 100.0}});
+	for (int64_t i = 0; i < 96; ++i)
+		controllers.push_back({{"position", ticks(i * 25)}, {"number", 1}, {"value", static_cast<double>(i) / 100.0}});
 	controllers.push_back({{"position", ticks(50)}, {"number", 7}, {"value", 0.5}});
 	run(song.client, "controller.add", {{"part", part}, {"controllers", controllers}});
 	song.delay(probe, -50.0); // 2400 samples
@@ -442,12 +442,12 @@ TEST_CASE("projects with delays render bit-identical for any number of threads, 
 	{
 		Song song(128);
 		double ms = -30.0;
-		for (int i = 0; i < 4; ++i)
+		for (int64_t i = 0; i < 4; ++i)
 		{
 			const Added audio = song.add("audio");
 			song.addAudio(audio, 1000 + (500 * i), i * 4000, 9000);
 			const Added synth = song.add("instrument", {{"instrument", "testSynth"}});
-			song.addNote(song.addPart(synth, 2000), i * 300, 8000, 60 + i);
+			song.addNote(song.addPart(synth, 2000), i * 300, 8000, 60 + static_cast<int>(i));
 			for (const Added& track : {audio, synth})
 			{
 				run(song.client, "channel.set", {{"channel", track.channel}, {"volume", -18.0}});
@@ -601,6 +601,7 @@ TEST_CASE("a layer plays with its source's delay and its own, also once split", 
 		return added;
 	};
 	std::vector<Added> layers;
+	layers.reserve(2);
 	for (int i = 0; i < 2; ++i)
 		layers.push_back(
 			channelOf(run(song.client, "layered.addLayer", {{"folder", folder}, {"instrument", "noteProbe"}})
