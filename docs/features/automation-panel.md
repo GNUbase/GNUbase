@@ -26,7 +26,8 @@ The code is `src/ui/automationpanel.{h,cpp}`, registered in `src/app/appui.cpp` 
   `automation.readAll` and `automation.writeAll`, which have no default keys. Unlike the panel's buttons, they are
   `.checked` as soon as any lane reads, or any track, bus or lane writes; a click then turns all off, else on. While
   automation is being written, W punches out instead (`automation.punchOut`) and the tracks stay write-enabled, as a
-  track's own W (p. 872). The code is `src/app/appautomation.cpp`.
+  track's own W (p. 872). A project window too narrow for all its sections gives up W and R before any section
+  (`fit="spare"`, [docking.md](docking.md)). The code is `src/app/appautomation.cpp`.
 - **`automation.switchAll`** with `read` or `write` switches every track and bus in one undo step: `read` every lane's
   reading; `write` the Write Automation of every track with a channel and of every bus, which turns the lanes' reading
   on with it, and off also the lanes' own `write`, punching running passes out. It makes no step when nothing changes.

@@ -181,8 +181,8 @@
 			<button class="toggle solo" deactivate="solo" data-i18n-title="toolbar.deactivateSolo" data-i18n="toolbar.soloShort"/>
 			<button class="toggle listen" deactivate="listen" data-i18n-title="toolbar.deactivateListen" data-i18n="toolbar.listenShort"/>
 			<!-- Activate/Deactivate Read and Write for All Tracks (reference manual pp. 58, 871) -->
-			<button class="toggle read" automation-all="read" command="automation.readAll" data-i18n-title="toolbar.readAll" data-i18n="toolbar.readShort" onclick="gnubase.ui.command{command = 'automation.readAll'}"/>
-			<button class="toggle write" automation-all="write" command="automation.writeAll" data-i18n-title="toolbar.writeAll" data-i18n="toolbar.writeShort" onclick="gnubase.ui.command{command = 'automation.writeAll'}"/>
+			<button class="toggle read" fit="spare" automation-all="read" command="automation.readAll" data-i18n-title="toolbar.readAll" data-i18n="toolbar.readShort" onclick="gnubase.ui.command{command = 'automation.readAll'}"/>
+			<button class="toggle write" fit="spare" automation-all="write" command="automation.writeAll" data-i18n-title="toolbar.writeAll" data-i18n="toolbar.writeShort" onclick="gnubase.ui.command{command = 'automation.writeAll'}"/>
 		</div>
 		<div data-i18n-help="help.toolbarRootKey" help-link="transpose.md" class="toolbar-section" section="rootKey" data-i18n-label="toolbar.section.rootKey">
 			<!-- The Project Root Key (reference manual p. 414, docs/features/transpose.md), which the display shows -->
