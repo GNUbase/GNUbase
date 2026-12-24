@@ -30,6 +30,11 @@ namespace gnubase::ui
 	// that a click with a modifier key opens. Returns false, and does nothing, if the element isn't a <menu>.
 	bool openMenu(Rml::Element& menu, Rml::Vector2f at);
 
+	// Fills a <menu> whose first child is a search field with the RML, which starts with that field. While the menu is
+	// open it keeps the field it has, with its focus and text, and sends the field's change event, so that the menu's
+	// owner filters the new items too: what comes in while the user types must not take the search away.
+	void fillSearchMenu(Rml::Element& menu, const std::string& rml);
+
 	// Alt pressed and released alone opens the menu bar. This makes the Alt held now not count as pressed alone, as a
 	// key or a click with it does: the window system calls it when the Alt is not the user's, such as AltGr or one that
 	// a window manager's shortcut used (a window moved by Alt and a drag).
