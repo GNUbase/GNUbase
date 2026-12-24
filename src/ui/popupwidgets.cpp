@@ -138,7 +138,7 @@ namespace gnubase::ui
 		FocusPath focusPath(Rml::Element* focused)
 		{
 			FocusPath path;
-			if (Rml::Element* button = closestWith(focused, "menu"))
+			if (const Rml::Element* button = closestWith(focused, "menu"))
 				focused = button->GetParentNode();
 			if (focused == nullptr || focused->GetOwnerDocument() == nullptr)
 				return path;
@@ -1079,9 +1079,9 @@ namespace gnubase::ui
 				{
 					Rml::Element* focused = context->GetFocusElement();
 					const Rml::Element* other = closestWith(focused, "menu");
-					Menu* menu = nullptr;
-					for (Rml::Element* up = focused; up != nullptr; up = up->GetParentNode())
-						if (auto* outer = dynamic_cast<Menu*>(up))
+					const Menu* menu = nullptr;
+					for (const Rml::Element* up = focused; up != nullptr; up = up->GetParentNode())
+						if (const auto* outer = dynamic_cast<const Menu*>(up))
 							menu = outer;
 					if (menu != nullptr)
 						pressed.from = menu->before(); // still open: the press closes it after this
