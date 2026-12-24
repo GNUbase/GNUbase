@@ -198,7 +198,7 @@ TEST_CASE("cutting automation points removes and copies them in one undo step, o
 	const Listener listener(f.engine,
 		[&](const Event& event)
 		{
-			const std::lock_guard lock(mutex);
+			const std::scoped_lock lock(mutex);
 			if (event.name == "automationPoint.copied")
 				copied.push_back(event.data);
 		});
@@ -207,7 +207,7 @@ TEST_CASE("cutting automation points removes and copies them in one undo step, o
 		lanes({{{"lane", volume}, {"points", f.ids(volume, 1, 1)}}, {{"lane", pan}}})); // of pan every point
 	CHECK(result == Json{{"lanes", 2}, {"points", 3}, {"stepped", false}, {"trim", false}});
 	{
-		const std::lock_guard lock(mutex);
+		const std::scoped_lock lock(mutex);
 		CHECK(copied == std::vector<Json>{result});
 	}
 	CHECK(f.steps() == steps + 1);
