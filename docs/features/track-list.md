@@ -84,19 +84,20 @@ the project (#491).
   beyond the project's ten is refused.
 - **Track heights and folded folders** (pp. 217, 225, #491): `trackLayout.get` and `trackLayout.set`
   (`src/engine/document/trackvisibility.cpp`) keep `Project::trackLayout`: `heights`, each track's height in dp before
-  vertical zoom (20 to 400), by track, and `folded`, the folded folder tracks. `heights` sets the given tracks' and
-  leaves the others; `folded` replaces the folded folders among the tracks that are there and keeps the fold states of
-  removed tracks, and refuses tracks that aren't folders. Like the track visibility they are settings, not undo steps,
-  and saved with the project in GNUbase's extra entry (`trackLayout` in `project.get`), empty for files from before;
-  tracks that are gone are left out of what `trackLayout.get` returns, though the project keeps their heights
-  and fold states for undo, which a set of heights and a set of folded folders both keep, so undo and redo emit
-  `trackLayout.changed` too when a track with a height or a fold state comes back or goes (#1131, #1258). Every change
-  emits `trackLayout.changed`, also when a track with a height or fold state is removed (#1258); a set that gives the
-  layout the project has changes nothing: no event, the project's revision stays and it doesn't count as modified
-  (`CommandContext::markUnchanged`). A height that isn't a number (a NaN from an in-process client) is refused like one
-  out of range: every number in a command's schema must be finite, bounded or not (#1258). A file's heights are brought
-  into the range, its heights of tracks that aren't in the project (the ones that were removed when it was saved) and
-  its folded tracks that aren't folders are left out, as are heights that aren't finite (#991, #1131).
+  vertical zoom (20 to 400), by track, and by bus for the rows of busses ([automation-tracks.md](automation-tracks.md)),
+  and `folded`, the folded folder tracks. `heights` sets the given tracks' and leaves the others; `folded` replaces the
+  folded folders among the tracks that are there and keeps the fold states of removed tracks, and refuses tracks that
+  aren't folders. Like the track visibility they are settings, not undo steps, and saved with the project in GNUbase's
+  extra entry (`trackLayout` in `project.get`), empty for files from before; tracks that are gone are left out of what
+  `trackLayout.get` returns, though the project keeps their heights and fold states for undo, which a set of heights and
+  a set of folded folders both keep, so undo and redo emit `trackLayout.changed` too when a track with a height or a
+  fold state comes back or goes (#1131, #1258). Every change emits `trackLayout.changed`, also when a track with a
+  height or fold state is removed (#1258); a set that gives the layout the project has changes nothing: no event, the
+  project's revision stays and it doesn't count as modified (`CommandContext::markUnchanged`). A height that isn't a
+  number (a NaN from an in-process client) is refused like one out of range: every number in a command's schema must be
+  finite, bounded or not (#1258). A file's heights are brought into the range, its heights of tracks that aren't in the
+  project (the ones that were removed when it was saved) and its folded tracks that aren't folders are left out, as are
+  heights that aren't finite (#991, #1131).
 - **DAWproject:** a channel's mute is its `Mute` parameter, solo its `solo` attribute, and a disabled track has
   `loaded="false"`; all three come back from `project.xml` without GNUbase's entry.
 

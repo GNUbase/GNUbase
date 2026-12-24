@@ -71,6 +71,7 @@ namespace gnubase::ui
 		constexpr double g_sendKnobMin = -60.0;    // a send level knob's lowest level, as the fader's
 		constexpr float g_meterEnd = 0.001f;       // -60 dB, where a channel meter's bar ends
 		constexpr int g_sends = 16;                // engine::g_maxSends
+		constexpr int g_cueSends = 8;              // engine::g_maxCueMixes
 		constexpr int g_directRoutes = 8;          // engine::g_maxDirectRoutes
 		constexpr const char* g_addEffect = "add"; // a send destination list's Add Effect Track to Send
 		// The channel meters' +3 dB digital scale (reference manual pp. 467-468, 1614): -60 to +3 dB, and the marks
@@ -221,7 +222,7 @@ namespace gnubase::ui
 		}
 
 		// The path of a strip control's value in the channel's JSON, by dots: pre.lowCut.on, or for an EQ band
-		// eq.bands.<band>.gain and for a send sends.<send>.level.
+		// eq.bands.<band>.gain, for a send sends.<send>.level and for a cue send cueSends.<cue mix's slot>.level.
 		std::vector<std::string> paramPath(const std::string& param)
 		{
 			std::vector<std::string> keys;
@@ -243,13 +244,13 @@ namespace gnubase::ui
 		}
 
 		// Whether a channel's routing gives it a panner (engine::pannerFor): not mono into mono, nor on destinations
-		// wider than stereo, nor without one.
+		// wider than stereo, nor without one. A cue mix is a destination too, for its cue sends.
 		bool hasPanner(const Json& project, const Json& channel)
 		{
 			const Json output = routedObject(project, channel.value("output", Json(0)));
 			std::optional<engine::ChannelFormat> destination;
 			// Without a copy of the lists: every strip asks for each of its sends' panner controls.
-			for (const char* list : {"busses", "channels"})
+			for (const char* list : {"busses", "channels", "cueMixes"})
 				if (const auto found = project.find(list); found != project.end())
 					for (const Json& each : *found)
 						if (each.at("id") == output)
@@ -325,10 +326,14 @@ namespace gnubase::ui
 			}
 			for (size_t i = keys.size(); i-- > 0;)
 			{
-				if (i > 0 && (keys[i - 1] == "bands" || keys[i - 1] == "sends"))
+				const std::string list = i > 0 ? keys[i - 1] : std::string();
+				if (list == "bands" || list == "sends" || list == "cueSends")
 				{
-					// eq.bands.<band> and sends.<send>: one band's or send's object in the array
-					value[keys[i - 1] == "bands" ? "band" : "send"] = std::stoi(keys[i]);
+					// eq.bands.<band>, sends.<send> and cueSends.<slot>: one band's or send's object in the array
+					const char* number = "band";
+					if (list != "bands")
+						number = list == "sends" ? "send" : "cue";
+					value[number] = std::stoi(keys[i]);
 					value = Json::array({std::move(value)});
 					continue;
 				}
@@ -340,9 +345,10 @@ namespace gnubase::ui
 		// The pre section, the equalizer and the strip's dynamics (reference manual pp. 473-489), and the sends
 		// (pp. 552-557). Every strip has the sections, so that the docking system learns them from the first one; only
 		// audio channels and busses have processing controls, and only audio channels have sends. The mixers hide them
-		// by default, the channel settings window shows them.
-		std::string sectionsRml(
-			bool audio, bool shown, bool hasSends, const std::string& insertsLabel, const std::string& insertsControls)
+		// by default, the channel settings window shows them. With cueSends the Cue Sends section (p. 492) is among
+		// them, hidden by default: the lower zone's mixer has none.
+		std::string sectionsRml(bool audio, bool shown, bool hasSends, bool cueSends, const std::string& insertsLabel,
+			const std::string& insertsControls)
 		{
 			const auto number = [](double value) { return widgets::format(static_cast<float>(value)); };
 			const auto knob = [&number](const std::string& param, const char* title, channelstrip::Range range)
@@ -426,6 +432,26 @@ namespace gnubase::ui
 						row(toggle("strip.limiter.on", "Limiter", "Limit") +
 							knob("strip.limiter.threshold", "Threshold", channelstrip::g_limiterThreshold))) +
 				section("sends", "Sends", hasSends ? sends : "");
+			if (cueSends)
+			{
+				// A row for each slot; updateStrip shows those that have a cue mix, with its name.
+				rml += R"(<div class="mixer-section mixer-cue-sends" section="cueSends" label="Cue Sends" )"
+					   R"(default="hidden">)";
+				for (int cue = 1; hasSends && cue <= g_cueSends; ++cue)
+				{
+					const std::string slot = std::to_string(cue);
+					const std::string path = "cueSends." + slot + ".";
+					rml += R"(<div class="mixer-row hidden" cue=")";
+					rml += slot;
+					rml += R"(">)";
+					rml += toggle(path + "on", "Cue Send on/off", slot);
+					rml += R"(<span class="mixer-cue-name" data-i18n-user=""/><div class="mixer-cue-controls">)";
+					rml += toggle(path + "preFader", "Pre-Fader", "Pre");
+					rml += knob(path + "level", "Cue Send Level", {g_sendKnobMin, 6.0, 0.0});
+					rml += knob(path + "pan", "Cue Send Pan", {-1.0, 1.0, 0.0}) + "</div></div>";
+				}
+				rml += "</div>";
+			}
 			std::string directControls;
 			for (int slot = 1; slot <= g_directRoutes; ++slot)
 			{
@@ -1066,6 +1092,10 @@ namespace gnubase::ui
 						m_directSource.reset();
 						m_quickSource.reset();
 						m_pannerSource.reset();
+						m_selected.clear();
+						m_anchor = 0;
+						m_lockedLeft.clear(); // until requestView's answer brings the new project's
+						m_lockedRight.clear();
 						m_writing.clear();       // and the lanes its write passes ran on
 						m_pendingClicks.clear(); // the old project's channels' clicks, whose ids the new one's may have
 						showHistoryButtons(false, false);
@@ -2451,7 +2481,8 @@ namespace gnubase::ui
 							: "") +
 					"</div>";
 			rml += sectionsRml(audio || channel->bus != nullptr, m_kind == MixerKind::ChannelSettings, audio,
-				m_strings.text("inserts.title"), audio ? m_insertRack->rowsRml() : std::string());
+				m_kind != MixerKind::LowerZone, m_strings.text("inserts.title"),
+				audio ? m_insertRack->rowsRml() : std::string());
 			// The Quick Controls section of a track's channel (reference manual p. 495); busses have none.
 			if (m_kind != MixerKind::ChannelSettings && channel->track != 0)
 				rml += quickControlsRml(m_strings);
@@ -2967,6 +2998,20 @@ namespace gnubase::ui
 			link->SetClass("checked",
 				std::all_of(sends.begin(), sends.end(), [](const Json& send) { return send.value("linkPan", false); }));
 		}
+		// The Cue Sends section (reference manual p. 492): a cue send for every cue mix, by its slot.
+		std::map<std::string, const Json*> cues;
+		if (const auto found = m_project.find("cueMixes"); found != m_project.end())
+			for (const Json& cue : *found)
+				cues[std::to_string(cue.at("slot").get<int>())] = &cue;
+		Rml::ElementList cueRows;
+		strip.QuerySelectorAll(cueRows, "[cue]");
+		for (Rml::Element* row : cueRows)
+		{
+			const auto cue = cues.find(attribute(*row, "cue"));
+			row->SetClass("hidden", cue == cues.end());
+			if (Rml::Element* name = row->QuerySelector(".mixer-cue-name"); name != nullptr && cue != cues.end())
+				setText(*name, cue->second->at("name").get<std::string>());
+		}
 		Rml::ElementList controls;
 		strip.QuerySelectorAll(controls, "[param]");
 		m_updating = true; // filling a drop-down list sends a change
@@ -2984,6 +3029,16 @@ namespace gnubase::ui
 				for (const auto& [name, value] : {std::pair{"default", &level}, std::pair{"max", &highest}})
 					if (attribute(*control, name) != *value)
 						control->SetAttribute(name, *value);
+			if (param.rfind("cueSends.", 0) == 0)
+			{
+				const std::vector<std::string> keys = paramPath(param);
+				const auto cue = cues.find(keys[1]);
+				if (keys[2] == "level" && attribute(*control, "max") != highest)
+					control->SetAttribute("max", highest);
+				else if (keys[2] == "pan" && cue != cues.end())
+					setEnabled(*control,
+						hasPanner(m_project, {{"format", json.at("format")}, {"output", cue->second->at("id")}}));
+			}
 			if (control->HasAttribute("value") && m_binding.sending(stepKey(m_stepOwner, channel.id, param)))
 				continue; // the control is ahead of the engine
 			Json value = paramValue(m_binding.playing(json, param.substr(0, param.find('.'))), param);

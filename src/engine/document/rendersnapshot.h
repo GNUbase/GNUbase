@@ -12,6 +12,7 @@
 #include <bitset>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -130,6 +131,8 @@ namespace gnubase::engine
 		// fades there play on from where the cut leaves them.
 		time::Samples cutStart = 0;
 		time::Samples cutEnd = 0;
+		// Where that part ends, in the project's samples: the event plays no further.
+		time::Samples partEnd = std::numeric_limits<time::Samples>::max();
 	};
 
 	struct RenderNoteRoll

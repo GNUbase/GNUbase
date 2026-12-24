@@ -175,7 +175,7 @@ namespace gnubase::engine
 	{
 		TrackLayout layout;
 		for (const auto& [track, height] : project.trackLayout.heights)
-			if (project.trackById.count(track) != 0)
+			if (project.trackById.count(track) != 0 || isBus(project, track))
 				layout.heights[track] = height;
 		layout.folded = existing(project, project.trackLayout.folded);
 		return toJson(layout);
@@ -415,7 +415,8 @@ namespace gnubase::engine
 			{"required", {"heights", "folded"}}};
 		const std::string text =
 			"heights: the tracks' heights in the track list and event display, in dp before vertical zoom (20 to 400), "
-			"by track id, sorted; tracks without one are 40 dp high. folded: the folded folder tracks, sorted, whose "
+			"by track id, sorted, and by bus id those of the rows of input and output busses; tracks without one are "
+			"40 dp high. folded: the folded folder tracks, sorted, whose "
 			"tracks the track list and event display don't show. Tracks that are gone are left out.";
 
 		engine.registerCommand(
@@ -446,7 +447,7 @@ namespace gnubase::engine
 					for (const Json& item : parameters.at("heights"))
 					{
 						const auto track = item.at("track").get<ObjectId>();
-						require(project.trackById.count(track) != 0,
+						require(project.trackById.count(track) != 0 || isBus(project, track),
 							"no track " + std::to_string(track) + " in the project");
 						layout.heights[track] = item.at("height").get<double>();
 					}

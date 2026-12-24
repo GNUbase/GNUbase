@@ -687,9 +687,8 @@ TEST_CASE("a route to a side-chain input plays its audio through the plugin", "[
 		run(client, "plugin.set", {{"slot", effect}, {"active", false}});
 		check("inactive", {{"output", effect}}, 0.0);
 		run(client, "plugin.set", {{"slot", effect}, {"active", true}});
-		run(client, "audio.updatePlugins");
-		engine.pluginHosts().run([] {}).get();
-		run(client, "audio.updatePlugins");
+		// Another thread queues the job that activates it, so an empty job may run before that one.
+		gnubase::test::waitForPlugin(client, effect);
 		automateRoute(client, source.track, 2);
 		check("automated direct route", {{"output", 0}, {"directRouting", route(2, effect)}}, 0.5);
 		run(client, "plugin.set", {{"slot", effect}, {"active", false}});

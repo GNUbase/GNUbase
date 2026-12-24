@@ -407,6 +407,18 @@ TEST_CASE("the channel settings window shows a channel with its sections, goes t
 				channelJson(app, guitar.channel).at("directRouting").at("routes")[0].at("active") == false;
 		}));
 
+	// So is the Cue Sends section (pp. 511-512), with a send for every cue mix.
+	app.call("cue.add", {{"name", "Singer"}});
+	CHECK(has(element(app, window, "[section=cueSends]"), "hidden"));
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=cueSends]");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, "[section=cueSends]"), "hidden"); }));
+	app.ui().key(window, "Escape");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, "[section=cueSends] [cue='1']"), "hidden"); }));
+	CHECK(element(app, window, "[section=cueSends] [cue='1'] .mixer-cue-name").at("text") == "Singer");
+	click(app, window, "[param=\"cueSends.1.on\"]");
+	REQUIRE(app.waitUntil([&] { return channelJson(app, guitar.channel).at("cueSends")[0].at("on") == true; }));
+
 	// The previous and the next mixer channel, which the track list selects too.
 	click(app, window, "#settings-next");
 	REQUIRE(app.waitUntil([&] { return strips(app, window) == std::vector<uint64_t>{keys.channel}; }));

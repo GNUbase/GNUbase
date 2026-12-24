@@ -263,8 +263,8 @@ namespace gnubase::app
 			{"locate.nudgeCursorRight", "Moves the project cursor right by a grid step.", nullptr},
 			// Editing parts and events (docs/features/parts-and-events.md); Backspace deletes too.
 			{"edit.delete",
-				"Deletes the selection range, or without one the selected events; in an editor with the keyboard focus "
-				"what is selected there.",
+				"Deletes the selection range, or without one the selected events; in the pool, its selected clips and "
+				"folders; in an editor with the keyboard focus, what is selected there.",
 				"Delete"},
 			{"edit.mute", "Mutes the selected events.", "Shift+M"},
 			{"edit.unmute", "Unmutes the selected events.", "Shift+U"},
@@ -1838,6 +1838,11 @@ namespace gnubase::app
 	void AppUi::setupTrackKeys()
 	{
 		m_keys.bind({"Backspace", "edit.delete", engine::Json::object(), "project"});
+		// In the pool, also with the focus on its tab, Delete is for its clips (#2885): runProjectCommand gets the
+		// zone.
+		for (const char* zone : {"pool", "lower"})
+			for (const char* keys : {"Delete", "Backspace"})
+				m_keys.bind({keys, "edit.delete", engine::Json::object(), zone});
 		addAudioFunctions();
 		addAudioProcesses();
 		m_keys.bind({"Backspace", "sampleEditor.delete", engine::Json::object(), "sampleEditor"});
@@ -1870,7 +1875,7 @@ namespace gnubase::app
 						paste = id.find("paste") != std::string::npos](ui::Window&, Rml::Element*)
 					{
 						return m_trackList != nullptr && (!paste || m_trackList->automationCopied()) &&
-							!(parameters ? m_trackList->selectedLanes(paste) : m_trackList->selection()).empty();
+							!(parameters ? m_trackList->selectedLanes(paste) : m_trackList->selectedRows()).empty();
 					});
 			else if (id == "track.renderSelected" || id == "track.renderSettings")
 				// Also for selected events and parts or a selection range (reference manual pp. 1474-1477).
@@ -1886,8 +1891,14 @@ namespace gnubase::app
 				m_keys.enableWhen(command.id, [this](ui::Window&, Rml::Element*)
 					{ return m_trackList != nullptr && m_trackList->automationCopied(); });
 			else
-				m_keys.enableWhen(command.id, [this, selected](ui::Window&, Rml::Element*)
-					{ return m_trackList != nullptr && (!selected || !m_trackList->selection().empty()); });
+				// Renaming and the automation functions take the rows of busses too (#2761).
+				m_keys.enableWhen(command.id,
+					[this, selected, rows = id == "track.rename" || id.rfind("automation.", 0) == 0](
+						ui::Window&, Rml::Element*)
+					{
+						return m_trackList != nullptr &&
+							(!selected || !(rows ? m_trackList->selectedRows() : m_trackList->selection()).empty());
+					});
 			if (command.keys != nullptr)
 				m_keys.bind({command.keys, command.id, engine::Json::object(), "project"});
 		}
@@ -4464,7 +4475,7 @@ namespace gnubase::app
 
 	std::shared_ptr<void> AppUi::createAutomationPanel(Rml::Element& element)
 	{
-		return std::make_shared<ui::AutomationPanel>(m_binding, element,
+		return std::make_shared<ui::AutomationPanel>(m_binding, m_projectReads, element,
 			[this](const std::string& command) { m_keys.run(command, engine::Json::object(), m_main, nullptr); });
 	}
 
@@ -4832,6 +4843,13 @@ namespace gnubase::app
 			m_sampleEditor.editor->process(id.substr(5));
 			return;
 		}
+		// In the pool, Delete removes its selected clips and folders, never the project's events (#2885).
+		if (id == "edit.delete" && poolAudioTarget(window, zone))
+		{
+			if (const auto pool = m_pool.lock())
+				pool->removeSelected();
+			return;
+		}
 		if (id == "midi.calculateTempo")
 		{
 			if (m_eventDisplay)
@@ -4915,6 +4933,11 @@ namespace gnubase::app
 		{
 			const auto pool = m_pool.lock();
 			return pool && !pool->analysisClips().empty();
+		}
+		if (id == "edit.delete" && poolAudioTarget(window, zone))
+		{
+			const auto pool = m_pool.lock();
+			return pool && pool->canRemove();
 		}
 		if (window.id() == m_sampleEditor.window && m_sampleEditor.editor && ui::SampleEditor::isProcessCommand(id))
 			return m_sampleEditor.editor->canProcess();
@@ -5116,8 +5139,8 @@ namespace gnubase::app
 	{
 		if (const ui::Window* pool = m_docking.windowOf("pool"))
 			return pool->id() == window.id();
-		return window.id() == m_main.id() && zone != nullptr &&
-			zone->GetAttribute<Rml::String>("focuszone", "") == "lower" && m_docking.showing("pool");
+		const auto name = zone != nullptr ? zone->GetAttribute<Rml::String>("focuszone", "") : Rml::String();
+		return window.id() == m_main.id() && (name == "pool" || name == "lower") && m_docking.showing("pool");
 	}
 
 	bool AppUi::dragsToOtherWindow(const ui::Window& window)

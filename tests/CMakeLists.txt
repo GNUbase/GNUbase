@@ -215,6 +215,7 @@ add_executable(gnubase-tests
 	processor_tests.cpp
 	projectdialogs_ui_tests.cpp
 	projectfiles_tests.cpp
+	projectreset_ui_tests.cpp
 	projectrules_tests.cpp
 	projectrules_ui_tests.cpp
 	projectsetup_tests.cpp

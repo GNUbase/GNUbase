@@ -8,11 +8,12 @@ inserting silence, and global copy. The engine's commands are in `src/engine/doc
 
 ## Engine commands
 
-A range is `start` to `end` in project samples, by default the locators, on `tracks` (ids, by default every track). A
-folder track among them brings the tracks inside it, nested ones too, as its folded lane shows their events as data
-blocks and editing them edits what they stand for (p. 251). An `end` past 2^48 samples, the largest project position,
-means up to it, so that a client can send the largest integer for "to the end". Each command is one undo step and
-changes nothing if it fails; `range.copy` changes nothing in the project at all.
+A range is `start` to `end` in project samples, by default the locators, on `tracks` (ids, by default every track and
+every input and output bus, whose id brings its automation only, #2761). A folder track among them brings the tracks
+inside it, nested ones too, as its folded lane shows their events as data blocks and editing them edits what they stand
+for (p. 251). An `end` past 2^48 samples, the largest project position, means up to it, so that a client can send the
+largest integer for "to the end". Each command is one undo step and changes nothing if it fails; `range.copy` changes
+nothing in the project at all.
 
 | Command | What it does | Reference |
 |---|---|---|
@@ -46,24 +47,25 @@ changes nothing if it fails; `range.copy` changes nothing in the project at all.
   Delete Time joins that value and the one after the range at the start. Inserting silence holds the value at the start
   over the silence. A copy keeps the points in the range with the curve's values at both edges, and pasting it replaces
   the curve where it lands, on the destination track's lane of the same parameter; a track without such a lane gets
-  none. A lane without points played the parameter's static value, and still does around the paste: terminators start
-  gaps up to it and after it (p. 881), unless virgin territory makes them gaps anyway. A point shaped as a curve keeps
-  its bend over what remains of its segment. Like events and parts, points are in the range where they show, in samples:
-  on a musical track a point in the sample an edge lies in, before the edge's tick, is where the edge is, so that a
-  point on the downbeat of a part that starts in the range's start sample goes with the part, and one on the downbeat of
-  a part that starts in the end sample stays with that part, also when Delete Time moves it back; inserting silence
-  there moves it later with the part. A terminator stays where its tick is: an edge on it would fill the gap it starts.
-  Delete Time closes the gap by the range's length in ticks, as the events after it move, so the points after the range
-  stay with their events. With the end edge on a point in its sample, that length puts the point, and the part on its
-  downbeat, up to half a sample before the start tick, half a sample at the end's tempo: at a slower tempo at the start
-  that can be more than a sample there. A point that stays before the range but lies after where the curve after it goes
-  on, a terminator just before the start tick or a point in the sample before the range's, moves onto that joint, ahead
-  of the curve that goes on there, so that no gap swallows what comes after the range and nothing passes what stays.
-  Events don't move onto the joint: one that lands there can pass an event that stays just before the range in ticks.
-  From sample 0, tick 0, or with a faster tempo at the end from a sample just after it, the length would put such a
-  part, its point or an event of an audio part cut in that sample before tick 0: there everything after the range,
-  events, points and transpose events, moves back by less, by the ticks that put the first of it on tick 0, and keeps
-  its distances in ticks.
+  none. A bus's automation is edited like a track's, and always lands on the bus it came from, also when a paste or a
+  move puts the tracks' onto other tracks. A lane without points played the parameter's static value, and still does
+  around the paste: terminators start gaps up to it and after it (p. 881), unless virgin territory makes them gaps
+  anyway. A point shaped as a curve keeps its bend over what remains of its segment. Like events and parts, points are
+  in the range where they show, in samples: on a musical track a point in the sample an edge lies in, before the edge's
+  tick, is where the edge is, so that a point on the downbeat of a part that starts in the range's start sample goes
+  with the part, and one on the downbeat of a part that starts in the end sample stays with that part, also when Delete
+  Time moves it back; inserting silence there moves it later with the part. A terminator stays where its tick is: an
+  edge on it would fill the gap it starts. Delete Time closes the gap by the range's length in ticks, as the events
+  after it move, so the points after the range stay with their events. With the end edge on a point in its sample, that
+  length puts the point, and the part on its downbeat, up to half a sample before the start tick, half a sample at the
+  end's tempo: at a slower tempo at the start that can be more than a sample there. A point that stays before the range
+  but lies after where the curve after it goes on, a terminator just before the start tick or a point in the sample
+  before the range's, moves onto that joint, ahead of the curve that goes on there, so that no gap swallows what comes
+  after the range and nothing passes what stays. Events don't move onto the joint: one that lands there can pass an
+  event that stays just before the range in ticks. From sample 0, tick 0, or with a faster tempo at the end from a
+  sample just after it, the length would put such a part, its point or an event of an audio part cut in that sample
+  before tick 0: there everything after the range, events, points and transpose events, moves back by less, by the ticks
+  that put the first of it on tick 0, and keeps its distances in ticks.
 - **MIDI controllers.** A range edit that cuts a MIDI part starts the piece after each cut with the value each
   controller curve has there, so that the curves outside the range stay as they were (p. 288): for each control change
   number and channel, pitch bend, channel pressure and poly pressure pitch, the value of the curve's last event before

@@ -675,6 +675,40 @@ TEST_CASE("chord events from audio events", "[integration]")
 	CHECK(reject(client, "chord.fromAudio", {{"events", {12345}}}).find("12345") != std::string::npos);
 }
 
+TEST_CASE("chord events from a stretched audio event follow what it plays", "[integration]")
+{
+	// #2975: a bar of C major and a bar of A minor, stretched to twice as long.
+	const gnubase::test::TempDir dir;
+	Song song;
+	Client& client = song.client;
+	gnubase::test::Audio audio;
+	const auto frames = static_cast<size_t>(2 * g_barSamples);
+	const std::vector<std::vector<double>> bars = {{261.63, 329.63, 392.0}, {220.0, 261.63, 329.63}};
+	for (size_t i = 0; i < frames; ++i)
+	{
+		double sample = 0.0;
+		for (const double frequency : bars[i / static_cast<size_t>(g_barSamples)])
+			sample += 0.2 * std::sin(2.0 * 3.14159265358979 * frequency * static_cast<double>(i) / 48000.0);
+		audio.samples.push_back(static_cast<float>(sample));
+	}
+	const auto file = dir.path() / "chords.wav";
+	gnubase::test::writeWav(file, audio);
+	const Json audioTrack = run(client, "track.add", {{"type", "audio"}}).at("track").at("id");
+	const Json media = run(client, "media.add", {{"path", file.u8string()}}).at("media");
+	const Json clip = run(client, "clip.add", {{"media", media.at("id")}}).at("clip").at("id");
+	const Json event =
+		run(client, "audioEvent.add", {{"track", audioTrack}, {"clip", clip}, {"position", 0}, {"length", frames}})
+			.at("event")
+			.at("id");
+	run(client, "event.resize", {{"events", {event}}, {"edge", "end"}, {"ticks", 2 * g_bar}, {"mode", "timeStretch"}});
+	run(client, "chord.fromAudio", {{"events", {event}}});
+	CHECK(chordNames(client) == std::vector<std::string>{"C", "Am"});
+	const Json events = run(client, "chord.get").at("events");
+	REQUIRE(events.size() == 2);
+	CHECK(events[0].at("position") == 0);
+	CHECK(events[1].at("position") == 2 * g_bar);
+}
+
 TEST_CASE("recording chord events from the notes a MIDI track records", "[integration]")
 {
 	Song song;

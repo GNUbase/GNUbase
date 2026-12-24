@@ -3066,12 +3066,13 @@ TEST_CASE("mixer controls changed while the engine answers late follow the mouse
 					context.ProcessMouseMove(x, y + moved, 0);
 				}
 			});
+		// Not one for each of the 30 moves: at most two for each round of three, one sent at once if nothing was in
+		// flight, and the waiting one, the newest of the round, once the engine answered. Counted before the button
+		// goes up, which can send one more to let go of the control.
+		CHECK(sent() - before <= 20);
 		context.ProcessMouseButtonUp(0, 0);
 		REQUIRE(app.waitUntil([&] { return channel().at("volume") == Catch::Approx(dragged).margin(0.001); }));
 		CHECK(valueOf(app, window, fader) == Catch::Approx(dragged).margin(0.001));
-		// Not one for each of the 30 moves: at most two for each round of three, one sent at once if nothing was in
-		// flight, and the waiting one, the newest of the round, once the engine answered.
-		CHECK(sent() - before <= 20);
 		CHECK(historyPosition(app) == position + 1);
 	}
 
@@ -5618,6 +5619,180 @@ TEST_CASE("Shift-Alt direct routing sets and activates a slot on the selected ch
 	click(app, window, "#mixer-direct-routing-menu [direct-routing=summing]");
 	REQUIRE(app.waitUntil([&] { return channelJson(app, b.channel).at("directRouting").at("summing") == true; }));
 	CHECK(channelJson(app, a.channel).at("directRouting").at("summing") == true);
+}
+
+TEST_CASE("the Cue Sends section has a send for each of eight cue mixes, in the mixer windows only", "[ui]")
+{
+	const int height = GENERATE(600, 684);
+	test::UiApp app({1024, height});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Added vocals = addTrack(app, "audio", "Vocals");
+	const Added keys = addTrack(app, "midi", "Keys");
+	app.call("mixer.set", {{"mixer", "window1"}, {"channelWidth", 5}});
+	const Window window = openMixer(app, 1);
+	app.shell().setBounds(*window, {0, 0, 1024, height});
+	const auto section = [](uint64_t channel) { return strip(channel) + " [section=cueSends]"; };
+	const auto control = [&](int slot, const std::string& field)
+	{ return section(guitar.channel) + " [param=\"cueSends." + std::to_string(slot) + "." + field + "\"]"; };
+	const auto send = [&](uint64_t channel, size_t slot)
+	{ return channelJson(app, channel).at("cueSends").at(slot - 1); };
+	// The names of the cue sends that show.
+	const auto shown = [&](uint64_t channel)
+	{
+		std::vector<std::string> names;
+		const Json rows = elements(app, window, section(channel) + " [cue]");
+		const Json texts = elements(app, window, section(channel) + " .mixer-cue-name");
+		for (size_t row = 0; row < rows.size(); ++row)
+			if (!has(rows[row], "hidden"))
+				names.push_back(texts.at(row).value("text", ""));
+		return names;
+	};
+	const std::string clickable = "#mixer-layout-pane [setup-section=cueSends]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, section(guitar.channel)).size() == 1; }));
+	CHECK(has(element(app, window, section(guitar.channel)), "hidden"));
+	click(app, window, "#mixer-layout");
+	click(app, window, clickable);
+	app.ui().key(window, "Escape");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, section(guitar.channel)), "hidden"); }));
+	CHECK(shown(guitar.channel).empty());
+
+	// A cue send for every cue mix (reference manual p. 492); a MIDI channel and a bus have none.
+	std::vector<std::string> names;
+	for (int slot = 1; slot <= 8; ++slot)
+	{
+		names.push_back("Phones <" + std::to_string(slot) + ">");
+		app.call("cue.add", {{"name", names.back()}});
+	}
+	REQUIRE(app.waitUntil([&] { return shown(guitar.channel) == names; }));
+	CHECK(shown(vocals.channel) == names);
+	CHECK(shown(keys.channel).empty());
+	CHECK(shown(bus(app, "output")).empty());
+
+	// The last one, which the section scrolls to: on, pre-fader, level and pan.
+	click(app, window, control(8, "on"));
+	REQUIRE(app.waitUntil([&] { return send(guitar.channel, 8).at("on") == true; }));
+	click(app, window, control(8, "preFader"));
+	REQUIRE(app.waitUntil([&] { return send(guitar.channel, 8).at("preFader") == true; }));
+	app.ui().wheel(window, {control(8, "level"), 0, std::nullopt}, 0.0F, 1.0F);
+	REQUIRE(app.waitUntil([&] { return send(guitar.channel, 8).at("level") < 0.0; }));
+	app.ui().wheel(window, {control(8, "pan"), 0, std::nullopt}, 0.0F, 1.0F);
+	REQUIRE(app.waitUntil([&] { return send(guitar.channel, 8).at("pan") < 0.0; }));
+	CHECK(
+		send(guitar.channel, 7) == Json{{"cue", 7}, {"on", false}, {"level", 0.0}, {"pan", 0.0}, {"preFader", false}});
+	CHECK(send(vocals.channel, 8).at("on") == false);
+	REQUIRE(app.waitUntil([&] { return element(app, window, control(8, "on")).at("attributes").contains("checked"); }));
+
+	// Another client's changes show: values, the maximum volume, a mono cue mix, a name, a removed cue mix.
+	app.call("channel.set",
+		{{"channel", guitar.channel}, {"cueSends", {{{"cue", 2}, {"on", true}, {"level", -9.0}, {"pan", 0.5}}}}});
+	REQUIRE(app.waitUntil([&] { return valueOf(app, window, control(2, "level")) == -9.0; }));
+	CHECK(valueOf(app, window, control(2, "pan")) == 0.5);
+	CHECK(element(app, window, control(2, "on")).at("attributes").contains("checked"));
+	app.call("project.set", {{"maxVolume", 12.0}});
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, control(2, "level")).at("attributes").value("max", "") == "12"; }));
+	app.call("cue.set", {{"slot", 2}, {"name", "Drummer"}});
+	names[1] = "Drummer";
+	REQUIRE(app.waitUntil([&] { return shown(guitar.channel) == names; }));
+	app.call("cue.remove", {{"slot", 2}});
+	names.erase(names.begin() + 1);
+	REQUIRE(app.waitUntil([&] { return shown(guitar.channel) == names; }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return shown(guitar.channel).size() == 8; }));
+	CHECK(valueOf(app, window, control(2, "level")) == -9.0);
+
+	// The project window's mixer has no cue sends (p. 492).
+	app.appUi().docking().open("mixer");
+	REQUIRE(app.waitUntil([&] { return elements(app, std::nullopt, strip(guitar.channel)).size() == 1; }));
+	CHECK(elements(app, std::nullopt, section(guitar.channel)).empty());
+}
+
+TEST_CASE("a cue send takes two lines in a strip of the default width", "[ui]")
+{
+	// Borders are whole pixels, so at other scales than 1 they take more or less than their dp (#1865).
+	const double scale = GENERATE(1.0, 1.1, 1.5);
+	CAPTURE(scale);
+	test::UiApp app({1024, 684});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	for (int slot = 1; slot <= 8; ++slot)
+		app.call("cue.add", {{"name", "Headphones " + std::to_string(slot)}});
+	const Window window = openMixer(app, 1);
+	app.shell().setBounds(*window, {0, 0, 1024, 684});
+	const std::string section = strip(guitar.channel) + " [section=cueSends]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, section).size() == 1; }));
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=cueSends]");
+	app.ui().key(window, "Escape");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, section + " [cue='8']"), "hidden"); }));
+	const auto width = [&] { return element(app, window, section).at("box").at("width").get<double>(); };
+	app.ui().screenshot(window, {}); // lays the strips out
+	const double unscaled = width();
+	app.call("settings.set", {{"key", "ui.scale"}, {"value", scale}});
+	REQUIRE(app.waitUntil([&] { return std::abs(width() - (unscaled * scale)) <= 2.0; }));
+
+	struct Box
+	{
+		double left;
+		double right;
+		double top;
+		double bottom;
+	};
+	const auto box = [&](const std::string& selector)
+	{
+		const Json found = element(app, window, selector).at("box");
+		const double left = found.at("x").get<double>();
+		const double top = found.at("y").get<double>();
+		return Box{left, left + found.at("width").get<double>(), top, top + found.at("height").get<double>()};
+	};
+	// One after the other on one line. The boxes are in whole pixels, their position and size rounded separately.
+	const auto beside = [](const Box& left, const Box& right)
+	{ return left.right <= right.left + 1.0 && left.top < right.bottom && right.top < left.bottom; };
+	const Box whole = box(section);
+	for (const int slot : {1, 4})
+	{
+		CAPTURE(slot);
+		const std::string row = section + " [cue='" + std::to_string(slot) + "'] ";
+		const std::string param = row + "[param=\"cueSends." + std::to_string(slot) + ".";
+		const Box on = box(param + "on\"]");
+		const Box name = box(row + ".mixer-cue-name");
+		const Box pre = box(param + "preFader\"]");
+		const Box level = box(param + "level\"]");
+		const Box pan = box(param + "pan\"]");
+		CHECK(beside(on, name));
+		CHECK(name.right - name.left >= 30.0 * scale);
+		CHECK(pre.top >= on.bottom - 1.0);
+		CHECK(beside(pre, level));
+		CHECK(beside(level, pan));
+		CHECK(pan.right <= whole.right - (10.0 * scale)); // beside the scrollbar
+		CHECK(pan.bottom <= whole.bottom + 1.0);          // four cue sends show without scrolling
+	}
+
+	// The name stays beside the switch in the narrowest strip too.
+	const double wide = width();
+	app.call("mixer.set", {{"mixer", "window1"}, {"channelWidth", 1}});
+	REQUIRE(app.waitUntil([&] { return width() < wide; }));
+	CHECK(beside(box(section + " [param=\"cueSends.1.on\"]"), box(section + " [cue='1'] .mixer-cue-name")));
+}
+
+TEST_CASE("a cue send's pan is off where a mono channel plays into a mono cue mix", "[ui]")
+{
+	test::UiApp app({1024, 684});
+	app.appUi().showProject();
+	const uint64_t channel =
+		app.call("track.add", {{"type", "audio"}, {"format", "mono"}}).at("channel").at("id").get<uint64_t>();
+	app.call("cue.add", {{"format", "stereo"}});
+	app.call("cue.add", {{"format", "mono"}});
+	const Window window = openMixer(app, 1);
+	const auto pan = [&](int slot)
+	{ return strip(channel) + " [param=\"cueSends." + std::to_string(slot) + ".pan\"]"; };
+	const auto disabled = [&](int slot)
+	{ return element(app, window, pan(slot)).at("attributes").contains("disabled"); };
+	REQUIRE(app.waitUntil([&] { return elements(app, window, pan(1)).size() == 1 && disabled(2); }));
+	CHECK(!disabled(1));
+	app.call("cue.set", {{"slot", 2}, {"format", "stereo"}});
+	REQUIRE(app.waitUntil([&] { return !disabled(2); }));
 }
 
 TEST_CASE("send pan controls unlink without moving the dry pan and reset to center", "[ui]")

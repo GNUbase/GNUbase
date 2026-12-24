@@ -445,6 +445,8 @@ namespace gnubase::ui
 			m_subscriptions.push_back(m_binding.on(event,
 				[this](const engine::Event& changed)
 				{
+					if (changed.name == "project.reset")
+						m_row.setSelection({}); // the new project may have events there too (#2960)
 					if (!changedOnly(changed, {"channel.changed", "bus.volume.changed", "bus.sections.changed"}))
 						requestProject();
 				}));
