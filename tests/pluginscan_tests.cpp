@@ -6,6 +6,8 @@
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
 #include "engine/settings/usersettings.h"
+#include "testutils/commandholds.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -181,6 +183,18 @@ namespace
 		const std::filesystem::path file = folder / source.filename();
 		copyRecursive(source, file);
 		return file.u8string();
+	}
+
+	constexpr const char* g_clapGain = "clap:org.gnubase.test.gain";
+
+	// The files in the plugins.scanCache setting of a settings folder.
+	std::vector<std::string> cachedFiles(const std::filesystem::path& settingsDirectory)
+	{
+		const Json cache = settings::Store(settings::userFormat(), settingsDirectory).value("plugins.scanCache");
+		std::vector<std::string> paths;
+		for (const Json& entry : cache)
+			paths.push_back(entry.at("path").get<std::string>());
+		return paths;
 	}
 
 	// The tests' plugin format names a plugin by its file's stem: "crash.test" is the crash plugin, "gain.test" the
@@ -748,4 +762,193 @@ TEST_CASE("the startup scan tries files again whose plugin host could not start"
 	REQUIRE(!entry.is_null());
 	CHECK(entry.at("reason") != noHost.at("reason"));
 	CHECK(std::count(changes.begin(), changes.end(), std::pair<std::string, bool>{broken, true}) == 1);
+}
+
+TEST_CASE("a project opened before the scan is done gets its plugins once their files are scanned", "[integration]")
+{
+	const test::TempDir dir;
+	const std::string gain = copyGain(dir.path() / "plugins");
+	const std::string hang = scanPath(dir.path(), "hang.test");
+	const std::string project = (dir.path() / "song.dawproject").u8string();
+	const auto target = [](uint64_t slot) { return Json{{"type", "plugin"}, {"slot", slot}, {"parameter", 1}}; };
+	uint64_t channel = 0;
+	uint64_t slot = 0;
+	{
+		Engine engine;
+		engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+		Client client(engine);
+		run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+		scanAndWait(client, std::vector<std::string>{gain});
+		channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<uint64_t>();
+		slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", g_clapGain}})
+				   .at("slot")
+				   .at("id")
+				   .get<uint64_t>();
+		test::waitForPlugin(client, slot);
+		run(client, "parameter.set", {{"channel", channel}, {"target", target(slot)}, {"value", -6.0}});
+		run(client, "project.save", {{"path", project}});
+	}
+
+	Engine engine;
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	run(client, "project.load", {{"path", project}});
+	const auto status = [&client, slot]
+	{ return run(client, "plugin.get", {{"slot", slot}}).at("slot").at("status").get<std::string>(); };
+	const auto waitForStatus = [&status](const std::string& wanted)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
+		while (status() != wanted && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		return status() == wanted;
+	};
+	REQUIRE(waitForStatus("failed")); // nothing knows the plugin yet
+
+	// The scan finds it in the first file and then hangs in the second one, longer than this test takes.
+	run(client, "plugins.scan", {{"paths", {gain, hang}}, {"timeout", 600000}});
+	REQUIRE(waitForStatus("active"));
+	const Json parameter =
+		run(client, "parameter.get", {{"channel", channel}, {"target", target(slot)}}).at("parameter");
+	CHECK(parameter.at("value") == -6.0);
+	while (const std::optional<Message> message = client.poll())
+		if (const auto* event = std::get_if<Event>(&*message))
+			CHECK(event->name != "plugins.scanned");
+}
+
+TEST_CASE("a slot gets its plugin from a scan whose last file and end are applied together", "[integration]")
+{
+	const test::TempDir dir;
+	const std::string gain = copyGain(dir.path() / "plugins");
+	test::CommandHolds holds; // declared before the engine: its command thread waits in hold()
+	Engine engine;
+	const test::ReleaseHolds releaseHolds{holds};
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	engine.registerCommand(
+		{"test.hold", 1, "Waits for the test to release it.", CommandInfo{}.parameters, Json::object(), false},
+		[&holds](CommandContext&) { return holds.hold(); });
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	// The project of an engine that knew the plugin.
+	const std::string project = (dir.path() / "song.dawproject").u8string();
+	Json cache;
+	uint64_t slot = 0;
+	{
+		Engine before;
+		before.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+		Client other(before);
+		run(other, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+		scanAndWait(other, std::vector<std::string>{gain});
+		const Json channel = run(other, "track.add", {{"type", "audio"}}).at("channel").at("id");
+		slot = run(other, "plugin.insert", {{"channel", channel}, {"plugin", g_clapGain}})
+				   .at("slot")
+				   .at("id")
+				   .get<uint64_t>();
+		run(other, "project.save", {{"path", project}});
+		cache = run(other, "settings.get", {{"key", "plugins.scanCache"}}).at("value");
+	}
+	run(client, "project.load", {{"path", project}});
+	test::waitForPlugin(client, slot, "failed"); // nothing knows the plugin yet
+
+	// The command thread is held right after it started the scan. The cache answers for the file, so the scan is done
+	// long before the hold ends, and one plugins.check applies all of it. Were it slower, the test would only show
+	// less.
+	run(client, "settings.set", {{"key", "plugins.scanCache"}, {"value", cache}});
+	client.send("test.hold");
+	REQUIRE(holds.waitEntered(1));
+	client.send("plugins.scan", {{"paths", {gain}}});
+	client.send("test.hold");
+	holds.release(1);
+	REQUIRE(holds.waitEntered(2));
+	std::this_thread::sleep_for(std::chrono::milliseconds(500));
+	holds.release(2);
+	const auto status = [&client, slot]
+	{ return run(client, "plugin.get", {{"slot", slot}}).at("slot").at("status").get<std::string>(); };
+	const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
+	while (status() != "active" && std::chrono::steady_clock::now() < deadline)
+		std::this_thread::sleep_for(std::chrono::milliseconds(10));
+	CHECK(status() == "active");
+}
+
+TEST_CASE("a scan that GNUbase's end interrupts keeps the files it was done with", "[integration]")
+{
+	const test::TempDir dir;
+	const std::string gain = copyGain(dir.path() / "plugins");
+	const std::string hang = scanPath(dir.path(), "hang.test");
+	const std::filesystem::path settingsDir = dir.path() / "settings";
+	{
+		Engine engine(audio::makeBackends(), settingsDir);
+		engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+		Client client(engine);
+		run(client, "plugins.scan", {{"paths", {gain, hang}}, {"timeout", 600000}});
+		REQUIRE(test::waitForEvent(client, "plugins.changed", [](const Json& data) { return data.contains("added"); }));
+	}
+	CHECK(cachedFiles(settingsDir) == std::vector<std::string>{gain});
+}
+
+TEST_CASE("the plugins of the scan cache are known from the start, until a scan finds them gone", "[integration]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path pluginFolder = dir.path() / "plugins";
+	const std::string gain = copyGain(pluginFolder);
+	const std::filesystem::path settingsDir = dir.path() / "settings";
+	std::filesystem::create_directories(settingsDir);
+	{
+		settings::Store store(settings::userFormat(), settingsDir);
+		REQUIRE(store.set("plugins.folders", Json::array({pluginFolder.string()})));
+	}
+	{
+		Engine engine(audio::makeBackends(), settingsDir);
+		Client client(engine);
+		waitUntilKnown(client, g_clapGain);
+	}
+	REQUIRE(cachedFiles(settingsDir) == std::vector<std::string>{gain});
+
+	// Not the scan's answer: the file isn't a plugin any more, so the scan can't find it.
+	std::filesystem::remove_all(std::filesystem::u8path(gain));
+	writeFile(std::filesystem::u8path(gain), "not a plugin");
+	{
+		// An engine that starts the scan only once a client listens: the event names the plugin.
+		const settings::Store store(settings::userFormat(), settingsDir);
+		Engine engine;
+		Client client(engine);
+		for (const char* key : {"plugins.folders", "plugins.scanCache"})
+			run(client, "settings.set", {{"key", key}, {"value", store.value(key)}});
+		engine.pluginManager().startStartupScan();
+		const std::optional<Json> changed =
+			test::waitForEvent(client, "plugins.changed", [](const Json& data) { return data.contains("removed"); });
+		REQUIRE(changed.has_value());
+		CHECK(changed.value_or(Json::object()).at("removed") == Json::array({g_clapGain}));
+	}
+	{
+		Engine engine(audio::makeBackends(), settingsDir);
+		CHECK(engine.pluginManager().ref(g_clapGain).has_value());
+		Client client(engine);
+		const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
+		while (engine.pluginManager().ref(g_clapGain) && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(10));
+		const Json state = run(client, "plugins.get");
+		CHECK(findPlugin(state, g_clapGain).is_null());
+		CHECK(!findBlocked(state, gain).is_null());
+	}
+	CHECK(cachedFiles(settingsDir).empty());
+
+	// A file that was removed since, or whose folder isn't scanned any more, brings nothing.
+	{
+		settings::Store store(settings::userFormat(), settingsDir);
+		REQUIRE(store.set("plugins.scanCache",
+			Json::array({{{"path", (pluginFolder / "gone.clap").u8string()}, {"modified", 1}, {"size", 1},
+							 {"format", "clap"},
+							 {"plugins",
+								 Json::array({{{"id", "clap:gone"}, {"format", "clap"}, {"formatId", "gone"},
+									 {"name", "Gone"}, {"vendor", ""}, {"version", ""}}})}},
+				{{"path", (dir.path() / "elsewhere.test").u8string()}, {"modified", 1}, {"size", 1}, {"format", "clap"},
+					{"plugins",
+						Json::array({{{"id", "clap:elsewhere"}, {"format", "clap"}, {"formatId", "elsewhere"},
+							{"name", "Elsewhere"}, {"vendor", ""}, {"version", ""}}})}}})));
+	}
+	writeFile(dir.path() / "elsewhere.test", "plugin");
+	Engine engine(audio::makeBackends(), settingsDir);
+	CHECK(!engine.pluginManager().ref("clap:gone").has_value());
+	CHECK(!engine.pluginManager().ref("clap:elsewhere").has_value());
 }
