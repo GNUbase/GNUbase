@@ -140,6 +140,9 @@ namespace gnubase::engine::plugins
 		// The deadlines for the blocks of the plugins made from now on; set before any is made. For tests: patient
 		// deadlines, so a host process a loaded machine doesn't run for a few milliseconds is never late (#950).
 		void setDeadlines(plugin::remote::Deadlines deadlines) { m_options.deadlines = deadlines; }
+		// How long a host process may take to start and connect; set before any is started. For tests, which start
+		// them on loaded machines.
+		void setLaunchTimeout(std::chrono::milliseconds timeout) { m_options.launchTimeout = timeout; }
 		// [command thread] How long a command waits for the plugins' states (Deadlines::states).
 		std::chrono::milliseconds statesDeadline() const { return m_options.deadlines.states; }
 
