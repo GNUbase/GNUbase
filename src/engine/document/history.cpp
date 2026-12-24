@@ -5,6 +5,8 @@
 
 #include <algorithm>
 #include <iterator>
+#include <memory>
+#include <set>
 #include <tuple>
 #include <utility>
 
@@ -92,6 +94,46 @@ namespace gnubase::engine
 				else
 					objects.erase(change.id);
 			}
+		}
+
+		// As applyObjects, for what hosts a plugin (a slot, or a channel with its instrument): a step that didn't
+		// change the plugin's settings leaves those the project has now. The commands that replace them
+		// (plugin.compare, preset loads) store what the running plugin had before (ProjectModel::keepLiveSettings),
+		// which an older step doesn't know (#2986). Redoing one of those (liveSettings) gives the settings it stored,
+		// also where it left them as they were (plugin.applyCompare). Returns the ids of liveSettings whose plugin goes
+		// on with the settings it has, so that what it reported stays too.
+		template <typename T> std::set<ObjectId> applyPlugins(std::map<ObjectId, T>& objects,
+			const std::vector<ObjectChange<T>>& changes, const std::set<ObjectId>& liveSettings, Direction direction,
+			std::string T::* plugin, std::shared_ptr<const std::vector<uint8_t>> T::* state,
+			std::map<uint32_t, double> T::* parameters)
+		{
+			std::set<ObjectId> running;
+			std::vector<ObjectChange<T>> kept = changes;
+			for (ObjectChange<T>& change : kept)
+			{
+				T* const before = change.before ? &*change.before : nullptr;
+				T* const after = change.after ? &*change.after : nullptr;
+				const auto now = objects.find(change.id);
+				if (before == nullptr || after == nullptr || now == objects.end() ||
+					before->*plugin != after->*plugin || before->*state != after->*state)
+					continue;
+				const bool live = liveSettings.count(change.id) != 0;
+				if (live && direction == Direction::Redo)
+				{
+					if (now->second.*state == after->*state && now->second.*parameters == after->*parameters)
+						running.insert(change.id);
+					continue;
+				}
+				const bool sameParameters = before->*parameters == after->*parameters;
+				if (live && sameParameters)
+					running.insert(change.id);
+				T& target = direction == Direction::Redo ? *after : *before;
+				target.*state = now->second.*state;
+				if (sameParameters)
+					target.*parameters = now->second.*parameters;
+			}
+			applyObjects(objects, kept, direction);
+			return running;
 		}
 
 		// A part without its notes and controllers.
@@ -212,6 +254,19 @@ namespace gnubase::engine
 		return change;
 	}
 
+	void markLiveSettings(ProjectChange& change, ObjectId id, const Project& before, const Project& after)
+	{
+		const auto changed = [id](const auto& changes)
+		{ return std::any_of(changes.begin(), changes.end(), [id](const auto& each) { return each.id == id; }); };
+		if (!changed(change.slots) && !changed(change.channels))
+			return;
+		change.liveSettings.insert(id);
+		const auto old = before.pluginParameters.find(id);
+		const auto now = after.pluginParameters.find(id);
+		if (old != before.pluginParameters.end() && now != after.pluginParameters.end() && old->second == now->second)
+			change.pluginParameters.push_back({id, old->second, now->second});
+	}
+
 	void apply(Project& project, const ProjectChange& change, Direction direction)
 	{
 		if (change.timeFormatBefore && change.timeFormatAfter)
@@ -252,9 +307,15 @@ namespace gnubase::engine
 			project.layered = target.layered;
 		}
 		applyObjects(project.trackById, change.tracks, direction);
-		applyObjects(project.channels, change.channels, direction);
-		applyObjects(project.slots, change.slots, direction);
-		applyObjects(project.pluginParameters, change.pluginParameters, direction);
+		std::set<ObjectId> running = applyPlugins(project.channels, change.channels, change.liveSettings, direction,
+			&Channel::instrument, &Channel::instrumentState, &Channel::instrumentParameters);
+		running.merge(applyPlugins(project.slots, change.slots, change.liveSettings, direction, &Slot::plugin,
+			&Slot::state, &Slot::parameters));
+		std::vector<ObjectChange<std::vector<PluginParameter>>> reported = change.pluginParameters;
+		reported.erase(std::remove_if(reported.begin(), reported.end(),
+						   [&running](const auto& each) { return running.count(each.id) != 0; }),
+			reported.end());
+		applyObjects(project.pluginParameters, reported, direction);
 		applyObjects(project.media, change.media, direction);
 		applyObjects(project.clips, change.clips, direction);
 		applyObjects(project.poolFolders, change.poolFolders, direction);

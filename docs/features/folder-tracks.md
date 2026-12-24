@@ -74,11 +74,12 @@ manual pp. 160–161, 221–226). Adding, nesting, moving and folding folders is
   contains is, and follows a drag; while only some of it is, the folder's lane shows the selected events that a folded
   folder hides. A drag moves the contents in time, not onto other tracks. Its lower corners resize every event in it by
   as much, as a selection of several events does. Slip Event Content (Ctrl or Cmd, Alt and a drag) slips every event
-  in it. The groups of its events ([parts-and-events.md](parts-and-events.md)) are selected with it. The split, mute, erase and color tools and Alt and a click take it
-  whole; the mute tool unmutes it when all of it is muted. The range selection tool's double click selects its range.
-  Clicking an empty spot, rectangles, Select All and the other select commands treat it as its contents. A double click
-  opens the editors for the contents: the MIDI parts in one editor, or without any the audio parts, and the first audio
-  event in the sample editor. While `ui.folderData` shows no data, there are none.
+  in it. The groups of its events ([parts-and-events.md](parts-and-events.md)) are selected with it. The split, mute,
+  erase and color tools and Alt and a click take it whole; the mute tool unmutes it when all of it is muted. The range
+  selection tool's double click selects its range. Clicking an empty spot, rectangles, Select All and the other select
+  commands treat it as its contents. A double click opens the editors for the contents: the MIDI parts in one editor,
+  or without any the audio parts, and the first audio event in the sample editor. While `ui.folderData` shows no data,
+  there are none.
 - A folder with a group channel shows the track controls of its channel (mute, solo and read), as a group track does.
   Write Automation is not among a folder's default controls, since a folder without a group channel can't write, but a
   folder with one can add `write` to its `ui.trackControls`.

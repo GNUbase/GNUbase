@@ -5214,6 +5214,11 @@ namespace gnubase::engine
 		{
 			return toJson(project, clip);
 		}
+		// The project's: a hosted instrument may have kept other settings than the step's (applyPlugins, history.cpp).
+		inline Json objectJson(const Project& project, const Channel& channel)
+		{
+			return toJson(project.channels.at(channel.id));
+		}
 		template <typename T> void announceObjects(const Project& project, const std::vector<ObjectChange<T>>& changes,
 			Direction direction, const std::string& kind, const char* key, CommandContext& context)
 		{
@@ -5519,26 +5524,42 @@ namespace gnubase::engine
 		return wrote;
 	}
 
+	namespace
+	{
+		// The channel that hosts a plugin instrument, whose slot has the channel's id (#73); null if it doesn't.
+		const Channel* hostedInstrumentChannel(const Project& project, ObjectId id)
+		{
+			const auto found = project.channels.find(id);
+			if (found == project.channels.end() || found->second.instrument.empty() ||
+				processors::findBuiltin(found->second.instrument) != nullptr || !isPluginId(found->second.instrument))
+				return nullptr;
+			const auto track = project.trackById.find(found->second.track);
+			return track != project.trackById.end() && hostsInstrument(track->second.type) ? &found->second : nullptr;
+		}
+	}
+
 	std::optional<bool> ProjectModel::applyPluginChanges(
 		Project& project, CommandContext& context, const Json& parameters, const Json& transport)
 	{
 		const ObjectId slotId = parameters.at("slot").get<ObjectId>();
 		const auto slot = project.slots.find(slotId);
-		if (slot == project.slots.end())
+		const Channel* const hosted = slot == project.slots.end() ? hostedInstrumentChannel(project, slotId) : nullptr;
+		if (slot == project.slots.end() && hosted == nullptr)
 			return std::nullopt; // the slot went before the posted changes ran
-		const auto channel = project.channels.find(slot->second.channel);
+		const auto channel = project.channels.find(hosted != nullptr ? hosted->id : slot->second.channel);
 		if (channel == project.channels.end())
 			return std::nullopt;
 		const AutomationTarget target{
 			AutomationTargetType::Plugin, parameters.at("parameter").get<uint32_t>(), 0, 0, slotId};
 		// Only a parameter the document lists can be automated: a read-only one such as a meter, a hidden one, or one
 		// the plugin hasn't reported. A plugin may change those itself; the write skips them.
-		const auto listed = [&project, &slot, &target]()
+		const auto listed = [&project, &slot, &target, hosted]()
 		{
-			if (const processors::BuiltinInfo* info = processors::findBuiltinPlugin(slot->second.plugin))
-				if (processors::findParameter(*info, target.parameter) != nullptr)
-					return true;
-			const auto reported = project.pluginParameters.find(slot->first);
+			if (hosted == nullptr)
+				if (const processors::BuiltinInfo* info = processors::findBuiltinPlugin(slot->second.plugin))
+					if (processors::findParameter(*info, target.parameter) != nullptr)
+						return true;
+			const auto reported = project.pluginParameters.find(target.slot);
 			if (reported == project.pluginParameters.end())
 				return false;
 			return std::any_of(reported->second.begin(), reported->second.end(), [&target](const PluginParameter& each)
@@ -5561,6 +5582,8 @@ namespace gnubase::engine
 							each.fromPlugin = true; // the plugin's own change: don't send it back
 						}
 				}
+		if (hosted != nullptr)
+			return false; // a hosted instrument's own changes write no automation yet (#3029)
 		bool wrote = false;
 		for (const Json& change : parameters.at("changes"))
 		{
@@ -6565,6 +6588,7 @@ namespace gnubase::engine
 				const std::shared_ptr<const LaneClipboard> laneClipboard = m_laneClipboard; // and controller.cut this
 				Json result;
 				std::optional<ProjectChange> change; // computed here only for the render locks, else by record (#1850)
+				m_liveSettings.reset();
 				try
 				{
 					result = handler(m_project, context);
@@ -6577,15 +6601,18 @@ namespace gnubase::engine
 					}
 					if (context.ignoresPluginParameters())
 						before.pluginParameters = m_project.pluginParameters;
+					if (m_liveSettings)
+						takeLiveSettings(before, m_liveSettings->first, m_liveSettings->second);
 					syncSharedParts(sharedPartsOf(before), m_project, context);
 					midi::adoptPatterns(m_project, context);
 					followTrackFolders(m_project, context, before);
 					followTrackLayout(m_project, context, before);
-					if (!m_trackRenders.empty())
-					{
+					if (m_liveSettings || !m_trackRenders.empty())
 						change = difference(before, m_project);
+					if (m_liveSettings)
+						markLiveSettings(*change, m_liveSettings->first, before, m_project);
+					if (!m_trackRenders.empty())
 						checkRenderLocks(m_project, {&*change});
-					}
 				}
 				catch (...)
 				{
@@ -7008,6 +7035,10 @@ namespace gnubase::engine
 		for (size_t i = position; i > first; --i)
 			apply(start, steps[i - 1].change, Direction::Undo);
 		ProjectChange change = difference(start, m_project);
+		for (size_t i = first; i < position; ++i)
+			for (const ObjectId id : steps[i].change.liveSettings)
+				if (change.liveSettings.count(id) == 0)
+					markLiveSettings(change, id, start, m_project);
 		// The joined step keeps only explicit format edits, not the current display choice.
 		change.timeFormatBefore.reset();
 		change.timeFormatAfter.reset();
@@ -9153,22 +9184,11 @@ namespace gnubase::engine
 						a.fromPlugin == b.fromPlugin && a.interpolates == b.interpolates;
 				};
 				bool changed = false;
-				const auto hostedInstrumentChannel = [&project](ObjectId id) -> const Channel*
-				{
-					const auto found = project.channels.find(id);
-					if (found == project.channels.end() || found->second.instrument.empty() ||
-						processors::findBuiltin(found->second.instrument) != nullptr ||
-						!isPluginId(found->second.instrument))
-						return nullptr;
-					const auto track = project.trackById.find(found->second.track);
-					return track != project.trackById.end() && hostsInstrument(track->second.type) ? &found->second
-																								   : nullptr;
-				};
 				for (const Json& slot : context.parameters().at("slots"))
 				{
 					const ObjectId id = slot.at("slot").get<ObjectId>();
 					const bool instrumentSlot = project.slots.count(id) == 0;
-					const Channel* hosted = instrumentSlot ? hostedInstrumentChannel(id) : nullptr;
+					const Channel* hosted = instrumentSlot ? hostedInstrumentChannel(project, id) : nullptr;
 					if (instrumentSlot && hosted == nullptr)
 						continue; // the slot went before the posted list ran
 					if (const auto generation = slot.find("generation"); generation != slot.end() &&
@@ -9275,7 +9295,8 @@ namespace gnubase::engine
 				"e.g. a mapped controller or a value its processor reported) updates the document's value without "
 				"writing automation. A change to a parameter the document doesn't list, such as a read-only meter or a "
 				"hidden one, is skipped and the result says so. The document's values of the slot's parameters follow "
-				"the plugin's.",
+				"the plugin's. A hosted instrument's slot has its channel's id (#73): its values follow too, without "
+				"writing automation.",
 				objectSchema({{"slot", idSchema}, {"parameter", {{"type", "integer"}}},
 								 {"changes", arraySchema(pluginChange)}, {"merge", {{"type", "string"}}}},
 					{"slot", "parameter", "changes"}),

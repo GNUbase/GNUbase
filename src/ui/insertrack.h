@@ -26,7 +26,7 @@ namespace Rml
 // the effect selector for an empty slot or the control panel for a loaded one, its edit button, which opens and closes
 // a hosted plugin's own editor window (#69), the split row, and the slot's context menu; a loaded slot's control panel
 // has the Preset Management pop-up, the previous and next program buttons and the A/B settings switch and apply buttons
-// at its top. A .section-header inside the rack's container gets the FX chain preset menu. The effect selector
+// at its top. The Inserts header in the rack's container gets the FX chain preset menu. The effect selector
 // #<prefix>-effect-menu, preset menu #<prefix>-preset-menu, slot context menu #<prefix>-insert-menu and FX chain menu
 // #<prefix>-chain-menu are in the document's body. Use it on the UI thread; the binding, the strings and the root must
 // outlive it.

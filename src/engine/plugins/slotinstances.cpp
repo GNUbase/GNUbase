@@ -870,6 +870,8 @@ namespace gnubase::engine::plugins
 						PresetResult result;
 						const std::shared_ptr<PluginSlot> processor =
 							shared->closing ? nullptr : instance->currentProcessor();
+						if (processor && !processor->saveState(result.before, plugin::StateContext::Project))
+							result.before.clear();
 						if (processor && action(*processor))
 						{
 							result.ok = true;
