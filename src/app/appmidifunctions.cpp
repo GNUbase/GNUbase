@@ -14,6 +14,7 @@
 #include "platform/log.h"
 #include "ui/audioparteditor.h"
 #include "ui/keyeditor.h"
+#include "ui/listeditor.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
@@ -706,20 +707,138 @@ namespace gnubase::app
 		// are held; with step input off they select the next or previous event, as elsewhere.
 		for (const auto& [id, description, steps, keys] : {std::tuple{"keyEditor.stepRight",
 															   "Moves the key editor's step input cursor a step right, "
-															   "a rest, or makes the chord held a step longer.",
+															   "a rest, or makes the chord held a step longer. With "
+															   "step input off it selects the next note.",
 															   1, "Right"},
 				 std::tuple{"keyEditor.stepLeft",
-					 "Moves the key editor's step input cursor a step left, or makes the chord held a step shorter.",
+					 "Moves the key editor's step input cursor a step left, or makes the chord held a step shorter. "
+					 "With step input off it selects the previous note.",
 					 -1, "Left"}})
 		{
-			m_keys.add({id, description, [this, steps = steps](ui::Window& window, Rml::Element* zone)
+			m_keys.add({id, description,
+				[this, steps = steps](ui::Window& /*window*/, Rml::Element* zone)
 				{
-					ui::KeyEditor* editor = keyEditorOf(zone);
-					if (editor == nullptr || !editor->step(steps))
-						m_keys.run(steps > 0 ? "edit.selectNext" : "edit.selectPrevious", Json::object(), window, zone);
-				}});
+					if (ui::KeyEditor* editor = keyEditorOf(zone); editor != nullptr && !editor->step(steps))
+						editor->selectNeighbour(steps > 0, false);
+				},
+				[this] { stopEditorSounds(); }});
 			m_keys.bind({keys, id, Json::object(), "keyEditor"});
 		}
+		// With Shift they extend the selection (p. 1137).
+		for (const bool next : {true, false})
+		{
+			const char* id = next ? "keyEditor.extendRight" : "keyEditor.extendLeft";
+			m_keys.add({id,
+				next ? "Adds the note or event after the last selected one to the selection of the key, drum or list "
+					   "editor."
+					 : "Adds the note or event before the first selected one to the selection of the key, drum or list "
+					   "editor.",
+				[this, next](ui::Window& /*window*/, Rml::Element* zone)
+				{
+					if (ui::KeyEditor* keys = keyEditorOf(zone))
+						keys->selectNeighbour(next, true);
+					else if (ui::ListEditor* list = listEditorOf(zone))
+						list->selectNeighbour(next, true);
+				},
+				[this] { stopEditorSounds(); }});
+			for (const char* zone : {"keyEditor", "listEditor"})
+				m_keys.bind({next ? "Shift+Right" : "Shift+Left", id, Json::object(), zone});
+		}
+	}
+
+	void AppUi::stopEditorSounds()
+	{
+		for (ui::MidiEditor* editor : {editorWindow(), lowerZoneEditor()})
+		{
+			if (editor != nullptr && editor->keyEditor() != nullptr)
+				editor->keyEditor()->stopSound();
+			if (editor != nullptr && editor->listEditor() != nullptr)
+				editor->listEditor()->stopSound();
+		}
+		if (m_inPlace)
+			for (const uint64_t track : m_inPlace->tracks())
+				if (ui::KeyEditor* keys = m_inPlace->keyEditor(track))
+					keys->stopSound();
+	}
+
+	ui::EventFilter AppUi::eventFilter(const std::string& id) const
+	{
+		if (id == "edit.selectAll")
+			return [](int64_t, int64_t, bool) { return true; };
+		if (id == "edit.selectNone")
+			return [](int64_t, int64_t, bool) { return false; };
+		if (id == "edit.invertSelection")
+			return [](int64_t, int64_t, bool selected) { return !selected; };
+		if (!m_eventDisplay || !m_transport.is_object())
+			return {};
+		// The project cursor, as it moves while playing, and the locators, in project ticks. An event without a length
+		// counts as a tick long.
+		const ui::TimeContext& time = m_eventDisplay->time();
+		const auto ticks = [&time](double samples)
+		{ return time.tempo.toTicks(std::llround(samples), time.sampleRate); };
+		const int64_t cursor = ticks(m_eventDisplay->cursor() * time.sampleRate);
+		if (id == "edit.selectInLoop")
+			return [left = ticks(m_transport.value("left", 0.0)), right = ticks(m_transport.value("right", 0.0))](
+					   int64_t start, int64_t end, bool) { return std::max(end, start + 1) > left && start < right; };
+		if (id == "edit.selectFromStartToCursor")
+			return [cursor](int64_t start, int64_t, bool) { return start < cursor; };
+		if (id == "edit.selectFromCursorToEnd")
+			return [cursor](int64_t start, int64_t end, bool) { return std::max(end, start + 1) > cursor; };
+		if (id == "edit.selectUnderCursor")
+			return [cursor](int64_t start, int64_t end, bool)
+			{ return start <= cursor && std::max(end, start + 1) > cursor; };
+		return {};
+	}
+
+	std::optional<AppUi::EditorCommand> AppUi::editorCommand(
+		const std::string& id, ui::Window& window, Rml::Element* zone)
+	{
+		ui::KeyEditor* keys = keyEditorOf(zone);
+		ui::ListEditor* list = keys == nullptr ? listEditorOf(zone) : nullptr;
+		if (keys == nullptr && list == nullptr)
+			return std::nullopt;
+		const bool selection = keys != nullptr ? keys->hasSelection() : list->hasSelection();
+		if (const ui::EventFilter filter = eventFilter(id))
+			return EditorCommand{
+				true, [=] { keys != nullptr ? keys->selectWhere(filter) : list->selectWhere(filter); }};
+		if (id == "edit.selectPrevious" || id == "edit.selectNext")
+			return EditorCommand{true, [=, next = id == "edit.selectNext"]
+				{ keys != nullptr ? keys->selectNeighbour(next, false) : list->selectNeighbour(next, false); }};
+		if (id == "edit.duplicate")
+			return EditorCommand{
+				selection, [=] { keys != nullptr ? keys->repeatSelected(1) : list->repeatSelected(1); }};
+		if (id == "edit.repeat")
+			return EditorCommand{selection, [this, &window, zone] { openRepeatEvents(window, *zone); }};
+		if (const std::optional<std::string> action = ui::AudioPartEditor::nudgeAction(id))
+		{
+			if (list != nullptr)
+				return EditorCommand{selection, [=] { list->nudge(*action); }};
+			// The key editor has no nudges of the notes' ends yet: their keys do nothing there, not to the project
+			// window's events either.
+			const bool moves = *action == "left" || *action == "right";
+			return EditorCommand{selection && moves, [=] { keys->nudge(*action == "left"); }};
+		}
+		if (keys == nullptr)
+			return std::nullopt;
+		// The key and drum editor's own Snap; an in-place editor has none in its toolbar, so J there is the project
+		// window's.
+		if (id == "edit.snap" && keys->zoomsTime())
+			return EditorCommand{true, [=] { keys->toggleSnap(); }};
+		if (id.rfind("tool.", 0) == 0 && id != "tool.combineSelectionTools")
+			return EditorCommand{true, [=] { keys->chooseTool(id.substr(5)); }};
+		// An in-place editor's time axis is the project window's.
+		if (const std::optional<std::string> action = ui::AudioPartEditor::zoomAction(id); action && keys->zoomsTime())
+			return EditorCommand{keys->canZoom(*action), [=] { keys->zoom(*action); }};
+		return std::nullopt;
+	}
+
+	ui::ListEditor* AppUi::listEditorOf(const Rml::Element* zone)
+	{
+		for (ui::MidiEditor* editor : {editorWindow(), lowerZoneEditor()})
+			if (ui::ListEditor* list = editor != nullptr ? editor->listEditor() : nullptr;
+				list != nullptr && zone != nullptr && list->zone() == zone)
+				return list;
+		return nullptr;
 	}
 
 	// The key editor whose focus zone is this element: the editor window's or the lower zone's key editor, or an

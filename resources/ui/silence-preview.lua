@@ -22,7 +22,8 @@ end
 function dialog.wheel(document, event)
 	local p = event.parameters
 	local zoom = document:GetElementById("ds-zoom")
-	if p.ctrl_key == 1 or p.ctrl_key == true or p.meta_key == 1 or p.meta_key == true then
+	local control = p.ctrl_key == 1 or p.ctrl_key == true or p.meta_key == 1 or p.meta_key == true
+	if control and p.wheel_delta_y ~= 0 then
 		local value = tonumber(zoom:GetAttribute("value")) or 1
 		local view = document:GetElementById("ds-view")
 		local wave = document:GetElementById("ds-wave")
