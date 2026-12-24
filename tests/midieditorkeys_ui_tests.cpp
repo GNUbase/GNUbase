@@ -1,0 +1,824 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The project window's commands in a focused MIDI editor (#2896, #2897, #2898, docs/features/key-commands.md): Edit >
+// Select and the arrow keys, Duplicate, Repeat, the nudges, zoom, the tools and Snap act on the notes of the key, drum,
+// in-place and list editor, in the editor window and the lower zone, and leave the project window's events, zoom and
+// tool alone. And their Solo Editor button (#2901).
+#include "engine/time/tempomap.h"
+#include "ui/automation.h"
+#include "ui/docking.h"
+#include "ui/eventdisplay.h"
+#include "ui/keycommands.h"
+#include "ui/keyeditor.h"
+#include "ui/midieditor.h"
+#include "ui/rmlui.h"
+#include "uiapp.h"
+
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Core.h>
+#include <RmlUi/Core/Element.h>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace gnubase;
+using engine::Json;
+using Ids = std::vector<uint64_t>;
+
+namespace
+{
+	constexpr int64_t g_quarter = time::g_ticksPerQuarter;
+	constexpr int64_t g_bar = 4 * g_quarter;
+	constexpr int64_t g_quarterSamples = 24000; // at 120 bpm and 48 kHz
+
+	ui::Target of(const std::string& selector)
+	{
+		return {selector, 0, std::nullopt};
+	}
+
+	// Where an editor shows its content: the editor window, the lower zone or a track's in-place editor.
+	struct Place
+	{
+		const char* where;
+		const char* content;
+	};
+
+	// A one-bar part with a note on each of its first three quarters, a (C3), b (E3) and c (D3), and a controller event
+	// on the last one, open in an editor; and another part, selected in the project window.
+	struct Fixture
+	{
+		explicit Fixture(Place place) : display(app.appUi().showProject()), list(place.content == std::string("list"))
+		{
+			INFO(place.where << " " << place.content);
+			const std::string where = place.where;
+			track = app.call("track.add", {{"type", "instrument"}}).at("track").at("id").get<uint64_t>();
+			const uint64_t second = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+			part = addPart(track);
+			other = addPart(second);
+			Json notes = Json::array();
+			for (const auto& [position, pitch] :
+				{std::pair{int64_t{0}, 60}, std::pair{g_quarter, 64}, std::pair{2 * g_quarter, 62}})
+				notes.push_back({{"position", position}, {"length", g_quarter}, {"pitch", pitch}, {"velocity", 0.5}});
+			const Json added = app.call("note.add", {{"part", part}, {"notes", notes}}).at("notes");
+			a = added.at(0).at("id").get<uint64_t>();
+			b = added.at(1).at("id").get<uint64_t>();
+			c = added.at(2).at("id").get<uint64_t>();
+			app.call("controller.add",
+				{{"part", part}, {"controllers", {{{"position", 3 * g_quarter}, {"number", 7}, {"value", 0.5}}}}});
+			REQUIRE(app.waitUntil([&] { return display.project().value("midiParts", Json::array()).size() == 2; }));
+			if (where == "inPlace")
+			{
+				editor = "inPlace:" + std::to_string(track);
+				window = app.main().id();
+				root = ".in-place-editor[track=\"" + std::to_string(track) + "\"] ";
+				app.call("editor.inPlace", {{"tracks", {track}}, {"open", true}});
+			}
+			else
+			{
+				editor = where;
+				app.call("editor.open", {{"editor", editor}, {"parts", {part}}});
+				app.call("editor.set", {{"editor", editor}, {"content", place.content}, {"keepContents", true}});
+				if (where == "window")
+					REQUIRE(app.waitUntil([&] { return app.appUi().editorWindow() != nullptr; }));
+				window = where == "window" ? app.appUi().editorWindowId() : app.main().id();
+				root = std::string(".midi-editor[editor=") + editor + "] ";
+			}
+			REQUIRE(app.waitUntil([&] { return shown(c); }));
+			REQUIRE(app.waitUntil([&] { return app.appUi().binding().waiting() == 0; }));
+			display.select({other});
+			app.shell().step(std::chrono::milliseconds(0));
+			if (ui::KeyEditor* keys = keyEditor())
+				REQUIRE(app.waitUntil([&] { return keys->scrollToPitch(62); }));
+			focus();
+			history = steps();
+		}
+
+		uint64_t addPart(uint64_t on)
+		{
+			return app.call("midiPart.add", {{"track", on}, {"position", 0}, {"length", g_bar}})
+				.at("part")
+				.at("id")
+				.get<uint64_t>();
+		}
+
+		ui::KeyEditor* keyEditor()
+		{
+			ui::MidiEditor* shown = editor == "window" ? app.appUi().editorWindow() : app.appUi().lowerZoneEditor();
+			return editor.rfind("inPlace", 0) == 0 || shown == nullptr ? nullptr : shown->keyEditor();
+		}
+
+		Json elements(const std::string& selector) { return app.ui().dom(window, root + selector, 0).at("elements"); }
+
+		Json box(const std::string& selector) { return elements(selector).at(0).at("box"); }
+
+		bool has(const std::string& selector, const std::string& name)
+		{
+			const Json found = elements(selector);
+			if (found.empty())
+				return false;
+			const Json names = found.at(0).value("classes", Json::array());
+			return std::find(names.begin(), names.end(), name) != names.end();
+		}
+
+		std::string note(uint64_t id) const
+		{
+			return (list ? ".list-row[note=\"" : ".key-note[note=\"") + std::to_string(id) + "\"]";
+		}
+
+		bool shown(uint64_t id) { return !elements(note(id)).empty(); }
+
+		// Gives the editor the keyboard focus: a press in the empty end of the bar, or on the list's first row.
+		void focus()
+		{
+			const Json area = box(list ? note(a) + " .list-type" : ".key-editor-body");
+			const double x = area.at("x").get<double>() + ((list ? 0.5 : 0.95) * area.at("width").get<double>());
+			const double y = area.at("y").get<double>() + (area.at("height").get<double>() / 2.0);
+			click({"", 0, ui::Point{static_cast<int>(std::lround(x)), static_cast<int>(std::lround(y))}});
+			REQUIRE(zone() != nullptr);
+			REQUIRE(zone()->GetAttribute<Rml::String>("focuszone", "") == (list ? "listEditor" : "keyEditor"));
+		}
+
+		// Lets RmlUi's double click time pass, so that the next press is a click of its own however fast the test runs:
+		// a double click in the key editor's grid would insert a note.
+		static void endClick()
+		{
+			auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
+			REQUIRE(clock != nullptr);
+			clock->advance(1.0);
+		}
+
+		void click(const ui::Target& target, const std::vector<std::string>& modifiers = {})
+		{
+			endClick();
+			app.ui().click(window, target, ui::MouseButton::Left, 1, modifiers);
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		void drag(const ui::Target& from, const ui::Target& to, const std::vector<std::string>& modifiers = {})
+		{
+			endClick();
+			app.ui().drag(window, from, to, modifiers);
+		}
+
+		void key(const std::string& keys)
+		{
+			INFO(keys);
+			app.ui().key(window, keys);
+		}
+
+		ui::Window& shownWindow()
+		{
+			ui::Window* found = window ? app.shell().find(*window) : nullptr;
+			if (found == nullptr)
+				throw std::logic_error("the editor's window doesn't show");
+			return *found;
+		}
+
+		// The zone of the element with the keyboard focus.
+		Rml::Element* zone()
+		{
+			Rml::Element* found = shownWindow().context().GetFocusElement();
+			while (found != nullptr && !found->HasAttribute("focuszone"))
+				found = found->GetParentNode();
+			return found;
+		}
+
+		// Runs a command in that zone, as a menu bar's item does.
+		void run(const std::string& command) { app.keys().run(command, Json::object(), shownWindow(), zone()); }
+
+		Json view() { return app.call("editor.get", {{"editor", editor}}); }
+
+		Ids selection()
+		{
+			Ids notes;
+			const Json shown = view();
+			for (const Json& each : shown.at("selection"))
+				notes.push_back(each.at("note").get<uint64_t>());
+			std::sort(notes.begin(), notes.end());
+			return notes;
+		}
+
+		size_t controllers() { return view().at("controllerSelection").size(); }
+
+		void select(const Ids& notes)
+		{
+			Json selected = Json::array();
+			for (const uint64_t each : notes)
+				selected.push_back({{"part", part}, {"note", each}});
+			app.call(
+				"editor.set", {{"editor", editor}, {"selection", selected}, {"controllerSelection", Json::array()}});
+			REQUIRE(app.waitUntil(
+				[&]
+				{
+					return std::all_of(notes.begin(), notes.end(),
+							   [&](uint64_t each) { return has(note(each), "selected"); }) &&
+						elements(list ? ".list-row.selected" : ".key-note.selected").size() == notes.size();
+				}));
+		}
+
+		// Waits until the editor shows the part as the engine has it.
+		void settle()
+		{
+			app.shell().step(
+				std::chrono::milliseconds(0)); // the events of what the test did, which ask for the project
+			REQUIRE(app.waitUntil(
+				[&] { return elements(list ? ".list-row[note]" : ".key-note[note]").size() == notes().size(); }));
+			REQUIRE(app.waitUntil([&] { return app.appUi().binding().waiting() == 0; }));
+		}
+
+		// The part's notes as {position, pitch}, by position.
+		std::vector<std::pair<int64_t, int>> notes()
+		{
+			std::vector<std::pair<int64_t, int>> found;
+			const Json project = app.call("project.get");
+			for (const Json& each : project.at("midiParts"))
+				if (each.at("id") == part)
+					for (const Json& item : each.at("notes"))
+						found.emplace_back(item.at("position").get<int64_t>(), item.at("pitch").get<int>());
+			std::sort(found.begin(), found.end());
+			return found;
+		}
+
+		bool becomes(const std::vector<std::pair<int64_t, int>>& expected)
+		{
+			if (app.waitUntil([&] { return notes() == expected; }))
+				return true;
+			std::string found = editor + (list ? ", list:" : ":");
+			for (const auto& [position, pitch] : notes())
+				found += " " + std::to_string(pitch) + " at " +
+					std::to_string(static_cast<double>(position) / static_cast<double>(g_quarter));
+			UNSCOPED_INFO(found);
+			return false;
+		}
+
+		size_t steps() { return app.call("history.get").at("position").get<size_t>(); }
+
+		// The project window's events and their selection are as they were.
+		void projectUntouched()
+		{
+			CHECK(display.selection() == Ids{other});
+			const Json project = app.call("project.get");
+			CHECK(project.at("midiParts").size() == 2);
+			for (const Json& each : project.at("midiParts"))
+			{
+				CHECK(each.at("position") == 0);
+				CHECK(each.at("length") == g_bar);
+			}
+		}
+
+		test::UiApp app{{1200, 900}};
+		ui::EventDisplay& display;
+		bool list;
+		std::optional<ui::WindowId> window;
+		std::string editor;
+		std::string root;
+		uint64_t track = 0;
+		uint64_t part = 0;
+		uint64_t other = 0;
+		uint64_t a = 0;
+		uint64_t b = 0;
+		uint64_t c = 0;
+		size_t history = 0;
+	};
+}
+
+TEST_CASE("Select All, None, Invert, In Loop and the arrow keys select the focused MIDI editor's events", "[ui]")
+{
+	// Reference manual pp. 1137-1138 (#2896).
+	Fixture f(GENERATE(Place{"window", "key"}, Place{"lower", "key"}, Place{"inPlace", "key"}, Place{"window", "drum"},
+		Place{"window", "list"}, Place{"lower", "list"}));
+	const auto selects = [&f](const Ids& expected)
+	{
+		return f.app.waitUntil([&] { return f.selection() == expected; }) &&
+			f.app.waitUntil(
+				[&]
+				{
+					return f.elements(f.list ? ".list-row.selected[note]" : ".key-note.selected").size() ==
+						expected.size();
+				});
+	};
+	f.key("Mod+A");
+	CHECK(selects({f.a, f.b, f.c}));
+	CHECK(f.controllers() == (f.list ? 1 : 0)); // the list has every kind of event
+	f.key("Mod+Shift+A");
+	CHECK(selects({}));
+	CHECK(f.controllers() == 0);
+	f.select({f.b});
+	f.key("Mod+Alt+I");
+	CHECK(selects({f.a, f.c}));
+
+	// Left and Right go through the notes in time, with Shift they extend the selection; at the ends nothing changes.
+	f.select({f.a});
+	f.key("Right");
+	CHECK(selects({f.b}));
+	f.key("Shift+Right");
+	CHECK(selects({f.b, f.c}));
+	f.key("Left");
+	CHECK(selects({f.a}));
+	f.key("Left");
+	CHECK(selects({f.a}));
+	f.select({f.b});
+	f.key("Shift+Left");
+	CHECK(selects({f.a, f.b}));
+
+	// In Loop takes what lies partly between the locators, From Start to Cursor what begins before the project cursor,
+	// From Cursor to End what ends after it.
+	f.app.call("transport.set", {{"left", g_quarterSamples + 1000}, {"right", (2 * g_quarterSamples) - 1000}});
+	f.app.call("transport.locate", {{"position", g_quarterSamples * 3 / 2}});
+	REQUIRE(f.app.waitUntil([&] { return std::abs(f.display.cursor() - 0.75) < 0.001; }));
+	f.run("edit.selectInLoop");
+	CHECK(selects({f.b}));
+	f.run("edit.selectFromStartToCursor");
+	CHECK(selects({f.a, f.b}));
+	f.run("edit.selectFromCursorToEnd");
+	CHECK(selects({f.b, f.c}));
+	CHECK(f.controllers() == (f.list ? 1 : 0));
+	f.projectUntouched();
+	CHECK(f.steps() == f.history);
+}
+
+TEST_CASE("the Edit menus of both windows select, duplicate and delete the focused key editor's notes", "[ui]")
+{
+	Fixture f(GENERATE(Place{"window", "key"}, Place{"lower", "key"}));
+	// The editor window's menu bar is hidden where the title bar shows it (#2092), so the test shows it.
+	if (f.editor == "window")
+		f.app.appUi().docking().setVisible("editorWindow", "menuBar", true);
+	const auto visible = [&f](const std::string& selector)
+	{
+		const Json found = f.app.ui().dom(f.window, selector, 0).at("elements");
+		return !found.empty() && found.at(0).value("visible", false);
+	};
+	const auto choose = [&](const std::string& submenu, const std::string& command)
+	{
+		INFO(command);
+		const std::string button = "#menu-bar button[menu=edit-menu]";
+		REQUIRE(f.app.waitUntil([&] { return visible(button); }));
+		f.click(of(button));
+		if (!submenu.empty())
+		{
+			REQUIRE(f.app.waitUntil([&] { return visible(submenu); }));
+			f.app.ui().move(f.window, of(submenu));
+		}
+		const std::string item = "#edit-menu menuitem[command=\"" + command + "\"]";
+		REQUIRE(f.app.waitUntil([&] { return visible(item); }));
+		f.click(of(item));
+	};
+	// A menu opened with the mouse leaves the focus to the window: each command follows a press in the editor.
+	const auto select = [&f](const Ids& notes)
+	{
+		f.focus();
+		f.select(notes);
+	};
+	choose("#select-submenu", "edit.selectAll");
+	CHECK(f.app.waitUntil([&] { return f.selection() == Ids{f.a, f.b, f.c}; }));
+	select({f.b});
+	choose("#select-submenu", "edit.invertSelection");
+	CHECK(f.app.waitUntil([&] { return f.selection() == Ids{f.a, f.c}; }));
+	select({f.c});
+	choose(f.editor == "window" ? "" : "#functions-submenu", "edit.duplicate");
+	CHECK(f.becomes({{0, 60}, {g_quarter, 64}, {2 * g_quarter, 62}, {3 * g_quarter, 62}}));
+	f.settle();
+	select({f.c});
+	choose("", "edit.delete");
+	CHECK(f.becomes({{0, 60}, {g_quarter, 64}, {3 * g_quarter, 62}}));
+	f.projectUntouched();
+}
+
+TEST_CASE("Left and Right Arrow play the note they select with Acoustic Feedback until the key goes up", "[ui]")
+{
+	Fixture f(GENERATE(Place{"window", "key"}, Place{"window", "list"}));
+	test::NoteProbe probe(f.app, f.track);
+	f.select({f.a});
+	f.app.ui().key(f.window, "Right", ui::KeyAction::Down);
+	f.app.ui().key(f.window, "Right", ui::KeyAction::Up);
+	REQUIRE(f.app.waitUntil([&] { return f.selection() == Ids{f.b}; }));
+	f.app.call("editor.set", {{"editor", f.editor}, {"acousticFeedback", true}});
+	f.settle();
+	f.app.ui().key(f.window, "Right", ui::KeyAction::Down);
+	CHECK(probe.plays({{0x90, 62, 100}}));
+	f.app.ui().key(f.window, "Right", ui::KeyAction::Up);
+	CHECK(probe.plays({{0x90, 62, 100}, {0x80, 62, 0}}));
+	CHECK(f.selection() == Ids{f.c});
+	probe.clear();
+	f.app.ui().key(f.window, "Shift+Left", ui::KeyAction::Down);
+	CHECK(probe.plays({{0x90, 64, 100}}));
+	f.app.ui().key(f.window, "Shift+Left", ui::KeyAction::Up);
+	CHECK(probe.plays({{0x90, 64, 100}, {0x80, 64, 0}}));
+}
+
+TEST_CASE("Duplicate, Repeat and the nudge keys edit the focused MIDI editor's notes", "[ui]")
+{
+	// Reference manual p. 1141 (#2897).
+	Fixture f(GENERATE(Place{"window", "key"}, Place{"lower", "key"}, Place{"inPlace", "key"}, Place{"window", "drum"},
+		Place{"window", "list"}, Place{"lower", "list"}));
+	const std::vector<std::pair<int64_t, int>> before = f.notes();
+	// Duplicate: behind the selected notes, as one unit, in one undo step, and the copies are selected.
+	f.select({f.a, f.b});
+	f.key("Mod+D");
+	CHECK(f.becomes({{0, 60}, {g_quarter, 64}, {2 * g_quarter, 60}, {2 * g_quarter, 62}, {3 * g_quarter, 64}}));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Ids copies = f.selection();
+			return copies.size() == 2 &&
+				std::none_of(
+					copies.begin(), copies.end(), [&f](uint64_t id) { return id == f.a || id == f.b || id == f.c; });
+		}));
+	CHECK(f.steps() == f.history + 1);
+	f.app.call("history.undo");
+	CHECK(f.becomes(before));
+	f.settle();
+
+	// Repeat asks for the count, without Shared Copies, which parts have and notes don't.
+	f.select({f.b});
+	f.key("Mod+K");
+	const auto dialog = [&f](const std::string& selector)
+	{ return f.app.ui().dom(f.window, selector, 0).at("elements"); };
+	REQUIRE(f.app.waitUntil([&] { return !dialog("#repeat-count.editing").empty(); }));
+	CHECK(!dialog("#repeat-shared-row").at(0).at("visible").get<bool>());
+	f.app.ui().text(f.window, "3");
+	f.key("Enter");
+	CHECK(f.becomes({{0, 60}, {g_quarter, 64}, {2 * g_quarter, 62}, {2 * g_quarter, 64}, {3 * g_quarter, 64},
+		{4 * g_quarter, 64}}));
+	REQUIRE(f.app.waitUntil([&] { return dialog("#repeat-events-dialog").empty(); }));
+	REQUIRE(f.app.waitUntil([&] { return f.selection().size() == 3; }));
+	CHECK(f.steps() == f.history + 1);
+	f.app.call("history.undo");
+	CHECK(f.becomes(before));
+	f.settle();
+	f.focus();
+
+	// Move Left and Right: a step of the nudge grid, not before the part's start.
+	f.app.call("nudge.set",
+		{{"linkToGrid", false}, {"linkToPrimaryTimeFormat", false}, {"format", "barsBeats"},
+			{"grids", {{"barsBeats", "beat"}}}});
+	f.select({f.b});
+	f.key("Mod+Right");
+	CHECK(f.becomes({{0, 60}, {2 * g_quarter, 62}, {2 * g_quarter, 64}}));
+	CHECK(f.steps() == f.history + 1);
+	f.settle();
+	f.app.call("note.set", {{"part", f.part}, {"notes", {{{"id", f.b}, {"position", g_quarter / 2}}}}});
+	f.settle();
+	f.key("Mod+Left");
+	CHECK(f.becomes({{0, 60}, {0, 64}, {2 * g_quarter, 62}}));
+	f.projectUntouched();
+}
+
+TEST_CASE("a drag with Alt copies the selected notes in the key and drum editor", "[ui]")
+{
+	// Reference manual p. 1141 (#2897).
+	Fixture f(GENERATE(Place{"window", "key"}, Place{"lower", "key"}, Place{"window", "drum"}));
+	const std::vector<std::pair<int64_t, int>> before = f.notes();
+	const Json grid = f.box(".key-editor-grid");
+	const double quarter = grid.at("width").get<double>() / 4.0;
+	const double row = grid.at("height").get<double>() / 128.0;
+	// The note's middle, or a diamond's, which lies at its start; and as many quarters and rows from there.
+	const Json shown = f.box(f.note(f.b));
+	const auto at = [&](double quarters, double rows)
+	{
+		return ui::Target{"", 0,
+			ui::Point{static_cast<int>(std::lround(shown.at("x").get<double>() +
+						  (shown.at("width").get<double>() / 2.0) + (quarters * quarter))),
+				static_cast<int>(std::lround(
+					shown.at("y").get<double>() + (shown.at("height").get<double>() / 2.0) + (rows * row)))}};
+	};
+	const int up = f.has(f.note(f.b), "drum-note") ? -1 : 1; // the drum sound list has the lowest pitch at the top
+	f.select({f.b, f.c});
+	// A click copies nothing. On the other note, so that the press below makes no double click with it.
+	f.click(of(f.root + f.note(f.c)), {"alt"});
+	f.app.call("engine.version"); // the engine has what the UI sent before
+	CHECK(f.notes() == before);
+
+	// While it is dragged, the copies show at the mouse and the notes stay.
+	f.app.ui().press(f.window, at(0, 0), ui::MouseButton::Left, {"alt"});
+	f.app.ui().move(f.window, at(0.5, -1));
+	f.app.ui().move(f.window, at(1, -1));
+	CHECK(f.elements(".key-note.drawing").size() == 2);
+	CHECK(f.box(f.note(f.b)).at("x") == shown.at("x"));
+	f.app.ui().release(f.window, at(1, -1), ui::MouseButton::Left, {"alt"});
+	CHECK(f.elements(".key-note.drawing").empty());
+	std::vector<std::pair<int64_t, int>> expected = before;
+	expected.emplace_back(2 * g_quarter, 64 + up);
+	expected.emplace_back(3 * g_quarter, 62 + up);
+	std::sort(expected.begin(), expected.end());
+	CHECK(f.becomes(expected));
+	REQUIRE(f.app.waitUntil([&] { return f.selection().size() == 2 && f.selection() != Ids{f.b, f.c}; }));
+	CHECK(f.steps() == f.history + 1);
+	f.app.call("history.undo");
+	CHECK(f.becomes(before));
+	f.projectUntouched();
+}
+
+TEST_CASE("copies of a quantized controller event and of a step keep the event as it plays", "[ui]")
+{
+	// Duplicate and a drag with Alt (p. 1141), while new controller events are ramps (#2897, #2812).
+	Fixture f(GENERATE(Place{"window", "key"}, Place{"window", "list"}));
+	f.app.call("note.set", {{"part", f.part}, {"notes", {{{"id", f.c}, {"position", (2 * g_quarter) + 100}}}}});
+	const Json added = f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", (5 * g_quarter / 2) + 100}, {"number", 1}, {"value", 0.25}, {"curve", "step"}}}}});
+	const uint64_t event = added.at("controllers").at(0).at("id").get<uint64_t>();
+	f.app.call("quantize.apply", {{"part", f.part}, {"settings", {{"grid", "1/4"}, {"moveControllers", true}}}});
+	f.app.call("settings.set", {{"key", "midi.newControllerEvents"}, {"value", "ramp"}});
+	// The part's modulation events by position.
+	const auto modulation = [&f]
+	{
+		std::vector<Json> found;
+		const Json project = f.app.call("project.get");
+		for (const Json& part : project.at("midiParts"))
+			for (const Json& each : part.at("controllers"))
+				if (each.value("number", 0) == 1)
+					found.push_back(each);
+		std::sort(found.begin(), found.end(),
+			[](const Json& a, const Json& b) { return a.at("position") < b.at("position"); });
+		return found;
+	};
+	REQUIRE(modulation().size() == 1);
+	REQUIRE(modulation().at(0).at("position") == 5 * g_quarter / 2);
+	REQUIRE(modulation().at(0).contains("quantizeOrigin"));
+	const std::vector<std::pair<int64_t, int>> before = f.notes();
+	const auto select = [&]
+	{
+		f.settle();
+		f.select({f.c});
+		f.app.call(
+			"editor.set", {{"editor", f.editor}, {"controllerSelection", {{{"part", f.part}, {"controller", event}}}}});
+		f.settle();
+	};
+	const auto copied = [&]
+	{
+		CHECK(f.becomes({{0, 60}, {g_quarter, 64}, {2 * g_quarter, 62}, {3 * g_quarter, 62}}));
+		const std::vector<Json> events = modulation();
+		REQUIRE(events.size() == 2);
+		CHECK(events[0].contains("quantizeOrigin"));
+		CHECK(events[1].at("position") == 7 * g_quarter / 2);
+		CHECK(events[1].at("value") == events[0].at("value"));
+		CHECK(!events[1].contains("quantizeOrigin"));
+		CHECK(!events[1].contains("curve")); // a step
+	};
+	select();
+	f.key("Mod+D");
+	copied();
+	f.app.call("history.undo");
+	CHECK(f.becomes(before));
+	select();
+	const Json shown = f.box(f.note(f.c) + (f.list ? " .list-event" : ""));
+	const double quarter =
+		f.box(f.list ? f.note(f.c) + " .list-event-lane" : ".key-editor-grid").at("width").get<double>() / 4.0;
+	const auto at = [&shown](double right)
+	{
+		return ui::Target{"", 0,
+			ui::Point{static_cast<int>(
+						  std::lround(shown.at("x").get<double>() + (shown.at("width").get<double>() / 2.0) + right)),
+				static_cast<int>(std::lround(shown.at("y").get<double>() + (shown.at("height").get<double>() / 2.0)))}};
+	};
+	f.drag(at(0.0), at(quarter), {"alt"});
+	copied();
+}
+
+TEST_CASE("Delete and Backspace after a click on the list editor's toolbar delete its events", "[ui]")
+{
+	// Not the project window's selected part (#2896).
+	Fixture f(GENERATE(Place{"window", "list"}, Place{"lower", "list"}));
+	f.select({f.a});
+	f.click(of(f.root + "#list-solo"));
+	REQUIRE(f.app.waitUntil([&] { return f.has("#list-solo", "checked"); }));
+	f.key("Delete");
+	CHECK(f.becomes({{g_quarter, 64}, {2 * g_quarter, 62}}));
+	f.settle();
+	f.select({f.b});
+	f.click(of(f.root + "#list-solo"));
+	f.key("Backspace");
+	CHECK(f.becomes({{2 * g_quarter, 62}}));
+	f.settle();
+	// While the toolbar's velocity is typed, they edit its text.
+	f.select({f.c});
+	f.app.ui().click(f.window, of(f.root + "#list-insert-velocity"), ui::MouseButton::Left, 2, {});
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#list-insert-velocity.editing").empty(); }));
+	f.key("Backspace");
+	f.key("Delete");
+	f.key("Escape");
+	f.app.call("engine.version"); // the engine has what the UI sent before
+	CHECK(f.notes().size() == 1);
+	f.projectUntouched();
+}
+
+TEST_CASE("the zoom and tool keys act on the focused key or drum editor", "[ui]")
+{
+	// Reference manual pp. 1133, 1192-1193 (#2898).
+	Fixture f(GENERATE(Place{"window", "key"}, Place{"lower", "key"}, Place{"window", "drum"}));
+	const auto span = [&f]
+	{
+		const Json attributes = f.elements(".key-editor-hscroll").at(0).at("attributes");
+		const auto ticks = [&attributes](const char* name)
+		{ return static_cast<int64_t>(std::stoll(attributes.at(name).get<std::string>())); };
+		return std::make_pair(ticks("start"), ticks("end"));
+	};
+	const auto spans = [&](int64_t from, int64_t to)
+	{ return f.app.waitUntil([&] { return span() == std::make_pair(from, to); }); };
+	const double scale = f.display.view().scale;
+	const ui::Tool tool = f.display.tool();
+	REQUIRE(spans(0, g_bar));
+	// In and out around the project cursor, which stays where it is, and around the middle while it isn't in view.
+	f.app.call("transport.locate", {{"position", g_quarterSamples}});
+	REQUIRE(f.app.waitUntil([&] { return std::abs(f.display.cursor() - 0.5) < 0.001; }));
+	f.key("H");
+	CHECK(spans(g_quarter / 2, g_quarter * 5 / 2));
+	f.key("G");
+	CHECK(spans(0, g_bar));
+	f.app.call("transport.locate", {{"position", 8 * g_quarterSamples}});
+	REQUIRE(f.app.waitUntil([&] { return std::abs(f.display.cursor() - 4.0) < 0.001; }));
+	f.key("H");
+	CHECK(spans(g_quarter, 3 * g_quarter));
+	f.key("Shift+F");
+	CHECK(spans(0, g_bar));
+	f.run("zoom.undo");
+	CHECK(spans(g_quarter, 3 * g_quarter));
+	f.run("zoom.redo");
+	CHECK(spans(0, g_bar));
+	// Ctrl (Cmd) and the wheel around the mouse.
+	const Json body = f.box(".key-editor-body");
+	const Json grid = f.box(".key-editor-grid");
+	const int x = static_cast<int>(std::lround(grid.at("x").get<double>() + (grid.at("width").get<double>() / 4.0)));
+	const int y = static_cast<int>(std::lround(body.at("y").get<double>() + (body.at("height").get<double>() / 2.0)));
+	f.app.ui().wheel(f.window, {"", 0, ui::Point{x, y}}, 0.0F, -3.0F, {"ctrl"});
+	const auto [from, to] = span();
+	CHECK(std::abs(static_cast<double>(to - from) - (g_bar / std::pow(1.25, 3.0))) <= 2.0);
+	CHECK(std::abs(static_cast<double>(from) + (static_cast<double>(to - from) / 4.0) - g_quarter) < g_quarter / 50.0);
+
+	// The number keys choose the editor's tool, F10 and F9 the next and previous; the drum editor has no split tool,
+	// and neither has the play tool.
+	const auto chosen = [&f] { return f.elements(".key-tool.checked").at(0).at("attributes").at("key-tool"); };
+	f.key("8");
+	CHECK(chosen() == "draw");
+	f.key("9");
+	CHECK(chosen() == "draw");
+	f.key("3");
+	CHECK(chosen() == (f.elements(".key-tool[key-tool=split]").empty() ? "draw" : "split"));
+	f.key("1");
+	CHECK(chosen() == "objectSelection");
+	f.key("F10");
+	CHECK(chosen() == "rangeSelection");
+	f.key("F9");
+	f.key("F9");
+	CHECK(chosen() == "timeWarp");
+	CHECK(f.display.view().scale == scale);
+	CHECK(f.display.tool() == tool);
+	CHECK(f.steps() == f.history);
+}
+
+TEST_CASE("H and G in an in-place editor zoom the project window, whose time axis it has", "[ui]")
+{
+	Fixture f(Place{"inPlace", "key"});
+	const double scale = f.display.view().scale;
+	f.key("H");
+	CHECK(f.app.waitUntil([&] { return f.display.view().scale < scale; }));
+	const ui::Tool tool = f.display.tool();
+	f.key("8");
+	CHECK(f.elements(".key-tool.checked").at(0).at("attributes").at("key-tool") == "draw");
+	CHECK(f.display.tool() == tool);
+}
+
+TEST_CASE("with Snap off, by J or the editor's button, notes are drawn, moved and resized freely", "[ui]")
+{
+	// Reference manual p. 1141 (#2898).
+	Fixture f(GENERATE(Place{"window", "key"}, Place{"lower", "key"}));
+	const std::string snap = ".key-input[setting=snap]";
+	REQUIRE(f.has(snap, "checked"));
+	f.key("J");
+	REQUIRE(f.app.waitUntil([&] { return !f.has(snap, "checked"); }));
+	CHECK(f.view().at("snap") == false);
+	f.click(of(f.root + snap));
+	REQUIRE(f.app.waitUntil([&] { return f.has(snap, "checked"); }));
+	const Json grid = f.box(".key-editor-grid");
+	const auto at = [&](double quarters, int pitch)
+	{
+		return ui::Target{"", 0,
+			ui::Point{static_cast<int>(
+						  std::lround(grid.at("x").get<double>() + (quarters / 4.0 * grid.at("width").get<double>()))),
+				static_cast<int>(std::lround(
+					grid.at("y").get<double>() + ((127.5 - pitch) / 128.0 * grid.at("height").get<double>())))}};
+	};
+	const auto drag = [&](const ui::Target& from, const ui::Target& to, const std::vector<std::string>& modifiers = {})
+	{
+		f.drag(from, to, modifiers);
+		f.settle();
+	};
+	const auto positionOf = [&f](uint64_t id)
+	{
+		const Json project = f.app.call("project.get");
+		for (const Json& part : project.at("midiParts"))
+			for (const Json& note : part.at("notes"))
+				if (note.at("id") == id)
+					return std::make_pair(note.at("position").get<int64_t>(), note.at("length").get<int64_t>());
+		return std::make_pair(int64_t{-1}, int64_t{-1});
+	};
+	// About a pixel's ticks: where a gesture goes is the mouse's pixel.
+	const double pixel = 2.0 * g_bar / grid.at("width").get<double>();
+	const auto near = [pixel](int64_t value, double quarters)
+	{ return std::abs(static_cast<double>(value) - (quarters * g_quarter)) <= pixel; };
+
+	// On, a move snaps to the sixteenth grid; Ctrl (Cmd) turns it off for the drag, and with Snap off on.
+	drag(at(1.5, 64), at(1.6, 64));
+	CHECK(positionOf(f.b).first == g_quarter);
+	f.key("J");
+	REQUIRE(f.app.waitUntil([&] { return !f.has(snap, "checked"); }));
+	drag(at(1.5, 64), at(1.6, 64));
+	CHECK(near(positionOf(f.b).first, 1.1));
+	const auto length = positionOf(f.a).second;
+	REQUIRE(length == g_quarter);
+	const Json first = f.box(f.note(f.a));
+	const double end =
+		(first.at("x").get<double>() + first.at("width").get<double>() - 2.0 - grid.at("x").get<double>()) /
+		grid.at("width").get<double>() * 4.0;
+	drag(at(end, 60), at(end + 0.1, 60));
+	CHECK(near(positionOf(f.a).second, 1.1));
+	f.key("8");
+	drag(at(3.1, 61), at(3.6, 61)); // a row the lower zone shows too
+	const Json project = f.app.call("project.get");
+	CHECK(f.app.call("snap.get").at("on") == false); // the project window's own, off all along
+	bool drawn = false;
+	for (const Json& part : project.at("midiParts"))
+		for (const Json& note : part.at("notes"))
+			if (note.at("pitch") == 61)
+			{
+				drawn = true;
+				CHECK(near(note.at("position").get<int64_t>(), 3.1));
+				CHECK(near(note.at("length").get<int64_t>(), 0.75)); // the length quantize's, and the drag's half
+			}
+	CHECK(drawn);
+}
+
+TEST_CASE("an in-place editor's notes snap to the quantize grid while the project window's Snap is on", "[ui]")
+{
+	// Reference manual p. 1261 (#2898); J there switches it.
+	Fixture f(Place{"inPlace", "key"});
+	REQUIRE(f.app.call("snap.get").at("on") == false);
+	const double pixel = f.display.view().scale * 2.0 * g_quarter; // its ticks, at 120 bpm
+	// Drags the note at the second quarter by 0.4 quarters.
+	const auto drag = [&f]
+	{
+		const Json shown = f.box(f.note(f.b));
+		const double width = shown.at("width").get<double>(); // a quarter's
+		const double x = shown.at("x").get<double>() + (width / 2.0);
+		const int y =
+			static_cast<int>(std::lround(shown.at("y").get<double>() + (shown.at("height").get<double>() / 2.0)));
+		f.drag({"", 0, ui::Point{static_cast<int>(std::lround(x)), y}},
+			{"", 0, ui::Point{static_cast<int>(std::lround(x + (0.4 * width))), y}});
+		f.settle();
+	};
+	const auto position = [&f]
+	{
+		for (const auto& [at, pitch] : f.notes())
+			if (pitch == 64)
+				return at;
+		return int64_t{-1};
+	};
+	drag();
+	CHECK(std::abs(static_cast<double>(position()) - (1.4 * g_quarter)) <= 2.0 * pixel);
+	f.app.call("history.undo");
+	f.settle();
+	f.key("J");
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("snap.get").at("on") == true; }));
+	f.settle();
+	drag();
+	CHECK(position() == 3 * g_quarter / 2);
+	f.projectUntouched();
+}
+
+TEST_CASE("the key, drum and list editor's Solo Editor button and mode menu solo the editor's parts", "[ui]")
+{
+	// Reference manual p. 1191 (#2901).
+	const Place place =
+		GENERATE(Place{"window", "key"}, Place{"window", "drum"}, Place{"window", "list"}, Place{"lower", "key"});
+	Fixture f(place);
+	const std::string button = f.list ? "#list-solo" : ".key-input[setting=soloEditor]";
+	const std::string menu = f.list ? "#list-solo-mode" : ".key-solo-mode";
+	const auto item = [&](const std::string& mode)
+	{ return (f.list ? "#list-solo-menu" : "#key-solo-menu") + (" menuitem[solo-mode=" + mode + "]"); };
+	const auto checked = [&](const std::string& mode)
+	{
+		const Json found = f.app.ui().dom(f.window, item(mode), 0).at("elements");
+		return !found.empty() && found.at(0).at("attributes").contains("checked");
+	};
+	CHECK(!f.has(button, "checked"));
+	CHECK(checked("allParts"));
+	f.click(of(f.root + button));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("soloEditor") == true && f.has(button, "checked"); }));
+	f.click(of(f.root + menu));
+	f.click(of(item("editingMode")));
+	REQUIRE(f.app.waitUntil([&] { return checked("editingMode") && !checked("allParts"); }));
+	CHECK(f.view().at("soloEditorMode") == "editingMode");
+	f.click(of(f.root + button));
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("soloEditor") == false && !f.has(button, "checked"); }));
+	CHECK(f.steps() == f.history);
+}
