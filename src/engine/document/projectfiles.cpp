@@ -426,7 +426,10 @@ namespace gnubase::engine
 		try
 		{
 			// Templates have no media of their own (project.saveTemplate), so nothing is extracted.
-			return loadDawProject(file.u8string(), (file.parent_path() / fs::u8path(name + " media")).u8string());
+			Project project =
+				loadDawProject(file.u8string(), (file.parent_path() / fs::u8path(name + " media")).u8string());
+			project.lastExport.clear(); // its folder and name are those of the project the template was made from
+			return project;
 		}
 		catch (const std::exception& problem)
 		{

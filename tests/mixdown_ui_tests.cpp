@@ -1745,6 +1745,20 @@ TEST_CASE("the mixdown dialog shows and reads its range in the project's primary
 	type(app, "#mixdown-end", "nowhere");
 	click(app, "#mixdown-export");
 	CHECK_THAT(element(app, "#mixdown-message").value("text", std::string()), ContainsSubstring("locators"));
+
+	// A selected job's unsaved edit stays marked when only the time display changes.
+	click(app, "#mixdown-queue-toggle");
+	click(app, "#mixdown-job-1");
+	CHECK(elements(app, "#mixdown-queue-update.primary").empty());
+	app.call("project.setTimeFormat", {{"timeFormat", "barsBeats"}});
+	REQUIRE(app.waitUntil([&] { return shows("2.1.1.0", "4.1.1.0"); }));
+	CHECK(elements(app, "#mixdown-queue-update.primary").empty());
+	type(app, "#mixdown-name", "edited");
+	REQUIRE(elements(app, "#mixdown-queue-update.primary").size() == 1);
+	app.call("tempo.set", {{"events", {{{"position", 2 * bar}, {"bpm", 240.0}}}}});
+	REQUIRE(app.waitUntil([&] { return shows("2.1.1.0", "5.1.1.0"); }));
+	CHECK_THAT(details(), ContainsSubstring("2.1.1.0 - 5.1.1.0"));
+	CHECK(elements(app, "#mixdown-queue-update.primary").size() == 1);
 	click(app, "#mixdown-cancel");
 	CHECK(app.call("job.list").at("jobs").size() == 1);
 }
@@ -1755,6 +1769,7 @@ TEST_CASE("the mixdown dialog opens with the settings of the project's last expo
 	app.setDpRatio(1);
 	const test::TempDir dir;
 	const uint64_t lead = addTrack(app, dir);
+	const Json leadTrack = app.call("project.get").at("tracks").at(0).at("id");
 	const Json group = app.call("track.add", {{"type", "group"}, {"name", "Band"}});
 	const auto band = group.at("channel").at("id").get<uint64_t>();
 	const uint64_t main = mainMixId(app);
@@ -1822,6 +1837,13 @@ TEST_CASE("the mixdown dialog opens with the settings of the project's last expo
 	app.call("track.remove", {{"track", group.at("track").at("id")}});
 	show();
 	check();
+	CHECK(elements(app, "#mixdown-missing-channels .channel").empty());
+	click(app, "#mixdown-cancel");
+	// Without any of its channels, the main mix is exported.
+	app.call("track.remove", {{"track", leadTrack}});
+	show();
+	CHECK(isChecked(channel(main)));
+	CHECK(element(app, "#mixdown-format").at("value") == "flac");
 	CHECK(elements(app, "#mixdown-missing-channels .channel").empty());
 	click(app, "#mixdown-cancel");
 }

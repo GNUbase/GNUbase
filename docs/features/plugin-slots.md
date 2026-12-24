@@ -342,7 +342,8 @@ and FX chain presets and copied plugin settings (see above).
   meter, saves its parameters' values in its place (`presetfile.h`), so it isn't outdated and loses nothing.
 - Files, `track.duplicate` and offline renders, whose plugins are new instances, use what it returns. A render waits for
   it in its job, the commands on the command thread, for 10 seconds at most (`Deadlines::states`), which includes what
-  the plugin job thread does first, such as loading another plugin.
+  the plugin job thread does first, such as loading another plugin. The renders of one export or export queue all
+  get what the plugins held when it started, whatever is saved while they run.
 - They put it into their copy of the slot (`LiveState::store`), never into the project itself: the plugin isn't made
   again, there is no undo step, and undo doesn't put an older state into a plugin that went on.
 - The values set with `parameter.set` that the plugin has are part of its state, so they are left out of the copy: the

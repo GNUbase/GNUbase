@@ -56,7 +56,7 @@ namespace
 		void add(const Json& settings) { call("mixdown.queueAdd", {{"settings", settings}}); }
 
 		test::TempDir folder;
-		engine::Engine engine;
+		engine::Engine engine{audio::makeBackends(), folder.path() / "settings"};
 		engine::Client client{engine};
 		Json output;
 	};
@@ -338,6 +338,11 @@ TEST_CASE("the last export's settings stay with the project without its range or
 	CHECK(last().is_null());
 	f.call("project.load", {{"path", file}});
 	CHECK(last() == stored);
+	// One from a template doesn't export into the folder of the project that the template was made from.
+	f.call("project.saveTemplate", {{"name", "Stems"}});
+	f.call("project.new", {{"template", "Stems"}});
+	CHECK(last().is_null());
+	f.call("project.load", {{"path", file}});
 
 	// Cycle markers are a range too, and what is gone is left out.
 	settings.erase("start");

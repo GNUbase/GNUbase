@@ -289,7 +289,8 @@ captured as in a queue entry, but without the range, as the next export takes th
 Mixdown dialog sets them for each export it starts and opens with them; an export by `mixdown.export` alone, or of the
 queue, leaves them. They are stored next to the queue in the project, and a change marks the project modified without an
 undo step. Channels, marker tracks and a pool folder that are gone are left out when they are read, not when they are
-stored, so undoing their removal brings them back. Settings that can't be read count as none.
+stored, so undoing their removal brings them back. Settings that can't be read count as none. A project made from a
+template starts without any, as their folder and name are another project's.
 
 ## File format presets
 

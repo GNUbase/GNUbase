@@ -282,6 +282,8 @@ function mixdown.loadQueue(document, project, channels)
 	mixdown.loadNaming(document)
 	local function timeChanged(changes)
 		local busy, rate = st.busy, st.rate
+		local update = document:GetElementById("mixdown-queue-update")
+		local edited = update:IsClassSet("primary")
 		st.busy = true -- the same range in another format is no edit of a selected job
 		local changed = mixdown.timeChanged(document, changes)
 		st.busy = busy
@@ -289,6 +291,7 @@ function mixdown.loadQueue(document, project, channels)
 		st.rate = st.time.sampleRate
 		if st.rate ~= rate then mixdown.formatChanged(document) end -- MP3's High-Quality Mode follows the project's rate
 		showQueue(document)
+		update:SetClass("primary", edited)
 	end
 	st.follow = function(event)
 		if event.name == "project.reset" then document:Close()

@@ -426,6 +426,71 @@ TEST_CASE("exports and duplicated tracks have what a hosted plugin changed in it
 	CHECK(savedIn(file, session.slot).state == Bytes{'P', 1, 2, 25});
 }
 
+TEST_CASE("every file of an export has the plugin states of when it started", "[integration]")
+{
+	const bool instrument = GENERATE(false, true);
+	const bool queued = GENERATE(false, true);
+	CAPTURE(instrument, queued);
+	const test::TempDir dir;
+	Session session(instrument);
+	Client& client = session.client;
+	session.make();
+	session.setLevel(1.0);
+	run(client, "audio.render", {{"frames", 256}});
+	session.choosePatch(session.slot);
+
+	Json settings = {{"folder", dir.path().u8string()}, {"name", "file"}, {"channels", {session.channel}},
+		{"sampleFormat", "float32"}};
+	if (queued)
+	{
+		settings.update({{"start", 0}, {"end", 4800}});
+		for (int i = 0; i < 2; ++i)
+			run(client, "mixdown.queueAdd", {{"settings", settings}});
+	}
+	else
+	{
+		const Json markers = run(client, "track.add", {{"type", "marker"}}).at("track").at("id");
+		for (int i = 0; i < 2; ++i)
+			settings["cycleMarkers"].push_back(run(client, "marker.add",
+				{{"track", markers}, {"type", "cycle"}, {"position", 0}, {"end", time::g_ticksPerQuarter / 5}})
+					.at("marker")
+					.at("id"));
+	}
+	const Json job = test::whileHeld(session.engine, client, queued ? "mixdown.queueExport" : "mixdown.export",
+		queued ? Json::object() : settings,
+		[&](uint64_t /*job*/)
+		{
+			session.choosePatch(session.slot);
+			run(client, "project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
+		});
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	REQUIRE(savedIn(dir.path() / "song.dawproject", session.slot).state == Bytes{'P', 1, 2, 25});
+	const auto peak = [](const std::string& path)
+	{
+		const std::unique_ptr<AudioFileReader> reader = AudioFileReader::open(path);
+		const auto frames = static_cast<size_t>(reader->info().frames);
+		std::vector<float> samples(frames * static_cast<size_t>(reader->info().channels));
+		REQUIRE(reader->read(samples.data(), frames) == frames);
+		float highest = 0.0f;
+		for (const float sample : samples)
+			highest = std::max(highest, std::abs(sample));
+		return highest;
+	};
+	std::vector<Json> files;
+	if (queued)
+		for (const Json& entry : job.at("result").at("entries"))
+			files.push_back(entry.at("files").at(0));
+	else
+		files = job.at("result").at("files").get<std::vector<Json>>();
+	REQUIRE(files.size() == 2);
+	const float first = peak(files[0].at("path").get<std::string>());
+	CHECK(first > 0.1f);
+	CHECK(peak(files[1].at("path").get<std::string>()) == Catch::Approx(first));
+	const std::vector<float> now = session.exported(dir.path(), "now");
+	CHECK(*std::max_element(now.begin(), now.end()) == Catch::Approx(2.0f * first));
+}
+
 TEST_CASE("a project whose plugins don't tell their state in time stays modified", "[integration]")
 {
 	const bool instrument = GENERATE(false, true);
