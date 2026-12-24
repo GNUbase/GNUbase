@@ -95,7 +95,9 @@ namespace gnubase::ui
 		// Opens the Project Setup dialog after creating a new project when the user setting
 		// project.runSetupOnCreateNewProject is on (AppUi's openProjectSetup).
 		void setProjectSetupOpener(std::function<void(Window&)> open) { m_openProjectSetup = std::move(open); }
-		// Calls the listener when the start screen is closed without choosing anything, which leaves the open project.
+		// Calls the listener when the start screen may have been left with the open project kept: closed without
+		// choosing anything, or its choice cancelled in the file dialog or the unsaved changes question, or failed. The
+		// same dialogs of the File menu call it too, so the listener checks whether it waits for that.
 		void onStartScreenLeft(std::function<void()> listener) { m_startScreenLeft = std::move(listener); }
 
 	private:
@@ -275,6 +277,7 @@ namespace gnubase::ui
 		void askDelete(Window& window, const std::string& title, const std::string& message, const char* command,
 			engine::Json parameters);
 		void reopenStartScreen(WindowId id);
+		void projectKept(); // calls onStartScreenLeft's listener
 		std::function<void(const engine::Result&)> thenStartScreen(Window& window);
 
 		EngineBinding& m_binding;

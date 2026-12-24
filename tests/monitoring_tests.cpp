@@ -381,4 +381,7 @@ TEST_CASE("track.add and Q-Link set a mono track's input channel", "[integration
 	CHECK(channelJson(client, setup.channel).at("inputChannel") == 0);
 	CHECK(channelJson(client, stereo).at("input") == input);
 	CHECK(channelJson(client, stereo).at("inputChannel").is_null());
+
+	CHECK_THAT(reject(client, "track.add", {{"type", "marker"}, {"inputChannel", 0}}),
+		ContainsSubstring("this track has no channel"));
 }

@@ -6,11 +6,14 @@
 #include "uiapp.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <optional>
 #include <string>
 #include <vector>
@@ -222,6 +225,81 @@ TEST_CASE("Missing Ports waits while the start screen shows or the device is los
 	settle(app);
 	CHECK(!shown(app));
 	app.call("audio.simulateDeviceLoss", {{"connected", true}});
+	REQUIRE(app.waitUntil([&app] { return shown(app); }));
+}
+
+TEST_CASE("Missing Ports opens when the start screen's choice is cancelled or fails", "[ui]")
+{
+	const std::string choice = GENERATE("cancelled file dialog", "cancelled question", "failed load");
+	CAPTURE(choice);
+	const test::TempDir dir;
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	openDevice(app, 4);
+	const std::string file = studioProject(app, dir);
+	setPorts(app, "output", {"Studio 1", "Studio 2"}); // an unsaved change
+	app.appUi().openStartup();
+	REQUIRE(app.waitUntil([&app] { return !elements(app, "#start-recent listitem").empty(); }));
+	if (choice == "cancelled file dialog")
+	{
+		click(app, "#open-other");
+		REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().size() == 1; }));
+		settle(app);
+		CHECK(!shown(app));
+		app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {});
+	}
+	else
+	{
+		if (choice == "failed load")
+			std::ofstream(std::filesystem::u8path(file), std::ios::binary) << "no project";
+		app.ui().click(std::nullopt, {"#start-recent listitem", 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+		REQUIRE(app.waitUntil([&app] { return !elements(app, "#discard-changes-dialog").empty(); }));
+		settle(app);
+		CHECK(!shown(app));
+		if (choice == "cancelled question")
+		{
+			click(app, "#discard-changes-dialog button[result=cancel]");
+		}
+		else
+		{
+			click(app, "#discard-changes");
+			REQUIRE(app.waitUntil([&app] { return !elements(app, "#project-error-message").empty(); }));
+			settle(app);
+			CHECK(!shown(app));
+			click(app, "#project-error-dialog button[result=ok]");
+		}
+	}
+	REQUIRE(app.waitUntil([&app] { return shown(app); }));
+	CHECK(elements(app, ".missing-port").size() == 2);
+}
+
+TEST_CASE("Missing Ports waits while a fallback plays, until the user keeps that device", "[ui]")
+{
+	const test::TempDir dir;
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	openDevice(app, 4);
+	const std::string file = studioProject(app, dir);
+	app.call("project.load", {{"path", file}});
+	REQUIRE(app.waitUntil([&app] { return shown(app); }));
+	click(app, "#missing-ports-cancel");
+	REQUIRE(app.waitUntil([&app] { return !shown(app); }));
+
+	// As the app starts: it asks before the UI heard that the saved device failed.
+	app.call("audio.setDevice", {{"backend", "from-another-pc"}, {"fallBackToDummy", true}});
+	app.appUi().showMissingPorts();
+	settle(app);
+	CHECK(!shown(app));
+	app.call("project.load", {{"path", file}});
+	settle(app);
+	CHECK(!shown(app));
+
+	// The device that plays already, now as the chosen one.
+	const Json playing = app.call("audio.get").at("device");
+	app.call("audio.setDevice",
+		{{"backend", playing.at("backend")}, {"inputChannels", playing.at("inputChannels")},
+			{"outputChannels", playing.at("outputChannels")}});
+	CHECK(app.call("audio.get").at("failed").is_null());
 	REQUIRE(app.waitUntil([&app] { return shown(app); }));
 }
 

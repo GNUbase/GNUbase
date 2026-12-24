@@ -975,11 +975,17 @@ namespace gnubase::ui
 							localizedRml(m_strings, "files.deleteProjectNamed", {{"file", file}}), "project.deleteFile",
 							{{"file", file}});
 				}
-				else if (result == "cancel" && !m_quitting && m_startScreenLeft)
+				else if (result == "cancel" && !m_quitting)
 				{
-					m_startScreenLeft();
+					projectKept();
 				}
 			});
+	}
+
+	void ProjectFiles::projectKept()
+	{
+		if (m_startScreenLeft)
+			m_startScreenLeft();
 	}
 
 	std::function<void(const engine::Result&)> ProjectFiles::thenStartScreen(Window& window)
@@ -2180,6 +2186,8 @@ namespace gnubase::ui
 						// Shown again at the next failure if another dialog took its place.
 						if (autoSave && result == g_replaced)
 							m_autoSaveFailureShown = false;
+						if (!autoSave)
+							projectKept(); // the error may be that the start screen's project didn't open
 					},
 					!autoSave);
 			});
@@ -2317,10 +2325,12 @@ namespace gnubase::ui
 										}
 									});
 							},
-							[action](Rml::ElementDocument&, const std::string& answer)
+							[this, action](Rml::ElementDocument&, const std::string& answer)
 							{
 								if (answer == "ok")
 									action();
+								else
+									projectKept();
 							});
 					});
 			});
@@ -2404,7 +2414,10 @@ namespace gnubase::ui
 			{
 				Window* window = m_shell.find(id);
 				if (chosen.files.empty() || window == nullptr)
+				{
+					projectKept();
 					return;
+				}
 				const std::string file = chosen.files.front().u8string();
 				unlessUnsaved(*window, [this, file, done = reportFailure(*window)]
 					{ m_binding.send("project.load", {{"path", file}}, done); });

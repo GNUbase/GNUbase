@@ -4616,7 +4616,8 @@ namespace gnubase::app
 		m_binding.send("audio.ports", engine::Json::object(),
 			[this](const engine::Result& result)
 			{
-				if (!result.ok())
+				// As the app starts, audio.get says only now that a fallback stands in.
+				if (!result.ok() || m_audioStandsIn)
 					return;
 				const engine::Json& missing = result.value.at("missing");
 				if (std::none_of(missing.begin(), missing.end(), [&result](const engine::Json& port)
@@ -4629,12 +4630,14 @@ namespace gnubase::app
 
 	void AppUi::followAudioDevice(const engine::Json& status)
 	{
+		const bool stoodIn = m_audioStandsIn;
 		m_audioStandsIn = status.at("lost").is_object() || status.at("failed").is_object();
 		std::string device;
 		if (const engine::Json& now = status.at("device"); now.is_object())
 			device =
 				engine::Json{now.at("backend"), now.at("id"), now.at("inputChannels"), now.at("outputChannels")}.dump();
-		const bool changed = m_audioDevice.has_value() && *m_audioDevice != device;
+		// The user can also keep the fallback as the device, which held the dialog back until then.
+		const bool changed = (m_audioDevice.has_value() && *m_audioDevice != device) || (stoodIn && !m_audioStandsIn);
 		m_audioDevice = device;
 		if (!changed)
 			return;

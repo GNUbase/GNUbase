@@ -1876,8 +1876,8 @@ namespace gnubase::engine
 			require(hasAudio || (!parameters.contains("channels") && !parameters.contains("format")),
 				"this track has no audio channels");
 			require(hasChannel ||
-					(!parameters.contains("input") && !parameters.contains("output") &&
-						!parameters.contains("instrument")),
+					(!parameters.contains("input") && !parameters.contains("inputChannel") &&
+						!parameters.contains("output") && !parameters.contains("instrument")),
 				"this track has no channel");
 			requireRuler(type, parameters);
 			const ChannelFormat format =

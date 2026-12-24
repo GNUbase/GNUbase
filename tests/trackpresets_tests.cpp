@@ -625,6 +625,34 @@ TEST_CASE("track.import routes by name only to the tracks the project had before
 	CHECK(channelOf(project, "Source").at("output") == mine.channel);
 }
 
+TEST_CASE("track.import keeps a mono track's input channel where the input bus of that name has it", "[integration]")
+{
+	const test::TempDir dir;
+	const std::string song = (dir.path() / "Song.dawproject").u8string();
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Json source =
+		run(client, "track.add", {{"type", "audio"}, {"name", "Source"}, {"format", "mono"}, {"inputChannel", 1}});
+	const std::string name =
+		find(run(client, "project.get").at("busses"), source.at("channel").at("input").get<ObjectId>())
+			.at("name")
+			.get<std::string>();
+	run(client, "project.save", {{"path", song}});
+
+	const std::string format = GENERATE("stereo", "mono");
+	CAPTURE(format);
+	run(client, "project.new");
+	const Json busses = run(client, "project.get").at("busses");
+	for (const Json& bus : busses)
+		if (bus.at("direction") == "input")
+			run(client, "bus.remove", {{"bus", bus.at("id")}});
+	const Json input = run(client, "bus.add", {{"direction", "input"}, {"name", name}, {"format", format}}).at("bus");
+	run(client, "track.import", {{"path", song}});
+	const Json channel = channelOf(run(client, "project.get"), "Source");
+	CHECK(channel.at("input") == input.at("id"));
+	CHECK(channel.at("inputChannel") == (format == "stereo" ? Json(1) : Json(nullptr)));
+}
+
 TEST_CASE("track.import keeps the time of linear positions from a file at another sample rate", "[integration]")
 {
 	const test::TempDir dir;

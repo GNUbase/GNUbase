@@ -373,7 +373,8 @@ row per missing port with its direction, its name and the busses and cue mixes t
 visible ports of that direction. OK sends `bus.remapPorts` with the ports chosen, one undo step per direction; those
 left at Keep as Missing keep their names, and Cancel keeps all of them. It opens once per project and device, not after
 bus edits. It doesn't open while the device has no port to offer or a fallback stands in for a lost or failed device,
-whose ports may come back; over the start screen it waits until that is closed with the open project kept.
+whose ports may come back; it opens once that device is back or the user keeps the fallback as the device. Over the
+start screen it waits until that is left with the open project kept, also by cancelling what was chosen there.
 
 ## Not yet
 
@@ -449,12 +450,14 @@ release and belong to milestone M19.
   and the section unavailable on MIDI tracks.
 - `tests/missingports_ui_tests.cpp`: a project with a studio's port names opens Missing Ports, re-routing plays on the
   chosen output with an undo step per direction, Cancel keeps the names and only another project or device asks again,
-  no dialog for ports the device has or busses without names, none under the start screen or while the device is lost,
-  and its text from the string table.
+  no dialog for ports the device has or busses without names, none under the start screen, while the device is lost or
+  while a fallback plays, also one the UI hears of only after it asked, but once the start screen's choice is cancelled
+  or fails or the fallback is kept, and its text from the string table.
 - One channel of an input bus: `tests/monitoring_tests.cpp` (heard through the graph and directly, undone, saved,
-  refused where it doesn't apply, bus presets and removal, `track.add` and Q-Link), `tests/recording_tests.cpp` (the
-  file, from the device's port and after the bus's sections) and the lists in `tests/inspector_tests.cpp`,
-  `tests/mixerwindow_tests.cpp` and `tests/addtrack_tests.cpp`.
+  refused where it doesn't apply, bus presets and removal, `track.add` and Q-Link), `tests/trackpresets_tests.cpp`
+  (`track.import` onto a stereo and a mono bus), `tests/recording_tests.cpp` (the file, from the device's port and after
+  the bus's sections) and the lists in `tests/inspector_tests.cpp`, `tests/mixerwindow_tests.cpp` and
+  `tests/addtrack_tests.cpp`.
 - `tests/audioconnections_ui_tests.cpp`: opening with F4 and the Studio menu without changing the busses; adding and
   renaming an output bus, Main Mix, removing a bus, undo and reopening; editing speaker ports, resolving automatic
   ports, keeping hidden and missing assignments, following renamed ports and showing child ports as inherited; saving,
