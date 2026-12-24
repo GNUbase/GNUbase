@@ -398,7 +398,7 @@ namespace gnubase::ui
 			rml += std::string(R"(<menuitem class="instrument-sort-)") + sort + R"(")" +
 				(m_sort == sort ? " checked" : "") + (isDefault ? "" : " disabled") + ">" +
 				localizedText(m_strings, label) + "</menuitem>";
-		m_selectorMenu->SetInnerRML(rml + "</menu></menuitem>");
+		fillSearchMenu(*m_selectorMenu.get(), rml + "</menu></menuitem>");
 	}
 
 	void InstrumentRack::request()

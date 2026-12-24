@@ -1247,6 +1247,24 @@ namespace gnubase::ui
 		return opened != nullptr;
 	}
 
+	void fillSearchMenu(Rml::Element& menu, const std::string& rml)
+	{
+		Rml::Element* search = menu.GetFirstChild();
+		if (search == nullptr || search->GetTagName() != "input" || !menu.IsClassSet("open"))
+		{
+			menu.SetInnerRML(rml);
+			return;
+		}
+		const Rml::ElementPtr holder = menu.GetOwnerDocument()->CreateElement("div");
+		holder->SetInnerRML(rml);
+		holder->RemoveChild(holder->GetFirstChild()); // the RML's own search field
+		while (menu.GetNumChildren() > 1)
+			menu.RemoveChild(menu.GetLastChild());
+		while (holder->GetNumChildren() > 0)
+			menu.AppendChild(holder->RemoveChild(holder->GetFirstChild()));
+		search->DispatchEvent(Rml::EventId::Change, {});
+	}
+
 	bool closeDialog(Rml::ElementDocument& document, const std::string& result)
 	{
 		auto* dialog = dynamic_cast<Dialog*>(document.QuerySelector("dialog"));

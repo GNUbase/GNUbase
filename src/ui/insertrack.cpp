@@ -1023,7 +1023,7 @@ namespace gnubase::ui
 			}
 			rml += item(effect, "");
 		}
-		m_effectMenu->SetInnerRML(rml);
+		fillSearchMenu(*m_effectMenu.get(), rml);
 	}
 
 	void InsertRack::effectMenuClick(Rml::Event& event)
