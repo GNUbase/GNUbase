@@ -451,10 +451,10 @@ namespace gnubase::ui
 		std::string kind = drum ? "drumEditor" : "keyEditor";
 		if (m_name.rfind("inPlace:", 0) == 0)
 			kind = "inPlace";
-		const auto section = [](const char* id, const char* label, const std::string& content)
+		const auto section = [](const char* id, const char* label, const std::string& content, bool hidden = false)
 		{
-			return std::string(R"(<div class="toolbar-section" section=")") + id + R"(" label=")" + label + R"(">)" +
-				content + "</div>";
+			return std::string(R"(<div class="toolbar-section" section=")") + id + R"(" label=")" + label +
+				(hidden ? R"(" default="hidden">)" : R"(">)") + content + "</div>";
 		};
 		std::string inputs; // Step Input and MIDI Input with their options, then Auto Select and Acoustic Feedback
 		for (const Input& each : g_inputs)
@@ -539,7 +539,8 @@ namespace gnubase::ui
 								m_menuSuffix +
 								R"(" title="Solo Editor Mode"><svg class="icon" src="../icons/general-arrow-down.svg"/>)"
 								R"(</button>)") +
-						section("trackLoop", "Independent Track Loop", trackLoopControls())) +
+						// Hidden at first (p. 1142): the toolbar's context menu shows it.
+						section("trackLoop", "Independent Track Loop", trackLoopControls(), true)) +
 			section("lengthQuantize", "Length Quantize",
 				R"(<button id="key-length-quantize" menu="key-length-menu)" + m_menuSuffix +
 					R"(" title="Length Quantize"/>)") +

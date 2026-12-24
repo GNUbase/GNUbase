@@ -107,6 +107,9 @@ the edits of several parts go in one `history.transaction`.
                                       Solo Editor (p. 1191, [midi-editors.md](midi-editors.md)) and its menu
                                       #key-solo-menu (menuitem[solo-mode=allParts|editingMode]) (not in the in-place
                                       editor); .checked while on
+    button.key-input[setting=trackLoop], textdisplay.track-loop-time[loop-field]
+                                      Independent Track Loop, Loop Start Time and Loop End Time (p. 1193,
+                                      [midi-editors.md](midi-editors.md)), a section hidden until it is added
     #key-length-quantize              Length Quantize, menu #key-length-menu (Quantize Link, 1/1 to 1/64, triplets)
     valuefield#key-insert-velocity    Insert Velocity, 1-127
     button.key-input[setting=showExpression|expressionDoubleClick]

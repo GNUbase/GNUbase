@@ -641,11 +641,11 @@ namespace gnubase::engine
 		std::vector<TrackLoop> trackLoops(const Views& views, const ProjectModel& model)
 		{
 			std::vector<TrackLoop> loops;
-			const auto loopsParts = [](const EditorView& view)
+			const auto looping = [](const EditorView& view)
 			{ return view.open && view.trackLoop && view.content != "pattern" && !showsAudio(view); };
 			for (const auto& [name, stored] : views)
-				if (loopsParts(stored))
-					if (const EditorView view = current(views, model, name); loopsParts(view))
+				if (looping(stored))
+					if (const EditorView view = current(views, model, name); looping(view))
 						loops.push_back({view.parts, view.trackLoopStart, view.trackLoopEnd});
 			return loops;
 		}

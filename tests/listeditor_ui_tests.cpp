@@ -2830,9 +2830,11 @@ TEST_CASE("Independent Track Loop from the list editor's toolbar and ruler, and 
 	f.app.call("history.undo");
 	CHECK(f.notes() == 2);
 
-	// The key editor has the button and the fields too, and turning the loop off empties the status line.
+	// The key editor has the button and the fields too, in a section the user adds (p. 1142), and turning the loop off
+	// empties the status line.
 	f.app.call("editor.set", {{"editor", "window"}, {"content", "key"}});
 	const std::string button = ".key-editor-toolbar [setting=trackLoop]";
+	f.app.appUi().docking().setSectionHidden("editorWindow", "keyEditorToolbar", "trackLoop", false);
 	REQUIRE(f.app.waitUntil([&] { return f.has(button, "checked"); }));
 	CHECK(f.elements(".key-editor-toolbar [loop-field=trackLoopStart]").size() == 1);
 	f.click(of(button));

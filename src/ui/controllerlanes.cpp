@@ -66,9 +66,8 @@ namespace gnubase::ui
 			return type == "velocity" || type == "offVelocity" || type == "probability" || type == "velocityVariance";
 		}
 
-		// Whether a lane of the type shows events that have no value, only what they are, as blocks of the lane's
-		// height
-		// (#737): SysEx messages and dynamics symbols.
+		// Whether a lane of the type shows events that have no value, only what they are, as blocks as high as the
+		// lane (#737): SysEx messages and dynamics symbols.
 		bool isSymbolLane(const std::string& type)
 		{
 			return type == "sysEx" || type == "dynamics";
