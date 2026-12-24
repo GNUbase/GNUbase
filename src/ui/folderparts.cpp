@@ -119,6 +119,8 @@ namespace gnubase::ui
 			m_drag = edge < 0 ? Drag::ResizeStart : Drag::ResizeEnd;
 		if (!selected && !m_clickToggles)
 			select(pressedEvents());
+		else if (selected && !add)
+			++m_selectionsMade;
 		return true;
 	}
 

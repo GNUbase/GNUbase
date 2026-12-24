@@ -881,13 +881,18 @@ namespace gnubase::app
 							m_arrangerLane->deselect();
 						if (m_signatureLane)
 							m_signatureLane->row().setSelection({});
-						// Track Selection Follows Event Selection (reference manual p. 1596).
-						if (m_trackSelectionFollowsEvents && m_trackList)
-							if (const std::vector<uint64_t> tracks = m_eventDisplay->tracksOfSelection();
-								!tracks.empty())
-								m_trackList->select(tracks);
 					}
 				}
+				// Track Selection Follows Event Selection (reference manual p. 1596): events just made wait for the
+				// project that has them, unless tracks are selected meanwhile (onSelected).
+				if (m_eventDisplay && m_eventDisplay->selectionsMade() != m_eventSelectionsMade)
+				{
+					m_eventSelectionsMade = m_eventDisplay->selectionsMade();
+					m_followEvents = m_trackSelectionFollowsEvents;
+				}
+				if (m_followEvents && m_eventDisplay && m_trackList)
+					if (const std::vector<uint64_t> tracks = m_eventDisplay->tracksOfSelection(); !tracks.empty())
+						m_trackList->select(tracks);
 				// So do automation points (#2011). Whatever selects markers or time signature events deselects the
 				// points (onSelect, Sync Selection), so points selected beside them were selected later.
 				if (m_eventDisplay && m_markerLines && !m_eventDisplay->selectedPoints().empty())
@@ -3261,6 +3266,13 @@ namespace gnubase::app
 			});
 		if (m_trackList)
 		{
+			m_trackList->onSelected(
+				[this]
+				{
+					m_syncedTracks.reset();
+					m_followEvents = false;
+					m_eventSelectionsMade = m_eventDisplay->selectionsMade();
+				});
 			m_trackList->onArrangerEditor([this] { m_shell.post([this] { openArranger(); }); });
 			m_trackList->onEditInstrument(
 				[this](uint64_t channel) { m_shell.post([this, channel] { openInstrumentPanel(channel); }); });
@@ -3720,6 +3732,8 @@ namespace gnubase::app
 		if (m_syncedTracks == tracks)
 			return;
 		m_syncedTracks = tracks;
+		if (tracks.empty() && !m_trackList->selectedRows().empty())
+			return; // only a bus's row
 		if (ui::Mixer* lower = lowerZoneMixer(); lower != nullptr && lower != except)
 			lower->selectTracks(tracks);
 		for (const MixerWindow& window : m_mixers)

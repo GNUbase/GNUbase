@@ -345,9 +345,12 @@ namespace gnubase::ui
 		// splits there, and a double click on an empty MIDI or instrument lane adds a one-bar part, or one between
 		// the locators when the click is between them; one below the tracks adds a MIDI track (see onAddTrack).
 		const std::vector<uint64_t>& selection() const { return m_selection; }
-		// The tracks of the selected events and parts.
+		// The tracks of the selected events and parts; none until the display's project has them all, as events just
+		// made are selected before it is read.
 		std::vector<uint64_t> tracksOfSelection() const;
 		void select(std::vector<uint64_t> events);
+		// Goes up whenever events are selected, also the same ones again, as by a click on a selected event.
+		uint64_t selectionsMade() const { return m_selectionsMade; }
 		// The project's audio events that play one of the clips, also those inside audio parts, by where they start:
 		// objects of project(), valid until its next update. Not those that inactive track versions hold.
 		std::vector<const engine::Json*> eventsPlaying(const std::vector<uint64_t>& clips) const;
@@ -1626,6 +1629,7 @@ namespace gnubase::ui
 		bool m_copied = false;                      // whether the range clipboard has something to paste (canRun)
 		std::vector<std::function<void()>> m_viewListeners;
 		std::vector<std::function<void()>> m_selectionListeners; // onSelectionShown
+		uint64_t m_selectionsMade = 0;
 		std::vector<Subscription> m_subscriptions;
 		std::optional<Subscription> m_position; // while playing
 	};

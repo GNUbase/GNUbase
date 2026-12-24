@@ -269,7 +269,9 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
     is, so that the inspector and the channel settings window stay with it. Tracks that MCP, Lua or another client adds, and those undo and redo bring back,
     leave the selection alone.
   - Events (p. 1596): while the user setting `ui.trackSelectionFollowsEvents` (Track Selection Follows Event Selection,
-    off by default) is on, selecting events or parts in the project window selects their tracks. The event selection
+    off by default) is on, selecting events or parts in the project window selects their tracks, also a click on one
+    that is already selected. Events just made (a double click, a copy, Paste) are selected before the project read that
+    has them: the tracks follow with that read, unless tracks are selected meanwhile. The event selection
     never follows from this, and deselecting the events keeps the tracks.
 - **Renaming** (p. 214): a double click on a name, or `track.rename` (Alt+F2) for the first selected track, shows a
   text field with the name selected; Enter or leaving it sends `track.set` `name`, Escape keeps the name.

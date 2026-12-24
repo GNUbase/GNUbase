@@ -173,7 +173,14 @@ TEST_CASE("the track selection and the channel selection of the mixers follow ea
 	project.select({marker.track});
 	CHECK(lower() == Ids{a.channel, c.channel});
 
-	// From each mixer, to the other one too, without reading the project again.
+	// From each mixer, to the other one too, without reading the project again. Activate Version lists the versions of
+	// the track selected then.
+	app.call("trackVersion.add", {{"tracks", {b.track}}});
+	const auto versions = [&] { return project.elements("#track-versions-list menuitem[version]").size(); };
+	project.click(row(b.track));
+	REQUIRE(app.waitUntil([&] { return versions() == 2; }));
+	project.click(row(a.track));
+	REQUIRE(versions() == 1);
 	project.settle();
 	size_t reads = 0;
 	const ui::Subscription counted =
@@ -181,6 +188,7 @@ TEST_CASE("the track selection and the channel selection of the mixers follow ea
 	project.click(name(b.channel), window);
 	CHECK(project.selection() == Ids{b.track});
 	CHECK(lower() == Ids{b.channel});
+	CHECK(versions() == 2);
 	REQUIRE(app.waitUntil([&] { return project.inspected() == "B"; }));
 	project.click(name(c.channel), window, {"shift"});
 	CHECK(project.selection() == Ids{b.track, c.track});
@@ -197,6 +205,27 @@ TEST_CASE("the track selection and the channel selection of the mixers follow ea
 	CHECK(upper() == Ids{output});
 	CHECK(project.selection() == Ids{a.track});
 	CHECK(lower() == Ids{a.channel});
+	// A click on the selected track, or on its strip in the other mixer, brings the mixers back to it.
+	project.click(row(a.track));
+	CHECK(project.selection() == Ids{a.track});
+	CHECK(upper() == Ids{a.channel});
+	CHECK(lower() == Ids{a.channel});
+	project.click("#lower-zone " + name(output));
+	REQUIRE(lower() == Ids{output});
+	project.click(name(a.channel), window);
+	CHECK(lower() == Ids{a.channel});
+	// A bus's row in the track list, alone, leaves the mixers as they are, also when the row goes.
+	app.call("bus.set", {{"bus", output}, {"writeAutomation", true}});
+	project.rows(5);
+	project.click(row(output));
+	REQUIRE(project.list.selectedRows() == Ids{output});
+	CHECK(upper() == Ids{a.channel});
+	CHECK(lower() == Ids{a.channel});
+	app.call("bus.set", {{"bus", output}, {"writeAutomation", false}});
+	project.rows(4);
+	CHECK(upper() == Ids{a.channel});
+	CHECK(lower() == Ids{a.channel});
+	project.click(name(output), window);
 	project.click(name(b.channel), window, {"ctrl"});
 	CHECK(upper() == Ids{b.channel, output});
 	CHECK(project.selection() == Ids{b.track});
@@ -264,7 +293,7 @@ TEST_CASE("selecting a track brings its strip into view with Scroll to Selected 
 	project.select({tracks.back().track});
 	CHECK(inView(tracks.back().channel));
 
-	// A double click in the empty area adds a track and selects it; the mixer has its channel only with a later read.
+	// The add track dialog adds a track and selects it; the mixer has its channel only with a later read.
 	app.keys().run("project.addTrack", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&] { return !project.elements("#add-track-confirm").empty(); }));
 	project.click("#add-track-confirm");
@@ -294,8 +323,12 @@ TEST_CASE("tracks that the user adds are selected and scrolled into view, others
 	};
 	// Tracks that another client adds leave the selection alone.
 	project.list.select({tracks[0].track});
+	const Added other = project.add("audio", "Other");
+	project.rows(21);
 	project.settle();
 	CHECK(project.selection() == Ids{tracks[0].track});
+	app.call("track.remove", {{"track", other.track}});
+	project.rows(20);
 	project.select({tracks.back().track});
 	project.display.scrollVertically(0.0);
 	REQUIRE(!project.inView(tracks.back().track));
@@ -340,7 +373,10 @@ TEST_CASE("tracks that the user adds are selected and scrolled into view, others
 	app.ui().click(std::nullopt, {"", 0, below()}, ui::MouseButton::Left, 2, {});
 	project.rows(5);
 	REQUIRE(app.waitUntil([&] { return project.selection() == newest(1); }));
-	CHECK(app.call("project.get").at("tracks").back().at("type") == "midi");
+	const Json midi = app.call("project.get").at("tracks").back();
+	CHECK(midi.at("type") == "midi");
+	REQUIRE(app.waitUntil([&] { return project.inspected() == midi.at("name"); }));
+	CHECK(project.inView(midi.at("id").get<uint64_t>()));
 
 	// Files dropped below the tracks: each audio file's new track.
 	std::vector<std::filesystem::path> files;
@@ -352,7 +388,11 @@ TEST_CASE("tracks that the user adds are selected and scrolled into view, others
 	app.call("settings.set", {{"key", "editing.onImportAudio"}, {"value", "useSettings"}});
 	app.ui().drop(std::nullopt, {"", 0, below()}, files);
 	project.rows(7);
-	REQUIRE(app.waitUntil([&] { return project.selection() == newest(2); }));
+	const Ids dropped = newest(2);
+	REQUIRE(app.waitUntil([&] { return project.selection() == dropped; }));
+	REQUIRE(app.waitUntil([&] { return project.inspected() == "one"; }));
+	CHECK(project.inView(dropped[0]));
+	CHECK(project.inView(dropped[1]));
 
 	// A track inside a folded folder opens the folder.
 	const Added folder = project.add("folder", "Folder");
@@ -373,6 +413,7 @@ TEST_CASE("the track selection follows the selected events while the setting is 
 	auto& app = project.app;
 	const Added a = project.add("midi", "A");
 	const Added b = project.add("midi", "B");
+	const Added c = project.add("midi", "C");
 	const auto part = [&](const Added& track)
 	{
 		return app
@@ -383,18 +424,18 @@ TEST_CASE("the track selection follows the selected events while the setting is 
 	};
 	const uint64_t first = part(a);
 	const uint64_t second = part(b);
-	project.rows(2);
+	project.rows(3);
 	REQUIRE(app.waitUntil([&] { return project.display.project().at("midiParts").size() == 2; }));
 	app.shell().step(std::chrono::milliseconds(0));
 	const Json lanes = project.elements("event-lanes.events").at(0).at("box");
 	// Clicks the part on the track's lane, near its start.
-	const auto clickPart = [&](int lane, const std::vector<std::string>& modifiers)
+	const auto clickPart = [&](int lane, const std::vector<std::string>& modifiers, int count = 1)
 	{
 		app.ui().click(std::nullopt,
 			{"", 0,
 				ui::Point{lanes.at("x").get<int>() + 12,
 					lanes.at("y").get<int>() + static_cast<int>(ui::g_trackHeight * (lane + 0.5))}},
-			ui::MouseButton::Left, 1, modifiers);
+			ui::MouseButton::Left, count, modifiers);
 		app.shell().step(std::chrono::milliseconds(0));
 	};
 	// Off by default.
@@ -419,4 +460,34 @@ TEST_CASE("the track selection follows the selected events while the setting is 
 	project.display.select({});
 	app.shell().step(std::chrono::milliseconds(0));
 	CHECK(project.selection() == Ids{a.track, b.track});
+
+	// A part that a double click adds is selected before the display's project has it.
+	project.select({a.track});
+	clickPart(2, {}, 2);
+	REQUIRE(app.waitUntil([&] { return project.selection() == Ids{c.track}; }));
+	REQUIRE(app.waitUntil([&] { return project.inspected() == "C"; }));
+	project.settle();
+	const Ids added = project.display.selection();
+	REQUIRE(added.size() == 1);
+	// A click on an event that is already selected selects its track again.
+	project.select({a.track});
+	CHECK(project.selection() == Ids{a.track});
+	clickPart(2, {});
+	CHECK(project.display.selection() == added);
+	CHECK(project.selection() == Ids{c.track});
+
+	// The follow waits for the project that has the part; tracks selected meanwhile win.
+	const auto shown = [&](size_t parts)
+	{
+		REQUIRE(app.waitUntil([&] { return project.display.project().at("midiParts").size() == parts; }));
+		project.settle();
+	};
+	project.display.select({part(b)});
+	shown(4);
+	CHECK(project.selection() == Ids{b.track});
+	project.display.select({part(c)});
+	app.shell().step(std::chrono::milliseconds(0));
+	project.list.select({a.track});
+	shown(5);
+	CHECK(project.selection() == Ids{a.track});
 }

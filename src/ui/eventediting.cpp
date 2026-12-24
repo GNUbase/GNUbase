@@ -413,6 +413,7 @@ namespace gnubase::ui
 
 	void EventDisplay::select(std::vector<uint64_t> events)
 	{
+		++m_selectionsMade;
 		events = withEditGroups(std::move(events));
 		std::sort(events.begin(), events.end());
 		events.erase(std::unique(events.begin(), events.end()), events.end());
@@ -1147,12 +1148,20 @@ namespace gnubase::ui
 
 	std::vector<uint64_t> EventDisplay::tracksOfSelection() const
 	{
+		if (m_selection.empty())
+			return {};
 		std::set<uint64_t> tracks;
+		size_t found = 0;
 		if (m_project.is_object())
 			for (const char* kind : {"audioEvents", "audioParts", "midiParts"})
 				for (const Json& item : m_project.at(kind))
 					if (std::binary_search(m_selection.begin(), m_selection.end(), item.at("id").get<uint64_t>()))
+					{
 						tracks.insert(item.at("track").get<uint64_t>());
+						++found;
+					}
+		if (found != m_selection.size())
+			return {};
 		return {tracks.begin(), tracks.end()};
 	}
 
@@ -1385,6 +1394,8 @@ namespace gnubase::ui
 		const std::vector<uint64_t> events = shown != nullptr ? std::vector<uint64_t>{shown->id} : part->events;
 		if (!std::includes(m_selection.begin(), m_selection.end(), events.begin(), events.end()))
 			select(events);
+		else
+			++m_selectionsMade;
 	}
 
 	// The tool modifiers for a press on an event (Set Cursor Position, Split Event, Copy, Shared Copy, and Disable
@@ -1441,6 +1452,8 @@ namespace gnubase::ui
 		}
 		m_dragEvent = shown->id;
 		const bool selected = std::binary_search(m_selection.begin(), m_selection.end(), shown->id);
+		if (selected && !add)
+			++m_selectionsMade;
 		if (repeatHandleAt(*shown, x, y, m_pressed))
 		{
 			if (!selected)

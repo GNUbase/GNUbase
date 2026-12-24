@@ -186,9 +186,10 @@ cursor (`automation.values`, [automation.md](automation.md), #2874) in place of 
   channels in the lower zone's mixer or a mixer window selects their tracks in the project window and their channels in
   the other mixers, and selecting tracks selects their channels in all of them. `MixerActions::selected` reports what the
   user selected, `Mixer::selectTracks` takes the track selection without reporting it, and `AppUi::syncMixers` hands it
-  on once a step when it changed, so nothing goes round in circles and no project is read. Tracks and channels that the
+  on once a step after tracks were selected, also the same ones again (a mixer may show a bus instead), so nothing goes
+  round in circles and no project is read. Tracks and channels that the
   other side hides or doesn't have (a bus, a track without a channel) are skipped there; when nothing is left, the
-  selection there stays, so selecting only a bus keeps the track selection. With Scroll to Selected Channel on, the
+  selection there stays, so selecting only a bus, in a mixer or by its row in the track list, keeps the other side's. With Scroll to Selected Channel on, the
   first selected track's strip scrolls into view. A mixer that opens starts with the track selection.
 - **Renaming.** A double click on a strip's name, or on the channel settings window's, edits it in place (a
   `<textdisplay>`, [widgets.md](widgets.md)): Return or leaving the field sends `track.set` `name`, or `bus.set` for a

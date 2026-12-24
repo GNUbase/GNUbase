@@ -374,8 +374,8 @@ namespace gnubase::app
 		// selection (p. 1153).
 		void followSelection();
 		// Sync Selection in Project Window and Mixer (reference manual p. 1600): selects the channels of the selected
-		// tracks in the lower zone's mixer and the mixer windows when the track selection changed, but not in except,
-		// which the change came from; and in a mixer that just opened.
+		// tracks in the lower zone's mixer and the mixer windows when tracks were selected, but not in except, which
+		// the change came from; and in a mixer that just opened. Only a bus's row selected leaves them as they are.
 		void syncMixers(const ui::Mixer* except = nullptr);
 		void syncNewMixer(ui::Mixer& mixer);
 		// Opens the lower zone's editor with the project window's selected parts, if the engine says it is closed and
@@ -607,7 +607,9 @@ namespace gnubase::app
 		std::unique_ptr<ui::TempoEditor> m_tempoEditor;
 		ui::WindowId m_tempoWindow = 0;
 		ui::WindowId m_arrangerWindow = 0;
-		std::vector<uint64_t> m_eventSelection;         // the display's, as the last step saw it
+		std::vector<uint64_t> m_eventSelection; // the display's, as the last step saw it
+		uint64_t m_eventSelectionsMade = 0;     // as well
+		bool m_followEvents = false; // the selected events' tracks are to be selected, once the project has them
 		std::optional<ui::RangeSelection> m_eventRange; // as well
 		ui::Winding m_winding{m_binding};               // Rewind and Forward held, which the transport controls end
 		ui::WindowId m_maxRecordTimeWindow = 0;
@@ -734,7 +736,8 @@ namespace gnubase::app
 		bool m_syncSelection = true;                      // the user setting ui.syncSelection
 		bool m_trackSelectionFollowsEvents = false;       // ui.trackSelectionFollowsEvents
 		std::vector<ui::Subscription> m_selectionSettingsChanged; // settings.changed of the two
-		// The track selection the mixers took last; nothing before the first and after the setting changed.
+		// The track selection the mixers took last; nothing before the first, after the setting changed and after
+		// tracks were selected, also the same ones again: a mixer may show a bus instead.
 		std::optional<std::vector<uint64_t>> m_syncedTracks;
 		struct EditorWindow
 		{

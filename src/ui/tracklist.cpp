@@ -996,7 +996,6 @@ namespace gnubase::ui
 					if (version.at("id") == id)
 						same.push_back(track.at("id").get<uint64_t>());
 			select(same);
-			showVersions();
 		};
 		m_versionMenu = m_document->GetElementById("track-versions-list");
 		if (m_versionMenu != nullptr)
@@ -1432,6 +1431,9 @@ namespace gnubase::ui
 		m_view->SetAttribute("value", value);
 		if (Rml::Context* context = m_view->GetContext())
 			context->RequestNextUpdate(0);
+		showVersions();
+		if (m_onSelected)
+			m_onSelected();
 	}
 
 	void TrackList::selectAdded(const std::vector<uint64_t>& tracks)
@@ -3086,6 +3088,8 @@ namespace gnubase::ui
 				if (const std::vector<uint64_t> tracks = selectedRows(); !tracks.empty())
 					reveal(tracks.front());
 				showVersions();
+				if (m_onSelected)
+					m_onSelected();
 			}
 			break;
 		default:

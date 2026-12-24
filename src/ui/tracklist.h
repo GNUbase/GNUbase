@@ -64,6 +64,8 @@ namespace gnubase::ui
 		// as tracks'; everything else works on tracks only.
 		std::vector<uint64_t> selectedRows() const;
 		void select(const std::vector<uint64_t>& tracks);
+		// Runs listener whenever tracks are selected, by select or by the user in the list, also the same ones again.
+		void onSelected(std::function<void()> listener) { m_onSelected = std::move(listener); }
 		// Selects tracks that the user just added in this window and scrolls them into view, opening the folders they
 		// are in, once the display's project has them; another selection before that drops them.
 		void selectAdded(const std::vector<uint64_t>& tracks);
@@ -436,6 +438,7 @@ namespace gnubase::ui
 		SoloHold m_soloHold;
 
 		std::map<std::string, std::function<void()>> m_actions;
+		std::function<void()> m_onSelected;
 		std::function<void(uint64_t, bool)> m_onMarker;
 		std::function<void()> m_onArrangerEditor;
 		std::function<void(uint64_t)> m_onEditInstrument;
