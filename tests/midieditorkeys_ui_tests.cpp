@@ -10,9 +10,11 @@
 #include "ui/keycommands.h"
 #include "ui/keyeditor.h"
 #include "ui/midieditor.h"
+#include "ui/rmlui.h"
 #include "uiapp.h"
 
 #include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
@@ -144,10 +146,26 @@ namespace
 			REQUIRE(zone()->GetAttribute<Rml::String>("focuszone", "") == (list ? "listEditor" : "keyEditor"));
 		}
 
+		// Lets RmlUi's double click time pass, so that the next press is a click of its own however fast the test runs:
+		// a double click in the key editor's grid would insert a note.
+		static void endClick()
+		{
+			auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
+			REQUIRE(clock != nullptr);
+			clock->advance(1.0);
+		}
+
 		void click(const ui::Target& target, const std::vector<std::string>& modifiers = {})
 		{
+			endClick();
 			app.ui().click(window, target, ui::MouseButton::Left, 1, modifiers);
 			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		void drag(const ui::Target& from, const ui::Target& to, const std::vector<std::string>& modifiers = {})
+		{
+			endClick();
+			app.ui().drag(window, from, to, modifiers);
 		}
 
 		void key(const std::string& keys)
@@ -563,7 +581,7 @@ TEST_CASE("copies of a quantized controller event and of a step keep the event a
 						  std::lround(shown.at("x").get<double>() + (shown.at("width").get<double>() / 2.0) + right)),
 				static_cast<int>(std::lround(shown.at("y").get<double>() + (shown.at("height").get<double>() / 2.0)))}};
 	};
-	f.app.ui().drag(f.window, at(0.0), at(quarter), {"alt"});
+	f.drag(at(0.0), at(quarter), {"alt"});
 	copied();
 }
 
@@ -692,7 +710,7 @@ TEST_CASE("with Snap off, by J or the editor's button, notes are drawn, moved an
 	};
 	const auto drag = [&](const ui::Target& from, const ui::Target& to, const std::vector<std::string>& modifiers = {})
 	{
-		f.app.ui().drag(f.window, from, to, modifiers);
+		f.drag(from, to, modifiers);
 		f.settle();
 	};
 	const auto positionOf = [&f](uint64_t id)
@@ -754,7 +772,7 @@ TEST_CASE("an in-place editor's notes snap to the quantize grid while the projec
 		const double x = shown.at("x").get<double>() + (width / 2.0);
 		const int y =
 			static_cast<int>(std::lround(shown.at("y").get<double>() + (shown.at("height").get<double>() / 2.0)));
-		f.app.ui().drag(f.window, {"", 0, ui::Point{static_cast<int>(std::lround(x)), y}},
+		f.drag({"", 0, ui::Point{static_cast<int>(std::lround(x)), y}},
 			{"", 0, ui::Point{static_cast<int>(std::lround(x + (0.4 * width))), y}});
 		f.settle();
 	};
