@@ -10,9 +10,9 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
 
 - **`mixdown.export`** renders a range of the project, in project samples (by default from the left to the right
   locator), and writes a file per bus or channel in `channels`: output busses, and audio, instrument, rack instrument,
-  group and effect channels and folder tracks' group channels after their fader and panner, so a mono track panned into a stereo output gives a stereo file (the
-  reference's "Inserts and Strip", p. 1484). By default it exports the main mix. A MIDI channel has no audio and is
-  refused, as are channels named twice.
+  group and effect channels and folder tracks' group channels after their fader and panner, so a mono track panned into
+  a stereo output gives a stereo file (the reference's "Inserts and Strip", p. 1484). By default it exports the main mix.
+  A MIDI channel has no audio and is refused, as are channels named twice.
 - **Background rendering.** `mixdown.export` returns a cancellable job immediately, using the existing jobs machinery
   ([backup.md](backup.md)). It copies the starting render snapshot, render settings, locator range and target names on
   the command thread. An export of several ranges or with the complete signal path makes what each of its renders plays,
@@ -351,8 +351,8 @@ and export include this file. Unreadable preset entries are reported in `problem
   populating its choices cannot call it before Dither exists.
 - **Export Queue** (pp. 1490–1494) expands a section below the settings. Add to Queue validates and saves the displayed
   settings and explicit range through `mixdown.queueAdd`. The list shows numbered jobs; Expand All shows their path,
-  file format, rate, bit depth, channel mode, channel count, saved range in the project's time format and render point, and Collapse All hides
-  these details. Selecting a job restores its settings, converting its range to the current project's sample rate.
+  file format, rate, bit depth, channel mode, channel count, saved range in the project's time format and render point,
+  and Collapse All hides these details. Selecting a job restores its settings, converting its range to the current project's sample rate.
   Settings not yet editable here, including render point, tail, conflict policy and Broadcast Wave metadata, survive
   Update Job. Missing channels remain checked and identified so an update cannot silently discard them. Edits highlight
   Update Job, which changes only the selected definition. Remove Job and Remove All use the corresponding queue

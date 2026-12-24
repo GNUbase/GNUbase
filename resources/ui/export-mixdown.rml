@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The Export Audio Mixdown dialog (#115, docs/features/mixdown.md, reference manual pp. 1479-1485): app::AppUi opens
      it with File > Export > Audio Mixdown (the UI command file.exportMixdown). Its Lua lists the output busses and the
-     audio, instrument, group, folder group and effect channels, the main mix checked, and on Export sends mixdown.export for the
-     checked ones over the displayed range, initially the locators', with the chosen file settings. The
+     audio, instrument, rack instrument, group, folder group and effect channels, the main mix checked, and on Export
+     sends mixdown.export for the checked ones over the displayed range, initially the locators', with the chosen file
+     settings, initially those of the project's last export. The
      queue section saves and restores export definitions through the queue API (reference manual pp. 1490-1494).
      The naming scheme panel builds mixdown.export's namingScheme (reference manual pp. 1486-1488) with its preview
      from mixdown.namingPreview. The background job shows progress with Cancel while editing remains available. -->

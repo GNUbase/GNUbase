@@ -271,16 +271,14 @@ namespace gnubase::engine
 				"The settings that mixdown.setLastExport kept with the project, which the Export Audio Mixdown dialog "
 				"opens with: settings, as mixdown.export's parameters without a range (start and end, cycleMarkers or "
 				"arrangerChains), or null if there are none. Channels, marker tracks and a pool folder that the "
-				"project "
-				"no longer has are left out, so channels can be empty.",
+				"project no longer has are left out, so channels can be empty.",
 				CommandInfo{}.parameters, object({{"settings", reportedSchema}}, {"settings"}), true},
 			[&model](CommandContext&) { return Json{{"settings", lastExportJson(model.project())}}; });
 		engine.registerCommand(
 			{"mixdown.setLastExport", 1,
 				"Keeps settings with the project as those of its last export, for mixdown.lastExport. The export "
-				"dialog "
-				"does so for every export it starts; mixdown.export itself doesn't. settings uses mixdown.export's "
-				"parameters with explicit channels; a range in them is left out, and defaults are captured now, "
+				"dialog does so for every export it starts; mixdown.export itself doesn't. settings uses "
+				"mixdown.export's parameters with explicit channels; a range in them is left out, and defaults are captured now, "
 				"including the output sample rate. Marks the project modified if they changed, without an undo step. "
 				"Not allowed in history.transaction.",
 				object({{"settings", settingsSchema()}}, {"settings"}), object(Json::object(), Json::array()), false},
