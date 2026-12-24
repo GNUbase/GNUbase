@@ -3766,14 +3766,14 @@ TEST_CASE("a CLAP plugin gets every common expression in CLAP's range, for the n
 		const std::scoped_lock lock(recorder::g_record.mutex);
 		const std::vector<recorder::Recorded>& in = recorder::g_record.events;
 		REQUIRE(in.size() == 3);
-		const auto match = [&in](size_t index)
+		const auto match = [](const recorder::Recorded& received)
 		{
-			const clap_event_note_expression_t& event = in[index].event.expression;
+			const clap_event_note_expression_t& event = received.event.expression;
 			return std::array<int, 4>{event.note_id, event.port_index, event.channel, event.key};
 		};
-		CHECK(match(0) == std::array<int, 4>{-1, 0, 0, 60});
-		CHECK(match(1) == std::array<int, 4>{9, -1, -1, -1});
-		CHECK(match(2) == std::array<int, 4>{-1, -1, -1, -1});
+		CHECK(match(in[0]) == std::array<int, 4>{-1, 0, 0, 60});
+		CHECK(match(in[1]) == std::array<int, 4>{9, -1, -1, -1});
+		CHECK(match(in[2]) == std::array<int, 4>{-1, -1, -1, -1});
 	}
 	stop(*plugin);
 }

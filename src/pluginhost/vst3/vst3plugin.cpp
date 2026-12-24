@@ -2324,7 +2324,7 @@ namespace gnubase::pluginhost::vst3
 			// A range that isn't one is the whole range of normalized values.
 			double low = type.valueDesc.minimum;
 			double high = type.valueDesc.maximum;
-			if (!(low >= 0.0 && low < high && high <= 1.0))
+			if (const bool valid = low >= 0.0 && low < high && high <= 1.0; !valid)
 			{
 				low = 0.0;
 				high = 1.0;

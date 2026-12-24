@@ -285,7 +285,8 @@ TEST_CASE("an expression's value is kept in its range, and one that is no number
 		const bool volume = id == plugin::expressionId(NoteExpression::Volume);
 		const bool tuning = id == plugin::expressionId(NoteExpression::Tuning);
 		const double low = tuning ? -120.0 : 0.0;
-		const double high = tuning ? 120.0 : (volume ? 4.0 : 1.0);
+		const double gain = volume ? 4.0 : 1.0;
+		const double high = tuning ? 120.0 : gain;
 		CHECK(limited(id, -1000.0) == low);
 		CHECK(limited(id, low) == low);
 		CHECK(limited(id, 0.75) == 0.75);
