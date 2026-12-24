@@ -168,7 +168,8 @@ TEST_CASE("a process without error dialogs loads a broken file", "[.][unit][erro
 	CHECK((GetErrorMode() & SEM_FAILCRITICALERRORS) != 0); // for the threads that plugins start
 	SetErrorMode(0);                                       // as a plugin may do
 	const std::filesystem::path broken = platform::currentExecutablePath().replace_filename("broken.clap");
-	REQUIRE(std::filesystem::exists(broken));
+	if (!std::filesystem::exists(broken))
+		SKIP("only the test below runs this");
 	HMODULE library = LoadLibraryW(broken.c_str());
 	const DWORD error = GetLastError();
 	CHECK(library == nullptr);
