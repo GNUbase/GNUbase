@@ -388,6 +388,39 @@ TEST_CASE("Crossfade opens the editor only for a crossfade that plays between se
 	CHECK_FALSE(open(app, "#crossfade-editor"));
 }
 
+TEST_CASE(
+	"the fade dialog shows the selected event's fades and gives them to its group in a folded folder (#2908)", "[ui]")
+{
+	test::UiApp app({900, 700});
+	ui::EventDisplay& display = app.appUi().showProject();
+	const Events events(app);
+	const auto track =
+		app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t shown = addEvent(app, track, eventOf(app, events.first).at("clip"), 0);
+	const auto folder =
+		app.call("track.add", {{"type", "folder"}, {"tracks", {events.track}}}).at("track").at("id").get<uint64_t>();
+	app.call("event.group", {{"events", {events.first, shown}}});
+	app.call("audioEvent.setFades", {{"event", events.first}, {"fadeIn", {{"length", 4800}}}});
+	app.call("audioEvent.setFades", {{"event", shown}, {"fadeIn", {{"length", 9600}}}});
+	const std::string toggle = "#track-list listitem[value=\"" + std::to_string(folder) + "\"] .tree-toggle";
+	REQUIRE(app.waitUntil([&] { return open(app, toggle); }));
+	click(app, toggle);
+	display.select({shown});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			display.select({shown});
+			return display.selection() == std::vector<uint64_t>{shown};
+		}));
+	run(app, "audio.fadeEditor", "#fade-editor");
+	CHECK(element(app, "#fade-in-length").at("value") == "200.0"); // not the hidden one's, whose id is lower
+	click(app, "#fade-apply-length");
+	click(app, "#fade-editor-ok");
+	closes(app, "#fade-editor");
+	CHECK(app.waitUntil([&] { return eventOf(app, events.first).at("fadeIn").at("length") == 9600; }));
+	CHECK(eventOf(app, events.second).at("fadeIn").at("length") == 0);
+}
+
 TEST_CASE("the fade dialog gives every selected event the fades it shows, as one undo step", "[ui]")
 {
 	test::UiApp app({900, 700});

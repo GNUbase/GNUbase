@@ -355,8 +355,36 @@ namespace gnubase::ui
 	std::vector<uint64_t> EventDisplay::withEditGroups(std::vector<uint64_t> events) const
 	{
 		const std::map<uint64_t, uint64_t> groups = editGroups();
+		// The others of the events' own groups (#2908, reference manual p. 274): Group Editing overrides them on the
+		// tracks of an edit group (p. 275).
+		const auto ownGroup = [this, &groups](const Shown& shown)
+		{
+			const auto group = m_eventGroups.find(shown.id);
+			return group == m_eventGroups.end() || groups.count(shown.track) != 0 ? 0 : group->second;
+		};
+		std::set<uint64_t> own;
+		for (const Shown* shown : selectable())
+			if (const uint64_t group = ownGroup(*shown);
+				group != 0 && std::find(events.begin(), events.end(), shown->id) != events.end())
+				own.insert(group);
+		// Those that a folded folder hides only while a folder part has them selected (#2910), so that they also leave
+		// the selection with their group: the edits take them along in any case (edit), and with them the selection
+		// couldn't be dragged onto other tracks.
+		if (!own.empty())
+			for (const Shown* shown : selectable())
+				if (own.count(ownGroup(*shown)) != 0 &&
+					(shown->track == m_laneTracks[shown->lane] ||
+						std::binary_search(m_selection.begin(), m_selection.end(), shown->id)))
+					events.push_back(shown->id);
+		// Each once: an event comes with its own group, and is shown twice where its track's lanes show.
+		const auto once = [](std::vector<uint64_t> ids)
+		{
+			std::sort(ids.begin(), ids.end());
+			ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+			return ids;
+		};
 		if (groups.empty() || events.empty())
-			return events;
+			return once(std::move(events));
 		// The lane on its track that each event and part plays on: where events overlap, the playback priority.
 		std::map<uint64_t, int> lanes;
 		for (const char* kind : {"audioEvents", "midiParts", "audioParts"})
@@ -387,7 +415,7 @@ namespace gnubase::ui
 			for (const Shown* other : places.at(placeOf(*one, group)))
 				if (other->track != one->track)
 					grouped.push_back(other->id);
-		return grouped;
+		return once(std::move(grouped));
 	}
 
 	std::vector<uint64_t> EventDisplay::withEditGroupTracks(const std::vector<uint64_t>& tracks) const
@@ -413,10 +441,7 @@ namespace gnubase::ui
 
 	void EventDisplay::select(std::vector<uint64_t> events)
 	{
-		events = withEditGroups(std::move(events));
-		std::sort(events.begin(), events.end());
-		events.erase(std::unique(events.begin(), events.end()), events.end());
-		m_selection = std::move(events);
+		m_selection = withEditGroups(std::move(events));
 		if (!m_selection.empty())
 			m_selectedPoints.clear(); // events or automation points (#121); setLanes shows it
 		if (!std::binary_search(m_selection.begin(), m_selection.end(), m_curveEvent))
@@ -482,6 +507,14 @@ namespace gnubase::ui
 
 	void EventDisplay::edit(const std::string& command, Json parameters, bool selectResult)
 	{
+		// What the reference lists as group edits (#2908, manual p. 274) take the whole groups along, with the events
+		// on hidden tracks, which can't be selected.
+		static const std::set<std::string> groupEdits = {"event.move", "event.copy", "event.duplicate",
+			"event.fillLoop", "event.resize", "event.slip", "event.split", "event.remove"};
+		if (parameters.contains("events") &&
+			(groupEdits.count(command) != 0 ||
+				(command == "event.set" && (parameters.contains("mute") || parameters.contains("lock")))))
+			parameters["wholeGroups"] = true;
 		m_binding.send(command, std::move(parameters),
 			[this, selectResult, slices = command == "event.closeGaps", alive = std::weak_ptr<bool>(m_alive)](
 				const engine::Result& result)
@@ -587,6 +620,20 @@ namespace gnubase::ui
 			if (edgeName != nullptr)
 				parameters["edge"] = edgeName;
 			edit(edgeName == nullptr ? "event.move" : "event.resize", std::move(parameters));
+		};
+		// Slip Event Content Left and Right (p. 274): the selected events' content by a step of the nudge grid.
+		const auto slip = [this, edge](int direction)
+		{
+			return [this, edge, direction]
+			{
+				if (m_selection.empty())
+					return;
+				const time::Position step =
+					engine::gridStep(nudgeGridType(), snapGrid(nudgeFormat()), samples(edge(false).value_or(0.0)));
+				edit("event.slip",
+					{{"events", m_selection},
+						{step.base == time::TimeBase::Musical ? "ticks" : "delta", direction * step.value}});
+			};
 		};
 		const auto nudge = [this, nudgeStepped, nudgeEvents](const char* edgeName, int direction)
 		{
@@ -906,7 +953,7 @@ namespace gnubase::ui
 				std::map<uint64_t, std::vector<uint64_t>> byTrack;
 				for (size_t i = 0; i < from.size(); ++i)
 					byTrack[(*to)[i]] = events[i];
-				moveOnto({{"delta", 0}}, std::move(byTrack), false);
+				moveOnto({{"delta", 0}}, byTrack, false);
 			};
 		};
 		const std::map<std::string, std::function<void()>> actions = {
@@ -1025,6 +1072,9 @@ namespace gnubase::ui
 					openDialog("tempo-detection.rml");
 				}},
 			{"edit.toRealCopy", onSelection("event.toRealCopy", Json::object())},
+			// Group and Ungroup (reference manual p. 274).
+			{"edit.group", onSelection("event.group", Json::object())},
+			{"edit.ungroup", onSelection("event.ungroup", Json::object())},
 			// Audio parts (reference manual p. 250): the selected audio events into a part, the selected audio parts
 			// back into events.
 			{"audio.eventsToPart",
@@ -1046,6 +1096,8 @@ namespace gnubase::ui
 
 			{"locate.nudgeCursorLeft", nudgeCursor(-1)},
 			{"locate.nudgeCursorRight", nudgeCursor(1)},
+			{"edit.slipContentLeft", slip(-1)},
+			{"edit.slipContentRight", slip(1)},
 			{"edit.nudgeLeft", nudge(nullptr, -1)},
 			{"edit.nudgeRight", nudge(nullptr, 1)},
 			{"edit.nudgeStartLeft", nudge("start", -1)},
@@ -1072,6 +1124,9 @@ namespace gnubase::ui
 			{"edit.moveStartToCursor", splitsRangeOr(rangeToCursor(false), selectionToCursor(false))},
 			{"edit.moveEndToCursor", splitsRangeOr(rangeToCursor(true), selectionToCursor(true))},
 			{"edit.toSelectedTrack", toSelectedTrack()},
+			// Events to Front and Events to Back (reference manual p. 260).
+			{"edit.toFront", onSelection("event.toFront", Json::object())},
+			{"edit.toBack", onSelection("event.toBack", Json::object())},
 			{"edit.nudgeContentsLeft", nudgeContents(-1)},
 			{"edit.nudgeContentsRight", nudgeContents(1)},
 			// The select submenu (reference manual pp. 254-255).
@@ -1193,6 +1248,11 @@ namespace gnubase::ui
 			return false;
 		if (action == "edit.cut" || action == "edit.copy")
 			return m_range ? m_range->end > m_range->start : !m_selection.empty() && projectHasFocus();
+		if (action == "edit.group")
+			return m_selection.size() > 1;
+		if (action == "edit.ungroup")
+			return std::any_of(
+				m_selection.begin(), m_selection.end(), [this](uint64_t id) { return m_grouped.count(id) != 0; });
 		const auto found = m_rangeActions.find(action);
 		return found == m_rangeActions.end() || (m_range && (!found->second || m_range->end > m_range->start));
 	}
@@ -1361,6 +1421,7 @@ namespace gnubase::ui
 			held(event, "ctrl_key") || held(event, "meta_key") || held(event, "shift_key") || held(event, "alt_key");
 		if (modified != m_toolboxOnRightClick) // the toolbox, which chooses a tool and leaves the selection
 			return;
+		showToFrontMenu(x, y);
 		// Where a press selects a range, the context menu acts on the range: an event selected too would show beside
 		// it.
 		if (toolAt(y) == Tool::RangeSelection)
@@ -1376,14 +1437,15 @@ namespace gnubase::ui
 			select(events);
 	}
 
-	// The tool modifiers for a press on an event (Set Cursor Position, Split Event, Copy, Shared Copy, and Disable
-	// Snapping at an edge) act on it, whatever keys they are set to; so does a copy's with the constraint modifier, a
-	// restricted copy. A drag's tool modifiers that are Ctrl or Shift do so only when the press becomes a drag (#474).
+	// The tool modifiers for a press on an event (Set Cursor Position, Split Event, Copy, Shared Copy, Disable Snapping
+	// at an edge and Slip Event Content elsewhere) act on it, whatever keys they are set to; so does a copy's with the
+	// constraint modifier, a restricted copy. A drag's tool modifiers that are Ctrl or Shift do so only when the press
+	// becomes a drag (#474).
 	bool EventDisplay::pressModifier(bool atEdge) const
 	{
 		return modifiers("select.setCursorPosition") || modifiers("select.splitEvent") || copyKeys(m_pressed) ||
 			copyKeys(withoutModifier("dragDrop.constraintDirection", m_pressed)) ||
-			(atEdge && modifiers("sizeObjects.disableSnapping"));
+			modifiers(atEdge ? "sizeObjects.disableSnapping" : "select.slipContent");
 	}
 
 	void EventDisplay::areaDown(Rml::Event& event, double x, double y)
@@ -1443,13 +1505,15 @@ namespace gnubase::ui
 		const bool atStart = edge < 0;
 		const bool atEnd = edge > 0;
 		const bool clickModifier = modifiers("select.setCursorPosition") || modifiers("select.splitEvent");
+		// Slip Event Content (p. 273), but at an edge, which a drag sizes.
+		const bool slips = edge == 0 && modifiers("select.slipContent");
 		const bool toolModifier = pressModifier(atStart || atEnd);
 		// A fade handle (reference manual p. 383), or the event volume control (p. 401).
 		if (!add && !toolModifier && (fadeDown(*shown, x, y) || volumeDown(*shown, x, y)))
 			return;
 		// A smart control of the volume curve editor, if it shows at x and y (reference manual pp. 400-401), or a
 		// rectangle onto the volume curve, which selects the curve points in it (p. 400).
-		if (curveEditorDown(x, y) || curveRectangleDown(*shown, x, y))
+		if (!slips && (curveEditorDown(x, y) || curveRectangleDown(*shown, x, y)))
 			return;
 		if (add && !toolModifier)
 		{
@@ -1483,8 +1547,8 @@ namespace gnubase::ui
 		else if (atEnd)
 			m_drag = Drag::ResizeEnd;
 		else
-			m_drag = Drag::Events;
-		m_resizeFrom = atStart ? shown->start : shown->end;
+			m_drag = slips ? Drag::Slip : Drag::Events;
+		m_resizeFrom = atStart || slips ? shown->start : shown->end;
 	}
 
 	std::string EventDisplay::pointerAt(double x, double y, const std::string& keys) const
@@ -1530,11 +1594,14 @@ namespace gnubase::ui
 		const bool add = keys.find("ctrl") != std::string::npos || keys.find("shift") != std::string::npos;
 		const bool toolModifier = modifiers("select.setCursorPosition", keys) || split || copyKeys(keys) ||
 			copyKeys(withoutModifier("dragDrop.constraintDirection", keys)) ||
+			(edge == 0 && modifiers("select.slipContent", keys)) ||
 			(edge != 0 && modifiers("sizeObjects.disableSnapping", keys));
 		if (add && !toolModifier) // adds the event to the selection or takes it out
 			return toolName(tool);
 		if (edge != 0) // resizes it, unless the press drags a fade
 			return toolModifier || fadeHandleAt(*shown, x, y) == 0 ? "resize" : toolName(tool);
+		if (modifiers("select.slipContent", keys)) // a drag slips its content across (p. 273)
+			return "resize";
 		// A press drags the event, and with the copy tool modifier the drag copies it (reference manual p. 270): the
 		// copy pointer wins over Split Event's where the same keys are both, as a press drags.
 		if (copyKeys(keys) || copyKeys(withoutModifier("dragDrop.constraintDirection", keys)))
@@ -1617,6 +1684,12 @@ namespace gnubase::ui
 			narrowToPressed();
 			previewResize(resizeParameters(dx, m_drag));
 			showDragInfo(); // at the mouse also while the preview's size stays the same
+			return;
+		}
+		if (m_drag == Drag::Slip)
+		{
+			narrowToPressed();
+			previewResize(slipParameters(dx));
 			return;
 		}
 		if (m_drag == Drag::Repeat)
@@ -1803,7 +1876,7 @@ namespace gnubase::ui
 				repeat(count, m_repeatShared);
 			return;
 		}
-		if (drag != Drag::Events && drag != Drag::ResizeStart && drag != Drag::ResizeEnd)
+		if (drag != Drag::Events && drag != Drag::ResizeStart && drag != Drag::ResizeEnd && drag != Drag::Slip)
 			return;
 		const bool moved = std::exchange(m_dragMoved, false);
 		const bool started = std::exchange(m_dragStarted, false) || now() - m_pressTime >= m_dragDelay;
@@ -1881,7 +1954,7 @@ namespace gnubase::ui
 				showProject();
 				return;
 			}
-			resizeUp(resizeParameters(dx, drag));
+			resizeUp(drag == Drag::Slip ? slipParameters(dx) : resizeParameters(dx, drag));
 			return;
 		}
 		// Released before the drag delay: neither a move nor a click.
@@ -1933,6 +2006,28 @@ namespace gnubase::ui
 		parameters["edge"] = drag == Drag::ResizeStart ? "start" : "end";
 		parameters["mode"] = g_sizingModes.at(static_cast<size_t>(m_sizing));
 		parameters["zeroCrossing"] = m_snap.zeroCrossing;
+		parameters["wholeGroups"] = true;
+		return parameters;
+	}
+
+	Json EventDisplay::slipParameters(double dx) const
+	{
+		const double distance = std::abs(dx) * m_view.scale;
+		Json parameters = {{"events", m_selection}, {"wholeGroups", true}};
+		const int64_t sign = dx < 0.0 ? -1 : 1;
+		const engine::SnapType type = m_snap.type;
+		if (!m_snap.on ||
+			(type != engine::SnapType::Grid && type != engine::SnapType::GridRelative &&
+				type != engine::SnapType::GridCursor && type != engine::SnapType::EventsGridCursor))
+		{
+			parameters["delta"] = sign * samples(distance);
+			return parameters;
+		}
+		const time::Position step = engine::gridStep(m_snap.grid(), snapGrid(), samples(m_resizeFrom));
+		const bool musical = step.base == time::TimeBase::Musical;
+		const int64_t by = musical ? m_time.tempo.toTicks(m_resizeFrom + distance) - m_time.tempo.toTicks(m_resizeFrom)
+								   : samples(distance);
+		parameters[musical ? "ticks" : "delta"] = sign * ((by + (step.value / 2)) / step.value) * step.value;
 		return parameters;
 	}
 
@@ -1949,7 +2044,7 @@ namespace gnubase::ui
 			return;
 		m_resizeAsked = m_resizeWanted;
 		m_resizeAsking = true;
-		m_binding.send("event.previewResize", m_resizeAsked,
+		m_binding.send(m_resizeAsked.contains("edge") ? "event.previewResize" : "event.previewSlip", m_resizeAsked,
 			[this, gesture = m_resizeGesture, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired())
@@ -2017,7 +2112,8 @@ namespace gnubase::ui
 			m_releasedPreview = m_resizePreview;
 		endResize();
 		m_resizeLanded = false;
-		m_binding.send("event.resize", std::move(parameters),
+		const char* command = parameters.contains("edge") ? "event.resize" : "event.slip";
+		m_binding.send(command, std::move(parameters),
 			[this, previewed, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired())
@@ -2034,7 +2130,7 @@ namespace gnubase::ui
 
 	bool EventDisplay::cancelResize()
 	{
-		if (m_drag != Drag::ResizeStart && m_drag != Drag::ResizeEnd)
+		if (m_drag != Drag::ResizeStart && m_drag != Drag::ResizeEnd && m_drag != Drag::Slip)
 			return false;
 		m_drag = Drag::None;
 		m_dragMoved = false;
@@ -2177,49 +2273,24 @@ namespace gnubase::ui
 			if (std::binary_search(m_selection.begin(), m_selection.end(), shown.id))
 				byTrack[m_laneTracks[static_cast<size_t>(static_cast<int64_t>(shown.lane) + lanes)]].push_back(
 					shown.id);
-		moveOnto(std::move(shift), std::move(byTrack), copy);
+		moveOnto(std::move(shift), byTrack, copy);
 	}
 
-	void EventDisplay::moveOnto(Json shift, std::map<uint64_t, std::vector<uint64_t>> byTrack, bool copy)
+	void EventDisplay::moveOnto(Json shift, const std::map<uint64_t, std::vector<uint64_t>>& byTrack, bool copy)
 	{
 		const char* command = copy ? "event.copy" : "event.move";
 		if (byTrack.empty())
 			return;
-		if (byTrack.size() == 1)
-		{
-			shift["events"] = byTrack.begin()->second;
-			shift["track"] = byTrack.begin()->first;
-			edit(command, std::move(shift), copy);
-			return;
-		}
-		// A command per track, in one undo step.
-		Json commands = Json::array();
+		// Each event onto its own track, in one command, so that copies of a group stay one (#2908).
+		shift["events"] = Json::array();
+		shift["tracks"] = Json::array();
 		for (const auto& [track, events] : byTrack)
-		{
-			Json parameters = shift;
-			parameters["events"] = events;
-			parameters["track"] = track;
-			commands.push_back({{"command", command}, {"parameters", std::move(parameters)}});
-		}
-		m_binding.send("history.transaction",
-			{{"description", copy ? "Copy" : "Move"}, {"commands", std::move(commands)}},
-			[this, copy, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			for (const uint64_t event : events)
 			{
-				if (alive.expired())
-					return;
-				if (!result.ok())
-				{
-					showRefusal(result.error);
-					return;
-				}
-				if (!copy)
-					return;
-				std::vector<uint64_t> copies;
-				for (const Json& done : result.value.at("results"))
-					for (const Json& id : done.at("events"))
-						copies.push_back(id.get<uint64_t>());
-				select(std::move(copies));
-			});
+				shift["events"].push_back(event);
+				shift["tracks"].push_back(track);
+			}
+		edit(command, std::move(shift), copy);
 	}
 
 	void EventDisplay::doubleClick(Rml::Event& event)
