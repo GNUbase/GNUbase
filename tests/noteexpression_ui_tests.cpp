@@ -723,7 +723,10 @@ TEST_CASE("the inspector's Global section switches how a track records note expr
 	for (const std::string name : {"recordMidi", "overdub", "latchBuffer"})
 	{
 		INFO(name);
-		const std::string button = section + "[control=noteExpression-" + name + "]";
+		std::string button = section;
+		button += "[control=noteExpression-";
+		button += name;
+		button += "]";
 		CHECK(count(button + ".checked") == 0);
 		click(button);
 		REQUIRE(app.waitUntil([&] { return setup().at(name) == true; }));

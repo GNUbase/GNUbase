@@ -1805,7 +1805,7 @@ TEST_CASE("a note's release phase plays its expression after its end until its k
 					{{"position", ticksOf(3000)}, {"length", ticksOf(1000)}, {"pitch", 60}, {"velocity", 0.5}}}}})
 						   .at("notes");
 	CHECK(notes.at(0).at("releaseLength") == ticksOf(4000));
-	CHECK_FALSE(notes.at(2).contains("releaseLength"));
+	CHECK(!notes.at(2).contains("releaseLength"));
 	const auto played = [&client]
 	{
 		run(client, "midi.capture", {{"start", true}});
@@ -1857,7 +1857,7 @@ TEST_CASE("a release phase goes with its note when it is cut, glued, stretched a
 	Json split = notes();
 	REQUIRE(split.size() == 2);
 	std::sort(split.begin(), split.end(), [](const Json& a, const Json& b) { return a["position"] < b["position"]; });
-	CHECK_FALSE(split.at(0).contains("releaseLength"));
+	CHECK(!split.at(0).contains("releaseLength"));
 	CHECK(split.at(0).value("expressions", Json::array()).empty());
 	CHECK(split.at(1).at("releaseLength") == g_beatTicks);
 	CHECK(pointsOf(split.at(1)) == Points{{"brightness", (3 * g_beatTicks) / 2, 500}});
@@ -1867,7 +1867,7 @@ TEST_CASE("a release phase goes with its note when it is cut, glued, stretched a
 	CHECK(pointsOf(notes().at(0)) == Points{{"brightness", (5 * g_beatTicks) / 2, 500}});
 
 	run(client, "note.set", {{"part", part}, {"notes", {{{"id", note}, {"releaseLength", 0}}}}});
-	CHECK_FALSE(notes().at(0).contains("releaseLength"));
+	CHECK(!notes().at(0).contains("releaseLength"));
 	CHECK_THAT(reject(client, "note.set", {{"part", part}, {"notes", {{{"id", note}, {"releaseLength", -1}}}}}),
 		ContainsSubstring("releaseLength"));
 	CHECK_THAT(

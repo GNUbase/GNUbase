@@ -1613,7 +1613,7 @@ TEST_CASE("MCP clients take pictures of a hosted plugin's editor", "[integration
 	const Json refused = done(mcp.call("plugin_saveEditorScreenshot", saving));
 	CHECK(refused.at("state") == "failed");
 	CHECK(refused.at("error") == "the slot's editor isn't open");
-	CHECK_FALSE(std::filesystem::exists(std::filesystem::u8path(path)));
+	CHECK(!std::filesystem::exists(std::filesystem::u8path(path)));
 	CHECK_THAT(mcp.fails("plugin_editorScreenshot", {{"slot", 999999}}), ContainsSubstring("999999"));
 
 	// A floating editor is a window of the plugin's own.

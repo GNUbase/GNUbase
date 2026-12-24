@@ -464,8 +464,9 @@ namespace gnubase::engine
 					for (const std::string& type : types)
 					{
 						Json notes = Json::array();
-						for (const auto& [id, note] : part.notes)
+						for (const auto& each : part.notes)
 						{
+							const Note& note = each.second;
 							const time::Ticks noteStart = partStart + note.position;
 							const time::Ticks first = std::max(noteStart, from);
 							// Up to its last tick: what comes with its end, or with the take's, is no longer its.
@@ -480,8 +481,8 @@ namespace gnubase::engine
 							const auto close = [&](time::Ticks at)
 							{
 								if (open)
-									notes.push_back({{"id", id}, {"from", *open - noteStart}, {"to", at - noteStart},
-										{"points", std::exchange(added, Json::array())}});
+									notes.push_back({{"id", note.id}, {"from", *open - noteStart},
+										{"to", at - noteStart}, {"points", std::exchange(added, Json::array())}});
 								open.reset();
 							};
 							for (const Point& point : points[i])

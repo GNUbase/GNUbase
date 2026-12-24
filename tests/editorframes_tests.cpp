@@ -282,7 +282,7 @@ TEST_CASE("an editor's frame gives a picture of what the editor paints, also on 
 	REQUIRE(capture != nullptr);
 	plugin::EditorImage image;
 	std::string error;
-	CHECK_FALSE(capture->guiCapture(image, error));
+	CHECK(!capture->guiCapture(image, error));
 	CHECK(error == "the plugin's editor has no frame window to take a picture of");
 
 	HWND frame = f.open();
@@ -311,12 +311,12 @@ TEST_CASE("an editor's frame gives a picture of what the editor paints, also on 
 	CHECK(image.width == 816);
 	CHECK(image.height == 608);
 	REQUIRE(f.gui->guiHide());
-	CHECK_FALSE(capture->guiCapture(image, error));
+	CHECK(!capture->guiCapture(image, error));
 	CHECK(error == "the plugin's editor is hidden or can't be captured");
 	f.gui->guiDestroy();
 	REQUIRE(f.gui->guiCreate(plugin::WindowApi::Win32, true));
 	REQUIRE(f.gui->guiShow());
-	CHECK_FALSE(capture->guiCapture(image, error));
+	CHECK(!capture->guiCapture(image, error));
 	CHECK(error == "the plugin's editor has no frame window to take a picture of");
 	f.gui->guiDestroy();
 }

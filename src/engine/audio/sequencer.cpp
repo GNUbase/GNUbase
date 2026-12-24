@@ -985,7 +985,7 @@ namespace gnubase::engine
 					m_overdubbed.add(expression);
 				}
 				if (sequence.latches && event.type != Type::PolyPressure)
-					m_latched.at(type) = expression.parameterValue;
+					m_latched.at(type) = expression;
 			};
 			for (size_t type = 0; message >= 0 && type < sequence.expressionInputs.size(); ++type)
 				if (const ExpressionInput& input = sequence.expressionInputs.at(type);
@@ -2220,15 +2220,19 @@ namespace gnubase::engine
 		++m_soundingCount;
 		m_ends[index] = note.end;
 		if (m_playsLatched && !live && !note.keySwitch)
-			for (size_t type = 0; type < m_latched.size(); ++type)
-				if (const std::optional<double>& value = m_latched.at(type))
-				{
-					graph::ProcessEvent latched = midi::expressionEvent(
-						static_cast<plugin::NoteExpression>(type), *value, event.channel, event.key, offset);
-					latched.output = event.output;
-					out.add(latched);
-				}
+			for (const std::optional<graph::ProcessEvent>& latched : m_latched)
+				if (latched)
+					out.add(overdubbedOn(event, *latched, offset));
 		return true;
+	}
+
+	graph::ProcessEvent MidiSequencer::overdubbedOn(
+		const graph::ProcessEvent& note, const graph::ProcessEvent& event, uint32_t offset) noexcept
+	{
+		graph::ProcessEvent expression = midi::expressionEvent(
+			static_cast<plugin::NoteExpression>(event.parameter), event.parameterValue, note.channel, note.key, offset);
+		expression.output = note.output;
+		return expression;
 	}
 
 	void MidiSequencer::playOverdubbed(
@@ -2242,12 +2246,8 @@ namespace gnubase::engine
 			if (index >= g_notes && m_routedLive[index - g_notes])
 				continue;
 			const graph::ProcessEvent note = soundingEvent(graph::ProcessEvent::Type::NoteOn, index, offset);
-			if (event.key != g_anyKey && event.key != note.key)
-				continue;
-			graph::ProcessEvent expression = midi::expressionEvent(static_cast<plugin::NoteExpression>(event.parameter),
-				event.parameterValue, note.channel, note.key, offset);
-			expression.output = note.output;
-			out.add(expression);
+			if (event.key == g_anyKey || event.key == note.key)
+				out.add(overdubbedOn(note, event, offset));
 		}
 	}
 

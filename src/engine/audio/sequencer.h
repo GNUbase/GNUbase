@@ -455,6 +455,8 @@ namespace gnubase::engine
 		// recorder: note expression events of an assigned message's values, whose key is g_anyKey, or poly pressure's
 		// key, and of g_latchReset where the latch buffer was reset.
 		const graph::EventBuffer& overdubbed() const noexcept { return m_overdubbed; }
+		// Audio thread, before the graph processes a block, which may leave the sequencer out.
+		void clearOverdubbed() noexcept { m_overdubbed.clear(); }
 		static constexpr uint8_t g_anyKey = 255;
 		static constexpr uint32_t g_latchReset = 0xFFFFFFFF;
 		// Any thread: empties the latch buffer in the next block (Reset Latch Buffer, reference manual p. 1308).
@@ -501,6 +503,9 @@ namespace gnubase::engine
 		void assignExpression(const MidiSequence& sequence) noexcept;
 		// Plays an event of m_overdubbed as the expression of the parts' notes that sound.
 		void playOverdubbed(const graph::ProcessEvent& event, uint32_t offset, graph::EventBuffer& out) noexcept;
+		// Such an event as the expression of the note that a note event sounds.
+		static graph::ProcessEvent overdubbedOn(
+			const graph::ProcessEvent& note, const graph::ProcessEvent& event, uint32_t offset) noexcept;
 		// Forgets the notes the inserts and the sends to the track's output hold.
 		void forgetEffects() noexcept;
 		void releaseThru() noexcept; // ends what MIDI thru holds (thru)
@@ -672,8 +677,8 @@ namespace gnubase::engine
 		graph::EventBuffer m_assigned; // assignExpression's, there once a sequence assigned a message
 		std::array<std::bitset<128>, 16> m_assignedHeld{}; // the notes the input holds, by channel, for it
 		graph::EventBuffer m_overdubbed;                   // see overdubbed; there once a sequence overdubs or latches
-		// The latch buffer: the latest value of each assigned expression but poly pressure's, which is one key's.
-		std::array<std::optional<double>, g_pointExpressionNames.size()> m_latched{};
+		// The latch buffer: the latest event of each assigned expression but poly pressure's, which is one key's.
+		std::array<std::optional<graph::ProcessEvent>, g_pointExpressionNames.size()> m_latched{};
 		std::atomic<bool> m_resetLatch{false};
 		bool m_playsLatched = false; // the parts' notes that start get them, in place of their own points
 		graph::EventBuffer m_chainA; // what the effects play, in turns
