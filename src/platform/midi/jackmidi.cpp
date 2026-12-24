@@ -17,6 +17,7 @@
 #include <mutex>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -27,6 +28,15 @@ namespace gnubase::midi
 	{
 		constexpr size_t g_maxPorts = 256;       // open at once, per direction
 		constexpr size_t g_queueCapacity = 1024; // messages an output holds until they are due
+
+		// Whether a port of PipeWire's JACK layer is one of the ALSA sequencer's, which the ALSA backend lists too: a
+		// port of the bridge node that PipeWire's session manager makes for the sequencer, or of another one, whose
+		// name gets a number. By default nothing else in the JACK API tells where a port comes from.
+		bool isAlsaBridgePort(const std::string& name)
+		{
+			constexpr std::string_view bridge = "Midi-Bridge";
+			return name.rfind(bridge, 0) == 0 && name.find_first_of(":-", bridge.size()) == bridge.size();
+		}
 
 		struct Scheduled
 		{
@@ -52,7 +62,9 @@ namespace gnubase::midi
 		class Session
 		{
 		public:
-			explicit Session(const JackLibrary& jack) : m_jack(jack), m_inputs(g_maxPorts), m_outputs(g_maxPorts)
+			// number: the backend's sessions so far. A port of the same name in another session is another connection.
+			Session(const JackLibrary& jack, int number)
+				: m_jack(jack), m_number(std::to_string(number)), m_inputs(g_maxPorts), m_outputs(g_maxPorts)
 			{
 				m_client = jack.clientOpen("gnubase-midi", JackNoStartServer, nullptr);
 				if (m_client == nullptr)
@@ -79,7 +91,8 @@ namespace gnubase::midi
 			// True once after ports were registered or unregistered, or the server went away.
 			bool takeChange() { return m_changed.exchange(false); }
 
-			// Other clients' MIDI outputs are GNUbase's inputs, their inputs its outputs.
+			// Other clients' MIDI outputs are GNUbase's inputs, their inputs its outputs. Under PipeWire without the
+			// ALSA sequencer's ports, or a key press on a keyboard would arrive through both backends (#2942).
 			std::vector<PortInfo> ports() const
 			{
 				std::vector<PortInfo> result;
@@ -88,8 +101,11 @@ namespace gnubase::midi
 					const char** names = m_jack.getPorts(
 						m_client, nullptr, JACK_DEFAULT_MIDI_TYPE, input ? JackPortIsOutput : JackPortIsInput);
 					for (size_t i = 0; names != nullptr && names[i] != nullptr; ++i)
-						if (std::string(names[i]).rfind(m_prefix, 0) != 0)
-							result.push_back({names[i], names[i], input, false});
+					{
+						const std::string name = names[i];
+						if (name.rfind(m_prefix, 0) != 0 && !(m_jack.pipeWire && isAlsaBridgePort(name)))
+							result.push_back({name, name, input, false, m_number});
+					}
 					if (names != nullptr)
 						m_jack.free(static_cast<void*>(names));
 				}
@@ -257,6 +273,7 @@ namespace gnubase::midi
 			const JackLibrary& m_jack;
 			jack_client_t* m_client = nullptr;
 			std::string m_prefix; // of the client's port names
+			std::string m_number;
 			std::mutex m_mutex;   // guards opening and closing
 			int m_registered = 0; // ports so far, for their names
 			std::vector<Slot> m_inputs;
@@ -368,7 +385,7 @@ namespace gnubase::midi
 				m_session.reset();
 				try
 				{
-					m_session = std::make_shared<Session>(JackLibrary::get(m_library));
+					m_session = std::make_shared<Session>(JackLibrary::get(m_library), ++m_sessions);
 				}
 				catch (const std::exception& error)
 				{
@@ -401,8 +418,9 @@ namespace gnubase::midi
 			}
 
 			std::string m_library;
-			std::mutex m_mutex; // guards m_session
+			std::mutex m_mutex; // guards m_session and m_sessions
 			std::shared_ptr<Session> m_session;
+			int m_sessions = 0; // so far
 			std::atomic<bool> m_watching{true};
 			std::thread m_watcher;
 		};

@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <array>
 #include <cstring>
+#include <string_view>
 
 namespace gnubase::pluginhost::vst3
 {
@@ -12,6 +13,8 @@ namespace gnubase::pluginhost::vst3
 		constexpr size_t g_headerSize = 48;
 		constexpr size_t g_classIdSize = 32;
 		constexpr size_t g_entrySize = 20;
+		constexpr std::string_view g_valuesMagic = "GNUparam";
+		constexpr size_t g_valueSize = 12;
 
 		void put(std::vector<uint8_t>& out, uint64_t value, size_t bytes)
 		{
@@ -106,5 +109,37 @@ namespace gnubase::pluginhost::vst3
 			}
 		}
 		return hasComponent;
+	}
+
+	std::vector<uint8_t> writeParameterValues(const ParameterValues& values)
+	{
+		std::vector<uint8_t> out(g_valuesMagic.begin(), g_valuesMagic.end());
+		out.reserve(out.size() + (values.size() * g_valueSize));
+		for (const auto& [id, value] : values)
+		{
+			uint64_t bits = 0;
+			std::memcpy(&bits, &value, sizeof(bits));
+			put(out, id, 4);
+			put(out, bits, 8);
+		}
+		return out;
+	}
+
+	std::optional<ParameterValues> readParameterValues(const std::vector<uint8_t>& component)
+	{
+		const size_t magic = g_valuesMagic.size();
+		if (component.size() < magic || (component.size() - magic) % g_valueSize != 0 ||
+			std::memcmp(component.data(), g_valuesMagic.data(), magic) != 0)
+			return std::nullopt;
+		ParameterValues values;
+		for (size_t at = magic; at < component.size(); at += g_valueSize)
+		{
+			const uint64_t bits = get(component.data() + at + 4, 8);
+			double value = 0.0;
+			std::memcpy(&value, &bits, sizeof(value));
+			if (value >= 0.0 && value <= 1.0) // damaged otherwise
+				values.emplace_back(static_cast<uint32_t>(get(component.data() + at, 4)), value);
+		}
+		return values;
 	}
 }
