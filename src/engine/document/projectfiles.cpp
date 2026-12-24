@@ -236,13 +236,6 @@ namespace gnubase::engine
 			return context.call("settings.get", {{"key", key}}).at("value");
 		}
 
-		// How the kept files name a file: its absolute path, in any ASCII case.
-		std::string fileKey(const fs::path& file)
-		{
-			std::error_code error;
-			return foldedName(fs::absolute(file, error).lexically_normal());
-		}
-
 		// The media and freeze files that project uses.
 		std::vector<std::string> usedFiles(const Project& project)
 		{
@@ -348,8 +341,11 @@ namespace gnubase::engine
 		Json failed = Json::array();
 		// Never one that the project now open uses, whatever wrote its file since this run saved it.
 		const std::set<files::FileIdentity> used = identities(usedFiles(m_project));
-		for (const std::string& path : files)
+		for (const std::string& name : files)
 		{
+			// One that had the saved name of a renamed file made way for it.
+			const auto moved = m_movedAside.find(name);
+			const std::string& path = moved != m_movedAside.end() ? moved->second : name;
 			const fs::path file = fs::u8path(path);
 			if (const auto identity = files::fileIdentity(file); !identity || used.count(*identity) != 0)
 				continue;
@@ -559,10 +555,12 @@ namespace gnubase::engine
 	{
 		if (!m_trackRenders.empty())
 			throw CommandError("the project contains tracks being rendered");
+		requireFileNamesRestorable(context);
 		// An auto save opens untitled and unsaved, so that saving it neither overwrites the auto save nor makes Auto
 		// Saves the project folder.
 		const bool autoSave = isAutoSave(fs::u8path(file));
 		deleteUnfrozenFiles(true, &project); // the project closes, but keeps what either project is frozen with
+		restoreFileNames(&project);
 		// The color the user last applied is the application's (reference manual p. 1621), not the project's.
 		project.lastAppliedColor = std::move(m_project.lastAppliedColor);
 		m_project = std::move(project);
@@ -628,6 +626,7 @@ namespace gnubase::engine
 		m_lastSave = m_clock->now();
 		m_autoSaveFailure.reset(); // it may have moved to another folder
 		resetNewFiles();
+		m_savedFileNames.clear();
 		context.emit("project.saved", {{"file", m_file}});
 		if (remember(file))
 			context.emit("project.recentChanged");
@@ -762,7 +761,8 @@ namespace gnubase::engine
 				"the new files (project.newFiles) from the disk, which can't be undone; without it they stay. With "
 				"files, as a client passes those it showed the user, it removes only those of them that are new, so "
 				"that a file that became new meanwhile stays. Returns the files deleted and those that couldn't be "
-				"removed (failed).",
+				"removed (failed), under the names they had then: a new file that had taken the saved name of a "
+				"renamed one gives it back first and gets a free name.",
 				objectSchema({{"deleteNewFiles", booleanSchema}, {"files", fileList}}),
 				objectSchema({{"deleted", fileList}, {"failed", fileList}}, {"deleted", "failed"}), false},
 			[this](CommandContext& context)

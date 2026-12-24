@@ -243,7 +243,7 @@ namespace gnubase::app
 			const char* keys;
 		};
 
-		constexpr std::array<ProjectCommand, 108> g_projectCommands{{
+		constexpr std::array<ProjectCommand, 114> g_projectCommands{{
 			{"zoom.in", "Zooms the project window, or the focused audio part or sample editor, in.", "H"},
 			{"zoom.out", "Zooms the project window, or the focused audio part or sample editor, out.", "G"},
 			{"zoom.inVertically", "Makes the project window's tracks taller.", "Shift+H"},
@@ -361,7 +361,11 @@ namespace gnubase::app
 			{"edit.selectInLoop", "Selects the events between the locators.", nullptr},
 			{"edit.selectFromStartToCursor", "Selects the events that end before the project cursor.", nullptr},
 			{"edit.selectFromCursorToEnd", "Selects the events that start after the project cursor.", nullptr},
-			{"edit.selectUnderCursor", "Selects the events at the project cursor.", nullptr},
+			{"edit.selectUnderCursor", "Selects the events at the project cursor on the selected tracks.", nullptr},
+			{"edit.selectOnSelectedTracks", "Selects every event on the selected tracks.", nullptr},
+			{"edit.leftSelectionSideToCursor", "Moves the start of the selection range to the project cursor.",
+				nullptr},
+			{"edit.rightSelectionSideToCursor", "Moves the end of the selection range to the project cursor.", nullptr},
 			// Left and Right (reference manual p. 253); Up and Down are the track list's track.selectPrevious and
 			// track.selectNext (p. 218).
 			{"edit.selectPrevious", "Selects the event before the selected one on its track.", "Left"},
@@ -381,6 +385,11 @@ namespace gnubase::app
 			{"edit.splitRange", "Splits the events at the selection range's edges.", "Shift+X"},
 			{"edit.cropRange", "Crops the events that cross the selection range's edges to it.", nullptr},
 			{"edit.globalCopy", "Copies everything between the locators to the clipboard.", nullptr},
+			{"edit.fillRange", "Fills the selection range with copies of the clipboard.", nullptr},
+			{"edit.cutHead",
+				"Deletes everything before the selection range on its tracks, or before the project cursor.", nullptr},
+			{"edit.cutTail", "Deletes everything after the selection range on its tracks, or after the project cursor.",
+				nullptr},
 			// Snap and grid (docs/features/snap.md).
 			{"edit.snap", "Switches snap on or off.", "J"},
 			{"edit.snapPointToCursor", "Sets the snap point of the selected audio events at the project cursor.",
@@ -455,7 +464,7 @@ namespace gnubase::app
 		}
 
 		// The track list's commands (ui::TrackList::actions, docs/features/track-list.md) and their keys.
-		constexpr std::array<ProjectCommand, 40> g_trackCommands{{
+		constexpr std::array<ProjectCommand, 42> g_trackCommands{{
 			{"track.selectPrevious",
 				"Selects the track above the topmost selected track, and its first event while an event is selected "
 				"(unless ui.upDownSelectsTracksOnly).",
@@ -559,6 +568,10 @@ namespace gnubase::app
 			// Lanes (docs/features/comping.md).
 			{"track.toggleLanesSelected",
 				"Shows the lanes of the selected tracks, or hides them if every one shows them.", nullptr},
+			{"track.cleanUpLanesSelected",
+				"Removes what other takes hide on the lanes of the selected tracks and closes their empty lanes.",
+				nullptr},
+			{"track.createFromLanesSelected", "Makes a new track of each lane of the selected tracks.", nullptr},
 		}};
 
 		// The track version commands (docs/features/track-versions.md), their own key command category as in the
@@ -1355,6 +1368,84 @@ namespace gnubase::app
 				if (const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock())
 					pool->cleanup();
 			}});
+		addPoolCommands();
+	}
+
+	void AppUi::addPoolCommands()
+	{
+		m_keys.add({"pool.removeUnusedMedia",
+			"Removes the clips that nothing uses from the pool or moves them to its Trash, after asking in the pool, "
+			"which opens for it.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{
+				m_docking.open("pool");
+				if (const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock())
+					pool->removeUnused();
+			}});
+		m_keys.add({"pool.emptyTrash",
+			"Deletes the files of the clips in the pool's Trash from the disk, after asking in the pool, which opens "
+			"for it.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{
+				m_docking.open("pool");
+				if (const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock())
+					pool->emptyTrash();
+			}});
+		m_keys.add({"pool.selectInProject", "Selects the events that play the pool's selected clips.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{
+				const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock();
+				if (!pool || !m_eventDisplay)
+					return;
+				// An event inside an audio part can't be selected in the project window: its part is.
+				std::vector<uint64_t> events;
+				for (const engine::Json* event : m_eventDisplay->eventsPlaying(pool->selectedClips()))
+				{
+					const auto part = event->value("part", uint64_t{0});
+					events.push_back(part != 0 ? part : event->at("id").get<uint64_t>());
+				}
+				if (events.empty())
+					pool->showMessage(m_strings.text("pool.notInProject"), false);
+				else
+					m_eventDisplay->select(std::move(events));
+			}});
+		m_keys.enableWhen("pool.selectInProject",
+			[this](ui::Window&, Rml::Element*)
+			{
+				const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock();
+				return pool != nullptr && !pool->selectedClips().empty();
+			});
+		m_keys.add({"audio.findSelectedInPool", "Shows the clips of the selected audio events in the pool.",
+			[this](ui::Window& /*window*/, Rml::Element* zone)
+			{
+				std::vector<uint64_t> clips = clipsOfSelection(zone);
+				if (clips.empty())
+					return;
+				m_docking.open("pool");
+				if (const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock())
+					pool->reveal(std::move(clips));
+			}});
+		m_keys.enableWhen("audio.findSelectedInPool",
+			[this](ui::Window&, Rml::Element* zone) { return !clipsOfSelection(zone).empty(); });
+	}
+
+	std::vector<uint64_t> AppUi::clipsOfSelection(Rml::Element* zone)
+	{
+		std::vector<uint64_t> clips;
+		if (!m_eventDisplay || !m_eventDisplay->project().is_object())
+			return clips;
+		const ui::AudioPartEditor* editor = audioPartEditorOf(zone);
+		const std::vector<uint64_t>& selection = editor != nullptr ? editor->selection() : m_eventDisplay->selection();
+		if (selection.empty())
+			return clips; // the main menu asks in every frame
+		const std::set<uint64_t> selected(selection.begin(), selection.end());
+		std::set<uint64_t> found;
+		for (const engine::Json& event : m_eventDisplay->project().at("audioEvents"))
+			if (selected.count(event.at("id").get<uint64_t>()) != 0 ||
+				(editor == nullptr && selected.count(event.value("part", uint64_t{0})) != 0))
+				found.insert(event.at("clip").get<uint64_t>());
+		clips.assign(found.begin(), found.end());
+		return clips;
 	}
 
 	void AppUi::setupFileCommands()
@@ -2163,6 +2254,16 @@ namespace gnubase::app
 					[this] { return m_docking.showing("pool"); });
 				pool->onClipDrop([this](const std::vector<uint64_t>& clips, float x, float y, bool shift)
 					{ dropPoolClips(clips, x, y, shift); });
+				pool->onClipOpen(
+					[this](uint64_t clip)
+					{
+						const auto events =
+							m_eventDisplay ? m_eventDisplay->eventsPlaying({clip}) : std::vector<const engine::Json*>();
+						if (events.empty())
+							return false;
+						openSampleEditor(events.front()->at("id").get<uint64_t>());
+						return true;
+					});
 				m_pool = pool;
 				return pool;
 			}});
@@ -2954,7 +3055,8 @@ namespace gnubase::app
 		// Imports into the project window that the engine refuses say why, as the project file commands do (#1976).
 		m_eventDisplay->onImportFailed([this](const std::string& error) { m_files.showError(m_main.id(), error); });
 		// A double click on a part opens it where the preference says (p. 1603).
-		m_eventDisplay->onOpenEditor([this](uint64_t part) { openEditor(doubleClickEditor(), {part}); });
+		m_eventDisplay->onOpenEditor(
+			[this](const std::vector<uint64_t>& parts) { openEditor(doubleClickEditor(), parts); });
 		m_eventDisplay->onOpenSampleEditor([this](uint64_t event) { openSampleEditor(event); });
 		// An audio event dragged onto the sampler panel loads into its sampler track (p. 710).
 		const auto isAudioEvent = [this](uint64_t event)

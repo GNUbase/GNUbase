@@ -876,6 +876,7 @@ namespace gnubase::engine
 		// and media is the file they render. Without processes, sourceMedia is 0 and media is the original.
 		ObjectId sourceMedia = 0;
 		std::vector<OfflineProcess> processes;
+		bool trash = false; // in the pool's Trash folder, whose files media.emptyTrash deletes (#2890)
 	};
 
 	struct Project;
@@ -2915,9 +2916,9 @@ namespace gnubase::engine
 	inline bool operator==(const Clip& a, const Clip& b)
 	{
 		return std::tie(a.id, a.name, a.media, a.fadeIn, a.fadeOut, a.folder, a.snapPoint, a.regions, a.hitpoints,
-				   a.hitpointFilter, a.warp, a.sourceMedia, a.processes) ==
+				   a.hitpointFilter, a.warp, a.sourceMedia, a.processes, a.trash) ==
 			std::tie(b.id, b.name, b.media, b.fadeIn, b.fadeOut, b.folder, b.snapPoint, b.regions, b.hitpoints,
-				b.hitpointFilter, b.warp, b.sourceMedia, b.processes);
+				b.hitpointFilter, b.warp, b.sourceMedia, b.processes, b.trash);
 	}
 
 	inline bool operator==(const PoolFolder& a, const PoolFolder& b)

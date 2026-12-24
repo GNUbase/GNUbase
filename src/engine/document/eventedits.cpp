@@ -2048,21 +2048,9 @@ namespace gnubase::engine
 			return ids;
 		}
 
-		// The range a command names: start and end (default the locators) on tracks (default every track). A folder
-		// track brings the tracks inside it, whose events its lane shows folded (reference manual p. 251). Busses count
-		// as tracks, with their automation only (#2761). An end past the largest project position means up to it, so
-		// that after can double the edges without overflowing.
-		Range rangeFrom(const Project& project, CommandContext& context, bool needsLength)
+		// The tracks and busses a command names in tracks (default every one), as rangeFrom has them.
+		void takeTracks(const Project& project, const Json& parameters, Range& range)
 		{
-			const Json& parameters = context.parameters();
-			Range range;
-			std::tie(range.start, range.end) = startAndEnd(context);
-			require(range.start >= 0 && range.end >= range.start,
-				"the range must start at or after 0 and not end before its start");
-			require(range.start <= time::g_maxPosition,
-				"the range must start at or before " + std::to_string(time::g_maxPosition));
-			range.end = std::min(range.end, time::g_maxPosition);
-			require(!needsLength || range.end > range.start, "the range is empty");
 			range.tracks = project.trackOrder();
 			range.busses = busIds(project);
 			if (parameters.contains("tracks"))
@@ -2086,6 +2074,24 @@ namespace gnubase::engine
 				range.tracks.erase(
 					std::remove_if(range.tracks.begin(), range.tracks.end(), notNamed), range.tracks.end());
 			}
+		}
+
+		// The range a command names: start and end (default the locators) on tracks (default every track). A folder
+		// track brings the tracks inside it, whose events its lane shows folded (reference manual p. 251). Busses count
+		// as tracks, with their automation only (#2761). An end past the largest project position means up to it, so
+		// that after can double the edges without overflowing.
+		Range rangeFrom(const Project& project, CommandContext& context, bool needsLength)
+		{
+			const Json& parameters = context.parameters();
+			Range range;
+			std::tie(range.start, range.end) = startAndEnd(context);
+			require(range.start >= 0 && range.end >= range.start,
+				"the range must start at or after 0 and not end before its start");
+			require(range.start <= time::g_maxPosition,
+				"the range must start at or before " + std::to_string(time::g_maxPosition));
+			range.end = std::min(range.end, time::g_maxPosition);
+			require(!needsLength || range.end > range.start, "the range is empty");
+			takeTracks(project, parameters, range);
 			range.splitNotes = parameters.value("splitNotes", false);
 			return range;
 		}
@@ -2583,6 +2589,24 @@ namespace gnubase::engine
 			else if (gaps)
 				addPoint(project, lane, makePoint(base, to, last.value, std::nullopt, true));
 			context.emit("automationLane.changed", {{"lane", toJson(lane)}});
+		}
+
+		// Cuts copied automation (automationWithin) a length after its start, with the curve's value there.
+		void cutCopied(const Project& project, AutomationLane& lane, const Gap& length)
+		{
+			if (lane.points.empty())
+				return;
+			// Its ids keep the points' order.
+			const time::Position start = lane.points.begin()->second.position;
+			const int64_t to = start.value + length.in(start.base);
+			if (!anyPoint(lane, to + 1, std::numeric_limits<int64_t>::max()))
+				return;
+			AutomationPoint end =
+				makePoint(start.base, to, valueAt(lane, to, true), std::nullopt, inGap(project, lane, to, true));
+			end.id = lane.points.rbegin()->first + 1;
+			for (auto point = lane.points.begin(); point != lane.points.end();)
+				point = point->second.position.value >= to ? lane.points.erase(point) : std::next(point);
+			lane.points[end.id] = end;
 		}
 
 		// Where an edge of a range at a position in samples lies in a lane: on the tick nearest to it on a musical
@@ -3218,6 +3242,39 @@ namespace gnubase::engine
 			return {{"events", idsOf(taken)}};
 		}
 
+		// Takes what lies before a position off an item. Returns what is left: the piece after the cut, which is new
+		// and not announced yet and goes on with a MIDI part's controller curves (continueControllers), or the item
+		// itself if the position doesn't cut it.
+		Item dropBefore(Project& project, const Item& item, time::Samples at, bool splitNotes, CommandContext& context)
+		{
+			const Item right = splitAt(project, item, at, splitNotes, context);
+			if (!right)
+				return item;
+			if (right.part != nullptr && item.part != nullptr)
+				continueControllers(project, *item.part, *right.part);
+			removeItem(project, item, right.id(), context);
+			return right;
+		}
+
+		// Takes what lies after a position off an item; false if the position doesn't cut it. The piece after the cut
+		// is new, and so are the pieces of the events in an audio part that the cut split: their removal isn't
+		// announced, as they weren't.
+		bool dropAfter(Project& project, const Item& item, time::Samples at, bool splitNotes, CommandContext& context)
+		{
+			std::set<ObjectId> existing;
+			if (item.audioPart != nullptr)
+				for (const AudioEvent* event : eventsIn(project, item.id()))
+					existing.insert(event->id);
+			const Item right = splitAt(project, item, at, splitNotes, context);
+			if (!right)
+				return false;
+			if (right.audioPart != nullptr)
+				for (AudioEvent* event : eventsIn(project, right.id()))
+					removeItem(project, audioItem(*event), 0, context, existing.count(event->id) != 0);
+			removeItem(project, right, 0, context, false);
+			return true;
+		}
+
 		// Crop (reference manual p. 293): what crosses an edge loses what lies outside.
 		Json cropRange(Project& project, CommandContext& context)
 		{
@@ -3233,37 +3290,114 @@ namespace gnubase::engine
 				if (end <= from || start >= to || (start >= from && end <= to))
 					continue; // outside the range or inside it: unaffected
 				const ObjectId original = item.id();
-				std::set<ObjectId> existing; // an audio part's events from before the cuts, which make new pieces
-				if (item.audioPart != nullptr)
-					for (const AudioEvent* event : eventsIn(project, original))
-						existing.insert(event->id);
-				Item kept = item;
-				if (start < from)
-				{
-					if (const Item right = splitAt(project, kept, range.start, range.splitNotes, context))
-					{
-						if (right.part != nullptr)
-							continueControllers(project, *kept.part, *right.part);
-						removeItem(project, kept, right.id(), context);
-						kept = right;
-					}
-				}
+				const Item kept =
+					start < from ? dropBefore(project, item, range.start, range.splitNotes, context) : item;
 				if (end > to)
-				{
-					// The piece after the end is new, and so are the pieces of the events the cut split: their
-					// removal isn't announced, as they weren't.
-					if (const Item right = splitAt(project, kept, range.end, range.splitNotes, context))
-					{
-						if (right.audioPart != nullptr)
-							for (AudioEvent* event : eventsIn(project, right.id()))
-								removeItem(project, audioItem(*event), 0, context, existing.count(event->id) != 0);
-						removeItem(project, right, 0, context, false);
-					}
-				}
+					dropAfter(project, kept, range.end, range.splitNotes, context);
 				announce(project, context, kept, kept.id() == original ? "changed" : "added");
 				cropped.push_back(kept);
 			}
 			return {{"events", idsOf(cropped)}};
+		}
+
+		// Ends a lane's curve at a position: its points from there on go, and the value it arrives there with holds, or
+		// with virgin territory a gap starts there.
+		void endAutomation(Project& project, AutomationLane& lane, int64_t at, CommandContext& context)
+		{
+			if (!anyPoint(lane, at, std::numeric_limits<int64_t>::max()))
+				return;
+			const double value = valueAt(lane, at, true);
+			const bool gap = inGap(project, lane, at, true);
+			for (auto point = lane.points.begin(); point != lane.points.end();)
+				point = point->second.position.value >= at ? lane.points.erase(point) : std::next(point);
+			if (!gap)
+				addPoint(project, lane,
+					makePoint(automationTimeBase(project, lane), at, value, std::nullopt, project.virginTerritory));
+			context.emit("automationLane.changed", {{"lane", toJson(lane)}});
+		}
+
+		// Cut Head and Cut Tail (reference manual p. 269): what lies before a position goes, or with tail what lies
+		// after it: of the events named, or of everything on tracks, the automation and the markers there too, as
+		// range.delete takes them.
+		Json cutSide(Project& project, CommandContext& context, bool tail)
+		{
+			const Json& parameters = context.parameters();
+			const bool named = parameters.contains("events");
+			require(!(named && parameters.contains("tracks")), "give events or tracks, not both");
+			const time::Samples at = parameters.contains("position")
+				? parameters.at("position").get<time::Samples>()
+				: context.call("transport.get").at("position").get<time::Samples>();
+			require(at >= 0 && at <= time::g_maxPosition,
+				"position must be from 0 to " + std::to_string(time::g_maxPosition));
+			const bool splitNotes = parameters.value("splitNotes", false);
+			Range range;
+			std::vector<Item> items;
+			if (named)
+			{
+				items = itemsFrom(project, parameters, false);
+				for (const Item& item : items)
+					require(item.audio == nullptr || item.audio->part == 0,
+						"event " + std::to_string(item.id()) + " is in an audio part: cut the part");
+			}
+			else
+			{
+				takeTracks(project, parameters, range);
+				items = itemsOn(project, range.tracks, false);
+			}
+			std::vector<Item> left;
+			bool changed = false;
+			for (const Item& item : items)
+			{
+				const ObjectId id = item.id();
+				if (item.locked())
+				{
+					left.push_back(item);
+					continue;
+				}
+				Item kept = item;
+				bool cut = false;
+				if (tail)
+				{
+					cut = dropAfter(project, item, at, splitNotes, context);
+				}
+				else
+				{
+					kept = dropBefore(project, item, at, splitNotes, context);
+					cut = kept.id() != id;
+				}
+				changed = changed || cut;
+				if (cut)
+				{
+					announce(project, context, kept, tail ? "changed" : "added");
+				}
+				else if (after(project, item, at) == tail)
+				{
+					removeItem(project, item, 0, context);
+					changed = true;
+					continue;
+				}
+				left.push_back(kept);
+			}
+			if (named)
+			{
+				if (!changed)
+					context.markUnchanged();
+				return {{"events", idsOf(left)}};
+			}
+			range.start = tail ? at : 0;
+			range.end = tail ? time::g_maxPosition : at;
+			if (!tail)
+				cutAutomationIn(project, range, std::nullopt, context);
+			else
+				for (auto& [id, lane] : project.automation)
+					if (inRange(range, lane))
+					{
+						freezeTrimBeforeEdit(project, lane, context);
+						endAutomation(project, lane, automationEdge(project, lane, at), context);
+					}
+			if (range.end > range.start)
+				cutMarkers(project, range, context);
+			return {{"events", idsOf(left)}};
 		}
 
 		Json insertSilence(Project& project, CommandContext& context)
@@ -3532,57 +3666,11 @@ namespace gnubase::engine
 				(!midi || type == TrackType::Midi || type == TrackType::Instrument);
 		}
 
-		Json pasteRange(Project& project, CommandContext& context, const RangeClipboard* stored)
+		// The tracks a clipboard lands on, one for each copied one: those it came from, or from track (or
+		// selectedTrack, Paste) on down.
+		std::vector<ObjectId> landingTracks(
+			const Project& project, const RangeClipboard& clipboard, const Json& parameters)
 		{
-			if (stored == nullptr)
-				throw CommandError("nothing to paste: copy or cut a range first");
-			const RangeClipboard& clipboard = *stored;
-			// Its linear positions and lengths are samples at the rate it was copied at.
-			require(clipboard.sampleRate == project.sampleRate,
-				"the project's sample rate changed since the range was copied: copy it again");
-			const Json& parameters = context.parameters();
-			const bool given = parameters.contains("position") || parameters.contains("positionTicks");
-			// Paste at Origin (reference manual p. 270): where the range was copied from.
-			const bool origin = parameters.value("origin", false);
-			require(!(origin && given), "give origin or a position, not both");
-			// Paste Relative to Cursor (p. 270): as far from the cursor as the range was when it was copied.
-			const bool relative = parameters.value("relative", false);
-			require(!(relative && (origin || given)), "give relative or origin or a position, not both");
-			std::optional<time::Samples> fallback;
-			if (origin)
-				fallback = clipboard.start;
-			else if (!given)
-				fallback = context.call("transport.get").at("position").get<time::Samples>() +
-					(relative ? clipboard.start - clipboard.cursor : 0);
-			Destination to = destinationFrom(project, parameters, fallback);
-			// Paste (p. 270): a clipboard of events lands with its first audio event's snap point at the position.
-			const bool snapped = parameters.value("snap", false);
-			require(!snapped || (!parameters.contains("positionTicks") && !origin && !relative),
-				"give snap with position or the project cursor");
-			if (snapped && clipboard.events)
-			{
-				const AudioEvent* first = nullptr;
-				for (const AudioEvent& event : clipboard.audioEvents)
-					if (event.part == 0)
-					{
-						// As pasteClipboard refuses it, before the event's span needs the clip.
-						require(project.clips.count(event.clip) != 0, "the clip of a copied audio event is gone");
-						if (first == nullptr || eventSpan(project, event).start < eventSpan(project, *first).start)
-							first = &event;
-					}
-				if (first != nullptr)
-				{
-					time::Samples snap = eventSpan(project, *first).start;
-					if (first->snapPoint && *first->snapPoint >= first->offset &&
-						*first->snapPoint < first->offset + first->length)
-						snap += std::llround(
-							eventSamples(project, *first, static_cast<double>(*first->snapPoint - first->offset)));
-					to.at -= snap - clipboard.start;
-					require(to.at >= 0, "position must not be before the project start");
-				}
-			}
-			const time::Samples at = to.at;
-			// Onto the tracks it came from, or from track (or selectedTrack, Paste) on down.
 			std::vector<ObjectId> tracks = clipboard.tracks;
 			// Track 0 is none: event.fromHitpoints with clipboard copies a part on no track (#753).
 			const auto gone = [](ObjectId id, const std::string& hint)
@@ -3628,10 +3716,146 @@ namespace gnubase::engine
 				for (const ObjectId id : tracks)
 					require(project.trackById.count(id) != 0, gone(id, ": paste onto a track"));
 			}
+			return tracks;
+		}
+
+		// What a command pastes: the clipboard, refused if there is none or if the project's sample rate changed since,
+		// as its linear positions and lengths are samples at the rate it was copied at.
+		const RangeClipboard& pasteable(const Project& project, const RangeClipboard* stored)
+		{
+			if (stored == nullptr)
+				throw CommandError("nothing to paste: copy or cut a range first");
+			require(stored->sampleRate == project.sampleRate,
+				"the project's sample rate changed since the range was copied: copy it again");
+			return *stored;
+		}
+
+		Json pasteRange(Project& project, CommandContext& context, const RangeClipboard* stored)
+		{
+			const RangeClipboard& clipboard = pasteable(project, stored);
+			const Json& parameters = context.parameters();
+			const bool given = parameters.contains("position") || parameters.contains("positionTicks");
+			// Paste at Origin (reference manual p. 270): where the range was copied from.
+			const bool origin = parameters.value("origin", false);
+			require(!(origin && given), "give origin or a position, not both");
+			// Paste Relative to Cursor (p. 270): as far from the cursor as the range was when it was copied.
+			const bool relative = parameters.value("relative", false);
+			require(!(relative && (origin || given)), "give relative or origin or a position, not both");
+			std::optional<time::Samples> fallback;
+			if (origin)
+				fallback = clipboard.start;
+			else if (!given)
+				fallback = context.call("transport.get").at("position").get<time::Samples>() +
+					(relative ? clipboard.start - clipboard.cursor : 0);
+			Destination to = destinationFrom(project, parameters, fallback);
+			// Paste (p. 270): a clipboard of events lands with its first audio event's snap point at the position.
+			const bool snapped = parameters.value("snap", false);
+			require(!snapped || (!parameters.contains("positionTicks") && !origin && !relative),
+				"give snap with position or the project cursor");
+			if (snapped && clipboard.events)
+			{
+				const AudioEvent* first = nullptr;
+				for (const AudioEvent& event : clipboard.audioEvents)
+					if (event.part == 0)
+					{
+						// As pasteClipboard refuses it, before the event's span needs the clip.
+						require(project.clips.count(event.clip) != 0, "the clip of a copied audio event is gone");
+						if (first == nullptr || eventSpan(project, event).start < eventSpan(project, *first).start)
+							first = &event;
+					}
+				if (first != nullptr)
+				{
+					time::Samples snap = eventSpan(project, *first).start;
+					if (first->snapPoint && *first->snapPoint >= first->offset &&
+						*first->snapPoint < first->offset + first->length)
+						snap += std::llround(
+							eventSamples(project, *first, static_cast<double>(*first->snapPoint - first->offset)));
+					to.at -= snap - clipboard.start;
+					require(to.at >= 0, "position must not be before the project start");
+				}
+			}
+			const time::Samples at = to.at;
+			const std::vector<ObjectId> tracks = landingTracks(project, clipboard, parameters);
 			if (parameters.value("time", false))
 				insertSpace(project, tracks, clipboard.busses, at,
 					{clipboard.end - clipboard.start, clipboard.endTicks - clipboard.startTicks}, false, context);
 			return {{"events", idsOf(pasteClipboard(project, clipboard, tracks, at, to.tick, context))}};
+		}
+
+		// Fill Range from Clipboard (reference manual p. 273): copies of the clipboard one after the other from the
+		// range's start, as pasteClipboard puts each, the last one cut at its end. Where the clipboard has an event on
+		// a musical track, the copies follow each other in ticks, so that they stay on the beat across tempo changes:
+		// the length is the copied range's, whose edges in ticks lie up to half a sample off the notes they were set
+		// on, so a length and a start that close to a multiple of a quarter's 96th are that, and the copies don't
+		// drift.
+		Json fillRange(Project& project, CommandContext& context, const RangeClipboard* stored)
+		{
+			const RangeClipboard& clipboard = pasteable(project, stored);
+			const Json& parameters = context.parameters();
+			const std::pair<time::Samples, time::Samples> range = startAndEnd(context);
+			const time::Samples start = range.first;
+			const time::Samples end = range.second;
+			require(start >= 0 && end > start && end <= time::g_maxPosition,
+				"the range must start at or after 0 and end after its start");
+			const bool splitNotes = parameters.value("splitNotes", false);
+			const std::vector<ObjectId> tracks = landingTracks(project, clipboard, parameters);
+			const auto onMusical = [](const auto& items)
+			{
+				return std::any_of(items.begin(), items.end(),
+					[](const auto& item) { return item.position.base == time::TimeBase::Musical; });
+			};
+			const bool musical =
+				onMusical(clipboard.audioEvents) || onMusical(clipboard.audioParts) || onMusical(clipboard.midiParts);
+			const time::Samples length = clipboard.end - clipboard.start;
+			require(length > 0 && clipboard.endTicks > clipboard.startTicks, "what was copied is too short to repeat");
+			const auto onGrid = [](time::Ticks value, double tolerance)
+			{
+				constexpr time::Ticks grid = time::g_ticksPerQuarter / 96;
+				const time::Ticks nearest = (value + (grid / 2)) / grid * grid;
+				return std::abs(static_cast<double>(nearest - value)) <= tolerance ? nearest : value;
+			};
+			const auto inTicks = [&project](time::Samples at) { return ticks(project, {time::TimeBase::Linear, at}); };
+			const time::Ticks copied = clipboard.endTicks - clipboard.startTicks;
+			const time::Ticks step = onGrid(copied, static_cast<double>(copied) / static_cast<double>(length));
+			const time::Ticks first =
+				onGrid(inTicks(start), static_cast<double>(inTicks(start + 1) - inTicks(start)) / 2);
+			const auto startOf = [&](int64_t copy)
+			{
+				return musical ? samples(project, {time::TimeBase::Musical, first + (copy * step)})
+							   : start + (copy * length);
+			};
+			require(startOf(1000) >= end, "the range holds more than 1000 copies");
+			std::vector<Item> filled;
+			for (int64_t copy = 0; startOf(copy) < end; ++copy)
+			{
+				const time::Samples at = startOf(copy);
+				const std::optional<time::Ticks> tick =
+					musical ? std::optional<time::Ticks>(first + (copy * step)) : std::nullopt;
+				if (startOf(copy + 1) <= end)
+				{
+					const std::vector<Item> pasted = pasteClipboard(project, clipboard, tracks, at, tick, context);
+					filled.insert(filled.end(), pasted.begin(), pasted.end());
+					continue;
+				}
+				RangeClipboard last = clipboard;
+				const Gap rest{end - at, inTicks(end) - tick.value_or(inTicks(at))};
+				for (AutomationLane& lane : last.automation)
+					cutCopied(project, lane, rest);
+				for (const Item& item : pasteClipboard(project, last, tracks, at, tick, context))
+				{
+					if (dropAfter(project, item, end, splitNotes, context))
+					{
+						announce(project, context, item, "changed");
+					}
+					else if (after(project, item, end))
+					{
+						removeItem(project, item, 0, context);
+						continue;
+					}
+					filled.push_back(item);
+				}
+			}
+			return {{"events", idsOf(filled)}};
 		}
 
 		// Makes the parts of a section pasted again shared copies of those its first paste made, one by one: the same
@@ -4839,6 +5063,42 @@ namespace gnubase::engine
 				eventsResult(), false},
 			"Paste", [this](Project& project, CommandContext& context)
 			{ return pasteRange(project, context, m_clipboard.get()); });
+
+		const Json fillParameters = {{"start", integer()}, {"end", integer()}, {"splitNotes", boolean()},
+			{"track", integer()}, {"selectedTrack", integer()}};
+		addEdit(engine,
+			{"range.fill", 1,
+				"Fill Range from Clipboard (reference manual p. 273): fills the range from start to end (project "
+				"samples, "
+				"default the locators) with copies of the range clipboard (range.copy, range.cut), one after the other "
+				"from the range's start, as many as fit; the last one is cut at the range's end (splitNotes as in "
+				"range.split). Each copy is pasted as range.paste pastes, onto the tracks it was copied from or from "
+				"track or selectedTrack on down, over what is there, its automation replacing the curve. Copies with "
+				"an event on a musical track follow each other in ticks, others in samples. At most 1000 copies. "
+				"Returns the new events.",
+				schema(fillParameters, {}), eventsResult(), false},
+			"Fill Range", [this](Project& project, CommandContext& context)
+			{ return fillRange(project, context, m_clipboard.get()); });
+
+		const Json cutSideSchema = schema(
+			{{"position", integer()}, {"tracks", events()}, {"events", events()}, {"splitNotes", boolean()}}, {});
+		const auto cutSideText = [](const std::string& name, const std::string& side, const std::string& edge)
+		{
+			return name + " (reference manual p. 269): deletes everything " + side +
+				" position (project samples, default the project cursor; for a selection range its " + edge +
+				") on tracks (ids, default every track and bus; a folder track with the tracks inside it, a bus with "
+				"its automation) as range.delete does: the audio events and MIDI parts there, those that cross the "
+				"position cut to what is left (splitNotes as in range.split), the automation, and the markers of the "
+				"marker tracks among the tracks. With events (ids) instead of tracks it takes only those audio events "
+				"and parts and MIDI parts, no automation and no markers. Locked events stay as they are. Returns the "
+				"events left of those it takes.";
+		};
+		addEdit(engine,
+			{"range.cutHead", 1, cutSideText("Cut Head", "before", "start"), cutSideSchema, eventsResult(), false},
+			"Cut Head", [](Project& project, CommandContext& context) { return cutSide(project, context, false); });
+		addEdit(engine,
+			{"range.cutTail", 1, cutSideText("Cut Tail", "after", "end"), cutSideSchema, eventsResult(), false},
+			"Cut Tail", [](Project& project, CommandContext& context) { return cutSide(project, context, true); });
 
 		Json withPosition = rangeParameters;
 		withPosition["position"] = integer();

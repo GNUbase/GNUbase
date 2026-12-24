@@ -178,9 +178,10 @@ namespace gnubase::ui
 			m_toolColorListener();
 	}
 
-	void EventDisplay::colorClick(uint64_t event)
+	void EventDisplay::colorClick(const std::vector<uint64_t>& events)
 	{
-		const bool selected = std::binary_search(m_selection.begin(), m_selection.end(), event);
+		const uint64_t event = events.front();
+		const bool selected = std::includes(m_selection.begin(), m_selection.end(), events.begin(), events.end());
 		if (m_pressed == "alt" && m_project.is_object())
 		{
 			// The event's own color, or else its track's; a track with the default color has none to take.
@@ -203,14 +204,14 @@ namespace gnubase::ui
 		else if (m_pressed == "ctrl")
 		{
 			if (!selected)
-				select({event});
+				select(events);
 			if (m_chooseColor)
 				m_chooseColor(m_lanes->GetAbsoluteLeft() + static_cast<float>(m_pressX * dpRatio()),
 					m_lanes->GetAbsoluteTop() + static_cast<float>(m_pressY * dpRatio()));
 		}
 		else if (const std::string color = toolColor(); !color.empty() && m_pressed.empty())
 		{
-			edit("event.set", {{"events", selected ? m_selection : std::vector<uint64_t>{event}}, {"color", color}});
+			edit("event.set", {{"events", selected ? m_selection : events}, {"color", color}});
 		}
 	}
 
@@ -297,6 +298,8 @@ namespace gnubase::ui
 		const std::optional<size_t> lane = visibleLaneAt(y);
 		m_pressTool = toolAt(y);
 		const Shown* shown = eventAt(x, y);
+		const FolderPart* part = shown == nullptr ? folderPartAt(x, y) : nullptr;
+		m_pressedPart = part == nullptr ? std::vector<uint64_t>() : part->events;
 		m_dragEvent = shown == nullptr ? 0 : shown->id;
 		switch (m_pressTool)
 		{
@@ -351,8 +354,8 @@ namespace gnubase::ui
 			// Shift and a click selects a take (reference manual p. 228).
 			if (m_pressed == "shift")
 			{
-				if (shown != nullptr)
-					select({shown->id});
+				if (shown != nullptr || part != nullptr)
+					select(pressedEvents());
 				return true;
 			}
 			m_drag = Drag::Comp;
@@ -408,7 +411,7 @@ namespace gnubase::ui
 		case Tool::Glue:
 		case Tool::Erase:
 		case Tool::Color:
-			if (shown != nullptr)
+			if (shown != nullptr || part != nullptr)
 				m_drag = Drag::Click;
 			return true;
 		case Tool::Line:
@@ -509,6 +512,11 @@ namespace gnubase::ui
 			m_events.begin(), m_events.end(), [this](const Shown& shown) { return shown.id == m_dragEvent; });
 		const bool onEvent = m_dragEvent != 0 && pressed != m_events.end();
 		const double pressTime = m_view.start + (m_pressX * m_view.scale);
+		if (!moved && !m_pressedPart.empty() && (m_drag == Drag::Click || m_pressTool == Tool::Mute))
+		{
+			folderPartClick(pressTime);
+			return;
+		}
 		const auto snappedSamples = [this](double seconds)
 		{ return time::toSamples(snapAt(seconds, std::nullopt), m_time.tempo, m_time.sampleRate); };
 		switch (m_drag)
@@ -558,8 +566,14 @@ namespace gnubase::ui
 				if (m_laneTops[shown.lane + 1] > top && m_laneTops[shown.lane] < bottom && shown.end > from &&
 					shown.start < to)
 					touched.push_back(shown.id);
+			for (const FolderPart& part : m_folderParts)
+				if (m_laneTops[part.lane + 1] > top && m_laneTops[part.lane] < bottom && part.end > from &&
+					part.start < to)
+					touched.insert(touched.end(), part.events.begin(), part.events.end());
 			if (m_pressTool == Tool::Mute)
 			{
+				std::sort(touched.begin(), touched.end());
+				touched.erase(std::unique(touched.begin(), touched.end()), touched.end());
 				if (!touched.empty())
 					edit("event.set", {{"events", touched}, {"mute", true}});
 			}
@@ -725,7 +739,7 @@ namespace gnubase::ui
 			const Shown& event = *pressed;
 			if (m_pressTool == Tool::Color)
 			{
-				colorClick(event.id);
+				colorClick({event.id});
 				break;
 			}
 			// The events after it on its track, in order.
@@ -806,6 +820,11 @@ namespace gnubase::ui
 		{
 			start = shown->start;
 			end = shown->end;
+		}
+		else if (const FolderPart* part = folderPartAt(x, y))
+		{
+			start = part->start;
+			end = part->end;
 		}
 		else
 		{
