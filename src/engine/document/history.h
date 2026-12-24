@@ -6,6 +6,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <optional>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -105,11 +106,20 @@ namespace gnubase::engine
 		std::vector<ObjectChange<DrumMap>> drumMaps;
 		std::vector<ObjectChange<ArticulationMap>> articulationMaps;
 		std::vector<ObjectChange<Pattern>> patterns;
+		// The slots, or channels with their hosted instrument, whose running plugin's settings the edit stored
+		// (ProjectModel::keepLiveSettings): redo gives them what it stored.
+		std::set<ObjectId> liveSettings;
 
 		bool empty() const;
 	};
 
 	ProjectChange difference(const Project& before, const Project& after);
+
+	// Marks a change of a slot, or of a hosted instrument's channel, as one that stored its running plugin's settings
+	// (ProjectChange::liveSettings), and adds the values the plugin reported, also if they are equal before and after:
+	// the plugin changes them itself without an undo step, and undo and redo must report the values of the settings
+	// they load (#2986).
+	void markLiveSettings(ProjectChange& change, ObjectId id, const Project& before, const Project& after);
 
 	enum class Direction : uint8_t
 	{
