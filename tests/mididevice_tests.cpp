@@ -112,6 +112,101 @@ namespace
 		std::vector<std::pair<MidiMessage, HostTime>> m_messages;
 	};
 
+	// Devices that all have the name "Keys", told apart by their ids as WinMM and ALSA do: "Keys", "Keys #2" and so
+	// on, in the order they are listed. A device's input and output open once at a time, as with most drivers.
+	class TwinBackend : public Backend
+	{
+	public:
+		std::vector<int> devices;              // the numbers of those connected
+		std::vector<std::pair<int, int>> sent; // device and pitch of each message to an output
+		int opened = 0;
+
+		std::string name() const override { return "twin"; }
+
+		std::vector<PortInfo> ports() override
+		{
+			std::vector<PortInfo> ports;
+			for (const bool input : {true, false})
+				for (size_t i = 0; i < devices.size(); ++i)
+					ports.push_back({i == 0 ? "Keys" : "Keys #" + std::to_string(i + 1), "Keys", input, false,
+						std::to_string(devices[i])});
+			return ports;
+		}
+
+		std::unique_ptr<Input> openInput(const std::string& id, Receiver receiver) override
+		{
+			const int device = open(id, m_receivers.count(deviceOf(id)) != 0);
+			m_receivers[device] = std::move(receiver);
+			return std::make_unique<TwinInput>(*this, device);
+		}
+
+		std::unique_ptr<Output> openOutput(const std::string& id) override
+		{
+			const int device = open(id, m_outputs.count(deviceOf(id)) != 0);
+			m_outputs.insert(device);
+			return std::make_unique<TwinOutput>(*this, device);
+		}
+
+		// A connected device plays a note; nothing arrives if its input isn't open.
+		void play(int device, uint8_t pitch, HostTime time)
+		{
+			if (const auto found = m_receivers.find(device); found != m_receivers.end())
+				found->second(noteOn(pitch), time);
+		}
+
+	private:
+		class TwinInput : public Input
+		{
+		public:
+			TwinInput(TwinBackend& backend, int device) : m_backend(backend), m_device(device) {}
+			~TwinInput() override { m_backend.m_receivers.erase(m_device); }
+			TwinInput(const TwinInput&) = delete;
+			TwinInput& operator=(const TwinInput&) = delete;
+
+		private:
+			TwinBackend& m_backend;
+			int m_device;
+		};
+
+		class TwinOutput : public Output
+		{
+		public:
+			TwinOutput(TwinBackend& backend, int device) : m_backend(backend), m_device(device) {}
+			~TwinOutput() override { m_backend.m_outputs.erase(m_device); }
+			TwinOutput(const TwinOutput&) = delete;
+			TwinOutput& operator=(const TwinOutput&) = delete;
+			void send(const MidiMessage& message, HostTime /*time*/) override
+			{
+				const std::vector<int>& there = m_backend.devices;
+				if (std::find(there.begin(), there.end(), m_device) != there.end())
+					m_backend.sent.emplace_back(m_device, message.bytes[1]);
+			}
+
+		private:
+			TwinBackend& m_backend;
+			int m_device;
+		};
+
+		int deviceOf(const std::string& id) const
+		{
+			const size_t index = id == "Keys" ? 0 : std::stoul(id.substr(6)) - 1;
+			if (index >= devices.size())
+				throw std::runtime_error("no MIDI port " + id);
+			return devices[index];
+		}
+
+		int open(const std::string& id, bool taken)
+		{
+			if (taken)
+				throw std::runtime_error(id + " is open already");
+			++opened;
+			return deviceOf(id);
+		}
+
+		std::map<int, Receiver> m_receivers; // of the open inputs, by device
+		std::set<int> m_outputs;             // the devices of the open outputs
+	};
+
 	// What every MIDI backend promises: the same suite runs against the dummy backend in CI and against the hardware
 	// backends locally. With a loopback, an output named sendTo wired to an input named receiveFrom, it also sends and
 	// receives.
@@ -295,6 +390,15 @@ namespace
 		int m_port = 0;
 		std::atomic<bool> m_stopping{false};
 		std::thread m_thread;
+	};
+
+	// As if a JACK audio device were open, without which the JACK MIDI backend has no ports.
+	struct JackAudioDeviceOpen
+	{
+		JackAudioDeviceOpen() { ++gnubase::g_jackAudioDevicesOpen; }
+		~JackAudioDeviceOpen() { --gnubase::g_jackAudioDevicesOpen; }
+		JackAudioDeviceOpen(const JackAudioDeviceOpen&) = delete;
+		JackAudioDeviceOpen& operator=(const JackAudioDeviceOpen&) = delete;
 	};
 
 	// A JACK client "gnubase-test-midi" that passes what its MIDI input "in" receives on to its MIDI output "out", in
@@ -608,11 +712,18 @@ TEST_CASE("the WinMM backend lists its ports and refuses unknown ones", "[unit]"
 {
 	const std::unique_ptr<Backend> backend = makeWinmmBackend();
 	std::set<std::pair<std::string, bool>> ids;
+	std::vector<std::string> devices;
 	for (const PortInfo& port : backend->ports())
 	{
 		CHECK(!port.name.empty());
 		CHECK(ids.insert({port.id, port.input}).second);
+		devices.push_back(port.device);
 	}
+	// The same as long as nothing is plugged in or out, so that MidiPorts leaves open ports alone (#2940).
+	std::vector<std::string> again;
+	for (const PortInfo& port : backend->ports())
+		again.push_back(port.device);
+	CHECK(again == devices);
 	Inbox inbox;
 	CHECK_THROWS_AS(backend->openInput("no such port", inbox.receiver()), std::runtime_error);
 	CHECK_THROWS_AS(backend->openOutput("no such port"), std::runtime_error);
@@ -764,6 +875,7 @@ TEST_CASE("the ALSA sequencer backend keeps the port contract and notices ports 
 	backend->onPortsChanged([&changes] { ++changes; });
 	const std::string name = "GNUbase test loopback";
 	CHECK(!hasPort(*backend, name));
+	std::string first;
 	{
 		const SeqLoopback loopback(name.c_str());
 		REQUIRE(eventually([&] { return hasPort(*backend, name); }));
@@ -774,8 +886,20 @@ TEST_CASE("the ALSA sequencer backend keeps the port contract and notices ports 
 		REQUIRE(port != ports.end());
 		CHECK(port->id == name + ":" + name);
 		checkContract(*backend, name, name);
+		first = port->device;
 	}
 	CHECK(eventually([&] { return !hasPort(*backend, name); }));
+	{
+		// Back again under the same id, mostly with the same client number: another connection (#2940).
+		const SeqLoopback loopback(name.c_str());
+		REQUIRE(eventually(
+			[&]
+			{
+				const std::vector<PortInfo> ports = backend->ports();
+				return std::any_of(ports.begin(), ports.end(),
+					[&](const PortInfo& info) { return info.id == name + ":" + name && info.device != first; });
+			}));
+	}
 
 	const std::string through = "Midi Through Port-0";
 	if (hasPort(*backend, through))
@@ -868,8 +992,7 @@ TEST_CASE("the JACK MIDI backend keeps the port contract and notices ports comin
 	checkContract(*backend, in, out);
 }
 
-// Where libjack is PipeWire's, a server always answers, and its MIDI ports are the ALSA backend's too: JACK MIDI is on
-// only while a JACK audio device is open.
+// Where libjack is PipeWire's, a server always answers: JACK MIDI is on only while a JACK audio device is open.
 TEST_CASE("the JACK MIDI backend has ports only while a JACK audio device is open", "[integration][jack]")
 {
 	const std::unique_ptr<JackLoopback> loopback = JackLoopback::start();
@@ -958,19 +1081,41 @@ TEST_CASE("the JACK MIDI backend stamps input with the server's cycle times", "[
 
 TEST_CASE("the JACK MIDI backend has no ports without libjack", "[unit]")
 {
-	// As if a JACK audio device were open, so that the backend tries to load the library (#408).
-	struct AudioDeviceOpen
-	{
-		AudioDeviceOpen() { ++gnubase::g_jackAudioDevicesOpen; }
-		~AudioDeviceOpen() { --gnubase::g_jackAudioDevicesOpen; }
-		AudioDeviceOpen(const AudioDeviceOpen&) = delete;
-		AudioDeviceOpen& operator=(const AudioDeviceOpen&) = delete;
-	} const open;
+	const JackAudioDeviceOpen open; // so that the backend tries to load the library (#408)
 	const std::unique_ptr<Backend> backend = makeJackMidiBackend("libjack-that-isnt-there.so");
 	CHECK(backend->ports().empty());
 	Inbox inbox;
 	CHECK_THROWS_AS(backend->openInput("system:midi_capture_1", inbox.receiver()), std::runtime_error);
 	CHECK_THROWS_AS(backend->openOutput("system:midi_playback_1"), std::runtime_error);
+}
+
+// Under PipeWire's JACK layer the ALSA sequencer's ports, which the ALSA backend lists too, show up as ports of a
+// bridge node: a keyboard in both lists would play each note twice (#2942).
+TEST_CASE("the JACK MIDI backend leaves the ALSA sequencer's ports to the ALSA backend under PipeWire only", "[unit]")
+{
+	const JackAudioDeviceOpen open;
+	const auto names = [](Backend& backend, bool input)
+	{
+		std::vector<std::string> ids;
+		for (const PortInfo& port : backend.ports())
+			if (port.input == input)
+				ids.push_back(port.id);
+		return ids;
+	};
+	const std::unique_ptr<Backend> pipeWire = makeJackMidiBackend(GNUBASE_FAKE_JACK_PIPEWIRE);
+	CHECK(names(*pipeWire, true) == std::vector<std::string>{"Synth:midi_out"});
+	CHECK(names(*pipeWire, false) == std::vector<std::string>{"Synth:midi_in"});
+	Inbox inbox;
+	CHECK(pipeWire->openInput("Synth:midi_out", inbox.receiver()) != nullptr);
+	CHECK(pipeWire->openOutput("Synth:midi_in") != nullptr);
+	CHECK_THROWS_AS(
+		pipeWire->openInput("Midi-Bridge:Keys:(capture_0) Keys MIDI 1", inbox.receiver()), std::runtime_error);
+
+	const std::unique_ptr<Backend> jackd = makeJackMidiBackend(GNUBASE_FAKE_JACK_JACKD);
+	CHECK(
+		names(*jackd, true) == std::vector<std::string>{"Midi-Bridge:Keys:(capture_0) Keys MIDI 1", "Synth:midi_out"});
+	CHECK(
+		names(*jackd, false) == std::vector<std::string>{"Midi-Bridge:Keys:(playback_0) Keys MIDI 1", "Synth:midi_in"});
 }
 #endif
 
@@ -1034,6 +1179,77 @@ TEST_CASE("only inputs that belong to all MIDI inputs reach them", "[unit]")
 	CHECK(allInputs[0].offset == 432); // 9 ms into the 10 ms before the block
 	REQUIRE(single.events[0].size() == 1);
 	CHECK(single.events[0][0].key == 61);
+}
+
+TEST_CASE("the device left of two with the same name goes on playing once the first is unplugged", "[unit]")
+{
+	auto owned = std::make_unique<TwinBackend>();
+	TwinBackend& backend = *owned;
+	std::vector<std::unique_ptr<Backend>> backends;
+	backends.push_back(std::move(owned));
+	const gnubase::engine::settings::Store settings(gnubase::engine::settings::userFormat());
+	gnubase::engine::MidiPorts ports(settings, std::move(backends));
+	backend.devices = {1, 2}; // "Keys" and "Keys #2"
+	CHECK(ports.refresh());
+	REQUIRE(ports.playOutput("twin/out/Keys", noteOn(50)));
+	REQUIRE(ports.playOutput("twin/out/Keys #2", noteOn(51)));
+	CHECK(backend.sent == std::vector<std::pair<int, int>>{{1, 50}, {2, 51}});
+
+	// What reaches all MIDI inputs of a note that a device plays.
+	const auto play = [&backend, &ports](int device, uint8_t pitch)
+	{
+		const HostTime now = hostTime();
+		backend.play(device, pitch, now - g_ms);
+		MidiBuffer midiIn(8);
+		MidiBuffer midiOut(8);
+		gnubase::engine::graph::EventBuffer allInputs(8);
+		gnubase::engine::MidiPorts::PadBuffers padOutput;
+		const DeviceBlock block{nullptr, nullptr, 480, 1000, now, midiIn, midiOut};
+		gnubase::engine::PortInputs single;
+		ports.take(block, 48000.0, allInputs, padOutput, gnubase::engine::ChordPadKeys(), single);
+		std::vector<int> keys;
+		for (const auto& event : allInputs)
+			keys.push_back(event.key);
+		return keys;
+	};
+	CHECK(play(1, 60) == std::vector<int>{60});
+	CHECK(play(2, 61) == std::vector<int>{61});
+
+	backend.devices = {2}; // which is "Keys" now
+	CHECK(ports.refresh());
+	CHECK(play(2, 62) == std::vector<int>{62});
+	backend.sent.clear();
+	CHECK(ports.playOutput("twin/out/Keys", noteOn(52)));
+	CHECK(backend.sent == std::vector<std::pair<int, int>>{{2, 52}});
+	CHECK(!ports.playOutput("twin/out/Keys #2", noteOn(53)));
+
+	// An unchanged list leaves the open ports alone.
+	const int opened = backend.opened;
+	CHECK(!ports.refresh());
+	CHECK(backend.opened == opened);
+}
+
+TEST_CASE("a MIDI device plugged out and in again between two listings is opened again", "[unit]")
+{
+	auto dummy = std::make_unique<DummyBackend>();
+	DummyBackend& backend = *dummy;
+	backend.addLoopback("Keys");
+	std::vector<std::unique_ptr<Backend>> backends;
+	backends.push_back(std::move(dummy));
+	const gnubase::engine::settings::Store settings(gnubase::engine::settings::userFormat());
+	gnubase::engine::MidiPorts ports(settings, std::move(backends));
+	CHECK(ports.refresh());
+	Inbox inbox;
+	auto input = backend.openInput("Keys", inbox.receiver());
+	REQUIRE(ports.playOutput("dummy/out/Keys", noteOn(60)));
+	CHECK(inbox.messages().size() == 1);
+
+	backend.removeLoopback("Keys");
+	backend.addLoopback("Keys");
+	input = backend.openInput("Keys", inbox.receiver());
+	CHECK(ports.refresh());
+	REQUIRE(ports.playOutput("dummy/out/Keys", noteOn(61))); // a removed loopback's outputs stay silent
+	CHECK(inbox.messages().size() == 2);
 }
 
 TEST_CASE("a hidden input that becomes visible reaches all MIDI inputs", "[unit]")

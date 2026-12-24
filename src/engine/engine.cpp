@@ -233,7 +233,9 @@ namespace gnubase::engine
 			[this](ObjectId slot, plugin::StateContext context) { return m_audio->saveSlotState(slot, context); },
 			[this](ObjectId slot) { return m_audio->slotGeneration(slot); },
 			[this](ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state)
-			{ m_audio->adoptSlotState(slot, std::move(state)); }});
+			{ m_audio->adoptSlotState(slot, std::move(state)); },
+			[this](const std::optional<std::vector<ObjectId>>& slots) { return m_audio->saveSlotStates(slots); }});
+		m_audio->setPluginStateChanged([this] { m_project->pluginStateChanged(); });
 		m_project->setSlotEditors({[this](ObjectId slot, bool floating, double scale)
 			{ return m_audio->openSlotEditor(slot, floating, scale); }, [this](ObjectId slot)
 			{ return m_audio->closeSlotEditor(slot); }, [this](ObjectId slot, uint32_t width, uint32_t height)
@@ -391,6 +393,7 @@ namespace gnubase::engine
 			[this](const std::string& name, const Json& data) { broadcast(name, data); });
 		m_peaks->registerCommands(*this);
 		m_audio->setPeakCache(m_peaks.get());
+		m_pluginManager->onFound([this] { m_audio->pluginsFound(); });
 		applySettings();
 		if (!deactivated && !m_settings->file().empty())
 			m_pluginManager->startStartupScan();

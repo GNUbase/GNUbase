@@ -10,12 +10,19 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <memory>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
 
 #ifdef _WIN32
 #include "platform/winutf8.h"
+
+#include <combaseapi.h>
+#endif
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
 #endif
 
 // Every test plugin defines pluginDescriptor() and createPlugin(); tests/plugins/CMakeLists.txt prefixes them with the
@@ -737,6 +744,186 @@ namespace gnubase::testformat
 			return descriptor;
 		}
 
+		// Whether this thread is a COM apartment for windows, which file dialogs and drag and drop need. Always true
+		// where there is no COM.
+		bool hasComApartment()
+		{
+#ifdef _WIN32
+			APTTYPE type = APTTYPE_CURRENT;
+			APTTYPEQUALIFIER qualifier = APTTYPEQUALIFIER_NONE;
+			return CoGetApartmentType(&type, &qualifier) == S_OK && (type == APTTYPE_STA || type == APTTYPE_MAINSTA);
+#else
+			return true;
+#endif
+		}
+
+		// test:mainloop, only in this format: posts work to its main thread when it is made, as a message to a window
+		// of its own on Windows and a block for the main run loop on macOS, and sets its parameter once that ran.
+		class MainLoop final : public testplugins::TestPlugin
+		{
+		public:
+			explicit MainLoop(testplugins::Host& host) : TestPlugin({ranParam()}), m_host(host)
+			{
+#ifdef _WIN32
+				WNDCLASSEXW window = {};
+				window.cbSize = sizeof(window);
+				window.lpfnWndProc = &MainLoop::procedure;
+				window.hInstance = GetModuleHandleW(nullptr);
+				window.lpszClassName = L"GNUbaseTestMainLoop";
+				RegisterClassExW(&window); // fails for the second plugin, which uses the first one's
+				m_window = CreateWindowExW(
+					0, window.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, window.hInstance, nullptr);
+				SetWindowLongPtrW(m_window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+				PostMessageW(m_window, WM_APP, 0, 0);
+#endif
+#ifdef __APPLE__
+				const std::weak_ptr<MainLoop*> self = m_self;
+				CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopDefaultMode, ^{
+				  if (const std::shared_ptr<MainLoop*> plugin = self.lock())
+					  (*plugin)->ran();
+				});
+#endif
+			}
+
+			~MainLoop() override
+			{
+#ifdef _WIN32
+				DestroyWindow(m_window);
+#endif
+			}
+
+			MainLoop(const MainLoop&) = delete;
+			MainLoop& operator=(const MainLoop&) = delete;
+			MainLoop(MainLoop&&) = delete;
+			MainLoop& operator=(MainLoop&&) = delete;
+
+		private:
+			static testplugins::ParamInfo ranParam()
+			{
+				testplugins::ParamInfo info;
+				info.id = 1;
+				info.name = "Ran";
+				return info;
+			}
+
+			void ran()
+			{
+				setParam(1, 1.0);
+				m_host.requestValuesRescan();
+			}
+
+#ifdef _WIN32
+			static LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
+			{
+				if (message != WM_APP)
+					return DefWindowProcW(window, message, wParam, lParam);
+				reinterpret_cast<MainLoop*>(GetWindowLongPtrW(window, GWLP_USERDATA))->ran();
+				return 0;
+			}
+
+			HWND m_window = nullptr;
+#endif
+#ifdef __APPLE__
+			std::shared_ptr<MainLoop*> m_self =
+				std::make_shared<MainLoop*>(this); // for the block, which may outlive it
+#endif
+			testplugins::Host& m_host;
+		};
+
+		// test:patch and test:patchsynth, only in this format: an effect and an instrument that choose another patch
+		// each time their editor is shown, as a user does there. The patch is no parameter: the plugin only marks its
+		// state as changed. It also sets the plugin's level, without telling the host. The state is "P", the patches
+		// chosen so far as a byte each, then the level in percent. The output is a constant, the level for each patch
+		// chosen.
+		class Patch final : public testplugins::TestPlugin
+		{
+		public:
+			explicit Patch(testplugins::Host& host) : TestPlugin({levelParam()}), m_host(host) {}
+
+			void choose()
+			{
+				m_patches.push_back(static_cast<uint8_t>(m_patches.size() + 1));
+				m_chosen = static_cast<int>(m_patches.size());
+				setParam(1, 0.25);
+				m_host.requestStateDirty();
+			}
+
+			std::vector<uint8_t> saveState() const override
+			{
+				std::vector<uint8_t> state{'P'};
+				state.insert(state.end(), m_patches.begin(), m_patches.end());
+				double level = 0.0;
+				paramValue(1, level);
+				state.push_back(static_cast<uint8_t>(std::lround(level * 100.0)));
+				return state;
+			}
+
+			bool loadState(const uint8_t* data, size_t size) override
+			{
+				if (size < 2 || data[0] != 'P')
+					return false;
+				m_patches.assign(data + 1, data + size - 1);
+				m_chosen = static_cast<int>(m_patches.size());
+				setParam(1, data[size - 1] / 100.0);
+				return true;
+			}
+
+		protected:
+			void render(const testplugins::ProcessBlock& block, uint32_t from, uint32_t to) override
+			{
+				double level = 0.0;
+				paramValue(1, level);
+				for (uint32_t channel = 0; channel < block.outputChannels; ++channel)
+					std::fill(block.outputs[channel] + from, block.outputs[channel] + to,
+						static_cast<float>(level * m_chosen.load()));
+			}
+
+		private:
+			static testplugins::ParamInfo levelParam()
+			{
+				testplugins::ParamInfo info;
+				info.id = 1;
+				info.name = "Level";
+				info.defaultValue = 0.5;
+				return info;
+			}
+
+			testplugins::Host& m_host;
+			std::vector<uint8_t> m_patches;
+			std::atomic<int> m_chosen{0}; // how many, for the audio thread
+		};
+
+		const testplugins::Descriptor& patchDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{
+				"org.gnubase.test.patch", "GNUbase Test Patch", "Chooses a patch when its editor is shown", false};
+			return descriptor;
+		}
+
+		const testplugins::Descriptor& patchSynthDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.patchsynth", "GNUbase Test Patch Synth",
+				"Chooses a patch when its editor is shown", true};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createPatch(testplugins::Host& host)
+		{
+			return std::make_unique<Patch>(host);
+		}
+
+		const testplugins::Descriptor& mainLoopDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{
+				"org.gnubase.test.mainloop", "GNUbase Test Main Loop", "Posts work to its main thread", false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createMainLoop(testplugins::Host& host)
+		{
+			return std::make_unique<MainLoop>(host);
+		}
+
 		const std::array g_entries{
 			Entry{"analyzer", testplugins::analyzerPluginDescriptor, testplugins::analyzerCreatePlugin},
 			Entry{"gain", testplugins::gainPluginDescriptor, testplugins::gainCreatePlugin},
@@ -755,6 +942,9 @@ namespace gnubase::testformat
 				testplugins::sidechaininstrumentCreatePlugin, false, false, 0, 0, 0, 0, true},
 			Entry{"gateinstrument", gateInstrumentDescriptor, createGateInstrument, false, false, 0, 0, 0, 0, true},
 			Entry{"rescan", rescanDescriptor, createRescan},
+			Entry{"mainloop", mainLoopDescriptor, createMainLoop},
+			Entry{"patch", patchDescriptor, createPatch},
+			Entry{"patchsynth", patchSynthDescriptor, createPatch},
 			Entry{"touch", touchDescriptor, createTouch},
 			Entry{"editor", editorDescriptor, createEditorRequests},
 			Entry{"latencyinstrument", latencyInstrumentDescriptor, createLatencyInstrument},
@@ -1257,7 +1447,12 @@ namespace gnubase::testformat
 				return m_guiCreated && m_guiFloating && validWindow(owner);
 			}
 
-			bool guiShow() override { return m_guiCreated; }
+			bool guiShow() override
+			{
+				if (auto* patch = dynamic_cast<Patch*>(m_core.get()); patch != nullptr && m_guiCreated)
+					patch->choose();
+				return m_guiCreated;
+			}
 
 			bool guiHide() override { return m_guiCreated; }
 
@@ -1462,6 +1657,11 @@ namespace gnubase::testformat
 
 			// testplugins::Host
 			void requestRestart() override { m_host.requestRestart(); }
+			void requestStateDirty() override
+			{
+				if (auto* state = plugin::extension<HostState>(m_host))
+					state->markStateDirty();
+			}
 			void requestValuesRescan() override
 			{
 				// HostParams is for the main thread only.
@@ -1601,6 +1801,9 @@ namespace gnubase::testformat
 			}
 			std::unique_ptr<Factory> load(const std::string& path) override
 			{
+				// In plugin hosts and scan hosts alike, which hosts of tests then notice as plugins that don't load.
+				if (!hasComApartment())
+					throw std::runtime_error("the host didn't initialize COM before it loads a plugin file");
 				// A scan's path names the plugin in its file: "crash.test" is the crash plugin, and the scan triggers
 				// it; a path that names none gives the whole format, as before the scan (#66).
 				const std::string name = std::filesystem::path(path).stem().string();

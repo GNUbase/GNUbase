@@ -5380,10 +5380,11 @@ namespace gnubase::engine
 				std::set<std::string> taken; // the folded names of the files this run makes
 				Json projects = Json::array();
 				Json first;
+				Project saved = project;
+				useSaved(saved);
 				for (const ArrangerChain* chain : chains)
 				{
-					Project copy = project;
-					useSavedSolo(copy); // a file never has the temporary selection solo
+					Project copy = saved;
 					const Json inner = {{"chain", chain->id}, {"keepTrack", parameters.value("keepTrack", false)},
 						{"dontSplit", parameters.value("dontSplit", false)},
 						{"renameEvents", parameters.value("renameEvents", false)},

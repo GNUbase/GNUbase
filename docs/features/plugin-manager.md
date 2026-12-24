@@ -20,7 +20,7 @@ with `no plugin <id>`.
 `plugins.changed` announces every change: `plugins` with the entries that changed (their `hidden` or `blocklisted`
 flag, or just `id` and `blocklisted: false` for a reactivated one), `collections` with one kind's state for a
 collection change, and `added` with the ids of plugins that became known, which the engine broadcasts when a host
-process creates a plugin.
+process creates a plugin and when a scan found it, and `removed` with the ids of those that a changed file no longer has.
 
 ## The plugin scan
 
@@ -45,6 +45,11 @@ does, and the scan announces that with `plugins.changed`. Only the scan's own en
 file's path: a plugin that is on the list because it failed while it ran stays there through every scan, and so through
 a restart, until `plugins.reactivate`, since loading says nothing about how it runs.
 
+When GNUbase starts, the plugins of the scan cache are known at once, before a project can be opened: those whose files
+are still there and in the folders that the startup scan searches (#2939). Whether a file changed since is for the
+startup scan to find out: it confirms the plugins that are the same, and forgets those that the file no longer has or
+that no longer load.
+
 A file that failed the scan is kept in the `plugins.scanFailures` user setting with its modification time and size. The
 scan at startup leaves it out, and so doesn't report it, while it is unchanged and on the blocklist, so a file that
 hangs costs its timeout once and not at every start. It is tried again when it changed, when `plugins.scan` or
@@ -56,12 +61,15 @@ it. A scan that was queued while the file was failing may still have it in its c
 than the failure, so the scan leaves the file out of its report. The setting is separate from the blocklist because an
 older GNUbase would not accept a blocklist entry with fields it doesn't know, and would drop the whole list.
 
-When a scan finishes, the engine runs `plugins.check`, which applies what it found on the command thread, where the
-settings, the scan cache and the known plugins change: it emits `plugins.scanned` with `plugins`, one entry per file
-with its `path`, `format`, the ids of its `plugins` and whether the cache answered it, and `blocklisted`, the entries
-it put on the list with their `id`, `path` and `reason`. It emits `plugins.changed` with the ids of the plugins that
-became known and with the entries it wrote or removed, and returns the scans it applied in `scans`. A client therefore
-waits for `plugins.scanned` after `plugins.scan` returns.
+What a scan finds counts file by file (#2939). As soon as it is done with a file, the engine runs `plugins.check`, which
+applies the files that wait on the command thread, where the settings, the scan cache and the known plugins change: it
+emits `plugins.changed` with the ids of the plugins that became known and with the blocklist entries it wrote or
+removed. So a hanging file doesn't hold back the files before it, a scan that ends with GNUbase keeps what it did, and a
+slot that couldn't get its plugin before gets it now ([plugin-slots.md](plugin-slots.md#status-and-events)). When the
+scan is done with all files, `plugins.check` emits `plugins.scanned` with `plugins`, one entry per file with its `path`,
+`format`, the ids of its `plugins` and whether the cache answered it, and `blocklisted`, the entries it put on the list
+with their `id`, `path` and `reason`, and returns the scans that finished in `scans`. A client therefore waits for
+`plugins.scanned` after `plugins.scan` returns.
 
 ## Hiding and the blocklist
 
@@ -164,7 +172,11 @@ yet, so only CLAP and VST3 files can be scanned.
   scan. For the blocklist: a plugin blocklisted for crashing twice is still on it after a restart and a scan, until it
   is reactivated; a scan takes only its own entry for a file off it; the startup scan leaves out an unchanged file that
   failed, but not one that changed, came from an older GNUbase or never got a plugin host, and `plugins.scan` and
-  `plugins.reactivate` try it again. Tests set the isolation switch so none scans the machine's installed plugins.
+  `plugins.reactivate` try it again. A project opened while the engine doesn't know its plugin gets it, with its
+  parameter values, while the scan still waits for a hanging file, and also when the scan's last file and its end are
+  applied together; a scan that the engine's end interrupts leaves the
+  files it was done with in the cache; and the cache's plugins are known when the engine starts, until a scan finds
+  their file changed, but not those of a file that is gone or outside the folders. Tests set the isolation switch so none scans the machine's installed plugins.
 - `tests/pluginmanager_ui_tests.cpp`: Studio > Plug-in Manager lists the effects, the search narrows them, a row's
   selection fills the information, Hide hides and shows the plugin; the collections pane makes a collection, adds the
   selected plugin, a folder and a separator, removes an entry, renames and deletes it, with the Default one left
