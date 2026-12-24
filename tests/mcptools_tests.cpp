@@ -6,11 +6,13 @@
 #include "engine/plugins/hostmanager.h"
 #include "mcp/server.h"
 #include "testutils/testutils.h"
+#include "ui/renderer.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -57,6 +59,20 @@ namespace
 			INFO(tool << ": " << result.dump());
 			REQUIRE(result.at("isError") == false);
 			return result.value("structuredContent", Json::object());
+		}
+
+		// Calls a tool that must return a PNG picture.
+		gnubase::ui::Image picture(const std::string& tool, const Json& arguments)
+		{
+			const Json result = callTool(tool, arguments);
+			REQUIRE(result.at("isError") == false);
+			const Json& content = result.at("content").at(0);
+			CHECK(content.at("type") == "image");
+			CHECK(content.at("mimeType") == "image/png");
+			const std::optional<gnubase::ui::Image> image =
+				gnubase::ui::decodePng(gnubase::test::fromBase64(content.at("data").get<std::string>()));
+			REQUIRE(image.has_value());
+			return image.value_or(gnubase::ui::Image());
 		}
 
 		// Calls a tool that must fail; returns why.
@@ -1568,6 +1584,62 @@ TEST_CASE("MCP clients drive hosted effect and instrument editors and follow edi
 	CHECK(waitEditorEvent("plugin.editorClosed", instrumentChannel).at("slot") == instrumentChannel);
 	CHECK_THAT(mcp.fails("plugin_openEditor", {{"slot", instrumentChannel}}), ContainsSubstring("hosted instrument"));
 	CHECK_THAT(mcp.fails("plugin_openEditor", {{"slot", 999999}}), ContainsSubstring("999999"));
+}
+
+TEST_CASE("MCP clients take pictures of a hosted plugin's editor", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	useTestPluginHost(engine);
+	McpClient mcp(engine);
+	mcp.call("project_new");
+	mcp.call("audio_setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}});
+	REQUIRE(scanTestPlugin(mcp, dir.path() / "gain.test") == "test:gain");
+	const Json track = mcp.call("track_add", {{"type", "audio"}});
+	const int64_t slot =
+		idOf(mcp.call("plugin_insert", {{"channel", idOf(track.at("channel"))}, {"plugin", "test:gain"}}).at("slot"));
+	const auto done = [&mcp](const Json& started) { return mcp.waitJob(started.at("job").at("id").get<uint64_t>()); };
+	const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+	while (mcp.call("plugin_get", {{"slot", slot}}).at("slot").at("status") != "active")
+	{
+		REQUIRE(std::chrono::steady_clock::now() < deadline);
+		std::this_thread::sleep_for(std::chrono::milliseconds(1));
+	}
+
+	const Json arguments = {{"slot", slot}};
+	const std::string path = (dir.path() / "editor.png").u8string();
+	const Json saving = {{"slot", slot}, {"path", path}};
+	CHECK(mcp.fails("plugin_editorScreenshot", arguments) == "the slot's editor isn't open");
+	const Json refused = done(mcp.call("plugin_saveEditorScreenshot", saving));
+	CHECK(refused.at("state") == "failed");
+	CHECK(refused.at("error") == "the slot's editor isn't open");
+	CHECK_FALSE(std::filesystem::exists(std::filesystem::u8path(path)));
+	CHECK_THAT(mcp.fails("plugin_editorScreenshot", {{"slot", 999999}}), ContainsSubstring("999999"));
+
+	// A floating editor is a window of the plugin's own.
+	REQUIRE(done(mcp.call("plugin_openEditor", {{"slot", slot}, {"floating", true}})).at("state") == "done");
+	CHECK_THAT(mcp.fails("plugin_editorScreenshot", arguments), ContainsSubstring("no frame window"));
+	REQUIRE(done(mcp.call("plugin_closeEditor", arguments)).at("state") == "done");
+
+#ifdef _WIN32
+	// Taken right after it was asked to open: the picture waits for that.
+	mcp.call("plugin_openEditor", arguments);
+	const gnubase::ui::Image image = mcp.picture("plugin_editorScreenshot", arguments);
+	CHECK(image.width == 640);
+	CHECK(image.height == 480);
+	CHECK(image.pixel(10, 10) == std::array<uint8_t, 4>{255, 128, 0, 255});
+	CHECK(image.pixel(630, 470) == std::array<uint8_t, 4>{0, 64, 255, 255});
+	const Json saved = done(mcp.call("plugin_saveEditorScreenshot", saving));
+	REQUIRE(saved.at("state") == "done");
+	CHECK(saved.at("result") == Json{{"slot", slot}, {"path", path}, {"width", 640}, {"height", 480}});
+	const std::optional<gnubase::ui::Image> file = gnubase::ui::readPng(std::filesystem::u8path(path));
+	REQUIRE(file.has_value());
+	CHECK(file.value_or(gnubase::ui::Image()).pixels == image.pixels);
+	const Json lost = done(mcp.call("plugin_saveEditorScreenshot",
+		{{"slot", slot}, {"path", (dir.path() / "missing" / "editor.png").u8string()}}));
+	CHECK(lost.at("state") == "failed");
+	CHECK_THAT(lost.at("error").get<std::string>(), ContainsSubstring("can't write"));
+#endif
 }
 
 TEST_CASE(

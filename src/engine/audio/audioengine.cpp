@@ -1668,6 +1668,15 @@ namespace gnubase::engine
 		return m_slots->resizeEditor(slot, width, height);
 	}
 
+	std::future<plugins::SlotInstances::EditorCapture> AudioEngine::captureSlotEditor(ObjectId slot) const
+	{
+		if (m_slots)
+			return m_slots->captureEditor(slot);
+		std::promise<plugins::SlotInstances::EditorCapture> promise;
+		promise.set_value({{}, "the audio engine is not ready"});
+		return promise.get_future();
+	}
+
 	uint64_t AudioEngine::slotGeneration(ObjectId slot) const
 	{
 		return m_slots ? m_slots->slotGeneration(slot) : 0;

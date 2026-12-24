@@ -1196,6 +1196,43 @@ namespace gnubase::engine::plugins
 		return {generation, std::move(future)};
 	}
 
+	std::future<SlotInstances::EditorCapture> SlotInstances::captureEditor(uint64_t slot) const
+	{
+		const auto found = m_instances.find(slot);
+		const std::shared_ptr<Instance> instance = found == m_instances.end() ? nullptr : found->second;
+		const auto capture = std::make_shared<std::packaged_task<EditorCapture()>>(
+			[shared = m_shared, instance]
+			{
+				EditorCapture result;
+				const std::shared_ptr<PluginSlot> processor =
+					shared->closing || !instance ? nullptr : instance->currentProcessor();
+				if (!processor)
+				{
+					result.error = "the slot has no plugin";
+					return result;
+				}
+				if (processor->failed())
+				{
+					result.error = "the plugin failed";
+					return result;
+				}
+				{
+					const std::scoped_lock lock(instance->mutex);
+					if (!instance->editor.has_value() || !instance->guiOpen)
+						result.error = "the slot's editor isn't open";
+				}
+				const auto* gui = plugin::extension<plugin::GuiCapture>(processor->plugin());
+				if (result.error.empty() && gui == nullptr)
+					result.error = "the plugin has no editor";
+				if (result.error.empty() && !gui->guiCapture(result.image, result.error) && result.error.empty())
+					result.error = "the plugin's editor can't be captured";
+				return result;
+			});
+		std::future<EditorCapture> result = capture->get_future();
+		static_cast<void>(m_shared->jobs.run([capture] { (*capture)(); }));
+		return result;
+	}
+
 	SlotInstances::PendingEditor SlotInstances::resizeEditor(uint64_t slot, uint32_t width, uint32_t height)
 	{
 		auto promise = std::make_shared<std::promise<EditorResult>>();

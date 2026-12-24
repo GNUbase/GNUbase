@@ -27,6 +27,7 @@ namespace gnubase::pluginhost
 		constexpr const wchar_t* g_frameClass = L"GNUbasePluginEditor";
 		constexpr UINT_PTR g_serveTimer = 1;
 		constexpr UINT g_servePeriod = 20; // ms, as often as the host's main loop
+		constexpr UINT g_renderFullContent = 2; // PW_RENDERFULLCONTENT, which older SDK headers lack
 		constexpr int g_nowhere = -32000;  // left of and above every monitor, where Windows also puts minimized windows
 		constexpr int g_maxMessages =
 			1000; // per pump, so a window that floods the queue can't keep the host from serving
@@ -190,6 +191,48 @@ namespace gnubase::pluginhost
 				const bool before = std::exchange(m_setting, true); // Windows sends WM_SIZE with the first ShowWindow
 				ShowWindow(m_window, SW_HIDE);
 				m_setting = before;
+			}
+
+			bool capture(plugin::EditorImage& image) override
+			{
+				RECT content = {};
+				GetClientRect(m_window, &content);
+				if (IsWindowVisible(m_window) == FALSE || content.right <= 0 || content.bottom <= 0)
+					return false;
+				const HDC context = CreateCompatibleDC(nullptr);
+				BITMAPINFO info = {};
+				info.bmiHeader.biSize = sizeof(info.bmiHeader);
+				info.bmiHeader.biWidth = content.right;
+				info.bmiHeader.biHeight = -content.bottom; // rows from the top
+				info.bmiHeader.biPlanes = 1;
+				info.bmiHeader.biBitCount = 32;
+				void* bits = nullptr;
+				const HBITMAP bitmap = CreateDIBSection(context, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
+				bool captured = false;
+				if (bitmap != nullptr)
+				{
+					// Windows has the window and the views in it paint for this, also outside every monitor, and
+					// takes what they present with the GPU from its compositor.
+					const HGDIOBJ before = SelectObject(context, bitmap);
+					captured = PrintWindow(m_window, context, PW_CLIENTONLY | g_renderFullContent) != FALSE;
+					GdiFlush();
+					if (captured)
+					{
+						image.width = static_cast<uint32_t>(content.right);
+						image.height = static_cast<uint32_t>(content.bottom);
+						const auto* const from = static_cast<const uint8_t*>(bits);
+						image.pixels.assign(from, from + (size_t{image.width} * image.height * 4));
+						for (size_t i = 0; i < image.pixels.size(); i += 4)
+						{
+							std::swap(image.pixels[i], image.pixels[i + 2]); // from blue, green, red
+							image.pixels[i + 3] = 255;
+						}
+					}
+					SelectObject(context, before);
+					DeleteObject(bitmap);
+				}
+				DeleteDC(context);
+				return captured;
 			}
 
 			static LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wParam, LPARAM lParam)

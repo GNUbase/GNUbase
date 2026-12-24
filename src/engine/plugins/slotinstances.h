@@ -245,6 +245,14 @@ namespace gnubase::engine::plugins
 		PendingStates saveStates(const std::optional<std::vector<uint64_t>>& slots = std::nullopt) const;
 		// [command thread] Whether a plugin marked its state as changed (HostState) since the last call.
 		bool takeStateDirty();
+		// A picture of a slot's plugin editor, or why there is none.
+		struct EditorCapture
+		{
+			plugin::EditorImage image;
+			std::string error; // empty with an image
+		};
+		// [command thread] Starts taking it on the plugin job thread.
+		std::future<EditorCapture> captureEditor(uint64_t slot) const;
 		// [command thread] Starts opening, closing or resizing the slot's plugin editor on the plugin job thread.
 		PendingEditor openEditor(uint64_t slot, bool floating, double scale);
 		PendingEditor closeEditor(uint64_t slot);

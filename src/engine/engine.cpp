@@ -240,7 +240,8 @@ namespace gnubase::engine
 			{ return m_audio->openSlotEditor(slot, floating, scale); }, [this](ObjectId slot)
 			{ return m_audio->closeSlotEditor(slot); }, [this](ObjectId slot, uint32_t width, uint32_t height)
 			{ return m_audio->resizeSlotEditor(slot, width, height); },
-			[this](ObjectId slot) { return m_audio->slotGeneration(slot); }});
+			[this](ObjectId slot) { return m_audio->slotGeneration(slot); },
+			[this](ObjectId slot) { return m_audio->captureSlotEditor(slot); }});
 		// The project's previews (reference manual pp. 132-133): rendered offline through the audio engine, and played
 		// from the hub without opening the project.
 		m_project->setPreviewRenderer([this](double seconds, std::optional<time::Samples> start)
