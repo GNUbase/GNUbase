@@ -1939,21 +1939,15 @@ namespace gnubase::app
 			});
 		// Play Project Range acts on the project window's current selection.
 		m_keys.enableWhen("transport.playProjectRange",
-			[this](ui::Window&, Rml::Element*)
-			{
-				return m_eventDisplay != nullptr &&
-					(!m_eventDisplay->selection().empty() ||
-						(m_eventDisplay->range().has_value() &&
-							m_eventDisplay->range()->end > m_eventDisplay->range()->start));
-			});
+			[this](ui::Window&, Rml::Element*) { return m_eventDisplay != nullptr && m_eventDisplay->hasSelection(); });
 
-		// Use Pre-roll and Use Post-roll show whether they are on (#583).
+		// Use Pre-roll and Use Post-roll (#583) and Return to Start Position on Stop show whether they are on.
 		m_keys.checkWhen("transport.toggle",
 			[this](const engine::Json& parameters)
 			{
 				const std::string setting = parameters.value("setting", "");
-				return (setting == "preRoll" || setting == "postRoll") && m_transport.is_object() &&
-					m_transport.value(setting, false);
+				return (setting == "preRoll" || setting == "postRoll" || setting == "returnToStart") &&
+					m_transport.is_object() && m_transport.value(setting, false);
 			});
 
 		// Undo and Redo in the menus while the history has a step to undo or redo.
@@ -2089,6 +2083,39 @@ namespace gnubase::app
 								m_binding.send("transport.locate", {{"target", next ? "projectEnd" : "projectStart"}});
 						});
 				}});
+		// Locate Selection Start and End, and Locate Next and Previous Event on the selected tracks (reference manual
+		// p. 302), with the reference's keys (p. 1571).
+		for (const bool start : {true, false})
+		{
+			const char* id = start ? "locate.selectionStart" : "locate.selectionEnd";
+			m_keys.add({id,
+				start ? "Moves the project cursor to the start of the selection range or the selected events."
+					  : "Moves the project cursor to the end of the selection range or the selected events.",
+				[this, start](ui::Window&, Rml::Element*)
+				{
+					if (m_eventDisplay != nullptr && m_eventDisplay->hasSelection())
+						m_binding.send("transport.locate", {{"target", start ? "selectionStart" : "selectionEnd"}});
+				}});
+			m_keys.enableWhen(id, [this](ui::Window&, Rml::Element*)
+				{ return m_eventDisplay != nullptr && m_eventDisplay->hasSelection(); });
+		}
+		m_keys.bind({"L", "locate.selectionStart"});
+		for (const bool next : {true, false})
+		{
+			const char* id = next ? "locate.nextEvent" : "locate.previousEvent";
+			m_keys.add({id,
+				next ? "Moves the project cursor to the next start or end of an event on the selected tracks."
+					 : "Moves the project cursor to the previous start or end of an event on the selected tracks.",
+				[this, next](ui::Window&, Rml::Element*)
+				{
+					if (m_trackList && !m_trackList->selection().empty())
+						m_binding.send(
+							next ? "event.locateNext" : "event.locatePrevious", {{"tracks", m_trackList->selection()}});
+				}});
+			m_keys.enableWhen(
+				id, [this](ui::Window&, Rml::Element*) { return m_trackList && !m_trackList->selection().empty(); });
+			m_keys.bind({next ? "N" : "B", id});
+		}
 		for (const EnterCommand& command : g_enterCommands)
 		{
 			m_keys.add({command.id, command.description,

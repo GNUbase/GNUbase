@@ -53,7 +53,13 @@ sections fit 1280 dp, a 1920-pixel display at 150 % (#1450).
 - **Transport menu**: the Start Mode items (Start from Project Cursor Position, Start from Cycle Start, Start from
   Selection and Start from Selection or Cycle Start) are `transport.set` `startMode`; their radio check follows
   `transport.get` and `transport.changed`, and Start from Selection without a selection is refused, leaving the mode as
-  it was. The Play Project Range items (`transport.playProjectRange` with `fromSelectionStart`, `fromSelectionEnd`,
+  it was. Return to Start Position on Stop below them is `transport.toggle` `returnToStart`, checked while it is on
+  (#2886). Go to Project End is `transport.locate` to `projectEnd`. Set Project Cursor Position has Locate Selection
+  Start and End (`locate.selectionStart`, `locate.selectionEnd`: `transport.locate` to `selectionStart` and
+  `selectionEnd`), disabled without a selection, and Locate Next and Previous Event (`locate.nextEvent`,
+  `locate.previousEvent`: `event.locateNext` and `event.locatePrevious` with the track list's selected tracks), which go
+  to the next or previous start or end of an event or part on those tracks, stay where they are without one, and are
+  disabled without a selected track. The Play Project Range items (`transport.playProjectRange` with `fromSelectionStart`, `fromSelectionEnd`,
   `untilSelectionStart`, `untilSelectionEnd`, `selection`, `loopSelection`, `selectionSolo` and `loopSelectionSolo`) act
   on the project window's selection, which the event display sends to the engine as `transport.setSelection` when its
   range, selected events or their tracks change ([playback.md](playback.md)); without a selection they are disabled and
@@ -194,6 +200,8 @@ The reference's defaults (p. 1570–1572). The engine's commands are in the defa
 | Num* | `transport.toggle` `record` | Record |
 | C | `transport.toggle` `metronome` | Activate Metronome |
 | I, O | `transport.toggle` `punchIn`, `punchOut` | Activate Punch In, Activate Punch Out |
+| Alt+Space, Mod+Alt+Space | `transport.playProjectRange` `selection`, `selectionSolo` | Play Selection Range, Play Selection Solo |
+| Alt+P, Alt+Shift+P | `transport.playProjectRange` `loopSelection`, `loopSelectionSolo` | Loop Selection, Loop Selection Solo |
 
 The UI's own, which `AppUi` adds:
 
@@ -212,7 +220,7 @@ The UI's own, which `AppUi` adds:
 
 Nudge Cursor Left and Right move the cursor by a step of the grid (`snap.set` `grid`) at the cursor, as the event
 nudge commands move events ([snap.md](snap.md)), never before the project start; they run while the project window
-shows. `locate.previousMarker`, `locate.nextMarker`, `window.timeDisplay` and the time display window's commands have
+shows. `locate.selectionEnd`, `locate.previousMarker`, `locate.nextMarker`, `window.timeDisplay` and the time display window's commands have
 no keys. The enter commands edit the display
 in the transport bar; while it is hidden, they open the transport panel and edit it there, instead of the reference's
 transport pop-up window.
@@ -234,6 +242,11 @@ and from the largest position, `project.set` `tempo` and `signature` with undo a
 modes with the selection present and missing, pre-roll and refusal, Play Project Range starting and stopping at the
 selection bounds also over cycle and tempo changes, the solo variants restoring the previous solo state without an undo
 step, and a play stop position stopping at its exact sample.
+It also checks the selection targets of `transport.locate`, `transport.toggle` `returnToStart`, and
+`event.locateNext` and `event.locatePrevious` through several tracks' events, without a further one and past the largest
+position. `tests/locators_ui_tests.cpp` runs the Transport menu's locate items, Go to Project End and Return to Start
+Position on Stop, their keys and those of Play and Loop Selection, also without a selection and a selected track, and
+Locators to Selection with a selection range.
 `tests/timeformat_tests.cpp`: positions typed in every format read back as the engine converts them, partial and invalid
 text, timecode hours past 2147483647, lengths in bars and beats across a tempo change, and the time context from
 `project.get`. `tests/punchpoints_ui_tests.cpp` checks the lock switch and the position fields in the transport bar and panel and the

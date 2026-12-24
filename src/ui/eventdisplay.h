@@ -331,6 +331,9 @@ namespace gnubase::ui
 		// The selection's bounds for the transport, in project samples, with the tracks of the range or selected
 		// events; none without a range or selected events.
 		std::optional<SelectionBounds> selectionBounds() const;
+		// Whether there is a selection range with a length or, without a range, selected events: what the commands on
+		// the selection, such as Play Selection and Zoom to Selection, need.
+		bool hasSelection() const { return m_range ? m_range->end > m_range->start : !m_selection.empty(); }
 		// Selects the first event on the track's lane, by start; with none there or the track not shown, the
 		// selection stays (Up and Down while an event is selected, reference manual p. 218, ui/tracklist.h).
 		void selectFirstOn(uint64_t track);
