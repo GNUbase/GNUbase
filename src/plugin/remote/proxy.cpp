@@ -1059,14 +1059,38 @@ namespace gnubase::plugin::remote
 				(event.type != EventType::ParamValue && event.type != EventType::ParamGestureBegin &&
 					event.type != EventType::ParamGestureEnd))
 				continue;
-			if (const uint32_t* const index = paramOf(event); index != nullptr && unprocessed(*index, sent))
+			if (const uint32_t* const index = paramOf(event);
+				index != nullptr && !mirrorLate(*index, event.value, sent))
 				continue;
-			mirror(event, nextChange());
 			event.offset = 0;
 			m_lateEvents.push(event);
 		}
 		m_textSerial.fetch_add(1, std::memory_order_acq_rel);
 		return true;
+	}
+
+	bool RemotePlugin::mirrorLate(uint32_t index, double value, uint64_t sent) noexcept
+	{
+		// With the block's own number, not a new one: the plugin's next value, of this answer or of the next late one,
+		// isn't older and replaces this one. While a start waits, the main thread may flush a newer value at any time:
+		// it notes the change before it stores the value, so one of the exchanges fails or its value comes later.
+		double seen = m_values[index].load(std::memory_order_acquire);
+		uint64_t changed = m_changedAt[index];
+		return !m_dirty[index] && changed <= sent && m_changedAt[index].compare_exchange_strong(changed, sent) &&
+			m_values[index].compare_exchange_strong(seen, value);
+	}
+
+	void RemotePlugin::dropCrashed() noexcept
+	{
+		const size_t count = m_lateEvents.size();
+		m_lateEvents.clear();
+		for (size_t i = 0; i < count; ++i)
+		{
+			const Event event = m_lateEvents[i]; // stays until a push replaces it, and none is ahead of this
+			const uint32_t* const index = paramOf(event);
+			if (event.type != EventType::ParamGestureBegin && (index == nullptr || m_values[*index] == event.value))
+				m_lateEvents.push(event);
+		}
 	}
 
 	void RemotePlugin::missed(Binding& binding, std::chrono::steady_clock::time_point sent) noexcept
@@ -1110,6 +1134,8 @@ namespace gnubase::plugin::remote
 			fail(Failure::Deadline);
 			return result;
 		}
+		if (std::exchange(binding.reloaded, false))
+			dropCrashed();
 		const auto sentAt = std::chrono::steady_clock::now();
 		const uint64_t textSerial = m_textSerial.load(std::memory_order_relaxed);
 		ipc::Connection& audio = binding.audio;
@@ -2140,7 +2166,8 @@ namespace gnubase::plugin::remote
 		if (!m_processing.load(std::memory_order_acquire))
 			flushResync(*old);
 		// Before the state is saved: the first block after a start may run meanwhile, too late for the state.
-		const uint64_t described = m_changes;
+		// If the last block before it was late, its answer may still bring values, which have that block's number.
+		const uint64_t described = m_late ? m_answered : m_changes;
 		const bool processing = m_processing.load(std::memory_order_acquire);
 		std::vector<uint8_t> state;
 		const bool hasState = has(State::extensionId());
@@ -2334,6 +2361,7 @@ namespace gnubase::plugin::remote
 			fresh->resync = true;
 		}
 		flushResync(*fresh);
+		fresh->reloaded = true;
 		if (fresh->active)
 			publish(fresh.get()); // take over between two blocks
 		release(*old, true);

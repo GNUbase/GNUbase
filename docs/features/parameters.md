@@ -111,5 +111,7 @@ then its defaults.
   rescan a preset load asked for arriving before its finish command not entering the undo step's previous state, and
   overlapping preset loads or a failed A/B switch releasing their hold so a later rescan reaches the document. It also
   covers the gestures a plugin leaves open: ended when its slot is switched off, when it fails or its host process is
-  gone, after a full queue or a late block (whose own value doesn't replace a newer one), at a second begin and before another parameter list replaces the old one, and
-  a slot that is off getting the values set and reporting its plugin's own changes.
+  gone, after a full queue or a late block, at a second begin and before another parameter list replaces the old one; the
+  values a plugin sets in late blocks, which all arrive in their order unless a newer value was set after the block went
+  out, and of which a reload keeps those the new instance has too; and a slot that is off getting the values set and
+  reporting its plugin's own changes.

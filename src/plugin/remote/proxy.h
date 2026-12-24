@@ -301,6 +301,7 @@ namespace gnubase::plugin::remote
 			uint32_t inputChannels = 0;
 			uint32_t outputChannels = 0;
 			bool started = false;                // audio thread: the instance processes (Start sent)
+			bool reloaded = false;               // it replaces a crashed one, and no block went to it yet
 			std::atomic<bool> resync{false};     // the dirty parameters still go to it (moveTo, reload)
 			std::atomic<bool> unanswered{false}; // the last call got no answer in time, and may still be carried out
 		};
@@ -355,6 +356,11 @@ namespace gnubase::plugin::remote
 		ipc::WaitResult waitForAnswer(
 			ipc::Connection& audio, uint64_t sequence, std::chrono::nanoseconds timeout) noexcept;
 		bool keepLate(ipc::Connection& audio, const ipc::AudioBlock& answer) noexcept;
+		// Stores a value of the late answer to a block sent at the change `sent`, unless a newer one is there.
+		bool mirrorLate(uint32_t index, double value, uint64_t sent) noexcept;
+		// [audio] Before the first block to a reloaded instance: of the late changes that wait, only the ends of
+		// gestures and the values it has too stay. A gesture that the crashed one began would never end.
+		void dropCrashed() noexcept;
 		void missed(Binding& binding, std::chrono::steady_clock::time_point sent) noexcept;
 		void keep(Binding& binding, const EventList& in) noexcept;
 		bool sendEvents(ipc::Connection& audio, const EventList& events, uint32_t& count) noexcept;
@@ -422,7 +428,7 @@ namespace gnubase::plugin::remote
 		// The parameter mirror: ids sorted, with their index in m_info.params; values written by the audio thread and
 		// read anywhere. An older value never replaces a newer one, and none gets lost. The rule for that: every change
 		// of a value, by a block, a flush or the plugin, takes the next number of m_changes and notes it in
-		// m_changedAt.
+		// m_changedAt. Only a late answer's values take an older one.
 		// - A value is dirty from the moment it can't go with a block until a block or an answered flush took it, and a
 		//   flush clears that only if the value's number is still its own (flushed).
 		// - An answered block raises m_answered to the last number, and one with audio m_processed too: a plugin may
@@ -430,7 +436,10 @@ namespace gnubase::plugin::remote
 		// - The plugin may lack what is dirty or has a number above those. So a rescan leaves that alone, and a state
 		//   may lack what is dirty or above the m_processed of before its request: a reload or a move sends that again,
 		//   with the mirror's values from after the state was saved, which are never older than the state's.
-		// - A late answer's values are as old as its block (m_sentChanges): one that changed since stays (keepLate).
+		// - A late answer's values are as old as its block and get its number (m_sentChanges): one that changed since
+		//   stays, and the plugin's next late value replaces them (mirrorLate). That number is above the m_answered and
+		//   m_processed of before the block: a rescan or a state takes them for missing until a later block is
+		//   answered.
 		std::vector<std::pair<uint32_t, uint32_t>> m_paramIndex;
 		std::unique_ptr<std::atomic<double>[]> m_values;
 		std::unique_ptr<std::atomic<bool>[]> m_dirty;
