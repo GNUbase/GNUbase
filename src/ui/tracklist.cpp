@@ -894,14 +894,31 @@ namespace gnubase::ui
 					m_display.showAutomation(track, show);
 		};
 		m_actions["track.showUsedAutomation"] = [this] { m_display.showUsedAutomation(); };
-		// Lanes (#99, reference manual p. 226): Show Lanes.
-		m_actions["track.toggleLanesSelected"] = [this]
+		// Lanes (#99, reference manual pp. 226-227): Show Lanes, Clean Up Lanes and Create Tracks from Lanes (#2894).
+		const auto withLanes = [this]
 		{
 			std::vector<uint64_t> tracks;
 			for (const uint64_t track : selection())
 				if (const std::string& type = m_tracks[m_index.at(track)].type;
 					type == "audio" || type == "instrument" || type == "midi")
 					tracks.push_back(track);
+			return tracks;
+		};
+		for (const auto& [action, command] : {std::pair{"track.cleanUpLanesSelected", "track.cleanUpLanes"},
+				 std::pair{"track.createFromLanesSelected", "track.fromLanes"}})
+			m_actions[action] = [this, withLanes, command = std::string(command)]
+			{
+				if (const std::vector<uint64_t> tracks = withLanes(); !tracks.empty())
+					m_binding.send(command, {{"tracks", tracks}},
+						[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+						{
+							if (!alive.expired() && !result.ok())
+								m_display.showRefusal(result.error);
+						});
+			};
+		m_actions["track.toggleLanesSelected"] = [this, withLanes]
+		{
+			const std::vector<uint64_t> tracks = withLanes();
 			const bool show = std::any_of(
 				tracks.begin(), tracks.end(), [this](uint64_t track) { return !m_display.lanesShown(track); });
 			for (const uint64_t track : tracks)
