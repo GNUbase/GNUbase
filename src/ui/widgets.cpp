@@ -11,10 +11,12 @@
 #include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <iomanip>
 #include <locale>
 #include <sstream>
+#include <utility>
 #include <vector>
 
 namespace gnubase::ui
@@ -87,6 +89,52 @@ namespace gnubase::ui
 		float number(const Rml::Element& element, const std::string& attribute, float fallback)
 		{
 			return parse(element.GetAttribute<Rml::String>(attribute, "")).value_or(fallback);
+		}
+
+		namespace
+		{
+			// The volume scale's levels and their positions, straight lines between them; the maximum is at 1.
+			constexpr std::array<std::pair<float, float>, 9> g_volumeScale = {
+				{{g_silence, 0.0F}, {-60.0F, 0.03F}, {-48.0F, 0.08F}, {-36.0F, 0.15F}, {-24.0F, 0.25F}, {-18.0F, 0.32F},
+					{-12.0F, 0.42F}, {-6.0F, 0.55F}, {0.0F, 0.75F}}};
+
+			// Where x is on the line through two points.
+			float between(float x, float fromX, float toX, float fromY, float toY)
+			{
+				return toX > fromX ? fromY + ((x - fromX) / (toX - fromX) * (toY - fromY)) : toY;
+			}
+		}
+
+		float volumePosition(float decibels, float maximum)
+		{
+			if (decibels >= maximum)
+				return 1.0F;
+			std::pair<float, float> low = g_volumeScale.front();
+			if (decibels <= low.first)
+				return low.second;
+			for (const auto& high : g_volumeScale)
+			{
+				if (decibels < high.first)
+					return between(decibels, low.first, high.first, low.second, high.second);
+				low = high;
+			}
+			return between(decibels, low.first, maximum, low.second, 1.0F);
+		}
+
+		float volumeAt(float position, float maximum)
+		{
+			if (position >= 1.0F)
+				return maximum;
+			std::pair<float, float> low = g_volumeScale.front();
+			if (position <= low.second)
+				return low.first;
+			for (const auto& high : g_volumeScale)
+			{
+				if (position < high.second)
+					return between(position, low.second, high.second, low.first, high.first);
+				low = high;
+			}
+			return between(position, low.second, 1.0F, low.first, maximum);
 		}
 
 		Rml::Element* appendPart(Rml::Element& parent, const std::string& className)

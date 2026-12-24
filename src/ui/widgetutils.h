@@ -22,6 +22,12 @@ namespace gnubase::ui::widgets
 	// The attribute as a number, or the fallback if it's missing or not a number.
 	float number(const Rml::Element& element, const std::string& attribute, float fallback);
 
+	// The scale of volume faders and send levels (scale="volume"): where a level in dB is from the bottom, silence, to
+	// the top, the maximum, 0 to 1, and back. 0 dB is at three quarters, and the scale is finest around it.
+	inline constexpr float g_silence = -144.0F; // engine::g_minChannelVolume
+	float volumePosition(float decibels, float maximum);
+	float volumeAt(float position, float maximum);
+
 	// A part of a widget, which the themes draw by its class, e.g. a knob's pointer.
 	Rml::Element* appendPart(Rml::Element& parent, const std::string& className);
 
