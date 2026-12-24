@@ -1124,6 +1124,10 @@
 		border-color: #e12ad8;
 		background-color: #e12ad81a;
 	}
+	.event-display .automation-scale
+	{
+		background-color: #e12ad8;
+	}
 	.event-display .volume-curve-editor
 	{
 		border-width: 1dp;

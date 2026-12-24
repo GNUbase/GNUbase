@@ -32,8 +32,8 @@ project or undo.
 - **Modes.** The object selection tool sizes normally, with sizing moves contents or with sizing applies time stretch
   (`setSizing`, [parts-and-events.md](parts-and-events.md)). The line tool has the modes line, parabola, sine,
   triangle and square (`setLineMode`, the root's attribute `line-mode`); it draws on automation tracks
-  ([automation-tracks.md](automation-tracks.md)), as do the object selection, draw and erase tools there, and does
-  nothing on parts and events. The play tool has the modes play and
+  ([automation-tracks.md](automation-tracks.md)), as do the object selection, draw and erase tools there, where the
+  range selection tool selects a range of one automation track, and does nothing on parts and events. The play tool has the modes play and
   scrub (`setPlayMode`, the root's attribute `play-mode`). The time warp tool has the modes Warp Grid, Warp Grid
   (musical events follow) and Free Warp (`setWarpMode`, the root's attribute `warp-mode`: `warpGrid`,
   `warpGridFollow`, `freeWarp`).

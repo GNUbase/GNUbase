@@ -418,7 +418,10 @@ namespace gnubase::ui
 		events.erase(std::unique(events.begin(), events.end()), events.end());
 		m_selection = std::move(events);
 		if (!m_selection.empty())
+		{
 			m_selectedPoints.clear(); // events or automation points (#121); setLanes shows it
+			m_automationRange.reset();
+		}
 		if (!std::binary_search(m_selection.begin(), m_selection.end(), m_curveEvent))
 			m_curvePoints.clear(); // the selected curve points go with their event
 		setLanes();
@@ -1579,7 +1582,7 @@ namespace gnubase::ui
 		const bool constrained = restricts(event);
 		if (m_drag == Drag::Automation)
 		{
-			automationMove(m_pressX + dx, m_pressY + dy);
+			automationMove(m_pressX + dx, m_pressY + dy, held(event, "shift_key"));
 			return;
 		}
 		if (m_drag == Drag::Volume)

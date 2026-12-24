@@ -862,56 +862,12 @@ namespace gnubase::ui
 			high = std::max(high, fractionOf(curve[i]));
 			any = true;
 		}
-		const double span = last - first;
-		const double center = (first + last) / 2.0;
-		const double scale = high > low ? (high + dv - low) / (high - low) : 1.0;
+		// Its absolute center is 0 dB (reference manual p. 401).
+		const Reshape reshape = {m_curveControl, first, last, low, high, dt, dv, 1.0 / g_volumeLineTop};
 		for (const size_t i : points)
 		{
 			engine::VolumePoint& point = curve[i];
-			double fraction = fractionOf(point);
-			auto position = static_cast<double>(point.position);
-			switch (m_curveControl)
-			{
-			case EditorControl::MoveVertically:
-				fraction += dv;
-				break;
-			case EditorControl::ScaleVertically:
-				// From the lowest selected point up, as the automation event editor scales (reference manual p. 876).
-				fraction = high > low ? low + ((fraction - low) * scale) : fraction + dv;
-				break;
-			case EditorControl::TiltLeft:
-				fraction += span > 0.0 ? dv * (last - position) / span : dv;
-				break;
-			case EditorControl::TiltRight:
-				fraction += span > 0.0 ? dv * (position - first) / span : dv;
-				break;
-			case EditorControl::CompressLeft:
-				if (span > 0.0 && position < center)
-					position = center + ((position - center) * std::max(0.0, (center - first - dt) / (center - first)));
-				break;
-			case EditorControl::CompressRight:
-				if (span > 0.0 && position > center)
-					position = center + ((position - center) * std::max(0.0, (last + dt - center) / (last - center)));
-				break;
-			case EditorControl::Stretch:
-				if (span > 0.0)
-					position = first + ((position - first) * std::max(0.0, span + dt) / span);
-				break;
-			case EditorControl::ScaleAbsoluteCenter:
-			{
-				// Around 0 dB, the line's absolute center (reference manual p. 401).
-				const double around = 1.0 / g_volumeLineTop;
-				fraction = high > low ? around + ((fraction - around) * scale) : fraction + dv;
-				break;
-			}
-			case EditorControl::ScaleRelativeCenter:
-			{
-				// Around the selection's own center.
-				const double around = (low + high) / 2.0;
-				fraction = high > low ? around + ((fraction - around) * scale) : fraction + dv;
-				break;
-			}
-			}
+			auto [position, fraction] = reshaped(reshape, static_cast<double>(point.position), fractionOf(point));
 			fraction = std::clamp(fraction, 0.0, 1.0);
 			position = std::clamp(position, static_cast<double>(fades->second.offset),
 				static_cast<double>(fades->second.offset + fades->second.length));

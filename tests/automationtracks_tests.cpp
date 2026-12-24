@@ -2247,3 +2247,364 @@ TEST_CASE("busses stay below the tracks, keep their row's height, and a selectio
 	dragRange(1.0, 3.0, second);
 	dragRange(3.0, 2.0, f.bus);
 }
+
+namespace
+{
+	// A volume lane with these points (seconds and dB), on an automation track 200 dp high, so that a dp is 0.33 dB.
+	struct TallVolume : Automation
+	{
+		explicit TallVolume(const std::vector<std::pair<double, double>>& points)
+			: volume(show()), lane(volume.get<uint64_t>())
+		{
+			display.setAutomationHeight(lane, 200.0);
+			Json added = Json::array();
+			for (const auto& [seconds, value] : points)
+				added.push_back({{"position", std::llround(seconds * 48000.0)}, {"value", value}});
+			app.call("automationPoint.add", {{"lane", volume}, {"points", added}});
+			settle(volume);
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		int yOf(double decibels) { return y(volume, (decibels + 60.0) / 66.0); }
+
+		// The lane's points as seconds and dB, once there are count of them.
+		std::vector<std::pair<double, double>> points(size_t count)
+		{
+			REQUIRE(app.waitUntil([&] { return Automation::lane(volume).at("points").size() == count; }));
+			settle(volume);
+			app.shell().step(std::chrono::milliseconds(0));
+			std::vector<std::pair<double, double>> found;
+			const Json shown = Automation::lane(volume);
+			for (const Json& point : shown.at("points"))
+				found.emplace_back(point.at("position").get<double>() / 48000.0, point.at("value").get<double>());
+			return found;
+		}
+
+		// Waits for the engine to have taken a gesture that keeps the number of points.
+		void edited(const Json& before)
+		{
+			REQUIRE(app.waitUntil([&] { return Automation::lane(volume).at("points") != before; }));
+			settle(volume);
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		size_t steps() { return app.call("history.get").at("steps").size(); }
+
+		// The automation event editor's box: left, top, right, bottom.
+		std::array<int, 4> editor()
+		{
+			REQUIRE(app.waitUntil([&] { return hasClass(elements(app, ".automation-editor").at(0), "shown"); }));
+			const Json found = elements(app, ".automation-editor").at(0).at("box");
+			const int left = found.at("x").get<int>();
+			const int top = found.at("y").get<int>();
+			return {left, top, left + found.at("width").get<int>(), top + found.at("height").get<int>()};
+		}
+
+		Json volume;
+		uint64_t lane;
+	};
+
+	void checkPoints(const std::vector<std::pair<double, double>>& points,
+		const std::vector<std::pair<double, double>>& expected, double decibels = 0.4)
+	{
+		REQUIRE(points.size() == expected.size());
+		for (size_t i = 0; i < points.size(); ++i)
+		{
+			INFO("point " << i);
+			CHECK(points[i].first == Approx(expected[i].first).margin(0.03));
+			CHECK(points[i].second == Approx(expected[i].second).margin(decibels));
+		}
+	}
+}
+
+TEST_CASE("a range selected on an automation track is deleted, and with virgin territory becomes a gap", "[ui]")
+{
+	TallVolume f({{1.0, -27.0}, {3.0, -27.0}});
+	f.display.setTool(ui::Tool::RangeSelection);
+	f.drag(f.x(1.5), f.yOf(-10.0), f.x(2.5), f.yOf(-40.0));
+	REQUIRE(f.display.automationRange());
+	const ui::AutomationRange range = *f.display.automationRange();
+	CHECK(range.lane == f.lane);
+	CHECK(static_cast<double>(range.start) / 48000.0 == Approx(1.5).margin(0.03));
+	CHECK(static_cast<double>(range.end) / 48000.0 == Approx(2.5).margin(0.03));
+	CHECK(elements(f.app, ".event-display").at(0).at("attributes").value("automation-range", "") ==
+		f.volume.dump() + " " + std::to_string(range.start) + " " + std::to_string(range.end));
+	// It shows over its automation track only, and is no range of the track.
+	CHECK_FALSE(f.display.range());
+	const Json shown = elements(f.app, ".range-selection").at(0);
+	CHECK(hasClass(shown, "shown"));
+	CHECK(shown.at("box").at("y") == f.box(f.volume).at("y"));
+	CHECK(shown.at("box").at("height") == f.box(f.volume).at("height"));
+
+	// Delete takes the curve out: with initial values the value holds over the range.
+	const size_t steps = f.steps();
+	f.app.keys().run("edit.delete", Json::object(), f.app.main(), nullptr);
+	checkPoints(f.points(4), {{1.0, -27.0}, {1.5, -27.0}, {2.5, -27.0}, {3.0, -27.0}});
+	CHECK(f.steps() == steps + 1);
+	f.app.call("history.undo");
+	f.points(2);
+
+	// With virgin territory it leaves a gap (reference manual p. 881).
+	f.app.call("automation.set", {{"virginTerritory", true}});
+	f.app.keys().run("edit.delete", Json::object(), f.app.main(), nullptr);
+	f.points(4);
+	const Json points = f.Automation::lane(f.volume).at("points");
+	CHECK(points[1].value("terminator", false));
+	CHECK_FALSE(points[2].value("terminator", false));
+	CHECK(f.display.automationRange()); // it stays, as a range after an edit
+
+	// Another selection ends it: a click with the tool, events, a range on tracks, and another tool, which selects its
+	// points instead.
+	f.clickAt(f.x(4.0), f.yOf(-10.0));
+	CHECK_FALSE(f.display.automationRange());
+	const auto select = [&]
+	{
+		f.display.setTool(ui::Tool::RangeSelection);
+		f.drag(f.x(2.8), f.yOf(-10.0), f.x(3.2), f.yOf(-10.0));
+		REQUIRE(f.display.automationRange());
+	};
+	select();
+	f.display.setRange(ui::RangeSelection{0, 48000, {f.track}});
+	CHECK_FALSE(f.display.automationRange());
+	select();
+	CHECK_FALSE(f.display.range());
+	f.display.setTool(ui::Tool::ObjectSelection);
+	CHECK_FALSE(f.display.automationRange());
+	CHECK(f.display.selectedPoints().at(f.lane) == std::set<uint64_t>{points[3].at("id").get<uint64_t>()});
+	select();
+	f.display.showAutomation(f.track, false);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK_FALSE(f.display.automationRange());
+}
+
+TEST_CASE("the automation event editor edits a selected range with points added at its edges", "[ui]")
+{
+	TallVolume f({{1.0, -27.0}, {2.0, -20.0}, {3.0, -27.0}, {4.0, -27.0}, {5.0, -27.0}});
+	f.display.setTool(ui::Tool::RangeSelection);
+	f.drag(f.x(3.5), f.yOf(-50.0), f.x(4.5), f.yOf(-50.0));
+	const size_t steps = f.steps();
+
+	// Its top border off the controls moves the curve in the range up by 60 dp, about 20 dB, in one undo step, and the
+	// curve outside stays (reference manual pp. 876-877).
+	std::array<int, 4> box = f.editor();
+	CHECK(box[0] == Approx(f.x(3.5)).margin(1));
+	CHECK(box[2] == Approx(f.x(4.5)).margin(1));
+	const int third = box[0] + ((box[2] - box[0]) / 3);
+	f.drag(third, box[1] + 1, third, box[1] - 59);
+	checkPoints(f.points(9),
+		{{1.0, -27.0}, {2.0, -20.0}, {3.0, -27.0}, {3.5, -27.0}, {3.5, -7.2}, {4.0, -7.2}, {4.5, -7.2}, {4.5, -27.0},
+			{5.0, -27.0}});
+	CHECK(f.steps() == steps + 1);
+	f.app.call("history.undo");
+	f.points(5);
+
+	// Tilt Right leaves the left edge, which needs no second point.
+	box = f.editor();
+	f.drag(box[2] - 3, box[1] + 1, box[2] - 3, box[1] - 59);
+	checkPoints(f.points(8),
+		{{1.0, -27.0}, {2.0, -20.0}, {3.0, -27.0}, {3.5, -27.0}, {4.0, -17.1}, {4.5, -7.2}, {4.5, -27.0},
+			{5.0, -27.0}});
+	f.app.call("history.undo");
+	f.points(5);
+
+	// The bottom border has no Stretch with a range: a drag there selects another one.
+	box = f.editor();
+	const size_t undone = f.steps(); // with the steps to redo
+	f.drag(third, box[3] - 1, third + 20, box[3] - 1);
+	REQUIRE(f.display.automationRange());
+	CHECK(static_cast<double>(f.display.automationRange()->end - f.display.automationRange()->start) / 48000.0 ==
+		Approx(20.0 * f.display.view().scale).margin(0.02));
+	CHECK(f.steps() == undone);
+
+	// From point to point, the points there stand at the edges.
+	f.drag(f.x(1.0) - 40, f.yOf(-50.0), f.x(1.0) - 20, f.yOf(-50.0));
+	f.display.setAutomationRange(ui::AutomationRange{f.lane, 96000, 144000});
+	box = f.editor();
+	f.drag(box[0] + 3, box[1] + 1, box[0] + 3, box[1] + 31); // Tilt Left
+	checkPoints(f.points(6), {{1.0, -27.0}, {2.0, -20.0}, {2.0, -29.9}, {3.0, -27.0}, {4.0, -27.0}, {5.0, -27.0}});
+}
+
+TEST_CASE("a range of an automation track that ends in a gap edits what of the curve is in it", "[ui]")
+{
+	TallVolume f({{1.0, -27.0}, {4.0, -27.0}});
+	const Json first = f.Automation::lane(f.volume).at("points")[0];
+	f.app.call("automationPoint.add",
+		{{"lane", f.volume}, {"points", {{{"position", 96000}, {"value", -27.0}, {"terminator", true}}}}});
+	f.points(3);
+	f.display.setTool(ui::Tool::RangeSelection);
+	f.drag(f.x(1.5), f.yOf(-50.0), f.x(3.0), f.yOf(-50.0));
+	const std::array<int, 4> box = f.editor();
+	const int third = box[0] + ((box[2] - box[0]) / 3);
+	f.drag(third, box[1] + 1, third, box[1] - 29);
+	checkPoints(f.points(5), {{1.0, -27.0}, {1.5, -27.0}, {1.5, -17.1}, {2.0, -17.1}, {4.0, -27.0}});
+	CHECK(f.Automation::lane(f.volume).at("points")[3].value("terminator", false));
+}
+
+TEST_CASE("the automation event editor compresses with Alt and scales around its and the lane's centre", "[ui]")
+{
+	TallVolume f({{1.0, -40.0}, {2.0, -20.0}, {3.0, -40.0}});
+	f.clickAt(f.x(1.0), f.yOf(-40.0));
+	f.clickAt(f.x(2.0), f.yOf(-20.0), {"ctrl"});
+	f.clickAt(f.x(3.0), f.yOf(-40.0), {"ctrl"});
+	const auto undo = [&]
+	{
+		const Json now = f.Automation::lane(f.volume).at("points");
+		f.app.call("history.undo");
+		f.edited(now);
+	};
+	const Json before = f.Automation::lane(f.volume).at("points");
+
+	// Alt on the upper left corner compresses the left half in time, on the upper right corner the right one
+	// (reference manual p. 876).
+	std::array<int, 4> box = f.editor();
+	const int half = f.x(1.5) - f.x(1.0);
+	f.drag(box[0] + 3, box[1] + 1, box[0] + 3 + half, box[1] + 1, {"alt"});
+	f.edited(before);
+	checkPoints(f.points(3), {{1.5, -40.0}, {2.0, -20.0}, {3.0, -40.0}});
+	undo();
+	box = f.editor();
+	f.drag(box[2] - 3, box[1] + 1, box[2] - 3 - half, box[1] + 1, {"alt"});
+	f.edited(before);
+	checkPoints(f.points(3), {{1.0, -40.0}, {2.0, -20.0}, {2.5, -40.0}});
+	undo();
+
+	// The right border's middle scales around the lane's centre, -27 dB: up by 21 dp, 7 dB, the top point to -13 dB.
+	// With Alt around the points' own centre, -30 dB, where both ends move alike.
+	box = f.editor();
+	const int middle = (box[1] + box[3]) / 2;
+	f.drag(box[2] - 1, middle, box[2] - 1, middle - 21);
+	f.edited(before);
+	const double scale = 27.0 / 20.0;
+	checkPoints(
+		f.points(3), {{1.0, -27.0 - (13.0 * scale)}, {2.0, -27.0 + (7.0 * scale)}, {3.0, -27.0 - (13.0 * scale)}}, 0.6);
+	undo();
+	box = f.editor();
+	f.drag(box[2] - 1, middle, box[2] - 1, middle - 21, {"alt"});
+	f.edited(before);
+	checkPoints(f.points(3), {{1.0, -43.5}, {2.0, -16.5}, {3.0, -43.5}}, 0.6);
+}
+
+TEST_CASE("the handle at the top of an automation track scales a segment vertically without selecting it", "[ui]")
+{
+	TallVolume f({{1.0, -40.0}, {3.0, -20.0}, {5.0, -30.0}});
+	const int top = f.box(f.volume).at("y").get<int>() + 2;
+	const auto handle = [&] { return hasClass(elements(f.app, ".automation-scale").at(0), "shown"); };
+
+	// The handle shows with the mouse at the lane's top border over the segment (reference manual p. 877).
+	f.hover(f.x(1.5), f.yOf(-10.0));
+	CHECK_FALSE(handle());
+	f.hover(f.x(1.5), top);
+	CHECK(handle());
+	f.hover(f.x(0.5), top); // before the first point
+	CHECK_FALSE(handle());
+	f.hover(f.x(2.0), top);
+	REQUIRE(handle());
+	const Json box = elements(f.app, ".automation-scale").at(0).at("box");
+	CHECK(box.at("x").get<int>() + (box.at("width").get<int>() / 2) == Approx(f.x(2.0)).margin(1));
+
+	// A drag up by 30 dp, 9.9 dB, scales the segment from its lower point, in one undo step.
+	const Json before = f.Automation::lane(f.volume).at("points");
+	const size_t steps = f.steps();
+	f.drag(f.x(2.0), top, f.x(2.0), top - 30);
+	f.edited(before);
+	checkPoints(f.points(3), {{1.0, -40.0}, {3.0, -10.1}, {5.0, -30.0}});
+	CHECK(f.steps() == steps + 1);
+	CHECK(f.display.selectedPoints().empty());
+
+	// A click there still adds a point.
+	f.clickAt(f.x(4.0), top);
+	CHECK(f.points(4)[2].second > 4.0);
+
+	// None on a step, and with another tool.
+	f.app.call(
+		"automationPoint.set", {{"lane", f.volume}, {"points", {{{"id", before[0].at("id")}, {"shape", "step"}}}}});
+	f.settle(f.volume);
+	f.hover(f.x(2.0), top);
+	CHECK_FALSE(handle());
+	f.hover(f.x(3.5), top);
+	CHECK(handle());
+	f.display.setTool(ui::Tool::Draw);
+	f.hover(f.x(3.5) + 1, top);
+	CHECK_FALSE(handle());
+}
+
+TEST_CASE("Alt and a drag with the object selection tool draws automation", "[ui]")
+{
+	TallVolume f({{5.0, -40.0}});
+	f.drag(f.x(1.0), f.yOf(-10.0), f.x(2.0), f.yOf(-40.0), {"alt"});
+	checkPoints(f.points(3), {{1.0, -10.0}, {2.0, -40.0}, {5.0, -40.0}}, 0.7);
+	CHECK(f.display.selectedPoints().empty());
+}
+
+TEST_CASE("Shift sets the line tool's period in multiples of the grid", "[ui]")
+{
+	TallVolume f({});
+	f.display.setTool(ui::Tool::Line);
+	f.display.setLineMode(ui::LineMode::Square);
+	const double from = 1.0;
+	const double to = 3.0;
+	f.drag(f.x(from), f.yOf(-40.0), f.x(to), f.yOf(-10.0));
+	REQUIRE(f.app.waitUntil([&] { return !f.lanes().at(0).at("points").empty(); }));
+	f.settle(f.volume);
+	const Json grid = f.lanes().at(0).at("points");
+	REQUIRE(grid.size() > 5); // half a period of the grid each
+	const double period = (grid[2].at("position").get<double>() - grid[0].at("position").get<double>()) / 48000.0;
+	REQUIRE(period < 1.1);
+
+	// With Shift the whole drag is one period: up half way along it.
+	f.drag(f.x(from), f.yOf(-40.0), f.x(to), f.yOf(-10.0), {"shift"});
+	checkPoints(f.points(3), {{1.0, -40.0}, {2.0, -10.0}, {3.0, -10.0}});
+}
+
+TEST_CASE("a selection with unselected automation points in it stops at the other points", "[ui]")
+{
+	TallVolume f({{1.0, -40.0}, {2.0, -40.0}, {3.0, -40.0}, {5.0, -40.0}});
+	f.clickAt(f.x(1.0), f.yOf(-40.0));
+	f.clickAt(f.x(3.0), f.yOf(-40.0), {"ctrl"});
+	const Json before = f.Automation::lane(f.volume).at("points");
+	// Rightwards the first point comes to the second (reference manual p. 878), and leftwards the third does.
+	f.drag(f.x(3.0), f.yOf(-40.0), f.x(4.5), f.yOf(-40.0), {"ctrl"});
+	f.edited(before);
+	checkPoints(f.points(4), {{2.0, -40.0}, {2.0, -40.0}, {4.0, -40.0}, {5.0, -40.0}});
+	f.app.call("history.undo");
+	checkPoints(f.points(4), {{1.0, -40.0}, {2.0, -40.0}, {3.0, -40.0}, {5.0, -40.0}});
+
+	// With the one between selected too it goes past, replacing the last point.
+	f.clickAt(f.x(2.0), f.yOf(-40.0), {"ctrl"});
+	f.drag(f.x(3.0), f.yOf(-40.0), f.x(5.5), f.yOf(-40.0), {"ctrl"});
+	checkPoints(f.points(3), {{3.5, -40.0}, {4.5, -40.0}, {5.5, -40.0}});
+}
+
+TEST_CASE("an automation track has a height of its own, dragged at its row's lower edge in the track list", "[ui]")
+{
+	Automation f;
+	const Json unadded = f.showVolume();
+	const Json row = elements(f.app, ".automation-row").at(0).at("box");
+	const int x = row.at("x").get<int>() + 5;
+	const int bottom = row.at("y").get<int>() + row.at("height").get<int>() - 2;
+	const double trackHeight = f.display.trackHeight(f.track);
+	f.drag(x, bottom, x, bottom + 60);
+	CHECK(f.display.automationHeight(unadded.get<uint64_t>()) == ui::g_trackHeight + 60.0);
+	CHECK(f.box(unadded).at("height").get<int>() == 100);
+	CHECK(elements(f.app, ".automation-row").at(0).at("box").at("height").get<int>() == 100);
+	CHECK(f.display.trackHeight(f.track) == trackHeight);
+	CHECK(f.app.call("history.get").at("steps").size() == 2); // the fixture's; the height is no undo step
+
+	// It stays when the first point adds the lane, and when the automation track shows another parameter.
+	f.display.setTool(ui::Tool::Draw);
+	f.clickAt(f.x(1.0), f.y(unadded, 0.5));
+	REQUIRE(f.app.waitUntil([&] { return f.lanes().size() == 1 && !f.lanes().at(0).at("points").empty(); }));
+	const Json added = f.lanes().at(0).at("id");
+	f.settle(added);
+	REQUIRE(f.app.waitUntil([&] { return f.display.laneAutomation()[1] == added.get<uint64_t>(); }));
+	CHECK(f.box(added).at("height").get<int>() == 100);
+	f.display.setAutomationTarget(added.get<uint64_t>(), {{"type", "pan"}});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.box(f.display.laneAutomation()[1]).at("height").get<int>() == 100);
+
+	// Not lower than the lowest track, and a new project starts anew.
+	const Json now = elements(f.app, ".automation-row").at(0).at("box");
+	const int lower = now.at("y").get<int>() + now.at("height").get<int>() - 2;
+	f.drag(x, lower, x, lower - 95);
+	CHECK(f.display.automationHeight(f.display.laneAutomation()[1]) == ui::g_minTrackHeight);
+}
