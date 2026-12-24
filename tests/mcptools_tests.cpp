@@ -1635,8 +1635,8 @@ TEST_CASE("MCP clients take pictures of a hosted plugin's editor", "[integration
 	const std::optional<gnubase::ui::Image> file = gnubase::ui::readPng(std::filesystem::u8path(path));
 	REQUIRE(file.has_value());
 	CHECK(file.value_or(gnubase::ui::Image()).pixels == image.pixels);
-	const Json lost = done(mcp.call("plugin_saveEditorScreenshot",
-		{{"slot", slot}, {"path", (dir.path() / "missing" / "editor.png").u8string()}}));
+	const Json lost = done(mcp.call(
+		"plugin_saveEditorScreenshot", {{"slot", slot}, {"path", (dir.path() / "missing" / "editor.png").u8string()}}));
 	CHECK(lost.at("state") == "failed");
 	CHECK_THAT(lost.at("error").get<std::string>(), ContainsSubstring("can't write"));
 #endif

@@ -8,6 +8,7 @@
 #include "testutils/fakeui.h"
 #include "testutils/schemaguards.h"
 #include "testutils/slowframe.h"
+#include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/fonts.h"
 #include "ui/renderer.h"

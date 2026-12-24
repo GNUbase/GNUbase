@@ -6,6 +6,7 @@
 #include "platform/log.h"
 #include "platform/winutf8.h"
 
+#include <dwmapi.h>
 #include <ole2.h>
 
 #include <algorithm>
@@ -26,9 +27,9 @@ namespace gnubase::pluginhost
 
 		constexpr const wchar_t* g_frameClass = L"GNUbasePluginEditor";
 		constexpr UINT_PTR g_serveTimer = 1;
-		constexpr UINT g_servePeriod = 20; // ms, as often as the host's main loop
+		constexpr UINT g_servePeriod = 20;      // ms, as often as the host's main loop
 		constexpr UINT g_renderFullContent = 2; // PW_RENDERFULLCONTENT, which older SDK headers lack
-		constexpr int g_nowhere = -32000;  // left of and above every monitor, where Windows also puts minimized windows
+		constexpr int g_nowhere = -32000; // left of and above every monitor, where Windows also puts minimized windows
 		constexpr int g_maxMessages =
 			1000; // per pump, so a window that floods the queue can't keep the host from serving
 
@@ -195,15 +196,15 @@ namespace gnubase::pluginhost
 
 			bool capture(plugin::EditorImage& image) override
 			{
-				RECT content = {};
-				GetClientRect(m_window, &content);
-				if (IsWindowVisible(m_window) == FALSE || content.right <= 0 || content.bottom <= 0)
+				RECT area = {};
+				GetClientRect(m_window, &area);
+				if (IsWindowVisible(m_window) == FALSE || area.right <= 0 || area.bottom <= 0)
 					return false;
 				const HDC context = CreateCompatibleDC(nullptr);
 				BITMAPINFO info = {};
 				info.bmiHeader.biSize = sizeof(info.bmiHeader);
-				info.bmiHeader.biWidth = content.right;
-				info.bmiHeader.biHeight = -content.bottom; // rows from the top
+				info.bmiHeader.biWidth = area.right;
+				info.bmiHeader.biHeight = -area.bottom; // rows from the top
 				info.bmiHeader.biPlanes = 1;
 				info.bmiHeader.biBitCount = 32;
 				void* bits = nullptr;
@@ -211,15 +212,18 @@ namespace gnubase::pluginhost
 				bool captured = false;
 				if (bitmap != nullptr)
 				{
-					// Windows has the window and the views in it paint for this, also outside every monitor, and
-					// takes what they present with the GPU from its compositor.
+					// The window and the views in it paint now, also outside every monitor, and the compositor
+					// takes that and what they present with the GPU before it gives the picture: until it has,
+					// the picture of a new window is black. Without a compositor, Windows has them paint into it.
+					RedrawWindow(m_window, nullptr, nullptr, RDW_INVALIDATE | RDW_ALLCHILDREN | RDW_UPDATENOW);
+					const UINT content = SUCCEEDED(DwmFlush()) ? g_renderFullContent : 0;
 					const HGDIOBJ before = SelectObject(context, bitmap);
-					captured = PrintWindow(m_window, context, PW_CLIENTONLY | g_renderFullContent) != FALSE;
+					captured = PrintWindow(m_window, context, PW_CLIENTONLY | content) != FALSE;
 					GdiFlush();
 					if (captured)
 					{
-						image.width = static_cast<uint32_t>(content.right);
-						image.height = static_cast<uint32_t>(content.bottom);
+						image.width = static_cast<uint32_t>(area.right);
+						image.height = static_cast<uint32_t>(area.bottom);
 						const auto* const from = static_cast<const uint8_t*>(bits);
 						image.pixels.assign(from, from + (size_t{image.width} * image.height * 4));
 						for (size_t i = 0; i < image.pixels.size(); i += 4)

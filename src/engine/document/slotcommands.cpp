@@ -2350,8 +2350,7 @@ namespace gnubase::engine
 				"window, also while other windows cover it or no monitor shows it. The job fails without such an "
 				"editor and where the file can't be written. Over MCP, the tool plugin_editorScreenshot returns the "
 				"picture itself.",
-				objectSchema(
-					{{"slot", idSchema}, {"path", {{"type", "string"}, {"minLength", 1}}}}, {"slot", "path"}),
+				objectSchema({{"slot", idSchema}, {"path", {{"type", "string"}, {"minLength", 1}}}}, {"slot", "path"}),
 				jobResult, false},
 			[this, &engine, takeTurn](CommandContext& context)
 			{
@@ -2359,8 +2358,8 @@ namespace gnubase::engine
 				const ObjectId slot = findEditorSlot(m_project, parameters).slot;
 				const std::string path = parameters.at("path").get<std::string>();
 				require(static_cast<bool>(m_slotEditors.capture), "plugin editors are not available");
-				const auto capture = std::make_shared<std::future<plugins::SlotInstances::EditorCapture>>(
-					m_slotEditors.capture(slot));
+				const auto capture =
+					std::make_shared<std::future<plugins::SlotInstances::EditorCapture>>(m_slotEditors.capture(slot));
 				// In turn with the jobs that open and close the editor.
 				return engine.startJob("plugin.saveEditorScreenshot",
 					[slot, path, capture, turn = takeTurn(slot)](JobContext& /*job*/)

@@ -56,9 +56,10 @@ frame's content, the plug-in's own part, in the frame's pixels.
 - The proxy offers the engine `plugin::GuiCapture` for a plug-in with an editor. Its host process takes the picture
   (`EditorFrame::capture`) and answers with the pixels; the engine writes the PNG file (`engine/media/png.h`). The MCP
   server runs the command into a temporary file and reads that.
-- On Windows `PrintWindow` has the frame and the views in it paint for the picture, whether other windows cover it or no
-  monitor shows it: Windows doesn't ask a window outside every monitor to paint by itself. What a view presents through
-  a flip-model swap chain comes from the compositor. A view that only ever draws by itself, not when Windows asks it to
+- On Windows the frame and the views in it paint for the picture (`RedrawWindow`, `PrintWindow`), whether other windows
+  cover it or no monitor shows it: Windows doesn't ask a window outside every monitor to paint by itself. The picture
+  comes from the compositor, once that has what they painted (`DwmFlush`), so it also has what a view presents through a
+  flip-model swap chain. A view that only ever draws by itself, not when Windows asks it to
   paint, through OpenGL or an older kind of swap chain, may come out blank.
 - The job waits for the editor's jobs sent before it, so an open and a picture can go out together. It fails while no
   editor is open or the plug-in has it hidden, and for a floating editor, which has no frame.
@@ -90,5 +91,6 @@ Dispatching AppKit's events to windows comes with the frames.
   control panel with the parameters.
 - Frames on macOS, X11 and Wayland, and editors of VST3 plug-ins (`IPlugView`).
 - Running key commands for the keys an editor didn't handle ([plugin-editor-keys.md](plugin-editor-keys.md)).
-- The editor header, sharp scaling on HiDPI monitors and the UI scale, minimizing with GNUbase, and hiding, showing and closing all plug-in windows (reference manual p. 566).
+- The editor header, sharp scaling on HiDPI monitors and the UI scale, minimizing with GNUbase, and hiding, showing and
+  closing all plug-in windows (reference manual p. 566).
 - Opening the editor when a plug-in is added; today the rack's control panel opens.
