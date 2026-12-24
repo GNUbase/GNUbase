@@ -673,6 +673,7 @@
 	"help.dialog.discardChanges": "The project has changes that are not saved. Save them, discard them, or cancel.",
 	"help.dialog.drumMaps": "Sets up a drum map: which pitch plays which drum sound, its name, output and instrument.",
 	"help.dialog.editor": "The editor window: edits MIDI notes and controllers in the key, drum or list editor, or an audio part in the audio part editor.",
+	"help.dialog.emptyTrash": "Lists the files of the clips in the pool's Trash folder. Erase deletes them from the disk and clears the edit history, so they can't be restored.",
 	"help.dialog.eventColors": "Sets the colors of this color scheme of the MIDI editors: select a color, then pick it.",
 	"help.dialog.exportMixdown": "Renders the project, or a range of it, to audio files: the channels to export, the format, the name and the folder.",
 	"help.dialog.fadeEditor": "Edits the fade in and fade out of an audio event: their length and curve, and plays the result.",
@@ -719,7 +720,7 @@
 	"help.dialog.projectError": "The project could not be opened or saved. This tells why.",
 	"help.dialog.projectSetup": "Sets up the project: its start, length, frame rate, sample rate, record format and bit depth.",
 	"help.dialog.quickControlPreset": "Saves the quick control assignments as a preset under the name you give it.",
-	"help.dialog.removeClips": "Asks whether to remove the clips from the pool together with the events that use them. Their files stay on the disk.",
+	"help.dialog.removeClips": "Asks whether the clips go from the pool or into its Trash folder; the events that use them go with them. Removing clips from the pool keeps their files on the disk, and Empty Trash deletes the files of those in the Trash.",
 	"help.dialog.removeTracks": "Asks whether to remove the selected tracks, which may have events on them.",
 	"help.dialog.renameVersion": "Gives the track version another name.",
 	"help.dialog.renderProgress": "Shows how far rendering has come. Cancel stops it.",
@@ -1148,6 +1149,7 @@
 	"menu.audio.fadeInToRangeStart": "Fade In to Range Start",
 	"menu.audio.fadeOutFromRangeEnd": "Fade Out from Range End",
 	"menu.audio.fades": "Fades",
+	"menu.audio.findSelectedInPool": "Find Selected in Pool",
 	"menu.audio.flattenRealtimeProcessing": "Flatten Realtime Processing",
 	"menu.audio.hitpoints": "Hitpoints",
 	"menu.audio.invertPhaseOnOff": "Invert Phase On/Off",
@@ -1271,6 +1273,7 @@
 	"menu.media.cleanUpMediaFolders": "Clean Up Media Folders...",
 	"menu.media.conformFiles": "Conform Files",
 	"menu.media.createFolder": "Create Folder",
+	"menu.media.emptyTrash": "Empty Trash...",
 	"menu.media.findMissingFiles": "Find Missing Files...",
 	"menu.media.importMedium": "Import Medium...",
 	"menu.media.insertIntoProject": "Insert into Project",
@@ -1279,7 +1282,8 @@
 	"menu.media.openPoolWindow": "Open Pool Window",
 	"menu.media.prepareArchive": "Prepare Archive",
 	"menu.media.removeMissingFiles": "Remove Missing Files",
-	"menu.media.removeUnusedMedia": "Remove Unused Media",
+	"menu.media.removeUnusedMedia": "Remove Unused Media...",
+	"menu.media.selectInProject": "Select in Project",
 	"menu.midi": "MIDI",
 	"menu.midi.articulationMapSetup": "Articulation Map Setup...",
 	"menu.midi.bounceMidi": "Bounce MIDI",
@@ -1776,12 +1780,44 @@
 		"other": "{count} files in the media folders, {size} in all, aren't used by the project, its undo history or a template. Remove them from the disk? This can't be undone."
 	},
 	"pool.cleanupTitle": "Clean Up Media Folders",
+	"pool.emptyTrashQuestion": {
+		"one": "Empty the Trash and delete {count} file, {size}, from the disk? This clears the edit history and can't be undone. Make sure that no other project uses the file.",
+		"other": "Empty the Trash and delete {count} files, {size} in all, from the disk? This clears the edit history and can't be undone. Make sure that no other project uses the files."
+	},
+	"pool.emptyTrashTitle": "Empty Trash",
+	"pool.erase": "Erase",
 	"pool.megabytes": "{size} MB",
+	"pool.notInProject": "No event in the project plays the selected clips.",
+	"pool.openUnused": "No event plays this clip. Insert it into the project to open it in the sample editor.",
+	"pool.removeClipsQuestion": {
+		"one": "Remove {count} clip from the pool or move it to the Trash? A clip removed from the pool keeps its file on the disk; Empty Trash deletes the files of those in the Trash.",
+		"other": "Remove {count} clips from the pool or move them to the Trash? Clips removed from the pool keep their files on the disk; Empty Trash deletes the files of those in the Trash."
+	},
 	"pool.removeQuestion": {
-		"one": "{count} event in the project uses the selected clips. Remove it together with the clips? The files stay on the disk.",
-		"other": "{count} events in the project use the selected clips. Remove them together with the clips? The files stay on the disk."
+		"one": "{count} event in the project uses the selected clips and goes with them. Clips removed from the pool keep their files on the disk; Empty Trash deletes the files of those in the Trash.",
+		"other": "{count} events in the project use the selected clips and go with them. Clips removed from the pool keep their files on the disk; Empty Trash deletes the files of those in the Trash."
 	},
 	"pool.removeTitle": "Remove from Pool",
+	"pool.removeUnusedQuestion": {
+		"one": "Nothing uses {count} clip of the pool. Remove it from the pool, which keeps its file on the disk, or move it to the Trash, whose files Empty Trash deletes?",
+		"other": "Nothing uses {count} clips of the pool. Remove them from the pool, which keeps their files on the disk, or move them to the Trash, whose files Empty Trash deletes?"
+	},
+	"pool.toTrash": "Trash",
+	"pool.trashed": {
+		"one": "Moved {count} clip to the Trash.",
+		"other": "Moved {count} clips to the Trash."
+	},
+	"pool.trashedEvents": {
+		"one": "Removed {count} event from the project.",
+		"other": "Removed {count} events from the project."
+	},
+	"pool.trashEmptied": {
+		"one": "Emptied the Trash and deleted {count} file, {size}, from the disk.",
+		"other": "Emptied the Trash and deleted {count} files, {size}, from the disk."
+	},
+	"pool.trashEmpty": "The Trash is empty.",
+	"pool.trashFailed": "These couldn't be deleted and stay in the Trash: {files}",
+	"pool.trashUsed": "The project uses the clips in the Trash, so they stay.",
 	"preferences.linkSendPanners": "Activate Link Panners for New Tracks",
 	"preset.addTitle": "Add Track from Preset",
 	"preset.keepBoth": "Channel and Patch",

@@ -450,6 +450,32 @@ namespace gnubase::ui
 		showSelection();
 	}
 
+	std::vector<const Json*> EventDisplay::eventsPlaying(const std::vector<uint64_t>& clips) const
+	{
+		std::vector<const Json*> events;
+		if (!m_project.is_object())
+			return events;
+		std::set<uint64_t> linear;
+		for (const Json& track : m_project.at("tracks"))
+			if (track.at("timeBase") == "linear")
+				linear.insert(track.at("id").get<uint64_t>());
+		std::vector<std::pair<double, const Json*>> found;
+		for (const Json& event : m_project.at("audioEvents"))
+			if (std::find(clips.begin(), clips.end(), event.at("clip").get<uint64_t>()) != clips.end())
+			{
+				const auto position = event.at("position").get<int64_t>();
+				found.emplace_back(linear.count(event.at("track").get<uint64_t>()) != 0
+						? static_cast<double>(position) / m_time.sampleRate
+						: m_time.tempo.toSeconds(position),
+					&event);
+			}
+		std::stable_sort(found.begin(), found.end(), [](const auto& a, const auto& b) { return a.first < b.first; });
+		events.reserve(found.size());
+		for (const auto& [start, event] : found)
+			events.push_back(event);
+		return events;
+	}
+
 	void EventDisplay::selectWhere(const std::function<bool(const Shown&)>& selected)
 	{
 		std::vector<uint64_t> events;
