@@ -440,7 +440,7 @@ namespace
 	std::map<uint64_t, Json> waitForFailures(Client& client, std::set<uint64_t> instances)
 	{
 		std::map<uint64_t, Json> failures;
-		const auto deadline = std::chrono::steady_clock::now() + 5s;
+		const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
 		while (!instances.empty() && std::chrono::steady_clock::now() < deadline)
 		{
 			const std::optional<Message> message = client.wait(100ms);
