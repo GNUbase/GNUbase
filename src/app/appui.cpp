@@ -1445,14 +1445,15 @@ namespace gnubase::app
 				return seconds ? engine::Json{{"seconds", *seconds}, {"ticks", context.tempo.toTicks(*seconds)}}
 							   : engine::Json::object();
 			});
-		// For the Export Audio Mixdown dialog's range: a position in samples as position displays show it in a project's
-		// primary time format, and the samples of one typed (none for text that isn't one). project has what converts
-		// it, as project.get returns it, and userFramesPerSecond.
+		// For the Export Audio Mixdown dialog's range: a position in samples as position displays show it in a
+		// project's primary time format, and the samples of one typed (none for text that isn't one). project has what
+		// converts it, as project.get returns it, and userFramesPerSecond.
 		const auto projectContext = [](const engine::Json& parameters)
 		{
 			const engine::Json& project = parameters.at("project");
 			return std::pair{ui::projectTime(project, project.value("userFramesPerSecond", 30)),
-				ui::timeFormatFromName(project.at("timeFormat").get<std::string>()).value_or(ui::TimeFormat::BarsBeats)};
+				ui::timeFormatFromName(project.at("timeFormat").get<std::string>())
+					.value_or(ui::TimeFormat::BarsBeats)};
 		};
 		m_lua.addFunction("ui.formatPosition",
 			[projectContext](const engine::Json& parameters)

@@ -1648,8 +1648,7 @@ TEST_CASE("the mixdown dialog lists rack instruments and folders with a group ch
 	{ return app.call("track.add", parameters).at("channel").at("id").get<uint64_t>(); };
 	const uint64_t rack = add({{"type", "rackInstrument"}, {"instrument", "testSynth"}, {"name", "Rack"}});
 	const uint64_t lead = addTrack(app, dir);
-	const uint64_t drums =
-		add({{"type", "folder"}, {"groupChannel", true}, {"format", "stereo"}, {"name", "Drums"}});
+	const uint64_t drums = add({{"type", "folder"}, {"groupChannel", true}, {"format", "stereo"}, {"name", "Drums"}});
 	app.call("track.add", {{"type", "folder"}, {"name", "Plain"}});
 	app.call("transport.set", {{"left", 0}, {"right", 1000}});
 	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
@@ -1659,7 +1658,8 @@ TEST_CASE("the mixdown dialog lists rack instruments and folders with a group ch
 	for (const Json& row : rows)
 		names.push_back(row.at("attributes").at("data-name").get<std::string>());
 	REQUIRE(names.size() == 4);
-	CHECK(std::vector<std::string>(names.begin() + 1, names.end()) == std::vector<std::string>{"Rack", "Lead", "Drums"});
+	CHECK(
+		std::vector<std::string>(names.begin() + 1, names.end()) == std::vector<std::string>{"Rack", "Lead", "Drums"});
 
 	click(app, "#mixdown-channel-" + std::to_string(mainMixId(app)));
 	click(app, "#mixdown-channel-" + std::to_string(rack));
@@ -1697,9 +1697,7 @@ TEST_CASE("the mixdown dialog shows and reads its range in the project's primary
 		REQUIRE(app.waitUntil([&] { return open(app); }));
 	};
 	const auto shows = [&](const std::string& start, const std::string& end)
-	{
-		return element(app, "#mixdown-start").at("value") == start && element(app, "#mixdown-end").at("value") == end;
-	};
+	{ return element(app, "#mixdown-start").at("value") == start && element(app, "#mixdown-end").at("value") == end; };
 	// Without locators there is no range.
 	REQUIRE(app.call("transport.get").at("left") == app.call("transport.get").at("right"));
 	show();

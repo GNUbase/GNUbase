@@ -89,10 +89,10 @@ namespace gnubase::engine
 					{ return target >= 0 && snapshot.channels.at(static_cast<size_t>(target)).id == instrument; });
 		}
 
-		// The tracks that play into a side-chain input of a channel's plugins (#3008), as a source, by a route or a send,
-		// or through other channels: a render of some of the channel's events still needs what they play.
-		// ponytail: one that also plays the channel's instrument isn't among them, as its parts are what is selected; its
-		// other parts don't reach the side-chain then.
+		// The tracks that play into a side-chain input of a channel's plugins (#3008), as a source, by a route or a
+		// send, or through other channels: a render of some of the channel's events still needs what they play.
+		// ponytail: one that also plays the channel's instrument isn't among them, as its parts are what is selected;
+		// its other parts don't reach the side-chain then.
 		std::set<ObjectId> keyTracks(const Project& project, const RenderSnapshot& snapshot, ObjectId channel)
 		{
 			std::set<ObjectId> keys; // the channels that play into one directly
@@ -110,8 +110,8 @@ namespace gnubase::engine
 			for (const auto& [id, other] : project.channels)
 				if (other.format != ChannelFormat::None &&
 					(into(other.output) ||
-						std::any_of(other.directRouting.destinations.begin(), other.directRouting.destinations.end(),
-							into) ||
+						std::any_of(
+							other.directRouting.destinations.begin(), other.directRouting.destinations.end(), into) ||
 						std::any_of(other.sends.begin(), other.sends.end(),
 							[&into](const Send& send) { return send.on && into(send.destination); })))
 					keys.insert(id);

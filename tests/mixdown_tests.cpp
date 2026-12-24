@@ -1955,14 +1955,15 @@ TEST_CASE("a mixdown exports a rack instrument and a folder's group channel with
 		{{"type", "rackInstrument"}, {"timeBase", "linear"}, {"instrument", "testSynth"}, {"name", "Rack"}});
 	const auto synth = rack.at("channel").at("id").get<ObjectId>();
 	const Json midi = run(project.client, "track.add", {{"type", "midi"}, {"timeBase", "linear"}, {"output", synth}});
-	const Json part = run(project.client, "midiPart.add",
-		{{"track", midi.at("track").at("id")}, {"position", 0}, {"length", 48000}})
-						  .at("part")
-						  .at("id");
+	const Json part =
+		run(project.client, "midiPart.add", {{"track", midi.at("track").at("id")}, {"position", 0}, {"length", 48000}})
+			.at("part")
+			.at("id");
 	run(project.client, "note.add",
 		{{"part", part},
-			{"notes", {{{"position", 0}, {"length", gnubase::time::g_ticksPerQuarter / 8}, {"pitch", 60},
-						  {"velocity", 0.8}}}}});
+			{"notes",
+				{{{"position", 0}, {"length", gnubase::time::g_ticksPerQuarter / 8}, {"pitch", 60},
+					{"velocity", 0.8}}}}});
 	const Json folder = run(project.client, "track.add",
 		{{"type", "folder"}, {"groupChannel", true}, {"format", "stereo"}, {"name", "Drums"}});
 	const auto drums = folder.at("channel").at("id").get<ObjectId>();

@@ -940,8 +940,8 @@ namespace gnubase::engine
 			RenderSnapshot result = renderSnapshot(compiled, request.at("channels").get<std::vector<ObjectId>>());
 			if (request.value("arrangerChain", false))
 			{
-				// Quick export's and an arranger chain's render: the range follows the chain. Its repeats count, its repeat
-				// modes don't (reference manual p. 1481), so nothing pauses or loops for good.
+				// Quick export's and an arranger chain's render: the range follows the chain. Its repeats count, its
+				// repeat modes don't (reference manual p. 1481), so nothing pauses or loops for good.
 				auto chain = std::make_shared<ArrangerPlan>(*compiled.arranger);
 				for (ArrangerPlanStep& step : chain->steps)
 					step.mode = ArrangerRepeat::Normal;
@@ -1790,7 +1790,8 @@ namespace gnubase::engine
 	{
 		Json project; // of project.get's, what nameOf and slotName read
 		Json settings;
-		// The slots of the plugins that play live, and of those still loading, which will (#725): the renders need them.
+		// The slots of the plugins that play live, and of those still loading, which will (#725): the renders need
+		// them.
 		std::set<ObjectId> activeSlots;
 		// The renders' plugins are new instances, which get what the live ones hold now (#2937).
 		plugins::SlotInstances::PendingStates states;
@@ -1928,8 +1929,8 @@ namespace gnubase::engine
 		return start;
 	}
 
-	Json AudioEngine::renderMixdown(const MixdownStart& start, const Json& request, RenderSnapshot snapshot,
-		MixdownFiles* batch, JobContext& job)
+	Json AudioEngine::renderMixdown(
+		const MixdownStart& start, const Json& request, RenderSnapshot snapshot, MixdownFiles* batch, JobContext& job)
 	{
 		do
 			job.checkCancelled();
@@ -1964,8 +1965,8 @@ namespace gnubase::engine
 		// Before they are made and activated; a real-time export keeps them real-time.
 		renderer.m_slots->setProcessMode(
 			request.value("realTime", false) ? plugin::ProcessMode::Realtime : plugin::ProcessMode::Offline);
-		renderer.setDevice({{"blockSize", start.blockSize}, {"sampleRate", sampleRate}, {"captureSeconds", 0},
-			{"inputChannels", 0}});
+		renderer.setDevice(
+			{{"blockSize", start.blockSize}, {"sampleRate", sampleRate}, {"captureSeconds", 0}, {"inputChannels", 0}});
 		// Wait on the plugin job queue, then publish their ready processors in this render's graph.
 		start.hosts->run([] {}).get();
 		job.checkCancelled();
@@ -1977,11 +1978,11 @@ namespace gnubase::engine
 				"the plugin " + slotName(start.project, slot) + " couldn't be made for the render");
 		if (start.live == nullptr)
 			return renderer.mixdown(request, start.project, &job, batch);
-		renderer.setMeterRms(static_cast<int>(settings.get(settings::g_meterRmsResolution)),
-			settings.get(settings::g_meterRmsAes17));
+		renderer.setMeterRms(
+			static_cast<int>(settings.get(settings::g_meterRmsResolution)), settings.get(settings::g_meterRmsAes17));
 		std::optional<ShownExport> shown;
-		return renderer.mixdown(request, start.project, &job, batch,
-			[&] { shown.emplace(*start.live, renderer, main, start.opened); });
+		return renderer.mixdown(
+			request, start.project, &job, batch, [&] { shown.emplace(*start.live, renderer, main, start.opened); });
 	}
 
 	Jobs::Work AudioEngine::mixdownWork(
@@ -1989,10 +1990,9 @@ namespace gnubase::engine
 	{
 		const Json request = mixdownRequest(parameters, project);
 		const RenderSnapshot& live = m_snapshots.latest();
-		auto snapshot =
-			std::make_shared<const RenderSnapshot>(compileProject || request.contains("renderEvents")
-					? requestedSnapshot(projectFromJson(project), request, live.revision)
-					: requestedSnapshot(live, request));
+		auto snapshot = std::make_shared<const RenderSnapshot>(compileProject || request.contains("renderEvents")
+				? requestedSnapshot(projectFromJson(project), request, live.revision)
+				: requestedSnapshot(live, request));
 		requireNoExternalEffects(*snapshot, project, request.at("channels").get<std::vector<ObjectId>>(),
 			request.value("point", std::string("output")));
 		const auto start = mixdownStart(*snapshot, request, project);
@@ -2155,8 +2155,9 @@ namespace gnubase::engine
 			std::set<ObjectId> checked;
 			for (const MixdownRender& render : renders)
 				if (checked.insert(render.alone).second)
-					requireNoExternalEffects(requestedSnapshot(completeSignalPath(*document, render.alone, render.masterFx),
-												 render.request, live.revision),
+					requireNoExternalEffects(
+						requestedSnapshot(completeSignalPath(*document, render.alone, render.masterFx), render.request,
+							live.revision),
 						project, render.request.at("channels").get<std::vector<ObjectId>>(), "output");
 		}
 		const auto start = mixdownStart(played ? *played : live, renders.front().request, project);
@@ -2324,7 +2325,8 @@ namespace gnubase::engine
 				"transport.play and audio.render would, without cycle, pre-roll, click and arranger mode (the timeline "
 				"plays, not the chain, unless arrangerChains names some), and writes what each of "
 				"channels (output busses and audio, instrument, rack instrument, group, folder group and effect "
-				"channels, after their fader and panner; default: the main mix) puts out into a file of its own in folder, which is created if "
+				"channels, after their fader and panner; default: the main mix) puts out into a file of its own in "
+				"folder, which is created if "
 				"needed. The file is called name, or name - <channel name> for several channels, with the format's "
 				"extension. WAV-only waveExtensible (default true) allows extensible headers for multichannel files; "
 				"false uses a plain PCM/float header. WAV-only rf64 (default true) allows files larger than 4 GB; "
