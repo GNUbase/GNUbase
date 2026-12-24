@@ -392,7 +392,7 @@ namespace gnubase::ui
 			{std::pair{"category", "Sort By Category"}, std::pair{"vendor", "Sort By Vendor"}})
 			rml += std::string(R"(<menuitem class="instrument-sort-)") + sort + R"(")" +
 				(m_sort == sort ? " checked" : "") + (isDefault ? "" : " disabled") + ">" + label + "</menuitem>";
-		m_selectorMenu->SetInnerRML(rml + "</menu></menuitem>");
+		fillSearchMenu(*m_selectorMenu.get(), rml + "</menu></menuitem>");
 	}
 
 	void InstrumentRack::request()
