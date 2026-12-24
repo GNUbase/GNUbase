@@ -96,8 +96,8 @@ namespace gnubase::midi
 				SInt32 protocol = 0;
 				MIDIObjectGetIntegerProperty(ref, kMIDIPropertyProtocolID, &protocol);
 				endpoints.push_back({ref,
-					{std::to_string(id), name.empty() ? std::to_string(id) : name, input,
-						protocol == kMIDIProtocol_2_0}});
+					{std::to_string(id), name.empty() ? std::to_string(id) : name, input, protocol == kMIDIProtocol_2_0,
+						std::to_string(ref)}});
 			}
 			return endpoints;
 		}

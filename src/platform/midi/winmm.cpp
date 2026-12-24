@@ -6,10 +6,14 @@
 
 #include <cfgmgr32.h>
 #include <mmeapi.h>
+// After mmeapi.h, whose types it uses.
+#include <mmddk.h>
 
+#include <algorithm>
 #include <array>
 #include <chrono>
 #include <condition_variable>
+#include <cwctype>
 #include <map>
 #include <mutex>
 #include <stdexcept>
@@ -29,6 +33,13 @@ namespace gnubase::midi
 			std::string name;
 			UINT index = 0;
 		};
+
+		std::wstring lowerCase(std::wstring text)
+		{
+			std::transform(text.begin(), text.end(), text.begin(),
+				[](wchar_t character) { return static_cast<wchar_t>(std::towlower(character)); });
+			return text;
+		}
 
 		std::vector<Listed> list(bool input)
 		{
@@ -56,6 +67,29 @@ namespace gnubase::midi
 				ports.push_back({number == 1 ? name : name + " #" + std::to_string(number), name, i});
 			}
 			return ports;
+		}
+
+		// The device interface of a port, in lower case: unlike the name, no two devices share it. Empty if the driver
+		// doesn't tell.
+		std::wstring interfaceOf(UINT index, bool input)
+		{
+			const auto ask = [index, input](UINT message, void* answer, DWORD_PTR size)
+			{
+				const auto to = reinterpret_cast<DWORD_PTR>(answer);
+				// NOLINTBEGIN(performance-no-int-to-ptr): WinMM takes a port's index as its handle
+				const MMRESULT result = input
+					? midiInMessage(reinterpret_cast<HMIDIIN>(static_cast<UINT_PTR>(index)), message, to, size)
+					: midiOutMessage(reinterpret_cast<HMIDIOUT>(static_cast<UINT_PTR>(index)), message, to, size);
+				// NOLINTEND(performance-no-int-to-ptr)
+				return result == MMSYSERR_NOERROR;
+			};
+			ULONG size = 0; // in bytes, with the terminating zero
+			if (!ask(DRV_QUERYDEVICEINTERFACESIZE, &size, 0) || size < sizeof(wchar_t))
+				return {};
+			std::wstring path(size / sizeof(wchar_t), L'\0');
+			if (!ask(DRV_QUERYDEVICEINTERFACE, path.data(), size))
+				return {};
+			return lowerCase(path.c_str());
 		}
 
 		UINT indexOf(const std::string& id, bool input)
@@ -230,7 +264,16 @@ namespace gnubase::midi
 				std::vector<PortInfo> ports;
 				for (const bool input : {true, false})
 					for (const Listed& port : list(input))
-						ports.push_back({port.id, port.name, input, false});
+					{
+						// A device that comes back at the same USB port has its old interface again, so how often that
+						// went is part of it. A listing before its removal was reported is followed by another one.
+						const std::wstring path = interfaceOf(port.index, input);
+						const std::scoped_lock lock(m_removedMutex);
+						const auto removed = m_removed.find(path);
+						ports.push_back({port.id, port.name, input, false,
+							utf8(path.c_str()) + ' ' +
+								std::to_string(removed == m_removed.end() ? 0 : removed->second)});
+					}
 				return ports;
 			}
 
@@ -262,15 +305,23 @@ namespace gnubase::midi
 			}
 
 			static DWORD CALLBACK changed(HCMNOTIFICATION /*notification*/, PVOID context, CM_NOTIFY_ACTION action,
-				PCM_NOTIFY_EVENT_DATA /*data*/, DWORD /*size*/)
+				PCM_NOTIFY_EVENT_DATA data, DWORD /*size*/)
 			{
+				auto& self = *static_cast<WinmmBackend*>(context);
+				if (action == CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL)
+				{
+					const std::scoped_lock lock(self.m_removedMutex);
+					++self.m_removed[lowerCase(data->u.DeviceInterface.SymbolicLink)];
+				}
 				if (action == CM_NOTIFY_ACTION_DEVICEINTERFACEARRIVAL ||
 					action == CM_NOTIFY_ACTION_DEVICEINTERFACEREMOVAL)
-					static_cast<WinmmBackend*>(context)->portsChanged();
+					self.portsChanged();
 				return ERROR_SUCCESS;
 			}
 
 			HCMNOTIFICATION m_notification = nullptr;
+			std::mutex m_removedMutex;             // guards m_removed
+			std::map<std::wstring, int> m_removed; // how often each device interface went
 		};
 	}
 
