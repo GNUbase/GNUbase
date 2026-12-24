@@ -313,8 +313,10 @@ add_library(gnubase-engine STATIC
 	document/exportqueue.cpp
 	document/exportqueue.h
 	document/fadeedits.cpp
+	document/folderparts.cpp document/folderparts.h
 	document/history.cpp document/history.h
 	document/hitpoints.cpp document/hitpoints.h
+	document/lanes.cpp document/lanes.h
 	document/latencycommands.cpp document/latencycommands.h
 	document/layered.cpp document/layered.h
 	document/linkgroups.cpp document/linkgroups.h
@@ -331,6 +333,7 @@ add_library(gnubase-engine STATIC
 	document/omfcommands.cpp document/omfcommands.h
 	document/parameters.cpp
 	document/pool.cpp
+	document/poolfiles.cpp
 	document/projectfiles.cpp
 	document/slotcommands.cpp
 	document/projectmodel.cpp document/projectmodel.h

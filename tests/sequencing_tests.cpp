@@ -400,6 +400,54 @@ TEST_CASE("a muted or disabled MIDI track's notes don't reach its instrument; a 
 	soloed.check(positions(0, 700));
 }
 
+TEST_CASE(
+	"Solo Editor of the key, drum and list editor plays only the editor's parts, through their tracks", "[integration]")
+{
+	// Reference manual p. 1191.
+	const std::string content = GENERATE("key", "drum", "list");
+	INFO(content);
+	Song song(64);
+	const auto [other, otherTrack] = song.addMidiTrack();
+	song.add(0, {100, 400, 60});
+	song.add(1, {200, 500, 64});
+	song.add(other, {300, 600, 67});
+	run(song.client, "editor.open",
+		{{"editor", "window"}, {"parts", {song.part(1), song.part(other)}}, {"activePart", song.part(1)}});
+	const Json solo = GENERATE(Json{{"soloEditorMode", "allParts"}},
+		Json{{"soloEditorMode", "editingMode"}, {"editingMode", "activePart"}}, Json{{"soloEditor", false}});
+	Json view = {{"editor", "window"}, {"content", content}, {"soloEditor", true}};
+	view.update(solo);
+	run(song.client, "editor.set", view);
+	if (solo.contains("editingMode"))
+		song.notes = {{200, 500, 64}};
+	else if (!solo.contains("soloEditor"))
+		song.notes = {{200, 500, 64}, {300, 600, 67}};
+	run(song.client, "transport.play");
+	run(song.client, "audio.render", {{"frames", 700}});
+	song.check(positions(0, 700));
+	const Json project = run(song.client, "project.get");
+	for (const Json& track : project.at("tracks"))
+		CHECK(!track.value("solo", false));
+}
+
+TEST_CASE("notes held as Solo Editor goes on play to their ends, and closing the editor ends the solo", "[integration]")
+{
+	Song song(64);
+	song.add(0, {100, 1200, 60}); // held as the solo goes on: its note-off comes, as a removed note's does
+	song.add(0, {700, 900, 62});
+	song.add(0, {1500, 1800, 65});
+	song.add(1, {200, 2000, 64});
+	run(song.client, "editor.open", {{"editor", "window"}, {"parts", {song.part(1)}}});
+	run(song.client, "transport.play");
+	run(song.client, "audio.render", {{"frames", 640}});
+	run(song.client, "editor.set", {{"editor", "window"}, {"soloEditor", true}});
+	run(song.client, "audio.render", {{"frames", 640}});
+	run(song.client, "editor.close", {{"editor", "window"}});
+	run(song.client, "audio.render", {{"frames", 1000}});
+	song.notes = {{100, 1200, 60}, {1500, 1800, 65}, {200, 2000, 64}};
+	song.check(positions(0, 2280));
+}
+
 TEST_CASE("muted, soloed-out and disabled MIDI tracks send their instrument no automation, MIDI volume, pan or program",
 	"[integration]")
 {
@@ -1720,6 +1768,428 @@ TEST_CASE("a routed MIDI track's sends to another instrument get its chase once"
 		render(640);
 		CHECK(controllerValuesAt(song.client, target, 64) == std::vector<int>{127});
 	}
+}
+
+namespace
+{
+	// The song's MIDI track and others with MIDI sends to a second instrument track, whose own part is part 2.
+	struct SendSong
+	{
+		explicit SendSong(int blockSize) : song(blockSize)
+		{
+			targetTrack = idOf(run(song.client, "track.add", {{"type", "instrument"}}), "track");
+			target = channelOf(song.client, targetTrack);
+			run(song.client, "channel.set", {{"channel", target}, {"instrument", "noteProbe"}});
+			targetPart = idOf(
+				run(song.client, "midiPart.add", {{"track", targetTrack}, {"position", 0}, {"length", ticks(48000)}}),
+				"part");
+			send(song.midi);
+		}
+
+		void send(ObjectId track, const Json& slot = Json::object())
+		{
+			Json sent = {{"effect", "transformer"}, {"output", target}};
+			sent.update(slot);
+			run(song.client, "channel.set",
+				{{"channel", channelOf(song.client, track)}, {"midiSends", {{"slots", {sent}}}}});
+		}
+
+		// A note and a pedal in the target's own part.
+		void addToTarget(int64_t start, int64_t end)
+		{
+			run(song.client, "note.add",
+				{{"part", targetPart},
+					{"notes",
+						{{{"position", ticks(start)}, {"length", ticks(end - start)}, {"pitch", 64},
+							{"velocity", 0.8}}}}});
+			run(song.client, "controller.add", {{"part", targetPart}, {"controllers", pedal(start, end)}});
+		}
+
+		static Json pedal(int64_t down, int64_t up)
+		{
+			return {{{"position", ticks(down)}, {"number", 64}, {"value", 1.0}},
+				{{"position", ticks(up)}, {"number", 64}, {"value", 0.0}}};
+		}
+
+		void mute(ObjectId track, bool on = true)
+		{
+			run(song.client, "channel.set", {{"channel", channelOf(song.client, track)}, {"mute", on}});
+		}
+
+		// Mutes a track by its automation from a position on, until another one if given.
+		void muteFrom(ObjectId track, int64_t position, int64_t until = 0)
+		{
+			const ObjectId lane = idOf(
+				run(song.client, "automationLane.add", {{"track", track}, {"target", {{"type", "mute"}}}}), "lane");
+			Json points = {{{"position", 0}, {"value", 0}, {"shape", "step"}},
+				{{"position", ticks(position)}, {"value", 1}, {"shape", "step"}}};
+			if (until > 0)
+				points.push_back({{"position", ticks(until)}, {"value", 0}});
+			run(song.client, "automationPoint.add", {{"lane", lane}, {"points", points}});
+			run(song.client, "automationLane.set", {{"lane", lane}, {"read", true}});
+		}
+
+		void start()
+		{
+			run(song.client, "audio.render", {{"frames", 1}});
+			run(song.client, "midi.capture", {{"start", true}});
+			run(song.client, "transport.play");
+			origin = 1;
+		}
+
+		// Renders frames and returns what the target got meanwhile, by the frames since start.
+		std::vector<Played> render(int64_t frames)
+		{
+			run(song.client, "audio.render", {{"frames", frames}});
+			std::vector<Played> played;
+			const Json capture = run(song.client, "midi.capture");
+			for (const Json& message : capture.at("captured"))
+				if (message.at("channel") == target)
+				{
+					Played event{
+						message.at("position").get<int64_t>() - origin, message.at("bytes").get<std::vector<int>>()};
+					if ((event.bytes.at(0) & 0xF0) == 0x90)
+						event.bytes.resize(2);
+					played.push_back(event);
+				}
+			return played;
+		}
+
+		Song song;
+		ObjectId targetTrack = 0;
+		ObjectId target = 0;
+		ObjectId targetPart = 0;
+		int64_t origin = 0;
+	};
+
+	std::vector<int> noteOff()
+	{
+		return {0x80, 64, 0};
+	}
+
+	std::vector<int> pedalUp()
+	{
+		return {0xB0, 64, 0};
+	}
+
+	std::vector<int> pedalDown()
+	{
+		return {0xB0, 64, 127};
+	}
+}
+
+TEST_CASE("silencing a MIDI track ends the notes and releases the pedals its MIDI send holds on another instrument",
+	"[integration]")
+{
+	const int blockSize = GENERATE(64, 333);
+	const std::string by = GENERATE("mute", "solo", "disable");
+	const bool pre = GENERATE(false, true);
+	const bool released = GENERATE(false, true); // the part releases the pedal while the track is silent
+	INFO("block size " << blockSize << ", " << by << (pre ? ", pre" : "") << (released ? ", released meanwhile" : ""));
+	SendSong sends(blockSize);
+	Song& song = sends.song;
+	const ObjectId other = song.addMidiTrack().second;
+	run(song.client, "channel.set",
+		{{"channel", channelOf(song.client, song.midi)}, {"modifiers", {{"transpose", 12}}},
+			{"midiSends", {{"pre", pre}}}});
+	song.add(1, {400, 3000, pre ? 64 : 52});
+	song.addControllers(1, SendSong::pedal(100, released ? 1300 : 6000));
+	const auto silence = [&](bool on)
+	{
+		if (by == "mute")
+			sends.mute(song.midi, on);
+		else if (by == "solo")
+			run(song.client, "channel.set", {{"channel", channelOf(song.client, other)}, {"solo", on}});
+		else
+			run(song.client, "track.set", {{"track", song.midi}, {"enabled", !on}});
+	};
+	sends.start();
+	CHECK(sends.render(1000) == std::vector<Played>{{100, pedalDown()}, {400, {0x90, 64}}});
+	silence(true);
+	CHECK(sends.render(600) == std::vector<Played>{{1000, noteOff()}, {1000, pedalUp()}});
+	silence(false);
+	CHECK(sends.render(1000) == std::vector<Played>{{1600, released ? pedalUp() : pedalDown()}});
+}
+
+TEST_CASE("silencing a MIDI track keeps what others hold on the instrument its MIDI send plays to", "[integration]")
+{
+	const int blockSize = GENERATE(64, 1000);
+	const bool own = GENERATE(false, true); // the target's own part holds the note and the pedal, else another send
+	INFO("block size " << blockSize << (own ? ", own part" : ", another send"));
+	SendSong sends(blockSize);
+	Song& song = sends.song;
+	const auto [part, other] = song.addMidiTrack();
+	song.add(1, {400, 5000, 64});
+	song.addControllers(1, SendSong::pedal(400, 5000));
+	if (own)
+	{
+		sends.addToTarget(500, 1950);
+	}
+	else
+	{
+		sends.send(other);
+		song.add(part, {500, 1950, 64});
+		song.addControllers(part, SendSong::pedal(500, 1950));
+	}
+	SECTION("until those end")
+	{
+		sends.muteFrom(song.midi, 1900);
+		sends.start();
+		CHECK(sends.render(1000).size() == 4);
+		CHECK(sends.render(3000) == std::vector<Played>{{1950, noteOff()}, {1950, pedalUp()}});
+	}
+	SECTION("not after those ended")
+	{
+		sends.muteFrom(song.midi, 1975);
+		sends.start();
+		CHECK(sends.render(1000).size() == 4);
+		CHECK(sends.render(3000) ==
+			std::vector<Played>{{1950, noteOff()}, {1950, pedalUp()}, {1975, noteOff()}, {1975, pedalUp()}});
+	}
+}
+
+TEST_CASE("a MIDI track heard again doesn't release the pedal that others hold on the instrument its send plays to",
+	"[integration]")
+{
+	const int blockSize = GENERATE(64, 333);
+	const std::string by = GENERATE("mute", "mute automation", "solo", "disable");
+	const bool own = GENERATE(false, true);     // the target's own part holds the pedal, else another send
+	const bool located = GENERATE(false, true); // playback jumps while the track is silent
+	INFO("block size " << blockSize << ", " << by << (own ? ", own part" : ", another send")
+					   << (located ? ", located" : ""));
+	if (by == "mute automation" && located)
+		return; // its times are the project's
+	SendSong sends(blockSize);
+	Song& song = sends.song;
+	const auto added = song.addMidiTrack();
+	const int part = added.first;
+	const ObjectId other = added.second;
+	sends.send(other); // so that the target is heard while the other track is soloed
+	song.addControllers(1, SendSong::pedal(100, 1300));
+	if (own)
+		run(song.client, "controller.add", {{"part", sends.targetPart}, {"controllers", SendSong::pedal(1400, 5000)}});
+	else
+		song.addControllers(part, SendSong::pedal(1400, 5000));
+	if (by == "mute automation")
+		sends.muteFrom(song.midi, 1000, 1600);
+	const auto silence = [&](bool on)
+	{
+		if (by == "mute")
+			sends.mute(song.midi, on);
+		else if (by == "solo")
+			run(song.client, "channel.set", {{"channel", channelOf(song.client, other)}, {"solo", on}});
+		else if (by == "disable")
+			run(song.client, "track.set", {{"track", song.midi}, {"enabled", !on}});
+	};
+	sends.start();
+	CHECK(sends.render(1000) == std::vector<Played>{{100, pedalDown()}});
+	silence(true);
+	std::vector<Played> silent = sends.render(200);
+	REQUIRE(silent == std::vector<Played>{{1000, pedalUp()}});
+	if (located)
+		run(song.client, "transport.locate", {{"position", 1450}});
+	silent = sends.render(400);
+	REQUIRE(silent.size() == 1);
+	CHECK(silent.front().bytes == pedalDown());
+	silence(false);
+	CHECK(sends.render(1000).empty());
+	// The one that holds it still releases it.
+	const std::vector<Played> after = sends.render(3000);
+	REQUIRE(after.size() == 1);
+	CHECK(after.front().bytes == pedalUp());
+}
+
+TEST_CASE("a pedal pressed less than half doesn't keep a silenced MIDI send's pedal down", "[integration]")
+{
+	const bool own = GENERATE(false, true); // the target's own part presses it, else another send
+	const int pressed = GENERATE(30, 63, 64);
+	INFO("pressed to " << pressed << (own ? ", own part" : ", another send"));
+	SendSong sends(64);
+	Song& song = sends.song;
+	const auto [part, other] = song.addMidiTrack();
+	const Json half = {{{"position", ticks(400)}, {"number", 64}, {"value", pressed / 127.0}}};
+	if (own)
+	{
+		run(song.client, "controller.add", {{"part", sends.targetPart}, {"controllers", half}});
+	}
+	else
+	{
+		sends.send(other);
+		song.addControllers(part, half);
+	}
+	song.addControllers(1, SendSong::pedal(700, 5000));
+	sends.start();
+	CHECK(sends.render(1000) == std::vector<Played>{{400, {0xB0, 64, pressed}}, {700, pedalDown()}});
+	sends.mute(song.midi);
+	const std::vector<Played> played = sends.render(1000);
+	if (pressed < 64)
+		CHECK(played == std::vector<Played>{{1000, pedalUp()}});
+	else
+		CHECK(played.empty());
+}
+
+TEST_CASE("the last of two MIDI tracks silenced at once ends the note their sends share", "[integration]")
+{
+	SendSong sends(64);
+	Song& song = sends.song;
+	const auto [part, second] = song.addMidiTrack();
+	const ObjectId third = song.addMidiTrack().second;
+	sends.send(second);
+	for (const int index : {1, part})
+	{
+		song.add(index, {400, 5000, 64});
+		song.addControllers(index, SendSong::pedal(400, 5000));
+	}
+	sends.start();
+	CHECK(sends.render(1000).size() == 4);
+	run(song.client, "channel.set", {{"channel", channelOf(song.client, third)}, {"solo", true}});
+	CHECK(sends.render(1000) == std::vector<Played>{{1000, noteOff()}, {1000, pedalUp()}});
+}
+
+TEST_CASE("a pedal that a jump put back to rest doesn't keep a silenced MIDI send's pedal down", "[integration]")
+{
+	const int blockSize = GENERATE(64, 700);
+	CAPTURE(blockSize);
+	SendSong sends(blockSize);
+	Song& song = sends.song;
+	run(song.client, "settings.set", {{"key", "midi.chaseControllers"}, {"value", false}});
+	sends.addToTarget(1500, 5000);
+	// The cycle jumps from 2000 to 1000, over the release of the target's own pedal.
+	song.addControllers(1, SendSong::pedal(1100, 5000));
+	run(song.client, "transport.set", {{"left", 1000}, {"right", 2000}, {"cycle", true}});
+	sends.start();
+	sends.render(2200); // jumped at 2000; the send's pedal is down since 2100
+	sends.mute(song.midi);
+	const std::vector<Played> played = sends.render(blockSize == 64 ? 64 : 200);
+	REQUIRE(!played.empty());
+	CHECK(played.front().bytes == pedalUp());
+}
+
+TEST_CASE("a muted MIDI track's send doesn't hold a note on an instrument that another send leaves", "[integration]")
+{
+	SendSong sends(64);
+	Song& song = sends.song;
+	const auto [part, other] = song.addMidiTrack();
+	sends.send(other);
+	song.add(1, {400, 5000, 64});
+	song.add(part, {400, 5000, 64});
+	sends.mute(song.midi);
+	sends.start();
+	CHECK(sends.render(1000) == std::vector<Played>{{400, {0x90, 64}}});
+	const bool retargeted = GENERATE(false, true); // else switched off
+	CAPTURE(retargeted);
+	sends.send(other, retargeted ? Json{{"output", 0}} : Json{{"on", false}});
+	CHECK(sends.render(1000) == std::vector<Played>{{1000, noteOff()}});
+}
+
+TEST_CASE("a stop and a jump leave nothing for a silenced MIDI send to end", "[integration]")
+{
+	SendSong sends(64);
+	Song& song = sends.song;
+	song.add(1, {400, 5000, 64});
+	song.addControllers(1, SendSong::pedal(400, 5000));
+	sends.start();
+	sends.render(1024);
+	const bool stop = GENERATE(false, true); // else a locate behind the note
+	CAPTURE(stop);
+	if (stop)
+		run(song.client, "transport.stop");
+	else
+		run(song.client, "transport.locate", {{"position", 9000}});
+	CHECK(sends.render(640) == std::vector<Played>{{1024, noteOff()}, {1024, pedalUp()}});
+	sends.mute(song.midi);
+	CHECK(sends.render(640).empty());
+	sends.mute(song.midi, false);
+	CHECK(sends.render(640).empty());
+}
+
+TEST_CASE("a silenced MIDI track's send gets the pedals that are down where playback jumped meanwhile", "[integration]")
+{
+	const bool mute = GENERATE(false, true); // else disabled
+	CAPTURE(mute);
+	SendSong sends(64);
+	Song& song = sends.song;
+	song.addControllers(1, SendSong::pedal(400, 1500));
+	song.addControllers(1, SendSong::pedal(2000, 6000));
+	const auto silence = [&](bool on)
+	{
+		if (mute)
+			sends.mute(song.midi, on);
+		else
+			run(song.client, "track.set", {{"track", song.midi}, {"enabled", !on}});
+	};
+	const bool down = GENERATE(false, true); // where playback lands
+	CAPTURE(down);
+	sends.start();
+	sends.render(1024);
+	silence(true);
+	CHECK(sends.render(640) == std::vector<Played>{{1024, pedalUp()}});
+	run(song.client, "transport.locate", {{"position", down ? 3000 : 9000}});
+	CHECK(sends.render(640).empty());
+	silence(false);
+	CHECK(sends.render(640) == std::vector<Played>{{2304, down ? pedalDown() : pedalUp()}});
+}
+
+TEST_CASE("a pedal held on a silenced MIDI track's input doesn't stay down where its send plays", "[integration]")
+{
+	SendSong sends(64);
+	Song& song = sends.song;
+	sends.addToTarget(1000, 5000);
+	sends.start();
+	run(song.client, "midi.inject",
+		{{"channel", channelOf(song.client, song.midi)},
+			{"messages", {{{"position", 0}, {"bytes", {0xB0, 64, 127}}}}}});
+	CHECK(sends.render(512).size() == 1);
+	sends.mute(song.midi);
+	CHECK(sends.render(128) == std::vector<Played>{{512, pedalUp()}});
+	CHECK(sends.render(1024).size() == 2); // the target's own note and pedal
+	run(song.client, "transport.locate", {{"position", 100}});
+	CHECK(sends.render(64) == std::vector<Played>{{1664, noteOff()}, {1664, pedalUp()}});
+}
+
+TEST_CASE("an instrument track's MIDI send plays on while the track is muted or soloed out", "[integration]")
+{
+	const bool mute = GENERATE(false, true); // else soloed out
+	CAPTURE(mute);
+	SendSong sends(64);
+	Song& song = sends.song;
+	sends.send(song.midi, {{"on", false}});
+	sends.send(song.instrument);
+	song.add(0, {400, 1500, 64});
+	sends.start();
+	CHECK(sends.render(1000) == std::vector<Played>{{400, {0x90, 64}}});
+	run(song.client, "channel.set",
+		{{"channel", mute ? channelOf(song.client, song.instrument) : sends.target}, {mute ? "mute" : "solo", true}});
+	CHECK(sends.render(1000) == std::vector<Played>{{1500, noteOff()}});
+}
+
+TEST_CASE("silenced MIDI sends play the same for any number of processing threads", "[integration]")
+{
+	const auto played = [](int threads)
+	{
+		SendSong sends(256);
+		Song& song = sends.song;
+		run(song.client, "audio.setProcessing", {{"multiProcessing", threads > 1}, {"threads", threads}});
+		sends.addToTarget(500, 1700);
+		song.add(1, {400, 5000, 64});
+		song.addControllers(1, SendSong::pedal(400, 5000));
+		sends.muteFrom(song.midi, 1000);
+		for (const int64_t at : {1000, 1300, 2100})
+		{
+			const auto [part, track] = song.addMidiTrack();
+			sends.send(track);
+			song.add(part, {450, 5000, 64});
+			song.addControllers(part, SendSong::pedal(450, 5000));
+			sends.muteFrom(track, at);
+		}
+		sends.start();
+		return sends.render(4000);
+	};
+	const std::vector<Played> alone = played(1);
+	REQUIRE(alone.size() >= 2);
+	// The target's own release at 1700 goes through as ever; the last send's end comes at its mute.
+	CHECK(alone.back() == Played{2100, pedalUp()});
+	CHECK(played(4) == alone);
 }
 
 TEST_CASE(

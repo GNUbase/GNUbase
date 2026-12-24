@@ -592,10 +592,12 @@ TEST_CASE("a plugin blocklisted for crashing twice stays on the blocklist after 
 	CHECK(entry.at("reason") == "crashed");
 
 	// Neither does a scan the user asks for take it off; plugins.reactivate does, and the rescan it starts finds it.
-	// The plugin is known from the cache before the startup scan is done, so that scan's report may still be on its
-	// way: this scan names the file twice, which tells its report from that one.
-	scanAndWait(client, {{"paths", Json::array({path, path})}},
-		[](const Json& scan) { return scan.at("plugins").size() == 2; });
+	// The startup scan may still run, as the cache's plugins are known before it. Scans run one after the other, so
+	// once the one with the other file, which the startup scan doesn't look at, is done, the next is the rescan.
+	const std::string other = copyGain(dir.path() / "other");
+	const Json scanned = scanAndWait(client, {{"paths", {path, other}}, {"timeout", 30000}},
+		[&other](const Json& data) { return !findFile(data, other).is_null(); });
+	REQUIRE(!findFile(scanned, path).is_null());
 	CHECK(findPlugin(run(client, "plugins.get"), id).at("blocklisted") == true);
 	run(client, "plugins.reactivate", {{"plugins", Json::array({id})}});
 	const std::optional<Json> rescanned = test::waitForEvent(client, "plugins.scanned");

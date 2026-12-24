@@ -1,6 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- Repeats the selected events (docs/features/parts-and-events.md, reference manual pp. 271-272): ui::EventDisplay
-     opens it with edit.repeat, and on OK makes #repeat-count copies, shared ones when #repeat-shared is checked. -->
+     opens it with edit.repeat, and on OK makes #repeat-count copies, shared ones when #repeat-shared is checked. The
+     app opens it for the selected events of a focused MIDI editor, without Shared Copies (p. 1141). -->
 <rml>
 <head>
 	<title>Repeat Events</title>
@@ -15,6 +16,11 @@
 			display: flex;
 			align-items: center;
 			margin: 8dp 12dp 0 12dp;
+		}
+
+		.row.hidden
+		{
+			display: none;
 		}
 
 		.row label
@@ -40,7 +46,7 @@
 			<label for="repeat-count" data-i18n="repeatEvents.count">Count</label>
 			<valuefield id="repeat-count" value="1" min="1" max="1000" step="1" decimals="0" autofocus="autofocus"/>
 		</div>
-		<div class="row">
+		<div class="row" id="repeat-shared-row">
 			<label for="repeat-shared" data-i18n="repeatEvents.sharedCopies">Shared Copies</label>
 			<input type="checkbox" id="repeat-shared"/>
 		</div>

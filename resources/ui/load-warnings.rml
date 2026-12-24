@@ -1,0 +1,49 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Tells what of a project couldn't be opened as it was saved, and why (docs/features/project-files.md):
+     ui::ProjectFiles opens it in the main window with the warnings of project.reset, or of project.location for a
+     project that opened before the UI was there, in #load-warnings-list. -->
+<rml>
+<head>
+	<title>Project Opened With Warnings</title>
+	<style>
+		dialog
+		{
+			width: 360dp;
+		}
+
+		.row
+		{
+			display: flex;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		#load-warnings-list
+		{
+			display: block;
+			max-height: 240dp;
+			overflow: auto;
+		}
+
+		#load-warnings-list div
+		{
+			display: block;
+			margin-bottom: 6dp;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+	</style>
+</head>
+<body data-i18n-help="help.dialog.loadWarnings" data-i18n-document-title="files.loadWarningsTitle">
+	<dialog id="load-warnings-dialog">
+		<div class="dialog-titlebar" data-i18n="files.loadWarningsTitle"/>
+		<div class="row" data-i18n="files.loadWarnings"/>
+		<div class="row" id="load-warnings-list"/>
+		<div class="row buttons">
+			<button class="primary" result="ok" data-i18n="common.ok"/>
+		</div>
+	</dialog>
+</body>
+</rml>

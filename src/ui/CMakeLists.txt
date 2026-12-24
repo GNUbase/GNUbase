@@ -60,6 +60,7 @@ add_library(gnubase-ui STATIC
 	eventwaveforms.h
 	fadewidgets.cpp
 	fileimport.cpp
+	folderparts.cpp
 	fonts.cpp
 	fonts.h
 	gpurenderer.cpp
@@ -100,6 +101,8 @@ add_library(gnubase-ui STATIC
 	meterpanel.h
 	midieditor.cpp
 	midieditor.h
+	midievents.cpp
+	midievents.h
 	midipatches.cpp
 	midipatches.h
 	mixer.cpp
@@ -166,6 +169,7 @@ add_library(gnubase-ui STATIC
 	uisettings.h
 	valuewidgets.cpp
 	viewwidgets.cpp
+	wheel.h
 	widgets.cpp
 	widgets.h
 	widgetutils.h

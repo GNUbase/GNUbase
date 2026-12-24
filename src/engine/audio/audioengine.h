@@ -923,13 +923,16 @@ namespace gnubase::engine
 		std::map<int, std::shared_ptr<ControlReset>> m_portControls; // by output slot, kept: slots never change
 		graph::EventBuffer m_portEvents{graph::g_maxEventsPerBlock}; // audio thread: for sendToPorts
 		std::vector<PendingPortRelease> m_portReleases;
-		struct PortSend
+		// The MIDI sends that pass a strip of their own: those to MIDI output ports, and MIDI tracks' to other
+		// instrument tracks.
+		struct StripSend
 		{
 			int node = -1;
-			std::string port;
+			std::string port;                    // empty: to an instrument track
 			std::shared_ptr<ChannelState> state; // the send's MIDI mute, independent of the track's main output
 		};
-		std::map<std::pair<ObjectId, size_t>, PortSend> m_portSends;
+		std::map<std::pair<ObjectId, size_t>, StripSend> m_stripSends;
+		uint32_t m_sendSerial = 0; // the last MidiSendTap::id given
 		// The newest program's MIDI and instrument tracks whose drum sounds play on outputs of their own, by channel.
 		std::map<ObjectId, std::shared_ptr<SoundPortEvents>> m_soundPorts;
 		// The stable event output indices of the drum sound outputs that name an instrument, by their text: a MIDI

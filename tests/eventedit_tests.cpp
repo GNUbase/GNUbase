@@ -1797,6 +1797,181 @@ TEST_CASE("range.crop cuts the events that cross the range's edges to it", "[uni
 	CHECK(first->at("notes")[0].at("length") == g_quarter / 2);
 }
 
+TEST_CASE("range.cutHead and range.cutTail delete everything before or after a position on the tracks", "[unit]")
+{
+	RangeFixture f;
+	const int64_t other = f.audioEvent(f.track("audio", "linear")); // on a track that isn't named
+	const auto lane = f.track("marker", "linear");
+	const auto addMarker = [&f, lane](int64_t position)
+	{ f.call("marker.add", {{"track", lane}, {"position", position}}); };
+	addMarker(g_second);
+	addMarker(5 * g_second);
+	const Json tracks = {f.audioTrack, f.midiTrack, lane};
+	const size_t steps = f.steps();
+
+	const Json head = f.call("range.cutHead", {{"position", g_start}, {"tracks", tracks}}).at("events");
+	CHECK(head.size() == 2);
+	CHECK(f.steps() == steps + 1);
+	CHECK(f.spans(f.audioTrack) == Spans{{g_start, 3 * g_second}});
+	CHECK(f.spans(f.midiTrack) == Spans{{g_start, 4 * g_second}});
+	CHECK(f.audio(other).at("length") == 2 * g_second);
+	// The audio plays on from the cut, and the automation outside keeps its curve.
+	CHECK(f.audio(head.at(0)).at("offset") == (2 * g_second) + ((3 * g_second) / 2));
+	f.checkPoints(f.pan, {{0, -1.0}, {g_start, 0.25}, {3 * g_second, 0.5}, {4 * g_second, 1.0}});
+	REQUIRE(f.count("markers") == 1);
+	CHECK(f.call("project.get").at("markers").at(0).at("position") != g_second);
+	f.call("history.undo");
+	CHECK(f.spans(f.midiTrack) == Spans{{2 * g_second, 4 * g_second}});
+	CHECK(f.count("markers") == 2);
+
+	// The tail keeps the ids; the curve ends at the cut with its value there.
+	const Json tail = f.call("range.cutTail", {{"position", g_end}, {"tracks", tracks}}).at("events");
+	CHECK(tail == Json({f.event, f.midiPart}));
+	CHECK(f.spans(f.audioTrack) == Spans{{g_second, 3 * g_second}});
+	CHECK(f.spans(f.midiTrack) == Spans{{2 * g_second, g_end}});
+	f.checkPoints(f.pan, {{0, -1.0}, {3 * g_second, 0.5}, {g_end, 0.75}});
+	f.checkPoints(f.modulation, {{0, 0.0}, {g_bar + (3 * g_quarter), 0.875}});
+	CHECK(f.count("markers") == 1);
+	f.call("history.undo");
+
+	// By default at the project cursor and on every track; what lies wholly on that side goes, and locked events stay.
+	f.call("event.set", {{"events", {f.event}}, {"lock", true}});
+	f.call("transport.locate", {{"position", 4 * g_second}});
+	f.call("range.cutHead");
+	CHECK(f.spans(f.audioTrack) == Spans{{g_second, 3 * g_second}});
+	CHECK(f.spans(f.midiTrack).empty());
+	CHECK(f.count("audioEvents") == 1); // the locked one
+}
+
+TEST_CASE("range.cutTail ends the automation in a gap with virgin territory, and takes that of the busses", "[unit]")
+{
+	RangeFixture f;
+	using Listed = std::vector<std::tuple<int64_t, double, bool>>;
+	const Json bus = f.call("project.get").at("busses").at(0).at("id");
+	const auto lane = f.call("automationLane.add", {{"bus", bus}, {"target", {{"type", "strip"}, {"parameter", 0}}}})
+						  .at("lane")
+						  .at("id")
+						  .get<int64_t>();
+	// A bus has a musical time base: from the start to 4 seconds.
+	f.call("automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", 0.0}}, {{"position", 2 * g_bar}, {"value", -12.0}}}}});
+	const auto points = [&f, &bus]
+	{
+		Listed list;
+		const Json lanes = f.call("automationLane.list", {{"bus", bus}}).at("lanes");
+		for (const Json& point : lanes.at(0).at("points"))
+			list.emplace_back(
+				point.at("position").get<int64_t>(), point.at("value").get<double>(), point.value("terminator", false));
+		return list;
+	};
+	const Listed whole = points();
+	REQUIRE(whole.size() == 2);
+	const Listed pan = f.points(f.pan);
+
+	// A track named: its curve only. A bus named: that alone, and no events.
+	f.call("range.cutTail", {{"position", g_end}, {"tracks", {f.audioTrack}}});
+	CHECK(points() == whole);
+	CHECK(f.points(f.pan) == Listed{{0, -1.0, false}, {3 * g_second, 0.5, false}, {g_end, 0.75, false}});
+	f.call("history.undo");
+	f.call("range.cutTail", {{"position", 2 * g_second}, {"tracks", {bus}}});
+	CHECK(points() == Listed{{0, 0.0, false}, {g_bar, -6.0, false}});
+	CHECK(f.points(f.pan) == pan);
+	CHECK(f.spans(f.audioTrack) == Spans{{g_second, 3 * g_second}});
+	f.call("history.undo");
+
+	// With virgin territory what lies after the cut is a gap, on every track and bus by default.
+	f.call("automation.set", {{"virginTerritory", true}});
+	f.call("range.cutTail", {{"position", 2 * g_second}});
+	CHECK(points() == Listed{{0, 0.0, false}, {g_bar, -6.0, true}});
+	CHECK(f.points(f.pan) == Listed{{0, -1.0, false}, {2 * g_second, 0.0, true}});
+}
+
+TEST_CASE("range.cutHead and range.cutTail with events cut only those, and leave locked ones as they are", "[unit]")
+{
+	RangeFixture f;
+	const int64_t other = f.audioEvent(f.audioTrack);
+	const size_t steps = f.steps();
+	const Json head = f.call("range.cutHead", {{"position", g_start}, {"events", {f.event, f.midiPart}}}).at("events");
+	REQUIRE(head.size() == 2);
+	CHECK(f.steps() == steps + 1);
+	CHECK(f.audio(head.at(0)).at("position") == g_start);
+	CHECK(f.midi(head.at(1)).at("length") == 3 * g_quarter);
+	CHECK(f.audio(other).at("position") == g_second);
+	f.checkPoints(f.pan, {{0, -1.0}, {3 * g_second, 0.5}, {4 * g_second, 1.0}}); // no automation
+	f.call("history.undo");
+
+	f.call("event.set", {{"events", {f.midiPart}}, {"lock", true}});
+	const Json tail =
+		f.call("range.cutTail", {{"position", 2 * g_second}, {"events", {f.event, f.midiPart}}}).at("events");
+	CHECK(tail == Json({f.event, f.midiPart}));
+	CHECK(f.audio(f.event).at("length") == g_second);
+	CHECK(f.midi(f.midiPart).at("length") == g_bar);
+
+	// One wholly on the side cut goes. Nothing to cut leaves no undo step.
+	CHECK(f.call("range.cutTail", {{"position", g_second}, {"events", {f.event}}}).at("events").empty());
+	const size_t before = f.steps();
+	CHECK(f.call("range.cutHead", {{"position", 0}, {"events", {other}}}).at("events") == Json({other}));
+	CHECK(f.steps() == before);
+	CHECK_THAT(f.fails("range.cutHead", {{"events", {other}}, {"tracks", {f.audioTrack}}}), ContainsSubstring("both"));
+}
+
+TEST_CASE("range.fill fills a range with copies of the clipboard, cutting the last one at its end", "[unit]")
+{
+	RangeFixture f;
+	CHECK_THAT(f.fails("range.fill", {{"start", 0}, {"end", g_second}}), ContainsSubstring("nothing"));
+	f.call("range.copy", f.range());
+	const size_t steps = f.steps();
+	const int64_t end = (25 * g_second) / 4;
+	CHECK(f.call("range.fill", {{"start", 4 * g_second}, {"end", end}}).at("events").size() == 6);
+	CHECK(f.steps() == steps + 1);
+	CHECK(f.spans(f.audioTrack) ==
+		Spans{{g_second, 3 * g_second}, {4 * g_second, (9 * g_second) / 2}, {5 * g_second, (11 * g_second) / 2},
+			{6 * g_second, end}});
+	CHECK(f.spans(f.midiTrack) ==
+		Spans{{2 * g_second, 4 * g_second}, {4 * g_second, 5 * g_second}, {5 * g_second, 6 * g_second},
+			{6 * g_second, end}});
+	// The automation of each copy, the last one's cut at the range's end, where the curve goes on as it was.
+	f.checkPoints(f.pan,
+		{{0, -1.0}, {3 * g_second, 0.5}, {4 * g_second, 1.0}, {4 * g_second, 0.25}, {(9 * g_second) / 2, 0.5},
+			{5 * g_second, 0.75}, {5 * g_second, 0.25}, {(11 * g_second) / 2, 0.5}, {6 * g_second, 0.75},
+			{6 * g_second, 0.25}, {end, 0.375}, {end, 1.0}});
+	f.call("history.undo");
+	CHECK(f.spans(f.audioTrack) == Spans{{g_second, 3 * g_second}});
+
+	// A range shorter than the clipboard holds the first part of one copy; onto other tracks as range.paste.
+	const int64_t audio2 = f.track("audio", "linear");
+	const int64_t midi2 = f.track("midi");
+	f.call("range.fill", {{"start", 0}, {"end", g_second / 4}, {"track", audio2}});
+	CHECK(f.spans(audio2) == Spans{{0, g_second / 4}});
+	CHECK(f.spans(midi2) == Spans{{0, g_second / 4}});
+	CHECK_THAT(f.fails("range.fill", {{"start", 0}, {"end", g_second}, {"track", midi2}}), ContainsSubstring("tracks"));
+	CHECK_THAT(f.fails("range.fill", {{"start", 0}, {"end", 1001 * g_second}}), ContainsSubstring("1000"));
+	CHECK_THAT(f.fails("range.fill", {{"start", g_second}, {"end", g_second}}), ContainsSubstring("after its start"));
+}
+
+TEST_CASE("range.fill keeps copies of a bar on the bars at a tempo whose bars lie between samples", "[unit]")
+{
+	Fixture f;
+	f.call("project.set", {{"tempo", 133.7}});
+	const int64_t track = f.track("midi");
+	const int64_t part = f.part(track);
+	const auto sample = [&f, track](int64_t bar) { return f.sampleOf(track, bar * g_bar); };
+	// Copied as an event and as a range.
+	const bool ranged = GENERATE(false, true);
+	if (ranged)
+		f.call("range.copy", {{"start", sample(1)}, {"end", sample(2)}, {"tracks", {track}}});
+	else
+		f.call("range.copy", {{"events", {part}}});
+	const Json filled = f.call("range.fill", {{"start", sample(4)}, {"end", sample(40)}}).at("events");
+	REQUIRE(filled.size() == 36);
+	for (size_t i = 0; i < filled.size(); ++i)
+	{
+		const Json copy = f.midi(filled.at(i));
+		CHECK(copy.at("position") == static_cast<int64_t>(4 + i) * g_bar);
+		CHECK(copy.at("length") == g_bar);
+	}
+}
+
 TEST_CASE("range.copy and range.cut keep the range for range.paste, which can paste time", "[unit]")
 {
 	RangeFixture f;

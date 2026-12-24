@@ -294,7 +294,7 @@ no editor is displayed in the lower zone.
 - **Quick Controls** (pp. 1007-1010, [quick-controls.md](quick-controls.md)): a row per slot with the parameter assigned
   to it, chosen from the track's channel's parameters (`quickControl.assign`, No Parameter clears the slot), and its
   value: a drop-down list of the options for a stepped parameter, a value field for the others, sent with
-  `quickControl.set`, where a drag, wheel turns or a held arrow key are one undo step. A right click on the section
+  `parameter.set`, where a drag, wheel turns or a held arrow key are one undo step. A right click on the section
   header opens its context menu with the Presets submenu (the user's quick control presets to load, Save Preset...,
   Rename and Remove, p. 1011), Show Automated QC Assignments (pp. 1012-1013), Get Default QCs from Plug-in
   (`quickControl.loadDefaults`, p. 1010, disabled on a track that plays no instrument) and Remove All QC Assignments
@@ -328,7 +328,8 @@ no editor is displayed in the lower zone.
   `ui.effectFavorites`) or unmarks it, which the selector lists under Favorites above all the others. Only offered
   effects show: the built-in ones `processor.list` marks `offered` and the third-party ones `plugins.get` lists as
   effects that are not hidden and are in the active effect collection ([plugin-manager.md](plugin-manager.md));
-  `plugins.changed` takes them out of the open selector and brings them back. A click on an effect goes to the slot the
+  `plugins.changed` takes them out of the open selector and brings them back, and the search keeps its focus and text
+  meanwhile. A click on an effect goes to the slot the
   selector opened for: an empty row past the last plugin takes it at the end of the packed slot list (`plugin.insert`
   without an index, which the engine refuses past the last slot), and a loaded slot's effect is replaced as one undo
   step (`plugin.remove` and `plugin.insert` in one `history.transaction`); the selector of a loaded slot offers No

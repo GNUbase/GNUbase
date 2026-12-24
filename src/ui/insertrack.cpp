@@ -744,8 +744,8 @@ namespace gnubase::ui
 				showParameters(*panel, name, channelId, *slot, parameters, read);
 		}
 		showDivider(container, preFaderSlots);
-		// The Inserts section header's menu (pp. 570-571); only the inspector's section has a header.
-		if (Rml::Element* header = container.QuerySelector(".section-header"))
+		// The Inserts section header's menu (pp. 478, 570-571), in the inspector and in a mixer strip.
+		if (Rml::Element* header = container.QuerySelector(".section-header, .mixer-inserts-header"))
 		{
 			setAttribute(*header, "contextmenu", m_chainMenuId);
 			setAttribute(*header, "inserts-channel", channelText);
@@ -1016,7 +1016,7 @@ namespace gnubase::ui
 			}
 			rml += item(effect, "");
 		}
-		m_effectMenu->SetInnerRML(rml);
+		fillSearchMenu(*m_effectMenu.get(), rml);
 	}
 
 	void InsertRack::effectMenuClick(Rml::Event& event)
@@ -1556,8 +1556,8 @@ namespace gnubase::ui
 			if (event.GetParameter<int>("button", 0) != 1 || m_insertMenu == nullptr)
 				break;
 			if (const Rml::Element* header =
-					target->IsClassSet("section-header") ? target : target->Closest(".section-header");
-				header != nullptr && header->HasAttribute("inserts-channel"))
+					target->HasAttribute("inserts-channel") ? target : target->Closest("[inserts-channel]");
+				header != nullptr)
 			{
 				openChainMenu(
 					std::strtoull(header->GetAttribute<Rml::String>("inserts-channel", "").c_str(), nullptr, 10));

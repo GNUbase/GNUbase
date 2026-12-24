@@ -71,10 +71,11 @@ namespace gnubase::engine
 	// media files keep their names inside the file as paths: for reading what a file holds without its media.
 	// An out-of-range native sample rate is clamped to the nearest bound, keeping the native data, and direct routing
 	// slots that repeat an earlier slot's destination are dropped. If warnings is given, each repair is appended there
-	// after the native entry has been restored successfully.
+	// after the native entry has been restored successfully. If gnubase.json is there but the project is built from
+	// project.xml all the same, the reason is logged and is the only warning, and unread, if given, is set to true.
 	// Throws DawProjectError.
 	Project loadDawProject(const std::string& path, const std::string& mediaFolder, bool extractMedia = true,
-		std::vector<std::string>* warnings = nullptr);
+		std::vector<std::string>* warnings = nullptr, bool* unread = nullptr);
 
 	// A tempo track file (#160, reference manual p. 1462): the tempo track's events and the time signature events, in
 	// an XML file of their own. It describes them as project.xml does, a Transport and an Arrangement with the tempo

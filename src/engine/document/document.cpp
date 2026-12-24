@@ -14,6 +14,14 @@
 
 namespace gnubase::engine
 {
+	bool Project::inEditGroup(ObjectId track) const
+	{
+		for (ObjectId id = track; id != 0; id = trackById.at(id).parent)
+			if (trackById.at(id).groupEditing)
+				return true;
+		return false;
+	}
+
 	ObjectId Project::newId()
 	{
 		if (nextId >= static_cast<ObjectId>(std::numeric_limits<int64_t>::max()))
