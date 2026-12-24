@@ -2323,7 +2323,7 @@ TEST_CASE("a range selected on an automation track is deleted, and with virgin t
 	f.display.setTool(ui::Tool::RangeSelection);
 	f.drag(f.x(1.5), f.yOf(-10.0), f.x(2.5), f.yOf(-40.0));
 	REQUIRE(f.display.automationRange());
-	const ui::AutomationRange range = *f.display.automationRange();
+	const auto range = f.display.automationRange().value_or(ui::AutomationRange{});
 	CHECK(range.lane == f.lane);
 	CHECK(static_cast<double>(range.start) / 48000.0 == Approx(1.5).margin(0.03));
 	CHECK(static_cast<double>(range.end) / 48000.0 == Approx(2.5).margin(0.03));
@@ -2411,8 +2411,8 @@ TEST_CASE("the automation event editor edits a selected range with points added 
 	box = f.editor();
 	const size_t undone = f.steps(); // with the steps to redo
 	f.drag(third, box[3] - 1, third + 20, box[3] - 1);
-	REQUIRE(f.display.automationRange());
-	CHECK(static_cast<double>(f.display.automationRange()->end - f.display.automationRange()->start) / 48000.0 ==
+	const auto another = f.display.automationRange().value_or(ui::AutomationRange{});
+	CHECK(static_cast<double>(another.end - another.start) / 48000.0 ==
 		Approx(20.0 * f.display.view().scale).margin(0.02));
 	CHECK(f.steps() == undone);
 

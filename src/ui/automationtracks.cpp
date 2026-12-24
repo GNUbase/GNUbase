@@ -1136,13 +1136,14 @@ namespace gnubase::ui
 			}
 		}
 		// At the top of the lane, over the segment's middle.
-		const AutomationView* view = scaled ? automationAt(lane) : nullptr;
-		const bool shows = view != nullptr && *scaled + 1 < view->points.size();
-		m_scaleHandle->SetClass("shown", shows);
-		if (shows)
+		std::optional<double> middle;
+		if (const AutomationView* view = automationAt(lane);
+			scaled && view != nullptr && *scaled + 1 < view->points.size())
+			middle = (view->points[*scaled].position + view->points[*scaled + 1].position) / 2.0;
+		m_scaleHandle->SetClass("shown", middle.has_value());
+		if (middle)
 		{
-			const double middle = (view->points[*scaled].position + view->points[*scaled + 1].position) / 2.0;
-			m_scaleHandle->SetProperty(Rml::PropertyId::Left, dp((middle - m_view.start) / m_view.scale));
+			m_scaleHandle->SetProperty(Rml::PropertyId::Left, dp((*middle - m_view.start) / m_view.scale));
 			m_scaleHandle->SetProperty(Rml::PropertyId::Top, dp(m_laneTops[lane] - m_view.top));
 		}
 		const Curve* shown = segment ? automationCurve(lane) : nullptr;
