@@ -938,16 +938,18 @@ namespace gnubase::engine::plugins
 			if (!stop->load(std::memory_order_acquire))
 				pending->add(*engine, {scan, std::nullopt, startup && !any});
 		};
-		{
-			const std::scoped_lock lock(m_scanMutex);
-			if (m_scanStopping.load(std::memory_order_acquire))
-				return;
-			m_scanJobs.push_back(std::move(job));
-			++m_unfinishedScans;
-		}
-		m_scanWake.notify_one();
+		if (m_scanStopping.load(std::memory_order_acquire))
+			return;
+		// Before the job is queued: the command thread may apply its result right after, also while a startup scan's
+		// caller is still in here.
+		++m_unfinishedScans;
 		if (m_onFound)
 			m_onFound();
+		{
+			const std::scoped_lock lock(m_scanMutex);
+			m_scanJobs.push_back(std::move(job));
+		}
+		m_scanWake.notify_one();
 	}
 
 	Json PluginManager::applyScans(CommandContext& context)
