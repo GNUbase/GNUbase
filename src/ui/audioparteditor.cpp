@@ -473,10 +473,12 @@ namespace gnubase::ui
 		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
 		std::map<uint64_t, bool> linear;
 		std::map<uint64_t, std::string> colors;
+		std::map<uint64_t, bool> locked; // by its Lock, which locks all its events (reference manual p. 276)
 		for (const Json& track : m_project.at("tracks"))
 		{
 			const uint64_t id = track.at("id").get<uint64_t>();
 			linear[id] = track.value("timeBase", std::string("musical")) == "linear";
+			locked[id] = track.value("lock", false);
 			const Json color = track.value("color", Json());
 			colors[id] = color.is_string() ? color.get<std::string>() : std::string{};
 		}
@@ -512,7 +514,7 @@ namespace gnubase::ui
 			const double end = seconds(position + part.at("length").get<int64_t>(), track);
 			m_parts[part.at("id").get<uint64_t>()] = {start, end, track,
 				std::find(editable.begin(), editable.end(), part.at("id")) != editable.end(),
-				part.value("lock", false)};
+				part.value("lock", false) || locked[track]};
 			baseFrom = first ? start : std::min(baseFrom, start);
 			baseTo = first ? end : std::max(baseTo, end);
 			first = false;
@@ -578,7 +580,7 @@ namespace gnubase::ui
 			const Event event{audio.at("id").get<uint64_t>(), part->first, track, start, start + length, from, to,
 				std::max(audio.value("lane", 0), 0), audio.value("volume", 0.0), audio.value("mute", false),
 				part->second.editable, outside, clipId, audio.at("offset").get<int64_t>(),
-				audio.at("length").get<int64_t>(), rate, audio.value("lock", false),
+				audio.at("length").get<int64_t>(), rate, audio.value("lock", false) || locked[track],
 				color.is_string() ? color.get<std::string>() : colors[track], eventPosition,
 				file->second->at("length").get<double>(), warp->second, definitionTempo, snapPointAt};
 			m_events.push_back(event);

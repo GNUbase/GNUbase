@@ -272,12 +272,12 @@ namespace gnubase::engine
 				Trim trim{event->id, spanOf(project, *event), shows(*event)};
 				const bool all = trim.kept.size() == 1 && trim.kept.front().start <= trim.span.start &&
 					trim.kept.front().end >= trim.span.end;
-				if (!event->lock && !all && (trim.kept.empty() || stretched.count(event->id) == 0))
+				if (!isLocked(project, *event) && !all && (trim.kept.empty() || stretched.count(event->id) == 0))
 					wanted.push_back(std::move(trim));
 			}
 			for (const auto& [id, hidden] : hiddenParts)
 				if (const auto part = project.audioParts.find(id);
-					hidden && part != project.audioParts.end() && !part->second.lock)
+					hidden && part != project.audioParts.end() && !isLocked(project, part->second))
 					wanted.push_back({id, {}, {}});
 
 			// All at once, as for takes comped with the comp tool; only if something changes one by one.
@@ -310,7 +310,7 @@ namespace gnubase::engine
 			std::vector<Trim> trims;
 			for (const auto& [id, part] : project.midiParts)
 			{
-				if (part.track != track || !part.mute || part.lock)
+				if (part.track != track || !part.mute || isLocked(project, part))
 					continue;
 				Stretches front;
 				for (const auto& [otherId, other] : project.midiParts)

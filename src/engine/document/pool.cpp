@@ -146,7 +146,7 @@ namespace gnubase::engine
 					if (event.clip != id)
 						return;
 					require(withEvents, name + " is used by events; withEvents removes them too");
-					require(!event.lock && lockedParts.count(event.part) == 0,
+					require(!isLocked(project, event) && lockedParts.count(event.part) == 0,
 						name + " is used by the locked event " + idText(event.id));
 				});
 		}

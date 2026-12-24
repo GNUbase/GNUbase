@@ -196,7 +196,7 @@ namespace gnubase::engine
 		bool lengthen(Project& project, ProjectModel& model, AudioEvent& from, AudioEvent& to,
 			const std::optional<std::pair<time::Samples, time::Samples>>& range, CommandContext& context)
 		{
-			if (from.lock || to.lock || from.part != to.part || from.lane != to.lane)
+			if (isLocked(project, from) || isLocked(project, to) || from.part != to.part || from.lane != to.lane)
 				return false;
 			const EventSpan out = eventSpan(project, from);
 			const EventSpan in = eventSpan(project, to);

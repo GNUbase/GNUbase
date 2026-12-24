@@ -147,16 +147,18 @@
 		-- The controls each type can show (ui/tracklist.h applies the same), and how the dialog names them.
 		local available = {
 			-- Volume and Pan: reference manual p. 192.
-			audio = {"mute", "solo", "record", "monitor", "read", "write", "volume", "pan", "timeBase",
+			audio = {"mute", "solo", "record", "monitor", "read", "write", "volume", "pan", "timeBase", "lock",
 				"channelConfiguration"},
 			-- Edit In-Place and Programs: reference manual p. 194
-			instrument = {"mute", "solo", "record", "monitor", "read", "write", "volume", "pan", "timeBase",
+			instrument = {"mute", "solo", "record", "monitor", "read", "write", "volume", "pan", "timeBase", "lock",
 				"program", "editInPlace", "latencyCompensation"},
 			-- MIDI Channel: reference manual p. 349; Programs: p. 195; Volume and MIDI Pan: p. 193
-			midi = {"mute", "solo", "record", "monitor", "read", "write", "volume", "pan", "timeBase",
+			midi = {"mute", "solo", "record", "monitor", "read", "write", "volume", "pan", "timeBase", "lock",
 				"midiChannel", "output", "program", "editInPlace", "latencyCompensation"},
-			group = {"mute", "solo", "read", "write", "volume", "pan", "timeBase", "channelConfiguration"},
-			effect = {"mute", "solo", "read", "write", "volume", "pan", "timeBase", "channelConfiguration"},
+			group = {"mute", "solo", "read", "write", "volume", "pan", "timeBase", "lock",
+				"channelConfiguration"},
+			effect = {"mute", "solo", "read", "write", "volume", "pan", "timeBase", "lock",
+				"channelConfiguration"},
 			folder = {"mute", "solo", "read", "write", "volume", "pan", "groupEditing"}, -- reference manual p. 196
 			tempo = {"tempoTrack", "tempoLock", "currentTempo", "tempoType"},
 			-- reference manual pp. 422-423
@@ -173,6 +175,7 @@
 			pan = gnubase.ui.translate{id="trackControls.control.pan"},
 			write = gnubase.ui.translate{id="trackControls.control.write"},
 			timeBase = gnubase.ui.translate{id="trackControls.control.timeBase"},
+			lock = gnubase.ui.translate{id="trackControls.control.lock"}, -- reference manual pp. 171-180
 			tempoTrack = gnubase.ui.translate{id="trackControls.control.tempoTrack"},
 			currentTempo = gnubase.ui.translate{id="trackControls.control.currentTempo"},
 			tempoType = gnubase.ui.translate{id="trackControls.control.tempoType"},

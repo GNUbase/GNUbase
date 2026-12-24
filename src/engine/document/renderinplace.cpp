@@ -1188,6 +1188,11 @@ namespace gnubase::engine
 				{
 					const Track& track = renderable(project, id);
 					require(track.enabled, track.name + " is disabled");
+					// Not only once it has rendered: the job's end mutes the source's events or removes the track.
+					require(!track.lock ||
+							(parameters.value("sourceEvents", std::string("keep")) == "keep" &&
+								parameters.value("sourceTracks", std::string("keep")) != "remove"),
+						track.name + " is locked: unlock it to mute its events or remove it");
 					// A freeze file is already through the pre section and the slots that dry copies onto the new
 					// track.
 					require(mode != "dry" || !track.frozen, track.name + " is frozen: unfreeze it to render it dry");

@@ -709,10 +709,13 @@ namespace gnubase::ui
 				top = std::max(top, item.value("lane", 0));
 			}
 		std::map<std::pair<uint64_t, int>, size_t> takeLanes;
+		std::set<uint64_t> lockedTracks; // a track's Lock locks all its events (reference manual p. 276)
 		for (const Json& track : project.at("tracks"))
 		{
 			const auto id = track.at("id").get<uint64_t>();
 			linear[id] = track.at("timeBase") == "linear";
+			if (track.value("lock", false))
+				lockedTracks.insert(id);
 			if (const auto map = track.value("drumMap", uint64_t{0}); map != 0)
 				drumTracks[id] = map;
 			parents[id] = track.at("parent").get<uint64_t>();
@@ -833,7 +836,7 @@ namespace gnubase::ui
 						track, linear[track], midi});
 				return;
 			}
-			if (event.value("lock", false))
+			if (event.value("lock", false) || lockedTracks.count(track) != 0)
 				m_locked.insert(id);
 			if (event.value("shared", uint64_t{0}) != 0)
 				m_shared.insert(id);

@@ -1548,6 +1548,15 @@ TEST_CASE("render in place mutes the source events and hides the source tracks i
 	Session project;
 	const Session::Track source = project.addTrack("Ramp");
 	const Json event = run(project.client, "project.get").at("audioEvents").at(0).at("id");
+	// A locked track's events can't be muted (#2929), which it says before it renders.
+	run(project.client, "track.set", {{"track", source.track}, {"lock", true}});
+	for (const Json& options : {Json{{"events", {event}}, {"sourceEvents", "mute"}}, Json{{"sourceTracks", "remove"}}})
+	{
+		Json parameters = options;
+		parameters["tracks"] = {source.track};
+		CHECK_THAT(reject(project.client, "track.renderInPlace", parameters), ContainsSubstring("locked"));
+	}
+	run(project.client, "track.set", {{"track", source.track}, {"lock", false}});
 	CHECK_THAT(reject(project.client, "track.renderInPlace", {{"tracks", {source.track}}, {"sourceEvents", "mute"}}),
 		ContainsSubstring("events or a range"));
 	const Json rendered = run(project.client, "track.renderInPlace",
