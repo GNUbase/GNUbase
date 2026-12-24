@@ -4115,25 +4115,48 @@ colorpicker valuefield
 	display: none;
 }
 
-.automation-panel .automation-group
+.automation-panel .automation-columns
 {
 	display: flex;
 	flex-direction: row;
 	flex-wrap: wrap;
-	align-items: center;
-	gap: 4dp 8dp;
+	align-items: flex-start;
+	gap: 8dp;
+	width: 100%;
 }
 
-.automation-panel.vertical .automation-group
+.automation-panel .automation-column
+{
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 2dp;
+}
+
+.automation-panel.vertical .automation-columns
 {
 	flex-direction: column;
 	flex-wrap: nowrap;
 	align-items: stretch;
 }
 
-.automation-panel .automation-group-label
+.automation-panel .automation-heading
 {
 	font-weight: bold;
+}
+
+/* The lock of a Fill option that stays on (continuous fill, reference manual p. 892). */
+.automation-panel .automation-lock
+{
+	display: none;
+	width: 10dp;
+	height: 10dp;
+	margin-left: 4dp;
+}
+
+.automation-panel button.locked .automation-lock
+{
+	display: inline-block;
 }
 
 .automation-panel .automation-option

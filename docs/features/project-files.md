@@ -86,8 +86,8 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   gets a new preview and is saved (`previewSaved`). Only Close Project does that: opening another project, New Project
   and Quit make no preview. A project with unsaved changes isn't written, so that the changes the user discards don't
   end up in its file, and neither is one without a file, or one that misses a media file, freeze file or track picture
-  it uses, whose embedded copy saving would drop; a preview that can't be made, such as of a project without audio,
-  doesn't keep the project open.
+  it uses, whose embedded copy saving would drop; a preview that can't be made, such as of a project without audio or
+  with an external effect, doesn't keep the project open.
 - **Recent projects.** Every file saved (not auto saved) or opened becomes the first of the recent projects, at most 10,
   kept in `recent-projects.json` in the settings folder ([settings.md](settings.md)), so they are the user's, not the
   project's, and several GNUbase processes add to the list without losing each other's entries (`Store::modify`).
@@ -136,8 +136,9 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   audio engine, on the timeline also in arranger mode, skipping the main mix's path latency (plugin slots, strip
   look-ahead and the longest path into it) as a mixdown export does, so its first frame is the preview start's sample,
   and keeps it for the next save; it needs the device at the project's sample rate, a stereo output bus as the main mix
-  and audio to play, and it is refused while recording or counting in, as a mixdown is. It is not an undo step but counts
-  as a change, as the project file changes.
+  and audio to play, and it is refused while recording or counting in, or with an external effect that isn't bypassed on
+  the way to the main mix ([external-hardware.md](external-hardware.md)), as a mixdown is. It is not an undo step but
+  counts as a change, as the project file changes.
   `project.removePreview` takes it away, and `project.save` and `project.saveNewVersion` write what is there: a GNUbase
   entry `gnubase-preview` in the container (a fixed header with the sample rate, the channels and the frames, then
   interleaved 32-bit float samples), which other DAWproject applications ignore. `project.load` and `project.revert`
@@ -385,6 +386,12 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   objects of the project drops its answer when a `project.reset` came while it was open (`AppUi::chooseProjectFile`:
   track picture, Export Selected Tracks, pattern presets, Save Drum Map, Export Articulation Map, the sampler's Import
   Audio File and the drum machine's Load Sample, #1648); Import Tracks reads the selected track when the file is chosen.
+- **Nothing stays selected** when a new or loaded project replaces it (`project.reset`, #2960): ids start at 1 in every
+  project, so Delete would act on whatever has the selected ids in the new one. Every view with a selection drops its
+  own, as the track list does: events, parts, the selection range and curve and automation points, markers in the
+  project and markers windows, arranger, tempo and time signature events, also in the tempo track editor, the mixers'
+  channels with the anchor of a Shift-click, the pool's clips and folders, and the chord pads. A mixer's locked channels
+  are the new project's.
 
 ## Not yet
 
@@ -471,6 +478,9 @@ opens, new projects and projects forgotten elsewhere (`tests/mainmenu_tests.cpp`
 `ui_file_dialog` and `ui_close`, `tests/lua/ui/dialog.lua` the unsaved changes question through `gnubase.ui.close`, and
 `tests/widgets_tests.cpp` `ui::closeDialog`. `tests/clock_tests.cpp` checks the clock's ticks and `advance` on their
 own.
+
+`tests/projectreset_ui_tests.cpp` opens projects whose objects have the same ids and checks that nothing stays selected
+and that Delete changes nothing.
 
 `tests/projectfiles_tests.cpp` covers startup with `project.openLastProjectOnStartup`: the start screen by default,
 the most recent project opening without it when the setting is on, and the start screen again when its file is gone or

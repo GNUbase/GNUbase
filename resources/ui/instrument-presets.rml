@@ -46,13 +46,14 @@
 			local preset = chosenPreset(st, chosen(document))
 			local busy = st.job ~= nil
 			setDisabled(document, "instrument-preset-load", preset == nil or busy)
-			setDisabled(document, "instrument-preset-rename", st.hosted or preset == nil or busy)
-			setDisabled(document, "instrument-preset-remove",
-				busy or preset == nil or (st.hosted and preset.source ~= "user"))
-			setDisabled(document, "instrument-preset-default", st.hosted or preset == nil or busy)
+			-- A plugin's factory presets only load; user presets can be renamed, removed and made the default.
+			local fixed = busy or preset == nil or (st.hosted and preset.source ~= "user")
+			for _, action in ipairs({"rename", "remove", "default"}) do
+				setDisabled(document, "instrument-preset-" .. action, fixed)
+			end
 			setDisabled(document, "instrument-preset-save", st.readOnly or busy)
 			local button = document:GetElementById("instrument-preset-default")
-			if not st.hosted and preset ~= nil and preset.default == true then
+			if preset ~= nil and preset.default == true then
 				button:SetAttribute("checked", "")
 			else
 				button:RemoveAttribute("checked")
@@ -151,8 +152,21 @@
 		end
 		function browser.rename(document)
 			local st = browser.current
-			if st and st.hosted then return end
+			if not st then return end
 			local newName = document:GetElementById("instrument-preset-name"):GetAttribute("value") or ""
+			if st.hosted then
+				local preset = chosenPreset(st, chosen(document))
+				if not preset or not library(document, gnubase.plugin.renamePreset,
+					{slot = tonumber(document:GetAttribute("channel")), name = preset.name, newName = newName},
+					gnubase.ui.translate{id="instrumentPresets.renamed"}) then return end
+				for index, each in ipairs(st.presets) do
+					if each.source == "user" and each.name == newName then
+						document:GetElementById("instrument-preset-list"):SetAttribute("value", presetValue(st, each, index))
+					end
+				end
+				browser.selected(document)
+				return
+			end
 			if library(document, gnubase.instrument.renamePreset, {name = chosen(document), newName = newName},
 				gnubase.ui.translate{id="instrumentPresets.renamed"}) then
 				document:GetElementById("instrument-preset-list"):SetAttribute("value", newName)
@@ -173,8 +187,17 @@
 		end
 		function browser.default(document)
 			local st = browser.current
-			if st and st.hosted then return end
+			if not st then return end
 			local on = document:GetElementById("instrument-preset-default"):HasAttribute("checked")
+			if st.hosted then
+				local preset = chosenPreset(st, chosen(document))
+				if not preset then return end
+				library(document, on and gnubase.plugin.clearDefaultPreset or gnubase.plugin.setDefaultPreset,
+					{plugin = st.plugin, name = not on and preset.name or nil},
+					on and gnubase.ui.translate{id="instrumentPresets.noDefault"}
+						or gnubase.ui.translate{id="instrumentPresets.defaultPresetSet"})
+				return
+			end
 			library(document, gnubase.instrument.setDefaultPreset,
 				{instrument = browser.current.instrument, name = on and "" or chosen(document)},
 				on and gnubase.ui.translate{id="instrumentPresets.noDefault"}

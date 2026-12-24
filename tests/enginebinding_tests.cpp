@@ -1199,6 +1199,12 @@ TEST_CASE(
 	channel["volume"] = -6.0;
 	steps.keep(channelChanged(channel));
 	CHECK(steps.levelsOnly(historyChanged(channelOnly)));
+	channel["cueSends"] = Json::array({{{"cue", 1}, {"level", -6.0}}});
+	steps.keep(channelChanged(channel));
+	CHECK(!steps.levelsOnly(historyChanged(channelOnly))); // the channel had none before: another shape
+	channel["cueSends"][0]["level"] = -7.0;
+	steps.keep(channelChanged(channel));
+	CHECK(steps.levelsOnly(historyChanged(channelOnly)));
 	channel["pads"] = Json::array({1});
 	steps.keep(channelChanged(channel));
 	CHECK(!steps.levelsOnly(historyChanged(channelOnly)));

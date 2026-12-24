@@ -31,6 +31,19 @@ namespace gnubase::engine::plugins
 			for (int c = 0; c < context.channels; ++c)
 				std::fill(context.audio[c], context.audio[c] + context.frames, 0.0f);
 		}
+
+		// A plugin's output as a node's audio; a mono output feeds every channel of the node.
+		void copyBuffer(const plugin::AudioBuffer& output, const graph::ProcessContext& context) noexcept
+		{
+			for (int c = 0; c < context.channels; ++c)
+			{
+				const uint32_t source = output.channelCount == 1 ? 0 : static_cast<uint32_t>(c);
+				if (source < output.channelCount)
+					std::memcpy(context.audio[c], output.channels[source], context.frames * sizeof(float));
+				else
+					std::fill(context.audio[c], context.audio[c] + context.frames, 0.0f);
+			}
+		}
 	}
 
 	PluginSlot::PluginSlot(
@@ -43,6 +56,73 @@ namespace gnubase::engine::plugins
 		m_latency = plugin::extension<plugin::Latency>(*m_plugin);
 		m_waitingEnds.reserve(graph::g_maxEventsPerBlock);
 		captureParameters();
+		captureOutputs();
+	}
+
+	std::vector<plugin::AudioPortInfo> PluginSlot::outputPorts() const
+	{
+		const std::scoped_lock lock(m_parameterMutex);
+		return m_outputInfos;
+	}
+
+	std::vector<plugin::AudioPortInfo> PluginSlot::readOutputs() const
+	{
+		std::vector<plugin::AudioPortInfo> infos(m_ports != nullptr ? m_ports->audioPortCount(false) : 0);
+		for (uint32_t i = 0; i < infos.size(); ++i)
+			m_ports->audioPortInfo(false, i, infos[i]);
+		// The port that allocate makes the main one: the first flagged, or the first without a flag.
+		constexpr uint32_t flag = plugin::AudioPortInfo::Main;
+		auto main = std::find_if(
+			infos.begin(), infos.end(), [](const plugin::AudioPortInfo& info) { return (info.flags & flag) != 0; });
+		if (main == infos.end())
+			main = infos.begin();
+		for (auto info = infos.begin(); info != infos.end(); ++info)
+			info->flags = info == main ? info->flags | flag : info->flags & ~flag;
+		return infos;
+	}
+
+	void PluginSlot::captureOutputs()
+	{
+		std::vector<plugin::AudioPortInfo> infos = readOutputs();
+		const std::scoped_lock lock(m_parameterMutex);
+		m_outputInfos = std::move(infos);
+	}
+
+	bool PluginSlot::setOutputs(const std::set<uint32_t>& outputs)
+	{
+		const std::scoped_lock lock(m_parameterMutex);
+		if (m_wantedOutputs == outputs)
+			return false;
+		m_wantedOutputs = outputs;
+		return true;
+	}
+
+	void PluginSlot::activateOutputs()
+	{
+		std::set<uint32_t> wanted;
+		{
+			const std::scoped_lock lock(m_parameterMutex);
+			wanted = m_wantedOutputs;
+		}
+		// Ports nobody asked for keep the plugin's own default. A plugin without the extension has them all on. The
+		// main one stays on: a return kept from another instrument may name it.
+		if (auto* activation = plugin::extension<plugin::AudioPortsActivation>(*m_plugin); activation != nullptr)
+		{
+			const std::vector<plugin::AudioPortInfo> infos = readOutputs();
+			for (uint32_t port = 0; port < infos.size(); ++port)
+				if (const bool on = wanted.count(port) != 0;
+					(infos[port].flags & plugin::AudioPortInfo::Main) == 0 && (on || m_activeOutputs.count(port) != 0))
+					activation->setAudioPortActive(false, port, on);
+		}
+		m_activeOutputs = std::move(wanted);
+	}
+
+	void PluginSlot::copyOutput(uint32_t port, const graph::ProcessContext& context) const noexcept
+	{
+		if (m_played && port < m_outputs.size() && port != m_mainOutput && context.frames <= m_maxFrames)
+			copyBuffer(m_outputs[port], context);
+		else
+			silence(context);
 	}
 
 	std::vector<PluginParameter> PluginSlot::parameters() const
@@ -491,10 +571,12 @@ namespace gnubase::engine::plugins
 			return true;
 		deactivate();
 		m_plugin->setProcessMode(m_mode.load(std::memory_order_relaxed));
+		activateOutputs();
 		m_active = m_plugin->activate(sampleRate, 1, maxFrames);
 		// The ports as activate left them: a plugin may change them while inactive, and a remote one reads them again.
 		allocate(true, maxFrames);
 		allocate(false, maxFrames);
+		captureOutputs();
 		m_delay = m_active && m_latency != nullptr ? m_latency->latency() : 0;
 		m_dryLength = m_delay + maxFrames;
 		m_dry.assign(size_t{g_maxAudioChannels} * m_dryLength, 0.0f);
@@ -814,6 +896,7 @@ namespace gnubase::engine::plugins
 
 	void PluginSlot::process(const graph::ProcessContext& context) noexcept
 	{
+		m_played = false;
 		if (!m_active || context.frames == 0)
 		{
 			silence(context);
@@ -894,6 +977,7 @@ namespace gnubase::engine::plugins
 
 		const bool failed = status == plugin::ProcessStatus::Error || m_outputs.empty();
 		m_failed.store(failed, std::memory_order_relaxed);
+		m_played = !failed;
 		// What the plugin changed and the gestures it opened and closed, for the document and touch automation.
 		reportParameterChanges(&context);
 		if (status == plugin::ProcessStatus::Error && gone())
@@ -1057,16 +1141,7 @@ namespace gnubase::engine::plugins
 
 	void PluginSlot::output(const graph::ProcessContext& context, bool bypass) noexcept
 	{
-		// The main output becomes the node's audio; a mono output feeds every channel of the node.
-		const plugin::AudioBuffer& output = m_outputs[m_mainOutput];
-		for (int c = 0; c < context.channels; ++c)
-		{
-			const uint32_t source = output.channelCount == 1 ? 0 : static_cast<uint32_t>(c);
-			if (source < output.channelCount)
-				std::memcpy(context.audio[c], output.channels[source], context.frames * sizeof(float));
-			else
-				std::fill(context.audio[c], context.audio[c] + context.frames, 0.0f);
-		}
+		copyBuffer(m_outputs[m_mainOutput], context); // the main output becomes the node's audio
 		if (bypass)
 			return; // nor its notes
 		for (const plugin::Event& event : m_eventsOut)

@@ -221,6 +221,7 @@ namespace gnubase::engine
 				const plugins::ParameterNumber value = m_audio->slotParameterTextToValue(slot, parameter, text);
 				return ProjectModel::SlotParameterText::TextValue{value.value, value.unanswered};
 			}});
+		m_project->setSlotOutputs([this](ObjectId slot) { return m_audio->slotOutputs(slot); });
 		m_project->setSlotRemoteControls([this](ObjectId slot) { return m_audio->slotRemoteControls(slot); });
 		m_project->setSlotPresets({[this](const std::string& plugin)
 			{
@@ -243,7 +244,7 @@ namespace gnubase::engine
 		// The project's previews (reference manual pp. 132-133): rendered offline through the audio engine, and played
 		// from the hub without opening the project.
 		m_project->setPreviewRenderer([this](double seconds, std::optional<time::Samples> start)
-			{ return m_audio->renderPreview(seconds, start); });
+			{ return m_audio->renderPreview(seconds, start, toJson(m_project->project())); });
 		m_project->setPreviewPlayback(
 			{[this](std::vector<float> samples, int channels, double sampleRate, std::string file)
 				{ m_audio->playPreview(std::move(samples), channels, sampleRate, std::move(file)); },
@@ -319,7 +320,7 @@ namespace gnubase::engine
 					MidiRecordTrack midi{id, track.channel, false, {}};
 					// While the track writes automation too, controllers whose record destination on conflict is an
 					// automation track go there instead of the part (reference manual p. 1184).
-					if (track.writeAutomation)
+					if (track.writeAutomation && project.automationSettings.suspendWrite.count("others") == 0)
 						for (size_t controller = 0; controller < 128; ++controller)
 							if (project.ccAutomation.recordDestination(static_cast<uint8_t>(controller)) ==
 								CcRecordDestination::AutomationTrack)

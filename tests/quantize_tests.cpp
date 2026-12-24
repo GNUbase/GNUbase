@@ -11,6 +11,7 @@
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
@@ -1120,6 +1121,153 @@ TEST_CASE("the pieces of a split quantized note no longer reset", "[integration]
 		parts.push_back(p.at("id"));
 	CHECK(run(f.client, "quantize.reset", {{"parts", parts}}).at("notes").empty());
 	CHECK(notes() == std::vector<Ticks>{0, g_sixteenth / 2});
+}
+
+// The follow-up of #910 for MIDI parts (#2957).
+TEST_CASE("reset quantize puts notes and controllers back after their part was split, glued or sized", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Fixture f;
+	// Where the project's notes or controllers are on the timeline, whichever part they are in.
+	const auto all = [&f](const char* kind)
+	{
+		std::vector<Ticks> result;
+		const Json project = run(f.client, "project.get");
+		for (const Json& p : project.at("midiParts"))
+			for (const Json& each : p.value(kind, Json::array()))
+				result.push_back(p.at("position").get<Ticks>() + each.at("position").get<Ticks>());
+		std::sort(result.begin(), result.end());
+		return result;
+	};
+	const auto resetAll = [&f]
+	{
+		Json parts = Json::array();
+		const Json project = run(f.client, "project.get");
+		for (const Json& p : project.at("midiParts"))
+			parts.push_back(p.at("id"));
+		run(f.client, "quantize.reset", {{"parts", parts}});
+	};
+	const auto moved = [](std::vector<Ticks> positions, Ticks by)
+	{
+		for (Ticks& position : positions)
+			position += by;
+		return positions;
+	};
+	// At 120 BPM and 48 kHz a quarter is 24000 samples.
+	constexpr int64_t quarterSamples = 24000;
+
+	const ObjectId part = f.addPart(quarters(1));
+	const std::vector<ObjectId> ids = f.addNotes(part, {quarters(3, 10), quarters(13, 10), quarters(27, 10)});
+	f.addControllers(part, {quarters(35, 100), quarters(135, 100), quarters(275, 100)});
+	const std::vector<Ticks> notes = all("notes");
+	const std::vector<Ticks> controllers = all("controllers");
+	run(f.client, "quantize.apply", {{"part", part}, {"settings", {{"grid", "1/4"}, {"moveControllers", true}}}});
+	REQUIRE(all("notes") == std::vector<Ticks>{quarters(1), quarters(2), quarters(4)});
+
+	const auto split = [&](int64_t at)
+	{
+		const Json added = run(f.client, "event.split", {{"events", {part}}, {"positions", {at}}}).at("events");
+		REQUIRE(added.size() == 1);
+		return added.at(0).get<ObjectId>();
+	};
+
+	SECTION("split, glued and sized")
+	{
+		const std::string edit = GENERATE(as<std::string>{}, "split", "glue", "start", "contents", "hide");
+		const std::string between = GENERATE(as<std::string>{}, "nothing", "undo", "load");
+		CAPTURE(edit, between);
+		Ticks by = 0;
+		if (edit == "split" || edit == "glue")
+		{
+			const ObjectId right = split(5 * quarterSamples / 2);
+			if (edit == "glue")
+				run(f.client, "event.glue", {{"events", {part, right}}});
+		}
+		else if (edit == "start")
+		{
+			run(f.client, "event.resize", {{"events", {part}}, {"edge", "start"}, {"ticks", -quarters(1, 2)}});
+		}
+		else if (edit == "hide")
+		{
+			// Past the first note and its controller, and back below.
+			run(f.client, "event.resize", {{"events", {part}}, {"edge", "start"}, {"ticks", quarters(1, 2)}});
+			REQUIRE(all("notes") == std::vector<Ticks>{quarters(2), quarters(4)});
+			REQUIRE(all("hiddenNotes") == std::vector<Ticks>{quarters(1)});
+		}
+		else
+		{
+			by = quarters(1, 2);
+			run(f.client, "event.resize",
+				{{"events", {part}}, {"edge", "end"}, {"ticks", by}, {"mode", "moveContents"}});
+		}
+		if (edit != "hide")
+			REQUIRE(all("notes") == moved({quarters(1), quarters(2), quarters(4)}, by));
+		if (between == "undo")
+		{
+			run(f.client, "history.undo");
+			run(f.client, "history.redo");
+		}
+		else if (between == "load")
+		{
+			const std::string file = (dir.path() / "quantized.dawproject").u8string();
+			run(f.client, "project.save", {{"path", file}, {"embedMedia", false}});
+			run(f.client, "project.new");
+			run(f.client, "project.load", {{"path", file}});
+		}
+		if (edit == "hide")
+		{
+			const Json id = run(f.client, "project.get").at("midiParts")[0].at("id");
+			run(f.client, "event.resize", {{"events", {id}}, {"edge", "start"}, {"ticks", -quarters(1, 2)}});
+			REQUIRE(all("notes") == std::vector<Ticks>{quarters(1), quarters(2), quarters(4)});
+		}
+		resetAll();
+		CHECK(all("notes") == moved(notes, by));
+		CHECK(all("controllers") == moved(controllers, by));
+	}
+
+	SECTION("time stretched, the original timing is stretched too")
+	{
+		run(f.client, "event.resize",
+			{{"events", {part}}, {"edge", "end"}, {"ticks", quarters(4)}, {"mode", "timeStretch"}});
+		REQUIRE(all("notes") == std::vector<Ticks>{quarters(1), quarters(3), quarters(7)});
+		resetAll();
+		CHECK(all("notes") == std::vector<Ticks>{quarters(16, 10), quarters(36, 10), quarters(64, 10)});
+		CHECK(all("controllers") == std::vector<Ticks>{quarters(17, 10), quarters(37, 10), quarters(65, 10)});
+	}
+
+	SECTION("a controller after a split inside the note it was moved with goes back with the note")
+	{
+		run(f.client, "quantize.reset", {{"part", part}});
+		run(f.client, "note.set", {{"part", part}, {"notes", {{{"id", ids[0]}, {"length", quarters(9, 10)}}}}});
+		f.addControllers(part, {quarters(1)});
+		const std::vector<Ticks> before = all("controllers");
+		run(f.client, "quantize.apply", {{"part", part}, {"settings", {{"grid", "1/4"}, {"moveControllers", true}}}});
+		const ObjectId right = split(3 * quarterSamples / 2);
+		const bool glued = GENERATE(false, true);
+		CAPTURE(glued);
+		if (glued)
+			run(f.client, "event.glue", {{"events", {part, right}}});
+		resetAll();
+		CHECK(all("notes") == notes);
+		CHECK(all("controllers") == before);
+	}
+
+	SECTION("a note played before the split starts with the part after it")
+	{
+		// Played at 2.7 quarters, quantized to 3, where the split is: it ends where it did.
+		const ObjectId right = split(4 * quarterSamples);
+		const std::vector<Ticks> quantized = f.positions(right);
+		REQUIRE(quantized == std::vector<Ticks>{0});
+		run(f.client, "note.set",
+			{{"part", right},
+				{"notes",
+					{{{"id", run(f.client, "project.get").at("midiParts")[1].at("notes")[0].at("id")},
+						{"length", quarters(1, 2)}}}}});
+		resetAll();
+		CHECK(f.positions(right) == quantized);
+		CHECK(run(f.client, "project.get").at("midiParts")[1].at("notes")[0].at("length") == quarters(2, 10));
+		CHECK(f.controllerPositions(right) == std::vector<Ticks>{0});
+	}
 }
 
 TEST_CASE("quantize.apply keeps notes inside their part", "[integration]")

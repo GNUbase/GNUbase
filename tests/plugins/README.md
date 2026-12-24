@@ -19,9 +19,11 @@ GNUbase's own minimal plugins for testing plugin hosting (#63). They are small, 
 | plaininstrument | `org.gnubase.test.plaininstrument` | Only in the test format: instrument: plays the same steady tone while a note is held, with no latency. | Latency (0 to 48000 samples, default 0) |
 | mainloop | `org.gnubase.test.mainloop` | Only in the test format: posts work to its main thread when it is made, as a window message on Windows and a run loop block on macOS, and sets its parameter once that ran. | Ran (0 or 1) |
 | patch, patchsynth | `org.gnubase.test.patch`, `org.gnubase.test.patchsynth` | Only in the test format: an effect and an instrument that choose another patch each time their editor is shown, which changes their state but no parameter that they report. | Level (0 to 1, default 0.5) |
+| multioutput | `org.gnubase.test.multioutput` | Only in the test format: instrument: latencyinstrument with two further outputs, Bass (stereo, at a half) and Click (mono, at minus a quarter), which are silent until the host activates them. | Latency (0 to 48000 samples, default 128) |
+| multioutputallmain, multioutputnomain, multioutputsecondmain | `org.gnubase.test.` and the name | Only in the test format: instruments: multioutput with every output, none or the second flagged as a main one; a flagged output is active from the start. | Latency (0 to 48000 samples, default 128) |
 | gateinstrument | `org.gnubase.test.gateinstrument` | Only in the test format: instrument: outputs its side-chain input while a note is held. | none |
 
-Every plugin has a stereo output port; all but the synth and the test format's two tone instruments have a stereo input port. Every plugin has parameters and state; the state of all but stateblob is the list of parameter values. Gain also has three factory presets (Unity, Loud and Quiet), which the CLAP wrapper offers through a preset discovery provider and preset-load, and the test format offers through `plugin::Presets`.
+Every plugin has a stereo output port; all but the synth and the test format's tone instruments have a stereo input port. Every plugin has parameters and state; the state of all but stateblob is the list of parameter values. Gain also has three factory presets (Unity, Loud and Quiet), which the CLAP wrapper offers through a preset discovery provider and preset-load, and the test format offers through `plugin::Presets`.
 
 ## Crash and hang on demand
 

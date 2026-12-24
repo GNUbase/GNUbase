@@ -141,6 +141,15 @@ namespace gnubase::engine::plugins
 		// plugin failed.
 		std::vector<plugin::NoteName> noteNames() const;
 
+		// [command thread] The plugin's audio output ports, as they were when it was made or last activated. Only the
+		// one that plays as the node's audio is flagged Main, whatever the plugin flags.
+		std::vector<plugin::AudioPortInfo> outputPorts() const;
+		// [command thread] The further output ports to activate beside the main one (AudioPortsActivation), from the
+		// next activate on. Returns whether they changed.
+		bool setOutputs(const std::set<uint32_t>& outputs);
+		// [audio] The last block of a further output port as a node's audio, or silence if the plugin didn't play it.
+		void copyOutput(uint32_t port, const graph::ProcessContext& context) const noexcept;
+
 		// [main] Activates the plugin for blocks of up to maxFrames at the sample rate, unless it is active for them
 		// already. Returns whether it is active.
 		bool activate(double sampleRate, uint32_t maxFrames);
@@ -212,6 +221,9 @@ namespace gnubase::engine::plugins
 		};
 
 		void allocate(bool input, uint32_t maxFrames);
+		std::vector<plugin::AudioPortInfo> readOutputs() const;
+		void captureOutputs();
+		void activateOutputs();
 		void addParameterChanges() noexcept;
 		bool readParameters(std::vector<PluginParameter>& parameters) const;
 		void captureParameters();
@@ -272,6 +284,7 @@ namespace gnubase::engine::plugins
 		plugin::EventList m_eventsOut;
 		std::vector<plugin::TransportSegment> m_transport;
 		bool m_started = false;
+		bool m_played = false;   // the last block filled m_outputs
 		bool m_dropping = false; // the last block dropped events
 		int64_t m_steadyTime = 0;
 		// The input, delayed by the plugin's latency for bypass: a ring of g_maxAudioChannels × m_dryLength.
@@ -286,6 +299,9 @@ namespace gnubase::engine::plugins
 		mutable std::mutex m_parameterMutex;
 		std::vector<PluginParameter> m_parameters;
 		std::vector<std::pair<uint32_t, uint32_t>> m_parameterIndex; // id → index in m_parameters, sorted by id
+		std::vector<plugin::AudioPortInfo> m_outputInfos;            // guarded by m_parameterMutex
+		std::set<uint32_t> m_wantedOutputs;                          // the same; see setOutputs
+		std::set<uint32_t> m_activeOutputs;                          // [main] the ones activateOutputs switched on
 		// Guards m_plugin's lifetime against main-thread queries and destroy. Lock order: before the remote proxy's
 		// m_callMutex; the proxy calls the engine's slot callbacks without holding its call lock.
 		mutable std::mutex m_pluginMutex;
@@ -296,5 +312,21 @@ namespace gnubase::engine::plugins
 		TransportStamp m_lastStamp;                 // the last frame processed
 		size_t m_droppedChanges = 0;
 		bool m_droppingChanges = false; // the last block dropped parameter changes
+	};
+
+	// Plays a further output of an instrument's plugin on another channel (#73): the graph processes it after the node
+	// that runs the slot.
+	class PluginSlotOutput final : public graph::Processor
+	{
+	public:
+		PluginSlotOutput(std::shared_ptr<const PluginSlot> slot, uint32_t port) : m_slot(std::move(slot)), m_port(port)
+		{
+		}
+
+		void process(const graph::ProcessContext& context) noexcept override { m_slot->copyOutput(m_port, context); }
+
+	private:
+		std::shared_ptr<const PluginSlot> m_slot;
+		uint32_t m_port;
 	};
 }
