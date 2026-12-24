@@ -234,6 +234,8 @@ namespace gnubase::engine
 			[this](ObjectId slot) { return m_audio->slotGeneration(slot); },
 			[this](ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state)
 			{ m_audio->adoptSlotState(slot, std::move(state)); },
+			[this](ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> before)
+			{ m_audio->restoreSlotState(slot, std::move(before)); },
 			[this](const std::optional<std::vector<ObjectId>>& slots) { return m_audio->saveSlotStates(slots); }});
 		m_audio->setPluginStateChanged([this] { m_project->pluginStateChanged(); });
 		m_project->setSlotEditors({[this](ObjectId slot, bool floating, double scale)

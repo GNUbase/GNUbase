@@ -880,6 +880,24 @@ namespace gnubase::engine::plugins
 			found->second->state = std::move(state);
 	}
 
+	void SlotInstances::restoreState(uint64_t slot, std::shared_ptr<const std::vector<uint8_t>> before)
+	{
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end())
+			return;
+		static_cast<void>(m_shared->jobs.run(
+			[shared = m_shared, instance = found->second, before = std::move(before)]
+			{
+				const std::shared_ptr<PluginSlot> processor = shared->closing ? nullptr : instance->currentProcessor();
+				if (!processor || !processor->restoreState(*before))
+					return;
+				static_cast<void>(instance->readNoteNames());
+				// The plugin's own rescan may have come while the load's job still held it back.
+				instance->rescans.fetch_or(plugin::HostParams::Values, std::memory_order_release);
+				shared->changed();
+			}));
+	}
+
 	SlotInstances::PendingLoad SlotInstances::load(uint64_t slot, std::function<bool(PluginSlot&)> action)
 	{
 		auto promise = std::make_shared<std::promise<PresetResult>>();

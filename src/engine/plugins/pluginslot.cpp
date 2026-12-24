@@ -243,6 +243,10 @@ namespace gnubase::engine::plugins
 		}
 		{
 			const std::scoped_lock lock(m_parameterDataMutex);
+			m_setBefore.clear();
+			for (size_t i = 0; i < m_parameterIds.size(); ++i)
+				if (const std::optional<double>& set = m_set[i]; set && !m_changed[i].load(std::memory_order_acquire))
+					m_setBefore[m_parameterIds[i]] = *set;
 			m_parameterIds = std::move(ids);
 			m_set.assign(m_parameterIds.size(), std::nullopt);
 			m_own.assign(m_parameterIds.size(), false);
@@ -395,6 +399,22 @@ namespace gnubase::engine::plugins
 		if (loaded)
 			captureParameters(); // its values are the state's now, before setParameters goes on top
 		return loaded;
+	}
+
+	bool PluginSlot::restoreState(const std::vector<uint8_t>& before)
+	{
+		std::map<uint32_t, double> set;
+		{
+			const std::scoped_lock lock(m_parameterDataMutex);
+			set = m_setBefore;
+		}
+		if (!loadState(before))
+			return false;
+		const std::scoped_lock lock(m_parameterDataMutex);
+		for (size_t i = 0; i < m_parameterIds.size(); ++i)
+			if (const auto value = set.find(m_parameterIds[i]); value != set.end())
+				m_set[i] = value->second;
+		return true;
 	}
 
 	bool PluginSlot::saveState(std::vector<uint8_t>& data, plugin::StateContext context)

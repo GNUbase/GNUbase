@@ -377,7 +377,8 @@ chain presets and copied plugin settings (see above).
   The state goes into what undo restores and, if the slot stays, into the project, without an undo step of its own, so
   unfreezing makes the plugin as it was and a project saved while the track is frozen has the state. Undo and redo do
   the same (`ProjectModel::applyStep`): redoing an insert that was undone brings the plugin back as it was. The command
-  waits for the plugin as a save does.
+  waits for the plugin as a save does. An edit that a running render refuses stores nothing, and the plugin goes on; a
+  refused preset load gives it its settings back (`ProjectModel::giveBackLiveSettings`).
 - A parameter that an automation lane with points plays keeps its static value in the copy (`LiveState::automated`): the
   state has what the lane played last, while the lane's gaps, and the parameter once the lane stops reading, have the
   static one.
@@ -474,7 +475,8 @@ the divider is after every slot.
   value in the lane's gaps in exports, in saved projects and in duplicated tracks. Copied channel settings, snapshots,
   saved channels and a dry render's new track have what the plugin changed itself, and a recall keeps the slot and its
   automation; removed and undone plugins, those of frozen tracks and those of channels that change their format come
-  back as they were, also in a project saved while the track is frozen.
+  back as they were, also in a project saved while the track is frozen. An edit or a preset load that a running render
+  refuses leaves the slot, the running plugin and what it changed itself as they were.
 - `tests/plugincommands_tests.cpp`: `plugin.set` `split` sets, announces (`plugin.changed` as `plugin.get` describes
   the slot), undoes and redoes it, and turns off with null; both sides to one channel; refused destinations (unknown,
   stereo, MIDI, the slot's own channel, a loop through the destination's audio or another slot's split, whichever end

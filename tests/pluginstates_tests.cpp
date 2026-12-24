@@ -704,6 +704,64 @@ TEST_CASE("the inserts on a dry render's new track have what a plugin had when t
 	CHECK(stateNow(session, dir, session.slot) == Bytes{'P', 1, 2, 25});
 }
 
+TEST_CASE("an edit that a running render refuses leaves a hosted plugin as it is", "[integration]")
+{
+	const bool instrument = GENERATE(false, true);
+	CAPTURE(instrument);
+	const test::TempDir dir;
+	Session session(instrument);
+	Client& client = session.client;
+	session.make();
+	addContent(session, dir);
+	run(client, "project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
+	finished(client, "plugin.copySettings", {{"slot", session.slot}});
+	session.setLevel(1.0);
+	run(client, "audio.render", {{"frames", 256}});
+	const auto instance = session.instance();
+	const Json job = test::whileHeld(session.engine, client, "track.renderInPlace", {{"tracks", {session.track}}},
+		[&](uint64_t)
+		{
+			session.choosePatch(session.slot);
+			const Json project = run(client, "project.get");
+			const Json history = run(client, "history.get");
+			const auto refused = [](const std::string& error)
+			{ CHECK(error.find("being rendered") != std::string::npos); };
+			const auto unchanged = [&]
+			{
+				CHECK(run(client, "project.get") == project);
+				CHECK(run(client, "history.get") == history);
+			};
+
+			refused(instrument ? client.call("channel.set", {{"channel", session.channel}, {"instrument", ""}}).error
+							   : client.call("plugin.remove", {{"slot", session.slot}}).error);
+			unchanged();
+			refused(client.call("track.remove", {{"track", session.track}}).error);
+			unchanged();
+			// The plugin has the copied settings already when they are refused.
+			const Json loading = run(client, "plugin.pasteSettings", {{"slot", session.slot}});
+			const Json load = test::waitForJob(client, loading.at("job").at("id").get<uint64_t>());
+			CHECK(load.at("state") == "failed");
+			refused(load.at("error").get<std::string>());
+			unchanged();
+
+			// The plugin gets its own settings back, which the document follows.
+			CHECK(eventually(
+				[&]
+				{
+					return run(client, "parameter.get", {{"channel", session.channel}, {"target", session.ownLevel()}})
+							   .at("parameter")
+							   .at("value") == 0.25;
+				}));
+
+			// What the render doesn't hear can still change.
+			run(client, "channel.set", {{"channel", session.channel}, {"volume", -6.0}});
+		});
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	CHECK(stateNow(session, dir, session.slot) == Bytes{'P', 1, 25});
+	CHECK(session.instance() == instance);
+}
+
 TEST_CASE("a plugin that is removed or undone comes back as it was", "[integration]")
 {
 	const bool instrument = GENERATE(false, true);

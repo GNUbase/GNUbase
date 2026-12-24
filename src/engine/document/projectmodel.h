@@ -476,6 +476,8 @@ namespace gnubase::engine
 			std::function<plugins::SlotInstances::PendingSave(ObjectId slot, plugin::StateContext context)> saveState;
 			std::function<uint64_t(ObjectId slot)> generation;
 			std::function<void(ObjectId, std::shared_ptr<const std::vector<uint8_t>>)> adoptState;
+			// Gives the slot's plugin the state back that it had before the last load.
+			std::function<void(ObjectId, std::shared_ptr<const std::vector<uint8_t>>)> restoreState;
 			// Of these slots, or of all.
 			std::function<plugins::SlotInstances::PendingStates(const std::optional<std::vector<ObjectId>>& slots)>
 				saveStates;
@@ -561,9 +563,9 @@ namespace gnubase::engine
 		plugins::SlotInstances::LiveStates liveStates(const std::optional<std::vector<ObjectId>>& slots,
 			StaticValues automated, std::vector<ObjectId>* outdated) const;
 		// After an edit that changed the project from before: keeps what the hosted plugins hold that it stops, as
-		// their slot went, their track was frozen or their channel got another format, in before, for undo, and in the
-		// project, for the plugins that are made anew (#3038).
-		void keepStoppedPlugins(Project& before, CommandContext& context);
+		// their slot went, their track was frozen or their channel got another format, in the project, for the plugins
+		// that are made anew, and returns it for before, for undo, once nothing refuses the edit any more (#3038).
+		plugins::SlotInstances::LiveStates keepStoppedPlugins(const Project& before, CommandContext& context);
 		// The same for a step that undo or redo applies: a plugin that goes with it comes back as it is now.
 		void applyStep(HistoryStep& step, Direction direction, CommandContext& context);
 		// Announces a slot, or a hosted instrument's channel, whose set values its plugin's state took over.
@@ -891,12 +893,18 @@ namespace gnubase::engine
 		// The settings that the running plugin of a slot, or of a hosted instrument's channel, has right before a
 		// command replaces them, as its saved state: they go into the project and into what undoing the command
 		// restores, so that the plugin's own changes since GNUbase last stored its state aren't lost (#2986). A value
-		// set with parameter.set that the plugin changed itself since becomes the plugin's (#2973).
-		void keepLiveSettings(Project& project, ObjectId id, std::shared_ptr<const std::vector<uint8_t>> state);
+		// set with parameter.set that the plugin changed itself since becomes the plugin's (#2973). loaded: the plugin
+		// has loaded others already.
+		void keepLiveSettings(
+			Project& project, ObjectId id, std::shared_ptr<const std::vector<uint8_t>> state, bool loaded);
 		static void takeLiveSettings(
 			Project& project, ObjectId id, const std::shared_ptr<const std::vector<uint8_t>>& state);
+		// After a command that called keepLiveSettings failed and the project is as before: gives the running plugin
+		// the settings back that it had before it loaded others, without making it again.
+		void giveBackLiveSettings();
 		// What the command running gave keepLiveSettings, for its undo step.
 		std::optional<std::pair<ObjectId, std::shared_ptr<const std::vector<uint8_t>>>> m_liveSettings;
+		bool m_liveSettingsLoaded = false; // the plugin of m_liveSettings has loaded others already
 		std::function<Json(ObjectId slot)> m_slotLatency;
 		SlotPresets m_slotPresets;
 		SlotEditors m_slotEditors;

@@ -6413,7 +6413,7 @@ namespace gnubase::engine
 			context.emit("channel.changed", {{"channel", toJson(m_project.channels.at(id))}});
 	}
 
-	void ProjectModel::keepStoppedPlugins(Project& before, CommandContext& context)
+	plugins::SlotInstances::LiveStates ProjectModel::keepStoppedPlugins(const Project& before, CommandContext& context)
 	{
 		const auto states = [](const Project& project, ObjectId id)
 		{
@@ -6427,15 +6427,13 @@ namespace gnubase::engine
 		if (m_liveSettings) // which has them already
 			stopped.erase(std::remove(stopped.begin(), stopped.end(), m_liveSettings->first), stopped.end());
 		if (stopped.empty())
-			return;
-		for (const auto& [id, live] : liveStates(stopped, nullptr, &before))
-		{
+			return {};
+		plugins::SlotInstances::LiveStates kept = liveStates(stopped, nullptr, &before);
+		for (const auto& [id, live] : kept)
 			// One that comes back, such as a frozen track's, unless the edit gave it another state.
-			const bool kept = states(before, id) == states(m_project, id);
-			storeLive(before, id, live);
-			if (kept && storeLive(m_project, id, live))
+			if (states(before, id) == states(m_project, id) && storeLive(m_project, id, live))
 				announceStored(id, context);
-		}
+		return kept;
 	}
 
 	void ProjectModel::applyStep(HistoryStep& step, Direction direction, CommandContext& context)
@@ -6784,19 +6782,28 @@ namespace gnubase::engine
 					}
 					if (context.ignoresPluginParameters())
 						before.pluginParameters = m_project.pluginParameters;
-					if (m_liveSettings)
-						takeLiveSettings(before, m_liveSettings->first, m_liveSettings->second);
-					keepStoppedPlugins(before, context);
+					const plugins::SlotInstances::LiveStates stopped = keepStoppedPlugins(before, context);
 					syncSharedParts(sharedPartsOf(before), m_project, context);
 					midi::adoptPatterns(m_project, context);
 					followTrackFolders(m_project, context, before);
 					followTrackLayout(m_project, context, before);
-					if (m_liveSettings || !m_trackRenders.empty())
-						change = difference(before, m_project);
-					if (m_liveSettings)
-						markLiveSettings(*change, m_liveSettings->first, before, m_project);
 					if (!m_trackRenders.empty())
+					{
+						change = difference(before, m_project);
 						checkRenderLocks(m_project, {&*change});
+					}
+					// Nothing refuses the edit from here on: before gets the plugins' states only now, as a refused one
+					// puts it back.
+					for (const auto& [id, live] : stopped)
+						storeLive(before, id, live);
+					if (!stopped.empty())
+						change.reset();
+					if (m_liveSettings)
+					{
+						takeLiveSettings(before, m_liveSettings->first, m_liveSettings->second);
+						change = difference(before, m_project);
+						markLiveSettings(*change, m_liveSettings->first, before, m_project);
+					}
 				}
 				catch (...)
 				{
@@ -6805,6 +6812,7 @@ namespace gnubase::engine
 					m_clipboard = clipboard;
 					m_laneClipboard = laneClipboard;
 					tieUnfrozenFiles(0);
+					giveBackLiveSettings();
 					throw;
 				}
 				announceWarpedEvents(before, m_project, context);

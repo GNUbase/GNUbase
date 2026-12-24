@@ -167,6 +167,9 @@ namespace gnubase::engine::plugins
 
 		// [main] Loads a state the plugin saved, e.g. from a project file, before it is activated.
 		bool loadState(const std::vector<uint8_t>& state, plugin::StateContext context = plugin::StateContext::Project);
+		// [main] Takes back the last loadState or loadPreset: loads the state the plugin had before it, which holds the
+		// values set that the plugin had then, so setParameters doesn't send these again.
+		bool restoreState(const std::vector<uint8_t>& before);
 		// [main] Saves the plugin's state with the context, e.g. for a preset file.
 		bool saveState(std::vector<uint8_t>& data, plugin::StateContext context);
 		// [main] Whether the plugin has a state to save.
@@ -267,6 +270,7 @@ namespace gnubase::engine::plugins
 		std::vector<uint32_t> m_parameterIds;
 		std::vector<std::optional<double>> m_set; // command thread: what was set last
 		std::vector<bool> m_own;                  // the same: the plugin changed it itself since
+		std::map<uint32_t, double> m_setBefore;   // what the plugin had of m_set before the last capture
 		std::unique_ptr<std::atomic<double>[]> m_targets;
 		std::unique_ptr<std::atomic<bool>[]> m_changed;
 		std::atomic<uint64_t> m_changes{0};    // counts setParameters calls that changed a value
