@@ -1119,6 +1119,17 @@ namespace gnubase::ui
 		return true;
 	}
 
+	std::vector<uint64_t> EventDisplay::tracksOfSelection() const
+	{
+		std::set<uint64_t> tracks;
+		if (m_project.is_object())
+			for (const char* kind : {"audioEvents", "audioParts", "midiParts"})
+				for (const Json& item : m_project.at(kind))
+					if (std::binary_search(m_selection.begin(), m_selection.end(), item.at("id").get<uint64_t>()))
+						tracks.insert(item.at("track").get<uint64_t>());
+		return {tracks.begin(), tracks.end()};
+	}
+
 	std::set<uint64_t> EventDisplay::selectedTracks() const
 	{
 		std::set<uint64_t> tracks;

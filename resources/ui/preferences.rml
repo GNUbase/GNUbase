@@ -339,7 +339,10 @@
 					label = gnubase.ui.translate{id="preferences.rangeSplits"}},
 				{key = "ui.upDownSelectsTracksOnly",
 					label = gnubase.ui.translate{id="preferences.upDownSelectsTracksOnly"}},
+				{key = "ui.trackSelectionFollowsEvents",
+					label = gnubase.ui.translate{id="preferences.trackSelectionFollowsEvents"}},
 				{key = "ui.selectOnSolo", label = gnubase.ui.translate{id="preferences.selectOnSolo"}},
+				{key = "ui.syncSelection", label = gnubase.ui.translate{id="preferences.syncSelection"}},
 				{key = "editing.dragDelay", label = gnubase.ui.translate{id="preferences.dragDelay"},
 					unit = gnubase.ui.translate{id="preferences.unitMs"}}}},
 			{id = "editing-audio", parent = pageEditing, name = pageAudio, items = {

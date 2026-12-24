@@ -257,6 +257,20 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   Navigation Commands for Selecting Tracks Only, off by default) says they only select tracks. A right click on a
   track that isn't selected selects it for the context menu. The selection is the UI's, not the project's
   (`TrackList::selection`), like the event display's.
+- **What the selection follows.**
+  - The mixers (p. 1600): while the user setting `ui.syncSelection` (Sync Selection in Project Window and Mixer, on by
+    default) is on, the channels selected in the lower zone's mixer and the mixer windows are the selected tracks', both
+    ways ([mixer-window.md](mixer-window.md), Selection).
+  - Added tracks (#2920): the tracks that the user adds in this window become the selection and scroll into view, opening
+    a folded folder they are in: with the add track dialog (all of Count), a double click, a track preset, Import Tracks,
+    or audio and MIDI files imported or dropped (all new tracks of one import). `TrackList::selectAdded` waits for the
+    project read that has them; a selection made meanwhile wins. The dialogs call it with
+    `gnubase.ui.selectAddedTracks`. An effect track added for a send leaves the selection on the channel whose send it
+    is, so that the inspector and the channel settings window stay with it. Tracks that MCP, Lua or another client adds, and those undo and redo bring back,
+    leave the selection alone.
+  - Events (p. 1596): while the user setting `ui.trackSelectionFollowsEvents` (Track Selection Follows Event Selection,
+    off by default) is on, selecting events or parts in the project window selects their tracks. The event selection
+    never follows from this, and deselecting the events keeps the tracks.
 - **Renaming** (p. 214): a double click on a name, or `track.rename` (Alt+F2) for the first selected track, shows a
   text field with the name selected; Enter or leaving it sends `track.set` `name`, Escape keeps the name.
 - **Adding tracks** (p. 198): a double click in the empty part of the list, below the last track, adds a track like

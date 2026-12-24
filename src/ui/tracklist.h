@@ -64,6 +64,11 @@ namespace gnubase::ui
 		// as tracks'; everything else works on tracks only.
 		std::vector<uint64_t> selectedRows() const;
 		void select(const std::vector<uint64_t>& tracks);
+		// Selects tracks that the user just added in this window and scrolls them into view, opening the folders they
+		// are in, once the display's project has them; another selection before that drops them.
+		void selectAdded(const std::vector<uint64_t>& tracks);
+		// Whether the track is in the list: not one that the track visibility hides (a folded folder's tracks are).
+		bool shows(uint64_t track) const;
 		// The selected automation tracks' lanes (#125): a click on an automation track's row, beside its buttons,
 		// selects it, Ctrl or Shift adds or removes it, a click on a track's own row deselects them. Unadded lanes
 		// (#1918) only with unadded, for the paste, which adds them: they have no automation to copy.
@@ -259,6 +264,7 @@ namespace gnubase::ui
 		void instrumentChange(Rml::Element& control, const std::string& value); // channel.set instrument
 		void step(int direction);
 		void reveal(uint64_t track); // scrolls the display so that the track's lane shows
+		void showAdded();            // selectAdded's tracks, if the project has them
 		void finishRename(bool keep);
 
 		void mouseDown(Rml::Event& event);
@@ -443,5 +449,6 @@ namespace gnubase::ui
 		uint64_t m_arrangerHanded = 0; // when it was handed on (EngineBinding::handed)
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 		uint64_t m_addTrackMerges = 0; // addTrack's merge keys, one per double click
+		std::vector<uint64_t> m_added; // selectAdded's tracks that wait for the project
 	};
 }

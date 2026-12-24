@@ -120,6 +120,14 @@ namespace gnubase::ui
 			return name != nullptr ? name : closest(element, "settings-name", stop);
 		}
 
+		bool hasTrack(const Json& project, uint64_t track)
+		{
+			const auto tracks = project.find("tracks");
+			return tracks != project.end() &&
+				std::any_of(
+					tracks->begin(), tracks->end(), [track](const Json& each) { return each.at("id") == track; });
+		}
+
 		// The element itself when it has a control attribute, or the button around it that has one (a click on its
 		// icon), up to stop. Non-button controls, such as a quick control's value field, keep their own events.
 		Rml::Element* controlOf(Rml::Element* element, const Rml::Element* stop)
@@ -1119,6 +1127,7 @@ namespace gnubase::ui
 						m_quickSource.reset();
 						m_pannerSource.reset();
 						m_selected.clear();
+						m_awaited.clear();
 						m_anchor = 0;
 						m_lockedLeft.clear(); // until requestView's answer brings the new project's
 						m_lockedRight.clear();
@@ -2021,6 +2030,8 @@ namespace gnubase::ui
 				++i;
 		}
 		showSelection();
+		if (!m_awaited.empty())
+			selectTracks(std::vector<uint64_t>(m_awaited));
 		if (settings)
 			showSettingsToolbar();
 
@@ -3448,6 +3459,50 @@ namespace gnubase::ui
 		if (m_scrollToSelected) // Scroll to Selected Channel (reference manual p. 461)
 		{
 			m_revealing = id;
+			scrollToRevealed();
+		}
+		reportSelection();
+	}
+
+	void Mixer::reportSelection()
+	{
+		m_awaited.clear();
+		if (m_kind == MixerKind::ChannelSettings || !m_actions.selected)
+			return;
+		std::vector<uint64_t> tracks;
+		for (const MixerChannel& channel : m_channels)
+			if (channel.track != 0 && m_selected.count(channel.id) != 0)
+				tracks.push_back(channel.track);
+		if (!tracks.empty() || m_selected.empty()) // only busses selected, which have no track
+			m_actions.selected(*this, tracks);
+	}
+
+	void Mixer::selectTracks(const std::vector<uint64_t>& tracks)
+	{
+		m_awaited.clear();
+		std::set<uint64_t> channels;
+		uint64_t first = 0;
+		for (const uint64_t track : tracks)
+		{
+			const MixerChannel* channel = channelOfTrack(track);
+			if (channel != nullptr && m_stripOf.count(channel->id) != 0)
+			{
+				channels.insert(channel->id);
+				first = first != 0 ? first : channel->id;
+			}
+			else if (channel == nullptr && !hasTrack(m_project, track))
+			{
+				m_awaited = tracks; // just added: the next project read brings it (show)
+			}
+		}
+		if ((channels.empty() && !tracks.empty()) || channels == m_selected)
+			return;
+		m_selected = std::move(channels);
+		m_anchor = first;
+		showSelection();
+		if (m_scrollToSelected && first != 0)
+		{
+			m_revealing = first;
 			scrollToRevealed();
 		}
 	}
@@ -5075,6 +5130,7 @@ namespace gnubase::ui
 				m_pressed = 0;
 				m_selected.clear(); // a click in the fader section outside the strips
 				showSelection();
+				reportSelection();
 			}
 			const Rml::Element* name = closest(target, "mixer-channel-name", m_root.get());
 			const MixerChannel* channel = name != nullptr ? channelOf(target) : nullptr;

@@ -1806,6 +1806,15 @@ namespace gnubase::engine::settings
 					"track's "
 					"Solo button selects that channel in the mixer or that track in the track list. Off by default.",
 					Json{{"type", "boolean"}}, false, true},
+				{"ui.syncSelection",
+					"Sync Selection in Project Window and Mixer (reference manual p. 1600): whether selecting tracks "
+					"in the project window selects their channels in the lower zone's mixer and the mixer windows, "
+					"and selecting channels there selects their tracks. On by default.",
+					Json{{"type", "boolean"}}, true, true},
+				{"ui.trackSelectionFollowsEvents",
+					"Track Selection Follows Event Selection (reference manual p. 1596): whether selecting events or "
+					"parts in the project window selects their tracks. Off by default.",
+					Json{{"type", "boolean"}}, false, true},
 				{"ui.mixdownRecentPaths",
 					"Recently browsed mixdown folders, most recent first; excludes the default Mixdown folder.",
 					Json{{"type", "array"}, {"items", {{"type", "string"}, {"minLength", 1}}}}, Json::array()},

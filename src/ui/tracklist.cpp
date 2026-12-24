@@ -1321,6 +1321,7 @@ namespace gnubase::ui
 		readLayout(false);
 		m_display.onLayout([this] { layout(); });
 		m_display.onAddTrack([this] { addTrack(); });
+		m_display.onTracksImported([this](const std::vector<uint64_t>& tracks) { selectAdded(tracks); });
 		layout();
 	}
 
@@ -1328,6 +1329,7 @@ namespace gnubase::ui
 	{
 		m_display.onLayout({});
 		m_display.onAddTrack({});
+		m_display.onTracksImported({});
 		if (auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_removeDialog.get()))
 		{
 			// Nothing removes the tracks any more: the dialog goes too.
@@ -1421,6 +1423,7 @@ namespace gnubase::ui
 
 	void TrackList::select(const std::vector<uint64_t>& tracks)
 	{
+		m_added.clear();
 		if (!alive())
 			return;
 		std::string value;
@@ -1429,6 +1432,36 @@ namespace gnubase::ui
 		m_view->SetAttribute("value", value);
 		if (Rml::Context* context = m_view->GetContext())
 			context->RequestNextUpdate(0);
+	}
+
+	void TrackList::selectAdded(const std::vector<uint64_t>& tracks)
+	{
+		m_added = tracks;
+		showAdded();
+	}
+
+	void TrackList::showAdded()
+	{
+		if (m_added.empty() ||
+			!std::all_of(m_added.begin(), m_added.end(), [this](uint64_t track) { return m_index.count(track) != 0; }))
+			return;
+		const std::vector<uint64_t> tracks = std::exchange(m_added, {});
+		std::set<uint64_t> folders = m_folded;
+		for (const uint64_t track : tracks)
+			for (uint64_t parent = m_tracks[m_index.at(track)].parent; parent != 0;
+				parent = m_tracks[m_index.at(parent)].parent)
+				folders.erase(parent);
+		if (folders != m_folded)
+			fold(std::move(folders));
+		select(tracks);
+		reveal(tracks.back());
+		reveal(tracks.front()); // the first one shows also when they don't all fit
+	}
+
+	bool TrackList::shows(uint64_t track) const
+	{
+		const Rml::Element* row = rowElement(track);
+		return row != nullptr && !row->IsClassSet("filtered");
 	}
 
 	void TrackList::setFolded(uint64_t folder, bool folded)
@@ -1658,6 +1691,7 @@ namespace gnubase::ui
 		}
 		place();
 		m_layingOut = false;
+		showAdded();
 	}
 
 	void TrackList::build()
@@ -2071,6 +2105,7 @@ namespace gnubase::ui
 					{
 						const auto [programs, program] = m_instruments.programs(*channel);
 						widgets::fill(*button, programs, program);
+						setDisabled(*button, frozen);
 					}
 					else if (channel != nullptr)
 					{
@@ -3047,6 +3082,7 @@ namespace gnubase::ui
 			}
 			else if (target == m_view)
 			{
+				m_added.clear(); // the user selected something else
 				if (const std::vector<uint64_t> tracks = selectedRows(); !tracks.empty())
 					reveal(tracks.front());
 				showVersions();
@@ -4149,7 +4185,12 @@ namespace gnubase::ui
 		}
 		if (!midiInputNone)
 		{
-			m_binding.send("track.add", parameters);
+			m_binding.send("track.add", parameters,
+				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				{
+					if (!alive.expired() && result.ok())
+						selectAdded({result.value.at("track").at("id").get<uint64_t>()});
+				});
 			return;
 		}
 		// track.add doesn't take midiInput, so a channel.set for the new channel follows it (reference manual p. 198:
@@ -4163,6 +4204,7 @@ namespace gnubase::ui
 			{
 				if (alive.expired() || !result.ok())
 					return;
+				selectAdded({result.value.at("results").at(0).at("track").at("id").get<uint64_t>()});
 				const Json set = {{"command", "channel.set"},
 					{"parameters",
 						{{"channel", result.value.at("results").at(0).at("channel").at("id")}, {"midiInput", "none"}}}};
