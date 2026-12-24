@@ -427,6 +427,12 @@ namespace gnubase::engine
 		return text::asciiLower(name.u8string());
 	}
 
+	std::string fileKey(const fs::path& file)
+	{
+		std::error_code error;
+		return foldedName(fs::absolute(file, error).lexically_normal());
+	}
+
 	bool isInside(const std::string& file, const fs::path& folder)
 	{
 		std::error_code error;

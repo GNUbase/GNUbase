@@ -1268,7 +1268,7 @@
 	"menu.media.openPoolWindow": "Open Pool Window",
 	"menu.media.prepareArchive": "Prepare Archive",
 	"menu.media.removeMissingFiles": "Remove Missing Files",
-	"menu.media.removeUnusedMedia": "Remove Unused Media",
+	"menu.media.removeUnusedMedia": "Remove Unused Media...",
 	"menu.media.selectInProject": "Select in Project",
 	"menu.midi": "MIDI",
 	"menu.midi.articulationMapSetup": "Articulation Map Setup...",

@@ -7275,7 +7275,9 @@ namespace gnubase::engine
 				"otherwise, so that no change made meanwhile is lost. An auto save (see project.autoSave) opens "
 				"without a file and with unsaved changes, and isn't a recent project. A sample rate outside the "
 				"supported range is clamped to the nearest bound, keeping GNUbase-only data. Linear positions keep "
-				"their time within the project bounds; with a non-positive rate sample counts stay unchanged. Returns "
+				"their time within the project bounds; with a non-positive rate sample counts stay unchanged. Refused "
+				"while an export, a render or a backup reads the files of the project it replaces, if clips' files "
+				"were renamed since that was saved, as they get their saved names back. Returns "
 				"warnings, an array of repair messages (empty when no repair was needed).",
 				objectSchema(
 					{{"path", stringSchema}, {"mediaFolder", stringSchema}, {"revision", integerSchema}}, {"path"}),
@@ -7322,7 +7324,8 @@ namespace gnubase::engine
 				"of the project template of that name (see project.templates), and clears the undo history. The "
 				"busses of the project it replaces become the last used bus configuration, also with a template. The "
 				"new project has no file until it is saved. Empty projects copy the user's per-signature click "
-				"pattern defaults (metronome.setDefaultPattern).",
+				"pattern defaults (metronome.setDefaultPattern). Refused while a job reads the project's files, as "
+				"project.load is.",
 				objectSchema({{"template", stringSchema}}), noResult, false},
 			[this, &engine](CommandContext& context)
 			{

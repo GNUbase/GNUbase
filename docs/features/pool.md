@@ -41,9 +41,15 @@ their clips and emptying the Trash, in `poolfiles.cpp`; the panel is `ui::PoolPa
     or transaction that fails after a rename takes it back.
   - The project file refers to files by their names, unless it embeds them. So a project that closes without its changes
     being saved, by Revert, opening another one or quitting, gives the files that the saved project knows their saved
-    names back (`ProjectModel::restoreFileNames`). After a crash they keep the new names, which the auto saves have, and
-    Find Missing Files finds them for the project file. Other projects, versions and templates that refer to a renamed
-    file miss it: `media.relink` points them at it.
+    names back (`ProjectModel::restoreFileNames`), except those that the project opened next, such as an auto save, has
+    under their new names. A file that took a saved name meanwhile, as a new recording can, gets a free one
+    (`Vocals-2.wav`), and Revert deletes it there if it is to delete the new files; clips that swapped names swap them
+    back. While an export, a render or a backup reads the project's files, a project with names to give back can't
+    close, except for the backup that opens itself (`project.backup` with `activate`).
+  - After a crash the files keep the new names, which the auto saves have. Find Missing Files finds them for the project
+    file, but not one whose old name another file took since: nothing is missing then, and the project file plays that
+    other file until `media.relink` points it at the renamed one. Other projects, versions and templates that refer to a
+    renamed file miss it in the same way.
 - **Trash** (#2890, pp. 740, 747-748). `pool.trash` moves clips into the pool's Trash folder (a clip's `trash`; it keeps
   its `folder`) as one undo step, with the parameters and refusals of `pool.remove`: `withEvents` removes the events that
   play them, and a clip that a sampler track or a drum pad plays is refused. `clip.set` with `trash` false takes one out
@@ -325,11 +331,12 @@ tooltip while a clip is dragged from the pool into the project (p. 746); insert 
 
 `tests/pool_tests.cpp` checks renaming files with their clips: undo, redo and a reopened project, free and safe names, a
 change of case, external and shared files, a missing, a locked and an unnameable file, a transaction that fails, an old
-name that another file took before undo and redo, and closing without saving; the Trash: moving clips there and back,
-the project file, and `media.emptyTrash` with each kind of remaining use, files outside the project folder and a file
-that can't be deleted; and that neither happens while an export runs. `tests/poolpanel_tests.cpp` checks Delete, dragging
-and Remove Unused Media with the Trash, the question of Empty Trash, a refused rename, Select in Project, Find Selected in
-Pool and double clicks.
+name that another file took before undo and redo, and closing without saving, also after a new recording took a saved
+name, clips swapped names or an auto save has the new ones; the Trash: moving clips there and back, the project file,
+and `media.emptyTrash` with each kind of remaining use, files outside the project folder and a file that can't be
+deleted; and that none of it happens while a job reads the files. `tests/poolpanel_tests.cpp` checks Delete, dragging and
+Remove Unused Media with the Trash, the question of Empty Trash, a refused rename, Select in Project, Find Selected in
+Pool, also from an audio part editor, and double clicks.
 
 `tests/pool_tests.cpp` also checks `pool.insert` on a given track and on new tracks: one undo step, positions aligned by
 clip snap points in samples and ticks, missing and unused clips, `replace` keeping an event's edits and trimming a

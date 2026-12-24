@@ -1644,6 +1644,26 @@ TEST_CASE("Select in Project and Find Selected in Pool go from clips to their ev
 	menu("audio-menu", "audio.findSelectedInPool");
 	REQUIRE(app.waitUntil([&] { return selected() == "c" + std::to_string(hat); }));
 	CHECK(app.appUi().docking().showing("pool"));
+
+	// With the focus in an audio part editor it takes the events selected there, not those of the project window.
+	app.keys().run("audio.openPartEditor", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&app]
+		{ return app.appUi().editorWindow() != nullptr && app.appUi().editorWindow()->audioPartEditor() != nullptr; },
+		std::chrono::seconds(30)));
+	const ui::WindowId editor = app.appUi().editorWindowId();
+	const std::string inside = ".ape-event[event=\"" + std::to_string(hat1) + "\"]";
+	REQUIRE(app.waitUntil([&] { return app.ui().dom(editor, inside, 0).at("elements").size() == 1; }));
+	app.ui().click(editor, {inside, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(app.waitUntil([&] { return app.ui().dom(editor, inside + ".selected", 0).at("elements").size() == 1; }));
+	display.select({kick1});
+	ui::Window* window = app.shell().find(editor);
+	REQUIRE(window != nullptr);
+	Rml::Element* zone = window->context().GetDocument(0)->GetElementById("audio-part-editor-window");
+	REQUIRE(zone != nullptr);
+	choose({unused});
+	REQUIRE(app.keys().canRun("audio.findSelectedInPool", *window, zone));
+	app.keys().run("audio.findSelectedInPool", Json::object(), *window, zone);
+	REQUIRE(app.waitUntil([&] { return selected() == "c" + std::to_string(hat); }));
 }
 
 TEST_CASE("a double click on a pool clip opens the first event that plays it in the sample editor", "[ui]")
@@ -1669,7 +1689,12 @@ TEST_CASE("a double click on a pool clip opens the first event that plays it in 
 		app.shell().step(std::chrono::milliseconds(0));
 	};
 
-	doubleClick(kick, "input"); // selects a word of the name
+	app.call("settings.set", {{"key", "ui.poolColumns"}, {"value", {{"key", true}}}}); // with the Key column
+	REQUIRE(app.waitUntil(
+		[&app] { return elements(app, "#pool listitem select[field=rootKey]").at(0).at("visible") == true; }));
+	doubleClick(kick, "input");                 // selects a word of the name
+	doubleClick(kick, "select[field=rootKey]"); // opens and closes the list
+	CHECK(app.call("sampleEditor.get").at("open") == false);
 	doubleClick(unused, "span.used");
 	CHECK(message(app) == "No event plays this clip. Insert it into the project to open it in the sample editor.");
 	CHECK(app.call("sampleEditor.get").at("open") == false);

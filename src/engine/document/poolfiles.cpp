@@ -52,6 +52,13 @@ namespace gnubase::engine
 			return used;
 		}
 
+		// path as every way to write it has it; names in other letters differ, as they do for the saved ones.
+		std::string absolutePath(const std::string& path)
+		{
+			std::error_code error;
+			return fs::absolute(fs::u8path(path), error).lexically_normal().u8string();
+		}
+
 		// Whether file can get the name to in its folder: no file has it, or it is file's own in other letters, as on
 		// the file systems of Windows and macOS.
 		bool nameIsFree(const fs::path& file, const fs::path& to)
@@ -75,15 +82,15 @@ namespace gnubase::engine
 		}
 	}
 
-	std::string ProjectModel::fileReader() const
+	std::string ProjectModel::fileReader(int backups) const
 	{
 		// They work on a copy of the project and open its files as they get to them, so one that was renamed or
 		// deleted meanwhile would be silent in what they write, or missing.
-		for (const char* kind : {"mixdown.export", "mixdown.quickExport", "mixdown.queueExport", "track.freeze",
-				 "track.renderInPlace", "project.backup"})
+		for (const char* kind :
+			{"mixdown.export", "mixdown.quickExport", "mixdown.queueExport", "track.freeze", "track.renderInPlace"})
 			if (m_jobs != nullptr && m_jobs->runs(kind))
 				return kind;
-		return {};
+		return m_jobs != nullptr && m_jobs->runs("project.backup", backups) ? "project.backup" : "";
 	}
 
 	void ProjectModel::renameClipFile(Project& project, const Clip& clip, CommandContext& context)
@@ -142,6 +149,9 @@ namespace gnubase::engine
 
 	void ProjectModel::followRename(const std::string& from, const std::string& to)
 	{
+		// Its old name is free for another file, which isn't one of the kept ones.
+		if (m_keptFiles.erase(fileKey(fs::u8path(from))) != 0)
+			m_keptFiles.insert(fileKey(fs::u8path(to)));
 		// A new file isn't in the saved project: it stays a new one under its new name.
 		if (m_newFiles.erase(from) != 0)
 		{
@@ -212,30 +222,90 @@ namespace gnubase::engine
 
 	void ProjectModel::restoreFileNames(const Project* opening)
 	{
+		m_movedAside.clear();
+		// The opening project may refer to files by the names they have now: an auto save of this session does, or a
+		// project made from this one. It has them under the ids they have here, which tells it from the saved project
+		// when another file has a renamed one's saved name.
 		std::set<std::string> played;
+		std::set<std::string> kept;
 		if (opening != nullptr)
 			for (const auto& [id, media] : opening->media)
-				played.insert(media.path);
-		// In rounds, as one file may have the name that another gets back.
-		for (bool renamed = true; renamed;)
+			{
+				const std::string key = absolutePath(media.path);
+				played.insert(key);
+				if (const auto now = m_project.media.find(id);
+					now != m_project.media.end() && absolutePath(now->second.path) == key)
+					kept.insert(key);
+			}
+		for (auto each = m_savedFileNames.begin(); each != m_savedFileNames.end();)
 		{
-			renamed = false;
+			const std::string now = absolutePath(each->first);
+			const std::string saved = absolutePath(each->second);
+			const bool keeps =
+				kept.count(now) + kept.count(saved) != 0 || (played.count(now) != 0 && played.count(saved) == 0);
+			if (keeps)
+				kept.insert(now);
+			each = keeps ? m_savedFileNames.erase(each) : std::next(each);
+		}
+		// In rounds, as one file may have the name that another gets back. When a round renames none, the file that
+		// has the first one's name makes way: another recording, or one of these if they swapped names.
+		while (!m_savedFileNames.empty())
+		{
+			bool renamed = false;
 			for (auto each = m_savedFileNames.begin(); each != m_savedFileNames.end();)
 			{
 				const fs::path file = fs::u8path(each->first);
 				const fs::path saved = fs::u8path(each->second);
-				// An auto save of this session has the new names; one with both has another file under this one.
-				const bool keeps = played.count(each->first) != 0 && played.count(each->second) == 0;
-				if (keeps || !nameIsFree(file, saved) || renameAudioFile(file, saved))
-				{
-					++each;
-					continue;
-				}
-				each = m_savedFileNames.erase(each);
-				renamed = true;
+				const bool restored = nameIsFree(file, saved) && !renameAudioFile(file, saved);
+				renamed = renamed || restored;
+				each = restored ? m_savedFileNames.erase(each) : std::next(each);
 			}
+			if (renamed || m_savedFileNames.empty())
+				continue;
+			const auto [file, saved] = *m_savedFileNames.begin();
+			if (kept.count(absolutePath(saved)) == 0 && makeWay(fs::u8path(file), fs::u8path(saved)))
+				continue;
+			logging::warning("{} can't get its saved name {} back", file, saved);
+			m_savedFileNames.erase(file);
 		}
-		m_savedFileNames.clear();
+	}
+
+	bool ProjectModel::makeWay(const fs::path& file, const fs::path& to)
+	{
+		const auto identity = files::fileIdentity(to);
+		if (!identity || !files::fileIdentity(file) || nameIsFree(file, to))
+			return false; // no other file is in the way, or there is none to make way for
+		// The path that the lists have for that file, which may be written differently.
+		std::string path = to.u8string();
+		for (const std::string& created : m_newFiles)
+			if (files::fileIdentity(fs::u8path(created)) == identity)
+				path = created;
+		for (const auto& [now, saved] : m_savedFileNames)
+			if (files::fileIdentity(fs::u8path(now)) == identity)
+				path = now;
+		std::set<std::string> taken = takenNames(to.parent_path());
+		for (const auto& [now, saved] : m_savedFileNames)
+			taken.insert(foldedName(fs::u8path(saved).filename()));
+		fs::path aside;
+		std::error_code error;
+		try
+		{
+			aside = createFreeFile(to.parent_path(), to.filename(), taken); // empty; the file takes its place
+			error = renameAudioFile(to, aside);
+		}
+		catch (const std::exception&)
+		{
+			return false;
+		}
+		if (error)
+		{
+			fs::remove(aside, error);
+			return false;
+		}
+		if (m_newFiles.count(path) != 0)
+			m_movedAside[path] = aside.u8string();
+		followRename(path, aside.u8string());
+		return true;
 	}
 
 	Json ProjectModel::emptyTrash(CommandContext& context)
