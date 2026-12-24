@@ -24,6 +24,8 @@ namespace gnubase::ui
 	namespace
 	{
 		constexpr float g_minLineDistance = 6.0F; // dp: closer lines are left out
+		// dp: the ruler's 20, a row of notes and the lanes' footer's 22; a lower editor hides the ruler
+		constexpr float g_minRulerRoom = 54.0F;
 
 		Rml::Property percent(double share)
 		{
@@ -120,6 +122,26 @@ namespace gnubase::ui
 		if (Rml::ElementDocument* document = m_root ? m_root->GetOwnerDocument() : nullptr)
 			checkItems(document->GetElementById("key-ruler-format-menu" + m_menuSuffix), "ruler-time-format",
 				[&](const std::string& name) { return name == timeFormatName(format); });
+	}
+
+	bool KeyEditor::fitRuler()
+	{
+		Rml::Element* root = m_ruler ? m_root.get() : nullptr;
+		Rml::Element* row = root != nullptr ? root->QuerySelector(".key-editor-ruler") : nullptr;
+		Rml::Element* body = root != nullptr ? root->QuerySelector(".key-editor-body") : nullptr;
+		const Rml::Context* context = root != nullptr ? root->GetContext() : nullptr;
+		if (row == nullptr || body == nullptr || context == nullptr)
+			return false;
+		const float height = root->GetBox().GetSize(Rml::BoxArea::Content).y;
+		if (height <= 0.0F)
+			return false; // not laid out
+		// From where the ruler is, or would be: the note display's top while it is hidden.
+		const bool hidden = row->IsClassSet("off");
+		const float above = (hidden ? body : row)->GetAbsoluteOffset(Rml::BoxArea::Margin).y -
+			root->GetAbsoluteOffset(Rml::BoxArea::Content).y;
+		const bool low = height - above < g_minRulerRoom * context->GetDensityIndependentPixelRatio();
+		setClass(row, "off", low);
+		return low != hidden;
 	}
 
 	void KeyEditor::placeRuler()

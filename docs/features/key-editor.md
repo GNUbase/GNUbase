@@ -186,6 +186,8 @@ The time axis has its furniture in `src/ui/keyeditortimeline.cpp`:
   A drag sends its `transport.set` when it is released. While the project's Snap is on (`snap.set`), the cursor and the
   locators snap to the editor's grid. The locator range also shows across the note display while Show Part Borders is off
   (p. 313).
+  An editor too low for the ruler, a row of notes and the lanes' footer, such as the lower zone's at a dp ratio of 2 in
+  a window 720 pixels high, hides the ruler, so that the footer stays inside it (`KeyEditor::fitRuler`).
 - **Project cursor and Auto-Scroll** (#2880, pp. 316-317, 1192): a line over the note display and the controller lanes at
   the project cursor, or while playing at the playback position. While Auto-Scroll is on, it keeps the cursor in view
   during playback, as far as the shown range goes: Page Scroll turns the page to the cursor when it leaves the shown

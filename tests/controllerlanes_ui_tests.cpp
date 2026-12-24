@@ -3240,11 +3240,15 @@ TEST_CASE(
 	"a drag of the divider up gives the lanes more than 60 % of the editor, down to a minimum for the notes", "[ui]")
 {
 	Fixture f;
-	f.app.shell().step(std::chrono::milliseconds(0));
+	// High enough that the rows above the note display and its minimum are well under 40 % of the editor.
+	ui::Rect bounds = f.app.shell().bounds(f.app.appUi().editorWindowId());
+	bounds.height += bounds.height / 5;
+	f.app.shell().setBounds(f.app.appUi().editorWindowId(), bounds);
 	const auto top = [&f](const std::string& selector) { return f.box(selector).at("y").get<double>(); };
 	const auto bottom = [&f](const std::string& selector)
 	{ return f.box(selector).at("y").get<double>() + f.box(selector).at("height").get<double>(); };
 	const auto height = [&f](const std::string& selector) { return f.box(selector).at("height").get<double>(); };
+	REQUIRE(f.app.waitUntil([&] { return std::abs(bottom(".key-editor") - bounds.height) <= 1; }));
 	const double editor = height(".key-editor");
 	const double notesBefore = height(".key-editor-body");
 	const Json divider = f.box(".controller-lanes-divider");

@@ -1978,6 +1978,9 @@ TEST_CASE("the key editor scrolls its note display horizontally with the wheel a
 				last = now;
 				return resting >= 5;
 			}));
+		// The pitch the test aims at back in view: how far the wheel took it depends on the display's height.
+		REQUIRE(f.app.appUi().editorWindow()->keyEditor()->scrollToPitch(60));
+		f.app.shell().step(std::chrono::milliseconds(0));
 	}
 
 	// Scrolling clamps at both ends of the parts' range.
@@ -4195,8 +4198,10 @@ TEST_CASE("the lower zone's key editor at its default size gives the note displa
 		const double editor = height(".key-editor");
 		const double body = height(".key-editor-body");
 		const double lanes = height(".controller-lanes");
-		const double room = editor - height(".key-editor-toolbar") - height(".key-editor-info") -
-			height(".editor-parts") - height(".key-editor-ruler");
+		// The ruler hides where the editor is too low for it, at 2 on a monitor lower than the window.
+		const double ruler = f.has("#lower-zone .key-editor-ruler", "off") ? 0.0 : height(".key-editor-ruler");
+		const double room =
+			editor - height(".key-editor-toolbar") - height(".key-editor-info") - height(".editor-parts") - ruler;
 		INFO("editor " << editor << ", note display " << body << ", controller lanes " << lanes << ", room " << room);
 		// Three rows of buttons at most, below the toolbar's 4 dp padding; at 2 Indicate Transpositions, the last item,
 		// is below them, the tools in them.
@@ -4227,6 +4232,20 @@ TEST_CASE("the lower zone's key editor at its default size gives the note displa
 		CHECK(height(".controller-lane") >= px(64) - 0.5);
 		CHECK(height(".controller-lane-list") >= px(64) - 0.5);
 		CHECK(bottom(".controller-lanes-footer") <= bottom(".key-editor") + 0.5);
+
+		// 36 dp from the ruler's top down, less than its 20 dp and the footer's 22: the ruler hides, and a row of
+		// notes and the footer have the room. With more of it the ruler shows again.
+		const auto rulerHidden = [&f] { return f.has("#lower-zone .key-editor-ruler", "off"); };
+		CHECK_FALSE(rulerHidden());
+		const double below = bottom(".key-editor") - box(".key-editor-ruler").at("y").get<double>();
+		f.app.appUi().docking().setSize("project", "lower", 400.0 - (below - 36.0));
+		REQUIRE(f.app.waitUntil(rulerHidden));
+		settle();
+		CHECK(height(".key-editor-body") >= px(12) - 0.5);
+		CHECK(height(".controller-lanes-footer") >= px(22) - 0.5);
+		CHECK(bottom(".controller-lanes-footer") <= bottom(".key-editor") + 0.5);
+		f.app.appUi().docking().setSize("project", "lower", 400.0);
+		REQUIRE(f.app.waitUntil([&] { return !rulerHidden(); }));
 	}
 }
 

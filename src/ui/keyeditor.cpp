@@ -2027,6 +2027,7 @@ namespace gnubase::ui
 			if (placed)
 				placeExpression();
 		}
+		const bool ruler = fitRuler();
 		// The lane list that the divider sized, to what an editor made lower leaves the note display's minimum (#2749).
 		const bool lanes = m_lanes && m_lanes->fit();
 		// The grid's lines keep a distance in dp: placed again for a display of another width.
@@ -2036,7 +2037,7 @@ namespace gnubase::ui
 			placeGrid();
 			m_lanes->setRange(m_from, m_to, m_tempo);
 		}
-		return refit || placed || lanes || grid || (unscrolled && m_scrolled);
+		return refit || placed || ruler || lanes || grid || (unscrolled && m_scrolled);
 	}
 
 	bool KeyEditor::linesShown() const

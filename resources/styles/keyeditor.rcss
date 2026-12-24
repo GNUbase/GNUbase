@@ -128,6 +128,12 @@
 	margin-right: 10dp;
 }
 
+/* In an editor too low for it, a row of notes and the lanes' footer (KeyEditor::fitRuler). */
+.key-editor-ruler.off
+{
+	display: none;
+}
+
 .key-editor-ruler ruler
 {
 	display: block;

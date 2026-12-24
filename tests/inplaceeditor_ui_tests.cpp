@@ -1178,7 +1178,8 @@ TEST_CASE("an in-place editor's notes stay under the ruler across a tempo change
 	f.settle(2);
 	f.display.zoomIn();
 	f.settle(2);
-	f.display.scrollTo(1.0);
+	// From the part's start: up to its third beat, 5.25 seconds, in a window 1024 pixels wide too, as on CI.
+	f.display.scrollTo(2.0);
 	f.settle(2);
 	// The part's box and the velocity lane's bars lie on the tempo map too.
 	const Json partBox = f.box(f.editor() + " .editor-part[part=\"" + std::to_string(f.part) + "\"]");

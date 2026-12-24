@@ -682,7 +682,7 @@ TEST_CASE("the project cursor and the cross-hair cursor are drawn only inside th
 	const auto x = [&app](const char* selector) { return element(app, selector).at("box").at("x").get<int>(); };
 	const int timelineLeft = x(".event-display .timeline");
 	const int timelineRight = timelineLeft + element(app, ".event-display .timeline").at("box").at("width").get<int>();
-	CHECK(x(".project-cursor") - timelineLeft == 150);
+	CHECK(x(".event-display .project-cursor") - timelineLeft == 150);
 	// 400 dp left of the timeline is past the track list and its splitter, inside the left zone.
 	const int leftZoneLeft = x("#left-zone");
 	const int leftZoneRight = leftZoneLeft + element(app, "#left-zone").at("box").at("width").get<int>();
@@ -709,13 +709,13 @@ TEST_CASE("the project cursor and the cross-hair cursor are drawn only inside th
 	// The view scrolled right past the cursor: 100 dp left of the view's start, it would be over the track list.
 	display.scrollTo(2.5);
 	app.shell().step(std::chrono::milliseconds(0));
-	CHECK(x(".project-cursor") == timelineLeft - 100);
+	CHECK(x(".event-display .project-cursor") == timelineLeft - 100);
 	unchanged();
 
 	// 400 dp left of the view's start, it would be over the left zone.
 	display.scrollTo(5.5);
 	app.shell().step(std::chrono::milliseconds(0));
-	CHECK(x(".project-cursor") == timelineLeft - 400);
+	CHECK(x(".event-display .project-cursor") == timelineLeft - 400);
 	unchanged();
 
 	// The cursor 100 dp right of the view's end, where it would be over the right zone.
@@ -724,7 +724,7 @@ TEST_CASE("the project cursor and the cross-hair cursor are drawn only inside th
 	app.call("transport.locate", {{"position", end}});
 	REQUIRE(app.waitUntil([&display, end] { return display.cursor() == static_cast<double>(end) / 48000.0; }));
 	app.shell().step(std::chrono::milliseconds(0));
-	CHECK(x(".project-cursor") == timelineRight + 100);
+	CHECK(x(".event-display .project-cursor") == timelineRight + 100);
 	unchanged();
 
 	// The vertical cross-hair cursor shows over the event lanes. Nothing moves it outside them, but if anything did,
