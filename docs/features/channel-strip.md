@@ -74,8 +74,8 @@ equalizer and the strip's dynamics, and their controls in the mixer. The fader a
 
 - **Bus automation** (#2339): the pre, equalizer and strip parameters of input and output busses have automation lanes,
   with the same ids, ranges and step curves as a channel's (`parameter.list`'s `strip` targets). A bus has no track, so
-  its lanes are its own: `automationLane.add` takes `bus` instead of `track` (target type `strip` only, one lane per
-  parameter), `automationLane.list` and `automationLane.targets` take `bus` (the targets are grouped Pre, Equalizer and
+  its lanes are its own: `automationLane.add` takes `bus` instead of `track` (target type `strip`, one lane per
+  parameter, or on a top-level output bus `directRoute`, [routing.md](routing.md)), `automationLane.list` and `automationLane.targets` take `bus` (the targets are grouped Pre, Equalizer and
   Strip with the bus's lane for each), and `project.get`'s `automation` lists them with `track` 0 and their `bus`; the
   track-wise lists of lanes leave them out. The project window shows them on automation tracks in the bus's row
   ([automation-tracks.md](automation-tracks.md)), and the automation functions and range edits that act on every track

@@ -1007,18 +1007,62 @@ namespace gnubase::engine
 		}
 
 		// The target of a lane on a bus (#2339): a parameter of the strip's sections.
-		AutomationTarget busAutomationTarget(const Json& json)
+		const Bus& busWithId(const Project& project, ObjectId id)
 		{
-			require(json.at("type") == "strip", "a bus has lanes of strip parameters only: target.type must be strip");
+			const Bus* bus = busOrNull(project, id);
+			if (bus == nullptr)
+				throw CommandError("no bus " + idText(id));
+			return *bus;
+		}
+
+		AutomationTarget busAutomationTarget(const Bus& bus, const Json& json)
+		{
+			AutomationTarget target;
+			if (json.at("type") == "directRoute")
+			{
+				require(hasHardwareRouting(bus), "only a top-level output bus has direct routing");
+				for (const auto& [key, value] : json.items())
+					require(
+						key == "type" || key == "number", "target." + key + " doesn't belong to a directRoute target");
+				require(json.contains("number"), "target.number is required");
+				requireRange(json.at("number").get<int64_t>(), 1, g_maxDirectRoutes, "target.number");
+				target.type = AutomationTargetType::DirectRoute;
+				target.number = json.at("number").get<uint8_t>();
+				return target;
+			}
+			require(json.at("type") == "strip",
+				"a bus has lanes of strip parameters and direct routing switches only: target.type must be strip or "
+				"directRoute");
 			for (const auto& [key, value] : json.items())
 				require(key == "type" || key == "parameter", "target." + key + " doesn't apply to a bus's lane");
 			require(json.contains("parameter") && isParameterId(json.at("parameter")) &&
 					findStripParameter(json.at("parameter").get<uint32_t>()) != nullptr,
 				"the bus's strip has no parameter " + json.value("parameter", Json()).dump() + " (see parameter.list)");
-			AutomationTarget target;
 			target.type = AutomationTargetType::Strip;
 			target.parameter = json.at("parameter").get<uint32_t>();
 			return target;
+		}
+
+		// The direct routing slots, as bits, that channel.set's or bus.set's directRouting switches, and those of them
+		// that it switches on.
+		struct SwitchedRoutes
+		{
+			uint8_t named = 0;
+			uint8_t on = 0;
+		};
+
+		SwitchedRoutes switchedRoutes(const Json& routing)
+		{
+			SwitchedRoutes switched;
+			for (const Json& route : routing.value("routes", Json::array()))
+				if (route.contains("active"))
+				{
+					const auto slot = static_cast<uint8_t>(1u << (route.at("slot").get<unsigned>() - 1));
+					switched.named |= slot;
+					if (route.at("active").get<bool>())
+						switched.on |= slot;
+				}
+			return switched;
 		}
 
 		// The track whose time base a lane's points have; a bus has none, its lanes are musical (the default track).
@@ -1132,7 +1176,7 @@ namespace gnubase::engine
 				if (const auto track = project.trackById.find(owner); track != project.trackById.end())
 					automationTarget(project, track->second, toJson(target));
 				else
-					busAutomationTarget(toJson(target));
+					busAutomationTarget(busWithId(project, owner), toJson(target));
 				return true;
 			}
 			catch (const CommandError&)
@@ -1361,8 +1405,7 @@ namespace gnubase::engine
 			if (parameters.contains("bus"))
 			{
 				lane.bus = parameters.at("bus").get<ObjectId>();
-				findBus(project, lane.bus);
-				lane.target = busAutomationTarget(parameters.at("target"));
+				lane.target = busAutomationTarget(busWithId(project, lane.bus), parameters.at("target"));
 			}
 			else
 			{
@@ -5475,21 +5518,29 @@ namespace gnubase::engine
 				continue; // a channel without the destination of a slot to switch on can't take the switch
 			// The stored slots aren't what plays while the lanes do: without Summing Mode every configured slot is
 			// written, so that no other lane keeps playing beside the chosen one.
-			const uint8_t before = actives.at(id);
-			auto written = static_cast<uint8_t>((before ^ after.directRouting.actives) | (named & configured));
-			if (written != 0 && !after.directRouting.summing)
-				written |= configured;
-			for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
-				if (((written >> slot) & 1) != 0)
-				{
-					AutomationWrite write;
-					write.held = false; // a click holds nothing, so a jump ends the pass instead of blocking it
-					write.before = (before >> slot) & 1;
-					writeAutomationPoint(project, context, after.track,
-						{AutomationTargetType::DirectRoute, 0, static_cast<uint8_t>(slot + 1), 0, 0},
-						(after.directRouting.actives >> slot) & 1, transport, write);
-				}
+			writeRouteSwitches(project, context, after.track,
+				{actives.at(id), after.directRouting.actives, configured, named, after.directRouting.summing},
+				transport);
 		}
+	}
+
+	void ProjectModel::writeRouteSwitches(
+		Project& project, CommandContext& context, ObjectId owner, const RouteSwitches& switches, const Json& transport)
+	{
+		auto written =
+			static_cast<uint8_t>((switches.before ^ switches.after) | (switches.named & switches.configured));
+		if (written != 0 && !switches.summing)
+			written |= switches.configured;
+		for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
+			if (((written >> slot) & 1) != 0)
+			{
+				AutomationWrite write;
+				write.held = false; // a click holds nothing, so a jump ends the pass instead of blocking it
+				write.before = (switches.before >> slot) & 1;
+				writeAutomationPoint(project, context, owner,
+					{AutomationTargetType::DirectRoute, 0, static_cast<uint8_t>(slot + 1), 0, 0},
+					(switches.after >> slot) & 1, transport, write);
+			}
 	}
 
 	bool ProjectModel::writeControllerAutomation(Project& project, CommandContext& context, const Json& transport)
@@ -5699,14 +5750,26 @@ namespace gnubase::engine
 					releaseAutomationLane(project, context, track->first, lane.target);
 	}
 
-	void ProjectModel::writeChangedBusAutomation(
-		Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections)
+	void ProjectModel::writeChangedBusAutomation(Project& project, CommandContext& context, const Json& parameters,
+		const ChannelSections& sections, uint8_t actives)
 	{
 		if (!writesAutomation(project))
 			return;
 		const ObjectId id = parameters.at("bus").get<ObjectId>();
-		writeChangedSections(
-			project, context, id, sections, findBus(project, id).sections, context.call("transport.get"));
+		const Json transport = context.call("transport.get");
+		writeChangedSections(project, context, id, sections, findBus(project, id).sections, transport);
+		if (!parameters.contains("directRouting"))
+			return;
+		// Its direct routing switches, as a channel's (writeDirectRouteSwitches).
+		const HardwareRouting& routing = findBus(project, id).directRouting;
+		uint8_t configured = 1; // slot 1 has the bus's own ports
+		for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
+			if (!routing.destinations[slot - 1].ports.empty())
+				configured |= static_cast<uint8_t>(1u << slot);
+		writeRouteSwitches(project, context, id,
+			{actives, routing.actives, configured, switchedRoutes(parameters.at("directRouting")).named,
+				routing.summing},
+			transport);
 	}
 
 	void ProjectModel::releaseChangedBusAutomation(Project& project, CommandContext& context, const Json& parameters)
@@ -7704,10 +7767,11 @@ namespace gnubase::engine
 				const ObjectId id = parameters.at("bus").get<ObjectId>();
 				const Bus& before = findBus(project, id);
 				const ChannelSections sections = before.sections;
+				const uint8_t actives = before.directRouting.actives;
 				Json result = setBus(project, context);
 				// A section parameter changed while playback runs is written as a point of its lane's write pass,
 				// as channel.set does, and the control released ends the pass in touch mode (#2339).
-				writeChangedBusAutomation(project, context, parameters, sections);
+				writeChangedBusAutomation(project, context, parameters, sections, actives);
 				if (parameters.value("released", false))
 					releaseChangedBusAutomation(project, context, parameters);
 				// Write turned off punches out the passes it wrote.
@@ -8369,18 +8433,9 @@ namespace gnubase::engine
 				// lane's write pass (reference manual p. 871).
 				if (before)
 					writeChangedChannelAutomation(project, context, parameters, *before);
-				uint8_t named = 0; // the slots the command switches, and those of them it switches on
-				uint8_t on = 0;
-				if (!actives.empty())
-					for (const Json& route : parameters.at("directRouting").value("routes", Json::array()))
-						if (route.contains("active"))
-						{
-							const auto slot = static_cast<uint8_t>(1u << (route.at("slot").get<unsigned>() - 1));
-							named |= slot;
-							if (route.at("active").get<bool>())
-								on |= slot;
-						}
-				writeDirectRouteSwitches(project, context, actives, named, on);
+				const SwitchedRoutes switched =
+					actives.empty() ? SwitchedRoutes{} : switchedRoutes(parameters.at("directRouting"));
+				writeDirectRouteSwitches(project, context, actives, switched.named, switched.on);
 				// The control released (released: the mouse button up): a lane a jump punched out while its
 				// control was held writes again from the next touch, and in touch mode the release punches a
 				// running pass out (p. 894).
@@ -8812,7 +8867,8 @@ namespace gnubase::engine
 				"out of a running write pass. On a track whose channel is in a link group that links the automation "
 				"read/write (linkGroup.add), read also goes on to the linked channels' lanes for the same target, "
 				"unless linked is false. Instead of a track, bus is an input or output bus (#2339), which has lanes "
-				"of strip parameters only: its pre, equalizer and strip sections, as parameter.list names them "
+				"of strip parameters and, on a top-level output bus, of its direct routing switches (directRoute) "
+				"only: its pre, equalizer and strip sections, as parameter.list names them "
 				"(target.type strip and target.parameter); the lane has track 0 and bus set, and plays on the bus "
 				"before its fader. Its points are musical (ticks).",
 				objectSchema({{"track", idSchema}, {"bus", idSchema}, {"target", target}, {"read", booleanSchema},

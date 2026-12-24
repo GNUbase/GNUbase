@@ -124,12 +124,15 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   (a slot needs a destination; without Summing Mode, switching one on switches the others off) and goes on to
   `quickLink` channels and routing link groups. The switches always latch. Playback opens and closes each slot by its
   own lane, whatever Summing Mode says: lanes that have two slots on at once play both. A lane of a slot without a
-  destination plays nothing. The lanes stay in GNUbase's entry of the project file.
+  destination plays nothing. The lanes stay in GNUbase's entry of the project file. A top-level output bus has the same
+  eight switches for its hardware slots: lanes of its own with the target `directRoute` (`automationLane.add` with
+  `bus`), which the project window shows in the bus's row and `automationLane.targets` lists.
 - **Recording destination switches.** While playback runs, `channel.set` and `parameter.set` write the switch into the
   lanes of every channel it goes on to, while the lane or the track writes. While lanes play, the stored state isn't
   what is heard, so the slots the command names are written whether or not they changed, and without Summing Mode every
   configured slot is written: one click records both halves of a switch. A lane without points first gets the state
-  before the switch at the project's start (with initial values), so the switch plays back where it was made. A click
+  before the switch at the project's start (with initial values), so the switch plays back where it was made. `bus.set`
+  `directRouting` writes an output bus's switches in the same way, while the lane or the bus writes. A click
   holds no control, so a locate or a cycle jump ends the pass and the next click writes again.
 
 ## In the audio graph
@@ -173,7 +176,11 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   and `DirectRouteSwitch` scales it by the slot's curve, which the source strip writes into the send controls, so
   switching needs no graph rebuild and glides over 5 ms. The node of a route to a plugin's side-chain input connects to
   that input, as a route without lanes does. Such a channel is not monitored directly on the device. A
-  channel without these lanes connects only its active destinations, as above.
+  channel without these lanes connects only its active destinations, as above. An output bus with a reading lane gets a
+  node per configured hardware slot, slot 1 included, that its bus strip's switches scale in the same way. Listen,
+  audition and the test signal follow the switches frame by frame, the main meters measure the first slot that is on at
+  a block's end, and tracks that play into the bus aren't monitored directly. A mixdown takes the bus's audio before
+  its hardware slots, so the switches don't change it.
 - **Real time.** The tap is made and sized when the graph compiles; the audio thread only copies and scales samples.
 - **Recording a channel or an output bus** (pp. 472–473). An audio track whose input is another channel or an output bus
   gets that one's node, after its fader and panner, as one more audio input of the track's first node, so the source's
@@ -356,13 +363,15 @@ instrument keeps its program and MIDI controllers.
 
 ## Not yet
 
-Automating destination switches on output busses (p. 493), bulk direct routing of output busses (their destinations
-are hardware ports), live automated send-control readback and control-release punch-out. External
+Bulk direct routing of output busses (their destinations are hardware ports). External
 instruments (#1867; for external effects see `external-hardware.md`) and Control Room (#191) are outside the first
 release and belong to milestone M19.
 
 ## Checks
 
+- `tests/busautomation_tests.cpp` (switch automation of output busses): the targets, lanes switching between two pairs
+  of ports and back after a locate, the set slots without reading, saving and loading, the refused busses and slots, and
+  a switch recorded with `bus.set` in both lanes and played back where it was made.
 - `tests/routing_tests.cpp` (switch automation): the `directRoute` targets, `parameter.set` switching as `channel.set`
   and refusing a slot without a destination, save and load, sample-accurate switching at block sizes 64 and 127 with the
   graph's switch nodes, and write passes from `channel.set` and `parameter.set` for a channel and its `quickLink`

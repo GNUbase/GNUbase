@@ -204,6 +204,12 @@ namespace gnubase::engine
 		bool writeAutomation = false;
 	};
 
+	// Whether the bus has direct routing slots to hardware ports (changeHardwareRouting): a top-level output bus.
+	inline bool hasHardwareRouting(const Bus& bus)
+	{
+		return bus.parent == 0 && bus.direction == BusDirection::Output;
+	}
+
 	inline bool operator==(const CutFilter& a, const CutFilter& b)
 	{
 		return std::tie(a.on, a.frequency, a.slope) == std::tie(b.on, b.frequency, b.slope);

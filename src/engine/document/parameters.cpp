@@ -96,6 +96,13 @@ namespace gnubase::engine
 			ObjectId pluginSlot = 0;        // the slot whose plugin converts the text, or 0 for target.slot
 		};
 
+		// The switch of a direct routing slot (1-8) as a parameter: a new channel's or bus's first one is on.
+		processors::ParameterInfo directRouteInfo(uint8_t number)
+		{
+			return {0, "Direct routing " + std::to_string(number), 0.0, 1.0, number == 1 ? 1.0 : 0.0, "", true, 1,
+				{"Off", "On"}};
+		}
+
 		// A channel that hosts a plugin instrument (#73), whose slot id is the channel's.
 		bool isHostedInstrument(const Channel& channel)
 		{
@@ -237,9 +244,8 @@ namespace gnubase::engine
 							{"Post", "Pre"}}});
 				}
 				for (uint8_t number = 1; number <= g_maxDirectRoutes; ++number)
-					parameters.push_back({{AutomationTargetType::DirectRoute, 0, number, 0, 0},
-						{0, "Direct routing " + std::to_string(number), 0.0, 1.0, number == 1 ? 1.0 : 0.0, "", true, 1,
-							{"Off", "On"}}});
+					parameters.push_back(
+						{{AutomationTargetType::DirectRoute, 0, number, 0, 0}, directRouteInfo(number)});
 			}
 			// The MIDI effects in its MIDI insert and send slots.
 			for (uint8_t number = 0; number < 2 * midi::g_effectSlots; ++number)
@@ -853,27 +859,33 @@ namespace gnubase::engine
 		// instrument's, and on MIDI and instrument tracks pitch bend, channel pressure, the controllers and each
 		// pitch's poly pressure, each with the lane the track has for it.
 		// What an input or output bus's lanes can automate (#2339): the parameters of its pre, equalizer and strip
-		// sections, each with the lane the bus has for it.
+		// sections and a top-level output bus's direct routing switches, each with the lane the bus has for it.
 		Json listBusAutomationTargets(const Project& project, ObjectId id)
 		{
 			const auto bus = std::find_if(
 				project.busses.begin(), project.busses.end(), [id](const Bus& each) { return each.id == id; });
 			require(bus != project.busses.end(), "no bus " + idText(id));
 			Json targets = Json::array();
-			for (const processors::ParameterInfo& info : stripParameters())
+			const auto add = [&](const AutomationTarget& target, const processors::ParameterInfo& info, double current,
+								 const std::string& group)
 			{
-				const AutomationTarget target{AutomationTargetType::Strip, info.id, 0, 0, 0};
 				ObjectId lane = 0;
 				for (const auto& [laneId, other] : project.automation)
 					if (other.bus == id && other.target == target)
 						lane = laneId;
-				const double current = stripValue(bus->sections, info.id);
 				targets.push_back({{"target", toJson(target)}, {"name", info.name}, {"module", ""},
 					{"minimum", info.minimum}, {"maximum", info.maximum}, {"default", info.defaultValue},
 					{"unit", info.unit}, {"stepped", info.stepped}, {"options", info.options}, {"value", current},
-					{"text", processors::valueToText(info, current)}, {"group", sectionName(info.id)}, {"lane", lane},
+					{"text", processors::valueToText(info, current)}, {"group", group}, {"lane", lane},
 					{"parameterGroup", automationGroup(target)}, {"parameterSet", automationSet(target)}});
-			}
+			};
+			for (const processors::ParameterInfo& info : stripParameters())
+				add({AutomationTargetType::Strip, info.id, 0, 0, 0}, info, stripValue(bus->sections, info.id),
+					sectionName(info.id));
+			if (hasHardwareRouting(*bus))
+				for (uint8_t number = 1; number <= g_maxDirectRoutes; ++number)
+					add({AutomationTargetType::DirectRoute, 0, number, 0, 0}, directRouteInfo(number),
+						(bus->directRouting.actives >> (number - 1)) & 1, "Direct Routing");
 			return {{"targets", std::move(targets)}};
 		}
 
@@ -1815,7 +1827,7 @@ namespace gnubase::engine
 				"or its sides, eight parameters of an insert, 0 for groups without sets. "
 				"Tracks without a channel have none. With bus instead "
 				"of track (an input or output bus, #2339), the parameters of its pre, equalizer and strip "
-				"sections, with the bus's lanes.",
+				"sections and a top-level output bus's direct routing switches, with the bus's lanes.",
 				objectSchema({{"track", idSchema}, {"bus", idSchema}}),
 				objectSchema({{"targets", {{"type", "array"}, {"items", targetItem}}}}, {"targets"}), true},
 			[this](Project& project, CommandContext& context)
