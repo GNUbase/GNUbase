@@ -40,15 +40,15 @@ the plugin didn't process: a plugin may take flushed values over only with its n
 proxy numbers every change of a value and notes the last change the plugin has processed audio with (the rule is at the
 parameter mirror in `src/plugin/remote/proxy.h`). It keeps the values that a state may lack beside the state, as they
 are once the state is saved, so none is older than the state's, and sends them again after a reload; a move between host
-processes sends them to the new instance too. The saved bytes themselves, as a preset or a project gets them, still lack what a VST3 plugin hasn't
-processed yet.
+processes sends them to the new instance too. The saved bytes themselves, as a preset or a project gets them, still lack
+what a VST3 plugin hasn't processed yet.
 
 The proxy remembers the sample rate and block size the slot last asked for, also when that activation crashed or came
 while the plugin was failed, and forgets them when the slot is deactivated. `RemotePlugin::reload` activates the new
 instance for them itself, so a plugin that crashes again or refuses is reported with `plugin.reloadFailed`. If the
 plugin wasn't active before, the proxy then asks the engine for a restart (`Host::requestRestart`): the slot takes over
-the active plugin, or activates it anew if it wants another sample rate by then. A plugin whose slot is switched off is
-reloaded without being activated.
+the active plugin, or activates it anew if it wants another sample rate or other output ports by then. A plugin whose
+slot is switched off is reloaded without being activated.
 
 The state is the same one the plugin manager and the project's slots keep for a plugin; storing it in the project
 file is #72. A plugin host process that is stuck in a plugin can't save a state itself, which is why the engine keeps
@@ -94,12 +94,14 @@ UI's only part in the recovery: it does everything through engine commands and e
   runs several plugins is counted against none of them" and "a hang counts against the plugin that caused it, not the
   others of its host" put two plugins in one processor and check that only the culprit, if any, is counted.
 - `tests/pluginslots_tests.cpp`: a plugin that crashes again or refuses in the reload's activation is reported as not
-  reloaded and leaves no instance behind. At a sample rate it takes, it processes after the reload, and with its slot
-  off it stays off. A plugin with 5000 parameters gets every value back. Values that wait for a late plugin survive its
+  reloaded and leaves no instance behind. At a sample rate it takes, it processes after the reload, the slot goes on with
+  it without another activation, and with its slot off it stays off. Outputs switched on while it has failed play after
+  the reload, and a plugin that failed while its slot processed is no failure any more once it is reloaded with the slot
+  off. A plugin with 5000 parameters gets every value back. Values that wait for a late plugin survive its
   move, and a saved state with a reload. Values that a plugin's state lacks, because they were flushed or came with the
   plugin's stop, survive a move and a reload. A block's newer value stays when it overtakes a flush or the saving of a
-  state, and a flushed one when a rescan read the older one. A move whose new instance is too slow fails after one
-  deadline.
+  state, and a flushed one when a rescan read the older one. A move whose new instance holds its state load until the
+  test lets it go fails after one job deadline, before a second one is over.
 - `tests/pluginrecovery_ui_tests.cpp`: the project window shows the notice for a failed plugin, Reload sends
   `pluginhost.reload`, the plugin recovers in a new host process and the notice closes, with the engine still running.
   "a failed reload's error stays in the plugin notice" makes the reload fail and checks that the error shows in the

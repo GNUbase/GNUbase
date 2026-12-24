@@ -26,9 +26,10 @@ when the device stops, when another plugin is to leave, and when the slots close
 A preset or state loads into a plugin that stays in the graph. What the audio thread reads of the parameters (ids, set
 values that wait, open gestures) is therefore a `PluginSlot::ParameterTable`, whose parameter list never changes. Another
 list is another table: the main thread publishes it, and the audio thread takes it over at the start of a block, moves
-the open gestures by parameter id and stores the serial number of the table it holds. The main thread frees only older
-tables, so the audio thread takes no lock and never sees a freed one. A hosted plugin's proxy takes over another
-parameter list only while the plugin is inactive, so during playback only plugins in the engine's process change it.
+the open gestures by parameter id, ends those whose parameter the new list lacks (all of them if the plugin is inactive)
+and stores the serial number of the table it holds. The main thread frees only older tables, so the audio thread takes
+no lock and never sees a freed one. A hosted plugin's proxy takes over another parameter list only while the plugin is
+inactive, so during playback only plugins in the engine's process change it.
 
 ## Pre- and post-fader slots (#113)
 
