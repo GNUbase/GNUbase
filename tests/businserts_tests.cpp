@@ -610,14 +610,16 @@ TEST_CASE("a plugin on an output bus takes side-chain sources", "[integration]")
 		{ return gnubase::testformat::createTestPlugin(plugin, host); });
 	Client client(engine);
 	const ObjectId main = bus(client, "output");
-	const ObjectId source = addTrack(client, {{"type", "audio"}});
+	// Nothing hears this one, so an export leaves it out, and the source is at another place in what is rendered.
+	run(client, "channel.set", {{"channel", addTrack(client, {{"type", "audio"}})}, {"output", 0}});
+	const Json sourceTrack = run(client, "track.add", {{"type", "audio"}});
+	const ObjectId source = sourceTrack.at("channel").at("id").get<ObjectId>();
+	addTrack(client, {{"type", "audio"}}); // a silent one in the main mix
 	run(client, "channel.set", {{"channel", source}, {"monitor", true}, {"output", 0}});
 	const ObjectId gain = insert(client, main, "builtin:gainPan");
 	const Json sources = Json::array({{{"input", 0}, {"channel", source}, {"level", -6.0}, {"preFader", false}}});
 	run(client, "plugin.set", {{"slot", gain}, {"sideChain", sources}});
 	// The test side-chain plugin adds its side-chain input to its main one.
-	Json project = run(client, "project.get");
-	project.at("slots").at(0)["plugin"] = "test:sidechain";
 	const gnubase::test::TempDir dir;
 	const std::string file = (dir.path() / "sidechain.dawproject").u8string();
 	run(client, "project.save", {{"path", file}});
@@ -632,6 +634,30 @@ TEST_CASE("a plugin on an output bus takes side-chain sources", "[integration]")
 			{"input", {{"processor", "sine"}, {"parameters", {{"Level", 0.5}}}}}});
 	waitForPlugin(client, gain);
 	CHECK_THAT(peakDb(client), WithinAbs(-12.0, 0.1));
+
+	// An export has the source's events in the plugin's side-chain too.
+	constexpr int64_t frames = 9600;
+	const std::filesystem::path wav = dir.path() / "source.wav";
+	gnubase::test::writeWav(wav, {std::vector<float>(static_cast<size_t>(frames), 0.25f), 1, 48000});
+	const Json media = run(client, "media.add", {{"path", wav.u8string()}}).at("media").at("id");
+	const Json clip = run(client, "clip.add", {{"media", media}}).at("clip").at("id");
+	run(client, "audioEvent.add",
+		{{"track", sourceTrack.at("track").at("id")}, {"clip", clip}, {"position", 0}, {"offset", 0},
+			{"length", frames}});
+	const Json job = gnubase::test::waitForJob(client,
+		run(client, "mixdown.export",
+			{{"folder", dir.path().u8string()}, {"name", "mix"}, {"start", 0}, {"end", frames},
+				{"sampleFormat", "float32"}})
+			.at("job")
+			.at("id")
+			.get<uint64_t>());
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	const gnubase::test::Audio exported = gnubase::test::readWav(
+		std::filesystem::u8path(job.at("result").at("files").at(0).at("path").get<std::string>()));
+	REQUIRE(exported.samples.size() == static_cast<size_t>(2 * frames));
+	CHECK_THAT(exported.samples[exported.samples.size() / 2], WithinAbs(0.25 * std::pow(10.0, -6.0 / 20.0), 0.001));
+
 	// A track that records the bus would get its own audio back.
 	const ObjectId recording = addTrack(client, {{"type", "audio"}});
 	run(client, "channel.set", {{"channel", recording}, {"input", main}, {"output", 0}});
@@ -639,7 +665,7 @@ TEST_CASE("a plugin on an output bus takes side-chain sources", "[integration]")
 				   {{"slot", gain}, {"sideChain", Json::array({{{"input", 0}, {"channel", recording}}})}}),
 		ContainsSubstring("loop"));
 	// The source goes with its track.
-	run(client, "track.remove", {{"track", run(client, "project.get").at("tracks").at(0).at("id")}});
+	run(client, "track.remove", {{"track", sourceTrack.at("track").at("id")}});
 	CHECK(!run(client, "plugin.get", {{"slot", gain}}).at("slot").contains("sideChain"));
 }
 #endif

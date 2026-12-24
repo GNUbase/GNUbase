@@ -1028,9 +1028,21 @@ namespace gnubase::engine::graph
 
 	std::shared_ptr<const CompiledGraph::DelayState> CompiledGraph::findDelay(const DelayKey& key) const
 	{
+		// What plays into a channel or an output bus reaches its source node once it has plugin slots, so for the
+		// receiving node both kinds are one: the first insert added and the last one removed keep the lines (#2911).
+		// The input tells an object's two nodes apart, as none sends to both.
+		const auto receiver = [](NodeIdentity identity)
+		{
+			if (identity.kind == NodeKind::ChannelSource)
+				identity.kind = NodeKind::Channel;
+			else if (identity.kind == NodeKind::BusSource)
+				identity.kind = NodeKind::OutputBus;
+			return identity;
+		};
+		const NodeIdentity target = receiver(key.target);
 		for (size_t i = 0; i < m_nodes.size(); ++i)
 		{
-			if (!(m_identities[i] == key.target))
+			if (!(receiver(m_identities[i]) == target))
 				continue;
 			const Node& node = m_nodes[i];
 			if (key.sideChain < 0)

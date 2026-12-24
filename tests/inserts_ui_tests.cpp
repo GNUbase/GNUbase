@@ -93,6 +93,15 @@ namespace
 		app.ui().key(window, "Enter");
 		app.shell().step(std::chrono::milliseconds(0));
 	}
+
+	uint64_t busId(test::UiApp& app, const std::string& direction)
+	{
+		const Json project = app.call("project.get");
+		for (const Json& bus : project.at("busses"))
+			if (bus.at("direction") == direction)
+				return bus.at("id").get<uint64_t>();
+		return 0;
+	}
 }
 
 TEST_CASE("the mixer's insert rack selects, bypasses and removes effects in a channel's slots", "[ui]")
@@ -973,19 +982,20 @@ TEST_CASE("the insert rack's program, A/B apply, copy and paste setting controls
 	REQUIRE(app.waitUntil([&] { return element(app, window, loads).at("attributes").contains("disabled"); }));
 }
 
-TEST_CASE("the Inserts header of a mixer strip and of the channel settings window saves, loads and deletes FX chain "
-		  "presets",
+TEST_CASE("the Inserts header of a channel's and a bus's mixer strip and of the channel settings window saves, loads "
+		  "and deletes FX chain presets",
 	"[ui]")
 {
-	const bool settings = GENERATE(false, true);
-	CAPTURE(settings);
+	const std::string on = GENERATE("channel strip", "bus strip", "channel settings");
+	CAPTURE(on);
 	test::UiApp app({1280, 800});
 	app.appUi().showProject();
 	const Added guitar = addTrack(app, "audio", "Guitar");
 	const Added bass = addTrack(app, "audio", "Bass");
-	app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "builtin:gainPan"}});
+	const uint64_t owner = on == "bus strip" ? busId(app, "output") : guitar.channel;
+	app.call("plugin.insert", {{"channel", owner}, {"plugin", "builtin:gainPan"}});
 	Window window;
-	if (settings)
+	if (on == "channel settings")
 	{
 		REQUIRE(app.appUi().openChannelSettings(guitar.track) != nullptr);
 		window = app.appUi().channelSettingsWindow();
@@ -999,7 +1009,7 @@ TEST_CASE("the Inserts header of a mixer strip and of the channel settings windo
 		click(app, window, "#mixer-layout-pane [setup-section=inserts]");
 		app.ui().key(window, "Escape");
 	}
-	const std::string section = strip(guitar.channel) + " [section=inserts]";
+	const std::string section = strip(owner) + " [section=inserts]";
 	const std::string menu = "#mixer-chain-menu";
 	const auto presets = [&] { return app.call("channel.fxChainPresets").at("presets"); };
 	const auto openMenu = [&]
@@ -1030,13 +1040,13 @@ TEST_CASE("the Inserts header of a mixer strip and of the channel settings windo
 	CHECK(presets().at(0).at("plugins") == Json::array({"builtin:gainPan"}));
 
 	// Onto the strip whose header it is, not onto another.
-	const Json before = slotsOf(app, guitar.channel);
+	const Json before = slotsOf(app, owner);
 	openMenu();
 	choose(".insert-chain-loads", ".insert-chain-load");
 	REQUIRE(app.waitUntil(
 		[&]
 		{
-			const Json now = slotsOf(app, guitar.channel);
+			const Json now = slotsOf(app, owner);
 			return now.size() == 1 && now.at(0).at("id") != before.at(0).at("id");
 		}));
 	CHECK(slotsOf(app, bass.channel).empty());
@@ -1094,15 +1104,6 @@ TEST_CASE("the insert rack in the mixer and channel settings window has no untra
 
 namespace
 {
-	uint64_t busId(test::UiApp& app, const std::string& direction)
-	{
-		const Json project = app.call("project.get");
-		for (const Json& bus : project.at("busses"))
-			if (bus.at("direction") == direction)
-				return bus.at("id").get<uint64_t>();
-		return 0;
-	}
-
 	uint64_t insertEffect(test::UiApp& app, uint64_t channel, const char* plugin)
 	{
 		return app.call("plugin.insert", {{"channel", channel}, {"plugin", plugin}})

@@ -74,7 +74,8 @@ How recorded input lines up with what played, and how input is heard while it is
   output is bit-identical for any number of processing threads. A graph built to replace a playing one takes over the
   delay lines of the input paths whose compensation stayed the same, matched by node and input and, for sends, by the
   send's number, so a routing change, a plugin inserted or removed, or a reported latency change does not make those
-  paths drop out (#2510). What to take over is chosen on the audio thread at the swap: the new graph reads the state of
+  paths drop out (#2510). A channel or output bus counts as the same receiving node with and without inserts, although
+  its first insert gives it a source node (#2911). What to take over is chosen on the audio thread at the swap: the new graph reads the state of
   the graph that actually played, following any graphs compiled in between that never processed a block, and continues
   its hold, crossfade and read position. A line whose compensation changed is shifted to the new length; a shorter line
   is also crossfaded out of the old one over at most a block, and a longer one keeps playing the old delayed signal for
