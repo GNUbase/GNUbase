@@ -99,8 +99,10 @@ namespace gnubase::engine
 				for (const auto& event : parameters.at("events"))
 					selected.insert(event.get<ObjectId>());
 			std::vector<EventRender> events;
+			// Everything plays with its track's delay (#2930), and from the project's start on.
 			const auto add = [&](ObjectId id, time::Samples start, time::Samples end)
 			{
+				start = std::max<time::Samples>(start, 0);
 				if (!selected.empty() && selected.count(id) == 0)
 					return;
 				if (parameters.contains("start"))
@@ -111,11 +113,11 @@ namespace gnubase::engine
 				if (end > start)
 					events.push_back({start, end, {id}});
 			};
-			std::set<ObjectId> inputs{track.id};
+			std::map<ObjectId, time::Samples> inputs; // the tracks whose parts play here, with their delays
 			for (const auto& channel : snapshot.channels)
 			{
-				if (feedsInstrument(snapshot, channel, track.channel))
-					inputs.insert(channel.track);
+				if (channel.track == track.id || feedsInstrument(snapshot, channel, track.channel))
+					inputs[channel.track] = channel.delay;
 				if (channel.track != track.id)
 					continue;
 				for (const auto& event : channel.audioEvents)
@@ -131,12 +133,12 @@ namespace gnubase::engine
 			const auto parts = [&](const auto& collection)
 			{
 				for (const auto& [id, part] : collection)
-					if (inputs.count(part.track) != 0)
+					if (const auto input = inputs.find(part.track); input != inputs.end())
 					{
 						auto end = part.position;
 						end.value += part.length;
-						add(id, time::toSamples(part.position, project.tempo, project.sampleRate),
-							time::toSamples(end, project.tempo, project.sampleRate));
+						add(id, time::toSamples(part.position, project.tempo, project.sampleRate) + input->second,
+							time::toSamples(end, project.tempo, project.sampleRate) + input->second);
 					}
 			};
 			parts(project.audioParts);
@@ -201,6 +203,9 @@ namespace gnubase::engine
 			Span span;
 			const auto add = [&span](time::Samples start, time::Samples end)
 			{
+				if (end <= 0)
+					return; // a track delay moved it before the project's start, where it doesn't play
+				start = std::max<time::Samples>(start, 0);
 				span.start = std::min(span.start.value_or(start), start);
 				span.end = std::max(span.end, end);
 			};
@@ -603,14 +608,20 @@ namespace gnubase::engine
 			input["clips"].push_back(toJson(project, clip));
 			input["media"].push_back(toJson(project.media.at(clip.media)));
 		}
+		std::map<ObjectId, time::Samples> delays; // by track
+		for (const auto& channel : snapshot->channels)
+			delays[channel.track] = channel.delay;
 		for (const auto& [id, part] : project.midiParts)
 			if (ranges.count(part.track) != 0)
 			{
+				const time::Samples delay = delays[part.track];
 				const auto start =
-					time::rebase(part.position, time::TimeBase::Linear, project.tempo, project.sampleRate).value;
+					time::rebase(part.position, time::TimeBase::Linear, project.tempo, project.sampleRate).value +
+					delay;
 				auto finish = part.position;
 				finish.value += part.length;
-				const auto end = time::rebase(finish, time::TimeBase::Linear, project.tempo, project.sampleRate).value;
+				const auto end =
+					time::rebase(finish, time::TimeBase::Linear, project.tempo, project.sampleRate).value + delay;
 				for (const size_t i : ranges.at(part.track))
 					if (start < render.ends[i] && end > render.starts[i])
 					{

@@ -88,6 +88,9 @@ sample a 24-bit file doesn't hold as silence, or at the range's end.
   track null-tests against the live render, sample-aligned, also with plugin latency (#71): the test renders a project
   with a frozen audio track and an instrument track, each with an insert and strip settings, and compares it with the
   live render, before freezing and after unfreezing.
+- **The track's delay** (#2930, [playback.md](playback.md)) is in the files: freeze and render in place render the
+  events where it plays them. A frozen track then plays its file without the delay and refuses another one
+  (`channel.set`), and the tracks that render in place adds have none.
 - **A frozen track neither monitors nor records** (p. 220: its controls are locked): its input would play past the
   freeze file, and its takes wouldn't play. Nor do the MIDI tracks that play a frozen instrument track or rack return,
   whose notes the freeze file plays (`lockedByFreeze` in `renderinplace.h`). The track list and the inspector disable

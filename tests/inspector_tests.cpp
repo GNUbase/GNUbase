@@ -1338,6 +1338,46 @@ TEST_CASE("the default theme's info line shows the selected event's color before
 	REQUIRE(shows(""));
 }
 
+TEST_CASE("the inspector's Delay field changes the delay of audio, MIDI and instrument tracks", "[ui]")
+{
+	Window window(1024);
+	const std::string field = ".inspector valuefield[control=delay]";
+	const std::string row = ".inspector [row=delay]";
+	const uint64_t group = window.addTrack({{"type", "group"}, {"name", "Group"}});
+	for (const std::string type : {"audio", "midi", "instrument"})
+	{
+		INFO(type);
+		const uint64_t track = window.addTrack({{"type", type}, {"name", type}});
+		REQUIRE(window.app.waitUntil(
+			[&]
+			{
+				return !window.display.project().at("tracks").empty() &&
+					window.display.project().at("tracks").back().at("id") == track;
+			}));
+		window.list.select({track});
+		REQUIRE(window.shows(".inspector textdisplay.inspector-name", type));
+		CHECK(!hasClass(window.app, row, "unavailable"));
+		REQUIRE(window.shows(field, "0"));
+		const int64_t before = window.historyPosition();
+		window.type(field, "-12.5");
+		REQUIRE(window.app.waitUntil([&] { return window.channel(track).at("delay") == -12.5; }));
+		CHECK(window.shows(field, "-12.5"));
+		CHECK(window.historyPosition() == before + 1);
+		CHECK(window.call("history.get").at("steps").back().at("action") == "Change Delay");
+		// Beyond the range: its end.
+		window.type(field, "3000");
+		REQUIRE(window.app.waitUntil([&] { return window.channel(track).at("delay") == 2000.0; }));
+		// Another client's change, and undo.
+		window.call("channel.set", {{"channel", window.channel(track).at("id")}, {"delay", 7.25}});
+		CHECK(window.shows(field, "7.25"));
+		window.call("history.undo");
+		CHECK(window.shows(field, "2000"));
+	}
+	window.list.select({group});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Group"));
+	CHECK(window.app.waitUntil([&] { return hasClass(window.app, row, "unavailable"); }));
+}
+
 TEST_CASE("the inspector shows the selected track, and its controls change the track's channel", "[ui]")
 {
 	Window window;
@@ -4833,6 +4873,10 @@ TEST_CASE("the inspector's Freeze Channel button freezes and unfreezes the shown
 	REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, freeze, "checked"); }));
 	// The freeze locks the shown track's monitor and record enable buttons.
 	REQUIRE(window.app.waitUntil([&] { return disabled("record") && disabled("monitor"); }));
+	// And its delay, which the freeze file has in it.
+	const auto delayLocked = [&window]
+	{ return element(window.app, ".inspector valuefield[control=delay]").at("attributes").contains("disabled"); };
+	CHECK(delayLocked());
 	// And those of the MIDI track that plays into it.
 	window.list.select({midi});
 	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
@@ -4843,6 +4887,7 @@ TEST_CASE("the inspector's Freeze Channel button freezes and unfreezes the shown
 	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Other"));
 	CHECK(!disabled("record"));
 	CHECK(!disabled("monitor"));
+	CHECK(!delayLocked());
 	window.list.select({synth});
 	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Synth"));
 

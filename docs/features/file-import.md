@@ -206,15 +206,16 @@ the next import.
   (`midi.exportInspectorVolumePan`), Export Automation (`midi.exportAutomation`), Export Inserts (`midi.exportInserts`),
   Export Sends (`midi.exportSends`), Export Markers (`midi.exportMarkers`), Export as Type 0 (`midi.exportType0`, off
   by default), Export Resolution (`midi.exportResolution`, 24 to 960 ppq, 480 by default) and Export Locator Range
-  (`midi.exportLocatorRange`, off by default). The first six are on by default. Export includes Delay waits for tracks
-  to have a MIDI delay setting.
+  (`midi.exportLocatorRange`, off by default). The first six are on by default. Export includes Delay
+  is still missing.
 
 ## Not yet
 
 Of the MIDI file import options: Convert RPN/NRPN to Single Events, which needs RPN and NRPN events of their own (the
 project holds them as the control changes they are made of, #177), Import Karaoke Lyrics as Text, which needs lyric and
 text events (#719), and the Destination that loads a multi-timbral instrument per channel, which needs plugin
-instruments. Export includes Delay waits for tracks' MIDI delay settings. Import of audio from video and REX files;
+instruments. Export includes Delay, which would write the tracks' delays (`channel.set` `delay`) into
+the file. Import of audio from video and REX files;
 audio CDs have their engine side only ([audio-cd-import.md](audio-cd-import.md)).
 
 ## Checks

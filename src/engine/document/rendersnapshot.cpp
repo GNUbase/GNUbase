@@ -77,8 +77,8 @@ namespace gnubase::engine
 			return static_cast<uint8_t>(trackChannel.value_or(note.channel));
 		}
 
-		// A slot's Attack Compensation or Separation (p. 1271), in samples.
-		time::Samples milliseconds(const Project& project, int value)
+		// A slot's Attack Compensation or Separation (p. 1271), or a track's delay (p. 171), in samples.
+		time::Samples milliseconds(const Project& project, double value)
 		{
 			return std::llround(value * project.sampleRate / 1000.0);
 		}
@@ -562,6 +562,87 @@ namespace gnubase::engine
 					controller.curve == ControllerCurve::Ramp && canCurve(controller.type), controller.bend});
 			}
 			expandRamps(channel.controllers, firstController, channel.notes, firstNote);
+		}
+
+		// How many notes, controllers, expression points and parts a channel has so far.
+		struct MidiCounts
+		{
+			size_t notes = 0;
+			size_t preNotes = 0;
+			size_t controllers = 0;
+			size_t preControllers = 0;
+			size_t expressions = 0;
+			size_t preExpressions = 0;
+			size_t parts = 0;
+		};
+
+		MidiCounts midiCounts(const RenderChannel& channel)
+		{
+			return {channel.notes.size(), channel.preNotes.size(), channel.controllers.size(),
+				channel.preControllers.size(), channel.expressions.size(), channel.preExpressions.size(),
+				channel.midiParts.size()};
+		}
+
+		// Track delay (#2930): plays what a channel got after from later by delay, or earlier if it is negative.
+		// Automation stays where it is, and so does what is played live.
+		void delayMidi(RenderChannel& channel, time::Samples delay, const MidiCounts& from = {})
+		{
+			const auto move = [delay](auto& events, size_t first, auto... positions)
+			{
+				for (size_t i = first; i < events.size(); ++i)
+					((events[i].*positions += delay), ...);
+			};
+			move(channel.notes, from.notes, &RenderNote::start, &RenderNote::end);
+			move(channel.preNotes, from.preNotes, &RenderNote::start, &RenderNote::end);
+			move(channel.controllers, from.controllers, &RenderController::position);
+			move(channel.preControllers, from.preControllers, &RenderController::position);
+			move(channel.expressions, from.expressions, &RenderExpression::position);
+			move(channel.preExpressions, from.preExpressions, &RenderExpression::position);
+			move(channel.midiParts, from.parts, &RenderPart::start, &RenderPart::end);
+		}
+
+		// Nothing plays before the project's start: MIDI that a delay moved there plays at the start, the notes with
+		// their length, as a note that its sound slot's Attack Compensation moves does. They keep their order in time.
+		// Of the controllers there only the last of each kind goes out, as at a jump, so that those of up to two
+		// seconds don't fill a block's event buffer.
+		void startAtZero(RenderChannel& channel)
+		{
+			for (std::vector<RenderNote>* notes : {&channel.notes, &channel.preNotes})
+			{
+				std::stable_sort(notes->begin(), notes->end(),
+					[](const RenderNote& a, const RenderNote& b) { return a.start < b.start; });
+				for (RenderNote& note : *notes)
+					if (note.start < 0)
+					{
+						note.end -= note.start;
+						note.start = 0;
+					}
+			}
+			for (std::vector<RenderExpression>* expressions : {&channel.expressions, &channel.preExpressions})
+			{
+				std::stable_sort(expressions->begin(), expressions->end(),
+					[](const RenderExpression& a, const RenderExpression& b) { return a.position < b.position; });
+				for (RenderExpression& point : *expressions)
+					point.position = std::max<time::Samples>(point.position, 0);
+			}
+			for (std::vector<RenderController>* controllers : {&channel.controllers, &channel.preControllers})
+			{
+				std::stable_sort(controllers->begin(), controllers->end(),
+					[](const RenderController& a, const RenderController& b) { return a.position < b.position; });
+				std::set<std::tuple<ControllerType, uint16_t, uint8_t, uint32_t>> sent;
+				std::vector<RenderController> kept; // from the last to the first
+				for (auto each = controllers->rbegin(); each != controllers->rend(); ++each)
+					if (each->position >= 0 || !each->data.empty() ||
+						sent.insert({each->type, each->number, each->channel, each->output}).second)
+					{
+						each->position = std::max<time::Samples>(each->position, 0);
+						kept.push_back(std::move(*each));
+					}
+				std::reverse(kept.begin(), kept.end());
+				*controllers = std::move(kept);
+			}
+			for (RenderPart& part : channel.midiParts)
+				part = {std::max<time::Samples>(part.start, 0), std::max<time::Samples>(part.end, 0)};
 		}
 
 		// MPE's initial values: a note on a MIDI channel gets the initial value of each of tuning, pressure and
@@ -1573,6 +1654,16 @@ namespace gnubase::engine
 		return midi::applyVelocityChain(roll.velocity, v, playedVelocity);
 	}
 
+	void moveAudio(std::vector<RenderAudioEvent>& events, time::Samples by)
+	{
+		for (RenderAudioEvent& event : events)
+		{
+			event.start += by;
+			if (event.partEnd != std::numeric_limits<time::Samples>::max())
+				event.partEnd += by;
+		}
+	}
+
 	std::unique_ptr<const RenderSnapshot> compile(const Project& project, uint64_t revision,
 		const RenderSnapshot* previous, uint64_t opened, const std::set<ObjectId>& unsilenced)
 	{
@@ -1765,6 +1856,7 @@ namespace gnubase::engine
 			render.monitor = channel.monitor;
 			render.recordEnable = channel.recordEnable;
 			render.latencyCompensation = channel.latencyCompensation;
+			render.delay = track.frozen ? 0 : milliseconds(project, channel.delay);
 			if (render.recordEnable && track.writeAutomation &&
 				(track.type == TrackType::Midi || track.type == TrackType::Instrument) &&
 				project.automationSettings.suspendWrite.count("others") == 0)
@@ -2084,6 +2176,7 @@ namespace gnubase::engine
 		const auto follower = [&](ObjectId track) -> const ChordFollower&
 		{ return followers.try_emplace(track, project, track).first->second; };
 		std::map<ObjectId, std::vector<SlotNote>> slotNotes; // by track
+		std::set<ObjectId> delayed;                          // the channels with events that a track delay moved
 		for (const auto& [id, part] : project.midiParts)
 		{
 			RenderChannel& channel = snapshot->channels[static_cast<size_t>(trackChannel.at(part.track))];
@@ -2106,9 +2199,19 @@ namespace gnubase::engine
 					if (layered.source == part.track)
 						for (const InstrumentLayer& layer : layered.layers)
 							if (plays(layer.track))
-								compilePart(project, id, compiled, follower(part.track),
-									snapshot->channels[static_cast<size_t>(trackChannel.at(layer.track))], nullptr,
-									&layer, &channel.modifiers);
+							{
+								RenderChannel& to =
+									snapshot->channels[static_cast<size_t>(trackChannel.at(layer.track))];
+								const MidiCounts before = midiCounts(to);
+								compilePart(project, id, compiled, follower(part.track), to, nullptr, &layer,
+									&channel.modifiers);
+								// With the source's delay, and below with the layer's own.
+								if (channel.delay != 0)
+								{
+									delayMidi(to, channel.delay, before);
+									delayed.insert(to.id);
+								}
+							}
 			// A soloed-out or disabled MIDI track's notes would still reach its instrument. A muted one's play into its
 			// strip, whose mute drops them and keeps the latest controller values for unmuting (ChannelStrip).
 			if (channel.quiet && channel.type == TrackType::Midi)
@@ -2250,6 +2353,14 @@ namespace gnubase::engine
 		renderChordTrack(project, *snapshot);
 		for (RenderChannel& channel : snapshot->channels)
 		{
+			if (channel.delay != 0)
+			{
+				delayMidi(channel, channel.delay);
+				moveAudio(channel.audioEvents, channel.delay);
+				delayed.insert(channel.id);
+			}
+			if (delayed.count(channel.id) != 0)
+				startAtZero(channel);
 			std::stable_sort(channel.audioEvents.begin(), channel.audioEvents.end(),
 				[](const RenderAudioEvent& a, const RenderAudioEvent& b) { return a.start < b.start; });
 			// At one sample key switches come first (#175): at the project's start one can't come a sample before.

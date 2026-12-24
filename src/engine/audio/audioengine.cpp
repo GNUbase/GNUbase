@@ -1180,7 +1180,17 @@ namespace gnubase::engine
 			if (source >= 0)
 				desc.nodes[static_cast<size_t>(source)].processor =
 					std::make_shared<TrackPlayer>(playlist, channel.id, m_playback);
+			// Auditioning and scrubbing play the events where they are, without the track's delay (#2930).
 			m_auditionTracks[channel.track] = {channel.id, playlist};
+			if (channel.delay != 0)
+			{
+				RenderChannel placed;
+				placed.autoFades = channel.autoFades;
+				placed.audioEvents = channel.audioEvents;
+				moveAudio(placed.audioEvents, -channel.delay);
+				m_auditionTracks[channel.track].playlist =
+					std::make_shared<const Playlist>(makePlaylist(snapshot, placed, m_treatMutedAudioLikeDeleted));
+			}
 			tracks.push_back({channel.id, std::move(playlist)});
 		}
 		m_playback.setTracks(std::move(tracks), std::move(paths), snapshot.sampleRate, std::move(warps));

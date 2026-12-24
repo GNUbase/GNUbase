@@ -404,6 +404,9 @@ namespace gnubase::engine
 		bool monitor = false; // the monitor and record enable buttons
 		bool recordEnable = false;
 		bool latencyCompensation = false;
+		// The track's delay (Channel::delay) in samples, which the positions of audioEvents, notes, controllers,
+		// expressions and midiParts have in them; 0 on a frozen track, whose freeze file has it.
+		time::Samples delay = 0;
 		// MIDI and instrument channels that record while they write automation: the controllers whose input goes to
 		// an automation track instead of the MIDI part (CC Automation Setup, reference manual p. 1184).
 		std::bitset<128> controllersToAutomation;
@@ -564,6 +567,9 @@ namespace gnubase::engine
 		std::shared_ptr<const ArrangerPlan> arranger = std::make_shared<const ArrangerPlan>();
 		ChordPadKeys chordPadKeys;
 	};
+
+	// Moves audio events later by so many samples, or earlier if it is negative.
+	void moveAudio(std::vector<RenderAudioEvent>& events, time::Samples by);
 
 	// previous is the snapshot published before: its arranger plan stays if the new one plays the same, since the
 	// transport finds its place again in every new plan. opened identifies the project (RenderSnapshot::opened). The

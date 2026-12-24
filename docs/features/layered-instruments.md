@@ -37,7 +37,7 @@ on every channel, so that a pedal that went down while its channel passed is let
 | `layered.moveLayer` | Reorders the layers; they sum in that order, and the layer's track moves in the folder to match (so does `layered.addLayer` with `index`), so that the track list and the mixer show the same order |
 | `layered.replaceLayer` | Changes the layer's instrument (`channel.set` `instrument`), keeping its filter, level, pan and place |
 | `layered.setLayer` | Changes the filter |
-| `layered.split` | Back to separate instrument tracks: each layer's track gets copies of the source's parts (a pattern event's as a plain part with the notes of its pattern) with the notes and controllers its filter lets through as the source plays them, the notes transposed; the source goes, the folder stays |
+| `layered.split` | Back to separate instrument tracks: each layer's track gets copies of the source's parts (a pattern event's as a plain part with the notes of its pattern) with the notes and controllers its filter lets through as the source plays them, the notes transposed, and the source's delay ([playback.md](playback.md)) added to its own; the source goes, the folder stays |
 
 Each is one undo step and emits `layered.changed` with the whole list (also on undo and redo, and when `track.remove`
 takes a layer away; removing the source or the folder takes the layered instrument away). `project.get` has the list as
