@@ -160,12 +160,14 @@ namespace gnubase::ui
 				element.SetInnerRML(rml);
 		}
 
-		// The dB text under a fader: what the fader shows, which is the drag's during a drag.
+		// The dB text under a fader: what the fader shows, which is the drag's during a drag. A double click types it.
 		void showVolume(const Rml::Element& fader)
 		{
 			Rml::Element* strip = fader.Closest(".mixer-fader");
 			if (Rml::Element* text = strip != nullptr ? strip->QuerySelector(".mixer-volume") : nullptr)
-				setText(*text, decibels(widgets::number(fader, "value", 0.0F)));
+				if (const std::string volume = decibels(widgets::number(fader, "value", 0.0F));
+					attribute(*text, "value") != volume)
+					text->SetAttribute("value", volume);
 		}
 
 		void setEnabled(Rml::Element& element, bool enabled)
@@ -349,17 +351,20 @@ namespace gnubase::ui
 			const std::string& insertsControls)
 		{
 			const auto number = [](double value) { return widgets::format(static_cast<float>(value)); };
-			const auto knob = [&number](const std::string& param, const char* title, channelstrip::Range range)
+			// The unit is the knob's, as its tooltip shows the value.
+			const auto knob = [&number](const std::string& param, const char* title, channelstrip::Range range,
+								  const char* unit, int decimals = 1)
 			{
-				return R"(<knob param=")" + param + R"(" title=")" + title + R"(" min=")" + number(range.minimum) +
-					R"(" max=")" + number(range.maximum) + R"(" default=")" + number(range.fallback) + R"(" step=")" +
+				return R"(<knob param=")" + param + R"(" title=")" + title + R"(" unit=")" + unit + R"(" decimals=")" +
+					std::to_string(decimals) + R"(" min=")" + number(range.minimum) + R"(" max=")" +
+					number(range.maximum) + R"(" default=")" + number(range.fallback) + R"(" step=")" +
 					number((range.maximum - range.minimum) / 200.0) + R"("/>)";
 			};
 			// A send level, on the volume faders' scale; updateStrip sets the maximum and the default.
 			const auto level = [](const std::string& param, const char* title)
 			{
 				return R"(<knob param=")" + param + R"(" title=")" + title +
-					R"(" scale="volume" min="-144" max="6" default="0" step="0.5"/>)";
+					R"(" scale="volume" unit="dB" decimals="1" min="-144" max="6" default="0" step="0.5"/>)";
 			};
 			const auto toggle = [](const std::string& param, const char* title, const std::string& label)
 			{
@@ -389,9 +394,9 @@ namespace gnubase::ui
 			{
 				const std::string path = "eq.bands." + std::to_string(band) + ".";
 				eq += row(toggle(path + "on", "EQ Band on/off", std::to_string(band)) +
-					knob(path + "gain", "Gain", channelstrip::g_eqGain) +
+					knob(path + "gain", "Gain", channelstrip::g_eqGain, "dB") +
 					frequency(path + "frequency", "Frequency", channelstrip::eqFrequency(band)) +
-					knob(path + "q", "Q-Factor", channelstrip::eqQ(band)) +
+					knob(path + "q", "Q-Factor", channelstrip::eqQ(band), "", 2) +
 					(band == 1 || band == 4 ? choice(path + "type", "EQ Type") : std::string()));
 			}
 			std::string sends = row(R"(<button control="sendPanning" title="Send Panning">Panning</button>)"
@@ -411,12 +416,12 @@ namespace gnubase::ui
 				sends += R"(<div class="mixer-row hidden" send-pan=")" + std::to_string(send) + R"(">)";
 				sends += toggle(path + "linkPan", "Link Send Panner to Channel Panner", "Link");
 				sends += choice(path + "panner", "Send Panner");
-				sends += knob(path + "pan", "Send Pan", {-1.0, 1.0, 0.0});
-				sends += knob(path + "panLeft", "Send Left Pan", {-1.0, 1.0, -1.0});
-				sends += knob(path + "panRight", "Send Right Pan", {-1.0, 1.0, 1.0}) + "</div>";
+				sends += knob(path + "pan", "Send Pan", {-1.0, 1.0, 0.0}, "pan");
+				sends += knob(path + "panLeft", "Send Left Pan", {-1.0, 1.0, -1.0}, "pan");
+				sends += knob(path + "panRight", "Send Right Pan", {-1.0, 1.0, 1.0}, "pan") + "</div>";
 			}
 			std::string rml = section("pre", "Pre",
-				knob("pre.gain", "Pre-Gain", channelstrip::g_preGain) + toggle("pre.phase", "Phase", "Ø") +
+				knob("pre.gain", "Pre-Gain", channelstrip::g_preGain, "dB") + toggle("pre.phase", "Phase", "Ø") +
 					row(toggle("pre.lowCut.on", "Low-Cut Filter", "LC") + choice("pre.lowCut.slope", "Low-Cut Slope") +
 						frequency("pre.lowCut.frequency", "Low-Cut Frequency", channelstrip::g_lowCutFrequency)) +
 					row(toggle("pre.highCut.on", "High-Cut Filter", "HC") +
@@ -427,14 +432,14 @@ namespace gnubase::ui
 			rml += section("eq", "Equalizer", eq) +
 				section("strip", "Strip",
 					row(toggle("strip.gate.on", "Noise Gate", "Gate") +
-						knob("strip.gate.threshold", "Threshold", channelstrip::g_gateThreshold) +
-						knob("strip.gate.range", "Range", channelstrip::g_gateRange)) +
+						knob("strip.gate.threshold", "Threshold", channelstrip::g_gateThreshold, "dB") +
+						knob("strip.gate.range", "Range", channelstrip::g_gateRange, "dB")) +
 						row(toggle("strip.compressor.on", "Compressor", "Comp") +
-							knob("strip.compressor.threshold", "Threshold", channelstrip::g_compressorThreshold) +
-							knob("strip.compressor.ratio", "Ratio", channelstrip::g_compressorRatio) +
-							knob("strip.compressor.makeup", "MakeUp Gain", channelstrip::g_compressorMakeup)) +
+							knob("strip.compressor.threshold", "Threshold", channelstrip::g_compressorThreshold, "dB") +
+							knob("strip.compressor.ratio", "Ratio", channelstrip::g_compressorRatio, "ratio") +
+							knob("strip.compressor.makeup", "MakeUp Gain", channelstrip::g_compressorMakeup, "dB")) +
 						row(toggle("strip.limiter.on", "Limiter", "Limit") +
-							knob("strip.limiter.threshold", "Threshold", channelstrip::g_limiterThreshold))) +
+							knob("strip.limiter.threshold", "Threshold", channelstrip::g_limiterThreshold, "dB"))) +
 				section("sends", "Sends", hasSends ? sends : "");
 			if (cueSends)
 			{
@@ -452,7 +457,7 @@ namespace gnubase::ui
 					rml += R"(<span class="mixer-cue-name" data-i18n-user=""/><div class="mixer-cue-controls">)";
 					rml += toggle(path + "preFader", "Pre-Fader", "Pre");
 					rml += level(path + "level", "Cue Send Level");
-					rml += knob(path + "pan", "Cue Send Pan", {-1.0, 1.0, 0.0}) + "</div></div>";
+					rml += knob(path + "pan", "Cue Send Pan", {-1.0, 1.0, 0.0}, "pan") + "</div></div>";
 				}
 				rml += "</div>";
 			}
@@ -2509,23 +2514,25 @@ namespace gnubase::ui
 			// The panner (reference manual p. 465): pan bypass, and the pan control or, while the strip is .combined,
 			// the combined panner's left and right controls.
 			if (channel->type == "midi") // MIDI pan, CC 10
-				rml += R"(<div class="mixer-panner"><knob class="mixer-pan" param="midiPan" title="Pan" min="0" )"
-					   R"(max="127" default="64" step="1"/></div>)";
+				rml +=
+					R"(<div class="mixer-panner"><knob class="mixer-pan" param="midiPan" title="Pan" unit="pan" min="0" )"
+					R"(max="127" default="64" step="1"/></div>)";
 			if (audio)
 			{
 				const std::string pannerMenu =
 					channel->channel->at("format") == "stereo" ? R"( contextmenu="mixer-panner-menu")" : "";
 				rml += R"(<div class="mixer-panner"><button type="toggle" class="toggle" param="panBypass" )"
 					   R"(title="Pan Bypass">B</button>)"
-					   R"(<knob class="mixer-pan" param="pan" title="Pan" min="-1" max="1" default="0" step="0.01")";
+					   R"(<knob class="mixer-pan" param="pan" title="Pan" unit="pan" min="-1" max="1" default="0" )"
+					   R"(step="0.01")";
 				rml += pannerMenu;
 				rml += R"(/>)"
-					   R"(<knob class="mixer-pan mixer-pan-side" param="panLeft" title="Pan Left" min="-1" max="1" )"
-					   R"(default="-1" step="0.01")";
+					   R"(<knob class="mixer-pan mixer-pan-side" param="panLeft" title="Pan Left" unit="pan" )"
+					   R"(min="-1" max="1" default="-1" step="0.01")";
 				rml += pannerMenu;
 				rml += R"(/>)"
-					   R"(<knob class="mixer-pan mixer-pan-side" param="panRight" title="Pan Right" min="-1" max="1" )"
-					   R"(default="1" step="0.01")";
+					   R"(<knob class="mixer-pan mixer-pan-side" param="panRight" title="Pan Right" unit="pan" )"
+					   R"(min="-1" max="1" default="1" step="0.01")";
 				rml += pannerMenu;
 				rml += R"(/></div>)";
 			}
@@ -2578,10 +2585,12 @@ namespace gnubase::ui
 			{
 				rml += std::string(bus ? R"(<div class="mixer-clip" title="Clipping Indicator"/>)" : "") +
 					R"(<div class="mixer-level">)" +
-					(midi ? "" : R"(<fader scale="volume" min="-144" max="6" default="0" step="0.1"/>)") +
+					(midi ? ""
+						  : R"(<fader title="Volume" scale="volume" unit="dB" decimals="1" min="-144" max="6" )"
+							R"(default="0" step="0.1"/>)") +
 					channelMeterScale() +
 					R"(<div class="mixer-meter" contextmenu="mixer-meter-menu"/></div>)"
-					R"(<div class="mixer-readouts"><span class="mixer-volume"/>)"
+					R"(<div class="mixer-readouts"><textdisplay class="mixer-volume" title="Volume"/>)"
 					R"(<span class="mixer-peak" title="Meter Peak Level"/></div>)";
 				m_metered->push_back(channel->id);
 			}
@@ -4548,6 +4557,14 @@ namespace gnubase::ui
 					else if (controlled != nullptr)
 						sendLeavingVca("linkGroup.set", {{"group", controlled->at("id")}, {"vca", 0}}, true);
 				}
+			}
+			else if (target->IsClassSet("mixer-volume")) // a volume typed under the fader, which takes it
+			{
+				Rml::Element* section = target->Closest(".mixer-fader");
+				auto* fader = dynamic_cast<widgets::NumberWidget*>(
+					section != nullptr ? section->QuerySelector("fader") : nullptr);
+				if (fader != nullptr)
+					fader->enter(event.GetParameter<Rml::String>("value", ""));
 			}
 			else if (target->GetTagName() == "fader")
 			{

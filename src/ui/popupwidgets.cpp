@@ -39,8 +39,12 @@ namespace gnubase::ui
 
 		// How long the mouse rests on an element before its tooltip shows, in seconds.
 		constexpr double g_tooltipDelay = 0.6;
+		// How long the value of a widget changed with the keyboard stays once the key is up, in seconds.
+		constexpr double g_readoutLinger = 1.0;
 		// How far below the mouse a tooltip shows, in dp.
 		constexpr float g_tooltipOffset = 20.0F;
+		// How far below a widget that the keyboard changes its value shows, in dp.
+		constexpr float g_readoutGap = 4.0F;
 		// How long a notification shows, in seconds, unless it says.
 		constexpr double g_notificationDuration = 1.5;
 
@@ -565,7 +569,9 @@ namespace gnubase::ui
 
 		// A document's tooltip: the title attribute of the element under the mouse, or of its nearest ancestor with
 		// one, with the keys of the command it runs appended (#2798), shown under the mouse once the mouse has rested
-		// there; the state class .shown while it's shown.
+		// there; the state class .shown while it's shown. After the title of a widget with a number comes its value
+		// (widgets::NumberWidget), kept up to date, and while the user changes that, by mouse or keyboard, the tooltip
+		// shows wherever the mouse is.
 		class Tooltip final : public Rml::Element
 		{
 		public:
@@ -578,6 +584,8 @@ namespace gnubase::ui
 			void hover(Rml::Element* element, Rml::Vector2f at)
 			{
 				m_mouse = at;
+				if (m_changing) // a drag keeps its widget's value
+					return;
 				Rml::Element* titled = closestWith(element, "title");
 				if (titled == m_titled.get())
 					return;
@@ -605,8 +613,43 @@ namespace gnubase::ui
 			// The mouse moved within the element it's over, or elsewhere in the document.
 			void moved(Rml::Vector2f at) { m_mouse = at; }
 
+			// The user changes the value of a widget with a number: its value shows until released, and a moment on
+			// if the mouse isn't there.
+			void readOut(Rml::Element& widget)
+			{
+				if (readoutOf(&widget).empty() || !widget.HasAttribute("title"))
+					return;
+				if (m_titled.get() != &widget)
+				{
+					hide();
+					m_titled = widget.GetObserverPtr();
+					m_tracking = true;
+				}
+				m_changing = true;
+				m_due = now();
+				GetContext()->RequestNextUpdate(0.0);
+			}
+
+			void released()
+			{
+				if (!m_changing)
+					return;
+				m_changing = false;
+				m_until = now() + g_readoutLinger;
+				GetContext()->RequestNextUpdate(g_readoutLinger);
+			}
+
+			// The mouse was pressed or the wheel turned: the tooltip goes, unless it shows a widget's value.
+			void dismiss()
+			{
+				if (readoutOf(m_titled.get()).empty())
+					hide();
+			}
+
 			void hide()
 			{
+				m_changing = false;
+				m_until = 0.0;
 				m_titled.reset();
 				m_tracking = false;
 				m_looking = false;
@@ -619,12 +662,13 @@ namespace gnubase::ui
 			void OnUpdate() override
 			{
 				Rml::Element::OnUpdate();
-				const Rml::Element* titled = m_titled.get();
+				Rml::Element* titled = m_titled.get();
 				// An element that isn't hovered any more is gone from under the mouse like a destroyed one: an element
 				// taken out and kept has its :hover cleared without a Mouseout reaching the document. RmlUi sets
 				// :hover in the default action of the Mouseover, which a listener that stops the event keeps from
 				// running: such an element gets no tooltip, and nothing stops the event in the app.
-				if (titled != nullptr && !titled->IsPseudoClassSet("hover"))
+				// A widget whose value changes, or just did, keeps its tooltip without the mouse.
+				if (titled != nullptr && !m_changing && now() >= m_until && !titled->IsPseudoClassSet("hover"))
 				{
 					m_titled.reset();
 					titled = nullptr;
@@ -666,16 +710,15 @@ namespace gnubase::ui
 				if (IsClassSet("shown"))
 				{
 					if (m_keys != nullptr && m_keys->bindingsRevision() != m_shownRevision)
+						readTitle(*titled);
+					if (const Rml::String text = textOf(*titled); text != m_shownText)
 					{
-						m_shownRevision = m_keys->bindingsRevision();
-						const Rml::String text = m_keys->tooltipText(*titled, m_baseTitle);
-						if (text != m_shownTitle)
-						{
-							m_shownTitle = text;
-							SetInnerRML(Rml::StringUtilities::EncodeRml(m_shownTitle));
-							GetContext()->RequestNextUpdate(0.0);
-						}
+						m_shownText = text;
+						SetInnerRML(Rml::StringUtilities::EncodeRml(m_shownText));
+						GetContext()->RequestNextUpdate(0.0);
 					}
+					if (const double left = m_until - now(); left > 0.0 && !m_changing)
+						GetContext()->RequestNextUpdate(left);
 					return;
 				}
 				if (const double wait = m_due - now(); wait > 0.0)
@@ -684,12 +727,18 @@ namespace gnubase::ui
 					return;
 				}
 				m_baseTitle = titled->GetAttribute<Rml::String>("title", "");
-				m_shownRevision = m_keys != nullptr ? m_keys->bindingsRevision() : 0;
-				m_shownTitle = m_keys != nullptr ? m_keys->tooltipText(*titled, m_baseTitle) : m_baseTitle;
-				SetInnerRML(Rml::StringUtilities::EncodeRml(m_shownTitle));
+				readTitle(*titled);
+				m_shownText = textOf(*titled);
+				SetInnerRML(Rml::StringUtilities::EncodeRml(m_shownText));
 				SetClass("shown", true);
-				// Under the mouse where it rests now, not where it entered the element.
-				m_at = m_mouse + Rml::Vector2f(0.0F, g_tooltipOffset * GetContext()->GetDensityIndependentPixelRatio());
+				// Under the mouse where it rests now, not where it entered the element, or under a widget that the
+				// keyboard changes.
+				const float ratio = GetContext()->GetDensityIndependentPixelRatio();
+				if (m_changing && !titled->IsPseudoClassSet("hover") && !titled->IsPseudoClassSet("active"))
+					m_at = titled->GetAbsoluteOffset(Rml::BoxArea::Border) +
+						Rml::Vector2f(0.0F, titled->GetOffsetHeight() + (g_readoutGap * ratio));
+				else
+					m_at = m_mouse + Rml::Vector2f(0.0F, g_tooltipOffset * ratio);
 				moveTo(*this, m_at);
 				m_placed = m_at;
 			}
@@ -710,6 +759,26 @@ namespace gnubase::ui
 			}
 
 		private:
+			// The value a widget with a number shows in its tooltip, or empty.
+			static std::string readoutOf(const Rml::Element* element)
+			{
+				const auto* widget = dynamic_cast<const widgets::NumberWidget*>(element);
+				return widget != nullptr ? widget->readout() : std::string();
+			}
+
+			// The title with the keys of its command.
+			void readTitle(const Rml::Element& titled)
+			{
+				m_shownRevision = m_keys != nullptr ? m_keys->bindingsRevision() : 0;
+				m_shownTitle = m_keys != nullptr ? m_keys->tooltipText(titled, m_baseTitle) : m_baseTitle;
+			}
+
+			Rml::String textOf(const Rml::Element& titled) const
+			{
+				const std::string readout = readoutOf(&titled);
+				return readout.empty() ? m_shownTitle : m_shownTitle + ": " + readout;
+			}
+
 			// What the mouse is over now, if it's in this tooltip's document, for its tooltip.
 			void lookUp()
 			{
@@ -727,7 +796,8 @@ namespace gnubase::ui
 			const KeyCommands* m_keys = nullptr;
 			Rml::ObserverPtr<Rml::Element> m_titled; // whose title is shown, or waits to be
 			Rml::String m_baseTitle;                 // its title attribute, while the tooltip shows
-			Rml::String m_shownTitle;                // the text shown, while the tooltip shows
+			Rml::String m_shownTitle;                // that with its keys, while the tooltip shows
+			Rml::String m_shownText;                 // the text shown: that with a widget's value
 			uint64_t m_shownRevision = 0;            // of the key commands' bindings the shown text has
 			// hover() set m_titled and hide() hasn't cleared it: if m_titled is empty, its element is gone or not
 			// hovered
@@ -737,6 +807,8 @@ namespace gnubase::ui
 			Rml::Vector2f m_at;     // where it belongs, under the mouse
 			Rml::Vector2f m_placed; // where it was moved last: m_at, or inside the window
 			double m_due = 0.0;
+			bool m_changing = false; // the user changes the value of the widget it shows
+			double m_until = 0.0;    // how long it shows without the mouse once that ended
 		};
 
 		// <notification>: a message that shows for a moment. Setting its attribute text, also to the text it has,
@@ -960,14 +1032,15 @@ namespace gnubase::ui
 					Menu::addArrows(*menu);
 				for (const Rml::EventId id : g_events)
 					document->AddEventListener(id, &m_listener, true);
+				document->AddEventListener("gestureend", &m_listener, true);
 			}
 
 			void OnDocumentUnload(Rml::ElementDocument* document) override { m_tooltips.erase(document); }
 
 		private:
-			static constexpr std::array<Rml::EventId, 9> g_events = {Rml::EventId::Mousedown, Rml::EventId::Mouseup,
-				Rml::EventId::Click, Rml::EventId::Keydown, Rml::EventId::Keyup, Rml::EventId::Mouseover,
-				Rml::EventId::Mousescroll, Rml::EventId::Mouseout, Rml::EventId::Mousemove};
+			static constexpr std::array<Rml::EventId, 10> g_events = {Rml::EventId::Change, Rml::EventId::Mousedown,
+				Rml::EventId::Mouseup, Rml::EventId::Click, Rml::EventId::Keydown, Rml::EventId::Keyup,
+				Rml::EventId::Mouseover, Rml::EventId::Mousescroll, Rml::EventId::Mouseout, Rml::EventId::Mousemove};
 
 			void handle(Rml::Event& event)
 			{
@@ -993,6 +1066,15 @@ namespace gnubase::ui
 					return;
 				}
 				Rml::Element* target = event.GetTargetElement();
+				if (event == Rml::EventId::Change || event == "gestureend")
+				{
+					// A gesture of a widget with a number.
+					if (tooltip != nullptr && event == "gestureend")
+						tooltip->released();
+					else if (tooltip != nullptr && event.GetParameters().count("gesture") != 0)
+						tooltip->readOut(*target);
+					return;
+				}
 				const auto key = event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN);
 				if (event == Rml::EventId::Mousedown || event == Rml::EventId::Mouseup ||
 					event == Rml::EventId::Keydown)
@@ -1024,7 +1106,7 @@ namespace gnubase::ui
 					break;
 				case Rml::EventId::Mousescroll:
 					if (tooltip != nullptr)
-						tooltip->hide();
+						tooltip->dismiss();
 					g_altAlone = false; // Alt with the mouse isn't Alt alone
 					break;
 				case Rml::EventId::Mouseup:
@@ -1032,7 +1114,9 @@ namespace gnubase::ui
 					break;
 				case Rml::EventId::Mousedown:
 				{
-					if (tooltip != nullptr)
+					if (tooltip != nullptr && event.GetParameter("button", 0) == 0)
+						tooltip->dismiss();
+					else if (tooltip != nullptr)
 						tooltip->hide();
 					g_altAlone = false;
 					// A click outside the open menus closes them, except on the button of a menu, which toggles it.

@@ -171,6 +171,123 @@ TEST_CASE("a mixer fader goes down to silence and has 0 dB at three quarters of 
 	REQUIRE(f.app.waitUntil([&] { return f.volume() == 6.0; }));
 }
 
+TEST_CASE("a knob's tooltip shows its value while the mouse rests on it and while it changes", "[ui]")
+{
+	Settings f;
+	const auto shows = [&f](const std::string& text)
+	{
+		const bool shown = f.app.waitUntil(
+			[&]
+			{
+				const Json tooltip = f.element("tooltip");
+				return tooltip.at("visible") == true && tooltip.at("text") == text;
+			});
+		INFO("the tooltip shows " << f.text("tooltip"));
+		CHECK(shown);
+	};
+	const std::string gain = "[param=\"eq.bands.2.gain\"]";
+	const std::string level = "[param=\"sends.1.level\"]";
+	const std::string pan = "[param=\"pan\"]";
+	const auto move = [&f](ui::Point at) { f.app.ui().move(f.window, {"", 0, at}); };
+
+	// At rest, with what another client sets.
+	const ui::Point at = f.middle(gain);
+	move(at);
+	shows("Gain: 0.0 dB");
+	f.set({{"eq", {{"bands", {{{"band", 2}, {"gain", 3.0}}}}}}});
+	shows("Gain: 3.0 dB");
+
+	// During a drag, also once the mouse left the knob: 48 dB in 200 dp.
+	f.app.ui().press(f.window, {}, ui::MouseButton::Left);
+	move({at.x, at.y - 10});
+	shows("Gain: 5.4 dB");
+	move({at.x, at.y - 50});
+	shows("Gain: 15.0 dB");
+	f.app.ui().release(f.window, {}, ui::MouseButton::Left);
+
+	// The pan as L, C and R, turned by the wheel; a send level, and silence as -inf.
+	move(f.middle(pan));
+	shows("Pan: C");
+	f.wheel(pan, 2.0F);
+	shows("Pan: L2");
+	f.wheel(pan, -5.0F);
+	shows("Pan: R3");
+	move(f.middle(level));
+	shows("Send Level: 0.0 dB");
+	f.set({{"sends", {{{"send", 1}, {"level", -144.0}}}}});
+	shows("Send Level: -inf dB");
+
+	// The keyboard, with the mouse elsewhere: the value shows under the knob, and goes a moment after the key.
+	f.app.ui().click(f.window, {level, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	move({2, 2});
+	REQUIRE(f.app.waitUntil([&] { return f.element("tooltip").at("visible") == false; }));
+	f.app.ui().key(f.window, "Up");
+	shows("Send Level: -60.0 dB");
+	CHECK(f.element("tooltip").at("box").at("y").get<int>() > f.middle(level).y);
+	CHECK(f.app.waitUntil([&] { return f.element("tooltip").at("visible") == false; }));
+
+	// The ratio and the Q.
+	move(f.middle("[param=\"strip.compressor.ratio\"]"));
+	shows("Ratio: 4.0:1");
+	move(f.middle("[param=\"eq.bands.1.q\"]"));
+	shows("Q-Factor: 0.71");
+}
+
+TEST_CASE("a double click types the value of a knob and of the fader's dB text", "[ui]")
+{
+	Settings f;
+	const auto type = [&f](const std::string& selector, const std::string& typed, const std::string& key)
+	{
+		f.app.ui().click(f.window, {selector, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+		f.app.ui().key(f.window, "Mod+A");
+		f.app.ui().text(f.window, typed);
+		f.app.ui().key(f.window, key);
+	};
+	const std::string gain = "[param=\"eq.bands.2.gain\"]";
+	const auto engineGain = [&f] { return f.engineChannel().at("eq").at("bands")[1].at("gain").get<double>(); };
+
+	// Enter takes it, as one undo step.
+	size_t before = f.steps();
+	type(gain, "-7.5", "Enter");
+	REQUIRE(f.app.waitUntil([&] { return engineGain() == -7.5; }));
+	CHECK(f.steps() == before + 1);
+	// Escape keeps the value, and so does text that isn't one; a value out of the range is clamped.
+	type(gain, "3", "Escape");
+	type(gain, "loud", "Enter");
+	CHECK(f.value(gain) == -7.5);
+	type(gain, "99 dB", "Enter");
+	REQUIRE(f.app.waitUntil([&] { return engineGain() == 24.0; }));
+
+	const auto pan = [&f] { return f.engineChannel().at("pan").get<double>(); };
+	type("[param=\"pan\"]", "L50", "Enter");
+	REQUIRE(f.app.waitUntil([&] { return pan() == Approx(-0.5); }));
+	type("[param=\"pan\"]", "20 r", "Enter");
+	REQUIRE(f.app.waitUntil([&] { return pan() == Approx(0.2); }));
+	type("[param=\"pan\"]", "C", "Enter");
+	REQUIRE(f.app.waitUntil([&] { return pan() == 0.0; }));
+
+	const auto level = [&f] { return f.engineChannel().at("sends")[0].at("level").get<double>(); };
+	type("[param=\"sends.1.level\"]", "-inf", "Enter");
+	REQUIRE(f.app.waitUntil([&] { return level() == -144.0; }));
+
+	// The dB text under the fader.
+	before = f.steps();
+	type(".mixer-volume", "-12", "Enter");
+	REQUIRE(f.app.waitUntil([&] { return f.volume() == -12.0; }));
+	CHECK(f.steps() == before + 1);
+	CHECK(f.value("fader") == -12.0);
+	CHECK(f.text(".mixer-volume") == "-12.0");
+	type(".mixer-volume", "5", "Escape");
+	type(".mixer-volume", "loud", "Enter");
+	CHECK(f.volume() == -12.0);
+	CHECK(f.text(".mixer-volume") == "-12.0");
+	type(".mixer-volume", "20", "Enter");
+	REQUIRE(f.app.waitUntil([&] { return f.volume() == 6.0; }));
+	type(".mixer-volume", "-inf", "Enter");
+	REQUIRE(f.app.waitUntil([&] { return f.volume() == -144.0; }));
+	CHECK(f.text(".mixer-volume") == "-inf");
+}
+
 TEST_CASE("a send level knob goes down to silence on the faders' scale", "[ui]")
 {
 	Settings f;
