@@ -6546,13 +6546,21 @@ namespace gnubase::engine
 			{
 				std::vector<ObjectId> previousMoves = std::move(m_movingTracks);
 				m_movingTracks.clear();
+				std::vector<FileRename> previousRenames = std::move(m_renamedFiles);
+				m_renamedFiles.clear();
 				struct ResetMoves
 				{
 					std::vector<ObjectId>& current;
 					std::vector<ObjectId>& previous;
-					~ResetMoves() { current = std::move(previous); }
+					std::vector<FileRename>& currentRenames;
+					std::vector<FileRename>& previousRenames;
+					~ResetMoves()
+					{
+						current = std::move(previous);
+						currentRenames = std::move(previousRenames);
+					}
 				};
-				const ResetMoves resetMoves{m_movingTracks, previousMoves};
+				const ResetMoves resetMoves{m_movingTracks, previousMoves, m_renamedFiles, previousRenames};
 				const uint64_t applying = m_applyingRender;
 				if (finishesRender)
 					m_applyingRender = context.parameters().at("token").get<uint64_t>();
@@ -6603,6 +6611,7 @@ namespace gnubase::engine
 					m_clipboard = clipboard;
 					m_laneClipboard = laneClipboard;
 					tieUnfrozenFiles(0);
+					takeBackRenames();
 					throw;
 				}
 				announceWarpedEvents(before, m_project, context);
@@ -6785,6 +6794,7 @@ namespace gnubase::engine
 				step.mixer = mixerParameterChange(step.change);
 				step.samplerTrack = samplerChange(step.change);
 				step.movedTracks.insert(step.movedTracks.end(), m_movingTracks.begin(), m_movingTracks.end());
+				step.renamedFiles.insert(step.renamedFiles.end(), m_renamedFiles.begin(), m_renamedFiles.end());
 				tieUnfrozenFiles(step.id);
 			}
 			announceHistory(context, true);
@@ -6801,6 +6811,7 @@ namespace gnubase::engine
 		step.mixer = mixerParameterChange(step.change);
 		step.samplerTrack = samplerChange(step.change);
 		step.movedTracks = m_movingTracks;
+		step.renamedFiles = m_renamedFiles;
 		m_history.record(std::move(step));
 		tieUnfrozenFiles(steps.back().id);
 		deleteUnfrozenFiles(false); // the steps it dropped may have been unfreezes that delete their files
@@ -6928,6 +6939,7 @@ namespace gnubase::engine
 		const Json visibility = trackVisibilityJson(m_project);
 		for (int64_t i = 0; i < steps; ++i)
 		{
+			renameStepFiles(undo ? m_history.position() - 1 : m_history.position(), direction);
 			const HistoryStep& step = undo ? m_history.undo() : m_history.redo();
 			for (UnfrozenFile& file : m_unfrozenFiles)
 				if (file.step == step.id)
@@ -7061,8 +7073,12 @@ namespace gnubase::engine
 		}
 		if (joined)
 			for (size_t i = first; i < position; ++i)
+			{
 				joined->movedTracks.insert(
 					joined->movedTracks.end(), steps[i].movedTracks.begin(), steps[i].movedTracks.end());
+				joined->renamedFiles.insert(
+					joined->renamedFiles.end(), steps[i].renamedFiles.begin(), steps[i].renamedFiles.end());
+			}
 		// The joined step keeps the last one's id; its unfreezes are done in it, or undone if it changes nothing.
 		for (UnfrozenFile& file : m_unfrozenFiles)
 			for (size_t i = first; i < position; ++i)
@@ -7389,7 +7405,10 @@ namespace gnubase::engine
 				"otherwise, so that no change made meanwhile is lost. An auto save (see project.autoSave) opens "
 				"without a file and with unsaved changes, and isn't a recent project. A sample rate outside the "
 				"supported range is clamped to the nearest bound, keeping GNUbase-only data. Linear positions keep "
-				"their time within the project bounds; with a non-positive rate sample counts stay unchanged. Returns "
+				"their time within the project bounds; with a non-positive rate sample counts stay unchanged. If "
+				"clips' files were renamed since the project it replaces was saved, they get their saved names back, "
+				"and it is refused while an export, a render or a backup reads that project's files, while a job "
+				"such as clip.process, an import or a conversion writes files, and while a recording runs. Returns "
 				"warnings, an array of repair messages (empty when no repair was needed).",
 				objectSchema(
 					{{"path", stringSchema}, {"mediaFolder", stringSchema}, {"revision", integerSchema}}, {"path"}),
@@ -7436,7 +7455,9 @@ namespace gnubase::engine
 				"of the project template of that name (see project.templates), and clears the undo history. The "
 				"busses of the project it replaces become the last used bus configuration, also with a template. The "
 				"new project has no file until it is saved. Empty projects copy the user's per-signature click "
-				"pattern defaults (metronome.setDefaultPattern).",
+				"pattern defaults (metronome.setDefaultPattern). Refused while a job reads or writes files or a "
+				"recording "
+				"runs, as project.load is.",
 				objectSchema({{"template", stringSchema}}), noResult, false},
 			[this, &engine](CommandContext& context)
 			{

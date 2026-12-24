@@ -679,6 +679,38 @@ namespace gnubase::engine
 		void deleteUnfrozenFiles(bool closing, const Project* opening = nullptr);
 		// Ties the unfreezes not yet in a step to this one, or forgets them for 0 (the edit failed or changed nothing).
 		void tieUnfrozenFiles(uint64_t step);
+
+		// poolfiles.cpp: what the pool does to files on the disk (#2892, #2890).
+		// Renames clip's media file after the clip, under a free name, if it is in the project folder and nothing else
+		// uses it. Throws CommandError if the file is missing or can't be renamed.
+		void renameClipFile(Project& project, const Clip& clip, CommandContext& context);
+		// Keeps the names that a rename on the disk changes: the new and the kept files' and the ones as saved.
+		void followRename(const std::string& from, const std::string& to);
+		// Renames a media file on the disk if no other file has the name to; whether it did.
+		bool moveMediaFile(const std::string& from, const std::string& to);
+		// Renames the files of the running command (m_renamedFiles) back, as it failed.
+		void takeBackRenames();
+		// Renames the files of a step back or again. One that can't be, such as a missing or locked file or one whose
+		// name another file took, keeps its name, and so do the steps: undo and redo never fail for a file.
+		void renameStepFiles(size_t step, Direction direction);
+		// The project closes without its unsaved changes: the files that its project file, or the templates and auto
+		// saves made of it, refer to get the names back that they had when it was saved, except those opening uses. A
+		// file that took such a name since, as a new recording can, makes way for it.
+		void restoreFileNames(const Project* opening = nullptr);
+		// Throws CommandError if the project can't close now, as it has names to give back (restoreFileNames) while an
+		// export, a render or a backup reads its files, another job writes files or a recording runs.
+		void requireFileNamesRestorable(CommandContext& context) const;
+		// Renames the file that has the name to, which file is to get, to a free name; whether it did.
+		bool makeWay(const std::filesystem::path& file, const std::filesystem::path& to);
+		// The running job that reads the project's files by their names, such as an export, which must keep them; empty
+		// for none. It leaves out that many running backups.
+		std::string fileReader(int backups = 0) const;
+		void registerPoolFileCommands(Engine& engine, const Jobs& jobs);
+		Json emptyTrash(CommandContext& context);
+		std::vector<FileRename> m_renamedFiles;              // by the command being recorded
+		std::map<std::string, std::string> m_savedFileNames; // by the name now, the name when the project was saved
+		std::map<std::string, std::string> m_movedAside; // the new files that made way (makeWay), by the name before
+		const Jobs* m_jobs = nullptr;                    // the engine's, for fileReader
 		uint64_t m_nextRender = 0;
 		uint64_t m_applyingRender = 0;
 		std::vector<ObjectId> m_movingTracks; // explicit moves made by the command being recorded

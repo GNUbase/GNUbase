@@ -165,11 +165,11 @@ namespace gnubase::engine
 			{"required", {"id", "kind", "state", "progress", "detail", "object", "result", "error"}}};
 	}
 
-	bool Jobs::runs(const std::string& kind) const
+	bool Jobs::runs(const std::string& kind, int besides) const
 	{
 		const std::scoped_lock lock(m_mutex);
-		return std::any_of(m_jobs.begin(), m_jobs.end(),
-			[&kind](const auto& entry) { return entry.second->kind == kind && entry.second->state == "running"; });
+		return std::count_if(m_jobs.begin(), m_jobs.end(), [&kind](const auto& entry)
+				   { return entry.second->kind == kind && entry.second->state == "running"; }) > besides;
 	}
 
 	std::optional<Json> Jobs::running(const std::string& kind, const Json& subject) const
