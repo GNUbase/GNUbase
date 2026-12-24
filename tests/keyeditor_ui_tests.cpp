@@ -1962,7 +1962,8 @@ TEST_CASE("the key editor scrolls its note display horizontally with the wheel a
 		[&] { return spans().first == wheeled.first + std::llround(0.1 * static_cast<double>(length)); }));
 	CHECK(spans().second - spans().first == length);
 	const auto plain = spans();
-	f.app.ui().wheel(f.window, gridTarget(0.5, 60), 0.0F, 2.0F, {});
+	// So does a trackpad's swipe that goes a little across.
+	f.app.ui().wheel(f.window, gridTarget(0.5, 60), 0.3F, 2.0F, {});
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(spans() == plain);
 	// That wheel scrolls the pitches, smoothly over some frames: wait for the note display to rest, so that the
@@ -4781,19 +4782,20 @@ TEST_CASE("the key editor's and the drum editor's toolbars have sections of thei
 	const ui::Docking& docking = f.app.appUi().docking();
 	REQUIRE(f.app.waitUntil([&] { return !docking.sections("editorWindow", "keyEditorToolbar").empty(); }));
 	CHECK(docking.sections("editorWindow", "keyEditorToolbar") ==
-		std::vector<std::string>{"tools", "transpose", "stepInput", "autoSelect", "acousticFeedback", "lengthQuantize",
-			"insertVelocity", "autoScroll", "eventColors", "expression", "transpositions"});
+		std::vector<std::string>{"tools", "transpose", "stepInput", "autoSelect", "acousticFeedback", "snap",
+			"soloEditor", "lengthQuantize", "insertVelocity", "autoScroll", "eventColors", "expression",
+			"transpositions"});
 	CHECK(docking.sections("editorWindow", "keyEditorInfoLine") ==
 		std::vector<std::string>{"start", "end", "length", "pitch", "articulations", "lyric", "velocity",
 			"releaseVelocity", "channel", "controllerType", "controllerStart", "controllerValue", "controllerChannel",
 			"curveType"});
-	CHECK(f.elements("#key-toolbar-setup [setup-section]").size() == 11);
+	CHECK(f.elements("#key-toolbar-setup [setup-section]").size() == 13);
 	f.app.call("editor.set", {{"editor", "window"}, {"content", "drum"}});
 	REQUIRE(f.app.waitUntil([&] { return !docking.sections("editorWindow", "drumEditorToolbar").empty(); }));
 	CHECK(docking.sections("editorWindow", "drumEditorToolbar") ==
-		std::vector<std::string>{"tools", "transpose", "stepInput", "autoSelect", "acousticFeedback", "lengthQuantize",
-			"insertVelocity", "autoScroll", "eventColors", "drumMap", "pitchVisibility", "solo", "names", "noteLength",
-			"gridType"});
+		std::vector<std::string>{"tools", "transpose", "stepInput", "autoSelect", "acousticFeedback", "snap",
+			"soloEditor", "lengthQuantize", "insertVelocity", "autoScroll", "eventColors", "drumMap", "pitchVisibility",
+			"solo", "names", "noteLength", "gridType"});
 }
 
 TEST_CASE("lyrics typed on the info line go over the notes from the selected one on", "[ui]")

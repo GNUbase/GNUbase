@@ -173,10 +173,13 @@ tracks from the first selected one on, as many tracks apart as they are, where t
 `edit.nudgeLeft`, `edit.nudgeRight`, `edit.nudgeStartLeft`, `edit.nudgeStartRight`, `edit.nudgeEndLeft` and
 `edit.nudgeEndRight` (a step of the nudge grid, [snap.md](snap.md)), and the select
 submenu `edit.selectAll`, `edit.selectNone`, `edit.invertSelection`, `edit.selectInLoop`,
-`edit.selectFromStartToCursor`, `edit.selectFromCursorToEnd` and `edit.selectUnderCursor` (on every track, not yet only
-on the track list's selected tracks). `edit.repeat` opens the Repeat Events dialog (`resources/ui/repeat-events.rml`,
-reference manual pp. 271–272): a count from 1 to 1000 and Shared Copies, which OK passes to `repeat(count, shared)`.
-The count is edited as the dialog opens, so Mod+K, a number and Enter repeat the selection.
+`edit.selectFromStartToCursor`, `edit.selectFromCursorToEnd`, `edit.selectOnSelectedTracks` (All on Selected Tracks) and
+`edit.selectUnderCursor` (Events under Cursor, on the track list's selected tracks, or without any on every track,
+p. 255). A selected folder brings the tracks inside it to both. Selecting takes what folded folders show as folder parts
+too ([folder-tracks.md](folder-tracks.md)). `edit.repeat` opens the Repeat Events dialog
+(`resources/ui/repeat-events.rml`, reference manual pp. 271–272): a count from 1 to 1000 and Shared Copies, which OK
+passes to `repeat(count, shared)`. The count is edited as the dialog opens, so Mod+K, a number and Enter repeat the
+selection. A focused MIDI editor opens it without Shared Copies for its own events ([key-commands.md](key-commands.md)).
 Events also repeat by dragging (#2009, p. 271), on lanes at least two rows high: 80 dp, twice the default track
 height, as GNUbase sets track heights in dp (`trackLayout.set`), not in rows. The repeat handle is an event's right
 border (its 6 dp edge) from a quarter of the lane's height down to the middle, between the fade handle at the top and

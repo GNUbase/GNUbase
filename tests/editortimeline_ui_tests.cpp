@@ -750,6 +750,15 @@ TEST_CASE("Show Part Borders shows the active part's ends, and a drag of one res
 	f.app.call("history.undo");
 	REQUIRE(f.app.waitUntil([&] { return border("start", 0); }));
 
+	// With the editor's Snap off it goes where the mouse does, between two lines of the grid.
+	f.app.call("editor.set", {{"editor", "window"}, {"snap", false}});
+	f.step();
+	f.drag(toBar(0.0), toBar(0.53));
+	REQUIRE(f.app.waitUntil([&] { return f.partJson().at("length") != 2 * g_bar; }));
+	CHECK(f.partJson().at("length").get<int64_t>() % (g_quarter / 4) != 0);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return border("end", 2 * g_bar); }));
+
 	// The button switches them, and with them the room after the part.
 	f.click(of("#editor-part-borders"));
 	REQUIRE(f.app.waitUntil([&] { return f.shown().second == 2.0 * g_bar; }));

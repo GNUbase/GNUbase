@@ -94,7 +94,7 @@ namespace gnubase::ui
 
 	int64_t KeyEditor::snapToProject(double ticks) const
 	{
-		return snap(ticks, !m_project.value("snap", Json::object()).value("on", true));
+		return snap(ticks, !m_snapSettings.on);
 	}
 
 	void KeyEditor::addRuler(Rml::Element& root)
@@ -110,7 +110,7 @@ namespace gnubase::ui
 		Rml::ElementPtr flags = root.GetOwnerDocument()->CreateElement("div");
 		flags->SetClassNames("part-border-flags");
 		m_borders = std::make_unique<PartBorders>(m_binding, *row->AppendChild(std::move(flags)), *lines,
-			[this](double ticks) { return snap(ticks, false); });
+			[this](double ticks) { return snap(ticks, !snaps()); });
 	}
 
 	void KeyEditor::showRuler()

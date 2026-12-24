@@ -1,14 +1,15 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- Asks before Delete in the pool removes clips that events play (docs/features/pool.md, #2885, reference manual p.
-     746): ui::PoolPanel opens it with how many events there are in #remove-clips-message, and sends pool.remove with
-     withEvents only if it closes with Remove (the result ok). -->
+<!-- Asks before Delete and Remove Unused Media in the pool, and before clips that events play are dragged into the
+     Trash (docs/features/pool.md, #2885, #2890, reference manual pp. 746-747): ui::PoolPanel opens it with how many
+     events or clips there are in #remove-clips-message, and moves the clips into the Trash (the result trash) or
+     removes them from the pool (ok; no such button for a drag into the Trash). -->
 <rml>
 <head>
 	<title>Remove from Pool</title>
 	<style>
 		dialog
 		{
-			width: 400dp;
+			width: 440dp;
 		}
 
 		.row
@@ -34,7 +35,8 @@
 		<div class="row" id="remove-clips-message"></div>
 		<div class="row buttons">
 			<button result="cancel" data-i18n="common.cancel"/>
-			<button class="primary" result="ok" data-i18n="common.remove"/>
+			<button id="remove-clips-trash" result="trash" data-i18n="pool.toTrash"/>
+			<button id="remove-clips-remove" class="primary" result="ok" data-i18n="pool.removeTitle"/>
 		</div>
 	</dialog>
 </body>

@@ -85,7 +85,7 @@ TEST_CASE("a MIDI editor opens with several parts on several tracks, in the trac
 			"soundSlotsLane", "collapsedGroups", "autoSelectControllers", "controllerSelection", "eventSelection",
 			"pitchVisibility", "reverseSounds", "visibleSounds", "soundsInUse", "soundNames", "soloInstrument",
 			"soloEditor", "soloEditorMode", "showNoteLength", "gridType", "showExpression", "expressionDoubleClick",
-			"expressionType", "acousticFeedback", "eventColors", "indicateTranspositions", "transpositions",
+			"expressionType", "acousticFeedback", "snap", "eventColors", "indicateTranspositions", "transpositions",
 			"showFilters", "showValueDisplay", "showStatusLine", "timeFormat", "lanesHeight", "showPartBorders"})
 		shown.erase(key);
 	CHECK(shown == closed);

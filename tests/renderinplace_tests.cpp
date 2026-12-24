@@ -2321,6 +2321,36 @@ TEST_CASE("freezes and renders keep the events outside the parts an audio part e
 	}
 }
 
+TEST_CASE("Solo Editor plays a frozen track's file only while one of its parts is soloed", "[integration]")
+{
+	Session project;
+	project.addTrack("Soloed");
+	const Session::Track other = project.addTrack("Other");
+	std::vector<ObjectId> parts;
+	const Json before = run(project.client, "project.get");
+	for (const Json& event : before.at("audioEvents"))
+		parts.push_back(
+			run(project.client, "event.toPart", {{"events", {event.at("id")}}}).at("events").at(0).get<ObjectId>());
+	REQUIRE(parts.size() == 2);
+	run(project.client, "track.freeze", {{"tracks", {other.track}}, {"tail", 0}});
+	// The tracks whose events or freeze file play: the event that plays a freeze file has its track's id.
+	const auto playing = [&project]
+	{
+		std::vector<ObjectId> events;
+		for (const RenderChannel& channel : project.engine.renderSnapshots().acquire().channels)
+			for (const RenderAudioEvent& event : channel.audioEvents)
+				events.push_back(event.id);
+		return events;
+	};
+	REQUIRE(playing().size() == 2);
+	run(project.client, "editor.open", {{"editor", "window"}, {"parts", {parts.at(0)}}});
+	run(project.client, "editor.set", {{"editor", "window"}, {"soloEditor", true}});
+	CHECK(playing().size() == 1);
+	CHECK(playing().front() != other.track);
+	run(project.client, "editor.set", {{"editor", "window"}, {"parts", {parts.at(1)}}});
+	CHECK(playing() == std::vector<ObjectId>{other.track});
+}
+
 TEST_CASE("an instrument track without parts freezes and renders the notes a MIDI send plays into it (#2287)",
 	"[integration]")
 {

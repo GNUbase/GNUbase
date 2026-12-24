@@ -163,6 +163,7 @@ add_executable(gnubase-tests
 	mididevices_ui_tests.cpp
 	midiedit_tests.cpp
 	midieditor_tests.cpp
+	midieditorkeys_ui_tests.cpp
 	midieffects_tests.cpp
 	midifile_tests.cpp
 	midifileimport_tests.cpp
@@ -202,6 +203,7 @@ add_executable(gnubase-tests
 	pluginmanager_ui_tests.cpp
 	pluginpresets_tests.cpp
 	pluginscan_tests.cpp
+	pluginsettingsjobs_tests.cpp
 	pluginslots_tests.cpp
 	peaks_tests.cpp
 	performance_tests.cpp
@@ -517,7 +519,8 @@ function(gnubase_add_shell_test name script)
 	set_tests_properties("${name}" PROPERTIES LABELS integration)
 endfunction()
 gnubase_add_shell_test("the clang-tidy cache reruns clang-tidy only when an input changed" clang_tidy_cache_tests.sh)
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux") # where CI runs it
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux") # where CI runs them
+	gnubase_add_shell_test("CI installs its packages from the next mirror when the first is slow" ci_apt_install_tests.sh)
 	gnubase_add_shell_test("clang-tidy shards check every file of GNUbase's own once" clang_tidy_shard_tests.sh)
 endif()
 gnubase_add_shell_test("the plugin hosts' IPC budget report marks and warns of measurements over the budget" ipc_budget_tests.sh)
