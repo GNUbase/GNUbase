@@ -18,7 +18,7 @@
 		}
 	</style>
 </head>
-<body class="docking">
+<body data-i18n-help="help.dialog.stripWindow" class="docking">
 	<div id="strip" class="strip"/>
 	<menu id="strip-menu">
 		<menuitem type="toggle" strip-place="top" data-i18n="docking.dockTop">Dock at Top</menuitem>

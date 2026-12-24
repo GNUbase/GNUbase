@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/settings/usersettings.h"
 
+#include "engine/audio/externaleffects.h"
 #include "engine/document/document.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
@@ -135,7 +136,9 @@ namespace gnubase::engine::settings
 						{"monitor", text}, {"fittedWidth", size},
 						{"uiScale", {{"type", "number"}, {"exclusiveMinimum", 0}}}}}};
 			const Json panel = {{"type", "object"},
-				{"properties", {{"floating", {{"type", "boolean"}}}, {"bounds", bounds}, {"monitor", text}}}};
+				{"properties",
+					{{"floating", {{"type", "boolean"}}}, {"tabShown", {{"type", "boolean"}}}, {"bounds", bounds},
+						{"monitor", text}}}};
 			return {{"type", "object"},
 				{"properties",
 					{{"windows", {{"type", "object"}, {"additionalProperties", window}}},
@@ -845,6 +848,14 @@ namespace gnubase::engine::settings
 								{"properties",
 									{{"showAs", {{"type", "string"}}}, {"visible", {{"type", "boolean"}}}}}}}},
 					Json::object()},
+				{"audio.externalEffects",
+					"The external effects (reference manual pp. 45-47, docs/features/external-hardware.md), hardware "
+					"effects used in insert slots, by name: each has sendPorts and returnPorts, one device port name "
+					"per "
+					"channel or empty for none, its delay in milliseconds on top of the device's latency, and its "
+					"sendGain and returnGain in dB. externalEffect.add, externalEffect.set and externalEffect.remove "
+					"change them.",
+					externalEffectsSchema(), Json::object()},
 				{"audio.fallbackDevice",
 					"The device that plays while the chosen audio device is lost, until it returns: none, default (the "
 					"lost device's backend's default device, or the dummy device if that doesn't open), or dummy (the "
@@ -1330,6 +1341,13 @@ namespace gnubase::engine::settings
 					"Import to Left Locator (reference manual p. 365): File > Import > MIDI File places the file at "
 					"the left locator instead of the project start (midiFile.import position).",
 					Json{{"type", "boolean"}}, false, true},
+				{"midi.neverResetChasedControllers",
+					"Never Reset Chased Controllers (reference manual p. 1610): when playback stops or jumps to a new "
+					"position, the pedals that hold notes (sustain, sostenuto, hold 2), modulation and pitch bend stay "
+					"where playback left them. Off, those that nothing sets at the new position go back to rest, "
+					"except "
+					"the ones held on a MIDI input.",
+					Json{{"type", "boolean"}}, false, true},
 				{"midi.newControllerEvents",
 					"Type of New Controller Events (reference manual p. 1159): how new MIDI controller events change "
 					"from the previous event of their lane, step or ramp (reference manual pp. 1181-1182). Recorded "
@@ -1449,6 +1467,20 @@ namespace gnubase::engine::settings
 										{"format", {{"type", "string"}}},
 										{"plugins", {{"type", "array"}, {"items", {{"type", "object"}}}}}}},
 								{"required", Json::array({"path", "modified", "format", "plugins"})},
+								{"additionalProperties", false}}}},
+					Json::array()},
+				{"plugins.scanFailures",
+					"The plugin files that failed the plugin scan (#66), by path, with the modification time and "
+					"size they had: while a file is on plugins.blocklist and unchanged, the scan at startup leaves it "
+					"out (docs/features/plugin-manager.md).",
+					Json{{"type", "array"},
+						{"items",
+							{{"type", "object"},
+								{"properties",
+									{{"path", {{"type", "string"}, {"minLength", 1}}},
+										{"modified", {{"type", "integer"}}},
+										{"size", {{"type", "integer"}, {"minimum", 0}}}}},
+								{"required", Json::array({"path", "modified", "size"})},
 								{"additionalProperties", false}}}},
 					Json::array()},
 				{"plugins.collections",
@@ -1873,7 +1905,8 @@ namespace gnubase::engine::settings
 					"channelConfiguration (audio, group and effect tracks: Channel "
 					"Configuration, which switches the channel between mono and stereo, "
 					"channel.switchMonoStereo), on the tempo track tempoTrack (Activate Tempo "
-					"Track), currentTempo (Current Tempo) and tempoType (Type of New Tempo Points), for marker tracks "
+					"Track), tempoLock (Lock), currentTempo (Current Tempo) and tempoType (Type of New Tempo Points), "
+					"for marker tracks "
 					"addPositionMarker (Add Position Marker), addCycleMarker (Add Cycle Marker), activateMarkerTrack "
 					"(Activate Track) and the menus markerLocate (Locate), markerCycle (Cycle) and markerZoom (Zoom), "
 					"for ruler tracks "
@@ -1896,7 +1929,7 @@ namespace gnubase::engine::settings
 									{{"type", "string"},
 										{"enum",
 											{"mute", "solo", "record", "monitor", "read", "write", "trim", "volume",
-												"pan", "timeBase", "midiChannel", "output", "tempoTrack",
+												"pan", "timeBase", "midiChannel", "output", "tempoTrack", "tempoLock",
 												"currentTempo", "tempoType", "timeFormat", "timeOffsetOn", "timeOffset",
 												"setTimeOffset", "transposeMute", "keepInOctave", "transposeLock",
 												"chordRecord", "chordMute", "chordAudition", "showScales",
@@ -1915,7 +1948,7 @@ namespace gnubase::engine::settings
 							{"addPositionMarker", "addCycleMarker", "activateMarkerTrack", "markerLocate",
 								"markerCycle", "markerZoom"}},
 						{"ruler", {"timeFormat", "timeOffsetOn", "timeOffset", "setTimeOffset"}},
-						{"tempo", {"tempoTrack", "currentTempo", "tempoType"}},
+						{"tempo", {"tempoTrack", "tempoLock", "currentTempo", "tempoType"}},
 						{"signature", {"signatureLock", "signatureOptions"}},
 						{"transpose", {"transposeMute", "keepInOctave", "timeBase", "transposeLock"}},
 						{"chord", {"chordRecord", "chordMute", "showScales", "timeBase", "chordAudition"}},
@@ -1926,7 +1959,7 @@ namespace gnubase::engine::settings
 					"The widths in the track list's rows, in dp: name, the track name's for every track type (20 to "
 					"400), and controls, by track type, the width of its controls area (0 to 800), whose controls go "
 					"onto more lines when they don't fit. A width left out uses the type's default: 120, except marker "
-					"and ruler tracks' 140, the tempo track's 144 and the chord and arranger tracks' 160. output is "
+					"and ruler tracks' 140, the tempo track's 168 and the chord and arranger tracks' 160. output is "
 					"the width of the MIDI tracks' Output Group and Channel (60 to 400, default 142): the output "
 					"control's, and with the channel control beside it the two together (reference manual p. 191). A "
 					"width outside those limits, such as one a later GNUbase widened them for, is held at the limit "
@@ -1943,7 +1976,7 @@ namespace gnubase::engine::settings
 						{"controls",
 							{{"audio", 120}, {"instrument", 120}, {"rackInstrument", 120}, {"midi", 120},
 								{"group", 120}, {"effect", 120}, {"vca", 120}, {"folder", 120}, {"marker", 140},
-								{"ruler", 140}, {"tempo", 144}, {"signature", 120}, {"transpose", 120}, {"chord", 160},
+								{"ruler", 140}, {"tempo", 168}, {"signature", 120}, {"transpose", 120}, {"chord", 160},
 								{"arranger", 160}}}}},
 				{"ui.trackControlGroups",
 					"The track list's controls that stay side by side, by track type: each a list of two or more "

@@ -160,7 +160,7 @@ namespace
 			if ((what & plugin::HostParams::Values) != 0)
 				++valueRescans;
 		}
-		void requestParamFlush() override {}
+		void requestParamFlush() override { ++flushRequests; }
 		void rescanNotePorts(uint32_t what) override { notePortRescans.fetch_or(what); }
 		void rescanAudioPorts() override { ++audioPortRescans; }
 		void voiceInfoChanged() override { ++voiceChanges; }
@@ -175,6 +175,7 @@ namespace
 		std::atomic<int> restarts{0};
 		std::atomic<int> latencyChanges{0};
 		std::atomic<int> valueRescans{0};
+		std::atomic<int> flushRequests{0};
 		std::atomic<uint32_t> paramRescans{0};
 		std::atomic<uint32_t> notePortRescans{0};
 		std::atomic<int> audioPortRescans{0};
@@ -977,7 +978,8 @@ TEST_CASE("low-latency mode passes through a host process in every hosting mode"
 
 TEST_CASE("the remote proxy covers every plugin extension id of the API", "[integration]")
 {
-	// Timers and FileDescriptors are served inside the host process, so they never cross to the engine.
+	// Timers and FileDescriptors are served inside the host process, so they never cross to the engine. MenuPopup is
+	// missing until the host's menus cross host processes (#2741).
 	constexpr std::array ids = {plugin::AudioPorts::extensionId(), plugin::ConfigurableAudioPorts::extensionId(),
 		plugin::AudioPortsActivation::extensionId(), plugin::NotePorts::extensionId(), plugin::NoteNames::extensionId(),
 		plugin::Params::extensionId(), plugin::State::extensionId(), plugin::Presets::extensionId(),
@@ -1069,6 +1071,62 @@ TEST_CASE("a remote plugin's parameter rescan reaches the engine host with fresh
 			return (engineHost.paramRescans.load() & plugin::HostParams::Values) != 0 && proxy.paramValue(2, value) &&
 				std::abs(value - 0.75) < 1e-9;
 		}));
+}
+
+#if defined(_WIN32) || defined(__APPLE__)
+TEST_CASE("work that a plugin posts to its main thread runs in the host process", "[integration]")
+{
+	plugins::HostManager manager(testOptions());
+	EngineHost engineHost;
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		manager.load({"test:mainloop", "", "GNUbase"}, &engineHost).get();
+	REQUIRE(remote);
+	// The engine asks nothing of the plugin meanwhile, and it has no editor.
+	CHECK(eventually(
+		[&]
+		{
+			double ran = 0.0;
+			return engineHost.valueRescans.load() > 0 && remote->paramValue(1, ran) && ran == 1.0;
+		}));
+}
+#endif
+
+TEST_CASE("a remote plugin's parameter texts are kept until a parameter changes", "[integration]")
+{
+	plugins::HostManager manager(patientOptions());
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		createRemote(manager, {"test:touch", "", "GNUbase"}); // its texts of Value count the queries it got
+	const auto textOf = [&](double value)
+	{
+		std::string text;
+		CHECK(remote->paramValueToText(2, value, text));
+		return text;
+	};
+	CHECK(textOf(0.25) == "Text 0");
+	CHECK(textOf(0.75) == "Text 1");
+	CHECK(textOf(0.25) == "Text 0");
+	CHECK(!remote->paramTextUnanswered());
+
+	// A text may depend on any parameter, so another one's change asks the plugin again; the same value doesn't.
+	flush(*remote, {paramEvent(3, 1.0)});
+	CHECK(textOf(0.25) == "Text 2");
+	CHECK(textOf(0.25) == "Text 2");
+
+	// And so does a state.
+	REQUIRE(remote->loadState(stateOf(*remote).data(), stateOf(*remote).size(), plugin::StateContext::Project));
+	CHECK(textOf(0.25) == "Text 3");
+}
+
+TEST_CASE("a plugin that doesn't process asks the engine host for a parameter flush", "[integration]")
+{
+	plugins::HostManager manager(patientOptions());
+	EngineHost engineHost;
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		manager.load({"test:touch", "", "GNUbase"}, &engineHost).get();
+	REQUIRE(remote);
+	CHECK(engineHost.flushRequests == 0);
+	flush(*remote, {paramEvent(1, 1.0)});
+	CHECK(eventually([&] { return engineHost.flushRequests > 0; }));
 }
 
 TEST_CASE("remote controls pass through a host process in every hosting mode", "[integration]")
@@ -2309,6 +2367,10 @@ TEST_CASE("a checked plugin checks the voices, context menu, track info and audi
 	std::vector<plugin::MenuItem> items;
 	CHECK(menu->populateContextMenu(plugin::g_noParam, items));
 	CHECK(menu->performContextMenuAction(plugin::g_noParam, 1));
+	auto* popup = plugin::extension<plugin::MenuPopup>(checked);
+	REQUIRE(popup != nullptr);
+	popup->hostMenuClosed(1, true, 2);
+	CHECK(valueOf(checked, g_value) == 1.0);
 
 	// Voices are for an active plugin only.
 	auto* voices = plugin::extension<plugin::Voices>(checked);
@@ -2332,9 +2394,10 @@ TEST_CASE("a checked plugin checks the voices, context menu, track info and audi
 	CHECK(!voices->voiceInfo(voiceInfo));
 	CHECK(!menu->populateContextMenu(plugin::g_noParam, items));
 	CHECK(!menu->performContextMenuAction(plugin::g_noParam, 1));
+	popup->hostMenuClosed(1, true, 1);
 	listener->trackInfoChanged();
 	CHECK(activation->setAudioPortActiveWhileProcessing(true, 0, true));
-	CHECK(checked.violations() == violations + 7);
+	CHECK(checked.violations() == violations + 8);
 	threads.audio = false;
 
 	// And the audio-thread call on the main thread is refused too.
@@ -4122,6 +4185,16 @@ TEST_CASE("the plugin host benchmark runs every hosting mode at every block size
 		CHECK(run.at("hostProcesses").get<size_t>() == processes.at(mode));
 		CHECK(run.at("microsecondsPerInstanceBlock").get<double>() > 0.0);
 		CHECK(run.at("realTimeFactor").get<double>() > 0.0);
+		// The budget is reported, never enforced: only how the numbers relate is checked, not how large they are.
+		const auto median = run.at("medianMicrosecondsPerInstanceBlock").get<double>();
+		const auto inProcess = run.at("inProcessMicrosecondsPerInstanceBlock").get<double>();
+		const auto overhead = run.at("ipcOverheadMicrosecondsPerInstanceBlock").get<double>();
+		const auto budget = run.at("budgetMicrosecondsPerInstanceBlock").get<double>();
+		CHECK(inProcess > 0.0);
+		CHECK(run.at("p99MicrosecondsPerInstanceBlock").get<double>() >= median);
+		CHECK(std::abs(overhead - (median - inProcess)) < 1e-6);
+		CHECK(budget > 0.0);
+		CHECK(run.at("withinBudget").get<bool>() == (overhead <= budget));
 		seen.emplace(mode, blockSize);
 	}
 	CHECK(seen.size() == 12);

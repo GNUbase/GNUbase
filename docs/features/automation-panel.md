@@ -30,14 +30,29 @@ The code is `src/ui/automationpanel.{h,cpp}`, registered in `src/app/appui.cpp` 
 
 ## Operations page
 
-The write modes, fill and suspend options of the top and main sections (pp. 884–892) come with #122. What is here:
-
+- **Read, Write and Suspend for all tracks** (p. 885): the top section's R, W and A buttons (`button[all="read"]`,
+  `"write"`, `"suspend"`). R is `.checked` while there are automation lanes and all of them read; a click turns every
+  lane's `read` on, or off. W is `.checked` while every track with a channel and every bus has Write Automation; a click
+  sets `writeAutomation` on all of them, and turning it off also clears the lanes' own `write`. Both send one
+  `history.transaction` built from `project.get`. A suspends the reading and the writing of every parameter group, or
+  of none when it is `.checked`.
+- **Suspend Read and Suspend Write** (pp. 892–893): a column of buttons each
+  (`button[suspend="suspendRead"][group="eq"]` and so on), one per parameter group of [automation.md](automation.md) and
+  Set All (`group="all"`), which suspends every group, or none when any is suspended.
+- **Write modes, Trim and Fill** (pp. 884–891): the top section's Touch, Auto-Latch and Cross-Over buttons set
+  `automation.set`'s `writeMode` (`touch`, `latch` or `crossover`, pp. 885–887), and Trim toggles its `trim` (p. 888);
+  the column headed Fill has To Punch, To Start, To End, Loop and Gaps for `fillToPunch`, `fillToStart`, `fillToEnd`,
+  `fillLoop` and `fillGaps` (pp. 890–892). A click turns a Fill option on for the next pass (with its `...Once` flag), a
+  second one keeps it on and shows a lock (`.locked`), a third turns it off. The buttons are `button[mode="..."]` and
+  `button[setting="..."]`, show `.checked` from `automation.get`, and follow `automation.changed` and `project.reset`,
+  whichever client changed the settings.
 - **Automation Functions** (p. 889): the menu button opens `#automation-functions-menu` (in the project window's and
   the panel window's document), whose items run as the panel runs them:
   - Delete All Automation in Project sends `automation.delete`;
   - Delete Automation of Selected Tracks and Delete Automation in Range run the UI commands
     `automation.deleteSelectedTracks` and `automation.deleteInRange` in the project window (`ui::TrackList` sends
-    `automation.delete` with the selected tracks, or with the locators from `transport.get`);
+    `automation.delete` with the selected tracks, or with the locators from `transport.get`); selected busses' rows
+    count as tracks here and for Fill Gaps, and every bus as a track of the project (#2761);
   - Fill Gaps on Selected Tracks and Fill Gaps with Current Value (Selected Tracks) run the UI commands
     `automation.fillGapsSelectedTracks` and `automation.fillGapsCurrentValue`, which send `automation.fillGaps` with
     the selected tracks, the second with `currentValue` (see Fill Gaps below); without a selected track they do
@@ -59,9 +74,10 @@ The write modes, fill and suspend options of the top and main sections (pp. 884�
   lanes that play on its MIDI channel, which on a track set to one is every lane's, get its MIDI volume and pan
   (`channel.set`'s `midiVolume` and `midiPan`, 0 to 1 as the lane's values) when they are set, as they play in the
   gaps ([mixer.md](mixer.md)); other lanes of MIDI controllers, pitch bend and pressure have no static value and keep
-  the terminator's value. On mute and stepped parameters' lanes the new points are steps, as on every point of theirs.
-  The gaps before a lane's first and after its last point stay, as there is no section on their other side. With no
-  gap to fill the project stays unchanged.
+  the terminator's value. A volume lane with a gap to fill gets its trim curve frozen first, so that the gap plays the
+  value it is filled with ([automation.md](automation.md)). On mute and stepped parameters' lanes the new points are
+  steps, as on every point of theirs. The gaps before a lane's first and after its last point stay, as there is no
+  section on their other side. With no gap to fill the project stays unchanged.
 
 ## Settings page
 
@@ -76,7 +92,9 @@ which `automation.get` and `automation.set` carry too, act in the engine since #
   Jump, Reveal Parameter on Write: checkboxes.
 - Last Touched Parameter: a list of Off, Show at Top and Show on Next Automation Track (`lastTouchedParameter`).
 - Return Time in seconds (0 to 10), Reduction Level in percent (0 to 100, default 50) and Spike Detection Range in
-  milliseconds (0 to 200): text fields, sent as numbers when they parse and the engine accepts them.
+  milliseconds (0 to 200): text fields, sent when Enter is pressed or the field loses the focus, not while typing
+  (#2963). Enter and Escape take the focus out of the field, so that Space starts playback again; Escape, and text that
+  isn't a number or that the engine refuses, bring the setting back.
 - Freeze Trim: a list of Manually, On Pass End and On Leaving Trim Mode (`freezeTrim`).
 
 They are the project's ("general automation adjustments for your project", p. 893): saved with it (in GNUbase's
@@ -103,9 +121,8 @@ step's `events`, so a fader drag's steps still read no project. In the project w
 
 ## Not yet
 
-The Operations page's write mode, fill options, suspend read/write and show options as its own controls (pp. 884–892;
-the engine's write passes are #122), which also make the Settings page's stored options — Show Data on Tracks and
-Reveal Parameter on Write — act in the panel.
+The Operations page's Show options (p. 893), and the Settings page's stored options Show Data on Tracks and Reveal
+Parameter on Write, which act in the panel once their behavior exists.
 
 ## Checks
 
@@ -122,13 +139,19 @@ Reveal Parameter on Write — act in the panel.
   channel's MIDI volume in its CC 7 lane, also on a track set to another MIDI channel, and a pitch bend lane keeping
   the terminator's value, one undo step that undo takes back, a mute lane's filled gap in steps, leaving the curve's
   end, the tracks not given and, with nothing to fill, the history and the project's revision as they were.
+- `tests/automationwrite_tests.cpp`: a one-shot fill option off again once no lane writes, and Suspend Write punching a
+  group out and keeping it out of passes; `tests/automation_tests.cpp`: Suspend Read of a group not playing, saved with
+  the project.
 - `tests/automationpanel_ui_tests.cpp`: F6, the Project menu and the toolbar's Open Automation Panel button, in its
   Automation Mode section hidden by default, open the panel in the right zone; the section's Automation Follows Events
   toggle and Global Automation Mode menu setting `followsEvents` and `writeMode` and showing a change from another
-  client; the horizontal and vertical views and the two pages, kept in `ui.automationPanel`; the Settings page showing
-  and changing the settings, a refused value shown as the setting is again, an engine change and a new project's
-  settings showing in the panel; the Automation Functions menu deleting all automation in one undo step, undone and
-  redone, filling the selected tracks' gaps with the value before them or the current value, and freezing the trim
-  curves of every track, selected or not, in one undo step that undo takes back, and of the selected tracks only; the
-  parameter selector's touched parameters at the top, Append Automation Track showing the last touched one with
-  `nextAutomationTrack`, and Show at Top moving the touched parameter's automation track to the top.
+  client; the horizontal and vertical views and the two pages, kept in `ui.automationPanel`; the Operations page's write
+  mode, Trim and Fill buttons showing and changing the settings and following a change from another client, a Fill
+  button going on for one pass, locked and off; its R, W, A and Suspend buttons acting on all tracks; the Settings page
+  showing and changing the settings, a refused value shown as the setting is again, decimals typed one key at a time,
+  Enter and Escape leaving the number fields so that Space plays, an engine change and a new project's settings showing
+  in the panel; the Automation Functions menu deleting all automation in one undo step, undone and redone, filling the
+  selected tracks' gaps with the value before them or the current value, and freezing the trim curves of every track,
+  selected or not, in one undo step that undo takes back, and of the selected tracks only; the parameter selector's
+  touched parameters at the top, Append Automation Track showing the last touched one with `nextAutomationTrack`, and
+  Show at Top moving the touched parameter's automation track to the top.

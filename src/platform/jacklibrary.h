@@ -12,7 +12,7 @@
 namespace gnubase
 {
 	// How many of GNUbase's JACK audio devices are open in this process. JACK MIDI has ports only while one is (#42):
-	// where libjack is PipeWire's, a server always answers, and its MIDI ports are the ALSA backend's too.
+	// where libjack is PipeWire's, a server always answers, so an engine on other audio would keep a client in it.
 	inline std::atomic<int> g_jackAudioDevicesOpen{0};
 
 	// libjack's functions, for the JACK audio and MIDI backends. libjack is loaded when it is first used, so GNUbase

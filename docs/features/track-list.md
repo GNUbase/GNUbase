@@ -21,7 +21,10 @@ the project (#491).
   silence over one audio block, and back, so switching doesn't click; the mute button mutes through the fader's mute
   instead, gliding over 5 ms like mute automation, so that switching between the two is seamless. A soloed-out or
   disabled MIDI track's notes and controllers are left out of the snapshot, as a muted part's are, so they don't reach
-  its instrument. A muted MIDI track's play into its strip, whose mute drops them, and so do the events of the MIDI
+  its instrument. In the block in which it goes silent, its strip ends the notes and releases the pedals it holds on its
+  instrument or MIDI output port, as a mute does, and drops what still comes (`ChannelState::midiSilenced`); heard
+  again, the chase below sets the pedals to where its parts have them by then, or, if playback neither moved nor ran,
+  the strip presses them again. A muted MIDI track's play into its strip, whose mute drops them, and so do the events of the MIDI
   input it monitors: the reference manual (p. 466) only says that mute silences a channel, and a muted audio track
   doesn't pass its input either. Its mute ends the notes that sound and releases the pedals that hold notes, and
   unmuting sends the latest controllers, programs and pitch bends that the mute dropped, after the channel's values that
@@ -34,28 +37,31 @@ the project (#491).
   doesn't send its controller, pitch bend and channel pressure automation, its MIDI volume and pan (CC 7 and CC 10) and
   its program either: its automation is marked `silent` (`channelAutomation` in `src/engine/audio/automation.cpp`) and
   `AutomationPlayer` plays none of its MIDI lanes, so a muted or disabled MIDI track doesn't change the instrument that
-  other tracks play. Once it is heard again, its automation curves send their values at once, but its MIDI volume, pan
-  and program only what changed while it was silent (a new program with the MIDI volume and pan after it), so a program
-  change or CC 7 a part played before it went silent stays; if playback started, located, jumped or stopped somewhere
-  else meanwhile, or ran while it was soloed out or disabled, or the instrument changed, it sends them all, as a jump
-  does. A stop where playback ended moves nothing, as for the sequencer: the values stay as playback left them, also
-  those its parts played. A value changed and changed back while it was silent, e.g. by undo, didn't change: the player
-  compares with the lanes of the automation that the audio thread played last while the track was heard, and with
-  those of the automation it plays now and the newest, which it may still hear before the new one
-  (`AutomationPlayer::setAutomation`), so a value changed and muted before any block played the change, then set back,
-  doesn't go out either. A soloed-out or disabled track's parts weren't in the snapshot when playback moved or ran, so
-  once it is heard again they are chased as the jump would have with the chase settings: in that block its automation
-  raises `AutomationPlayer::heardAgain`, and the sequencer that chases the track at jumps (`MidiSequencer`: its
-  instrument's, or its own if it isn't routed to one) sends, after the channel's values, the latest controller event of
-  each kind before the position (stopped: up to and including the cursor) where that is the track's, or where it is of
-  a kind the channel's program, MIDI volume, pan or MIDI automation has just sent, whichever track it is on. A later
-  event of another track on the instrument keeps its value: one the channel didn't touch isn't sent again, one it
-  overrode comes back. A bank select (CC 0 or CC 32) chased that way brings its MIDI channel's latest
-  program if that comes after it, or after the earlier of the two when both are chased, whichever track has it, as a
-  jump sends them. After a move while only its mute button muted it, its parts played into the mute: the sequencer
-  chases only the kinds the channel sent, whichever track has the latest, and the strip sends the rest of what the mute
-  dropped. A later jump while only its button mutes it goes back to those kinds, where a stop keeps the full chase of a
-  soloed-out or disabled track. A routed track's own sequencer chases it into its strip in that block too
+  other tracks play. A MIDI track that one change unmutes (or enables, or solos) and moves to another destination is
+  heard again, chase included, on the new destination: its new automation and the new sequences play from the first
+  block of the new graph on, and a block of the graph from before keeps playing what it had
+  ([architecture.md](../architecture.md), "Audio processing"). Once it is heard again, its automation curves send their
+  values at once, but its MIDI volume, pan and program only what changed while it was silent (a new program with the
+  MIDI volume and pan after it), so a program change or CC 7 a part played before it went silent stays; if playback
+  started, located, jumped or stopped somewhere else meanwhile, or ran while it was soloed out or disabled, or the
+  instrument changed, it sends them all, as a jump does. A stop where playback ended moves nothing, as for the
+  sequencer: the values stay as playback left them, also those its parts played. A value changed and changed back while
+  it was silent, e.g. by undo, didn't change: the player compares with the lanes of the automation that the audio thread
+  played last while the track was heard, and with those of the automation it plays now and the newest, which it may
+  still hear before the new one (`AutomationPlayer::setAutomation`), so a value changed and muted before any block
+  played the change, then set back, doesn't go out either. A soloed-out or disabled track's parts weren't in the
+  snapshot when playback moved or ran, so once it is heard again they are chased as the jump would have with the chase
+  settings: in that block its automation raises `AutomationPlayer::heardAgain`, and the sequencer that chases the track
+  at jumps (`MidiSequencer`: its instrument's, or its own if it isn't routed to one) sends, after the channel's values,
+  the latest controller event of each kind before the position (stopped: up to and including the cursor) where that is
+  the track's, or where it is of a kind the channel's program, MIDI volume, pan or MIDI automation has just sent,
+  whichever track it is on. A later event of another track on the instrument keeps its value: one the channel didn't
+  touch isn't sent again, one it overrode comes back. A bank select (CC 0 or CC 32) chased that way brings its MIDI
+  channel's latest program if that comes after it, or after the earlier of the two when both are chased, whichever track
+  has it, as a jump sends them. After a move while only its mute button muted it, its parts played into the mute: the
+  sequencer chases only the kinds the channel sent, whichever track has the latest, and the strip sends the rest of what
+  the mute dropped. A later jump while only its button mutes it goes back to those kinds, where a stop keeps the full
+  chase of a soloed-out or disabled track. A routed track's own sequencer chases it into its strip in that block too
   (`MidiSequencer::stripChase`, with the same kinds), so the strip learns the pedals that the instrument's chase presses
   and, before it sends what waits, forgets what the mute kept of every kind of that chase and of the kinds the channel
   sent, so each goes out once, with the chased value. A track that isn't routed to an instrument has its own sequencer
@@ -78,19 +84,20 @@ the project (#491).
   beyond the project's ten is refused.
 - **Track heights and folded folders** (pp. 217, 225, #491): `trackLayout.get` and `trackLayout.set`
   (`src/engine/document/trackvisibility.cpp`) keep `Project::trackLayout`: `heights`, each track's height in dp before
-  vertical zoom (20 to 400), by track, and `folded`, the folded folder tracks. `heights` sets the given tracks' and
-  leaves the others; `folded` replaces the folded folders among the tracks that are there and keeps the fold states of
-  removed tracks, and refuses tracks that aren't folders. Like the track visibility they are settings, not undo steps,
-  and saved with the project in GNUbase's extra entry (`trackLayout` in `project.get`), empty for files from before;
-  tracks that are gone are left out of what `trackLayout.get` returns, though the project keeps their heights
-  and fold states for undo, which a set of heights and a set of folded folders both keep, so undo and redo emit
-  `trackLayout.changed` too when a track with a height or a fold state comes back or goes (#1131, #1258). Every change
-  emits `trackLayout.changed`, also when a track with a height or fold state is removed (#1258); a set that gives the
-  layout the project has changes nothing: no event, the project's revision stays and it doesn't count as modified
-  (`CommandContext::markUnchanged`). A height that isn't a number (a NaN from an in-process client) is refused like one
-  out of range: every number in a command's schema must be finite, bounded or not (#1258). A file's heights are brought
-  into the range, its heights of tracks that aren't in the project (the ones that were removed when it was saved) and
-  its folded tracks that aren't folders are left out, as are heights that aren't finite (#991, #1131).
+  vertical zoom (20 to 400), by track, and by bus for the rows of busses ([automation-tracks.md](automation-tracks.md)),
+  and `folded`, the folded folder tracks. `heights` sets the given tracks' and leaves the others; `folded` replaces the
+  folded folders among the tracks that are there and keeps the fold states of removed tracks, and refuses tracks that
+  aren't folders. Like the track visibility they are settings, not undo steps, and saved with the project in GNUbase's
+  extra entry (`trackLayout` in `project.get`), empty for files from before; tracks that are gone are left out of what
+  `trackLayout.get` returns, though the project keeps their heights and fold states for undo, which a set of heights and
+  a set of folded folders both keep, so undo and redo emit `trackLayout.changed` too when a track with a height or a
+  fold state comes back or goes (#1131, #1258). Every change emits `trackLayout.changed`, also when a track with a
+  height or fold state is removed (#1258); a set that gives the layout the project has changes nothing: no event, the
+  project's revision stays and it doesn't count as modified (`CommandContext::markUnchanged`). A height that isn't a
+  number (a NaN from an in-process client) is refused like one out of range: every number in a command's schema must be
+  finite, bounded or not (#1258). A file's heights are brought into the range, its heights of tracks that aren't in the
+  project (the ones that were removed when it was saved) and its folded tracks that aren't folders are left out, as are
+  heights that aren't finite (#991, #1131).
 - **DAWproject:** a channel's mute is its `Mute` parameter, solo its `solo` attribute, and a disabled track has
   `loaded="false"`; all three come back from `project.xml` without GNUbase's entry.
 
@@ -140,7 +147,7 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   both takes the room from the track list once the event display is at its minimum.
 - **Name and controls widths** (p. 191). The user setting `ui.trackWidths` has the track name's width for every track
   type (`name`, 20 to 400 dp) and each type's controls area width (`controls`, 0 to 800 dp). Defaults are 120 dp,
-  including the transpose track, except marker and ruler controls at 140 dp, tempo at 144 dp so its three controls fit
+  including the transpose track, except marker and ruler controls at 140 dp, tempo at 168 dp so its four controls fit
   on one line, and chord and arranger at 160 dp ([arranger.md](arranger.md)). A missing width uses the setting's default
   for that type, in both the track list and its settings dialog (#857). Widths outside the limits, such as those a later
   GNUbase widened them to, are held at the limits when the settings file is read. The name and controls area are as wide
@@ -209,16 +216,16 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   (`signatureLock`, `track.set` `lock`) and Signature Track Options (`signatureOptions`,
   [signature-track.md](signature-track.md)), a fixed set (p. 189) that the track controls settings dialog doesn't list
   and keeps as `ui.trackControls` has it. The tempo track's controls are `tempoTrack`, Activate Tempo Track
-  (`project.set` `tempoTrackActive`), `currentTempo`, Current Tempo, a text field with the tempo at the project cursor,
-  following it during playback, that takes a tempo typed with Enter, and `tempoType`, Type of New Tempo Points, a
-  drop-down list for `editing.tempoType` ([tempo-track.md](tempo-track.md)); ruler tracks have `timeFormat`,
-  `timeOffsetOn`, `timeOffset` and `setTimeOffset` ([ruler-tracks.md](ruler-tracks.md)), marker tracks
-  `addPositionMarker`, `addCycleMarker`, `activateMarkerTrack`, `markerLocate`, `markerCycle` and `markerZoom`
-  ([markers.md](markers.md)). The defaults: mute, solo, record, monitor, read and write on audio tracks; mute, solo,
-  read, write and latency compensation on instrument and MIDI tracks, and mute, solo, read and write on group and effect
-  tracks; mute, solo, read and group editing on folder tracks (one with a group channel can add write and trim); all
-  three on the tempo track; all four on ruler tracks; all six on marker tracks. A track a freeze locks has Record Enable
-  and Monitor disabled, also a MIDI track that plays into a frozen instrument track (p. 220,
+  (`project.set` `tempoTrackActive`), `tempoLock`, Lock (`track.set` `lock`), `currentTempo`, Current Tempo, a text
+  field with the tempo at the project cursor, following it during playback, that takes a tempo typed with Enter, and
+  `tempoType`, Type of New Tempo Points, a drop-down list for `editing.tempoType` ([tempo-track.md](tempo-track.md));
+  ruler tracks have `timeFormat`, `timeOffsetOn`, `timeOffset` and `setTimeOffset` ([ruler-tracks.md](ruler-tracks.md)),
+  marker tracks `addPositionMarker`, `addCycleMarker`, `activateMarkerTrack`, `markerLocate`, `markerCycle` and
+  `markerZoom` ([markers.md](markers.md)). The defaults: mute, solo, record, monitor, read and write on audio tracks;
+  mute, solo, read, write and latency compensation on instrument and MIDI tracks, and mute, solo, read and write on
+  group and effect tracks; mute, solo, read and group editing on folder tracks (one with a group channel can add write
+  and trim); all four on the tempo track; all four on ruler tracks; all six on marker tracks. A track a freeze locks
+  has Record Enable and Monitor disabled, also a MIDI track that plays into a frozen instrument track (p. 220,
   [render-in-place.md](render-in-place.md)).
 - **Latency compensation** (p. 193). `latencyCompensation` is the ASIO Latency Compensation switch of MIDI and
   instrument tracks (`channel.set`'s `latencyCompensation`, `.checked` while on, `disabled` on tracks where it does not
@@ -394,7 +401,8 @@ events refresh the choices, without adding project reads on level changes. The c
   instruments, with undo; disabled tracks in the snapshot and which types refuse it; `track.duplicate` with a
   channel, events, automation, MIDI notes, a folder with its routing, undo and the marker track limit.
 - `tests/mixer_tests.cpp` renders muted and soloed tracks and the glide; `tests/sequencing_tests.cpp` plays a muted, a
-  disabled and a soloed MIDI track into an instrument, and checks that muted, soloed-out and disabled ones send it no
+  disabled and a soloed MIDI track into an instrument, that soloing another track or disabling one ends its notes and
+  pedals at once, there and on a MIDI output port (`tests/midioutput_tests.cpp`), and checks that muted, soloed-out and disabled ones send it no
   automation (controller, pitch bend and channel pressure), MIDI volume, pan or program, and that one heard again keeps
   its part's program and CC 7 and sends what changed meanwhile, each once, also while the transport stands, nothing for
   values changed back by undo, and after playback started, located or jumped meanwhile (also a cycle jump) the channel's

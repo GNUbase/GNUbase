@@ -8,9 +8,10 @@
 #include <string_view>
 
 // The plugin format "test": GNUbase's test plugins (tests/plugins) adapted to the plugin API, linked into the tests'
-// plugin host (gnubase-testpluginhost) and into the test process, which compares hosted plugins with in-process ones.
-// The shipped plugin host has no test plugins. Ids are "test:<name>": test:gain, test:synth, test:latency,
-// test:paramstress, test:crash, test:hang, test:stateblob, with the parameters of tests/plugins/README.md, and
+// plugin host (gnubase-testpluginhost), into the test process, which compares hosted plugins with in-process ones, and
+// into gnubase-bench, which measures hosted plugins against in-process ones. The shipped plugin host has no test
+// plugins. Ids are "test:<name>": test:gain, test:synth, test:latency, test:paramstress, test:crash, test:hang,
+// test:stateblob, with the parameters of tests/plugins/README.md, and
 // test:stall, which only this format has: it passes its input through, and setting its parameter Stall (id 1) to a
 // number of milliseconds makes it take that long once, e.g. to make one block late. Its parameter Value (id 2) does
 // nothing, Resets (id 3) counts its resets, Offline (id 5) is 1 while its process mode is offline, Note Ports (id 6)
@@ -23,6 +24,9 @@
 // switch ports while processing. Its state shows what reached it. The format has no files: it ignores plugin paths.
 // test:rescan only this format has too: its Command parameter (id 1), set to 1, renames its Target parameter
 // (id 2) and asks for an Info rescan, and set to 2, changes Target's value and asks for a Values rescan;
+// test:touch, which turns a knob of its own like a plugin's editor: its Touch parameter (id 1), set to 1, begins a
+// gesture on Value (id 2) and moves it to 0.5, and set to 0 ends it; Stall (id 3) is test:stall's, and each text of
+// Value counts the texts asked for before;
 // test:editor, which asks its host through HostGui to resize (1), show (2), hide (3) or close (4) its editor;
 // test:activatecrash, which crashes while it is activated below 48 kHz and refuses to be above; test:manyparams, with
 // 5000 parameters (ids 1 to 5000) and Stall (id 0), which holds a block until its state was saved; test:lateparams,

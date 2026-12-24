@@ -288,6 +288,39 @@ TEST_CASE("notes and controllers in parts on linear tracks keep their time when 
 	CHECK(near(times(linear), before));
 }
 
+TEST_CASE("what a part on a linear track hides before its start keeps its time when the tempo changes", "[unit]")
+{
+	// #2958: a note from the ninth to the tenth quarter and a controller at the tenth, hidden by sizing the start.
+	Engine engine;
+	Client client(engine);
+	run(client, "project.set", {{"tempoTrackActive", true}});
+	const ObjectId track = addTrack(client, {{"type", "midi"}, {"timeBase", "linear"}});
+	const ObjectId part = addPartWithNote(client, track, 8 * g_quarterSamples);
+	const auto size = [&client, part](int64_t samples)
+	{ run(client, "event.resize", {{"events", {part}}, {"edge", "start"}, {"delta", samples}}); };
+	size(3 * g_quarterSamples);
+	const Json sized = midiPartJson(client, part);
+	REQUIRE(sized.at("notes").empty());
+	REQUIRE(sized.at("hiddenNotes").size() == 1);
+	REQUIRE(sized.at("hiddenControllers").size() == 1);
+
+	// Half the tempo from the fourth quarter, and a ramp up to within the part.
+	run(client, "tempo.add", point(4, 60.0));
+	run(client, "tempo.add", point(7, 90.0, true));
+	CHECK(midiPartJson(client, part).at("hiddenNotes") != sized.at("hiddenNotes"));
+	size(-3 * g_quarterSamples);
+	const RenderChannel& channel = renderChannel(engine.renderSnapshots().acquire(), track);
+	REQUIRE(channel.notes.size() == 1);
+	REQUIRE(channel.controllers.size() == 1);
+	CHECK(std::abs(channel.notes.at(0).start - (9 * g_quarterSamples)) <= 1);
+	CHECK(std::abs(channel.notes.at(0).end - (10 * g_quarterSamples)) <= 1);
+	CHECK(std::abs(channel.controllers.at(0).position - (10 * g_quarterSamples)) <= 1);
+	run(client, "history.undo");
+	run(client, "history.undo");
+	run(client, "history.undo");
+	CHECK(midiPartJson(client, part) == sized);
+}
+
 TEST_CASE(
 	"shared copies of a linear part become real copies when a tempo change retimes their notes differently", "[unit]")
 {
@@ -1040,6 +1073,94 @@ TEST_CASE("tempo events ramp or jump, and the first one stays", "[unit]")
 	const Json atCursor = run(client, "tempo.add", {{"position", "cursor"}, {"bpm", 70.0}, {"ramp", false}});
 	CHECK(atCursor.at("position") == cursor);
 	CHECK(atCursor.at("tempo").at("tempoTrack").size() == 4);
+}
+
+TEST_CASE("the tempo track's Lock refuses every edit that would change its events", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId tempo = addTrack(client, {{"type", "tempo"}});
+	run(client, "project.set", {{"tempoTrackActive", true}});
+	run(client, "tempo.add", point(4, 90.0));
+	run(client, "track.set", {{"track", tempo}, {"lock", true}});
+	const Json events = run(client, "project.get").at("tempoTrack");
+	const auto locked = ContainsSubstring("the tempo track is locked");
+	CHECK_THAT(reject(client, "tempo.add", point(8, 100.0)), locked);
+	CHECK_THAT(reject(client, "tempo.set", {{"events", {{{"position", 0}, {"bpm", 100.0}}}}}), locked);
+	CHECK_THAT(reject(client, "tempo.remove", {{"positions", {4 * g_ticksPerQuarter}}}), locked);
+	CHECK_THAT(reject(client, "tempo.tap", {{"bpm", 100.0}, {"mode", "cursor"}}), locked);
+	// In tempo track mode the project tempo is the track's first event.
+	CHECK_THAT(reject(client, "project.set", {{"tempo", 100.0}}), locked);
+	CHECK_THAT(
+		reject(client, "history.transaction",
+			{{"description", "Draw"}, {"commands", {{{"command", "tempo.add"}, {"parameters", point(8, 100.0)}}}}}),
+		locked);
+	CHECK_THAT(reject(client, "tempo.warp", {{"position", 4 * g_ticksPerQuarter}, {"to", 120000}}), locked);
+	CHECK_THAT(
+		reject(client, "tempo.process", {{"start", 0}, {"end", 8 * g_ticksPerQuarter}, {"newLength", 5.0}}), locked);
+	CHECK(run(client, "project.get").at("tempoTrack") == events);
+
+	// The fixed tempo isn't the track's.
+	run(client, "project.set", {{"tempoTrackActive", false}});
+	run(client, "project.set", {{"tempo", 100.0}});
+	CHECK(run(client, "project.get").at("tempoTrack") == events);
+
+	run(client, "track.set", {{"track", tempo}, {"lock", false}});
+	run(client, "tempo.add", point(8, 100.0));
+	CHECK(run(client, "project.get").at("tempoTrack").size() == 3);
+}
+
+TEST_CASE("the tempo track's Lock is saved with the project", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "locked.dawproject").u8string();
+	Engine engine;
+	Client client(engine);
+	const ObjectId track = addTrack(client, {{"type", "tempo"}});
+	run(client, "track.set", {{"track", track}, {"lock", true}});
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	run(client, "project.load", {{"path", file}});
+	const Json tracks = run(client, "project.get").at("tracks");
+	const auto tempo =
+		std::find_if(tracks.begin(), tracks.end(), [](const Json& each) { return each.at("type") == "tempo"; });
+	REQUIRE(tempo != tracks.end());
+	CHECK(tempo->at("lock") == true);
+	CHECK_THAT(reject(client, "tempo.add", point(8, 100.0)), ContainsSubstring("the tempo track is locked"));
+}
+
+TEST_CASE("the tempo track's Lock also keeps imports off its events", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const std::string plainMidi = (dir.path() / "plain.mid").u8string();
+	const std::string changedMidi = (dir.path() / "changed.mid").u8string();
+	const std::string plainTempo = (dir.path() / "plain.xml").u8string();
+	const std::string changedTempo = (dir.path() / "changed.xml").u8string();
+	Engine engine;
+	Client client(engine);
+	run(client, "project.set", {{"tempoTrackActive", true}});
+	run(client, "midiFile.export", {{"path", plainMidi}});
+	run(client, "tempo.export", {{"path", plainTempo}});
+	run(client, "tempo.add", point(4, 90.0));
+	run(client, "midiFile.export", {{"path", changedMidi}});
+	run(client, "tempo.export", {{"path", changedTempo}});
+
+	run(client, "project.new");
+	const ObjectId track = addTrack(client, {{"type", "tempo"}});
+	run(client, "track.set", {{"track", track}, {"lock", true}});
+	const Json before = run(client, "project.get").at("tempoTrack");
+	const auto locked = ContainsSubstring("the tempo track is locked");
+	CHECK_THAT(reject(client, "tempo.import", {{"path", changedTempo}}), locked);
+	CHECK_THAT(reject(client, "midiFile.import", {{"path", changedMidi}}), locked);
+	CHECK(run(client, "project.get").at("tempoTrack") == before);
+	run(client, "tempo.import", {{"path", plainTempo}});
+	run(client, "midiFile.import", {{"path", plainMidi}});
+	run(client, "midiFile.import", {{"path", changedMidi}, {"tempo", false}});
+	CHECK(run(client, "project.get").at("tempoTrack") == before);
+
+	run(client, "track.set", {{"track", track}, {"lock", false}});
+	run(client, "midiFile.import", {{"path", changedMidi}});
+	CHECK(run(client, "project.get").at("tempoTrack") != before);
 }
 
 TEST_CASE("new tempo events ramp, jump or follow the event before them by the user setting", "[unit]")

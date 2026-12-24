@@ -31,6 +31,19 @@ namespace gnubase::engine::plugins
 			for (int c = 0; c < context.channels; ++c)
 				std::fill(context.audio[c], context.audio[c] + context.frames, 0.0f);
 		}
+
+		// A plugin's output as a node's audio; a mono output feeds every channel of the node.
+		void copyBuffer(const plugin::AudioBuffer& output, const graph::ProcessContext& context) noexcept
+		{
+			for (int c = 0; c < context.channels; ++c)
+			{
+				const uint32_t source = output.channelCount == 1 ? 0 : static_cast<uint32_t>(c);
+				if (source < output.channelCount)
+					std::memcpy(context.audio[c], output.channels[source], context.frames * sizeof(float));
+				else
+					std::fill(context.audio[c], context.audio[c] + context.frames, 0.0f);
+			}
+		}
 	}
 
 	PluginSlot::PluginSlot(
@@ -41,7 +54,85 @@ namespace gnubase::engine::plugins
 	{
 		m_ports = plugin::extension<plugin::AudioPorts>(*m_plugin);
 		m_latency = plugin::extension<plugin::Latency>(*m_plugin);
+		m_waitingEnds.reserve(graph::g_maxEventsPerBlock);
 		captureParameters();
+		captureOutputs();
+	}
+
+	std::vector<plugin::AudioPortInfo> PluginSlot::outputPorts() const
+	{
+		const std::scoped_lock lock(m_parameterMutex);
+		return m_outputInfos;
+	}
+
+	std::vector<plugin::AudioPortInfo> PluginSlot::readOutputs() const
+	{
+		std::vector<plugin::AudioPortInfo> infos(m_ports != nullptr ? m_ports->audioPortCount(false) : 0);
+		for (uint32_t i = 0; i < infos.size(); ++i)
+			m_ports->audioPortInfo(false, i, infos[i]);
+		// The port that allocate makes the main one: the first flagged, or the first without a flag.
+		constexpr uint32_t flag = plugin::AudioPortInfo::Main;
+		auto main = std::find_if(
+			infos.begin(), infos.end(), [](const plugin::AudioPortInfo& info) { return (info.flags & flag) != 0; });
+		if (main == infos.end())
+			main = infos.begin();
+		for (auto info = infos.begin(); info != infos.end(); ++info)
+			info->flags = info == main ? info->flags | flag : info->flags & ~flag;
+		return infos;
+	}
+
+	void PluginSlot::captureOutputs()
+	{
+		std::vector<plugin::AudioPortInfo> infos = readOutputs();
+		const std::scoped_lock lock(m_parameterMutex);
+		m_outputInfos = std::move(infos);
+	}
+
+	bool PluginSlot::setOutputs(const std::set<uint32_t>& outputs)
+	{
+		const std::scoped_lock lock(m_parameterMutex);
+		if (m_wantedOutputs == outputs)
+			return false;
+		m_wantedOutputs = outputs;
+		return true;
+	}
+
+	bool PluginSlot::outputsActivated() const
+	{
+		const std::scoped_lock lock(m_parameterMutex);
+		return m_wantedOutputs == m_activeOutputs;
+	}
+
+	void PluginSlot::activateOutputs()
+	{
+		// A failed plugin takes none: activate() switches them once it is reloaded.
+		if (const auto* remote = dynamic_cast<const plugin::remote::RemotePlugin*>(m_plugin.get());
+			remote != nullptr && remote->failure() != plugin::remote::Failure::None)
+			return;
+		std::set<uint32_t> wanted;
+		{
+			const std::scoped_lock lock(m_parameterMutex);
+			wanted = m_wantedOutputs;
+		}
+		// Ports nobody asked for keep the plugin's own default. A plugin without the extension has them all on. The
+		// main one stays on: a return kept from another instrument may name it.
+		if (auto* activation = plugin::extension<plugin::AudioPortsActivation>(*m_plugin); activation != nullptr)
+		{
+			const std::vector<plugin::AudioPortInfo> infos = readOutputs();
+			for (uint32_t port = 0; port < infos.size(); ++port)
+				if (const bool on = wanted.count(port) != 0;
+					(infos[port].flags & plugin::AudioPortInfo::Main) == 0 && (on || m_activeOutputs.count(port) != 0))
+					activation->setAudioPortActive(false, port, on);
+		}
+		m_activeOutputs = std::move(wanted);
+	}
+
+	void PluginSlot::copyOutput(uint32_t port, const graph::ProcessContext& context) const noexcept
+	{
+		if (m_played && port < m_outputs.size() && port != m_mainOutput && context.frames <= m_maxFrames)
+			copyBuffer(m_outputs[port], context);
+		else
+			silence(context);
 	}
 
 	std::vector<PluginParameter> PluginSlot::parameters() const
@@ -99,6 +190,17 @@ namespace gnubase::engine::plugins
 		return controls != nullptr ? controls->remoteControlsPages() : std::vector<plugin::RemoteControlsPage>{};
 	}
 
+	std::vector<plugin::NoteName> PluginSlot::noteNames() const
+	{
+		if (failed())
+			return {};
+		const std::scoped_lock lock(m_pluginMutex);
+		if (!m_plugin)
+			return {};
+		auto* names = plugin::extension<plugin::NoteNames>(*m_plugin);
+		return names != nullptr ? names->noteNames() : std::vector<plugin::NoteName>{};
+	}
+
 	bool PluginSlot::readParameters(std::vector<PluginParameter>& parameters) const
 	{
 		parameters.clear();
@@ -152,7 +254,12 @@ namespace gnubase::engine::plugins
 		m_tables.push_back(std::move(table));
 		m_published.store(m_tables.back().get(), std::memory_order_release);
 		if (!m_active)
-			adoptTable(); // no block does: an inactive plugin's blocks are silence
+		{
+			// No block does it: an inactive plugin's blocks are silence. Nor would one bring the end of a gesture.
+			if (m_heldTable != nullptr)
+				endGestures(m_lastStamp);
+			adoptTable();
+		}
 		freeOldTables();
 	}
 
@@ -173,15 +280,17 @@ namespace gnubase::engine::plugins
 			return;
 		if (m_heldTable != nullptr)
 		{
-			// A gesture that is open goes on with its id. Both indices are sorted by parameter id.
+			// A gesture that is open goes on with its id, or ends if the new list lacks the parameter. Both indices are
+			// sorted by parameter id.
 			auto to = table->index.begin();
 			for (const auto& [id, from] : m_heldTable->index)
 			{
 				while (to != table->index.end() && to->first < id)
 					++to;
 				if (to != table->index.end() && to->first == id)
-					table->openGestures[to->second] = m_heldTable->openGestures[from];
+					table->openGestures[to->second] = std::exchange(m_heldTable->openGestures[from], 0);
 			}
+			endGestures(m_lastStamp);
 		}
 		m_heldTable = table;
 		m_heldSerial.store(table->serial, std::memory_order_release); // from here on the old one may be freed
@@ -209,6 +318,7 @@ namespace gnubase::engine::plugins
 		}
 		m_defaults = std::move(defaults);
 		m_set.assign(parameters.size(), std::nullopt);
+		m_flushed.clear();
 		const std::scoped_lock lock(m_parameterMutex);
 		m_parameters = std::move(parameters);
 	}
@@ -228,6 +338,11 @@ namespace gnubase::engine::plugins
 			bool changed = false;
 			for (size_t i = 0; i < parameters.size(); ++i)
 			{
+				// A set value that waits for a block is what the parameter will have, not what the plugin says yet,
+				// e.g. of the state it was just made with.
+				if (const std::optional<double>& set = m_set[i];
+					set && table.changed[i].load(std::memory_order_acquire))
+					parameters[i].value = *set;
 				const double defaultValue = parameters[i].info.defaultValue;
 				if (m_defaults[i] == defaultValue)
 					continue;
@@ -306,6 +421,7 @@ namespace gnubase::engine::plugins
 		m_active = false;
 		m_started = false;
 		m_failed.store(false, std::memory_order_relaxed); // its next blocks say whether it still fails
+		endGestures(m_lastStamp);
 		{
 			// No graph processes the slot: this thread takes over the current table for the audio thread.
 			const std::scoped_lock lock(m_parameterDataMutex);
@@ -322,6 +438,7 @@ namespace gnubase::engine::plugins
 		if (!m_plugin)
 			return;
 		deactivate();
+		endGestures(m_lastStamp); // of an inactive plugin's editor
 		m_plugin = nullptr;
 		m_ports = nullptr;
 		m_latency = nullptr;
@@ -364,6 +481,11 @@ namespace gnubase::engine::plugins
 		return extension != nullptr && extension->saveState(data, context);
 	}
 
+	bool PluginSlot::hasState() const
+	{
+		return m_plugin && plugin::extension<plugin::State>(*m_plugin) != nullptr;
+	}
+
 	bool PluginSlot::loadPreset(const plugin::PresetInfo& preset)
 	{
 		rt::assertNotRealtime("PluginSlot::loadPreset");
@@ -374,7 +496,7 @@ namespace gnubase::engine::plugins
 		return loaded;
 	}
 
-	void PluginSlot::setParameters(const std::map<uint32_t, double>& values)
+	bool PluginSlot::setParameters(const std::map<uint32_t, double>& values)
 	{
 		const std::scoped_lock lock(m_parameterDataMutex);
 		ParameterTable& table = *m_tables.back();
@@ -395,6 +517,65 @@ namespace gnubase::engine::plugins
 		}
 		if (changed)
 			table.changes.fetch_add(1, std::memory_order_release);
+		return changed;
+	}
+
+	void PluginSlot::flushParameters()
+	{
+		rt::assertNotRealtime("PluginSlot::flushParameters");
+		if (!m_plugin || m_active || (failed() && gone()))
+			return;
+		auto* params = plugin::extension<plugin::Params>(*m_plugin);
+		if (params == nullptr)
+			return;
+		if (m_processed.exchange(false, std::memory_order_acq_rel))
+			m_flushed.clear();
+		// No block uses the event lists while the plugin is inactive.
+		do
+		{
+			m_eventsIn.clear();
+			m_eventsOut.clear();
+			addParameterChanges();
+			for (const plugin::Event& event : m_eventsIn)
+				m_flushed.insert(event.param);
+			params->flushParams(m_eventsIn, m_eventsOut);
+			m_delivering.store(false, std::memory_order_release);
+			reportParameterChanges(nullptr);
+		} while (
+			!m_eventsIn.empty() && m_heldTable->seenChanges != m_heldTable->changes.load(std::memory_order_acquire));
+	}
+
+	std::map<uint32_t, PluginSlot::Delivered> PluginSlot::deliveredParameters() const
+	{
+		rt::assertNotRealtime("PluginSlot::deliveredParameters");
+		std::map<uint32_t, Delivered> delivered;
+		{
+			const std::scoped_lock lock(m_parameterDataMutex);
+			const ParameterTable& table = *m_tables.back();
+			for (size_t i = 0; i < table.ids.size(); ++i)
+				if (const std::optional<double>& set = m_set[i];
+					set && !table.changed[i].load(std::memory_order_acquire))
+					delivered[table.ids[i]].set = *set;
+		}
+		// Some may be in the block that runs now, which ends soon unless the plugin hangs.
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(1);
+		while (m_delivering.load(std::memory_order_acquire))
+		{
+			if (std::chrono::steady_clock::now() > deadline)
+				return {};
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+		auto* params = m_plugin ? plugin::extension<plugin::Params>(*m_plugin) : nullptr;
+		if (params == nullptr || m_processed.load(std::memory_order_acquire))
+			return delivered;
+		for (const uint32_t id : m_flushed)
+			if (const auto found = delivered.find(id); found != delivered.end())
+			{
+				double value = found->second.set;
+				params->paramValue(id, value);
+				found->second.reported = value;
+			}
+		return delivered;
 	}
 
 	void PluginSlot::allocate(bool input, uint32_t maxFrames)
@@ -451,7 +632,7 @@ namespace gnubase::engine::plugins
 			return true;
 		const plugin::ProcessMode mode = m_mode.load(std::memory_order_relaxed);
 		auto* remote = dynamic_cast<plugin::remote::RemotePlugin*>(m_plugin.get());
-		if (!m_active && remote != nullptr && remote->activeFor(sampleRate, maxFrames, mode))
+		if (!m_active && remote != nullptr && outputsActivated() && remote->activeFor(sampleRate, maxFrames, mode))
 		{
 			m_active = true; // its reload activated it
 		}
@@ -459,11 +640,13 @@ namespace gnubase::engine::plugins
 		{
 			deactivate();
 			m_plugin->setProcessMode(mode);
+			activateOutputs();
 			m_active = m_plugin->activate(sampleRate, 1, maxFrames);
 		}
 		// The ports as activate left them: a plugin may change them while inactive, and a remote one reads them again.
 		allocate(true, maxFrames);
 		allocate(false, maxFrames);
+		captureOutputs();
 		m_delay = m_active && m_latency != nullptr ? m_latency->latency() : 0;
 		m_dryLength = m_delay + maxFrames;
 		m_dry.assign(size_t{g_maxAudioChannels} * m_dryLength, 0.0f);
@@ -490,13 +673,14 @@ namespace gnubase::engine::plugins
 		const uint64_t changes = table.changes.load(std::memory_order_acquire);
 		if (changes == table.seenChanges)
 			return;
+		m_delivering.store(true, std::memory_order_relaxed); // published by the exchange below
 		// At most half a block's events, so the block's own events have room; the rest follow in the next blocks.
 		size_t room = graph::g_maxEventsPerBlock / 2;
 		for (size_t i = 0; i < table.ids.size(); ++i)
 		{
 			if (room == 0)
 				return; // seenChanges stays behind: the next block looks again
-			if (!table.changed[i].exchange(false, std::memory_order_acquire))
+			if (!table.changed[i].exchange(false, std::memory_order_acq_rel))
 				continue;
 			plugin::Event event;
 			event.type = plugin::EventType::ParamValue;
@@ -783,6 +967,7 @@ namespace gnubase::engine::plugins
 
 	void PluginSlot::process(const graph::ProcessContext& context) noexcept
 	{
+		m_played = false;
 		if (!m_active || context.frames == 0)
 		{
 			silence(context);
@@ -851,6 +1036,8 @@ namespace gnubase::engine::plugins
 			static_cast<uint32_t>(m_outputs.size()), m_eventsIn, m_eventsOut, m_transport.data(),
 			convertTransport(context.transport, m_activeRate.load(std::memory_order_relaxed), m_transport)};
 		const plugin::ProcessStatus status = m_started ? m_plugin->process(process) : plugin::ProcessStatus::Error;
+		m_processed.store(true, std::memory_order_release);
+		m_delivering.store(false, std::memory_order_release);
 		m_steadyTime += context.frames;
 		// Logged once while it lasts, so that a steady overload doesn't fill the logger's queue.
 		const size_t dropped = m_eventsIn.dropped() + m_eventsOut.dropped();
@@ -862,8 +1049,13 @@ namespace gnubase::engine::plugins
 
 		const bool failed = status == plugin::ProcessStatus::Error || m_outputs.empty();
 		m_failed.store(failed, std::memory_order_relaxed);
+		m_played = !failed;
 		// What the plugin changed and the gestures it opened and closed, for the document and touch automation.
-		reportParameterChanges(context);
+		reportParameterChanges(&context);
+		if (status == plugin::ProcessStatus::Error && gone())
+			endGestures(m_lastStamp);
+		else
+			m_lastStamp = stampAt(context, context.frames - 1);
 		if (failed)
 			silence(context);
 		else
@@ -915,12 +1107,54 @@ namespace gnubase::engine::plugins
 		return stamp;
 	}
 
-	void PluginSlot::reportParameterChanges(const graph::ProcessContext& context) noexcept
+	bool PluginSlot::gone() const noexcept
+	{
+		const auto* remote = dynamic_cast<const plugin::remote::RemotePlugin*>(m_plugin.get());
+		return remote == nullptr || remote->failure() != plugin::remote::Failure::None;
+	}
+
+	bool PluginSlot::report(const ParameterChange& change) noexcept
+	{
+		if (m_waitingEnds.empty() && m_changeQueue->tryPush(change))
+			return true;
+		if (change.kind == ParameterChange::Kind::GestureEnd && m_waitingEnds.size() < m_waitingEnds.capacity())
+		{
+			m_waitingEnds.push_back(change);
+			return true;
+		}
+		++m_droppedChanges;
+		return false;
+	}
+
+	void PluginSlot::endGestures(const TransportStamp& stamp) noexcept
+	{
+		if (m_changeQueue == nullptr)
+			return;
+		std::vector<uint64_t>& openGestures = m_heldTable->openGestures;
+		for (const auto& [id, index] : m_heldTable->index)
+		{
+			if (openGestures[index] == 0)
+				continue;
+			ParameterChange end;
+			end.slot = m_slot;
+			end.kind = ParameterChange::Kind::GestureEnd;
+			end.parameter = id;
+			end.stamp = stamp;
+			end.gesture = openGestures[index];
+			if (report(end))
+				openGestures[index] = 0;
+		}
+	}
+
+	void PluginSlot::reportParameterChanges(const graph::ProcessContext* context) noexcept
 	{
 		if (m_changeQueue == nullptr)
 			return;
 		ParameterTable& table = *m_heldTable;
 		const size_t droppedBefore = m_droppedChanges;
+		const auto sent = std::find_if_not(m_waitingEnds.begin(), m_waitingEnds.end(),
+			[this](const ParameterChange& end) { return m_changeQueue->tryPush(end); });
+		m_waitingEnds.erase(m_waitingEnds.begin(), sent);
 		for (const plugin::Event& event : m_eventsOut)
 		{
 			if (event.space != plugin::g_coreEventSpace)
@@ -928,31 +1162,38 @@ namespace gnubase::engine::plugins
 			if (event.type != plugin::EventType::ParamValue && event.type != plugin::EventType::ParamGestureBegin &&
 				event.type != plugin::EventType::ParamGestureEnd)
 				continue;
+			const auto found = std::lower_bound(table.index.begin(), table.index.end(), event.param,
+				[](const std::pair<uint32_t, uint32_t>& entry, uint32_t id) { return entry.first < id; });
+			const bool known = found != table.index.end() && found->first == event.param;
+			// Without an entry to keep its gesture in, an end couldn't name the begin it belongs to.
+			if (!known && event.type != plugin::EventType::ParamValue)
+				continue;
+			const uint32_t index = known ? found->second : 0;
 			ParameterChange change;
 			change.slot = m_slot;
 			change.parameter = event.param;
 			change.value = event.value;
-			change.stamp = stampAt(context, event.offset);
+			if (context != nullptr)
+				change.stamp = stampAt(*context, event.offset);
 			change.record = (event.flags & plugin::Event::DontRecord) == 0;
-			const auto found = std::lower_bound(table.index.begin(), table.index.end(), event.param,
-				[](const std::pair<uint32_t, uint32_t>& entry, uint32_t id) { return entry.first < id; });
-			const bool known = found != table.index.end() && found->first == event.param;
-			const uint32_t index = known ? found->second : 0;
 			switch (event.type)
 			{
 			case plugin::EventType::ParamGestureBegin:
 				change.kind = ParameterChange::Kind::GestureBegin;
+				if (table.openGestures[index] != 0) // its end got lost
+				{
+					ParameterChange end = change;
+					end.kind = ParameterChange::Kind::GestureEnd;
+					end.gesture = table.openGestures[index];
+					report(end);
+					table.openGestures[index] = 0;
+				}
 				change.gesture = ++m_nextGesture;
-				if (known)
-					table.openGestures[index] = change.gesture;
 				break;
 			case plugin::EventType::ParamGestureEnd:
 				change.kind = ParameterChange::Kind::GestureEnd;
-				if (known)
-				{
-					change.gesture = table.openGestures[index];
-					table.openGestures[index] = 0;
-				}
+				change.gesture = table.openGestures[index];
+				table.openGestures[index] = 0;
 				break;
 			default:
 				change.kind = ParameterChange::Kind::Value;
@@ -960,8 +1201,9 @@ namespace gnubase::engine::plugins
 					change.gesture = table.openGestures[index];
 				break;
 			}
-			if (!m_changeQueue->tryPush(change))
-				++m_droppedChanges;
+			// A gesture whose begin the engine never gets isn't one: its values are changes of their own.
+			if (report(change) && change.kind == ParameterChange::Kind::GestureBegin)
+				table.openGestures[index] = change.gesture;
 		}
 		// Logged once while it lasts, so that a steady overflow doesn't fill the logger's queue.
 		const bool dropping = m_droppedChanges > droppedBefore;
@@ -973,16 +1215,7 @@ namespace gnubase::engine::plugins
 
 	void PluginSlot::output(const graph::ProcessContext& context, bool bypass) noexcept
 	{
-		// The main output becomes the node's audio; a mono output feeds every channel of the node.
-		const plugin::AudioBuffer& output = m_outputs[m_mainOutput];
-		for (int c = 0; c < context.channels; ++c)
-		{
-			const uint32_t source = output.channelCount == 1 ? 0 : static_cast<uint32_t>(c);
-			if (source < output.channelCount)
-				std::memcpy(context.audio[c], output.channels[source], context.frames * sizeof(float));
-			else
-				std::fill(context.audio[c], context.audio[c] + context.frames, 0.0f);
-		}
+		copyBuffer(m_outputs[m_mainOutput], context); // the main output becomes the node's audio
 		if (bypass)
 			return; // nor its notes
 		for (const plugin::Event& event : m_eventsOut)

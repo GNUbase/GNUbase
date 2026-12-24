@@ -27,6 +27,7 @@
 #include <SDL3/SDL.h>
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 
 #include <algorithm>
@@ -300,6 +301,33 @@ TEST_CASE("the sampler panel shows the selected sampler track and sets its param
 	// A loop mode shows the loop.
 	f.set("Loop mode", 1.0);
 	REQUIRE(f.app.waitUntil([&] { return !f.has(".sampler-loop", "off"); }));
+}
+
+TEST_CASE("the sampler panel's controls follow the automation", "[ui]")
+{
+	Fixture f;
+	const Json lane = f.app
+						  .call("automationLane.add",
+							  {{"track", f.track}, {"target", {{"type", "instrument"}, {"parameter", f.id("Glide")}}}})
+						  .at("lane")
+						  .at("id");
+	const double value = f.parameter("Glide");
+	f.app.call("automationPoint.add",
+		{{"lane", lane},
+			{"points",
+				{{{"position", 0}, {"value", value}, {"shape", "step"}},
+					{{"position", 1920}, {"value", value + 1.0}, {"shape", "step"}}}}});
+	f.open();
+	const std::string control = f.control("Glide");
+	const auto shows = [&](double expected)
+	{
+		return f.app.waitUntil(
+			[&] { return std::abs(test::controlValue(f.app, std::nullopt, control) - expected) < 1e-3; });
+	};
+	CHECK(shows(value));
+	f.app.call("transport.locate", {{"position", 96000}});
+	CHECK(shows(value + 1.0));
+	CHECK(f.parameter("Glide") == value);
 }
 
 TEST_CASE("Quality and Turntable are disabled while Warp is on", "[ui]")
@@ -2227,7 +2255,10 @@ TEST_CASE("an audio event dragged from the event display onto the panel in a win
 		static_cast<int>(std::lround(target.at("y").get<double>() + (target.at("height").get<double>() / 2)))};
 	const ui::Point to =
 		pixelsIn(f.app.shell(), panel->id(), panel->pixelSize(), at, project, f.app.main().pixelSize());
-	f.app.ui().drag(project, {"", 0, from}, {"", 0, to});
+	if (GENERATE(false, true))
+		f.app.dragAcross(project, {"", 0, from}, panel->id(), at); // native Wayland
+	else
+		f.app.ui().drag(project, {"", 0, from}, {"", 0, to});
 	REQUIRE(f.app.waitUntil([&] { return f.samplerChannel().at("sample") == clip; }));
 	CHECK_THAT(f.parameter("Start"), WithinAbs(0.25, 1e-9));
 	CHECK_THAT(f.parameter("End"), WithinAbs(0.75, 1e-9));
@@ -2314,7 +2345,10 @@ TEST_CASE("Drag MIDI Phrase to Project drops from the panel in a window of its o
 	const ui::Point from{
 		static_cast<int>(std::lround(button.at("x").get<double>() + (button.at("width").get<double>() / 2))),
 		static_cast<int>(std::lround(button.at("y").get<double>() + (button.at("height").get<double>() / 2)))};
-	f.app.ui().drag(panel->id(), {"", 0, from}, {"", 0, to});
+	if (GENERATE(false, true))
+		f.app.dragAcross(panel->id(), {"", 0, from}, project, inProject); // native Wayland
+	else
+		f.app.ui().drag(panel->id(), {"", 0, from}, {"", 0, to});
 	Json parts;
 	REQUIRE(f.app.waitUntil(
 		[&]

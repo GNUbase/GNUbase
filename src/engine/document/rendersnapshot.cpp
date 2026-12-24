@@ -595,6 +595,7 @@ namespace gnubase::engine
 			const time::Samples start = toSamples(project, part.position);
 			const time::Samples end =
 				toSamples(project, time::Position{part.position.base, part.position.value + part.length});
+			event.partEnd = end;
 			const auto frames = [ratio](time::Samples samples)
 			{ return static_cast<time::Samples>(std::llround(static_cast<double>(samples) / ratio)); };
 			if (const time::Samples cut = frames(start - event.start); cut > 0)
@@ -705,6 +706,7 @@ namespace gnubase::engine
 			case AutomationTargetType::SendOn:
 			case AutomationTargetType::SendPreFader:
 			case AutomationTargetType::SendLevel:
+			case AutomationTargetType::DirectRoute:
 				return true;
 			default:
 				return false;
@@ -760,9 +762,11 @@ namespace gnubase::engine
 
 		// Mute, solo and disabled tracks: with a channel soloed, only soloed channels, those they play into and those
 		// that play into them are heard, and channels with solo defeat with those they play into (feeds: the channels
-		// each channel plays or sends into, by index). Pre-fader sends don't follow the mute button, so only a channel
-		// that isn't heard or is on a disabled track silences them.
-		void markSilent(const Project& project, const std::vector<std::vector<size_t>>& feeds, RenderSnapshot& snapshot)
+		// each channel plays or sends into, by index, but for an instrument the returns that play its further outputs).
+		// Pre-fader sends don't follow the mute button, so only a channel that isn't heard or is on a disabled track
+		// silences them.
+		void markSilent(const Project& project, std::vector<std::vector<size_t>> feeds,
+			const std::set<ObjectId>& unsilenced, RenderSnapshot& snapshot)
 		{
 			const size_t count = snapshot.channels.size();
 			std::vector<bool> heard(count, true);
@@ -782,6 +786,16 @@ namespace gnubase::engine
 				for (size_t i = 0; i < count; ++i)
 					for (const size_t to : feeds[i])
 						fedBy[to].push_back(i);
+				// A return that plays an instrument's further output is heard with the instrument, but not the
+				// instrument's own channel with the return, so that one output can be heard alone (reference manual p.
+				// 466): the plugin plays while its channel is silent. What plays the instrument is heard with both.
+				for (size_t i = 0; i < count; ++i)
+					if (const int instrument = snapshot.channels[i].outputOf; instrument >= 0)
+					{
+						const std::vector<size_t>& players = fedBy[static_cast<size_t>(instrument)];
+						fedBy[i].insert(fedBy[i].end(), players.begin(), players.end());
+						feeds[static_cast<size_t>(instrument)].push_back(i);
+					}
 				heard.assign(count, false);
 				const auto reach = [&heard](const std::vector<std::vector<size_t>>& links, std::vector<size_t> pending)
 				{
@@ -800,12 +814,17 @@ namespace gnubase::engine
 				reach(feeds, soloed);
 				reach(fedBy, soloed);
 				reach(feeds, defeated);
+				for (size_t i = 0; i < count; ++i)
+					if (snapshot.channels[i].type == TrackType::Midi &&
+						unsilenced.count(snapshot.channels[i].track) != 0)
+						heard[i] = true;
 			}
 			// Mute automation that plays overrides the mute button (ChannelFader::Mute), but not a muted folder's: its
 			// tracks' mute lanes don't play (compile leaves them out).
 			std::set<ObjectId> automated;
 			for (const auto& [id, lane] : project.automation)
-				if (lane.target.type == AutomationTargetType::Mute && readsAutomation(lane) && !lane.points.empty() &&
+				if (lane.target.type == AutomationTargetType::Mute &&
+					readsAutomation(lane, project.automationSettings) && !lane.points.empty() &&
 					!folderHas(project, lane.track, &Track::mute))
 					automated.insert(lane.track);
 			for (size_t i = 0; i < count; ++i)
@@ -1506,11 +1525,11 @@ namespace gnubase::engine
 		{
 			const Channel& each = project.channels.at(id);
 			const auto lane = std::find_if(project.automation.begin(), project.automation.end(),
-				[&each](const auto& entry)
+				[&each, &project](const auto& entry)
 				{
 					const AutomationLane& candidate = entry.second;
 					return candidate.track == each.track && candidate.target.type == AutomationTargetType::Volume &&
-						readsAutomation(candidate) && !candidate.points.empty();
+						readsAutomation(candidate, project.automationSettings) && !candidate.points.empty();
 				});
 			if (lane == project.automation.end())
 				factor *= volumeGain(each.volume);
@@ -1554,8 +1573,8 @@ namespace gnubase::engine
 		return midi::applyVelocityChain(roll.velocity, v, playedVelocity);
 	}
 
-	std::unique_ptr<const RenderSnapshot> compile(
-		const Project& project, uint64_t revision, const RenderSnapshot* previous, uint64_t opened)
+	std::unique_ptr<const RenderSnapshot> compile(const Project& project, uint64_t revision,
+		const RenderSnapshot* previous, uint64_t opened, const std::set<ObjectId>& unsilenced)
 	{
 		auto snapshot = std::make_unique<RenderSnapshot>();
 		snapshot->revision = revision;
@@ -1747,7 +1766,8 @@ namespace gnubase::engine
 			render.recordEnable = channel.recordEnable;
 			render.latencyCompensation = channel.latencyCompensation;
 			if (render.recordEnable && track.writeAutomation &&
-				(track.type == TrackType::Midi || track.type == TrackType::Instrument))
+				(track.type == TrackType::Midi || track.type == TrackType::Instrument) &&
+				project.automationSettings.suspendWrite.count("others") == 0)
 				for (size_t controller = 0; controller < 128; ++controller)
 					render.controllersToAutomation.set(controller,
 						project.ccAutomation.recordDestination(static_cast<uint8_t>(controller)) ==
@@ -1781,9 +1801,10 @@ namespace gnubase::engine
 							std::find(render.soundOutputs.begin(), render.soundOutputs.end(), sound.output) !=
 								render.soundOutputs.end())
 							continue;
-						// Leave out an instrument output that would close an event loop, as the MIDI sends below do:
-						// a map is shared between tracks and changes on its own, so another track's map or a send
-						// can close a loop with this one. One way of a pair stays, in the tracks' order.
+						// Leave out an instrument output that would close a loop, as the MIDI sends below do:
+						// a map is shared between tracks and changes on its own, so another track's map, a send or
+						// audio that comes back into this instrument (#74) can close a loop with this one. One way of a
+						// pair stays, in the tracks' order.
 						if (instrument != 0 && midiEventLoops(project, render.id, instrument, ignoredLoops))
 						{
 							ignoredLoops.insert({render.id, instrument});
@@ -1833,22 +1854,27 @@ namespace gnubase::engine
 						return {RenderTarget::Kind::Bus, bus->second};
 					return {};
 				}
-				if (const auto target = channelIndex.find(destination); target != channelIndex.end())
-					return {RenderTarget::Kind::Channel, target->second};
-				return {};
+				const bool sideChain =
+					render.format != ChannelFormat::None && isSideChainDestination(project, destination);
+				const auto target = channelIndex.find(routedObject(project, destination));
+				if (target == channelIndex.end())
+					return {};
+				if (sideChain)
+					return {RenderTarget::Kind::SideChain, target->second, destination};
+				return {RenderTarget::Kind::Channel, target->second};
 			};
 			const auto formatOf = [&snapshot](const RenderTarget& target) -> ChannelFormat
 			{
 				if (target.kind == RenderTarget::Kind::Bus)
 					return snapshot->busses[static_cast<size_t>(target.index)].format;
-				if (target.kind == RenderTarget::Kind::Channel)
+				if (target.kind != RenderTarget::Kind::None)
 					return snapshot->channels[static_cast<size_t>(target.index)].format;
 				return ChannelFormat::None;
 			};
 			const auto self = static_cast<size_t>(channelIndex.at(render.id));
 			const auto follow = [&](const RenderTarget& target)
 			{
-				if (target.kind == RenderTarget::Kind::Channel)
+				if (target.kind == RenderTarget::Kind::Channel || target.kind == RenderTarget::Kind::SideChain)
 					feeds[self].push_back(static_cast<size_t>(target.index));
 				else if (target.kind == RenderTarget::Kind::Bus)
 					if (const ObjectId parent = snapshot->busses[static_cast<size_t>(target.index)].parentChannel;
@@ -1863,7 +1889,11 @@ namespace gnubase::engine
 				if (target.kind == RenderTarget::Kind::None)
 					continue;
 				follow(target);
-				if (render.format != ChannelFormat::None && ((channel.directRouting.actives >> slot) & 1) != 0)
+				if (render.format == ChannelFormat::None)
+					continue;
+				const bool on = ((channel.directRouting.actives >> slot) & 1) != 0;
+				render.directRoutes.push_back({static_cast<int>(slot), target, on});
+				if (on)
 					render.outputs.push_back(target);
 			}
 			// The first direct routing slot defines the channel width for the panner.
@@ -1905,8 +1935,8 @@ namespace gnubase::engine
 			{
 				const auto bus = busIndex.find(sends[s].destination);
 				const int child = bus != busIndex.end() ? bus->second : -1;
-				const ObjectId target =
-					child >= 0 ? snapshot->busses[static_cast<size_t>(child)].parentChannel : sends[s].destination;
+				const ObjectId target = child >= 0 ? snapshot->busses[static_cast<size_t>(child)].parentChannel
+												   : routedObject(project, sends[s].destination);
 				const auto destination = channelIndex.find(target);
 				if (destination == channelIndex.end())
 					continue;
@@ -1916,7 +1946,8 @@ namespace gnubase::engine
 					sends[s].panner, sends[s].linkPan,
 					pannerFor(render.format,
 						child >= 0 ? snapshot->busses[static_cast<size_t>(child)].format
-								   : snapshot->channels[static_cast<size_t>(destination->second)].format)});
+								   : snapshot->channels[static_cast<size_t>(destination->second)].format),
+					isSideChainDestination(project, sends[s].destination) ? sends[s].destination : 0});
 				feeds[static_cast<size_t>(channelIndex.at(render.id))].push_back(
 					static_cast<size_t>(destination->second));
 			}
@@ -1963,6 +1994,16 @@ namespace gnubase::engine
 			// The hosted instrument's side-chain sources, by their channels' indices and levels.
 			if (render.instrumentSlot)
 				resolveSideChain(channel.instrumentSideChain, render.instrumentSlot->sideChain);
+			// The instrument output a return plays (markSilent links the two for solo).
+			if (const auto source = channelIndex.find(channel.instrumentOutput.channel); source != channelIndex.end())
+				if (std::optional<RenderSlot>& slot =
+						snapshot->channels[static_cast<size_t>(source->second)].instrumentSlot;
+					slot.has_value())
+				{
+					render.outputOf = source->second;
+					render.outputPort = channel.instrumentOutput.output;
+					slot->outputs.insert(render.outputPort);
+				}
 			// A slot's split output plays into its two destinations, as a send's does, so solo keeps them heard
 			// together.
 			for (const RenderSlot& slot : render.slots)
@@ -1988,7 +2029,7 @@ namespace gnubase::engine
 				if (from != channelIndex.end() && to != channelIndex.end())
 					feeds[static_cast<size_t>(from->second)].push_back(static_cast<size_t>(to->second));
 			}
-		markSilent(project, feeds, *snapshot);
+		markSilent(project, std::move(feeds), unsilenced, *snapshot);
 
 		// A frozen track's events and parts don't play: its freeze file does.
 		const auto plays = [&project](ObjectId track)
@@ -2120,7 +2161,7 @@ namespace gnubase::engine
 			if (lane.bus != 0)
 			{
 				// A bus's strip parameters (#2339): playedPoints' gaps are the sections' static values.
-				if (readsAutomation(lane) && !lane.points.empty())
+				if (readsAutomation(lane, project.automationSettings) && !lane.points.empty())
 					snapshot->busses[static_cast<size_t>(busIndex.at(lane.bus))].automation.push_back(
 						{lane.target, playedPoints(project, lane, 0.0, false)});
 				continue;
@@ -2144,7 +2185,8 @@ namespace gnubase::engine
 				channel = instrument != nullptr && !instrument->frozen ? trackChannel.find(instrument->id)
 																	   : trackChannel.end();
 			}
-			if (!readsAutomation(lane) || lane.points.empty() || (channel == trackChannel.end() && !vca) ||
+			if (!readsAutomation(lane, project.automationSettings) || lane.points.empty() ||
+				(channel == trackChannel.end() && !vca) ||
 				(track.frozen && !afterFreeze(lane.target, *track.frozen, project.channels.at(track.channel))))
 				continue;
 			// A muted folder wins over the mute lanes of the tracks inside it (#2726).
@@ -2166,6 +2208,9 @@ namespace gnubase::engine
 				(type == AutomationTargetType::Controller || type == AutomationTargetType::PitchBend ||
 					type == AutomationTargetType::ChannelPressure || type == AutomationTargetType::PolyPressure))
 				played.target.channel = static_cast<uint8_t>(*on);
+			// What the fader shows (automation.values): its own curve, without the VCA faders' below.
+			if (lane.target.type == AutomationTargetType::Volume)
+				snapshot->faders.emplace_back(track.channel, played);
 			if (vca)
 			{
 				vcaCurves[track.channel] = std::move(played.points);

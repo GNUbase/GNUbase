@@ -35,6 +35,10 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
 - **Outputs to effect channels.** A channel's output can be an output bus, a group channel or an effect channel
   (`channel.set` `output`), so an effect channel can play into another one, as in the reference (p. 553); DAWproject
   files keep such outputs.
+- **Side-chain inputs** (#74, pp. 559, 996–997). An output, a direct routing slot and a send can also go to a plugin's
+  side-chain input: the `destination` is the plugin's slot id, or for a hosted plugin instrument its channel's id. With
+  its output there, a channel plays completely through the plugin and isn't heard dry
+  ([plugin-slots.md](plugin-slots.md#routes-to-a-side-chain-input-74)).
 - **Direct routing** (pp. 492–494). Every audio channel (audio, instrument, group and effect channels, folders' group
   channels) has eight direct routing slots after the fader, panner and post-fader slots, `Channel::directRouting` in
   `src/engine/document/document.h`, in `project.get` as `directRouting`: `summing` and `routes`, eight
@@ -101,7 +105,8 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
 - **Mute Pre-Send when Mute** (p. 1623). With the user setting `audio.mutePreSends` (off by default), muting a
   channel also mutes its pre-fader sends, with its mute button or its mute automation.
 - **Feedback prevention.** Neither an output, a send nor an input may lead back to its channel through other outputs,
-  sends and inputs, on or off (`routingLoops` in `document.h`): `channel.set` refuses them with "would make a loop", so
+  sends and inputs, on or off (`routingLoops` in `document.h`), nor through the MIDI that a channel sends to another
+  instrument, whose audio can go into a side-chain input: `channel.set` refuses them with "would make a loop", so
   the processing graph never has a cycle, however groups nest, effect channels send on to others and audio tracks
   record channels. Projects read from a file drop sends whose destination isn't a group or effect channel or would
   close a loop, and inputs that can't be one or would close a loop.
@@ -113,6 +118,19 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
 - **DAWproject** has sends: each send with a destination is a `Send` in its channel's `Sends`, with `destination`,
   `type` `pre` or `post`, a `Volume` as a linear gain and `Enable`. A project read from `project.xml` alone gets its
   first sixteen sends as sends 1 to 16, in order; GNUbase's extra entry keeps their numbers.
+
+- **Automating destination switches** (p. 493). Every audio channel has the automation parameters `directRoute`,
+  `number` 1 to 8, one per slot: 0 off, 1 on, stepped. `parameter.set` switches as `channel.set` `directRouting` does
+  (a slot needs a destination; without Summing Mode, switching one on switches the others off) and goes on to
+  `quickLink` channels and routing link groups. The switches always latch. Playback opens and closes each slot by its
+  own lane, whatever Summing Mode says: lanes that have two slots on at once play both. A lane of a slot without a
+  destination plays nothing. The lanes stay in GNUbase's entry of the project file.
+- **Recording destination switches.** While playback runs, `channel.set` and `parameter.set` write the switch into the
+  lanes of every channel it goes on to, while the lane or the track writes. While lanes play, the stored state isn't
+  what is heard, so the slots the command names are written whether or not they changed, and without Summing Mode every
+  configured slot is written: one click records both halves of a switch. A lane without points first gets the state
+  before the switch at the project's start (with initial values), so the switch plays back where it was made. A click
+  holds no control, so a locate or a cycle jump ends the pass and the next click writes again.
 
 ## In the audio graph
 
@@ -150,6 +168,12 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   slot adds no edge. The processing order puts destinations after the channel, and every configured destination, active
   or not, counts in loop prevention as outputs and sends do. Direct monitoring on the device is used only while the
   main output is the single active destination.
+- **Switched direct routing.** While a channel has a reading `directRoute` lane with points, each of its configured
+  destinations gets a node of its own (`NodeKind::DirectRoute`) between the channel and the destination, active or not,
+  and `DirectRouteSwitch` scales it by the slot's curve, which the source strip writes into the send controls, so
+  switching needs no graph rebuild and glides over 5 ms. The node of a route to a plugin's side-chain input connects to
+  that input, as a route without lanes does. Such a channel is not monitored directly on the device. A
+  channel without these lanes connects only its active destinations, as above.
 - **Real time.** The tap is made and sized when the graph compiles; the audio thread only copies and scales samples.
 - **Recording a channel or an output bus** (pp. 472–473). An audio track whose input is another channel or an output bus
   gets that one's node, after its fader and panner, as one more audio input of the track's first node, so the source's
@@ -208,6 +232,11 @@ container of that set in the project window and its floating panels; separate F3
 The floating panel keeps that setup when channels are added, its document reloads or it docks again. Its send menus use
 the same engine commands and open Add Effect Track to Send in the floating window. Layout edits change user settings and
 add no project undo steps. See [docking.md](docking.md).
+
+The output, direct routing and send destination lists also offer the plugins with side-chaining on, as "Track / Plugin
+Side-Chain", or "Track Side-Chain" for a hosted instrument (`ui::addSideChainChoices`): those with a side-chain source
+or a route already, as in the reference, where side-chaining is activated on the plugin first (p. 559). Those on
+channels whose audio would come back are left out.
 
 Routing lists in the mixers, inspector, track controls, Add Track and Audio Connections place children immediately after
 their parent and name them as Parent / Child (p. 813). Output, input and send choices follow child-parent edges when
@@ -287,6 +316,9 @@ renames a child with `bus.set`; Remove removes it with `bus.remove`, with undo r
 and Expand All/Collapse All show or hide group/effect children. Duplicate parent channels are refused without changing
 the project. A project reset closes Add Bus.
 
+The Control Room page (p. 40) lists the cue mixes with their names, formats and device ports, using the port lists of the
+other pages; it is described in [control-room.md](control-room.md).
+
 The input and output lists support Ctrl/Cmd-click to toggle a bus and Shift-click to select a range (p. 52). Editing a
 selected name with Return uses `bus.rename` for several selected busses: numbers or capital letters increment from the
 edited bus down the list, then wrap to the top. Remove Selected Busses, also in the context menu, and Backspace with the
@@ -300,7 +332,7 @@ are one transaction and one undo step. The connection and Add Bus styles are sco
 
 The dialog's text comes from the string table (`audioConnections.*`, `common.*`, `bus.*` and `format.*`), keeping bus,
 track, device, port and preset names as user data with the fixed choices beside them audited in pseudo mode;
-`tests/localizeddialogs_ui_tests.cpp` audits all three pages, a user preset, hidden and missing ports, child busses and
+`tests/localizeddialogs_ui_tests.cpp` audits all four pages, a user preset, hidden and missing ports, child busses and
 the context menu.
 
 Audio sends expose sendLevel (dB), sendOn (0 off, 1 on) and sendPreFader (0 post, 1 pre), each with number 1-16, in
@@ -324,12 +356,17 @@ instrument keeps its program and MIDI controllers.
 
 ## Not yet
 
-Automating destination switches on channels and output busses (p. 493), bulk direct routing of output busses (their
-destinations are hardware ports), live automated send-control readback and control-release punch-out. External devices
-(#1867) and Control Room (#191) are outside the first release and belong to milestone M19.
+Automating destination switches on output busses (p. 493), bulk direct routing of output busses (their destinations
+are hardware ports), live automated send-control readback and control-release punch-out. External
+instruments (#1867; for external effects see `external-hardware.md`) and Control Room (#191) are outside the first
+release and belong to milestone M19.
 
 ## Checks
 
+- `tests/routing_tests.cpp` (switch automation): the `directRoute` targets, `parameter.set` switching as `channel.set`
+  and refusing a slot without a destination, save and load, sample-accurate switching at block sizes 64 and 127 with the
+  graph's switch nodes, and write passes from `channel.set` and `parameter.set` for a channel and its `quickLink`
+  channel that keep the switch after the button is released.
 - `tests/routing_tests.cpp`: send On/pre-post target discovery, stepped points, bounds, native persistence, Touch, Auto-
   Latch and Cross-Over recording via parameter and channel edits, and sample-accurate playback at block sizes 64 and
   127; one-block send-off fades and solo-out/restore fades on pre/post sends for all three send lane kinds.
@@ -399,7 +436,7 @@ destinations are hardware ports), live automated send-control readback and contr
   bus levels; mapped child creation, invalid mappings, project reset and removing selected parents with their children;
   range and toggle selection, numbered and lettered bulk names, context-menu and Backspace removal, and consecutive or
   repeated port assignment, each with undo. `tests/localizeddialogs_ui_tests.cpp` audits the dialog in pseudo mode on
-  its three pages, with assigned, hidden and missing ports, a user preset, child busses, the context menu and an engine
+  its four pages, with assigned, hidden and missing ports, a user preset, child busses, the context menu and an engine
   error.
 - `tests/audioconnections_ui_tests.cpp` also checks group/effect child creation and mapping, qualified choices, child
   rename, collapse, removal and undo, Add Track choices, and input/output feedback through group and hardware children.

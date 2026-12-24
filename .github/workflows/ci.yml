@@ -28,11 +28,11 @@ env:
   # Compiler caches: only pushes to main save them, and pull requests restore main's latest. A pull request's own would
   # only push main's out of the repository's 10 GB of Actions cache, as no other pull request can restore them. Each job
   # caps its cache (CCACHE_MAXSIZE, SCCACHE_CACHE_SIZE) at what one of its builds fills, or a little more, so that one
-  # push's caches take about 7 of the 10 GB, and about 8 with ui-macos.yml's 1 GB. Each push to main saves them under
+  # push's caches take about 6 of the 10 GB, and about 7 with ui-macos.yml's 1 GB. Each push to main saves them under
   # new keys, and GitHub evicts the least recently used once the 10 GB are full, so main's latest caches stay. The jobs
   # zero their cache statistics after restoring the cache and print them after building, so they show this build's hits
   # and misses to check the caps against. In Nov 2026 the linux-x64-gcc and windows-x64 caches held a whole build, and
-  # the sanitizer and clang-tidy caps were raised from ones that missed 7 to 42 % of a build that changed no compiled
+  # the sanitizer caps were raised from ones that missed 7 to 42 % of a build that changed no compiled
   # code. SDL and RmlUi compile with precompiled headers, which neither ccache nor sccache can cache, so CI builds
   # without them.
   CCACHE_DIR: ${{ github.workspace }}/.ccache
@@ -69,7 +69,7 @@ jobs:
           - { name: windows-x64, runner: windows-2025, preset: windows-x64-ninja, arch: x64, cache: 800M }
           - { name: linux-x64-gcc, runner: ubuntu-24.04, preset: linux-gcc, cache: 1500M }
           # ponytail: paused while many pull requests are open at once, so each run takes fewer of GitHub's 20 concurrent
-          # jobs; Clang still builds in the sanitizer and clang-tidy jobs. macOS builds only in ui-macos.yml, after a
+          # jobs; Clang still builds in the sanitizer and no-test-plugins jobs. macOS builds only in ui-macos.yml, after a
           # merge, and only the arm64 slice of gnubase-tests without the test plugins, running only the ui tests. A
           # macOS-only failure there (Objective-C++, libc++, Metal) passes every pull request check and first fails on
           # main, where tools/report-ci-failure.sh opens an issue for it. A macOS-only failure anywhere else fails
@@ -102,7 +102,7 @@ jobs:
       - name: Install packages (Linux)
         timeout-minutes: 15
         if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_PACKAGES
+        run: tools/ci-apt-install.sh $LINUX_PACKAGES
 
       - name: Install packages (macOS)
         timeout-minutes: 15
@@ -327,26 +327,12 @@ jobs:
           if-no-files-found: ignore
           retention-days: 90
 
-      # Report-only (#76): deterministic IPC counts are asserted in tests; timings are kept as artifacts, never budgeted.
-      - name: Plugin host benchmark (Linux, report only)
-        if: matrix.name == 'linux-x64-gcc'
+      # Report-only (#76): a table of the plugin hosts' IPC overhead on the run's summary page, and one warning when it
+      # is over the budget (docs/features/plugin-hosting.md). Tests assert the deterministic IPC counts.
+      - name: Plugin host IPC budget
         continue-on-error: true
-        timeout-minutes: 5
         shell: bash
-        run: >-
-          build/${{ matrix.preset }}/bin/Release/gnubase-bench --quick --case pluginHosts
-          --json pluginhosts-benchmark-linux.json 2>&1 | tee pluginhosts-benchmark-linux.txt
-
-      - name: Upload plugin host benchmark (Linux)
-        if: ${{ always() && matrix.name == 'linux-x64-gcc' }}
-        uses: actions/upload-artifact@v7
-        with:
-          name: pluginhosts-benchmark-linux
-          path: |
-            pluginhosts-benchmark-linux.json
-            pluginhosts-benchmark-linux.txt
-          if-no-files-found: ignore
-          retention-days: 90
+        run: tools/ipc-budget.sh benchmarks-${{ matrix.name }}.json ${{ matrix.name }} >> "$GITHUB_STEP_SUMMARY"
 
       - name: Upload app
         uses: actions/upload-artifact@v7
@@ -378,47 +364,25 @@ jobs:
     # On main at fefa12a9 (Nov 2026) asan-ubsan built for 23 min after a widely included header changed, tested for 65
     # and was cancelled at 90 with 218 of 3426 tests left; tsan took 86.
     timeout-minutes: 150
-    name: ${{ matrix.name }}
+    name: ${{ matrix.key }} (${{ matrix.shard }}/${{ matrix.shards }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
+        # Each sanitizer runs every shards-th test in each of its jobs (ctest -I). Slow runners take twice as long for
+        # every test: in two jobs, which built for 30 to 41 min, three of the four on main at a0101af9 ran out of the
+        # 150 min with 346 to 610 of their 2980 tests left (Dec 2026). Pull requests leave out the [ui] tests, most of
+        # the test time, and keep to two jobs. A sanitizer's shards share one compiler cache, which the first saves; the
+        # sanitizer-checks job below gives the checks that main requires, and counts these shards.
+        key: [asan-ubsan, tsan]
+        shards: ["${{ github.event_name == 'pull_request' && 2 || 4 }}"]
+        shard: ${{ fromJSON(github.event_name == 'pull_request' && '[1, 2]' || '[1, 2, 3, 4]') }}
+        # tests: how many tests run at a time. At four, sanitized exports, freezes and analyses kept the engine busy
+        # past its client's 10 s reply limit on slow runners. Three leaves one of the runner's four cores for the
+        # tests' own threads; at two, the jobs took 50 to 80 min in Nov 2026.
         include:
-          # tests: how many tests run at a time. At four, sanitized exports, freezes and analyses kept the engine busy
-          # past its client's 10 s reply limit on slow runners. Three leaves one of the runner's four cores for the
-          # tests' own threads; at two, the jobs took 50 to 80 min in Nov 2026.
-          # shard: each sanitizer runs every other test in each of two jobs (ctest -I), since slow runners took twice as
-          # long for every test and ran out of the 150 min, asan-ubsan at 3893 of 4313 tests and tsan at 3940 of 4287
-          # (Dec 2026). A sanitizer's shards share one compiler cache, which the first saves; the sanitizer-checks job
-          # below gives the checks that main requires.
-          - name: asan-ubsan (1/2)
-            key: asan-ubsan
-            sanitizers: "address,undefined"
-            cache: 1600M
-            tests: 3
-            shard: "-I 1,,2"
-            save: true
-          - name: asan-ubsan (2/2)
-            key: asan-ubsan
-            sanitizers: "address,undefined"
-            cache: 1600M
-            tests: 3
-            shard: "-I 2,,2"
-            save: false
-          - name: tsan (1/2)
-            key: tsan
-            sanitizers: thread
-            cache: 1300M
-            tests: 3
-            shard: "-I 1,,2"
-            save: true
-          - name: tsan (2/2)
-            key: tsan
-            sanitizers: thread
-            cache: 1300M
-            tests: 3
-            shard: "-I 2,,2"
-            save: false
+          - { key: asan-ubsan, sanitizers: "address,undefined", cache: 1600M, tests: 3 }
+          - { key: tsan, sanitizers: thread, cache: 1300M, tests: 3 }
     env:
       CCACHE_MAXSIZE: ${{ matrix.cache }}
       ASAN_OPTIONS: detect_leaks=1
@@ -444,7 +408,7 @@ jobs:
 
       - name: Install packages
         timeout-minutes: 15
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_PACKAGES
+        run: tools/ci-apt-install.sh $LINUX_PACKAGES
 
       - name: Allow sanitizer memory layout
         run: sudo sysctl vm.mmap_rnd_bits=28 # newer kernels randomize more address bits than ASan/TSan support
@@ -466,7 +430,7 @@ jobs:
           ccache --show-stats
 
       - name: Save the compiler cache
-        if: matrix.save && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: matrix.shard == 1 && github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
           path: .ccache
@@ -480,7 +444,7 @@ jobs:
         env:
           GNUBASE_REQUIRE_GPU: 1
           LABEL_EXCLUDE: ${{ github.event_name == 'pull_request' && 'ui|benchmark' || 'benchmark' }}
-        run: ctest --preset linux-clang --parallel ${{ matrix.tests }} ${{ matrix.shard }} -LE "$LABEL_EXCLUDE"
+        run: ctest --preset linux-clang --parallel ${{ matrix.tests }} -I ${{ matrix.shard }},,${{ matrix.shards }} -LE "$LABEL_EXCLUDE"
 
       # ctest shows a passing test's output only with -V, so a race test that the wall-clock budget cut short would pass
       # without a trace (tests/meter_tests.cpp, g_raceBudget). Its warning is in ctest's log; this lists them.
@@ -494,7 +458,7 @@ jobs:
           fi
 
   sanitizer-checks:
-    # The checks that main's ruleset requires, asan-ubsan and tsan: each passes when both shards of its sanitizer in
+    # The checks that main's ruleset requires, asan-ubsan and tsan: each passes when all shards of its sanitizer in
     # the sanitizers job passed.
     name: ${{ matrix.sanitizer }}
     needs: sanitizers
@@ -508,27 +472,29 @@ jobs:
       matrix:
         sanitizer: [asan-ubsan, tsan]
     steps:
-      - name: Both shards passed
+      - name: All shards passed
         env:
           GH_TOKEN: ${{ github.token }}
           JOBS: repos/${{ github.repository }}/actions/runs/${{ github.run_id }}/attempts/${{ github.run_attempt }}/jobs
           PREFIX: ${{ matrix.sanitizer }} (
+          SHARDS: ${{ github.event_name == 'pull_request' && 2 || 4 }} # as in the sanitizers job
         run: |
           gh api --paginate "$JOBS" --jq '.jobs[] | select(.name | startswith($ENV.PREFIX)) | "\(.name): \(.conclusion)"' |
             tee shards.txt
-          [ "$(grep -c ': success$' shards.txt)" = 2 ]
+          [ "$(grep -c ': success$' shards.txt)" = "$SHARDS" ]
 
-  clang-tidy:
-    # A change to a widely included header took 82 min on main (0cdb3d17, Nov 2026). The build step has its own limit,
-    # below the job's, so that a build cut off at it still saves the passes it finished on main and the next run
-    # continues from there instead of starting over and being cut off again (Dec 2026: four main runs in a row). A cold
-    # run after a change to a widely included header needs more than 135 min (main run 50046217804 was cut off at that
-    # limit, and pull requests restore only what main saved), so the limits are 225 and 240 min.
-    timeout-minutes: 240
+  clang-tidy-shards:
+    # In one job, with a build of every file before the check, clang-tidy took 1.7 to 2.7 h on pull requests (Dec 2026),
+    # longer than any other job. Each shard checks its share of the files without compiling them
+    # (tools/clang-tidy-shard.sh): other jobs do that. The check has its own limit, below the job's, so that one cut
+    # off at it on main still saves the passes it finished, and the next run continues from there.
+    timeout-minutes: 120
+    name: clang-tidy (${{ matrix.shard }}/3)
     runs-on: ubuntu-24.04
-    env:
-      # 400M held only 58 % of a build: a pull request that changed no compiled code missed 548 of 1309 compiles.
-      CCACHE_MAXSIZE: 1G
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v7
         with:
@@ -542,44 +508,44 @@ jobs:
       - name: Install packages
         timeout-minutes: 15
         run: |
-          sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_PACKAGES
+          tools/ci-apt-install.sh $LINUX_PACKAGES
           pipx install clang-tidy==22.1.8 # same major version as Visual Studio 2026 bundles
 
-      # The compiler cache and clang-tidy's passes, so that it checks only what changed (tools/clang-tidy-cache.sh).
-      - name: Restore the caches
+      # The shard's passes, so that it checks only what changed (tools/clang-tidy-cache.sh): empty files, a few KB.
+      - name: Restore the passes
         uses: actions/cache/restore@v6
         with:
-          path: |
-            .ccache
-            .tidy-cache
-          key: ccache-clang-tidy-${{ github.sha }}
-          restore-keys: ccache-clang-tidy-
+          path: .tidy-cache
+          key: clang-tidy-${{ matrix.shard }}of3-${{ github.sha }}
+          restore-keys: clang-tidy-${{ matrix.shard }}of3-
 
       - name: Configure
-        run: >-
-          cmake --preset linux-clang -DGNUBASE_CLANG_TIDY=ON -DGNUBASE_CLANG_TIDY_CACHE=$PWD/.tidy-cache
-          $CCACHE_LAUNCHER
+        run: cmake --preset linux-clang -DCMAKE_EXPORT_COMPILE_COMMANDS=ON -DCMAKE_CONFIGURATION_TYPES=Debug
 
-      # Keeps only the passes this build used, so the cache doesn't grow with every push. The folder is missing when no
-      # file had a key (tools/clang-tidy-cache.sh).
-      - name: Build with clang-tidy
-        timeout-minutes: 225
+      # Keeps only the passes this check used, so the cache doesn't grow with every push.
+      - name: Check
+        timeout-minutes: 100
         run: |
-          touch "$RUNNER_TEMP/build-start"
-          ccache --zero-stats
-          cmake --build --preset linux-clang
-          ccache --show-stats
-          mkdir -p .tidy-cache
-          find .tidy-cache -type f ! -newer "$RUNNER_TEMP/build-start" -delete
+          touch "$RUNNER_TEMP/check-start"
+          bash tools/clang-tidy-shard.sh build/linux-clang .tidy-cache ${{ matrix.shard }}/3
+          find .tidy-cache -type f ! -newer "$RUNNER_TEMP/check-start" -delete
 
-      - name: Save the caches
+      - name: Save the passes
         if: always() && github.event_name == 'push' && github.ref == 'refs/heads/main'
         uses: actions/cache/save@v6
         with:
-          path: |
-            .ccache
-            .tidy-cache
-          key: ccache-clang-tidy-${{ github.sha }}-${{ github.run_attempt }}
+          path: .tidy-cache
+          key: clang-tidy-${{ matrix.shard }}of3-${{ github.sha }}-${{ github.run_attempt }}
+
+  clang-tidy:
+    # The check that main's ruleset requires: passes when all shards passed.
+    needs: clang-tidy-shards
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: All shards passed
+        run: '[ "${{ needs.clang-tidy-shards.result }}" = success ]'
 
   # Builds and links gnubase-tests without the test plugins, as ui-macos.yml does, but on pull requests. A test that uses
   # them outside an #ifndef GNUBASE_NO_TEST_PLUGINS guard (an undefined testformat::createTestPlugin at link time) or a
@@ -604,7 +570,7 @@ jobs:
 
       - name: Install packages
         timeout-minutes: 15
-        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends $LINUX_PACKAGES
+        run: tools/ci-apt-install.sh $LINUX_PACKAGES
 
       - name: Restore the compiler cache
         uses: actions/cache/restore@v6

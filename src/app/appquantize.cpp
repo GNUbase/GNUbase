@@ -74,8 +74,15 @@ namespace gnubase::app
 				m_quantizePanel = panel;
 				return panel;
 			}});
-		m_keys.add({"window.quantizePanel", "Opens the quantize panel.",
-			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("quantize"); }});
+		m_keys.add(
+			{"window.quantizePanel", "Opens the quantize panel.", [this](ui::Window& window, Rml::Element* /*zone*/)
+				{
+					m_docking.open("quantize");
+					// From another window, such as the editor window (#2899), the project window with the panel comes
+					// to the front, as open raises a window of the panel's own.
+					if (m_docking.windowOf("quantize") == nullptr && window.id() != m_main.id())
+						m_shell.raise(m_main.id());
+				}});
 
 		for (const QuantizeCommand& each : g_quantizeCommands)
 		{
@@ -191,16 +198,15 @@ namespace gnubase::app
 
 	AppUi::QuantizeTarget AppUi::quantizeTarget(ui::Window& window, Rml::Element* zone) const
 	{
-		// A key editor's own zone (#679) and the audio part editor's (#146) count as the zone they lie in: the editor
-		// window, the lower zone or an in-place editor.
-		if (zone != nullptr &&
-			(zone->GetAttribute<Rml::String>("focuszone", "") == "keyEditor" ||
-				zone->GetAttribute<Rml::String>("focuszone", "") == "audioPartEditor"))
+		// A key editor's own zone (#679), its controller lanes' (#2866) and the audio part editor's (#146) count as the
+		// zone they lie in: the editor window, the lower zone or an in-place editor.
+		const auto inEditor = [](const Rml::Element& element)
 		{
+			const auto name = element.GetAttribute<Rml::String>("focuszone", "");
+			return name.empty() || name == "keyEditor" || name == "controllerLanes" || name == "audioPartEditor";
+		};
+		while (zone != nullptr && inEditor(*zone))
 			zone = zone->GetParentNode();
-			while (zone != nullptr && !zone->HasAttribute("focuszone"))
-				zone = zone->GetParentNode();
-		}
 		// An editor's selected notes, or with selected ones required none, every note of the parts it edits. The audio
 		// part editor's parts have no notes: its selected events (#146).
 		const auto ofView = [](const Json& view, bool selected)

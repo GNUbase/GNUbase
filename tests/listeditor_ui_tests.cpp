@@ -584,6 +584,15 @@ TEST_CASE("the MIDI SysEx Editor edits a SysEx message, imports and exports it",
 	CHECK(field("decimal") == "65");
 	CHECK(field("binary") == "1000001");
 
+	// The display has the focus when the dialog opens, so two hexadecimal digits typed in the message itself replace
+	// the selected byte (p. 1258), as the fields do; half a byte changes nothing.
+	f.app.ui().key(f.window, "4");
+	CHECK(bytes() == Bytes{"F0", "41", "10", "F7"});
+	f.app.ui().key(f.window, "2");
+	CHECK(bytes() == Bytes{"F0", "42", "10", "F7"});
+	CHECK(field("hex") == "42");
+	CHECK(field("ascii") == "B");
+
 	// A value typed into a field changes the byte and the other fields; one that isn't a byte of 0-127 changes
 	// nothing.
 	typeInto("decimal", "66");
@@ -597,6 +606,67 @@ TEST_CASE("the MIDI SysEx Editor edits a SysEx message, imports and exports it",
 	typeInto("binary", "1111111");
 	CHECK(field("hex") == "7F");
 	typeInto("hex", "G");
+	CHECK(bytes() == Bytes{"F0", "7F", "10", "F7"});
+
+	// A byte typed in the main display replaces the selected byte (p. 1258): two hexadecimal digits, the fields
+	// following it; half a byte, a key that isn't hexadecimal, the F7 and a value above 127 change nothing.
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "4");
+	CHECK(bytes() == Bytes{"F0", "7F", "10", "F7"});
+	f.app.ui().key(f.window, "2");
+	CHECK(bytes() == Bytes{"F0", "42", "10", "F7"});
+	CHECK(field("hex") == "42");
+	CHECK(field("ascii") == "B");
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "G");
+	CHECK(bytes() == Bytes{"F0", "42", "10", "F7"});
+	f.app.ui().key(f.window, "8");
+	f.app.ui().key(f.window, "0");
+	CHECK(bytes() == Bytes{"F0", "42", "10", "F7"});
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "Num3");
+	f.app.ui().key(f.window, "Num0");
+	CHECK(bytes() == Bytes{"F0", "30", "10", "F7"});
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "4");
+	f.click(of(byte(3)));
+	CHECK(bytes() == Bytes{"F0", "30", "10", "F7"});
+	f.click(of(byte(4)));
+	f.app.ui().key(f.window, "4");
+	CHECK(bytes() == Bytes{"F0", "30", "10", "F7"});
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "4");
+	f.app.ui().key(f.window, "a");
+	CHECK(bytes() == Bytes{"F0", "4A", "10", "F7"});
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "7");
+	f.app.ui().key(f.window, "f");
+	CHECK(bytes() == Bytes{"F0", "7F", "10", "F7"});
+
+	// A click in the display clears a half byte, including one that selects nothing: an address, the F0 and the empty
+	// area below the lines.
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "4");
+	typeInto("decimal", "10");
+	f.click(of("#sysex-editor-bytes .sysex-address"));
+	f.app.ui().key(f.window, "2");
+	CHECK(bytes() == Bytes{"F0", "0A", "10", "F7"});
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "4");
+	f.click(of(byte(1)));
+	f.app.ui().key(f.window, "2");
+	CHECK(bytes() == Bytes{"F0", "0A", "10", "F7"});
+	const Json shown = f.box("#sysex-editor-bytes");
+	const int emptyX = static_cast<int>(shown.at("x").get<double>() + (shown.at("width").get<double>() / 2));
+	const int emptyY = static_cast<int>(shown.at("y").get<double>() + shown.at("height").get<double>() - 5);
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "4");
+	f.click(ui::Target{"", 0, ui::Point{emptyX, emptyY}});
+	f.app.ui().key(f.window, "2");
+	CHECK(bytes() == Bytes{"F0", "0A", "10", "F7"});
+	f.click(of(byte(2)));
+	f.app.ui().key(f.window, "7");
+	f.app.ui().key(f.window, "F");
 	CHECK(bytes() == Bytes{"F0", "7F", "10", "F7"});
 
 	// Insert adds a byte before the selected one, also before the F7, Delete removes the selected byte; the F0 can't be
@@ -1678,6 +1748,27 @@ TEST_CASE("Delete and Backspace delete the selected events, but not while a valu
 	CHECK(f.app.waitUntil([&] { return f.types().size() == 5; }));
 }
 
+TEST_CASE("the editor window's Edit > Delete deletes the list editor's selected events", "[ui]")
+{
+	// #3004: not the part, which is selected in the project window.
+	Fixture f;
+	f.app.appUi().docking().setVisible("editorWindow", "menuBar", true);
+	const std::string item = "#edit-menu menuitem[command=\"edit.delete\"]";
+	const auto disabled = [&] { return f.elements(item).at(0).at("attributes").contains("disabled"); };
+	f.click(of(row("note", f.low) + " .list-type"));
+	f.click(of(row("controller", f.events[0]) + " .list-type"), 1, {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return f.view().at("controllerSelection").size() == 1; }));
+	REQUIRE(f.app.waitUntil([&] { return !disabled(); }));
+	const size_t before = f.steps();
+	const size_t parts = f.app.call("project.get").at("midiParts").size();
+	f.click(of("#menu-bar button[menu=edit-menu]"));
+	f.click(of(item));
+	REQUIRE(f.app.waitUntil([&] { return f.types().size() == 6; }));
+	CHECK(f.steps() == before + 1);
+	CHECK(f.app.call("project.get").at("midiParts").size() == parts);
+	CHECK(f.app.waitUntil([&] { return disabled(); }));
+}
+
 TEST_CASE("Alt and a drag in the event display copy the selected events", "[ui]")
 {
 	Fixture f;
@@ -2131,6 +2222,54 @@ TEST_CASE("the auditioning column points at the event at the cursor, locates to 
 		}));
 	f.click(of(row("note", f.low) + " .list-audition"), 2);
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("transport.get").at("playing") == false; }));
+}
+
+TEST_CASE("the event display shows the project cursor on the ruler's axis, also zoomed and while playing", "[ui]")
+{
+	// #2833, reference manual p. 1245.
+	Fixture f;
+	const ui::TimeContext time = ui::projectTime(f.app.call("project.get"));
+	const auto locate = [&](int64_t ticks)
+	{ f.app.call("transport.locate", {{"position", time.tempo.toSamples(ticks, time.sampleRate)}}); };
+	const std::string line = ".list-cursor-row .project-cursor";
+	const std::string lane = ".list-filler .list-event-lane";
+	// Where the line lies, as a share of the event display's width, whose box is the ruler's time axis.
+	const auto share = [&]
+	{
+		const Json shown = f.box(lane);
+		return (f.box(line).at("x").get<double>() - shown.at("x").get<double>()) / shown.at("width").get<double>();
+	};
+	const auto at = [&](double expected)
+	{ return f.elements(line).at(0).at("visible") == true && std::abs(share() - expected) < 0.005; };
+
+	const Json ruler = f.box(".list-editor-header ruler.list-ruler");
+	CHECK(ruler.at("x").get<double>() == f.box(lane).at("x").get<double>());
+	CHECK(ruler.at("width").get<double>() == f.box(lane).at("width").get<double>());
+	REQUIRE(f.app.waitUntil([&] { return at(0.0); }));
+	locate(g_quarter);
+	REQUIRE(f.app.waitUntil([&] { return at(0.25); }));
+
+	// Zoomed in by 2 around three quarters of the width, the display shows 1.5 to 3.5 quarters: the cursor at a quarter
+	// is off it, the one at 2.5 quarters in the middle.
+	f.tool("zoom");
+	f.click(f.at(lane, 0.75));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(line).at(0).at("visible") == false; }));
+	locate((2 * g_quarter) + (g_quarter / 2));
+	REQUIRE(f.app.waitUntil([&] { return at(0.5); }));
+	// Scrolling takes it along: a tenth of the stretch per line.
+	f.app.ui().wheel(f.window, f.at(lane, 0.5), 0.0F, -1.0F, {"shift"});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.app.waitUntil([&] { return at(0.6); }));
+
+	// It follows playback, over the whole range again.
+	f.click(f.at(lane, 0.5), 1, {"alt"});
+	locate(0);
+	REQUIRE(f.app.waitUntil([&] { return at(0.0); }));
+	f.app.call("audio.setDevice", {{"blockSize", 256}}); // the dummy device
+	f.app.call("audio.start");
+	f.app.call("transport.play");
+	REQUIRE(f.app.waitUntil([&] { return share() > 0.05; }));
+	f.app.call("transport.stop");
 }
 
 namespace

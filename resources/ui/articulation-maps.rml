@@ -987,7 +987,7 @@
 		end
 	</script>
 </head>
-<body onshow="ArticulationMaps.open(document)" ontrackchange="ArticulationMaps.open(document)"
+<body data-i18n-help="help.dialog.articulationMaps" onshow="ArticulationMaps.open(document)" ontrackchange="ArticulationMaps.open(document)"
 	onunload="ArticulationMaps.close()" data-i18n-document-title="articulationMaps.title">
 	<dialog id="articulation-maps-dialog">
 		<div class="dialog-titlebar" data-i18n="articulationMaps.title">Articulation Map Setup</div>

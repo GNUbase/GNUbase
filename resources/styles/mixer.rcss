@@ -262,6 +262,41 @@ menu input.mixer-find-search
 	min-height: 100dp;
 }
 
+/* The Cue Sends section has room for four cue sends on two lines, as in a strip of the default width, or for all eight
+   on one line, and scrolls to the others. */
+.mixer-cue-sends
+{
+	max-height: 192dp;
+	overflow-y: auto;
+}
+
+/* The name stays beside the switch, also next to the scrollbar, and in a narrow strip the other controls go below them
+   together. The sizes leave a dp of slack, since at some UI scales the strip's border, in whole pixels, takes more than
+   its dp. */
+.mixer-cue-name
+{
+	flex: 1 1 34dp;
+	min-width: 0;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+[channel-width=1] .mixer-cue-name
+{
+	flex-basis: 14dp;
+}
+
+/* Pre, the level and the pan, smaller than in the other sections so that they fit on one line: 56dp, and one more so
+   that rounding doesn't wrap the pan. */
+.mixer-cue-controls
+{
+	display: flex;
+	flex: 0 1 57dp;
+	flex-wrap: wrap;
+	align-items: center;
+}
+
 .mixer-row
 {
 	display: flex;
@@ -288,6 +323,18 @@ menu input.mixer-find-search
 	margin: 1dp;
 }
 
+.mixer-section .mixer-cue-controls knob
+{
+	width: 18dp;
+	height: 18dp;
+	margin: 0;
+}
+
+.mixer-section .mixer-cue-controls button.toggle
+{
+	margin: 0;
+}
+
 /* A send's destination, a cut's slope and an EQ band's type take what their row leaves. */
 .mixer-section select
 {
@@ -298,8 +345,9 @@ menu input.mixer-find-search
 
 /* The Quick Controls section's header, which opens its view menu (reference manual pp. 495-496), and its slots: the
    parameter a slot is assigned and, in the separate view, its value below it, since the strip is narrow. The
-   combined view puts destination and value side by side on one row. */
-.mixer-quick-controls-header
+   combined view puts destination and value side by side on one row. The Inserts section's header opens the FX chain
+   preset menu (p. 478). */
+.mixer-quick-controls-header, .mixer-inserts-header
 {
 	flex: none;
 	padding: 1dp 0;
@@ -343,9 +391,22 @@ menu input.mixer-find-search
 	padding-left: 4dp;
 }
 
+/* A strip is narrow: the pop-up takes a line, the program and A/B buttons the next, and in a strip of the default
+   width the apply button a third one. */
+.mixer-inserts .insert-panel .insert-panel-controls
+{
+	flex-wrap: wrap;
+	gap: 2dp;
+}
+
+.mixer-inserts .insert-panel .insert-step
+{
+	width: 16dp;
+}
+
 .mixer-inserts .insert-panel .insert-presets
 {
-	flex: 1 1 0;
+	flex: 1 1 100%;
 	min-width: 0;
 	overflow: hidden;
 	white-space: nowrap;

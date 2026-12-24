@@ -1,5 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
-<!-- Input and output connections (#108, reference manual pp. 35-44, 52-53). All edits use bus commands. -->
+<!-- Input and output connections (#108, reference manual pp. 35-44, 52-53) and cue mixes (#1865, pp. 40, 522). Edits
+     use the bus, track, channel and cue commands. -->
 <rml>
 <head>
 	<title>Audio Connections</title>
@@ -120,6 +121,35 @@
 				'<div class="bus-speakers">' .. table.concat(speakers) .. '</div></listitem>'
 		end
 
+		-- A cue mix on the Control Room page: it plays to its ports only and has no automatic ones (p. 522).
+		local function cueRow(cue)
+			local formats, known = {}, false
+			for _, name in ipairs({"mono", "stereo"}) do
+				known = known or name == cue.format
+				formats[#formats + 1] = option(name, formatLabel(name), name == cue.format)
+			end
+			if not known then formats[#formats + 1] = option(cue.format, formatLabel(cue.format), true) end
+			local speakers = {}
+			for index = 1, cue.channels do
+				speakers[#speakers + 1] = '<div class="bus-speaker"><span>' ..
+					escape(gnubase.ui.translate{id="bus.channel", arguments={index=tostring(index)}}) ..
+					'</span><select class="bus-port" speaker="' .. index .. '" onchange="AudioConnections.cuePort(' ..
+					cue.id .. ', ' .. index .. ', element)">' .. portOptions(cue.ports[index] or "") ..
+					'</select></div>'
+			end
+			local collapsed = dialog.collapsed[cue.id]
+			return '<listitem class="connection-bus connection-cue' .. (collapsed and ' collapsed' or '') ..
+				'" cue="' .. cue.slot .. '" value="' .. cue.id .. '"><div class="bus-heading">' ..
+				'<button onclick="AudioConnections.toggle(' .. cue.id .. ')">' .. (collapsed and '+' or '-') ..
+				'</button><input type="text" class="bus-name" value="' .. escape(cue.name) ..
+				'" onchange="AudioConnections.renameCue(' .. cue.id .. ', event)"/>' ..
+				'<select class="cue-format" onchange="AudioConnections.cueFormat(' .. cue.id .. ', element)">' ..
+				table.concat(formats) .. '</select><div class="spacer"/><button class="bus-remove" ' ..
+				'onclick="AudioConnections.removeCue(' .. cue.id .. ')">' ..
+				escape(gnubase.ui.translate{id="common.remove"}) .. '</button></div><div class="bus-speakers">' ..
+				table.concat(speakers) .. '</div></listitem>'
+		end
+
 		local function routeKey(channel)
 			local links = {channel.input, channel.output, channel.format}
 			for _, send in ipairs(channel.sends) do links[#links + 1] = send.destination end
@@ -221,6 +251,10 @@
 						end
 					end
 				end
+			elseif dialog.direction == "cues" then
+				for _, cue in ipairs(project.cueMixes) do rows[#rows + 1] = cueRow(cue) end
+				local add = dialog.document:GetElementById("connections-add-cue")
+				if #project.cueMixes < 8 then add:RemoveAttribute("disabled") else add:SetAttribute("disabled", "") end
 			else
 				for _, bus in ipairs(project.busses) do
 					if bus.direction == dialog.direction and bus.parent == 0 then
@@ -231,15 +265,18 @@
 					end
 				end
 			end
+			local io = dialog.direction == "input" or dialog.direction == "output"
 			dialog.document:GetElementById("audio-connections"):SetClass("groups", dialog.direction == "groups")
+			dialog.document:GetElementById("audio-connections"):SetClass("cues", dialog.direction == "cues")
 			local view = dialog.document:GetElementById("connection-busses")
 			view.inner_rml = table.concat(rows)
-			if dialog.direction == "groups" then view:RemoveAttribute("contextmenu")
-			else view:SetAttribute("contextmenu", "connections-bus-menu") end
+			if io then view:SetAttribute("contextmenu", "connections-bus-menu")
+			else view:RemoveAttribute("contextmenu") end
 			dialog.document:GetElementById("connections-inputs"):SetClass("selected", dialog.direction == "input")
 			dialog.document:GetElementById("connections-outputs"):SetClass("selected", dialog.direction == "output")
 			dialog.document:GetElementById("connections-groups"):SetClass("selected", dialog.direction == "groups")
-			if dialog.direction ~= "groups" then dialog.presets() end
+			dialog.document:GetElementById("connections-cues"):SetClass("selected", dialog.direction == "cues")
+			if io then dialog.presets() end
 			dialog.updating = false
 		end
 
@@ -278,6 +315,7 @@
 		function dialog.expand(expand)
 			for id in pairs(dialog.busses) do dialog.collapsed[id] = not expand end
 			for id in pairs(dialog.channels) do dialog.collapsed[id] = not expand end
+			for id in pairs(dialog.cueMixes) do dialog.collapsed[id] = not expand end
 			dialog.queueRefresh()
 		end
 
@@ -323,7 +361,8 @@
 		end
 
 		function dialog.key(event)
-			if dialog.direction == "groups" or event.parameters.key_identifier ~= rmlui.key_identifier.BACK then
+			if dialog.direction == "groups" or dialog.direction == "cues" or
+				event.parameters.key_identifier ~= rmlui.key_identifier.BACK then
 				return
 			end
 			local target = event.target_element
@@ -356,6 +395,39 @@
 
 		function dialog.removeGroup(id)
 			call(gnubase.track.remove, {track = dialog.channels[id].track})
+		end
+
+		function dialog.addCue()
+			call(gnubase.cue.add, {})
+		end
+
+		function dialog.renameCue(id, event)
+			if event.parameters.linebreak then
+				call(gnubase.cue.set, {slot = dialog.cueMixes[id].slot, name = event.parameters.value})
+			end
+		end
+
+		function dialog.cueFormat(id, element)
+			if dialog.updating then return end
+			local cue = dialog.cueMixes[id]
+			local format = tostring(element:GetAttribute("value") or "")
+			if format ~= "" and format ~= cue.format and
+				call(gnubase.cue.set, {slot = cue.slot, format = format}) then cue.format = format end
+		end
+
+		function dialog.cuePort(id, speaker, element)
+			if dialog.updating then return end
+			local cue = dialog.cueMixes[id]
+			local ports = {}
+			for index = 1, cue.channels do ports[index] = cue.ports[index] or "" end
+			local name = tostring(element:GetAttribute("value") or "")
+			if name == ports[speaker] then return end
+			ports[speaker] = name
+			if call(gnubase.cue.set, {slot = cue.slot, ports = ports}) then cue.ports = ports end
+		end
+
+		function dialog.removeCue(id)
+			call(gnubase.cue.remove, {slot = dialog.cueMixes[id].slot})
 		end
 
 		function dialog.main(id)
@@ -474,7 +546,7 @@
 		end
 	</script>
 </head>
-<body onload="AudioConnections.load(document)" onunload="AudioConnections.close()"
+<body data-i18n-help="help.dialog.audioConnections" onload="AudioConnections.load(document)" onunload="AudioConnections.close()"
 	data-i18n-document-title="audioConnections.title">
 	<dialog id="audio-connections">
 		<div class="dialog-titlebar" data-i18n="audioConnections.title"/>
@@ -484,6 +556,8 @@
 			<button id="connections-outputs" onclick="AudioConnections.show('output')"
 				data-i18n="audioConnections.outputs"/>
 			<button id="connections-groups" onclick="AudioConnections.show('groups')" data-i18n="audioConnections.groups"/>
+			<button id="connections-cues" onclick="AudioConnections.show('cues')"
+				data-i18n="audioConnections.controlRoom"/>
 			<div class="spacer"/>
 			<button onclick="gnubase.ui.command{command = 'window.studioSetup'}"
 				data-i18n="audioConnections.audioSettings"/>
@@ -495,6 +569,8 @@
 				onclick="gnubase.ui.command{command = 'bus.addGroup'}" data-i18n="audioConnections.addGroup"/>
 			<button class="group-only" id="connections-add-effect"
 				onclick="gnubase.ui.command{command = 'bus.addEffect'}" data-i18n="audioConnections.addEffect"/>
+			<button class="cue-only" id="connections-add-cue" onclick="AudioConnections.addCue()"
+				data-i18n="audioConnections.addCue"/>
 			<select class="io-only" id="bus-preset" onchange="AudioConnections.applyPreset()"/>
 			<button class="io-only" id="bus-preset-apply"
 				onclick="AudioConnections.applyPreset(true)" data-i18n="audioConnections.applyPreset"/>

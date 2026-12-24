@@ -4,6 +4,9 @@
 #include "platform/files.h"
 
 #include <FLAC/stream_encoder.h>
+#include <lame.h>
+#include <vorbis/codec.h>
+#include <vorbis/vorbisenc.h>
 
 #include <algorithm>
 #include <array>
@@ -555,44 +558,357 @@ namespace gnubase::engine
 			bool m_closed = false;
 		};
 
-		void check(const WriteOptions& options)
+		// LAME fills tables that all its encoders share each time one starts, so one of them runs at a time.
+		// ponytail: MP3 exports that run at the same time take turns; matters only if they ever do in numbers
+		std::mutex g_lameMutex;
+
+		bool mp3HasRate(double sampleRate, int bitRate = 0)
 		{
-			if (options.channels < 1 || options.channels > 64)
-				throw AudioFileError("channels must be 1 to 64");
-			if (!(options.sampleRate > 0.0))
-				throw AudioFileError("the sample rate must be positive");
-			const auto rejected = [](const char* what) { throw AudioFileError(std::string("can't write ") + what); };
-			switch (options.format)
+			for (int version = 0; version < 3; ++version) // MPEG 2, 1 and 2.5, which divide the rates among them
+				for (int rate = 0; rate < 3; ++rate)
+					for (int index = 1; index < 15; ++index)
+						if (lame_get_samplerate(version, rate) == sampleRate &&
+							(bitRate == 0 || lame_get_bitrate(version, index) == bitRate))
+							return true;
+			return false;
+		}
+
+		// An ID3v2.4 tag with the texts in UTF-8, or nothing without any. LAME's own tags would need them in UTF-16.
+		std::vector<uint8_t> id3Tag(const FileTags& tags)
+		{
+			const auto syncSafe = [](Bytes& bytes, size_t size) // 7 bits per byte
 			{
-			case AudioFormat::Wav:
-				break;
-			case AudioFormat::Aiff:
-				if (isFloat(options.sampleFormat))
-					rejected("float AIFF files; AIFF stores integers");
-				break;
-			case AudioFormat::Flac:
-				if (options.flacCompression < 0 || options.flacCompression > 8)
-					throw AudioFileError("FLAC compression must be from 0 to 8");
-				if (options.sampleFormat != SampleFormat::Int16 && options.sampleFormat != SampleFormat::Int24)
-					rejected("FLAC files with other than 16 or 24 bits");
-				if (options.channels > 8)
-					rejected("FLAC files with more than 8 channels");
-				break;
-			default:
-				rejected("lossy formats");
-			}
-			if (options.broadcast && options.format != AudioFormat::Wav)
-				rejected("broadcast information outside WAV files");
-			if (options.text && options.format != AudioFormat::Wav && options.format != AudioFormat::Aiff)
-				rejected("text outside WAV and AIFF files");
-			if (options.broadcast)
+				for (int shift = 21; shift >= 0; shift -= 7)
+					bytes.integer((size >> shift) & 0x7f, 1);
+			};
+			Bytes frames(true);
+			const auto frame = [&frames, &syncSafe](const char* id, const std::string& before, const std::string& text)
 			{
-				const BroadcastInfo& info = *options.broadcast;
-				if (info.description.size() > 256 || info.originator.size() > 32 ||
-					info.originatorReference.size() > 32 || info.originationDate.size() > 10 ||
-					info.originationTime.size() > 8)
-					rejected("broadcast information with fields longer than their chunk allows");
+				if (text.empty())
+					return;
+				frames.text(id);
+				syncSafe(frames, 1 + before.size() + text.size());
+				frames.integer(0, 2); // flags
+				frames.integer(3, 1); // UTF-8
+				frames.field(before, before.size());
+				frames.field(text, text.size());
+			};
+			frame("TIT2", {}, tags.title);
+			frame("TPE1", {}, tags.artist);
+			frame("TALB", {}, tags.album);
+			frame("TDRC", {}, tags.year);
+			frame("TCON", {}, tags.genre);
+			frame("TRCK", {}, tags.track);
+			frame("COMM", std::string("und\0", 4), tags.comment); // undetermined language, no description
+			if (frames.data().empty())
+				return {};
+			Bytes tag(true);
+			tag.text("ID3");
+			tag.integer(0x040000, 3); // version 2.4.0, no flags
+			syncSafe(tag, frames.data().size());
+			tag.append(frames);
+			return tag.data();
+		}
+
+		class Mp3Writer final : public AudioFileWriter
+		{
+		public:
+			Mp3Writer(const std::string& path, const WriteOptions& options)
+				: m_channels(options.channels), m_encoder(lame_init(), lame_close), m_output(createFile(path), path)
+			{
+				if (m_encoder == nullptr)
+					throw AudioFileError("can't create an MP3 encoder");
+				lame_global_flags* encoder = m_encoder.get();
+				for (const auto setLog : {lame_set_errorf, lame_set_debugf, lame_set_msgf})
+					setLog(encoder, [](const char* /*format*/, va_list /*arguments*/) {});
+				const auto rate = static_cast<int>(options.sampleRate);
+				lame_set_in_samplerate(encoder, rate);
+				lame_set_out_samplerate(encoder, rate);
+				lame_set_num_channels(encoder, m_channels);
+				lame_set_mode(encoder, m_channels == 1 ? MONO : JOINT_STEREO);
+				lame_set_brate(encoder, options.mp3BitRate);
+				if (options.mp3HighQuality)
+					lame_set_quality(encoder, 2); // "near-best quality, not too slow"
+				lame_set_write_id3tag_automatic(encoder, 0);
+				{
+					const std::scoped_lock lock(g_lameMutex);
+					if (lame_init_params(encoder) < 0)
+						throw AudioFileError("can't write " + path + ": the MP3 encoder rejected the settings");
+				}
+				m_gain = 1.0F / lame_get_scale(encoder);
+				if (options.tags)
+					m_output.write(id3Tag(*options.tags));
+				m_firstFrame = m_output.size();
 			}
+
+			~Mp3Writer() override
+			{
+				try
+				{
+					close();
+				}
+				catch (const AudioFileError&) // NOLINT(bugprone-empty-catch): a destructor can't report it
+				{
+				}
+			}
+
+			Mp3Writer(const Mp3Writer&) = delete;
+			Mp3Writer& operator=(const Mp3Writer&) = delete;
+
+			void write(const float* buffer, size_t frames) override
+			{
+				for (size_t done = 0; done < frames;)
+				{
+					const size_t count = std::min(frames - done, g_block);
+					const float* first = buffer + (done * static_cast<size_t>(m_channels));
+					m_samples.assign(first, first + (count * static_cast<size_t>(m_channels)));
+					for (float& sample : m_samples)
+						sample *= m_gain;
+					const float* block = m_samples.data();
+					encoded(
+						[&]
+						{
+							const auto size = static_cast<int>(m_bytes.size());
+							return m_channels == 1 ? lame_encode_buffer_ieee_float(m_encoder.get(), block, block,
+														 static_cast<int>(count), m_bytes.data(), size)
+												   : lame_encode_buffer_interleaved_ieee_float(m_encoder.get(), block,
+														 static_cast<int>(count), m_bytes.data(), size);
+						});
+					done += count;
+				}
+			}
+
+			void close() override
+			{
+				if (m_closed)
+					return;
+				m_closed = true;
+				encoded([this]
+					{ return lame_encode_flush(m_encoder.get(), m_bytes.data(), static_cast<int>(m_bytes.size())); });
+				// The first frame is silent and tells how much the encoder added at the start and the end, so that a
+				// decoder gives the exact length. The lowest bit rates have no room for it.
+				m_bytes.resize(lame_get_lametag_frame(m_encoder.get(), m_bytes.data(), m_bytes.size()));
+				if (!m_bytes.empty())
+					m_output.writeAt(m_firstFrame, m_bytes);
+				m_output.finish();
+				noteWrittenFile(std::filesystem::u8path(m_output.path()));
+			}
+
+		private:
+			static constexpr size_t g_block = 4096; // frames
+
+			// Writes what a LAME call left in m_bytes; it returns how much, or a negative number on failure.
+			template <typename Encode> void encoded(Encode encode)
+			{
+				m_bytes.resize((g_block * 5 / 4) + 7200); // the most, by LAME's documentation
+				const std::scoped_lock lock(g_lameMutex);
+				const int size = encode();
+				if (size < 0)
+					throw AudioFileError("can't write " + m_output.path() + ": the MP3 encoder failed");
+				m_output.write({m_bytes.begin(), m_bytes.begin() + size});
+			}
+
+			int m_channels;
+			std::unique_ptr<lame_global_flags, decltype(&lame_close)> m_encoder;
+			Output m_output;
+			float m_gain = 1.0F; // makes up for LAME turning the audio down by up to 5 % below 256 kbit/s
+			std::vector<float> m_samples;
+			std::vector<uint8_t> m_bytes;
+			uint64_t m_firstFrame = 0; // where the audio starts, after the tag
+			bool m_closed = false;
+		};
+
+		class VorbisWriter final : public AudioFileWriter
+		{
+		public:
+			VorbisWriter(const std::string& path, const WriteOptions& options) : m_output(createFile(path), path)
+			{
+				if (vorbis_encode_init_vbr(&m_state.info, options.channels, std::lround(options.sampleRate),
+						static_cast<float>(options.oggQuality) / 10.0F) != 0 ||
+					vorbis_analysis_init(&m_state.dsp, &m_state.info) != 0 ||
+					vorbis_block_init(&m_state.dsp, &m_state.block) != 0 ||
+					ogg_stream_init(&m_state.stream, 1) != 0) // a fixed serial number: the same audio, the same file
+					throw AudioFileError("can't write " + path + ": the Ogg Vorbis encoder rejected the settings");
+				const auto comment = [this](const char* name, const std::string& text)
+				{
+					if (!text.empty())
+						vorbis_comment_add_tag(&m_state.comment, name, text.c_str());
+				};
+				if (options.tags)
+				{
+					comment("TITLE", options.tags->title);
+					comment("ARTIST", options.tags->artist);
+					comment("ALBUM", options.tags->album);
+					comment("DATE", options.tags->year);
+					comment("GENRE", options.tags->genre);
+					comment("TRACKNUMBER", options.tags->track);
+					comment("COMMENT", options.tags->comment);
+				}
+				ogg_packet identification{};
+				ogg_packet comments{};
+				ogg_packet setup{};
+				vorbis_analysis_headerout(&m_state.dsp, &m_state.comment, &identification, &comments, &setup);
+				for (ogg_packet* header : {&identification, &comments, &setup})
+					ogg_stream_packetin(&m_state.stream, header);
+				ogg_page page{};
+				while (ogg_stream_flush(&m_state.stream, &page) != 0) // the audio starts on a page of its own
+					write(page);
+			}
+
+			~VorbisWriter() override
+			{
+				try
+				{
+					close();
+				}
+				catch (const AudioFileError&) // NOLINT(bugprone-empty-catch): a destructor can't report it
+				{
+				}
+			}
+
+			VorbisWriter(const VorbisWriter&) = delete;
+			VorbisWriter& operator=(const VorbisWriter&) = delete;
+
+			void write(const float* buffer, size_t frames) override
+			{
+				const auto channels = static_cast<size_t>(m_state.info.channels);
+				for (size_t done = 0; done < frames;)
+				{
+					// The encoder keeps blocks on the stack, so it takes small ones.
+					const size_t count = std::min<size_t>(frames - done, 1024);
+					float* const* const planar = vorbis_analysis_buffer(&m_state.dsp, static_cast<int>(count));
+					for (size_t c = 0; c < channels; ++c)
+						for (size_t i = 0; i < count; ++i)
+							planar[c][i] = buffer[((done + i) * channels) + c];
+					encode(static_cast<int>(count));
+					done += count;
+				}
+			}
+
+			void close() override
+			{
+				if (m_closed)
+					return;
+				m_closed = true;
+				encode(0); // the end of the stream
+				m_output.finish();
+				noteWrittenFile(std::filesystem::u8path(m_output.path()));
+			}
+
+		private:
+			// libvorbis's objects, which stay valid to clear however far the constructor got.
+			struct State
+			{
+				vorbis_info info{};
+				vorbis_comment comment{};
+				vorbis_dsp_state dsp{};
+				vorbis_block block{};
+				ogg_stream_state stream{};
+
+				State()
+				{
+					vorbis_info_init(&info);
+					vorbis_comment_init(&comment);
+				}
+				State(const State&) = delete;
+				State& operator=(const State&) = delete;
+				~State()
+				{
+					ogg_stream_clear(&stream);
+					vorbis_block_clear(&block);
+					vorbis_dsp_clear(&dsp);
+					vorbis_comment_clear(&comment);
+					vorbis_info_clear(&info);
+				}
+			};
+
+			void write(const ogg_page& page)
+			{
+				m_output.write({page.header, page.header + page.header_len});
+				m_output.write({page.body, page.body + page.body_len});
+			}
+
+			// Encodes the frames that are new in the analysis buffer, or with 0 the rest, and writes the full pages.
+			void encode(int frames)
+			{
+				vorbis_analysis_wrote(&m_state.dsp, frames);
+				while (vorbis_analysis_blockout(&m_state.dsp, &m_state.block) == 1)
+				{
+					vorbis_analysis(&m_state.block, nullptr);
+					vorbis_bitrate_addblock(&m_state.block);
+					ogg_packet packet{};
+					while (vorbis_bitrate_flushpacket(&m_state.dsp, &packet) != 0)
+					{
+						ogg_stream_packetin(&m_state.stream, &packet);
+						ogg_page page{};
+						while (ogg_stream_pageout(&m_state.stream, &page) != 0)
+							write(page);
+					}
+				}
+			}
+
+			Output m_output;
+			State m_state;
+			bool m_closed = false;
+		};
+	}
+
+	void checkWriteOptions(const WriteOptions& options)
+	{
+		if (options.channels < 1 || options.channels > 64)
+			throw AudioFileError("channels must be 1 to 64");
+		if (!(options.sampleRate > 0.0))
+			throw AudioFileError("the sample rate must be positive");
+		const auto rejected = [](const char* what) { throw AudioFileError(std::string("can't write ") + what); };
+		switch (options.format)
+		{
+		case AudioFormat::Wav:
+			break;
+		case AudioFormat::Aiff:
+			if (isFloat(options.sampleFormat))
+				rejected("float AIFF files; AIFF stores integers");
+			break;
+		case AudioFormat::Flac:
+			if (options.flacCompression < 0 || options.flacCompression > 8)
+				throw AudioFileError("FLAC compression must be from 0 to 8");
+			if (options.sampleFormat != SampleFormat::Int16 && options.sampleFormat != SampleFormat::Int24)
+				rejected("FLAC files with other than 16 or 24 bits");
+			if (options.channels > 8)
+				rejected("FLAC files with more than 8 channels");
+			break;
+		case AudioFormat::Mp3:
+			if (options.channels > 2)
+				rejected("MP3 files with more than two channels");
+			if (!mp3HasRate(options.sampleRate))
+				rejected("MP3 files at this sample rate; MP3 has 8000, 11025, 12000, 16000, 22050, 24000, 32000, 44100 "
+						 "and 48000 Hz");
+			if (options.mp3BitRate < 1 || !mp3HasRate(options.sampleRate, options.mp3BitRate))
+				throw AudioFileError(
+					"MP3 files at this sample rate can't have " + std::to_string(options.mp3BitRate) + " kbit/s");
+			break;
+		case AudioFormat::OggVorbis:
+			if (options.channels > 8)
+				rejected("Ogg Vorbis files with more than 8 channels");
+			if (options.sampleRate > 200000.0)
+				rejected("Ogg Vorbis files at more than 200000 Hz");
+			if (options.oggQuality < -1 || options.oggQuality > 10)
+				throw AudioFileError("the Ogg Vorbis quality must be from -1 to 10");
+			break;
+		case AudioFormat::Aac:
+			rejected("AAC files");
+		}
+		if (options.broadcast && options.format != AudioFormat::Wav)
+			rejected("broadcast information outside WAV files");
+		if (options.text && options.format != AudioFormat::Wav && options.format != AudioFormat::Aiff)
+			rejected("text outside WAV and AIFF files");
+		if (options.tags && options.format != AudioFormat::Mp3 && options.format != AudioFormat::OggVorbis)
+			rejected("tags outside MP3 and Ogg Vorbis files");
+		if (options.broadcast)
+		{
+			const BroadcastInfo& info = *options.broadcast;
+			if (info.description.size() > 256 || info.originator.size() > 32 || info.originatorReference.size() > 32 ||
+				info.originationDate.size() > 10 || info.originationTime.size() > 8)
+				rejected("broadcast information with fields longer than their chunk allows");
 		}
 	}
 
@@ -640,11 +956,15 @@ namespace gnubase::engine
 
 	std::unique_ptr<AudioFileWriter> AudioFileWriter::create(const std::string& path, const WriteOptions& options)
 	{
-		check(options);
+		checkWriteOptions(options);
 		if (options.format == AudioFormat::Aiff)
 			return std::make_unique<AiffWriter>(path, options);
 		if (options.format == AudioFormat::Flac)
 			return std::make_unique<FlacWriter>(path, options);
+		if (options.format == AudioFormat::Mp3)
+			return std::make_unique<Mp3Writer>(path, options);
+		if (options.format == AudioFormat::OggVorbis)
+			return std::make_unique<VorbisWriter>(path, options);
 		return std::make_unique<WavWriter>(path, options);
 	}
 

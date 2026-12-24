@@ -109,6 +109,48 @@ namespace gnubase::engine
 			return uses;
 		}
 
+		// Refuses to remove a clip that a sampler track or a drum pad plays.
+		void requireNoInstrument(const Project& project, ObjectId id)
+		{
+			const std::string name = "clip \"" + find(project.clips, id, "clip").name + "\"";
+			for (const auto& entry : project.channels)
+			{
+				const Channel& channel = entry.second; // C++17 lambdas can't capture structured bindings
+				forEveryInstrumentClip(channel,
+					[&](ObjectId clip)
+					{
+						require(clip != id,
+							name + " is played by " + (channel.sample == id ? "sampler" : "drum") + " track \"" +
+								project.trackById.at(channel.track).name + "\"");
+					});
+			}
+		}
+
+		// Refuses to remove a clip that a locked event (or one in a locked part) plays, and without withEvents one that
+		// any audio event plays.
+		void requireRemovableEvents(const Project& project, ObjectId id, bool withEvents)
+		{
+			const std::string name = "clip \"" + find(project.clips, id, "clip").name + "\"";
+			std::set<ObjectId> lockedParts;
+			forEveryEventAndPart(
+				project, [](const AudioEvent&, bool) {},
+				[&lockedParts](const AudioPart& part, bool)
+				{
+					if (part.lock)
+						lockedParts.insert(part.id);
+				},
+				[](const MidiPart&, bool) {});
+			forEveryAudioEvent(project,
+				[&](const AudioEvent& event)
+				{
+					if (event.clip != id)
+						return;
+					require(withEvents, name + " is used by events; withEvents removes them too");
+					require(!event.lock && lockedParts.count(event.part) == 0,
+						name + " is used by the locked event " + idText(event.id));
+				});
+		}
+
 		// Positions in a file's sample frames at the rate a media file had, in frames at the rate it has now.
 		struct Rescale
 		{
@@ -871,8 +913,9 @@ namespace gnubase::engine
 			if (warped(clip) && clip.warp.musical)
 			{
 				const time::Ticks insertTicks = project.tempo.toTicks(position, project.sampleRate);
-				const double deltaBeats = definitionBeatAt(project, clip, static_cast<double>(*clip.snapPoint)) -
-					definitionBeatAt(project, clip, 0.0);
+				const double deltaBeats = clip.warp.stretch *
+					(definitionBeatAt(project, clip, static_cast<double>(*clip.snapPoint)) -
+						definitionBeatAt(project, clip, 0.0));
 				const time::Ticks startTicks = std::max<time::Ticks>(
 					0, insertTicks - std::llround(deltaBeats * static_cast<double>(time::g_ticksPerQuarter)));
 				if (track.timeBase == time::TimeBase::Musical)
@@ -958,14 +1001,15 @@ namespace gnubase::engine
 		const Json nullableInteger = {{"type", {"integer", "null"}}};
 		const Json clipSchema = objectSchema({{"id", integer}, {"name", string}, {"folder", integer},
 			{"media", integer}, {"used", integer}, {"path", string}, {"sampleRate", number}, {"channels", integer},
-			{"length", integer}, {"missing", boolean}, {"external", boolean}, {"rootKey", string},
+			{"length", integer}, {"missing", boolean}, {"external", boolean}, {"trash", boolean}, {"rootKey", string},
 			{"audioEvents", integer}, {"rootKeysDiffer", boolean}, {"snapPoint", nullableInteger}});
 		add(engine,
 			{"pool.get", 1,
 				"The pool (reference manual pp. 739-744): its folders, and every clip with the folder it is in, the "
 				"number of audio events and sampler tracks that use it (used), its media file's path, sample rate, "
 				"channel count and length in sample frames, whether the file is missing and whether it is external, "
-				"outside the project folder (every file of a project that has no file yet). The totals of the info "
+				"outside the project folder (every file of a project that has no file yet), and whether it is in the "
+				"pool's Trash folder (trash, see pool.trash). The totals of the info "
 				"line: audioFiles, usedFiles (media files that an event plays), missingFiles, externalFiles and "
 				"totalSize, the bytes of the files on disk; and missingExternalFiles, how many of the external files "
 				"are missing, which Prepare Archive can't copy. missingMedia has the ids of the media files that are "
@@ -1045,8 +1089,8 @@ namespace gnubase::engine
 						{"used", count}, {"path", media.path}, {"sampleRate", media.sampleRate},
 						{"channels", media.channels}, {"length", media.length},
 						{"missing", missingMedia.count(clip.media) != 0}, {"external", external(media)},
-						{"rootKey", rootKeyName(found.differ ? -1 : found.key)}, {"audioEvents", found.events},
-						{"rootKeysDiffer", found.differ},
+						{"trash", clip.trash}, {"rootKey", rootKeyName(found.differ ? -1 : found.key)},
+						{"audioEvents", found.events}, {"rootKeysDiffer", found.differ},
 						{"snapPoint", clip.snapPoint ? Json(*clip.snapPoint) : Json(nullptr)}});
 				}
 				Json folders = Json::array();
@@ -1122,7 +1166,14 @@ namespace gnubase::engine
 			});
 		add(engine,
 			{"clip.set", 1,
-				"Renames a clip or moves it into a pool folder (0: the pool's Audio folder). The file keeps its name. "
+				"Renames a clip or moves it into a pool folder (0: the pool's Audio folder). A new name renames the "
+				"clip's media file too (reference manual p. 745), with its peak file, if the file is in the project "
+				"folder and nothing else in the project uses it; other files keep their names. The file takes a free "
+				"name (Kick-2.wav) if another has this one, without characters that file names can't have. A missing "
+				"file, or one that can't be renamed, refuses the name. Undo renames the file back, unless another "
+				"file took its name meanwhile: then the file keeps the new one. Closing the project without saving "
+				"renames it back too. trash false takes the clip out of the Trash folder into its folder, and true "
+				"moves a clip that nothing uses there (see pool.trash). "
 				"rootKey (\"\" for none, C, C# and so on to B) is the pool's Key column (reference manual p. 417): "
 				"every audio event that plays the clip gets it as its root key (audioEvent.set rootKey), also those "
 				"that inactive track versions hold; the audio file stays as it is. Refused for a clip that no audio "
@@ -1131,16 +1182,20 @@ namespace gnubase::engine
 				"p. 627); null for its start.",
 				objectSchema({{"clip", integer}, {"name", string}, {"folder", integer},
 								 {"rootKey", Json{{"type", "string"}, {"enum", rootKeyNames()}}},
-								 {"snapPoint", nullableInteger}},
+								 {"snapPoint", nullableInteger}, {"trash", boolean}},
 					{"clip"}),
 				result({"clip"}), false},
-			[](Project& project, CommandContext& context)
+			[this](Project& project, CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				Clip& clip = find(project.clips, parameters.at("clip").get<ObjectId>(), "clip");
+				const std::string oldName = clip.name;
 				clip.name = folderName(parameters, clip.name);
 				clip.folder = parameters.value("folder", clip.folder);
 				requireFolder(project, clip.folder);
+				clip.trash = parameters.value("trash", clip.trash);
+				require(!parameters.value("trash", false) || clipUsers(project, clip.id) == 0,
+					"clip \"" + clip.name + "\" is in use; pool.trash with withEvents removes its events");
 				if (parameters.contains("snapPoint"))
 				{
 					if (parameters.at("snapPoint").is_null())
@@ -1183,10 +1238,14 @@ namespace gnubase::engine
 					for (const ObjectId track : tracks)
 						context.emit("track.changed", {{"track", toJson(project.trackById.at(track))}});
 				}
+				if (clip.name != oldName)
+					renameClipFile(project, clip, context); // last, as nothing may fail after it
 				Json changed = {{"clip", toJson(project, clip)}};
 				context.emit("clip.changed", changed);
 				return changed;
 			});
+
+		registerPoolFileCommands(engine, jobs);
 
 		addEdit(engine,
 			{"pool.insert", 1,
@@ -1211,8 +1270,8 @@ namespace gnubase::engine
 		add(engine,
 			{"pool.removeUnused", 1,
 				"Removes the clips that no audio event or sampler track uses, then the media files that no clip uses, "
-				"from the pool (reference manual p. 747), as one undo step. The files stay on disk. Returns the ids "
-				"removed.",
+				"from the pool (reference manual p. 747), as one undo step. Clips in the Trash folder stay there. The "
+				"files stay on disk. Returns the ids removed.",
 				objectSchema({}), objectSchema({{"clips", ids}, {"media", ids}}, {"clips", "media"}), false},
 			[](Project& project, CommandContext& context)
 			{
@@ -1220,7 +1279,7 @@ namespace gnubase::engine
 				Json clips = Json::array();
 				for (auto clip = project.clips.begin(); clip != project.clips.end();)
 				{
-					if (uses.count(clip->first) != 0)
+					if (uses.count(clip->first) != 0 || clip->second.trash)
 					{
 						++clip;
 						continue;
@@ -1336,6 +1395,123 @@ namespace gnubase::engine
 							JobContext& job) { return locateFiles(sought, folder, project, job); })}};
 			});
 
+		// Removes every audio event that plays the clip, and those that inactive track versions hold, with the
+		// crossfades from them; adds their ids to events.
+		const auto removeEventsOf = [this](Project& project, ObjectId clipId, CommandContext& context, Json& events)
+		{
+			std::vector<ObjectId> eventIds;
+			for (const auto& [id, event] : project.audioEvents)
+				if (event.clip == clipId)
+					eventIds.push_back(id);
+			for (const ObjectId eventId : eventIds)
+			{
+				const Json removeParameters = {{"event", eventId}};
+				CommandContext inner(removeParameters, &context);
+				m_edits.at("audioEvent.remove").handler(project, inner);
+				events.push_back(eventId);
+			}
+			for (auto& [trackId, track] : project.trackById)
+			{
+				std::set<ObjectId> gone;
+				for (TrackVersion& version : track.versions)
+				{
+					for (const AudioEvent& event : version.audioEvents)
+						if (event.clip == clipId)
+							gone.insert(event.id);
+					version.audioEvents.erase(std::remove_if(version.audioEvents.begin(), version.audioEvents.end(),
+												  [clipId](const AudioEvent& event) { return event.clip == clipId; }),
+						version.audioEvents.end());
+					for (AudioEvent& event : version.audioEvents)
+						if (gone.count(event.crossfade.from) != 0)
+							event.crossfade = Crossfade();
+				}
+				if (gone.empty())
+					continue;
+				for (const ObjectId eventId : gone)
+					events.push_back(eventId);
+				context.emit("track.changed", {{"track", toJson(track)}});
+			}
+		};
+
+		const auto removeClips = [this, removeEventsOf](Project& project, CommandContext& context, bool trash)
+		{
+			const Json& parameters = context.parameters();
+			Json clips = Json::array();
+			Json folders = Json::array();
+			Json events = Json::array();
+			std::set<ObjectId> files;
+			const auto given = parameters.value("clips", std::set<ObjectId>());
+			// For all clips first: withEvents, which the error for events names, doesn't help with these.
+			for (const ObjectId id : given)
+				requireNoInstrument(project, id);
+			for (const ObjectId id : given)
+			{
+				requireRemovableEvents(project, id, parameters.value("withEvents", false));
+				removeEventsOf(project, id, context, events);
+				clips.push_back(id);
+				Clip& clip = project.clips.at(id);
+				if (trash)
+				{
+					clip.trash = true;
+					context.emit("clip.changed", {{"clip", toJson(project, clip)}});
+					continue;
+				}
+				files.insert({clip.media, clip.sourceMedia});
+				project.clips.erase(id);
+				context.emit("clip.removed", {{"clip", id}});
+			}
+			for (const auto& [id, clip] : project.clips)
+			{
+				files.erase(clip.media);
+				files.erase(clip.sourceMedia);
+			}
+			files.erase(0); // no source file
+			Json media = Json::array();
+			for (const ObjectId file : files)
+			{
+				project.media.erase(file);
+				context.emit("media.removed", {{"media", file}});
+				media.push_back(file);
+			}
+			for (const ObjectId id : parameters.value("folders", std::set<ObjectId>()))
+			{
+				const Json removeParameters = {{"folder", id}};
+				CommandContext inner(removeParameters, &context);
+				m_edits.at("poolFolder.remove").handler(project, inner);
+				folders.push_back(id);
+			}
+			return Json{{"clips", std::move(clips)}, {"media", std::move(media)}, {"folders", std::move(folders)},
+				{"events", std::move(events)}};
+		};
+
+		addEdit(engine,
+			{"pool.trash", 1,
+				"Moves clips into the pool's Trash folder (reference manual p. 747), as one undo step, and removes the "
+				"given pool folders as pool.remove does. Their media files stay in the pool and on the disk until "
+				"media.emptyTrash deletes them; clip.set with trash false takes a clip out again. A clip that events, "
+				"a sampler track or a drum pad play is refused, or with withEvents goes with its events, as in "
+				"pool.remove. Returns the clips moved and the ids of the folders and events removed.",
+				objectSchema({{"clips", ids}, {"folders", ids}, {"withEvents", boolean}}),
+				objectSchema({{"clips", ids}, {"media", ids}, {"folders", ids}, {"events", ids}},
+					{"clips", "media", "folders", "events"}),
+				false},
+			"Move to Trash",
+			[removeClips](Project& project, CommandContext& context) { return removeClips(project, context, true); });
+		addEdit(engine,
+			{"pool.remove", 1,
+				"Removes clips and pool folders from the pool (Delete in the pool, reference manual pp. 746-747), as "
+				"one undo step: the clips, the media files of theirs that no other clip uses, and the folders, whose "
+				"clips and folders go into their parent folder. The files stay on disk. A clip that audio events "
+				"play, those of inactive track versions too, is refused unless withEvents is true, which removes them "
+				"with it; one that a locked event, a sampler track or a drum pad plays always is. Returns the ids "
+				"removed.",
+				objectSchema({{"clips", ids}, {"folders", ids}, {"withEvents", boolean}}),
+				objectSchema({{"clips", ids}, {"media", ids}, {"folders", ids}, {"events", ids}},
+					{"clips", "media", "folders", "events"}),
+				false},
+			"Remove from pool",
+			[removeClips](Project& project, CommandContext& context) { return removeClips(project, context, false); });
+
 		add(engine,
 			{"media.removeMissing", 1,
 				"Removes the media files that are missing from the pool with their clips and the audio events that "
@@ -1343,7 +1519,7 @@ namespace gnubase::engine
 				"a sample. Returns the ids removed.",
 				objectSchema({}),
 				objectSchema({{"media", ids}, {"clips", ids}, {"events", ids}}, {"media", "clips", "events"}), false},
-			[this](Project& project, CommandContext& context)
+			[removeEventsOf](Project& project, CommandContext& context)
 			{
 				Json media = Json::array();
 				Json clips = Json::array();
@@ -1360,24 +1536,7 @@ namespace gnubase::engine
 							clipIds.push_back(id);
 					for (const ObjectId clipId : clipIds)
 					{
-						std::vector<ObjectId> eventIds;
-						for (const auto& [id, event] : project.audioEvents)
-							if (event.clip == clipId)
-								eventIds.push_back(id);
-						for (const ObjectId eventId : eventIds)
-						{
-							const Json removeParameters = {{"event", eventId}};
-							CommandContext inner(removeParameters, &context);
-							m_edits.at("audioEvent.remove").handler(project, inner);
-							events.push_back(eventId);
-						}
-						// Inactive track versions lose theirs too.
-						for (auto& [trackId, track] : project.trackById)
-							for (TrackVersion& version : track.versions)
-								version.audioEvents.erase(
-									std::remove_if(version.audioEvents.begin(), version.audioEvents.end(),
-										[clipId](const AudioEvent& event) { return event.clip == clipId; }),
-									version.audioEvents.end());
+						removeEventsOf(project, clipId, context, events);
 						// Sampler tracks and drum pads play nothing (#180, #182).
 						for (auto& [channelId, channel] : project.channels)
 						{

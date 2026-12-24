@@ -66,6 +66,11 @@ namespace gnubase::ui
 		// read: EngineBinding::handed() when project came, so that an older project doesn't take back the snap and
 		// nudge settings that a later snap.changed or nudge.changed brought; 0 for the project shown already.
 		void show(const engine::Json& project, const engine::Json& view, uint64_t read = 0);
+		// Deletes the selected events: Delete and Backspace in the list or the event display (pp. 1255, 1258) and the
+		// Edit menu's Delete (#3004).
+		void eraseSelected();
+		// Whether an event that eraseSelected deletes is selected.
+		bool canErase() const;
 
 	private:
 		// An event of the list: a note or a controller event, with its values in MIDI 1.0's units as the list shows
@@ -151,6 +156,9 @@ namespace gnubase::ui
 		// The auditioning column's arrow (p. 1251): at the last row shown that starts at the cursor or before it, and
 		// the status line's chord. Returns whether either changed.
 		bool showCursor();
+		// The project cursor's line over the event display (p. 1245), off it outside the stretch shown. Returns
+		// whether it moved.
+		bool placeCursor();
 		// The status line (p. 1250), while it shows: Current Chord Display, the chord the notes at the cursor make
 		// (returns whether it changed), and Mouse Time Position, where the mouse is in the event display, unsnapped.
 		bool showChord(time::Ticks cursor);
@@ -192,9 +200,6 @@ namespace gnubase::ui
 		// Asks the engine which events the applied preset's filters find (midi.findByRules, preset): only those
 		// show while a preset is applied.
 		void findPresetEvents();
-		// The Focus menu's Setup: the rule editor for the editor's parts and its selected notes, as MIDI > Rule
-		// Editor opens it (docs/features/midi-rules.md).
-		void openRulesSetup();
 		// The MIDI SysEx Editor (sysex-editor.rml, p. 1258) of a SysEx event, from a click on its Attributes column.
 		void openSysexEditor(const Row& row);
 		// A modal dialog of resources/ui, with its attributes, over the list editor's document; null if it can't load.
@@ -256,8 +261,6 @@ namespace gnubase::ui
 		void toggleMute(const std::set<std::pair<uint64_t, uint64_t>>& rows);
 		// The row's event as the project has it.
 		engine::Json eventJson(const Row& row) const;
-		// Deletes the selected events: Delete and Backspace (pp. 1255, 1258).
-		void eraseSelected();
 
 		EngineBinding& m_binding;
 		UserFramesSetting m_userFrames;
@@ -330,8 +333,9 @@ namespace gnubase::ui
 		std::function<void(const std::string&, Rml::Element*)> m_runCommand; // runs a UI command of the toolbar
 		int64_t m_cursor = 0;                                                // the project cursor, samples
 		std::vector<time::Ticks> m_starts;                                   // the rows shown's starts, in their order
-		std::vector<time::Ticks> m_lengths; // and their notes' lengths, 0 for other events, which keep their width
-		int m_atCursor = -1;                // the row shown that the arrow is at, -1 for none
+		std::vector<time::Ticks> m_lengths;  // and their notes' lengths, 0 for other events, which keep their width
+		int m_atCursor = -1;                 // the row shown that the arrow is at, -1 for none
+		std::optional<double> m_cursorShare; // where the cursor's line lies in the stretch shown, 0 to 1
 		std::vector<Subscription> m_subscriptions;
 		std::optional<Subscription> m_position; // while playing
 		bool m_doubleClicked = false;           // the auditioning column's dblclick, until the click that ends it

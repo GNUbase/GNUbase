@@ -44,6 +44,7 @@ namespace gnubase::engine::graph
 		MidiSend,      // a MIDI send's way to another instrument track: what the send's effect plays there
 		SoundOutput,   // a drum sound's way to another instrument track: what the channel took out for it there
 		VcaMeter,      // a VCA fader's meter: the sum of its channels' outputs, which goes nowhere
+		DirectRoute,   // the switch of one of a channel's automated direct routing destinations (identity: the slot)
 	};
 
 	const char* toString(NodeKind kind);
@@ -129,9 +130,10 @@ namespace gnubase::engine::graph
 		int channel = 0;
 		int destination = 0;
 		bool preFader = false;
-		int bus = -1;        // a child bus destination instead of the channel
-		uint32_t number = 0; // the send's number on its channel, 0 to 15
-		uint32_t slot = 0;   // which of the send's two gain slots glides out
+		int bus = -1;           // a child bus destination instead of the channel
+		uint32_t number = 0;    // the send's number on its channel, 0 to 15
+		uint32_t slot = 0;      // which of the send's two gain slots glides out
+		ObjectId sideChain = 0; // RenderSend::sideChain
 	};
 
 	struct GraphDesc
@@ -155,14 +157,15 @@ namespace gnubase::engine::graph
 	// Then a node per send with a destination, by channel and send number, and a node per cue send: a post-fader send
 	// receives its channel's output in that format; a pre-fader send, in the channel's format, only follows its
 	// channel, whose strip hands it the audio before the fader (ChannelStrip). Each sends to its destination's first
-	// node (a cue mix is an output bus node at its end). Then a node per MIDI send that plays to another instrument
-	// track, by channel and slot, which follows the node its channel's sequencer runs in and sends events to that
-	// instrument's first node. Then a meter node per VCA fader with channels, in the main mix's format (stereo without
-	// one), which receives their outputs. While channels listen, a listen node per listening channel receives its
-	// output after the fader, and a listen bus in the main mix's format comes last and receives the listen nodes.
-	// fading: channels that stopped listening and still glide out, which keep their listen node. fadingSends: sends
-	// that went or moved to another destination and still glide out (AudioEngine), each with a node after its channel's
-	// other send nodes.
+	// node (a cue mix is an output bus node at its end). An output or a send to a plugin's side-chain input (#74) goes
+	// to the node that runs the plugin instead, by a connection with that input's port. Then a node per MIDI send that
+	// plays to another instrument track, by channel and slot, which follows the node its channel's sequencer runs in
+	// and sends events to that instrument's first node. Then a meter node per VCA fader with channels, in the main
+	// mix's format (stereo without one), which receives their outputs. While channels listen, a listen node per
+	// listening channel receives its output after the fader, and a listen bus in the main mix's format comes last and
+	// receives the listen nodes. fading: channels that stopped listening and still glide out, which keep their listen
+	// node. fadingSends: sends that went or moved to another destination and still glide out (AudioEngine), each with a
+	// node after its channel's other send nodes.
 	GraphDesc describe(const RenderSnapshot& snapshot, const std::vector<ObjectId>& fading = {},
 		const std::vector<FadingSend>& fadingSends = {});
 
@@ -222,6 +225,9 @@ namespace gnubase::engine::graph
 		// plays on the device (NodeDesc::toDevice) has the longest of them, so the device's outputs line up with each
 		// other; a child bus feeds its parent and keeps its own path latency.
 		uint32_t pathLatency(int node) const { return m_nodes[static_cast<size_t>(node)].pathLatency; }
+
+		// How late the node's inputs are, which its processor delays further: the longest path into it.
+		uint32_t inputLatency(int node) const { return m_nodes[static_cast<size_t>(node)].inputLatency; }
 
 		// Audio thread. The node's audio channels, each maxFrames long. Write an input bus's audio before process;
 		// read any node's output after it.
@@ -406,6 +412,7 @@ namespace gnubase::engine::graph
 			std::vector<int> receivers;           // the nodes that receive its audio or events, ascending, once each
 			int senders = 0;                      // the nodes it receives from, once each
 			size_t firstChannel = 0;              // into m_channels
+			uint32_t inputLatency = 0;            // pathLatency without the processor's own
 			uint32_t pathLatency = 0;
 			bool toDevice = false; // an output bus that plays on the device
 			bool live = true;      // processed in the device's block; otherwise prefetched

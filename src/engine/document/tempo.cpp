@@ -359,12 +359,12 @@ namespace gnubase::engine
 				material.start =
 					static_cast<double>(time::toSamples(audio.position, project.tempo, project.sampleRate)) /
 					project.sampleRate;
-				material.end = material.start + (static_cast<double>(audio.length) / media.sampleRate);
+				const double rate = media.sampleRate / clip.warp.stretch; // the clip frames played in a second
+				material.end = material.start + (static_cast<double>(audio.length) / rate);
 				for (const Hitpoint& hitpoint : detectHitpoints(media))
 					if (hitpoint.position >= audio.offset && hitpoint.position < audio.offset + audio.length)
-						material.pulses.push_back(
-							{static_cast<double>(hitpoint.position - audio.offset) / media.sampleRate,
-								std::pow(10.0, hitpoint.peak / 20.0)});
+						material.pulses.push_back({static_cast<double>(hitpoint.position - audio.offset) / rate,
+							std::pow(10.0, hitpoint.peak / 20.0)});
 				return material;
 			}
 			const auto part = project.midiParts.find(id);
@@ -405,7 +405,7 @@ namespace gnubase::engine
 			{
 				throw CommandError(error.what());
 			}
-			require(!signatureTrackLocked(project) || file.signatures == project.signatures,
+			require(!trackLocked(project, TrackType::Signature) || file.signatures == project.signatures,
 				"the signature track is locked");
 			// The file's tempo changes play: the tempo track becomes active, as for a MIDI file's (midiFile.import).
 			const time::TempoMap before = project.tempo;
@@ -460,17 +460,26 @@ namespace gnubase::engine
 				update(position, retime(position));
 				update(length, std::max<time::Ticks>(length > 0 ? 1 : 0, end - position));
 			};
-			for (auto& [noteId, note] : part.notes)
-			{
-				retimeNote(note.position, note.length);
-				if (note.origin)
+			for (auto* notes : {&part.notes, &part.hiddenNotes})
+				for (auto& [noteId, note] : *notes)
 				{
-					retimeNote(note.origin->original.position, note.origin->original.length);
-					retimeNote(note.origin->quantized.position, note.origin->quantized.length);
+					retimeNote(note.position, note.length);
+					if (note.origin)
+					{
+						retimeNote(note.origin->original.position, note.origin->original.length);
+						retimeNote(note.origin->quantized.position, note.origin->quantized.length);
+					}
 				}
-			}
-			for (auto& [controllerId, controller] : part.controllers)
-				update(controller.position, retime(controller.position));
+			for (auto* controllers : {&part.controllers, &part.hiddenControllers})
+				for (auto& [controllerId, controller] : *controllers)
+				{
+					update(controller.position, retime(controller.position));
+					if (controller.quantizeOrigin)
+					{
+						update(controller.quantizeOrigin->position, retime(controller.quantizeOrigin->position));
+						update(controller.quantizeOrigin->movedTo, retime(controller.quantizeOrigin->movedTo));
+					}
+				}
 			return moved;
 		};
 		std::set<ObjectId> changed;
@@ -504,8 +513,8 @@ namespace gnubase::engine
 				if (plays)
 					playing.insert(&part);
 				std::vector<std::vector<MidiPart*>>& sets = groups[part.shared];
-				const auto matching = std::find_if(sets.begin(), sets.end(), [&part](const std::vector<MidiPart*>& set)
-					{ return set.front()->notes == part.notes && set.front()->controllers == part.controllers; });
+				const auto matching = std::find_if(sets.begin(), sets.end(),
+					[&part](const std::vector<MidiPart*>& set) { return sameContents(*set.front(), part); });
 				if (matching != sets.end())
 					matching->push_back(&part);
 				else
@@ -541,8 +550,7 @@ namespace gnubase::engine
 				for (auto other = std::next(set->begin()); other != set->end(); ++other)
 				{
 					(*other)->shared = source.shared;
-					(*other)->notes = source.notes;
-					(*other)->controllers = source.controllers;
+					copyContents(source, **other);
 					report(**other);
 				}
 			}
@@ -618,7 +626,8 @@ namespace gnubase::engine
 				"false jumps there; without it the user setting editing.tempoType decides (ramp, step, or auto: the "
 				"type of the event before it). The tempo track keeps its events in fixed tempo mode too, and plays "
 				"them in tempo track mode (project.set tempoTrackActive). Returns the position in ticks and the "
-				"tempo as tempo.changed reports it.",
+				"tempo as tempo.changed reports it. Like every command that would change the tempo track's events, "
+				"refused while the tempo track is locked (track.set lock).",
 				objectSchema(
 					{{"position", positionSchema}, {"bpm", bpmSchema}, {"ramp", booleanSchema}}, {"position", "bpm"}),
 				tempoResult, false},
@@ -627,7 +636,7 @@ namespace gnubase::engine
 			{"tempo.set", 1,
 				"Changes tempo events of the tempo track, each named by its position in ticks: to moves it (the "
 				"first event stays at the project start, and no two events share a position), bpm sets its tempo "
-				"and ramp its type. All changes happen at once.",
+				"and ramp its type. All changes happen at once. Refused while the tempo track is locked.",
 				objectSchema({{"events",
 								 {{"type", "array"},
 									 {"items",
@@ -639,7 +648,8 @@ namespace gnubase::engine
 			setTempo);
 		add(engine,
 			{"tempo.remove", 1,
-				"Removes tempo events from the tempo track, by their positions in ticks. The first one stays.",
+				"Removes tempo events from the tempo track, by their positions in ticks. The first one stays. Refused "
+				"while the tempo track is locked.",
 				objectSchema({{"positions", {{"type", "array"}, {"items", ticksSchema}}}}, {"positions"}), tempoResult,
 				false},
 			removeTempo);
@@ -721,9 +731,9 @@ namespace gnubase::engine
 				"Imports a file that tempo.export wrote (File > Import > Tempo Track): its tempo events replace the "
 				"tempo track's and its time signature events the project's. A file with tempo changes makes the "
 				"tempo track active; the fixed tempo stays. Refused while the signature track is locked (track.set "
-				"lock), unless the file's time signature events are the project's. One undo step. Returns the tempo as "
-				"tempo.changed reports "
-				"it and the time signature events as signature.changed does.",
+				"lock), unless the file's time signature events are the project's, and while the tempo track is "
+				"locked, unless the file's tempo events are the project's. One undo step. Returns the tempo as "
+				"tempo.changed reports it and the time signature events as signature.changed does.",
 				pathSchema,
 				{{"type", "object"},
 					{"properties", {{"tempo", {{"type", "object"}}}, {"signatures", {{"type", "array"}}}}},

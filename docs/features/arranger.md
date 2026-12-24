@@ -52,6 +52,10 @@ reference manual pp. 164, 404-413).
   next event directly follows, or the chain's end) counts none. `arranger.goToStep` and `arranger.trigger` while
   playing punch the running passes out at once, where playback was, when the jump applies at once (the jump mode
   none); queued for a jump point with another jump mode, they leave the turn to the audio thread's count.
+- **Offline renders.** `audio.render` follows the chain as playback does. `mixdown.export`, the export queue, freeze,
+  render in place and the project preview render the timeline, and `mixdown.quickExport` the active chain once
+  ([mixdown.md](mixdown.md)). The first four and the quick export have a snapshot of their own; the preview plays on
+  the live transport, which gets no plan meanwhile (`AudioEngine::m_linear`).
 - **Jump mode** (pp. 411-412): `arranger.goToStep` (the chain list, Previous and Next Chain Step, First and Last Repeat)
   and `arranger.trigger` (an event from the events list, by its id or with `number` the Nth in timeline order, which
   then loops until another one is chosen) take over at once while stopped or with the jump mode `none`, through a
@@ -78,14 +82,14 @@ reference manual pp. 164, 404-413).
 ## Flatten
 
 `arranger.flatten` (Flatten Chain, pp. 407-411) makes the project play the chain linearly, in one undo step: from the
-start of the chain's first event on, every track's events, parts and automation are replaced by the chain's sections,
-each step's event as often as it repeats, one after the other, copied as range copies do ([range-editing.md]
-(range-editing.md)). What lies before stays, and so do locked events. Without `keepTrack` (Keep Arranger Track) the
-arranger track goes; with it, it has an event per section where it now is and one chain that plays them in order.
-Range copies keep the order in which audio events stack, so overlapping events play as before. The parts an event's
-repeats bring, from its second section on, are shared copies of those its first section brought, MIDI and audio parts
-alike ([parts-and-events.md](parts-and-events.md)); with `realCopies` (Make Real Event Copies, p. 408) each is a part of
-its own.
+start of the chain's first event on, every track's events, parts and automation and the busses' automation are replaced
+by the chain's sections, each step's event as often as it repeats, one after the other, copied as range copies do
+([range-editing.md](range-editing.md)). What lies before stays, and so do locked events. Without `keepTrack` (Keep
+Arranger Track) the arranger track goes; with it, it has an event per section where it now is and one chain that plays
+them in order. Range copies keep the order in which audio events stack, so overlapping events play as before. The parts
+an event's repeats bring, from its second section on, are shared copies of those its first section brought, MIDI and
+audio parts alike ([parts-and-events.md](parts-and-events.md)); with `realCopies` (Make Real Event Copies, p. 408) each
+is a part of its own.
 MIDI notes that cross a section's edges are cut there, and so are those that cross the chain's start, as range splits
 with `splitNotes` cut them; with `dontSplit` (Don't Split Events, p. 408) a section has only the notes that start and
 end in it, and what lies before keeps its notes whole. With `keepTrack` and `renameEvents` (Rename Arranger Events)
@@ -144,11 +148,11 @@ The result lists the new files as `projects` ({file, name, chain}), empty for `d
   the element under the release the event `arrangerdrop` (`ui::g_arrangerDrop`), with the ids, and moves the events
   only if nothing takes it. The arranger editor's list, in a window of its own, takes them too: a release outside
   the project window goes to the lane's `GlobalEventLane::onDropElsewhere`, which `AppUi` hands to the element of the
-  editor's window under the mouse, through the screen as the sample editor's regions go into the project window. A
-  release outside the window hovers no element, so no mouseup comes: an arranger event is RmlUi's drag element
-  (`drag: drag`), whose `dragend` comes wherever the button goes up, and a press on it propagates, as RmlUi starts
-  drags only then; the event display leaves presses on arranger events alone, and the lane stops RmlUi's double
-  click, as it tells a double click itself.
+  editor's window under the mouse, as the sample editor's regions go into the project window
+  ([cross-window-drags.md](cross-window-drags.md)). A release outside the window hovers no element, so no mouseup
+  comes: an arranger event is RmlUi's drag element (`drag: drag`), whose `dragend` comes wherever the button goes up,
+  and a press on it propagates, as RmlUi starts drags only then; the event display leaves presses on arranger events
+  alone, and the lane stops RmlUi's double click, as it tells a double click itself.
 - **Renaming arranger events in a chain list** (p. 405): in the inspector's and the arranger editor's Current Arranger
   Chain list a step's name is a disabled `textdisplay` that Alt and a double click open, and a plain double click
   doesn't; Enter renames the step's event (`arranger.set`), an empty name keeps the old one. The editor doesn't build
@@ -189,11 +193,12 @@ The result lists the new files as `projects` ({file, name, chain}), empty for `d
   gives them keys.
 - **The arranger editor** (`resources/ui/arranger-editor.rml`, the UI command `window.arranger`, in a window of its own)
   is driven by its own Lua script through the engine API: the toolbar switches arranger mode and picks the active chain
-  and the jump mode, with the active chain's name in `#chain-name` (Rename Arranger Chain, p. 406: Enter renames it,
-  an empty name keeps the old one; its drop-down lists are filled through the select's own API, as setting their
-  `inner_rml` would add the options to those they have), Create New Chain, Duplicate Current Chain, Remove Current Chain and Flatten Chain, and the
-  chain step buttons, which are disabled while they can't work (arranger mode off or an empty chain; First and Last
-  Repeat also need a step of the chain playing). The toolbar wraps onto more rows when the window is narrow.
+  and the jump mode, with the active chain's name in `#chain-name` (Rename Arranger Chain, p. 406: Enter renames it
+  and leaves the field, an empty name keeps the old one, and Escape leaves the field without a new name; its drop-down
+  lists are filled through the select's own API, as setting their `inner_rml` would add the options to those they
+  have), Create New Chain, Duplicate Current Chain, Remove Current Chain and Flatten Chain, and the chain step buttons,
+  which are disabled while they can't work (arranger mode off or an empty chain; First and Last Repeat also need a step
+  of the chain playing). The toolbar wraps onto more rows when the window is narrow.
   Flatten Options (Flatten with Options & Preferences, pp. 408, 410) shows the flatten options in place of the lists:
   Source (Current Chain, Checked Chains with a list of the chains to check, All Chains), Destination (Current Project,
   only with Current Chain as the source, and New Project with its naming options Append Chain Name, Use Chain Name,

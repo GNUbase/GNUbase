@@ -665,6 +665,16 @@ TEST_CASE("the step selection tool selects and deletes steps, and the edit funct
 	f.app.ui().key(f.window, "Delete");
 	f.app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(f.app.waitUntil([&] { return f.steps(42) == std::vector<int>{0}; }));
+	// So does Edit > Delete, with a step selected (#3004).
+	ui::Window* window = f.app.shell().find(f.app.appUi().editorWindowId());
+	REQUIRE(window != nullptr);
+	f.click(of(cell(42, 0)));
+	CHECK(f.app.keys().canRun("edit.delete", *window, nullptr));
+	f.app.keys().run("edit.delete", Json::object(), *window, nullptr);
+	REQUIRE(f.app.waitUntil([&] { return f.steps(42).empty(); }));
+	CHECK(!f.app.keys().canRun("edit.delete", *window, nullptr));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.has(cell(42, 0), "on"); }));
 	// A double click adds a step (p. 924).
 	f.click(of(cell(42, 5)), 2);
 	REQUIRE(f.app.waitUntil([&] { return f.steps(42) == std::vector<int>{0, 5}; }));

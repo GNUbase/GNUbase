@@ -2,8 +2,8 @@
 <!-- The tempo track editor (docs/features/tempo-track.md, reference manual pp. 1447-1449, 1455), in a window of its
      own. ui::TempoEditor drives the toolbar, the info line and the tempo curve in #tempo-curve-area, over the whole
      project, with a bars and beats ruler above it, the time signature display between them and the tempo scale left of
-     it; its .tool-rectangle shows while a drag selects tempo events. #edit-refused says why the engine refused a move or
-     a signature typed in the time signature display. -->
+     it; its .tool-rectangle shows while a drag selects tempo events. #edit-refused says why the engine refused an edit of
+     tempo events, or a move or a signature typed in the time signature display. -->
 <rml>
 <head>
 	<title>Tempo Track</title>
@@ -138,7 +138,7 @@
 		}
 	</style>
 </head>
-<body class="tempo-editor" data-i18n-document-title="tempoEditor.title">
+<body data-i18n-help="help.dialog.tempoEditor" class="panel-window tempo-editor" data-i18n-document-title="tempoEditor.title">
 	<div id="toolbar" class="toolbar">
 		<button id="tempo-track-active" class="toggle" title="Activate Tempo Track" data-i18n-title="transport.tempoTrack" data-i18n="tempoEditor.tempoTrack">Tempo Track</button>
 		<button id="tempo-tool-select" class="icon-only" tempo-tool="select" title="Object Selection" data-i18n-title="tempoEditor.toolSelect"><svg class="icon" src="../icons/tool-pointer.svg"/></button>

@@ -1177,11 +1177,13 @@ TEST_CASE("the toolbar's tool buttons and the keys choose the tools, a second cl
 	// A second click on the object selection tool opens its modes: sizing moves contents.
 	app.ui().key(std::nullopt, "1");
 	choose(app, "button[tool=objectSelection]", "#object-selection-menu", "Sizing Moves Contents");
-	CHECK(display.sizingMovesContents());
+	CHECK(display.sizing() == ui::SizingMode::MoveContents);
 	click(app, selector("button[tool=objectSelection]"));
 	CHECK(hasClass(app, "#object-selection-menu > menuitem[sizing=moveContents]", "checked"));
 	CHECK(!hasClass(app, "#object-selection-menu > menuitem[sizing=normal]", "checked"));
 	app.ui().key(std::nullopt, "Escape");
+	choose(app, "button[tool=objectSelection]", "#object-selection-menu", "Sizing Applies Time Stretch");
+	CHECK(display.sizing() == ui::SizingMode::TimeStretch);
 	// The line tool's: the first click chooses it, the second opens its modes.
 	click(app, selector("button[tool=line]"));
 	CHECK(display.tool() == ui::Tool::Line);
@@ -1483,11 +1485,11 @@ TEST_CASE("the Edit menu's Cut Time, Delete Time and Insert Silence wait for a r
 	{ return std::string("#edit-menu menuitem[command=\"edit.") + id + "\"]"; };
 	const auto disabled = [&app, &selectorOf](const char* id)
 	{ return element(app, selectorOf(id)).at("attributes").contains("disabled"); };
-	const auto run = [&app](const char* id)
+	const auto run = [&app](const char* id, const char* submenu = "#range-submenu")
 	{
 		click(app, selector("#menu-bar button[menu=edit-menu]"));
 		REQUIRE(visible(app, "#edit-menu"));
-		app.ui().move(std::nullopt, {"#range-submenu", 0, std::nullopt});
+		app.ui().move(std::nullopt, {submenu, 0, std::nullopt});
 		app.shell().step(std::chrono::milliseconds(0));
 		click(app, {std::string("#edit-menu menuitem[command=\"edit.") + id + "\"]", 0, std::nullopt});
 		app.shell().step(std::chrono::milliseconds(0));
@@ -1531,6 +1533,35 @@ TEST_CASE("the Edit menu's Cut Time, Delete Time and Insert Silence wait for a r
 	run("insertSilence");
 	const std::vector<std::pair<int64_t, int64_t>> inserted{{2 * q, q}, {(9 * q) / 2, 3 * q}};
 	REQUIRE(app.waitUntil([&parts, &inserted] { return parts() == inserted; }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&parts, &restored] { return parts() == restored; }));
+
+	// Fill Range from Clipboard puts what Cut Time copied into the range, Cut Head and Cut Tail take what is left and
+	// right of it (#2909).
+	using Parts = std::vector<std::pair<int64_t, int64_t>>;
+	REQUIRE(app.waitUntil([&disabled] { return !disabled("fillRange"); }));
+	run("fillRange");
+	const Parts filled{{2 * q, 4 * q}, {3 * q, (3 * q) / 2}};
+	REQUIRE(app.waitUntil([&parts, &filled] { return parts() == filled; }));
+	app.call("history.undo");
+	run("cutHead");
+	const Parts headless{{3 * q, 3 * q}};
+	REQUIRE(app.waitUntil([&parts, &headless] { return parts() == headless; }));
+	run("cutTail");
+	const Parts middle{{3 * q, (3 * q) / 2}};
+	REQUIRE(app.waitUntil([&parts, &middle] { return parts() == middle; }));
+	// The Select submenu's entries: the range's sides go to the cursor, which is at the project start, and All on
+	// Selected Tracks takes the selected track's part.
+	run("leftSelectionSideToCursor", "#select-submenu");
+	const auto range = [&display] { return display.range().value_or(ui::RangeSelection{-1, -1, {}}); };
+	CHECK(range().start == 0);
+	CHECK(range().end == 108000);
+	run("rightSelectionSideToCursor", "#select-submenu");
+	CHECK(range().end == 0);
+	CHECK(disabled("fillRange"));
+	click(app, selector("#track-list listitem .track-name"));
+	run("selectOnSelectedTracks", "#select-submenu");
+	CHECK(display.selection().size() == 1);
 }
 
 TEST_CASE("a tool chosen with a key command shows its name for a moment, unless the setting is off", "[ui]")

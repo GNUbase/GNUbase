@@ -924,7 +924,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".event-display event-lanes.folder-data", {"color": mix(c["surface"], c["accent"], .3),
                                                     "stroke-color": "transparent"}),
         (".event-display ruler", {"background-color": c["surface"]}),
-        (".event-display .project-cursor", {"background-color": c["text"]}),
+        (".event-display .project-cursor, .se-cursor, .se-overview-cursor, .list-editor .project-cursor",
+         {"background-color": c["text"]}),
         # The punch points' handles in the ruler, in the record color (reference manual p. 319)
         (".event-display .punch-handle", {"background-color": c["danger"]}),
         # The chord pads' step input cursor and its handle in the ruler, in blue (reference manual p. 1369)
@@ -1086,7 +1087,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # An automation track that is written turns red, with its curve (reference manual p. 872, #2461)
         (".track-list .automation-row.writing", {"background-color": c["danger"] + "40"}),
         (".event-display .automation-lane.writing", {"background-color": c["danger"] + "26"}),
-        (".event-display .automation-lane.writing .automation-curve", {"stroke-color": c["danger"]}),
+        (".event-display .automation-lane.writing .automation-curve, .event-display .automation-lane.writing .trim-curve",
+         {"stroke-color": c["danger"]}),
         (".event-display .automation-lane", {"background-color": c["surface"] + "80",
                                              "border-top-width": f"{widths['hairline']}dp",
                                              "border-top-color": c["border"]}),
@@ -1098,6 +1100,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                                                                    "stroke-color": c["textMuted"]}),
         (".event-display .automation-lane.off .trimmed-curve", {"stroke-color": c["textMuted"]}),
         (".event-display .automation-lane.off.trimmed .automation-curve", {"stroke-color": c["textMuted"] + "66"}),
+        # The trim curve that the tools edit while Trim is on (p. 888), over the curve it trims
+        (".event-display .trim-curve", {"color": c["text"], "stroke-color": c["warning"]}),
+        (".event-display .automation-lane.off .trim-curve", {"color": c["textMuted"],
+                                                             "stroke-color": c["textMuted"]}),
         (".event-display .static-value", {"stroke-color": c["text"], "stroke-width": f"{widths['hairline']}dp"}),
         # The curve a channel plays through the VCA faders that control it (docs/features/link-groups.md)
         (".event-display .combined-curve", {"stroke-color": c["accent"], "stroke-width": f"{widths['hairline']}dp"}),
@@ -1421,7 +1427,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # The status line (docs/features/status-line.md): a sample rate mismatch, a silent and a lost audio device stand
         # out
         (".status-line .status-field", {"color": c["textMuted"], "font-size": f"{sizes['small']}dp"}),
-        (".status-line .mismatch, #silent-device", {"color": c["warning"]}),
+        (".status-line .mismatch, #silent-device, #missing-input", {"color": c["warning"]}),
         ("#lost-device", {"color": c["danger"]}),
         (".meter-display .meter-values span.over", {"color": c["danger"]}),
         # A meter scale's headroom (reference manual p. 534): a red line

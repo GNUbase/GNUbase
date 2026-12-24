@@ -10,6 +10,7 @@
 #include <RmlUi/Core/ElementDocument.h>
 
 #include <algorithm>
+#include <cmath>
 #include <optional>
 #include <stdexcept>
 #include <utility>
@@ -29,9 +30,16 @@ namespace gnubase::ui
 			return std::chrono::duration_cast<Clock::duration>(std::chrono::duration<double>(std::max(seconds, 0.0)));
 		}
 
-		// 80 % of the primary monitor's usable area, for a window opened without a size.
-		Size defaultSize(const std::vector<Display>& displays)
+		// The size of a window opened without bounds, in desktop coordinates: size, in dp, on the primary monitor at
+		// the UI scale, or without one 80 % of that monitor's usable area.
+		Size openingSize(Size size, const std::vector<Display>& displays, float uiScale)
 		{
+			if (size.width > 0 && size.height > 0)
+			{
+				const float scale = displays.empty() ? uiScale : displays.front().scale * uiScale;
+				return {static_cast<int>(std::lround(static_cast<float>(size.width) * scale)),
+					static_cast<int>(std::lround(static_cast<float>(size.height) * scale))};
+			}
 			if (displays.empty())
 				return {1280, 800};
 			const Rect& area = displays.front().usable;
@@ -78,7 +86,7 @@ namespace gnubase::ui
 		}
 		else
 		{
-			const Size size = spec.size.width > 0 && spec.size.height > 0 ? spec.size : defaultSize(displays);
+			const Size size = openingSize(spec.size, displays, m_uiScale);
 			placed.bounds = displays.empty() ? Rect{0, 0, size.width, size.height} : centred(size, displays.front());
 		}
 
@@ -121,6 +129,8 @@ namespace gnubase::ui
 		const auto it = m_open.find(id);
 		if (it == m_open.end())
 			return;
+		if (m_drag && m_drag->source == id)
+			m_drag.reset();
 		m_windows.setInputTarget(id, nullptr);
 		Rml::RemoveContext(it->second->m_contextName);
 		m_renderer.detach(id);
@@ -138,7 +148,11 @@ namespace gnubase::ui
 	std::optional<Rml::Vector2f> Shell::windowPoint(WindowId from, WindowId to, float x, float y) const
 	{
 		if (!m_windows.windowPositionsKnown())
-			return std::nullopt;
+		{
+			if (!m_drag || m_drag->source != from || m_drag->target != to)
+				return std::nullopt;
+			return Rml::Vector2f(static_cast<float>(m_drag->dropped.x), static_cast<float>(m_drag->dropped.y));
+		}
 		const auto source = m_open.find(from);
 		const auto target = m_open.find(to);
 		if (source == m_open.end() || target == m_open.end())
@@ -398,6 +412,24 @@ namespace gnubase::ui
 				unusedKey(*window, *event.key);
 			if (event.keyUp)
 				keyReleased(*window, *event.keyUp);
+			if (event.draggedOut)
+				dragOut(*window, *event.draggedOut);
+			break;
+		case WindowEventKind::DragMoved:
+			if (m_drag && m_drag->source == event.window)
+			{
+				window->m_context->ProcessMouseMove(event.position.x, event.position.y, event.modifiers);
+				window->m_renderRequested = true;
+			}
+			break;
+		case WindowEventKind::DragDropped:
+			if (m_drag && m_open.count(m_drag->source) != 0 &&
+				event.payload == m_open.at(m_drag->source)->m_contextName)
+				endDrag(event);
+			break;
+		case WindowEventKind::DragEnded:
+			if (m_drag && m_drag->source == event.window)
+				endDrag(event);
 			break;
 		case WindowEventKind::FilesDropped:
 			window->m_renderRequested = true;
@@ -410,6 +442,42 @@ namespace gnubase::ui
 		default:
 			break;
 		}
+	}
+
+	void Shell::dragOut(Window& window, Point at)
+	{
+		if (m_drag || m_windows.windowPositionsKnown() || !m_dragOut || !m_dragOut(window))
+			return;
+		if (m_windows.beginDrag(window.m_id, window.m_contextName))
+		{
+			Drag drag;
+			drag.source = window.m_id;
+			drag.out = at;
+			m_drag = drag;
+		}
+	}
+
+	void Shell::endDrag(const WindowEvent& event)
+	{
+		if (!m_drag)
+			return;
+		Point at = m_drag->out;
+		if (event.kind == WindowEventKind::DragDropped)
+		{
+			m_drag->target = event.window;
+			m_drag->dropped = event.position;
+			if (event.window == m_drag->source)
+				at = event.position;
+		}
+		// The drag's listeners map the drop with windowPoint. They may close windows.
+		if (Window* source = find(m_drag->source))
+		{
+			source->m_context->ProcessMouseMove(at.x, at.y, event.modifiers);
+			source->m_context->ProcessMouseButtonUp(0, event.modifiers);
+			source->releaseButton(0);
+		}
+		m_drag.reset();
+		requestRender(); // the window dropped on shows the drop
 	}
 
 	void Shell::update(Window& window)

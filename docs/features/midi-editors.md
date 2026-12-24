@@ -139,7 +139,15 @@ sends `editor.*` commands.
   the sample editor window, which the lower zone doesn't have yet.
   The MIDI menu's `editor.openKey` (Open Key Editor, p. 1189), `editor.openDrum` (Open Drum Editor, p. 1221) and
   `editor.openList` (Open List Editor, Mod+G, p. 1243) open the selected MIDI parts in the editor window's key, drum or
-  list editor (#719).
+  list editor (#719). From the editor window's own MIDI menu they show its parts in that editor, with the active part and
+  the selection as they are (`editor.set` `content`, #2899). They are disabled without such parts.
+- **Edit > Delete** in an editor removes what is selected in it (`MidiEditor::removeSelected`, #3004): notes, controller
+  events, the list editor's events or the pattern editor's steps, in the editor window from anywhere in it, never what
+  the project window has selected. The audio part editor has no Delete, so the item is disabled there.
+- **Its window comes to the front.** When the user opens parts in the editor window with any of these, or with Open in
+  Separate Window, and the window is open already, it is raised with the keyboard focus, restored if it is minimized
+  (`Shell::raise`, #2962). Following the project window's selection, or another client's `editor.open`, changes what it
+  shows without raising it. The sample editor's window does the same ([sample-editor.md](sample-editor.md)).
 
 `resources/styles/midieditor.rcss` lays the editors out; the themes color the states (`tools/skin/generate.py`), the
 Visibility tab's checks with the check box skins.

@@ -88,6 +88,8 @@ Layout and Mod+I show and hide ([docking.md](docking.md)). It follows the event 
   `automationPoint.set`s, one per lane: position and value relative to the first one's, or with Ctrl+Enter the value
   typed for all, values kept in each parameter's range (`automationLane.targets`); Terminator goes to all, which ends
   the curve at each point up to the next one, a gap. Selecting events deselects the points, and the other way round.
+  While Trim is on, a volume lane's points are its trim curve's (p. 888): the value is a change in dB, and Terminator is
+  hidden ([automation-tracks.md](automation-tracks.md), #2485).
 - **An in-place editor's notes** (p. 1259, [in-place-editor.md](in-place-editor.md)). When an in-place editor's
   selection changed last, the info line has the class `notes` and shows its first selected note as that editor's own
   info line shows it ([key-editor.md](key-editor.md)): start, end and length in bars and beats, the pitch as a name such
@@ -188,10 +190,14 @@ no editor is displayed in the lower zone.
                                    button[control=inserts-0-active], button.insert-edit,
                                    .insert-split with button[control=inserts-0-split] and
                                    select[control=inserts-0-split-left] and [control=inserts-0-split-right] (disabled
-                                   while the split is off), and .insert-panel with .insert-presets and .insert-ab at its
-                                   top and [control=inserts-0-parameter-0] etc.; a slot's context menu
-                                   #inspector-insert-menu (.insert-menu-select, .insert-menu-last-pre,
-                                   .insert-menu-remove), the preset menu #inspector-preset-menu with
+                                   while the split is off), and .insert-panel with .insert-presets,
+                                   .insert-step[step=-1|1], .insert-ab and .insert-ab-apply at its top and
+                                   [control=inserts-0-parameter-0] etc.; a right click on .section-header opens
+                                   #inspector-chain-menu (.insert-chain-save, .insert-chain-loads with
+                                   .insert-chain-load[preset-name], .insert-chain-removes with
+                                   .insert-chain-remove[preset-name]); a slot's context menu #inspector-insert-menu
+                                   (.insert-menu-select, .insert-menu-last-pre, .insert-menu-remove,
+                                   .insert-menu-copy, .insert-menu-paste), the preset menu #inspector-preset-menu with
                                    menuitem.insert-preset[preset-source][preset-name], .insert-preset-save and
                                    .insert-preset-delete with its .insert-preset-remove items, and the effect selector
                                    #inspector-effect-menu with input.insert-search, menuitem.no-effect (on a loaded
@@ -288,7 +294,7 @@ no editor is displayed in the lower zone.
 - **Quick Controls** (pp. 1007-1010, [quick-controls.md](quick-controls.md)): a row per slot with the parameter assigned
   to it, chosen from the track's channel's parameters (`quickControl.assign`, No Parameter clears the slot), and its
   value: a drop-down list of the options for a stepped parameter, a value field for the others, sent with
-  `quickControl.set`, where a drag, wheel turns or a held arrow key are one undo step. A right click on the section
+  `parameter.set`, where a drag, wheel turns or a held arrow key are one undo step. A right click on the section
   header opens its context menu with the Presets submenu (the user's quick control presets to load, Save Preset...,
   Rename and Remove, p. 1011), Show Automated QC Assignments (pp. 1012-1013), Get Default QCs from Plug-in
   (`quickControl.loadDefaults`, p. 1010, disabled on a track that plays no instrument) and Remove All QC Assignments
@@ -343,7 +349,9 @@ no editor is displayed in the lower zone.
   Management pop-up (`.insert-presets`) lists its plugin presets and saves, loads and removes them through
   `plugin.presets`, `plugin.loadPreset`, `plugin.savePreset` and `plugin.removePreset`
   ([plugin-slots.md](plugin-slots.md)), and the A/B settings switch (`.insert-ab`) shows the active bank (A or B) and
-  sends `plugin.compare` to switch, one undo step each (pp. 565–566).
+  sends `plugin.compare` to switch, one undo step each (pp. 565–566). Beside them are Load Previous and Load Next
+  Program and Apply Current Settings to A and B; the slot's context menu copies and pastes its settings, and the
+  section header's menu saves, loads and deletes FX chain presets ([plugin-slots.md](plugin-slots.md)).
 - **Pre-/post-fader insert slots** (pp. 477, 544, [plugin-slots.md](plugin-slots.md)): the rack divides the channel's
   slots at `preFaderSlots` with a line (.insert-divider.at at the gap it is at). Dragging the divider, or a loaded
   pre-fader slot's context menu Set as Last Pre-Fader Slot (.insert-menu-last-pre, disabled on a post-fader slot), sends

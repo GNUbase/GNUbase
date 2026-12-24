@@ -283,9 +283,10 @@ namespace gnubase::ui
 				return type == "ruler" && rulerControl(control);
 			if (type == "marker" || markerControl(control))
 				return type == "marker" && markerControl(control);
-			// The tempo track's controls are Activate Tempo Track, Current Tempo and Type of New Tempo Points
+			// The tempo track's controls are Activate Tempo Track, Lock, Current Tempo and Type of New Tempo Points
 			// (reference manual p. 162).
-			const bool tempoControl = control == "tempoTrack" || control == "currentTempo" || control == "tempoType";
+			const bool tempoControl = control == "tempoTrack" || control == "tempoLock" || control == "currentTempo" ||
+				control == "tempoType";
 			if (type == "tempo" || tempoControl)
 				return type == "tempo" && tempoControl;
 			if (type == "transpose" || transposeControl(control))
@@ -394,6 +395,8 @@ namespace gnubase::ui
 				return strings.text("trackControls.control.transposeLock");
 			if (control == "signatureLock")
 				return strings.text("trackControls.control.signatureLock");
+			if (control == "tempoLock")
+				return strings.text("trackControls.control.tempoLock");
 			if (control == "chordMute")
 				return strings.text("trackControls.control.chordMute");
 			if (control == "showScales")
@@ -440,6 +443,8 @@ namespace gnubase::ui
 				return strings.text("trackControls.transposeLockShort");
 			if (control == "signatureLock")
 				return strings.text("trackControls.signatureLockShort");
+			if (control == "tempoLock")
+				return strings.text("trackControls.tempoLockShort");
 			if (control == "chordMute")
 				return strings.text("trackControls.chordMuteShort");
 			if (control == "showScales")
@@ -528,7 +533,7 @@ namespace gnubase::ui
 				{"trim", {R"(<svg class="icon" src="../icons/track-trim-automation.svg"/>)", false}},
 				{"timeBase", {"", true}}, {"tempoTrack", {"", true}}, {"timeOffsetOn", {"", true}},
 				{"transposeMute", {"", true}}, {"keepInOctave", {"", true}}, {"transposeLock", {"", true}},
-				{"signatureLock", {"", true}},
+				{"signatureLock", {"", true}}, {"tempoLock", {"", true}},
 				{"chordRecord", {R"(<svg class="icon" src="../icons/track-record-arm.svg"/>)", false}},
 				{"chordMute", {"", true}}, {"showScales", {"", true}}, {"arrangerMode", {"", true}},
 				{"arrangerEditor", {"", true}}, {"addPositionMarker", {"+", false}}, {"addCycleMarker", {"[+]", false}},
@@ -645,7 +650,7 @@ namespace gnubase::ui
 			{"track.rename",
 				[this]
 				{
-					const std::vector<uint64_t> tracks = selection();
+					const std::vector<uint64_t> tracks = selectedRows();
 					if (!tracks.empty())
 						rename(tracks.front());
 				}},
@@ -881,22 +886,39 @@ namespace gnubase::ui
 		// Automation tracks (#121, reference manual p. 880).
 		m_actions["track.toggleAutomationSelected"] = [this]
 		{
-			const std::vector<uint64_t> tracks = selection();
+			const std::vector<uint64_t> tracks = selectedRows();
 			const bool show = std::any_of(
 				tracks.begin(), tracks.end(), [this](uint64_t track) { return !m_display.automationShown(track); });
 			for (const uint64_t track : tracks)
-				if (m_tracks[m_index.at(track)].channel != 0)
+				if (automatable(m_tracks[m_index.at(track)]))
 					m_display.showAutomation(track, show);
 		};
 		m_actions["track.showUsedAutomation"] = [this] { m_display.showUsedAutomation(); };
-		// Lanes (#99, reference manual p. 226): Show Lanes.
-		m_actions["track.toggleLanesSelected"] = [this]
+		// Lanes (#99, reference manual pp. 226-227): Show Lanes, Clean Up Lanes and Create Tracks from Lanes (#2894).
+		const auto withLanes = [this]
 		{
 			std::vector<uint64_t> tracks;
 			for (const uint64_t track : selection())
 				if (const std::string& type = m_tracks[m_index.at(track)].type;
 					type == "audio" || type == "instrument" || type == "midi")
 					tracks.push_back(track);
+			return tracks;
+		};
+		for (const auto& [action, command] : {std::pair{"track.cleanUpLanesSelected", "track.cleanUpLanes"},
+				 std::pair{"track.createFromLanesSelected", "track.fromLanes"}})
+			m_actions[action] = [this, withLanes, command = std::string(command)]
+			{
+				if (const std::vector<uint64_t> tracks = withLanes(); !tracks.empty())
+					m_binding.send(command, {{"tracks", tracks}},
+						[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+						{
+							if (!alive.expired() && !result.ok())
+								m_display.showRefusal(result.error);
+						});
+			};
+		m_actions["track.toggleLanesSelected"] = [this, withLanes]
+		{
+			const std::vector<uint64_t> tracks = withLanes();
 			const bool show = std::any_of(
 				tracks.begin(), tracks.end(), [this](uint64_t track) { return !m_display.lanesShown(track); });
 			for (const uint64_t track : tracks)
@@ -912,7 +934,7 @@ namespace gnubase::ui
 			{ m_binding.send(std::string("automation.") + which, Json::object()); };
 			m_actions[prefix + "AutomationSelected"] = [this, which]
 			{
-				if (const std::vector<uint64_t> tracks = selection(); !tracks.empty())
+				if (const std::vector<uint64_t> tracks = selectedRows(); !tracks.empty())
 					m_binding.send(std::string("automation.") + which, {{"tracks", tracks}});
 			};
 		}
@@ -927,7 +949,7 @@ namespace gnubase::ui
 		m_actions["automation.deleteAll"] = [this] { m_binding.send("automation.delete", Json::object()); };
 		m_actions["automation.deleteSelectedTracks"] = [this]
 		{
-			if (const std::vector<uint64_t> tracks = selection(); !tracks.empty())
+			if (const std::vector<uint64_t> tracks = selectedRows(); !tracks.empty())
 				m_binding.send("automation.delete", {{"tracks", tracks}});
 		};
 		// Fill Gaps on Selected Tracks, and with the controls' current values (p. 889).
@@ -935,7 +957,7 @@ namespace gnubase::ui
 			{std::pair{"automation.fillGapsSelectedTracks", false}, std::pair{"automation.fillGapsCurrentValue", true}})
 			m_actions[action] = [this, currentValue = currentValue]
 			{
-				if (const std::vector<uint64_t> tracks = selection(); !tracks.empty())
+				if (const std::vector<uint64_t> tracks = selectedRows(); !tracks.empty())
 					m_binding.send("automation.fillGaps", {{"tracks", tracks}, {"currentValue", currentValue}});
 			};
 		m_actions["automation.deleteInRange"] = [this]
@@ -1267,6 +1289,32 @@ namespace gnubase::ui
 							showLevel(*slider, row, &*channel, project);
 				}
 			}));
+		// The automation moves Volume, Pan and Mute (reference manual p. 873, #2874).
+		m_subscriptions.push_back(m_binding.on("automation.values",
+			[this](const engine::Event&)
+			{
+				if (!alive())
+					return;
+				for (int i = 0; i < m_view->GetNumChildren() && static_cast<size_t>(i) < m_tracks.size(); ++i)
+				{
+					const Row& row = m_tracks[static_cast<size_t>(i)];
+					if (m_binding.moved(row.channel).empty())
+						continue;
+					const Json* channel = channelOf(row);
+					if (channel == nullptr)
+						continue;
+					Rml::Element* element = m_view->GetChild(i);
+					for (const char* control : {"volume", "pan"})
+						if (Rml::Element* slider =
+								element->QuerySelector(std::string("slider[control=") + control + "]"))
+							showLevel(*slider, row, channel, m_display.project());
+					if (Rml::Element* mute = element->QuerySelector("[control=mute]");
+						mute != nullptr && pendingClick(row.id, "mute") == nullptr)
+						setClass(*mute, "checked", m_binding.playing(*channel, "mute").value("mute", false));
+					if (Rml::Context* context = m_view->GetContext())
+						context->RequestNextUpdate(0);
+				}
+			}));
 		m_subscriptions.push_back(m_binding.on("project.reset",
 			[this, readVisibility](const engine::Event&)
 			{
@@ -1350,6 +1398,15 @@ namespace gnubase::ui
 	}
 
 	std::vector<uint64_t> TrackList::selection() const
+	{
+		std::vector<uint64_t> tracks = selectedRows();
+		tracks.erase(std::remove_if(tracks.begin(), tracks.end(),
+						 [this](uint64_t track) { return m_tracks[m_index.at(track)].type == "bus"; }),
+			tracks.end());
+		return tracks;
+	}
+
+	std::vector<uint64_t> TrackList::selectedRows() const
 	{
 		std::vector<uint64_t> tracks;
 		if (!alive())
@@ -1678,7 +1735,7 @@ namespace gnubase::ui
 						  R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)"
 						: "") +
 				// Show/Hide Automation in the lower left corner, and the automation tracks below (#121).
-				(row.channel != 0 ? R"(<button class="automation-toggle icon-only" title="Show/Hide Automation">)"
+				(automatable(row) ? R"(<button class="automation-toggle icon-only" title="Show/Hide Automation">)"
 									R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)"
 									R"(<div class="automation-rows"/>)"
 								  : "") +
@@ -1702,6 +1759,8 @@ namespace gnubase::ui
 
 	std::vector<std::string> TrackList::controlsOf(const Row& row) const
 	{
+		if (row.type == "bus") // R and W, as the mixer has them (#2761)
+			return {"read", "write"};
 		std::vector<std::string> shown;
 		const bool hasChannel = row.channel != 0;
 		const Json chosen = m_controls.value(row.type, Json::array());
@@ -2066,7 +2125,7 @@ namespace gnubase::ui
 					on = track.value("timeOffsetOn", false);
 				else if (name == "groupEditing")
 					on = track.value("groupEditing", false);
-				else if (name == "signatureLock")
+				else if (name == "signatureLock" || name == "tempoLock")
 					on = track.value("lock", false);
 				else if (name == "activateMarkerTrack")
 					on = markers.active == row.id;
@@ -2087,7 +2146,7 @@ namespace gnubase::ui
 				else if (channel == nullptr && (name == "mute" || name == "solo"))
 					on = track.value(name, false); // a folder without a group channel (#2726)
 				else
-					on = channel != nullptr && channel->value(name, false);
+					on = channel != nullptr && m_binding.playing(*channel, name).value(name, false);
 				bool defeated = channel != nullptr && channel->value("soloDefeat", false);
 				// A click whose command is out shows what it sent: this read may be from before it (#1852).
 				if (const PendingClick* pending = pendingClick(row.id, name))
@@ -2198,7 +2257,7 @@ namespace gnubase::ui
 		}
 		if (channel == nullptr)
 			return;
-		const Json given = channel->value(param, Json());
+		const Json given = m_binding.playing(*channel, param).value(param, Json());
 		double number = 0.0;
 		if (given.is_number())
 			number = given.get<double>();
@@ -2995,7 +3054,7 @@ namespace gnubase::ui
 			}
 			else if (target == m_view)
 			{
-				if (const std::vector<uint64_t> tracks = selection(); !tracks.empty())
+				if (const std::vector<uint64_t> tracks = selectedRows(); !tracks.empty())
 					reveal(tracks.front());
 				showVersions();
 			}
@@ -3124,7 +3183,13 @@ namespace gnubase::ui
 			// enabling it (p. 871).
 			if (button.IsClassSet("writing"))
 			{
-				m_binding.send("automation.punchOut", {{"track", row.id}});
+				m_binding.send("automation.punchOut", {{row.type == "bus" ? "bus" : "track", row.id}});
+				return;
+			}
+			if (row.type == "bus")
+			{
+				m_binding.send(
+					"bus.set", {{"bus", row.id}, {"writeAutomation", !on}}, showClick(button, row.id, name, !on));
 				return;
 			}
 			m_binding.send(
@@ -3158,9 +3223,9 @@ namespace gnubase::ui
 			m_binding.send("arranger.setMode", {{"mode", !on}}, showClick(button, row.id, name, !on));
 			return;
 		}
-		if (name == "timeOffsetOn" || name == "groupEditing" || name == "signatureLock")
+		if (name == "timeOffsetOn" || name == "groupEditing" || name == "signatureLock" || name == "tempoLock")
 		{
-			const std::string key = name == "signatureLock" ? "lock" : name;
+			const std::string key = name == "signatureLock" || name == "tempoLock" ? "lock" : name;
 			m_binding.send("track.set", {{"track", row.id}, {key, !on}}, showClick(button, row.id, name, !on));
 			return;
 		}
@@ -3892,7 +3957,7 @@ namespace gnubase::ui
 		};
 		auto topmost = static_cast<std::ptrdiff_t>(lanes.size());
 		auto bottommost = std::ptrdiff_t{-1};
-		for (const uint64_t track : selection())
+		for (const uint64_t track : selectedRows())
 		{
 			const auto at = std::find(lanes.begin(), lanes.end(), track);
 			if (at == lanes.end())
@@ -3967,7 +4032,8 @@ namespace gnubase::ui
 		element->SetClass("renaming", false);
 		name->SetInnerRML(Rml::StringUtilities::EncodeRml(keep ? typed : m_renamed));
 		if (keep && typed != m_renamed)
-			m_binding.send("track.set", {{"track", track}, {"name", typed}});
+			m_binding.send(m_display.isBus(track) ? "bus.set" : "track.set",
+				{{m_display.isBus(track) ? "bus" : "track", track}, {"name", typed}});
 		m_view->Focus(); // the keys go on selecting tracks
 	}
 
@@ -3996,7 +4062,9 @@ namespace gnubase::ui
 		Json targets = Json::array();
 		for (const uint64_t lane : selectedLanes(true))
 			if (const Json* unadded = m_display.unaddedLane(lane))
-				targets.push_back({{"track", unadded->at("track")}, {"target", unadded->at("target")}});
+				targets.push_back(
+					{{m_display.isBus(unadded->at("track").get<uint64_t>()) ? "bus" : "track", unadded->at("track")},
+						{"target", unadded->at("target")}});
 			else
 				lanes.push_back(lane);
 		if (!lanes.empty() || !targets.empty())
@@ -4109,7 +4177,7 @@ namespace gnubase::ui
 				return;
 		selectLane(event, laneAt(target));
 		// A right click on a track that isn't selected selects it, for the context menu.
-		const std::vector<uint64_t> tracks = selection();
+		const std::vector<uint64_t> tracks = selectedRows();
 		const bool selected = std::find(tracks.begin(), tracks.end(), row->id) != tracks.end();
 		if (event.GetParameter<int>("button", 0) == 1 && !selected)
 			select({row->id});
@@ -4136,7 +4204,7 @@ namespace gnubase::ui
 			m_dragTracks.clear();
 			m_dragAll = held(event, "ctrl_key") || held(event, "meta_key");
 		}
-		else
+		else if (row->type != "bus") // the busses stay below the tracks
 		{
 			m_drag = Drag::Pressed;
 		}
@@ -4204,7 +4272,7 @@ namespace gnubase::ui
 		else
 		{
 			// After the last shown track inside the folder (or of the project).
-			for (size_t lane = 0; lane < lanes.size(); ++lane)
+			for (size_t lane = 0; lane < lanes.size() && !m_display.isBus(lanes[lane]); ++lane)
 			{
 				bool inside = m_dropParent == 0;
 				for (uint64_t parent = m_tracks[m_index.at(lanes[lane])].parent; parent != 0 && !inside;
@@ -4262,11 +4330,13 @@ namespace gnubase::ui
 			if (!ownLane(lane) || at >= tops[end])
 				continue;
 			const Row& row = m_tracks[m_index.at(lanes[lane])];
+			if (row.type == "bus") // below the last track
+				return {0, 0};
 			const double into = (at - tops[lane]) / (tops[end] - tops[lane]);
 			// The middle of a folder's row: into the folder, last (reference manual p. 214).
 			if (row.type == "folder" && into > 0.25 && into < 0.75)
 				return {row.id, 0};
-			if (into < 0.5 || end == lanes.size())
+			if (into < 0.5 || end == lanes.size() || m_display.isBus(lanes[end]))
 				return into < 0.5 ? std::pair{row.parent, row.id} : std::pair{row.parent, uint64_t{0}};
 			// Below the middle: before the next shown track, in its folder, unless that is inside this one.
 			const Row& next = m_tracks[m_index.at(lanes[end])];
@@ -4280,7 +4350,8 @@ namespace gnubase::ui
 		// Simulates the moves, so that each track.move's index counts the tracks as the moves before left them.
 		std::map<uint64_t, std::vector<uint64_t>> children;
 		for (const Row& row : m_tracks)
-			children[row.parent].push_back(row.id);
+			if (row.type != "bus")
+				children[row.parent].push_back(row.id);
 		Json commands = Json::array();
 		for (const uint64_t track : topSelection())
 		{

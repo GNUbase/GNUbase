@@ -7,14 +7,18 @@
 #include "engine/midi/modifiers.h"
 #include "engine/midi/padvoices.h"
 
+#include <algorithm>
 #include <array>
 #include <bitset>
 #include <cstddef>
 #include <cstdint>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace gnubase::engine
@@ -95,10 +99,12 @@ namespace gnubase::engine
 			None,
 			Bus,
 			Channel,
+			SideChain, // the side-chain input of a plugin on the channel index (#74)
 		};
 
 		Kind kind = Kind::None;
 		int index = -1;
+		ObjectId plugin = 0; // SideChain: the plugin's slot, or the channel for its hosted instrument
 	};
 
 	struct RenderAudioEvent
@@ -126,6 +132,8 @@ namespace gnubase::engine
 		// fades there play on from where the cut leaves them.
 		time::Samples cutStart = 0;
 		time::Samples cutEnd = 0;
+		// Where that part ends, in the project's samples: the event plays no further.
+		time::Samples partEnd = std::numeric_limits<time::Samples>::max();
 	};
 
 	struct RenderNoteRoll
@@ -241,6 +249,8 @@ namespace gnubase::engine
 		int splitLeft = -1;
 		int splitRight = -1;
 		std::vector<RenderSideChainSource> sideChain; // its side-chain sources, in the order their sends add up
+		// A hosted instrument's further output ports that returns play (RenderChannel::outputOf): the active ones.
+		std::set<uint32_t> outputs;
 	};
 
 	// Whether a slot's stereo output is split into two mono ones, routed to two channels (#638).
@@ -272,6 +282,8 @@ namespace gnubase::engine
 		StereoPanner stereo = StereoPanner::Balance;
 		bool linkPan = false;
 		Panner panner = Panner::None;
+		// The plugin on the channel destination whose side-chain input it goes to (RenderTarget::plugin), or 0 (#74).
+		ObjectId sideChain = 0;
 	};
 
 	// One of a channel's cue sends (#1865, graph::NodeKind::CueSend): a share of its audio before or after its fader,
@@ -304,6 +316,14 @@ namespace gnubase::engine
 		uint32_t output = 0; // the note's output, as RenderNote::output
 	};
 
+	// A configured direct routing destination of a channel (reference manual p. 493), active or not.
+	struct RenderDirectRoute
+	{
+		int slot = 0; // 0 to 7, its index in the direct routing slots
+		RenderTarget target;
+		bool on = false;
+	};
+
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
 	struct RenderChannel
 	{
@@ -320,11 +340,16 @@ namespace gnubase::engine
 		RenderTarget output; // the first direct routing slot
 		// The active direct routing destinations after the fader and panner, in slot order; slot 1 is output.
 		std::vector<RenderTarget> outputs;
+		std::vector<RenderDirectRoute> directRoutes;
 		std::string instrument; // instrument tracks: a built-in instrument's id or a plugin id, or empty
 		std::map<uint32_t, double> instrumentParameters; // its parameters' static values that aren't the defaults
 		// Instrument tracks whose instrument is a plugin (#73): the slot the engine hosts it in, keyed by the channel's
 		// id; none for a built-in instrument.
 		std::optional<RenderSlot> instrumentSlot;
+		// A rack return that plays a further output of another channel's plugin instrument: that channel's index in
+		// RenderSnapshot::channels, or -1, and the plugin's output port.
+		int outputOf = -1;
+		uint32_t outputPort = 0;
 		double volume = 1.0;          // the fader's static value, a linear gain
 		double pan = 0.0;             // the static pan, -1 to 1
 		Panner panner = Panner::None; // by its format and its destination's
@@ -417,6 +442,15 @@ namespace gnubase::engine
 		// machine's pads; empty for none.
 		std::vector<std::string> samples;
 	};
+
+	// Whether direct routing automation plays on the channel: every configured destination then goes through a gate
+	// (graph::NodeKind::DirectRoute) that the switches' curves open and close without a graph rebuild.
+	inline bool switchesDirectRoutes(const RenderChannel& channel)
+	{
+		return !channel.directRoutes.empty() &&
+			std::any_of(channel.automation.begin(), channel.automation.end(),
+				[](const RenderAutomationLane& lane) { return lane.target.type == AutomationTargetType::DirectRoute; });
+	}
 
 	// What a channel node puts out: the channel's format, or stereo with a mono channel's panner onto a stereo
 	// destination.
@@ -523,15 +557,20 @@ namespace gnubase::engine
 		std::vector<RenderClip> clips;
 		std::vector<RenderChannel> channels; // in track order
 		std::vector<RenderVca> vcas;         // every VCA fader, in track order
+		// The volume lanes that play, by channel, as the faders show them: without the VCA faders' curves, which the
+		// channels' lanes have in them. Not read on the audio thread.
+		std::vector<std::pair<ObjectId, RenderAutomationLane>> faders;
 		// What arranger mode plays (#167); shared with the cue thread.
 		std::shared_ptr<const ArrangerPlan> arranger = std::make_shared<const ArrangerPlan>();
 		ChordPadKeys chordPadKeys;
 	};
 
 	// previous is the snapshot published before: its arranger plan stays if the new one plays the same, since the
-	// transport finds its place again in every new plan. opened identifies the project (RenderSnapshot::opened).
-	std::unique_ptr<const RenderSnapshot> compile(
-		const Project& project, uint64_t revision, const RenderSnapshot* previous = nullptr, uint64_t opened = 0);
+	// transport finds its place again in every new plan. opened identifies the project (RenderSnapshot::opened). The
+	// MIDI tracks in unsilenced play although other channels are soloed, without what they play into being heard for
+	// it.
+	std::unique_ptr<const RenderSnapshot> compile(const Project& project, uint64_t revision,
+		const RenderSnapshot* previous = nullptr, uint64_t opened = 0, const std::set<ObjectId>& unsilenced = {});
 
 	// The arranger plan of a project: its arranger events and the active chain's steps in samples (arranger.cpp).
 	ArrangerPlan arrangerPlan(const Project& project);

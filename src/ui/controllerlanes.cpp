@@ -17,7 +17,6 @@
 #include <RmlUi/Core/ElementDocument.h>
 #include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <RmlUi/Core/Event.h>
-#include <RmlUi/Core/Input.h>
 #include <RmlUi/Core/StringUtilities.h>
 
 #include <algorithm>
@@ -155,7 +154,7 @@ namespace gnubase::ui
 		// The events the lanes' root hears, also on the header host in the track list's row (setHeaderHost), whose
 		// headers' presses and menus are the lanes' too.
 		constexpr std::array<Rml::EventId, 7> g_laneEvents = {Rml::EventId::Mousedown, Rml::EventId::Mousemove,
-			Rml::EventId::Click, Rml::EventId::Dblclick, Rml::EventId::Keydown, Rml::EventId::Blur, Rml::EventId::Drag};
+			Rml::EventId::Click, Rml::EventId::Dblclick, Rml::EventId::Focus, Rml::EventId::Blur, Rml::EventId::Drag};
 
 		int64_t ticksOf(const Json& track, int64_t value, const TimeContext& time)
 		{
@@ -224,9 +223,12 @@ namespace gnubase::ui
 			return rml;
 		}
 
-		std::string actionItem(const char* action, const char* text)
+		// With a command, the item shows its keys (ui/mainmenu.h, key-command).
+		std::string actionItem(const char* action, const char* text, const char* command = nullptr)
 		{
-			return std::string(R"(<menuitem lane-action=")") + action + R"(">)" + text + "</menuitem>";
+			return std::string(R"(<menuitem lane-action=")") + action +
+				(command != nullptr ? std::string(R"(" key-command=")") + command : std::string()) + R"(">)" + text +
+				"</menuitem>";
 		}
 
 		// The controls on the Articulations lane (pp. 1287-1288): their action, title and icon.
@@ -331,7 +333,7 @@ namespace gnubase::ui
 	{
 		if (!item.ramp)
 			return 0;
-		return item.bend == 0.0 ? 1 : 16;
+		return item.bend == 0.0 && !item.dragged ? 1 : 16;
 	}
 
 	double ControllerLanes::rampAt(const Item& item, double share)
@@ -350,6 +352,10 @@ namespace gnubase::ui
 													  }),
 		  m_root(root.GetObserverPtr()), m_name(std::move(view)), m_menuSuffix(menuIdSuffix(m_name))
 	{
+		// A focus zone in the key editor's: the key editor's Cut, Copy, Paste and Delete keys and the menu bars'
+		// items, which run in it while a lane has the keyboard focus, tell the lane from the note display
+		// (KeyEditor::cutSelected).
+		root.SetAttribute("focuszone", "controllerLanes");
 		root.SetInnerRML(R"(<div class="controller-lanes-divider"/><div class="controller-lane-list"/>)"
 						 R"(<div class="controller-lanes-footer">)"
 						 R"(<button id="controller-lane-create" menu="controller-create-menu)" +
@@ -463,9 +469,9 @@ namespace gnubase::ui
 			// Cut, Copy, Paste and Paste at Origin for the selected controller events (p. 1160).
 			{"controller-lane-context-menu",
 				typeItems(m_hidden, m_parameterControllers, m_names, m_device) + "<menuseparator/>" +
-					actionItem("remove", "Remove This Lane") + "<menuseparator/>" + actionItem("cut", "Cut") +
-					actionItem("copy", "Copy") + actionItem("paste", "Paste") +
-					actionItem("pasteAtOrigin", "Paste at Origin")},
+					actionItem("remove", "Remove This Lane") + "<menuseparator/>" +
+					actionItem("cut", "Cut", "keyEditor.cut") + actionItem("copy", "Copy", "keyEditor.copy") +
+					actionItem("paste", "Paste", "keyEditor.paste") + actionItem("pasteAtOrigin", "Paste at Origin")},
 			// The event pop-up menu of a direction on the Articulations lane (p. 1290), Reset checked on a reset.
 			{"controller-articulation-menu", R"(<menuitem type="toggle" lane-action="reset">Reset</menuitem>)"},
 			// A poly pressure lane's pitch menu (p. 1180), which render fills.
@@ -620,6 +626,7 @@ namespace gnubase::ui
 		const Json& project, const Json& view, int64_t from, int64_t to, const std::vector<bool>& shown)
 	{
 		const bool opened = m_view.empty();
+		const std::vector<Lane> before = m_lanes;
 		m_view = view;
 		m_from = from;
 		m_to = std::max(to, from + 1);
@@ -703,6 +710,19 @@ namespace gnubase::ui
 				refreshMenus();
 			}
 		}
+		// The lane with the keys keeps them when other lanes come or go, or it changes its type, except to a note
+		// lane's, whose keys are the notes'.
+		if (m_keyLane && m_lanes.size() != before.size())
+		{
+			const Lane keys = *m_keyLane < before.size() ? before[*m_keyLane] : Lane{};
+			const auto found = std::find_if(m_lanes.begin(), m_lanes.end(),
+				[&keys](const Lane& lane) { return lane.type == keys.type && lane.number == keys.number; });
+			m_keyLane.reset();
+			if (found != m_lanes.end())
+				m_keyLane = static_cast<size_t>(found - m_lanes.begin());
+		}
+		if (m_keyLane && (*m_keyLane >= m_lanes.size() || isNoteLane(m_lanes[*m_keyLane].type)))
+			m_keyLane.reset();
 		// The controller event editor (p. 1187) stays only while its lane still has selected events in its range.
 		if (m_editor && !editorValid())
 			m_editor.reset();
@@ -916,9 +936,9 @@ namespace gnubase::ui
 			rml += R"(" lane-kind=")";
 			rml += lane.type;
 			rml += R"(">)";
-			// The Articulations lane's header and area in a row of their own, under the lane's frame (#1688)
-			if (lane.type == "articulations")
-				rml += R"(<div class="controller-lane-row">)";
+			// The lane's header and area in a row of their own, under the frame the themes draw while the lane has the
+			// keyboard focus, over the lane without taking room (#1688, #2866).
+			rml += R"(<div class="controller-lane-row">)";
 			if (lane.type == "articulations")
 			{
 				// The articulations' names beside their rows, under the lane's name beside the sound slots lane; a
@@ -954,7 +974,6 @@ namespace gnubase::ui
 				rml += R"(<div class="controller-lane-area" lane=")" + index + R"(">)" + g_markerLines;
 				m_items.emplace_back();
 				rml += articulationArea(m_items.back());
-				// The frame the themes draw while the lane has the keyboard focus, over the lane without taking room
 				rml += R"(</div></div><div class="controller-lane-frame"/></div>)";
 				continue;
 			}
@@ -982,6 +1001,14 @@ namespace gnubase::ui
 				rml += "</div>";
 			}
 			m_items.push_back(items(lane));
+			// The ramp whose handle is being dragged shows the bend the drag gives it so far (p. 1182).
+			if (m_bendPreview && m_pressed && i == m_lane)
+				for (Item& item : m_items.back())
+					if (item.part == m_pressed->part && item.id == m_pressed->id)
+					{
+						item.bend = *m_bendPreview;
+						item.dragged = true;
+					}
 			for (const Item& item : m_items.back())
 				rml += std::string(R"(<div class=")") + (notes ? "controller-bar" : "controller-step") +
 					(item.selected ? " selected" : "") + (item.editable ? "" : " inactive") +
@@ -1011,7 +1038,7 @@ namespace gnubase::ui
 				   R"(<div class="smart-handle corner-top" smart="scaleVertical"/>)"
 				   R"(<div class="smart-handle corner-right" smart="tiltRight"/>)"
 				   R"(</div>)";
-			rml += "</div></div>";
+			rml += R"(</div></div><div class="controller-lane-frame"/></div>)";
 		}
 		Rml::Element* list = root->QuerySelector(".controller-lane-list");
 		if (list != nullptr && rml != m_rml)
@@ -1528,6 +1555,7 @@ namespace gnubase::ui
 			if (const Rml::Element* button = withAttribute(target, "lane-menu", m_root.get()))
 			{
 				m_menuLane = static_cast<size_t>(std::stoul(attribute(*button, "lane-menu")));
+				focusLane(m_menuLane);
 			}
 			else if (event.GetParameter("button", 0) == 1)
 			{
@@ -1542,6 +1570,11 @@ namespace gnubase::ui
 			}
 			else if (event.GetParameter("button", 0) == 0)
 			{
+				// First, as a pressed button in a lane's header brings the keyboard focus into the lanes too.
+				if (const Rml::Element* lane = withAttribute(target, "lane", m_root.get()))
+					focusLane(static_cast<size_t>(std::stoul(attribute(*lane, "lane"))));
+				else
+					focusLane(std::nullopt);
 				// The arrow in a direction's upper left corner opens its event pop-up menu (p. 1290), whose button it
 				// is: the press neither selects nor edits.
 				if (target->IsClassSet("articulation-menu-arrow"))
@@ -1573,31 +1606,19 @@ namespace gnubase::ui
 					setCollapsedGroups(groups);
 					break;
 				}
-				m_keyLane.reset();
 				press(event);
-				showKeyLane();
 			}
 			break;
+		case Rml::EventId::Focus:
 		case Rml::EventId::Blur:
-			// The lanes' root lost the keyboard focus: Delete and Backspace go on to the key commands again.
-			if (target == m_root.get() && m_keyLane)
+			// The lane keeps the keys for when the lanes' root gets the keyboard focus back, as from a menu, whose
+			// items act on it (KeyEditor::cutSelected). RmlUi changes the focus only after both events.
+			if (target == m_root.get())
 			{
-				m_keyLane.reset();
+				m_focused = event.GetId() == Rml::EventId::Focus;
 				showKeyLane();
 			}
 			break;
-		case Rml::EventId::Keydown:
-		{
-			// Delete or Backspace while the Articulations lane has the keyboard focus (pressArticulation).
-			const auto key = static_cast<Rml::Input::KeyIdentifier>(event.GetParameter<int>("key_identifier", 0));
-			if ((key == Rml::Input::KI_DELETE || key == Rml::Input::KI_BACK) && target == m_root.get() && m_keyLane &&
-				*m_keyLane < m_lanes.size() && m_lanes[*m_keyLane].type == "articulations")
-			{
-				deleteArticulations();
-				event.StopPropagation();
-			}
-			break;
-		}
 		case Rml::EventId::Dblclick:
 			if (const Rml::Element* handle = withAttribute(target, "curve-handle", m_root.get()))
 			{
@@ -1612,15 +1633,12 @@ namespace gnubase::ui
 								{"controllers", Json::array({{{"id", controller}, {"curve", curve}}})}}}}}));
 			}
 			break;
+		// Only the divider and a ramp's handle have `drag` (controllerlanes.rcss): their drag events bubble to the
+		// lanes' root also while the mouse is outside the lanes, where no mousemove reaches it. The same point twice,
+		// as within the lanes, changes nothing.
 		case Rml::EventId::Mousemove:
-			drag(event);
-			break;
 		case Rml::EventId::Drag:
-			// The drag events bubble from the pressed element also while the mouse is outside the lanes, where no
-			// mousemove reaches them; only the line tool's modifier keys read them, and the same point twice, as
-			// within the lanes, changes nothing.
-			if (m_gesture == Gesture::Line || m_gesture == Gesture::Divider)
-				drag(event);
+			drag(event);
 			break;
 		case Rml::EventId::Mouseup:
 			if (event.GetParameter("button", 0) == 0)
@@ -1744,31 +1762,17 @@ namespace gnubase::ui
 				json.push_back(laneSpec(each));
 			setView({{"lanes", json}});
 		}
-		else if (action == "cut" || action == "copy")
+		else if (action == "cut")
 		{
-			// Cut and Copy of the context menu (p. 1160): the selected controller events of every part go on the
-			// lane clipboard in one command, so that a paste brings back all of them. Copy changes nothing in the
-			// project, so it goes on its own; cut is one undo step however many parts.
-			std::map<uint64_t, Json> perPart;
-			for (const auto& [part, controller] : m_controllerSelection)
-				perPart[part].push_back(controller);
-			Json copies = Json::array();
-			for (const auto& [part, controllers] : perPart)
-				copies.push_back({{"part", part}, {"controllers", controllers}});
-			if (copies.empty())
-				return;
-			const std::string command = std::string("controller.") + action;
-			const Json parameters = {{"copies", std::move(copies)}};
-			if (action == "copy")
-				m_binding.send(command, parameters);
-			else
-				edit("Cut", Json::array({{{"command", command}, {"parameters", parameters}}}));
+			cutSelected();
+		}
+		else if (action == "copy")
+		{
+			copySelected();
 		}
 		else if (action == "paste" || action == "pasteAtOrigin")
 		{
-			// Paste and Paste at Origin on the lane the menu opened for (p. 1160): at the project cursor, in the
-			// part there, or where the clipboard's events were. The engine names the undo step Paste.
-			m_binding.send("controller.paste", {{"lane", laneSpec(lane)}, {"origin", action == "pasteAtOrigin"}});
+			pasteOn(lane, action == "pasteAtOrigin");
 		}
 		else if (action == "selectAll")
 		{
@@ -1815,6 +1819,81 @@ namespace gnubase::ui
 			}
 			edit(action.rfind("apply", 0) == 0 ? "Apply note modifiers" : "Change notes", std::move(commands));
 		}
+	}
+
+	const ControllerLanes::Lane* ControllerLanes::keyLane() const
+	{
+		if (!m_keyLane || *m_keyLane >= m_lanes.size())
+			return nullptr;
+		const Lane& lane = m_lanes[*m_keyLane];
+		return isNoteLane(lane.type) ? nullptr : &lane;
+	}
+
+	const ControllerLanes::Lane* ControllerLanes::pasteLane() const
+	{
+		const Lane* lane = keyLane();
+		return lane == nullptr || lane->type == "articulations" ? nullptr : lane;
+	}
+
+	// Cut and Copy (p. 1160): the selected controller events of every part go on the lane clipboard in one command, so
+	// that a paste brings back all of them. Copy changes nothing in the project, so it goes on its own; cut is one
+	// undo step however many parts.
+	Json ControllerLanes::selectedCopies() const
+	{
+		std::map<uint64_t, Json> perPart;
+		for (const auto& [part, controller] : m_controllerSelection)
+			perPart[part].push_back(controller);
+		Json copies = Json::array();
+		for (const auto& [part, controllers] : perPart)
+			copies.push_back({{"part", part}, {"controllers", controllers}});
+		return copies;
+	}
+
+	void ControllerLanes::cutSelected()
+	{
+		if (hasSelection())
+			edit("Cut", Json::array({{{"command", "controller.cut"}, {"parameters", {{"copies", selectedCopies()}}}}}));
+	}
+
+	void ControllerLanes::copySelected()
+	{
+		if (hasSelection())
+			m_binding.send("controller.copy", {{"copies", selectedCopies()}});
+	}
+
+	bool ControllerLanes::canRemove() const
+	{
+		return controllerLaneFocused() ? hasSelection() : laneFocused() && !articulationRemovals().empty();
+	}
+
+	void ControllerLanes::removeSelected()
+	{
+		if (!laneFocused())
+			return;
+		Json commands = Json::array();
+		if (controllerLaneFocused())
+			for (const Json& each : selectedCopies())
+				commands.push_back({{"command", "controller.remove"}, {"parameters", each}});
+		else
+			commands = articulationRemovals();
+		const bool changesNotes = std::any_of(
+			commands.begin(), commands.end(), [](const Json& each) { return each.at("command") == "note.set"; });
+		edit(changesNotes ? "Change notes" : "Remove controllers", std::move(commands));
+	}
+
+	void ControllerLanes::paste()
+	{
+		if (const Lane* lane = pasteLane(); lane != nullptr && canPaste())
+			pasteOn(*lane, false);
+	}
+
+	// Paste and Paste at Origin on a lane (p. 1160): at the project cursor, in the part there, or where the clipboard's
+	// events were. Only into the part the editor edits at the cursor: without one the engine would take another
+	// track's. The engine names the undo step Paste.
+	void ControllerLanes::pasteOn(const Lane& lane, bool origin)
+	{
+		if (const Part* part = partAt(cursorTicks()))
+			m_binding.send("controller.paste", {{"part", part->id}, {"lane", laneSpec(lane)}, {"origin", origin}});
 	}
 
 	// Add Preset (p. 1166): the dialog names the lanes shown as a preset. Organize Presets (#737): the dialog the
@@ -2008,6 +2087,7 @@ namespace gnubase::ui
 		if (m_gesture == Gesture::Divider)
 			placeDivider(m_view.value("lanesHeight", 0)); // back to the height the view has
 		m_gesture = Gesture::None;
+		showBend(std::nullopt);
 	}
 
 	void ControllerLanes::listen(bool on)
@@ -2243,6 +2323,10 @@ namespace gnubase::ui
 		{
 			placeDivider(dividerHeight(event));
 		}
+		else if (m_gesture == Gesture::Bend)
+		{
+			showBend(bentBy(at(event, m_lane).second));
+		}
 		else if (m_gesture == Gesture::Value && m_pressed)
 		{
 			feedback(m_pressed, m_pressed->value + at(event, m_lane).second - m_pressedAt.second);
@@ -2382,7 +2466,10 @@ namespace gnubase::ui
 			return;
 		}
 		if (gesture == Gesture::None || m_lane >= m_lanes.size())
+		{
+			m_bendPreview.reset(); // its lane is gone
 			return;
+		}
 		const std::pair<double, double> end = at(event, m_lane);
 		if (gesture == Gesture::Value)
 		{
@@ -2421,11 +2508,10 @@ namespace gnubase::ui
 	// The curve's middle moves by as much as the mouse went since the press, so a press off the handle's center that
 	// is released in place changes nothing. Its distance from the straight line, as a share of the ramp's travel, up
 	// positive, gives the bend. A ramp whose two values are equal has no travel to bend.
-	void ControllerLanes::finishBend(size_t lane, double value)
+	std::optional<double> ControllerLanes::bentBy(double value) const
 	{
-		if (!m_pressed || lane >= m_lanes.size() || m_pressed->value == m_pressed->rampValue ||
-			value == m_pressedAt.second)
-			return;
+		if (!m_pressed || m_pressed->value == m_pressed->rampValue || value == m_pressedAt.second)
+			return std::nullopt;
 		const double travel = std::abs(m_pressed->value - m_pressed->rampValue);
 		const double middle = rampAt(*m_pressed, 0.5) + (value - m_pressedAt.second);
 		double bend = engine::midi::rampBend((middle - ((m_pressed->value + m_pressed->rampValue) / 2.0)) / travel);
@@ -2433,12 +2519,60 @@ namespace gnubase::ui
 		if (std::abs(bend) < 0.04)
 			bend = 0.0;
 		if (std::abs(bend - m_pressed->bend) < 0.01)
+			return std::nullopt;
+		return bend;
+	}
+
+	// Draws the pressed ramp with the bend, without one as the project has it. It adds what pieces its line lacks and
+	// takes no element away, unlike a render: the element under the mouse gone, its mouseup would be lost.
+	void ControllerLanes::showBend(std::optional<double> bend)
+	{
+		if (bend == m_bendPreview)
 			return;
+		m_bendPreview = bend;
+		Rml::Element* area = m_root.get() != nullptr
+			? m_root.get()->QuerySelector(".controller-lane-area[lane=\"" + std::to_string(m_lane) + "\"]")
+			: nullptr;
+		if (area == nullptr || m_lane >= m_items.size() || !m_pressed)
+			return;
+		// The area's children after its overlays: a step per item, then the lines of the ramps.
+		int child = overlays(*area) + static_cast<int>(m_items[m_lane].size());
+		for (Item& item : m_items[m_lane])
+		{
+			if (item.part != m_pressed->part || item.id != m_pressed->id)
+			{
+				child += rampSegments(item);
+				continue;
+			}
+			const Rml::Element* line = area->GetChild(child);
+			if (line != nullptr && rampSegments(item) == 1)
+			{
+				for (int piece = 1; piece < 16; ++piece)
+					area->InsertBefore(line->Clone(), line->GetNextSibling());
+				m_rml.clear(); // the next render builds the lanes anew
+			}
+			item.bend = bend.value_or(m_pressed->bend);
+			item.dragged = true;
+			placeItems();
+			return;
+		}
+	}
+
+	void ControllerLanes::finishBend(size_t lane, double value)
+	{
+		const std::optional<double> bend = lane < m_lanes.size() ? bentBy(value) : std::nullopt;
+		if (!bend || !m_pressed)
+		{
+			showBend(std::nullopt);
+			return;
+		}
+		// The preview's elements stay until the project brings the bend back.
+		m_bendPreview.reset();
 		edit("Change controllers",
 			Json::array({{{"command", "controller.set"},
 				{"parameters",
 					{{"part", m_pressed->part},
-						{"controllers", Json::array({{{"id", m_pressed->id}, {"bend", bend}}})}}}}}));
+						{"controllers", Json::array({{{"id", m_pressed->id}, {"bend", *bend}}})}}}}}));
 	}
 
 	// A drag of a value moves the pressed item's value, and with a selected one the values of all selected ones
@@ -2965,10 +3099,6 @@ namespace gnubase::ui
 		const Json* map = laneMap();
 		if (map == nullptr)
 			return;
-		// The lane takes the keyboard focus, for Delete and Backspace: its elements can go with the next render.
-		m_keyLane = m_lane;
-		if (Rml::Element* root = m_root.get())
-			root->Focus();
 		// An articulation's item, or its row; a collapsed group's row has none of its own.
 		const Rml::Element* row = withAttribute(target, "articulation-row", m_root.get());
 		const Rml::Element* item =
@@ -3250,6 +3380,19 @@ namespace gnubase::ui
 		}
 	}
 
+	void ControllerLanes::focusLane(std::optional<size_t> lane)
+	{
+		// The note lanes' keys are the notes', as in the note display.
+		m_keyLane = lane && *lane < m_lanes.size() && !isNoteLane(m_lanes[*lane].type) ? lane : std::nullopt;
+		if (Rml::Element* root = m_root.get(); root != nullptr && m_keyLane)
+		{
+			// The root, as the lane's elements can go with the next render.
+			root->Focus();
+			m_focused = true; // no Focus event comes when an element in the root had the focus
+		}
+		showKeyLane();
+	}
+
 	void ControllerLanes::showKeyLane()
 	{
 		const Rml::Element* list =
@@ -3257,18 +3400,18 @@ namespace gnubase::ui
 		for (int i = 0; list != nullptr && i < list->GetNumChildren(); ++i)
 		{
 			Rml::Element* lane = list->GetChild(i);
-			const bool focused = m_keyLane && *m_keyLane == static_cast<size_t>(i);
+			const bool focused = m_focused && m_keyLane && *m_keyLane == static_cast<size_t>(i);
 			if (lane->IsClassSet("focused") != focused)
 				lane->SetClass("focused", focused);
 		}
 	}
 
-	void ControllerLanes::deleteArticulations()
+	Json ControllerLanes::articulationRemovals() const
 	{
+		Json commands = Json::array();
 		const Json* map = laneMap();
 		if (map == nullptr)
-			return;
-		Json commands = Json::array();
+			return commands;
 		std::map<uint64_t, Json> directions;
 		for (const Item& item : items({"articulations", 0}))
 			if (item.selected && item.editable)
@@ -3296,7 +3439,6 @@ namespace gnubase::ui
 			if (!changes.empty())
 				commands.push_back({{"command", "note.set"}, {"parameters", {{"part", part.id}, {"notes", changes}}}});
 		}
-		const bool changesNotes = commands.size() > directions.size();
-		edit(changesNotes ? "Change notes" : "Remove controllers", std::move(commands));
+		return commands;
 	}
 }

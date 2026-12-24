@@ -43,9 +43,10 @@ namespace gnubase::ui
 		// and right zones.
 		constexpr std::array<const char*, 5> g_zoneOrder = {"main", "channel", "left", "lower", "right"};
 
-		// A panel in a window of its own opens this big, centred on the primary monitor, until the user moves it.
+		// A panel in a window of its own opens this big, in dp, centred on the primary monitor, until the user moves
+		// it.
 		constexpr Size g_panelWindowSize{800, 500};
-		// A strip in a window of its own opens this big, centred on the primary monitor, until it has bounds.
+		// A strip in a window of its own opens this big, in dp, centred on the primary monitor, until it has bounds.
 		constexpr Size g_stripWindowSize{800, 40};
 		constexpr double g_mostSize = 100000.0; // dp a zone or resizable element can have, whatever ui.layout says
 
@@ -1070,15 +1071,22 @@ namespace gnubase::ui
 
 	std::vector<std::string> Docking::shownTabs(const std::string& window, const std::string& name) const
 	{
-		const std::vector<std::string> hidden = strings(find(m_layout, {"windows", window, "zones", name, "hidden"}));
 		std::vector<std::string> result;
 		for (const std::string& id : tabs(window, name))
 		{
 			const Json* floating = find(m_layout, {"panels", id, "floating"});
-			if (!contains(hidden, id) && (floating == nullptr || !floating->is_boolean() || !floating->get<bool>()))
+			if (!tabHidden(*panel(id)) && (floating == nullptr || !floating->is_boolean() || !floating->get<bool>()))
 				result.push_back(id);
 		}
 		return result;
+	}
+
+	bool Docking::tabHidden(const Panel& panel) const
+	{
+		if (contains(strings(find(m_layout, {"windows", panel.window, "zones", panel.zone, "hidden"})), panel.id))
+			return true;
+		const Json* shown = find(m_layout, {"panels", panel.id, "tabShown"});
+		return panel.hidden && (shown == nullptr || !shown->is_boolean() || !shown->get<bool>());
 	}
 
 	void Docking::showTab(const std::string& id)
@@ -1130,6 +1138,7 @@ namespace gnubase::ui
 		if (hidden)
 			list.push_back(id);
 		json["hidden"] = list;
+		m_layout["panels"][id]["tabShown"] = !hidden;
 		save();
 		apply();
 	}
@@ -1383,6 +1392,7 @@ namespace gnubase::ui
 			hidden.erase(std::remove(hidden.begin(), hidden.end(), id), hidden.end());
 			json["hidden"] = hidden;
 		}
+		m_layout["panels"][id]["tabShown"] = true;
 		json["active"] = id;
 		json["visible"] = true;
 		save();
@@ -1651,7 +1661,8 @@ namespace gnubase::ui
 				std::string key = window;
 				key += '/';
 				key += name;
-				m_stripHeights[key] = stripElement->GetBox().GetSize().y;
+				m_stripHeights[key] =
+					stripElement->GetBox().GetSize().y / document->GetContext()->GetDensityIndependentPixelRatio();
 			}
 			stripElement->SetClass("hidden", floating || !visible(window, name));
 			(place == "top" ? tops : bottoms).push_back(stripElement);
@@ -1738,8 +1749,7 @@ namespace gnubase::ui
 		for (Rml::Element* item : elements(*document, "menuitem[tab]"))
 		{
 			const Panel* tab = panel(attribute(*item, "tab"));
-			const bool shown = tab != nullptr &&
-				!contains(strings(find(m_layout, {"windows", window, "zones", tab->zone, "hidden"})), tab->id);
+			const bool shown = tab != nullptr && !tabHidden(*tab);
 			if (shown)
 				item->SetAttribute("checked", "");
 			else
@@ -2010,10 +2020,11 @@ namespace gnubase::ui
 					spec.size = g_stripWindowSize;
 					for (const Window* host : m_shell.windows())
 						if (&host->context() == attached->second.document->GetContext())
-							spec.size.width = m_shell.bounds(host->id()).width;
+							spec.size.width = static_cast<int>(
+								std::lround(static_cast<float>(host->pixelSize().width) / host->dpRatio()));
 					if (const auto height = m_stripHeights.find(strip.window + "/" + strip.id);
 						height != m_stripHeights.end() && height->second > 0.0F)
-						spec.size.height = static_cast<int>(height->second);
+						spec.size.height = static_cast<int>(std::lround(height->second));
 				}
 				try
 				{

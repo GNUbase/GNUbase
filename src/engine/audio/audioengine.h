@@ -3,6 +3,7 @@
 
 #include "engine/audio/audition.h"
 #include "engine/audio/automation.h"
+#include "engine/audio/externaleffects.h"
 #include "engine/audio/meters.h"
 #include "engine/audio/midiports.h"
 #include "engine/audio/miditap.h"
@@ -171,12 +172,17 @@ namespace gnubase::engine
 		void setCueStartHook(std::function<void()> hook);
 		// Any thread: calls hook in transport.locate between its exact cue and sending it (Engine::setLocateCuedHook).
 		void setLocateCuedHook(std::function<void()> hook);
+		// Command thread: the next graph build runs while a block of this many frames, at most the block size, is in
+		// flight on the graph from before, on the dummy device while it is stopped (Engine::renderAcrossNextGraph).
+		void renderAcrossNextGraph(uint64_t frames) { m_acrossFrames = frames; }
 		// Command thread: calls hook after every transport command ran, with that command's context and name and the
 		// transport's status before and after it. The document uses it to punch running automation write passes out
 		// when playback stops or jumps (reference manual p. 885).
 		using TransportHook = std::function<void(
 			CommandContext& context, const std::string& command, const Json& before, const Json& status)>;
 		void setTransportHook(TransportHook hook) { m_transportHook = std::move(hook); }
+		// Before a device starts: whether any automation plays, for the cue thread to post automation.syncValues.
+		void setPlaysAutomation(std::function<bool()> plays) { m_playsAutomation = std::move(plays); }
 		// Temporarily solos the tracks of a selection for Play Selection Solo and restores the solo state when playback
 		// stops: the project document's, wired in Engine.
 		using SelectionSolo = std::function<void(CommandContext& context, const std::vector<ObjectId>& tracks)>;
@@ -199,11 +205,13 @@ namespace gnubase::engine
 		void sync();
 
 		// Command thread: the project's preview (reference manual pp. 132-133). renderPreview renders the main mix
-		// offline for seconds seconds from start samples, or from a middle section of the project without one, and
-		// fails without a device, a stereo main mix or audio to play. playPreview plays samples at sampleRate, named as
-		// file, on the device's first two outputs, replacing what played; stopPreview stops it; previewPlaying and
-		// previewFile say whether one plays and which. The preview belongs to the hub, not to the open project.
-		PreviewAudio renderPreview(double seconds, std::optional<time::Samples> start);
+		// offline for seconds seconds from start samples, or from a middle section of the project without one, on the
+		// timeline also in arranger mode, and fails without a device, a stereo main mix or audio to play, or with an
+		// external effect on the way (requireNoExternalEffects; project is the project's JSON). playPreview
+		// plays samples at sampleRate, named as file, on the device's first two outputs, replacing what played;
+		// stopPreview stops it; previewPlaying and previewFile say whether one plays and which. The preview belongs to
+		// the hub, not to the open project.
+		PreviewAudio renderPreview(double seconds, std::optional<time::Samples> start, const Json& project);
 		void playPreview(std::vector<float> samples, int channels, double sampleRate, std::string file);
 		void stopPreview();
 		bool previewPlaying() const { return m_preview.playing(); }
@@ -216,6 +224,8 @@ namespace gnubase::engine
 		plugins::ParameterText slotParameterValueToText(ObjectId slot, uint32_t parameter, double value) const;
 		plugins::ParameterNumber slotParameterTextToValue(
 			ObjectId slot, uint32_t parameter, const std::string& text) const;
+		// Command thread: the slot plugin's audio output ports, empty while it isn't made.
+		std::vector<plugin::AudioPortInfo> slotOutputs(ObjectId slot) const;
 		// Command thread: the slot plugin's remote control pages, empty for no plugin or without the extension.
 		std::vector<plugin::RemoteControlsPage> slotRemoteControls(ObjectId slot) const;
 		// Command thread: a plugin's cached preset list, and whether discovery is still running. The first request
@@ -230,6 +240,10 @@ namespace gnubase::engine
 		plugins::SlotInstances::PendingLoad loadSlot(ObjectId slot, std::function<bool(plugins::PluginSlot&)> action);
 		// Command thread: starts saving the slot's plugin state on the plugin job thread.
 		plugins::SlotInstances::PendingSave saveSlotState(ObjectId slot, plugin::StateContext context);
+		// Command thread: starts fetching what the hosted plugins of these slots, or of all, hold now (#2937).
+		plugins::SlotInstances::PendingStates saveSlotStates(const std::optional<std::vector<ObjectId>>& slots) const;
+		// Called on the command thread when a slot's plugin marked its state as changed.
+		void setPluginStateChanged(std::function<void()> changed) { m_pluginStateChanged = std::move(changed); }
 		// Command thread: starts opening, closing or resizing the slot's plugin editor on the plugin job thread.
 		plugins::SlotInstances::PendingEditor openSlotEditor(ObjectId slot, bool floating, double scale);
 		plugins::SlotInstances::PendingEditor closeSlotEditor(ObjectId slot);
@@ -244,6 +258,8 @@ namespace gnubase::engine
 		// Command thread: what the channel.latency command reports for a slot's plugin: its latency in samples and
 		// whether latency constraining turned it off (off) or switched it to its low-latency mode (lowLatency).
 		Json slotLatency(ObjectId slot) const;
+		// Command thread: a scan found plugins that were not known; makes those that slots wait for.
+		void pluginsFound();
 		// Command thread: describes a slot for the plugin.changed that audio.updatePlugins and the device commands emit
 		// when the status of its plugin changed (ProjectModel::describeSlot).
 		void setSlotDescriber(std::function<Json(ObjectId slot)> describe) { m_describeSlot = std::move(describe); }
@@ -348,6 +364,16 @@ namespace gnubase::engine
 			bool send = false; // sends and the click end only notes they started on this port
 		};
 
+		// What the outputs of a port leave there (ControlReset): the port's, across graphs, the sequencers that play
+		// to it, whose MIDI input may hold a pedal, and which of Program::midiOutputs are its.
+		struct PortControls
+		{
+			int slot = 0;
+			std::shared_ptr<ControlReset> reset;
+			std::vector<std::shared_ptr<MidiSequencer>> sources;
+			std::vector<size_t> outputs;
+		};
+
 		struct Program
 		{
 			Program(const graph::GraphDesc& desc, double sampleRate, uint32_t maxFrames,
@@ -359,6 +385,7 @@ namespace gnubase::engine
 			graph::CompiledGraph graph;
 			std::vector<BusLink> inputs;
 			std::vector<BusLink> outputs;
+			std::vector<ExternalEffect*> externalSlots;   // the external effects in the graph's slots, in node order
 			time::TempoMap tempo{120.0};                  // the project's, for the tempo in each transport block
 			std::shared_ptr<const ArrangerPlan> arranger; // what arranger mode plays
 			double sampleRate = 48000.0;                  // the project's: transport positions are in its samples
@@ -392,6 +419,7 @@ namespace gnubase::engine
 			// The MIDI channels that play to a MIDI output port: their node, the port's slot and the notes they hold
 			// there (MidiPorts::send), in the order of the channels.
 			std::vector<PortOutput> midiOutputs;
+			std::vector<PortControls> portControls;
 			// The channels that left a port, whose notes there end before the first block (MidiPorts::release).
 			std::vector<PortOutput> portReleases;
 			std::vector<int> mainPorts; // the first active main-mix hardware slot, for metering
@@ -408,8 +436,11 @@ namespace gnubase::engine
 			std::vector<GraphFeed> recordSources;
 			std::bitset<g_graphChannels> recordInputs;
 			// The path latency of each graph feed, to read it at the right frame when recordings follow the graph's
-			// latency (#71); zero for device-input feeds and while adjustRecordLatency is off.
+			// latency (#71), an input bus's own on a device-input feed; zero while adjustRecordLatency is off.
 			std::array<uint32_t, g_graphChannels> recordLatencies{};
+			// The longest latency among the input busses of all audio tracks, record-enabled or not, so that arming
+			// doesn't move a running recording; zero while adjustRecordLatency is off (Recorder::process).
+			uint32_t recordInputDelay = 0;
 		};
 
 		// A channel that left a port, waiting for the audio thread to start a program that releases its notes there.
@@ -453,6 +484,9 @@ namespace gnubase::engine
 		// loseIfStartFails is false: then it stays open and stopped and the start's DeviceError is thrown. While a
 		// device is lost, opens it instead of the fallback that plays. True if the status changed.
 		bool reset(bool loseIfStartFails = true);
+		// Ends recording while no device runs, as the one that recorded or its input is gone: it would go on from
+		// another input, or as silence, over what is there (#2952).
+		void endRecording();
 		// audio.reconnect: while a fallback plays, only once the lost device is listed as available again, so that
 		// tries don't interrupt the fallback, or every g_uncertainReconnectInterval while it is listed as unavailable
 		// by a backend that doesn't know whether it is there. A listed device that still fails is tried less often,
@@ -470,7 +504,14 @@ namespace gnubase::engine
 		// listing: what the list says, to notice when it changes.
 		Listed lostDeviceListed(Json& listing) const;
 		// Opens the fallback device for the lost device (audio.fallbackDevice) and starts it if the lost one ran.
-		void failOver();
+		// input: the inputIdentity of the fallback that played until now, if one did; opening another one ends
+		// recording.
+		void failOver(const std::optional<std::string>& input);
+		// Tells the open device from another one, also from one with the same id but another input or none.
+		std::string deviceIdentity() const;
+		// Tells the open device's input from another device's: a recording goes on across a reset only if it stays the
+		// same (#2952).
+		std::string inputIdentity() const;
 		// Starts trying to open the lost device again, every g_reconnectInterval, with audio.reconnect: one try at a
 		// time, so that tries don't queue up behind a long command and reset the device again once it is back.
 		void waitForDevice();
@@ -481,6 +522,10 @@ namespace gnubase::engine
 		bool updateLatency(const Json& parameters); // audio.updateLatency; true if anything changed
 		// The MIDI channels of the program that play to MIDI output ports, and the releases of those that left one.
 		void attachPorts(const RenderSnapshot& snapshot, Program& program, uint64_t generation);
+		// Audio thread, after the graph: what it played to the MIDI output ports, with the pedals, modulation and
+		// pitch bend that a jump or a stop leaves stuck there put back to rest (ControlReset).
+		void sendToPorts(const Program& program, const graph::TransportBlock& transport, HostTime portTime,
+			double sampleRate) noexcept;
 		std::string midiOutputPort(const RenderChannel& channel) const;
 		// Command thread: the stable event output index of a drum sound's output (RenderChannel::soundOutputs): a
 		// MIDI output port's slot plus one, or g_instrumentOutputBase plus an instrument output's index, which the
@@ -614,6 +659,10 @@ namespace gnubase::engine
 		// Puts every channel's processor into a channel strip with the channel's fader and automation, and the
 		// plugins of its slots into slot strips that get their automation; after attachSlots.
 		void attachStrips(const RenderSnapshot& snapshot, graph::GraphDesc& desc, const std::vector<GoingSend>& going);
+		// Tells the strips how late the audio is where their automation applies (AutomationDelays), from the path
+		// latencies of the graph compiled from desc (#71); before it plays.
+		void delayAutomation(
+			const RenderSnapshot& snapshot, const graph::GraphDesc& desc, const graph::CompiledGraph& graph) const;
 		// Adds the metronome's node, always, with its audio and MIDI routing, and compiles what it plays
 		// when that changed.
 		void attachMetronome(const RenderSnapshot& snapshot, graph::GraphDesc& desc, uint64_t generation);
@@ -630,6 +679,23 @@ namespace gnubase::engine
 		// noDevice when the device closed or opened. Without a context, as for a failed command, every client gets it
 		// at once.
 		void announceSlots(CommandContext* context);
+		// External effects (#1867, externaleffects.cpp).
+		void registerExternalEffectCommands(Engine& engine);
+		Json externalEffects() const; // externalEffect.list
+		// The open device's input and output latency, in frames.
+		uint32_t deviceRoundTrip() const;
+		// How the slot plugin's external effect meets the open device; none for another plugin, for an effect that
+		// isn't set up, or in a private render.
+		std::shared_ptr<const ExternalEffectSetup> externalSetup(const std::string& plugin) const;
+		// Command thread: an offline render has no hardware, so this fails if rendering one of objects from point would
+		// leave out an active external effect that isn't bypassed. project, its JSON, names the slot (mixdown.cpp).
+		void requireNoExternalEffects(const RenderSnapshot& snapshot, const Json& project,
+			const std::vector<ObjectId>& objects, const std::string& point) const;
+		// The external effects in the graph's slot nodes, with their gains, after attachSlots.
+		std::vector<ExternalEffect*> externalSlots(const graph::GraphDesc& desc) const;
+		// Audio thread, after the graph: the external effects' sends, or the click of a delay measurement.
+		void processExternalSends(const audio::DeviceBlock& block, const Program& program) noexcept;
+		void abortMeasurement(); // while the device stands
 		// The node that plays what a channel plays in the graph rebuild describes: its source node if it has plugin
 		// slots (graph::describe), else its own; -1 for none.
 		int sourceNode(ObjectId channel) const;
@@ -739,7 +805,8 @@ namespace gnubase::engine
 
 		// Latency compensation and monitoring (docs/features/latency-and-monitoring.md), set with the device.
 		int64_t m_recordShift = 0;
-		// Adjust for Record Latency (reference manual p. 20): whether recordings add the main mix's path latency.
+		// Adjust for Record Latency (reference manual p. 20): whether recordings add the main mix's path latency
+		// and make up for an input bus's own.
 		bool m_adjustRecordLatency = true;
 		// The main mix's path latency of the last compiled graph, in frames.
 		uint32_t m_recordLatency = 0;
@@ -783,6 +850,9 @@ namespace gnubase::engine
 			// The processor the instrument channel plays: a built-in instrument, or a plugin instrument's slot (#73).
 			// When it changes, e.g. a plugin becomes ready, the channel is made again.
 			std::shared_ptr<graph::Processor> playing;
+			// A return that plays a further output of another channel's plugin: that plugin's slot, and the port.
+			std::shared_ptr<plugins::PluginSlot> outputOf;
+			uint32_t outputPort = 0;
 			// A sampler or drum machine, which loads its samples when they change.
 			std::shared_ptr<processors::SamplePlayer> player;
 			std::vector<std::string> samples; // the media files it is to play, by slot (RenderChannel::samples)
@@ -809,6 +879,8 @@ namespace gnubase::engine
 		// By MIDI channel and output slot, the notes of the channels the newest program plays to MIDI output ports,
 		// and those of the channels that left a port, until the audio thread started a program that releases them.
 		std::map<std::tuple<ObjectId, size_t, int>, std::shared_ptr<MidiPorts::HeldNotes>> m_portNotes;
+		std::map<int, std::shared_ptr<ControlReset>> m_portControls; // by output slot, kept: slots never change
+		graph::EventBuffer m_portEvents{graph::g_maxEventsPerBlock}; // audio thread: for sendToPorts
 		std::vector<PendingPortRelease> m_portReleases;
 		struct PortSend
 		{
@@ -852,9 +924,16 @@ namespace gnubase::engine
 		// plays to them.
 		std::map<std::string, std::string> m_deviceOutputs;
 		std::map<std::string, std::string> deviceOutputs() const;
+		Json m_externalEffects = Json::object(); // the user setting audio.externalEffects, as the newest program has it
+		uint32_t m_externalRoundTrip = 0;        // deviceRoundTrip, as the newest program's external effects have it
+		// A delay measurement that runs (externalEffect.measureDelay): the audio thread lets go of it once it is done,
+		// and the command thread frees it with the next one.
+		std::shared_ptr<DelayMeasurement> m_measurementOwner;
+		std::atomic<DelayMeasurement*> m_measurement{nullptr};
 
 		std::unique_ptr<rt::SnapshotPublisher<Program>> m_programs;
 		uint64_t m_generation = 0;          // the newest program's
+		rt::BlockGenerations m_blocks;      // the graphs a block may still run, as the newest build found them
 		std::atomic<uint64_t> m_started{0}; // the newest program the audio thread started
 		uint64_t m_running = 0;             // audio thread: the program it runs
 		std::atomic<bool> m_deviceRunning{false};
@@ -870,6 +949,7 @@ namespace gnubase::engine
 		uint64_t m_pluginGestureSession = 0;
 		size_t m_openPluginGestures = 0;
 		std::atomic<bool> m_updatingPlugins{false}; // an audio.updatePlugins it posted hasn't run yet
+		std::function<void()> m_pluginStateChanged;
 		std::function<Json(ObjectId)> m_describeSlot;
 		std::map<ObjectId, std::string> m_slotStatuses; // as announced last
 		bool m_slotsHadDevice = false;                  // whether a device was open when they were announced last
@@ -893,6 +973,9 @@ namespace gnubase::engine
 		void startPresetDiscovery(const PluginPresetKey& key);
 		std::map<ObjectId, int> m_sourceNodes; // rebuild: per channel
 		Transport m_transport;                 // advanced by the audio thread
+		// While the project's preview renders: playback is linear, also in arranger mode (#2948). Set on the command
+		// thread only while the device is stopped, so that no block runs meanwhile.
+		bool m_linear = false;
 		MidiPorts m_midi;
 		SyncOutput m_sync; // MIDI clock and timecode to the ports
 		// The block's events from all MIDI inputs: MIDI thru (MidiTap::thru), the recorder.
@@ -999,7 +1082,11 @@ namespace gnubase::engine
 		std::function<void()> m_cueStartHook;
 		std::mutex m_locateCuedHookMutex; // guards m_locateCuedHook
 		std::function<void()> m_locateCuedHook;
-		TransportHook m_transportHook;      // setTransportHook
+		TransportHook m_transportHook;           // setTransportHook
+		std::function<bool()> m_playsAutomation; // setPlaysAutomation
+		uint64_t m_acrossFrames = 0;             // renderAcrossNextGraph
+		// Its block calls this after it took its program; set while no other thread processes.
+		std::function<void()> m_programTaken;
 		SelectionSolo m_selectionSoloBegin; // setSelectionSolo
 		std::function<void(CommandContext&)> m_selectionSoloRestore;
 		// The project window's current selection, for the selection start modes and Play Project Range; -1 without one.

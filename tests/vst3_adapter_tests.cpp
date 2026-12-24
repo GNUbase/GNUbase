@@ -417,7 +417,7 @@ namespace
 TEST_CASE("the VST3 adapter lists the audio module classes of a module", "[integration]")
 {
 	Vst3Fixture fixture;
-	REQUIRE(fixture.factory().count() == 1); // the controller class is no plugin of its own
+	REQUIRE(fixture.factory().count() == 3); // the controller classes are no plugins of their own
 	const plugin::Descriptor& descriptor = fixture.factory().descriptor(0);
 	CHECK(descriptor.id == pluginId());
 	CHECK(descriptor.format == "vst3");
@@ -515,7 +515,7 @@ TEST_CASE("a VST3 plugin's buses, parameters and units become ports and paramete
 	CHECK(text == "Connected");
 
 	CHECK(valueOf(*plugin, Gain) == 0.5);
-	CHECK(plugin->extension("gnubase.gui") == nullptr); // editors are #69
+	CHECK(plugin::extension<plugin::Gui>(*plugin) != nullptr);
 }
 
 TEST_CASE("a VST3 plugin asks its host context which plugin interfaces are supported", "[integration]")
@@ -798,6 +798,58 @@ TEST_CASE(
 		find(runner.out, [](const plugin::Event& e) { return e.type == plugin::EventType::NoteOff && e.key == 60; });
 	REQUIRE(noteOff != nullptr);
 	CHECK(noteOff->noteId == second);
+	stop(*plugin);
+}
+
+TEST_CASE("MIDI 2.0's registered and assignable controllers reach a VST3 plugin through IMidiMapping2", "[integration]")
+{
+	Vst3Fixture fixture;
+	const std::unique_ptr<plugin::Plugin> plugin =
+		fixture.factory().create(std::string("vst3:") + g_midi2ClassId, fixture.host);
+	REQUIRE(plugin != nullptr);
+	REQUIRE(plugin->init());
+	start(*plugin);
+	Runner runner(*plugin);
+	// A MIDI 2.0 channel voice message with a 32-bit value.
+	const auto midi2 = [](uint32_t status, uint32_t byte3, uint32_t byte4, uint32_t value)
+	{
+		plugin::Event event;
+		event.offset = 5;
+		event.type = plugin::EventType::Midi2;
+		event.port = 0;
+		event.data[0] = (0x4U << 28) | (status << 16) | (byte3 << 8) | byte4;
+		event.data[1] = value;
+		return event;
+	};
+	// The changes of a block, as parameter and value.
+	const auto changes = [&](const plugin::Event& event)
+	{
+		runner.run(ramp(64), {event});
+		std::vector<std::pair<uint32_t, double>> result;
+		for (const uint32_t param : {Gain, Bypass, Registered, Assignable})
+		{
+			if (const plugin::Event* change = find(runner.out,
+					[param](const plugin::Event& e) { return isParam(e, plugin::EventType::ParamValue, param); }))
+			{
+				CHECK(change->offset == 5);
+				result.emplace_back(param, change->value);
+			}
+		}
+		return result;
+	};
+	using Changes = std::vector<std::pair<uint32_t, double>>;
+
+	CHECK(changes(midi2(0x20, 0, 5, 0xffffffffU)) == Changes{{Registered, 1.0}});
+	CHECK(changes(midi2(0x30, 3, 9, 0)) == Changes{{Assignable, 0.0}});
+	// Another kind, bank, index or channel is another controller.
+	CHECK(changes(midi2(0x30, 0, 5, 1)).empty());
+	CHECK(changes(midi2(0x20, 3, 9, 1)).empty());
+	CHECK(changes(midi2(0x20, 5, 0, 1)).empty());
+	CHECK(changes(midi2(0x21, 0, 5, 1)).empty());
+	// Its MIDI 1.0 assignments replace the older interface's: controller 11, no longer 7.
+	CHECK(changes(midi2(0xb0, g_midi2GainController, 0, 0xffffffffU)) == Changes{{Gain, 1.0}});
+	CHECK(changes(midi2(0xb0, g_gainController, 0, 0xffffffffU)).empty());
+	CHECK(changes(midi2(0xb1, g_midi2GainController, 0, 0xffffffffU)).empty());
 	stop(*plugin);
 }
 
@@ -1093,6 +1145,122 @@ TEST_CASE("a VST3 plugin's state is a preset file with both states", "[integrati
 	CHECK(!ext<plugin::State>(*other).loadState(garbage.data(), garbage.size(), plugin::StateContext::Project));
 }
 
+TEST_CASE(
+	"a VST3 plugin whose component has no state saves its parameter values and the controller's state", "[integration]")
+{
+	Vst3Fixture fixture;
+	const auto create = [&fixture]
+	{
+		std::unique_ptr<plugin::Plugin> plugin =
+			fixture.factory().create(std::string("vst3:") + g_statelessClassId, fixture.host);
+		REQUIRE(plugin != nullptr);
+		REQUIRE(plugin->init());
+		return plugin;
+	};
+	const auto flush = [](plugin::Plugin& plugin, uint32_t param, double value)
+	{
+		plugin::EventList in(4);
+		plugin::EventList out(16);
+		REQUIRE(in.push(paramEvent(0, param, value)));
+		ext<plugin::Params>(plugin).flushParams(in, out);
+	};
+	const std::unique_ptr<plugin::Plugin> plugin = create();
+	flush(*plugin, EditTrigger, 1.0); // counted in the controller's state
+	flush(*plugin, EditTrigger, 0.0);
+	flush(*plugin, Gain, 0.75); // which no block has taken to the processor
+	std::vector<uint8_t> state;
+	REQUIRE(ext<plugin::State>(*plugin).saveState(state, plugin::StateContext::Project));
+	pluginhost::vst3::PresetFile preset;
+	REQUIRE(pluginhost::vst3::readPresetFile(state.data(), state.size(), preset));
+	CHECK(preset.hasController);
+
+	const std::unique_ptr<plugin::Plugin> other = create();
+	flush(*other, Gain, 0.1);
+	REQUIRE(ext<plugin::State>(*other).loadState(state.data(), state.size(), plugin::StateContext::Project));
+	CHECK(valueOf(*other, Gain) == 0.75);
+	std::vector<uint8_t> again;
+	REQUIRE(ext<plugin::State>(*other).saveState(again, plugin::StateContext::Project));
+	CHECK(again == state);
+	start(*other);
+	const std::vector<float> input = ramp(128);
+	const std::vector<float> output = Runner(*other).run(input);
+	stop(*other);
+	CHECK(output[g_defaultLatency + 10] / input[10] == Approx(1.5)); // twice the value
+
+	// Another host's preset has nothing from the component: the controller's state is loaded, the values stay.
+	preset.component.clear();
+	const std::vector<uint8_t> foreign = pluginhost::vst3::writePresetFile(preset);
+	const std::unique_ptr<plugin::Plugin> third = create();
+	flush(*third, Gain, 0.1);
+	REQUIRE(ext<plugin::State>(*third).loadState(foreign.data(), foreign.size(), plugin::StateContext::Preset));
+	CHECK(valueOf(*third, Gain) == 0.1);
+	REQUIRE(ext<plugin::State>(*third).saveState(again, plugin::StateContext::Project));
+	pluginhost::vst3::PresetFile loaded;
+	REQUIRE(pluginhost::vst3::readPresetFile(again.data(), again.size(), loaded));
+	CHECK(loaded.controller == preset.controller);
+
+	// A value that a block took to the processor is saved before the main thread has told the controller, and one from
+	// before a state is loaded doesn't come after the state's.
+	const std::unique_ptr<plugin::Plugin> fourth = create();
+	start(*fourth);
+	Runner runner(*fourth);
+	runner.run(input, {paramEvent(0, Gain, 0.75)});
+	REQUIRE(ext<plugin::State>(*fourth).saveState(again, plugin::StateContext::Project));
+	runner.run(input, {paramEvent(0, Gain, 0.1)});
+	REQUIRE(ext<plugin::State>(*fourth).loadState(again.data(), again.size(), plugin::StateContext::Project));
+	fourth->onMainThread();
+	CHECK(valueOf(*fourth, Gain) == 0.75);
+	runner.run(input); // the value may take a block to arrive
+	const std::vector<float> loadedGain = runner.run(input);
+	stop(*fourth);
+	CHECK(loadedGain[g_defaultLatency + 10] / input[10] == Approx(1.5));
+}
+
+TEST_CASE("a state loaded while a VST3 plugin is inactive replaces the values set before", "[integration]")
+{
+	Vst3Fixture fixture;
+	const std::unique_ptr<plugin::Plugin> plugin = fixture.create();
+	const std::vector<float> input = ramp(128);
+	plugin::EventList in(4);
+	plugin::EventList out(16);
+	const auto flush = [&](double gain)
+	{
+		in.clear();
+		REQUIRE(in.push(paramEvent(0, Gain, gain)));
+		ext<plugin::Params>(*plugin).flushParams(in, out);
+	};
+	// The gain the processor has once it plays again: twice the value.
+	const auto playedGain = [&]
+	{
+		start(*plugin);
+		const std::vector<float> output = Runner(*plugin).run(input);
+		stop(*plugin);
+		return output[g_defaultLatency + 10] / input[10];
+	};
+	flush(0.25);
+	REQUIRE(playedGain() == Approx(0.5));
+	std::vector<uint8_t> state;
+	REQUIRE(ext<plugin::State>(*plugin).saveState(state, plugin::StateContext::Preset));
+
+	flush(0.75);
+	REQUIRE(ext<plugin::State>(*plugin).loadState(state.data(), state.size(), plugin::StateContext::Preset));
+	CHECK(valueOf(*plugin, Gain) == 0.25);
+	CHECK(playedGain() == Approx(0.5));
+
+	// A value set after the state goes on top of it.
+	REQUIRE(ext<plugin::State>(*plugin).loadState(state.data(), state.size(), plugin::StateContext::Preset));
+	flush(0.75);
+	CHECK(playedGain() == Approx(1.5));
+
+	// So does a program, which is a parameter change: Loud is x2, also when it was loaded before the value too.
+	auto& presets = ext<plugin::Presets>(*plugin);
+	const plugin::PresetInfo loud = presets.presets().at(1);
+	REQUIRE(presets.loadPreset(loud));
+	flush(0.75);
+	REQUIRE(presets.loadPreset(loud));
+	CHECK(playedGain() == Approx(2.0));
+}
+
 TEST_CASE("a VST3 plugin's latency change asks for a restart", "[integration]")
 {
 	Vst3Fixture fixture;
@@ -1267,6 +1435,16 @@ TEST_CASE("the VST3 preset file keeps both states and rejects damaged files", "[
 	std::vector<uint8_t> damaged = bytes;
 	damaged[bytes.size() - 8] = 0xff; // the second chunk's size beyond the end
 	CHECK(!pluginhost::vst3::readPresetFile(damaged.data(), damaged.size(), read));
+
+	// Parameter values in place of a component state.
+	using pluginhost::vst3::readParameterValues;
+	const pluginhost::vst3::ParameterValues values{{0xfffffff0U, 0.3}, {1, 1.0}};
+	std::vector<uint8_t> chunk = pluginhost::vst3::writeParameterValues(values);
+	CHECK(readParameterValues(chunk) == values);
+	CHECK(readParameterValues(pluginhost::vst3::writeParameterValues({})) == pluginhost::vst3::ParameterValues{});
+	chunk.pop_back();
+	CHECK(readParameterValues(chunk) == std::nullopt);
+	CHECK(readParameterValues(preset.component) == std::nullopt);
 }
 
 TEST_CASE("a VST3 plugin processes in the plugin host process as it does in-process", "[integration]")
@@ -1810,6 +1988,80 @@ TEST_CASE(
 		learned += valueOf(*plugin, change.first) == Approx(change.second) ? 1 : 0;
 	CHECK(learned == expected.size());
 	stop(*plugin);
+}
+
+TEST_CASE("an inactive VST3 plugin keeps the last value however many are set", "[integration]")
+{
+	Vst3Fixture fixture;
+	const std::unique_ptr<plugin::Plugin> plugin = fixture.create();
+	auto& params = ext<plugin::Params>(*plugin);
+	plugin::EventList in(4);
+	plugin::EventList out(16);
+	constexpr int count = 5000; // more than the queue to the processor holds
+	for (int i = 1; i <= count; ++i)
+	{
+		in.clear();
+		REQUIRE(in.push(paramEvent(0, Gain, i == count ? 0.25 : 1.0)));
+		params.flushParams(in, out);
+	}
+	start(*plugin);
+	const std::vector<float> input = ramp(128);
+	const std::vector<float> output = Runner(*plugin).run(input);
+	CHECK(output[g_defaultLatency + 10] == input[10] * 0.5f);
+	stop(*plugin);
+}
+
+TEST_CASE("a VST3 plugin moved to another host process keeps the values no block took to it yet", "[integration]")
+{
+	engine::plugins::HostManager manager(hostOptions());
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		manager.create({pluginId(), GNUBASE_VST3_ADAPTERTEST, "GNUbase"});
+	REQUIRE(remote->init());
+	REQUIRE(remote->setProcessMode(plugin::ProcessMode::Offline)); // no block is late on a loaded machine
+	plugin::EventList in(4);
+	plugin::EventList out(16);
+	const auto flush = [&](double gain, double mode)
+	{
+		in.clear();
+		REQUIRE(in.push(paramEvent(0, Gain, gain)));
+		REQUIRE(in.push(paramEvent(0, Mode, mode)));
+		ext<plugin::Params>(*remote).flushParams(in, out);
+	};
+	const auto move = [&](engine::plugins::HostingMode mode)
+	{
+		const uint32_t before = remote->host()->processId();
+		REQUIRE(manager.setMode(mode).get().empty());
+		REQUIRE(remote->host()->processId() != before);
+	};
+	const std::vector<float> input = ramp(128);
+	// The gain the processor has: twice the value, negative while Mode is Invert.
+	const auto playedGain = [&]
+	{
+		REQUIRE(remote->startProcessing());
+		const std::vector<float> output = Runner(*remote).run(input);
+		stop(*remote);
+		return output[g_defaultLatency + 10] / input[10];
+	};
+	flush(0.25, 0.0);
+	REQUIRE(remote->activate(g_sampleRate, 1, g_maxFrames));
+	REQUIRE(playedGain() == Approx(0.5)); // so the state has it
+
+	// The plugin reports the step it took for 0.6 as another value: 0.5, Invert.
+	flush(0.75, 0.6);
+	SECTION("inactive, however often it moves")
+	{
+		move(engine::plugins::HostingMode::PerInstance);
+		move(engine::plugins::HostingMode::PerPlugin);
+		REQUIRE(remote->activate(g_sampleRate, 1, g_maxFrames));
+	}
+	SECTION("active, before its first block")
+	{
+		REQUIRE(remote->activate(g_sampleRate, 1, g_maxFrames));
+		move(engine::plugins::HostingMode::PerInstance);
+	}
+	CHECK(valueOf(*remote, Gain) == 0.75);
+	CHECK(valueOf(*remote, Mode) == 0.5);
+	CHECK(playedGain() == Approx(-1.5));
 }
 
 TEST_CASE("a full VST3 parameter queue keeps the last value of a block", "[integration]")

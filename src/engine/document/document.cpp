@@ -2,6 +2,7 @@
 #include "engine/document/document.h"
 
 #include "engine/midi/drummaps.h"
+#include "engine/processors/builtin.h"
 
 #include <algorithm>
 #include <cctype>
@@ -95,7 +96,7 @@ namespace gnubase::engine
 	bool operator==(const TrackVersion& a, const TrackVersion& b)
 	{
 		const auto sameParts = [](const MidiPart& x, const MidiPart& y)
-		{ return sameProperties(x, y) && x.notes == y.notes && x.controllers == y.controllers; };
+		{ return sameProperties(x, y) && sameContents(x, y); };
 		return a.id == b.id && a.name == b.name && a.audioEvents == b.audioEvents && a.audioParts == b.audioParts &&
 			std::equal(a.midiParts.begin(), a.midiParts.end(), b.midiParts.begin(), b.midiParts.end(), sameParts);
 	}
@@ -108,29 +109,35 @@ namespace gnubase::engine
 	void renumber(Project& project, MidiPart& part)
 	{
 		std::map<ObjectId, ObjectId> noteIds;
-		std::map<ObjectId, Note> notes;
-		for (auto& [id, note] : part.notes)
+		for (auto* notes : {&part.notes, &part.hiddenNotes})
 		{
-			note.id = project.newId();
-			noteIds[id] = note.id;
-			notes[note.id] = note;
-		}
-		part.notes = std::move(notes);
-		std::map<ObjectId, Controller> controllers;
-		for (auto& [id, controller] : part.controllers)
-		{
-			controller.id = project.newId();
-			if (controller.quantizeOrigin)
+			std::map<ObjectId, Note> renumbered;
+			for (auto& [id, note] : *notes)
 			{
-				const auto found = noteIds.find(controller.quantizeOrigin->note);
-				if (found != noteIds.end())
-					controller.quantizeOrigin->note = found->second;
-				else
-					controller.quantizeOrigin.reset();
+				note.id = project.newId();
+				noteIds[id] = note.id;
+				renumbered[note.id] = note;
 			}
-			controllers[controller.id] = std::move(controller);
+			*notes = std::move(renumbered);
 		}
-		part.controllers = std::move(controllers);
+		for (auto* controllers : {&part.controllers, &part.hiddenControllers})
+		{
+			std::map<ObjectId, Controller> renumbered;
+			for (auto& [id, controller] : *controllers)
+			{
+				controller.id = project.newId();
+				if (controller.quantizeOrigin)
+				{
+					const auto found = noteIds.find(controller.quantizeOrigin->note);
+					if (found != noteIds.end())
+						controller.quantizeOrigin->note = found->second;
+					else
+						controller.quantizeOrigin.reset();
+				}
+				renumbered[controller.id] = std::move(controller);
+			}
+			*controllers = std::move(renumbered);
+		}
 	}
 
 	void detach(Project& project, MidiPart& part)
@@ -139,6 +146,26 @@ namespace gnubase::engine
 			return;
 		part.shared = 0;
 		renumber(project, part);
+	}
+
+	void moveWithOrigin(Note& note, time::Ticks by)
+	{
+		note.position += by;
+		if (note.origin)
+		{
+			note.origin->original.position += by;
+			note.origin->quantized.position += by;
+		}
+	}
+
+	void moveWithOrigin(Controller& controller, time::Ticks by)
+	{
+		controller.position += by;
+		if (controller.quantizeOrigin)
+		{
+			controller.quantizeOrigin->position += by;
+			controller.quantizeOrigin->movedTo += by;
+		}
 	}
 
 	Project newProject()
@@ -256,10 +283,10 @@ namespace gnubase::engine
 			static_cast<double>(time::g_maxPosition) / std::max(project.sampleRate, g_lowestSampleRate));
 	}
 
-	bool signatureTrackLocked(const Project& project)
+	bool trackLocked(const Project& project, TrackType type)
 	{
 		return std::any_of(project.trackById.begin(), project.trackById.end(),
-			[](const auto& entry) { return entry.second.type == TrackType::Signature && entry.second.lock; });
+			[type](const auto& entry) { return entry.second.type == type && entry.second.lock; });
 	}
 
 	int64_t longestPosition(const Project& project, time::TimeBase base)
@@ -287,17 +314,37 @@ namespace gnubase::engine
 				cut(part.position.base, part.position.value);
 				cut(part.position.base, part.length);
 			},
-			[&cut](MidiPart& part, bool)
+			[&cut, ticks](MidiPart& part, bool)
 			{
 				cut(part.position.base, part.position.value);
 				cut(part.position.base, part.length);
-				for (auto& entry : part.notes)
-				{
-					cut(time::TimeBase::Musical, entry.second.position);
-					cut(time::TimeBase::Musical, entry.second.length);
-					for (ExpressionPoint& point : entry.second.expressions) // from the note's start (#1831)
-						cut(time::TimeBase::Musical, point.position);
-				}
+				// Notes and controllers may lie before the part's start as well: hidden ones (#2958), and where
+				// quantizing moved them from.
+				const auto within = [ticks](time::Ticks& position) { position = std::clamp(position, -ticks, ticks); };
+				for (auto* notes : {&part.notes, &part.hiddenNotes})
+					for (auto& [id, note] : *notes)
+					{
+						within(note.position);
+						cut(time::TimeBase::Musical, note.length);
+						for (ExpressionPoint& point : note.expressions) // from the note's start (#1831)
+							cut(time::TimeBase::Musical, point.position);
+						if (note.origin)
+							for (NoteTiming* timing : {&note.origin->original, &note.origin->quantized})
+							{
+								within(timing->position);
+								cut(time::TimeBase::Musical, timing->length);
+							}
+					}
+				for (auto* controllers : {&part.controllers, &part.hiddenControllers})
+					for (auto& [id, controller] : *controllers)
+					{
+						within(controller.position);
+						if (controller.quantizeOrigin)
+						{
+							within(controller.quantizeOrigin->position);
+							within(controller.quantizeOrigin->movedTo);
+						}
+					}
 			});
 	}
 
@@ -512,6 +559,27 @@ namespace gnubase::engine
 		return type == TrackType::Group || type == TrackType::Effect || type == TrackType::Folder;
 	}
 
+	bool isSideChainDestination(const Project& project, ObjectId destination)
+	{
+		if (project.slots.count(destination) != 0)
+			return true;
+		const auto found = project.channels.find(destination);
+		return found != project.channels.end() && isPluginId(found->second.instrument) &&
+			processors::findBuiltin(found->second.instrument) == nullptr &&
+			hostsInstrument(project.trackById.at(found->second.track).type);
+	}
+
+	bool isRouteDestination(const Project& project, ObjectId destination)
+	{
+		return isSendDestination(project, destination) || isSideChainDestination(project, destination);
+	}
+
+	ObjectId routedObject(const Project& project, ObjectId destination)
+	{
+		const auto slot = project.slots.find(destination);
+		return slot != project.slots.end() ? slot->second.channel : destination;
+	}
+
 	bool isInputSource(const Project& project, ObjectId source)
 	{
 		if (std::any_of(
@@ -528,7 +596,7 @@ namespace gnubase::engine
 			project.busses.begin(), project.busses.end(), [output](const Bus& each) { return each.id == output; });
 		if (bus != project.busses.end())
 			return bus->direction == BusDirection::Output;
-		return isSendDestination(project, output);
+		return isRouteDestination(project, output);
 	}
 
 	void normalizeDirectRouting(DirectRouting& routing)
@@ -537,6 +605,47 @@ namespace gnubase::engine
 			routing.actives = 1;
 		else if (!routing.summing && (routing.actives & (routing.actives - 1)) != 0)
 			routing.actives = static_cast<uint8_t>(routing.actives & static_cast<uint8_t>(-routing.actives));
+	}
+
+	bool dropDestinations(Channel& channel, const std::function<bool(ObjectId)>& gone)
+	{
+		bool dropped = false;
+		const auto drop = [&](ObjectId& destination)
+		{
+			if (destination == 0 || !gone(destination))
+				return false;
+			destination = 0;
+			dropped = true;
+			return true;
+		};
+		for (Send& send : channel.sends)
+			drop(send.destination);
+		drop(channel.output);
+		bool direct = false;
+		for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
+			if (drop(channel.directRouting.destinations[slot - 1]))
+			{
+				channel.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
+				direct = true;
+			}
+		if (direct)
+			normalizeDirectRouting(channel.directRouting);
+		return dropped;
+	}
+
+	bool switchDirectRoute(Channel& channel, size_t slot, bool on)
+	{
+		const auto bit = static_cast<uint8_t>(1u << slot);
+		if (on && (slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1]) == 0)
+			return false;
+		if (on && !channel.directRouting.summing)
+			channel.directRouting.actives = 0;
+		if (on)
+			channel.directRouting.actives |= bit;
+		else
+			channel.directRouting.actives &= static_cast<uint8_t>(~bit);
+		normalizeDirectRouting(channel.directRouting);
+		return true;
 	}
 
 	std::optional<DirectRoutingRepeat> directRoutingRepeat(const Channel& channel)
@@ -554,105 +663,126 @@ namespace gnubase::engine
 		return std::nullopt;
 	}
 
+	namespace
+	{
+		// The instrument channels the sounds of the drum map that a channel's track uses play on (DrumSound::output):
+		// like a send's output, each makes an event edge to the instrument. One that names the channel's own output
+		// plays there anyway and makes no edge, so it can't close a loop; a muted sound's makes none either.
+		std::vector<ObjectId> soundInstruments(const Project& project, const Channel& channel)
+		{
+			std::vector<ObjectId> instruments;
+			const auto track = project.trackById.find(channel.track);
+			const DrumMap* map = midi::drumMapOf(project, channel.track);
+			if (track == project.trackById.end() || map == nullptr)
+				return instruments;
+			for (const DrumSound& sound : map->sounds)
+			{
+				const ObjectId instrument = instrumentSoundOutput(sound.output);
+				if (instrument != 0 && !sound.mute && instrument != channel.output &&
+					(track->second.type != TrackType::Instrument || instrument != channel.id))
+					instruments.push_back(instrument);
+			}
+			return instruments;
+		}
+
+		// The walk of midiEventLoops (events) and routingLoops. A channel's events leave its first node, before its
+		// inserts: audio that reaches an insert's side-chain input goes on with the channel's audio, not its events,
+		// and doesn't come back to events that leave the channel.
+		bool leadsBack(const Project& project, ObjectId channel, ObjectId to, bool events, const Channel* changed,
+			const std::set<std::pair<ObjectId, ObjectId>>& ignored)
+		{
+			// A channel as the command would leave it counts in place of the project's.
+			const auto routed = [&project, changed](ObjectId id) -> const Channel*
+			{
+				if (changed != nullptr && changed->id == id)
+					return changed;
+				const auto found = project.channels.find(id);
+				return found != project.channels.end() ? &found->second : nullptr;
+			};
+			// The audio tracks that record each channel or bus: what a channel's input plays flows into it (reference
+			// manual pp. 472-473), so it is downstream of what it records from.
+			std::map<ObjectId, std::vector<ObjectId>> recorded;
+			for (const auto& [id, each] : project.channels)
+				if (const Channel* recording = routed(id); recording->input != 0)
+					recorded[recording->input].push_back(id);
+			// An output child feeds its parent, including a group/effect channel before that channel's processing.
+			for (const Bus& bus : project.busses)
+				if (bus.direction == BusDirection::Output && bus.parent != 0)
+					recorded[bus.id].push_back(bus.parent);
+			// A side-chain source's channel feeds the slot or the instrument it is a source of (#74), so the source is
+			// upstream of it.
+			std::map<ObjectId, std::vector<ObjectId>> sideChained;
+			for (const auto& [slotId, slot] : project.slots)
+				for (const SideChainSource& source : slot.sideChain)
+					sideChained[source.channel].push_back(slotId);
+			for (const auto& [id, each] : project.channels)
+			{
+				const Channel& chained = *routed(id);
+				for (const SideChainSource& source : chained.instrumentSideChain)
+					sideChained[source.channel].push_back(id);
+				// And an instrument feeds the returns that play its further outputs (#73).
+				if (const ObjectId instrument = chained.instrumentOutput.channel; instrument != 0)
+					sideChained[instrument].push_back(id);
+			}
+			// A layered instrument's source plays its parts into the layers (#1854).
+			for (const LayeredInstrument& layered : project.layered)
+				for (const InstrumentLayer& layer : layered.layers)
+					recorded[project.trackById.at(layered.source).channel].push_back(
+						project.trackById.at(layer.track).channel);
+			std::vector<ObjectId> pending{to};
+			std::set<std::pair<ObjectId, bool>> seen; // the channels and busses, and whether reached at an insert
+			while (!pending.empty())
+			{
+				const ObjectId reached = pending.back();
+				pending.pop_back();
+				// Audio routed to a slot's side-chain input is in the slot's channel from there on (#74).
+				const ObjectId next = routedObject(project, reached);
+				const bool insert = next != reached;
+				if (next == channel && !(events && insert))
+					return true;
+				if (!seen.insert({next, insert}).second)
+					continue;
+				if (const auto recording = recorded.find(next); recording != recorded.end())
+					pending.insert(pending.end(), recording->second.begin(), recording->second.end());
+				if (const auto chained = sideChained.find(next); chained != sideChained.end())
+					pending.insert(pending.end(), chained->second.begin(), chained->second.end());
+				const Channel* found = routed(next);
+				if (found == nullptr)
+					continue;
+				pending.push_back(found->output);
+				for (const ObjectId destination : found->directRouting.destinations)
+					pending.push_back(destination);
+				for (const Send& send : found->sends)
+					pending.push_back(send.destination);
+				// A slot's split output plays into its two destinations, as a send's does (#638).
+				for (const ObjectId slotId : found->slots)
+					if (const auto slot = project.slots.find(slotId); slot != project.slots.end())
+					{
+						pending.push_back(slot->second.splitLeft);
+						pending.push_back(slot->second.splitRight);
+					}
+				if (insert)
+					continue;
+				std::vector<ObjectId> instruments = soundInstruments(project, *found);
+				for (const midi::EffectSlot& slot : found->midiSends.slots)
+					instruments.push_back(slot.output);
+				for (const ObjectId instrument : instruments)
+					if (ignored.count({next, instrument}) == 0)
+						pending.push_back(instrument);
+			}
+			return false;
+		}
+	}
+
 	bool midiEventLoops(
 		const Project& project, ObjectId channel, ObjectId to, const std::set<std::pair<ObjectId, ObjectId>>& ignored)
 	{
-		std::vector<ObjectId> pending{to};
-		std::set<ObjectId> seen;
-		while (!pending.empty())
-		{
-			const ObjectId next = pending.back();
-			pending.pop_back();
-			if (next == channel)
-				return true;
-			const auto found = project.channels.find(next);
-			if (!seen.insert(next).second || found == project.channels.end())
-				continue;
-			for (const midi::EffectSlot& slot : found->second.midiSends.slots)
-				if (slot.output != 0 && ignored.count({next, slot.output}) == 0)
-					pending.push_back(slot.output);
-			// The drum sounds' instrument outputs of the map the channel's track uses: like a send's output, each
-			// makes an event edge to the instrument. One that names the channel's own output plays there anyway and
-			// makes no edge, so it can't close a loop; a muted sound's makes none either.
-			const auto track = std::find_if(project.trackById.begin(), project.trackById.end(),
-				[next](const auto& entry) { return entry.second.channel == next; });
-			if (track != project.trackById.end())
-				if (const DrumMap* map = midi::drumMapOf(project, track->first))
-					for (const DrumSound& sound : map->sounds)
-					{
-						const ObjectId instrument = instrumentSoundOutput(sound.output);
-						if (instrument != 0 && !sound.mute && instrument != found->second.output &&
-							(track->second.type != TrackType::Instrument || instrument != next) &&
-							ignored.count({next, instrument}) == 0)
-							pending.push_back(instrument);
-					}
-		}
-		return false;
+		return leadsBack(project, channel, to, true, nullptr, ignored);
 	}
 
 	bool routingLoops(const Project& project, ObjectId channel, ObjectId to, const Channel* changed)
 	{
-		// A channel as the command would leave it counts in place of the project's.
-		const auto routed = [&project, changed](ObjectId id) -> const Channel*
-		{
-			if (changed != nullptr && changed->id == id)
-				return changed;
-			const auto found = project.channels.find(id);
-			return found != project.channels.end() ? &found->second : nullptr;
-		};
-		// The audio tracks that record each channel or bus: what a channel's input plays flows into it (reference
-		// manual pp. 472-473), so it is downstream of what it records from.
-		std::map<ObjectId, std::vector<ObjectId>> recorded;
-		for (const auto& [id, each] : project.channels)
-			if (const Channel* recording = routed(id); recording->input != 0)
-				recorded[recording->input].push_back(id);
-		// An output child feeds its parent, including a group/effect channel before that channel's processing.
-		for (const Bus& bus : project.busses)
-			if (bus.direction == BusDirection::Output && bus.parent != 0)
-				recorded[bus.id].push_back(bus.parent);
-		// A side-chain source's channel feeds the channel whose slot or instrument it feeds (#74), so the source is
-		// upstream of it.
-		std::map<ObjectId, std::vector<ObjectId>> sideChained;
-		for (const auto& [slotId, slot] : project.slots)
-			for (const SideChainSource& source : slot.sideChain)
-				sideChained[source.channel].push_back(slot.channel);
-		for (const auto& [id, each] : project.channels)
-		{
-			const Channel& sideChainedChannel = changed != nullptr && changed->id == id ? *changed : each;
-			for (const SideChainSource& source : sideChainedChannel.instrumentSideChain)
-				sideChained[source.channel].push_back(id);
-		}
-		std::vector<ObjectId> pending{to};
-		std::set<ObjectId> seen;
-		while (!pending.empty())
-		{
-			const ObjectId next = pending.back();
-			pending.pop_back();
-			if (next == channel)
-				return true;
-			if (!seen.insert(next).second)
-				continue;
-			if (const auto recording = recorded.find(next); recording != recorded.end())
-				pending.insert(pending.end(), recording->second.begin(), recording->second.end());
-			if (const auto chained = sideChained.find(next); chained != sideChained.end())
-				pending.insert(pending.end(), chained->second.begin(), chained->second.end());
-			const Channel* found = routed(next);
-			if (found == nullptr)
-				continue;
-			pending.push_back(found->output);
-			for (const ObjectId destination : found->directRouting.destinations)
-				pending.push_back(destination);
-			for (const Send& send : found->sends)
-				pending.push_back(send.destination);
-			// A slot's split output plays into its two destinations, as a send's does (#638).
-			for (const ObjectId slotId : found->slots)
-				if (const auto slot = project.slots.find(slotId); slot != project.slots.end())
-				{
-					pending.push_back(slot->second.splitLeft);
-					pending.push_back(slot->second.splitRight);
-				}
-		}
-		return false;
+		return leadsBack(project, channel, to, false, changed, {});
 	}
 
 	bool isSplitDestination(const Project& project, ObjectId channel)

@@ -12,6 +12,8 @@
 #include "platform/rt/snapshotpublisher.h"
 #include "plugin/extensions.h"
 
+#include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -47,7 +49,31 @@ namespace gnubase::engine
 		bool fillToEnd = false;
 		bool fillLoop = false;
 		bool fillGaps = false;
+		// Which of them are on for the next pass only (one shot, pp. 891-892): off once that pass ends.
+		bool fillToPunchOnce = false;
+		bool fillToStartOnce = false;
+		bool fillToEndOnce = false;
+		bool fillLoopOnce = false;
+		bool fillGapsOnce = false;
 	};
+
+	// The fill options by the names automation.set takes, with their one-shot flags.
+	struct FillSetting
+	{
+		const char* name;
+		const char* onceName;
+		bool AutomationUserSettings::* on;
+		bool AutomationUserSettings::* once;
+	};
+	inline constexpr std::array<FillSetting, 5> g_fillSettings = {{
+		{"fillToPunch", "fillToPunchOnce", &AutomationUserSettings::fillToPunch,
+			&AutomationUserSettings::fillToPunchOnce},
+		{"fillToStart", "fillToStartOnce", &AutomationUserSettings::fillToStart,
+			&AutomationUserSettings::fillToStartOnce},
+		{"fillToEnd", "fillToEndOnce", &AutomationUserSettings::fillToEnd, &AutomationUserSettings::fillToEndOnce},
+		{"fillLoop", "fillLoopOnce", &AutomationUserSettings::fillLoop, &AutomationUserSettings::fillLoopOnce},
+		{"fillGaps", "fillGapsOnce", &AutomationUserSettings::fillGaps, &AutomationUserSettings::fillGapsOnce},
+	}};
 
 	inline const char* automationWriteModeName(AutomationWriteMode mode)
 	{
@@ -171,6 +197,7 @@ namespace gnubase::engine
 		double sampleRate = 0.0;             // the project's when it was copied, which its samples count in
 		time::Samples cursor = 0;            // the project cursor when it was copied, for range.paste relative
 		std::vector<ObjectId> tracks;        // the tracks it was copied from, from top to bottom
+		std::vector<ObjectId> busses;        // the busses whose automation it was copied from (#2761)
 		bool events = false;                 // copied as events (range.copy with events), not as a range
 		std::vector<AudioEvent> audioEvents; // with those of the audio parts
 		std::vector<AudioPart> audioParts;
@@ -221,6 +248,13 @@ namespace gnubase::engine
 	class Jobs;
 	struct ChordPadRemote; // chordpads.cpp: what the remote's input and chordPads.listen keep
 
+	// For the descriptions of the remote controls' input commands (ProjectModel::remoteMovement).
+	constexpr const char* g_remoteMovementText =
+		"One movement is one undo step, also of several controls at once and of the track and global quick controls' "
+		"and the generic remote's inputs together: a call joins the last call's step unless something else changed "
+		"the project since or its time, when its messages came in, in ms on any steady clock (left out, now), is more "
+		"than 500 ms later.";
+
 	class ProjectModel
 	{
 	public:
@@ -243,6 +277,9 @@ namespace gnubase::engine
 		// Registers a command that manages the project or its history and records no undo step, such as the clipboards'
 		// copies.
 		static void addControl(Engine& engine, CommandInfo info, std::function<Json(CommandContext& context)> handler);
+		// The merge key of the undo steps that the remote controls' input makes (#2936): the same for the calls of one
+		// movement, a new one after a pause. Only on the command thread, once for each call that changed something.
+		std::string remoteMovement(const Json& parameters);
 		// Runs a command registered with addEdit as part of the command running: on its project, with its events
 		// going out with that command's and its changes in that command's undo step. Checks parameter and result
 		// schemas and synchronizes shared parts before returning, so the next edit sees their current contents.
@@ -336,6 +373,11 @@ namespace gnubase::engine
 		};
 		void setSlotParameterText(SlotParameterText text) { m_slotParameterText = std::move(text); }
 		const SlotParameterText& slotParameterText() const { return m_slotParameterText; }
+		// The audio output ports of a slot's plugin, wired here (AudioEngine::slotOutputs); none while it isn't made.
+		void setSlotOutputs(std::function<std::vector<plugin::AudioPortInfo>(ObjectId slot)> outputs)
+		{
+			m_slotOutputs = std::move(outputs);
+		}
 		// The audio engine's remote control pages of a slot's plugin (RemoteControls::remoteControlsPages), wired here
 		// (AudioEngine::slotRemoteControls). Optional for commands without a live plugin: a hosted instrument's global
 		// quick controls then use its reported parameters.
@@ -362,6 +404,12 @@ namespace gnubase::engine
 		// stop or jump punches the write passes out, so that changes playback made just before it join the pass that
 		// command ends (#70). Each item is an automation.pluginChanges parameter object.
 		void setPluginChangesInput(std::function<std::vector<Json>()> take) { m_pluginChangesInput = std::move(take); }
+		// Announces automation.values if what the automation plays at the project cursor changed since the last
+		// announcement (#2874): after edits and transport commands, and from automation.syncValues while the device
+		// plays.
+		void announceAutomationValues(CommandContext& context);
+		// Any thread: whether a lane plays, so that the values are worth announcing while playback runs.
+		bool playsAutomation() const { return m_playsAutomation; }
 		// Engine wires the audio engine's MIDI remote control input here: the track quick controls' remote control
 		// listens on the input port with this key (backend/in/id), or on none for "" (#195).
 		void setQuickControlRemoteInput(std::function<void(const std::string&)> setter)
@@ -428,6 +476,9 @@ namespace gnubase::engine
 			std::function<plugins::SlotInstances::PendingSave(ObjectId slot, plugin::StateContext context)> saveState;
 			std::function<uint64_t(ObjectId slot)> generation;
 			std::function<void(ObjectId, std::shared_ptr<const std::vector<uint8_t>>)> adoptState;
+			// Of these slots, or of all.
+			std::function<plugins::SlotInstances::PendingStates(const std::optional<std::vector<ObjectId>>& slots)>
+				saveStates;
 		};
 		void setSlotPresets(SlotPresets presets) { m_slotPresets = std::move(presets); }
 		// The audio engine's plugin editor operations, wired here (AudioEngine::openSlotEditor,
@@ -448,6 +499,18 @@ namespace gnubase::engine
 		{
 			m_instrumentLoaded = std::move(loaded);
 		}
+		// The project as a file gets it: with what the hosted plugins hold now (#2937) and without a running selection
+		// solo (#2747). Waits for the plugins. The project itself stays as it is, so a plugin's state that a file gets
+		// is no undo step and makes no plugin again. outdated gets the slots, a hosted instrument's as its channel's
+		// id, whose plugin runs but didn't tell its state in time: the file may lack what they changed. Only on the
+		// command thread.
+		Project asSaved(std::vector<ObjectId>* outdated = nullptr) const;
+		// A plugin changed its state by itself, so the project isn't as saved any more. Only on the command thread.
+		void pluginStateChanged() { m_savedRevision = m_autoSavedRevision = 0; } // no revision: the first is 1
+		// The state of a plugin's default preset (plugin.setDefaultPreset), which a new slot or hosted instrument
+		// starts with; none without a default preset or with an unreadable file.
+		static std::shared_ptr<const std::vector<uint8_t>> defaultPluginState(
+			const Engine& engine, const std::string& plugin);
 		// The project the commands run on, and the lane clipboard of the controller lanes (#128): controller.copy,
 		// controller.cut, note.copy and range.copy set it. Only on the command thread.
 		Project& project() { return m_project; }
@@ -485,22 +548,12 @@ namespace gnubase::engine
 		void restoreSelectionSolo(CommandContext& context);
 
 	private:
-		// While it lives, m_project has the channels' solo states from before a running selection solo, which what
-		// writes the project to a file takes (#2747); the selection solo goes on after it.
-		class SavedSolo
-		{
-		public:
-			explicit SavedSolo(ProjectModel& model);
-			~SavedSolo();
-			SavedSolo(const SavedSolo&) = delete;
-			SavedSolo& operator=(const SavedSolo&) = delete;
-
-		private:
-			ProjectModel& m_model;
-			std::map<ObjectId, bool> m_playing; // the solo states put back, of the channels that were changed
-		};
-		// Sets the channels' solo states from before a running selection solo into project; returns what they were.
-		std::map<ObjectId, bool> useSavedSolo(Project& project) const;
+		// Makes a copy of the project what asSaved returns.
+		void useSaved(Project& project, std::vector<ObjectId>* outdated = nullptr) const;
+		// What the hosted plugins of these slots, or of all, hold now. Waits for them, but not for good: one that
+		// doesn't answer has what it saved last, if anything, and is among outdated (asSaved).
+		plugins::SlotInstances::LiveStates liveStates(const std::optional<std::vector<ObjectId>>& slots = std::nullopt,
+			std::vector<ObjectId>* outdated = nullptr) const;
 
 		// Registers a query, or a command that changes the project. Such a command runs on the project, and if it
 		// fails the project is restored from a copy, so a failed command changes nothing. If it succeeds, what it
@@ -534,6 +587,15 @@ namespace gnubase::engine
 		void registerFadeCommands(Engine& engine);                   // fadeedits.cpp: fades, crossfades and auto fades
 		void registerWarpCommands(Engine& engine);      // warp.cpp: musical mode, definition grid, warp markers (#144)
 		void registerParameterCommands(Engine& engine); // parameters.cpp: parameter.list, parameter.get, parameter.set
+		void registerAutomationValueCommands(Engine& engine); // automationvalues.cpp
+		// automation.values' channels, as its description says.
+		Json automationValues(CommandContext& context) const;
+		// What a lane of a track's channel or of a bus plays at a position (samples); none where it plays nothing.
+		std::optional<double> playedValue(ObjectId owner, const AutomationTarget& target, int64_t at) const;
+		Json m_announcedValues = Json::array(); // as automation.values last announced them
+		double m_remoteTime = 0.0;              // when the remote controls last changed something, see remoteMovement
+		uint64_t m_remoteMovement = 0;
+		std::atomic<bool> m_playsAutomation{false};
 		void registerQuickControlCommands(Engine& engine); // parameters.cpp: quickControl.* (#195)
 		void registerSlotCommands(Engine& engine);         // slotcommands.cpp: plugin.*
 		void registerEventEditCommands(Engine& engine);    // eventedits.cpp: event.*, parts and events (#85)
@@ -551,8 +613,8 @@ namespace gnubase::engine
 		// as unsaved and not a recent project.
 		void opened(Project project, const std::string& file, CommandContext& context);
 		// After the project was saved as file: it is the project's file now and a recent project. Announces
-		// project.saved.
-		void saved(const std::string& file, CommandContext& context);
+		// project.saved. With outdated plugins (asSaved) it stays modified and due for an auto save.
+		void saved(const std::string& file, const std::vector<ObjectId>& outdated, CommandContext& context);
 		// project.newFiles: those of the files brought in (noteNewFiles) that are in the project folder's Audio or
 		// Freeze folder and are no kept files, sorted. None for a project without a file.
 		std::vector<std::string> newFiles() const;
@@ -617,6 +679,38 @@ namespace gnubase::engine
 		void deleteUnfrozenFiles(bool closing, const Project* opening = nullptr);
 		// Ties the unfreezes not yet in a step to this one, or forgets them for 0 (the edit failed or changed nothing).
 		void tieUnfrozenFiles(uint64_t step);
+
+		// poolfiles.cpp: what the pool does to files on the disk (#2892, #2890).
+		// Renames clip's media file after the clip, under a free name, if it is in the project folder and nothing else
+		// uses it. Throws CommandError if the file is missing or can't be renamed.
+		void renameClipFile(Project& project, const Clip& clip, CommandContext& context);
+		// Keeps the names that a rename on the disk changes: the new and the kept files' and the ones as saved.
+		void followRename(const std::string& from, const std::string& to);
+		// Renames a media file on the disk if no other file has the name to; whether it did.
+		bool moveMediaFile(const std::string& from, const std::string& to);
+		// Renames the files of the running command (m_renamedFiles) back, as it failed.
+		void takeBackRenames();
+		// Renames the files of a step back or again. One that can't be, such as a missing or locked file or one whose
+		// name another file took, keeps its name, and so do the steps: undo and redo never fail for a file.
+		void renameStepFiles(size_t step, Direction direction);
+		// The project closes without its unsaved changes: the files that its project file, or the templates and auto
+		// saves made of it, refer to get the names back that they had when it was saved, except those opening uses. A
+		// file that took such a name since, as a new recording can, makes way for it.
+		void restoreFileNames(const Project* opening = nullptr);
+		// Throws CommandError if the project can't close now, as it has names to give back (restoreFileNames) while an
+		// export, a render or a backup reads its files, another job writes files or a recording runs.
+		void requireFileNamesRestorable(CommandContext& context) const;
+		// Renames the file that has the name to, which file is to get, to a free name; whether it did.
+		bool makeWay(const std::filesystem::path& file, const std::filesystem::path& to);
+		// The running job that reads the project's files by their names, such as an export, which must keep them; empty
+		// for none. It leaves out that many running backups.
+		std::string fileReader(int backups = 0) const;
+		void registerPoolFileCommands(Engine& engine, const Jobs& jobs);
+		Json emptyTrash(CommandContext& context);
+		std::vector<FileRename> m_renamedFiles;              // by the command being recorded
+		std::map<std::string, std::string> m_savedFileNames; // by the name now, the name when the project was saved
+		std::map<std::string, std::string> m_movedAside; // the new files that made way (makeWay), by the name before
+		const Jobs* m_jobs = nullptr;                    // the engine's, for fileReader
 		uint64_t m_nextRender = 0;
 		uint64_t m_applyingRender = 0;
 		std::vector<ObjectId> m_movingTracks; // explicit moves made by the command being recorded
@@ -703,6 +797,8 @@ namespace gnubase::engine
 		// Announces automation.writing with automation.get's writingLanes when the lanes a write pass runs on changed
 		// since the last announcement: the W buttons show which lanes write (reference manual p. 871).
 		void announceWriting(CommandContext& context);
+		// What automation.get returns and automation.changed carries.
+		Json automationSettingsJson() const;
 		std::vector<ObjectId> m_announcedWriting;
 		// The writing lanes' deviations from their previous curves, as automation.get's writingDeltas, which the same
 		// announcement carries.
@@ -717,6 +813,15 @@ namespace gnubase::engine
 		// sections: the channel's strip sections before the command, for its pre, eq and strip keys.
 		void writeChangedChannelAutomation(
 			Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections);
+		// Writes the section parameters that the running command's pre, eq and strip keys changed on a track's channel
+		// or on a bus, and those it names whose lanes play another value than the one it sets.
+		void writeChangedSections(Project& project, CommandContext& context, ObjectId owner,
+			const ChannelSections& before, const ChannelSections& after, const Json& transport);
+		// Writes a direct routing switch of channel.set or parameter.set as points of the slots' lanes, on every
+		// channel the switch goes on to (reference manual p. 493). actives has each channel's active slots before the
+		// command, named the slots the command switches.
+		void writeDirectRouteSwitches(
+			Project& project, CommandContext& context, const std::map<ObjectId, uint8_t>& actives, uint8_t named);
 		// The same for bus.set's pre, eq and strip keys (#2339): sections is the bus's before the command.
 		void writeChangedBusAutomation(
 			Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections);
@@ -747,8 +852,8 @@ namespace gnubase::engine
 		// given, is a queued plugin gesture's end, which punches out where it happened (#70).
 		void releaseAutomationLane(Project& project, CommandContext& context, ObjectId track,
 			const AutomationTarget& target, const AutomationWrite* write = nullptr);
-		// Releases the controls channel.set names (volume, pan, panLeft, panRight, mute, sends' levels), or all of
-		// the channel's track's lanes when it names none.
+		// Releases the controls channel.set names (volume, pan, panLeft, panRight, mute, sends' levels, direct
+		// routing), or all of the channel's track's lanes when it names none.
 		void releaseChangedChannelAutomation(Project& project, CommandContext& context, const Json& parameters);
 		// Whether a queued write's stamp is from before a locate or arranger jump the transport has since made:
 		// such a write is dropped before it opens or extends a pass (#2541).
@@ -772,7 +877,7 @@ namespace gnubase::engine
 		void punchOutLane(Project& project, CommandContext& context, AutomationLane& lane, AutomationPass& pass,
 			const Json& transport, bool held = false, const AutomationWrite* write = nullptr);
 		// Ends a lane's write pass at the project cursor, if one runs: write turned off, or the lane's writing
-		// suspended, punches a running pass out (reference manual pp. 885, 892).
+		// suspended, punches a running pass out (reference manual pp. 885, 892-893).
 		void endPassOfLane(Project& project, CommandContext& context, ObjectId lane);
 		// Freezes the trim curves of the lanes which picks (automation.freezeTrim, reference manual p. 889), punching
 		// out their running passes first; the lanes it froze.
@@ -791,6 +896,7 @@ namespace gnubase::engine
 		std::function<std::string(ObjectId)> m_slotStatus;
 		SlotParameterText m_slotParameterText;
 		std::function<std::vector<plugin::RemoteControlsPage>(ObjectId slot)> m_slotRemoteControls;
+		std::function<std::vector<plugin::AudioPortInfo>(ObjectId slot)> m_slotOutputs;
 		struct PendingDefaultQuickControls
 		{
 			ObjectId channel = 0;
@@ -801,6 +907,15 @@ namespace gnubase::engine
 		// Gives the pending tracks their defaults whose hosted instrument reported its parameters; whether any track
 		// changed.
 		bool resolvePendingDefaultQuickControls(Project& project, CommandContext& context);
+		// The settings that the running plugin of a slot, or of a hosted instrument's channel, has right before a
+		// command replaces them, as its saved state: they go into the project and into what undoing the command
+		// restores, so that the plugin's own changes since GNUbase last stored its state aren't lost (#2986). A value
+		// set with parameter.set that the plugin changed itself since becomes the plugin's (#2973).
+		void keepLiveSettings(Project& project, ObjectId id, std::shared_ptr<const std::vector<uint8_t>> state);
+		static void takeLiveSettings(
+			Project& project, ObjectId id, const std::shared_ptr<const std::vector<uint8_t>>& state);
+		// What the command running gave keepLiveSettings, for its undo step.
+		std::optional<std::pair<ObjectId, std::shared_ptr<const std::vector<uint8_t>>>> m_liveSettings;
 		std::function<Json(ObjectId slot)> m_slotLatency;
 		SlotPresets m_slotPresets;
 		SlotEditors m_slotEditors;

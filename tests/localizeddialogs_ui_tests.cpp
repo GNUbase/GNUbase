@@ -555,6 +555,21 @@ TEST_CASE("the project file and pool dialogs have no untranslated text in pseudo
 	test::writeWav(dir.path() / "project" / "Song media" / "2-kick.wav", {std::vector<float>(480, 0.25F), 1, 48000});
 	run(app, "pool.cleanup");
 	auditAndCancel(app, "cleanup");
+
+	// Delete in the pool, for a clip that an event plays.
+	const Json file = app.call("project.get").at("media")[0].at("id");
+	const Json clip = app.call("clip.add", {{"media", file}}).at("clip").at("id");
+	const Json track = app.call("track.add", {{"type", "audio"}}).at("track").at("id");
+	app.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}});
+	run(app, "window.pool");
+	const std::string row = "#pool listitem[value=c" + std::to_string(clip.get<uint64_t>()) + "]";
+	REQUIRE(app.waitUntil([&] { return app.ui().dom(std::nullopt, row, 0).at("elements").size() == 1; }));
+	click(app, app.main().id(), row + " span.used");
+	app.ui().key(std::nullopt, "Delete");
+	auditAndCancel(app, "remove-clips");
+	app.call("pool.trash", {{"clips", {clip}}, {"withEvents", true}});
+	run(app, "pool.emptyTrash");
+	auditAndCancel(app, "empty-trash");
 }
 
 TEST_CASE("the add track, add bus and add rack instrument dialogs have no untranslated text in pseudo mode", "[ui]")
@@ -642,6 +657,11 @@ TEST_CASE("the Audio Connections dialog has no untranslated text in pseudo mode"
 	audit(app, "audio-connections", "#audio-connections");
 	// Group/Effect: tracks, their output lists and a mapped child bus.
 	click(app, window, "#connections-groups");
+	audit(app, "audio-connections", "#audio-connections");
+	// Control Room: a cue mix with a missing port.
+	app.call("cue.add", {{"name", "Singer"}, {"ports", {"Output 1", "Absent"}}});
+	click(app, window, "#connections-cues");
+	REQUIRE(app.waitUntil([&] { return !app.ui().dom(window, ".connection-cue", 0).at("elements").empty(); }));
 	audit(app, "audio-connections", "#audio-connections");
 	// A refused edit's message beside the translated controls.
 	click(app, window, "#connections-inputs");
@@ -1565,6 +1585,20 @@ TEST_CASE("the Statistics window has no untranslated text in pseudo mode", "[ui]
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "statistics"); }));
 }
 
+TEST_CASE("the audio process dialogs have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	ui::EventDisplay& display = app.appUi().showProject();
+	const test::TempDir dir;
+	addToneEvent(app, display, dir.path());
+	for (const char* command : {"audio.processFadeIn", "audio.processFadeOut", "audio.processGain",
+			 "audio.processNormalize", "audio.processPitchShift"})
+	{
+		run(app, command);
+		auditAndCancel(app, "audio-process", "#audio-process");
+	}
+}
+
 TEST_CASE("the Auto Fades dialog has no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
@@ -2139,7 +2173,7 @@ TEST_CASE("the Audio menu has no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
-	CHECK(auditMenu(app, "audio-menu") == 4);
+	CHECK(auditMenu(app, "audio-menu") == 5);
 }
 
 TEST_CASE("the MIDI menu has no untranslated text in pseudo mode", "[ui]")

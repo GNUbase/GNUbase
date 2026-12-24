@@ -60,10 +60,13 @@ add_library(gnubase-ui STATIC
 	eventwaveforms.h
 	fadewidgets.cpp
 	fileimport.cpp
+	folderparts.cpp
 	fonts.cpp
 	fonts.h
 	gpurenderer.cpp
 	gpurenderer.h
+	helppanel.cpp
+	helppanel.h
 	historypanel.cpp
 	historypanel.h
 	image.cpp

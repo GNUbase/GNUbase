@@ -861,6 +861,7 @@ namespace gnubase::ui
 				  const Json& touched = event.data.at("touched");
 				  learnQuickControl(touched.empty() ? Json() : touched.at(0));
 			  })),
+		  m_automationPlays(binding.on("automation.values", [this](const engine::Event&) { showPlaying(); })),
 		  // The signature track's click patterns change without an undo step.
 		  m_metronomeChanged(binding.on("metronome.changed",
 			  [this](const engine::Event& event)
@@ -1047,6 +1048,47 @@ namespace gnubase::ui
 		}
 	}
 
+	void Inspector::showLevels()
+	{
+		for (const auto& [name, factor] : {std::pair{"volume", 1.0F}, std::pair{"pan", 100.0F}})
+			if (Rml::Element* field = m_root->QuerySelector(std::string("valuefield[control=") + name + "]"))
+				setAttribute(*field, "value",
+					fieldValue(stepKey(m_stepOwner, m_channel.at("id"), name),
+						widgets::format(m_binding.playing(m_channel, name).at(name).get<float>() * factor)));
+		// A click whose command the project read doesn't have yet is in m_channel (show).
+		const bool clicked =
+			m_binding.shown(stepKey(m_stepOwner, m_channel.at("id"), "choice mute"), m_read) != nullptr;
+		if (Rml::Element* button = m_root->QuerySelector("button[control=mute]"))
+			checked(*button, (clicked ? m_channel : m_binding.playing(m_channel, "mute")).at("mute").get<bool>());
+	}
+
+	void Inspector::showPlaying()
+	{
+		if (!m_root || !m_channel.is_object())
+			return;
+		const std::set<std::string>& moved = m_binding.moved(m_channel.at("id").get<uint64_t>());
+		const auto any = [&moved](std::initializer_list<const char*> keys)
+		{ return std::any_of(keys.begin(), keys.end(), [&moved](const char* key) { return moved.count(key) != 0; }); };
+		const bool quick = m_binding.movedSlots(m_quickControls); // maybe of another track's channel
+		if (moved.empty() && !quick)
+			return;
+		m_showing = true; // the controls send a change when their value is set
+		if (quick)
+			showQuickControls();
+		if (any({"volume", "pan", "mute"}))
+			showLevels();
+		if (any({"sends"}))
+			showSends();
+		if (any({"pre", "eq", "strip"}))
+			showChannelStrip(m_channel);
+		for (const char* section : {"midiInserts", "midiSends"})
+			if (any({section}))
+				showMidiEffects(section, m_binding.playing(m_channel, section).at(section));
+		m_showing = false;
+		if (Rml::Context* context = m_root->GetContext())
+			context->RequestNextUpdate(0);
+	}
+
 	void Inspector::showSends()
 	{
 		const uint64_t id = m_channel.at("id").get<uint64_t>();
@@ -1063,11 +1105,12 @@ namespace gnubase::ui
 		for (const auto& choice : outputChoices(*m_project, "audio", id))
 			if (targets.count(std::stoull(choice.first)) != 0)
 				destinations.push_back(choice);
+		addSideChainChoices(destinations, *m_project, id);
 		if (m_addEffectTrack)
 			destinations.emplace_back("add", "Add Effect Track to Send");
 		for (int number = 1; number <= g_sends; ++number)
 		{
-			const Json& send = m_channel.at("sends").at(number - 1);
+			const Json& send = m_binding.playing(m_channel, "sends").at("sends").at(number - 1);
 			for (const std::string field : {"destination", "on", "preFader", "level"})
 			{
 				const std::string name = "send-" + std::to_string(number) + "-" + field;
@@ -1158,7 +1201,8 @@ namespace gnubase::ui
 		for (Rml::Element* control : controls)
 		{
 			const auto param = control->GetAttribute<Rml::String>("param", "");
-			const std::optional<Json> value = stripParamValue(channel, param);
+			const std::optional<Json> value =
+				stripParamValue(m_binding.playing(channel, param.substr(0, param.find('.'))), param);
 			if (!value.has_value())
 				continue;
 			if (control->GetTagName() == "select")
@@ -1879,8 +1923,8 @@ namespace gnubase::ui
 			showVersions(*track);
 		if (channel != nullptr)
 		{
-			for (const auto& [control, key] : {std::pair{"mute", "mute"}, std::pair{"record", "recordEnable"},
-					 std::pair{"monitor", "monitor"}, std::pair{"latencyCompensation", "latencyCompensation"}})
+			for (const auto& [control, key] : {std::pair{"record", "recordEnable"}, std::pair{"monitor", "monitor"},
+					 std::pair{"latencyCompensation", "latencyCompensation"}})
 				if (Rml::Element* button = element("button[control=" + std::string(control) + "]"))
 				{
 					if (channel->value(key, false))
@@ -1907,17 +1951,9 @@ namespace gnubase::ui
 			if (Rml::Element* solo = element("button[control=solo]"))
 				setClass(*solo, "defeated", channel->value("soloDefeat", false));
 			available("button[control=listen]", type != "midi"); // MIDI channels have no audio to listen to
-			const auto key = [this, channel](const char* name)
-			{ return stepKey(m_stepOwner, channel->at("id"), name); };
 			if (Rml::Element* volume = element("valuefield[control=volume]"); volume != nullptr && (audio || vca))
-			{
 				volume->SetAttribute("max", widgets::format(m_project->value("maxVolume", 6.0F)));
-				setAttribute(
-					*volume, "value", fieldValue(key("volume"), widgets::format(channel->at("volume").get<float>())));
-			}
-			if (Rml::Element* pan = element("valuefield[control=pan]"); pan != nullptr && audio)
-				setAttribute(
-					*pan, "value", fieldValue(key("pan"), widgets::format(channel->at("pan").get<float>() * 100.0F)));
+			showLevels();
 			const auto id = channel->at("id").get<uint64_t>();
 			if (Rml::Element* output = element("select[control=output]"))
 			{
@@ -2004,7 +2040,7 @@ namespace gnubase::ui
 				showModifiers(channel->at("modifiers"));
 			if (noteTrack && channel->contains("midiInserts"))
 				for (const char* section : {"midiInserts", "midiSends"})
-					showMidiEffects(section, channel->at(section));
+					showMidiEffects(section, m_binding.playing(*channel, section).at(section));
 			if (noteTrack && channel->contains("noteExpression"))
 			{
 				// The expressions that the track's notes have points of, for Show only used Expressions (p. 1302).
@@ -2307,7 +2343,8 @@ namespace gnubase::ui
 		for (size_t slot = 0; slot < engine::g_maxQuickControls; ++slot)
 		{
 			const std::string prefix = "quickControl-" + std::to_string(slot);
-			const Json item = slot < m_quickControls.size() ? m_quickControls.at(slot) : Json::object();
+			const Json item =
+				m_binding.playingSlot(slot < m_quickControls.size() ? m_quickControls.at(slot) : Json::object());
 			const Json target = item.value("target", Json());
 			Options choices = assignments;
 			// Another track's parameter (p. 1012) shows with that track's name.
@@ -2558,16 +2595,15 @@ namespace gnubase::ui
 			return;
 		}
 		// The value: an option's name as text for a stepped parameter with options, a number for the others.
-		Json parameters = {{"track", m_track}, {"slot", slot}};
-		if (control.GetTagName() == "select")
-			parameters["text"] = event.GetParameter<Rml::String>("value", "");
-		else
-			parameters["value"] = event.GetParameter<float>("value", 0.0F);
+		Json steps = quickControlStep(current,
+			control.GetTagName() == "select" ? Json(event.GetParameter<Rml::String>("value", ""))
+											 : Json(event.GetParameter<float>("value", 0.0F)));
+		if (steps.empty())
+			return;
 		// A drag, wheel turns or a held arrow key on the value: one undo step.
 		const int gesture = event.GetParameter<int>("gesture", 0);
-		const Json step = {{"command", "quickControl.set"}, {"parameters", parameters}};
 		sendFieldStep(gesture, stepKey(m_stepOwner, m_channel.at("id"), name), event.GetParameter<float>("value", 0.0F),
-			"Change Quick Control", Json::array({step}));
+			"Change Quick Control", std::move(steps));
 	}
 
 	std::vector<Inspector::QuickLane> Inspector::quickLanes() const
@@ -2760,8 +2796,7 @@ namespace gnubase::ui
 		// A send plays to the track's own output or to another instrument track (p. 1106).
 		Options outputs = {{"0", "Track Output"}};
 		for (const Json& track : m_project->at("tracks"))
-			if ((track.at("type") == "instrument" || track.at("type") == "rackInstrument") &&
-				track.at("channel") != m_channel.at("id"))
+			if (takesNotes(*m_project, track) && track.at("channel") != m_channel.at("id"))
 				outputs.emplace_back(
 					std::to_string(track.at("channel").get<uint64_t>()), track.at("name").get<std::string>());
 		const Json& slots = rack.at("slots");

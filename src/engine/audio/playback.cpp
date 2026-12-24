@@ -8,11 +8,13 @@
 #include <algorithm>
 #include <cmath>
 #include <cstddef>
+#include <cstdlib>
 #include <limits>
 #include <map>
 #include <optional>
 #include <set>
 #include <stdexcept>
+#include <string_view>
 #include <thread>
 #include <tuple>
 #include <utility>
@@ -21,6 +23,10 @@ namespace gnubase::engine
 {
 	namespace
 	{
+		// How far a stretched event's stream reads on past its end, in its file's frames: for the few up to the next
+		// piece of its split (joinPieces), and the audio that converting the sample rate needs after them.
+		constexpr time::Samples g_warpTail = 256;
+
 		// The entry playing at position, or null.
 		const PlaylistEntry* entryAt(const PlaylistLayer& layer, time::Samples position)
 		{
@@ -72,6 +78,90 @@ namespace gnubase::engine
 			// behind it but plays nothing, so front() leaves a silent gap where it is in front.
 			bool muted = false;
 		};
+
+		// Where an event ends in the project's samples, by its length, whatever its audio part cuts off it.
+		time::Samples uncutEnd(const Placed& placed)
+		{
+			return placed.event->start + scaled(placed.event->length + placed.event->cutEnd, placed.ratio);
+		}
+
+		// Whether an event plays a media file of its own, through a stretcher of its own (RenderMedia::warp).
+		bool stretched(const Placed& placed)
+		{
+			return !placed.media->warp.empty();
+		}
+
+		// The clip frames an event starts at and ends before, whatever its audio part cuts off its end.
+		std::pair<time::Samples, time::Samples> clipFrames(const Placed& placed)
+		{
+			if (stretched(placed))
+				return {
+					std::llround(placed.media->warp.front().source), std::llround(placed.media->warp.back().source)};
+			const RenderAudioEvent& event = *placed.event;
+			return {event.offset, event.offset + event.length + event.cutEnd};
+		}
+
+		// The pieces of a split play as the event they were cut from (#2965). They continue each other in the clip, but
+		// a split is at a whole project sample and at a whole clip frame: of a clip at a lower sample rate than the
+		// project's, the piece before the split ends up to a clip frame before or after the one that goes on, and at
+		// any other rate the clip's frame at the split rounds to a sample off. So each piece ends where the next one
+		// starts, and goes on from the frame the one before it stops at, up to where the whole event ended. A piece
+		// that is stretched or transposed plays through a stretcher of its own, from its own start: there only the gap
+		// closes, as the piece before plays on up to the next one (g_warpTail). events are sorted by start.
+		void joinPieces(std::vector<Placed>& events)
+		{
+			// The events so far by their file and the clip frame they end before, and the first piece of each one's
+			// event, which the others are measured from, so that the rounding doesn't add up.
+			std::multimap<std::pair<std::string_view, time::Samples>, size_t> ends;
+			std::vector<size_t> whole(events.size());
+			for (size_t i = 0; i < events.size(); ++i)
+			{
+				Placed& piece = events[i];
+				const RenderAudioEvent& event = *piece.event;
+				const std::string_view path = piece.media->path;
+				const auto [first, last] = clipFrames(piece);
+				whole[i] = i;
+				// Of several events that end there, such as takes of one file on top of each other, the one at the
+				// piece's place in the stack, and one that plays the file as the piece does.
+				const auto likeness = [&piece](const Placed& before)
+				{ return std::pair(before.event->front == piece.event->front, stretched(before) == stretched(piece)); };
+				std::optional<size_t> found;
+				const auto [from, to] = ends.equal_range({path, first});
+				for (auto each = from; each != to && event.cutStart == 0; ++each)
+				{
+					const Placed& before = events[each->second];
+					// What a stretched piece plays is rounded to whole frames of its own, so it can end a sample
+					// off at any sample rate.
+					double room = 0.0;
+					if (stretched(before) || stretched(piece))
+						room = std::max(1.0, piece.ratio);
+					else if (piece.ratio > 1.0)
+						room = piece.ratio;
+					const auto meets = [&piece, room](time::Samples end)
+					{ return static_cast<double>(std::abs(piece.start - end)) <= room; };
+					// By its own length, and where an audio part split with it cuts it.
+					const time::Samples end = uncutEnd(before);
+					if (before.event->start < piece.start && meets(end) &&
+						meets(std::min(end, before.event->partEnd)) &&
+						(!found || likeness(events[*found]) < likeness(before)))
+						found = each->second;
+				}
+				if (found)
+				{
+					Placed& before = events[*found];
+					before.end = piece.start;
+					if (!stretched(before) && !stretched(piece))
+					{
+						whole[i] = whole[*found];
+						const Placed& start = events[whole[i]];
+						piece.frame = start.frame + (piece.start - start.start);
+						piece.end = std::max(piece.start + 1,
+							std::min(start.start + scaled(last - start.event->offset, piece.ratio), event.partEnd));
+					}
+				}
+				ends.insert({{path, last}, i});
+			}
+		}
 
 		// Where two events play together: out fades out and in fades in. Fades that only apply where an event plays
 		// behind the other one come with the transition; the others are the events' own.
@@ -556,11 +646,12 @@ namespace gnubase::engine
 			placed.media = &snapshot.media[static_cast<size_t>(event.media)];
 			placed.ratio = snapshot.sampleRate / placed.media->sampleRate;
 			placed.start = event.start;
-			placed.end = event.start + scaled(event.length, placed.ratio);
+			placed.end = std::min(uncutEnd(placed), event.partEnd);
 			placed.frame = scaled(event.offset, placed.ratio);
 			if (placed.end > placed.start)
 				events.push_back(placed);
 		}
+		joinPieces(events);
 		std::sort(events.begin(), events.end(),
 			[](const Placed& a, const Placed& b)
 			{
@@ -789,7 +880,7 @@ namespace gnubase::engine
 			reader = AudioFileReader::open(path->second);
 			if (const auto warp = m_warps.find(media); warp != m_warps.end())
 				reader = std::make_unique<dsp::WarpReader>(
-					std::move(reader), warp->second.map, warp->second.preset, warp->second.pitch);
+					std::move(reader), warp->second.map, warp->second.preset, warp->second.pitch, g_warpTail);
 		}
 		catch (const AudioFileError&)
 		{
@@ -934,6 +1025,9 @@ namespace gnubase::engine
 								return false;
 							if (cue.starting && !reading[i])
 								return (states[i].started ? states[i].next : states[i].cueFrame) == frame;
+							// One read before and left, as a short cycle leaves one at each jump, waits nowhere.
+							if (states[i].started && !reading[i])
+								return false;
 							const time::Samples next = reading[i] ? states[i].next : states[i].cueFrame;
 							return std::abs(next - frame) <= 2 * slack;
 						});
@@ -942,7 +1036,7 @@ namespace gnubase::engine
 						claimed[*near] = true;
 						taken[*near] = true;
 						for (const size_t i : mine)
-							if (!taken[i] && m_voices[i]->media == at->media &&
+							if (!taken[i] && !states[i].started && m_voices[i]->media == at->media &&
 								std::abs(states[i].cueFrame - frame) <= 2 * slack)
 								taken[i] = true; // keep the voice waiting there
 						continue;

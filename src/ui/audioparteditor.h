@@ -58,8 +58,10 @@ namespace gnubase::ui
 	public:
 		// runCommand runs a UI command of the toolbar's Quantize section (edit.quantize, window.quantizePanel) with the
 		// editor's zone as the command's, so that Apply Quantize takes the editor's selected events (p. 697).
+		// openSample opens an event that is double-clicked in the sample editor, instead of the editor itself.
 		AudioPartEditor(EngineBinding& binding, const StringTable& strings, Rml::Element& root, std::string view,
-			std::function<void(const std::string&, Rml::Element*)> runCommand = {});
+			std::function<void(const std::string&, Rml::Element*)> runCommand = {},
+			std::function<void(uint64_t)> openSample = {});
 		~AudioPartEditor() override;
 		AudioPartEditor(const AudioPartEditor&) = delete;
 		AudioPartEditor& operator=(const AudioPartEditor&) = delete;
@@ -76,6 +78,8 @@ namespace gnubase::ui
 		void setTool(AudioPartTool tool);
 		// The editor's focus zone: the key commands bound to it act on this editor.
 		Rml::Element* zone() const { return m_root.get(); }
+		// The selected events, by id.
+		const std::vector<uint64_t>& selection() const { return m_selection; }
 		// The Nudge category's key command (edit.nudgeLeft, ...) as the toolbar button's action, or none.
 		static std::optional<std::string> nudgeAction(const std::string& command);
 		bool canNudge() const; // an editable event is selected
@@ -121,6 +125,7 @@ namespace gnubase::ui
 			double end = 0.0;
 			uint64_t track = 0;
 			bool editable = false;
+			bool locked = false;
 		};
 
 		// What a press in the part display started.
@@ -136,6 +141,8 @@ namespace gnubase::ui
 			MuteRectangle,
 			ZoomRectangle, // the Zoom tool: a click zooms by 2 at the release, a rectangle to its time
 			Zoom,          // a drag in the ruler
+			PartStart,     // a part border in the ruler
+			PartEnd,
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -199,6 +206,9 @@ namespace gnubase::ui
 		// Solo Editor and its mode (p. 693): editor.set soloEditor and soloEditorMode.
 		void makeSoloMenu();
 		void renderPartBorders();
+		void setRange(); // the zoom's base range, from the shown parts'
+		bool draggingBorder() const;
+		double partEdgeAt(Rml::Vector2f mouse) const;
 		void renderSolo();
 		void renderNudge();
 		void renderSnap();
@@ -276,9 +286,14 @@ namespace gnubase::ui
 		std::vector<Subscription> m_gridSubscriptions;
 		std::optional<Subscription> m_transportSubscription;
 		std::optional<Subscription> m_auditionSubscription;
-		bool m_partBorders = false;   // Show Part Borders
-		bool m_auditioning = false;   // the Audition button's audition goes on
-		uint64_t m_auditionTrack = 0; // the track it auditions
+		bool m_partBorders = false;                       // Show Part Borders
+		bool m_auditioning = false;                       // the Audition button's audition goes on
+		bool m_auditionLoop = false;                      // Audition Loop (p. 694): the next auditions loop
+		uint64_t m_draggedPart = 0;                       // the part whose border is dragged
+		double m_partEdge = 0.0;                          // where the border was at the press, in seconds
+		std::pair<double, double> m_partsRange{0.0, 1.0}; // what the shown parts and their events cover, in seconds
+		double m_minView = 0.0;                           // the least stretch to show, in seconds
+		uint64_t m_auditionTrack = 0;                     // the track it auditions
 
 		Gesture m_gesture = Gesture::None;
 		// The press's clip frame, which a resize or a split of the event during the drag keeps; the clip's warp maps it
@@ -327,6 +342,7 @@ namespace gnubase::ui
 		std::unique_ptr<Toolbox> m_toolbox;
 		std::unique_ptr<QuantizePanel> m_quantizePanel; // the toolbar's Quantize section
 		std::function<void(const std::string&, Rml::Element*)> m_runCommand;
+		std::function<void(uint64_t)> m_openSample;
 	};
 
 	const char* audioPartToolName(AudioPartTool tool);

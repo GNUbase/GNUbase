@@ -630,25 +630,27 @@ namespace gnubase::ui
 			R"("><menuitem id="key-note-tools-submenu)" + m_menuSuffix +
 			R"("><span data-i18n="menu.eventDisplay.tools">Tools</span><menu>)" + noteTools +
 			R"(</menu></menuitem><menuseparator/>)"
-			R"(<menuitem note-action="cut" data-i18n="menu.edit.cut">Cut</menuitem>)"
-			R"(<menuitem note-action="copy" data-i18n="menu.edit.copy">Copy</menuitem>)"
-			R"(<menuitem note-action="paste" data-i18n="menu.edit.paste">Paste</menuitem>)"
-			R"(<menuitem note-action="delete" data-i18n="menu.edit.delete">Delete</menuitem>)"
+			R"(<menuitem note-action="cut" key-command="keyEditor.cut" data-i18n="menu.edit.cut">Cut</menuitem>)"
+			R"(<menuitem note-action="copy" key-command="keyEditor.copy" data-i18n="menu.edit.copy">Copy</menuitem>)"
+			R"(<menuitem note-action="paste" key-command="keyEditor.paste" data-i18n="menu.edit.paste">Paste</menuitem>)"
+			R"(<menuitem note-action="delete" key-command="keyEditor.delete" data-i18n="menu.edit.delete">Delete</menuitem>)"
 			R"(<menuseparator/>)"
-			R"(<menuitem note-action="mute" data-i18n="menu.edit.mute">Mute</menuitem>)"
-			R"(<menuitem note-action="unmute" data-i18n="menu.edit.unmute">Unmute</menuitem>)"
+			R"(<menuitem note-action="mute" key-command="edit.mute" data-i18n="menu.edit.mute">Mute</menuitem>)"
+			R"(<menuitem note-action="unmute" key-command="edit.unmute" data-i18n="menu.edit.unmute">Unmute</menuitem>)"
 			R"(<menuseparator/>)"
-			R"(<menuitem note-action="quantize" data-i18n="menu.edit.quantize">Quantize</menuitem>)"
+			R"(<menuitem note-action="quantize" key-command="edit.quantize" data-i18n="menu.edit.quantize">)"
+			R"(Quantize</menuitem>)"
 			R"(<menuitem id="key-note-transpose-submenu)" +
 			m_menuSuffix +
 			R"("><span data-i18n="keyEditorMenu.transpose">Transpose</span><menu>)"
-			R"(<menuitem note-action="transpose" semitones="1" data-i18n="keyEditorMenu.moveUp">Move Up</menuitem>)"
-			R"(<menuitem note-action="transpose" semitones="-1" data-i18n="keyEditorMenu.moveDown">)"
-			R"(Move Down</menuitem>)"
-			R"(<menuitem note-action="transpose" semitones="12" data-i18n="keyEditorMenu.moveUpMore">)"
-			R"(Move Up More</menuitem>)"
-			R"(<menuitem note-action="transpose" semitones="-12" data-i18n="keyEditorMenu.moveDownMore">)"
-			R"(Move Down More</menuitem></menu></menuitem>)" +
+			R"(<menuitem note-action="transpose" semitones="1" key-command="keyEditor.transposeUp" )"
+			R"(data-i18n="keyEditorMenu.moveUp">Move Up</menuitem>)"
+			R"(<menuitem note-action="transpose" semitones="-1" key-command="keyEditor.transposeDown" )"
+			R"(data-i18n="keyEditorMenu.moveDown">Move Down</menuitem>)"
+			R"(<menuitem note-action="transpose" semitones="12" key-command="keyEditor.transposeOctaveUp" )"
+			R"(data-i18n="keyEditorMenu.moveUpMore">Move Up More</menuitem>)"
+			R"(<menuitem note-action="transpose" semitones="-12" key-command="keyEditor.transposeOctaveDown" )"
+			R"(data-i18n="keyEditorMenu.moveDownMore">Move Down More</menuitem></menu></menuitem>)" +
 			(drum ? std::string()
 				  : R"(<menuitem id="key-note-expression-submenu)" + m_menuSuffix +
 						R"("><span data-i18n="menu.midi.noteExpression">Note Expression</span><menu>)"
@@ -853,6 +855,7 @@ namespace gnubase::ui
 			[this](const engine::Event& event)
 			{
 				m_clipboardNotes = event.data.value("notes", int64_t{0});
+				m_clipboardControllers = event.data.value("controllers", int64_t{0});
 				updateNoteMenu();
 			}));
 		m_subscriptions.push_back(
@@ -870,6 +873,7 @@ namespace gnubase::ui
 				if (alive.expired() || !result.ok())
 					return;
 				m_clipboardNotes = result.value.at("notes").get<int64_t>();
+				m_clipboardControllers = result.value.at("controllers").get<int64_t>();
 				updateNoteMenu();
 			});
 	}
@@ -2637,9 +2641,17 @@ namespace gnubase::ui
 		return true;
 	}
 
-	void KeyEditor::removeSelected()
+	bool KeyEditor::canRemove(const Rml::Element* zone) const
 	{
-		removeNotes(selectedNotes());
+		return onLane(zone) ? m_lanes->canRemove() : hasSelection();
+	}
+
+	void KeyEditor::removeSelected(const Rml::Element* zone)
+	{
+		if (onLane(zone))
+			m_lanes->removeSelected();
+		else
+			removeNotes(selectedNotes());
 	}
 
 	void KeyEditor::removeNotes(const std::vector<const Note*>& notes)
@@ -2653,14 +2665,87 @@ namespace gnubase::ui
 		edit("Remove notes", std::move(commands));
 	}
 
-	// Copy (Mod+C in the note display, p. 1180): the selected notes of every part go on the lane clipboard in one
-	// note.copy, so that the lane context menu's Paste makes modulation of all of them.
-	void KeyEditor::copySelected()
+	bool KeyEditor::hasZone(const Rml::Element* zone) const
 	{
+		return zone != nullptr && (zone == m_root.get() || (m_lanes && zone == m_lanes->zone()));
+	}
+
+	bool KeyEditor::onLane(const Rml::Element* zone) const
+	{
+		return m_lanes && zone != nullptr && zone == m_lanes->zone() && m_lanes->laneFocused();
+	}
+
+	bool KeyEditor::onControllerLane(const Rml::Element* zone) const
+	{
+		return onLane(zone) && m_lanes->controllerLaneFocused();
+	}
+
+	bool KeyEditor::canCopy(const Rml::Element* zone) const
+	{
+		return onControllerLane(zone) ? m_lanes->hasSelection() : hasSelection();
+	}
+
+	bool KeyEditor::canPaste(const Rml::Element* zone) const
+	{
+		return onControllerLane(zone) ? m_clipboardNotes + m_clipboardControllers > 0 && m_lanes->canPaste()
+									  : canPasteNotes();
+	}
+
+	// Copy (Mod+C, pp. 1180, 1189): the selected notes of every part go on the lane clipboard in one note.copy, so that
+	// Paste on a lane makes modulation of all of them; on a controller lane its selected events.
+	void KeyEditor::copySelected(const Rml::Element* zone)
+	{
+		if (onControllerLane(zone))
+		{
+			m_lanes->copySelected();
+			return;
+		}
 		const std::vector<const Note*> notes = selectedNotes();
 		if (notes.empty())
 			return;
 		m_binding.send("note.copy", {{"copies", copyList(notes)}});
+	}
+
+	// Cut (Mod+X, pp. 1133, 1160, 1189): one note.cut undo step "Cut" for the selected notes of every part, or on a
+	// controller lane one controller.cut.
+	void KeyEditor::cutSelected(const Rml::Element* zone)
+	{
+		if (onControllerLane(zone))
+			m_lanes->cutSelected();
+		else
+			cutNotes(selectedNotes());
+	}
+
+	void KeyEditor::cutNotes(const std::vector<const Note*>& notes)
+	{
+		if (notes.empty())
+			return;
+		edit("Cut", Json::array({{{"command", "note.cut"}, {"parameters", {{"copies", copyList(notes)}}}}}));
+	}
+
+	void KeyEditor::paste(const Rml::Element* zone)
+	{
+		if (!canPaste(zone))
+			return;
+		if (onControllerLane(zone))
+			m_lanes->paste();
+		else
+			pasteNotes();
+	}
+
+	// Paste in the note display (pp. 1133, 1189): the notes on the lane clipboard land at the project cursor, in the
+	// editable part there, one undo step "Paste".
+	void KeyEditor::pasteNotes()
+	{
+		if (m_clipboardNotes <= 0)
+			return;
+		const int64_t at = m_lanes->cursorTicks();
+		const Part* part = partAt(at);
+		if (part == nullptr)
+			return;
+		edit("Paste",
+			Json::array(
+				{{{"command", "note.paste"}, {"parameters", {{"part", part->id}, {"position", at - part->start}}}}}));
 	}
 
 	Json KeyEditor::copyList(const std::vector<const Note*>& notes)
@@ -2809,21 +2894,16 @@ namespace gnubase::ui
 		updateNoteMenu();
 	}
 
-	bool KeyEditor::canPasteNotes() const
-	{
-		return m_clipboardNotes > 0 && pastePart() != nullptr;
-	}
-
 	void KeyEditor::updatePasteItem()
 	{
 		// The project cursor moves with every playback frame: touch the menu only when Paste can run or not.
-		const bool canPaste = canPasteNotes();
-		if (canPaste == m_pasteEnabled || m_noteMenu == nullptr)
+		const bool canPasteNow = canPasteNotes();
+		if (canPasteNow == m_pasteEnabled || m_noteMenu == nullptr)
 			return;
-		m_pasteEnabled = canPaste;
+		m_pasteEnabled = canPasteNow;
 		if (Rml::Element* item = m_noteMenu->QuerySelector("menuitem[note-action=paste]"))
 		{
-			if (canPaste)
+			if (canPasteNow)
 				item->RemoveAttribute("disabled");
 			else
 				item->SetAttribute("disabled", "");
@@ -2846,8 +2926,8 @@ namespace gnubase::ui
 			else
 				anyUnmuted = true;
 		}
-		const bool canPaste = canPasteNotes();
-		m_pasteEnabled = canPaste;
+		const bool canPasteNow = canPasteNotes();
+		m_pasteEnabled = canPasteNow;
 		Rml::ElementList items;
 		menu->QuerySelectorAll(items, "menuitem[note-action]");
 		for (Rml::Element* item : items)
@@ -2861,7 +2941,7 @@ namespace gnubase::ui
 			}
 			else if (action == "paste")
 			{
-				enabled = canPaste;
+				enabled = canPasteNow;
 			}
 			else if (action == "mute")
 			{
@@ -2919,20 +2999,14 @@ namespace gnubase::ui
 		const std::vector<const Note*> notes = noteMenuNotes();
 		if (action == "paste")
 		{
-			const int64_t at = m_lanes->cursorTicks();
-			const Part* part = partAt(at);
-			if (part == nullptr)
-				return;
-			edit("Paste",
-				Json::array({{{"command", "note.paste"},
-					{"parameters", {{"part", part->id}, {"position", at - part->start}}}}}));
+			pasteNotes();
 			return;
 		}
 		if (notes.empty())
 			return;
 		if (action == "cut")
 		{
-			edit("Cut", Json::array({{{"command", "note.cut"}, {"parameters", {{"copies", copyList(notes)}}}}}));
+			cutNotes(notes);
 		}
 		else if (action == "copy")
 		{

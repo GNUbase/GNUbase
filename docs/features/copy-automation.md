@@ -10,28 +10,31 @@ cuts and pastes it shares; the track list's commands are in `src/ui/tracklist.cp
 ## In the engine
 
 - **`automation.copy`** `{start, end, tracks | lanes}` copies the automation between start and end (project samples,
-  default the locators) of every track, of the tracks or of the lanes, as `range.copy` copies a range's automation:
-  each lane with points, with the curve's values at the range's edges and its gaps. It has a clipboard of its own,
-  apart from the range clipboard, keeps it outside the project and its undo history, and returns how many lanes it
-  copied; so does its event `automation.copied` `{lanes}`. With tracks it keeps every one of them in their order, also
-  those without automation, for the paste onto tracks. A new or loaded project clears this clipboard
-  (`project.reset`).
+  default the locators) of every track and every input and output bus, of the tracks (or busses, by id) or of the lanes,
+  as `range.copy` copies a range's automation: each lane with points, with the curve's values at the range's edges and
+  its gaps, as it plays with a trim curve it keeps apart. It has a clipboard of its own, apart from the range clipboard,
+  keeps it outside the project and its undo history, and returns how many lanes it copied; so does its event
+  `automation.copied` `{lanes}`. With tracks it keeps every one of them in their order, also those without automation,
+  for the paste onto tracks. A new or loaded project clears this clipboard (`project.reset`).
 - **`automation.paste`** `{start, end, tracks | lanes and targets}` pastes it between start and end, one undo step
   (Paste Automation), and returns the lanes it pasted into:
   - without tracks and lanes each lane goes onto its own track (Paste Automation of All Tracks), in the new range;
   - onto tracks, the copied tracks go onto them from the top, the first onto the first; a single copied track goes
     onto each of them; a copied track without automation leaves its target as it is;
-  - onto lanes, each gets the copied lane of its parameter, if there is one; and so does each of the targets,
-    parameters of tracks as `{track, target}` (the target as `automationLane.add` takes it), whose lane is added only
-    then (#2018). A paste that pastes nothing changes nothing and leaves no undo step.
+  - onto lanes, each gets the copied lane of its parameter, if there is one; and so does each of the targets, parameters
+    of tracks or busses as `{track, target}` or `{bus, target}` (the target as `automationLane.add` takes it), whose
+    lane is added only then (#2018). A paste that pastes nothing changes nothing and leaves no undo step.
 - **Other parameters.** A track takes the copied parameters it has and leaves out the others: volume, pan and mute on
   tracks with audio channels, a VCA fader's volume on VCA tracks, MIDI controllers, pitch bend and channel pressure
   on MIDI and instrument tracks, an instrument's parameters on a track with the same instrument, and a plugin's
-  parameters only when the slot at the same place holds the same plugin (p. 878). The track's lane for the parameter
+  parameters only when the slot at the same place holds the same plugin (p. 878). A bus takes the channel strip's
+  parameters (#2761). The track's lane for the parameter
   gets the automation, and is added if it has none.
 - **Lengths** (p. 879). The paste replaces the automation in the range, and the curve outside goes on as before, as
   `range.paste` does. A range shorter than the copy cuts it at the curve's value there; in a longer one the copy's
   last value holds up to the range's end.
+- **Trim curves** (#2485). A lane the paste lands in gets its trim curve frozen first, with Trim on or off, so that it
+  plays what was copied, as with `range.paste` ([automation.md](automation.md)).
 
 ## In the track list
 

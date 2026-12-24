@@ -221,6 +221,7 @@ namespace gnubase::engine
 				const plugins::ParameterNumber value = m_audio->slotParameterTextToValue(slot, parameter, text);
 				return ProjectModel::SlotParameterText::TextValue{value.value, value.unanswered};
 			}});
+		m_project->setSlotOutputs([this](ObjectId slot) { return m_audio->slotOutputs(slot); });
 		m_project->setSlotRemoteControls([this](ObjectId slot) { return m_audio->slotRemoteControls(slot); });
 		m_project->setSlotPresets({[this](const std::string& plugin)
 			{
@@ -232,7 +233,9 @@ namespace gnubase::engine
 			[this](ObjectId slot, plugin::StateContext context) { return m_audio->saveSlotState(slot, context); },
 			[this](ObjectId slot) { return m_audio->slotGeneration(slot); },
 			[this](ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state)
-			{ m_audio->adoptSlotState(slot, std::move(state)); }});
+			{ m_audio->adoptSlotState(slot, std::move(state)); },
+			[this](const std::optional<std::vector<ObjectId>>& slots) { return m_audio->saveSlotStates(slots); }});
+		m_audio->setPluginStateChanged([this] { m_project->pluginStateChanged(); });
 		m_project->setSlotEditors({[this](ObjectId slot, bool floating, double scale)
 			{ return m_audio->openSlotEditor(slot, floating, scale); }, [this](ObjectId slot)
 			{ return m_audio->closeSlotEditor(slot); }, [this](ObjectId slot, uint32_t width, uint32_t height)
@@ -241,7 +244,7 @@ namespace gnubase::engine
 		// The project's previews (reference manual pp. 132-133): rendered offline through the audio engine, and played
 		// from the hub without opening the project.
 		m_project->setPreviewRenderer([this](double seconds, std::optional<time::Samples> start)
-			{ return m_audio->renderPreview(seconds, start); });
+			{ return m_audio->renderPreview(seconds, start, toJson(m_project->project())); });
 		m_project->setPreviewPlayback(
 			{[this](std::vector<float> samples, int channels, double sampleRate, std::string file)
 				{ m_audio->playPreview(std::move(samples), channels, sampleRate, std::move(file)); },
@@ -258,7 +261,11 @@ namespace gnubase::engine
 		// A stopped or jumping playback punches running automation write passes out (reference manual p. 885).
 		m_audio->setTransportHook(
 			[this](CommandContext& context, const std::string& command, const Json& before, const Json& status)
-			{ m_project->transportCommandRan(context, command, before, status); });
+			{
+				m_project->transportCommandRan(context, command, before, status);
+				m_project->announceAutomationValues(context); // what plays at the cursor now (#2874)
+			});
+		m_audio->setPlaysAutomation([this] { return m_project->playsAutomation(); });
 		// Play Selection Solo solos the selection's tracks for playback and restores the solo state afterwards.
 		m_audio->setSelectionSolo([this](CommandContext& context, const std::vector<ObjectId>& tracks)
 			{ m_project->beginSelectionSolo(tracks, context); },
@@ -313,7 +320,7 @@ namespace gnubase::engine
 					MidiRecordTrack midi{id, track.channel, false, {}};
 					// While the track writes automation too, controllers whose record destination on conflict is an
 					// automation track go there instead of the part (reference manual p. 1184).
-					if (track.writeAutomation)
+					if (track.writeAutomation && project.automationSettings.suspendWrite.count("others") == 0)
 						for (size_t controller = 0; controller < 128; ++controller)
 							if (project.ccAutomation.recordDestination(static_cast<uint8_t>(controller)) ==
 								CcRecordDestination::AutomationTrack)
@@ -386,6 +393,7 @@ namespace gnubase::engine
 			[this](const std::string& name, const Json& data) { broadcast(name, data); });
 		m_peaks->registerCommands(*this);
 		m_audio->setPeakCache(m_peaks.get());
+		m_pluginManager->onFound([this] { m_audio->pluginsFound(); });
 		applySettings();
 		if (!deactivated && !m_settings->file().empty())
 			m_pluginManager->startStartupScan();
@@ -445,6 +453,7 @@ namespace gnubase::engine
 		chase.programs = m_settings->get(settings::g_midiChasePrograms);
 		chase.pitchBend = m_settings->get(settings::g_midiChasePitchBend);
 		chase.beyondParts = m_settings->get(settings::g_midiChaseBeyondParts);
+		chase.neverReset = m_settings->get(settings::g_midiNeverResetChasedControllers);
 		m_audio->setChase(chase);
 		m_audio->setMidiResetOnStop(m_settings->get(settings::g_midiResetOnStop));
 		m_audio->setStopAfterPunchOut(m_settings->get(settings::g_audioStopAfterPunchOut));
@@ -593,6 +602,11 @@ namespace gnubase::engine
 	void Engine::setJobProgressHook(std::function<void(uint64_t job, const std::string& kind)> hook)
 	{
 		m_jobs->setProgressHook(std::move(hook));
+	}
+
+	void Engine::renderAcrossNextGraph(uint64_t frames)
+	{
+		m_audio->renderAcrossNextGraph(frames);
 	}
 
 	void Engine::setCueStartHook(std::function<void()> hook)

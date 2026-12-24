@@ -9,6 +9,7 @@
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
 #include "ui/gpurenderer.h"
+#include "ui/helppanel.h"
 #include "ui/infoline.h"
 #include "ui/inplaceeditor.h"
 #include "ui/inspector.h"
@@ -264,6 +265,8 @@ namespace gnubase::app
 		{
 			m_openExternally = std::move(open);
 		}
+		// What opens a link of the help panel in the browser (docs/features/context-help.md): tests catch it.
+		void openUrlWith(std::function<void(const std::string& url)> open) { m_openUrl = std::move(open); }
 		// What shows a file in its folder with the OS for the start screen's Show in File Explorer: tests catch it.
 		void revealWith(std::function<void(const std::filesystem::path& file)> reveal)
 		{
@@ -355,9 +358,13 @@ namespace gnubase::app
 		void addEditors();
 		// Shows or closes the editor window or the lower zone's editor as the engine's view says.
 		void followEditor(const engine::Json& view);
-		// Opens parts in the editor (window or lower); the lower zone's brings its Editor tab forward and takes the
-		// keyboard focus (p. 100).
-		void openEditor(const std::string& editor, const std::vector<uint64_t>& parts);
+		// Opens parts in the editor (window or lower) for the user, with that content if one is given: the lower
+		// zone's brings its Editor tab forward and takes the keyboard focus (p. 100), and an editor window that is
+		// open already comes to the front (#2962).
+		void openEditor(
+			const std::string& editor, const std::vector<uint64_t>& parts, const std::string& content = std::string());
+		// Opens an audio event in the sample editor for the user, whose window comes to the front if it is open.
+		void openSampleEditor(uint64_t event);
 		// Where a double click on a part and Open/Close Editor open it: window or lower, by the preference
 		// editing.doubleClickOpensEditorIn (p. 1603).
 		std::string doubleClickEditor();
@@ -372,6 +379,10 @@ namespace gnubase::app
 		// What of a kind in project.get (midiParts, audioParts, audioEvents) is selected in the project window's event
 		// display.
 		std::vector<uint64_t> selected(const char* kind) const;
+		// The ids of the MIDI and instrument tracks selected in the track list, in track order.
+		engine::Json selectedNoteTracks() const;
+		// The parts of what quantizeTarget gives, whose notes, or selected notes, the MIDI menu's functions change.
+		std::vector<uint64_t> midiTargetParts(ui::Window& window, Rml::Element* zone) const;
 		// The parts an editor opens: the selected MIDI parts, or else the selected audio parts.
 		std::vector<uint64_t> selectedParts() const;
 		// Shows or closes the sample editor window as the engine's sampleEditor view says.
@@ -425,7 +436,8 @@ namespace gnubase::app
 		// one: the key commands keyEditor.* and edit.mute/edit.unmute act on it (appmidifunctions.cpp, #679, #2342).
 		ui::KeyEditor* keyEditorOf(Rml::Element* zone);
 		ui::AudioPartEditor* audioPartEditorOf(Rml::Element* zone);
-		// The MIDI editor the window and focus zone are in, for Activate Next Part and Activate Previous Part, or null.
+		// The MIDI editor the window and focus zone are in, for Activate Next Part, Activate Previous Part and Edit >
+		// Delete, or null.
 		ui::MidiEditor* midiEditorOf(ui::Window& window, Rml::Element* zone);
 		// File > Import > Tracks, File > Export > Selected Tracks and the track preset commands (#164).
 		void addTrackFileCommands();
@@ -470,6 +482,22 @@ namespace gnubase::app
 		void addAudioFunctions();
 		bool runAudioFunction(const std::string& command, ui::Window& window, Rml::Element* zone);
 		bool poolAudioTarget(ui::Window& window, Rml::Element* zone);
+		// Audio > Processes (#2867, docs/features/offline-processing.md, appaudioprocesses.cpp): what they work on, the
+		// sample editor's event with its range, the pool's selected clips, or the selected audio events of the focused
+		// audio part editor or else of the project window.
+		struct ProcessTarget
+		{
+			std::vector<uint64_t> events;
+			std::vector<uint64_t> clips;
+			std::pair<int64_t, int64_t> range; // clip frames, empty without one
+		};
+		ProcessTarget processTarget(ui::Window& window, Rml::Element* zone);
+		// The target's clips in the event display's project, each once.
+		std::vector<const engine::Json*> processClips(const ProcessTarget& target) const;
+		// Whether a process of clip.addProcess, or remove, applies to the target: Stereo Flip to stereo clips only,
+		// remove when one of them is processed.
+		bool canProcess(const std::string& process, const ProcessTarget& target) const;
+		void addAudioProcesses();
 		// Runs a project command (g_projectCommands) where it was pressed: an audio function, the sample editor's
 		// process commands, Delete on selected markers, time signature or arranger events, Mute and Unmute on the
 		// focused key editor's selected notes (#2342), the event display's actions otherwise.
@@ -478,10 +506,18 @@ namespace gnubase::app
 		// Unmute for its notes (#2342), the event display's otherwise (EventDisplay::canRun).
 		bool projectCommandEnabled(const std::string& id, ui::Window& window, Rml::Element* zone);
 		void addSamplerKeys();
+		// Whether what the mouse drags in the window can be dropped on another window, by one of the drops below.
+		bool dragsToOtherWindow(const ui::Window& window);
 		void dropSampleRegion(const engine::Json& region, float x, float y);
 		// Pool clips dragged from the pool panel and dropped outside its window (#2721): x and y are in the pool
 		// window's pixels, or the project window's while the pool is docked; shift replaces the event's clip.
 		void dropPoolClips(const std::vector<uint64_t>& clips, float x, float y, bool shift);
+		// Media > Select in Project, Empty Trash and Remove Unused Media, and Audio > Find Selected in Pool (#2888,
+		// #2890, reference manual pp. 747-748).
+		void addPoolCommands();
+		// The clips of the focused audio part editor's selected events, or else of the project window's selected audio
+		// events and those inside its selected audio parts, each once.
+		std::vector<uint64_t> clipsOfSelection(Rml::Element* zone);
 		// An audio event dragged from the event display and dropped on the sampler panel in a window of its own
 		// (EventDisplay::onDropEventElsewhere, p. 710): x and y are in the project window's pixels.
 		void dropAudioEventElsewhere(uint64_t event, float x, float y);
@@ -519,7 +555,7 @@ namespace gnubase::app
 		void showKeyCommandsError(
 			ui::WindowId window, const std::string& title, const std::string& titleId, const std::string& error);
 		// openDialog for a dialog whose Lua keeps its state in a global table, so that there is only one: while open
-		// is open, brings it to the front instead, as it is, and the attributes go unused.
+		// is open, brings it and the window it is in to the front instead, as it is, and the attributes go unused.
 		Rml::ElementDocument& openOnce(ui::Window& window, const char* name, Rml::ObserverPtr<Rml::Element>& open,
 			const std::vector<std::pair<std::string, std::string>>& attributes = {});
 
@@ -541,7 +577,8 @@ namespace gnubase::app
 		// the MIDI editors, the event display, the marker lines and the markers window, which go before it.
 		ui::ProjectReads m_projectReads{m_binding};
 		ui::KeyCommands m_keys;
-		ui::MeterReader m_meters; // before the docking system, whose panels show meters, and the mixers
+		ui::ContextHelp m_contextHelp; // follows the mouse in every window for the help panel (#1869)
+		ui::MeterReader m_meters;      // before the docking system, whose panels show meters, and the mixers
 		ui::Window& m_main;
 		ui::Docking m_docking;
 		engine::Engine& m_engine;
@@ -646,11 +683,13 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_autoFades;           // the open auto fades dialog's document
 		Rml::ObserverPtr<Rml::Element> m_missingFiles;        // the open Resolve Missing Files dialog's document
 		Rml::ObserverPtr<Rml::Element> m_addTrack;            // the open add track dialog's document
+		Rml::ObserverPtr<Rml::Element> m_audioProcess;        // the open audio process dialog's document
 		Rml::ObserverPtr<Rml::Element> m_splitToMono;         // the open split to mono dialog's document
 		Rml::ObserverPtr<Rml::Element> m_mergeToMultiChannel; // the open merge to multichannel dialog's document
 		Rml::ObserverPtr<Rml::Element> m_addRack;             // the open rack instrument dialog
 		Rml::ObserverPtr<Rml::Element> m_instrumentPresets;   // the user sound preset browser
 		Rml::ObserverPtr<Rml::Element> m_midiFunction;        // the open dialog of the MIDI menu's
+		Rml::ObserverPtr<Rml::Element> m_ruleEditor;          // the open rule editor or input transformer
 		Rml::ObserverPtr<Rml::Element> m_articulationMaps;    // the articulation map setup (openOnce)
 		Rml::ObserverPtr<Rml::Element> m_drumMaps;            // the open drum map setup's document
 
@@ -755,6 +794,7 @@ namespace gnubase::app
 		std::chrono::milliseconds m_scriptTimeLimit{10000};
 		std::function<bool(const std::string& script)> m_keepScriptRunning;
 		std::function<void(const std::filesystem::path&, bool edit)> m_openExternally;
+		std::function<void(const std::string& url)> m_openUrl;
 		// A quick export's job, if it is one that File > Export > Quick Audio Export started, ended or is reported by
 		// job.get: once it is done, opens the file's folder, as the reference does (reference manual p. 1479).
 		void quickExportEnded(const engine::Json& job);
@@ -768,6 +808,7 @@ namespace gnubase::app
 		// filled the old document and makes the transport bar's sections and the track visibility in the new one
 		// before the docking system attaches it, and the rest after.
 		void releaseProject();
+		void deselectTempoEvents(); // another selection takes over from the tempo lane's
 		void prepareProject(Rml::ElementDocument& document);
 		ui::EventDisplay& fillProject(Rml::ElementDocument& document);
 		// Last, so that they come off the documents before anything else goes.

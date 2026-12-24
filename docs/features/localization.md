@@ -38,15 +38,16 @@ migrated. The rest of the UI follows in later slices of #52.
   to select pseudo mode before any documents load; the default is English. This does not change headless engine data
   or persist a preference. Existing views are not refreshed when the table's mode changes. Hard-coded UI text remains
   untransformed so that it can be found as surfaces migrate.
-- **RML.** `ui::registerLocalization` (`src/ui/localization.h`) installs a plugin that translates documents before
-  their `onload` handlers, including documents loaded again by live reload. `data-i18n="console.reload"` supplies an
-  element's plain text, `data-i18n-title="console.reloadTip"` its tooltip, and the body's
+- **RML.** `ui::registerLocalization` (`src/ui/localization.h`) installs a plugin that translates documents before their
+  `onload` handlers, including documents loaded again by live reload. `data-i18n="console.reload"` supplies an element's
+  plain text, `data-i18n-title="console.reloadTip"` its tooltip, and the body's
   `data-i18n-document-title="console.title"` its document title. Text is inserted as a text node, so a catalog value
-  cannot inject markup or data-binding expressions. `data-i18n-label="transport.section.locators"` supplies the
-  `label` attribute that docking reads for a section. These attributes use plain messages without arguments; dynamic
-  messages use Lua or C++ lookup. Elements whose contents are replaced should be leaves. RML that C++ inserts after
-  its document loaded is translated with `ui::localize(element, strings)` (`localization.h`), which the plugin itself
-  uses for a document.
+  cannot inject markup or data-binding expressions. `data-i18n-label="transport.section.locators"` supplies the `label`
+  attribute that docking reads for a section. `data-i18n-help="help.menuBar"` supplies the `help` attribute that the
+  [context help](context-help.md) panel reads, also on a document's `<body>`. These attributes use plain messages
+  without arguments; dynamic messages use Lua or C++ lookup. Elements whose contents are replaced should be leaves. RML
+  that C++ inserts after its document loaded is translated with `ui::localize(element, strings)` (`localization.h`),
+  which the plugin itself uses for a document.
 - **Lua and C++.** `gnubase.ui.translate{id="common.save"}` returns a string; its optional `arguments` table supplies
   named strings. Supplying a nonnegative integer `count` selects plural lookup, for example
   `gnubase.ui.translate{id="selection.tracks", count=2}`. Dynamic RML must escape the returned text as any other text.
@@ -246,8 +247,8 @@ mode, and checks the channel settings window's title.
   are marked `data-i18n-user` option by option, with the fixed Not Connected, Select Preset and No Bus entries still
   audited, and the port labels keep the port name in translated Hidden and Missing templates. Bus formats use the shared
   format labels and an engine error shows in a `data-i18n-user` element. `tests/localizeddialogs_ui_tests.cpp` audits
-  the dialog's Inputs, Outputs and Group/Effect pages, a user preset, hidden, missing and assigned ports, a child bus
-  and its mapped group child and the list's context menu in pseudo mode.
+  the dialog's Inputs, Outputs, Group/Effect and Control Room pages, a user preset, hidden, missing and assigned ports,
+  a child bus and its mapped group child and the list's context menu in pseudo mode.
 - **MIDI device manager and device panels.** The MIDI device manager, Import MIDI Devices and Device Panel take
   their titles, labels, buttons, tooltips, options and Lua messages from the table (`midiDevices.*`,
   `importMidiDevices.*`, `devicePanel.*` and `common.*`). Device, bank, folder, patch, port and panel names stay
@@ -352,7 +353,7 @@ mode, and checks the channel settings window's title.
   rows and title with the channel's name; the recording and click test covers both Lock Record questions, the remaining
   time, the click pattern heading, stored message, count error and user data in its list, and every Metronome Setup tab
   with an output bus, instrument track, unavailable port, saved pattern and validation message. The Audio Connections
-  test covers its three pages with assigned, hidden and missing ports, a saved preset, a surround bus, its child and a
+  test covers its four pages with assigned, hidden and missing ports, a saved preset, a surround bus, its child and a
   group child, the list's context menu and an engine error. The MIDI device test covers the manager's installed devices,
   output and template options, patch tree, assignment select, patch editor and validation message, Import MIDI Devices'
   device list and Device Panel's controls, no-output message and empty-panel placeholder. The preferences test covers

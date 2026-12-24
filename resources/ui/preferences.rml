@@ -456,6 +456,8 @@
 					label = gnubase.ui.translate{id="preferences.openLastProjectOnStartup"}}}},
 			{id = "midi", name = pageMidi, items = {
 				{key = "midi.resetOnStop", label = gnubase.ui.translate{id="preferences.resetOnStop"}},
+				{key = "midi.neverResetChasedControllers",
+					label = gnubase.ui.translate{id="preferences.neverResetChasedControllers"}},
 				{section = gnubase.ui.translate{id="preferences.chaseEvents"}},
 				{key = "midi.chaseNotes", label = gnubase.ui.translate{id="preferences.note"}},
 				{key = "midi.chaseControllers", label = gnubase.ui.translate{id="preferences.controller"}},
@@ -1692,7 +1694,7 @@
 		end
 	</script>
 </head>
-<body onload="Preferences.open(document)" onunload="Preferences.closed()"
+<body data-i18n-help="help.dialog.preferences" onload="Preferences.open(document)" onunload="Preferences.closed()"
 	onmousemove="Preferences.colorMove(document, event)" onmouseup="Preferences.colorRelease()"
 	data-i18n-document-title="preferences.title">
 	<dialog id="preferences">

@@ -23,6 +23,7 @@ namespace gnubase::engine
 		Flac,
 		OggVorbis,
 		Mp3,
+		Aac, // in an M4A or MP4 container, or as an ADTS stream
 	};
 
 	// How samples are stored. Lossy formats decode to Float32.
@@ -69,6 +70,18 @@ namespace gnubase::engine
 		std::string description;
 		std::string author;
 		std::string reference;
+	};
+
+	// The tags of MP3 (ID3v2) and Ogg Vorbis files (comments). Empty strings are left out.
+	struct FileTags
+	{
+		std::string title;
+		std::string artist;
+		std::string album;
+		std::string year;
+		std::string genre;
+		std::string track; // the number, or "3/12"
+		std::string comment;
 	};
 
 	struct AudioFileInfo
@@ -124,8 +137,8 @@ namespace gnubase::engine
 	class AudioFileReader
 	{
 	public:
-		// Recognizes WAV, RF64, Wave64, AIFF, FLAC, Ogg Vorbis and MP3 by their content, whatever the file is called.
-		// Throws AudioFileError.
+		// Recognizes WAV, RF64, Wave64, AIFF, FLAC, Ogg Vorbis, MP3 and AAC (M4A, MP4 and ADTS) by their content,
+		// whatever the file is called. Throws AudioFileError.
 		static std::unique_ptr<AudioFileReader> open(const std::string& path);
 
 		virtual ~AudioFileReader() = default;
@@ -168,14 +181,22 @@ namespace gnubase::engine
 		std::optional<FileText> text;           // WAV and AIFF
 		bool waveExtensible = true;             // WAV: use extensible headers for more than two channels
 		int flacCompression = 5;                // FLAC: 0 (fastest) to 8 (most compression)
+		int mp3BitRate = 128;                   // MP3: kbit/s, constant, one that MP3 has at the sample rate
+		bool mp3HighQuality = false;            // MP3: the encoder's slower, better mode
+		int oggQuality = 3;                     // Ogg Vorbis: -1 (smallest) to 10 (best), the bit rate varies
+		std::optional<FileTags> tags;           // MP3 and Ogg Vorbis
 	};
 
+	// Throws AudioFileError, which says why, if AudioFileWriter can't write files with these options.
+	void checkWriteOptions(const WriteOptions& options);
+
 	// Writes an audio file from 32-bit float sample frames with the channels interleaved. Integer formats round and
-	// clip to their range.
+	// clip to their range. The lossy formats ignore sampleFormat.
 	class AudioFileWriter
 	{
 	public:
-		// WAV in every sample format, AIFF in the integer ones, FLAC in 16 and 24 bits. Throws AudioFileError.
+		// WAV in every sample format, AIFF in the integer ones, FLAC in 16 and 24 bits, MP3 with one or two channels
+		// and Ogg Vorbis with up to eight, in Vorbis's speaker order. Throws AudioFileError.
 		static std::unique_ptr<AudioFileWriter> create(const std::string& path, const WriteOptions& options);
 
 		// Closes the file if close wasn't called, ignoring errors.

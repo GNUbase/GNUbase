@@ -24,8 +24,9 @@ namespace gnubase::pluginhost
 		constexpr auto g_stopTimeout = 2000ms;
 	}
 
-	PluginHost::PluginHost(ipc::Connection control, Formats formats, std::string scanPath)
-		: m_control(std::move(control)), m_writer(m_control), m_formats(std::move(formats)),
+	PluginHost::PluginHost(ipc::Connection control, Formats formats, std::string scanPath, bool visibleEditors)
+		: m_control(std::move(control)), m_writer(m_control), m_reader(m_control),
+		  m_editorFrames(visibleEditors, m_control.peerProcessId(), [this] { serve(); }), m_formats(std::move(formats)),
 		  m_scanPath(std::move(scanPath))
 	{
 		m_watchdog = std::thread([this, engine = m_control.peerProcessId()] { watchEngine(engine); });
@@ -62,33 +63,13 @@ namespace gnubase::pluginhost
 
 	int PluginHost::run()
 	{
-		MessageReader reader(m_control);
-		ControlMessage message;
 		while (m_exitCode < 0)
 		{
 			const ipc::WaitResult wait = m_control.waitForControl(g_poll);
-			ipc::ReadStatus status = ipc::ReadStatus::Empty;
-			while (m_exitCode < 0 && (status = reader.read(message)) == ipc::ReadStatus::Ok)
-				handle(message);
-			if (status == ipc::ReadStatus::Corrupt)
-			{
-				logging::error("The engine broke the protocol");
-				m_exitCode = 3;
+			EditorFrames::pump();
+			serve();
+			if (m_exitCode >= 0)
 				break;
-			}
-
-			// What the plugins asked of the engine.
-			for (auto& [instance, stub] : m_stubs)
-			{
-				for (const PluginNotification& notification : stub->idle())
-				{
-					Writer body;
-					body.u32(static_cast<uint32_t>(notification.notification));
-					body.u32(notification.detail);
-					body.u32(notification.extra);
-					send(Message::Notify, ControlHeader{0, instance}, body.data());
-				}
-			}
 
 			// The connection reports PeerClosed when the engine closed it and when the engine's process is gone.
 			if (wait == ipc::WaitResult::PeerClosed)
@@ -105,6 +86,42 @@ namespace gnubase::pluginhost
 			std::_Exit(m_exitCode);
 		}
 		return m_exitCode;
+	}
+
+	void PluginHost::serve()
+	{
+		if (m_serving)
+			return;
+		m_serving = true;
+		struct ServingEnd
+		{
+			bool& serving;
+			~ServingEnd() { serving = false; }
+		};
+		const ServingEnd end{m_serving};
+		ipc::ReadStatus status = ipc::ReadStatus::Empty;
+		while (m_exitCode < 0 && (status = m_reader.read(m_message)) == ipc::ReadStatus::Ok)
+			handle(m_message);
+		if (status == ipc::ReadStatus::Corrupt)
+		{
+			logging::error("The engine broke the protocol");
+			m_exitCode = 3;
+		}
+		if (m_exitCode < 0)
+		{
+			// What the plugins asked of the engine.
+			for (auto& [instance, stub] : m_stubs)
+			{
+				for (const PluginNotification& notification : stub->idle())
+				{
+					Writer body;
+					body.u32(static_cast<uint32_t>(notification.notification));
+					body.u32(notification.detail);
+					body.u32(notification.extra);
+					send(Message::Notify, ControlHeader{0, instance}, body.data());
+				}
+			}
+		}
 	}
 
 	bool PluginHost::releaseStubs()
@@ -259,7 +276,7 @@ namespace gnubase::pluginhost
 			error = "invalid request";
 			return false;
 		}
-		auto stub = std::make_unique<PluginStub>();
+		auto stub = std::make_unique<PluginStub>(m_editorFrames.factory());
 		if (hasTrack)
 			stub->setTrackInfo(std::move(track)); // before init(), so the plugin can read it there
 		std::unique_ptr<plugin::Plugin> plugin = m_formats.create(id, path, *stub);
@@ -295,6 +312,7 @@ namespace gnubase::pluginhost
 		std::string connection;
 		std::string logFile = "gnubase-pluginhost.log";
 		std::string scanPath;
+		bool visibleEditors = false;
 		for (int i = 1; i + 1 < argc; i += 2)
 		{
 			const std::string_view option = argv[i];
@@ -304,11 +322,14 @@ namespace gnubase::pluginhost
 				logFile = argv[i + 1];
 			else if (option == "--scan")
 				scanPath = argv[i + 1];
+			else if (option == "--editors")
+				visibleEditors = std::string_view(argv[i + 1]) == "visible";
 		}
 		if (connection.empty())
 		{
 			std::fprintf(stderr,
-				"usage: gnubase-pluginhost --connect <connection> [--log <file name>]\n"
+				"usage: gnubase-pluginhost --connect <connection> [--log <file name>] [--editors "
+				"visible|hidden]\n"
 				"       gnubase-pluginhost --connect <connection> --scan <plugin file> [--log <file name>]\n");
 			return 2;
 		}
@@ -326,7 +347,7 @@ namespace gnubase::pluginhost
 				logging::error("{}", std::string_view(error.what()));
 				return 3;
 			}
-			PluginHost host(std::move(control), std::move(formats), std::move(scanPath));
+			PluginHost host(std::move(control), std::move(formats), std::move(scanPath), visibleEditors);
 			return host.run();
 		}
 		catch (const std::exception& error)

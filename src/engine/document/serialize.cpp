@@ -139,6 +139,7 @@ namespace gnubase::engine
 			{AutomationTargetType::SendLevel, "sendLevel"},
 			{AutomationTargetType::SendOn, "sendOn"},
 			{AutomationTargetType::SendPreFader, "sendPreFader"},
+			{AutomationTargetType::DirectRoute, "directRoute"},
 		};
 
 		constexpr struct
@@ -630,7 +631,8 @@ namespace gnubase::engine
 			{"continueOnTransportJump", settings.continueOnTransportJump}, {"revealOnWrite", settings.revealOnWrite},
 			{"lastTouchedParameter", settings.lastTouchedParameter}, {"returnTime", settings.returnTime},
 			{"reductionLevel", settings.reductionLevel}, {"spikeDetectionRange", settings.spikeDetectionRange},
-			{"freezeTrim", settings.freezeTrim}};
+			{"freezeTrim", settings.freezeTrim}, {"suspendRead", settings.suspendRead},
+			{"suspendWrite", settings.suspendWrite}};
 	}
 
 	AutomationSettings automationSettingsFrom(const Json& json, AutomationSettings settings)
@@ -659,6 +661,17 @@ namespace gnubase::engine
 		};
 		setName("lastTouchedParameter", settings.lastTouchedParameter, {"off", "atTop", "nextAutomationTrack"});
 		setName("freezeTrim", settings.freezeTrim, {"manually", "onPassEnd", "onLeavingTrimMode"});
+		for (const auto& [name, groups] :
+			{std::pair{"suspendRead", &settings.suspendRead}, std::pair{"suspendWrite", &settings.suspendWrite}})
+		{
+			const auto found = json.find(name);
+			if (found == json.end() || !found->is_array())
+				continue;
+			groups->clear();
+			for (const char* group : g_automationGroups)
+				if (std::find(found->begin(), found->end(), group) != found->end())
+					groups->insert(group);
+		}
 		return settings;
 	}
 
@@ -1078,6 +1091,9 @@ namespace gnubase::engine
 					{"preFader", source.preFader}});
 			json["instrumentSideChain"] = std::move(sideChain);
 		}
+		if (channel.instrumentOutput.channel != 0)
+			json["instrumentOutput"] = {
+				{"channel", channel.instrumentOutput.channel}, {"output", channel.instrumentOutput.output}};
 		if (channel.instrumentState)
 			json["instrumentState"] = toBase64(*channel.instrumentState);
 		return json;
@@ -1171,8 +1187,9 @@ namespace gnubase::engine
 			processes.push_back(toJson(process));
 		return {{"id", clip.id}, {"name", clip.name}, {"media", clip.media}, {"sourceMedia", clip.sourceMedia},
 			{"processes", std::move(processes)}, {"fadeIn", toJson(clip.fadeIn)}, {"fadeOut", toJson(clip.fadeOut)},
-			{"folder", clip.folder}, {"snapPoint", clip.snapPoint ? Json(*clip.snapPoint) : Json(nullptr)},
-			{"regions", std::move(regions)}, {"hitpoints", std::move(hitpoints)},
+			{"folder", clip.folder}, {"trash", clip.trash},
+			{"snapPoint", clip.snapPoint ? Json(*clip.snapPoint) : Json(nullptr)}, {"regions", std::move(regions)},
+			{"hitpoints", std::move(hitpoints)},
 			{"hitpointFilter",
 				{{"threshold", filter.threshold}, {"intensity", filter.intensity},
 					{"minimumLength", filter.minimumLength}, {"beats", hitpointBeatsText(filter.beats)},
@@ -1215,7 +1232,7 @@ namespace gnubase::engine
 		Json markers = markersJson(warp.markers);
 		Json json = {{"musical", warp.musical}, {"tempo", warp.tempo}, {"beatsPerBar", warp.beatsPerBar},
 			{"gridStart", warp.gridStart}, {"beats", std::move(beats)}, {"markers", std::move(markers)},
-			{"preset", warp.preset}};
+			{"stretch", warp.stretch}, {"preset", warp.preset}};
 		if (warp.quantizeOrigin)
 			json["quantizeOrigin"] = {{"original", markersJson(warp.quantizeOrigin->original)},
 				{"quantized", markersJson(warp.quantizeOrigin->quantized)}};
@@ -1231,6 +1248,7 @@ namespace gnubase::engine
 		warp.tempo = std::clamp(json.value("tempo", 0.0), 0.0, 999.0);
 		warp.beatsPerBar = std::clamp(json.value("beatsPerBar", 4), 1, 64);
 		warp.gridStart = json.value("gridStart", time::Samples{0});
+		warp.stretch = std::clamp(json.value("stretch", 1.0), 0.25, 4.0); // files from before #2872
 		warp.preset = json.value("preset", std::string("quality"));
 		// Edits and markers out of order are left out, as the commands never make them.
 		for (const Json& beat : json.value("beats", Json::array()))
@@ -1435,8 +1453,9 @@ namespace gnubase::engine
 				throw std::invalid_argument("a controller's quantizeOrigin needs position, movedTo and note");
 			const ControllerQuantizeOrigin parsed{origin->at("position").get<time::Ticks>(),
 				origin->at("movedTo").get<time::Ticks>(), origin->at("note").get<ObjectId>()};
-			if (parsed.position < 0 || parsed.movedTo < 0 || parsed.note == 0)
-				throw std::invalid_argument("a controller's quantizeOrigin needs positions from 0 and a note");
+			// The positions may lie before the part's start, where a split or sizing moved it since (#2957).
+			if (parsed.note == 0)
+				throw std::invalid_argument("a controller's quantizeOrigin needs a note");
 			controller.quantizeOrigin = parsed;
 		}
 		controller.muted = json.value("muted", false);
@@ -1487,6 +1506,10 @@ namespace gnubase::engine
 			{"controllers", toJsonArray(part.controllers)}};
 		if (part.fromHitpoints)
 			json["fromHitpoints"] = true;
+		if (!part.hiddenNotes.empty())
+			json["hiddenNotes"] = toJsonArray(part.hiddenNotes);
+		if (!part.hiddenControllers.empty())
+			json["hiddenControllers"] = toJsonArray(part.hiddenControllers);
 		return json;
 	}
 
@@ -1719,6 +1742,7 @@ namespace gnubase::engine
 		case AutomationTargetType::SendOn:
 		case AutomationTargetType::SendPreFader:
 		case AutomationTargetType::SendLevel:
+		case AutomationTargetType::DirectRoute:
 			json["number"] = target.number;
 			break;
 		}
@@ -2393,6 +2417,10 @@ namespace gnubase::engine
 			case AutomationTargetType::SendPreFader:
 				fits = project.channels.at(track.channel).format != ChannelFormat::None && lane.target.number >= 1 &&
 					lane.target.number <= g_maxSends;
+				break;
+			case AutomationTargetType::DirectRoute:
+				fits = project.channels.at(track.channel).format != ChannelFormat::None && lane.target.number >= 1 &&
+					lane.target.number <= g_maxDirectRoutes;
 				break;
 			case AutomationTargetType::SendLevel:
 				fits = project.channels.at(track.channel).format != ChannelFormat::None && lane.target.number >= 1 &&
@@ -3197,16 +3225,22 @@ namespace gnubase::engine
 			layeredFromJson(project, json.value("layered", Json::array())); // before #1854: none, after the tracks
 		}
 
-		void disconnectChildLoops(Project& project)
+		void disconnectBadOutputs(Project& project)
 		{
-			// A hand-edited output to a group/effect child may feed back through its parent. Disconnect it before
-			// checking the sends and recording inputs, so a file cannot introduce a cycle through the mapped edge.
+			// A hand-edited output of a channel with audio may go to an object that isn't there or can't take it. One
+			// to a group/effect child may feed back through its parent. Disconnect it before checking the sends and
+			// recording inputs, so a file cannot introduce a cycle through the mapped edge. So may an output to a
+			// plugin's side-chain input (#74).
 			for (auto& [id, channel] : project.channels)
 			{
+				if (channel.format != ChannelFormat::None && !isOutputDestination(project, channel.output))
+					channel.output = 0;
 				const auto child = std::find_if(project.busses.begin(), project.busses.end(),
 					[output = channel.output](const Bus& bus) { return bus.id == output; });
-				if (child != project.busses.end() && project.channels.count(child->parent) != 0 &&
-					routingLoops(project, id, child->id))
+				const bool mapped = child != project.busses.end() && project.channels.count(child->parent) != 0;
+				const bool sideChain =
+					channel.format != ChannelFormat::None && isSideChainDestination(project, channel.output);
+				if ((mapped || sideChain) && routingLoops(project, id, channel.output))
 					channel.output = 0;
 			}
 		}
@@ -3325,7 +3359,8 @@ namespace gnubase::engine
 			// The pitchbend lane's semitones grid (#737), files from before it have the defaults.
 			track.pitchbendGrid = pitchbendGridFromJson(item, track.id);
 			track.groupEditing = track.type == TrackType::Folder && item.value("groupEditing", false); // #1579
-			track.lock = track.type == TrackType::Signature && item.value("lock", false);              // and #729
+			track.lock = (track.type == TrackType::Signature || track.type == TrackType::Tempo) &&
+				item.value("lock", false); // #729, #2859
 			track.showClickPatterns =
 				track.type == TrackType::Signature && item.value("showClickPatterns", false);   // #101
 			track.writeAutomation = track.channel != 0 && item.value("writeAutomation", false); // #122
@@ -3580,10 +3615,12 @@ namespace gnubase::engine
 				[&see](const MidiPart& part, bool)
 				{
 					see(part.id);
-					for (const auto& [noteId, note] : part.notes)
-						see(noteId);
-					for (const auto& [controllerId, controller] : part.controllers)
-						see(controllerId);
+					for (const auto* notes : {&part.notes, &part.hiddenNotes})
+						for (const auto& [noteId, note] : *notes)
+							see(noteId);
+					for (const auto* controllers : {&part.controllers, &part.hiddenControllers})
+						for (const auto& [controllerId, controller] : *controllers)
+							see(controllerId);
 				});
 			for (const auto& [id, marker] : project.markers)
 				see(id);
@@ -3713,6 +3750,8 @@ namespace gnubase::engine
 			if (item.contains("instrumentSideChain"))
 				channel.instrumentSideChain =
 					sideChainFromJson(item.at("instrumentSideChain"), name, "instrumentSideChain");
+			if (const Json output = item.value("instrumentOutput", Json()); output.is_object())
+				channel.instrumentOutput = {output.value("channel", ObjectId{0}), output.value("output", 0U)};
 			channel.instrumentState = instrumentStateFromJson(item, channel.instrument, name);
 			// Only the sampler plays a sample; files from before sampler tracks have none. Checked once the clips are
 			// read.
@@ -3877,14 +3916,16 @@ namespace gnubase::engine
 		}
 		if (listed != project.slots.size())
 			throw std::invalid_argument("a slot is in no channel's list");
-		disconnectChildLoops(project);
+		// The drum maps, whose sounds' instrument outputs count in the loop checks too, aren't read yet, so no route
+		// goes for one of those: with a route it would close a loop with, the sound doesn't play (compile).
+		disconnectBadOutputs(project);
 		// Sends to channels that aren't there or can't take them, and those that would close a loop, lose their
 		// destination.
 		for (auto& [id, channel] : project.channels)
 			for (Send& send : channel.sends)
 			{
 				const ObjectId destination = std::exchange(send.destination, 0);
-				if (isSendDestination(project, destination) && !routingLoops(project, id, destination))
+				if (isRouteDestination(project, destination) && !routingLoops(project, id, destination))
 					send.destination = destination;
 			}
 		cleanDirectRouting(project, warnings);
@@ -3911,17 +3952,34 @@ namespace gnubase::engine
 			// Side-chain sources from channels that aren't there or can't carry audio, at levels out of range, or
 			// that would close a loop go (#74), like a send's destination.
 			std::vector<SideChainSource>& sources = slot.sideChain;
-			const ObjectId channel = slot.channel;
+			const ObjectId slotId = id;
 			sources.erase(std::remove_if(sources.begin(), sources.end(),
-							  [&project, channel](const SideChainSource& source)
+							  [&project, slotId](const SideChainSource& source)
 							  {
 								  const auto found = project.channels.find(source.channel);
 								  return found == project.channels.end() ||
 									  found->second.format == ChannelFormat::None ||
 									  source.level < g_minChannelVolume || source.level > project.maxVolume ||
-									  routingLoops(project, source.channel, channel);
+									  routingLoops(project, source.channel, slotId);
 							  }),
 				sources.end());
+		}
+		// A return plays another instrument's output only without an instrument of its own, and only one that is there
+		// and that its audio doesn't come back to (#73).
+		for (auto& [id, channel] : project.channels)
+		{
+			const InstrumentOutput output = std::exchange(channel.instrumentOutput, {});
+			const auto source = project.channels.find(output.channel);
+			const auto hosts = [&project](const Channel& each, bool rack)
+			{
+				const auto track = project.trackById.find(each.track);
+				return track != project.trackById.end() &&
+					(rack ? track->second.type == TrackType::RackInstrument : hostsInstrument(track->second.type));
+			};
+			if (source != project.channels.end() && output.channel != id && channel.instrument.empty() &&
+				hosts(channel, true) && hosts(source->second, false) && source->second.instrumentOutput.channel == 0 &&
+				!routingLoops(project, output.channel, id))
+				channel.instrumentOutput = output;
 		}
 		// The same for a hosted instrument's side-chain sources; a built-in instrument or an empty slot has none.
 		for (auto& [id, channel] : project.channels)
@@ -3998,7 +4056,8 @@ namespace gnubase::engine
 			project.clips[id] = {id, item.at("name").get<std::string>(), item.at("media").get<ObjectId>(),
 				fadeFromJson(item.value("fadeIn", Json::object())), fadeFromJson(item.value("fadeOut", Json::object())),
 				item.value("folder", ObjectId{0}), snapPoint, std::move(regions), std::move(hitpoints), hitpointFilter,
-				clipWarpFromJson(item.value("warp", Json::object())), 0, std::vector<OfflineProcess>()};
+				clipWarpFromJson(item.value("warp", Json::object())), 0, std::vector<OfflineProcess>(),
+				item.value("trash", false)};
 			readOfflineProcessing(project, project.clips.at(id), item, length, warnings);
 		}
 		// A sampler or a drum pad whose clip isn't in the pool plays nothing.
@@ -4129,18 +4188,29 @@ namespace gnubase::engine
 			part.pattern = item.value("pattern", ObjectId{0});                // files from before #181 have none
 			part.patternOffset = item.value("patternOffset", time::Ticks{0}); // nor from before #1040
 			part.fromHitpoints = item.value("fromHitpoints", false);
-			for (const Json& n : item.at("notes"))
+			const auto readNotes = [&part](const Json& from, std::map<ObjectId, Note>& into)
 			{
-				Note note = noteFromJson(n, part.id);
-				part.notes[note.id] = std::move(note);
-			}
-			for (const Json& c : item.at("controllers"))
+				for (const Json& n : from)
+				{
+					Note note = noteFromJson(n, part.id);
+					into[note.id] = std::move(note);
+				}
+			};
+			const auto readControllers = [](const Json& from, std::map<ObjectId, Controller>& into)
 			{
-				Controller controller = controllerFromJson(c);
-				controller.id = c.at("id").get<ObjectId>();
-				controller.position = c.at("position").get<time::Ticks>();
-				part.controllers[controller.id] = std::move(controller);
-			}
+				for (const Json& c : from)
+				{
+					Controller controller = controllerFromJson(c);
+					controller.id = c.at("id").get<ObjectId>();
+					controller.position = c.at("position").get<time::Ticks>();
+					into[controller.id] = std::move(controller);
+				}
+			};
+			readNotes(item.at("notes"), part.notes);
+			readControllers(item.at("controllers"), part.controllers);
+			// Files from before #2958 have neither.
+			readNotes(item.value("hiddenNotes", Json::array()), part.hiddenNotes);
+			readControllers(item.value("hiddenControllers", Json::array()), part.hiddenControllers);
 			return part;
 		};
 		for (const Json& item : json.at("midiParts"))
@@ -4336,11 +4406,13 @@ namespace gnubase::engine
 		project.trackLayout = trackLayoutFromJson(json.value("trackLayout", Json::object())); // before #491: none
 		readSavedConfigurations(project, json);
 		{
-			// Only the project's tracks have heights and only folders fold: a hand-edited file's others are left out
-			// (#991).
+			// Only the project's tracks and busses have heights and only folders fold: a hand-edited file's others are
+			// left out (#991).
 			std::map<ObjectId, double>& heights = project.trackLayout.heights;
 			for (auto height = heights.begin(); height != heights.end();)
-				height = project.trackById.count(height->first) != 0 ? std::next(height) : heights.erase(height);
+				height = project.trackById.count(height->first) != 0 || isBus(project, height->first)
+					? std::next(height)
+					: heights.erase(height);
 			std::vector<ObjectId>& folded = project.trackLayout.folded;
 			folded.erase(std::remove_if(folded.begin(), folded.end(),
 							 [&project](ObjectId id)

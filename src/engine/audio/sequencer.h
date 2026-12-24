@@ -216,8 +216,18 @@ namespace gnubase::engine
 		// included, so it doesn't carry a fixed table of every possible kind.
 		mutable ChaseScratch chaseScratch;
 		// A MIDI track routed to an instrument: its chase goes to stripChase() instead of its output, so its strip
-		// knows which pedals are down, and a mute button keeps the values for unmuting (ChannelStrip).
+		// knows which pedals are down, and a mute button keeps the values for unmuting (ChannelStrip), and to its MIDI
+		// sends to other destinations, which nothing else chases.
 		bool chaseIntoStrip = false;
+		// An instrument track's: what the input of the other tracks that play to its instrument holds, those routed to
+		// it, whose strips may drop it, and those whose MIDI sends lead there, which don't pass a strip
+		// (MidiSequencer::liveControls).
+		struct LiveSource
+		{
+			std::shared_ptr<const LiveControls> controls;
+			bool throughStrip = true;
+		};
+		std::vector<LiveSource> liveSources;
 		std::vector<uint32_t> noteOrder;  // filled in by setSequence: indices into notes with a length, by pitch, then
 										  // start
 		std::vector<ChaseLane> noteLanes; // filled in by setSequence: runs of noteOrder, by channel and pitch
@@ -261,6 +271,8 @@ namespace gnubase::engine
 		// Filled in by setSequence: changes when another map is assigned or the map's slots change, so that the
 		// notes played into the track start from the default slot again.
 		uint64_t slotsSerial = 0;
+		// The generation of the first graph that plays it (graph::TransportBlock::generation).
+		uint64_t generation = 0;
 	};
 
 	// Which events a jump chases (the midi.chase* user settings): the controller events in effect where playback
@@ -274,6 +286,9 @@ namespace gnubase::engine
 		// Controller events from the whole track, not just the parts under the position and the sound slots' output
 		// events, which are the track's.
 		bool beyondParts = true;
+		// Never Reset Chased Controllers (midi.neverResetChasedControllers, reference manual p. 1610): a stop and a
+		// jump leave the pedals, modulation and pitch bend as playback left them (ControlReset).
+		bool neverReset = false;
 	};
 
 	// Plays a track's MIDI parts as events at their sample offsets, after the events it receives (from MIDI tracks
@@ -331,16 +346,24 @@ namespace gnubase::engine
 		// processors::BuiltinFactory every sequencer shares.
 		explicit MidiSequencer(std::shared_ptr<plugin::Factory> effects = nullptr);
 
-		// Command thread: what to play from the next block on. Indexes the notes for chasing, and makes the MIDI
-		// effects its slots hold, keeping those that play in the same slot as before, unless an effect before them in
-		// their chain is new or gone: they would hold notes whose note-offs they never get (#1157).
-		void setSequence(std::unique_ptr<MidiSequence> sequence);
+		// Command thread: what to play from the next block of its graph on (MidiSequence::generation). Indexes the
+		// notes for chasing, and makes the MIDI effects its slots hold, keeping those that play in the same slot as
+		// before, unless an effect before them in their chain is new or gone: they would hold notes whose note-offs
+		// they never get (#1157). blocks: the graphs a block may still run, which keep theirs.
+		void setSequence(std::unique_ptr<MidiSequence> sequence, rt::BlockGenerations blocks = {});
 
 		// Command thread: what jumps chase from the next block on. Nothing until set.
 		void setChase(const MidiChase& chase) noexcept;
 		// Any thread: whether a jump chases events of the kind of event (a controller, program or pitch bend), as
 		// set.
 		bool chasesKindOf(const graph::ProcessEvent& event) const noexcept;
+		// Any thread: MidiChase::neverReset, as set.
+		bool keepsControls() const noexcept;
+		// The controls its MIDI input holds away from rest on the channels they play on.
+		const std::shared_ptr<LiveControls>& liveControls() const noexcept { return m_live; }
+		// Audio thread, after process: those, and those that the input of the other tracks that play to its
+		// instrument holds (MidiSequence::liveSources).
+		const ControlBits& heldLive() const noexcept { return m_heldLive; }
 
 		// The controller events its last block chased with MidiSequence::chaseIntoStrip, at the offset of the jump or
 		// of the segment where its track is heard again (ChaseTrack::heardAgain); empty without. Cleared and filled in
@@ -542,7 +565,7 @@ namespace gnubase::engine
 		// after them. Their factory.
 		MidiEffectHost m_host;
 		std::shared_ptr<plugin::Factory> m_factory;
-		rt::SnapshotPublisher<MidiSequence> m_sequence;
+		rt::GenerationPublisher<MidiSequence> m_sequence;
 		std::atomic<uint8_t> m_chase{0};                // MidiChase as flags
 		std::array<int64_t, 2 * g_notes> m_ends{};      // where each sounding note ends
 		std::array<uint16_t, 2 * g_notes> m_sounding{}; // the sounding notes, as channel * 128 + pitch, in order
@@ -559,6 +582,8 @@ namespace gnubase::engine
 		graph::EventBuffer m_input;
 		graph::EventBuffer m_direct;                      // see direct
 		std::shared_ptr<graph::EventBuffer> m_stripChase; // see stripChase
+		std::shared_ptr<LiveControls> m_live;             // see liveControls
+		ControlBits m_heldLive{};                         // see heldLive
 		std::array<bool, g_notes> m_inputHeld{};          // notes its input sent a note-on for and no note-off since
 		// Held notes of its input that a second note-on for their key had to end in a block without room: they end at
 		// the start of the next block, unless something else ended them first. m_inputEnding: any of them.
@@ -792,5 +817,6 @@ namespace gnubase::engine
 		size_t m_endingCount = 0;                            // how many m_ending are set
 		bool m_playing = false;                              // in the last block
 		bool m_resetMidi = false;
+		ControlReset m_controls; // where the events left the pedals, modulation and pitch bend
 	};
 }

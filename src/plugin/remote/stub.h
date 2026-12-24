@@ -4,6 +4,7 @@
 #include "ipc/connection.h"
 #include "plugin/extensions.h"
 #include "plugin/plugin.h"
+#include "plugin/remote/editorframe.h"
 #include "plugin/remote/protocol.h"
 
 #include <array>
@@ -50,10 +51,13 @@ namespace gnubase::plugin::remote
 							 public HostTrackInfo,
 							 public HostGui,
 							 public HostTimers,
-							 public HostFileDescriptors
+							 public HostFileDescriptors,
+							 private EditorFrameListener
 	{
 	public:
-		PluginStub() = default;
+		// With frames, an embedded editor lives in a frame window the stub makes and keeps at the editor's size.
+		// Without, or where the host has no frame for the window API, the engine sets its parent (Gui::guiSetParent).
+		explicit PluginStub(EditorFrameFactory frames = {}) : m_frames(std::move(frames)) {}
 		~PluginStub() override;
 		PluginStub(const PluginStub&) = delete;
 		PluginStub& operator=(const PluginStub&) = delete;
@@ -69,7 +73,12 @@ namespace gnubase::plugin::remote
 		// ParamToText, TextToParam, FlushParams, Describe, SetProcessMode, SetLowLatency, KeySwitches, NoteNames,
 		// ConfigureAudioPorts, SetAudioPortActive, ContextMenu, ContextMenuAction, TrackInfo, RemoteControls and the
 		// Gui calls. Writes what it returns into `reply`, or returns false with the reason.
-		bool handle(Message type, Reader& request, Writer& reply, std::string& error);
+		bool handle(Message type, Reader& request, Writer& reply, std::string& error)
+		{
+			const bool done = handleRequest(type, request, reply, error);
+			m_requestDone.store(true, std::memory_order_release);
+			return done;
+		}
 
 		// [main] Calls Plugin::onMainThread if the plugin asked for it, fires the timers and ready file descriptor
 		// watches the plugin registered, and returns what the plugin asked of the engine since the last call.
@@ -97,13 +106,18 @@ namespace gnubase::plugin::remote
 		void rescanAudioPorts() override { notify(Notification::RescanAudioPorts); }
 		void rescanNotePorts(uint32_t what) override { notify(Notification::RescanNotePorts, what); }
 		void rescanParams(uint32_t what) override { notify(Notification::RescanParams, what); }
-		void requestParamFlush() override { m_resultFlags.fetch_or(RequestParamFlush, std::memory_order_relaxed); }
+		void requestParamFlush() override
+		{
+			m_resultFlags.fetch_or(RequestParamFlush, std::memory_order_relaxed);
+			if (!m_processing.load(std::memory_order_acquire))
+				notify(Notification::ParamFlush); // no block carries the flag
+		}
 		void markStateDirty() override { notify(Notification::StateDirty); }
 		void latencyChanged() override { notify(Notification::LatencyChanged); }
 		void tailChanged() override { notify(Notification::TailChanged); }
 		void voiceInfoChanged() override { notify(Notification::VoicesChanged); }
-		// The host process acknowledges these and passes them on as notifications; the engine's HostGui gets them in
-		// RemotePlugin::refresh. Editor windows wait for #69.
+		// [main] The editor's frame follows, and the engine's HostGui gets them as notifications in
+		// RemotePlugin::refresh.
 		bool guiRequestResize(uint32_t width, uint32_t height) override;
 		bool guiRequestShow() override;
 		bool guiRequestHide() override;
@@ -145,7 +159,16 @@ namespace gnubase::plugin::remote
 			uint32_t flags = 0;
 		};
 
+		bool handleRequest(Message type, Reader& request, Writer& reply, std::string& error);
 		void notify(Notification notification, uint32_t detail = 0) noexcept;
+		// [main] The Gui calls of the engine on an editor in a frame.
+		bool createEditor(Gui& gui, WindowApi api, bool floating);
+		bool showEditor(Gui& gui);
+		void fitFrame(const Gui& gui);
+		// EditorFrameListener
+		void frameAdjustSize(uint32_t& width, uint32_t& height) override;
+		void frameResized(uint32_t width, uint32_t height) override;
+		void frameClosed() override;
 		void serveTimers();
 		void serveFileDescriptors();
 		bool activate(Reader& request, Writer& reply, std::string& error);
@@ -154,6 +177,9 @@ namespace gnubase::plugin::remote
 		bool readBlock(const ipc::AudioBlock& input, ProcessInfo& info, uint32_t& segments) noexcept;
 		bool validBlock(const ipc::AudioBlock& input, const ProcessInfo& info, uint32_t segments) const noexcept;
 
+		EditorFrameFactory m_frames;
+		std::unique_ptr<EditorFrame> m_frame; // an embedded editor's; outlives the plugin, whose view is in it
+		bool m_framed = false;                // the editor has the frame as its parent
 		std::unique_ptr<Plugin> m_plugin;
 		Timers* m_timerCallbacks = nullptr;
 		FileDescriptors* m_fileDescriptorCallbacks = nullptr;
@@ -208,6 +234,10 @@ namespace gnubase::plugin::remote
 		// Set by the audio thread between startProcessing and stopProcessing; the main thread reads it to refuse
 		// flushParams meanwhile.
 		std::atomic<bool> m_processing{false};
+		// Stored after each request and loaded by the audio thread when processing starts, so that what the main thread
+		// did to the plugin before, such as flushParams, happens before the first block. The engine sends the block
+		// only once the request is answered, but that orders the two threads through another process, not in this one.
+		std::atomic<bool> m_requestDone{false};
 
 		std::thread m_thread;
 		std::atomic<bool> m_stop{false};

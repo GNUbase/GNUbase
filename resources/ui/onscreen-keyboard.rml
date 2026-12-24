@@ -3,7 +3,7 @@
      ui::OnScreenKeyboard fills #keys with a .key-row of keys, all 29 for the piano keyboard or the upper row's 17 for
      the computer keyboard display mode, its white keys and a black key in each .black-slot between two of them, and
      follows the octave and velocity sliders, the display mode's button and the pitch bend and modulation indicators.
-     Its toolbar's button is for the mouse, so Space still starts and stops playback after a click on it. -->
+     Its button is for the mouse, so Space still starts and stops playback after a click on it. -->
 <rml>
 <head>
 	<title>On-Screen Keyboard</title>
@@ -162,7 +162,7 @@
 		}
 	</style>
 </head>
-<body class="onscreen-keyboard" data-i18n-document-title="onscreenKeyboard.title">
+<body data-i18n-help="help.dialog.onscreenKeyboard" class="panel-window onscreen-keyboard" data-i18n-document-title="onscreenKeyboard.title">
 	<div id="keyboard-controls" class="toolbar">
 		<span class="text-label" data-i18n="onscreenKeyboard.octave">Octave</span>
 		<slider id="octave" min="0" max="6" step="1" default="3" value="3"></slider>

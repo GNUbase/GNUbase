@@ -350,6 +350,9 @@ TEST_CASE("the Hitpoint Tracks' priorities don't outlive the project", "[ui]")
 
 	// A new project's track of the same id starts at priority 1.
 	f.app.call("project.new");
+	// The old project's events have the new ones' ids: wait until they are gone and deselected (#2960).
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.display.selection().empty() && f.display.project().at("audioEvents").empty(); }));
 	f.build();
 	REQUIRE(f.tracks[0] == track);
 	REQUIRE(f.app.waitUntil([&] { return f.display.project().at("audioEvents").size() == 2; }));

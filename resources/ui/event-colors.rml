@@ -156,7 +156,7 @@
 		end
 	</script>
 </head>
-<body onshow="EventColors.load(document)" data-i18n-document-title="eventColors.title">
+<body data-i18n-help="help.dialog.eventColors" onshow="EventColors.load(document)" data-i18n-document-title="eventColors.title">
 	<dialog id="event-colors-dialog">
 		<div class="dialog-titlebar" id="event-colors-title" data-i18n="eventColors.title">Event Colors Setup</div>
 		<div class="content">

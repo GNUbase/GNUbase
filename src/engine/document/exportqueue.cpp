@@ -75,6 +75,9 @@ namespace gnubase::engine
 						format = panned;
 				}
 				require(channelCount(format) > 0, "channel has no audio");
+				require(settings.at("format") != "mp3" || settings.at("channelMode") != "interleaved" ||
+						channelCount(format) <= 2,
+					"MP3 files have at most two channels; choose another channelMode");
 				if (settings.at("channelMode") == "leftRight")
 				{
 					const auto& layout = speakers(format);
@@ -107,6 +110,15 @@ namespace gnubase::engine
 			else if (settings.at("format") == "flac")
 			{
 				settings.emplace("flacCompression", 5);
+			}
+			else if (settings.at("format") == "mp3")
+			{
+				settings.emplace("mp3BitRate", 128);
+				settings.emplace("mp3HighQuality", false);
+			}
+			else if (settings.at("format") == "ogg")
+			{
+				settings.emplace("oggQuality", 3);
 			}
 			checkMixdownFormat(settings, projectRate);
 			if (snapshot != nullptr)

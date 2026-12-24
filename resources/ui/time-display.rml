@@ -25,7 +25,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="timeDisplay.window">
+<body class="panel-window" data-i18n-help="help.dialog.timeDisplay" data-i18n-document-title="timeDisplay.window">
 	<div id="time-display" class="display time-display" time="position" format="timeDisplay" contextmenu="time-display-menu"/>
 	<menu id="time-display-menu">
 		<menuitem slot="timeDisplay" format="barsBeats" data-i18n="timeFormat.barsBeats"/>

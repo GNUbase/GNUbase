@@ -103,7 +103,7 @@
 		}
 	</style>
 </head>
-<body data-i18n-document-title="markers.title">
+<body class="panel-window" data-i18n-help="help.dialog.markers" data-i18n-document-title="markers.title">
 	<div id="toolbar" class="toolbar">
 		<select id="marker-track" data-i18n-title="markers.focusTip"/>
 		<button id="add-position-marker" data-i18n-title="markers.addPositionTip" data-i18n="markers.addPosition">Add Marker</button>

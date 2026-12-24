@@ -25,6 +25,20 @@ events. The UI is one more client of the engine API, next to MCP and Lua, so it 
   whenever the engine has answered instead of piling up commands. Steps of other gestures and steps without one
   (gesture 0) are never replaced. A command sent with `send` that isn't a query sends the waiting steps first, so that
   an undo right after a drag undoes all of it.
+- **Letting go** (#2873). While a gesture's steps change what automation can write, the engine takes their control for
+  held. `endGesture` (for the value widgets `gestureEnded`, which reaches every binding) ends that with
+  `automation.release`, in the last step if that still waits, else in a transaction after it with the same merge key, so
+  a drag stays one undo step; no control waits for its answer. Commands without a gesture, sent with `send` or
+  `sendStep` with gesture 0, are clicks and choices, which let go at once: the binding adds `released` to their
+  `channel.set`, `bus.set` and `parameter.set`.
+- **What automation plays** (#2874). The binding keeps the newest `automation.values`. `playing(channel, key)` gives the
+  JSON to show a channel's or bus's key from, the played values or else the static ones, `playing(channel, target)` one
+  parameter's played value, and `moved(channel)` the keys that the event being handed on changed, so that a view updates
+  only their controls. A control that shows a played value moves from there, not from the static value, so the binding
+  gives the first step of a gesture, and each click or choice, the played values of what it changes as `from`
+  (`channel.set`, `parameter.set`): linked channels then move by as much as the control did. `playingSlot(slot)` is a
+  quick control slot with its parameter's played value and `movedSlots(slots)` whether one of them moved, on whichever
+  channel the parameter is (#2985).
 - **Controls ahead of the engine.** Views read the project again after each undo step (or take its events, below), and
   an answer that the engine gave before it had a control's newest step is older than the control. `sending(what)` is
   true while a step of `what` is in flight or waiting; a view that shows an answer in its handler, such as the mixer,
@@ -68,10 +82,11 @@ events. The UI is one more client of the engine API, next to MCP and Lua, so it 
   `Subscription` ends the handler when it goes, so a view that closes stops listening; subscriptions must not outlive
   the binding. A handler may end its own subscription or others.
 - **Shared project reads** (#625, #378). `ui::ProjectReads` sends the `project.get` of the views that read the whole
-  project after a change (the MIDI editors, the event display, the marker lines, the markers window): those that ask
-  while the binding hands on the same answer or event share one read, and one asked later, while that read is out,
-  gets the next one, sent once it is answered, as what it asked for may have changed after the read went out. The app
-  owns one (`app::AppUi`), so a change costs one whole-project read however many of those views are open.
+  project after a change (the MIDI editors, the event display, the marker lines, the markers window, the automation
+  panel): those that ask while the binding hands on the same answer or event share one read, and one asked later, while
+  that read is out, gets the next one, sent once it is answered, as what it asked for may have changed after the read
+  went out. The app owns one (`app::AppUi`), so a change costs one whole-project read however many of those views are
+  open.
 - **Changes the views take without a read** (#1881). The views read the whole project after every `history.changed`,
   which made each step of a drag cost a `project.get` per view: about ten of them in the project window with a mixer,
   and with them the layout of every view, so a fader drag in a project of 64 tracks fell behind the mouse by 150 ms a
@@ -86,8 +101,8 @@ events. The UI is one more client of the engine API, next to MCP and Lua, so it 
   routes the selected tracks into its new group channel changes their channels too, and taken before the read brought
   the group, they named a channel the project didn't have, which the inspector's output list showed as none and sent
   back. The event display lights the toolbar's mute, solo and listen buttons again and asks again for the targets of
-  the tracks with open automation lanes whose channel changed
-  (`requestChangedTargets`), whose static value line shows the channel's value. It counts the channel in `loads()`,
+  the tracks and busses with open automation lanes whose channel or bus changed
+  (`requestChangedTargets`), whose static value line shows the channel's or bus's value. It counts the channel in `loads()`,
   so the views that show channels from its project, the track list, the inspector and the sampler and drum machine
   panels, show it too,
   but not in `answers()`, which the views that show no channel go by (the info line, the in-place editors, the ruler and

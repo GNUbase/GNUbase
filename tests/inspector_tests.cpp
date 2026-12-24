@@ -339,6 +339,42 @@ TEST_CASE("the project window builds its inspector and mixer without malformed m
 	CHECK(log.find("mismatched") == std::string::npos);
 }
 
+TEST_CASE("the inspector's send list offers plugins with side-chaining on (#74)", "[ui]")
+{
+	Window window;
+	const uint64_t kick = window.addTrack({{"type", "audio"}, {"name", "Kick"}});
+	const uint64_t bass = window.addTrack({{"type", "audio"}, {"name", "Bass"}});
+	const Json slot =
+		window.call("plugin.insert", {{"channel", window.channel(bass).at("id")}, {"plugin", "builtin:compressor"}})
+			.at("slot")
+			.at("id");
+	window.call(
+		"plugin.set", {{"slot", slot}, {"sideChain", Json::array({{{"channel", window.channel(kick).at("id")}}})}});
+	const std::string destination = ".inspector select[control=send-1-destination]";
+	const auto offered = [&]
+	{
+		const Json choices = test::selectOptions(window.app, destination);
+		return std::any_of(choices.begin(), choices.end(),
+			[&slot](const Json& option)
+			{
+				const std::string text = option.at("text").get<std::string>();
+				return option.at("value") == slot.dump() && text.find("Bass / ") == 0 &&
+					text.find(" Side-Chain") != std::string::npos;
+			});
+	};
+	window.list.select({kick});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Kick"));
+	window.showAudioSends();
+	REQUIRE(window.app.waitUntil(offered));
+	window.choose(destination, slot.dump());
+	REQUIRE(window.app.waitUntil([&] { return window.channel(kick).at("sends").at(0).at("destination") == slot; }));
+	// The plugin's own channel can't send into it.
+	window.list.select({bass});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Bass"));
+	window.showAudioSends();
+	CHECK(!offered());
+}
+
 TEST_CASE("the inspector send context menu adds an effect for the selected tracks", "[ui]")
 {
 	const bool menu = GENERATE(false, true);
@@ -1070,6 +1106,24 @@ TEST_CASE("the info line shows the selected automation points, and its Terminato
 	REQUIRE(window.app.waitUntil([&] { return points().at(1).value("terminator", false); }));
 	window.call("history.undo");
 	REQUIRE(window.app.waitUntil([&] { return !points().at(1).value("terminator", false); }));
+
+	// With Trim on, the trim curve's points are the ones selected: changes in dB, without a Terminator (p. 888).
+	const std::vector<Json> own = points();
+	window.call("automation.set", {{"trim", true}});
+	window.call("automationPoint.add", {{"lane", lane}, {"points", {{{"position", g_quarter}, {"value", 3.0}}}}});
+	const auto trim = [&window, track]
+	{ return window.call("automationLane.list", {{"track", track}}).at("lanes").at(0).at("trim").at(0); };
+	REQUIRE(window.app.waitUntil(
+		[&] { return window.display.project().at("automation").at(0).at("trim") == Json::array({trim()}); }));
+	window.display.selectPoints({{lane, {trim().at("id").get<uint64_t>()}}});
+	REQUIRE(window.app.waitUntil(
+		[&] { return attribute(window.app, "#info-line textdisplay[field=value]", "value") == "3"; }));
+	CHECK(hasClass(window.app, "#info-line [info-field=terminator]", "unavailable"));
+	window.type("#info-line textdisplay[field=value]", "-20");
+	REQUIRE(window.app.waitUntil([&] { return trim().at("value") == Catch::Approx(-20.0); }));
+	CHECK(points() == own);
+	window.call("automation.set", {{"trim", false}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.selectedPoints().empty(); }));
 
 	// An event selected gives the info line back to the events.
 	const uint64_t midi = window.addTrack({{"type", "midi"}});
@@ -3902,8 +3956,11 @@ TEST_CASE("another project drops the info line's edit in progress", "[ui]")
 	window.app.shell().step(std::chrono::milliseconds(0));
 	const uint64_t loads = window.display.loads();
 	window.call("project.load", {{"path", file}});
-	REQUIRE(window.app.waitUntil([&] { return window.display.loads() > loads; }));
+	REQUIRE(window.app.waitUntil([&] { return window.display.loads() > loads && window.display.selection().empty(); }));
 	window.display.select({part});
+	// The info line emptied with the selection (#2960); its hidden fields keep their old values until it shows again.
+	REQUIRE(window.app.waitUntil(
+		[&] { return element(window.app, "#info-line textdisplay[field=start]").at("visible") == true; }));
 	REQUIRE(window.shows("#info-line textdisplay[field=name]", "Intro"));
 	window.click("#info-line textdisplay[field=start]");
 	CHECK_FALSE(

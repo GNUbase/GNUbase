@@ -16,6 +16,7 @@
 #include <fstream>
 #include <iterator>
 #include <limits>
+#include <optional>
 #include <stdexcept>
 #include <string>
 
@@ -27,14 +28,15 @@ namespace gnubase::pluginhost::vst3
 		using vst::Vst::BusDirections;
 		using vst::Vst::MediaTypes;
 
-		constexpr size_t g_extraQueues = 64;  // parameter queues beyond the parameter count, for unknown ids
-		constexpr size_t g_maxInPoints = 64;  // at least this many changes of one parameter in one block
-		constexpr size_t g_maxOutPoints = 32; // changes of one parameter the plugin reports per block
-		constexpr size_t g_maxEvents = 1024;  // VST3 events per block, in and out
-		constexpr size_t g_maxOutputs = 4096; // GNUbase output events per sub-block
-		constexpr size_t g_minQueue = 4096;   // values queued between the threads, at least
-		constexpr size_t g_channels = 16;     // MIDI channels per event bus
-		constexpr int32_t g_bankSelect = 0;   // MIDI controllers: bank select, and its LSB
+		constexpr size_t g_extraQueues = 64;            // parameter queues beyond the parameter count, for unknown ids
+		constexpr size_t g_maxInPoints = 64;            // at least this many changes of one parameter in one block
+		constexpr size_t g_maxOutPoints = 32;           // changes of one parameter the plugin reports per block
+		constexpr size_t g_maxEvents = 1024;            // VST3 events per block, in and out
+		constexpr size_t g_maxOutputs = 4096;           // GNUbase output events per sub-block
+		constexpr size_t g_minQueue = 4096;             // values queued between the threads, at least
+		constexpr size_t g_channels = 16;               // MIDI channels per event bus
+		constexpr uint32_t g_maxAssignments = 1U << 20; // MIDI controllers a plugin assigns; more is a broken count
+		constexpr int32_t g_bankSelect = 0;             // MIDI controllers: bank select, and its LSB
 		constexpr int32_t g_bankSelectLsb = 32;
 		constexpr size_t g_maxText = 128;           // characters of a String128
 		constexpr double g_perNoteBendRange = 48.0; // semitones of a MIDI 2.0 per-note pitch bend, as MPE's default
@@ -267,6 +269,13 @@ namespace gnubase::pluginhost::vst3
 			}
 		}
 
+		// A MIDI 2.0 registered or assignable controller of a bus and channel, for the controller map.
+		uint64_t midi2Key(size_t bus, size_t channel, vst::Vst::Midi2Controller control) noexcept
+		{
+			return (static_cast<uint64_t>(bus) << 32) | (static_cast<uint64_t>(channel) << 16) |
+				(static_cast<uint64_t>(control.byte1) << 8) | (control.byte2 & 0x7fU);
+		}
+
 		bool matches(int16_t want, int16_t have)
 		{
 			return want < 0 || want == have;
@@ -306,6 +315,8 @@ namespace gnubase::pluginhost::vst3
 	{
 		if (m_active)
 			stopComponent(); // without reading buses the plugin asked to change: it goes now
+		m_handler.dropMenu();
+		m_editor.disconnect(); // the view goes before its controller
 		if (m_componentConnection != nullptr && m_controllerConnection != nullptr)
 		{
 			m_componentConnection->disconnect(m_controllerConnection);
@@ -315,6 +326,7 @@ namespace gnubase::pluginhost::vst3
 		m_controllerConnection = nullptr;
 		m_units = nullptr;
 		m_midiMapping = nullptr;
+		m_midiMapping2 = nullptr;
 		m_keySwitches = nullptr;
 		m_infoListener = nullptr;
 		if (m_controller != nullptr)
@@ -345,6 +357,7 @@ namespace gnubase::pluginhost::vst3
 		m_hostTrackInfo = plugin::extension<plugin::HostTrackInfo>(m_host);
 		m_hostContextMenu = plugin::extension<plugin::HostContextMenu>(m_host);
 		m_handler.setHostContextMenu(m_hostContextMenu);
+		m_handler.setHostMenuPopup(plugin::extension<plugin::HostMenuPopup>(m_host));
 
 		vst::FUnknown* context = static_cast<vst::Vst::IHostApplication*>(&m_application);
 		const VST3::Hosting::PluginFactory& factory = m_module->getFactory();
@@ -398,6 +411,7 @@ namespace gnubase::pluginhost::vst3
 		if (m_controller != nullptr)
 		{
 			m_controller->setComponentHandler(&m_handler);
+			m_editor.connect(m_controller, m_host);
 			// The controller starts from the component's state, as in every VST3 host.
 			MemoryStream state;
 			if (succeeded(m_component->getState(&state)))
@@ -407,6 +421,7 @@ namespace gnubase::pluginhost::vst3
 			}
 			m_units = vst::U::cast<vst::Vst::IUnitInfo>(m_controller);
 			m_midiMapping = vst::U::cast<vst::Vst::IMidiMapping>(m_controller);
+			m_midiMapping2 = vst::U::cast<vst::Vst::IMidiMapping2>(m_controller);
 			m_keySwitches = vst::U::cast<vst::Vst::IKeyswitchController>(m_controller);
 			m_infoListener = vst::U::cast<vst::Vst::ChannelContext::IInfoListener>(m_controller);
 			sendTrackInfo();
@@ -518,10 +533,16 @@ namespace gnubase::pluginhost::vst3
 	{
 		readProgramMap();
 		m_midiMap.clear();
-		if (m_midiMapping == nullptr || m_eventInputs.empty())
+		m_midi2Map.clear();
+		if ((m_midiMapping == nullptr && m_midiMapping2 == nullptr) || m_eventInputs.empty())
 			return;
 		const size_t controls = vst::Vst::kCountCtrlNumber;
 		m_midiMap.assign(m_eventInputs.size() * g_channels * controls, vst::Vst::kNoParamId);
+		if (m_midiMapping2 != nullptr)
+		{
+			readMidiMapping2();
+			return;
+		}
 		for (size_t bus = 0; bus < m_eventInputs.size(); ++bus)
 		{
 			for (size_t channel = 0; channel < g_channels; ++channel)
@@ -534,6 +555,45 @@ namespace gnubase::pluginhost::vst3
 							id) == vst::kResultTrue)
 						m_midiMap[(((bus * g_channels) + channel) * controls) + control] = id;
 				}
+			}
+		}
+	}
+
+	void Vst3Plugin::readMidiMapping2()
+	{
+		constexpr auto direction = BusDirections::kInput;
+		const auto known = [this](vst::int32 bus, uint8_t channel)
+		{ return bus >= 0 && static_cast<size_t>(bus) < m_eventInputs.size() && channel < g_channels; };
+		if (const uint32_t count = m_midiMapping2->getNumMidi1ControllerAssignments(direction);
+			count > 0 && count <= g_maxAssignments)
+		{
+			std::vector<vst::Vst::Midi1ControllerParamIDAssignment> assigned(
+				count, {vst::Vst::kNoParamId, -1, 0, vst::Vst::kCountCtrlNumber});
+			if (m_midiMapping2->getMidi1ControllerAssignments(direction, {count, assigned.data()}) == vst::kResultTrue)
+			{
+				for (const vst::Vst::Midi1ControllerParamIDAssignment& entry : assigned)
+				{
+					if (known(entry.busIndex, entry.channel) && entry.controller >= 0 &&
+						entry.controller < vst::Vst::kCountCtrlNumber)
+						m_midiMap[(((static_cast<size_t>(entry.busIndex) * g_channels) + entry.channel) *
+									  vst::Vst::kCountCtrlNumber) +
+							static_cast<size_t>(entry.controller)] = entry.pId;
+				}
+			}
+		}
+		if (const uint32_t count = m_midiMapping2->getNumMidi2ControllerAssignments(direction);
+			count > 0 && count <= g_maxAssignments)
+		{
+			std::vector<vst::Vst::Midi2ControllerParamIDAssignment> assigned(count, {vst::Vst::kNoParamId, -1, 0, {}});
+			if (m_midiMapping2->getMidi2ControllerAssignments(direction, {count, assigned.data()}) == vst::kResultTrue)
+			{
+				for (const vst::Vst::Midi2ControllerParamIDAssignment& entry : assigned)
+				{
+					if (known(entry.busIndex, entry.channel) && entry.pId != vst::Vst::kNoParamId)
+						m_midi2Map.emplace_back(
+							midi2Key(static_cast<size_t>(entry.busIndex), entry.channel, entry.controller), entry.pId);
+				}
+				std::sort(m_midi2Map.begin(), m_midi2Map.end());
 			}
 		}
 	}
@@ -625,6 +685,9 @@ namespace gnubase::pluginhost::vst3
 		m_hasPendingEdit = false;
 		m_voiceCount = 0;
 		m_active = true;
+		for (const Edit& value : m_waitingValues)
+			m_toProcessor->tryPush(value);
+		m_waitingValues.clear();
 		return true;
 	}
 
@@ -648,13 +711,32 @@ namespace gnubase::pluginhost::vst3
 			stopProcessing();
 		m_component->setActive(g_false);
 		m_active = false;
-		// What a pending value or edit still had to tell the processor goes with the next activation's first block.
+		// What the processor still had to learn goes with the next activation's first block. No block runs any more, so
+		// the queue can be emptied here; its values are younger than the pending one, which was taken from it.
 		if (m_hasPendingValue)
-			m_toProcessor->tryPush(m_pendingValue);
+			tellProcessor(m_pendingValue.id, m_pendingValue.value);
+		Edit value;
+		while (m_toProcessor->tryPop(value))
+			tellProcessor(value.id, value.value);
 		if (m_hasPendingEdit && m_pendingEdit.kind == Edit::Value)
-			m_toProcessor->tryPush(Edit{Edit::Silent, m_pendingEdit.id, m_pendingEdit.value});
+			tellProcessor(m_pendingEdit.id, m_pendingEdit.value);
 		m_hasPendingValue = false;
 		m_hasPendingEdit = false;
+	}
+
+	void Vst3Plugin::tellProcessor(vst::Vst::ParamID id, double normalized)
+	{
+		const Edit value{Edit::Silent, id, normalized};
+		if (m_active)
+		{
+			m_toProcessor->tryPush(value);
+			return;
+		}
+		// The last one set comes last, as a program change sets other parameters too.
+		m_waitingValues.erase(std::remove_if(m_waitingValues.begin(), m_waitingValues.end(),
+								  [id](const Edit& each) { return each.id == id; }),
+			m_waitingValues.end());
+		m_waitingValues.push_back(value);
 	}
 
 	void Vst3Plugin::busesChanged()
@@ -713,9 +795,20 @@ namespace gnubase::pluginhost::vst3
 			return nullptr;
 		if (id == plugin::TrackInfoListener::extensionId() && m_infoListener == nullptr)
 			return nullptr;
+		if (id == plugin::MenuPopup::extensionId() && !m_handler.canPopUpMenu())
+			return nullptr;
+		// Whether the controller has a view shows when the host asks for its window kinds: creating one here to find
+		// out would load every plugin's editor with the plugin.
+		if (id == plugin::Gui::extensionId())
+			return m_controller != nullptr ? static_cast<plugin::Gui*>(&m_editor) : nullptr;
+		if (id == plugin::Timers::extensionId())
+			return m_editor.runLoop().available() ? static_cast<plugin::Timers*>(&m_editor.runLoop()) : nullptr;
+		if (id == plugin::FileDescriptors::extensionId())
+			return m_editor.runLoop().available() ? static_cast<plugin::FileDescriptors*>(&m_editor.runLoop())
+												  : nullptr;
 		return plugin::provide<plugin::AudioPorts, plugin::ConfigurableAudioPorts, plugin::AudioPortsActivation,
 			plugin::NotePorts, plugin::Params, plugin::State, plugin::Presets, plugin::Latency, plugin::Tail,
-			plugin::NoteNames, plugin::KeySwitches, plugin::TrackInfoListener>(this, id);
+			plugin::NoteNames, plugin::KeySwitches, plugin::TrackInfoListener, plugin::MenuPopup>(this, id);
 	}
 
 	void Vst3Plugin::sendTrackInfo()
@@ -755,7 +848,11 @@ namespace gnubase::pluginhost::vst3
 		Deferred call;
 		while (m_deferred.tryPop(call))
 			runDeferred(call);
-		// The controller learns the values the processor got or reported.
+		updateController();
+	}
+
+	void Vst3Plugin::updateController()
+	{
 		uint32_t index = 0;
 		while (m_toController != nullptr && m_toController->tryPop(index))
 		{
@@ -958,7 +1055,7 @@ namespace gnubase::pluginhost::vst3
 				event.value = param != nullptr ? fromNormalized(*param, edit.value) : edit.value;
 				if (!toProcessor)
 				{
-					m_toProcessor->tryPush(Edit{Edit::Silent, edit.id, edit.value});
+					tellProcessor(edit.id, edit.value);
 				}
 				else if (!m_inChanges.add(edit.id, 0, edit.value))
 				{
@@ -1270,6 +1367,17 @@ namespace gnubase::pluginhost::vst3
 			mappedChange(id, std::clamp(normalized, 0.0, 1.0), offset);
 	}
 
+	void Vst3Plugin::midi2Controller(
+		int16_t port, int16_t channel, vst::Vst::Midi2Controller control, double normalized, vst::int32 offset) noexcept
+	{
+		const uint64_t key = midi2Key(
+			static_cast<size_t>(busIndex(port)), static_cast<size_t>(std::clamp<int16_t>(channel, 0, 15)), control);
+		const auto found = std::lower_bound(m_midi2Map.begin(), m_midi2Map.end(), key,
+			[](const std::pair<uint64_t, vst::Vst::ParamID>& entry, uint64_t value) { return entry.first < value; });
+		if (found != m_midi2Map.end() && found->first == key)
+			mappedChange(found->second, normalized, offset);
+	}
+
 	void Vst3Plugin::programChange(int16_t port, int16_t channel, uint32_t program, vst::int32 offset) noexcept
 	{
 		const auto bus = static_cast<size_t>(busIndex(port));
@@ -1392,6 +1500,13 @@ namespace gnubase::pluginhost::vst3
 			noteExpression(expression, offset);
 			break;
 		}
+		case 0x20: // registered controllers, by bank and index
+		case 0x30: // assignable controllers
+			midi2Controller(event.port, channel,
+				vst::Vst::Midi2Controller::create(
+					(status & 0xf0) == 0x20, static_cast<uint8_t>(index), static_cast<uint8_t>(word & 0x7fU)),
+				value, offset);
+			break;
 		case 0xb0:
 			controller(event.port, channel, index, value, offset);
 			break;
@@ -1770,7 +1885,7 @@ namespace gnubase::pluginhost::vst3
 					const double normalized = toNormalized(*param, event.value);
 					if (m_controller != nullptr)
 						m_controller->setParamNormalized(event.param, normalized);
-					m_toProcessor->tryPush(Edit{Edit::Silent, event.param, normalized});
+					tellProcessor(event.param, normalized);
 				}
 			}
 			drainEdits(&out, false);
@@ -1963,12 +2078,16 @@ namespace gnubase::pluginhost::vst3
 	{
 		if (!m_initialized)
 			return false;
+		updateController(); // whose values may be all that is saved
 		MemoryStream component;
-		if (!succeeded(m_component->getState(&component)))
+		const vst::tresult saved = m_component->getState(&component);
+		// The SDK's base class answers so for a plugin without a state of its own, such as a simple meter.
+		const bool stateless = saved == vst::kNotImplemented;
+		if (!succeeded(saved) && !stateless)
 			return false;
 		PresetFile preset;
 		preset.classId = classIdText(m_classId);
-		preset.component = component.data();
+		preset.component = stateless ? writeParameterValues(parameterValues()) : component.data();
 		if (m_controller != nullptr)
 		{
 			MemoryStream controller;
@@ -1988,22 +2107,58 @@ namespace gnubase::pluginhost::vst3
 		if (!m_initialized || !readPresetFile(data, size, preset) ||
 			!sameClassId(preset.classId, classIdText(m_classId)))
 			return false;
-		MemoryStream component(preset.component.data(), preset.component.size());
-		if (!succeeded(m_component->setState(&component)))
-			return false;
-		if (m_controller != nullptr)
+		updateController(); // so that older values don't come after the state's
+		if (const std::optional<ParameterValues> values = readParameterValues(preset.component))
 		{
-			component.rewind();
-			m_controller->setComponentState(&component);
-			if (preset.hasController)
+			setParameterValues(*values);
+		}
+		else
+		{
+			MemoryStream component(preset.component.data(), preset.component.size());
+			const vst::tresult loaded = m_component->setState(&component);
+			// Another host's preset of a plugin without a component state may still have the controller's.
+			if (!succeeded(loaded) && loaded != vst::kNotImplemented)
+				return false;
+			if (succeeded(loaded))
 			{
-				MemoryStream controller(preset.controller.data(), preset.controller.size());
-				m_controller->setState(&controller);
+				m_waitingValues.clear(); // set before the state, which has its own
+				if (m_controller != nullptr)
+				{
+					component.rewind();
+					m_controller->setComponentState(&component);
+				}
 			}
+		}
+		if (m_controller != nullptr && preset.hasController)
+		{
+			MemoryStream controller(preset.controller.data(), preset.controller.size());
+			m_controller->setState(&controller);
 		}
 		if (m_hostParams != nullptr)
 			m_hostParams->rescanParams(plugin::HostParams::Values);
 		return true;
+	}
+
+	std::vector<std::pair<uint32_t, double>> Vst3Plugin::parameterValues() const
+	{
+		ParameterValues values;
+		// Programs first, as they set other parameters too.
+		for (const bool programs : {true, false})
+			for (const Param& param : m_params) // none without a controller
+				if (param.programChange == programs && (param.info.flags & plugin::ParamInfo::ReadOnly) == 0)
+					values.emplace_back(param.info.id, m_controller->getParamNormalized(param.info.id));
+		return values;
+	}
+
+	void Vst3Plugin::setParameterValues(const std::vector<std::pair<uint32_t, double>>& values)
+	{
+		for (const auto& [id, normalized] : values)
+		{
+			if (findParam(id) == nullptr || m_controller->getParamNormalized(id) == normalized)
+				continue;
+			m_controller->setParamNormalized(id, normalized);
+			tellProcessor(id, normalized);
+		}
 	}
 
 	vst::Vst::ProgramListID Vst3Plugin::rootProgramList() const
@@ -2089,7 +2244,7 @@ namespace gnubase::pluginhost::vst3
 		// A program change is a parameter change: the controller and the processor both take it.
 		const double normalized = static_cast<double>(index) / param->stepCount;
 		m_controller->setParamNormalized(param->info.id, normalized);
-		m_toProcessor->tryPush(Edit{Edit::Silent, param->info.id, normalized});
+		tellProcessor(param->info.id, normalized);
 		if (m_hostParams != nullptr)
 			m_hostParams->rescanParams(plugin::HostParams::Values);
 		return true;

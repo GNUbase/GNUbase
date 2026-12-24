@@ -232,13 +232,6 @@ namespace gnubase::engine
 			audio::MidiMessage message;
 			HostTime time = 0;
 		};
-		void sendQueued(); // the sender thread
-		// Command thread: the present output port with this key, opened, or null.
-		std::unique_ptr<gnubase::midi::Output> openOutput(const std::string& key);
-		void followOutputs(); // opens the outputs of the slots whose port came, closes those whose port went
-
-		static constexpr int g_keyboardSlot = -1; // the on-screen keyboard's in the input queue
-		static constexpr int g_padsSlot = -2;     // the chord pads' first player's, the others' below it
 		struct Port
 		{
 			gnubase::midi::Backend* backend = nullptr;
@@ -248,6 +241,17 @@ namespace gnubase::engine
 			std::unique_ptr<gnubase::midi::Input> input;
 		};
 
+		void sendQueued(); // the sender thread
+		// Command thread: the output port with this key, or null while it isn't there.
+		const Port* presentOutput(const std::string& key) const;
+		// Opens it; null if it isn't there or doesn't open.
+		std::unique_ptr<gnubase::midi::Output> openOutput(const std::string& key) const;
+		// Closes the outputs of the slots whose port went or is another device now, then opens those whose port is
+		// there.
+		void followOutputs();
+
+		static constexpr int g_keyboardSlot = -1; // the on-screen keyboard's in the input queue
+		static constexpr int g_padsSlot = -2;     // the chord pads' first player's, the others' below it
 		// What the audio thread received, for the monitor.
 		struct Received
 		{
@@ -261,7 +265,9 @@ namespace gnubase::engine
 		bool playPad(const audio::MidiMessage& message, const ChordPadKeys& keys, PadBuffers& pads) noexcept;
 		void open(Port& port);
 		void listOnce();
-		bool listHardware();   // adds new ports, marks the others present or not; true if that changed any
+		// Adds new ports, marks the others present or not and closes the inputs that are another device now; true if
+		// that changed any.
+		bool listHardware();
 		bool followSettings(); // opens and closes inputs, sets the all-inputs flags; true if an input opened or closed
 		size_t find(const Json& parameters) const;             // the port's index in m_ports
 		Json setPort(Engine& engine, CommandContext& context); // midi.setPort
@@ -369,6 +375,7 @@ namespace gnubase::engine
 		rt::SpscQueue<Outgoing> m_outgoing{4096};
 		std::mutex m_outputMutex; // guards m_outputs between the command thread and the sender
 		std::vector<std::unique_ptr<gnubase::midi::Output>> m_outputs; // null while its port isn't there
+		std::vector<std::string> m_outputDevices; // command thread: PortInfo::device of each when it opened
 		std::map<std::string, int> m_outputSlots;
 		std::atomic<int> m_outputCount{0}; // published for queueReset; slots never go away
 		rt::Semaphore m_sendWake;

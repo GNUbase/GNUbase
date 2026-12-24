@@ -82,12 +82,19 @@ namespace gnubase::ui
 		{
 			m_commandRunner = std::move(run);
 		}
+		// How the audio part editor opens an event in the sample editor (AudioPartEditor), before the editor shows.
+		void setSampleEditorOpener(std::function<void(uint64_t)> open) { m_openSample = std::move(open); }
 		// The list editor, of an EditorPart::Editor while it shows the list editor.
 		ListEditor* listEditor() { return m_list.get(); }
 		// The audio part editor, of an EditorPart::Editor while it shows audio parts.
 		AudioPartEditor* audioPartEditor() { return m_audio.get(); }
 		// The pattern editor, of an EditorPart::Editor while it shows a pattern event.
 		PatternEditor* patternEditor() { return m_pattern.get(); }
+		// Edit > Delete with this editor focused (#3004): removes what is selected in its zone, a focus zone in it or
+		// null for the note display, the selected notes, controller events, list editor events or pattern steps. The
+		// audio part editor has nothing that it deletes.
+		void removeSelected(const Rml::Element* zone);
+		bool canRemove(const Rml::Element* zone) const;
 		// Activates the next or previous part of those shown, going round at the ends (reference manual p. 702).
 		void activatePart(bool next);
 		// Whether the element is in the editor's part of its window: the editor window's or the lower zone's.
@@ -146,6 +153,7 @@ namespace gnubase::ui
 		std::function<void()> m_drumMapSetup;
 		std::function<int64_t()> m_playbackPosition;
 		std::function<void(const std::string&, Rml::Element*)> m_commandRunner;
+		std::function<void(uint64_t)> m_openSample;
 		engine::Json m_project = engine::Json::object();
 		uint64_t m_read = 0; // EngineBinding::handed() when m_project came
 		engine::Json m_view = engine::Json::object();

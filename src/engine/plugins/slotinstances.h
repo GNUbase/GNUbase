@@ -6,6 +6,7 @@
 #include "plugin/extensions.h"
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <functional>
 #include <future>
@@ -13,15 +14,30 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <set>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
 
+namespace gnubase::engine
+{
+	struct ExternalEffectSetup;
+}
+
 namespace gnubase::engine::plugins
 {
 	class HostManager;
+
+	// Thrown by a remote factory for a plugin that couldn't be made because the engine doesn't know it, e.g. as the
+	// plugin scan hasn't got to its file yet.
+	class UnknownPlugin : public std::runtime_error
+	{
+	public:
+		using std::runtime_error::runtime_error;
+	};
 
 	// The plugins of the project's slots (#282), for the audio engine's graphs. Making, activating, deactivating and
 	// destroying a plugin are jobs on the plugin job thread (HostManager::run), never on the command or audio
@@ -30,6 +46,8 @@ namespace gnubase::engine::plugins
 	// a graph without it: a thread of its own waits for that, woken by wake, so the job thread stays free meanwhile.
 	class SlotInstances
 	{
+		struct Instance;
+
 	public:
 		// A slot of the render snapshot, on a channel with that many audio channels.
 		struct Wanted
@@ -38,6 +56,9 @@ namespace gnubase::engine::plugins
 			uint32_t channels = 2;
 			// An instrument track's instrument (#73) instead of an insert effect; a change makes a new instance.
 			bool instrument = false;
+			// For a slot with an external effect (#1867) that is set up: how it meets the device; a change makes a new
+			// instance. Without it such a slot is unavailable.
+			std::shared_ptr<const ExternalEffectSetup> external = nullptr;
 		};
 
 		// [plugin job thread] Makes the plugin with this id for that many audio channels, or returns none if there is
@@ -46,7 +67,7 @@ namespace gnubase::engine::plugins
 			std::function<std::unique_ptr<plugin::Plugin>(const std::string& plugin, uint32_t channels, plugin::Host&)>;
 
 		// [plugin job thread] Makes a plugin for a plugin host process, such as an effect or instrument of a format
-		// other than built-in (#73, #282), or returns none.
+		// other than built-in (#73, #282), or returns none. May throw UnknownPlugin.
 		using RemoteFactory =
 			std::function<std::unique_ptr<plugin::Plugin>(const std::string& plugin, plugin::Host& host)>;
 
@@ -55,9 +76,11 @@ namespace gnubase::engine::plugins
 		// process a graph older than that generation; it is asked again after each wake. Without a factory, slots get
 		// the built-in plugins, and plugins of other formats the remote factory. Without remote either, plugins that
 		// aren't built in are unavailable.
+		// known tells whether a plugin can be made now that remote threw UnknownPlugin for: update makes it then.
 		SlotInstances(HostManager& jobs, std::function<void()> changed,
 			std::function<bool(uint64_t generation)> retired, Factory factory = {}, RemoteFactory remote = {},
-			rt::MpmcQueue<ParameterChange>* changes = nullptr);
+			rt::MpmcQueue<ParameterChange>* changes = nullptr,
+			std::function<bool(const std::string& plugin)> known = {});
 		// Destroys the plugins on the job thread and waits for it; no graph may process them any more.
 		~SlotInstances();
 		SlotInstances(const SlotInstances&) = delete;
@@ -79,9 +102,15 @@ namespace gnubase::engine::plugins
 		// [command thread] The parameters the slot's plugin reported when it was made or it asked for a rescan, and
 		// their values then; empty for no slot or while its plugin isn't made.
 		std::vector<PluginParameter> pluginParameters(uint64_t slot) const;
+		// [command thread] The slot plugin's audio output ports, or none for no slot or while its plugin isn't made.
+		std::vector<plugin::AudioPortInfo> outputPorts(uint64_t slot) const;
 		// [command thread] The slot plugin's remote control pages, or none for no slot or plugin, or a plugin without
 		// the RemoteControls extension.
 		std::vector<plugin::RemoteControlsPage> remoteControls(uint64_t slot) const;
+		// [command thread] The names an instrument's plugin gave its keys (NoteNames) when it was made, last loaded a
+		// preset or a state, or asked for a parameter rescan; empty for no slot, an insert effect or a plugin that
+		// names none. Never asks the plugin.
+		std::vector<plugin::NoteName> noteNames(uint64_t slot) const;
 		// [command thread] The slots whose plugin asked for a parameter rescan since the last call, with the
 		// HostParams::Rescan flags, and clears them.
 		std::map<uint64_t, uint32_t> takeRescans();
@@ -95,6 +124,7 @@ namespace gnubase::engine::plugins
 			bool ok = false;
 			std::vector<PluginParameter> parameters;
 			std::vector<uint8_t> state;
+			std::vector<uint8_t> before; // the state before the load; empty if the plugin couldn't save it
 		};
 		// What saving a slot's plugin state returned.
 		struct StateResult
@@ -159,6 +189,62 @@ namespace gnubase::engine::plugins
 			std::future<StateResult> result;
 		};
 		PendingSave saveState(uint64_t slot, plugin::StateContext context);
+
+		// What a slot's plugin holds now, for what stores or copies the slot (#2937). It is newer than the slot's own
+		// state once the plugin changed something by itself, such as a patch chosen in its editor.
+		struct LiveState
+		{
+			using State = std::shared_ptr<const std::vector<uint8_t>>;
+
+			std::string plugin;
+			State base;  // the slot's state when the plugin's was saved
+			State state; // the plugin's
+			// The values set for the slot that the plugin had then.
+			std::map<uint32_t, PluginSlot::Delivered> parameters;
+			// The static values of the parameters that automation lanes play, which the state can't hold: it has what
+			// the lane played last. Whoever stores the state knows the lanes and fills this in.
+			// NOLINTNEXTLINE(readability-redundant-member-init): GCC's -Wmissing-field-initializers wants it
+			std::map<uint32_t, double> automated = {};
+
+			// Gives a copy of the slot the plugin's state, unless the slot got another plugin or state since. The set
+			// values that the state holds go: the plugin may have changed them since, and they would win over it. One
+			// that it may lack becomes what the plugin reports. The automated ones stay.
+			void store(
+				const std::string& slotPlugin, State& slotState, std::map<uint32_t, double>& slotParameters) const;
+		};
+		using LiveStates = std::map<uint64_t, LiveState>; // by slot
+
+		// The states that saveStates is fetching.
+		class PendingStates
+		{
+		public:
+			// [any thread] False if the plugins haven't all saved theirs after the timeout.
+			bool wait(std::chrono::milliseconds timeout) const;
+			// [command thread] The same, for as long as a command waits (plugin::remote::Deadlines::states).
+			bool wait() const { return wait(m_patience); }
+			// [any thread] The states so far. A plugin that failed, can't save or hasn't yet has the one it saved
+			// last, if any. outdated gets the slots whose plugin runs but hasn't saved its state, as it wasn't its turn
+			// yet or saving failed: what it changed since may be missing.
+			LiveStates get(std::vector<uint64_t>* outdated = nullptr) const;
+
+		private:
+			friend class SlotInstances;
+			// The slots whose plugin still has to save, shared with the job.
+			struct Waiting
+			{
+				std::mutex mutex;
+				std::set<uint64_t> slots;
+			};
+			std::shared_future<void> m_saved; // not valid with no plugin to ask
+			std::chrono::milliseconds m_patience{0};
+			std::shared_ptr<Waiting> m_waiting = std::make_shared<Waiting>();
+			std::vector<std::shared_ptr<Instance>> m_instances;
+		};
+		// [command thread] Starts saving the states of the hosted plugins of these slots, or of all, on the plugin job
+		// thread. The built-in plugins are left out: the slot's parameter values are all they have.
+		PendingStates saveStates(const std::optional<std::vector<uint64_t>>& slots = std::nullopt) const;
+		// [command thread] Whether a plugin marked its state as changed (HostState) since the last call.
+		bool takeStateDirty();
 		// [command thread] Starts opening, closing or resizing the slot's plugin editor on the plugin job thread.
 		PendingEditor openEditor(uint64_t slot, bool floating, double scale);
 		PendingEditor closeEditor(uint64_t slot);
@@ -192,6 +278,8 @@ namespace gnubase::engine::plugins
 		// [command thread] Closes the editors of slots whose plugin failed or changed host instance since it opened,
 		// and returns the editor changes since the last call, also those of slots removed or replaced by update.
 		std::vector<EditorEvent> takeEditorEvents();
+		// [command thread] Whether update would make a plugin that wasn't known when its slot first wanted it.
+		bool anyFound() const;
 		// [command thread] Identifies the slot's current plugin instance, or 0 without one; it changes whenever the
 		// slot's plugin instance is made again.
 		uint64_t slotGeneration(uint64_t slot) const;
@@ -231,12 +319,13 @@ namespace gnubase::engine::plugins
 		void wake() const noexcept;
 
 	private:
-		struct Instance;
 		struct Shared;
 		class EngineHost;
 
 		void start(const std::shared_ptr<Instance>& instance, const Wanted& wanted);
 		void post(std::function<void()> job);
+		// [any thread, not real-time] Queues PluginSlot::flushParameters for the instance's plugin.
+		static void postFlush(Shared& shared, const std::shared_ptr<Instance>& instance);
 		// [retirer thread] Queues the work of each retirement as a job once the audio thread can't process a graph
 		// older than its generation any more, or the slots close, and sleeps until the next wake in between.
 		static void retireWhenDue(Shared& shared);

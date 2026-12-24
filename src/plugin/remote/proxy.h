@@ -39,8 +39,12 @@ namespace gnubase::plugin::remote
 		// Quick main-thread calls, which the command thread may make: value texts, flushing parameters, process mode.
 		std::chrono::milliseconds query{std::chrono::seconds(2)};
 		// Slow main-thread calls, which run as jobs (engine::plugins::HostManager): create, activate, deactivate,
-		// states, rescans, destroy.
+		// states, rescans, destroy, and the editor calls in which plugins build their editor: guiIsApiSupported,
+		// guiCreate, guiSetParent.
 		std::chrono::milliseconds job{std::chrono::seconds(30)};
+		// How long a command waits for the states of all plugins together, such as project.save, whatever the plugin
+		// job thread does first. Those that come later are too late for it.
+		std::chrono::milliseconds states{std::chrono::seconds(10)};
 
 		// These deadlines with a real-time block as patient as an offline one: a render that runs the plugins in
 		// real-time mode but must not write a late block as silence (mixdown.export with realTime).
@@ -232,8 +236,9 @@ namespace gnubase::plugin::remote
 		// [main] Moves the instance to another host process with its state, e.g. because the hosting mode changed: it
 		// is created there, activated if it is active, gets the saved state, and takes over between two blocks, so it
 		// may be processing meanwhile. Parameter changes that the state may lack, because they waited, were in a block
-		// not answered in time or came after it was saved, in events or from the plugin itself, are passed on to the
-		// new one with its first blocks, and the mirror keeps them. The new instance starts without the old one's audio
+		// not answered in time, were only flushed or came after it was saved, in events or from the plugin itself, are
+		// passed on to the new one with its first blocks, and the mirror keeps them. So are the values that an instance
+		// that doesn't process reports but its state lacks. The new instance starts without the old one's audio
 		// history, so delay lines and reverb tails start again from silence. The old instance is destroyed. On failure
 		// it stays where it is and `error` says why.
 		bool moveTo(std::shared_ptr<HostConnection> host, std::string& error);
@@ -335,7 +340,8 @@ namespace gnubase::plugin::remote
 		// change it noted for them.
 		uint64_t flushed(const Binding& binding, const EventList& events, uint64_t change, bool taken);
 		// What became of a block: the plugin's status, Error unless it was answered in time; whether it went to the
-		// host, and whether it went but its answer came too late, which the next block's wait drops.
+		// host, and whether it went but its answer came too late, of which the next block's wait keeps only the
+		// plugin's parameter changes and gestures (keepLate).
 		struct Exchanged
 		{
 			ProcessStatus status = ProcessStatus::Error;
@@ -344,6 +350,11 @@ namespace gnubase::plugin::remote
 		};
 		Exchanged exchange(
 			Binding& binding, const Process* process, uint32_t flags, const EventList& in, EventList* out) noexcept;
+		// Waits for the answer to block `sequence` like ipc::Connection::waitForAnswer, but first takes what late
+		// answers to older blocks carry.
+		ipc::WaitResult waitForAnswer(
+			ipc::Connection& audio, uint64_t sequence, std::chrono::nanoseconds timeout) noexcept;
+		bool keepLate(ipc::Connection& audio, const ipc::AudioBlock& answer) noexcept;
 		void missed(Binding& binding, std::chrono::steady_clock::time_point sent) noexcept;
 		void keep(Binding& binding, const EventList& in) noexcept;
 		bool sendEvents(ipc::Connection& audio, const EventList& events, uint32_t& count) noexcept;
@@ -419,6 +430,7 @@ namespace gnubase::plugin::remote
 		// - The plugin may lack what is dirty or has a number above those. So a rescan leaves that alone, and a state
 		//   may lack what is dirty or above the m_processed of before its request: a reload or a move sends that again,
 		//   with the mirror's values from after the state was saved, which are never older than the state's.
+		// - A late answer's values are as old as its block (m_sentChanges): one that changed since stays (keepLate).
 		std::vector<std::pair<uint32_t, uint32_t>> m_paramIndex;
 		std::unique_ptr<std::atomic<double>[]> m_values;
 		std::unique_ptr<std::atomic<bool>[]> m_dirty;
@@ -426,6 +438,15 @@ namespace gnubase::plugin::remote
 		std::atomic<uint64_t> m_changes{0};
 		std::atomic<uint64_t> m_answered{0};
 		std::atomic<uint64_t> m_processed{0};
+		// The plugin's texts for the values asked for since anything that a text may depend on last changed: a
+		// parameter's value, the channel's info, what the plugin notified or the instance. m_textSerial counts those
+		// changes.
+		static constexpr size_t g_maxTexts = 4096;
+		static constexpr size_t g_maxLateEvents = 512;
+		std::atomic<uint64_t> m_textSerial{0};
+		mutable std::mutex m_textMutex; // guards the two below
+		mutable std::map<std::pair<uint32_t, double>, std::string> m_texts;
+		mutable uint64_t m_textsSerial = 0; // m_textSerial when m_texts was filled
 		// Whether the last value or text conversion got no answer from the host.
 		mutable std::atomic<bool> m_textUnanswered{false};
 
@@ -448,6 +469,8 @@ namespace gnubase::plugin::remote
 
 		// Audio thread.
 		uint64_t m_sequence = 0;
+		// m_changes when a block went out, by its sequence number. The host has two blocks at most.
+		std::array<uint64_t, 4> m_sentChanges{};
 		uint32_t m_flags = 0;            // ProcessFlags for the next block: Reset
 		std::atomic<bool> m_late{false}; // the last block was late, or never sent: late answers may wait
 		std::chrono::steady_clock::time_point m_lateSince; // when the first block of that run of late ones was sent
@@ -456,6 +479,8 @@ namespace gnubase::plugin::remote
 		std::atomic<bool> m_stopSent{false};               // the last stop's block reached the host, maybe late
 		std::vector<std::byte> m_message;                  // one audio message, sent or read back
 		const EventList m_noEvents;                        // the events of blocks without frames
+		// The parameter changes and gestures of answers that came too late, for the next block's output events.
+		EventList m_lateEvents{g_maxLateEvents};
 
 		// The first failure and whether this instance caused it: a Failure in the low bits, g_failureCaused above them.
 		std::atomic<uint8_t> m_failure{0};

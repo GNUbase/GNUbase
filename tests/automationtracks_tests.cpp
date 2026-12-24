@@ -222,8 +222,9 @@ TEST_CASE("automation tracks show and hide below their track, and the parameter 
 	f.app.ui().click(std::nullopt, {".automation-parameter", 1, std::nullopt}, ui::MouseButton::Left, 1, {});
 	f.app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(hasClass(elements(f.app, "#automation-parameter-menu").at(0), "open"));
-	// The fader's five, the 41 of the channel strip's sections and three controls per audio send.
-	CHECK(elements(f.app, "#automation-parameter-menu menuitem.automation-target").size() == 5 + 41 + (3 * 16));
+	// The fader's five, the 41 of the channel strip's sections, three controls per audio send and the eight
+	// direct routing switches.
+	CHECK(elements(f.app, "#automation-parameter-menu menuitem.automation-target").size() == 5 + 41 + (3 * 16) + 8);
 	CHECK(elements(f.app, "#automation-parameter-menu menuitem.checked").at(0).value("text", "") == "Pan");
 	// The selector is taller than the window and opens at its top, where it stays while the search narrows it and
 	// when the search text goes again (#1665): it doesn't jump under its button.
@@ -242,7 +243,7 @@ TEST_CASE("automation tracks show and hide below their track, and the parameter 
 		f.app.ui().key(std::nullopt, "Backspace");
 	CHECK(top() == opened);
 	CHECK(elements(f.app, "#automation-parameter-menu menuitem.automation-target:not(.hidden)").size() ==
-		5 + 41 + (3 * 16));
+		5 + 41 + (3 * 16) + 8);
 	f.app.ui().text(std::nullopt, "LEFT");
 	CHECK(top() == opened);
 	CHECK(elements(f.app, "#automation-parameter-menu menuitem.automation-target:not(.hidden)").size() == 1);
@@ -1561,6 +1562,180 @@ TEST_CASE("an automation track shows the trimmed curve over its curve while the 
 	CHECK(f.curve("automation-curve", volume).size() == 3);
 }
 
+// With Trim on, a volume automation track has the trim curve in its middle, 0 dB, on the scale of the curve below it,
+// and its tools edit that (reference manual p. 888, #2485).
+TEST_CASE("with Trim on, an automation track shows the trim curve in its middle and its tools edit it", "[ui]")
+{
+	Automation f;
+	const Json volume = f.show();
+	f.app.call("automationPoint.add",
+		{{"lane", volume},
+			{"points",
+				{{{"position", 0}, {"value", -12.0}, {"shape", "step"}},
+					{{"position", 192000}, {"value", -18.0}, {"shape", "step"}}}}});
+	f.settle(volume);
+	const std::string element = ".automation-lane[lane=\"" + volume.dump() + "\"]";
+	const auto trimming = [&] { return hasClass(elements(f.app, element).at(0), "trimming"); };
+	const auto trim = [&] { return f.lane(volume).at("trim"); };
+	CHECK_FALSE(trimming());
+	CHECK_FALSE(f.curveElement("trim-curve", volume).levelBefore());
+
+	f.app.call("automation.set", {{"trim", true}});
+	REQUIRE(f.app.waitUntil(trimming));
+	// No trim yet: a level line in the middle, over the curve as it plays.
+	CHECK(f.curveElement("trim-curve", volume).levelBefore() == std::optional<double>(0.5));
+	CHECK(f.curve("trim-curve", volume).empty());
+	CHECK(f.curve("automation-curve", volume).size() == 2);
+	CHECK(f.curve("trimmed-curve", volume).size() == 2);
+	const Json own = f.lane(volume).at("points");
+	const auto clear = [&]
+	{
+		f.app.call("automationLane.set", {{"lane", volume}, {"trim", Json::array()}});
+		f.settle(volume);
+	};
+
+	// A click adds a point, a drag moves it, Delete removes it.
+	{
+		f.clickAt(f.x(1.0), f.y(volume, 0.7)); // 0.2 of 66 dB
+		REQUIRE(f.app.waitUntil([&] { return trim().size() == 1; }));
+		CHECK(trim()[0].at("position").get<double>() == Approx(48000.0).margin(960.0));
+		CHECK(trim()[0].at("value").get<double>() == Approx(13.2).margin(1.7));
+		CHECK(f.lane(volume).at("read") == true); // a tool turns reading on (p. 873)
+		f.settle(volume);
+		const std::vector<ui::CurvePoint> shown = f.curve("trim-curve", volume);
+		REQUIRE(shown.size() == 1);
+		CHECK(shown[0].value == Approx(0.7).margin(0.03));
+
+		// The curve it plays follows a drag of the point, 0.3 of 66 dB down.
+		const auto from = trim()[0].at("value").get<double>();
+		const ui::Target press{"", 0, ui::Point{f.x(1.0), f.y(volume, 0.7)}};
+		const ui::Target to{"", 0, ui::Point{f.x(1.0), f.y(volume, 0.4)}};
+		f.app.ui().press(std::nullopt, press, ui::MouseButton::Left);
+		f.app.ui().move(std::nullopt, to);
+		f.app.shell().step(std::chrono::milliseconds(0));
+		const std::vector<ui::CurvePoint> dragged = f.curve("trimmed-curve", volume);
+		REQUIRE(dragged.size() == 3);
+		CHECK(dragged[1].value < dragged[0].value);
+		CHECK(trim()[0].at("value") == from); // set on the release
+		f.app.ui().release(std::nullopt, to, ui::MouseButton::Left);
+		REQUIRE(f.app.waitUntil([&] { return trim()[0].at("value").get<double>() < 0.0; }));
+		CHECK(trim()[0].at("value").get<double>() == Approx(from - 19.8).margin(1.7));
+		f.settle(volume);
+
+		CHECK(f.display.selectedPoints().at(volume.get<uint64_t>()).size() == 1);
+		f.app.keys().run("edit.delete", Json::object(), f.app.main(), nullptr);
+		REQUIRE(f.app.waitUntil([&] { return trim().empty(); }));
+	}
+
+	clear();
+	// A point past the track's edge keeps its value when it moves in time only.
+	{
+		f.app.call("automationPoint.add",
+			{{"lane", volume}, {"points", {{{"position", 48000}, {"value", -100.0}}}}, {"trim", true}});
+		f.settle(volume);
+		const int bottom = f.y(volume, 0.0) - 2;
+		f.drag(f.x(1.0), bottom, f.x(2.0), bottom);
+		REQUIRE(f.app.waitUntil([&] { return trim()[0].at("position").get<int64_t>() > 90000; }));
+		CHECK(trim()[0].at("value").get<double>() == Approx(-100.0));
+	}
+
+	clear();
+	// The line, erase and draw tools.
+	{
+		f.display.setTool(ui::Tool::Line);
+		f.display.setLineMode(ui::LineMode::Line);
+		f.drag(f.x(1.0), f.y(volume, 0.5), f.x(3.0), f.y(volume, 0.7));
+		REQUIRE(f.app.waitUntil([&] { return trim().size() == 2; }));
+		CHECK(trim()[0].at("value").get<double>() == Approx(0.0).margin(1.7));
+		CHECK(trim()[1].at("value").get<double>() == Approx(13.2).margin(1.7));
+		f.settle(volume);
+
+		// The Bézier handle bends the trim curve's segment ("Trim also works with bézier automation curves").
+		f.display.setTool(ui::Tool::ObjectSelection);
+		const auto handle = [&] { return f.curveElement("trim-curve", volume).bendHandle(); };
+		f.hover(f.x(2.0), f.y(volume, 0.6));
+		REQUIRE(f.app.waitUntil([&] { return handle() == std::optional<size_t>(0); }));
+		f.drag(f.x(2.0), f.y(volume, 0.6), f.x(2.0), f.y(volume, 0.7));
+		REQUIRE(f.app.waitUntil([&] { return trim()[0].at("shape") == "curve"; }));
+		f.settle(volume);
+
+		f.display.setTool(ui::Tool::Erase);
+		f.clickAt(f.x(3.0), f.y(volume, 0.7));
+		REQUIRE(f.app.waitUntil([&] { return trim().size() == 1; }));
+		f.settle(volume);
+		f.display.setTool(ui::Tool::Draw);
+		f.clickAt(f.x(2.0), f.y(volume, 0.3));
+		REQUIRE(f.app.waitUntil([&] { return trim().size() == 2; }));
+		CHECK(trim()[1].at("value").get<double>() == Approx(-13.2).margin(1.7));
+		f.display.setTool(ui::Tool::ObjectSelection);
+	}
+
+	clear();
+	// A drag of the curve itself moves all of it up or down, from the project start.
+	{
+		const auto position = [&] { return f.app.call("history.get").at("position").get<int64_t>(); };
+		int64_t before = position();
+		// Sideways along the line it changes nothing, and the point previewed at the start goes again.
+		f.drag(f.x(1.0), f.y(volume, 0.5), f.x(2.0), f.y(volume, 0.5));
+		CHECK(f.curve("trim-curve", volume).empty());
+		CHECK(position() == before);
+		CHECK(trim().empty());
+
+		f.drag(f.x(2.0), f.y(volume, 0.5), f.x(2.5), f.y(volume, 0.6));
+		REQUIRE(f.app.waitUntil([&] { return trim().size() == 1; }));
+		CHECK(position() == before + 1);
+		CHECK(trim()[0].at("position") == 0);
+		CHECK(trim()[0].at("value").get<double>() == Approx(6.6).margin(1.7));
+		f.settle(volume);
+
+		// A second one moves the points there are, and adds none.
+		const auto first = trim()[0].at("value").get<double>();
+		f.clickAt(f.x(3.0), f.y(volume, 0.8));
+		REQUIRE(f.app.waitUntil([&] { return trim().size() == 2; }));
+		f.settle(volume);
+		const auto second = trim()[1].at("value").get<double>();
+		before = position();
+		f.drag(f.x(1.0), f.y(volume, 0.5 + (first / 66.0)), f.x(1.0), f.y(volume, 0.3 + (first / 66.0)));
+		REQUIRE(f.app.waitUntil([&] { return trim()[0].at("value").get<double>() < 0.0; }));
+		CHECK(position() == before + 1);
+		REQUIRE(trim().size() == 2);
+		CHECK(trim()[0].at("value").get<double>() == Approx(first - 13.2).margin(1.7));
+		CHECK(second - trim()[1].at("value").get<double>() ==
+			Approx(first - trim()[0].at("value").get<double>()).margin(1e-6));
+	}
+
+	// A pan lane's tools edit its points.
+	{
+		const Json pan =
+			f.app.call("automationLane.add", {{"track", f.track}, {"target", {{"type", "pan"}}}}).at("lane").at("id");
+		REQUIRE(f.app.waitUntil([&] { return f.display.project().at("automation").size() == 2; }));
+		f.display.showAutomationTargets(f.track, {{{"type", "pan"}}});
+		REQUIRE(f.app.waitUntil([&] { return f.display.laneAutomation().size() == 3; }));
+		f.app.shell().step(std::chrono::milliseconds(0));
+		f.clickAt(f.x(1.0), f.y(pan, 0.7));
+		REQUIRE(f.app.waitUntil([&] { return f.lane(pan).at("points").size() == 1; }));
+	}
+
+	CHECK(f.lane(volume).at("points") == own); // the original data stays (p. 888)
+
+	// A track's own Trim says it too. With Trim off the tools edit the points again; the trim curve stays in what the
+	// lane plays.
+	f.app.call("automation.set", {{"trim", false}});
+	REQUIRE(f.app.waitUntil([&] { return !trimming(); }));
+	CHECK(f.curve("trim-curve", volume).empty());
+	CHECK_FALSE(f.curveElement("trim-curve", volume).levelBefore());
+	f.app.call("track.set", {{"track", f.track}, {"trimAutomation", true}});
+	REQUIRE(f.app.waitUntil(trimming));
+	CHECK(f.curve("trim-curve", volume).size() == trim().size());
+	f.app.call("track.set", {{"track", f.track}, {"trimAutomation", false}});
+	REQUIRE(f.app.waitUntil([&] { return !trimming(); }));
+	const size_t trims = trim().size();
+	f.display.setTool(ui::Tool::Draw);
+	f.clickAt(f.x(3.0), f.y(volume, 0.2));
+	REQUIRE(f.app.waitUntil([&] { return f.lane(volume).at("points").size() == 3; }));
+	CHECK(trim().size() == trims);
+}
+
 TEST_CASE("a channel's volume automation track shows the curve it plays through its VCA fader (p. 519)", "[ui]")
 {
 	Automation f;
@@ -1679,7 +1854,7 @@ TEST_CASE("a linear automation segment's Bezier handle bends it, previews and re
 	CHECK(step() == before + 1); // the reset's, none of the sideways drag's
 	f.settle(volume);
 
-	// Not while Trim is on, which edits the trim curve: for the track or for all.
+	// Not on the lane's own curve while Trim is on, for the track or for all: the tools edit the trim curve then.
 	f.app.call("track.set", {{"track", f.track}, {"trimAutomation", true}});
 	REQUIRE(f.app.waitUntil(
 		[&]
@@ -1801,4 +1976,274 @@ TEST_CASE("step, level and short automation segments have no Bezier handle", "[u
 	CHECK_FALSE(hovered(2.0, 7.0 / 11.0));  // the straight line between its points
 	CHECK_FALSE(hovered(4.0, 10.0 / 11.0)); // level
 	CHECK_FALSE(hovered(5.05, 7.0 / 11.0)); // too short
+}
+
+namespace
+{
+	// The project window with an input or output bus that writes automation, whose row shows below the track's.
+	struct BusAutomation : Automation
+	{
+		BusAutomation()
+		{
+			const Json busses = app.call("project.get").at("busses");
+			const auto output = std::find_if(
+				busses.begin(), busses.end(), [](const Json& each) { return each.at("direction") == "output"; });
+			REQUIRE(output != busses.end());
+			bus = output->at("id").get<uint64_t>();
+			name = output->at("name").get<std::string>();
+			REQUIRE(elements(app, "#track-list listitem[type=\"bus\"]").empty());
+			app.call("bus.set", {{"bus", bus}, {"writeAutomation", true}});
+			REQUIRE(app.waitUntil([&] { return elements(app, row(bus) + " .automation-toggle").size() == 1; }));
+		}
+
+		Json busLanes() { return app.call("automationLane.list", {{"bus", bus}}).at("lanes"); }
+
+		Json busState()
+		{
+			const Json busses = app.call("project.get").at("busses");
+			return *std::find_if(
+				busses.begin(), busses.end(), [this](const Json& each) { return each.at("id") == bus; });
+		}
+
+		// A lane of the bus's pre gain with a point at 0 and one at 1 s, once the display has read it.
+		uint64_t addGain()
+		{
+			const auto lane =
+				app.call("automationLane.add", {{"bus", bus}, {"target", {{"type", "strip"}, {"parameter", 0}}}})
+					.at("lane")
+					.at("id")
+					.get<uint64_t>();
+			app.call("automationPoint.add",
+				{{"lane", lane},
+					{"points",
+						{{{"position", 0}, {"value", 0.0}, {"shape", "step"}},
+							{{"position", 2 * gnubase::time::g_ticksPerQuarter}, {"value", -12.0},
+								{"shape", "step"}}}}});
+			REQUIRE(app.waitUntil(
+				[&]
+				{
+					const Json& automation = display.project().at("automation");
+					return automation.size() == 1 && automation.at(0).at("points").size() == 2;
+				}));
+			return lane;
+		}
+
+		ui::TrackList& list() { return *app.appUi().trackList(); }
+
+		uint64_t bus = 0;
+		std::string name;
+	};
+}
+
+TEST_CASE("a bus that writes automation has a row whose automation tracks show and edit its lanes", "[ui]")
+{
+	BusAutomation f;
+	const std::string busRow = row(f.bus);
+	CHECK(f.display.laneTracks() == std::vector<uint64_t>{f.track, f.bus});
+	CHECK(elements(f.app, busRow + " .track-name").at(0).value("text", "") == f.name);
+	CHECK(elements(f.app, busRow + " .track-controls [control]").size() == 2);
+	CHECK(hasClass(elements(f.app, busRow + " button[control=\"write\"]").at(0), "checked"));
+	CHECK(!hasClass(elements(f.app, busRow + " button[control=\"read\"]").at(0), "checked"));
+
+	// Its automation track shows its first parameter unadded, and the first point drawn adds the lane to the bus.
+	f.click(busRow + " .automation-toggle");
+	const auto first =
+		f.app.call("automationLane.targets", {{"bus", f.bus}}).at("targets").at(0).at("name").get<std::string>();
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json shown = elements(f.app, busRow + " .automation-parameter");
+			return shown.size() == 1 && shown.at(0).value("text", "") == first;
+		}));
+	const Json unadded = f.display.laneAutomation().back();
+	CHECK(f.busLanes().empty());
+	f.display.setTool(ui::Tool::Draw);
+	f.clickAt(f.x(1.0), f.y(unadded, 0.75));
+	REQUIRE(f.app.waitUntil([&] { return f.busLanes().size() == 1 && !f.busLanes().at(0).at("points").empty(); }));
+	Json lane = f.busLanes().at(0);
+	CHECK(lane.at("target") == Json{{"type", "strip"}, {"parameter", 0}});
+	CHECK(lane.at("read") == true);
+	CHECK(lane.at("points").at(0).at("value").get<double>() == Approx(12.0).margin(1.5)); // of -24 to 24 dB
+	const std::string shownLane = ".automation-lane[lane=\"" + lane.at("id").dump() + "\"]";
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, shownLane).size() == 1; }));
+	// The lane and its point are two steps, so the display can show the lane first.
+	REQUIRE(f.app.waitUntil([&] { return f.curve("automation-curve", lane.at("id")).size() == 1; }));
+
+	// R and W in the row are the bus's. Without W the row stays, as the bus has a lane.
+	REQUIRE(f.app.waitUntil(
+		[&] { return hasClass(elements(f.app, busRow + " button[control=\"read\"]").at(0), "checked"); }));
+	f.click(busRow + " button[control=\"read\"]");
+	REQUIRE(f.app.waitUntil([&] { return f.busLanes().at(0).at("read") == false; }));
+	f.click(busRow + " button[control=\"write\"]");
+	REQUIRE(f.app.waitUntil([&] { return f.busState().at("writeAutomation") == false; }));
+	REQUIRE(f.app.waitUntil(
+		[&] { return !hasClass(elements(f.app, busRow + " button[control=\"write\"]").at(0), "checked"); }));
+	CHECK(elements(f.app, busRow).size() == 1);
+
+	// The static value line follows the bus's value while the lane doesn't read; the second change comes when no read
+	// of the project is out that would bring it.
+	for (const auto& [gain, shown] : {std::pair{6.0, 0.625}, std::pair{12.0, 0.75}})
+	{
+		f.app.call("bus.set", {{"bus", f.bus}, {"pre", {{"gain", gain}}}});
+		REQUIRE(f.app.waitUntil(
+			[&, shown = shown]
+			{
+				const std::vector<ui::CurvePoint> line = f.curve("static-value", lane.at("id"));
+				return line.size() == 1 && line[0].value == Approx(shown);
+			}));
+	}
+
+	// Remove Parameter takes the lane away, and the row with the bus's last one.
+	f.app.ui().click(std::nullopt, {busRow + " .automation-parameter", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	f.click("#automation-parameter-menu menuitem[automation-function=\"remove\"]");
+	REQUIRE(f.app.waitUntil([&] { return f.busLanes().empty(); }));
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, busRow).empty(); }));
+}
+
+TEST_CASE("a bus's row that comes back without the automation tracks it showed comes back closed", "[ui]")
+{
+	BusAutomation f;
+	const std::string toggle = row(f.bus) + " .automation-toggle";
+	const auto shown = [&f] { return elements(f.app, row(f.bus) + " .automation-row").size(); };
+	const auto write = [&](bool on)
+	{
+		f.app.call("bus.set", {{"bus", f.bus}, {"writeAutomation", on}});
+		REQUIRE(f.app.waitUntil([&] { return elements(f.app, toggle).size() == (on ? 1 : 0); }));
+	};
+
+	// W off and on again with its unadded automation track open.
+	f.click(toggle);
+	REQUIRE(f.app.waitUntil([&] { return shown() == 1; }));
+	CHECK(hasClass(elements(f.app, toggle).at(0), "checked"));
+	write(false);
+	write(true);
+	CHECK(!hasClass(elements(f.app, toggle).at(0), "checked"));
+	CHECK(shown() == 0);
+	f.click(toggle);
+	REQUIRE(f.app.waitUntil([&] { return shown() == 1; }));
+	f.click(toggle);
+	REQUIRE(f.app.waitUntil([&] { return shown() == 0; }));
+
+	// The same when the lane it showed was deleted with W off, which took the row.
+	f.addGain();
+	f.click(toggle);
+	REQUIRE(f.app.waitUntil([&] { return shown() == 1; }));
+	f.app.call("bus.set", {{"bus", f.bus}, {"writeAutomation", false}});
+	f.app.call("automation.delete", {{"tracks", {f.bus}}});
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, toggle).empty(); }));
+	write(true);
+	CHECK(!hasClass(elements(f.app, toggle).at(0), "checked"));
+	f.click(toggle);
+	REQUIRE(f.app.waitUntil([&] { return shown() == 1; }));
+}
+
+TEST_CASE("the automation functions for selected tracks take a selected bus's row, and no track command does", "[ui]")
+{
+	BusAutomation f;
+	const uint64_t gain = f.addGain();
+	f.click(row(f.bus) + " .track-name");
+	CHECK(f.list().selectedRows() == std::vector<uint64_t>{f.bus});
+	CHECK(f.list().selection().empty());
+
+	// Removing the selected tracks finds none.
+	f.app.keys().run("track.removeSelected", Json::object(), f.app.main(), nullptr);
+	CHECK(f.app.call("project.get").at("tracks").size() == 1);
+
+	// Up goes to the track above it, Down back to the bus.
+	f.app.keys().run("track.selectPrevious", Json::object(), f.app.main(), nullptr);
+	CHECK(f.list().selectedRows() == std::vector<uint64_t>{f.track});
+	f.app.keys().run("track.selectNext", Json::object(), f.app.main(), nullptr);
+	CHECK(f.list().selectedRows() == std::vector<uint64_t>{f.bus});
+
+	// Copied between the locators, and pasted onto the bus's automation track without a lane.
+	f.app.call("transport.set", {{"left", 0}, {"right", 96000}});
+	f.app.keys().run("track.copyAutomationSelected", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return f.list().automationCopied(); }));
+	f.app.keys().run("automation.deleteSelectedTracks", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return f.busLanes().empty(); }));
+	REQUIRE(f.app.waitUntil([&] { return f.display.project().at("automation").empty(); }));
+	f.app.keys().run("track.toggleAutomationSelected", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, row(f.bus) + " .automation-row").size() == 1; }));
+	const Json automationRow = elements(f.app, row(f.bus) + " .automation-row").at(0).at("box");
+	f.clickAt(automationRow.at("x").get<int>() + 10,
+		automationRow.at("y").get<int>() + (automationRow.at("height").get<int>() / 2));
+	REQUIRE(f.list().selectedLanes(true).size() == 1);
+	f.app.keys().run("track.pasteAutomationSelectedParameters", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return f.busLanes().size() == 1; }));
+	CHECK(f.busLanes().at(0).at("id") != gain);
+	const Json points = f.busLanes().at(0).at("points");
+	CHECK(std::any_of(points.begin(), points.end(), [](const Json& point) { return point.at("value") == -12.0; }));
+
+	// Renamed as a track is.
+	f.app.keys().run("track.rename", Json::object(), f.app.main(), nullptr);
+	f.app.ui().text(std::nullopt, "Main");
+	f.app.ui().key(std::nullopt, "Return");
+	REQUIRE(f.app.waitUntil([&] { return f.busState().at("name") == "Main"; }));
+}
+
+TEST_CASE("busses stay below the tracks, keep their row's height, and a selection range takes their automation", "[ui]")
+{
+	BusAutomation f;
+	f.addGain();
+	const uint64_t second = f.app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	REQUIRE(f.app.waitUntil([&] { return f.display.laneTracks() == std::vector<uint64_t>{f.track, second, f.bus}; }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const auto box = [&f](uint64_t track) { return elements(f.app, row(track)).at(0).at("box"); };
+	const int x = box(f.track).at("x").get<int>() + 60;
+	const auto middle = [&box](uint64_t track)
+	{ return box(track).at("y").get<int>() + (box(track).at("height").get<int>() / 2); };
+
+	// A drag of a bus's row moves nothing, one of a track onto it goes below the last track.
+	f.drag(x, middle(f.bus), x, middle(f.track) - 10);
+	f.drag(x, middle(f.track), x, middle(f.bus));
+	REQUIRE(f.app.waitUntil([&] { return f.display.laneTracks() == std::vector<uint64_t>{second, f.track, f.bus}; }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+
+	const int lower = box(f.bus).at("y").get<int>() + box(f.bus).at("height").get<int>() - 2;
+	f.drag(x, lower, x, lower + 20);
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json heights = f.app.call("trackLayout.get").at("heights");
+			return heights.size() == 1 && heights.at(0).at("track") == f.bus;
+		}));
+	CHECK(f.display.trackHeight(f.bus) == Approx(ui::g_trackHeight + 20.0));
+
+	// A range over the track and the bus: copied and pasted at the range's start, and deleted.
+	const auto at = [&f](int64_t position)
+	{
+		const Json points = f.busLanes().at(0).at("points");
+		return std::count_if(points.begin(), points.end(),
+			[position](const Json& point) { return point.at("position") == position && point.at("value") == -12.0; });
+	};
+	constexpr int64_t quarter = gnubase::time::g_ticksPerQuarter;
+	f.display.setRange(ui::RangeSelection{24000, 72000, {f.bus}});
+	f.display.actions().at("edit.copy")();
+	f.display.setRange(ui::RangeSelection{120000, 120000, {f.bus}});
+	f.display.actions().at("edit.paste")();
+	REQUIRE(f.app.waitUntil([&] { return at(6 * quarter) == 1; }));
+	f.display.setRange(ui::RangeSelection{120000, 168000, {f.track, f.bus}});
+	f.display.actions().at("edit.delete")();
+	REQUIRE(f.app.waitUntil([&] { return at(6 * quarter) == 0; }));
+	CHECK(at(2 * quarter) == 1);
+
+	// Dragged one track up or down, it keeps its tracks and moves in time only, with the bus's points.
+	f.display.setTool(ui::Tool::RangeSelection);
+	const std::vector<uint64_t> tracks{f.track, f.bus};
+	f.display.setRange(ui::RangeSelection{24000, 72000, tracks});
+	int64_t point = 48000;
+	const auto dragRange = [&](double from, double to, uint64_t onto)
+	{
+		const int64_t start = f.display.range().value_or(ui::RangeSelection{}).start;
+		f.drag(f.x(from), middle(f.track), f.x(to), middle(onto));
+		const ui::RangeSelection moved = f.display.range().value_or(ui::RangeSelection{});
+		CHECK(moved.tracks == tracks);
+		CHECK(static_cast<double>(moved.start - start) == Approx((to - from) * 48000).margin(1000));
+		const int64_t before = point;
+		point += moved.start - start;
+		REQUIRE(f.app.waitUntil([&] { return at(point * quarter / 24000) == 1; }));
+		CHECK(at(before * quarter / 24000) == 0);
+	};
+	dragRange(1.0, 3.0, second);
+	dragRange(3.0, 2.0, f.bus);
 }

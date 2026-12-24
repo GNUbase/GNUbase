@@ -160,15 +160,11 @@ button
 	nav: auto;
 }
 
-/* Buttons outside dialogs are for the mouse: those of toolbars, the transport controls, the track list, the
-   inspector's track buttons, the mixer's channels, the zones, the ruler, the info line, the chord pads, the drum sound
-   list and the pattern lanes. A click focuses them, but Tab skips them and Space and Enter go to the key commands, so
-   Space still starts and stops playback (#456, #653, #2016, docs/features/widgets.md). Setup panes keep Tab, Space and
-   Enter for their buttons, also those of a toolbar's or the transport controls' setup pane. */
-.toolbar button, .transport button, .track-list button, .inspector-buttons button, .mixer-channels button,
-	.mixer-locked-zone button,
-button.zone-close, button.ruler-format, .info-field button, .chord-pads-toolbar button, button.drum-sound-mute,
-.pattern-lane-controls button
+/* Buttons in docking windows (body.docking) and panel windows (body.panel-window) are for the mouse. A click focuses
+   them, but Tab skips them and Space and Enter go to the key commands, so Space still starts and stops playback (#456,
+   #653, #2016, #2961, docs/features/widgets.md). Dialogs, which are documents of their own, and setup panes keep Tab,
+   Space and Enter for their buttons. */
+.docking button, .panel-window button
 {
 	tab-index: none;
 }
@@ -3242,8 +3238,8 @@ splitter.column .splitter-grip-horizontal
 	display: block;
 }
 
-/* The Preset Management pop-up and A/B settings switch at the top of a loaded slot's control panel (reference manual
-   pp. 563-569, docs/features/inspector.md). */
+/* The Preset Management pop-up, program buttons and A/B settings buttons at the top of a loaded slot's control panel
+   (reference manual pp. 563-569, docs/features/inspector.md). */
 .insert-panel-controls
 {
 	display: flex;
@@ -3252,16 +3248,23 @@ splitter.column .splitter-grip-horizontal
 	margin-bottom: 2dp;
 }
 
-.insert-panel .insert-presets, .insert-panel .insert-ab
+.insert-panel .insert-presets, .insert-panel .insert-ab, .insert-panel .insert-ab-apply,
+.insert-panel .insert-step
 {
 	min-width: 0;
 	height: 20dp;
 	padding: 2dp 8dp;
 }
 
-.insert-panel .insert-ab
+.insert-panel .insert-ab, .insert-panel .insert-step
 {
 	width: 24dp;
+	padding: 2dp 0;
+}
+
+.insert-panel .insert-ab-apply
+{
+	width: 34dp;
 	padding: 2dp 0;
 }
 
@@ -3807,6 +3810,35 @@ listview.history
 	height: 2dp;
 }
 
+/* The help panel (ui/helppanel.h): the name of the element under the mouse, what it does, its keys and a link to the
+   docs, or the empty message until the mouse was over an element with help. Parts that don't apply have .hidden. */
+.help-panel
+{
+	padding: 8dp;
+}
+
+.help-panel .hidden
+{
+	display: none;
+}
+
+.help-panel .help-name
+{
+	font-weight: bold;
+	margin-bottom: 4dp;
+}
+
+.help-panel .help-description,
+.help-panel .help-command
+{
+	margin-bottom: 6dp;
+}
+
+.help-panel .help-label
+{
+	margin-right: 4dp;
+}
+
 /* The pool (ui/poolpanel.h): a toolbar, the message line, the info line, the column headers and a tree of folders and
    clips that fills the rest of its panel. The Media column takes the room the others leave. Rows have the state
    classes .folder or .clip, and clips .missing and .unused; the message line has .error for a failure, and its row
@@ -4081,6 +4113,50 @@ colorpicker valuefield
 .automation-panel .automation-page.hidden
 {
 	display: none;
+}
+
+.automation-panel .automation-columns
+{
+	display: flex;
+	flex-direction: row;
+	flex-wrap: wrap;
+	align-items: flex-start;
+	gap: 8dp;
+	width: 100%;
+}
+
+.automation-panel .automation-column
+{
+	display: flex;
+	flex-direction: column;
+	align-items: stretch;
+	gap: 2dp;
+}
+
+.automation-panel.vertical .automation-columns
+{
+	flex-direction: column;
+	flex-wrap: nowrap;
+	align-items: stretch;
+}
+
+.automation-panel .automation-heading
+{
+	font-weight: bold;
+}
+
+/* The lock of a Fill option that stays on (continuous fill, reference manual p. 892). */
+.automation-panel .automation-lock
+{
+	display: none;
+	width: 10dp;
+	height: 10dp;
+	margin-left: 4dp;
+}
+
+.automation-panel button.locked .automation-lock
+{
+	display: inline-block;
 }
 
 .automation-panel .automation-option

@@ -23,6 +23,7 @@ namespace gnubase::midi
 	{
 		constexpr unsigned g_readable = SND_SEQ_PORT_CAP_READ | SND_SEQ_PORT_CAP_SUBS_READ;
 		constexpr unsigned g_writable = SND_SEQ_PORT_CAP_WRITE | SND_SEQ_PORT_CAP_SUBS_WRITE;
+		constexpr int g_wholeClient = -1; // for a port, when its client went
 		constexpr unsigned g_portType = SND_SEQ_PORT_TYPE_MIDI_GENERIC | SND_SEQ_PORT_TYPE_APPLICATION;
 
 		std::runtime_error failure(const std::string& what, int error)
@@ -155,12 +156,21 @@ namespace gnubase::midi
 			{
 				const std::scoped_lock lock(m_mutex);
 				start();
+				// A device that comes back mostly gets its old numbers again, so how often they went is part of it. A
+				// listing before the reader heard of the exit is followed by another one (portsChanged).
+				const auto exits = [this](int client, int port)
+				{
+					const auto found = m_exits.find({client, port});
+					return found == m_exits.end() ? 0 : found->second;
+				};
 				std::vector<PortInfo> ports;
 				const std::vector<Listed> listed = list(m_seq);
 				for (const bool input : {true, false})
 					for (const Listed& port : listed)
 						if (input ? port.readable : port.writable)
-							ports.push_back({port.id, port.name, input, false});
+							ports.push_back({port.id, port.name, input, false,
+								std::to_string(port.client) + ':' + std::to_string(port.port) + ':' +
+									std::to_string(exits(port.client, g_wholeClient) + exits(port.client, port.port))});
 				return ports;
 			}
 
@@ -317,11 +327,19 @@ namespace gnubase::midi
 					{
 						switch (event->type)
 						{
-						case SND_SEQ_EVENT_CLIENT_START:
 						case SND_SEQ_EVENT_CLIENT_EXIT:
+						case SND_SEQ_EVENT_PORT_EXIT:
+						{
+							const snd_seq_addr_t& gone = event->data.addr;
+							const std::scoped_lock lock(m_mutex);
+							++m_exits[{
+								gone.client, event->type == SND_SEQ_EVENT_CLIENT_EXIT ? g_wholeClient : gone.port}];
+							changed = changed || gone.client != self;
+							break;
+						}
+						case SND_SEQ_EVENT_CLIENT_START:
 						case SND_SEQ_EVENT_CLIENT_CHANGE:
 						case SND_SEQ_EVENT_PORT_START:
-						case SND_SEQ_EVENT_PORT_EXIT:
 						case SND_SEQ_EVENT_PORT_CHANGE:
 							changed = changed || event->data.addr.client != self;
 							break;
@@ -364,10 +382,11 @@ namespace gnubase::midi
 			snd_seq_t* m_seq = nullptr;
 			int m_announcements = -1;
 			int m_queue = -1;
-			snd_midi_event_t* m_encoder = nullptr; // guarded by m_mutex
-			snd_midi_event_t* m_decoder = nullptr; // the reader's
-			std::mutex m_receiversMutex;           // guards m_receivers; receivers are called with it held
-			std::map<int, Receiver> m_receivers;   // by the client's port
+			snd_midi_event_t* m_encoder = nullptr;      // guarded by m_mutex
+			snd_midi_event_t* m_decoder = nullptr;      // the reader's
+			std::map<std::pair<int, int>, int> m_exits; // how often a client's port went; guarded by m_mutex
+			std::mutex m_receiversMutex;                // guards m_receivers; receivers are called with it held
+			std::map<int, Receiver> m_receivers;        // by the client's port
 			std::atomic<bool> m_stopping{false};
 			std::thread m_reader;
 		};

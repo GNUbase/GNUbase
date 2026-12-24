@@ -205,14 +205,14 @@ the next event that plays, while the muted one keeps its own span, as a muted di
   (`.controller-curve-handle`) sits halfway between them and shows while the mouse is over it; double-clicking it
   toggles the later event's curve type between Step and Ramp with `controller.set`, one undo step "Change controllers".
   Only the object selection tool takes the handle's presses, so the other tools paint, draw and mute through it. The
-  handle of a ramp sits on its curve, and dragging it up or down bends the ramp (p. 1182) when the mouse is released:
-  `controller.set` with the `bend` that puts the curve's middle as far from where it was as the mouse went since
-  the press (`midi::rampBend`), one undo step "Change controllers", back to a straight line at the middle; a click or
-  double click on the handle, also a few pixels off its center, bends nothing; a bent ramp's line (`.controller-ramp`) is 16 pieces
-  along the curve, and a drag of a step's handle, or of a ramp between equal values, changes nothing. The
-  key editor's info line shows the selected event's Curve Type as a drop-down list of Step and Ramp; changing it
-  sets the selected controller events that can curve, several at once in one undo step "Change controllers", and the
-  field is unavailable for a type that cannot curve.
+  handle of a ramp sits on its curve, and dragging it up or down bends the ramp (p. 1182): the line and the handle show
+  the bend while the drag goes on, as view state only, and on release `controller.set` with the `bend` that puts the
+  curve's middle as far from where it was as the mouse went since the press (`midi::rampBend`), one undo step "Change
+  controllers", back to a straight line at the middle; a click or double click on the handle, also a few pixels off its
+  center, bends nothing; a bent ramp's line (`.controller-ramp`) is 16 pieces along the curve, and a drag of a step's
+  handle, or of a ramp between equal values, changes nothing. The key editor's info line shows the selected event's
+  Curve Type as a drop-down list of Step and Ramp; changing it sets the selected controller events that can curve,
+  several at once in one undo step "Change controllers", and the field is unavailable for a type that cannot curve.
 - **The pitchbend lane's semitones grid** (pp. 1173-1176): while the shown parts' track has Show Semitones Grid on,
   the lane's area shows a line at each semitone of its range, labelled with its value, the middle one stronger; the
   grid is the active part's track's, else the first part's. Beside the lane's name are Snap Pitchbend Events, which
@@ -261,8 +261,23 @@ the next event that plays, while the muted one keeps its own span, as a muted di
 - **A right click below a lane's name** (p. 1261) opens `#controller-lane-context-menu` at the mouse: the lane types,
   named controllers and the Continuous Controllers to add a lane, Remove This Lane of the lane it opened for, and Cut,
   Copy, Paste and Paste at Origin (p. 1160) for the selected controller events, which paste on that lane at the project
-  cursor, in the part there, or where they were copied from; whatever was copied last pastes, so notes copied in the
-  note display with Mod+C (`keyEditor.copy`, p. 1180) paste as modulation of the lane's controller.
+  cursor, in the editable part there, or where they were copied from, and nothing without such a part; whatever was
+  copied last pastes, so notes copied in the note display with Mod+C (`keyEditor.copy`, p. 1180) paste as modulation
+  of the lane's controller. Cut, Copy and Paste show their keys.
+- **Cut, Copy and Paste keys** (pp. 1160, 1180, 1189, #2866): a press on a lane of controller events, its area, name or
+  header, gives it the keyboard focus, which `.focused` and the frame over it show, as on the Articulations lane
+  ([articulation-maps.md](articulation-maps.md)). Mod+X, Mod+C and Mod+V (`keyEditor.cut`, `keyEditor.copy`,
+  `keyEditor.paste`) and Edit > Cut, Copy and Paste of the menu bars then act as the lane's context menu does: Cut and
+  Copy on the selected controller events, not the selected notes, and Paste on that lane at the project cursor. The
+  lanes' root is the focus zone `controllerLanes` in the editor's zone `keyEditor`, which tells the lanes from the note
+  display (`KeyEditor::cutSelected`). The lane keeps the keys while a menu is open, when its type changes, except to a
+  note lane's, and when other lanes come or go. On a note lane, whose values are the notes', and on the Articulations
+  lane, on which nothing pastes, the keys stay the notes'.
+- **Delete and Backspace** (pp. 1139, 1289, #3004): `keyEditor.delete` and Edit > Delete of the menu bars remove the
+  selected controller events of every part while a lane of controller events has the keyboard focus, in one undo step
+  ("Remove controllers"), and the selected notes stay (`KeyEditor::removeSelected`, `ControllerLanes::removeSelected`).
+  On the Articulations lane they remove its selected directions and attributes
+  ([articulation-maps.md](articulation-maps.md)), on a note lane the selected notes.
 - **Bars are thin**: a press on a note lane that misses a bar takes the note starting nearest in the grid cell.
 - **Acoustic Feedback** (p. 1259): while the key editor's `acousticFeedback` is on, a value drag on the velocity lane
   plays the pressed note at its own velocity, then at that velocity moved by as far as the mouse went, which the
@@ -286,10 +301,10 @@ the next event that plays, while the muted one keeps its own span, as a muted di
 
 ## Not yet
 
-SysEx and dynamics lanes, and the Dynamics Mapping Setup (pp. 1177-1179); a live preview while the handle of a ramp is
-dragged; a channel per lane (the reference manual pp. 1157-1188 has none: its lanes show the events of every channel, as
-ours do); Freeze MIDI Modifiers applying play probability and velocity variance. Recording stays plain control changes (p. 1159). The drum editor ([drum-editor.md](drum-editor.md)) and
-the in-place editor ([in-place-editor.md](in-place-editor.md)) have the key editor's lanes.
+SysEx and dynamics lanes, and the Dynamics Mapping Setup (pp. 1177-1179); a channel per lane (the reference manual pp.
+1157-1188 has none: its lanes show the events of every channel, as ours do). Recording stays plain control changes (p. 1159). The drum editor
+([drum-editor.md](drum-editor.md)) and the in-place editor ([in-place-editor.md](in-place-editor.md)) have the key
+editor's lanes.
 
 ## Checks
 
@@ -328,9 +343,14 @@ the in-place editor ([in-place-editor.md](in-place-editor.md)) have the key edit
   not `controller.transform` and not other controllers' events; a poly pressure ramp sending nothing in the gap between
   notes of its pitch (#2550).
 - `tests/controllerlanes_ui_tests.cpp` drives the app with `ui::Automation`: the lane-type buttons inside their
-  headers and the footer's buttons inside the footer in every theme, also with the keyboard focus' frame; velocity bars
-  at their notes, dragged, painted and drawn with the line tool; a lane from the Create Controller Lane menu, events
-  drawn, painted, selected, dragged and erased; a muted event's `.muted` step and the value before it drawn on through
+  headers and the footer's buttons inside the footer in every theme, also with the keyboard focus' frame; Mod+X, Mod+C
+  and Mod+V and the Edit menu's items on the lane with the keyboard focus, in the editor window and the lower zone, as
+  modulation for notes, not on a note lane, after its type changed, also to a note lane's, and another lane went, and
+  after a press on a button in a lane's header; Delete, Backspace and Edit > Delete there removing the selected events
+  of two parts in one undo step, not the selected note or the project window's selected part, range or marker, and in
+  the note display the note, the item disabled with nothing selected (#3004); velocity bars at their notes, dragged, painted and drawn with the line
+  tool; a lane from the Create Controller Lane menu, events drawn, painted, selected, dragged and erased; a muted
+  event's `.muted` step and the value before it drawn on through
   it to the next event that plays, and the mute tool's click and rectangle toggling the events of two parts in one undo
   step (#2454); the line tool's line, also with Quantize Link on the 1/4 grid (#832), square, parabola, sine, triangle
   and Paint modes from its menu, which shows only after the second click; the line tool's modifier keys held during its
@@ -339,8 +359,9 @@ the in-place editor ([in-place-editor.md](in-place-editor.md)) have the key edit
   key editor's info line showing the selected controller event's Type, Start, Value, Channel and Curve Type, and the
   note's fields again when a note is selected last; the Curve Type drop-down list setting the curve type of several
   selected controller events in one undo step, dragging the handle on a ramp up, down and back to the middle bending it
-  into a curve drawn in pieces and a step's handle refusing the drag, double-clicking the handle between two events toggling it on a modulation
-  and a poly pressure lane, and the draw tool painting through the handle; the Controller Lane Setup menu's Type of New
+  into a curve drawn in pieces, its line and handle following the drag before the release without an undo step, and a
+  step's handle refusing the drag, double-clicking the handle between two events toggling it on a modulation and a poly
+  pressure lane, and the draw tool painting through the handle; the Controller Lane Setup menu's Type of New
   Controller Events setting and the line a ramp event draws; Ctrl painting only where the mouse went; poly pressure
   lanes taking the selected note's pitch (with two notes selected, a new lane and the topmost one taking the first
   selected note's pitch, in either order, #864) and program change lanes; the poly pressure pitch menu's pitches and
@@ -348,10 +369,11 @@ the in-place editor ([in-place-editor.md](in-place-editor.md)) have the key edit
   pitch's events; Show Used Controllers, a lane's type, Select All Events on Lane, Remove This Lane, play probability drawn,
   applied and reset, Apply and Reset MIDI Velocity Variance over two parts as one undo step, Show/Hide and Show Velocity
   Lane Only; a right click below a lane's name adding a lane and removing that one, and its Cut, Copy, Paste and Paste
-  at Origin on the selected events of two parts, and pasting notes copied with Mod+C in the note display as modulation;
-  the line tool and painting on a lane whose events are on another channel; drags released outside the lanes and over
-  another document of the window, and never released (#864); a right release and press during a value drag ending
-  nothing; the line tool released left of the part and over the toolbar; a value drag over the selected notes of two
+  at Origin on the selected events of two parts, the keys it shows, pasting nothing where only another track has a part
+  at the project cursor, and pasting notes copied with Mod+C in the note display as modulation; the line tool and
+  painting on a lane whose events are on another channel; drags released outside the lanes and over another document
+  of the window, and never released (#864); a right release and press during a value drag ending nothing; the line
+  tool released left of the part and over the toolbar; a value drag over the selected notes of two
   parts as one undo step; a selection rectangle on a lane selecting the events inside it and opening the controller
   event editor, its smart controls' handle drags (also with Alt) editing the events as one undo step each, a control
   after a stretch still reaching the event the stretch moved, Shift and a click beside the events keeping the selection,

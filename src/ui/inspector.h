@@ -99,6 +99,10 @@ namespace gnubase::ui
 		void ProcessEvent(Rml::Event& event) override;
 		void show();
 		void showSends();
+		// The volume, the pan and the mute button, as the automation plays them if it does.
+		void showLevels();
+		// What the last automation.values moved.
+		void showPlaying();
 		void showChannelStrip(const engine::Json& channel);
 		void changeChannelStrip(Rml::Element& control, const Rml::Event& event);
 		void changeSend(Rml::Element& control, const Rml::Event& event);
@@ -120,7 +124,7 @@ namespace gnubase::ui
 		void showNoteExpression(const engine::Json& setup);
 		// The Quick Controls section (pp. 1007-1010, #195): shows the track's quick control slots (m_quickControls, as
 		// quickControl.list returns them) with the parameters to assign (m_quickParameters, as parameter.list returns
-		// them), and sends a slot's assignment (quickControl.assign) or value change (quickControl.set).
+		// them), and sends a slot's assignment (quickControl.assign) or value change (quickControlStep).
 		void showQuickControls();
 		void changeQuickControl(const std::string& name, Rml::Element& control, const Rml::Event& event);
 		// The Presets submenu of the section header's context menu (pp. 1011, 244): the user's presets
@@ -319,6 +323,7 @@ namespace gnubase::ui
 		Subscription m_portsChanged;        // midi.changed, for them
 		Subscription m_quickPresetsChanged; // quickControl.presetsChanged, for the Presets submenu
 		Subscription m_quickTouchedEvent;   // automation.touched, for QC Learn Mode
+		Subscription m_automationPlays;     // automation.values
 		// The Signature Track section's click patterns (pp. 183, 321): the project's patterns per signature, and the
 		// editor that edits one event's own pattern.
 		engine::Json m_metronomeEvent; // the last metronome.changed, which brings no project read

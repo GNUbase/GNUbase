@@ -232,10 +232,23 @@ namespace gnubase::engine
 					if (channel.input == 0)
 						channel.input = destination(original.input, false);
 					channel.output = destination(original.output, false);
-					if (channel.output == 0 && original.output != 0 && channel.format != ChannelFormat::None)
-						channel.output = mainMix(m_to);
+					for (ObjectId& direct : channel.directRouting.destinations)
+						direct = destination(direct, false);
 					for (Send& send : channel.sends)
 						send.destination = destination(send.destination, true);
+					if (channel.format != ChannelFormat::None)
+					{
+						// The project's track of that name may host no plugin with a side-chain input (#74).
+						dropDestinations(channel, [this](ObjectId id) { return !isOutputDestination(m_to, id); });
+						if (channel.output == 0 && original.output != 0)
+							channel.output = mainMix(m_to);
+						while (const std::optional<DirectRoutingRepeat> repeat = directRoutingRepeat(channel))
+							channel.directRouting.destinations[repeat->slot - 2] = 0;
+						for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
+							if (channel.directRouting.destinations[slot - 1] == 0)
+								channel.directRouting.actives &= static_cast<uint8_t>(~(1u << slot));
+						normalizeDirectRouting(channel.directRouting);
+					}
 					for (midi::EffectSlot& slot : channel.midiSends.slots)
 						slot.output = destination(slot.output, true);
 				}
@@ -351,6 +364,7 @@ namespace gnubase::engine
 				channel.listen = false;
 				// The instrument's side-chain connections to the source project's channels stay there (#74).
 				channel.instrumentSideChain.clear();
+				channel.instrumentOutput = {};
 				if (m_options.settings)
 					for (const ObjectId id : original.slots)
 					{
@@ -575,6 +589,8 @@ namespace gnubase::engine
 				if (const auto copy = m_channels.find(id); copy != m_channels.end())
 					return copy->second;
 				if (const auto copy = m_busses.find(id); copy != m_busses.end())
+					return copy->second;
+				if (const auto copy = m_slots.find(id); copy != m_slots.end())
 					return copy->second;
 				const auto child = std::find_if(
 					m_from.busses.begin(), m_from.busses.end(), [id](const Bus& bus) { return bus.id == id; });
@@ -1076,7 +1092,10 @@ namespace gnubase::engine
 					project.slots.erase(slot);
 					keepIf(project.automation, [slot](const AutomationLane& lane)
 						{ return lane.target.type != AutomationTargetType::Plugin || lane.target.slot != slot; });
+					disconnectSideChain(project, inner, slot);
 				}
+				if (channel.instrument != old.instrument)
+					disconnectSideChain(project, inner, old.id);
 				channel.id = old.id;
 				channel.track = id;
 				channel.mute = old.mute;
@@ -1150,10 +1169,13 @@ namespace gnubase::engine
 			{
 				channel.sample = 0; // only the sampler plays one (#180), as with channel.set
 				channel.pads.clear();
+				channel.instrumentSideChain.clear();
+				disconnectSideChain(project, context, channel.id);
 			}
 			channel.instrument = sound.instrument;
 			channel.instrumentParameters = sound.instrumentParameters;
-			channel.settingsB = false; // the preset's settings are A
+			channel.instrumentState = sound.instrumentState; // a hosted instrument's (#73)
+			channel.settingsB = false;                       // the preset's settings are A
 			channel.otherParameters.reset();
 			if (sound.instrument == "sampler") // its sample, as copies take it (#1503)
 				channel.sample = copier.clip(sound.sample, samplerPoolFolder);
@@ -1630,7 +1652,7 @@ namespace gnubase::engine
 						std::any_of(tracks.begin(), tracks.end(),
 							[&project](ObjectId id) { return project.trackById.at(id).type == TrackType::Midi; }),
 					"keep is for MIDI tracks, and none of tracks is a MIDI track");
-				Project preset = tracksFile(project, tracks, {false, true, false});
+				Project preset = tracksFile(model.asSaved(), tracks, {false, true, false});
 				preset.presetKeeps = keep;
 				for (auto& [id, channel] : preset.channels)
 				{
@@ -1753,7 +1775,9 @@ namespace gnubase::engine
 				"undo step: what track.savePreset keeps, not their names, routing, sends or buttons. Their inserts are "
 				"replaced by copies of the preset's, the automation of the plugins they had goes with them. The "
 				"tracks must be as many as the preset's, and of the same types in the same order: the first of tracks "
-				"gets the sound of the preset's top track, and so on. Faders above the project's fader top come down "
+				"gets the sound of the preset's top track, and so on. A preset with an instrument is refused for a "
+				"return that plays another instrument's output (instrument.setOutputActive). Faders above the "
+				"project's fader top come down "
 				"to it. A sampler's sample and a drum machine's pads with their names and samples come along, their "
 				"clips into the pool unless it has the same ones, their files shared with the project's that have the "
 				"same audio, and the lanes of a drum track's patterns take the "
@@ -1780,6 +1804,11 @@ namespace gnubase::engine
 					require(track->second.type == type,
 						"track " + std::to_string(tracks[i]) + " is not of the type " + trackTypeName(type) +
 							" that the preset has there: presets go to tracks of their types, in their order");
+					// A return that plays another instrument's output loads none, as with channel.set (#73).
+					const Track& source = preset.trackById.at(sources[i]);
+					require(source.channel == 0 || preset.channels.at(source.channel).instrument.empty() ||
+							project.channels.at(track->second.channel).instrumentOutput.channel == 0,
+						"channel " + std::to_string(track->second.channel) + " plays an output of another instrument");
 				}
 				// The clips the preset's sampler and drum pads play come into the pool, unless the project has them.
 				const ObjectId firstNew = project.nextId;
@@ -1839,7 +1868,7 @@ namespace gnubase::engine
 				const Json& parameters = context.parameters();
 				const fs::path file = fs::u8path(parameters.at("path").get<std::string>());
 				Json skipped;
-				Json missing = save(tracksFile(model.project(), ids(parameters.at("tracks")), {}, &skipped), file,
+				Json missing = save(tracksFile(model.asSaved(), ids(parameters.at("tracks")), {}, &skipped), file,
 					parameters.value("copyMedia", true));
 				return Json{
 					{"file", file.u8string()}, {"skipped", std::move(skipped)}, {"missing", std::move(missing)}};

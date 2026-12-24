@@ -57,7 +57,8 @@ and panners' engine side is in [mixer.md](mixer.md).
   fader, pan, strip sections, sends and inserts, but not their routing, to a JSON file of its own
   (`gnubase-mixer-channels`), and `mixer.loadChannels` reads such a file and gives its channels' settings to the given
   channels in the order given, in one undo step, so that they load into any project; a saved send's destination
-  resolves by the name it had when saved, since ids are per project.
+  resolves by the name it had when saved, since ids are per project; one to a plugin's side-chain input stays while
+  that plugin is in its slot.
 - **Notes** (p. 497): the channel's notes (`channel.set` `notes`), which the inspector's notepad edits too
   ([inspector.md](inspector.md)). **Pictures** (p. 497): `track.set` `picture`, an image file (PNG, JPEG or SVG) that
   the mixer shows on the track's channel, or empty; a relative path is taken from the working folder and kept
@@ -77,7 +78,9 @@ only channels or busses, such as each step of a fader, panner or knob drag, it r
 and busses that `channel.changed` and `bus.changed` or `bus.volume.changed` bring into the project it read and updates
 only their strips, the Deactivate All buttons and the channel settings window's Go to Output, so that a drag follows
 the mouse however many tracks the project has (#1881). A
-control's last step answered, its strip shows the engine's value; a refused one reads the project again.
+control's last step answered, its strip shows the engine's value; a refused one reads the project again. Faders,
+panners, mute buttons, send levels and switches and the strip sections' controls show what automation plays at the
+cursor (`automation.values`, [automation.md](automation.md), #2874) in place of the static values.
 
 ```
 .mixer
@@ -105,8 +108,11 @@ control's last step answered, its strip shows the engine's value; a refused one 
       .mixer-routing[section=routing]   Routing (mixers only): select[param=input] (audio tracks), select[param=output], hidden by default
       .mixer-pre, .mixer-eq, .mixer-strip   Pre, Equalizer and Strip (audio channels), hidden by default (channel-strip.md)
       .mixer-inserts[section=inserts]   Inserts (audio channels), hidden by default: the shared insert rack
-                                        (.insert rows, plugin-slots.md)
+                                        (.insert rows, plugin-slots.md) below .mixer-inserts-header,
+                                        contextmenu #mixer-chain-menu (FX chain presets)
       .mixer-sends[section=sends]       Sends (audio channels), hidden by default (routing.md)
+      .mixer-cue-sends[section=cueSends]   Cue Sends (audio channels; mixer windows and channel settings only), hidden
+                                        by default (control-room.md)
       .mixer-direct-routing[section=directRouting]   Direct Routing (audio channels), hidden by default (routing.md)
       .mixer-quick-controls[section=quickControls]   Quick Controls, hidden by default (quick-controls.md):
         .mixer-quick-controls-header, contextmenu #mixer-quickcontrols-menu (combined or separate view, Show Automated
@@ -120,8 +126,9 @@ control's last step answered, its strip shows the engine's value; a refused one 
 ```
 
 - **Inserts** (p. 477, [plugin-slots.md](plugin-slots.md)): the shared `ui::InsertRack` rack in the audio channels'
-  strips, hidden by default until Set up Window Layout shows it. Its menus are `#mixer-effect-menu` and
-  `#mixer-insert-menu`.
+  strips, hidden by default until Set up Window Layout shows it. Its menus are `#mixer-effect-menu`,
+  `#mixer-insert-menu`, `#mixer-preset-menu` and, on the section's header (`.mixer-inserts-header`, p. 478),
+  `#mixer-chain-menu` with the FX chain presets.
 - **Channels** (p. 438): the input busses first, then the channels of the tracks from top to bottom (audio,
   instrument, MIDI, group and effect tracks, and folders with a group channel), then the output busses, as in the
   reference, where input and output channels have fixed places. MIDI channels have mute and solo but no fader; busses
@@ -231,12 +238,13 @@ control's last step answered, its strip shows the engine's value; a refused one 
   lower zone's menu. Global Meter Settings has the items of a meter's context menu (Hold Peaks, Hold Forever, the meter
   position and Reset Meters, p. 467), which follow the meter settings in both menus.
 - **Set up Window Layout** (p. 439): the setup pane ([docking.md](docking.md)) shows and hides the left zone (in a
-  window) and the strips' sections Pictures, Routing, Pre, Equalizer, Strip, Sends, Quick Controls, Notepad and Fader,
-  and reorders them, with Show All, Reset All and presets ([docking.md](docking.md)). Its Trim Automation toggle sets
-  the user setting `mixer.showTrimAutomation` (off by default), which shows the strips' Trim Automation button
-  ([automation.md](automation.md)). In a window it also shows and hides the menu bar, GNUbase's own addition for
-  platforms whose title bar has no Show Menu Bar item (p. 55; the reduced menus are in [main-menu.md](main-menu.md)).
-  The layout is the user setting `ui.layout`, per window (`mixer1` to `mixer4`, and `project` for the lower zone's).
+  window) and the strips' sections Pictures, Routing, Pre, Equalizer, Strip, Sends, Cue Sends (in a window), Direct
+  Routing, Quick Controls, Notepad and Fader, and reorders them, with Show All, Reset All and presets
+  ([docking.md](docking.md)). Its Trim Automation toggle sets the user setting `mixer.showTrimAutomation` (off by
+  default), which shows the strips' Trim Automation button ([automation.md](automation.md)). In a window it also shows
+  and hides the menu bar, GNUbase's own addition for platforms whose title bar has no Show Menu Bar item (p. 55; the
+  reduced menus are in [main-menu.md](main-menu.md)). The layout is the user setting `ui.layout`, per window (`mixer1`
+  to `mixer4`, and `project` for the lower zone's).
 - **Routing** (pp. 471-473): Input Routing picks what an audio track records: an input bus, or an output bus, group or
   effect channel whose audio doesn't come back to it (`routesTo`). Output Routing picks where a channel plays: an output
   bus, or a group or effect channel whose audio doesn't come back to it, for a MIDI track an instrument; No Bus or Not

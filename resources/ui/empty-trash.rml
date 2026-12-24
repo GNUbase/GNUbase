@@ -1,0 +1,50 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Asks before Media > Empty Trash deletes the files of the clips in the pool's Trash folder from the disk
+     (docs/features/pool.md, #2890, reference manual p. 747): ui::PoolPanel opens it with how many there are in
+     #empty-trash-message and each in #empty-trash-files, and sends media.emptyTrash only if it closes with Erase (the
+     result ok). -->
+<rml>
+<head>
+	<title>Empty Trash</title>
+	<style>
+		dialog
+		{
+			width: 480dp;
+		}
+
+		.row
+		{
+			display: flex;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		#empty-trash-files
+		{
+			display: block;
+			max-height: 200dp;
+			overflow-y: auto;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+</head>
+<body data-i18n-help="help.dialog.emptyTrash" data-i18n-document-title="pool.emptyTrashTitle">
+	<dialog id="empty-trash-dialog">
+		<div class="dialog-titlebar" data-i18n="pool.emptyTrashTitle"/>
+		<div class="row" id="empty-trash-message"></div>
+		<div class="row" id="empty-trash-files"></div>
+		<div class="row buttons">
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button class="primary" result="ok" data-i18n="pool.erase"/>
+		</div>
+	</dialog>
+</body>
+</rml>

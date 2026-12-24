@@ -28,8 +28,12 @@ its grip docks it at the window's top or bottom, and `ui.layout` floats it in a 
   client holds at another sample rate ([audio-devices.md](audio-devices.md), #422), `#silent-device` shows "Audio
   Device Silent: " and the device's name (its id if it has none), with the reason as its tooltip (#1974). The themes
   color it as a warning. Otherwise it has the class `hidden`.
+- **Audio device without inputs.** While the device plays without the inputs it should have, as its input couldn't be
+  opened ([audio-devices.md](audio-devices.md), #2935), `#missing-input` shows "Audio Device Without Inputs: " and the
+  device's name in the same way, with the reason as its tooltip.
 - **The engine.** The fields follow `audio.changed`, after `audio.get` when the window opens: `projectSampleRate` and
-  `recordBitDepth` (also there without a device), `device.sampleRateMismatch`, `device.silenceReason` and `lost`. The
+  `recordBitDepth` (also there without a device), `device.sampleRateMismatch`, `device.silenceReason`,
+  `device.missingInputReason` and `lost`. The
   engine sends `audio.changed` for every new project sample rate and record bit depth, also when the device stays at
   its rate and after undo, as the audio engine follows both in the render snapshot, so the status line needs no
   project events. MCP and Lua read the same with `audio.get`, and the UI tools see the classes and the tooltip

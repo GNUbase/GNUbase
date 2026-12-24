@@ -10,9 +10,20 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <memory>
+#include <stdexcept>
 #include <string>
 #include <thread>
 #include <vector>
+
+#ifdef _WIN32
+#include "platform/winutf8.h"
+
+#include <combaseapi.h>
+#endif
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#endif
 
 // Every test plugin defines pluginDescriptor() and createPlugin(); tests/plugins/CMakeLists.txt prefixes them with the
 // plugin's name for this library, so all of them link into one program.
@@ -63,6 +74,11 @@ namespace gnubase::testformat
 			bool remoteControls = true;              // RemoteControls extension
 			bool customRemotePage = false;           // RemoteControls: remotePage instead of the first 8 parameters
 			std::array<uint32_t, 8> remotePage{};    // the page's parameter ids, 0 for an unused control
+			// Two further outputs, "Bass" (stereo) and "Click" (mono), which play the main one's signal at a half and
+			// at minus a quarter while they are active, and are inactive until the host activates them.
+			bool moreOutputs = false;
+			// The outputs it flags as main ones, which are active from the start.
+			std::array<bool, 3> mainOutputs{true, false, false};
 			double maximumRate = 0.0;                // activate refuses a higher sample rate, unless 0
 			uint32_t channels = 2;                   // of each main port
 		};
@@ -221,6 +237,95 @@ namespace gnubase::testformat
 			return std::make_unique<TextStall>();
 		}
 
+		// test:touch, only in this format (testformat.h).
+		constexpr uint32_t g_touchId = 1;
+		constexpr uint32_t g_touchValueId = 2;
+		constexpr uint32_t g_touchStallId = 3;
+
+		class Touch final : public testplugins::TestPlugin
+		{
+		public:
+			explicit Touch(testplugins::Host& host) : TestPlugin(params()), m_host(host) {}
+
+			bool valueToText(uint32_t id, double value, char* text, size_t size) const override
+			{
+				if (id != g_touchValueId)
+					return TestPlugin::valueToText(id, value, text, size);
+				std::snprintf(text, size, "Text %d", m_texts.fetch_add(1));
+				return true;
+			}
+
+			void process(const testplugins::ProcessBlock& block) override
+			{
+				TestPlugin::process(block);
+				if (block.outEvents != nullptr)
+					turnKnob(*block.outEvents);
+			}
+
+			// The output events of a Touch that changed, in a block or a flush.
+			void turnKnob(testplugins::EventOutput& out)
+			{
+				const int touch = m_touch.exchange(0);
+				if (touch == 0)
+					return;
+				testplugins::Event event;
+				event.paramId = g_touchValueId;
+				if (touch == 2)
+				{
+					event.type = testplugins::EventType::GestureEnd;
+					out.push(event);
+					return;
+				}
+				setParam(g_touchValueId, 0.5);
+				event.type = testplugins::EventType::GestureBegin;
+				out.push(event);
+				event.type = testplugins::EventType::ParamValue;
+				event.value = 0.5;
+				out.push(event);
+			}
+
+		protected:
+			void paramChanged(uint32_t id, double value) override
+			{
+				if (id == g_touchStallId)
+					std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(value));
+				if (id != g_touchId)
+					return;
+				m_touch = value >= 0.5 ? 1 : 2;
+				m_host.requestParamFlush();
+			}
+
+		private:
+			static std::vector<testplugins::ParamInfo> params()
+			{
+				std::vector<testplugins::ParamInfo> list(3);
+				list[0].id = g_touchId;
+				list[0].name = "Touch";
+				list[1].id = g_touchValueId;
+				list[1].name = "Value";
+				list[2].id = g_touchStallId;
+				list[2].name = "Stall";
+				list[2].maxValue = 10000.0;
+				return list;
+			}
+
+			testplugins::Host& m_host;
+			std::atomic<int> m_touch{0}; // 1: Touch went on, 2: off
+			mutable std::atomic<int> m_texts{0};
+		};
+
+		const testplugins::Descriptor& touchDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{
+				"org.gnubase.test.touch", "GNUbase Test Touch", "Turns a knob of its own on demand", false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createTouch(testplugins::Host& host)
+		{
+			return std::make_unique<Touch>(host);
+		}
+
 		// test:rescan's parameters.
 		constexpr uint32_t g_rescanCommandId = 1; // 1 renames Target and asks for an Info rescan, 2 changes its value
 		constexpr uint32_t g_rescanTargetId = 2;  // renamed to "After" or set to 0.75
@@ -308,6 +413,7 @@ namespace gnubase::testformat
 		constexpr uint32_t g_editorCharacterId = 6; // its character
 		constexpr uint32_t g_editorModifiersId = 7; // its modifiers
 		constexpr uint32_t g_editorKeyFlagsId = 8;  // 1 for a key release, 2 for a repeat (bits: up, repeat)
+		constexpr uint32_t g_editorAttachId = 9;    // how long the editor takes to build its view in a parent, in ms
 
 		// test:editor, only in this format: asks its host to resize, show, hide or close its editor through the
 		// HostGui extension when Request is set on its main thread.
@@ -392,7 +498,8 @@ namespace gnubase::testformat
 					param(g_editorScancodeId, "Scancode", 1024.0, 0.0),
 					param(g_editorCharacterId, "Character", 1114111.0, 0.0),
 					param(g_editorModifiersId, "Modifiers", 15.0, 0.0),
-					param(g_editorKeyFlagsId, "Key flags", 3.0, 0.0)};
+					param(g_editorKeyFlagsId, "Key flags", 3.0, 0.0),
+					param(g_editorAttachId, "Attach time", 10000.0, 0.0)};
 			}
 
 			testplugins::Host& m_host;
@@ -516,6 +623,37 @@ namespace gnubase::testformat
 			return std::make_unique<LatencyInstrument>(host, 128.0);
 		}
 
+		// test:multioutput: the latency instrument with two further outputs (Entry::moreOutputs).
+		const testplugins::Descriptor& multiOutputDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.multioutput", "GNUbase Test Multi Output",
+				"Plays a steady tone on its active outputs while a note is held", true};
+			return descriptor;
+		}
+
+		// The same with other outputs flagged as main ones (Entry::mainOutputs): all, as many VST3 instruments do,
+		// none, or the second.
+		const testplugins::Descriptor& allMainDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.multioutputallmain",
+				"GNUbase Test All Main", "Multi Output with every output flagged as a main one", true};
+			return descriptor;
+		}
+
+		const testplugins::Descriptor& noMainDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.multioutputnomain",
+				"GNUbase Test No Main", "Multi Output with no output flagged as a main one", true};
+			return descriptor;
+		}
+
+		const testplugins::Descriptor& secondMainDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.multioutputsecondmain",
+				"GNUbase Test Second Main", "Multi Output with its second output flagged as the main one", true};
+			return descriptor;
+		}
+
 		const testplugins::Descriptor& plainInstrumentDescriptor()
 		{
 			static const testplugins::Descriptor descriptor{"org.gnubase.test.plaininstrument",
@@ -526,6 +664,51 @@ namespace gnubase::testformat
 		std::unique_ptr<testplugins::TestPlugin> createPlainInstrument(testplugins::Host& host)
 		{
 			return std::make_unique<LatencyInstrument>(host, 0.0);
+		}
+
+		// test:gateinstrument, only in this format: an instrument that lets its side-chain input through only while a
+		// note is held.
+		class GateInstrument final : public testplugins::TestPlugin
+		{
+		public:
+			GateInstrument() : TestPlugin({}) {}
+
+			void resetState() override { m_open = false; }
+
+		protected:
+			void handleEvent(const testplugins::Event& event) override
+			{
+				if (event.type == testplugins::EventType::NoteOn)
+					m_open = true;
+				else if (event.type == testplugins::EventType::NoteOff)
+					m_open = false;
+				else
+					TestPlugin::handleEvent(event);
+			}
+
+			void render(const testplugins::ProcessBlock& block, uint32_t from, uint32_t to) override
+			{
+				for (uint32_t c = 0; c < block.outputChannels; ++c)
+					if (m_open && block.sidechain != nullptr && c < block.sidechainChannels)
+						std::copy(block.sidechain[c] + from, block.sidechain[c] + to, block.outputs[c] + from);
+					else
+						std::fill(block.outputs[c] + from, block.outputs[c] + to, 0.0f);
+			}
+
+		private:
+			bool m_open = false;
+		};
+
+		const testplugins::Descriptor& gateInstrumentDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.gateinstrument",
+				"GNUbase Test Gate Instrument", "Outputs its side-chain input while a note is held", true, false, true};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createGateInstrument(testplugins::Host& /*host*/)
+		{
+			return std::make_unique<GateInstrument>();
 		}
 
 		// test:remotepage and test:noremote: instruments with three parameters, the first with a remote controls page
@@ -752,6 +935,186 @@ namespace gnubase::testformat
 			return std::make_unique<LateParams>(host);
 		}
 
+		// Whether this thread is a COM apartment for windows, which file dialogs and drag and drop need. Always true
+		// where there is no COM.
+		bool hasComApartment()
+		{
+#ifdef _WIN32
+			APTTYPE type = APTTYPE_CURRENT;
+			APTTYPEQUALIFIER qualifier = APTTYPEQUALIFIER_NONE;
+			return CoGetApartmentType(&type, &qualifier) == S_OK && (type == APTTYPE_STA || type == APTTYPE_MAINSTA);
+#else
+			return true;
+#endif
+		}
+
+		// test:mainloop, only in this format: posts work to its main thread when it is made, as a message to a window
+		// of its own on Windows and a block for the main run loop on macOS, and sets its parameter once that ran.
+		class MainLoop final : public testplugins::TestPlugin
+		{
+		public:
+			explicit MainLoop(testplugins::Host& host) : TestPlugin({ranParam()}), m_host(host)
+			{
+#ifdef _WIN32
+				WNDCLASSEXW window = {};
+				window.cbSize = sizeof(window);
+				window.lpfnWndProc = &MainLoop::procedure;
+				window.hInstance = GetModuleHandleW(nullptr);
+				window.lpszClassName = L"GNUbaseTestMainLoop";
+				RegisterClassExW(&window); // fails for the second plugin, which uses the first one's
+				m_window = CreateWindowExW(
+					0, window.lpszClassName, L"", 0, 0, 0, 0, 0, HWND_MESSAGE, nullptr, window.hInstance, nullptr);
+				SetWindowLongPtrW(m_window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(this));
+				PostMessageW(m_window, WM_APP, 0, 0);
+#endif
+#ifdef __APPLE__
+				const std::weak_ptr<MainLoop*> self = m_self;
+				CFRunLoopPerformBlock(CFRunLoopGetMain(), kCFRunLoopDefaultMode, ^{
+				  if (const std::shared_ptr<MainLoop*> plugin = self.lock())
+					  (*plugin)->ran();
+				});
+#endif
+			}
+
+			~MainLoop() override
+			{
+#ifdef _WIN32
+				DestroyWindow(m_window);
+#endif
+			}
+
+			MainLoop(const MainLoop&) = delete;
+			MainLoop& operator=(const MainLoop&) = delete;
+			MainLoop(MainLoop&&) = delete;
+			MainLoop& operator=(MainLoop&&) = delete;
+
+		private:
+			static testplugins::ParamInfo ranParam()
+			{
+				testplugins::ParamInfo info;
+				info.id = 1;
+				info.name = "Ran";
+				return info;
+			}
+
+			void ran()
+			{
+				setParam(1, 1.0);
+				m_host.requestValuesRescan();
+			}
+
+#ifdef _WIN32
+			static LRESULT CALLBACK procedure(HWND window, UINT message, WPARAM wParam, LPARAM lParam)
+			{
+				if (message != WM_APP)
+					return DefWindowProcW(window, message, wParam, lParam);
+				reinterpret_cast<MainLoop*>(GetWindowLongPtrW(window, GWLP_USERDATA))->ran();
+				return 0;
+			}
+
+			HWND m_window = nullptr;
+#endif
+#ifdef __APPLE__
+			std::shared_ptr<MainLoop*> m_self =
+				std::make_shared<MainLoop*>(this); // for the block, which may outlive it
+#endif
+			testplugins::Host& m_host;
+		};
+
+		// test:patch and test:patchsynth, only in this format: an effect and an instrument that choose another patch
+		// each time their editor is shown, as a user does there. The patch is no parameter: the plugin only marks its
+		// state as changed. It also sets the plugin's level, without telling the host. The state is "P", the patches
+		// chosen so far as a byte each, then the level in percent. The output is a constant, the level for each patch
+		// chosen.
+		class Patch final : public testplugins::TestPlugin
+		{
+		public:
+			explicit Patch(testplugins::Host& host) : TestPlugin({levelParam()}), m_host(host) {}
+
+			void choose()
+			{
+				m_patches.push_back(static_cast<uint8_t>(m_patches.size() + 1));
+				m_chosen = static_cast<int>(m_patches.size());
+				setParam(1, 0.25);
+				m_host.requestStateDirty();
+			}
+
+			std::vector<uint8_t> saveState() const override
+			{
+				std::vector<uint8_t> state{'P'};
+				state.insert(state.end(), m_patches.begin(), m_patches.end());
+				double level = 0.0;
+				paramValue(1, level);
+				state.push_back(static_cast<uint8_t>(std::lround(level * 100.0)));
+				return state;
+			}
+
+			bool loadState(const uint8_t* data, size_t size) override
+			{
+				if (size < 2 || data[0] != 'P')
+					return false;
+				m_patches.assign(data + 1, data + size - 1);
+				m_chosen = static_cast<int>(m_patches.size());
+				setParam(1, data[size - 1] / 100.0);
+				return true;
+			}
+
+		protected:
+			void render(const testplugins::ProcessBlock& block, uint32_t from, uint32_t to) override
+			{
+				double level = 0.0;
+				paramValue(1, level);
+				for (uint32_t channel = 0; channel < block.outputChannels; ++channel)
+					std::fill(block.outputs[channel] + from, block.outputs[channel] + to,
+						static_cast<float>(level * m_chosen.load()));
+			}
+
+		private:
+			static testplugins::ParamInfo levelParam()
+			{
+				testplugins::ParamInfo info;
+				info.id = 1;
+				info.name = "Level";
+				info.defaultValue = 0.5;
+				return info;
+			}
+
+			testplugins::Host& m_host;
+			std::vector<uint8_t> m_patches;
+			std::atomic<int> m_chosen{0}; // how many, for the audio thread
+		};
+
+		const testplugins::Descriptor& patchDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{
+				"org.gnubase.test.patch", "GNUbase Test Patch", "Chooses a patch when its editor is shown", false};
+			return descriptor;
+		}
+
+		const testplugins::Descriptor& patchSynthDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{"org.gnubase.test.patchsynth", "GNUbase Test Patch Synth",
+				"Chooses a patch when its editor is shown", true};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createPatch(testplugins::Host& host)
+		{
+			return std::make_unique<Patch>(host);
+		}
+
+		const testplugins::Descriptor& mainLoopDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{
+				"org.gnubase.test.mainloop", "GNUbase Test Main Loop", "Posts work to its main thread", false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createMainLoop(testplugins::Host& host)
+		{
+			return std::make_unique<MainLoop>(host);
+		}
+
 		const std::array g_entries{
 			Entry{"analyzer", testplugins::analyzerPluginDescriptor, testplugins::analyzerCreatePlugin},
 			Entry{"gain", testplugins::gainPluginDescriptor, testplugins::gainCreatePlugin},
@@ -768,19 +1131,32 @@ namespace gnubase::testformat
 				0, 0, 0, 0, true},
 			Entry{"sidechaininstrument", testplugins::sidechaininstrumentPluginDescriptor,
 				testplugins::sidechaininstrumentCreatePlugin, false, false, 0, 0, 0, 0, true},
+			Entry{"gateinstrument", gateInstrumentDescriptor, createGateInstrument, false, false, 0, 0, 0, 0, true},
 			Entry{"rescan", rescanDescriptor, createRescan},
 			Entry{"activatecrash", activateCrashDescriptor, createActivateCrash, false, false, 0, 0, 0, 0, false, 0,
-				true, false, {}, 48000.0},
+				true, false, {}, false, {true, false, false}, 48000.0},
 			Entry{"manyparams", manyParamsDescriptor, createManyParams},
 			Entry{"lateparams", lateParamsDescriptor, createLateParams},
 			Entry{"toowide", testplugins::gainPluginDescriptor, testplugins::gainCreatePlugin, false, false, 0, 0, 0, 0,
-				false, 0, true, false, {}, 0.0, 300},
+				false, 0, true, false, {}, false, {true, false, false}, 0.0, 300},
+			Entry{"mainloop", mainLoopDescriptor, createMainLoop},
+			Entry{"patch", patchDescriptor, createPatch},
+			Entry{"patchsynth", patchSynthDescriptor, createPatch},
+			Entry{"touch", touchDescriptor, createTouch},
 			Entry{"editor", editorDescriptor, createEditorRequests},
 			Entry{"latencyinstrument", latencyInstrumentDescriptor, createLatencyInstrument},
 			Entry{"plaininstrument", plainInstrumentDescriptor, createPlainInstrument},
 			Entry{"remotepage", remotePageDescriptor, createRemotePage, false, false, 0, 0, 0, 0, false, 0, true, true,
 				{3, 0, 1, 0, 0, 0, 0, 0}},
 			Entry{"noremote", noRemoteDescriptor, createRemotePage, false, false, 0, 0, 0, 0, false, 0, false},
+			Entry{"multioutput", multiOutputDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0, false, 0,
+				true, false, {}, true},
+			Entry{"multioutputallmain", allMainDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0, false, 0,
+				true, false, {}, true, {true, true, true}},
+			Entry{"multioutputnomain", noMainDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0, false, 0,
+				true, false, {}, true, {false, false, false}},
+			Entry{"multioutputsecondmain", secondMainDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0,
+				false, 0, true, false, {}, true, {false, true, false}},
 		};
 
 		Descriptor describe(const Entry& entry)
@@ -920,6 +1296,7 @@ namespace gnubase::testformat
 								 public Voices,
 								 public LowLatency,
 								 public ContextMenu,
+								 public MenuPopup,
 								 public RemoteControls,
 								 public Gui,
 								 public TrackInfoListener,
@@ -1003,6 +1380,17 @@ namespace gnubase::testformat
 				block.events = &in;
 				block.outEvents = &out;
 				m_core->process(block);
+				for (uint32_t port = 1; port < process.audioOutputCount; ++port)
+				{
+					AudioBuffer& output = process.audioOutputs[port];
+					float gain = port == 1 ? 0.5f : -0.25f;
+					if (!m_activeOutputs[port])
+						gain = 0.0f;
+					output.constantMask = 0;
+					for (uint32_t c = 0; c < output.channelCount; ++c)
+						for (uint32_t i = 0; i < process.frames; ++i)
+							output.channels[c][i] = block.outputs[0][i] * gain;
+				}
 				return ProcessStatus::Continue;
 			}
 
@@ -1013,14 +1401,16 @@ namespace gnubase::testformat
 				if (id == RemoteControls::extensionId() && !m_entry.remoteControls)
 					return nullptr;
 				return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params,
-					State, Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, RemoteControls, Gui,
-					TrackInfoListener, LowLatency>(this, id);
+					State, Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, MenuPopup, RemoteControls,
+					Gui, TrackInfoListener, LowLatency>(this, id);
 			}
 
 			// AudioPorts: one stereo output, one stereo input for effects, and a side-chain input if the entry asks
 			// for one. ConfigurableAudioPorts changes the channel counts and layouts while inactive.
 			uint32_t audioPortCount(bool input) const override
 			{
+				if (!input && m_entry.moreOutputs)
+					return 3;
 				if (input && m_instrument)
 					return m_entry.sideChainInput ? 1 : 0;
 				return input && m_entry.sideChainInput ? 2 : 1;
@@ -1039,7 +1429,14 @@ namespace gnubase::testformat
 					info.name = index == 0 ? "Main In" : "Side-chain In";
 				info.channelCount = input ? m_inputChannels : m_outputChannels;
 				info.layout = input ? m_inputLayout : m_outputLayout;
-				const bool main = index == 0 && (!input || !m_instrument);
+				if (!input && index > 0)
+				{
+					info.id = index;
+					info.name = index == 1 ? "Bass" : "Click";
+					info.channelCount = index == 1 ? 2 : 1;
+					info.layout = index == 1 ? ChannelLayout::Stereo : ChannelLayout::Mono;
+				}
+				const bool main = input ? index == 0 && !m_instrument : m_entry.mainOutputs[index];
 				info.flags = main ? AudioPortInfo::Main : AudioPortInfo::Optional;
 				return true;
 			}
@@ -1084,8 +1481,10 @@ namespace gnubase::testformat
 			// can. The side-chain's state lands in a parameter, so tests can read it through the plugin's state.
 			bool audioPortsActivatableWhileProcessing() const override { return m_entry.activatableWhileProcessing; }
 
-			bool setAudioPortActive(bool /*input*/, uint32_t /*index*/, bool active) override
+			bool setAudioPortActive(bool input, uint32_t index, bool active) override
 			{
+				if (!input && index < m_activeOutputs.size())
+					m_activeOutputs[index] = active;
 				if (m_entry.sidechainParam != 0)
 					m_core->setParam(m_entry.sidechainParam, active ? 1.0 : 0.0);
 				return true;
@@ -1140,6 +1539,13 @@ namespace gnubase::testformat
 				else
 					return false;
 				return true;
+			}
+
+			// MenuPopup: its entries in a popup would be those of its ContextMenu.
+			void hostMenuClosed(uint32_t /*popup*/, bool chosen, uint32_t action) noexcept override
+			{
+				if (chosen)
+					performContextMenuAction(g_noParam, action);
 			}
 
 			// RemoteControls: one page of the plugin's first parameters, as an editor offers them to a hardware
@@ -1216,7 +1622,23 @@ namespace gnubase::testformat
 
 			bool guiSetParent(const WindowHandle& parent) override
 			{
-				return m_guiCreated && !m_guiFloating && validWindow(parent);
+				const bool taken = m_guiCreated && !m_guiFloating && validWindow(parent);
+				double attachTime = 0.0;
+				if (m_entry.create == &createEditorRequests && m_core->paramValue(g_editorAttachId, attachTime))
+					std::this_thread::sleep_for(std::chrono::milliseconds(std::lround(attachTime)));
+#ifdef _WIN32
+				// A view for tests to find in a real window, as large as that; the parent destroys it with itself.
+				if (auto* const window = reinterpret_cast<HWND>(static_cast<uintptr_t>(parent.handle));
+					taken && IsWindow(window) != FALSE)
+				{
+					RECT content = {};
+					GetClientRect(window, &content);
+					HWND view = CreateWindowExW(0, L"Static", L"", WS_CHILD | WS_VISIBLE, 0, 0, content.right,
+						content.bottom, window, nullptr, nullptr, nullptr);
+					SetWindowLongPtrW(view, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(&runLoop));
+				}
+#endif
+				return taken;
 			}
 
 			bool guiSetTransient(const WindowHandle& owner) override
@@ -1224,7 +1646,12 @@ namespace gnubase::testformat
 				return m_guiCreated && m_guiFloating && validWindow(owner);
 			}
 
-			bool guiShow() override { return m_guiCreated; }
+			bool guiShow() override
+			{
+				if (auto* patch = dynamic_cast<Patch*>(m_core.get()); patch != nullptr && m_guiCreated)
+					patch->choose();
+				return m_guiCreated;
+			}
 
 			bool guiHide() override { return m_guiCreated; }
 
@@ -1251,11 +1678,13 @@ namespace gnubase::testformat
 				return true;
 			}
 
-			// NoteNames: a fixed drum kit for the instruments, so tests have names to compare.
+			// NoteNames: a drum kit for the instruments, so tests have names to compare; the Soft preset names another.
 			std::vector<NoteName> noteNames() override
 			{
 				if (!m_instrument)
 					return {};
+				if (m_brushKit)
+					return {NoteName{"Brush Kick", -1, -1, 36}, NoteName{"Rim", -1, -1, 37}};
 				return {NoteName{"Kick", -1, -1, 36}, NoteName{"Snare", -1, -1, 38}};
 			}
 
@@ -1304,12 +1733,17 @@ namespace gnubase::testformat
 
 			bool paramChangesInterpolated() const override { return false; }
 
-			void flushParams(const EventList& in, EventList& /*out*/) noexcept override
+			void flushParams(const EventList& in, EventList& out) noexcept override
 			{
 				for (const Event& event : in)
 				{
 					if (event.space == g_coreEventSpace && event.type == EventType::ParamValue && !isPerNote(event))
 						m_core->setParam(event.param, event.value);
+				}
+				if (auto* touch = dynamic_cast<Touch*>(m_core.get()))
+				{
+					EventOutput output(out);
+					touch->turnKnob(output);
 				}
 			}
 
@@ -1349,6 +1783,7 @@ namespace gnubase::testformat
 			{
 				if (!m_core->loadPreset(preset.key))
 					return false;
+				m_brushKit = preset.key == "soft"; // another kit, so tests have names that change
 				if (m_hostParams != nullptr)
 					m_hostParams->rescanParams(HostParams::Values);
 				return true;
@@ -1392,6 +1827,26 @@ namespace gnubase::testformat
 			}
 
 		private:
+#ifdef _WIN32
+			// The view's window procedure. On WM_APP it runs a message loop until the view is gone, as Windows does
+			// while the user moves a window; the property "loop" tells tests that it runs.
+			static LRESULT CALLBACK runLoop(HWND view, UINT message, WPARAM wParam, LPARAM lParam)
+			{
+				if (message != WM_APP)
+					return DefWindowProcW(view, message, wParam, lParam);
+				SetPropW(view, L"loop", view);
+				MSG next = {};
+				while (IsWindow(view) != FALSE)
+				{
+					if (PeekMessageW(&next, nullptr, 0, 0, PM_REMOVE) != FALSE)
+						DispatchMessageW(&next);
+					else
+						Sleep(1);
+				}
+				return 0;
+			}
+#endif
+
 			bool validWindow(const WindowHandle& window) const
 			{
 				if (window.api != m_guiApi)
@@ -1401,6 +1856,11 @@ namespace gnubase::testformat
 
 			// testplugins::Host
 			void requestRestart() override { m_host.requestRestart(); }
+			void requestStateDirty() override
+			{
+				if (auto* state = plugin::extension<HostState>(m_host))
+					state->markStateDirty();
+			}
 			void requestValuesRescan() override
 			{
 				// HostParams is for the main thread only.
@@ -1418,6 +1878,11 @@ namespace gnubase::testformat
 			{
 				if (m_hostGui != nullptr)
 					static_cast<void>(m_hostGui->guiRequestResize(width, height));
+			}
+			void requestParamFlush() override
+			{
+				if (m_hostParams != nullptr)
+					m_hostParams->requestParamFlush();
 			}
 			void requestEditorShow() override
 			{
@@ -1465,6 +1930,7 @@ namespace gnubase::testformat
 			bool m_instrument = false;
 			bool m_hardRealtime = false;
 			bool m_lowLatency = false;
+			bool m_brushKit = false; // the Soft preset was loaded
 			bool m_triggerOnScan = false;
 			plugin::Host& m_host;
 			HostLatency* m_hostLatency = nullptr;
@@ -1477,6 +1943,7 @@ namespace gnubase::testformat
 			uint32_t m_reportedLatency = 0; // as for a CLAP host, no latency until the plugin says so
 			uint32_t m_inputChannels = m_entry.channels;
 			uint32_t m_outputChannels = m_entry.channels;
+			std::array<bool, 3> m_activeOutputs{m_entry.mainOutputs}; // of the further outputs: setAudioPortActive
 			ChannelLayout m_inputLayout = ChannelLayout::Stereo;
 			ChannelLayout m_outputLayout = ChannelLayout::Stereo;
 			std::unique_ptr<testplugins::TestPlugin> m_core;
@@ -1534,6 +2001,9 @@ namespace gnubase::testformat
 			}
 			std::unique_ptr<Factory> load(const std::string& path) override
 			{
+				// In plugin hosts and scan hosts alike, which hosts of tests then notice as plugins that don't load.
+				if (!hasComApartment())
+					throw std::runtime_error("the host didn't initialize COM before it loads a plugin file");
 				// A scan's path names the plugin in its file: "crash.test" is the crash plugin, and the scan triggers
 				// it; a path that names none gives the whole format, as before the scan (#66).
 				const std::string name = std::filesystem::path(path).stem().string();

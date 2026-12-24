@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "engine/audio/transportjumps.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
 #include "testutils/testutils.h"
@@ -1416,6 +1417,365 @@ TEST_CASE("what a MIDI track's mute dropped before a cycle jump or a start doesn
 	CHECK(std::count(values.begin(), values.end(), 0) == 0);
 }
 
+namespace
+{
+	// The controllers that hold a sound: every pedal that holds notes, modulation and pitch bend, away from rest at
+	// 1000 and back at 3000.
+	Json heldControls()
+	{
+		Json events = Json::array();
+		for (const bool down : {true, false})
+		{
+			const int64_t position = ticks(down ? 1000 : 3000);
+			for (const int number : {64, 66, 69, 1})
+				events.push_back({{"position", position}, {"number", number}, {"value", down ? 1.0 : 0.0}});
+			events.push_back({{"position", position}, {"type", "pitchBend"}, {"value", down ? 0.75 : 0.5}});
+		}
+		return events;
+	}
+
+	// What puts them back to rest at a frame.
+	std::vector<Played> controlsReset(int64_t frame)
+	{
+		return {{frame, {0xB0, 64, 0}}, {frame, {0xB0, 66, 0}}, {frame, {0xB0, 69, 0}}, {frame, {0xB0, 1, 0}},
+			{frame, {0xE0, 0, 64}}};
+	}
+}
+
+TEST_CASE("a cycle jump, a locate and a stop put the pedals, modulation and pitch bend that playback left back to rest",
+	"[integration]")
+{
+	const int blockSize = GENERATE(64, 333);
+	const int part = GENERATE(0, 1); // the instrument track's, or that of the MIDI track routed to it
+	const bool never = GENERATE(false, true);
+	INFO("block size " << blockSize << ", part " << part << (never ? ", never reset" : ""));
+	Song song(blockSize);
+	song.addControllers(part, heldControls());
+	if (never)
+		run(song.client, "settings.set", {{"key", "midi.neverResetChasedControllers"}, {"value", true}});
+	const auto expected = [never](int64_t frame) { return never ? std::vector<Played>{} : controlsReset(frame); };
+	run(song.client, "midi.capture", {{"start", true}});
+	SECTION("a cycle jump before their release")
+	{
+		run(song.client, "transport.set", {{"left", 0}, {"right", 2000}, {"cycle", true}});
+		run(song.client, "transport.play");
+		run(song.client, "audio.render", {{"frames", 1500}});
+		CHECK(capturedMessages(song.client).size() == 5);
+		run(song.client, "audio.render", {{"frames", 1000}});
+		CHECK(capturedMessages(song.client) == expected(2000));
+	}
+	SECTION("a locate while playing")
+	{
+		run(song.client, "transport.play");
+		run(song.client, "audio.render", {{"frames", 1500}});
+		CHECK(capturedMessages(song.client).size() == 5);
+		run(song.client, "transport.locate", {{"position", 100}});
+		run(song.client, "audio.render", {{"frames", 500}});
+		CHECK(capturedMessages(song.client) == expected(1500));
+	}
+	SECTION("a locate while stopped")
+	{
+		run(song.client, "audio.render", {{"frames", 100}}); // at the start
+		run(song.client, "transport.locate", {{"position", 1500}});
+		run(song.client, "audio.render", {{"frames", 100}});
+		CHECK(capturedMessages(song.client).size() == 5); // chased there
+		run(song.client, "transport.locate", {{"position", 100}});
+		run(song.client, "audio.render", {{"frames", 100}});
+		CHECK(capturedMessages(song.client) == expected(200));
+	}
+	SECTION("a stop")
+	{
+		run(song.client, "transport.play");
+		run(song.client, "audio.render", {{"frames", 1500}});
+		CHECK(capturedMessages(song.client).size() == 5);
+		run(song.client, "transport.stop");
+		run(song.client, "audio.render", {{"frames", 500}});
+		CHECK(capturedMessages(song.client) == expected(1500));
+		// Playback that goes on from there chases them again.
+		run(song.client, "transport.play");
+		run(song.client, "audio.render", {{"frames", 64}});
+		CHECK(capturedMessages(song.client).size() == 5);
+	}
+}
+
+TEST_CASE("a pedal goes up at a jump in a full block, and what doesn't fit goes back to rest in the next one", "[unit]")
+{
+	using gnubase::engine::graph::ProcessEvent;
+	const auto event = [](ProcessEvent::Type type, uint8_t key, uint32_t value, uint32_t offset)
+	{
+		ProcessEvent made;
+		made.type = type;
+		made.key = key;
+		made.value = value;
+		made.offset = offset;
+		return made;
+	};
+	ControlReset reset;
+	const ControlBits live{};
+	const graph::TransportSegment segment{0, 64, 0, false};
+	graph::TransportBlock transport;
+	transport.playing = true;
+	transport.segments = &segment;
+	transport.segmentCount = 1;
+	graph::EventBuffer events(3);
+	events.add(event(ProcessEvent::Type::Controller, 64, 0xFFFFFFFFU, 10));
+	events.add(event(ProcessEvent::Type::PitchBend, 0, 0xFFFFFFFFU, 10));
+	reset.follow(events, transport, live, false);
+	CHECK(reset.resets().empty());
+
+	transport.playing = false; // a stop, in a block that notes fill
+	events.clear();
+	for (uint8_t key = 60; key < 63; ++key)
+		events.add(event(ProcessEvent::Type::NoteOn, key, 0, 0));
+	reset.follow(events, transport, live, false);
+	CHECK(reset.resets().size() == 2);
+	reset.addTo(events);
+	REQUIRE(events.size() == 3);
+	CHECK(events[0].type == ProcessEvent::Type::Controller);
+	CHECK(events[0].key == 64);
+	CHECK(events[0].value == 0);
+
+	events.clear();
+	reset.follow(events, transport, live, false);
+	reset.addTo(events);
+	REQUIRE(events.size() == 1);
+	CHECK(events[0].type == ProcessEvent::Type::PitchBend);
+	CHECK(events[0].value == 0x80000000U);
+	events.clear();
+	reset.follow(events, transport, live, false);
+	CHECK(reset.resets().empty());
+}
+
+TEST_CASE("a jump leaves the controls its chase sets, and those that MIDI input holds", "[integration]")
+{
+	const int part = GENERATE(0, 1);
+	CAPTURE(part);
+	Song song(64);
+	SECTION("the chase sets them")
+	{
+		song.addControllers(part, heldControls());
+		run(song.client, "midi.capture", {{"start", true}});
+		run(song.client, "transport.play");
+		run(song.client, "audio.render", {{"frames", 1500}});
+		capturedMessages(song.client);
+		run(song.client, "transport.locate", {{"position", 2000}});
+		run(song.client, "audio.render", {{"frames", 64}});
+		const std::vector<int> pedal = controllerValues(song.client, 64);
+		CHECK(pedal == std::vector<int>{127});
+	}
+	SECTION("MIDI input holds them")
+	{
+		const ObjectId channel = channelOf(song.client, part == 0 ? song.instrument : song.midi);
+		run(song.client, "midi.capture", {{"start", true}});
+		run(song.client, "transport.play");
+		run(song.client, "midi.inject",
+			{{"channel", channel},
+				{"messages",
+					{{{"position", 0}, {"bytes", {0xB0, 64, 127}}}, {{"position", 0}, {"bytes", {0xB0, 1, 100}}}}}});
+		run(song.client, "audio.render", {{"frames", 1024}});
+		CHECK(capturedMessages(song.client).size() == 2);
+		run(song.client, "transport.locate", {{"position", 100}});
+		run(song.client, "audio.render", {{"frames", 64}});
+		run(song.client, "transport.stop");
+		run(song.client, "audio.render", {{"frames", 64}});
+		CHECK(capturedMessages(song.client).empty());
+	}
+}
+
+TEST_CASE("a mute after a jump or a stop doesn't bring back the pedal it released", "[integration]")
+{
+	const bool stop = GENERATE(false, true);
+	const bool mutedBefore = GENERATE(false, true); // while the pedal goes down, so that the mute keeps it
+	INFO((stop ? "stop" : "locate") << (mutedBefore ? ", muted before" : ""));
+	Song song(64);
+	song.addControllers(1, heldControls());
+	const ObjectId channel = channelOf(song.client, song.midi);
+	const auto mute = [&song, channel](bool on)
+	{
+		run(song.client, "channel.set", {{"channel", channel}, {"mute", on}});
+		run(song.client, "audio.render", {{"frames", 64}});
+	};
+	run(song.client, "audio.render", {{"frames", 64}});
+	run(song.client, "transport.play");
+	if (mutedBefore)
+		mute(true);
+	run(song.client, "audio.render", {{"frames", 1536}});
+	if (stop)
+		run(song.client, "transport.stop");
+	else
+		run(song.client, "transport.locate", {{"position", 100}});
+	run(song.client, "audio.render", {{"frames", 64}});
+	run(song.client, "midi.capture", {{"start", true}});
+	if (!mutedBefore)
+		mute(true);
+	mute(false);
+	CHECK(capturedMessages(song.client).empty());
+}
+
+TEST_CASE(
+	"soloing another track or disabling a MIDI track ends its notes and releases its pedals at once", "[integration]")
+{
+	const int blockSize = GENERATE(64, 333);
+	const bool solo = GENERATE(false, true);
+	const bool released = GENERATE(false, true); // the part releases the pedal while the track is silent
+	INFO("block size " << blockSize << (solo ? ", solo" : ", disabled") << (released ? ", released meanwhile" : ""));
+	Song song(blockSize);
+	const auto [part, other] = song.addMidiTrack();
+	song.add(1, {400, 3000, 64});
+	song.add(part, {400, 3000, 67});
+	song.addControllers(1,
+		{{{"position", ticks(100)}, {"number", 64}, {"value", 1.0}},
+			{{"position", ticks(released ? 1300 : 6000)}, {"number", 64}, {"value", 0.0}}});
+	const auto silence = [&song, solo, track = other](bool on)
+	{
+		if (solo)
+			run(song.client, "channel.set", {{"channel", channelOf(song.client, track)}, {"solo", on}});
+		else
+			run(song.client, "track.set", {{"track", song.midi}, {"enabled", !on}});
+	};
+	run(song.client, "audio.render", {{"frames", 1}});
+	run(song.client, "midi.capture", {{"start", true}});
+	run(song.client, "transport.play");
+	run(song.client, "audio.render", {{"frames", 1000}});
+	const std::vector<Played> before = captured(song.client);
+	REQUIRE(before.size() == 3);
+	const int64_t start = before[0].position - 100;
+	silence(true);
+	run(song.client, "audio.render", {{"frames", 600}});
+	CHECK(captured(song.client) == std::vector<Played>{{start + 1000, {0x80, 64, 0}}, {start + 1000, {0xB0, 64, 0}}});
+	silence(false);
+	run(song.client, "audio.render", {{"frames", 1000}});
+	CHECK(captured(song.client) == std::vector<Played>{{start + 1600, {0xB0, 64, released ? 0 : 127}}});
+}
+
+TEST_CASE("a stop leaves modulation where the track's automation has it", "[integration]")
+{
+	Song song(64);
+	const ObjectId lane = idOf(run(song.client, "automationLane.add",
+								   {{"track", song.midi}, {"target", {{"type", "controller"}, {"number", 1}}}}),
+		"lane");
+	run(song.client, "automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", 1.0}}}}});
+	run(song.client, "midi.capture", {{"start", true}});
+	run(song.client, "transport.play");
+	run(song.client, "audio.render", {{"frames", 640}});
+	run(song.client, "transport.stop");
+	run(song.client, "audio.render", {{"frames", 640}});
+	const std::vector<int> values = controllerValues(song.client, 1);
+	REQUIRE(!values.empty());
+	CHECK(std::count(values.begin(), values.end(), 127) == static_cast<std::ptrdiff_t>(values.size()));
+}
+
+namespace
+{
+	// The values of a controller that the instrument on a channel got since the last call.
+	std::vector<int> controllerValuesAt(Client& client, ObjectId channel, int number)
+	{
+		std::vector<int> values;
+		const Json capture = run(client, "midi.capture");
+		for (const Json& message : capture.at("captured"))
+			if (const auto bytes = message.at("bytes").get<std::vector<int>>();
+				message.at("channel") == channel && bytes.at(0) == 0xB0 && bytes.at(1) == number)
+				values.push_back(bytes.at(2));
+		return values;
+	}
+}
+
+TEST_CASE("a routed MIDI track's sends to another instrument get its chase once", "[integration]")
+{
+	const bool pre = GENERATE(false, true);
+	const bool modified = GENERATE(false, true); // then Pre sends play what a sequencer without the modifiers plays
+	INFO((pre ? "pre" : "post") << (modified ? ", with modifiers" : ""));
+	Song song(64);
+	const ObjectId other = song.addMidiTrack().second;
+	const ObjectId target =
+		channelOf(song.client, idOf(run(song.client, "track.add", {{"type", "instrument"}}), "track"));
+	run(song.client, "channel.set", {{"channel", target}, {"instrument", "noteProbe"}});
+	run(song.client, "channel.set",
+		{{"channel", channelOf(song.client, song.midi)}, {"modifiers", {{"transpose", modified ? 12 : 0}}},
+			{"midiSends", {{"pre", pre}, {"slots", {{{"effect", "transformer"}, {"output", target}}}}}}});
+	song.addControllers(1,
+		{{{"position", ticks(1000)}, {"number", 64}, {"value", 1.0}},
+			{{"position", ticks(9000)}, {"number", 64}, {"value", 0.0}}});
+	run(song.client, "audio.render", {{"frames", 64}});
+	run(song.client, "midi.capture", {{"start", true}});
+	const auto render = [&song](int64_t frames) { run(song.client, "audio.render", {{"frames", frames}}); };
+	SECTION("a cycle jump")
+	{
+		run(song.client, "transport.set", {{"left", 2000}, {"right", 4000}, {"cycle", true}});
+		run(song.client, "transport.play");
+		render(3000);
+		CHECK(controllerValuesAt(song.client, target, 64) == std::vector<int>{127});
+		render(2000);
+		CHECK(controllerValuesAt(song.client, target, 64) == std::vector<int>{127});
+	}
+	SECTION("heard again after a solo")
+	{
+		run(song.client, "transport.play");
+		render(3000);
+		CHECK(controllerValuesAt(song.client, target, 64) == std::vector<int>{127});
+		run(song.client, "channel.set", {{"channel", channelOf(song.client, other)}, {"solo", true}});
+		render(640);
+		controllerValuesAt(song.client, target, 64);
+		run(song.client, "channel.set", {{"channel", channelOf(song.client, other)}, {"solo", false}});
+		render(640);
+		CHECK(controllerValuesAt(song.client, target, 64) == std::vector<int>{127});
+	}
+}
+
+TEST_CASE(
+	"a stop doesn't send a pedal lane again after a MIDI reset or with chased controllers never reset", "[integration]")
+{
+	const bool never = GENERATE(false, true); // else Reset on Stop
+	const bool routed = GENERATE(false, true);
+	const bool moves = GENERATE(false, true); // the cursor, in the block of the stop: only a MIDI reset keeps it up
+	if (never && moves)
+		return;
+	INFO((never ? "never reset" : "reset on stop") << (routed ? ", routed" : "") << (moves ? ", moves" : ""));
+	Song song(64);
+	run(song.client, "settings.set",
+		{{"key", never ? "midi.neverResetChasedControllers" : "midi.resetOnStop"}, {"value", true}});
+	const ObjectId lane = idOf(
+		run(song.client, "automationLane.add",
+			{{"track", routed ? song.midi : song.instrument}, {"target", {{"type", "controller"}, {"number", 64}}}}),
+		"lane");
+	run(song.client, "automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", 1.0}}}}});
+	run(song.client, "midi.capture", {{"start", true}});
+	run(song.client, "transport.play");
+	run(song.client, "audio.render", {{"frames", 640}});
+	CHECK(controllerValues(song.client, 64) == std::vector<int>{127});
+	run(song.client, "transport.stop");
+	if (moves)
+		run(song.client, "transport.locate", {{"position", 2000}});
+	run(song.client, "audio.render", {{"frames", 640}});
+	CHECK(controllerValues(song.client, 64).empty());
+	run(song.client, "transport.play");
+	run(song.client, "audio.render", {{"frames", 64}});
+	CHECK(controllerValues(song.client, 64) == std::vector<int>{127});
+}
+
+TEST_CASE("a pedal held on a silent MIDI track's input doesn't keep another track's pedal down", "[integration]")
+{
+	const bool mute = GENERATE(false, true); // else disabled
+	CAPTURE(mute);
+	Song song(64);
+	song.addControllers(0, heldControls());
+	run(song.client, "midi.capture", {{"start", true}});
+	run(song.client, "transport.play");
+	run(song.client, "midi.inject",
+		{{"channel", channelOf(song.client, song.midi)},
+			{"messages", {{{"position", 0}, {"bytes", {0xB0, 64, 127}}}}}});
+	run(song.client, "audio.render", {{"frames", 512}});
+	if (mute)
+		run(song.client, "channel.set", {{"channel", channelOf(song.client, song.midi)}, {"mute", true}});
+	else
+		run(song.client, "track.set", {{"track", song.midi}, {"enabled", false}});
+	run(song.client, "audio.render", {{"frames", 1024}});
+	CHECK(controllerValues(song.client, 64) == std::vector<int>{127, 0, 127});
+	run(song.client, "transport.locate", {{"position", 100}});
+	run(song.client, "audio.render", {{"frames", 64}});
+	CHECK(controllerValues(song.client, 64) == std::vector<int>{0});
+}
+
 TEST_CASE("a note that starts where another track's note of the same pitch ends sounds", "[integration]")
 {
 	const int blockSize = GENERATE(1, 64, 333);
@@ -1858,6 +2218,111 @@ TEST_CASE(
 	// Heard again, the other track's later CC 2 stays; the heard track's older one isn't chased over it.
 	run(song.client, "track.set", {{"track", song.midi}, {"enabled", true}});
 	CHECK(controllersPlayed(song.client, false).empty());
+}
+
+TEST_CASE("a MIDI track heard again, also routed to another instrument in the same change, is heard there, also while "
+		  "a block of the graph from before is in flight or another change follows at once",
+	"[integration]")
+{
+	// Silent by its mute button, by another track's solo, or disabled; the change that ends it reroutes the track.
+	const std::string silentBy = GENERATE("mute", "solo", "disabled");
+	const bool rerouted = GENERATE(true, false);
+	// Another change, whose graph is built while a block of the first one's runs, before any other block of it did.
+	const bool followed = GENERATE(false, true);
+	CAPTURE(silentBy, rerouted, followed);
+	Song song(64);
+	const ObjectId channel = channelOf(song.client, song.midi);
+	// The MIDI track starts on an instrument track made after it, and moves to the song's: in the graph from before,
+	// which has no edge between them, the song's instrument doesn't wait for the MIDI track.
+	const ObjectId other = idOf(run(song.client, "track.add", {{"type", "instrument"}}), "track");
+	run(song.client, "channel.set", {{"channel", channelOf(song.client, other)}, {"instrument", "noteProbe"}});
+	run(song.client, "channel.set", {{"channel", channel}, {"output", channelOf(song.client, other)}});
+	// A program, a controller and a note in the block from frame 64, the one in flight.
+	song.addControllers(1,
+		{{{"position", ticks(75)}, {"type", "program"}, {"number", 9}},
+			{{"position", ticks(100)}, {"number", 7}, {"value", 1.0}}});
+	song.add(1, {100, 125, 60});
+	run(song.client, "channel.set", {{"channel", channel}, {"program", 5}, {"midiVolume", 50}, {"midiPan", 20}});
+	run(song.client, "midi.capture", {{"start", true}});
+	if (silentBy == "mute")
+		run(song.client, "channel.set", {{"channel", channel}, {"mute", true}});
+	else if (silentBy == "solo")
+		run(song.client, "channel.set",
+			{{"channel", channelOf(song.client, song.addMidiTrack().second)}, {"solo", true}});
+	else
+		run(song.client, "track.set", {{"track", song.midi}, {"enabled", false}});
+	run(song.client, "transport.play");
+	CHECK(controllersPlayed(song.client).empty());
+
+	// Heard again after playback moved while it was silent: the block of the graph from before sends nothing, and the
+	// instrument gets the channel's values and then the part's, chased, once.
+	const ObjectId target = channelOf(song.client, rerouted ? song.instrument : other);
+	const auto changed = [channel, target, rerouted](Json parameters)
+	{
+		parameters["channel"] = channel;
+		if (rerouted)
+			parameters["output"] = target;
+		return parameters;
+	};
+	if (!followed)
+		song.engine.renderAcrossNextGraph(64);
+	if (silentBy == "mute")
+	{
+		run(song.client, "channel.set", changed({{"mute", false}}));
+	}
+	else if (silentBy == "solo")
+	{
+		run(song.client, "channel.set", changed({{"solo", true}}));
+	}
+	else
+	{
+		Json commands = {{{"command", "track.set"}, {"parameters", {{"track", song.midi}, {"enabled", true}}}}};
+		if (rerouted)
+			commands.push_back({{"command", "channel.set"}, {"parameters", changed({})}});
+		run(song.client, "history.transaction", {{"description", "Enable"}, {"commands", commands}});
+	}
+	if (followed)
+	{
+		song.engine.renderAcrossNextGraph(64);
+		run(song.client, "track.add", {{"type", "audio"}});
+	}
+	run(song.client, "audio.render", {{"frames", 64}});
+	const Json capture = run(song.client, "midi.capture");
+	ControllerBytes sent;
+	for (const Json& message : capture.at("captured"))
+	{
+		CHECK(message.at("channel") == target); // the instrument from before gets nothing
+		sent.push_back(message.at("bytes").get<std::vector<int>>());
+	}
+	ControllerBytes expected{{0xC0, 5}, {0xB0, 7, 50}, {0xB0, 10, 20}, {0xC0, 9}, {0xB0, 7, 127}};
+	// With the other change, the block in flight already plays the graph that hears the track, and so its note.
+	if (followed)
+		expected.insert(expected.end(), {{0x90, 60, 102}, {0x80, 60, 0}});
+	CHECK(sent == expected);
+}
+
+TEST_CASE("unmuting a MIDI track sends its values also where another track of the instrument sent later ones",
+	"[integration]")
+{
+	Song song(64);
+	// The MIDI track: CC 2 and a bank select, which play into its mute. The other track, later: CC 2 and a program.
+	song.addControllers(
+		1, {{{"position", 0}, {"number", 2}, {"value", 0.25}}, {{"position", 0}, {"number", 0}, {"value", 1.0}}});
+	const int other = song.addMidiTrack().first;
+	song.addControllers(other,
+		{{{"position", ticks(1000)}, {"number", 2}, {"value", 1.0}},
+			{{"position", ticks(1000)}, {"type", "program"}, {"number", 9}}});
+	const ObjectId channel = channelOf(song.client, song.midi);
+	run(song.client, "midi.capture", {{"start", true}});
+	run(song.client, "channel.set", {{"channel", channel}, {"mute", true}});
+	run(song.client, "transport.play");
+	run(song.client, "audio.render", {{"frames", 1100}});
+	CHECK(controllersPlayed(song.client) == ControllerBytes{{0xB0, 2, 127}, {0xC0, 9}});
+
+	// The track's own values win at its unmute, kept as it is (#1140); the bank select goes out without the other
+	// track's program (automation.md).
+	run(song.client, "channel.set", {{"channel", channel}, {"mute", false}});
+	CHECK(controllersPlayed(song.client) == ControllerBytes{{0xB0, 0, 127}, {0xB0, 2, 32}});
 }
 
 TEST_CASE("a MIDI track heard again chases its pitch bend and sustain pedal", "[integration]")

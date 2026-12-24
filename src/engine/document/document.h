@@ -15,9 +15,11 @@
 #include "engine/time/timecode.h"
 #include "plugin/events.h"
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <limits>
 #include <map>
 #include <memory>
@@ -239,7 +241,8 @@ namespace gnubase::engine
 	// for a group or effect channel.
 	struct Send
 	{
-		ObjectId destination = 0; // a group or effect channel, or 0
+		ObjectId destination =
+			0; // a group or effect channel, a plugin's side-chain input (isSideChainDestination), or 0
 		bool on = false;
 		double level = 0.0;    // dB, from g_minChannelVolume (silence) to the project's maximum volume
 		bool preFader = false; // before the fader, so it doesn't follow the fader or the mute button
@@ -411,6 +414,19 @@ namespace gnubase::engine
 		}
 	};
 
+	// The further output of a hosted instrument that a rack return plays (#73, Activate Outputs, reference manual pp.
+	// 74, 987): an audio output port of the plugin on another channel.
+	struct InstrumentOutput
+	{
+		ObjectId channel = 0; // the instrument's channel, or 0 for none
+		uint32_t output = 0;  // the plugin's output port
+
+		bool operator==(const InstrumentOutput& other) const
+		{
+			return channel == other.channel && output == other.output;
+		}
+	};
+
 	// The mixer channel of a track. MIDI tracks have a MIDI channel: no audio channels, and their output is an
 	// instrument track's or standalone rack instrument's channel.
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
@@ -473,6 +489,9 @@ namespace gnubase::engine
 		// order.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see above
 		std::vector<SideChainSource> instrumentSideChain = {};
+		// Rack returns without an instrument of their own: the further output of another channel's instrument they
+		// play. NOLINTNEXTLINE(readability-redundant-member-init): see above
+		InstrumentOutput instrumentOutput = {};
 		// A hosted plugin instrument's own state from a file (#73), loaded before instrumentParameters; none: its
 		// defaults. Shared, since copies of the project (undo, render snapshots) don't change it.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
@@ -577,7 +596,7 @@ namespace gnubase::engine
 		std::vector<SideChainSource> sideChain = {};
 		// A/B settings (reference manual pp. 565-566): while settingsB, state and parameters are the B settings
 		// and otherState and otherParameters the A ones, else the other way round; none until the first switch,
-		// which starts B as a copy of A.
+		// which starts B as a copy of A, or plugin.applyCompare, which makes both from the current settings.
 		bool settingsB = false;
 		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
 		std::shared_ptr<const std::vector<uint8_t>> otherState = {};
@@ -585,6 +604,13 @@ namespace gnubase::engine
 		// The inactive bank's reported parameter values, kept so that a switch shows them before the plugin reports
 		// again (not part of the project's meaning, but saved so that a loaded project switches alike).
 		std::map<uint32_t, SlotParameterValue> otherValues;
+	};
+
+	// The keys a plugin instrument names (NoteNames), as it reported them (plugin.parameters).
+	struct InstrumentNoteNames
+	{
+		std::string plugin; // whose they are: names of an instrument the channel no longer plays don't count
+		std::map<int, std::string> names; // by key, 0-127
 	};
 
 	// A parameter of a plugin in a slot, as the plugin reported it when the engine made it (docs/plugin-api.md,
@@ -798,7 +824,8 @@ namespace gnubase::engine
 	// How a clip's audio is warped in real time (#144, docs/features/warp.md). Its definition is its tempo (BPM of
 	// quarter notes; 0 until one is set or musical mode is turned on), beats per bar, the clip frame of its first beat
 	// and the beats edited from there. In musical mode its beats follow the project's tempo. Its warp markers move
-	// sections of its audio in time. preset is the time stretch algorithm (dsp::stretchPresetNames()).
+	// sections of its audio in time. stretch is how many times as long all of it plays, on top of the others: sizing an
+	// event applies it (#2872). preset is the time stretch algorithm (dsp::stretchPresetNames()).
 	struct ClipWarp
 	{
 		bool musical = false;
@@ -807,6 +834,7 @@ namespace gnubase::engine
 		time::Samples gridStart = 0;
 		std::vector<BeatEdit> beats;     // by beat, frames increasing
 		std::vector<WarpMarker> markers; // by position, targets increasing
+		double stretch = 1.0;            // from 0.25 to 4, the real-time stretcher's range
 		std::string preset = "quality";
 		std::optional<WarpQuantizeOrigin> quantizeOrigin;
 		// The positions of the markers that quantize.createWarpMarkers made (#1579), for the Reset of the Warp Marker
@@ -848,6 +876,7 @@ namespace gnubase::engine
 		// and media is the file they render. Without processes, sourceMedia is 0 and media is the original.
 		ObjectId sourceMedia = 0;
 		std::vector<OfflineProcess> processes;
+		bool trash = false; // in the pool's Trash folder, whose files media.emptyTrash deletes (#2890)
 	};
 
 	struct Project;
@@ -1262,6 +1291,11 @@ namespace gnubase::engine
 		int lane = 0;      // the track's lane it is on, from 0: cycle recordings put their takes on lanes (#98)
 		std::map<ObjectId, Note> notes;
 		std::map<ObjectId, Controller> controllers;
+		// The notes and controllers that start before the part, since its start was sized later (#2958): at negative
+		// positions, apart from the others, so that nothing plays, exports or edits them. A start sized back shows
+		// them again.
+		std::map<ObjectId, Note> hiddenNotes;
+		std::map<ObjectId, Controller> hiddenControllers;
 		// Added to the track's MIDI modifiers' transpose and velocity shift as it plays (reference manual p. 1107),
 		// -127 to 127: the info line's Transpose and Velocity.
 		int transpose = 0;
@@ -1336,12 +1370,19 @@ namespace gnubase::engine
 		SendLevel,       // number: audio send 1-16; level in dB
 		SendOn,          // number: audio send 1-16; 0 off, 1 on
 		SendPreFader,    // number: audio send 1-16; 0 post-fader, 1 pre-fader
+		DirectRoute,     // number: direct routing slot 1-8; 0 off, 1 on
 	};
 
 	inline bool isSendAutomation(AutomationTargetType type)
 	{
 		return type == AutomationTargetType::SendLevel || type == AutomationTargetType::SendOn ||
 			type == AutomationTargetType::SendPreFader;
+	}
+
+	// On/off switches that always latch, whatever the write mode (reference manual pp. 493, 887).
+	inline bool isLatchingAutomation(AutomationTargetType type)
+	{
+		return type == AutomationTargetType::Mute || type == AutomationTargetType::DirectRoute;
 	}
 
 	struct AutomationTarget
@@ -1400,8 +1441,8 @@ namespace gnubase::engine
 		ObjectId articulationMap = 0; // MIDI and instrument tracks: their articulation map, or 0 (#175)
 		// MIDI and instrument tracks: the name list that names their pitches as drum sounds without a drum map
 		// (reference manual p. 1239): "none" for No Names, "gm" for GM Default, General MIDI's percussion names,
-		// "pads" for the names of the pads of the drum machine they play (#1838), or "device" for the patches of the
-		// MIDI device they play through (#1838).
+		// "pads" for the names of the pads of the drum machine they play or of the keys their plugin instrument names
+		// (#1838), or "device" for the patches of the MIDI device they play through (#1838).
 		std::string nameList = "none";
 		// MIDI and instrument tracks: their pitchbend controller lane's semitones grid (#737, reference manual pp.
 		// 1173-1176). Initialized like picture, so that Track{...} can leave it out.
@@ -1414,7 +1455,8 @@ namespace gnubase::engine
 		int activeVersion = 1; // the ID of the active version
 		// Folders: Group Editing mode (reference manual p. 274, #1579). Last, so that Track{...} can leave it out.
 		bool groupEditing = false;
-		// The signature track: Lock (reference manual p. 163), while the signature.* commands don't change the events.
+		// The tempo and signature tracks: Lock (reference manual pp. 162-163), while no command changes the tempo
+		// track's events or the time signature events.
 		bool lock = false;
 		// The signature track: Show Click Patterns (p. 163), while the lane shows each event's click pattern.
 		bool showClickPatterns = false;
@@ -1503,6 +1545,15 @@ namespace gnubase::engine
 	{
 		for (auto& entry : project.channels)
 			forEveryInstrumentClip(entry.second, visit);
+	}
+
+	// How many audio events, those of inactive track versions included, sampler tracks and drum pads play a clip.
+	template <typename P> size_t clipUsers(const P& project, ObjectId clip)
+	{
+		size_t users = 0;
+		forEveryAudioEvent(project, [&](const auto& event) { users += event.clip == clip ? 1 : 0; });
+		forEverySamplerClip(project, [&](ObjectId id) { users += id == clip ? 1 : 0; });
+		return users;
 	}
 
 	// Whether tracks of a type can be disabled (reference manual p. 219): audio, instrument and MIDI tracks.
@@ -1790,7 +1841,7 @@ namespace gnubase::engine
 	// (Project::virginTerritory). read: the curve plays; without it, or without points, the parameter keeps its static
 	// value. write: parameter changes while playback runs are written as points of a pass (write modes come with
 	// #122). suspendRead and suspendWrite suspend the reading and the writing of this lane (reference manual
-	// p. 892).
+	// pp. 892-893).
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
 	struct AutomationLane
 	{
@@ -1810,12 +1861,6 @@ namespace gnubase::engine
 		// (trimmedCurve); its values are changes in dB.
 		std::map<ObjectId, AutomationPoint> trim;
 	};
-
-	// Whether a lane's curve plays: read on and not suspended.
-	inline bool readsAutomation(const AutomationLane& lane)
-	{
-		return lane.read && !lane.suspendRead;
-	}
 
 	// Linked channels (reference manual pp. 457-461, docs/features/link-groups.md): a change to one of them goes to the
 	// others, for the settings the group links. A channel is in one link group at most. A VCA fader that controls the
@@ -2258,7 +2303,27 @@ namespace gnubase::engine
 		double reductionLevel = 50.0;             // percent, 0 to 100
 		double spikeDetectionRange = 0.0;         // milliseconds, 0 to 200
 		std::string freezeTrim = "manually";      // manually, onPassEnd, onLeavingTrimMode
+		// The Operations page's Suspend Read and Suspend Write (pp. 892-893): the parameter groups (g_automationGroups)
+		// whose lanes don't play, or aren't written, whatever the lanes' own flags say.
+		std::set<std::string> suspendRead;
+		std::set<std::string> suspendWrite;
 	};
+
+	// The automation panel's parameter groups (reference manual pp. 892-893).
+	inline constexpr std::array<const char*, 8> g_automationGroups = {
+		"volume", "pan", "eq", "dynamics", "sends", "inserts", "mute", "others"};
+
+	// The group of a target: the equalizer's and the channel strip's (dynamics) sections, the audio sends, the
+	// plugins in insert slots; others: the pre section, the direct routing switches, instruments, MIDI effects and
+	// MIDI controllers.
+	const char* automationGroup(const AutomationTarget& target);
+
+	// Whether a lane's curve plays: read on, and neither the lane's nor its group's reading suspended.
+	inline bool readsAutomation(const AutomationLane& lane, const AutomationSettings& settings)
+	{
+		return lane.read && !lane.suspendRead &&
+			(settings.suspendRead.empty() || settings.suspendRead.count(automationGroup(lane.target)) == 0);
+	}
 
 	// Where MIDI controller data that a record-enabled track receives while it writes automation goes (reference
 	// manual p. 1184): into its MIDI part or onto an automation track of the controller.
@@ -2392,6 +2457,10 @@ namespace gnubase::engine
 		// they change values (plugin.parameters, automation.pluginChanges); not part of the file, while undo of the
 		// commands that change them puts them back.
 		std::map<ObjectId, std::vector<PluginParameter>> pluginParameters;
+		// The keys the plugin instruments name, by their channel's id (plugin.parameters): the sounds their pads play
+		// (reference manual p. 1234). Neither in the file nor part of undo; the revision counts their changes.
+		std::map<ObjectId, InstrumentNoteNames> instrumentNoteNames;
+		uint64_t noteNamesRevision = 0;
 		std::map<ObjectId, LinkGroup> linkGroups;
 		Arranger arranger;
 		// Arranger mode, its jump mode and the active chain (0: the first one): settings saved with the project, not
@@ -2414,7 +2483,7 @@ namespace gnubase::engine
 		// first and after their last point too, where their parameters have their static values. A setting saved with
 		// the project, not part of undo.
 		bool virginTerritory = false;
-		AutomationSettings automationSettings; // the automation panel's Settings page
+		AutomationSettings automationSettings; // the automation panel's Settings page, Suspend Read and Suspend Write
 		CcAutomationSettings ccAutomation;     // the CC Automation Setup dialog (MIDI > CC Automation Setup)
 		// A track preset's (track.savePreset keep): which of their MIDI channel and patch (program and bank) its MIDI
 		// tracks keep, "channel" or "patch", the other left at its default, which loading the preset leaves as the
@@ -2495,9 +2564,9 @@ namespace gnubase::engine
 	// such as the rule editors', stop there.
 	time::Ticks longestProjectTicks(const Project& project);
 
-	// Whether the signature track's Lock is on (reference manual p. 163): commands that would change the time signature
-	// events refuse to then (#729, #1956).
-	bool signatureTrackLocked(const Project& project);
+	// Whether the tempo or signature track's Lock is on (reference manual pp. 162-163): commands that would change the
+	// tempo track's events or the time signature events refuse to then (#729, #1956, #2859).
+	bool trackLocked(const Project& project, TrackType type);
 
 	// The longest project's end in a time base: g_maxPosition samples, or longestProjectTicks ticks. Commands keep
 	// event, part and note positions and lengths and media lengths within it, and so does loading a project, so that
@@ -2550,12 +2619,18 @@ namespace gnubase::engine
 	// on a channel that has it. A channel with audio has both, a VCA fader's channel only the fader.
 	void followLinkedMove(const Project& project, Channel& to, const std::string& key, double moved);
 
-	// Gives a part's notes and controllers new ids.
+	// Gives a part's notes and controllers new ids, hidden ones too.
 	void renumber(Project& project, MidiPart& part);
 
 	// Takes a part out of its shared copies before its contents change for its own sake: its events get new ids
 	// (renumber), so that it no longer shares them.
 	void detach(Project& project, MidiPart& part);
+
+	// Moves a note or a controller by ticks in its part, as when the part's start moves or it goes into another part:
+	// where it was before quantizing, and where quantizing put it, move along, so that resetting still puts it back
+	// (#2957).
+	void moveWithOrigin(Note& note, time::Ticks by);
+	void moveWithOrigin(Controller& controller, time::Ticks by);
 
 	// What is wrong with a bus of the project, or empty: its number of ports, a child bus's parent and channels.
 	std::string busProblem(const Project& project, const Bus& bus);
@@ -2603,6 +2678,12 @@ namespace gnubase::engine
 		return lane.track != 0 ? lane.track : lane.bus;
 	}
 
+	// Whether an id is an input or output bus's.
+	inline bool isBus(const Project& project, ObjectId id)
+	{
+		return std::any_of(project.busses.begin(), project.busses.end(), [id](const Bus& bus) { return bus.id == id; });
+	}
+
 	// The time base of a lane's points: its track's, and musical on a bus.
 	inline time::TimeBase automationTimeBase(const Project& project, const AutomationLane& lane)
 	{
@@ -2613,13 +2694,27 @@ namespace gnubase::engine
 	// Whether an object can take sends: a group/effect channel (including a folder's), or one of its child busses.
 	bool isSendDestination(const Project& project, ObjectId channel);
 
-	// Whether an object can be an output or direct routing destination: an output bus, a group or effect channel
-	// (including a folder's), or one of their child busses.
+	// Whether audio routed to an object reaches a plugin's side-chain input (#74, reference manual pp. 559, 996-997):
+	// an insert slot, or a channel that hosts a plugin instrument, whose slot has the channel's id. ponytail: the
+	// plugin's first side-chain input; the others take SideChainSource only, until a route names its input.
+	bool isSideChainDestination(const Project& project, ObjectId destination);
+
+	// Whether a channel's sends can go to an object: isSendDestination or isSideChainDestination.
+	bool isRouteDestination(const Project& project, ObjectId destination);
+
+	// The channel whose audio something routed to an object reaches: a slot's own channel, and any other object itself.
+	ObjectId routedObject(const Project& project, ObjectId destination);
+
+	// Whether an object can be an output or direct routing destination: an output bus, or what sends can go to
+	// (isRouteDestination).
 	bool isOutputDestination(const Project& project, ObjectId output);
 
 	// Direct routing's active slots after a change: the first slot is active when none is, and unless summing only the
 	// first active slot plays.
 	void normalizeDirectRouting(DirectRouting& routing);
+	// Switches a direct routing slot (0 to 7) on or off as channel.set does: without Summing Mode, on switches to it.
+	// False, changing nothing, for one to switch on that has no destination.
+	bool switchDirectRoute(Channel& channel, size_t slot, bool on);
 
 	// A later direct routing slot that has the same destination as an earlier slot of its channel (#108): both slot
 	// numbers (1 to 8) and the destination, none when every slot's destination is distinct or 0. Slot 1 is the output.
@@ -2630,6 +2725,10 @@ namespace gnubase::engine
 		ObjectId destination = 0;
 	};
 	std::optional<DirectRoutingRepeat> directRoutingRepeat(const Channel& channel);
+
+	// Clears the output, the direct routes and the sends' destinations of an audio channel that go to an object that is
+	// gone. Returns whether there were any.
+	bool dropDestinations(Channel& channel, const std::function<bool(ObjectId)>& gone);
 
 	// Whether audio from a source can be an audio track's input (reference manual pp. 472-473): an input bus, an
 	// output bus, or a group, effect or folder channel, so that the track records what it plays. Whether that audio
@@ -2643,19 +2742,21 @@ namespace gnubase::engine
 		return rack.slots[number % midi::g_effectSlots];
 	}
 
-	// Whether MIDI events a channel sends to another one would come back to it: whether channel is to, or is reached
-	// from it through the outputs of MIDI sends (midi::EffectSlot::output) and of the drum sounds of the map its
-	// track uses (DrumSound::output naming an instrument). ignored: edges (from, to) to leave out of the walk, as
-	// ones the render snapshot already left out.
+	// Whether MIDI events a channel sends to another one would come back to it, as events or as the audio they make:
+	// whether channel is to, or is reached from it through the edges routingLoops follows. Audio that reaches only an
+	// insert's side-chain input of the channel doesn't: its events leave it before the inserts. ignored: event edges
+	// (from, to) to leave out of the walk, as ones the render snapshot already left out.
 	bool midiEventLoops(const Project& project, ObjectId channel, ObjectId to,
 		const std::set<std::pair<ObjectId, ObjectId>>& ignored = {});
 
 	// Whether audio from a channel to another one, through an output, a send, a slot's split output, a side-chain
 	// source or an input, would come back to it: whether channel is to or is reached from it through outputs, the
-	// destinations of sends, on or off, the destinations of slots' split outputs, side-chain inputs, and the inputs of
-	// the audio tracks that record a channel or a bus. Routing never closes a loop, so the processing graph has no
-	// feedback. changed: a channel as a command would leave it, which counts in place of the one in the project, so
-	// that an input and an output the same command changes are checked together.
+	// destinations of sends, on or off, the destinations of slots' split outputs, side-chain inputs, the inputs of the
+	// audio tracks that record a channel or a bus, and the events a channel sends to an instrument: the outputs of its
+	// MIDI sends (midi::EffectSlot::output) and of the drum sounds of the map its track uses (DrumSound::output naming
+	// an instrument), and the layers of the layered instrument it is the source of. Routing never closes a loop, so the
+	// processing graph has no feedback. changed: a channel as a command would leave it, which counts in place of the
+	// one in the project, so that an input and an output the same command changes are checked together.
 	bool routingLoops(const Project& project, ObjectId channel, ObjectId to, const Channel* changed = nullptr);
 
 	// Whether a slot's split output is routed to a channel (#638): any slot's splitLeft or splitRight is it.
@@ -2687,13 +2788,15 @@ namespace gnubase::engine
 				a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
 				a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
 				a.midiInput, a.latencyCompensation, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.preFaderSlots,
-				a.notes, a.sections, a.sends, a.cueSends, a.directRouting, a.instrumentActive, a.instrumentSideChain) ==
+				a.notes, a.sections, a.sends, a.cueSends, a.directRouting, a.instrumentActive, a.instrumentSideChain,
+				a.instrumentOutput) ==
 			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
 				b.panRight, b.panBypass, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel, b.device,
 				b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
 				b.instrumentParameters, b.sample, b.settingsB, b.otherParameters, b.pads, b.monitor, b.recordEnable,
 				b.midiInput, b.latencyCompensation, b.mute, b.solo, b.soloDefeat, b.listen, b.slots, b.preFaderSlots,
-				b.notes, b.sections, b.sends, b.cueSends, b.directRouting, b.instrumentActive, b.instrumentSideChain);
+				b.notes, b.sections, b.sends, b.cueSends, b.directRouting, b.instrumentActive, b.instrumentSideChain,
+				b.instrumentOutput);
 	}
 
 	inline bool operator==(const Slot& a, const Slot& b)
@@ -2775,10 +2878,10 @@ namespace gnubase::engine
 
 	inline bool operator==(const ClipWarp& a, const ClipWarp& b)
 	{
-		return std::tie(a.musical, a.tempo, a.beatsPerBar, a.gridStart, a.beats, a.markers, a.preset, a.quantizeOrigin,
-				   a.created) ==
-			std::tie(b.musical, b.tempo, b.beatsPerBar, b.gridStart, b.beats, b.markers, b.preset, b.quantizeOrigin,
-				b.created);
+		return std::tie(a.musical, a.tempo, a.beatsPerBar, a.gridStart, a.beats, a.markers, a.stretch, a.preset,
+				   a.quantizeOrigin, a.created) ==
+			std::tie(b.musical, b.tempo, b.beatsPerBar, b.gridStart, b.beats, b.markers, b.stretch, b.preset,
+				b.quantizeOrigin, b.created);
 	}
 
 	inline bool operator==(const OfflineProcess& a, const OfflineProcess& b)
@@ -2790,9 +2893,9 @@ namespace gnubase::engine
 	inline bool operator==(const Clip& a, const Clip& b)
 	{
 		return std::tie(a.id, a.name, a.media, a.fadeIn, a.fadeOut, a.folder, a.snapPoint, a.regions, a.hitpoints,
-				   a.hitpointFilter, a.warp, a.sourceMedia, a.processes) ==
+				   a.hitpointFilter, a.warp, a.sourceMedia, a.processes, a.trash) ==
 			std::tie(b.id, b.name, b.media, b.fadeIn, b.fadeOut, b.folder, b.snapPoint, b.regions, b.hitpoints,
-				b.hitpointFilter, b.warp, b.sourceMedia, b.processes);
+				b.hitpointFilter, b.warp, b.sourceMedia, b.processes, b.trash);
 	}
 
 	inline bool operator==(const PoolFolder& a, const PoolFolder& b)
@@ -2879,6 +2982,22 @@ namespace gnubase::engine
 				   a.transpose, a.velocity, a.rootKey, a.independent, a.pattern, a.patternOffset, a.fromHitpoints) ==
 			std::tie(b.id, b.track, b.name, b.position, b.length, b.mute, b.lock, b.shared, b.color, b.lane,
 				b.transpose, b.velocity, b.rootKey, b.independent, b.pattern, b.patternOffset, b.fromHitpoints);
+	}
+
+	// Whether two MIDI parts hold the same notes and controllers, hidden ones too, as shared copies do.
+	inline bool sameContents(const MidiPart& a, const MidiPart& b)
+	{
+		return a.notes == b.notes && a.controllers == b.controllers && a.hiddenNotes == b.hiddenNotes &&
+			a.hiddenControllers == b.hiddenControllers;
+	}
+
+	// Gives a MIDI part the notes and controllers of another one, hidden ones too, with their ids.
+	inline void copyContents(const MidiPart& from, MidiPart& to)
+	{
+		to.notes = from.notes;
+		to.controllers = from.controllers;
+		to.hiddenNotes = from.hiddenNotes;
+		to.hiddenControllers = from.hiddenControllers;
 	}
 
 	inline bool operator==(const ProjectColor& a, const ProjectColor& b)
