@@ -3144,6 +3144,8 @@ namespace gnubase::app
 		if (m_trackList)
 		{
 			m_trackList->onArrangerEditor([this] { m_shell.post([this] { openArranger(); }); });
+			m_trackList->onEditInstrument(
+				[this](uint64_t channel) { m_shell.post([this, channel] { openInstrumentPanel(channel); }); });
 			m_trackList->onClickPatternOption(
 				[this](const std::string& option)
 				{
@@ -4532,6 +4534,8 @@ namespace gnubase::app
 											{"below", std::to_string(below)}});
 							});
 			});
+		inspector->setEditInstrument(
+			[this](uint64_t channel) { m_shell.post([this, channel] { openInstrumentPanel(channel); }); });
 		inspector->setInputAssignmentFile([this](uint64_t track, bool save) { chooseInputAssignment(track, save); });
 		// Show Automated QC Assignments (reference manual pp. 1012-1013) opens automation tracks in the project window.
 		inspector->setShowAutomation(
