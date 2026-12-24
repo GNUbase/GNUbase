@@ -2254,7 +2254,7 @@ namespace gnubase::app
 		// configurations of its menu, in the toolbar's own window's document.
 		if (!floating->quantize)
 			if (Rml::Element* quantize = document->GetElementById("toolbar-quantize"))
-				floating->quantize = std::make_unique<ui::QuantizePanel>(m_binding, *quantize,
+				floating->quantize = std::make_unique<ui::QuantizePanel>(m_binding, m_strings, *quantize,
 					ui::QuantizePanel::Layout::Toolbar, [this](const std::string& command)
 					{ m_keys.run(command, engine::Json::object(), m_main, nullptr); });
 		if (!floating->colorMenu)
@@ -3036,7 +3036,7 @@ namespace gnubase::app
 					floating->quantize->showHitpointTracks(hitpointTracks());
 			});
 		if (Rml::Element* quantize = document.GetElementById("toolbar-quantize"))
-			m_toolbarQuantize = std::make_unique<ui::QuantizePanel>(m_binding, *quantize,
+			m_toolbarQuantize = std::make_unique<ui::QuantizePanel>(m_binding, m_strings, *quantize,
 				ui::QuantizePanel::Layout::Toolbar,
 				[this](const std::string& command) { m_keys.run(command, engine::Json::object(), m_main, nullptr); });
 		m_statusLine = std::make_unique<ui::StatusLine>(m_binding, m_strings, document);
@@ -4035,7 +4035,7 @@ namespace gnubase::app
 		// The quantize functions of the sample editor's toolbar (p. 367), on the event it edits (quantizeTarget).
 		if (Rml::Element* quantize = document->GetElementById("toolbar-quantize"))
 			m_sampleEditor.quantize =
-				std::make_unique<ui::QuantizePanel>(m_binding, *quantize, ui::QuantizePanel::Layout::Toolbar,
+				std::make_unique<ui::QuantizePanel>(m_binding, m_strings, *quantize, ui::QuantizePanel::Layout::Toolbar,
 					[this](const std::string& command)
 					{
 						if (ui::Window* window = m_shell.find(m_sampleEditor.window))

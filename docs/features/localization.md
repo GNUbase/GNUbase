@@ -179,8 +179,7 @@ migrated. The rest of the UI follows in later slices of #52.
   keeping workspace names as user data in a span of their own. The Audio Device Lost and Audio Device Silent messages
   come from the table with the device name as a `data-i18n-user` argument (`ui::localizedRml`). The zoom presets, ruler
   format and nudge settings menus take their fixed items from it too (`zoomPresets.*`, `timeFormat.*` and `nudge.*`);
-  the project window's document title is `project.window`. The quantize section's C++ text, the automation panel's own
-  tabs and Settings page, the Track Versions pop-up menu at a track's name and most panel and strip titles (their tabs,
+  the project window's document title is `project.window`. The automation panel's own tabs and Settings page, the Track Versions pop-up menu at a track's name and most panel and strip titles (their tabs,
   their items in the zones' tab menus and their windows) still use English and migrate in later slices.
 - **Preferences, key commands and channel settings.** The preferences dialog takes its title, page names, labels,
 choices, units, tool modifiers and their question, MIDI filter, meter appearance labels, preset controls, messages and
@@ -334,6 +333,11 @@ mode, and checks the channel settings window's title.
   dialogs take their titles from it too. User location paths in the list stay user data, marked `data-i18n-user` on
   their rows, so the fixed Recent Projects and Project Templates rows remain audited. `tests/projectfiles_tests.cpp`
   audits the dialog in pseudo mode with a recent project, a template and a user location, and opens both folder dialogs.
+- **Quantize panel.** `ui::QuantizePanel` takes the text of the toolbar's Quantize section and of the quantize panel
+  from the table (`quantize.*`): labels, tooltips, buttons, units, and the grid type, tuplet, Pre-Q and Max. Move menus.
+  Its markup has the ids in `data-i18n` attributes, which `ui::localize` reads. The presets' names, the engine's own
+  included, and the hitpoint tracks' names are marked `data-i18n-user`. `tests/quantize_ui_tests.cpp` audits the panel
+  and its menus, and `tests/localizeddialogs_ui_tests.cpp` the toolbar's section, in pseudo mode.
 - **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments,
   Unicode and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count,
   pseudo-localized plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and
@@ -368,7 +372,7 @@ mode, and checks the channel settings window's title.
   reference difference. The start screen test opens it with a template, a recent project, a user location and the
   Project Location fields, and opens each list's context menu; the transport test opens the panel, the time format and
   Tap Tempo menus, the setup pane and the time display window; the project window test audits the menu bar, the migrated
-  toolbar sections (all but Quantize), the status line, the transport bar and the Workspaces, Window, window layout and
+  toolbar sections, the status line, the transport bar and the Workspaces, Window, window layout and
   toolbar setup menus, and the File, Edit, Media, Project, Audio and MIDI menu tests open each menu and all 24 of its
   submenus in turn through the id of the item that holds each submenu, checking the count, with a user macro, the
   example scripts and two track versions so that user data sits beside fixed items, skipping `.menu-keys` spans because
