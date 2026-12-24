@@ -334,13 +334,13 @@ A slot's `state` and a channel's `instrumentState` are what the plugin was made 
 when GNUbase loads a preset, a bank or an FX chain. What a hosted plugin changes by itself, such as a patch chosen in its
 own editor, is in the plugin only. So these ask the plugin first: everything that writes the project or its tracks to a
 file (`ProjectModel::asSaved`: saves, new versions, auto saves, templates, backups, track presets, exported tracks,
-flattened arranger chains), `track.duplicate`, offline renders (`mixdown.export`, freezing, render in place), and plugin
+flattened arranger chains), `track.duplicate`, the slots that render in place copies onto its new track, offline renders (`mixdown.export`, freezing, render in place), and plugin
 and FX chain presets and copied plugin settings (see above).
 
 - `SlotInstances::saveStates` saves the state of the hosted plugins as one job on the plugin job thread, with the
   project context. The audio thread takes no part in it. A VST3 plugin whose component has no state, such as a simple
   meter, saves its parameters' values in its place (`presetfile.h`), so it isn't outdated and loses nothing.
-- Files, `track.duplicate` and offline renders, whose plugins are new instances, use what it returns. A render waits for
+- Files, copied tracks and slots, and offline renders, whose plugins are new instances, use what it returns. A render waits for
   it in its job, the commands on the command thread, for 10 seconds at most (`Deadlines::states`), which includes what
   the plugin job thread does first, such as loading another plugin.
 - They put it into their copy of the slot (`LiveState::store`), never into the project itself: the plugin isn't made
