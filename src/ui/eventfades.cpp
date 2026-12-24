@@ -70,10 +70,9 @@ namespace gnubase::ui
 		// Group Editing overrides the groups on the tracks of an edit group (reference manual p. 275).
 		const std::map<uint64_t, uint64_t> editing = editGroups();
 		std::set<uint64_t> groups;
-		for (const Shown& shown : m_events)
-			if (const auto group = m_eventGroups.find(shown.id); group != m_eventGroups.end() &&
-				std::binary_search(m_selection.begin(), m_selection.end(), shown.id) &&
-				editing.count(m_laneTracks[shown.lane]) == 0)
+		for (const Shown* shown : selectedEvents())
+			if (const auto group = m_eventGroups.find(shown->id);
+				group != m_eventGroups.end() && editing.count(shown->track) == 0)
 				groups.insert(group->second);
 		if (groups.empty())
 			return events;
@@ -88,10 +87,9 @@ namespace gnubase::ui
 	std::vector<uint64_t> EventDisplay::selectedMidi() const
 	{
 		std::vector<uint64_t> parts;
-		for (const Shown& shown : m_events)
-			if ((m_laneTypes[shown.lane] == "midi" || m_laneTypes[shown.lane] == "instrument") &&
-				std::binary_search(m_selection.begin(), m_selection.end(), shown.id))
-				parts.push_back(shown.id);
+		for (const Shown* shown : selectedEvents())
+			if (shown->midi)
+				parts.push_back(shown->id);
 		return parts;
 	}
 

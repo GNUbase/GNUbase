@@ -23,6 +23,7 @@
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -1142,6 +1143,16 @@ TEST_CASE("MIDI > Functions > Calculate Tempo from MIDI Events calculates the te
 	for (int i = 0; i < 8; ++i)
 		taps.push_back(1.8 + (i * 0.6));
 	selectedNotes(app, display, taps, 8.0);
+	if (GENERATE(false, true))
+	{
+		// The part stays selected on a track that a folded folder hides (#2910).
+		const std::vector<uint64_t> selection = display.selection();
+		app.call("track.add", {{"type", "folder"}, {"tracks", {app.call("project.get").at("tracks").at(0).at("id")}}});
+		REQUIRE(app.waitUntil([&display] { return display.laneTracks().size() == 2; }));
+		app.keys().run("track.foldAll", Json::object(), app.main(), nullptr);
+		REQUIRE(app.waitUntil([&display] { return display.laneTracks().size() == 1; }));
+		REQUIRE(display.selection() == selection);
+	}
 
 	app.keys().run("midi.calculateTempo", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&app] { return elements(app, "#calculate-tempo-dialog") == 1; }));

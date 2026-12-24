@@ -38,6 +38,23 @@ own, and works the same on takes and overlapping events put on lanes by hand (`e
   MIDI part on the track at the range's start and end (project samples), as `range.split` does, then brings what
   lies on the lane between them to the front, as `event.toFront` does; one undo step "Comp". A lane with nothing in
   the range is refused, so nothing is split.
+- **Cleaning up** (p. 227, #2894). `track.cleanUpLanes` removes what other takes hide on the lanes of `tracks` and
+  closes their empty lanes, one undo step "Clean Up Lanes" (`src/engine/document/lanes.cpp`). On an audio track that is
+  what the playlist doesn't play: events hidden whole go, others are cut to what plays of them, crossfade tails
+  included, and an audio part goes when all of its events are hidden. The events in a part count within its edges only:
+  what lies past them hides nothing, and a part with nothing within them stays. A muted event, which plays nothing, is
+  hidden where those in front of it cover it, or with `editing.treatMutedAudioLikeDeleted` on, where any event that
+  plays does. The track plays the same, bit for bit: the cuts are tried on a copy of the project whose playlist is
+  compared with the one before, and one that would change it stays out, such as one that cuts into a fade or, with auto
+  fades on, makes a new event end that would get one. Events that play through the time stretcher are only removed, not
+  cut, as the stretcher starts anew at a cut. On instrument and MIDI tracks unmuted parts play together, so only muted
+  parts go, where unmuted ones on other lanes cover them. Locked events and parts stay. Then the lanes with something on
+  them close up, in their order; locked events move up with their lane.
+- **Tracks from lanes** (p. 227, #2894). `track.fromLanes` makes a track of each lane with something on it: a copy of
+  the track (`track.duplicate`: channel, inserts, settings, automation and versions) right below it, in the lanes'
+  order, named "Bass Lane 1" for the track Bass. The lane's events and parts move onto it with their ids, pattern
+  events onto the copy's patterns. The track itself stays, empty. Crossfades between events on two lanes end. Tracks
+  with one lane or none stay as they are.
 - **Muted takes.** Whether a muted audio event hides what lies behind it is the user setting
   `editing.treatMutedAudioLikeDeleted` (reference manual p. 1597; p. 228 advises turning it off when assembling
   stacked takes). On, the default, a muted event is treated as deleted: it plays nothing and covers nothing, so the
@@ -66,6 +83,12 @@ piece is behind the piece after it, which is moved to overlap it), the piece in 
 overlap, its zero crossings are the ones snapped to, and it stays in front in copies and when the pieces come to the
 front, named in both orders; each order undoes its bringing to the front, so that both meet the pieces at one place.
 
+`tests/comping_tests.cpp` also cleans up lanes: comped takes, a take that shows on both sides of a shorter one, a locked
+one, audio parts, also with events past their edges, and muted MIDI takes, with undo; and random takes with fades, auto
+fades and crossfades, muted ones and a clip at another sample rate, whose render before and after must be the same bits.
+It makes tracks of lanes with audio parts, crossfades and pattern events, and refuses a frozen track.
+`tests/tracklist_tests.cpp` runs both from the track list's context menu.
+
 ## Event display and track list
 
 - **Show Lanes.** `EventDisplay::showLanes` (the track list's context menu: Show Lanes, the UI command
@@ -78,6 +101,9 @@ front, named in both orders; each order undoes its bringing to the front, so tha
   dropped on a lane goes on that lane (`lane` of `midiPart.add`, `audioPart.add`, `audioEvent.add` and
   `audioFile.import`). Which tracks show their lanes is view state, like folding. The track list's row reaches over
   its lanes, with its automation rows below them.
+- **Clean Up Lanes and Create Tracks from Lanes**, below Show Lanes in the track list's context menu
+  (`track.cleanUpLanesSelected`, `track.createFromLanesSelected`), run the engine's commands for the selected tracks;
+  what the engine refuses shows in the notification of refused edits.
 - **The comp result.** A track's own lane shows its audio events where none in front of them covers them, with
   their waveforms there, so it shows what plays; clicks there find the event in front. A muted event plays nothing
   and, with `editing.treatMutedAudioLikeDeleted` on (the default), covers no event that plays, as in `makePlaylist`:
@@ -98,9 +124,10 @@ overlap finds the one in front in both. `tests/fileimport_tests.cpp` drops a fil
 
 ## Not yet
 
-The reference's Show Lanes button among the track controls, and the lanes' own headers with their solo buttons
-(p. 227); reordering and sizing lanes; clicking a take twice to toggle; the comp tool on the main track (moving,
-resizing all takes with the same edges, adjusting and gluing splits, auditioning with Ctrl, p. 228) and merging
-adjacent takes of matching material in a comp; To Front and Set to Region in the event context menu and the stacked
-event's handle (p. 226), which needs regions in the pool; Clean Up Lanes, Delete Overlaps, Bounce Selection and
-Create Tracks from Lanes (p. 227); the comp tool in the audio part editor.
+The reference's Show Lanes button among the track controls, and the lanes' own headers with their solo buttons (p. 227);
+reordering and sizing lanes; clicking a take twice to toggle; the comp tool on the main track (moving, resizing all
+takes with the same edges, adjusting and gluing splits, auditioning with Ctrl, p. 228) and merging adjacent takes of
+matching material in a comp; To Front and Set to Region in the event context menu and the stacked event's handle (p.
+226), which needs regions in the pool; Bounce Selection (p. 227, #2871), and Delete Overlaps as there, which puts all
+takes on one lane and removes those in the background (`event.deleteOverlaps` trims the events that overlap on one
+lane); the comp tool in the audio part editor.
