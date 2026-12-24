@@ -2643,6 +2643,8 @@ namespace gnubase::engine
 	// (#2957).
 	void moveWithOrigin(Note& note, time::Ticks by);
 	void moveWithOrigin(Controller& controller, time::Ticks by);
+	// Points a controller that quantizing moved with a note at the note's new id, if newIds has one, by the old.
+	void followNote(Controller& controller, const std::map<ObjectId, ObjectId>& newIds);
 
 	// What is wrong with a bus of the project, or empty: its number of ports, a child bus's parent and channels.
 	std::string busProblem(const Project& project, const Bus& bus);
