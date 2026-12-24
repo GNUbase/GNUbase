@@ -343,7 +343,8 @@ no editor is displayed in the lower zone.
   `ui.effectFavorites`) or unmarks it, which the selector lists under Favorites above all the others. Only offered
   effects show: the built-in ones `processor.list` marks `offered` and the third-party ones `plugins.get` lists as
   effects that are not hidden and are in the active effect collection ([plugin-manager.md](plugin-manager.md));
-  `plugins.changed` takes them out of the open selector and brings them back. A click on an effect goes to the slot the
+  `plugins.changed` takes them out of the open selector and brings them back, and the search keeps its focus and text
+  meanwhile. A click on an effect goes to the slot the
   selector opened for: an empty row past the last plugin takes it at the end of the packed slot list (`plugin.insert`
   without an index, which the engine refuses past the last slot), and a loaded slot's effect is replaced as one undo
   step (`plugin.remove` and `plugin.insert` in one `history.transaction`); the selector of a loaded slot offers No

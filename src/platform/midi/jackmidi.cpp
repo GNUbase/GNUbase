@@ -55,6 +55,7 @@ namespace gnubase::midi
 			std::unique_ptr<rt::MpmcQueue<Scheduled>> queue; // an output's
 			Scheduled pending;                               // an output's next message, not due yet
 			bool hasPending = false;
+			std::atomic<int> unsent{0}; // an output's messages in queue and pending
 		};
 
 		// GNUbase's client "gnubase-midi" (or "gnubase-midi-01" and so on, if the name is taken) and its ports. It is
@@ -138,6 +139,7 @@ namespace gnubase::midi
 				{
 					slot.queue = std::make_unique<rt::MpmcQueue<Scheduled>>(g_queueCapacity);
 					slot.hasPending = false;
+					slot.unsent = 0;
 				}
 				const auto index = static_cast<size_t>(vacant - slots.begin());
 				std::atomic<size_t>& used = input ? m_inputsUsed : m_outputsUsed;
@@ -162,7 +164,26 @@ namespace gnubase::midi
 			}
 
 			// Not on the process thread. Dropped if the output holds too many messages that aren't due yet.
-			void send(size_t index, const Scheduled& scheduled) { m_outputs[index].queue->tryPush(scheduled); }
+			void send(size_t index, const Scheduled& scheduled)
+			{
+				Slot& slot = m_outputs[index];
+				++slot.unsent; // first, as the process thread may take the message at once
+				if (!slot.queue->tryPush(scheduled))
+					--slot.unsent;
+			}
+
+			// Waits until the process thread has written the output's messages and the server has passed them on: an
+			// asynchronous server hands a cycle's output to its hardware in the next one.
+			void flush(size_t index, HostTime until) const
+			{
+				const auto wait = [this, until](const auto& done)
+				{
+					while (!done() && !m_shutdown && hostTime() < until)
+						std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				};
+				wait([&slot = m_outputs[index]] { return slot.unsent == 0; });
+				wait([this, written = m_cycles.load()] { return m_cycles - written >= 2; });
+			}
 
 		private:
 			void close(Slot& slot)
@@ -190,6 +211,7 @@ namespace gnubase::midi
 			void process(uint32_t frames) noexcept
 			{
 				const rt::ScopedRealtimeContext realtime;
+				++m_cycles;
 				const JackLibrary::Cycle cycle = m_jack.cycle(m_client);
 				const HostTime start = cycle.start;
 				const double rate = m_jack.getSampleRate(m_client);
@@ -253,6 +275,7 @@ namespace gnubase::midi
 					last = std::max(last, offset > 0.0 ? static_cast<uint32_t>(offset) : 0U);
 					m_jack.midiEventWrite(buffer, last, slot.pending.message.bytes.data(), slot.pending.message.size);
 					slot.hasPending = false;
+					--slot.unsent;
 				}
 			}
 
@@ -281,6 +304,7 @@ namespace gnubase::midi
 			std::atomic<size_t> m_inputsUsed{0}; // slots the process thread looks at
 			std::atomic<size_t> m_outputsUsed{0};
 			HostTime m_lastStart = 0; // process thread
+			std::atomic<uint32_t> m_cycles{0};
 			std::atomic<bool> m_changed{false};
 			std::atomic<bool> m_shutdown{false};
 		};
@@ -317,6 +341,8 @@ namespace gnubase::midi
 				if (messageSize(message.bytes[0]) != 0)
 					m_session->send(m_slot, {message, time});
 			}
+
+			void flush(HostTime until) override { m_session->flush(m_slot, until); }
 
 		private:
 			std::shared_ptr<Session> m_session;

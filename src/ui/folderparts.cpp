@@ -98,7 +98,9 @@ namespace gnubase::ui
 		m_pressedPart = part->events;
 		m_dragEvent = 0;
 		const int edge = cornerEdgeAt(asEvent(*part), x, y);
-		m_resizeFrom = edge < 0 ? part->start : part->end;
+		// Slip Event Content (p. 273), as on an event.
+		const bool slips = edge == 0 && modifiers("select.slipContent");
+		m_resizeFrom = edge < 0 || slips ? part->start : part->end;
 		const bool toolModifier = pressModifier(edge != 0);
 		const bool selected = pressedSelected();
 		m_drag = Drag::Events;
@@ -117,6 +119,8 @@ namespace gnubase::ui
 		m_clickToggles = add && !modifiers("select.setCursorPosition") && !modifiers("select.splitEvent");
 		if (edge != 0)
 			m_drag = edge < 0 ? Drag::ResizeStart : Drag::ResizeEnd;
+		else if (slips)
+			m_drag = Drag::Slip;
 		if (!selected && !m_clickToggles)
 			select(pressedEvents());
 		else if (selected && !add)

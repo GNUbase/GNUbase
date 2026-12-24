@@ -215,11 +215,22 @@ namespace gnubase::midi
 				MIDIEventListAdd(
 					&list, sizeof(list), MIDIEventListInit(&list, kMIDIProtocol_1_0), toMach(time), 1, &word);
 				MIDISendEventList(m_port, m_destination, &list);
+				m_last = std::max(m_last, time);
+			}
+
+			// CoreMIDI doesn't tell when it has sent a message: the last one is out a moment after it was due.
+			void flush(HostTime until) override
+			{
+				constexpr HostTime moment = 10000000;
+				const HostTime wait = std::min(until, m_last + moment) - hostTime();
+				if (wait > 0)
+					std::this_thread::sleep_for(std::chrono::nanoseconds(wait));
 			}
 
 		private:
 			MIDIPortRef m_port = 0;
 			MIDIEndpointRef m_destination = 0;
+			HostTime m_last = 0; // when the last message is due
 		};
 
 		class CoreMidiBackend;

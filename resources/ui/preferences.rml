@@ -296,6 +296,8 @@
 				gnubase.ui.translate{id="preferences.actionSelectFullVertical"}},
 			["select.setCursorPosition"] = {gnubase.ui.translate{id="preferences.toolSelect"},
 				gnubase.ui.translate{id="preferences.actionSetCursorPosition"}},
+			["select.slipContent"] = {gnubase.ui.translate{id="preferences.toolSelect"},
+				gnubase.ui.translate{id="preferences.actionSlipEventContent"}},
 			["select.splitEvent"] = {gnubase.ui.translate{id="preferences.toolSelect"},
 				gnubase.ui.translate{id="preferences.actionSplitEvent"}},
 			["sizeObjects.disableSnapping"] = {gnubase.ui.translate{id="preferences.toolSizeObjects"},

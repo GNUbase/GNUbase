@@ -626,6 +626,7 @@ TEST_CASE("the preferences dialog's preferences take effect", "[ui]")
 	page(app, "editing-tool-modifiers");
 	CHECK(element(app, "#pref-tool-dragDrop-copy").at("value") == "alt");
 	CHECK(element(app, "#pref-tool-dragDrop-constraintDirection").at("value") == "ctrl");
+	CHECK(element(app, "#pref-tool-select-slipContent").at("value") == "ctrl+alt");
 	choose(app, "#pref-tool-dragDrop-copy", -1); // ctrl, which Constraint Direction has
 	confirm(app, "#confirm-ok");
 	click(app, "#preferences-ok");

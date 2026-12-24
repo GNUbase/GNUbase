@@ -203,6 +203,13 @@ namespace gnubase::midi
 				m_wake.notify_one();
 			}
 
+			void flush(HostTime until) override
+			{
+				std::unique_lock lock(m_mutex);
+				m_sent.wait_for(
+					lock, std::chrono::nanoseconds(until - hostTime()), [this] { return m_scheduled.empty(); });
+			}
+
 		private:
 			// With m_mutex held.
 			void sendNow(const audio::MidiMessage& message)
@@ -231,12 +238,15 @@ namespace gnubase::midi
 					}
 					sendNow(next->second);
 					m_scheduled.erase(next);
+					if (m_scheduled.empty())
+						m_sent.notify_all();
 				}
 			}
 
 			HMIDIOUT m_handle = nullptr;
 			std::mutex m_mutex; // guards everything below and the handle's use
 			std::condition_variable m_wake;
+			std::condition_variable m_sent; // nothing is scheduled any more
 			std::multimap<HostTime, audio::MidiMessage> m_scheduled;
 			bool m_stopping = false;
 			std::thread m_thread;
