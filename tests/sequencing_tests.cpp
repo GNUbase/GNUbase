@@ -1913,7 +1913,9 @@ TEST_CASE("a MIDI track heard again doesn't release the pedal that others hold o
 		return; // its times are the project's
 	SendSong sends(blockSize);
 	Song& song = sends.song;
-	const auto [part, other] = song.addMidiTrack();
+	const auto added = song.addMidiTrack();
+	const int part = added.first;
+	const ObjectId other = added.second;
 	sends.send(other); // so that the target is heard while the other track is soloed
 	song.addControllers(1, SendSong::pedal(100, 1300));
 	if (own)
