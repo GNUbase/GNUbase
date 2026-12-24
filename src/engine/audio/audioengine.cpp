@@ -1529,8 +1529,8 @@ namespace gnubase::engine
 		// the device announces, so the device the slots were announced with last is the one the command saw.
 		const std::string reported = m_slotsHadDevice ? "loading" : "noDevice";
 		std::map<ObjectId, std::string> statuses;
-		for (const RenderChannel& channel : m_snapshots.latest().channels)
-			for (const RenderSlot& slot : channel.slots)
+		forEachSlot(m_snapshots.latest(),
+			[&](ObjectId /*owner*/, const RenderSlot& slot)
 			{
 				std::string status = slotStatus(slot.id);
 				const auto announced = m_slotStatuses.find(slot.id);
@@ -1541,7 +1541,7 @@ namespace gnubase::engine
 						announce({{"slot", std::move(described)}});
 				}
 				statuses[slot.id] = std::move(status);
-			}
+			});
 		m_slotStatuses = std::move(statuses);
 		m_slotsHadDevice = m_device != nullptr;
 	}
@@ -1745,12 +1745,15 @@ namespace gnubase::engine
 					externalSetup(slot.plugin)});
 			}
 		}
+		for (const RenderBus& bus : snapshot.busses)
+			for (const RenderSlot& slot : bus.slots)
+				wanted.push_back(
+					{&slot, static_cast<uint32_t>(channelCount(bus.format)), false, externalSetup(slot.plugin)});
 		const audio::DeviceFormat& format = m_device->format();
 		m_slots->update(wanted, format.sampleRate, format.blockSize);
 		// Latency constraining (the user settings audio.constrainLatency and audio.constrainLatencyThreshold,
 		// reference manual p. 994, #119) applies to the slots of channels on a live path: instrument channels,
 		// record-enabled audio tracks, group and output channels. Plugins on effect channels are disregarded.
-		// (Output channels have no slots yet.)
 		std::map<ObjectId, bool> livePath; // per slot: its channel is one
 		for (const RenderChannel& channel : snapshot.channels)
 		{
@@ -1759,6 +1762,9 @@ namespace gnubase::engine
 			for (const RenderSlot& slot : channel.slots)
 				livePath[slot.id] = live;
 		}
+		for (const RenderBus& bus : snapshot.busses)
+			for (const RenderSlot& slot : bus.slots)
+				livePath[slot.id] = true;
 		for (graph::NodeDesc& node : desc.nodes)
 			if (node.kind == graph::NodeKind::PluginSlot)
 			{
@@ -2331,13 +2337,37 @@ namespace gnubase::engine
 		const RenderSnapshot& snapshot, const graph::GraphDesc& desc, const graph::CompiledGraph& graph) const
 	{
 		std::map<ObjectId, int> slotNodes;
+		struct BusNode
+		{
+			int node = -1;
+			BusStrip* strip = nullptr;
+		};
+		std::map<ObjectId, BusNode> busSources;
+		std::map<ObjectId, BusNode> busFaders; // the nodes that run the busses' faders
 		for (size_t n = 0; n < desc.nodes.size(); ++n)
 		{
 			const graph::NodeDesc& node = desc.nodes[n];
 			if (node.kind == graph::NodeKind::PluginSlot)
 				slotNodes[node.object] = static_cast<int>(n);
-			else if (auto* bus = dynamic_cast<BusStrip*>(node.processor.get()))
-				bus->delayAutomation(graph.inputLatency(static_cast<int>(n)));
+			else if (auto* strip = dynamic_cast<BusStrip*>(node.processor.get()))
+				(node.kind == graph::NodeKind::BusSource ? busSources : busFaders)[node.object] = {
+					static_cast<int>(n), strip};
+		}
+		// A bus plays what arrives. Its first node plays the automation of all of them, if it has slots.
+		for (const RenderBus& bus : snapshot.busses)
+		{
+			const auto fader = busFaders.find(bus.id);
+			if (fader == busFaders.end())
+				continue;
+			const auto source = busSources.find(bus.id);
+			const BusNode& first = source != busSources.end() ? source->second : fader->second;
+			AutomationDelays delays;
+			delays.pre = graph.inputLatency(first.node);
+			delays.strip = graph.inputLatency(fader->second.node);
+			for (size_t slot = 0; slot < bus.slots.size() && slot < delays.slots.size(); ++slot)
+				if (const auto node = slotNodes.find(bus.slots[slot].id); node != slotNodes.end())
+					delays.slots.at(slot) = graph.inputLatency(node->second);
+			first.strip->delayAutomation(delays);
 		}
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
 		{
@@ -2377,6 +2407,11 @@ namespace gnubase::engine
 		{
 			const auto kept = m_channelStates.find(channel.id);
 			states[channel.id] = kept != m_channelStates.end() ? kept->second : std::make_shared<ChannelState>();
+		}
+		for (const RenderBus& bus : snapshot.busses)
+		{
+			const auto kept = m_channelStates.find(bus.id);
+			states[bus.id] = kept != m_channelStates.end() ? kept->second : std::make_shared<ChannelState>();
 		}
 		size_t sendNode = 0;
 		for (size_t i = 0; i < snapshot.channels.size(); ++i)
@@ -2587,38 +2622,41 @@ namespace gnubase::engine
 			// channel, whichever channel the slot is on. Its gain glides from the last graph's when it is the same
 			// source, and in from silence otherwise. The slot's channel keeps the gain, by the slot's index there and
 			// the source's index in it.
+			const auto addSideChain = [&](ObjectId owner, const RenderSlot& slot, size_t slotIndex)
+			{
+				const std::shared_ptr<ChannelState>& destinationState = states.at(owner);
+				for (size_t sourceIndex = 0; sourceIndex < slot.sideChain.size() && sourceIndex < g_maxSideChainSources;
+					++sourceIndex)
+				{
+					const RenderSideChainSource& sideChain = slot.sideChain[sourceIndex];
+					if (sideChain.channel != static_cast<int>(i))
+						continue;
+					if (sideChain.preFader && !tap)
+					{
+						tap = std::make_shared<PreFaderTap>(channelCount(channel.format));
+						fader->tapPreFader(tap, m_mutePreSends);
+					}
+					while (desc.nodes[sendNode].kind != graph::NodeKind::Send)
+						++sendNode;
+					const size_t index = (slotIndex * g_maxSideChainSources) + sourceIndex;
+					ChannelState::SendGain& gainState = destinationState->sideChainSends[index];
+					const bool fromSilence =
+						gainState.destination != channel.id && state->played.load(std::memory_order_relaxed);
+					gainState.destination = channel.id;
+					desc.nodes[sendNode++].processor = std::make_shared<SideChainStrip>(
+						destinationState, index, sideChain.gain, sideChain.preFader ? tap : nullptr, fromSilence);
+				}
+			};
 			for (const RenderChannel& destination : snapshot.channels)
 			{
-				const std::shared_ptr<ChannelState>& destinationState = states.at(destination.id);
-				const auto addSideChain = [&](const RenderSlot& slot, size_t slotIndex)
-				{
-					for (size_t sourceIndex = 0;
-						sourceIndex < slot.sideChain.size() && sourceIndex < g_maxSideChainSources; ++sourceIndex)
-					{
-						const RenderSideChainSource& sideChain = slot.sideChain[sourceIndex];
-						if (sideChain.channel != static_cast<int>(i))
-							continue;
-						if (sideChain.preFader && !tap)
-						{
-							tap = std::make_shared<PreFaderTap>(channelCount(channel.format));
-							fader->tapPreFader(tap, m_mutePreSends);
-						}
-						while (desc.nodes[sendNode].kind != graph::NodeKind::Send)
-							++sendNode;
-						const size_t index = (slotIndex * g_maxSideChainSources) + sourceIndex;
-						ChannelState::SendGain& gainState = destinationState->sideChainSends[index];
-						const bool fromSilence =
-							gainState.destination != channel.id && state->played.load(std::memory_order_relaxed);
-						gainState.destination = channel.id;
-						desc.nodes[sendNode++].processor = std::make_shared<SideChainStrip>(
-							destinationState, index, sideChain.gain, sideChain.preFader ? tap : nullptr, fromSilence);
-					}
-				};
 				for (size_t slotIndex = 0; slotIndex < destination.slots.size(); ++slotIndex)
-					addSideChain(destination.slots[slotIndex], slotIndex);
+					addSideChain(destination.id, destination.slots[slotIndex], slotIndex);
 				if (destination.instrumentSlot)
-					addSideChain(*destination.instrumentSlot, g_maxSlots);
+					addSideChain(destination.id, *destination.instrumentSlot, g_maxSlots);
 			}
+			for (const RenderBus& destination : snapshot.busses)
+				for (size_t slotIndex = 0; slotIndex < destination.slots.size(); ++slotIndex)
+					addSideChain(destination.id, destination.slots[slotIndex], slotIndex);
 			for (size_t number = 0; number < g_maxSends; ++number)
 				for (size_t slot = 0; slot < 2; ++slot)
 					std::tie(state->sends[number][slot].destination, state->sends[number][slot].preFader) =
@@ -2627,14 +2665,21 @@ namespace gnubase::engine
 		}
 		// The input and output busses' faders and meters (reference manual pp. 440, 468), with the VCA faders'
 		// meters in the channel states.
+		std::map<ObjectId, graph::NodeDesc*> busSources;
+		std::map<ObjectId, graph::NodeDesc*> busFaders;
+		for (graph::NodeDesc& node : desc.nodes)
+			if (node.kind == graph::NodeKind::BusSource)
+				busSources[node.object] = &node;
+			else if (node.kind == graph::NodeKind::BusFader)
+				busFaders[node.object] = &node;
 		for (graph::NodeDesc& node : desc.nodes)
 			if (node.kind == graph::NodeKind::VcaMeter || node.kind == graph::NodeKind::InputBus ||
 				node.kind == graph::NodeKind::OutputBus)
 			{
 				const auto kept = m_channelStates.find(node.object);
-				const std::shared_ptr<ChannelState> state =
-					kept != m_channelStates.end() ? kept->second : std::make_shared<ChannelState>();
-				states[node.object] = state;
+				std::shared_ptr<ChannelState>& state = states[node.object]; // the busses' are there already
+				if (!state)
+					state = kept != m_channelStates.end() ? kept->second : std::make_shared<ChannelState>();
 				if (node.kind == graph::NodeKind::VcaMeter)
 				{
 					node.processor = std::make_shared<MeterStrip>(state);
@@ -2672,7 +2717,37 @@ namespace gnubase::engine
 							return lane.target ==
 								AutomationTarget{AutomationTargetType::Strip, StripParameter::LimiterOn, 0, 0, 0};
 						});
-				node.processor = std::make_shared<BusStrip>(state, renderBus.volume, lookAhead, m_meterPosition);
+				const auto source = busSources.find(node.object);
+				if (source == busSources.end())
+				{
+					node.processor = std::make_shared<BusStrip>(state, renderBus.volume, lookAhead, m_meterPosition);
+					continue;
+				}
+				// Plugin slots (#2911), as on a channel: the source node plays the automation, the slot nodes give
+				// their plugins theirs, and the fader is after the pre-fader ones.
+				std::vector<const void*> plugins;
+				std::vector<ObjectId> slotIds;
+				for (size_t index = 0; index < renderBus.slots.size(); ++index)
+				{
+					graph::NodeDesc& slot = desc.nodes[slotNodes.at(renderBus.slots[index].id)];
+					plugins.push_back(slot.processor.get());
+					slotIds.push_back(renderBus.slots[index].id);
+					if (slot.processor)
+						slot.processor =
+							std::make_shared<SlotStrip>(state, slot.processor, static_cast<uint8_t>(index));
+				}
+				source->second->processor = std::make_shared<BusStrip>(state, renderBus.volume, false, m_meterPosition,
+					StripPart::Source, std::move(plugins), std::move(slotIds));
+				const auto strip =
+					std::make_shared<BusStrip>(state, renderBus.volume, lookAhead, m_meterPosition, StripPart::Fader);
+				const auto fader = busFaders.find(node.object);
+				(fader != busFaders.end() ? *fader->second : node).processor = strip;
+				// The meter shows the bus's output, after the post-fader slots too.
+				if (fader != busFaders.end() && m_meterPosition == MeterPosition::PostPanner)
+				{
+					strip->leaveMeter();
+					node.processor = std::make_shared<MeterStrip>(state);
+				}
 			}
 		for (graph::NodeDesc& node : desc.nodes)
 			if (node.kind == graph::NodeKind::Listen)
@@ -2777,15 +2852,15 @@ namespace gnubase::engine
 
 		// After every other node, so busses add the click last. Outputs and destinations that are gone are left out.
 		const int node = static_cast<int>(desc.nodes.size());
-		std::vector<int> outputs;
+		std::map<ObjectId, int> outputs; // each bus's first node: its source node, which comes later, if it has slots
 		int destination = -1;
 		for (size_t i = 0; i < desc.nodes.size(); ++i)
 		{
 			const graph::NodeDesc& other = desc.nodes[i];
-			if (other.kind == graph::NodeKind::OutputBus &&
+			if ((other.kind == graph::NodeKind::OutputBus || other.kind == graph::NodeKind::BusSource) &&
 				std::find(settings.outputs.begin(), settings.outputs.end(), other.object) != settings.outputs.end())
 			{
-				outputs.push_back(static_cast<int>(i));
+				outputs[other.object] = static_cast<int>(i);
 			}
 			else if (other.kind == graph::NodeKind::Channel && settings.destination != 0 &&
 				other.object == settings.destination && m_instruments.count(other.object) != 0)
@@ -2800,7 +2875,7 @@ namespace gnubase::engine
 		desc.nodes.push_back(std::move(click));
 		m_clickNode = node;
 		if (settings.audio)
-			for (const int output : outputs)
+			for (const auto& [bus, output] : outputs)
 				desc.audio.push_back({node, output});
 		if (settings.midi && destination >= 0)
 			desc.events.push_back({node, destination});
@@ -4773,19 +4848,19 @@ namespace gnubase::engine
 				const std::map<uint64_t, uint32_t> rescans = m_slots->takeRescans();
 				Json slots = Json::array();
 				const RenderSnapshot& snapshot = m_engine->renderSnapshots().latest();
-				for (const RenderChannel& channel : snapshot.channels)
-					for (const RenderSlot& slot : channel.slots)
+				forEachSlot(snapshot,
+					[&](ObjectId /*owner*/, const RenderSlot& slot)
 					{
 						const std::vector<plugins::PluginParameter> parameters = m_slots->pluginParameters(slot.id);
 						const bool rescanned = rescans.count(slot.id) != 0;
 						if (parameters.empty() && !rescanned)
-							continue;
+							return;
 						Json entry = {{"slot", slot.id}, {"generation", m_slots->slotGeneration(slot.id)},
 							{"parameters", reportedParametersJson(parameters)}};
 						if (rescanned)
 							entry["rescan"] = true;
 						slots.push_back(std::move(entry));
-					}
+					});
 				// The instrument slot of each channel has the channel's id (#73).
 				for (const RenderChannel& channel : snapshot.channels)
 				{

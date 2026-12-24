@@ -318,7 +318,7 @@ namespace gnubase::engine
 				context.emit("channel.changed", {{"channel", toJson(channel)}});
 		}
 
-		// Reset Mixer Channels on one bus: its fader at 0 dB and its equalizer to its defaults.
+		// Reset Mixer Channels on one bus: its fader at 0 dB, its equalizer to its defaults and its inserts gone.
 		void resetBus(Project& project, CommandContext& context, ObjectId id)
 		{
 			const auto found = std::find_if(
@@ -330,7 +330,12 @@ namespace gnubase::engine
 			bus.volume = 0.0;
 			bus.sections.eq = ChannelSections{}.eq;
 			bus.sections.eqBypass = false;
-			if (!(bus.sections == before.sections))
+			if (insertChain(project, id))
+				replaceSlots(project, context, id, {});
+			bus.preFaderSlots = g_maxSlots;
+			if (bus.slots != before.slots || bus.preFaderSlots != before.preFaderSlots)
+				context.emit("bus.changed", {{"bus", toJson(bus)}});
+			else if (!(bus.sections == before.sections))
 				context.emit("bus.sections.changed", {{"bus", toJson(bus)}});
 			else if (!(bus.volume == before.volume))
 				context.emit("bus.volume.changed", {{"bus", toJson(bus)}});
@@ -350,11 +355,14 @@ namespace gnubase::engine
 				"Reset Mixer Channels (reference manual p. 462): resets the equalizer, the insert and the send effect "
 				"settings of channels (ids of channels and busses), the solo and mute buttons off, the volume fader at "
 				"0 dB and the pan at the center, where they have them: MIDI channels have no fader or pan, VCA faders "
-				"no pan, and busses no buttons, pan, sends or inserts. The equalizer's bands and bypass go to their "
-				"defaults, an audio channel's insert slots go with their plugins' automation, its sends go off, and a "
+				"no pan, and busses no buttons, pan or sends, input busses no inserts. The equalizer's bands and "
+				"bypass go to their "
+				"defaults, an audio channel's or output bus's insert slots go with their plugins' automation, its "
+				"sends go off, and a "
 				"MIDI channel's MIDI inserts and sends go to their defaults. The pre section and the strip modules "
 				"stay, and so does the routing. Without channels, every channel and bus of the project is reset. One "
-				"undo step. Emits channel.changed, bus.volume.changed, bus.sections.changed, automationLane.removed "
+				"undo step. Emits channel.changed, bus.changed, bus.volume.changed, bus.sections.changed, "
+				"automationLane.removed "
 				"and plugin.removed. Returns the channels and busses reset.",
 				{{"type", "object"}, {"properties", {{"channels", idsSchema}}}, {"additionalProperties", false}},
 				channelsResult, false},

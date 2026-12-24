@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Plugin slots (#282): plugin.insert, plugin.remove, plugin.move and plugin.set change the plugins in a channel's
-// slots, each as one undo step that changes nothing if it fails (ProjectModel::add); plugin.list and plugin.get read
-// them. The engine makes and runs the plugins from the render snapshot.
+// Plugin slots (#282): plugin.insert, plugin.remove, plugin.move, plugin.copy and plugin.set change the plugins in the
+// slots of a channel or an output bus (#2911), each as one undo step that changes nothing if it fails
+// (ProjectModel::add); plugin.list and plugin.get read them. The engine makes and runs the plugins from the render
+// snapshot.
 #include "engine/audio/externaleffects.h"
 #include "engine/document/channelsettings.h"
 #include "engine/document/document.h"
@@ -74,13 +75,17 @@ namespace gnubase::engine
 			return {{"type", "array"}, {"items", std::move(items)}};
 		}
 
-		// A channel that slots can be on: one with audio.
-		Channel& audioChannel(Project& project, ObjectId id)
+		// The slots of what a command's channel names: a channel with audio or a top-level output bus.
+		template <typename AnyProject> auto slotsOn(AnyProject& project, ObjectId id)
 		{
-			const auto found = project.channels.find(id);
-			require(found != project.channels.end(), "no channel " + std::to_string(id));
-			require(found->second.format != ChannelFormat::None, "a MIDI channel has no plugin slots");
-			return found->second;
+			const auto chain = insertChain(project, id);
+			if (!chain)
+			{
+				require(!isBus(project, id), "only channels and top-level output busses have plugin slots");
+				require(project.channels.count(id) != 0, "no channel " + std::to_string(id));
+				throw CommandError("a MIDI channel has no plugin slots");
+			}
+			return chain;
 		}
 
 		Slot& findSlot(Project& project, const Json& parameters)
@@ -122,11 +127,10 @@ namespace gnubase::engine
 			Json json = toJson(slot);
 			json.erase("state"); // only files need them
 			json.erase("otherState");
-			const Channel& channel = project.channels.at(slot.channel);
-			const auto index = static_cast<size_t>(
-				std::distance(channel.slots.begin(), std::find(channel.slots.begin(), channel.slots.end(), slot.id)));
+			const ConstInsertChain chain = insertChain(project, slot.channel);
+			const size_t index = chain.indexOf(slot.id);
 			json["index"] = index;
-			json["preFader"] = index < channel.preFaderSlots;
+			json["preFader"] = index < *chain.preFaderSlots;
 			json["status"] = status ? status(slot.id) : "noDevice";
 			return json;
 		}
@@ -137,10 +141,9 @@ namespace gnubase::engine
 				index >= 0 && index <= static_cast<int64_t>(size), "index must be from 0 to " + std::to_string(size));
 		}
 
-		void requireRoom(const Channel& channel)
+		void requireRoom(const std::vector<ObjectId>& slots)
 		{
-			require(channel.slots.size() < g_maxSlots,
-				"a channel has at most " + std::to_string(g_maxSlots) + " plugin slots");
+			require(slots.size() < g_maxSlots, "a channel has at most " + std::to_string(g_maxSlots) + " plugin slots");
 		}
 
 		// What the plugin manager knows of a plugin that plugin.insert can put into a slot: a built-in effect or one
@@ -164,7 +167,8 @@ namespace gnubase::engine
 			const plugins::PluginManager& manager, const plugins::HostManager& hosts)
 		{
 			const Json& parameters = context.parameters();
-			Channel& channel = audioChannel(project, parameters.at("channel").get<ObjectId>());
+			const auto owner = parameters.at("channel").get<ObjectId>();
+			std::vector<ObjectId>& slots = *slotsOn(project, owner).slots;
 			const auto plugin = parameters.at("plugin").get<std::string>();
 			const std::optional<std::string> external = externalEffectName(plugin);
 			if (external)
@@ -178,20 +182,20 @@ namespace gnubase::engine
 			// The selectors only offer plugins that are neither hidden nor outside their kind's active collection.
 			require(!manager.hidden(plugin), plugin + " is hidden");
 			require(external || manager.inActiveCollection(plugin), plugin + " is not in the active collection");
-			requireRoom(channel);
-			const auto index = parameters.value("index", static_cast<int64_t>(channel.slots.size()));
-			requireIndex(index, channel.slots.size());
+			requireRoom(slots);
+			const auto index = parameters.value("index", static_cast<int64_t>(slots.size()));
+			requireIndex(index, slots.size());
 
 			Slot slot;
 			slot.id = project.newId();
-			slot.channel = channel.id;
+			slot.channel = owner;
 			slot.plugin = plugin;
 			slot.name = known.name;
 			slot.state = ProjectModel::defaultPluginState(engine, plugin);
-			channel.slots.insert(channel.slots.begin() + index, slot.id);
+			slots.insert(slots.begin() + index, slot.id);
 			const ObjectId id = slot.id;
 			project.slots[id] = std::move(slot);
-			context.emit("channel.changed", {{"channel", toJson(channel)}});
+			announceSlotOwner(project, context, owner);
 			Json described = describe(project, project.slots.at(id), status);
 			context.emit("plugin.added", {{"slot", described}});
 			return {{"slot", std::move(described)}};
@@ -201,12 +205,13 @@ namespace gnubase::engine
 		{
 			const Slot& slot = findSlot(project, context.parameters());
 			const ObjectId id = slot.id;
-			Channel& channel = project.channels.at(slot.channel);
-			channel.slots.erase(std::find(channel.slots.begin(), channel.slots.end(), id));
+			const ObjectId owner = slot.channel;
+			std::vector<ObjectId>& slots = *slotsOn(project, owner).slots;
+			slots.erase(std::find(slots.begin(), slots.end(), id));
 			project.slots.erase(id);
 			removePluginAutomation(project, context, id);
 			disconnectSideChain(project, context, id);
-			context.emit("channel.changed", {{"channel", toJson(channel)}});
+			announceSlotOwner(project, context, owner);
 			context.emit("plugin.removed", {{"slot", id}});
 			return Json::object();
 		}
@@ -215,37 +220,85 @@ namespace gnubase::engine
 		{
 			const Json& parameters = context.parameters();
 			Slot& slot = findSlot(project, parameters);
-			Channel& from = project.channels.at(slot.channel);
-			Channel& to = audioChannel(project, parameters.value("channel", slot.channel));
+			const ObjectId from = slot.channel;
+			const ObjectId to = parameters.value("channel", from);
+			std::vector<ObjectId>& left = *slotsOn(project, from).slots;
+			std::vector<ObjectId>& entered = *slotsOn(project, to).slots;
 			// The index counts the slots without the moved one.
-			const size_t size = to.slots.size() - (to.id == from.id ? 1 : 0);
-			if (to.id != from.id)
-				requireRoom(to);
+			if (to != from)
+				requireRoom(entered);
 			const auto index = parameters.at("index").get<int64_t>();
-			requireIndex(index, size);
+			requireIndex(index, entered.size() - (to == from ? 1 : 0));
 
-			from.slots.erase(std::find(from.slots.begin(), from.slots.end(), slot.id));
-			to.slots.insert(to.slots.begin() + index, slot.id);
-			// Side-chain connections are kept when an effect moves within its channel, and lost when it moves to
-			// another one (reference manual p. 558).
-			if (to.id != from.id)
-			{
-				slot.sideChain.clear();
-				disconnectSideChain(project, context, slot.id);
-			}
-			slot.channel = to.id;
-			Json described = describe(project, slot, status);
+			left.erase(std::find(left.begin(), left.end(), slot.id));
+			entered.insert(entered.begin() + index, slot.id);
+			slot.channel = to;
 			// As undo and redo announce it (ProjectModel): the channels by id; for another channel then the slot and
 			// the automation lanes that stay behind. Within its channel only the order changes, which the channel has.
-			if (to.id == from.id)
+			if (to == from)
 			{
-				context.emit("channel.changed", {{"channel", toJson(from)}});
+				Json described = describe(project, slot, status);
+				announceSlotOwner(project, context, from);
 				return {{"slot", std::move(described)}};
 			}
-			for (const Channel* channel : from.id < to.id ? std::array{&from, &to} : std::array{&to, &from})
-				context.emit("channel.changed", {{"channel", toJson(*channel)}});
+			// Side-chain connections are kept when an effect moves within its channel, and lost when it moves to
+			// another one (reference manual p. 558). So is a split output that can't go on from there.
+			slot.sideChain.clear();
+			disconnectSideChain(project, context, slot.id);
+			if (slot.splitLeft != 0 &&
+				(isBus(project, to) || routingLoops(project, to, slot.splitLeft) ||
+					routingLoops(project, to, slot.splitRight)))
+			{
+				slot.splitLeft = 0;
+				slot.splitRight = 0;
+			}
+			Json described = describe(project, slot, status);
+			for (const Bus& bus : project.busses)
+				if (bus.id == from || bus.id == to)
+					announceSlotOwner(project, context, bus.id);
+			for (const ObjectId id : {std::min(from, to), std::max(from, to)})
+				if (project.channels.count(id) != 0)
+					announceSlotOwner(project, context, id);
 			context.emit("plugin.changed", {{"slot", described}});
 			removePluginAutomation(project, context, slot.id);
+			return {{"slot", std::move(described)}};
+		}
+
+		// Puts a copy of a slot at an index of a channel or bus (plugin.finishCopy): with the state its running plugin
+		// saved, if it did, and the values the plugin changed itself since they were set. Like a pasted channel's
+		// slots (replaceSlots) it has no split output and no side-chain connections.
+		Json copyPlugin(Project& project, CommandContext& context, const SlotStatus& status,
+			const std::optional<std::vector<uint8_t>>& state)
+		{
+			const Json& parameters = context.parameters();
+			Slot copy = findSlot(project, parameters);
+			const ObjectId original = copy.id;
+			const ObjectId to = parameters.value("channel", copy.channel);
+			std::vector<ObjectId>& slots = *slotsOn(project, to).slots;
+			requireRoom(slots);
+			const auto index = parameters.at("index").get<int64_t>();
+			requireIndex(index, slots.size());
+			if (state)
+				copy.state = std::make_shared<const std::vector<uint8_t>>(*state);
+			// The project has all of a built-in plugin's settings.
+			if (const auto reported = project.pluginParameters.find(original);
+				reported != project.pluginParameters.end() && processors::findBuiltinPlugin(copy.plugin) == nullptr)
+				for (const PluginParameter& parameter : reported->second)
+					// The saved state has the plugin's own values; without it they are set.
+					if (parameter.fromPlugin && !parameter.readOnly &&
+						(!state || copy.parameters.count(parameter.id) != 0))
+						copy.parameters[parameter.id] = parameter.value;
+			copy.id = project.newId();
+			copy.channel = to;
+			copy.splitLeft = 0;
+			copy.splitRight = 0;
+			copy.sideChain.clear();
+			slots.insert(slots.begin() + index, copy.id);
+			const ObjectId id = copy.id;
+			project.slots[id] = std::move(copy);
+			announceSlotOwner(project, context, to);
+			Json described = describe(project, project.slots.at(id), status);
+			context.emit("plugin.added", {{"slot", described}});
 			return {{"slot", std::move(described)}};
 		}
 
@@ -374,6 +427,7 @@ namespace gnubase::engine
 				}
 				else
 				{
+					require(!isBus(project, slot.channel), "a slot on an output bus can't split its output");
 					const ObjectId left = split.at("left").get<ObjectId>();
 					const ObjectId right = split.at("right").get<ObjectId>();
 					requireSplitDestination(project, left, slot.channel);
@@ -391,29 +445,24 @@ namespace gnubase::engine
 			// to the same slot of the linked channels, whatever plugin is in it; other slots are unaffected.
 			if (parameters.value("linked", true))
 			{
-				const std::vector<ObjectId>& slots = project.channels.at(slot.channel).slots;
-				const auto at = std::find(slots.begin(), slots.end(), slot.id);
-				if (at != slots.end())
+				const size_t index = insertChain(project, slot.channel).indexOf(slot.id);
+				for (const ObjectId other : linkedTo(project, slot.channel, "inserts", true))
 				{
-					const auto index = static_cast<size_t>(std::distance(slots.begin(), at));
-					for (const ObjectId other : linkedTo(project, slot.channel, "inserts", true))
-					{
-						Channel& otherChannel = project.channels.at(other);
-						if (otherChannel.format == ChannelFormat::None || index >= otherChannel.slots.size())
-							continue;
-						Slot& otherSlot = project.slots.at(otherChannel.slots[index]);
-						if (otherSlot.id == slot.id)
-							continue;
-						const bool bypass = otherSlot.bypass;
-						const bool active = otherSlot.active;
-						if (parameters.contains("bypass"))
-							otherSlot.bypass = slot.bypass;
-						if (parameters.contains("active"))
-							otherSlot.active = slot.active;
-						if (otherSlot.bypass == bypass && otherSlot.active == active)
-							continue;
-						context.emit("plugin.changed", {{"slot", describe(project, otherSlot, status)}});
-					}
+					Channel& otherChannel = project.channels.at(other);
+					if (otherChannel.format == ChannelFormat::None || index >= otherChannel.slots.size())
+						continue;
+					Slot& otherSlot = project.slots.at(otherChannel.slots[index]);
+					if (otherSlot.id == slot.id)
+						continue;
+					const bool bypass = otherSlot.bypass;
+					const bool active = otherSlot.active;
+					if (parameters.contains("bypass"))
+						otherSlot.bypass = slot.bypass;
+					if (parameters.contains("active"))
+						otherSlot.active = slot.active;
+					if (otherSlot.bypass == bypass && otherSlot.active == active)
+						continue;
+					context.emit("plugin.changed", {{"slot", describe(project, otherSlot, status)}});
 				}
 			}
 			Json described = describe(project, slot, status);
@@ -423,9 +472,9 @@ namespace gnubase::engine
 
 		Json listPlugins(Project& project, CommandContext& context, const SlotStatus& status)
 		{
-			const Channel& channel = audioChannel(project, context.parameters().at("channel").get<ObjectId>());
+			const InsertChain chain = slotsOn(project, context.parameters().at("channel").get<ObjectId>());
 			Json slots = Json::array();
-			for (const ObjectId id : channel.slots)
+			for (const ObjectId id : *chain.slots)
 				slots.push_back(describe(project, project.slots.at(id), status));
 			return {{"slots", std::move(slots)}};
 		}
@@ -841,7 +890,8 @@ namespace gnubase::engine
 		const Json slotResult = {
 			{"type", "object"}, {"properties", {{"slot", {{"type", "object"}}}}}, {"required", {"slot"}}};
 		const std::string slotText =
-			"A slot has its id, channel, index (0 is the top), preFader (whether the channel's preFaderSlots divider "
+			"A slot has its id, channel (the channel or output bus it is on), index (0 is the top), preFader (whether "
+			"the preFaderSlots divider of its channel or bus "
 			"puts it before the fader; otherwise it is after the fader), plugin, name, bypass, active, the parameters "
 			"set on its plugin (see parameter.list), its split (the mono channels its stereo output is routed to, "
 			"left and right, absent when off), its sideChain (the sources of its side-chain inputs: each input, "
@@ -864,7 +914,8 @@ namespace gnubase::engine
 
 		add(engine,
 			{"plugin.insert", 1,
-				"Puts a plugin into a slot of a channel with audio (not a MIDI channel), at index or else below the "
+				"Puts a plugin into a slot of a channel with audio (not a MIDI channel) or of a top-level output bus "
+				"(channel is the bus's id; master effects, reference manual p. 545), at index or else below the "
 				"others; the slot at the index and those below it move down. A channel has at most 16 slots. The "
 				"audio passes through the slots from top to bottom, those before the channel's preFaderSlots divider "
 				"before the fader and the others after it. plugin is a built-in effect, "
@@ -874,7 +925,7 @@ namespace gnubase::engine
 				"selectors offer: not hidden (plugins.setHidden) and in its kind's active collection "
 				"(plugins.collectionActivate); in the safe mode third-party plugins are refused. The plugin starts "
 				"with its parameters at their defaults, active and not "
-				"bypassed. Emits plugin.added with the slot. Returns the slot. " +
+				"bypassed. Emits channel.changed or bus.changed, then plugin.added with the slot. Returns the slot. " +
 					slotText,
 				objectSchema({{"channel", idSchema}, {"plugin", {{"type", "string"}}}, {"index", indexSchema}},
 					{"channel", "plugin"}),
@@ -889,14 +940,77 @@ namespace gnubase::engine
 			removePlugin);
 		add(engine,
 			{"plugin.move", 1,
-				"Moves a slot to index on its channel or on another channel with audio (channel); the index counts the "
+				"Moves a slot to index on its channel or on another channel with audio or top-level output bus "
+				"(channel); the index counts the "
 				"slots without the moved one. The plugin keeps its parameters; the automation lanes of its parameters "
-				"are removed when it moves to another channel. Emits channel.changed with the channel's new order of "
-				"slots; a move to another channel emits it for both channels, then plugin.changed with the slot and "
+				"and its side-chain connections are removed when it moves to another channel, and so is a split that "
+				"would close a loop or be on a bus. Emits channel.changed with the channel's new order of "
+				"slots (bus.changed for a bus); a move to another channel emits it for both channels, then "
+				"plugin.changed with the slot and "
 				"automationLane.removed for its lanes, in the order undo and redo do. Returns the slot.",
 				objectSchema({{"slot", idSchema}, {"channel", idSchema}, {"index", indexSchema}}, {"slot", "index"}),
 				slotResult, false},
 			with(movePlugin));
+		addControl(engine,
+			{"plugin.copy", 1,
+				"Copies a slot to index on its channel or on another channel with audio or top-level output bus "
+				"(channel) as a background job and returns its job (Copying Insert Effects, reference manual p. 546); "
+				"the slot at the index and those below it move down. The copy has the plugin's settings as they are "
+				"now: its parameters, bypass, active and A/B settings, and for a plugin that isn't built in the state "
+				"the running plugin saves with the duplicate state context (one that isn't running or saves none is "
+				"copied as the project has it). It is independent of the original, and has no split output, no "
+				"side-chain connections and no automation. Refused, at once or when the job ends, if there is no such "
+				"slot, a MIDI channel or a full one. On success the job's result has the new slot, in one undo step "
+				"named Copy plugin that emits channel.changed or bus.changed and plugin.added.",
+				objectSchema({{"slot", idSchema}, {"channel", idSchema}, {"index", indexSchema}}, {"slot", "index"}),
+				objectSchema({{"job", Jobs::schema()}}, {"job"}), false},
+			[this, &engine](CommandContext& context)
+			{
+				Json request = context.parameters();
+				const Slot& slot = findSlot(m_project, request);
+				const ConstInsertChain chain =
+					slotsOn(std::as_const(m_project), request.value("channel", slot.channel));
+				requireRoom(*chain.slots);
+				requireIndex(request.at("index").get<int64_t>(), chain.slots->size());
+				request["plugin"] = slot.plugin;
+				std::shared_ptr<std::future<plugins::SlotInstances::StateResult>> result;
+				// The project has all of a built-in plugin's settings.
+				if (processors::findBuiltinPlugin(slot.plugin) == nullptr && m_slotPresets.saveState)
+					result = std::make_shared<std::future<plugins::SlotInstances::StateResult>>(
+						m_slotPresets.saveState(slot.id, plugin::StateContext::Duplicate).result);
+				return engine.startJob("plugin.copy",
+					[request = std::move(request), result](JobContext& job) mutable
+					{
+						if (result)
+							if (const plugins::SlotInstances::StateResult saved = result->get(); saved.ok)
+								request["state"] = toBase64(saved.data);
+						return job.command("plugin.finishCopy", request);
+					});
+			});
+		addEdit(engine,
+			{"plugin.finishCopy", 1,
+				"Internal job completion of plugin.copy: puts the copy into its channel or bus, with the state the job "
+				"saved, in one undo step named Copy plugin. Refuses a slot that has another plugin by then. Emits "
+				"plugin.added with the slot and returns it. Engine-posted work only.",
+				objectSchema({{"slot", idSchema}, {"channel", idSchema}, {"index", indexSchema},
+								 {"plugin", {{"type", "string"}}}, {"state", {{"type", "string"}}}},
+					{"slot", "index", "plugin"}),
+				slotResult, false},
+			"Copy plugin",
+			[this](Project& project, CommandContext& context)
+			{
+				require(context.internal(), "only a plugin copy job can finish it");
+				const Json& parameters = context.parameters();
+				require(findSlot(project, parameters).plugin == parameters.at("plugin").get<std::string>(),
+					"the slot's plugin changed while it was copied");
+				std::optional<std::vector<uint8_t>> state;
+				if (parameters.contains("state"))
+				{
+					state = fromBase64(parameters.at("state").get<std::string>());
+					require(state.has_value(), "state isn't base64");
+				}
+				return copyPlugin(project, context, m_slotStatus, state);
+			});
 		add(engine,
 			{"plugin.set", 1,
 				"Changes a slot: bypass lets the audio pass the plugin unchanged while the plugin keeps processing, so "
@@ -907,7 +1021,8 @@ namespace gnubase::engine
 				"that channel before its inserts, so that channel's track has its own effects, routing and pan for "
 				"that side; while it is set, the slot's own channel gets no audio from it, and both sides may go to "
 				"the same channel, which then carries their sum. The destinations must be mono channels with audio, "
-				"and routing to them must not close a loop. split null turns it off, and the slot's own stereo output "
+				"and routing to them must not close a loop; a slot on an output bus has no split. split null turns it "
+				"off, and the slot's own stereo output "
 				"plays on its channel again. On a channel in a link group that links the inserts (linkGroup.add), the "
 				"switches given go on to the same slot of the other channels, whatever plugin is in it, unless linked "
 				"is false (reference manual p. 460); the split stays the slot's own. sideChain gives the sources of "
@@ -937,7 +1052,9 @@ namespace gnubase::engine
 				slotResult, false},
 			with(setPlugin));
 		add(engine,
-			{"plugin.list", 1, "The slots of a channel with audio, from top to bottom. " + slotText,
+			{"plugin.list", 1,
+				"The slots of a channel with audio or a top-level output bus (channel), from top to bottom. " +
+					slotText,
 				objectSchema({{"channel", idSchema}}, {"channel"}),
 				{{"type", "object"}, {"properties", {{"slots", {{"type", "array"}}}}}, {"required", {"slots"}}}, true},
 			with(listPlugins));
@@ -1876,7 +1993,8 @@ namespace gnubase::engine
 				"reference manual pp. 570-571), replacing one of that name. The preset keeps the insert effects in "
 				"order with their plugin ids, names, bypass and active switches, parameter values and live plugin "
 				"states saved with the preset state context, and the channel's preFaderSlots divider; not its split "
-				"outputs, side-chain connections or A/B banks. Channels with audio have inserts. Runs as a background "
+				"outputs, side-chain connections or A/B banks. Channels with audio and top-level output busses have "
+				"inserts. Runs as a background "
 				"job: the job's result has name and file. The file is FX Chain Presets/<name>.json in the settings "
 				"folder. Changes no project or history.",
 				objectSchema({{"channel", idSchema}, {"name", {{"type", "string"}}}}, {"channel", "name"}),
@@ -1884,21 +2002,22 @@ namespace gnubase::engine
 			[this, &engine](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
-				const Channel& channel = audioChannel(m_project, parameters.at("channel").get<ObjectId>());
+				const ConstInsertChain chain =
+					slotsOn(std::as_const(m_project), parameters.at("channel").get<ObjectId>());
 				const std::string name = parameters.at("name").get<std::string>();
 				const std::filesystem::path file = fxChainPresetFile(engine, name);
 				const auto saveState = m_slotPresets.saveState;
 				require(static_cast<bool>(saveState), "plugin presets are not available");
 				std::vector<Slot> slots;
 				std::vector<std::shared_ptr<std::future<plugins::SlotInstances::StateResult>>> results;
-				for (const ObjectId id : channel.slots)
+				for (const ObjectId id : *chain.slots)
 				{
 					slots.push_back(m_project.slots.at(id));
 					plugins::SlotInstances::PendingSave pending = saveState(id, plugin::StateContext::Preset);
 					results.push_back(
 						std::make_shared<std::future<plugins::SlotInstances::StateResult>>(std::move(pending.result)));
 				}
-				const size_t preFaderSlots = channel.preFaderSlots;
+				const size_t preFaderSlots = *chain.preFaderSlots;
 				return engine.startJob("channel.saveFxChainPreset",
 					[slots = std::move(slots), results = std::move(results), preFaderSlots, name, file](
 						JobContext&) mutable
@@ -1940,24 +2059,26 @@ namespace gnubase::engine
 			});
 		addEdit(engine,
 			{"channel.loadFxChainPreset", 1,
-				"Applies a GNUbase FX chain preset (channel.saveFxChainPreset) to a channel with audio in one undo "
+				"Applies a GNUbase FX chain preset (channel.saveFxChainPreset) to a channel with audio or a top-level "
+				"output bus (channel) in one undo "
 				"step named Load FX chain preset (Load FX Chain Preset, reference manual p. 571): its inserts are "
 				"replaced by copies of the preset's, with the preset's preFaderSlots divider, bypass and active "
 				"switches, parameter values and states, and the automation of the plugins they replace goes with "
 				"them. Split outputs and side-chain connections are left off, as for copied channel settings. Refuses "
 				"a missing or unreadable preset and a preset that names an instrument or a third-party plugin in the "
-				"safe mode. Emits channel.changed, automationLane.removed, plugin.removed and plugin.added, and "
-				"returns the channel and its new slots.",
+				"safe mode. Emits channel.changed or bus.changed, automationLane.removed, plugin.removed and "
+				"plugin.added, and returns the channel or bus and its new slots.",
 				objectSchema({{"channel", idSchema}, {"name", {{"type", "string"}}}}, {"channel", "name"}),
-				objectSchema({{"channel", {{"type", "object"}}},
+				objectSchema({{"channel", {{"type", "object"}}}, {"bus", {{"type", "object"}}},
 								 {"slots", {{"type", "array"}, {"items", {{"type", "object"}}}}}},
-					{"channel", "slots"}),
+					{"slots"}),
 				false},
 			"Load FX chain preset",
 			[this, &engine, &manager, &hosts](Project& project, CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
-				Channel& channel = audioChannel(project, parameters.at("channel").get<ObjectId>());
+				const auto owner = parameters.at("channel").get<ObjectId>();
+				const InsertChain chain = slotsOn(project, owner);
 				const std::string name = parameters.at("name").get<std::string>();
 				FxChainPreset preset = readFxChainPreset(engine, name);
 				for (const Slot& slot : preset.slots)
@@ -1968,16 +2089,16 @@ namespace gnubase::engine
 						"the FX chain preset " + name + " has an instrument " + slot.plugin);
 				}
 				if (preset.preFaderSlots.has_value())
-					channel.preFaderSlots = *preset.preFaderSlots;
-				replaceSlots(project, context, channel.id, preset.slots);
+					*chain.preFaderSlots = *preset.preFaderSlots;
+				replaceSlots(project, context, owner, preset.slots);
 				Json slots = Json::array();
-				for (const ObjectId id : channel.slots)
+				for (const ObjectId id : *chain.slots)
 					slots.push_back(describe(project, project.slots.at(id), m_slotStatus));
-				Json described = toJson(channel);
-				context.emit("channel.changed", {{"channel", described}});
+				Json described = announceSlotOwner(project, context, owner);
 				for (const Json& slot : slots)
 					context.emit("plugin.added", {{"slot", slot}});
-				return Json{{"channel", std::move(described)}, {"slots", std::move(slots)}};
+				return Json{
+					{isBus(project, owner) ? "bus" : "channel", std::move(described)}, {"slots", std::move(slots)}};
 			});
 		const Json editorSchema = objectSchema(
 			{{"slot", idSchema}, {"floating", {{"type", "boolean"}}}, {"width", {{"type", "integer"}, {"minimum", 1}}},

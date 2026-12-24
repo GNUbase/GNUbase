@@ -43,6 +43,9 @@ namespace gnubase::engine
 				saved.id = bus.id;
 				saved.volume = bus.volume;
 				saved.sections = bus.sections;
+				for (const ObjectId slot : bus.slots)
+					saved.slots.push_back(project.slots.at(slot));
+				saved.preFaderSlots = bus.preFaderSlots;
 				channels.push_back(std::move(saved));
 			}
 			for (const auto& [id, channel] : project.channels)
@@ -105,14 +108,14 @@ namespace gnubase::engine
 			}
 		}
 
-		// Whether the channel's inserts are the saved ones, apart from their ids.
-		bool sameInserts(const Project& project, const Channel& channel, const std::vector<Slot>& saved)
+		// Whether the inserts are the saved ones, apart from their ids.
+		bool sameInserts(const Project& project, const std::vector<ObjectId>& slots, const std::vector<Slot>& saved)
 		{
-			if (channel.slots.size() != saved.size())
+			if (slots.size() != saved.size())
 				return false;
 			for (size_t i = 0; i < saved.size(); ++i)
 			{
-				const Slot& current = project.slots.at(channel.slots[i]);
+				const Slot& current = project.slots.at(slots[i]);
 				Slot slot = saved[i];
 				slot.id = current.id;
 				slot.channel = current.channel;
@@ -122,13 +125,27 @@ namespace gnubase::engine
 			return true;
 		}
 
-		void recallBus(Project& project, Bus& bus, const SnapshotChannel& saved, const RecallSettings& what,
-			CommandContext& context)
+		void recallBus(const ProjectModel& model, Project& project, Bus& bus, const SnapshotChannel& saved,
+			const RecallSettings& what, CommandContext& context)
 		{
 			const Bus before = bus;
 			if (what.volume)
 				bus.volume = std::clamp(saved.volume, g_minChannelVolume, project.maxVolume);
 			recallSections(bus.sections, saved.sections, what);
+			if (what.inserts && insertChain(project, bus.id))
+			{
+				bus.preFaderSlots = saved.preFaderSlots;
+				if (!sameInserts(project, bus.slots, saved.slots))
+					replaceSlots(project, context, bus.id, saved.slots);
+				if (bus.slots != before.slots || bus.preFaderSlots != before.preFaderSlots)
+				{
+					context.emit("bus.changed", {{"bus", toJson(bus)}});
+					if (bus.slots != before.slots)
+						for (const ObjectId slot : bus.slots)
+							context.emit("plugin.added", {{"slot", model.describeSlot(project, slot)}});
+					return;
+				}
+			}
 			if (!(bus.sections == before.sections))
 				context.emit("bus.sections.changed", {{"bus", toJson(bus)}});
 			else if (bus.volume != before.volume)
@@ -165,7 +182,7 @@ namespace gnubase::engine
 				return false;
 			if (saved.preFaderSlots != channel.preFaderSlots)
 				channel.preFaderSlots = saved.preFaderSlots;
-			if (sameInserts(project, channel, saved.slots))
+			if (sameInserts(project, channel.slots, saved.slots))
 				return false;
 			replaceSlots(project, context, id, saved.slots);
 			return true;
@@ -263,7 +280,8 @@ namespace gnubase::engine
 			"the fader, the pan, the pre section (filters, gain and phase), the equalizer, the strip modules, the "
 			"sends "
 			"and the inserts of the channels with audio, the faders of the VCA channels, and the faders, pre sections, "
-			"equalizers and strip modules of the busses; not MIDI channels and not automation";
+			"equalizers and strip modules of the busses, with the inserts of output busses; not MIDI channels and not "
+			"automation";
 
 		engine.registerCommand(
 			{"mixer.snapshots", 1,
@@ -428,7 +446,7 @@ namespace gnubase::engine
 						[&saved](const Bus& candidate) { return candidate.id == saved.id; });
 					if (bus != project.busses.end())
 					{
-						recallBus(project, *bus, saved, what, context);
+						recallBus(model, project, *bus, saved, what, context);
 						recalled.push_back(saved.id);
 					}
 					else if (const auto channel = project.channels.find(saved.id); channel != project.channels.end())

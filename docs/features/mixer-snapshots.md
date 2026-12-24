@@ -10,7 +10,7 @@ pp. 444, 451-454). The mixer itself is in [mixer-window.md](mixer-window.md), th
   `Project::mixerSnapshots`): a name, notes, and the settings of the audio-related channels (p. 451): of each channel
   with audio its fader, pan (the panner, its positions and pan bypass), pre section (filters, gain and phase),
   equalizer, strip modules, sends and inserts (the plugins with their settings and `preFaderSlots`); of each VCA
-  channel its fader; of each bus its fader, pre section, equalizer and strip modules. MIDI channels and automation are
+  channel its fader; of each bus its fader, pre section, equalizer and strip modules, and an output bus's inserts. MIDI channels and automation are
   not in snapshots.
 - **Commands** (`src/engine/document/mixersnapshots.cpp`), numbered from 1 in the order the snapshots were saved:
   - `mixer.snapshots` lists them with their names and notes.
