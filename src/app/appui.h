@@ -530,6 +530,12 @@ namespace gnubase::app
 		// Pool clips dragged from the pool panel and dropped outside its window (#2721): x and y are in the pool
 		// window's pixels, or the project window's while the pool is docked; shift replaces the event's clip.
 		void dropPoolClips(const std::vector<uint64_t>& clips, float x, float y, bool shift);
+		// Media > Select in Project, Empty Trash and Remove Unused Media, and Audio > Find Selected in Pool (#2888,
+		// #2890, reference manual pp. 747-748).
+		void addPoolCommands();
+		// The clips of the focused audio part editor's selected events, or else of the project window's selected audio
+		// events and those inside its selected audio parts, each once.
+		std::vector<uint64_t> clipsOfSelection(Rml::Element* zone);
 		// An audio event dragged from the event display and dropped on the sampler panel in a window of its own
 		// (EventDisplay::onDropEventElsewhere, p. 710): x and y are in the project window's pixels.
 		void dropAudioEventElsewhere(uint64_t event, float x, float y);

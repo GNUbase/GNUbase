@@ -3,13 +3,15 @@
 The pool lists every clip and media file of the project and manages them (#93, reference manual pp. 739-760): folders
 that organize clips, which clips are used, missing files and where they went, removing unused media, importing into the
 pool, inserting clips into the project (#2721), auditioning clips and conforming files to the project's sample rate. The
-engine commands are in `src/engine/document/pool.cpp`; the panel is `ui::PoolPanel` (`src/ui/poolpanel.h`).
+engine commands are in `src/engine/document/pool.cpp`, and what the pool does to files on the disk, renaming them with
+their clips and emptying the Trash, in `poolfiles.cpp`; the panel is `ui::PoolPanel` (`src/ui/poolpanel.h`).
 
 ## Engine
 
 - **`pool.get`** (query) returns the pool folders and every clip with its folder, how many audio events use it (`used`),
   its media file's path, sample rate, channel count and length, `missing` (the file isn't there) and `external` (outside
-  the project folder; every file of a project that has no file yet), `rootKey`, `rootKeysDiffer` and `audioEvents` (see
+  the project folder; every file of a project that has no file yet), `trash` (see Trash below), `rootKey`,
+  `rootKeysDiffer` and `audioEvents` (see
   the Key column below), `snapPoint` (its clip snap point in clip frames, or null, see Clip snap point below), plus the
   info line's totals: `audioFiles`, `usedFiles` (media files an event plays), `missingFiles`, `externalFiles` and
   `totalSize` in bytes, plus `missingExternalFiles`, the external files that are missing, which Prepare Archive can't
@@ -19,10 +21,51 @@ engine commands are in `src/engine/document/pool.cpp`; the panel is `ui::PoolPan
 - **Folders.** `poolFolder.add` (name, default New Folder; parent), `poolFolder.set` (rename, or move into another
   folder but not into itself or a folder inside it) and `poolFolder.remove` (what was in it goes into its parent).
   Clips have a `folder` (0: the pool's Audio folder); `clip.set` renames a clip or moves it into a folder. Folders
-  only organize the pool: files keep their names and places. They are objects with ids in the document
+  only organize the pool: files keep their places. They are objects with ids in the document
   (`Project::poolFolders`), so they are in undo and in the project file's GNUbase entry. A file with a folder inside
   one that isn't there loads with it at the top; of folders inside each other in a loop, the first one (by id) goes
   to the top and the others stay inside it, as do folders that are only inside the loop.
+- **Renaming a clip renames its file** (#2892, p. 745). `clip.set` with a new `name` renames the clip's media file and
+  its peak file, if the file is in the project folder and only this clip uses it: not one that another clip plays or
+  renders its offline processing from, that another media file, a freeze file or a track picture is too, or that is
+  outside the project folder, as every file of a project without a file is. A processed clip's rendered file, which it
+  plays, is renamed, and its source keeps its name. The new name is the clip's, made one that every platform can have
+  (`safeFileName`: `Lead: Vox` is `Lead_ Vox.wav`), with a number if another file has it (`Kick-2.wav`), as recordings
+  get theirs (`createFreeFile`); a change of letter case only is a rename of the same file. A missing file, one that the
+  file system doesn't rename, such as one that another application keeps open, or any file while an export, a render or
+  a backup reads the project's files refuses the name, and nothing changes. Files that GNUbase plays or draws are opened
+  so that they can be renamed meanwhile, on Windows too.
+  - The undo step has the renames (`HistoryStep::renamedFiles`): undo renames the file back and redo again. They never
+    fail for a file: one that is missing or locked by then, or whose other name another file took, such as a new
+    recording, keeps the name it has, and the undo steps that knew it under the other one take over that name. A command
+    or transaction that fails after a rename takes it back.
+  - The project file refers to files by their names, unless it embeds them. So a project that closes without its changes
+    being saved, by Revert, opening another one or quitting, gives the files that the saved project knows their saved
+    names back (`ProjectModel::restoreFileNames`), except those that the project opened next, such as an auto save, has
+    under their new names. A file that took a saved name meanwhile, as a new recording can, gets a free one
+    (`Vocals-2.wav`), and Revert deletes it there if it is to delete the new files; clips that swapped names swap them
+    back. While an export, a render or a backup reads the project's files, a project with names to give back can't
+    close, except for the backup that opens itself (`project.backup` with `activate`). Nor can it while a job writes
+    audio files (`clip.process`, `sampleEditor.process`, `event.closeGaps`, imports, conversions and copies into the
+    project folder), which removes its file by name if the project closes first and could so delete one that got that
+    name back, nor while a recording runs, whose open files Windows doesn't rename
+    (`ProjectModel::requireFileNamesRestorable`).
+  - After a crash the files keep the new names, which the auto saves have. Find Missing Files finds them for the project
+    file, but not one whose old name another file took since: nothing is missing then, and the project file plays that
+    other file until `media.relink` points it at the renamed one. Other projects, versions and templates that refer to a
+    renamed file miss it in the same way.
+- **Trash** (#2890, pp. 740, 747-748). `pool.trash` moves clips into the pool's Trash folder (a clip's `trash`; it keeps
+  its `folder`) as one undo step, with the parameters and refusals of `pool.remove`: `withEvents` removes the events that
+  play them, and a clip that a sampler track or a drum pad plays is refused. `clip.set` with `trash` false takes one out
+  again. The project file keeps which clips are in it. Remove Unused Media leaves them there.
+  - `media.emptyTrash` removes those clips and the media files that no other clip uses from the pool, deletes the files
+    with their peak files from the disk and clears the undo history, since undo can't bring files back; no transaction
+    can have it. `dryRun` lists what it would do, and `clips` limits it to some of them, as the panel passes those its
+    question showed. A file outside the project folder, or one that another media file, a freeze file or a track picture
+    is too, only leaves the pool. A clip in the Trash that an event, also one of an inactive track version, a sampler
+    track or a drum pad plays, as one inserted from there, stays (`kept`), and so does a clip whose file couldn't be
+    deleted (`failed`), for another try. If nothing goes, the history stays. It is refused while an export, a render or
+    a backup reads the project's files. The project file on the disk still refers to the files until it is saved.
 - **The Key column** (#1555, #1644, p. 417, [transpose.md](transpose.md)). `clip.set` `rootKey` gives every audio
   event that plays the clip that root key, also those in inactive track versions; the file stays as it is. `pool.get`
   gives each clip `rootKey`, the root key its audio events share (`""` when they have none or differ),
@@ -46,8 +89,8 @@ engine commands are in `src/engine/document/pool.cpp`; the panel is `ui::PoolPan
   the events and the new tracks. With `replace`, an audio event, a single clip replaces the clip its event plays
   (reference manual p. 247): the event keeps its edits, position, volume and fades, and its offset and length are
   trimmed to a shorter clip. Returns the new tracks and the events added or replaced.
-- **`pool.removeUnused`** removes the clips that no audio event uses, then the media files no clip uses, as one undo
-  step. The files stay on disk.
+- **`pool.removeUnused`** removes the clips that no audio event uses, except those in the Trash, then the media files no
+  clip uses, as one undo step. The files stay on disk.
 - **`pool.remove`** (#2885, pp. 746-747) removes the given `clips`, the media files of theirs that no other clip uses
   and the given `folders` (what is in them goes into their parent), as one undo step. The files stay on disk. Clips that
   audio events play, those of inactive track versions too, are refused unless `withEvents` is true, which removes the
@@ -165,7 +208,8 @@ engine commands are in `src/engine/document/pool.cpp`; the panel is `ui::PoolPan
   window of its own ([docking.md](docking.md)), which the command then brings to the front with the focus.
 - **What it shows.** A toolbar, the message line, the info line (Audio Files, Used, Total Size, External Files,
   Missing) and a tree (`<listview id="pool">`, [widgets.md](widgets.md)) with the Audio folder, its folders and their
-  clips, folders first and each by name, ASCII letters in either case alike (alpha before Bass), in the columns Media,
+  clips, folders first and each by name, ASCII letters in either case alike (alpha before Bass), and the Trash folder
+  with its clips (rows `f0`, `f<id>`, `c<id>` and `t0`), in the columns Media,
   Used (empty when unused), Status (Missing or External), Key (a drop-down list of the root key of the clip's audio
   events, `select[field=rootKey]`, which sets it with `clip.set`; #1555, p. 417), Info (sample rate, channels,
   length) and Path. The toolbar's View/Attributes (`#pool-attributes`, a pop-up menu `#pool-attributes-menu` as in
@@ -207,23 +251,40 @@ engine commands are in `src/engine/document/pool.cpp`; the panel is `ui::PoolPan
   doesn't move when a job starts. A rename, a move or New Folder that fails says so there too.
 - **Editing.** The names of folders and clips are fields: what is typed renames them (`poolFolder.set`, `clip.set`)
   with Enter or when the field loses the focus; a name typed away keeps the old one. Clips dragged onto a folder's
-  row move into it (`clip.set`, several selected clips in one `history.transaction`). A drag lasts only while the
+  row move into it (`clip.set`, several selected clips in one `history.transaction`), out of the Trash too; clips dragged
+  onto the Trash folder's row go there (`pool.trash`), at once unless events play them, which asks as Delete does. A
+  drag lasts only while the
   button stays down on what it went down on (its `:active` state): a clip let go outside the panel isn't moved by a
   later click on a folder's name or a drag from outside onto a folder. New Folder adds a folder in the selected
   folder or the selected clip's folder.
-- **Deleting** (#2885, pp. 746-747). Delete, Backspace and Edit > Delete (`edit.delete`) remove the selected clips and
-  folders with `pool.remove` while the pool has the focus, in the lower zone or a window of its own (the focus zone
-  `pool`, [key-commands.md](key-commands.md)), and never the events selected in the project window, also when nothing is
-  selected in the pool. Unused clips go at once. If events play any of them, `resources/ui/remove-clips.rml` asks first,
-  with how many events there are, and Remove removes those events too, all in one undo step. The Audio folder can't be
-  removed (p. 740). The message line says what was removed, or why the engine refused, e.g. for a clip that a sampler
-  track plays ("Delete failed: ..." with `.error`). Another project (`project.reset`) closes the question and deselects
-  everything (#2960).
+- **Deleting** (#2885, #2890, pp. 746-747). Delete, Backspace and Edit > Delete (`edit.delete`) remove the selected
+  clips and folders while the pool has the focus, in the lower zone or a window of its own (the focus zone `pool`,
+  [key-commands.md](key-commands.md)), and never the events selected in the project window, also when nothing is
+  selected in the pool. `resources/ui/remove-clips.rml` asks where clips go: Trash (`pool.trash`) or Remove from Pool
+  (`pool.remove`). If events play any of them it says how many there are, and those events go too, all in one undo step.
+  Folders alone and unused clips that are in the Trash already go without a question. The Audio and the Trash folder
+  can't be removed (p. 740). The message line says what was removed, or why the engine refused, e.g. for a clip that a
+  sampler track plays ("Delete failed: ..." with `.error`). Another project (`project.reset`) closes the question and
+  deselects everything (#2960).
+- **Media > Remove Unused Media** (`pool.removeUnusedMedia`, p. 747) and the toolbar's button open the pool and ask the
+  same for the clips that nothing uses.
+- **Media > Empty Trash** (`pool.emptyTrash`, `ui::PoolPanel::emptyTrash`, #2890, p. 747) opens the pool and lists the
+  files that would go in `resources/ui/empty-trash.rml` (`#empty-trash-files`), with how many there are and their size;
+  Erase deletes them with `media.emptyTrash`, and the message line says so, and names those that couldn't be deleted
+  with `.error`. With nothing to delete the message line says that the Trash is empty, or that the project uses its
+  clips.
+- **From clips to events and back** (#2888, p. 748). Media > Select in Project (`pool.selectInProject`) selects the
+  events that play the pool's selected clips in the project window; for an event inside an audio part, the part. If
+  none does, the selection stays and the message line says so. Audio > Find Selected in Pool
+  (`audio.findSelectedInPool`) opens the pool, unfolds the folders that hold them and selects the clips of the selected
+  audio events and of the events inside the selected audio parts, or, with the focus in an audio part editor, of its
+  selected events (`ui::PoolPanel::reveal`). A double click on a clip's row outside its name field and Key list opens
+  the sample editor with the first event on the timeline that plays the clip (`EventDisplay::eventsPlaying`); for a clip
+  that no event plays the message line says that it has to be inserted first, since `sampleEditor.open` takes an event.
 - **Toolbar and Media menu.** Import and Media > Import Medium... (`pool.import`) open the OS's file dialog, then the
   Import Options dialog with `clipsOnly`; Find Missing Files (`pool.findMissing`) opens the Resolve Missing Files
-  dialog (below); from the toolbar, the dialogs belong to the window the pool shows in. Remove
-  Unused Media, Remove Missing Files, Conform Files and Create Folder send `pool.removeUnused`,
-  `media.removeMissing`, `media.conform` and `poolFolder.add`.
+  dialog (below); from the toolbar, the dialogs belong to the window the pool shows in. Remove Missing Files, Conform
+  Files and Create Folder send `media.removeMissing`, `media.conform` and `poolFolder.add`.
 - **Inserting clips.** Media > Insert into Project inserts the pool's selected clips at the project cursor, on the first
   selected audio track (also inside a folded folder) or on a new audio track when no audio track is selected: its
   submenu offers On One Track (`pool.insertOneTrack`) and Each on Its Own Track (`pool.insertSeparateTracks`). The items
@@ -261,9 +322,7 @@ The OS's dialogs are the app's: the dialog's Lua calls the UI function `gnubase.
 
 ## Not yet
 
-The Trash folder and emptying it, which deletes files from disk (p. 747), and the choice between Remove from Pool and
-Trash that the reference asks for each time (Remove from Pool is what GNUbase does); renaming files on disk with their
-clips; the Video folder, regions, the Record folder and Set Pool Record Folder; the Search for File dialog, which the
+The Video folder, regions, the Record folder and Set Pool Record Folder; the Search for File dialog, which the
 reference opens from Resolve Missing Files with Search Options (`media.locate` does its work); the search section; the
 Musical Mode, Tempo, Sign., Algorithm, Type, Date, Origin Time, Image and Reel Name columns, and with them their
 View/Attributes items; setting a clip's snap point in the sample editor (`clip.set snapPoint` sets it through the API);
@@ -273,6 +332,15 @@ tooltip while a clip is dragged from the pool into the project (p. 746); insert 
 (p. 745).
 
 ## Checks
+
+`tests/pool_tests.cpp` checks renaming files with their clips: undo, redo and a reopened project, free and safe names, a
+change of case, external and shared files, a missing, a locked and an unnameable file, a transaction that fails, an old
+name that another file took before undo and redo, and closing without saving, also after a new recording took a saved
+name, clips swapped names or an auto save has the new ones, and not while a job writes files or a recording runs; the
+Trash: moving clips there and back, the project file, and `media.emptyTrash` with each kind of remaining use, files
+outside the project folder and a file that can't be deleted; and that none of it happens while a job reads the files.
+`tests/poolpanel_tests.cpp` checks Delete, dragging and Remove Unused Media with the Trash, the question of Empty Trash,
+a refused rename, Select in Project, Find Selected in Pool, also from an audio part editor, and double clicks.
 
 `tests/pool_tests.cpp` also checks `pool.insert` on a given track and on new tracks: one undo step, positions aligned by
 clip snap points in samples and ticks, missing and unused clips, `replace` keeping an event's edits and trimming a

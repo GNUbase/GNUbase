@@ -27,6 +27,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -37,6 +38,7 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 
 using namespace gnubase::engine;
@@ -628,9 +630,10 @@ namespace
 		Client client{engine};
 		ObjectId track = 0;
 		ObjectId channel = 0;
-		ObjectId folder = 0; // the rack instrument's
-		ObjectId midi = 0;   // the channel of the MIDI track that plays the rack instrument
-		int64_t played = 0;  // frames rendered so far
+		ObjectId folder = 0;      // the rack instrument's
+		ObjectId midi = 0;        // the channel of the MIDI track that plays the rack instrument
+		int64_t played = 0;       // frames rendered so far
+		int64_t silentOffset = 0; // the record offset without the instrument in the graph
 
 		explicit MultiOutputSong(bool hosted, const std::string& plugin = "multioutput", bool rack = false,
 			const std::filesystem::path& settings = {})
@@ -651,6 +654,7 @@ namespace
 			registerTestPlugin(engine, plugin, "instrument");
 			run(client, "audio.setDevice",
 				{{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 10}});
+			silentOffset = recordOffset();
 			const Json added = rack
 				? run(client, "instrument.createRack", {{"instrument", "test:" + plugin}, {"name", "Kit"}})
 				: run(client, "track.add", {{"type", "instrument"}, {"name", "Kit"}, {"instrument", "test:" + plugin}});
@@ -673,12 +677,25 @@ namespace
 					{"notes", {{{"position", 0}, {"length", ticks(24000)}, {"pitch", 60}, {"velocity", 1.0}}}}});
 		}
 
+		// Waits until the graph plays the instrument as the project has it now. A new instrument's job is queued when
+		// updatePlugins returns, but one that switches its outputs leaves the graph first, and a thread of the
+		// engine's own queues the job that activates it again. The instrument's latency on the way to the main mix,
+		// which the record offset includes, tells when it is back in the graph.
 		void settle()
 		{
 			run(client, "audio.updatePlugins");
 			engine.pluginHosts().run([] {}).get();
 			run(client, "audio.updatePlugins");
+			const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(30);
+			while (recordOffset() == silentOffset && std::chrono::steady_clock::now() < deadline)
+			{
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+				run(client, "audio.updatePlugins");
+			}
+			REQUIRE(recordOffset() != silentOffset);
 		}
+
+		int64_t recordOffset() { return run(client, "audio.get").at("device").at("recordOffset").get<int64_t>(); }
 
 		Json trackOf(ObjectId id)
 		{

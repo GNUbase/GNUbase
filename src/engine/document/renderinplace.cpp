@@ -805,6 +805,7 @@ namespace gnubase::engine
 		try
 		{
 			deleteUnfrozenFiles(true);
+			restoreFileNames();
 		}
 		catch (...) // NOLINT(bugprone-empty-catch): out of memory on shutdown leaves the files, nothing more
 		{
