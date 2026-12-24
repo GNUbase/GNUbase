@@ -441,9 +441,11 @@ namespace gnubase::ui
 		m_borders = std::make_unique<PartBorders>(m_binding,
 			*root.QuerySelector(".list-editor-header .part-border-flags"),
 			*root.QuerySelector(".list-cursor-row .part-border-lines"), [this](double ticks) { return snap(ticks); });
-		// A right click in the ruler opens the ruler time format menu too (pp. 69, 1132).
-		if (Rml::Element* ruler = root.QuerySelector(".list-ruler"))
-			ruler->SetAttribute("contextmenu", "list-ruler-format-menu");
+		// A right click in the ruler, also on a part border over it, opens the ruler time format menu too (pp. 69,
+		// 1132).
+		for (const char* selector : {".list-ruler", ".list-editor-header .part-border-flags"})
+			if (Rml::Element* element = root.QuerySelector(selector))
+				element->SetAttribute("contextmenu", "list-ruler-format-menu");
 		// The menus go into the body, so that no zone clips them.
 		Rml::ElementDocument* document = root.GetOwnerDocument();
 		std::string types;

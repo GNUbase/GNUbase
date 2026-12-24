@@ -1168,6 +1168,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".key-editor-row.black", {"background-color": mix(c["background"], c["surface"], .5)}),
         (".key-note", {"background-color": mix(c["surfaceRaised"], c["accent"], .6),
                        "border-width": f"{widths['hairline']}px", "border-color": c["accent"]}),
+        # Show Part Borders grays out the other parts' notes (reference manual p. 1143), but not the selected ones
+        (".key-note.other-part", {"background-color": mix(c["surface"], c["textMuted"], .3),
+                                  "border-color": c["textMuted"]}),
         (".key-note.selected", {"background-color": c["accent2"], "border-color": c["text"]}),
         (".key-note.inactive", {"background-color": mix(c["surface"], c["textMuted"], .3),
                                 "border-color": c["textMuted"]}),

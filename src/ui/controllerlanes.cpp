@@ -112,8 +112,8 @@ namespace gnubase::ui
 			return {static_cast<float>(value), Rml::Unit::PERCENT};
 		}
 
-		// The first child of every lane's area: the layer of the key editor's marker lines (#2727), which placeMarkers
-		// fills.
+		// The layer of the key editor's marker lines (#2727) in every lane's area, after the grid's lines, which
+		// placeMarkers fills.
 		constexpr const char* g_markerLines = R"(<div class="lane-marker-lines"/>)";
 
 		// How many of the area's first children are overlays that no item of the lane is: the layers of the marker
@@ -2424,8 +2424,9 @@ namespace gnubase::ui
 	{
 		std::optional<Item> nearest;
 		const int64_t from = cell(ticks, grid());
+		const int64_t to = nextGridLine(m_time.signatures, from, grid());
 		for (const Item& item : items(lane))
-			if (item.editable && item.start >= from && item.start < from + grid() &&
+			if (item.editable && item.start >= from && item.start < to &&
 				(!nearest ||
 					std::abs(static_cast<double>(item.start) - ticks) <
 						std::abs(static_cast<double>(nearest->start) - ticks)))
@@ -2636,7 +2637,7 @@ namespace gnubase::ui
 		{
 			// The cells of the quantize grid painted over, at least the one clicked.
 			const int64_t from = cell(static_cast<double>(m_painted.front().first), grid());
-			const int64_t to = std::max(m_painted.back().first, from + grid() - 1);
+			const int64_t to = std::max(m_painted.back().first, nextGridLine(m_time.signatures, from, grid()) - 1);
 			std::map<uint64_t, Json> changes;
 			for (const Item& item : items(shown))
 				if (item.editable &&
@@ -2675,7 +2676,7 @@ namespace gnubase::ui
 		{
 			const int64_t step = lengthQuantize();
 			for (int64_t at = cell(static_cast<double>(m_painted.front().first), step); at <= m_painted.back().first;
-				at += step)
+				at = nextGridLine(m_time.signatures, at, step))
 				events[at] = valueAt(std::max(at, m_painted.front().first));
 		}
 		for (auto event = events.begin(); event != events.end();)

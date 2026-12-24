@@ -95,7 +95,8 @@ sends `editor.*` commands.
   round at the ends, in the focused editor; they have no default keys (p. 702).
 - **Show Part Borders** (`ui::PartBorders`, `src/ui/partborders.h`): a flag with the active part's name at its start and
   one at its end (`.part-border[edge=start|end]`), at the top of the key and drum editors' note display and in the
-  list editor's ruler, a line below each (`.part-border-line`) and the time outside them dimmed (`.part-outside`). A drag
+  list editor's ruler, a line below each (`.part-border-line`) and the time outside them dimmed (`.part-outside`). The key
+  and drum editors also gray out the other parts' notes ([key-editor.md](key-editor.md)). A drag
   of a flag resizes the part with `event.resize`, as the project window does, snapped as the editor's notes, one undo step
   when it is released; a locked part's flags are `.locked` and take no drag. The editors show some room after the last
   part meanwhile, so that its end can be dragged to the right.

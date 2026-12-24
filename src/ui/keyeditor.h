@@ -310,14 +310,14 @@ namespace gnubase::ui
 		// Where a note drawn from the ticks pressed starts: the grid's step it falls in, unsnapped with Snap off.
 		int64_t drawStart(double ticks, int pitch) const;
 		// The draw tool's or the drumstick's note as a drag changes it (pp. 1212, 1241): where it starts, its length,
-		// pitch and velocity, and how many times the drumstick repeats it at the grid's steps.
+		// pitch and velocity, and up to where the drumstick repeats it at the grid's lines.
 		struct NoteDraw
 		{
 			int64_t start = 0;
 			int64_t length = 0;
 			int pitch = 0;
 			double velocity = 0.0;
-			int64_t repeats = 1;
+			int64_t repeatTo = 0; // project ticks
 		};
 		NoteDraw noteDraw(const Rml::Event& event) const;
 		// Ends the draw: removes the drawn note and the velocity and inserts the draw's notes.

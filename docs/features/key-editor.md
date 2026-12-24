@@ -139,7 +139,7 @@ the edits of several parts go in one `history.transaction`.
                                       .part-border-lines (midi-editors.md); .project-cursor (.off out of view);
                                       .key-editor-notes with a .key-note[part][note]
                                       per note (.selected, .inactive outside the part editing mode, .drawing,
-                                      .muted);
+                                      .muted, .other-part while Show Part Borders grays it out);
                                       .key-editor-step-cursor (.off while step input is off); .tool-rectangle, the
                                       object selection tool's selection rectangle, .key-editor-range, the range
                                       selection tool's range, and .key-editor-trim-line, the
@@ -174,10 +174,11 @@ The time axis has its furniture in `src/ui/keyeditortimeline.cpp`:
 - **Lines** (#2895, pp. 1141, 1203; `ui/editorgrid.h`): vertical lines behind the notes at the bars, the beats and the
   steps of the grid that notes snap to, where the project's tempo and signatures put them, each kind in a color of its
   own from the themes. Lines closer than 6 dp are left out as the zoom goes out: a bar's grid steps, then its beats,
-  then every other bar line and more. The controller lanes show the same lines. The in-place editor's lie on the
-  project window's timeline.
+  then all bar lines but every second, fourth and so on, counted from the project's first bar as the ruler labels them,
+  so that scrolling moves none to another bar. The controller lanes show the same lines. The in-place editor's lie on
+  the project window's timeline.
 - **Ruler** (#2883, pp. 313-315, 1132-1133; `ui/editorruler.h`): over the note display, in the editor's time format
-  (`timeFormat`), which its arrow button and a right click in it pick; with Ctrl (Cmd) the format picked is the
+  (`timeFormat`), which its arrow button and a right click in it, also on a locator or a part border, pick; with Ctrl (Cmd) the format picked is the
   project's primary one too. A click in its lower half sets the project cursor and a drag from there down or up zooms in
   or out around the press. Its upper half shows the locator range with a handle for each locator: a drag beside the range
   defines it, a drag of a handle moves that locator, also past the other one, a drag inside the range moves it, and a
@@ -194,7 +195,8 @@ The time axis has its furniture in `src/ui/keyeditortimeline.cpp`:
   user setting `ui.editorAutoScroll`, so it is the same after GNUbase starts again.
 - **Show Part Borders** (#2900, p. 1143): the active part's start and end, which a drag moves
   ([midi-editors.md](midi-editors.md)). While they show, the note display has room after the last part, a quarter of the
-  parts' range and at least four quarters.
+  parts' range and at least four quarters, and the notes of the other parts are grayed out (`.other-part`), without
+  their event color; the selected ones keep the selection's look.
 
 The in-place editor has only the lines: the rest is the project window's.
 
@@ -350,8 +352,8 @@ not the project window's selected events.
   in the editors of that kind in the window, and the window's layout keeps it.
 - **Marker lines** (#2727, pp. 422, 425-426, [markers.md](markers.md)): a line at each marker behind the notes of the
   note display and across the controller lanes: `.key-editor-marker-line` in the layer `.key-editor-marker-lines` of
-  `.key-editor-grid`, and `.lane-marker-line` in the layer `.lane-marker-lines`, the first child of every lane's
-  `.controller-lane-area`. Which markers follows the user setting `ui.markerLines` as the project window's lines do:
+  `.key-editor-grid`, and `.lane-marker-line` in the layer `.lane-marker-lines` of every lane's
+  `.controller-lane-area`, after the grid's lines. Which markers follows the user setting `ui.markerLines` as the project window's lines do:
   `active` shows the active marker track's position markers and the start and end of its cycle markers, `all` every
   marker track's, `off` none; marker tracks hidden in the project window's Visibility tab show none (#2752), and
   `trackVisibility.changed` redraws the lines, since hiding is no undo step. The editor reads the markers from the
@@ -376,11 +378,13 @@ the info line's Range Start, Range End and Range Length (p. 1199).
 
 - `tests/editortimeline_ui_tests.cpp`: which lines a stretch has, across a signature change, zoomed out and inside a bar;
   the lines at the notes on bars, beats and grid steps in the note display and on the Velocity lane, zoomed, scrolled,
-  with another grid and signature, and per sound in the drum editor; the ruler on the notes' and the lanes' axis, its
+  with another grid and signature, and per sound in the drum editor; the drumstick and the draw tool on the lanes in 7/8
+  with a grid of quarters; the ruler on the notes' and the lanes' axis, its
   click, zoom drag, bar numbers and time format menu in both editors; each gesture on the locators, cycle mode, a
-  reversed range and following the transport; the project cursor in both editors, zoomed, scrolled and during playback,
-  Auto-Scroll off, in both modes, suspended, with F and after a restart; the part borders dragged and undone, a note
-  drawn in the added stretch, a locked part, and the list editor's; a golden image of all of it.
+  reversed range and following the transport; the project cursor in both editors, after a tempo change, zoomed, scrolled
+  and during playback, Auto-Scroll off, in both modes, suspended by a press in the note display and on a lane, with F
+  and after a restart; the part borders dragged and undone, a note drawn in the added stretch, a locked part, the other
+  parts' notes grayed out, a flag at the left edge, and the list editor's; a golden image of all of it.
   `tests/inplaceeditor_ui_tests.cpp` has the in-place editor's lines across a tempo change.
 - `tests/keyeditormarkers_ui_tests.cpp`: the marker lines for the active marker track, every track and none by
   `ui.markerLines`, at the cycle markers' two ends, in the note display and on the Velocity lane; following a moved,

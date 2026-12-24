@@ -1110,6 +1110,7 @@ namespace gnubase::ui
 		updateMarkers();
 		render();
 		showLanes();
+		placeCursor(); // again: the lanes have the project's tempo now, which the cursor's place depends on
 	}
 
 	std::vector<std::pair<uint64_t, uint64_t>> KeyEditor::viewSelection() const
@@ -1669,16 +1670,20 @@ namespace gnubase::ui
 			notes->SetInnerRML(rml);
 			m_notesRml = rml;
 		}
+		// Show Part Borders grays out the notes of all parts but the active one (p. 1143).
+		const uint64_t activePart = bordersShown() ? m_view.value("activePart", uint64_t{0}) : 0;
 		if (notes != nullptr)
 			for (int i = 0; i < notes->GetNumChildren(); ++i)
 				if (const Note* found = noteOf(notes->GetChild(i)))
 				{
 					Rml::Element* shown = notes->GetChild(i);
+					const bool otherPart = activePart != 0 && found->part != activePart;
 					setClass(shown, "selected", selected(*found));
-					// Selected, inactive and muted notes keep the style sheets' look.
+					setClass(shown, "other-part", otherPart);
+					// Selected, inactive and muted notes and those of the other parts keep the style sheets' look.
 					const auto color = m_noteColors.find({found->part, found->id});
 					const std::string wanted =
-						color == m_noteColors.end() || selected(*found) || !found->editable || found->mute
+						color == m_noteColors.end() || selected(*found) || !found->editable || found->mute || otherPart
 						? ""
 						: color->second;
 					if (attribute(*shown, "color") == wanted)
@@ -2519,7 +2524,8 @@ namespace gnubase::ui
 		return {axisTicks(static_cast<double>(x), m_from, m_to, m_tempo), m_order.at(static_cast<size_t>(row))};
 	}
 
-	// The quantize grid (quantize.set, p. 1196) from the project start; Ctrl (Cmd) turns snap off (p. 1213).
+	// The quantize grid (quantize.set, p. 1196), which counts from each bar's start (ui/editorgrid.h); Ctrl (Cmd) turns
+	// snap off (p. 1213).
 	int64_t KeyEditor::grid(int pitch) const
 	{
 		// The drum editor's Use Snap from Drum Map (p. 1227): the sound's snap.
@@ -3987,7 +3993,7 @@ namespace gnubase::ui
 				g_maxVelocity;
 		// With Shift the note moves along. The draw tool's note is as long as a multiple of the length quantize as it
 		// was dragged; the drumstick's, with Snap off and Show Note Length, as long as it was dragged, else it repeats
-		// at every step of the grid it was dragged over.
+		// at every line of the grid it was dragged over.
 		const double moved = ticks - m_drawnFrom;
 		if (event.GetParameter("shift_key", 0) != 0)
 			draw.start = snap(static_cast<double>(draw.start) + moved, m_snapOff, draw.pitch);
@@ -3998,9 +4004,7 @@ namespace gnubase::ui
 		else if (m_snapOff && !diamonds())
 			draw.length = std::max<int64_t>(draw.length + std::llround(moved), 1);
 		else
-			draw.repeats = std::max<int64_t>(1,
-				static_cast<int64_t>(
-					std::ceil((ticks - static_cast<double>(draw.start)) / static_cast<double>(grid(draw.pitch)))));
+			draw.repeatTo = static_cast<int64_t>(std::ceil(ticks));
 		return draw;
 	}
 
@@ -4470,14 +4474,20 @@ namespace gnubase::ui
 		removeDrawn();
 		if (Rml::Element* velocity = m_root.get()->QuerySelector(".key-editor-velocity"))
 			velocity->SetClass("off", true);
-		// The drumstick repeats notes at every step of the grid it was dragged over (p. 1241).
+		// The drumstick repeats notes at every line of the grid it was dragged over (p. 1241), with Snap off at every
+		// step from where it was pressed.
 		const int64_t step = grid(draw.pitch);
 		const Part* part = partAt(draw.start);
 		std::vector<std::pair<int64_t, int>> notes;
-		for (int64_t i = 0; part != nullptr && i < draw.repeats && draw.start + (i * step) < part->end; ++i)
-			notes.emplace_back(draw.start + (i * step), draw.pitch);
-		if (part != nullptr)
-			addNotes(*part, notes, draw.length, draw.velocity);
+		if (part == nullptr)
+			return;
+		int64_t start = draw.start;
+		do
+		{
+			notes.emplace_back(start, draw.pitch);
+			start = m_snapOff ? start + step : nextGridLine(m_time.signatures, start, step);
+		} while (start < std::min(draw.repeatTo, part->end));
+		addNotes(*part, notes, draw.length, draw.velocity);
 	}
 
 	void KeyEditor::endExpression()

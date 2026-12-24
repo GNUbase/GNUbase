@@ -40,10 +40,11 @@ namespace gnubase::ui
 		: m_binding(binding), m_handlers(std::move(handlers)), m_row(row.GetObserverPtr()),
 		  m_changed(binding.on("transport.changed", [this](const engine::Event& event) { follow(event.data); }))
 	{
-		row.SetInnerRML(R"(<ruler contextmenu=")" + formatMenu +
-			R"("/><div class="ruler-locators"><div class="ruler-locator-range off"/>)"
-			R"(<div class="ruler-locator" edge="left"/><div class="ruler-locator" edge="right"/></div>)"
-			R"(<button class="ruler-format icon-only" menu=")" +
+		// On the row, so that a right click on what lies over the ruler opens the menu too.
+		row.SetAttribute("contextmenu", formatMenu);
+		row.SetInnerRML(R"(<ruler/><div class="ruler-locators"><div class="ruler-locator-range off"/>)"
+						R"(<div class="ruler-locator" edge="left"/><div class="ruler-locator" edge="right"/></div>)"
+						R"(<button class="ruler-format icon-only" menu=")" +
 			formatMenu +
 			R"(" title="Ruler Time Format"><svg class="icon" src="../icons/general-arrow-down.svg"/></button>)");
 		for (const Rml::EventId event : g_rowEvents)

@@ -16,6 +16,8 @@ namespace gnubase::ui
 	// bar, as quantizing counts (midi/quantize.cpp), and at the next bar's start.
 	time::Ticks gridLineBefore(const time::SignatureMap& signatures, double ticks, time::Ticks step);
 	time::Ticks nearestGridLine(const time::SignatureMap& signatures, double ticks, time::Ticks step);
+	// The one after a line: a step later, or the next bar's start before that.
+	time::Ticks nextGridLine(const time::SignatureMap& signatures, time::Ticks line, time::Ticks step);
 
 	// Where the lines are, project ticks, each kind without those of the kinds before it.
 	struct EditorGrid
@@ -29,7 +31,8 @@ namespace gnubase::ui
 	};
 
 	// The lines on a time axis (axisFraction in ui/timeformat.h) with grids of these steps. Lines closer than the
-	// minimum, a share of the axis, are left out: every other bar line or more, and a bar's beats or steps.
+	// minimum, a share of the axis, are left out: a bar's beats or steps, and all bar lines but every second, fourth
+	// and so on, counted from the first bar as the ruler labels them, so that scrolling moves none to another bar.
 	EditorGrid editorGrid(const time::SignatureMap& signatures, time::Ticks from, time::Ticks to,
 		const time::TempoMap* tempo, const std::vector<time::Ticks>& steps, double minimum);
 

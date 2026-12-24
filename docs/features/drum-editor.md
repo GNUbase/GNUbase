@@ -177,9 +177,9 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
   right (4 dp or more) also the notes of its sound that start up to where the mouse is released, in one undo step,
   also when it is released outside the editor. A click that hardly moves deletes only the note clicked, not the
   doubles and close flams under the mouse. The object selection tool's double click does the same: in the empty grid
-  it inserts, with a drag to the right at every step of the grid; on a note it deletes it, with a drag to the right
-  and Snap on (Ctrl/Cmd not held) the sound's notes up to the release. A move goes from row to row in the list's
-  order. While a drag inserts (p. 1241), up or down changes the new notes' velocity by one step of 127 per dp counted
+  it inserts, with a drag to the right at every line of the grid (with Snap off a step apart); on a note it deletes it,
+  with a drag to the right and Snap on (Ctrl/Cmd not held) the sound's notes up to the release. A move goes from row to
+  row in the list's order. While a drag inserts (p. 1241), up or down changes the new notes' velocity by one step of 127 per dp counted
   from 4 dp once the mouse went up or down that far, so that a click that slips keeps Insert Velocity and every value
   past it can be reached, and `.key-editor-velocity` shows it beside the notes; with Alt up or down changes their
   pitch to the sound under the mouse instead, whose length (with Drum-Map Link) and grid (with Use Snap from Drum Map)

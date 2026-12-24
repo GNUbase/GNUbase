@@ -259,6 +259,9 @@ TEST_CASE("an editor's grid has lines at bars, beats and grid steps, none closer
 	CHECK(ui::nearestGridLine(signatures, 3.3 * g_quarter, g_quarter) == second);
 	CHECK(ui::gridLineBefore(signatures, 3.4 * g_quarter, g_quarter) == 3 * g_quarter);
 	CHECK(ui::gridLineBefore(signatures, static_cast<double>(second), g_quarter) == second);
+	CHECK(ui::nextGridLine(signatures, 2 * g_quarter, g_quarter) == 3 * g_quarter);
+	CHECK(ui::nextGridLine(signatures, 3 * g_quarter, g_quarter) == second);
+	CHECK(ui::nextGridLine(signatures, second, g_quarter) == second + g_quarter);
 
 	// Eighths are too close where quarters are not: the 7/8 bar has no beats, but its quarters.
 	const double eighth = static_cast<double>(g_quarter) / 2 / static_cast<double>(end);
@@ -272,6 +275,14 @@ TEST_CASE("an editor's grid has lines at bars, beats and grid steps, none closer
 	CHECK(grid.bars.size() == 51);
 	CHECK(grid.bars.at(1) == 2 * g_bar);
 	CHECK(grid.beats.empty());
+	// The same ones in a stretch that starts a bar later, or in the middle of a bar.
+	for (const int64_t from : {g_bar, 3 * g_bar / 2})
+	{
+		grid = ui::editorGrid(time::SignatureMap(), from, from + (100 * g_bar), nullptr, steps, 0.02);
+		CHECK(grid.bars.size() == 50);
+		CHECK(
+			std::all_of(grid.bars.begin(), grid.bars.end(), [](time::Ticks line) { return line % (2 * g_bar) == 0; }));
+	}
 
 	// Only what is in view, also inside a bar.
 	grid = ui::editorGrid(time::SignatureMap(), g_quarter + 1, 3 * g_quarter, nullptr, {g_quarter / 2}, 0.0);
@@ -310,6 +321,61 @@ TEST_CASE("the key editor's lines are where notes at bars, beats and grid steps 
 	CHECK_FALSE(f.lineAt("bars", fourth));
 	f.app.call("signature.add", {{"bar", 0}, {"numerator", 3}, {"denominator", 4}});
 	REQUIRE(f.app.waitUntil([&] { return f.lineAt("bars", fourth); }));
+}
+
+TEST_CASE(
+	"the drumstick and the draw tool on the lanes stay on the grid's lines in 7/8 with a grid of quarters", "[ui]")
+{
+	Fixture f("drum");
+	f.app.call("signature.add", {{"bar", 0}, {"numerator", 7}, {"denominator", 8}});
+	f.app.call("quantize.set", {{"settings", {{"grid", "1/4"}}}});
+	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 1}}}}});
+	const auto modulation = [&] { return f.elements(".controller-lane-type").at(0).at("text") == "Modulation (CC 1)"; };
+	REQUIRE(f.app.waitUntil([&] { return modulation() && f.lines(".key-editor-grid .grid-bars").size() == 3; }));
+	const auto positions = [&](const char* kind)
+	{
+		const Json part = f.partJson();
+		std::vector<int64_t> found;
+		for (const Json& item : part.at(kind))
+			found.push_back(item.at("position").get<int64_t>());
+		std::sort(found.begin(), found.end());
+		return found;
+	};
+	const int64_t second = 7 * g_quarter / 2; // bar 2's start
+	const std::vector<int64_t> lines = {g_quarter, 2 * g_quarter, 3 * g_quarter, second, second + g_quarter};
+	const auto grid = [&](double quarters)
+	{ return f.point(".key-editor-body .key-editor-grid", quarters * g_quarter, 0.5); };
+	const auto lane = [&](double quarters, double down)
+	{ return f.point(".controller-lane-area", quarters * g_quarter, down); };
+
+	f.click(of(".key-tool[key-tool=draw]"));
+	f.drag(grid(1.1), grid(5.1));
+	REQUIRE(f.app.waitUntil([&] { return positions("notes").size() == lines.size(); }));
+	CHECK(positions("notes") == lines);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").empty(); }));
+
+	// With Snap off a step apart from where it was pressed, bar lines or not.
+	f.app.ui().drag(f.window, grid(1.1), grid(5.3), {"ctrl"});
+	REQUIRE(f.app.waitUntil([&] { return positions("notes").size() == 5; }));
+	const std::vector<int64_t> unsnapped = positions("notes");
+	for (size_t i = 1; i < unsnapped.size(); ++i)
+		CHECK(unsnapped[i] - unsnapped[i - 1] == g_quarter);
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").empty(); }));
+
+	f.drag(lane(1.1, 0.5), lane(5.1, 0.5));
+	REQUIRE(f.app.waitUntil([&] { return !positions("controllers").empty(); }));
+	CHECK(positions("controllers") == lines);
+
+	// A click in bar 1's last cell, half a quarter long, leaves the note on bar 2's first beat as it is.
+	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "velocity"}}}}});
+	f.add({3 * g_quarter, second});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-bar").size() == 2; }));
+	f.click(lane(3.3, 0.1));
+	const auto velocity = [&](size_t note) { return f.partJson().at("notes").at(note).at("velocity").get<double>(); };
+	REQUIRE(f.app.waitUntil([&] { return velocity(0) > 0.8; }));
+	CHECK(velocity(1) == Approx(0.5).margin(1e-4));
 }
 
 TEST_CASE("the drum editor's rows have the lines of their sounds' snaps with Use Snap from Drum Map", "[ui]")
@@ -558,9 +624,32 @@ TEST_CASE("the project cursor lies over the notes and the lanes, and Auto-Scroll
 	f.app.call("transport.locate", {{"position", 6 * g_beatSamples}});
 	REQUIRE(f.app.waitUntil([&] { return f.has(cursor, "off"); }));
 	CHECK(f.shown() == suspended);
+	// A click on the button resumes it, a press on a controller lane suspends it again.
+	f.click(of(".key-auto-scroll"));
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".key-auto-scroll", "suspended"); }));
+	CHECK(f.checked(".key-auto-scroll"));
+	f.click(f.point(".controller-lane-area", f.shown().first + 1.0, 0.5));
+	REQUIRE(f.app.waitUntil([&] { return f.has(".key-auto-scroll", "suspended"); }));
 	f.stop();
 	REQUIRE(f.app.waitUntil([&] { return !f.has(".key-auto-scroll", "suspended"); }));
 	CHECK(f.app.call("history.get").at("steps").size() == 2); // the track and the part: a view changes no project
+}
+
+TEST_CASE("the project cursor stays at its time over the notes and the lanes when the tempo changes", "[ui]")
+{
+	Fixture f;
+	const auto at = [&](double beats)
+	{
+		const double x = f.across(beats * g_quarter);
+		return std::abs(f.number(".key-editor-grid .project-cursor", "x") - x) <= 1.5 &&
+			std::abs(f.number(".controller-lanes .project-cursor", "x") - x) <= 1.5;
+	};
+	f.app.call("transport.locate", {{"position", 3 * g_beatSamples}});
+	REQUIRE(f.app.waitUntil([&] { return at(3); }));
+	f.app.call("project.set", {{"tempo", 60.0}});
+	REQUIRE(f.app.waitUntil([&] { return at(1.5); }));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return at(3); }));
 }
 
 TEST_CASE("auto-scroll is as it was after GNUbase starts again", "[ui]")
@@ -670,6 +759,108 @@ TEST_CASE("Show Part Borders shows the active part's ends, and a drag of one res
 	f.app.call("editor.set", {{"editor", "window"}, {"showPartBorders", true}});
 	f.app.call("event.set", {{"events", {f.part}}, {"lock", true}});
 	REQUIRE(f.app.waitUntil([&] { return f.has(".part-border[edge=end]", "locked"); }));
+}
+
+TEST_CASE("Show Part Borders grays out the notes of the parts that are not active", "[ui]")
+{
+	const std::string content = GENERATE(as<std::string>(), "key", "drum");
+	INFO(content);
+	Fixture f(content, true);
+	const uint64_t own = f.add({0}).at(0);
+	// Another track's part at the same time.
+	const uint64_t track = f.app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t part =
+		f.app.call("midiPart.add", {{"track", track}, {"position", 0}, {"length", 2 * g_bar}, {"name", "Other"}})
+			.at("part")
+			.at("id")
+			.get<uint64_t>();
+	f.app.call("note.add",
+		{{"part", part},
+			{"notes",
+				Json::array({{{"position", g_quarter}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}}})}});
+	f.app.call("editor.open",
+		{{"editor", "window"}, {"parts", Json::array({f.part, part})}, {"activePart", f.part}, {"content", content}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".key-note").size() == 2; }));
+	const std::string ownNote = ".key-note[note=\"" + std::to_string(own) + "\"]";
+	const std::string otherNote = ".key-note[part=\"" + std::to_string(part) + "\"]";
+	// Grayed out without its event color, which the style sheets' look would not show through.
+	const auto gray = [&](const std::string& note)
+	{
+		const bool other = f.has(note, "other-part");
+		CHECK(f.elements(note).at(0).at("attributes").contains("color") != other);
+		return other;
+	};
+	REQUIRE(f.app.waitUntil([&] { return f.has(otherNote, "other-part"); }));
+	CHECK(gray(otherNote));
+	CHECK_FALSE(gray(ownNote));
+
+	f.app.call("editor.set", {{"editor", "window"}, {"activePart", part}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(ownNote, "other-part"); }));
+	CHECK(gray(ownNote));
+	CHECK_FALSE(gray(otherNote));
+
+	f.click(of("#editor-part-borders"));
+	REQUIRE(f.app.waitUntil([&] { return !f.has(ownNote, "other-part"); }));
+	CHECK_FALSE(gray(ownNote));
+	CHECK_FALSE(gray(otherNote));
+}
+
+TEST_CASE("a part border's flag near the note display's left edge stays off the keyboard", "[ui]")
+{
+	Fixture f("key", true);
+	const std::string end = ".part-border[edge=end]";
+	f.zoomIn(2.9 * g_bar);
+	f.zoomIn(2.9 * g_bar);
+	REQUIRE(f.has(end, "off"));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			f.app.ui().wheel(f.window, of(".key-editor-body"), 0.0F, -0.25F, {"shift"});
+			f.step();
+			return !f.has(end, "off");
+		}));
+	const Json grid = f.box(".key-editor-grid");
+	const Json flag = f.box(end);
+	const auto left = static_cast<int>(std::lround(grid.at("x").get<double>()));
+	const auto y = static_cast<int>(flag.at("y").get<double>() + 4.0);
+	REQUIRE(flag.at("x").get<double>() < left - 10);
+	const auto onFlag = [&](int x)
+	{
+		const Json under = f.app.ui().move(f.window, {"", 0, ui::Point{x, y}}).at("element");
+		return under.dump().find("part-border") != std::string::npos;
+	};
+	CHECK(onFlag(left + 2));
+	CHECK_FALSE(onFlag(left - 8));
+}
+
+TEST_CASE("a right click on the locators and the part borders in a ruler opens the time format menu", "[ui]")
+{
+	const std::string content = GENERATE(as<std::string>(), "key", "list");
+	INFO(content);
+	Fixture f(content, true);
+	std::vector<std::string> targets = {".part-border[edge=start]", ".part-border[edge=end]"};
+	std::string item = "#key-ruler-format-menu [ruler-time-format=seconds]";
+	if (content == "list")
+	{
+		f.click(of("#editor-part-borders"));
+		item = "#list-ruler-format-menu [list-format=seconds]";
+	}
+	else
+	{
+		f.locators(g_beatSamples, 4 * g_beatSamples);
+		REQUIRE(f.app.waitUntil([&] { return !f.has(".ruler-locator-range", "off"); }));
+		targets.insert(targets.end(), {".ruler-locator-range", ".ruler-locator[edge=left]"});
+	}
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".part-border[edge=end]", "off"); }));
+	const auto open = [&] { return f.elements(item).at(0).at("visible").get<bool>(); };
+	for (const std::string& target : targets)
+	{
+		INFO(target);
+		f.app.ui().click(f.window, of(target), ui::MouseButton::Right, 1, {});
+		REQUIRE(f.app.waitUntil(open));
+		f.app.ui().key(f.window, "Escape");
+		REQUIRE(f.app.waitUntil([&] { return !open(); }));
+	}
 }
 
 TEST_CASE("the list editor shows the part borders in its event display when Show Part Borders is on", "[ui]")

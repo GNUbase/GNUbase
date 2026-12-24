@@ -252,7 +252,8 @@
 /* Show Part Borders in the key, drum and list editors (#2900, p. 1143): a flag with the active part's name at its start
    and one at its end, which a drag moves (not .locked parts'), the lines below them and the time outside them dimmed.
    Code places them, with .off outside the stretch shown. In the key and drum editors the flags hang from the ruler
-   over the note display's top edge, in the list editor they lie in its ruler's upper half. */
+   over the note display's top edge, in the list editor they lie in its ruler's upper half. They end at its sides, not
+   over the keyboard or the drum sound list beside it. */
 .part-border-flags
 {
 	position: absolute;
@@ -260,6 +261,8 @@
 	right: 0;
 	top: 100%;
 	height: 12dp;
+	overflow: hidden;
+	clip: always; /* RmlUi clips only content that overflows in flow, not the absolute parts */
 	pointer-events: none;
 }
 

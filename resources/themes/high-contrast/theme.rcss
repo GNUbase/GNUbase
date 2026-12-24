@@ -1244,6 +1244,11 @@
 		border-width: 1px;
 		border-color: #ffff00;
 	}
+	.key-note.other-part
+	{
+		background-color: #3c3c3c;
+		border-color: #c8c8c8;
+	}
 	.key-note.selected
 	{
 		background-color: #00ffff;

@@ -72,8 +72,13 @@ namespace gnubase::ui
 	time::Ticks nearestGridLine(const time::SignatureMap& signatures, double ticks, time::Ticks step)
 	{
 		const time::Ticks before = gridLineBefore(signatures, ticks, step);
-		const time::Ticks after = std::min(before + step, barAt(signatures, ticks).second);
+		const time::Ticks after = nextGridLine(signatures, before, step);
 		return ticks - static_cast<double>(before) < static_cast<double>(after) - ticks ? before : after;
+	}
+
+	time::Ticks nextGridLine(const time::SignatureMap& signatures, time::Ticks line, time::Ticks step)
+	{
+		return std::min(line + step, barAt(signatures, static_cast<double>(line)).second);
 	}
 
 	EditorGrid editorGrid(const time::SignatureMap& signatures, time::Ticks from, time::Ticks to,
@@ -83,13 +88,14 @@ namespace gnubase::ui
 		grid.steps.resize(steps.size());
 		const auto at = [&](time::Ticks ticks) { return axisFraction(static_cast<double>(ticks), from, to, tempo); };
 		const time::Ticks first = std::max<time::Ticks>(from, 0);
-		int64_t bar = signatures.toBarsBeats(first).bar;
+		const int64_t firstBar = signatures.toBarsBeats(first).bar;
+		std::vector<time::Ticks> bars; // the starts from firstBar on
+		int64_t bar = firstBar;
 		for (time::Ticks start = signatures.barStart(bar); start <= to; start = signatures.barStart(++bar))
 		{
 			const time::Ticks end = signatures.barStart(bar + 1);
 			const double place = at(start);
-			if (start >= first && (grid.bars.empty() || place - at(grid.bars.back()) >= minimum - g_rounding))
-				grid.bars.push_back(start);
+			bars.push_back(start);
 			const time::Ticks beat = 4 * time::g_ticksPerQuarter / signatures.signatureAt(start).denominator;
 			const auto fits = [&](time::Ticks step)
 			{ return step > 0 && at(start + step) - place >= minimum - g_rounding; };
@@ -107,6 +113,22 @@ namespace gnubase::ui
 			for (size_t i = 0; i < steps.size(); ++i)
 				if (fits(steps[i]))
 					add(steps[i], beats, grid.steps[i]);
+		}
+		// Every bar whose number is a multiple of the smallest power of two that leaves enough room.
+		const auto count = static_cast<int64_t>(bars.size());
+		bool close = true;
+		for (int64_t every = 1; close; every *= 2)
+		{
+			close = false;
+			grid.bars.clear();
+			for (int64_t i = (every - (firstBar % every)) % every; i < count && !close; i += every)
+			{
+				const time::Ticks start = bars[static_cast<size_t>(i)];
+				if (start < first)
+					continue;
+				close = !grid.bars.empty() && at(start) - at(grid.bars.back()) < minimum - g_rounding;
+				grid.bars.push_back(start);
+			}
 		}
 		return grid;
 	}
