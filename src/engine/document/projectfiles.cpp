@@ -336,6 +336,7 @@ namespace gnubase::engine
 		// Saves the project folder.
 		const bool autoSave = isAutoSave(fs::u8path(file));
 		deleteUnfrozenFiles(true, &project); // the project closes, but keeps what either project is frozen with
+		restoreFileNames(&project);
 		// The color the user last applied is the application's (reference manual p. 1621), not the project's.
 		project.lastAppliedColor = std::move(m_project.lastAppliedColor);
 		m_project = std::move(project);
@@ -388,6 +389,7 @@ namespace gnubase::engine
 		m_lastSave = m_clock->now();
 		m_autoSaveFailure.reset(); // it may have moved to another folder
 		resetNewFiles();
+		m_savedFileNames.clear();
 		context.emit("project.saved", {{"file", m_file}});
 		if (remember(file))
 			context.emit("project.recentChanged");
