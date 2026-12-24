@@ -106,8 +106,9 @@ namespace gnubase::engine::plugins
 	// bypassed slot processes the plugin and outputs its input, delayed by the plugin's latency. Events that don't fit
 	// its event lists are dropped, and it logs how many in the first block that drops them.
 	//
-	// Threads: [main] calls are the plugin's main thread, the plugin job thread in the engine; they may only happen
-	// while no graph processes the slot.
+	// Threads: [main] calls are the plugin's main thread, the plugin job thread in the engine. activate, deactivate and
+	// destroy may only happen while no graph processes the slot; the others, such as loadPreset, at any time: what the
+	// audio thread reads of the parameters is never changed or freed under it (ParameterTable).
 	class PluginSlot final : public graph::Processor
 	{
 	public:
@@ -151,10 +152,12 @@ namespace gnubase::engine::plugins
 		void copyOutput(uint32_t port, const graph::ProcessContext& context) const noexcept;
 
 		// [main] Activates the plugin for blocks of up to maxFrames at the sample rate, unless it is active for them
-		// already. Returns whether it is active.
+		// already, also from the reload of a failed remote plugin. Returns whether it is active.
 		bool activate(double sampleRate, uint32_t maxFrames);
 		// [main] Deactivates the plugin; then the slot outputs silence. Gestures the plugin has open end.
 		void deactivate();
+		// [main] Whether activate() succeeded, until deactivate().
+		bool active() const noexcept { return m_active; }
 		// [main] Deactivates and destroys the plugin, e.g. a remote one's instance in its host process.
 		void destroy();
 		// [any] Whether the plugin is active for blocks of up to maxFrames at the sample rate.
@@ -221,12 +224,43 @@ namespace gnubase::engine::plugins
 		};
 
 		void allocate(bool input, uint32_t maxFrames);
+		// What the audio thread needs of the plugin's parameter list, by the plugin's parameter index. The list never
+		// changes in a table: another list is another table (publishTable), and one whose ids stay keeps its table.
+		struct ParameterTable
+		{
+			explicit ParameterTable(const std::vector<PluginParameter>& parameters);
+
+			uint64_t serial = 0; // counts the published tables
+			std::vector<uint32_t> ids;
+			std::vector<std::pair<uint32_t, uint32_t>> index; // id → index in ids, sorted by id
+			// Values from setParameters that the plugin doesn't have yet.
+			std::unique_ptr<std::atomic<double>[]> targets;
+			std::unique_ptr<std::atomic<bool>[]> changed;
+			std::atomic<uint64_t> changes{0}; // counts the calls that marked a value as changed
+			// Audio thread: the calls whose values went out, and the gesture each parameter has open, or 0.
+			uint64_t seenChanges = 0;
+			std::vector<uint64_t> openGestures;
+		};
+
 		std::vector<plugin::AudioPortInfo> readOutputs() const;
 		void captureOutputs();
 		void activateOutputs();
+		// [main] Whether activateOutputs switched on the outputs that setOutputs wants now.
+		bool outputsActivated() const;
 		void addParameterChanges() noexcept;
 		bool readParameters(std::vector<PluginParameter>& parameters) const;
 		void captureParameters();
+		// [main] Under m_parameterDataMutex: whether the parameters have the current table's ids in its order.
+		bool sameIds(const std::vector<PluginParameter>& parameters) const;
+		// [main] Under m_parameterDataMutex: makes the table the current one, which the audio thread takes over at its
+		// next block, and frees those it can't use any more.
+		void publishTable(std::unique_ptr<ParameterTable> table);
+		// [audio] Takes over the current table at a block's start, with the gestures open in the one before, and lets
+		// go of that one. Gestures of parameters that the new table lacks end. Real-time safe. Also [main] while no
+		// graph processes the slot.
+		void adoptTable() noexcept;
+		// [main] Under m_parameterDataMutex: frees the tables the audio thread let go of.
+		void freeOldTables();
 		// What playback had at a frame of the block: where it played, the cycle lap and the arranger turns, or
 		// not playing.
 		static TransportStamp stampAt(const graph::ProcessContext& context, uint32_t offset) noexcept;
@@ -237,8 +271,9 @@ namespace gnubase::engine::plugins
 		// Queues a change for the engine. A gesture's end that doesn't fit waits for the next block, with every change
 		// after it. Returns whether the change is on its way. Real-time safe.
 		bool report(const ParameterChange& change) noexcept;
-		// Ends the gestures the plugin has open, as it can't any more: it was deactivated, destroyed or failed, or its
-		// parameter list changes. Without their end, touch automation would go on recording. Real-time safe.
+		// Ends the gestures open in the held table, as the plugin can't any more: it was deactivated, destroyed or
+		// failed, its new parameter list lacks them, or it got another list while inactive. Without their end, touch
+		// automation would go on recording. Real-time safe.
 		void endGestures(const TransportStamp& stamp) noexcept;
 		// Whether the plugin won't answer any more, as opposed to a single block its host process answered too late.
 		bool gone() const noexcept;
@@ -256,15 +291,17 @@ namespace gnubase::engine::plugins
 		std::atomic<uint32_t> m_activeFrames{0};
 		std::atomic<bool> m_bypass{false};
 
-		// Parameter values from setParameters, by the plugin's parameter index.
-		mutable std::mutex m_parameterDataMutex; // guards the arrays below against capture, rescan and setParameters
-		std::vector<uint32_t> m_parameterIds;
-		std::vector<double> m_defaults;
-		std::vector<std::optional<double>> m_set; // command thread: what was set last
-		std::unique_ptr<std::atomic<double>[]> m_targets;
-		std::unique_ptr<std::atomic<bool>[]> m_changed;
-		std::atomic<uint64_t> m_changes{0};    // counts setParameters calls that changed a value
-		uint64_t m_seenChanges = 0;            // audio thread
+		// Guards the parameter data up to m_published against capture, rescan and setParameters. The audio thread
+		// takes no lock: it reads only the table it holds, m_heldTable.
+		mutable std::mutex m_parameterDataMutex;
+		std::vector<double> m_defaults;           // by the plugin's parameter index
+		std::vector<std::optional<double>> m_set; // what setParameters set last, by the same index
+		// The published tables that the audio thread may still use, oldest first; the last is the current one. The
+		// audio thread only ever moves on to newer tables, so those older than the one it holds are free to go.
+		std::vector<std::unique_ptr<ParameterTable>> m_tables;
+		std::atomic<ParameterTable*> m_published{nullptr}; // the current table, for the audio thread
+		ParameterTable* m_heldTable = nullptr;             // audio thread: the table it uses
+		std::atomic<uint64_t> m_heldSerial{0};             // its serial, so the main thread knows what it let go of
 		std::atomic<bool> m_delivering{false}; // the audio thread took values that the plugin's block doesn't have yet
 		std::set<uint32_t> m_flushed;          // main thread: the parameters flushed since the last block
 		std::atomic<bool> m_processed{false};  // a block ran since the last flush, so m_flushed is over
@@ -294,20 +331,17 @@ namespace gnubase::engine::plugins
 		uint32_t m_delay = 0;    // the plugin's latency when it was activated
 		bool m_bypassed = false; // the last block's bypass
 		uint32_t m_maxFrames = 0;
-		// The plugin's parameters as the engine captured them when it made the plugin and after loadState, and their
-		// index by id; the capture happens on the plugin's main thread, reading it on the command thread.
+		// The plugin's parameters as the engine captured them when it made the plugin and after loadState; the capture
+		// happens on the plugin's main thread, reading it on the command thread. Locked after m_parameterDataMutex.
 		mutable std::mutex m_parameterMutex;
 		std::vector<PluginParameter> m_parameters;
-		std::vector<std::pair<uint32_t, uint32_t>> m_parameterIndex; // id → index in m_parameters, sorted by id
-		std::vector<plugin::AudioPortInfo> m_outputInfos;            // guarded by m_parameterMutex
-		std::set<uint32_t> m_wantedOutputs;                          // the same; see setOutputs
-		std::set<uint32_t> m_activeOutputs;                          // [main] the ones activateOutputs switched on
+		std::vector<plugin::AudioPortInfo> m_outputInfos; // guarded by m_parameterMutex
+		std::set<uint32_t> m_wantedOutputs;               // the same; see setOutputs
+		std::set<uint32_t> m_activeOutputs;               // [main] the ones activateOutputs switched on
 		// Guards m_plugin's lifetime against main-thread queries and destroy. Lock order: before the remote proxy's
 		// m_callMutex; the proxy calls the engine's slot callbacks without holding its call lock.
 		mutable std::mutex m_pluginMutex;
-		// Audio thread: the gesture each parameter has open, if any, and the ids of the gestures reported.
-		std::vector<uint64_t> m_openGestures;
-		uint64_t m_nextGesture = 0;
+		uint64_t m_nextGesture = 0;                 // audio thread: the ids of the gestures reported
 		std::vector<ParameterChange> m_waitingEnds; // ends the engine's queue had no room for, within its capacity
 		TransportStamp m_lastStamp;                 // the last frame processed
 		size_t m_droppedChanges = 0;
