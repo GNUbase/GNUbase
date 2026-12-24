@@ -184,6 +184,12 @@ namespace gnubase::ui
 		// would run in. Throws std::invalid_argument for a command it doesn't know.
 		void enableWhen(const std::string& command, std::function<bool(Window& window, Rml::Element* zone)> enabled);
 
+		// Says where the default keys that the command has everywhere don't run it, by the window and the focused
+		// element, which may be null. Keys that the user gave it run it there too. Throws std::invalid_argument for a
+		// command it doesn't know.
+		void keepDefaultKeysOut(
+			const std::string& command, std::function<bool(const Window& window, const Rml::Element* focus)> out);
+
 		// Whether the command exists and can run in the window and zone now: what enableWhen says, or true.
 		bool canRun(const std::string& command, Window& window, Rml::Element* zone) const;
 
@@ -208,6 +214,7 @@ namespace gnubase::ui
 			KeyPress keys;
 			std::string command;
 			engine::Json parameters;
+			bool custom = false; // the user's, not a default
 		};
 
 		struct Customized
@@ -227,8 +234,9 @@ namespace gnubase::ui
 		Platform m_platform;
 		std::map<std::string, engine::CommandInfo> m_engineCommands; // by name
 		std::map<std::string, UiCommand> m_uiCommands;
-		std::map<std::string, std::function<bool(Window&, Rml::Element*)>> m_enabled; // by command
-		std::map<std::string, std::function<bool(const engine::Json&)>> m_checked;    // by command
+		std::map<std::string, std::function<bool(Window&, Rml::Element*)>> m_enabled;             // by command
+		std::map<std::string, std::function<bool(const engine::Json&)>> m_checked;                // by command
+		std::map<std::string, std::function<bool(const Window&, const Rml::Element*)>> m_keptOut; // by command
 		std::vector<Bound> m_bindings;    // the defaults, in the order they were bound
 		std::vector<Customized> m_custom; // the user's key commands
 		std::map<std::string, std::vector<std::pair<std::string, engine::Json>>> m_macros; // by command id

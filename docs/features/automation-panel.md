@@ -33,7 +33,8 @@ The code is `src/ui/automationpanel.{h,cpp}`, registered in `src/app/appui.cpp` 
   reading; `write` the Write Automation of every track with a channel and of every bus, which turns the lanes' reading
   on with it, and off also the lanes' own `write`, punching running passes out and releasing the lanes that a jump of
   playback blocked, as `track.set` does. It makes no step when nothing changes. `toggle` with `read` or `write` alone
-  lets the engine work out the new state, so that two quick presses switch twice. The panel's R and W and the toolbars'
+  lets the engine work out the new state, so that two quick presses switch twice; with `write` while a write pass runs it
+  only punches out and releases the blocked lanes. The panel's R and W and the toolbars'
   use it.
 - **Edit > Automation Follows Events** (p. 874, `automation.followsEvents`) switches the same setting as the toolbar's
   toggle, checked while it is on.

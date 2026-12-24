@@ -9299,10 +9299,10 @@ namespace gnubase::engine
 				"bus (track.set's and bus.set's writeAutomation): on, it turns the reading of every lane on too, "
 				"unless read says otherwise; off, it also turns the lanes' own write off and punches the running "
 				"write passes out and releases the lanes that a jump of playback blocked. Give at least one of them, "
-				"or "
-				"toggle alone: with read it turns the reading off while any lane reads, else on; with write the "
+				"or toggle alone: with read it turns the reading off while any lane reads, else on; with write the "
 				"writing off while any track, bus or lane has write on, else on, but while a write pass runs it only "
-				"punches the running passes out. One undo step, and none if everything is as asked already. "
+				"punches the running passes out and releases the blocked lanes. One undo step, and none if everything "
+				"is as asked already. "
 				"Returns the lanes, tracks and busses that changed.",
 				needsOne(objectSchema({{"read", booleanSchema}, {"write", booleanSchema},
 					{"toggle", {{"type", "string"}, {"enum", {"read", "write"}}}}})),

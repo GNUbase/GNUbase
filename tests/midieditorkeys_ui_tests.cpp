@@ -11,6 +11,7 @@
 #include "ui/keyeditor.h"
 #include "ui/midieditor.h"
 #include "ui/rmlui.h"
+#include "ui/tracklist.h"
 #include "uiapp.h"
 
 #include <RmlUi/Core/Context.h>
@@ -821,4 +822,32 @@ TEST_CASE("the key, drum and list editor's Solo Editor button and mode menu solo
 	f.click(of(f.root + button));
 	REQUIRE(f.app.waitUntil([&] { return f.view().at("soloEditor") == false && !f.has(button, "checked"); }));
 	CHECK(f.steps() == f.history);
+}
+
+TEST_CASE("Shift+Delete in a MIDI editor leaves the project's selected tracks and the notes alone, unless the user "
+		  "bound it",
+	"[ui]")
+{
+	// #2934: it is Remove Selected Tracks' default key in the project window and the mixer.
+	Fixture f(
+		GENERATE(Place{"window", "key"}, Place{"lower", "key"}, Place{"inPlace", "key"}, Place{"window", "drum"}));
+	const uint64_t empty = f.app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	const auto tracks = [&f] { return f.app.call("project.get").at("tracks").size(); };
+	const size_t before = tracks();
+	REQUIRE(f.app.waitUntil([&f] { return f.app.appUi().trackList() != nullptr; }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.click(of(f.root + f.note(f.a)));
+	f.app.appUi().trackList()->select({empty});
+	const uint64_t history = f.steps();
+	f.key("Shift+Delete");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(tracks() == before); // answered after any command the key sent
+	CHECK(f.steps() == history);
+
+	f.app.call("settings.set",
+		{{"key", "ui.keyCommands"},
+			{"value", Json::array({{{"command", "track.removeSelected"}, {"keys", {"Shift+Delete"}}}})}});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.key("Shift+Delete"); // an empty track goes without a question
+	REQUIRE(f.app.waitUntil([&] { return tracks() == before - 1; }));
 }

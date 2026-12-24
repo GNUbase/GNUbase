@@ -647,10 +647,10 @@ namespace gnubase::ui
 			if (event.GetId() == Rml::EventId::Keyup || event.GetCurrentElement() == m_keys.get())
 				break;
 			const auto key = static_cast<Rml::Input::KeyIdentifier>(event.GetParameter<int>("key_identifier", 0));
-			if (key == Rml::Input::KI_DELETE || key == Rml::Input::KI_BACK)
+			if ((key == Rml::Input::KI_DELETE || key == Rml::Input::KI_BACK) && canRemove())
 			{
 				removeSelected();
-				event.StopPropagation(); // also with nothing to delete: Shift+Delete would remove the selected tracks
+				event.StopPropagation();
 			}
 			break;
 		}

@@ -1063,7 +1063,6 @@ namespace gnubase::ui
 				m_curve->removeSelected();
 				if (m_signatures)
 					m_signatures->removeSelected();
-				event.StopPropagation(); // Shift+Delete would remove the project's selected tracks too
 			}
 			return;
 		}

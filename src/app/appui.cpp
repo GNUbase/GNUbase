@@ -1978,12 +1978,17 @@ namespace gnubase::app
 				m_keys.add({command.id, command.description,
 					[this](ui::Window& window, Rml::Element* /*zone*/) { openDialog(window, "track-controls.rml"); }});
 			else
-				m_keys.add(
-					{command.id, command.description, [this, id = std::string(command.id)](ui::Window&, Rml::Element*)
-						{
-							if (m_trackList)
-								m_trackList->actions().at(id)();
-						}});
+				m_keys.add({command.id, command.description,
+					[this, id = std::string(command.id)](ui::Window& window, Rml::Element*)
+					{
+						if (!m_trackList)
+							return;
+						m_trackList->actions().at(id)();
+						// The question about tracks that aren't empty is in the project window, which may be behind
+						// the window the key was pressed in.
+						if (id == "track.removeSelected" && m_trackList->asksToRemove() && window.id() != m_main.id())
+							m_shell.raise(m_main.id());
+					}});
 			// The commands for selected tracks wait for a selection, Enable and Disable Group Channel for a selected
 			// folder they change.
 			const bool selected =
@@ -2029,6 +2034,22 @@ namespace gnubase::app
 		}
 		// Not in the project zone: a key the user gave either works everywhere and has to replace this one.
 		m_keys.bind({"Shift+Delete", "track.removeSelected"});
+		// Not where something else is selected and deleted, such as notes, clips or pads: the user would mean that.
+		m_keys.keepDefaultKeysOut("track.removeSelected",
+			[this](const ui::Window& window, const Rml::Element* focus)
+			{
+				for (const ui::WindowId own : {m_editor.window, m_sampleEditor.window, m_tempoWindow, m_arrangerWindow})
+					if (window.id() == own)
+						return true;
+				for (const Rml::Element* element = focus; element != nullptr; element = element->GetParentNode())
+				{
+					const auto panel = element->GetAttribute<Rml::String>("panel", "");
+					if (panel == "editor" || panel == "pool" || panel == "chordPads" || panel == "sampler" ||
+						element->GetAttribute<Rml::String>("focuszone", "") == "inPlace")
+						return true;
+				}
+				return false;
+			});
 		for (const ProjectCommand& command : g_trackVersionCommands)
 		{
 			m_keys.add(

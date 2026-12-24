@@ -241,9 +241,14 @@ of them works in every window:
 | Mod+Num0 | `window.addWorkspace` | New workspace ([workspaces.md](workspaces.md)) |
 | Alt+U | `window.updateWorkspace` | Update Workspace |
 
-Shift+Delete also removes the selected tracks from an editor's or the mixer's window, asking first for tracks that
-aren't empty, as from the track list. Text fields, the list, pattern and tempo editors and the sampler's envelopes take
-it as Delete.
+Shift+Delete removes the selected tracks in the project window, in the mixer, also in the lower zone, and in every other
+window but those below. It asks first for tracks that aren't empty; the question is in the project window, which comes to
+the front when the key was pressed in another one. The default key doesn't run the command where something else is
+selected and deleted (`KeyCommands::keepDefaultKeysOut`): anywhere in the editor window, the sample editor, the tempo
+track editor and the arranger editor, in the lower zone's editor, the pool, the chord pads and the sampler, also in
+windows of their own, and in the in-place editor. It does nothing there, except that text fields, the list editor, the
+pattern editor with a step selected, the tempo track editor and the sampler's envelopes take it as Delete. A Shift+Delete
+that the user gave a command, this one too, isn't kept out anywhere.
 
 Read and Write for All Tracks (`automation.readAll`, `automation.writeAll`), the write modes (`automation.set` with
 `writeMode`), punching out (`automation.punchOut`) and Automation Follows Events (`automation.followsEvents`,
@@ -255,18 +260,19 @@ rest of the reference's tables.
 
 `tests/keycommands_tests.cpp`: the keys of #2934 bound to their commands and to no other in the app, running them in the
 project window and not in a text field; the user's own Shift+Delete on another command, and an own key for Remove
-Selected Tracks in the mixer window; keys read and written per platform (`Mod` as Cmd on macOS, Ctrl elsewhere; every key
-name reads back as written); the default key map passes the engine's schemas on every platform and binds no keys twice
-in a zone; UI commands, replacing bindings and refusing unknown commands, bad parameters and unknown keys; `check`
-refusing a typo in a command, parameters an engine command doesn't take or of the wrong type, and parameters for a UI
-command. In the app's
-UI (`test::UiApp`, [ui-tests.md](ui-tests.md)), keys pressed through `ui::Automation` start, stop and locate the
-transport and undo through the UI's client; the same keys run different commands in a project zone, an editor zone
-inside a lower zone, an element of the lower zone and outside any zone; lock keys don't count; a key from SDL's own
-event queue runs its command; and text fields, also their arrow keys at the ends, a focused button, a focused knob and
-a modal dialog keep their keys, while Space and NumEnter after a click on a button of a docking window or
-a panel window run their key commands and the buttons of setup panes and dialogs keep Space
-(`tests/transportbar_tests.cpp`).
+Selected Tracks in the mixer window; Shift+Delete in the mixer window raising the project window with its question, and
+in the chord pads, the pool and the arranger editor (in the key, drum and in-place editor:
+`tests/midieditorkeys_ui_tests.cpp`) removing no track unless the user bound it; keys read and written per platform
+(`Mod` as Cmd on macOS, Ctrl elsewhere; every key name reads back as written); the default key map passes the engine's
+schemas on every platform and binds no keys twice in a zone; UI commands, replacing bindings and refusing unknown
+commands, bad parameters and unknown keys; `check` refusing a typo in a command, parameters an engine command doesn't
+take or of the wrong type, and parameters for a UI command. In the app's UI (`test::UiApp`, [ui-tests.md](ui-tests.md)),
+keys pressed through `ui::Automation` start, stop and locate the transport and undo through the UI's client; the same
+keys run different commands in a project zone, an editor zone inside a lower zone, an element of the lower zone and
+outside any zone; lock keys don't count; a key from SDL's own event queue runs its command; and text fields, also their
+arrow keys at the ends, a focused button, a focused knob and a modal dialog keep their keys, while Space and NumEnter
+after a click on a button of a docking window or a panel window run their key commands and the buttons of setup panes
+and dialogs keep Space (`tests/transportbar_tests.cpp`).
 
 `tests/keycommandsdialog_tests.cpp` checks the user's key commands and macros, their presets and files (including an
 import whose `format` or `version` has the wrong type), and the dialog below: its confirmations before Remove Key

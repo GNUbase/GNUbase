@@ -361,7 +361,7 @@ namespace gnubase::ui
 			for (const std::string& zone : zones)
 				for (const KeyPress& keys : custom.keys)
 				{
-					Bound bound{zone, keys, custom.command, custom.parameters};
+					Bound bound{zone, keys, custom.command, custom.parameters, true};
 					const auto same = std::find_if(m_effective.begin(), m_effective.end(),
 						[&bound](const Bound& other) { return other.zone == bound.zone && other.keys == bound.keys; });
 					if (same != m_effective.end())
@@ -607,9 +607,13 @@ namespace gnubase::ui
 			if (std::optional<Bound> found = bound(zone))
 				return std::make_pair(std::move(*found), element);
 		}
-		if (std::optional<Bound> everywhere = bound({}))
-			return std::make_pair(std::move(*everywhere), innermost);
-		return std::nullopt;
+		std::optional<Bound> everywhere = bound({});
+		if (!everywhere)
+			return std::nullopt;
+		const auto out = m_keptOut.find(everywhere->command);
+		if (!everywhere->custom && out != m_keptOut.end() && out->second(window, focus))
+			return std::nullopt;
+		return std::make_pair(std::move(*everywhere), innermost);
 	}
 
 	bool KeyCommands::press(Window& window, const KeyPress& keys)
@@ -733,6 +737,14 @@ namespace gnubase::ui
 		if (m_engineCommands.count(command) == 0 && m_uiCommands.count(command) == 0)
 			throw std::invalid_argument("there is no command " + command);
 		m_enabled[command] = std::move(enabled);
+	}
+
+	void KeyCommands::keepDefaultKeysOut(
+		const std::string& command, std::function<bool(const Window& window, const Rml::Element* focus)> out)
+	{
+		if (m_engineCommands.count(command) == 0 && m_uiCommands.count(command) == 0)
+			throw std::invalid_argument("there is no command " + command);
+		m_keptOut[command] = std::move(out);
 	}
 
 	bool KeyCommands::canRun(const std::string& command, Window& window, Rml::Element* zone) const

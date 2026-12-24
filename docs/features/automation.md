@@ -46,7 +46,9 @@ or a MIDI part moves the points in its range with it and replaces the points whe
 toolbar's Automation Follows Events toggle and Edit > Automation Follows Events set it, as the Global Automation Mode
 menu sets `writeMode` ([automation-panel.md](automation-panel.md)). Both stay when GNUbase starts again: they are the
 user settings `editing.automationFollowsEvents` and `editing.automationWriteMode`, which `automation.set` saves and
-`settings.set` changes too (#2877); trim and the fill options start off. Besides `read`, a lane has `write`, `suspendRead` and `suspendWrite` (below, #122).
+`settings.set` changes too (#2877). A write mode or toggle whose saving failed counts until GNUbase ends, and
+`settings.set` with the stored value changes nothing then: set it with `automation.set`; trim and the fill options start
+off. Besides `read`, a lane has `write`, `suspendRead` and `suspendWrite` (below, #122).
 
 - **Plugin parameter rescans** (#70). When a plugin reports its parameters again through `HostParams::rescanParams`
   (values after a preset, texts, names, modules or flags, or a new list while inactive), the engine re-reads them on the
