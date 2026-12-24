@@ -5531,17 +5531,19 @@ namespace gnubase::engine
 		const auto channel = project.channels.find(hosted != nullptr ? hosted->id : slot->second.channel);
 		if (channel == project.channels.end())
 			return std::nullopt;
+		// The lane's target: a hosted instrument's parameters are its track's instrument ones.
 		const AutomationTarget target{
-			AutomationTargetType::Plugin, parameters.at("parameter").get<uint32_t>(), 0, 0, slotId};
+			hosted != nullptr ? AutomationTargetType::Instrument : AutomationTargetType::Plugin,
+			parameters.at("parameter").get<uint32_t>(), 0, 0, hosted != nullptr ? 0 : slotId};
 		// Only a parameter the document lists can be automated: a read-only one such as a meter, a hidden one, or one
 		// the plugin hasn't reported. A plugin may change those itself; the write skips them.
-		const auto listed = [&project, &slot, &target, hosted]()
+		const auto listed = [&project, &slot, &target, slotId, hosted]()
 		{
 			if (hosted == nullptr)
 				if (const processors::BuiltinInfo* info = processors::findBuiltinPlugin(slot->second.plugin))
 					if (processors::findParameter(*info, target.parameter) != nullptr)
 						return true;
-			const auto reported = project.pluginParameters.find(target.slot);
+			const auto reported = project.pluginParameters.find(slotId);
 			if (reported == project.pluginParameters.end())
 				return false;
 			return std::any_of(reported->second.begin(), reported->second.end(), [&target](const PluginParameter& each)
@@ -5564,8 +5566,6 @@ namespace gnubase::engine
 							each.fromPlugin = true; // the plugin's own change: don't send it back
 						}
 				}
-		if (hosted != nullptr)
-			return false; // a hosted instrument's own changes write no automation yet (#3029)
 		bool wrote = false;
 		for (const Json& change : parameters.at("changes"))
 		{
@@ -9277,8 +9277,8 @@ namespace gnubase::engine
 				"e.g. a mapped controller or a value its processor reported) updates the document's value without "
 				"writing automation. A change to a parameter the document doesn't list, such as a read-only meter or a "
 				"hidden one, is skipped and the result says so. The document's values of the slot's parameters follow "
-				"the plugin's. A hosted instrument's slot has its channel's id (#73): its values follow too, without "
-				"writing automation.",
+				"the plugin's. A hosted instrument's slot has its channel's id (#73); its changes are written on the "
+				"lanes of its track's instrument parameters.",
 				objectSchema({{"slot", idSchema}, {"parameter", {{"type", "integer"}}},
 								 {"changes", arraySchema(pluginChange)}, {"merge", {{"type", "string"}}}},
 					{"slot", "parameter", "changes"}),

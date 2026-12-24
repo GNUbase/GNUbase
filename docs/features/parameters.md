@@ -59,6 +59,11 @@ then its defaults.
   which only a block sends, so its state doesn't have them while its slot is off. A parameter the user changes in such a
   plugin's own editor reaches the document the same way (`HostParams::requestParamFlush`), without writing automation.
 - **Hung or failed plugins.** A slot whose plugin has failed (`PluginSlot::failed()`, e.g. a crashed or hung host)
+- **Undo of a hosted plugin's values** (#3029). Undoing a `parameter.set` gives the plugin the value the parameter had
+  before: one set, or the plugin's own, such as a preset's or a knob's in its editor. The document keeps the latter as a
+  value set (`applyReported` in `history.cpp`), as the plugin wouldn't get its own report back otherwise. Undo and redo
+  change only the parameters the step changed; what the plugin changed itself of others stays, in the document and in
+  the plugin.
   isn't asked for value or text conversion, so its parameters use the generic texts. When a plugin in a host process
   gets no answer to one conversion query, the rest of that command's parameters of that plugin use the generic texts
   too, without asking the plugin again, so a hung host stalls `parameter.list`, `parameter.get`,
@@ -112,4 +117,6 @@ then its defaults.
   overlapping preset loads or a failed A/B switch releasing their hold so a later rescan reaches the document. It also
   covers the gestures a plugin leaves open: ended when its slot is switched off, when it fails or its host process is
   gone, after a full queue or a late block, at a second begin and before another parameter list replaces the old one, and
-  a slot that is off getting the values set and reporting its plugin's own changes.
+  a slot that is off getting the values set and reporting its plugin's own changes. Undo and redo of `parameter.set`
+  are checked in the document and in the running plugin, for an effect, also while its slot is off, and an instrument:
+  after a value of the plugin's own, a value it turned itself, and with another parameter that it turned meanwhile.

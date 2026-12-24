@@ -854,8 +854,7 @@ namespace gnubase::engine
 		const auto reported = project.pluginParameters.find(id);
 		if (set == nullptr || reported == project.pluginParameters.end())
 			return;
-		// The set value isn't dropped: the running plugin gets the default for one that goes
-		// (PluginSlot::setParameters).
+		// The set value isn't dropped: a new plugin gets it on top of the state.
 		for (const PluginParameter& parameter : reported->second)
 			if (const auto value = set->find(parameter.id); value != set->end() && parameter.fromPlugin)
 				value->second = parameter.value;

@@ -177,9 +177,11 @@ namespace gnubase::engine::plugins
 		// [command thread] The values for the plugin's parameters, by parameter id: from the next block on, those
 		// that changed since the last call reach the plugin as parameter changes at the block's start, up to half a
 		// block's events per block and the rest in the blocks after it. A parameter
-		// that has no value any more goes back to its default; others keep what the plugin has, e.g. from its state.
-		// Values of parameters the plugin doesn't have are ignored. Returns whether a value changed.
-		bool setParameters(const std::map<uint32_t, double>& values);
+		// without a value, or that has none any more, keeps what the plugin has, e.g. from its state (#3029). own: the
+		// parameters that the plugin changed itself after their value was set, which it keeps until they are set again,
+		// also to the same value. Values of parameters the plugin doesn't have are ignored. Returns whether the plugin
+		// gets a value.
+		bool setParameters(const std::map<uint32_t, double>& values, const std::set<uint32_t>& own = {});
 		// [main] The values of setParameters that the plugin has, by parameter id, for whoever stores its state
 		// instead of them.
 		struct Delivered
@@ -265,6 +267,7 @@ namespace gnubase::engine::plugins
 		std::unique_ptr<std::atomic<bool>[]> m_changed;
 		std::atomic<uint64_t> m_changes{0};    // counts setParameters calls that changed a value
 		uint64_t m_seenChanges = 0;            // audio thread
+		std::vector<bool> m_own;                  // the same: the plugin changed it itself since
 		std::atomic<bool> m_delivering{false}; // the audio thread took values that the plugin's block doesn't have yet
 		std::set<uint32_t> m_flushed;          // main thread: the parameters flushed since the last block
 		std::atomic<bool> m_processed{false};  // a block ran since the last flush, so m_flushed is over

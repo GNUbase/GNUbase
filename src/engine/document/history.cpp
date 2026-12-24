@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/document/history.h"
 
+#include "engine/processors/builtin.h"
 #include "platform/log.h"
 
 #include <algorithm>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <set>
 #include <tuple>
@@ -96,16 +98,30 @@ namespace gnubase::engine
 			}
 		}
 
+		using ParameterValues = std::map<uint32_t, double>;
+
+		// Gives values what changed from one map to the other, and leaves the rest.
+		void applyValues(ParameterValues& values, const ParameterValues& from, const ParameterValues& to)
+		{
+			for (const auto& [id, value] : to)
+				if (const auto old = from.find(id); old == from.end() || old->second != value)
+					values[id] = value;
+			for (const auto& [id, value] : from)
+				if (to.count(id) == 0)
+					values.erase(id);
+		}
+
 		// As applyObjects, for what hosts a plugin (a slot, or a channel with its instrument): a step that didn't
-		// change the plugin's settings leaves those the project has now. The commands that replace them
-		// (plugin.compare, preset loads) store what the running plugin had before (ProjectModel::keepLiveSettings),
-		// which an older step doesn't know (#2986). Redoing one of those (liveSettings) gives the settings it stored,
-		// also where it left them as they were (plugin.applyCompare). Returns the ids of liveSettings whose plugin goes
-		// on with the settings it has, so that what it reported stays too.
+		// change the plugin's settings leaves those the project has now, and one that set values changes only these.
+		// The commands that replace the settings (plugin.compare, preset loads) store what the running plugin had
+		// before (ProjectModel::keepLiveSettings), which an older step doesn't know (#2986). Redoing one of those
+		// (liveSettings) gives the settings it stored, also where it left them as they were (plugin.applyCompare).
+		// Returns the ids of liveSettings whose plugin goes on with the settings it has, so that what it reported stays
+		// too. replaced gets the ids whose plugin is made anew, which then has its state's values.
 		template <typename T> std::set<ObjectId> applyPlugins(std::map<ObjectId, T>& objects,
 			const std::vector<ObjectChange<T>>& changes, const std::set<ObjectId>& liveSettings, Direction direction,
 			std::string T::* plugin, std::shared_ptr<const std::vector<uint8_t>> T::* state,
-			std::map<uint32_t, double> T::* parameters)
+			ParameterValues T::* parameters, std::set<ObjectId>& replaced)
 		{
 			std::set<ObjectId> running;
 			std::vector<ObjectChange<T>> kept = changes;
@@ -116,24 +132,93 @@ namespace gnubase::engine
 				const auto now = objects.find(change.id);
 				if (before == nullptr || after == nullptr || now == objects.end() ||
 					before->*plugin != after->*plugin || before->*state != after->*state)
+				{
+					replaced.insert(change.id);
 					continue;
+				}
 				const bool live = liveSettings.count(change.id) != 0;
 				if (live && direction == Direction::Redo)
 				{
 					if (now->second.*state == after->*state && now->second.*parameters == after->*parameters)
 						running.insert(change.id);
+					else if (now->second.*state != after->*state)
+						replaced.insert(change.id);
 					continue;
 				}
-				const bool sameParameters = before->*parameters == after->*parameters;
-				if (live && sameParameters)
+				if (live && before->*parameters == after->*parameters)
 					running.insert(change.id);
 				T& target = direction == Direction::Redo ? *after : *before;
+				const T& source = direction == Direction::Redo ? *before : *after;
+				ParameterValues values = now->second.*parameters;
+				applyValues(values, source.*parameters, target.*parameters);
 				target.*state = now->second.*state;
-				if (sameParameters)
-					target.*parameters = now->second.*parameters;
+				target.*parameters = std::move(values);
 			}
 			applyObjects(objects, kept, direction);
 			return running;
+		}
+
+		// The values set for the plugin of a slot, or for the instrument a channel hosts, unless it is built in and has
+		// the parameter: playback takes such a value from the slot itself. Null for none.
+		ParameterValues* hostedValues(Project& project, ObjectId id, uint32_t parameter)
+		{
+			if (const auto slot = project.slots.find(id); slot != project.slots.end())
+			{
+				const processors::BuiltinInfo* const info = processors::findBuiltinPlugin(slot->second.plugin);
+				const bool builtin = info != nullptr && processors::findParameter(*info, parameter) != nullptr;
+				return builtin ? nullptr : &slot->second.parameters;
+			}
+			const auto channel = project.channels.find(id);
+			return channel != project.channels.end() && processors::findBuiltin(channel->second.instrument) == nullptr
+				? &channel->second.instrumentParameters
+				: nullptr;
+		}
+
+		// What the plugins reported of their parameters. A plugin that goes on running gets only the values that the
+		// step changed, as values set for it: the ones before may be its own, such as a preset's, which it wouldn't get
+		// otherwise (#3029). What it changed itself since stays.
+		void applyReported(Project& project, const ProjectChange& change, Direction direction,
+			const std::set<ObjectId>& running, const std::set<ObjectId>& replaced)
+		{
+			const auto find = [](const std::vector<PluginParameter>& parameters, uint32_t id)
+			{
+				const auto found = std::find_if(parameters.begin(), parameters.end(),
+					[id](const PluginParameter& parameter) { return parameter.id == id; });
+				return found != parameters.end() ? &*found : nullptr;
+			};
+			for (const ObjectChange<std::vector<PluginParameter>>& each : change.pluginParameters)
+			{
+				if (running.count(each.id) != 0)
+					continue;
+				const auto now = project.pluginParameters.find(each.id);
+				if (!each.before || !each.after || now == project.pluginParameters.end() ||
+					replaced.count(each.id) != 0)
+				{
+					applyObjects(project.pluginParameters, {each}, direction);
+					continue;
+				}
+				std::vector<PluginParameter> source = each.before.value_or(std::vector<PluginParameter>());
+				std::vector<PluginParameter> target = each.after.value_or(std::vector<PluginParameter>());
+				if (direction == Direction::Undo)
+					source.swap(target);
+				if (change.liveSettings.count(each.id) != 0)
+					source = now->second; // a step that stored all settings gives back all of them
+				for (PluginParameter& parameter : now->second)
+				{
+					const PluginParameter* const from = find(source, parameter.id);
+					const PluginParameter* const to = find(target, parameter.id);
+					if (from == nullptr || to == nullptr ||
+						std::tie(from->value, from->fromPlugin) == std::tie(to->value, to->fromPlugin))
+						continue;
+					parameter.value = to->value;
+					parameter.fromPlugin = to->fromPlugin;
+					if (ParameterValues* const values = hostedValues(project, each.id, parameter.id))
+					{
+						(*values)[parameter.id] = to->value;
+						parameter.fromPlugin = false;
+					}
+				}
+			}
 		}
 
 		// A part without its notes and controllers.
@@ -306,15 +391,12 @@ namespace gnubase::engine
 			project.layered = target.layered;
 		}
 		applyObjects(project.trackById, change.tracks, direction);
+		std::set<ObjectId> replaced;
 		std::set<ObjectId> running = applyPlugins(project.channels, change.channels, change.liveSettings, direction,
-			&Channel::instrument, &Channel::instrumentState, &Channel::instrumentParameters);
+			&Channel::instrument, &Channel::instrumentState, &Channel::instrumentParameters, replaced);
 		running.merge(applyPlugins(project.slots, change.slots, change.liveSettings, direction, &Slot::plugin,
-			&Slot::state, &Slot::parameters));
-		std::vector<ObjectChange<std::vector<PluginParameter>>> reported = change.pluginParameters;
-		reported.erase(std::remove_if(reported.begin(), reported.end(),
-						   [&running](const auto& each) { return running.count(each.id) != 0; }),
-			reported.end());
-		applyObjects(project.pluginParameters, reported, direction);
+			&Slot::state, &Slot::parameters, replaced));
+		applyReported(project, change, direction, running, replaced);
 		applyObjects(project.media, change.media, direction);
 		applyObjects(project.clips, change.clips, direction);
 		applyObjects(project.poolFolders, change.poolFolders, direction);

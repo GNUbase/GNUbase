@@ -249,6 +249,7 @@ namespace gnubase::engine::plugins
 			m_parameterIds = std::move(ids);
 			m_defaults = std::move(defaults);
 			m_set.assign(m_parameterIds.size(), std::nullopt);
+			m_own.assign(m_parameterIds.size(), false);
 			m_targets = std::move(targets);
 			m_changed = std::move(changed);
 		}
@@ -278,9 +279,8 @@ namespace gnubase::engine::plugins
 				{
 					// A set value that waits for a block is what the parameter will have, not what the plugin says yet,
 					// e.g. of the state it was just made with.
-					if (const std::optional<double>& set = m_set[i];
-						set && m_changed[i].load(std::memory_order_acquire))
-						parameters[i].value = *set;
+					if (m_changed[i].load(std::memory_order_acquire))
+						parameters[i].value = m_targets[i].load(std::memory_order_relaxed);
 					const double defaultValue = parameters[i].info.defaultValue;
 					if (m_defaults[i] == defaultValue)
 						continue;
@@ -311,6 +311,7 @@ namespace gnubase::engine::plugins
 		std::vector<uint32_t> ids;
 		std::vector<double> defaults;
 		std::vector<std::optional<double>> set(count);
+		std::vector<bool> own(count);
 		std::vector<std::pair<uint32_t, uint32_t>> index;
 		ids.reserve(count);
 		defaults.reserve(count);
@@ -332,6 +333,7 @@ namespace gnubase::engine::plugins
 				continue;
 			const uint32_t from = old->second;
 			set[i] = m_set[from];
+			own[i] = m_own[from];
 			if (!set[i].has_value())
 				continue;
 			targets[i].store(m_targets[from].load(std::memory_order_relaxed), std::memory_order_relaxed);
@@ -345,6 +347,7 @@ namespace gnubase::engine::plugins
 		m_parameterIds = std::move(ids);
 		m_defaults = std::move(defaults);
 		m_set = std::move(set);
+		m_own = std::move(own);
 		m_targets = std::move(targets);
 		m_changed = std::move(changed);
 		m_parameters = std::move(parameters);
@@ -439,22 +442,28 @@ namespace gnubase::engine::plugins
 		return loaded;
 	}
 
-	bool PluginSlot::setParameters(const std::map<uint32_t, double>& values)
+	bool PluginSlot::setParameters(const std::map<uint32_t, double>& values, const std::set<uint32_t>& own)
 	{
 		const std::scoped_lock lock(m_parameterDataMutex);
 		bool changed = false;
 		for (size_t i = 0; i < m_parameterIds.size(); ++i)
 		{
 			const auto value = values.find(m_parameterIds[i]);
-			std::optional<double> wanted;
-			if (value != values.end())
-				wanted = value->second;
-			if (wanted == m_set[i])
+			if (value == values.end())
+			{
+				// The plugin keeps what it has. A value on its way still gets there: undo sets the one before.
+				m_set[i].reset();
+				m_own[i] = false;
 				continue;
-			// A value that went goes back to the default.
-			m_targets[i].store(wanted.value_or(m_defaults[i]), std::memory_order_relaxed);
+			}
+			const bool plugins = own.count(m_parameterIds[i]) != 0;
+			const bool send = !plugins && (m_set[i] != value->second || m_own[i]);
+			m_set[i] = value->second;
+			m_own[i] = plugins;
+			if (!send)
+				continue;
+			m_targets[i].store(value->second, std::memory_order_relaxed);
 			m_changed[i].store(true, std::memory_order_release);
-			m_set[i] = wanted;
 			changed = true;
 		}
 		if (changed)

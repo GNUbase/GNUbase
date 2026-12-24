@@ -53,6 +53,26 @@ namespace gnubase::engine::plugins
 			return processors::findBuiltinPlugin(slot.plugin) != nullptr ? none : slot.parameters;
 		}
 
+		// The parameters whose set value the plugin changed itself since.
+		std::set<uint32_t> ownParameters(const RenderSlot& slot)
+		{
+			std::set<uint32_t> own;
+			for (const RenderPluginParameter& parameter : slot.parameterInfos)
+				if (parameter.fromPlugin && slot.parameters.count(parameter.id) != 0)
+					own.insert(parameter.id);
+			return own;
+		}
+
+		// What a slot's new plugin gets on top of its state: the values set, or what the plugin made of them since.
+		std::map<uint32_t, double> startParameters(const RenderSlot& slot)
+		{
+			std::map<uint32_t, double> values = setParameters(slot);
+			for (const RenderPluginParameter& parameter : slot.parameterInfos)
+				if (const auto set = values.find(parameter.id); set != values.end() && parameter.fromPlugin)
+					set->second = parameter.value;
+			return values;
+		}
+
 		// The built-in audio plugins only: the factory also makes the MIDI effects, which have no audio output and
 		// belong in the MIDI slots, so a slot that names one (e.g. from a project file) is unavailable.
 		std::unique_ptr<plugin::Plugin> makeBuiltin(const std::string& plugin, uint32_t channels, plugin::Host& host)
@@ -118,7 +138,7 @@ namespace gnubase::engine::plugins
 			auto processor = std::make_shared<PluginSlot>(std::move(plugin), wanted.id, changes);
 			if (wanted.state && !processor->loadState(*wanted.state))
 				logging::warning("Plugin slot {}: {} doesn't take its saved state", wanted.id, wanted.plugin);
-			processor->setParameters(setParameters(wanted));
+			processor->setParameters(startParameters(wanted));
 			processor->setBypass(wanted.bypass);
 			processor->setOutputs(wanted.outputs);
 			processor->setProcessMode(mode); // which activate passes on to the plugin
@@ -684,12 +704,14 @@ namespace gnubase::engine::plugins
 				processor = instance->processor;
 				status = instance->status;
 			}
-			if (status == "loading" || !processor)
+			if (!processor)
 				continue; // a job is on it, or there is no plugin
-			const bool valuesChanged = processor->setParameters(setParameters(slot));
+			const bool valuesChanged = processor->setParameters(setParameters(slot), ownParameters(slot));
+			if (valuesChanged && !slot.active)
+				postFlush(*m_shared, instance); // no block takes the values to the plugin once it is inactive
+			if (status == "loading")
+				continue; // a job is on it
 			processor->setBypass(slot.bypass);
-			if (valuesChanged && status == "inactive")
-				postFlush(*m_shared, instance); // no block takes the values to the plugin
 			// Other output ports: the plugin switches them only while inactive.
 			const bool outputs = processor->setOutputs(slot.outputs);
 			const bool restart = instance->restart->exchange(false) || outputs;

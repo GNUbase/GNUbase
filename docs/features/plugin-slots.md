@@ -222,10 +222,10 @@ the settings (a preset load, step or paste, `plugin.compare`, `plugin.applyCompa
 plugin's state first and stores it as the slot's state before its undo step (`ProjectModel::keepLiveSettings`), with the
 plugin's current value for every value set with `parameter.set` that the plugin changed since. So its undo gives the
 plugin the settings it had right before the command. Undoing or redoing a step that didn't change a slot's state or its
-set values leaves those as they are now (`applyPlugins` in `history.cpp`): an older step doesn't know the newer ones,
-and putting them back would make a new instance of the plugin. Redoing one of the commands above gives the plugin the
-settings it stored, also `plugin.applyCompare`, which left them as they were (`ProjectChange::liveSettings`), and the
-plugin goes on as it is if it still has them.
+set values leaves those as they are now, and one that set values changes only these (`applyPlugins` in `history.cpp`):
+an older step doesn't know the newer ones, and putting them back would make a new instance of the plugin. Redoing one of
+the commands above gives the plugin the settings it stored, also `plugin.applyCompare`, which left them as they were
+(`ProjectChange::liveSettings`), and the plugin goes on as it is if it still has them.
 
 ## Step presets and copy/paste settings (#72)
 

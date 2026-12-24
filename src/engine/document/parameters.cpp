@@ -280,13 +280,15 @@ namespace gnubase::engine
 			channel.instrumentParameters[id] = value;
 			if (!isHostedInstrument(channel))
 				return;
-			// The value came from the host, so the automation sends it; the plugin's own reported value stays for
-			// when the value set is undone.
+			// The document's value follows what the plugin has, and it came from the host: the automation sends it.
 			if (const auto reported = project.pluginParameters.find(channel.id);
 				reported != project.pluginParameters.end())
 				for (PluginParameter& each : reported->second)
 					if (each.id == id)
+					{
+						each.value = value;
 						each.fromPlugin = false;
+					}
 		}
 
 		// A hosted effect's default quick controls: the first 8 automatable, non-hidden, writable parameters, in the
