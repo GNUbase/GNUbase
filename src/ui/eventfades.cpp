@@ -66,10 +66,9 @@ namespace gnubase::ui
 	std::vector<uint64_t> EventDisplay::selectedAudioParts() const
 	{
 		std::vector<uint64_t> parts;
-		for (const Shown& shown : m_events)
-			if (m_laneTypes[shown.lane] == "audio" && m_fades.count(shown.id) == 0 &&
-				std::binary_search(m_selection.begin(), m_selection.end(), shown.id))
-				parts.push_back(shown.id);
+		for (const Shown* shown : selectedEvents())
+			if (!shown->audio && !shown->midi)
+				parts.push_back(shown->id);
 		return parts;
 	}
 
