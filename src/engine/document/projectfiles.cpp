@@ -325,13 +325,7 @@ namespace gnubase::engine
 	{
 		if (!m_trackRenders.empty())
 			throw CommandError("the project contains tracks being rendered");
-		// A backup that opens itself (project.backup with activate) is done copying: its job runs this command.
-		if (const std::string reader =
-				m_savedFileNames.empty() ? std::string() : fileReader(context.internal() ? 1 : 0);
-			!reader.empty())
-			throw CommandError("the project can't close while " + reader +
-				" reads its files, as those renamed since it was saved would get their saved names back: wait for it "
-				"or save the project");
+		requireFileNamesRestorable(context);
 		// An auto save opens untitled and unsaved, so that saving it neither overwrites the auto save nor makes Auto
 		// Saves the project folder.
 		const bool autoSave = isAutoSave(fs::u8path(file));

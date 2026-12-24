@@ -2695,6 +2695,101 @@ TEST_CASE("a project with renamed files can't close while an export reads them",
 	CHECK(fs::exists(song.media / "take.wav"));
 }
 
+TEST_CASE("a project with renamed files can't close while a job writes files", "[integration]")
+{
+	// The job removes its file by name when the project closed before it was done, and that name can be a saved one.
+	SavedProject song;
+	writeFile(song.media / "take.wav", 4800);
+	writeFile(song.media / "other.wav", 9600);
+	writeFile(song.library / "import.wav", 480, 2, 44100.0);
+	const uint64_t take = song.clip(song.media / "take.wav");
+	const uint64_t other = song.clip(song.media / "other.wav");
+	const uint64_t track = run(song.client, "track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	const Json event =
+		run(song.client, "audioEvent.add", {{"track", track}, {"clip", other}, {"position", 0}}).at("event").at("id");
+	const Json gain = {{"type", "gain"}, {"settings", {{"gain", -6}}}};
+	Json process = gain;
+	process["clip"] = take;
+	test::waitForJob(song.client, run(song.client, "clip.addProcess", process).at("job").at("id").get<uint64_t>());
+	REQUIRE(song.pathOf(take) == song.media / "Processed.wav");
+	song.settle();
+	song.save();
+
+	const auto refusedDuring = [&](const std::string& command, const Json& parameters, const std::string& kind)
+	{
+		CAPTURE(kind);
+		run(song.client, "clip.set", {{"clip", take}, {"name", "Vox"}});
+		REQUIRE(song.pathOf(take) == song.media / "Vox.wav");
+		test::HeldJob held(song.engine, kind); // clip.addProcess starts a clip.process job
+		const auto job = run(song.client, command, parameters).at("job").at("id").get<uint64_t>();
+		REQUIRE(held.waitUntilHeld());
+		const std::string why = "while " + kind + " writes files";
+		CHECK_THAT(reject(song.client, "project.revert", Json::object()), ContainsSubstring(why));
+		CHECK_THAT(reject(song.client, "project.load", {{"path", utf8(song.file)}}), ContainsSubstring(why));
+		CHECK_THAT(reject(song.client, "project.new", Json::object()), ContainsSubstring(why));
+		CHECK(song.pathOf(take) == song.media / "Vox.wav");
+		CHECK(fs::exists(song.media / "Vox.wav"));
+		REQUIRE(held.release());
+		const Json finished = test::waitForJob(song.client, job);
+		CHECK(finished.at("state") == "done");
+		song.settle();
+		run(song.client, "project.revert", {{"deleteNewFiles", true}});
+		CHECK(song.pathOf(take) == song.media / "Processed.wav");
+		CHECK(framesOf(song.media / "Processed.wav") == 4800);
+		CHECK(filesIn(song.media) == 3);
+	};
+
+	process["clip"] = other;
+	refusedDuring("clip.addProcess", process, "clip.process"); // its Processed.wav makes way for the saved one
+	refusedDuring("sampleEditor.process",
+		{{"event", event}, {"operation", "insertSilence"}, {"start", 0}, {"end", 480}}, "sampleEditor.process");
+	refusedDuring("audioFile.import",
+		{{"files", {utf8(song.library / "import.wav")}}, {"clipsOnly", true}, {"convert", true}}, "audioFile.import");
+	refusedDuring("media.convert",
+		{{"media", song.mediaOf(other)}, {"path", utf8(song.media / "Converted.wav")}, {"sampleRate", 44100}},
+		"media.convert");
+}
+
+TEST_CASE("a project with renamed files can't close while a recording runs", "[integration]")
+{
+	SavedProject song;
+	run(song.client, "audio.setDevice", {{"blockSize", 64}});
+	writeFile(song.media / "Vocals.wav", 480);
+	const uint64_t vocals = song.clip(song.media / "Vocals.wav");
+	const Json added = run(song.client, "track.add", {{"type", "audio"}, {"name", "Vocals"}});
+	run(song.client, "channel.set", {{"channel", added.at("channel").at("id")}, {"recordEnable", true}});
+	song.settle();
+	song.save();
+	run(song.client, "clip.set", {{"clip", vocals}, {"name", "Good"}});
+	const auto refused = [&song]
+	{
+		CHECK_THAT(reject(song.client, "project.revert", Json::object()), ContainsSubstring("while a recording runs"));
+		CHECK(fs::exists(song.media / "Good.wav"));
+	};
+	const auto waitUntil = [](const auto& done)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+		while (!done() && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		REQUIRE(done());
+	};
+	run(song.client, "transport.record");
+	refused();
+	run(song.client, "audio.render", {{"frames", 4800}});
+	waitUntil([&song] { return !run(song.client, "recording.get").at("tracks").empty(); });
+	REQUIRE(fs::exists(song.media / "Vocals.wav")); // the new take has the saved name
+	// The file stays open until the input still on its way has come in.
+	REQUIRE(run(song.client, "transport.stop").at("recording") == false);
+	refused();
+	run(song.client, "audio.render", {{"frames", 640}});
+	waitUntil([&song] { return run(song.client, "project.get").at("clips").size() == 2; });
+	song.settle();
+	run(song.client, "project.revert");
+	CHECK(song.pathOf(vocals) == song.media / "Vocals.wav");
+	CHECK(framesOf(song.media / "Vocals.wav") == 480);
+	CHECK(framesOf(song.media / "Vocals-2.wav") == 4800);
+}
+
 TEST_CASE(
 	"a backup that opens itself gives the renamed files of the project it replaces their names back", "[integration]")
 {

@@ -68,7 +68,8 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   With `files`, which the app fills with the files its question named, it removes only those of them that are still new,
   so that a render that finishes while the question is open stays. As with every other way to close a project without
   saving it, files that renaming their clips renamed since the save get their saved names back, and while an export, a
-  render or a backup reads them the project can't close ([pool.md](pool.md)).
+  render or a backup reads them, another job writes files or a recording runs, the project can't close
+  ([pool.md](pool.md)).
 - **New files** (reference manual p. 135). `project.newFiles` lists them: the files in the folders `Audio` and `Freeze`
   of the project folder that GNUbase wrote (recordings, renders, freeze files, and the copies that conversions and
   imports make) and that came into the project since it was last saved or opened. Each recorded step adds what it brings

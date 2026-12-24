@@ -685,6 +685,9 @@ namespace gnubase::engine
 		// saves made of it, refer to get the names back that they had when it was saved, except those opening uses. A
 		// file that took such a name since, as a new recording can, makes way for it.
 		void restoreFileNames(const Project* opening = nullptr);
+		// Throws CommandError if the project can't close now, as it has names to give back (restoreFileNames) while an
+		// export, a render or a backup reads its files, another job writes files or a recording runs.
+		void requireFileNamesRestorable(CommandContext& context) const;
 		// Renames the file that has the name to, which file is to get, to a free name; whether it did.
 		bool makeWay(const std::filesystem::path& file, const std::filesystem::path& to);
 		// The running job that reads the project's files by their names, such as an export, which must keep them; empty

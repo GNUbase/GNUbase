@@ -220,6 +220,33 @@ namespace gnubase::engine
 		}
 	}
 
+	void ProjectModel::requireFileNamesRestorable(CommandContext& context) const
+	{
+		if (m_savedFileNames.empty())
+			return;
+		const auto refuse = [](const std::string& what, const std::string& until)
+		{
+			throw CommandError("the project can't close while " + what +
+				", as the files renamed since it was saved would get their saved names back: " + until +
+				" or save the project");
+		};
+		// A backup that opens itself (project.backup with activate) is done copying: its job runs this command.
+		if (const std::string reader = fileReader(context.internal() ? 1 : 0); !reader.empty())
+			refuse(reader + " reads its files", "wait for it");
+		// They know the files they write by their names, and remove them by those when the project closes before they
+		// are done. One that made way for a saved name (makeWay) would leave that name to a file of the saved project,
+		// which would be removed instead. By kind, not by folder: a copy of recordings follows a project that is saved
+		// into another folder.
+		for (const char* kind : {"audioCd.import", "audioFile.import", "clip.process", "event.closeGaps", "media.add",
+				 "media.conform", "media.convert", "media.prepareArchive", "project.save", "sampleEditor.process"})
+			if (m_jobs != nullptr && m_jobs->runs(kind))
+				refuse(std::string(kind) + " writes files", "wait for it");
+		// Its open files can't be renamed on Windows. They stay open for a moment after the transport stopped.
+		if (context.call("transport.get").at("recording").get<bool>() ||
+			!context.call("recording.get").at("tracks").empty())
+			refuse("a recording runs", "stop it");
+	}
+
 	void ProjectModel::restoreFileNames(const Project* opening)
 	{
 		m_movedAside.clear();
