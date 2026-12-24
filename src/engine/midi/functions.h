@@ -292,6 +292,9 @@ namespace gnubase::engine::midi
 		bool includeInserts = false; // also the tracks' MIDI modifiers and MIDI insert effects (Include Inserts)
 		bool includeSends = false;   // also what the tracks' MIDI send effects play (Include Sends)
 		std::string name;            // the new part's; empty: the destination track's
+		// Freeze MIDI Modifiers: merges this part of the destination track alone and puts its events into it, as
+		// freezeModifiers does, instead of into a new part; 0: none.
+		ObjectId into = 0;
 		// The output ports of the installed MIDI devices that have one, by name (midi.devices), which a MIDI track
 		// without an output of its own plays through.
 		std::map<std::string, std::string> midiDeviceOutputs;
@@ -337,6 +340,17 @@ namespace gnubase::engine::midi
 	// them left out, or playing nowhere) is left out, and the next one takes its place (#1491). A new destination track
 	// goes to the end of the track list, routed to the instrument of the first track merged.
 	PartChanges merge(Project& project, const MergeSettings& settings);
+
+	// Freeze MIDI Modifiers (reference manual pp. 1103-1104): writes what a MIDI or instrument track's parts play into
+	// them, as merge with includeInserts does, and sets back what played it: the track's MIDI modifiers, its MIDI
+	// inserts below the divider, which are switched off, and its program and bank, which become a program change at the
+	// start of its first part that plays unless that plays one there, the parts' transpose and velocity, and the notes'
+	// play probability and velocity variance (pp. 1171, 1173). The parts stay, with their root keys and Global
+	// Transpose settings; one whose transposed notes don't fit 0-127 becomes Independent, a pattern event an ordinary
+	// part, and a shared copy leaves its copies. Muted parts are frozen too and stay muted. Parts that play as they are
+	// stay as they are, and so do bypassed modifiers and inserts and events that don't play for lying outside their
+	// part, for their drum sound being muted or, on a track with inserts, being muted themselves.
+	PartChanges freezeModifiers(Project& project, ObjectId track);
 
 	enum class DissolveBy : uint8_t
 	{

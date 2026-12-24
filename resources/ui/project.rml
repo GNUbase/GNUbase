@@ -631,6 +631,8 @@
 		<menuitem command="midi.mergeInLoop" data-i18n="menu.midi.mergeMidiInLoop">Merge MIDI in Loop...</menuitem>
 		<menuitem command="midi.dissolvePart" data-i18n="menu.midi.dissolvePart">Dissolve Part...</menuitem>
 		<menuitem command="midi.bounceMidi" data-i18n="menu.midi.bounceMidi">Bounce MIDI</menuitem>
+		<!-- docs/features/midi-modifiers.md -->
+		<menuitem command="midi.freezeModifiersSelected" data-i18n="menu.midi.freezeMidiModifiers">Freeze MIDI Modifiers</menuitem>
 		<menuseparator/>
 		<menuitem data-i18n-help="help.midiFunctions" help-link="midi-functions.md" id="midi-functions-submenu"><span data-i18n="menu.midi.functions">Functions</span>
 			<menu>

@@ -154,8 +154,8 @@ doesn't have (#1580).
   user's rule editor presets (midiRules.presets, the ones midiRules.savePreset saved in the settings folder); applying
   one shows only the events its filters find, which the editor asks again with midi.findByRules as the events change,
   and the Focus button then names the preset; a preset removed or renamed while it is applied clears the filter, as
-  No Focus does. Its Setup opens the rule editor (rule-editor.rml) for the editor's parts
-  and its selected notes, as MIDI > Rule Editor does, to create and save those presets (pp. 1250-1251).
+  No Focus does. Its Setup runs MIDI > Rule Editor (`midi.ruleEditor`) for the editor's
+  selected notes, or without any the parts it edits, to create and save those presets (pp. 1250-1251).
 - **Event display** (pp. 1252, 1254-1255). Object Selection: a click selects as in the list, a drag moves the selected
   events by as far as the event dragged went, snapped to the quantize grid; with Alt (Opt) held at the press it copies
   them there instead, each with all its values, in one undo step; a drag at a note's end (its last 6 dp) gives the
@@ -183,7 +183,8 @@ doesn't have (#1580).
   changes nothing; it selects nothing.
 - **Delete and Backspace** (pp. 1255, 1258) delete the selected events, those of several parts in one undo step, while
   the list, the event display or the value display has the keyboard focus, as a press there gives it: the list editor
-  takes them before the key commands. While a value is typed they edit its text.
+  takes them before the key commands. While a value is typed they edit its text. Edit > Delete of the menu bars deletes
+  them too, wherever in the editor the focus is (#3004).
 - **Ruler, zoom and scrolling** (pp. 101, 1243, #719). The ruler over the event display shows its stretch in the view's
   ruler time format (#2345, pp. 1132, 69): `editor.set timeFormat`, `project` to follow the project's primary time
   format, else one of bars and beats, seconds, timecode, samples or user frames, in the project's signatures, bar
