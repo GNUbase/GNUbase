@@ -358,12 +358,21 @@ namespace gnubase::ui
 			if ((options.oneTrack && oneTrackApplies(import)) || (import.track && !import.selected))
 				parameters["oneTrack"] = true;
 		}
-		m_binding.send("audioFile.import", parameters, importDone());
+		m_binding.send("audioFile.import", parameters, importDone(import));
 	}
 
-	std::function<void(const engine::Result&)> EventDisplay::importDone()
+	void EventDisplay::tracksImported(const Json& result, std::vector<uint64_t>& added)
 	{
-		return [this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+		const Json tracks = result.is_object() ? result.value("tracks", Json::array()) : Json::array();
+		for (const Json& track : tracks)
+			added.push_back(track.get<uint64_t>());
+		if (!tracks.empty() && m_tracksImported)
+			m_tracksImported(added);
+	}
+
+	std::function<void(const engine::Result&)> EventDisplay::importDone(const Import& import)
+	{
+		return [this, added = import.added, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 		{
 			if (alive.expired())
 				return;
@@ -373,9 +382,12 @@ namespace gnubase::ui
 				return;
 			}
 			if (!result.value.is_object() || !result.value.contains("job") || !result.value.at("job").is_object())
+			{
+				tracksImported(result.value, *added);
 				return;
+			}
 			const uint64_t job = result.value.at("job").at("id").get<uint64_t>();
-			m_importJobs.insert(job);
+			m_importJobs[job] = added;
 			// The job may have ended before its command's result came: job.get tells.
 			m_binding.send("job.get", {{"job", job}},
 				[this, alive, job](const engine::Result& state)
@@ -383,22 +395,23 @@ namespace gnubase::ui
 					if (alive.expired() || !state.ok() || !state.value.is_object() || m_importJobs.count(job) == 0)
 						return;
 					const Json& info = state.value.at("job");
-					if (info.at("state") == "running")
-						return;
-					m_importJobs.erase(job);
-					if (info.at("state") == "failed")
-						reportImportFailure(info.at("error").get<std::string>());
+					if (info.at("state") != "running")
+						importJobEnded(info);
 				});
 		};
 	}
 
 	void EventDisplay::importJobEnded(const engine::Json& job)
 	{
-		const uint64_t id = job.at("id").get<uint64_t>();
-		if (m_importJobs.erase(id) == 0)
+		const auto found = m_importJobs.find(job.at("id").get<uint64_t>());
+		if (found == m_importJobs.end())
 			return;
+		const std::shared_ptr<std::vector<uint64_t>> added = found->second;
+		m_importJobs.erase(found);
 		if (job.at("state") == "failed")
 			reportImportFailure(job.at("error").get<std::string>());
+		else
+			tracksImported(job.value("result", Json()), *added);
 	}
 
 	void EventDisplay::reportImportFailure(const std::string& error)
@@ -440,14 +453,14 @@ namespace gnubase::ui
 					if (import.midiTrack)
 						parameters["track"] = *import.midiTrack;
 				}
-				const auto send = [this, files, parameters](int64_t position)
+				const auto send = [this, files, parameters, import](int64_t position)
 				{
 					for (const std::string& file : files)
 					{
 						Json fileParameters = parameters;
 						fileParameters["position"] = position;
 						fileParameters["path"] = file;
-						m_binding.send("midiFile.import", fileParameters, importDone());
+						m_binding.send("midiFile.import", fileParameters, importDone(import));
 					}
 				};
 				if (import.dropped || !settings.at("midi.importToLeftLocator").get<bool>())

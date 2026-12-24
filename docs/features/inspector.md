@@ -132,11 +132,14 @@ no editor is displayed in the lower zone.
                                    default color; only the default theme shows it (#1316, themes.md)
   textdisplay.inspector-name       the track's name: a double click renames it (track.set name)
   .inspector-sections[sections=inspector]
-    [section=basics]               mute, solo, listen, record, monitor, freeze, timeBase, editInPlace (button[control]),
+    [section=basics]               mute, solo, read, write (.writing), listen, record, monitor, freeze, timeBase, editInPlace (button[control]),
                                    button.inspector-retrospective (MIDI and instrument tracks, its pop-up menu
-                                   #inspector-retrospective-menu); volume (dB), pan (-100 to 100)
+                                   #inspector-retrospective-menu); volume (dB), pan (-100 to 100), or on MIDI tracks
+                                   midiVolume and midiPan (0 to 127)
     [section=routing]              select[control=input] (audio tracks), select[control=output]; MIDI tracks:
                                    select[control=device], textdisplay[control=bank], select[control=program];
+                                   instrument tracks: select[control=instrument], button.inspector-edit-instrument,
+                                   select[control=program];
                                    MIDI and instrument tracks: select[control=inputTransformer]
     [section=pre]                  audio channels, hidden by default: .strip-row of valuefield[param="pre.gain"],
                                    button[param="pre.phase"], button[param="pre.lowCut.on"],
@@ -209,8 +212,20 @@ no editor is displayed in the lower zone.
   (`.collapsed`, view state), except an Alt-click on the Basics header, which opens the Choose Track Color pane
   ([colors.md](colors.md)). What a track doesn't have gets the class `unavailable` and doesn't show: the sections of
   tracks without a channel (marker and ruler tracks, folders without a group channel), record, monitor and input on
-  tracks other than audio tracks, inserts, sends, the Pre, Equalizer and Strip sections, and volume and pan on MIDI
-  tracks, which have no audio.
+  tracks other than audio tracks, inserts, sends, the Pre, Equalizer and Strip sections, and the audio volume and pan on
+  MIDI tracks, which have no audio.
+- **Read and Write Automation** (pp. 170–181) in Basics, on every track with a channel, are the track list's `read` and
+  `write` ([track-list.md](track-list.md), Controls): R switches every automation lane of the track in one undo step and
+  is disabled without lanes, W switches `track.set`'s `writeAutomation`, is `.writing` while a pass runs on one of the
+  track's lanes (`automation.writing`) and then punches out with a click.
+- **MIDI volume and pan** (p. 176): on MIDI tracks, Volume and Pan are the channel's `midiVolume` and `midiPan`
+  (`channel.set`), 0 to 127, showing 127 and 64 while none is set. A drag, wheel turns or a held arrow key is one undo
+  step.
+- **Instrument** (pp. 141, 194): on instrument tracks, Routing has the track's instrument, a drop-down list of No
+  Instrument and what the instrument rack's selector offers (`channel.set` `instrument`), `e` (Edit Instrument), which
+  opens the instrument's panel as the rack does ([instrument-rack.md](instrument-rack.md)), and Program, the
+  instrument's programs (`instrument.loadProgram`), as the track list's Programs. Each choice is one undo step. On a
+  frozen track both lists are disabled.
 - **Basics** (pp. 170–182): the channel's switches, fader and panner, sent with `channel.set` (`mute`, `solo`, `listen`,
   `recordEnable`, `monitor`, `volume`, `pan`; S and L as in the mixer, [solo-mute-listen.md](solo-mute-listen.md)), and
   Switch Time Base (pp. 179–181, 229) on audio, instrument, MIDI, group, effect and VCA fader tracks, checked when
@@ -387,10 +402,9 @@ no editor is displayed in the lower zone.
 The info line's other fields (offset, fades, snap point; audio events' global transpose and root key), hiding fields
 from its context menu, and its own modifier setting (Preferences, Editing - Tool Modifiers); the inspector's other
 sections (chords, articulations, the equalizer's curve display, fader, cue sends, remote controls), send panners and
-their link to the channel panner, send automation (#108), the MIDI tracks' MIDI volume and pan, the folder track
+their link to the channel panner, send automation (#108), the folder track
 inspector's list of the tracks inside, the editor tab and the tempo and marker track inspectors, Expand Sections
-Exclusively, and the Channel zone's channel strip (#107). Record and monitor on instrument and MIDI tracks
-(pp. 173–176) wait for #97. Set up Sections for the inspector in a window of its own, where `#inspector-setup`, which
+Exclusively, and the Channel zone's channel strip (#107). Set up Sections for the inspector in a window of its own, where `#inspector-setup`, which
 is in the project window's document, doesn't open, waits for #517.
 
 ## Checks
@@ -438,6 +452,9 @@ is in the project window's document, doesn't open, waits for #517.
   in the command log, leaves no undo step and shows the engine's value again. While a dragged note's last velocity step
   is out, another note selected in an in-place editor shows its own velocity and the dragged one the drag's; wheel turns
   on the velocity of one note, then of the next with the mouse still over the field, are two undo steps.
+- `tests/inspector_tests.cpp`: Read and Write Automation both ways, following another client and showing a write pass; a
+  MIDI track's volume and pan, edited, undone and following another client; and an instrument track's instrument and
+  program chosen, undone and following another client, its panel opened, and both lists disabled while it is frozen.
 - `tests/inserts_ui_tests.cpp`: the insert rack's effect control panel switches a slot between its A and B settings with
   `plugin.compare`, shows the active bank on its A/B switch, keeps each bank's parameter values, and follows undo; a
   slot holding a scanned third-party effect shows and edits its reported Gain through `parameter.set`, follows another

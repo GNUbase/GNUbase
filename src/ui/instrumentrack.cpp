@@ -2,6 +2,7 @@
 #include "ui/instrumentrack.h"
 
 #include "platform/text.h"
+#include "ui/instrumentchoices.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
 
@@ -286,45 +287,23 @@ namespace gnubase::ui
 				text += (text.empty() ? "" : "|") + feature.get<std::string>();
 			return text;
 		};
-		// An offered instrument's item, which channel.set can load: a built-in instrument processor.list lists as an
-		// instrument, or a third-party instrument plugins.get lists as an instrument, that plugins.get lists as not
-		// hidden or blocklisted. The entries come from the active collection, so all are in it; plugins.get's snapshot
-		// is the one source for what it does not hide. Empty for any other plugin. The search matches its name and
-		// category, as text rather than RML, where & < > are entities.
+		// An offered instrument's item, which channel.set can load, or empty for any other plugin. The entries come
+		// from the active collection, so all are in it. The search matches its name and category, as text rather than
+		// RML, where & < > are entities.
 		const auto item = [this, &plugins, &category, &loaded](const std::string& id)
 		{
 			const std::string prefix = "builtin:";
-			std::string value;
-			std::string name;
-			std::string categoryText;
-			if (id.rfind(prefix, 0) == 0)
-			{
-				const auto plugin = plugins.find(id);
-				if (plugin == plugins.end() || plugin->second->value("hidden", false) ||
-					plugin->second->value("blocklisted", false))
-					return std::string();
-				const auto info = m_processorInfo.find(id.substr(prefix.size()));
-				if (info == m_processorInfo.end() || info->second.at("instrument") != true)
-					return std::string();
-				value = info->first;
-				name = info->second.at("name").get<std::string>();
-				categoryText = category(*plugin->second);
-			}
-			else
-			{
-				const auto plugin = plugins.find(id);
-				if (plugin == plugins.end() || plugin->second->value("format", std::string()) == "builtin" ||
-					plugin->second->value("kind", std::string()) != "instrument" ||
-					plugin->second->value("hidden", false) || plugin->second->value("blocklisted", false))
-					return std::string();
-				value = id;
-				name = plugin->second->at("name").get<std::string>();
-				categoryText = category(*plugin->second);
-			}
-			const std::string match = name + "\n" + categoryText;
-			return R"(<menuitem class="instrument-choice" instrument=")" + Rml::StringUtilities::EncodeRml(value) +
+			const auto plugin = plugins.find(id);
+			const auto info = m_processorInfo.find(id.rfind(prefix, 0) == 0 ? id.substr(prefix.size()) : id);
+			const auto offered = offeredInstrument(id, plugin != plugins.end() ? plugin->second : nullptr,
+				info != m_processorInfo.end() ? &info->second : nullptr);
+			if (!offered)
+				return std::string();
+			const std::string match = offered->name + "\n" + category(*plugin->second);
+			return R"(<menuitem class="instrument-choice" instrument=")" + Rml::StringUtilities::EncodeRml(offered->id) +
 				R"(" match=")" + Rml::StringUtilities::EncodeRml(text::asciiLower(match)) + R"(")" +
-				(value == loaded ? " checked" : "") + ">" + Rml::StringUtilities::EncodeRml(name) + "</menuitem>";
+				(offered->id == loaded ? " checked" : "") + ">" + Rml::StringUtilities::EncodeRml(offered->name) +
+				"</menuitem>";
 		};
 		const auto header = [](const std::string& name)
 		{

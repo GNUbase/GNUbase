@@ -149,9 +149,9 @@
 			-- Volume and Pan: reference manual p. 192.
 			audio = {"mute", "solo", "record", "monitor", "read", "write", "volume", "pan", "timeBase",
 				"channelConfiguration"},
-			-- Edit In-Place and Programs: reference manual p. 194
+			-- Edit In-Place, Edit Instrument, Instrument and Programs: reference manual p. 194
 			instrument = {"mute", "solo", "record", "monitor", "read", "write", "volume", "pan", "timeBase",
-				"program", "editInPlace", "latencyCompensation"},
+				"editInstrument", "instrument", "program", "editInPlace", "latencyCompensation"},
 			-- MIDI Channel: reference manual p. 349; Programs: p. 195; Volume and MIDI Pan: p. 193
 			midi = {"mute", "solo", "record", "monitor", "read", "write", "volume", "pan", "timeBase",
 				"midiChannel", "output", "program", "editInPlace", "latencyCompensation"},
@@ -192,6 +192,8 @@
 			editInPlace = gnubase.ui.translate{id="trackControls.control.editInPlace"},
 			latencyCompensation = gnubase.ui.translate{id="trackControls.control.latencyCompensation"},
 			program = gnubase.ui.translate{id="trackControls.control.program"},
+			editInstrument = gnubase.ui.translate{id="trackControls.control.editInstrument"},
+			instrument = gnubase.ui.translate{id="trackControls.control.instrument"},
 			output = gnubase.ui.translate{id="trackControls.control.output"},
 			channelConfiguration = gnubase.ui.translate{id="trackControls.control.channelConfiguration"}}
 		local always = {mute = true, solo = true} -- reference manual p. 190

@@ -528,6 +528,9 @@
 				show(result)
 				return
 			end
+			if #result.tracks > 0 then
+				gnubase.ui.selectAddedTracks{tracks = result.tracks}
+			end
 			if checked("import-copy") and #result.media > 0 then
 				local rates = {}
 				for _, media in ipairs(gnubase.project.get().media) do

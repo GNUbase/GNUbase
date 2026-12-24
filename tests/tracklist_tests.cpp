@@ -200,7 +200,7 @@ TEST_CASE("the track list shows a row per track, and its controls change the tra
 	// own (markertrack_ui_tests.cpp). Audio and group tracks also have the Channel Configuration button (#169), and
 	// tracks with a channel have Write Automation by default (#122).
 	CHECK(elements(tracks.app, row(audio) + " button[control]").size() == 7);
-	CHECK(elements(tracks.app, row(instrument) + " button[control]").size() == 7);
+	CHECK(elements(tracks.app, row(instrument) + " button[control]").size() == 8);
 	CHECK(elements(tracks.app, row(audio) + " button.write").size() == 1);
 	CHECK(elements(tracks.app, row(instrument) + " button.record").size() == 1);
 	CHECK(elements(tracks.app, row(group) + " button.mute").size() == 1);

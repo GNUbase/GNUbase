@@ -299,6 +299,12 @@ namespace gnubase::ui
 		bool draggingEvents() const { return m_drag == Drag::Events; }
 		// Called with the error when the engine refuses an import of audio or MIDI files (audioFile.import,
 		// midiFile.import), e.g. by the app, which shows it in a dialog (#1976); otherwise it is only logged.
+		// Runs listener with the tracks that the imports of one drop or one Import command added so far, each time one
+		// of them is done.
+		void onTracksImported(std::function<void(const std::vector<uint64_t>&)> listener)
+		{
+			m_tracksImported = std::move(listener);
+		}
 		void onImportFailed(std::function<void(const std::string&)> listener) { m_importFailed = std::move(listener); }
 		// The selected tracks, top to bottom, e.g. the track list's, which the app gives: Paste and Paste Relative to
 		// Cursor without a range paste onto the first of them (range.paste selectedTrack, reference manual p. 270).
@@ -339,6 +345,8 @@ namespace gnubase::ui
 		// splits there, and a double click on an empty MIDI or instrument lane adds a one-bar part, or one between
 		// the locators when the click is between them; one below the tracks adds a MIDI track (see onAddTrack).
 		const std::vector<uint64_t>& selection() const { return m_selection; }
+		// The tracks of the selected events and parts.
+		std::vector<uint64_t> tracksOfSelection() const;
 		void select(std::vector<uint64_t> events);
 		// Where the selection starts, in ticks: the selection range's start, else the first selected event's; none
 		// without either (Tap Tempo's tempo event, reference manual p. 1458).
@@ -820,6 +828,8 @@ namespace gnubase::ui
 			int lane = 0;                      // the lane of track the files go on
 			bool dropped = false;              // on the display, at sample
 			std::optional<uint64_t> midiTrack; // the MIDI or instrument track they were dropped on
+			// The tracks the import's commands added so far, for onTracksImported.
+			std::shared_ptr<std::vector<uint64_t>> added = std::make_shared<std::vector<uint64_t>>();
 		};
 		// The import options (#477): the Import Options dialog's, and the user settings editing.importAudio* that it
 		// starts from and keeps its choices in.
@@ -833,8 +843,10 @@ namespace gnubase::ui
 		};
 		void startImport(const std::vector<std::string>& files, Import import);
 		void sendMidiImport(const std::vector<std::string>& files, const Import& import, bool newProject);
-		// The done of an import's command: tells onImportFailed's listener why it failed, or logs it without one.
-		std::function<void(const engine::Result&)> importDone();
+		// The done of an import's command: tells onImportFailed's listener why it failed, or logs it without one, or
+		// onTracksImported's which tracks it and the import's other commands added.
+		std::function<void(const engine::Result&)> importDone(const Import& import);
+		void tracksImported(const engine::Json& result, std::vector<uint64_t>& added);
 		// An import job ended: tells onImportFailed's listener why it failed, or logs it without one.
 		void importJobEnded(const engine::Json& job);
 		void reportImportFailure(const std::string& error);
@@ -1386,7 +1398,9 @@ namespace gnubase::ui
 		std::function<void(const std::vector<uint64_t>&)> m_openEditor; // onOpenEditor
 		std::function<void(uint64_t)> m_openSampleEditor;               // onOpenSampleEditor
 		std::function<void(const std::string&)> m_importFailed;         // onImportFailed
-		std::set<uint64_t> m_importJobs;                 // imports whose job runs, until they finish or fail
+		// The imports whose job runs, until they finish or fail, with the tracks their import added (Import::added).
+		std::map<uint64_t, std::shared_ptr<std::vector<uint64_t>>> m_importJobs;
+		std::function<void(const std::vector<uint64_t>&)> m_tracksImported; // onTracksImported
 		std::function<void()> m_toolColorListener;       // onToolColor
 		std::function<void(float, float)> m_chooseColor; // onChooseColor
 		std::string m_toolColor;                         // empty: the color set's first
