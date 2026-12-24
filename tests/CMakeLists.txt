@@ -162,6 +162,7 @@ add_executable(gnubase-tests
 	mididevices_ui_tests.cpp
 	midiedit_tests.cpp
 	midieditor_tests.cpp
+	midieditorkeys_ui_tests.cpp
 	midieffects_tests.cpp
 	midifile_tests.cpp
 	midifileimport_tests.cpp

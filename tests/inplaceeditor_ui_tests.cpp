@@ -40,6 +40,7 @@ namespace
 		Fixture() : display(app.appUi().showProject())
 		{
 			app.setDpRatio(1.0F);
+			app.call("snap.set", {{"on", true}}); // the in-place editors' Snap (p. 1261)
 			track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
 			audio = app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
 			part =
