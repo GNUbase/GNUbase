@@ -792,11 +792,8 @@ TEST_CASE("plugin.copySettings and plugin.pasteSettings copy a plugin's state to
 
 	// plugin.copy gives the copy the running plugin's state too, which changes with neither afterwards.
 	setValue(source, 5.0);
-	const Json copying = run(client, "plugin.copy", {{"slot", source}, {"index", 0}});
-	const Json copyJob = gnubase::test::waitForJob(client, copying.at("job").at("id").get<uint64_t>());
-	INFO(copyJob.dump());
-	REQUIRE(copyJob.at("state") == "done");
-	const ObjectId copy = copyJob.at("result").at("slot").at("id").get<ObjectId>();
+	const ObjectId copy =
+		run(client, "plugin.copy", {{"slot", source}, {"index", 0}}).at("slot").at("id").get<ObjectId>();
 	CHECK(slotOf(run(client, "project.get"), copy).contains("state"));
 	CHECK(!slotOf(run(client, "project.get"), source).contains("state"));
 	gnubase::test::waitForPlugin(client, copy);
