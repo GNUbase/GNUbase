@@ -75,9 +75,11 @@ How recorded input lines up with what played, and how input is heard while it is
   delay lines of the input paths whose compensation stayed the same, matched by node and input and, for sends, by the
   send's number, so a routing change, a plugin inserted or removed, or a reported latency change does not make those
   paths drop out (#2510). A channel or output bus counts as the same receiving node with and without inserts, although
-  its first insert gives it a source node (#2911). What to take over is chosen on the audio thread at the swap: the new graph reads the state of
-  the graph that actually played, following any graphs compiled in between that never processed a block, and continues
-  its hold, crossfade and read position. A line whose compensation changed is shifted to the new length; a shorter line
+  its first insert gives it a source node (#2911). The delay that keeps an output bus in step with a later one sits in
+  front of its first node, less the latency of its own inserts and strip, so changing its inserts doesn't move it to
+  another connection. What to take over is chosen on the audio thread at the swap: the new graph reads the state of the
+  graph that actually played, following any graphs compiled in between that never processed a block, and continues its
+  hold, crossfade and read position. A line whose compensation changed is shifted to the new length; a shorter line
   is also crossfaded out of the old one over at most a block, and a longer one keeps playing the old delayed signal for
   the whole growth before it crossfades. When a line's compensation drops to zero, its remaining samples crossfade into
   the undelayed input over at most a block instead of jumping forward. The take-over happens on the audio thread, moving
@@ -88,7 +90,7 @@ How recorded input lines up with what played, and how input is heard while it is
   feeds of tracks that record a channel or an output bus are read `path latency` frames earlier, as far as their path
   latency is below the record offset, so both device input and downmix recordings line up.
   `tests/delaycompensation_tests.cpp` covers the delay lines, the output busses lining up with each other, the render
-  skipping and the rebuilds;
+  skipping and the rebuilds, also those from inserts added, moved and removed on an output bus while it plays;
   `tests/latency_tests.cpp` and `tests/recording_tests.cpp` cover recording with the option on and off.
 - **Automation behind latency** (#71). A channel's source node plays the automation for the whole channel, but the audio
   reaches what applies it later: the plugins in the lower slots, the strip's sections, the fader with the panner, the

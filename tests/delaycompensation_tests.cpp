@@ -309,6 +309,78 @@ TEST_CASE("a plugin's latency on the main mix delays the other output busses as 
 
 namespace
 {
+	// The main mix is late by a limiter on its track, so the spare output bus is delayed to it. With change, bypassed
+	// inserts are added, swapped and removed on the spare bus while the audio plays. Returns the spare bus's output.
+	std::vector<float> renderAcrossSpareInserts(int threads, int preFaderSlots, bool change)
+	{
+		constexpr int64_t block = 64;
+		constexpr int64_t blocks = 4; // between two changes: longer than the limiter's look-ahead
+		Engine engine;
+		Client client(engine);
+		run(client, "audio.setDevice",
+			{{"sampleRate", 48000.0}, {"blockSize", block}, {"inputChannels", 2}, {"outputChannels", 4},
+				{"captureSeconds", 1}, {"input", {{"processor", "sine"}, {"parameters", {{"Level", 0.5}}}}}});
+		const ObjectId spare = run(client, "bus.add",
+			{{"direction", "output"}, {"format", "stereo"}, {"ports", Json::array({"Output 3", "Output 4"})}})
+								   .at("bus")
+								   .at("id")
+								   .get<ObjectId>();
+		run(client, "bus.set", {{"bus", spare}, {"preFaderSlots", preFaderSlots}});
+		const ObjectId main = addMonitoredTrack(client);
+		const ObjectId other = addMonitoredTrack(client);
+		run(client, "channel.set", {{"channel", other}, {"output", spare}});
+		insertLimiter(client, main);
+		run(client, "audio.setProcessing", {{"threads", threads}});
+
+		const auto insert = [&]
+		{
+			const ObjectId slot = run(client, "plugin.insert", {{"channel", spare}, {"plugin", "builtin:gainPan"}})
+									  .at("slot")
+									  .at("id")
+									  .get<ObjectId>();
+			run(client, "plugin.set", {{"slot", slot}, {"bypass", true}});
+			gnubase::test::waitForPlugin(client, slot);
+			return slot;
+		};
+		const auto play = [&] { run(client, "audio.render", {{"frames", blocks * block}}); };
+		std::array<ObjectId, 2> slots{};
+		play();
+		if (change)
+			slots[0] = insert();
+		play();
+		if (change)
+			slots[1] = insert();
+		play();
+		if (change)
+			run(client, "plugin.move", {{"slot", slots[0]}, {"index", 1}});
+		play();
+		for (const ObjectId slot : slots)
+		{
+			if (change)
+				run(client, "plugin.remove", {{"slot", slot}});
+			play();
+		}
+		return run(client, "audio.capture", {{"channel", 2}, {"start", 0}, {"frames", 6 * blocks * block}})
+			.at("samples")
+			.get<std::vector<float>>();
+	}
+}
+
+TEST_CASE("inserts changed while playing on an output bus that waits for a later one leave no gap", "[integration]")
+{
+	for (const int preFaderSlots : {16, 1})
+		for (const int threads : {1, 8})
+		{
+			CAPTURE(preFaderSlots, threads);
+			const std::vector<float> reference = renderAcrossSpareInserts(threads, preFaderSlots, false);
+			CHECK(silent(reference, 0, g_limiterLatency)); // the spare bus waits for the main mix
+			REQUIRE(!silent(reference, reference.size() / 2, reference.size()));
+			CHECK(renderAcrossSpareInserts(threads, preFaderSlots, true) == reference);
+		}
+}
+
+namespace
+{
 	// Where the first of two monitored tracks plays: into a child bus of a group channel with the limiter on the group,
 	// or into a child bus of the main output bus, which has the limiter itself. The second one plays on a spare output
 	// bus on the device's third and fourth outputs. Returns the main mix and the spare bus.

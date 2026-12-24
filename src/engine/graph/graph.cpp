@@ -95,6 +95,7 @@ namespace gnubase::engine::graph
 			{
 				const int node = static_cast<int>(graph.nodes.size());
 				graph.nodes.push_back({kind, object, bus.format, nullptr});
+				graph.nodes.back().toDevice = graph.nodes[i].toDevice;
 				if (previous >= 0)
 					graph.audio.push_back({previous, node});
 				previous = node;
@@ -827,18 +828,27 @@ namespace gnubase::engine::graph
 		// Every output bus that plays on the device is late by the longest of them, so the device's outputs stay
 		// aligned with each other: the first pass finds each node's own path latency, the second raises those busses
 		// to the longest one, and what follows them with it (#71). Child busses feed their parent and are not raised.
-		// A bus's inputs are at least as late as its output is, less what its own processor delays.
-		const auto inputFloor = [](const Node& node, uint32_t outputFloor) noexcept
+		// A bus's inputs are at least as late as its output is, less what its own nodes from there on delay: with
+		// inserts the delay sits on what plays into its first node, where no change of the slots moves it (#2911).
+		std::vector<uint32_t> toOutput(m_nodes.size(), 0); // the latency from a bus's node to the end of its output
+		for (auto index = m_order.rbegin(); index != m_order.rend(); ++index)
 		{
-			const uint32_t own = node.processor != nullptr ? node.processor->latency() : 0;
-			return node.toDevice && outputFloor > own ? outputFloor - own : 0;
-		};
+			const Node& node = m_nodes[static_cast<size_t>(*index)];
+			if (!node.toDevice)
+				continue;
+			uint32_t after = 0;
+			for (const int receiver : node.receivers)
+				after = std::max(after, toOutput[static_cast<size_t>(receiver)]);
+			toOutput[static_cast<size_t>(*index)] = after + (node.processor != nullptr ? node.processor->latency() : 0);
+		}
+		const auto inputFloor = [this, &toOutput](size_t index, uint32_t outputFloor)
+		{ return m_nodes[index].toDevice && outputFloor > toOutput[index] ? outputFloor - toOutput[index] : 0; };
 		const auto computeLatencies = [this, &inputFloor](uint32_t outputFloor)
 		{
 			for (const int index : m_order)
 			{
 				Node& node = m_nodes[static_cast<size_t>(index)];
-				uint32_t latency = inputFloor(node, outputFloor);
+				uint32_t latency = inputFloor(static_cast<size_t>(index), outputFloor);
 				// Events carry no audio, but a pre-fader send node gets its audio from its channel's tap and follows
 				// that channel by an event connection, so both kinds of input count.
 				for (const std::vector<int>* inputs : {&node.audioInputs, &node.eventInputs})
@@ -871,7 +881,7 @@ namespace gnubase::engine::graph
 		for (size_t index = 0; index < m_nodes.size(); ++index)
 		{
 			Node& node = m_nodes[index];
-			uint32_t longest = inputFloor(node, m_outputLatency);
+			uint32_t longest = inputFloor(index, m_outputLatency);
 			for (const int input : node.audioInputs)
 				longest = std::max(longest, m_nodes[static_cast<size_t>(input)].pathLatency);
 			for (const SideChainBus& bus : node.sideChains)

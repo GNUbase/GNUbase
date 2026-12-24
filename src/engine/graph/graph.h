@@ -65,7 +65,9 @@ namespace gnubase::engine::graph
 		// same. The processor writes every channel of it, after the node's own ones.
 		ChannelFormat output = ChannelFormat::None;
 		uint32_t identity = g_autoIdentity; // its ordinal among its kind and object, or its place in the graph
-		bool toDevice = false; // an output bus that plays on the device: no parent bus, no parent channel (#71)
+		// An output bus that plays on the device: no parent bus, no parent channel (#71). With plugin slots, each of
+		// its nodes, from its source node to its own (#2911).
+		bool toDevice = false;
 		// Anticipative processing (#192): whether the node must run in the device's block, because live input reaches
 		// it (a monitored channel, an input bus), because it takes events from outside the graph (events(node)), or
 		// because something other than the graph reads its buffers or events after process, as the audio thread's
@@ -418,7 +420,7 @@ namespace gnubase::engine::graph
 			size_t firstChannel = 0;              // into m_channels
 			uint32_t inputLatency = 0;            // pathLatency without the processor's own
 			uint32_t pathLatency = 0;
-			bool toDevice = false; // an output bus that plays on the device
+			bool toDevice = false; // a node of an output bus that plays on the device
 			bool live = true;      // processed in the device's block; otherwise prefetched
 		};
 
