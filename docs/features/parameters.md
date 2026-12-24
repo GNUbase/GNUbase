@@ -112,6 +112,6 @@ then its defaults.
   overlapping preset loads or a failed A/B switch releasing their hold so a later rescan reaches the document. It also
   covers the gestures a plugin leaves open: ended when its slot is switched off, when it fails or its host process is
   gone, after a full queue or a late block, at a second begin and before another parameter list replaces the old one; the
-  values a plugin sets in late blocks, which all arrive in their order unless a newer value was set after the block went
-  out, and of which a reload keeps those the new instance has too; and a slot that is off getting the values set and
-  reporting its plugin's own changes.
+  values a plugin sets in late blocks, which all arrive in their order unless a newer value was set before the late
+  answer was read, and of which a reload keeps those the new instance has too; and a slot that is off getting the values
+  set and reporting its plugin's own changes.

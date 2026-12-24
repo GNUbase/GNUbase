@@ -47,8 +47,8 @@ The proxy remembers the sample rate and block size the slot last asked for, also
 while the plugin was failed, and forgets them when the slot is deactivated. `RemotePlugin::reload` activates the new
 instance for them itself, so a plugin that crashes again or refuses is reported with `plugin.reloadFailed`. If the
 plugin wasn't active before, the proxy then asks the engine for a restart (`Host::requestRestart`): the slot takes over
-the active plugin, or activates it anew if it wants another sample rate or other output ports by then. A plugin whose
-slot is switched off is reloaded without being activated.
+the active plugin, or activates it anew if it wants another sample rate or other output ports by then, or if the plugin
+refused to switch one of its outputs. A plugin whose slot is switched off is reloaded without being activated.
 
 The state is the same one the plugin manager and the project's slots keep for a plugin; storing it in the project
 file is #72. A plugin host process that is stuck in a plugin can't save a state itself, which is why the engine keeps
