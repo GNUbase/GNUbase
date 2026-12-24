@@ -264,7 +264,7 @@ removed).
   keyboard focus (on the lanes' root, as the lane's elements can go with the next render), which its state class
   `.focused` shows, a frame the themes draw over the whole lane (`.controller-lane-frame`, taking no room, so that the
   area lines up with the other lanes'), as around the docking zone with the focus (p. 100, #1658, #1688), while the
-  root has the focus, also when a menu gave it back: Delete or Backspace then removes its selected directions and attributes
+  root has the focus, also when a menu gave it back: Delete, Backspace or Edit > Delete then removes its selected directions and attributes
   (`controller.remove`, `note.set`, one undo step), not the notes, as the reference does (p. 1289). With the object
   selection tool an arrow in a direction's upper left corner (`.articulation-menu-arrow`, shown while the mouse is over
   the direction or it is selected; beside a reset, which is narrower than it, so that a press on the reset selects it,

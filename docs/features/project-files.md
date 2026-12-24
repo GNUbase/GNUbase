@@ -21,6 +21,12 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   its CRC-32 isn't read again while it keeps its size and write time (#1827): the CRC-32s are kept in memory, so the
   first load after a start reads the files once more. `media.cleanup` lists and removes the numbered files and others
   that nothing uses any more ([pool.md](pool.md)).
+- **Hosted plugins.** Whatever writes the project to a file, auto saves, new versions, templates, backups and exported
+  tracks included, asks the plugins for their state first (`ProjectModel::asSaved`, #2937; how is in
+  [plugin-slots.md](plugin-slots.md#what-a-plugin-changes-by-itself-2937)). A plugin that says its state changed makes
+  the project `modified`, and so due for an auto save, without advancing its revision. If a plugin doesn't tell its
+  state in time, the file has the last one the engine knows, the result lists the slot (`outdatedPlugins`), and the
+  project stays `modified` and due for an auto save.
 - **Save, Save As.** `project.save` with `path` saves the project as that file, which is then its file; without `path`
   it saves to the project's file and fails for a project that has none. The engine saves under the path as it is,
   without adding `.dawproject`, so that a script or MCP client gets the file it named; Save As in the UI adds the
@@ -60,7 +66,10 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   audio files recorded or created since then stay, unless `deleteNewFiles` is true: it removes them from the disk, with
   their peak files, and returns them (`deleted`, and `failed` for those that couldn't be removed). Nothing undoes that.
   With `files`, which the app fills with the files its question named, it removes only those of them that are still new,
-  so that a render that finishes while the question is open stays.
+  so that a render that finishes while the question is open stays. As with every other way to close a project without
+  saving it, files that renaming their clips renamed since the save get their saved names back, and while an export, a
+  render or a backup reads them, another job writes files or a recording runs, the project can't close
+  ([pool.md](pool.md)).
 - **New files** (reference manual p. 135). `project.newFiles` lists them: the files in the folders `Audio` and `Freeze`
   of the project folder that GNUbase wrote (recordings, renders, freeze files, and the copies that conversions and
   imports make) and that came into the project since it was last saved or opened. Each recorded step adds what it brings

@@ -13,6 +13,8 @@ namespace gnubase::tests::vst3adapter
 	inline constexpr const char* g_classId = "6E7A2B114C3D4E5F8A9B0C1D2E3F4051";
 	// The same plugin with a controller that has IMidiMapping2, with other assignments than its IMidiMapping.
 	inline constexpr const char* g_midi2ClassId = "6E7A2B114C3D4E5F8A9B0C1D2E3F4052";
+	// The same plugin with a component that has no state: its getState and setState return kNotImplemented.
+	inline constexpr const char* g_statelessClassId = "6E7A2B114C3D4E5F8A9B0C1D2E3F4053";
 
 	enum Param : uint8_t
 	{

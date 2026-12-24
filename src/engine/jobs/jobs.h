@@ -110,8 +110,8 @@ namespace gnubase::engine
 		// Whether a running job writes file, whichever way it is spelled.
 		bool writesFile(const std::filesystem::path& file) const;
 
-		// Whether a job of the kind, e.g. "project.save", is running.
-		bool runs(const std::string& kind) const;
+		// Whether a job of the kind, e.g. "project.save", is running, or with besides, more than that many of them.
+		bool runs(const std::string& kind, int besides = 0) const;
 
 		// The running job of the kind that was started with that subject and isn't being cancelled, as job.get shows
 		// it, so that a command can return it instead of starting another one; none without one.

@@ -379,6 +379,10 @@ namespace gnubase::app
 		// What of a kind in project.get (midiParts, audioParts, audioEvents) is selected in the project window's event
 		// display.
 		std::vector<uint64_t> selected(const char* kind) const;
+		// The ids of the MIDI and instrument tracks selected in the track list, in track order.
+		engine::Json selectedNoteTracks() const;
+		// The parts of what quantizeTarget gives, whose notes, or selected notes, the MIDI menu's functions change.
+		std::vector<uint64_t> midiTargetParts(ui::Window& window, Rml::Element* zone) const;
 		// The parts an editor opens: the selected MIDI parts, or else the selected audio parts.
 		std::vector<uint64_t> selectedParts() const;
 		// Shows or closes the sample editor window as the engine's sampleEditor view says.
@@ -432,7 +436,8 @@ namespace gnubase::app
 		// one: the key commands keyEditor.* and edit.mute/edit.unmute act on it (appmidifunctions.cpp, #679, #2342).
 		ui::KeyEditor* keyEditorOf(Rml::Element* zone);
 		ui::AudioPartEditor* audioPartEditorOf(Rml::Element* zone);
-		// The MIDI editor the window and focus zone are in, for Activate Next Part and Activate Previous Part, or null.
+		// The MIDI editor the window and focus zone are in, for Activate Next Part, Activate Previous Part and Edit >
+		// Delete, or null.
 		ui::MidiEditor* midiEditorOf(ui::Window& window, Rml::Element* zone);
 		// File > Import > Tracks, File > Export > Selected Tracks and the track preset commands (#164).
 		void addTrackFileCommands();
@@ -507,6 +512,12 @@ namespace gnubase::app
 		// Pool clips dragged from the pool panel and dropped outside its window (#2721): x and y are in the pool
 		// window's pixels, or the project window's while the pool is docked; shift replaces the event's clip.
 		void dropPoolClips(const std::vector<uint64_t>& clips, float x, float y, bool shift);
+		// Media > Select in Project, Empty Trash and Remove Unused Media, and Audio > Find Selected in Pool (#2888,
+		// #2890, reference manual pp. 747-748).
+		void addPoolCommands();
+		// The clips of the focused audio part editor's selected events, or else of the project window's selected audio
+		// events and those inside its selected audio parts, each once.
+		std::vector<uint64_t> clipsOfSelection(Rml::Element* zone);
 		// An audio event dragged from the event display and dropped on the sampler panel in a window of its own
 		// (EventDisplay::onDropEventElsewhere, p. 710): x and y are in the project window's pixels.
 		void dropAudioEventElsewhere(uint64_t event, float x, float y);
@@ -678,6 +689,7 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_addRack;             // the open rack instrument dialog
 		Rml::ObserverPtr<Rml::Element> m_instrumentPresets;   // the user sound preset browser
 		Rml::ObserverPtr<Rml::Element> m_midiFunction;        // the open dialog of the MIDI menu's
+		Rml::ObserverPtr<Rml::Element> m_ruleEditor;          // the open rule editor or input transformer
 		Rml::ObserverPtr<Rml::Element> m_articulationMaps;    // the articulation map setup (openOnce)
 		Rml::ObserverPtr<Rml::Element> m_drumMaps;            // the open drum map setup's document
 

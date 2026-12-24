@@ -287,11 +287,13 @@
 				<menuitem command="pool.insertSeparateTracks" data-i18n="menu.media.insertSeparateTracks">Each on Its Own Track</menuitem>
 			</menu>
 		</menuitem>
+		<menuitem command="pool.selectInProject" data-i18n="menu.media.selectInProject">Select in Project</menuitem>
 		<menuseparator/>
 		<menuitem command="pool.import" data-i18n="menu.media.importMedium">Import Medium...</menuitem>
 		<menuitem command="poolFolder.add" data-i18n="menu.media.createFolder">Create Folder</menuitem>
 		<menuseparator/>
-		<menuitem command="pool.removeUnused" data-i18n="menu.media.removeUnusedMedia">Remove Unused Media</menuitem>
+		<menuitem command="pool.removeUnusedMedia" data-i18n="menu.media.removeUnusedMedia">Remove Unused Media...</menuitem>
+		<menuitem command="pool.emptyTrash" data-i18n="menu.media.emptyTrash">Empty Trash...</menuitem>
 		<menuitem command="pool.findMissing" data-i18n="menu.media.findMissingFiles">Find Missing Files...</menuitem>
 		<menuitem command="media.removeMissing" data-i18n="menu.media.removeMissingFiles">Remove Missing Files</menuitem>
 		<menuitem command="media.conform" data-i18n="menu.media.conformFiles">Conform Files</menuitem>
@@ -317,8 +319,11 @@
 				<menuseparator/>
 				<menuitem command="edit.splitRange" data-i18n="menu.edit.split">Split</menuitem>
 				<menuitem command="edit.cropRange" data-i18n="menu.edit.crop">Crop</menuitem>
+				<menuitem command="edit.cutHead" data-i18n="menu.edit.cutHead">Cut Head</menuitem>
+				<menuitem command="edit.cutTail" data-i18n="menu.edit.cutTail">Cut Tail</menuitem>
 				<menuseparator/>
 				<menuitem command="edit.insertSilence" data-i18n="menu.edit.insertSilence">Insert Silence</menuitem>
+				<menuitem command="edit.fillRange" data-i18n="menu.edit.fillRange">Fill Range from Clipboard</menuitem>
 			</menu>
 		</menuitem>
 		<menuitem data-i18n-help="help.functions" id="functions-submenu"><span data-i18n="menu.edit.functions">Functions</span>
@@ -343,7 +348,11 @@
 				<menuitem command="edit.selectInLoop" data-i18n="menu.edit.inLoop">In Loop</menuitem>
 				<menuitem command="edit.selectFromStartToCursor" data-i18n="menu.edit.fromStartToCursor">From Start to Cursor</menuitem>
 				<menuitem command="edit.selectFromCursorToEnd" data-i18n="menu.edit.fromCursorToEnd">From Cursor to End</menuitem>
+				<menuitem command="edit.selectOnSelectedTracks" data-i18n="menu.edit.allOnSelectedTracks">All on Selected Tracks</menuitem>
 				<menuitem command="edit.selectUnderCursor" data-i18n="menu.edit.eventsUnderCursor">Events under Cursor</menuitem>
+				<menuseparator/>
+				<menuitem command="edit.leftSelectionSideToCursor" data-i18n="menu.edit.leftSelectionSideToCursor">Left Selection Side to Cursor</menuitem>
+				<menuitem command="edit.rightSelectionSideToCursor" data-i18n="menu.edit.rightSelectionSideToCursor">Right Selection Side to Cursor</menuitem>
 			</menu>
 		</menuitem>
 		<menuitem data-i18n-help="help.move" id="move-submenu"><span data-i18n="menu.edit.move">Move</span>
@@ -592,6 +601,8 @@
 		</menuitem>
 		<menuitem command="audio.spectrumAnalyzer" data-i18n="menu.audio.spectrumAnalyzer">Spectrum Analyzer</menuitem>
 		<menuitem command="audio.statistics" data-i18n="menu.audio.statistics">Statistics</menuitem>
+		<!-- The pool's clips of the selected events (reference manual p. 748, docs/features/pool.md) -->
+		<menuitem command="audio.findSelectedInPool" data-i18n="menu.audio.findSelectedInPool">Find Selected in Pool</menuitem>
 		<!-- Sampler tracks (reference manual p. 711, docs/features/sampler-track.md) -->
 		<menuitem command="audio.createSamplerTrack" data-i18n="menu.audio.createSamplerTrack">Create Sampler Track</menuitem>
 		<!-- Warping (reference manual pp. 657-658, docs/features/warp.md) -->
@@ -633,6 +644,8 @@
 		<menuitem command="midi.mergeInLoop" data-i18n="menu.midi.mergeMidiInLoop">Merge MIDI in Loop...</menuitem>
 		<menuitem command="midi.dissolvePart" data-i18n="menu.midi.dissolvePart">Dissolve Part...</menuitem>
 		<menuitem command="midi.bounceMidi" data-i18n="menu.midi.bounceMidi">Bounce MIDI</menuitem>
+		<!-- docs/features/midi-modifiers.md -->
+		<menuitem command="midi.freezeModifiersSelected" data-i18n="menu.midi.freezeMidiModifiers">Freeze MIDI Modifiers</menuitem>
 		<menuseparator/>
 		<menuitem data-i18n-help="help.midiFunctions" help-link="midi-functions.md" id="midi-functions-submenu"><span data-i18n="menu.midi.functions">Functions</span>
 			<menu>
@@ -688,6 +701,8 @@
 		<!-- Automation tracks (reference manual p. 880) -->
 		<menuitem command="track.toggleAutomationSelected" data-i18n="menu.trackList.toggleAutomation">Show/Hide Automation</menuitem>
 		<menuitem command="track.toggleLanesSelected" data-i18n="menu.trackList.toggleLanes">Show Lanes</menuitem>
+		<menuitem command="track.cleanUpLanesSelected" data-i18n="menu.trackList.cleanUpLanes">Clean Up Lanes</menuitem>
+		<menuitem command="track.createFromLanesSelected" data-i18n="menu.trackList.createTracksFromLanes">Create Tracks from Lanes</menuitem>
 		<menuitem command="track.showUsedAutomation" data-i18n="menu.trackList.showUsedAutomation">Show All Used Automation</menuitem>
 		<menuitem command="track.hideAllAutomation" data-i18n="menu.trackList.hideAllAutomation">Hide All Automation</menuitem>
 		<!-- Copying automation to other tracks (reference manual pp. 878-879) -->
