@@ -60,7 +60,8 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   audio files recorded or created since then stay, unless `deleteNewFiles` is true: it removes them from the disk, with
   their peak files, and returns them (`deleted`, and `failed` for those that couldn't be removed). Nothing undoes that.
   With `files`, which the app fills with the files its question named, it removes only those of them that are still new,
-  so that a render that finishes while the question is open stays.
+  so that a render that finishes while the question is open stays. As with every other way to close a project without
+  saving it, files that renaming their clips renamed since the save get their saved names back ([pool.md](pool.md)).
 - **New files** (reference manual p. 135). `project.newFiles` lists them: the files in the folders `Audio` and `Freeze`
   of the project folder that GNUbase wrote (recordings, renders, freeze files, and the copies that conversions and
   imports make) and that came into the project since it was last saved or opened. Each recorded step adds what it brings
