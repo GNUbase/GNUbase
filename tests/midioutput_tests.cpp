@@ -205,6 +205,34 @@ TEST_CASE("a MIDI track routed to a MIDI output port plays its notes there at th
 	CHECK(arrived == expected);
 }
 
+TEST_CASE(
+	"quitting during playback ends the notes and pedals held on a MIDI output port before it closes", "[integration]")
+{
+	std::vector<std::vector<int>> arrived; // read once the engine is gone, and the thread that sends with it
+	std::unique_ptr<gnubase::midi::Input> input;
+	{
+		Setup setup;
+		Client& client = setup.client;
+		setup.midiTrack({{0, 2 * g_quarter, 60}, {0, g_quarter / 16, 64}}, toSynth());
+		const ObjectId part = run(client, "project.get").at("midiParts")[0].at("id").get<ObjectId>();
+		run(client, "controller.add",
+			{{"part", part},
+				{"controllers",
+					{{{"position", g_quarter / 32}, {"number", 64}, {"value", 1.0}},
+						{{"position", 3 * g_quarter}, {"number", 64}, {"value", 0.0}}}}});
+		input = setup.backend.openInput("Synth",
+			[&arrived](const gnubase::audio::MidiMessage& message, gnubase::HostTime /*time*/)
+			{ arrived.push_back({message.bytes[0], message.bytes[1], message.bytes[2]}); });
+		run(client, "audio.render", {{"frames", 64}}); // the new graph
+		run(client, "transport.play");
+		run(client, "audio.render", {{"frames", 4096}});
+	}
+	REQUIRE(arrived.size() == 6);
+	CHECK(arrived[3] == std::vector<int>{0x80, 64, arrived[3][2]});
+	CHECK(arrived[4] == std::vector<int>{0x80, 60, 64});
+	CHECK(arrived[5] == std::vector<int>{0xB0, 64, 0});
+}
+
 TEST_CASE("a MIDI track on a MIDI output port heard again after a move is chased there", "[integration]")
 {
 	Setup setup;

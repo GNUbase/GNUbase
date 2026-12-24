@@ -245,7 +245,7 @@ namespace
 		REQUIRE(named(true) != ports.end());
 		REQUIRE(named(false) != ports.end());
 		auto input = backend.openInput(named(true)->id, inbox.receiver());
-		const auto output = backend.openOutput(named(false)->id);
+		auto output = backend.openOutput(named(false)->id);
 
 		// Sent now and scheduled 50 ms ahead: each arrives with a host time no earlier than it was sent at.
 		const HostTime sent = hostTime();
@@ -268,6 +268,9 @@ namespace
 
 		// The loopback may be shared, as the IAC bus is: whatever else listens to it isn't left with notes sounding.
 		for (const uint8_t pitch : std::array<uint8_t, 3>{60, 62, 64})
+		// Flushed, the output closes only once they are out, though they are due later (#2944).
+		Inbox last;
+		input = backend.openInput(named(true)->id, last.receiver());
 			output->send(noteOff(pitch), hostTime());
 	}
 

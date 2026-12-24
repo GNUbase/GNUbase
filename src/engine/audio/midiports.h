@@ -61,7 +61,9 @@ namespace gnubase::engine
 	public:
 		// The user settings are the engine's; only the command thread reads them.
 		MidiPorts(const settings::Store& settings, std::vector<std::unique_ptr<gnubase::midi::Backend>> backends);
-		~MidiPorts(); // closes the ports
+		// Closes the ports. Once no audio thread runs: the outputs first get what is still queued and the note-offs and
+		// pedal releases of what they hold (#2944), for which it waits a second at most.
+		~MidiPorts();
 		MidiPorts(const MidiPorts&) = delete;
 		MidiPorts& operator=(const MidiPorts&) = delete;
 
@@ -241,7 +243,33 @@ namespace gnubase::engine
 			std::unique_ptr<gnubase::midi::Input> input;
 		};
 
-		void sendQueued(); // the sender thread
+		void sendQueued();  // the sender thread
+		void sendPending(); // what is queued, to the outputs
+		// Sends to an output unless its port isn't there, with m_outputMutex held. False if it didn't take the message.
+		};
+		// The notes and the pedals (graph::holdsNotes) that MIDI messages hold down.
+		struct Held
+		{
+			HeldNotes notes;
+			std::bitset<size_t{16} * 3> pedals; // by MIDI channel * 3 + the pedal's index in g_pedals
+			static constexpr std::array<uint8_t, 3> g_pedals = {64, 66, 69};
+
+			void follow(const audio::MidiMessage& message) noexcept;
+			bool any() const noexcept { return notes.any() || pedals.any(); }
+			void add(const Held& other) noexcept
+			{
+				notes |= other.notes;
+				pedals |= other.pedals;
+			}
+			// Gives send the note-offs and pedal releases for what it holds and staying doesn't, then holds nothing.
+			template <typename Send> void release(const Held& staying, Send send);
+		};
+		struct OpenOutput
+		{
+			std::unique_ptr<gnubase::midi::Output> port; // null while it isn't there
+			Held held;                                   // of what was sent to it
+			HostTime last = 0;                           // when the last message sent to it is due
+		static bool sendTo(OpenOutput& output, const audio::MidiMessage& message, HostTime time);
 		// Command thread: the output port with this key, or null while it isn't there.
 		const Port* presentOutput(const std::string& key) const;
 		// Opens it; null if it isn't there or doesn't open.
@@ -374,7 +402,7 @@ namespace gnubase::engine
 		// sends to them, woken by the audio thread.
 		rt::SpscQueue<Outgoing> m_outgoing{4096};
 		std::mutex m_outputMutex; // guards m_outputs between the command thread and the sender
-		std::vector<std::unique_ptr<gnubase::midi::Output>> m_outputs; // null while its port isn't there
+		std::vector<OpenOutput> m_outputs;
 		std::vector<std::string> m_outputDevices; // command thread: PortInfo::device of each when it opened
 		std::map<std::string, int> m_outputSlots;
 		std::atomic<int> m_outputCount{0}; // published for queueReset; slots never go away
