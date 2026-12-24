@@ -1504,7 +1504,7 @@ TEST_CASE(
 	CHECK(run(client, "project.get") == before);
 	Json invalidFile = before;
 	invalidFile.at("automation").at(0).at("target")["number"] = 17;
-	CHECK_THROWS(projectFromJson(invalidFile));
+	CHECK(projectFromJson(invalidFile).automation.empty()); // left out with a warning (#2954)
 	for (const int number : {0, 17})
 	{
 		const Json invalid = {{"type", "sendLevel"}, {"number", number}};
@@ -2307,4 +2307,80 @@ TEST_CASE("switch lanes that start during playback keep the gain of the slots th
 				effect = frame < 384 ? 0.0 : std::min(1.0, static_cast<double>(frame - 384) / 240.0);
 			return 1.0 + (effect * gain(-6.0));
 		});
+}
+
+TEST_CASE("a first recorded mute or send switch plays back where it was made (#2990)", "[integration]")
+{
+	const std::string change = GENERATE("mute", "sendOn", "volume");
+	const bool parameter = GENERATE(false, true);
+	CAPTURE(change, parameter);
+	Sends mixer;
+	run(mixer.client, "channel.set", {{"channel", mixer.effect}, {"volume", -6.0}});
+	mixer.set(sends(mixer.track, {{{"send", 1}, {"destination", mixer.effect}, {"on", false}, {"level", 0.0}}}));
+	run(mixer.client, "track.set", {{"track", mixer.trackId}, {"timeBase", "linear"}, {"writeAutomation", true}});
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", 128}});
+	Json target = {{"type", change}};
+	if (change == "sendOn")
+		target["number"] = 1;
+	const double value = change == "volume" ? -12.0 : 1.0;
+	if (parameter)
+		run(mixer.client, "parameter.set", {{"channel", mixer.track}, {"target", target}, {"value", value}});
+	else if (change == "sendOn")
+		mixer.set(sends(mixer.track, {{{"send", 1}, {"on", true}}}));
+	else if (change == "mute")
+		mixer.set({{"mute", true}});
+	else
+		mixer.set({{"volume", value}});
+	run(mixer.client, "audio.render", {{"frames", 64}});
+	run(mixer.client, "transport.stop");
+	run(mixer.client, "track.set", {{"track", mixer.trackId}, {"writeAutomation", false}});
+	run(mixer.client, "transport.locate", {{"position", 0}});
+	run(mixer.client, "audio.render", {{"frames", 1024}}); // the strip goes back while stopped
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", 1000}});
+	constexpr size_t start = 128 + 64 + 1024;
+	double after = 0.0; // muted
+	if (change == "sendOn")
+		after = 1.0 + gain(-6.0);
+	if (change == "volume")
+		after = gain(value);
+	const std::vector<float> output = mixer.output(static_cast<int64_t>(start) + 1000);
+	Sends plain; // the input's sine goes on while playback stops
+	run(plain.client, "audio.render", {{"frames", start + 1000}});
+	const std::vector<float> input = plain.output(static_cast<int64_t>(start) + 1000);
+	size_t wrong = 0;
+	for (size_t at = 0; at < 1000; ++at)
+	{
+		if (at >= 128 && at < 128 + 512)
+			continue; // the change declicks
+		if (std::abs(output[start + at] - (input[start + at] * (at < 128 ? 1.0 : after))) > 1e-6)
+			++wrong;
+	}
+	CHECK(wrong == 0);
+}
+
+TEST_CASE("a linked channel records a switch that only turns off a slot it has no destination in (#2990)",
+	"[integration][direct-route-automation]")
+{
+	Sends mixer;
+	const ObjectId group = channelOf(run(mixer.client, "track.add", {{"type", "group"}}));
+	const Json added = run(mixer.client, "track.add", {{"type", "audio"}});
+	mixer.set({{"directRouting",
+		{{"routes", {{{"slot", 2}, {"destination", mixer.effect}}, {{"slot", 3}, {"destination", group}}}}}}});
+	run(mixer.client, "channel.set",
+		{{"channel", channelOf(added)}, {"directRouting", {{"routes", {{{"slot", 3}, {"destination", group}}}}}}});
+	run(mixer.client, "track.set", {{"track", trackOf(added)}, {"timeBase", "linear"}, {"writeAutomation", true}});
+	run(mixer.client, "transport.play");
+	run(mixer.client, "audio.render", {{"frames", 64}});
+	const auto change = [&](Json routes)
+	{ mixer.set({{"quickLink", {channelOf(added)}}, {"directRouting", {{"routes", std::move(routes)}}}}); };
+	// A slot the linked channel can't switch to: it keeps its own, and records nothing.
+	change({{{"slot", 2}, {"active", true}}});
+	CHECK(run(mixer.client, "automationLane.list", {{"track", trackOf(added)}}).at("lanes").empty());
+	change({{{"slot", 2}, {"active", false}}, {{"slot", 3}, {"active", true}}});
+	run(mixer.client, "transport.stop");
+	CHECK(routesOf(mixer.client, channelOf(added))[2].at("active") == true);
+	CHECK(switches(mixer.client, trackOf(added), 1) == std::vector<double>{1.0, 0.0});
+	CHECK(switches(mixer.client, trackOf(added), 3) == std::vector<double>{0.0, 1.0});
 }

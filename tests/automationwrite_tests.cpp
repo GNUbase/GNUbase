@@ -133,11 +133,11 @@ TEST_CASE("a write-enabled track writes its parameters into lanes it creates on 
 		REQUIRE(volume != nullptr);
 		REQUIRE(gain != nullptr);
 		CHECK(volume.at("read") == true);
-		CHECK(volume.at("write") == false); // the track's write enable writes it, not its own
-		CHECK(volume.at("points").size() == 1);
-		CHECK(volume.at("points").at(0).at("position") == 4800);
-		CHECK(volume.at("points").at(0).at("value") == -6.0);
-		CHECK(gain.at("points").at(0).at("value") == 4.0);
+		CHECK(volume.at("write") == false);     // the track's write enable writes it, not its own
+		CHECK(volume.at("points").size() == 2); // the first one is the value from before the write (#2990)
+		CHECK(volume.at("points").at(1).at("position") == 4800);
+		CHECK(volume.at("points").at(1).at("value") == -6.0);
+		CHECK(gain.at("points").at(1).at("value") == 4.0);
 		CHECK(offline.writing(volume));
 		CHECK(offline.writing(gain));
 		{
@@ -256,7 +256,7 @@ TEST_CASE("channel.set's pre, eq and strip keys write the section parameters the
 	offline.play(4800);
 	run(offline.client, "channel.set",
 		{{"channel", offline.channel}, {"eq", {{"bands", {{{"band", 2}, {"gain", 5.0}}}}}}});
-	CHECK(offline.lane(band2GainTarget()).at("points").at(0).at("value") == 5.0);
+	CHECK(offline.lane(band2GainTarget()).at("points").at(1).at("value") == 5.0); // after the value before it (#2990)
 	CHECK(offline.writing(Json{{"id", lane}}));
 	// A lane that doesn't write, and parameters that didn't change, get nothing.
 	run(offline.client, "automationLane.add", {{"track", offline.track}, {"target", preGainTarget()}});
@@ -269,9 +269,9 @@ TEST_CASE("channel.set's pre, eq and strip keys write the section parameters the
 	run(offline.client, "channel.set", {{"channel", offline.channel}, {"strip", {{"compressor", {{"on", true}}}}}});
 	const Json compressor = offline.lane(compressorOnTarget());
 	REQUIRE(compressor != nullptr);
-	CHECK(compressor.at("points").at(0).at("value") == 1.0);
-	CHECK(compressor.at("points").at(0).at("shape") == "step");
-	CHECK(offline.lane(band2GainTarget()).at("points").size() == 1); // unchanged, not written again
+	CHECK(compressor.at("points").at(1).at("value") == 1.0);
+	CHECK(compressor.at("points").at(1).at("shape") == "step");
+	CHECK(offline.lane(band2GainTarget()).at("points").size() == 2); // unchanged, not written again
 
 	// released lets go of the section's lanes: in touch mode that is the punch out.
 	run(offline.client, "automation.set", {{"writeMode", "touch"}});
@@ -451,14 +451,14 @@ TEST_CASE("automation.syncLaps punches out the passes a cycle lap ended, without
 			const std::scoped_lock lock(offline.mutex);
 			CHECK(offline.announced.back() == Json::array());
 		}
-		REQUIRE(points().size() == 2);
-		CHECK(points().at(0).at("position") == 6000);
-		CHECK(points().at(1).at("position") == 24000); // the right locator
-		CHECK(points().at(1).at("value") == -3.0);
+		REQUIRE(points().size() == 3); // the first one is the value from before the write (#2990)
+		CHECK(points().at(1).at("position") == 6000);
+		CHECK(points().at(2).at("position") == 24000); // the right locator
+		CHECK(points().at(2).at("value") == -3.0);
 		// The control is still held: the lane writes nothing more until it is released.
 		run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -12.0}});
 		CHECK(!offline.writing(offline.lane(volumeTarget())));
-		CHECK(points().size() == 2);
+		CHECK(points().size() == 3);
 		run(offline.client, "channel.set", {{"channel", offline.channel}, {"released", true}});
 		run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -12.0}});
 		CHECK(offline.writing(offline.lane(volumeTarget())));
@@ -473,6 +473,105 @@ TEST_CASE("automation.syncLaps punches out the passes a cycle lap ended, without
 		run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -12.0}});
 		CHECK(offline.writing(offline.lane(volumeTarget())));
 	}
+}
+
+TEST_CASE("a first recorded change keeps the value from before it from the project's start", "[unit]")
+{
+	// Without virgin territory a lane's first point counts from the project's start (reference manual pp. 872, 881), so
+	// the value before the first touch goes there (#2990).
+	const std::string mode = GENERATE("touch", "latch", "crossover");
+	const bool parameter = GENERATE(false, true);
+	CAPTURE(mode, parameter);
+	struct Change
+	{
+		Json target;
+		Json channelSet;
+		double before;
+		double after;
+		bool isSwitch;
+	};
+	const auto send = [](Json change)
+	{
+		change["send"] = 2;
+		return Json{{"sends", Json::array({std::move(change)})}};
+	};
+	const Change changes[] = {{{{"type", "mute"}}, {{"mute", true}}, 0.0, 1.0, true},
+		{{{"type", "sendOn"}, {"number", 2}}, send({{"on", true}}), 0.0, 1.0, true},
+		{{{"type", "sendPreFader"}, {"number", 2}}, send({{"preFader", true}}), 0.0, 1.0, true},
+		{{{"type", "sendLevel"}, {"number", 2}}, send({{"level", -9.0}}), -3.0, -9.0, false},
+		{volumeTarget(), {{"volume", -6.0}}, -2.0, -6.0, false}, {{{"type", "pan"}}, {{"pan", 0.5}}, -0.25, 0.5, false},
+		{band2GainTarget(), {{"eq", {{"bands", {{{"band", 2}, {"gain", 6.0}}}}}}}, 0.0, 6.0, false},
+		{compressorOnTarget(), {{"strip", {{"compressor", {{"on", true}}}}}}, 0.0, 1.0, true}};
+	Offline offline;
+	const ObjectId effect =
+		run(offline.client, "track.add", {{"type", "effect"}}).at("channel").at("id").get<ObjectId>();
+	Json setup = send({{"destination", effect}, {"level", -3.0}});
+	setup["channel"] = offline.channel;
+	setup["volume"] = -2.0;
+	setup["pan"] = -0.25;
+	run(offline.client, "channel.set", setup);
+	run(offline.client, "track.set", {{"track", offline.track}, {"writeAutomation", true}});
+	run(offline.client, "automation.set", {{"writeMode", mode}});
+	offline.play(4800);
+	for (const Change& change : changes)
+	{
+		Json command = parameter ? Json{{"target", change.target}, {"value", change.after}} : change.channelSet;
+		command["channel"] = offline.channel;
+		command["released"] = true;
+		run(offline.client, parameter ? "parameter.set" : "channel.set", command);
+	}
+	run(offline.client, "audio.render", {{"frames", 4800}});
+	run(offline.client, "transport.stop");
+	for (const Change& change : changes)
+	{
+		INFO(change.target.dump());
+		const Json lane = offline.lane(change.target);
+		REQUIRE(lane != nullptr);
+		const Json& points = lane.at("points");
+		REQUIRE(points.size() >= 2);
+		CHECK(points.at(0).at("position") == 0);
+		CHECK(points.at(0).at("value") == change.before);
+		CHECK(points.at(0).at("shape") == "step");
+		// Releasing the control in touch mode returns to the value before (p. 886), but switches always latch (p. 887).
+		CHECK(points.at(1).at("position") == 4800);
+		CHECK(points.back().at("value") == (mode == "touch" && !change.isSwitch ? change.before : change.after));
+	}
+}
+
+TEST_CASE("a first pass from the project's start or with virgin territory gets no point before it", "[unit]")
+{
+	Offline offline;
+	run(offline.client, "track.set", {{"track", offline.track}, {"writeAutomation", true}});
+	const bool virgin = GENERATE(false, true);
+	run(offline.client, "automation.set", {{"virginTerritory", virgin}});
+	offline.play(virgin ? 4800 : 0);
+	run(offline.client, "channel.set", {{"channel", offline.channel}, {"mute", true}});
+	const Json points = offline.lane({{"type", "mute"}}).at("points");
+	REQUIRE(points.size() == 1);
+	CHECK(points.at(0).at("value") == 1.0);
+}
+
+TEST_CASE("a VCA track writes no mute lane, which automationLane.add refuses too (#2954)", "[unit]")
+{
+	Offline offline;
+	const Json added = run(offline.client, "track.add", {{"type", "vca"}, {"timeBase", "linear"}}).at("track");
+	offline.track = added.at("id").get<ObjectId>();
+	offline.channel = added.at("channel").get<ObjectId>();
+	CHECK(!offline.client.call("automationLane.add", {{"track", offline.track}, {"target", {{"type", "mute"}}}}).ok());
+	run(offline.client, "track.set", {{"track", offline.track}, {"writeAutomation", true}});
+	offline.play(4800);
+	run(offline.client, "channel.set", {{"channel", offline.channel}, {"mute", true}});
+	CHECK(offline.lanes().empty());
+	run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", -6.0}});
+	run(offline.client, "transport.stop");
+	CHECK(offline.lanes().size() == 1);
+
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "vca.dawproject").u8string();
+	const Json before = run(offline.client, "project.get");
+	run(offline.client, "project.save", {{"path", path}});
+	CHECK(run(offline.client, "project.load", {{"path", path}}).at("warnings").empty());
+	CHECK(run(offline.client, "project.get") == before);
 }
 
 TEST_CASE("quickControl.set writes automation, touches its parameter and lets go of it as parameter.set does", "[unit]")
