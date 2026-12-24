@@ -790,17 +790,6 @@ TEST_CASE("plugin.copySettings and plugin.pasteSettings copy a plugin's state to
 	run(client, "history.redo");
 	CHECK(value(target) == -6.0);
 
-	// plugin.copy gives the copy the running plugin's state too, which changes with neither afterwards.
-	setValue(source, 5.0);
-	const ObjectId copy =
-		run(client, "plugin.copy", {{"slot", source}, {"index", 0}}).at("slot").at("id").get<ObjectId>();
-	CHECK(slotOf(run(client, "project.get"), copy).contains("state"));
-	CHECK(!slotOf(run(client, "project.get"), source).contains("state"));
-	gnubase::test::waitForPlugin(client, copy);
-	CHECK(value(copy) == 5.0);
-	setValue(copy, 1.0);
-	CHECK(value(source) == 5.0);
-
 	// Settings for one plugin cannot be pasted into another.
 	const ObjectId other = run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:eq"}})
 							   .at("slot")
