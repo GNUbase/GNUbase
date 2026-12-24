@@ -935,15 +935,6 @@ namespace gnubase::engine
 			return at > samples(project, start) && at < samples(project, {start.base, end});
 		}
 
-		// Points a controller that quantizing moved with a note at the note's new id, if newIds has one, by the old.
-		void followNote(Controller& controller, const std::map<ObjectId, ObjectId>& newIds)
-		{
-			if (!controller.quantizeOrigin)
-				return;
-			if (const auto found = newIds.find(controller.quantizeOrigin->note); found != newIds.end())
-				controller.quantizeOrigin->note = found->second;
-		}
-
 		// Splits an item at a position in samples and returns the new item after it, or nothing if the position
 		// isn't inside it.
 		Item splitAt(Project& project, const Item& item, time::Samples at, bool splitNotes, CommandContext& context)

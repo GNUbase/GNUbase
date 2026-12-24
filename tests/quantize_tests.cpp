@@ -1270,6 +1270,123 @@ TEST_CASE("reset quantize puts notes and controllers back after their part was s
 	}
 }
 
+TEST_CASE("reset quantize puts notes and controllers back after Bounce MIDI and Dissolve Part (#3033)", "[integration]")
+{
+	Fixture f;
+	// Where the notes or controllers of the parts that aren't muted are on the timeline: dissolve mutes its sources.
+	const auto playing = [&f](const char* kind)
+	{
+		std::vector<Ticks> result;
+		const Json project = run(f.client, "project.get");
+		for (const Json& p : project.at("midiParts"))
+			if (p.at("mute") == false)
+				for (const Json& each : p.at(kind))
+					result.push_back(p.at("position").get<Ticks>() + each.at("position").get<Ticks>());
+		std::sort(result.begin(), result.end());
+		return result;
+	};
+	const auto resetPlaying = [&f]
+	{
+		Json parts = Json::array();
+		const Json project = run(f.client, "project.get");
+		for (const Json& p : project.at("midiParts"))
+			if (p.at("mute") == false)
+				parts.push_back(p.at("id"));
+		run(f.client, "quantize.reset", {{"parts", parts}});
+	};
+	// Two parts, with notes on two channels and pitches and a controller in each; the second has notes and its
+	// controllers from its second bar on.
+	const ObjectId first = f.addPart(quarters(1), quarters(7));
+	const ObjectId second = f.addPart(quarters(8), quarters(12));
+	const auto add = [&f](ObjectId part, Ticks position, int channel)
+	{
+		run(f.client, "note.add",
+			{{"part", part},
+				{"notes",
+					{{{"position", position}, {"length", g_sixteenth}, {"pitch", 60 + channel}, {"velocity", 0.5},
+						{"channel", channel}}}}});
+		run(f.client, "controller.add",
+			{{"part", part},
+				{"controllers",
+					{{{"position", position + quarters(5, 100)}, {"number", 1}, {"value", 0.5},
+						{"channel", channel}}}}});
+	};
+	add(first, quarters(3, 10), 0);
+	add(first, quarters(13, 10), 1);
+	add(second, quarters(43, 10), 0);
+	add(second, quarters(93, 10), 1);
+	Json parts = {first, second};
+	const std::vector<Ticks> notes = playing("notes");
+	const std::vector<Ticks> controllers = playing("controllers");
+
+	SECTION("bounced and dissolved")
+	{
+		const std::string edit = GENERATE(as<std::string>{}, "bounce", "bounce after a split", "channel", "pitch",
+			"channel, optimized", "pitch, optimized", "lanes");
+		CAPTURE(edit);
+		run(f.client, "quantize.apply", {{"parts", parts}, {"settings", {{"grid", "1/4"}, {"moveControllers", true}}}});
+		const std::vector<Ticks> quantized = playing("notes");
+		REQUIRE(quantized == std::vector<Ticks>{quarters(1), quarters(2), quarters(12), quarters(17)});
+		if (edit == "bounce after a split")
+			// The second part, between its first note and the end of its controller: at 120 BPM, 24000 samples a beat.
+			parts.push_back(run(f.client, "event.split", {{"events", {second}}, {"positions", {(12 * 24000) + 600}}})
+					.at("events")
+					.at(0));
+		if (edit.rfind("bounce", 0) == 0)
+			run(f.client, "midi.bounce", {{"parts", parts}});
+		else
+			run(f.client, "midi.dissolve",
+				{{"parts", parts}, {"by", edit.rfind("pitch", 0) == 0 ? "pitch" : "channel"},
+					{"optimize", edit.find("optimized") != std::string::npos},
+					{"to", edit == "lanes" ? "lanes" : "tracks"}});
+		REQUIRE(playing("notes") == quantized);
+		resetPlaying();
+		CHECK(playing("notes") == notes);
+		CHECK(playing("controllers") == controllers);
+	}
+
+	SECTION("a bounced part's velocity stays in the notes, also in those whose velocity a groove changed")
+	{
+		run(f.client, "midiPart.set", {{"part", second}, {"velocity", 10}});
+		const auto velocities = [&f]
+		{
+			std::vector<double> result;
+			const Json project = run(f.client, "project.get");
+			for (const Json& p : project.at("midiParts"))
+				for (const Json& note : p.at("notes"))
+					result.push_back(note.at("velocity").get<double>());
+			std::sort(result.begin(), result.end());
+			return result;
+		};
+		const auto bounced = [&]
+		{
+			run(f.client, "midi.bounce", {{"parts", parts}});
+			resetPlaying();
+			std::vector<double> result = velocities();
+			run(f.client, "history.undo");
+			run(f.client, "history.undo");
+			return result;
+		};
+		const std::vector<double> unquantized = [&]
+		{
+			run(f.client, "midi.bounce", {{"parts", parts}});
+			std::vector<double> result = velocities();
+			run(f.client, "history.undo");
+			return result;
+		}();
+		REQUIRE(unquantized.front() < unquantized.back());
+		run(f.client, "quantize.apply",
+			{{"parts", parts},
+				{"settings",
+					{{"velocityStrength", 1.0},
+						{"groove",
+							{{"length", quarters(1)},
+								{"points", Json::array({{{"position", 0}, {"velocity", 0.9}}})}}}}}});
+		REQUIRE(velocities().front() > 0.8);
+		CHECK(bounced() == unquantized);
+	}
+}
+
 TEST_CASE("quantize.apply keeps notes inside their part", "[integration]")
 {
 	Fixture f;
