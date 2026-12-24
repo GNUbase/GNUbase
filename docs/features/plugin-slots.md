@@ -397,8 +397,8 @@ them, in slots and as instruments: slot, channel, track and its name, plugin id 
 - `failed`: the plugin couldn't be made or activated, with the `error` if there is one.
 
 `settled` is false while the engine still loads plugins, a scan may still find one, or the project has plugins but no
-audio device is open, as plugins load for a device. `plugin.problemsChanged` tells when to ask again: other plugins couldn't be loaded, or all of
-them have been tried.
+audio device is open, as plugins load for a device. `plugin.problemsChanged` tells when to ask again: other plugins
+couldn't be loaded, or all of them have been tried.
 
 The project keeps such a plugin with its id, state, parameter values and automation, so saving it on this computer loses
 nothing. A slot has its plugin's name; for instruments, whose channels have only the id, `gnubase.json` has
