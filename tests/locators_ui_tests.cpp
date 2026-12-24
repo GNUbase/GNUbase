@@ -157,6 +157,32 @@ namespace
 	};
 }
 
+TEST_CASE("Locators to Selection takes the selection range, or else the selected events", "[ui]")
+{
+	Window window(false);
+	const uint64_t track = window.addTrack();
+	const uint64_t part = window.addPart(track, 24000, 48000);
+	window.setLocators(1000, 2000);
+
+	window.app.ui().key(std::nullopt, "P"); // nothing selected
+	window.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(window.locators(1000, 2000, true));
+
+	window.display.setTool(ui::Tool::RangeSelection);
+	window.display.setRange(ui::RangeSelection{g_bar, g_bar, {track}}); // a click's, of no length
+	window.app.ui().key(std::nullopt, "P");
+	window.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(window.locators(1000, 2000, true));
+	window.display.setRange(ui::RangeSelection{g_bar, 3 * g_bar, {track}});
+	window.app.ui().key(std::nullopt, "P");
+	CHECK(window.locators(g_bar, 3 * g_bar, true));
+
+	window.display.setTool(ui::Tool::ObjectSelection);
+	window.display.select({part});
+	window.app.ui().key(std::nullopt, "P");
+	CHECK(window.locators(24000, 72000, true));
+}
+
 TEST_CASE("the Transport menu and its keys locate to the selection and to events", "[ui]")
 {
 	Window window(false);

@@ -216,7 +216,9 @@ The UI's own, which `AppUi` adds:
 | Shift+P | `enter.position` | Enter Project Cursor Position |
 | Shift+D | `enter.length` | Enter Locator Range Duration |
 | Shift+T, Shift+C | `enter.tempo`, `enter.signature` | Enter Tempo, Enter Time Signature |
-| P (in the project window) | `edit.locatorsToSelection` | Locators to Selection |
+| L | `locate.selectionStart` | Locate Selection Start |
+| N, B | `locate.nextEvent`, `locate.previousEvent` | Locate Next/Previous Event |
+| P (in the project window) | `edit.locatorsToSelection` | Locators to Selection: around the selection range, or else the selected events |
 
 Nudge Cursor Left and Right move the cursor by a step of the grid (`snap.set` `grid`) at the cursor, as the event
 nudge commands move events ([snap.md](snap.md)), never before the project start; they run while the project window

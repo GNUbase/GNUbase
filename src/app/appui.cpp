@@ -363,7 +363,7 @@ namespace gnubase::app
 			// track.selectNext (p. 218).
 			{"edit.selectPrevious", "Selects the event before the selected one on its track.", "Left"},
 			{"edit.selectNext", "Selects the event after the selected one on its track.", "Right"},
-			{"edit.locatorsToSelection", "Sets the locators around the selected events.", "P"},
+			{"edit.locatorsToSelection", "Sets the locators around the selection range or the selected events.", "P"},
 			// Range editing (docs/features/range-editing.md), with the reference's keys (manual pp. 1562-1563).
 			{"edit.cut", "Cuts the selection range, or else the selected events, to the clipboard.", "Mod+X"},
 			{"edit.copy", "Copies the selection range, or else the selected events, to the clipboard.", "Mod+C"},
