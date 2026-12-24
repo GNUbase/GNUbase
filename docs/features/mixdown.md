@@ -301,8 +301,13 @@ and export include this file. Unreadable preset entries are reported in `problem
   tracks with a group channel as checkboxes, in track order, with the main mix checked;
   the name (the project file's name, or Mixdown), the path (the project's folder, or the home folder, with `Mixdown` in
   it, as the reference's Mixdown folder, p. 1482), the file type, sample rate (the project's), bit depth (24 bits),
-  Dither (only for 16 and 24 bits, which the engine dithers), and Normalize with the peak. Start and End show whole
-  project samples, initially the locator range; Use Locators reads the current locators again. Export Audio sends
+  Dither (only for 16 and 24 bits, which the engine dithers), and Normalize with the peak. Start and End show the range,
+  initially the locators', in the project's primary time format (p. 69), and take positions typed in it; Use Locators
+  reads the current locators again. The dialog converts them with `gnubase.ui.formatPosition{samples, project}` and
+  `gnubase.ui.parsePosition{text, project}` (`ui/timeformat.h`, with the engine's tempo and signature maps), `project`
+  being what it keeps of `project.get` for that, and follows changes of the format, tempo, signatures and sample rate
+  while it is open. It exports the samples it was given as long as the text isn't edited, so locators that the format
+  rounds stay exact. An empty or inverted range says that the locators define it. Export Audio sends
   `mixdown.export` with the checked channels and displayed range. Normally the dialog closes once accepted; Keep Dialog
   Open leaves it available for the next export (p. 1485), with Export Audio disabled until the job finishes, fails or is
   cancelled. A refused export keeps the settings and shows its reason. The render progress appears in a separate,
@@ -329,7 +334,7 @@ and export include this file. Unreadable preset entries are reported in `problem
   populating its choices cannot call it before Dither exists.
 - **Export Queue** (pp. 1490–1494) expands a section below the settings. Add to Queue validates and saves the displayed
   settings and explicit range through `mixdown.queueAdd`. The list shows numbered jobs; Expand All shows their path,
-  file format, rate, bit depth, channel mode, channel count, saved sample range and render point, and Collapse All hides
+  file format, rate, bit depth, channel mode, channel count, saved range in the project's time format and render point, and Collapse All hides
   these details. Selecting a job restores its settings, converting its range to the current project's sample rate.
   Settings not yet editable here, including render point, tail, conflict policy and Broadcast Wave metadata, survive
   Update Job. Missing channels remain checked and identified so an update cannot silently discard them. Edits highlight

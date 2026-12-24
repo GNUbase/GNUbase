@@ -5,6 +5,7 @@
 
 #include "engine/audiofile/audiofile.h"
 #include "engine/engine.h"
+#include "engine/time/tempomap.h"
 #include "platform/log.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
@@ -456,6 +457,7 @@ TEST_CASE("the export dialog manages the saved queue on small screens", "[ui]")
 			CHECK(dialogHeight <= height);
 		};
 		const auto entries = [&] { return app.call("mixdown.queueGet").at("entries"); };
+		app.call("project.setTimeFormat", {{"timeFormat", "samples"}});
 		app.call("transport.set", {{"left", 100}, {"right", 300}});
 		show();
 		type(app, "#mixdown-name", "First<&>");
@@ -640,6 +642,7 @@ TEST_CASE("queue selection preserves advanced settings and follows bounded queue
 	app.setDpRatio(1);
 	const test::TempDir dir;
 	const auto channel = addTrack(app, dir);
+	app.call("project.setTimeFormat", {{"timeFormat", "samples"}});
 	const Json settings = {{"folder", (dir.path() / "out").u8string()}, {"name", "Advanced"},
 		{"channels", Json::array({channel})}, {"start", 100}, {"end", 500}, {"sampleRate", 64000}, {"point", "source"},
 		{"tail", 2.0}, {"conflicts", "overwrite"},
@@ -711,6 +714,7 @@ TEST_CASE("mixdown format presets restore only file settings in small windows", 
 	test::UiApp app({1024, height});
 	app.setDpRatio(1);
 	const test::TempDir dir;
+	app.call("project.setTimeFormat", {{"timeFormat", "samples"}});
 	app.call("transport.set", {{"left", 100}, {"right", 300}});
 	app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&] { return open(app); }));
@@ -1679,6 +1683,72 @@ TEST_CASE("the mixdown dialog lists rack instruments and folders with a group ch
 	CHECK(files.at(1).at("channel") == drums);
 	CHECK(std::filesystem::exists(dir.path() / "stem - Rack.wav"));
 	CHECK(std::filesystem::exists(dir.path() / "stem - Drums.wav"));
+}
+
+TEST_CASE("the mixdown dialog shows and reads its range in the project's primary time format", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.setDpRatio(1);
+	const test::TempDir dir;
+	addTrack(app, dir);
+	const auto show = [&]
+	{
+		app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+		REQUIRE(app.waitUntil([&] { return open(app); }));
+	};
+	const auto shows = [&](const std::string& start, const std::string& end)
+	{
+		return element(app, "#mixdown-start").at("value") == start && element(app, "#mixdown-end").at("value") == end;
+	};
+	// Without locators there is no range.
+	REQUIRE(app.call("transport.get").at("left") == app.call("transport.get").at("right"));
+	show();
+	type(app, "#mixdown-folder", dir.path().u8string());
+	click(app, "#mixdown-export");
+	CHECK_THAT(element(app, "#mixdown-message").value("text", std::string()),
+		ContainsSubstring("left and right locators define the export range"));
+	CHECK(open(app));
+	CHECK(app.call("job.list").at("jobs").empty());
+
+	// 120 BPM, and 240 from bar 3 on: bar 2 is at 2 s, bar 4 at 5 s and bar 5 at 6 s.
+	constexpr int64_t bar = 4 * time::g_ticksPerQuarter;
+	app.call("project.set", {{"tempoTrackActive", true}});
+	app.call("tempo.add", {{"position", 2 * bar}, {"bpm", 240.0}});
+	app.call("transport.set", {{"left", 96000}, {"right", 288000}});
+	click(app, "#mixdown-use-locators");
+	CHECK(shows("2.1.1.0", "5.1.1.0"));
+	type(app, "#mixdown-name", "bars");
+	click(app, "#mixdown-queue-toggle");
+	click(app, "#mixdown-queue-add");
+	click(app, "#mixdown-queue-expand");
+	const auto details = [&] { return element(app, "#mixdown-job-1 .queue-details").value("text", std::string()); };
+	REQUIRE(app.waitUntil([&] { return !elements(app, "#mixdown-job-1 .queue-details").empty(); }));
+	CHECK_THAT(details(), ContainsSubstring("2.1.1.0 - 5.1.1.0"));
+
+	// A typed range exports those samples.
+	type(app, "#mixdown-end", "4");
+	click(app, "#mixdown-export");
+	REQUIRE(app.waitUntil([&] { return !open(app); }));
+	const Json files = exported(app, app.call("job.list").at("jobs").at(0).at("id"));
+	CHECK(files.at(0).at("start") == 96000);
+	CHECK(files.at(0).at("frames") == 240000 - 96000);
+
+	// The dialog follows the format and the tempo, and keeps samples that the format rounds.
+	app.call("transport.set", {{"left", 96001}, {"right", 288001}});
+	show();
+	CHECK(shows("2.1.1.0", "5.1.1.0"));
+	app.call("tempo.set", {{"events", {{{"position", 2 * bar}, {"bpm", 120.0}}}}});
+	REQUIRE(app.waitUntil([&] { return shows("2.1.1.0", "4.1.1.0"); }));
+	app.call("project.setTimeFormat", {{"timeFormat", "seconds"}});
+	REQUIRE(app.waitUntil([&] { return shows("0:00:02.000", "0:00:06.000"); }));
+	CHECK_THAT(details(), ContainsSubstring("0:00:02.000 - 0:00:06.000"));
+	app.call("project.setTimeFormat", {{"timeFormat", "samples"}});
+	REQUIRE(app.waitUntil([&] { return shows("96001", "288001"); }));
+	type(app, "#mixdown-end", "nowhere");
+	click(app, "#mixdown-export");
+	CHECK_THAT(element(app, "#mixdown-message").value("text", std::string()), ContainsSubstring("locators"));
+	click(app, "#mixdown-cancel");
+	CHECK(app.call("job.list").at("jobs").size() == 1);
 }
 
 TEST_CASE("mixdown MP3 and Ogg Vorbis controls affect presets, queued jobs and exported files (#2412)", "[ui]")
