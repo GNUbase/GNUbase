@@ -1345,7 +1345,9 @@ namespace gnubase::ui
 		m_display.useLaneSelection([this] { return selectedLanes(true); },
 			[this](uint64_t lane)
 			{
-				if (m_selectedLanes.count(lane) == 0) // as a right click on its row
+				if (lane == 0)
+					m_selectedLanes.clear();
+				else if (m_selectedLanes.count(lane) == 0) // as a right click on its row
 					m_selectedLanes = {lane};
 				showLaneSelection();
 			});

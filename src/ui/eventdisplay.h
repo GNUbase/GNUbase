@@ -308,7 +308,7 @@ namespace gnubase::ui
 		}
 
 		// The selected automation tracks' lanes, unadded ones too, e.g. the track list's: Paste puts copied automation
-		// points onto the one selected if they fit it. choose selects one, as a right click on its lane does.
+		// points onto the one selected if they fit it. choose selects one, as a press on its lane does, or with 0 none.
 		void useLaneSelection(
 			std::function<std::vector<uint64_t>()> selection, std::function<void(uint64_t lane)> choose)
 		{
@@ -1266,10 +1266,13 @@ namespace gnubase::ui
 		std::optional<bool> canRunOnPoints(const std::string& action) const;
 		// Selects the points of automationPoint.paste's result.
 		void selectPasted(const engine::Json& result);
+		void deselectHiddenPoints(); // those of lanes that no automation track shows
 		std::optional<EditorBox> editorBox() const;
+		std::optional<EditorBox> selectionBox() const; // around the selected points, of a step curve too
 		// The smart control of the automation event editor at x and y dp, if it shows there.
 		std::optional<EditorControl> editorControlAt(double x, double y) const;
-		// The selected points of the pressed lane as a drag to x and y dp moves them or the editor changes them, by id.
+		// The selected points of the pressed lane as a drag to x and y dp moves them or the editor changes them, by id
+		// and in the lane's order.
 		std::vector<std::pair<uint64_t, CurvePoint>> transformed(double x, double y) const;
 		// The points of the lane that moved points replace: the others where a continuous selection lands (reference
 		// manual pp. 877-878), or every one where copies land.
@@ -1635,8 +1638,9 @@ namespace gnubase::ui
 		size_t m_gestureLane = 0; // the display lane pressed
 		EditorControl m_control = EditorControl::MoveVertically;
 		EditorControl m_curveControl = EditorControl::MoveVertically; // the curve editor's control dragged
-		std::vector<CurvePoint> m_drawn;                     // the draw tool's path, seconds and display values
-		std::map<uint64_t, std::set<uint64_t>> m_pointsBase; // the selection a rectangle with Ctrl or Shift adds to
+		std::vector<CurvePoint> m_drawn;                       // the draw tool's path, seconds and display values
+		std::map<uint64_t, std::set<uint64_t>> m_pointsBefore; // the selection before a press on an empty spot
+		std::map<uint64_t, std::set<uint64_t>> m_pointsBase;   // the selection a rectangle with Ctrl or Shift adds to
 
 		std::map<std::string, std::function<void()>> m_actions;
 		std::map<std::string, bool> m_rangeActions; // the actions that need a range (canRun), whether with a length

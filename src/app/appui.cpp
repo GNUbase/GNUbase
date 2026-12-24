@@ -375,9 +375,14 @@ namespace gnubase::app
 			{"edit.selectNext", "Selects the event after the selected one on its track.", "Right"},
 			{"edit.locatorsToSelection", "Sets the locators around the selected events.", "P"},
 			// Range editing (docs/features/range-editing.md), with the reference's keys (manual pp. 1562-1563).
-			{"edit.cut", "Cuts the selection range, or else the selected events or automation points.", "Mod+X"},
-			{"edit.copy", "Copies the selection range, or else the selected events or automation points.", "Mod+C"},
-			{"edit.paste", "Pastes the clipboard at the selection range's start or the project cursor.", "Mod+V"},
+			{"edit.cut", "Cuts the selected automation points, or else the selection range or the selected events.",
+				"Mod+X"},
+			{"edit.copy", "Copies the selected automation points, or else the selection range or the selected events.",
+				"Mod+C"},
+			{"edit.paste",
+				"Pastes what was copied last: automation points at the project cursor, or else the clipboard at the "
+				"selection range's start or the project cursor.",
+				"Mod+V"},
 			{"edit.cutTime", "Cuts the selection range and closes the gap.", "Mod+Shift+X"},
 			{"edit.deleteTime", "Deletes the selection range and closes the gap.", "Shift+Backspace"},
 			{"edit.pasteTime", "Pastes the clipboard and moves what comes after it to make room.", "Mod+Shift+V"},

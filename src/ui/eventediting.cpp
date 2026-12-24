@@ -1363,13 +1363,14 @@ namespace gnubase::ui
 			held(event, "ctrl_key") || held(event, "meta_key") || held(event, "shift_key") || held(event, "alt_key");
 		if (modified != m_toolboxOnRightClick) // the toolbox, which chooses a tool and leaves the selection
 			return;
-		// A right click on an automation track selects it, for Select All Events and Paste (#2876).
-		if (const std::optional<size_t> lane = visibleLaneAt(y); lane && automationAt(*lane) != nullptr)
-		{
-			if (m_chooseLane)
-				m_chooseLane(m_laneAutomation[*lane]);
+		// A right click on an automation track selects it, for Select All Events and Paste, and one elsewhere none
+		// (#2876).
+		const std::optional<size_t> lane = visibleLaneAt(y);
+		const AutomationView* automation = lane ? automationAt(*lane) : nullptr;
+		if (m_chooseLane)
+			m_chooseLane(automation != nullptr ? automation->id : 0);
+		if (automation != nullptr)
 			return;
-		}
 		// Where a press selects a range, the context menu acts on the range: an event selected too would show beside
 		// it.
 		if (toolAt(y) == Tool::RangeSelection)

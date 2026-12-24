@@ -160,15 +160,18 @@ places a point and where a moved point lands ([snap.md](snap.md)); Ctrl with Alt
 - **Automation event editor** (p. 876): with two or more points of one ramp curve selected, a box around them. Its
   top border's middle scales them vertically from the box's bottom, its top corners tilt the left or right part, the
   rest of its top moves them up or down, and its bottom border stretches them in time from the box's left.
-- **Copying points** (#2876, p. 878). An Alt-drag of a selected point, or from anywhere inside the event editor's box,
-  copies the selection to where it lands, previewed and in one undo step; one that keeps the times copies nothing. Cut,
-  Copy and Paste (`edit.cut`, `edit.copy`, `edit.paste`) act on the selected points. Paste pastes what was copied last,
-  points or a range, at the project cursor: points onto the one selected automation track if its parameter takes them
-  (unadded, its lane comes in the paste's undo step), else onto the lanes they came from. The copies are selected then.
+- **Copying points** (#2876, p. 878). An Alt-drag of a selected point, or from anywhere inside the event editor's box
+  (around a step curve's points too, where no box shows), copies the selection to where it lands, previewed and in one
+  undo step; one that keeps the times copies nothing. Cut, Copy and Paste (`edit.cut`, `edit.copy`, `edit.paste`) act on
+  the selected points. Paste pastes what was copied last, points or a range: points at the project cursor, onto the one
+  selected automation track if its parameter takes them (unadded, its lane comes in the paste's undo step), else onto the
+  lanes they came from. The copies are selected then, but those on automation tracks that don't show.
 - **Select All Events** (`automation.selectAllEvents`) in the context menu of an automation track, in the event display
-  and in the track list, selects all points of the selected automation tracks. A right click on an automation track in
-  the event display selects it.
-- **Escape** cancels a drag on an automation track: nothing is edited, and a rectangle's selection is the one before.
+  and in the track list, selects all points of the selected automation tracks. A press on an automation track in the
+  event display, a right click or a left one with any tool but zoom and play, selects it, and a right click elsewhere in
+  the display deselects the automation tracks.
+- **Escape** cancels a drag on an automation track: nothing is edited, and after a rectangle the selection is the one
+  from before the press. An edit that the engine refuses is reported in the event display, and its preview goes.
 - **Copying automation to other tracks** (pp. 878–879) selects automation tracks in the track list and copies
   their automation, or that of tracks, between the locators: [copy-automation.md](copy-automation.md).
 - **Other tools.** The zoom and play tools work on automation tracks as on the track's own lane: the play tool
@@ -179,7 +182,7 @@ places a point and where a moved point lands ([snap.md](snap.md)); Ctrl with Alt
   far the value last written is from the previously automated one (`writingDeltas`, in dB on volume and send level
   lanes), hidden where the lane had no automation. Both end with the pass ([automation.md](automation.md)).
 - **Delete** (`edit.delete`, Backspace) removes the selected points (p. 878). Selecting events or a range deselects
-  the points, and the other way round for events; points and selected markers or time signature events deselect each
+  the points, and the other way round, and so does hiding their automation track; points and selected markers or time signature events deselect each
   other too (`AppUi`, #2011), so that Delete deletes what was selected last. The selection is the display's
   (`EventDisplay::selectedPoints()`), also in the display's attribute `automation-selection` as `lane:point` pairs.
 
@@ -233,9 +236,10 @@ points (p. 878), Shift to set the line tool's period, Open Plugin Editor, and au
   unadded automation track and renaming a selected bus while no track command takes it, Up and Down; dragging a track
   onto a bus's row, its height, and copying, pasting, deleting and moving a selection range on it.
   The clipboard: Copy, Cut and Paste of selected points, Paste taking the range or the points copied last, onto a
-  selected unadded automation track in one undo step and past one whose step curve doesn't take them; Alt-drags of a
-  point and from inside the box with their preview, and one back to its start; Escape in a copy, a move and a rectangle;
-  Select All Events from both context menus.
+  selected unadded automation track in one undo step, onto the one pressed last, and past one whose step curve doesn't
+  take them; Alt-drags of a point and from inside the box, on a step curve too, with their preview, one back to its start
+  and one refused; Escape in a copy, a move and a rectangle; Select All Events from both context menus and after a right
+  click elsewhere; no points selected on hidden automation tracks.
 - `tests/automationclipboard_tests.cpp`: `automationPoint.copy`, `cut`, `paste` and `duplicate`: the replaced range and
   its edges, shapes, bends, jumps and terminators, several lanes, other parameters and ranges, step curves, musical and
   linear tracks over a tempo change, busses, targets without a lane, lanes that are gone, trim curves, Automation Follows

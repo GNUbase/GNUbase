@@ -260,6 +260,21 @@ TEST_CASE("automation points paste onto other parameters in their range, and a s
 	f.run("automationPoint.paste", {{"position", 5000}});
 	CHECK(f.points(volume) == Points{{0, -20.0}, {1000, 6.0}, {5000, -20.0}, {6000, 6.0}});
 
+	// None goes past the maximum volume when it was lowered since, scaled values and changed copies neither.
+	f.run("automationPoint.add", {{"lane", volume}, {"points", Json::array({point(9000, 11.0)})}});
+	f.copy(volume, f.ids(volume, 4, 4));
+	f.run("project.set", {{"maxVolume", 6.0}});
+	f.run("automationPoint.paste", {{"position", 10000}});
+	CHECK(f.points(volume).back() == Point{10000, 6.0});
+	f.run("automationPoint.paste", {{"lane", send}, {"position", 10000}});
+	CHECK(f.points(send).back() == Point{10000, 6.0});
+	f.copy(pan, f.ids(pan, 2, 2));
+	f.run("automationPoint.paste", {{"lane", volume}, {"position", 11000}});
+	CHECK(f.points(volume).back() == Point{11000, 6.0});
+	const Json louder = {{"id", f.ids(volume, 0, 0).at(0)}, {"value", 12.0}};
+	CHECK_THAT(f.reject("automationPoint.duplicate", {{"lane", volume}, {"points", Json::array({louder})}}),
+		ContainsSubstring("-144 to 6"));
+
 	// On/off curves take each other's points and no ramp's, nor the other way round.
 	const ObjectId mute = f.addLane(track, {{"type", "mute"}}, {point(0, 1.0, "step"), point(1000, 0.0, "step")});
 	const ObjectId otherMute = f.addLane(other, {{"type", "mute"}});

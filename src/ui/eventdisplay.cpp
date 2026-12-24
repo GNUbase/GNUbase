@@ -752,6 +752,7 @@ namespace gnubase::ui
 				m_laneTakes.push_back(-1);
 			}
 		}
+		deselectHiddenPoints();
 		const auto seconds = [this](int64_t position, bool isLinear)
 		{ return isLinear ? static_cast<double>(position) / m_time.sampleRate : m_time.tempo.toSeconds(position); };
 		std::map<uint64_t, const Json*> media;
