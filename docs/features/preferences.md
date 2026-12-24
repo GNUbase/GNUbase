@@ -25,7 +25,7 @@ presets to preferences and clients can tell them from the settings that have a p
 
 - **Opening it.** The UI command `window.preferences` opens `resources/ui/preferences.rml`, modal, in the window it
   runs in (`app::AppUi::openPreferences`): Edit > Preferences... runs it. The manual names no key for it, so it has
-  none. Running it while the dialog is open brings it to the front.
+  none. Running it while the dialog is open brings it and the window it is in to the front (`AppUi::openOnce`, #2962).
 - **Pages.** A tree on the left, in the reference's order, with the pages that have preferences in GNUbase; a page whose
   own preferences GNUbase doesn't have yet would only hold the pages under it. Each preference is a check box, a
   drop-down list or a number field, from its setting's schema, labelled as in the manual:

@@ -151,6 +151,11 @@ TEST_CASE("automation.values gives what reading lanes play at the cursor and cha
 		CHECK(valueOf(last(), volumeTarget()) == nullptr);
 		CHECK(valueOf(last(), muteTarget()) == 0.0);
 		run(client, "automationLane.set", {{"lane", volume}, {"suspendRead", false}});
+		run(client, "automation.set", {{"suspendRead", {"volume"}}}); // of all lanes of the group
+		CHECK(valueOf(last(), volumeTarget()) == nullptr);
+		CHECK(valueOf(last(), muteTarget()) == 0.0);
+		run(client, "automation.set", {{"suspendRead", Json::array()}});
+		CHECK(valueOf(last(), volumeTarget()).get<double>() == Approx(0.0).margin(1e-9));
 		run(client, "transport.locate", {{"position", 100}});
 		CHECK(valueOf(last(), volumeTarget()).get<double>() == Approx(0.0).margin(1e-9));
 		run(client, "automation.set", {{"virginTerritory", true}}); // now a gap before the first point

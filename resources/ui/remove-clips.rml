@@ -1,0 +1,41 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- Asks before Delete in the pool removes clips that events play (docs/features/pool.md, #2885, reference manual p.
+     746): ui::PoolPanel opens it with how many events there are in #remove-clips-message, and sends pool.remove with
+     withEvents only if it closes with Remove (the result ok). -->
+<rml>
+<head>
+	<title>Remove from Pool</title>
+	<style>
+		dialog
+		{
+			width: 400dp;
+		}
+
+		.row
+		{
+			display: flex;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+</head>
+<body data-i18n-help="help.dialog.removeClips" data-i18n-document-title="pool.removeTitle">
+	<dialog id="remove-clips-dialog">
+		<div class="dialog-titlebar" data-i18n="pool.removeTitle"/>
+		<div class="row" id="remove-clips-message"></div>
+		<div class="row buttons">
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button class="primary" result="ok" data-i18n="common.remove"/>
+		</div>
+	</dialog>
+</body>
+</rml>

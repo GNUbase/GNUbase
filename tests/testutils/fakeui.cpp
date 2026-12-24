@@ -9,7 +9,8 @@
 
 namespace gnubase::test
 {
-	FakeWindowSystem::FakeWindowSystem(std::vector<ui::Display> displays) : m_displays(std::move(displays))
+	FakeWindowSystem::FakeWindowSystem(std::vector<ui::Display> displays, Coordinates coordinates)
+		: m_displays(std::move(displays)), m_coordinates(coordinates)
 	{
 	}
 
@@ -141,6 +142,8 @@ namespace gnubase::test
 	ui::Size FakeWindowSystem::pixelSize(ui::WindowId window) const
 	{
 		const FakeWindow& fake = m_windows.at(window);
+		if (m_coordinates == Coordinates::Pixels)
+			return fake.bounds.size();
 		return {static_cast<int>(std::lround(static_cast<float>(fake.bounds.width) * fake.scale)),
 			static_cast<int>(std::lround(static_cast<float>(fake.bounds.height) * fake.scale))};
 	}

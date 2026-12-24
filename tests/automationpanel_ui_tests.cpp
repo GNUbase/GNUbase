@@ -2,7 +2,7 @@
 // The automation panel (#123, docs/features/automation-panel.md, reference manual pp. 882-894) in the app's project
 // window, driven with ui::Automation as MCP's UI tools drive it: opening it with F6, Project > Automation and the
 // toolbar's Open Automation Panel button in the right zone, the horizontal and vertical views and the Operations and
-// Settings pages, the Operations page's write mode, Trim and Fill (labelled Fill) buttons, the Settings page's
+// Settings pages, the Operations page's Read, Write, Suspend, write mode, Trim and Fill buttons, the Settings page's
 // options, the Automation Functions menu, and the last touched parameters in the parameter selector.
 #include "uiapp.h"
 
@@ -20,6 +20,7 @@
 #include <map>
 #include <stdexcept>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -228,6 +229,79 @@ TEST_CASE("the automation panel's Settings page shows and changes the automation
 				elements(f.app, "input[setting=\"reductionLevel\"]").at(0).at("value") == "50" &&
 				!checked(f.app, "input[setting=\"virginTerritory\"]");
 		}));
+}
+
+TEST_CASE("the automation panel's number fields take decimals, and Enter and Escape leave them (#2963)", "[ui]")
+{
+	Panel f;
+	click(f.app, ".automation-tab[page=\"settings\"]");
+	REQUIRE(f.app.waitUntil([&] { return visible(f.app, ".automation-page.settings"); }));
+	const auto field = [](const std::string& name) { return "input[setting=\"" + name + "\"]"; };
+	const auto shown = [&](const std::string& name) { return elements(f.app, field(name)).at(0).at("value"); };
+	const auto setting = [&](const std::string& name) { return f.app.call("automation.get").at(name).get<double>(); };
+	// One key at a time, with the engine's events of each in between.
+	const auto type = [&](const std::string& name, const std::string& text)
+	{
+		click(f.app, field(name));
+		f.app.ui().key(std::nullopt, "Mod+A");
+		f.app.ui().key(std::nullopt, "Backspace");
+		f.app.call("automation.get");
+		f.app.shell().step(std::chrono::milliseconds(0));
+		CHECK(shown(name).get<std::string>().empty()); // an emptied field stays empty
+		for (const char key : text)
+		{
+			f.app.ui().text(std::nullopt, std::string(1, key));
+			f.app.call("automation.get");
+			f.app.shell().step(std::chrono::milliseconds(0));
+		}
+		CHECK(shown(name) == text);
+	};
+	// The keys are the project window's again: Space starts and stops playback.
+	const auto spacePlays = [&]
+	{
+		for (const bool playing : {true, false})
+		{
+			f.app.ui().key(std::nullopt, "Space");
+			REQUIRE(f.app.waitUntil([&] { return f.app.call("transport.get").at("playing") == playing; }));
+		}
+	};
+
+	for (const auto& [name, text, value] : {std::tuple{"returnTime", "0.5", 0.5},
+			 std::tuple{"reductionLevel", "12.5", 12.5}, std::tuple{"spikeDetectionRange", "7.25", 7.25}})
+	{
+		INFO(name);
+		REQUIRE(f.app.waitUntil([&, name = name] { return !shown(name).get<std::string>().empty(); }));
+		const double before = setting(name);
+		type(name, text);
+		CHECK(setting(name) == before); // nothing goes out while typing
+		// Another client's change doesn't take the text away.
+		f.app.call(
+			"automation.set", {{"revealOnWrite", !f.app.call("automation.get").at("revealOnWrite").get<bool>()}});
+		f.app.shell().step(std::chrono::milliseconds(0));
+		CHECK(shown(name) == text);
+		f.app.ui().key(std::nullopt, "Enter");
+		REQUIRE(f.app.waitUntil([&, name = name, value = value] { return setting(name) == value; }));
+		REQUIRE(f.app.waitUntil([&, name = name, text = text] { return shown(name) == text; }));
+		spacePlays();
+
+		// Escape leaves the field without a change.
+		type(name, "3");
+		f.app.ui().key(std::nullopt, "Escape");
+		CHECK(shown(name) == text);
+		spacePlays();
+		CHECK(setting(name) == value);
+
+		// Text that isn't a number restores the setting.
+		type(name, "1x");
+		f.app.ui().key(std::nullopt, "Enter");
+		CHECK(shown(name) == text);
+		CHECK(setting(name) == value);
+	}
+
+	// Leaving the field sends its value too.
+	type("returnTime", "1.5");
+	click(f.app, field("reductionLevel"));
+	REQUIRE(f.app.waitUntil([&] { return setting("returnTime") == 1.5; }));
 }
 
 TEST_CASE("the automation panel's Automation Functions menu deletes automation in one undo step", "[ui]")
@@ -514,13 +588,13 @@ TEST_CASE("the automation panel's Operations page shows and changes the write mo
 	for (const char* name : {"fillToPunch", "fillToStart", "fillToEnd", "fillLoop", "fillGaps"})
 		CHECK(!isChecked(fill(name)));
 
-	// The Fill buttons sit in a group of their own labelled Fill (pp. 883-884), Loop and Gaps titled Fill Loop and
+	// The Fill buttons sit in a column of their own headed Fill (pp. 883-884), Loop and Gaps titled Fill Loop and
 	// Fill Gaps (p. 891).
-	const Json labels = elements(f.app, ".automation-group-label");
-	REQUIRE(labels.size() == 1);
-	CHECK(labels.at(0).value("text", "") == "Fill");
+	const Json headings = elements(f.app, ".automation-column.fill .automation-heading");
+	REQUIRE(headings.size() == 1);
+	CHECK(headings.at(0).value("text", "") == "Fill");
 	for (const char* name : {"fillToPunch", "fillToStart", "fillToEnd", "fillLoop", "fillGaps"})
-		CHECK(elements(f.app, ".automation-group " + fill(name)).size() == 1);
+		CHECK(elements(f.app, ".automation-column.fill " + fill(name)).size() == 1);
 	CHECK(elements(f.app, fill("fillLoop")).at(0).at("attributes").value("title", "") == "Fill Loop");
 	CHECK(elements(f.app, fill("fillGaps")).at(0).at("attributes").value("title", "") == "Fill Gaps");
 
@@ -546,12 +620,24 @@ TEST_CASE("the automation panel's Operations page shows and changes the write mo
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("automation.get").at("trim") == false; }));
 	REQUIRE(f.app.waitUntil([&] { return !isChecked("button[setting=\"trim\"]"); }));
 
-	// Each Fill option toggles its own setting (pp. 890-891).
+	// Each Fill option goes on for one pass, then stays on with a lock, then off (pp. 890-892).
+	const auto isLocked = [&](const std::string& selector)
+	{
+		const Json found = elements(f.app, selector);
+		return !found.empty() && hasClass(found.at(0), "locked");
+	};
 	for (const char* name : {"fillToPunch", "fillToStart", "fillToEnd", "fillLoop", "fillGaps"})
 	{
+		const std::string once = std::string(name) + "Once";
 		click(f.app, fill(name));
-		REQUIRE(f.app.waitUntil([&] { return f.app.call("automation.get").at(name) == true; }));
+		REQUIRE(f.app.waitUntil([&] { return f.app.call("automation.get").at(once) == true; }));
 		REQUIRE(f.app.waitUntil([&] { return isChecked(fill(name)); }));
+		CHECK(f.app.call("automation.get").at(name) == true);
+		CHECK(!isLocked(fill(name)));
+		click(f.app, fill(name));
+		REQUIRE(f.app.waitUntil([&] { return isLocked(fill(name)); }));
+		CHECK(f.app.call("automation.get").at(name) == true);
+		CHECK(f.app.call("automation.get").at(once) == false);
 		click(f.app, fill(name));
 		REQUIRE(f.app.waitUntil([&] { return f.app.call("automation.get").at(name) == false; }));
 		REQUIRE(f.app.waitUntil([&] { return !isChecked(fill(name)); }));
@@ -566,4 +652,80 @@ TEST_CASE("the automation panel's Operations page shows and changes the write mo
 				isChecked("button[setting=\"trim\"]") && isChecked(fill("fillToEnd")) &&
 				!isChecked(fill("fillToPunch"));
 		}));
+}
+
+TEST_CASE("the automation panel's R, W and Suspend buttons act on all tracks (pp. 885, 892-893)", "[ui]")
+{
+	Panel f;
+	const auto isChecked = [&](const std::string& selector)
+	{
+		const Json found = elements(f.app, selector);
+		return !found.empty() && hasClass(found.at(0), "checked");
+	};
+	const auto suspend = [](const char* column, const char* group)
+	{ return std::string("button[suspend=\"") + column + "\"][group=\"" + group + "\"]"; };
+	const auto groups = [&](const char* column) { return f.app.call("automation.get").at(column); };
+	const uint64_t first = f.app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	const uint64_t second = f.app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	f.app.call("automationLane.add", {{"track", first}, {"target", {{"type", "volume"}}}, {"read", false}});
+	f.app.call("automationLane.add", {{"track", second}, {"target", {{"type", "pan"}}}});
+	const auto allLanes = [&](const char* flag, bool on)
+	{
+		const Json lanes = f.app.call("automationLane.list").at("lanes");
+		return std::all_of(lanes.begin(), lanes.end(), [&](const Json& lane) { return lane.at(flag) == on; });
+	};
+	const auto allWrite = [&](bool on)
+	{
+		const Json project = f.app.call("project.get");
+		for (const char* kind : {"tracks", "busses"})
+			for (const Json& each : project.at(kind))
+				if (each.contains("writeAutomation") && each.value("channel", 1) != 0 &&
+					each.at("writeAutomation") != on)
+					return false;
+		return true;
+	};
+
+	// R: one lane doesn't read, so it is off; a click turns every lane's reading on, the next one off.
+	REQUIRE(f.app.waitUntil([&] { return !elements(f.app, "button[all=\"read\"]").empty(); }));
+	CHECK(!isChecked("button[all=\"read\"]"));
+	click(f.app, "button[all=\"read\"]");
+	REQUIRE(f.app.waitUntil([&] { return allLanes("read", true); }));
+	REQUIRE(f.app.waitUntil([&] { return isChecked("button[all=\"read\"]"); }));
+	click(f.app, "button[all=\"read\"]");
+	REQUIRE(f.app.waitUntil([&] { return allLanes("read", false); }));
+	REQUIRE(f.app.waitUntil([&] { return !isChecked("button[all=\"read\"]"); }));
+
+	// W: the Write Automation of every track and bus.
+	click(f.app, "button[all=\"write\"]");
+	REQUIRE(f.app.waitUntil([&] { return allWrite(true); }));
+	REQUIRE(f.app.waitUntil([&] { return isChecked("button[all=\"write\"]"); }));
+	click(f.app, "button[all=\"write\"]");
+	REQUIRE(f.app.waitUntil([&] { return allWrite(false); }));
+	REQUIRE(f.app.waitUntil([&] { return !isChecked("button[all=\"write\"]"); }));
+
+	// A group's buttons add and take it; Set All takes every group, or with any on, none.
+	click(f.app, suspend("suspendRead", "volume"));
+	click(f.app, suspend("suspendRead", "mute"));
+	REQUIRE(f.app.waitUntil([&] { return groups("suspendRead") == Json{"mute", "volume"}; }));
+	CHECK(isChecked(suspend("suspendRead", "volume")));
+	CHECK(!isChecked(suspend("suspendWrite", "volume")));
+	click(f.app, suspend("suspendRead", "volume"));
+	REQUIRE(f.app.waitUntil([&] { return groups("suspendRead") == Json{"mute"}; }));
+	click(f.app, suspend("suspendRead", "all"));
+	REQUIRE(f.app.waitUntil([&] { return groups("suspendRead") == Json::array(); }));
+	click(f.app, suspend("suspendWrite", "all"));
+	REQUIRE(f.app.waitUntil([&] { return groups("suspendWrite").size() == 8; }));
+	REQUIRE(f.app.waitUntil([&] { return isChecked(suspend("suspendWrite", "all")); }));
+	CHECK(!isChecked("button[all=\"suspend\"]"));
+
+	// A suspends everything, reading and writing, and takes it all back.
+	click(f.app, "button[all=\"suspend\"]");
+	REQUIRE(f.app.waitUntil([&] { return groups("suspendRead").size() == 8 && groups("suspendWrite").size() == 8; }));
+	REQUIRE(f.app.waitUntil([&] { return isChecked("button[all=\"suspend\"]"); }));
+	click(f.app, "button[all=\"suspend\"]");
+	REQUIRE(f.app.waitUntil([&] { return groups("suspendRead").empty() && groups("suspendWrite").empty(); }));
+
+	// Another client's change shows.
+	f.app.call("automation.set", {{"suspendWrite", {"eq"}}});
+	REQUIRE(f.app.waitUntil([&] { return isChecked(suspend("suspendWrite", "eq")); }));
 }

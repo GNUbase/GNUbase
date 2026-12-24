@@ -1981,7 +1981,7 @@
 		color: #aeb7d0;
 		font-size: 11dp;
 	}
-	.status-line .mismatch, #silent-device
+	.status-line .mismatch, #silent-device, #missing-input
 	{
 		color: #ffc44d;
 	}

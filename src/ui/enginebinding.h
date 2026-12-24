@@ -94,10 +94,10 @@ namespace gnubase::ui
 	};
 
 	// The project reads of the views that read the whole project (project.get) after a change (#625, #378): the MIDI
-	// editors, the event display, the marker lines and the markers window ask after every change, and those that ask
-	// while the binding hands on the same answer or event share one project.get. One asked later, while that read is
-	// out, gets the next one, sent once it is answered, as what it asked for may have changed after the read went
-	// out. Use it on the UI thread; the binding must outlive it.
+	// editors, the event display, the marker lines, the markers window and the automation panel ask after a change, and
+	// those that ask while the binding hands on the same answer or event share one project.get. One asked later, while
+	// that read is out, gets the next one, sent once it is answered, as what it asked for may have changed after the
+	// read went out. Use it on the UI thread; the binding must outlive it.
 	class ProjectReads
 	{
 	public:

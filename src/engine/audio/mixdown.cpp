@@ -191,8 +191,10 @@ namespace gnubase::engine
 				for (const auto& [input, through] : inputs[node])
 					pending.emplace_back(static_cast<size_t>(input), through);
 			}
-			// Every field as it is, so that one added later isn't left at its default (#1850), but the three lists.
+			// Every field as it is, so that one added later isn't left at its default (#1850), but the three lists and
+			// the arranger plan: a render plays the timeline range it is asked for, also in arranger mode (#2948).
 			RenderSnapshot result = snapshot;
+			result.arranger = std::make_shared<const ArrangerPlan>();
 			result.busses.clear();
 			result.channels.clear();
 			result.media.clear();
@@ -325,7 +327,7 @@ namespace gnubase::engine
 			std::vector<float> converted;
 			std::shared_ptr<PreFaderTap> tap; // where its audio comes from when rendered from inside its strip
 			bool silent = false;              // a channel whose last post-fader slot splits its output away
-			uint32_t skip = 0;                // leading frames of the path's latency to leave out of the file
+			uint64_t skip = 0;                // leading frames to leave out: before the range, and the path's latency
 			uint64_t remaining = 0;           // frames of the range and tail still to write
 			float peak = 0.0f;
 			int64_t frames = 0;   // in the part file
@@ -883,13 +885,21 @@ namespace gnubase::engine
 		};
 	}
 
+	double realTimeDue(uint64_t done, uint64_t lead, double rate)
+	{
+		const uint64_t paced = std::min(lead, static_cast<uint64_t>(g_realTimeLeadSeconds * rate));
+		const uint64_t unpaced = lead - paced;
+		return done > unpaced ? static_cast<double>(done - unpaced) / rate : 0.0;
+	}
+
 	Json AudioEngine::mixdown(const Json& parameters, const Json& project, JobContext* job, MixdownFiles* batch)
 	{
 		// Renders [start, end) and tail frames more of the targets, which have objects and paths, into their files:
-		// what they output, or with point, what their channel's strip has there (render in place and freeze). The
-		// transport, its settings and the device are as before afterwards.
+		// what they output, or with point, what their channel's strip has there (render in place and freeze). It plays
+		// from begin, at or before start, and leaves out what comes before start. The transport, its settings and the
+		// device are as before afterwards.
 		const auto exportRange = [this, job, batch, &project](CommandContext& context, std::vector<Target>& targets,
-									 time::Samples start, time::Samples end, time::Samples tail,
+									 time::Samples begin, time::Samples start, time::Samples end, time::Samples tail,
 									 const FileFormat& format, std::optional<RenderPoint> point)
 		{
 			require(m_device != nullptr && m_programs, "there is no audio device; set one with audio.setDevice");
@@ -1047,8 +1057,8 @@ namespace gnubase::engine
 					sent(m_transport.set(plain));
 					if (playing)
 						sent(m_transport.stop());
-					cue(start, false, m_device->format().blockSize, true);
-					sent(m_transport.locate(start));
+					cue(begin, false, m_device->format().blockSize, true);
+					sent(m_transport.locate(begin));
 					play();
 					const graph::CompiledGraph& graph = m_programs->latest().graph;
 					const RenderSnapshot& renderedSnapshot = m_snapshots.latest();
@@ -1065,6 +1075,7 @@ namespace gnubase::engine
 						const auto state = m_channelStates.find(channel.id);
 						return state != m_channelStates.end() ? state->second->sections.latency(lookAhead) : 0;
 					};
+					const auto lead = static_cast<uint64_t>(start - begin);
 					uint32_t longestLatency = 0;
 					for (Target& target : targets)
 					{
@@ -1100,13 +1111,13 @@ namespace gnubase::engine
 							const int node = graph.find(target.object);
 							latency = node >= 0 ? graph.pathLatency(node) : 0;
 						}
-						target.skip = latency;
+						target.skip = lead + latency;
 						target.remaining = static_cast<uint64_t>(end - start + tail);
 						longestLatency = std::max(longestLatency, latency);
 					}
 					uint64_t done = 0;
-					const uint64_t total = static_cast<uint64_t>(end - start + tail) + longestLatency;
-					const auto began = std::chrono::steady_clock::now();
+					const uint64_t total = lead + static_cast<uint64_t>(end - start + tail) + longestLatency;
+					auto began = std::chrono::steady_clock::now();
 					render(total,
 						[&](uint32_t frames)
 						{
@@ -1125,12 +1136,16 @@ namespace gnubase::engine
 							}
 							done += frames;
 							// Real time: a block is ready when its last frame would have played, so the export takes
-							// as long as playback does. Cancelling stops the wait.
+							// as long as playback does; the clock starts where the paced part does. Cancelling stops
+							// the wait.
 							if (format.realTime)
 							{
+								const double seconds = realTimeDue(done, lead, projectRate);
+								if (seconds == 0.0)
+									began = std::chrono::steady_clock::now();
 								const auto due = began +
 									std::chrono::duration_cast<std::chrono::steady_clock::duration>(
-										std::chrono::duration<double>(static_cast<double>(done) / projectRate));
+										std::chrono::duration<double>(seconds));
 								while (std::chrono::steady_clock::now() < due)
 								{
 									if (job != nullptr)
@@ -1141,16 +1156,12 @@ namespace gnubase::engine
 							}
 							for (Target& target : targets)
 							{
-								uint32_t begin = 0;
-								if (target.skip > 0)
-								{
-									begin = std::min(target.skip, frames);
-									target.skip -= begin;
-								}
-								if (begin >= frames)
+								const auto from = static_cast<uint32_t>(std::min<uint64_t>(target.skip, frames));
+								target.skip -= from;
+								if (from >= frames)
 									continue;
 								const auto count =
-									static_cast<uint32_t>(std::min<uint64_t>(frames - begin, target.remaining));
+									static_cast<uint32_t>(std::min<uint64_t>(frames - from, target.remaining));
 								if (count == 0)
 									continue;
 								target.remaining -= count;
@@ -1167,7 +1178,7 @@ namespace gnubase::engine
 									if (!target.silent)
 										for (int c = 0; c < target.sourceChannels; ++c)
 										{
-											const float* source = audio(c) + begin;
+											const float* source = audio(c) + from;
 											for (uint32_t i = 0; i < count; ++i)
 												target.block[i] += source[i];
 										}
@@ -1182,10 +1193,10 @@ namespace gnubase::engine
 								{
 									for (size_t c = 0; c < channels; ++c)
 									{
-										const int from = target.order.empty()
+										const int sourceChannel = target.order.empty()
 											? target.firstChannel + static_cast<int>(c)
 											: target.order.at(c);
-										const float* source = audio(from) + begin;
+										const float* source = audio(sourceChannel) + from;
 										for (uint32_t i = 0; i < count; ++i)
 											target.block[(i * channels) + c] = source[i];
 									}
@@ -1337,7 +1348,12 @@ namespace gnubase::engine
 					target.created = static_cast<bool>(detail::openFile(target.path.u8string(), "wbx"));
 				}
 			}
-			Json result = exportRange(context, targets, start, end, tail, format, point);
+			// With leadIn from the project's start, so that the files have what still sounds from before the range and
+			// every free-running state as an export from 0 has them (reference manual p. 1490): nothing tells how far
+			// back either reaches. A quick export of an arranger chain, not the timeline, has no leadIn.
+			const bool fromZero = parameters.value("leadIn", false);
+			const time::Samples begin = fromZero ? std::min<time::Samples>(start, 0) : start;
+			Json result = exportRange(context, targets, begin, start, end, tail, format, point);
 			reserved.done = true;
 			return result;
 		}
@@ -1432,6 +1448,15 @@ namespace gnubase::engine
 		else
 		{
 			prepared->snapshot = renderSnapshot(snapshot, objects);
+		}
+		if (request.value("arrangerChain", false))
+		{
+			// Private quick export input: the range follows the chain. Its repeats count, its repeat modes don't
+			// (reference manual p. 1481), so nothing pauses or loops for good.
+			auto chain = std::make_shared<ArrangerPlan>(*snapshot.arranger);
+			for (ArrangerPlanStep& step : chain->steps)
+				step.mode = ArrangerRepeat::Normal;
+			prepared->snapshot.arranger = std::move(chain);
 		}
 		prepared->project = project;
 		prepared->settings = m_settings.values();
@@ -1555,7 +1580,8 @@ namespace gnubase::engine
 			{"mixdown.export", 2,
 				"Exports an audio mixdown (reference manual pp. 1479-1502): renders the range from start to end, in "
 				"project samples (default: the left to the right locator), offline as transport.locate, "
-				"transport.play and audio.render would, without cycle, pre-roll and click, and writes what each of "
+				"transport.play and audio.render would, without cycle, pre-roll, click and arranger mode (the timeline "
+				"plays, not the chain), and writes what each of "
 				"channels (output busses and audio, instrument, group and effect channels, after their fader and "
 				"panner; default: the main mix) puts out into a file of its own in folder, which is created if "
 				"needed. The file is called name, or name - <channel name> for several channels, with the format's "
@@ -1597,9 +1623,14 @@ namespace gnubase::engine
 				"its path (the plugin slots, strip look-ahead and longest path into its node, or with point the "
 				"latency up to that point), so it starts at start and lines up with the project timeline. tail "
 				"renders up to that many seconds (0 to 60) after end, ending after the last sample a 24-bit file "
-				"doesn't hold as silence. namingScheme names the files by attributes instead (see "
-				"mixdown.namingPreview); name stays the one the name attribute adds. realTime (default false) "
-				"renders as slowly as playback would take, with the plugins in real-time mode instead of offline "
+				"doesn't hold as silence. What still sounds at start from before it, such as reverb, echoes and "
+				"releases, is in the files (reference manual p. 1490): the render plays from the project's start and "
+				"leaves out what comes before start, so a late range takes about as long as the project up to its end; "
+				"mute an event to keep its tail out. namingScheme names the files "
+				"by attributes instead (see mixdown.namingPreview); name stays the one the name attribute adds. "
+				"realTime (default false) "
+				"renders as slowly as playback would take, from up to 30 s before start, with the plugins in real-time "
+				"mode instead of offline "
 				"mode, for plugins that need time to settle (reference manual p. 1485). The transport and its "
 				"settings are as before afterwards; a device "
 				"continues running, and separate plugin instances render in offline mode (or in real-time mode with "
@@ -1615,8 +1646,9 @@ namespace gnubase::engine
 				{{"type", "object"}, {"properties", {{"job", Jobs::schema()}}}, {"required", {"job"}}}, false},
 			[this, &engine](CommandContext& context)
 			{
-				return engine.startJob(
-					"mixdown.export", mixdownWork(context.parameters(), context.call("project.get")));
+				Json request = context.parameters();
+				request["leadIn"] = true; // what sounds into the range; render in place and freeze leave it out
+				return engine.startJob("mixdown.export", mixdownWork(request, context.call("project.get")));
 			});
 		engine.registerCommand(
 			{"mixdown.namingPreview", 1,
@@ -1669,6 +1701,8 @@ namespace gnubase::engine
 				"s, to the last sample a 24-bit file doesn't hold as silence), to the WAV file at path with 24-bit "
 				"samples at the project's sample rate, as mixdown.export does, including skipping the main mix's "
 				"path latency, with a private render that leaves the live graph, plugins and transport as they are. "
+				"In arranger mode with a chain that has steps it writes the active chain once instead, from its first "
+				"step to its last with their repeats but not their repeat modes, without a tail. "
 				"Refused for a project without events, while recording, "
 				"without an audio device, and while the device runs at another sample rate than the project. An "
 				"existing file is replaced. Returns a cancellable job immediately; progress and completion are "
@@ -1689,14 +1723,26 @@ namespace gnubase::engine
 					for (const RenderNote& note : channel.notes)
 						first = std::min(first.value_or(note.start), note.start);
 				}
-				const time::Samples end = projectEnd();
+				time::Samples end = projectEnd();
 				if (!first || end <= *first)
 					throw CommandError("the project has no events to export");
+				// An active arranger chain is the range, without a tail (reference manual p. 1478).
+				const ArrangerPlan& chain = *snapshot.arranger;
+				if (chain.plays())
+				{
+					const auto section = [&chain](const ArrangerPlanStep& step) -> const ArrangerSection&
+					{ return chain.sections.at(static_cast<size_t>(step.section)); };
+					first = section(chain.steps.front()).start;
+					end = *first;
+					for (const ArrangerPlanStep& step : chain.steps)
+						end += (section(step).end - section(step).start) * step.repeats;
+				}
 				// mixdown.export's private render as a job, so that the command thread doesn't wait for the plugin
 				// hosts while its plugins are made and destroyed (#718).
 				const fs::path path = fs::u8path(context.parameters().at("path").get<std::string>());
 				const Json request = {{"path", path.u8string()}, {"folder", path.parent_path().u8string()},
-					{"start", *first}, {"end", end}, {"tail", g_maxTailSeconds}, {"conflicts", "overwrite"}};
+					{"start", *first}, {"end", end}, {"tail", chain.plays() ? 0.0 : g_maxTailSeconds},
+					{"arrangerChain", chain.plays()}, {"conflicts", "overwrite"}};
 				return engine.startJob("mixdown.quickExport",
 					[work = mixdownWork(request, context.call("project.get"))](JobContext& job)
 					{

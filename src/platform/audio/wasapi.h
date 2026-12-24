@@ -3,7 +3,9 @@
 
 #include "platform/audio/device.h"
 
+#include <functional>
 #include <memory>
+#include <string>
 
 namespace gnubase::audio
 {
@@ -16,7 +18,15 @@ namespace gnubase::audio
 	// output's clock drives processing; the input follows it through an InputFifo, which compensates their drift. Block
 	// sizes are free: each period of the output is processed in blocks of at most the block size. The device asks for a
 	// reset when one of its endpoints goes away or, for "default", when the default endpoints change.
+	//
+	// "default" opens with its output alone when its input can't be opened (openWithInput).
 	std::unique_ptr<Backend> makeWasapiBackend(bool exclusive);
+
+	// Opens a device that has an input. open opens it with the input, or, without it, with why it is missing
+	// (Device::missingInputReason). An optional input, such as the default device's, may fail: the output opens alone
+	// then, so that playback works while e.g. another application holds the input (#2935). Throws what open throws.
+	std::unique_ptr<Device> openWithInput(
+		bool optional, const std::function<std::unique_ptr<Device>(bool input, const std::string& missing)>& open);
 
 	// Why a device's audio thread gave up on its endpoint and asked for a reset.
 	enum class WasapiGaveUp

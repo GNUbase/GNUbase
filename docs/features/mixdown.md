@@ -19,10 +19,12 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   sharing only immutable sample reads; the live device, transport and graph keep running and other clients can send
   commands throughout. No tracks are locked for export: subsequent project edits never change the job's starting
   snapshot. The private graph renders block by block as `audio.render` does, with cycle, pre-roll, post-roll, punch and
-  click disabled, and its plugins in offline mode. Its effects start without the echoes and reverb that playback left in
-  the live ones, and no external MIDI input reaches it, as with the reference's Deactivate External MIDI Inputs
-  (p. 1486) always on. `job.progress` reports rendering and file conversion, and `job.finished` reports completion,
-  failure or cancellation. Cancellation and failure remove the files made by the job.
+  click disabled, and its plugins in offline mode. Its snapshot has no arranger plan, so exports, the export queue,
+  freeze and render in place render the timeline range also in arranger mode, never the chain (#2948). Its effects start
+  without the echoes and reverb that playback left in the live ones, and no external MIDI input reaches it, as with the
+  reference's Deactivate External MIDI Inputs (p. 1486) always on. `job.progress` reports rendering and file
+  conversion, and `job.finished` reports completion, failure or cancellation. Cancellation and failure remove the files
+  made by the job.
 - **What a private render keeps.** Its snapshot is a copy of the starting one with only the selected channels or
   busses and their upstream audio and MIDI dependencies, so a field added to `RenderSnapshot` later is kept as well.
   Routing indices are remapped within that snapshot; unrelated plugins and sampler reads are left out, and so are the
@@ -49,6 +51,20 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   the file starts at the range's start and lines up with the project timeline. Quick and queue exports do the same for
   each target ([render-in-place.md](render-in-place.md)). `tests/delaycompensation_tests.cpp` checks the alignment with
   the latency reporter plugin.
+- **What sounds into the range** (#2860, p. 1490). `mixdown.export` and queue exports play from before the range and
+  leave out what comes before its start, so the reverb, echoes, releases and held notes of earlier events are in the
+  file as playback has them, through inserts, strips, sends and busses; the file keeps the range's start, length and
+  tail. A muted event leaves no tail. The render starts at the project's start (0), so the file is the same frames of an
+  export from 0 by construction. It doesn't start later, since nothing tells how far back a sound reaches: instruments
+  and samplers don't report their release, a pedal holds notes past their ends, the delay with full feedback never
+  ends, compressors and filters report no tail, and automation changes the tails on the way. Nor is the first event
+  early enough: a generator sounds without one, and an LFO that no note retriggers runs from where the render starts.
+  The cost: a range late in a long project takes about as long to export as the project up to its end, an empty
+  beginning included; `job.progress` counts that part and cancelling works in it. Controllers and automation need no
+  chase of their own then, since they play from there. Arranger mode changes nothing, since exports render the
+  timeline. Quick export starts at the first event or the chain's first step, so what a generator or a free-running LFO
+  did before that isn't in it, and render in place and freeze start at their range's start
+  ([render-in-place.md](render-in-place.md)).
 - **The device's sample rate.** The processing graph runs at the device's rate and audio events play at the
   project's, so both export commands refuse while the device runs at another rate than the project.
 - **Files.** `folder` is created if needed, once the command has checked the device, the recording, the sample rate
@@ -131,9 +147,12 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
 - **Real-time export** (p. 1485). `realTime` renders as slowly as playback would: a block is ready when its last frame
   would have played, so an export takes at least as long as its range, the tail and the latency it skips, and the
   private plugins are in real-time mode instead of offline mode, for plugins that need time to settle. Their out-of-process
-  blocks wait as long as an offline render's do, so a slow block is never written as a silent gap. The audio is that
-  of an offline export. Cancelling ends the wait at once. Quick export stays offline. No external devices are
-  involved in the private render yet, so nothing else changes.
+  blocks wait as long as an offline render's do, so a slow block is never written as a silent gap. With built-in
+  processors the audio is that of an offline export. What is before the range renders in real time from 30 s before it,
+  and as fast as it can before that (`realTimeDue` in `mixdown.cpp`): there plugins are in real-time mode but get their
+  blocks faster than real time, so one that needs time to settle has only those 30 s for it, and its audio can differ
+  from an offline export's and from playback's. Cancelling ends the wait at once. Quick export stays offline. No
+  external devices are involved in the private render yet, so nothing else changes.
 - **Two passes per file.** As it renders, each file is written at 32-bit float, after the sample rate conversion, into a
   part file next to it (`<file>.part`), which measures its peak and where its last audible sample is. Then the part file
   is copied into the file's format, with the gain and the dither, and removed. A failed export removes its part files
@@ -145,9 +164,12 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   of the effects, which ends after the last sample that a 24-bit file doesn't hold as 0 (half a step). It runs
   `mixdown.export`'s private render as a job of its own (command version 2): it returns `{job}` at once, and the job's
   `result` is the file's absolute `path` and `frames`. The live graph, plugins and transport, playing or not, are left
-  as they are. It is refused as `mixdown.export` is, and its job fails if a plugin that plays or still loads live can't
-  be made for the render or fails during it; the error names the plugin and its channel. All 30 seconds are rendered:
-  the processors' `tail()` could end it sooner, but instruments and samplers don't report their release in it.
+  as they are. In arranger mode with a chain that has steps, the active chain is the range (p. 1478): the export plays it
+  once from its first step to its last, and ends there without a tail. The steps' repeats count, their repeat modes
+  don't (p. 1481), so a step that pauses or repeats forever plays its repeats and goes on. It is refused as
+  `mixdown.export` is, and its job fails if a plugin that plays or still loads live can't be made for the render or
+  fails during it; the error names the plugin and its channel. All 30 seconds of a tail are rendered: the processors'
+  `tail()` could end it sooner, but instruments and samplers don't report their release in it.
 
 ## Saved export queue
 
@@ -315,7 +337,6 @@ and export include this file. Unreadable preset entries are reported in `problem
   into the pool, new project).
 - Syncing the channel selection with the mixer.
 - AIFF files with 32- and 64-bit float samples (p. 1497).
-- Rendering from before the range, so that the effects of events before it are heard in it (p. 1490).
 
 Empty output names are refused by both `mixdown.export` and `track.renderInPlace`. The export dialog asks for a name
 before sending an empty Name field. Command tests cover both refusals, and the dialog test keeps the dialog open until a
@@ -329,10 +350,21 @@ job's completed `result` has the same `{files}` shape as the former synchronous 
 `job.finished` to obtain it, and `job.cancel` to stop the job.
 
 `tests/mixdown_tests.cpp` checks formats, render points, naming, conversion and cleanup through the job result, and that
-MIDI played into the live engine with `midi.inject` stays out of an export. `tests/renderinplace_tests.cpp` also checks
-that a second client can edit and remove an exported track while the job is held, without changing its audio, and that
-exports take no track locks. `tests/mixdown_ui_tests.cpp` drives the real export dialog, the render progress and Cancel
-through the automation API.
+MIDI played into the live engine with `midi.inject` stays out of an export, and that a bus fader's gain is there from
+the first frame. `tests/arranger_tests.cpp` compares exports, a queued one, a freeze, a render in place, the project
+preview and a quick export in arranger mode with the audio they should have, sample by sample.
+`tests/renderinplace_tests.cpp` also checks that a second client can edit and remove an exported track while the job is
+held, without changing its audio, and that exports take no track locks. `tests/mixdown_ui_tests.cpp` drives the real
+export dialog, the render progress and Cancel through the automation API.
+
+The tail cases (#2860) in `tests/mixdown_tests.cpp` compare a range, given or from the locators, with playback and with
+the same frames of an export from the project's start, sample by sample: an echo through an insert and a send with strip
+and master sections, a release and a held note, a generator's echo on a channel without events, a sampler's free-running
+LFO, a path with latency, split files of several channels and a real-time export of a range in the first second. They
+also check a muted event, arranger mode, and cancelling a real-time export before its range, in the part that renders as
+fast as it can and in the paced one. The switch-over 30 s before the range is checked in the pacing's arithmetic
+(`realTimeDue`) alone; no test renders those 30 s in real time. `tests/queuerender_tests.cpp`
+checks a queued range, and `tests/renderinplace_tests.cpp` that render in place leaves the tail out.
 
 The naming scheme cases in `tests/mixdown_tests.cpp` compare the preview with the exported files for every attribute,
 the counter's start and padding, characters that file systems refuse, empty parts and busses, and check what a scheme

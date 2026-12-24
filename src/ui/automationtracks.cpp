@@ -71,6 +71,9 @@ namespace gnubase::ui
 			for (const Json& each : project.at("slots"))
 				if (std::find(slots.begin(), slots.end(), each.at("id")) != slots.end())
 					key.push_back(each);
+			for (const Json& each : project.at("busses"))
+				if (each.at("id") == track)
+					key.push_back(each);
 			for (const Json& lane : project.at("automation"))
 				if (lane.at("track") == track)
 					key.push_back({lane.at("id"), lane.at("target")});
@@ -298,6 +301,34 @@ namespace gnubase::ui
 			});
 	}
 
+	void EventDisplay::addBusRows(Json& project)
+	{
+		// As the reference shows its input and output channels in the track list once they write automation (reference
+		// manual p. 238), below the tracks; and as long as they have lanes.
+		std::set<uint64_t> automated;
+		for (Json& lane : project.at("automation"))
+			if (const auto bus = lane.value("bus", uint64_t{0}); bus != 0)
+			{
+				lane["track"] = bus;
+				automated.insert(bus);
+			}
+		for (const Json& bus : project.at("busses"))
+			if (const auto id = bus.at("id").get<uint64_t>();
+				automated.count(id) != 0 || bus.value("writeAutomation", false))
+				project.at("tracks").push_back({{"id", id}, {"type", "bus"}, {"name", bus.at("name")},
+					{"color", nullptr}, {"timeBase", "musical"}, {"parent", 0}, {"channel", 0}, {"enabled", true},
+					{"frozen", nullptr}, {"writeAutomation", bus.value("writeAutomation", false)}});
+	}
+
+	bool EventDisplay::isBus(uint64_t track) const
+	{
+		if (!m_project.is_object())
+			return false;
+		const Json& tracks = m_project.at("tracks");
+		return std::any_of(tracks.begin(), tracks.end(),
+			[track](const Json& each) { return each.at("id") == track && each.at("type") == "bus"; });
+	}
+
 	void EventDisplay::readAutomation(const Json& project)
 	{
 		std::map<uint64_t, bool> linear;
@@ -425,14 +456,29 @@ namespace gnubase::ui
 
 	void EventDisplay::requestChangedTargets()
 	{
+		std::set<uint64_t> rows;
+		for (const Json& track : m_project.at("tracks"))
+			rows.insert(track.at("id").get<uint64_t>());
+		// A bus's row goes with its W or its last lane and comes back (#2761): with none of the automation tracks it
+		// showed left, it comes back closed. Lanes that went with their row stay known, for an undo that brings both.
+		for (auto open = m_openAutomation.begin(); open != m_openAutomation.end();)
+		{
+			const bool forget = rows.count(open->first) == 0 ? open->second.empty()
+															 : !open->second.empty() && openLanes(open->first).empty();
+			open = forget ? m_openAutomation.erase(open) : std::next(open);
+		}
 		// The names, ranges and static values may have changed with the track's channel, its plugins or its lanes,
 		// also in a step that changed only channels, such as a fader drag's (#1881).
 		for (const auto& [track, lanesShown] : m_openAutomation)
+		{
+			if (rows.count(track) == 0) // the engine would refuse it
+				continue;
 			if (std::string key = targetsKey(m_project, track); m_targetsKeys[track] != key)
 			{
 				m_targetsKeys[track] = std::move(key);
 				requestTargets(track);
 			}
+		}
 		requestCombined(); // a fader's move changes it too
 	}
 
@@ -461,7 +507,7 @@ namespace gnubase::ui
 
 	void EventDisplay::requestTargets(uint64_t track, std::function<void()> then)
 	{
-		m_binding.send("automationLane.targets", {{"track", track}},
+		m_binding.send("automationLane.targets", {{isBus(track) ? "bus" : "track", track}},
 			[this, track, then = std::move(then), alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired() || !result.ok())
@@ -1350,8 +1396,8 @@ namespace gnubase::ui
 			// The first points add the lane, which reads, in their undo step (#1918): its transaction, then theirs
 			// with the same merge key, which joins that step once the lane's id is known.
 			const std::string merge = "automation-lane-" + std::to_string(lane.id);
-			const Json add = {
-				{"command", "automationLane.add"}, {"parameters", {{"track", lane.track}, {"target", lane.target}}}};
+			const Json add = {{"command", "automationLane.add"},
+				{"parameters", {{isBus(lane.track) ? "bus" : "track", lane.track}, {"target", lane.target}}}};
 			m_binding.send("history.transaction",
 				{{"description", description}, {"merge", merge}, {"commands", Json::array({add})}},
 				[this, description, merge, commands, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)

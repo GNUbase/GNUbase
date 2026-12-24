@@ -631,7 +631,8 @@ namespace gnubase::engine
 			{"continueOnTransportJump", settings.continueOnTransportJump}, {"revealOnWrite", settings.revealOnWrite},
 			{"lastTouchedParameter", settings.lastTouchedParameter}, {"returnTime", settings.returnTime},
 			{"reductionLevel", settings.reductionLevel}, {"spikeDetectionRange", settings.spikeDetectionRange},
-			{"freezeTrim", settings.freezeTrim}};
+			{"freezeTrim", settings.freezeTrim}, {"suspendRead", settings.suspendRead},
+			{"suspendWrite", settings.suspendWrite}};
 	}
 
 	AutomationSettings automationSettingsFrom(const Json& json, AutomationSettings settings)
@@ -660,6 +661,17 @@ namespace gnubase::engine
 		};
 		setName("lastTouchedParameter", settings.lastTouchedParameter, {"off", "atTop", "nextAutomationTrack"});
 		setName("freezeTrim", settings.freezeTrim, {"manually", "onPassEnd", "onLeavingTrimMode"});
+		for (const auto& [name, groups] :
+			{std::pair{"suspendRead", &settings.suspendRead}, std::pair{"suspendWrite", &settings.suspendWrite}})
+		{
+			const auto found = json.find(name);
+			if (found == json.end() || !found->is_array())
+				continue;
+			groups->clear();
+			for (const char* group : g_automationGroups)
+				if (std::find(found->begin(), found->end(), group) != found->end())
+					groups->insert(group);
+		}
 		return settings;
 	}
 
@@ -4352,11 +4364,13 @@ namespace gnubase::engine
 		project.trackLayout = trackLayoutFromJson(json.value("trackLayout", Json::object())); // before #491: none
 		readSavedConfigurations(project, json);
 		{
-			// Only the project's tracks have heights and only folders fold: a hand-edited file's others are left out
-			// (#991).
+			// Only the project's tracks and busses have heights and only folders fold: a hand-edited file's others are
+			// left out (#991).
 			std::map<ObjectId, double>& heights = project.trackLayout.heights;
 			for (auto height = heights.begin(); height != heights.end();)
-				height = project.trackById.count(height->first) != 0 ? std::next(height) : heights.erase(height);
+				height = project.trackById.count(height->first) != 0 || isBus(project, height->first)
+					? std::next(height)
+					: heights.erase(height);
 			std::vector<ObjectId>& folded = project.trackLayout.folded;
 			folded.erase(std::remove_if(folded.begin(), folded.end(),
 							 [&project](ObjectId id)

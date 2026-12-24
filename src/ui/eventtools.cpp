@@ -889,6 +889,14 @@ namespace gnubase::ui
 		return order;
 	}
 
+	std::vector<uint64_t> EventDisplay::movableTracks() const
+	{
+		std::vector<uint64_t> order = shownTracks();
+		order.erase(
+			std::remove_if(order.begin(), order.end(), [this](uint64_t track) { return isBus(track); }), order.end());
+		return order;
+	}
+
 	std::vector<int64_t> EventDisplay::segmentBoundaries(const std::vector<uint64_t>& tracks) const
 	{
 		std::vector<int64_t> boundaries;
@@ -929,8 +937,9 @@ namespace gnubase::ui
 		RangeSelection range{to, to + (from.end - from.start), from.tracks};
 		if (m_laneTracks.empty())
 			return range;
-		// Down or up by as many tracks as the mouse, as far as there are tracks for all of its own (p. 291).
-		const std::vector<uint64_t> order = shownTracks();
+		// Down or up by as many tracks as the mouse, as far as there are tracks for all of its own (p. 291); with a
+		// bus's row it only moves across (#2761).
+		const std::vector<uint64_t> order = movableTracks();
 		const auto index = [&order](uint64_t track)
 		{ return static_cast<std::ptrdiff_t>(std::find(order.begin(), order.end(), track) - order.begin()); };
 		const auto trackAt = [this](double dpY)
@@ -943,7 +952,7 @@ namespace gnubase::ui
 			top = std::min(top, index(track));
 			bottom = std::max(bottom, index(track));
 		}
-		if (bottom >= size) // a track the lanes don't show
+		if (bottom >= size) // a track the lanes don't show, or a bus
 			return range;
 		const std::ptrdiff_t by = std::clamp(index(trackAt(y)) - index(trackAt(m_pressY)), -top, size - 1 - bottom);
 		for (uint64_t& track : range.tracks)

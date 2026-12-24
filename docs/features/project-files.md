@@ -127,10 +127,11 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   project's file, which Save As renames.
 - **Project previews** (reference manual pp. 122, 132-133). `project.createPreview` renders a 5-second stereo mixdown of
   the main mix from a middle section of the project (from the start for a project shorter than that) offline through the
-  audio engine, skipping the main mix's path latency (plugin slots, strip look-ahead and the longest path into it) as a
-  mixdown export does, so its first frame is the preview start's sample, and keeps it for the next save; it needs the
-  device at the project's sample rate, a stereo output bus as the main mix and audio to play, and it is refused while
-  recording or counting in, as a mixdown is. It is not an undo step but counts as a change, as the project file changes.
+  audio engine, on the timeline also in arranger mode, skipping the main mix's path latency (plugin slots, strip
+  look-ahead and the longest path into it) as a mixdown export does, so its first frame is the preview start's sample,
+  and keeps it for the next save; it needs the device at the project's sample rate, a stereo output bus as the main mix
+  and audio to play, and it is refused while recording or counting in, as a mixdown is. It is not an undo step but counts
+  as a change, as the project file changes.
   `project.removePreview` takes it away, and `project.save` and `project.saveNewVersion` write what is there: a GNUbase
   entry `gnubase-preview` in the container (a fixed header with the sample rate, the channels and the frames, then
   interleaved 32-bit float samples), which other DAWproject applications ignore. `project.load` and `project.revert`
@@ -378,6 +379,12 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   objects of the project drops its answer when a `project.reset` came while it was open (`AppUi::chooseProjectFile`:
   track picture, Export Selected Tracks, pattern presets, Save Drum Map, Export Articulation Map, the sampler's Import
   Audio File and the drum machine's Load Sample, #1648); Import Tracks reads the selected track when the file is chosen.
+- **Nothing stays selected** when a new or loaded project replaces it (`project.reset`, #2960): ids start at 1 in every
+  project, so Delete would act on whatever has the selected ids in the new one. Every view with a selection drops its
+  own, as the track list does: events, parts, the selection range and curve and automation points, markers in the
+  project and markers windows, arranger, tempo and time signature events, also in the tempo track editor, the mixers'
+  channels with the anchor of a Shift-click, the pool's clips and folders, and the chord pads. A mixer's locked channels
+  are the new project's.
 
 ## Not yet
 
@@ -464,6 +471,9 @@ opens, new projects and projects forgotten elsewhere (`tests/mainmenu_tests.cpp`
 `ui_file_dialog` and `ui_close`, `tests/lua/ui/dialog.lua` the unsaved changes question through `gnubase.ui.close`, and
 `tests/widgets_tests.cpp` `ui::closeDialog`. `tests/clock_tests.cpp` checks the clock's ticks and `advance` on their
 own.
+
+`tests/projectreset_ui_tests.cpp` opens projects whose objects have the same ids and checks that nothing stays selected
+and that Delete changes nothing.
 
 `tests/projectfiles_tests.cpp` covers startup with `project.openLastProjectOnStartup`: the start screen by default,
 the most recent project opening without it when the setting is on, and the start screen again when its file is gone or
