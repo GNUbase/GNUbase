@@ -1,6 +1,6 @@
 # Plugin slots
 
-Each channel with audio has up to 16 plugin slots (#282). The `plugin.*` commands change them in the document; the
+Each channel with audio and each top-level output bus has up to 16 plugin slots (#282, #2911). The `plugin.*` commands change them in the document; the
 audio engine makes and runs their plugins from the render snapshot.
 
 ## Plugins in the engine
@@ -37,6 +37,40 @@ The processing graph puts a channel's source node and pre-fader slot nodes befor
 slot nodes after it (`graph.get`); a split output (#638) on a post-fader slot routes its sides to their destinations and
 leaves its own channel's output silent. Mixer snapshots, channel settings copies and mixer channel files keep
 `preFaderSlots` with the inserts.
+
+## Output busses: master effects (#2911)
+
+A top-level output bus has `slots` and `preFaderSlots` as a channel has them (reference manual pp. 544-545); input busses
+and child busses have none. `Slot::channel` is the bus's id then, and `insertChain` finds the slots of either. The
+commands take the bus's id as `channel`: `plugin.insert`, `plugin.move` and `plugin.copy` (also between a channel and a
+bus), `plugin.list`, the FX chain presets, and `parameter.list`, `parameter.get` and `parameter.set`, which have only
+the plugins' parameters of a bus. `bus.set` `preFaderSlots` moves the divider. A change of a bus's slots announces
+`bus.changed` where a channel's announces `channel.changed`.
+
+The order is a channel's: the pre section, the slots before the fader, the equalizer and dynamics, the fader, the slots
+after it. In the graph a bus with slots gets a `busSource` node, which everything that plays into the bus reaches, the
+metronome's click too, then its slot nodes, with a `busFader` node before the first post-fader one. The bus's own node
+comes last and is what the device, recordings of the bus and exports take; without post-fader slots it runs the fader
+itself. The plugins' latency counts in the bus's path, so every output that plays on the device is as late. The bus's
+meter shows its output, after the post-fader slots, with `meter.position` `postPanner`.
+
+The slots go with their bus (`bus.remove`, `bus.applyPreset`; presets keep no inserts) and come back with undo. Reset
+Mixer Channels empties them, and mixer snapshots keep and recall them. A complete signal path rendered in place has them
+only with + Master FX. In `project.xml` they are devices of the bus's master channel.
+
+A plugin on a bus can take side-chain sources (`plugin.set` `sideChain`), but nothing is routed to its side-chain input
+as an output or send, its output can't be split, and its parameters have no automation lanes (#2761).
+
+## Moving and copying (#2914)
+
+`plugin.move` takes a slot to an index of its own or another channel; the slots from there on move down (reference manual
+pp. 546-547). A move to another channel drops the plugin's automation and side-chain connections, and a split output
+that would close a loop from there or be on a bus.
+
+`plugin.copy` puts a copy there, as a background job: a hosted plugin's settings are what the running plugin saves, as
+its own editor may have changed them, so the job asks it for its state and `plugin.finishCopy` adds the slot in one undo
+step. A plugin that isn't running, or saves no state, is copied from the project with the parameter values it reported.
+The copy keeps bypass, active and the A/B settings, and has no split, side-chain connections or automation.
 
 ## Instrument slots (#73)
 
@@ -390,8 +424,9 @@ which `channel.changed` carries.
 and the channel settings window: a channel's slots, one row each. Each view has menus of its own in its document, named
 after its prefix: `#inspector-effect-menu` and `#inspector-insert-menu` in the inspector, `#mixer-effect-menu` and
 `#mixer-insert-menu` in the mixer and the channel settings window. The mixer hides the Inserts section unless Set up
-Window Layout shows it (reference manual p. 477); the channel settings window shows it by default, and busses, MIDI
-channels and VCA faders have no section.
+Window Layout shows it (reference manual p. 477); the channel settings window shows it by default. The mixer's strips of
+top-level output busses have the rack too (#2913), without the split row and the quick control menu items, which need a
+track. Input busses, child busses, MIDI channels and VCA faders have no rack.
 
 A click on an empty slot's name opens the effect selector, which lists the effects the plugin manager offers — the
 built-in effects of `processor.list` and the third-party effects of `plugins.get` whose kind is effect, that are not
@@ -427,7 +462,21 @@ pre-fader slot's context menu has Set as Last Pre-Fader Slot (`.insert-menu-last
 both are one undo step. The effect selector still inserts at the end of the packed slot list, below the divider unless
 the divider is after every slot.
 
+Dragging a loaded slot's name onto another slot moves the effect there (`plugin.move`, #2914), and with Alt (Option)
+held at the release copies it (`plugin.copy`): within the channel or onto another strip of the same window, an output
+bus's too. A line (`.insert-divider.drop`) shows the gap it will land in; below the last effect that is the next free
+slot. Where nothing would change or can take it (its own slot, a channel with 16 slots, a strip without a rack) there is
+no line, and the drop does nothing.
+
 ## Checks
+
+- `tests/businserts_tests.cpp`: inserts on the main output bus before and after its fader and around the strip's
+  sections; their latency with tracks, the metronome and another output, sample for sample and with 1 and 8 threads; an
+  export against playback; the commands, events, undo and refusals on a bus; removing and replacing a bus; FX chain
+  presets and mixer snapshots; saving, also from `project.xml` alone; render in place with and without Master FX; a
+  side-chain source; `plugin.copy`; a split that a move turns off; and that a new order is what plays.
+- `tests/inserts_ui_tests.cpp` and `tests/inspector_tests.cpp`: the rack on an output bus's strip, and dragging inserts:
+  the drop line, reordering, moving to another channel and a bus, copying with Alt, refused drops, undo.
 
 - `tests/dawproject_tests.cpp`: a built-in device and plugins of every DAWproject format become slots from `project.xml`
   alone, with their states as `State` files that come back byte for byte after a save and load, also from a file without
@@ -670,7 +719,7 @@ project container. FX chain presets are JSON files in `FX Chain Presets` in the 
 `preFaderSlots` and `slots` as the project's GNUbase entry stores a slot without its id, split, side-chain connections
 or A/B banks, each with its live plugin state in base64.
 
-The pre-/post-fader divider of a channel's inserts is in GNUbase's entry only, as `preFaderSlots` on its channel;
+The pre-/post-fader divider of a channel's or bus's inserts is in GNUbase's entry only, as `preFaderSlots`;
 DAWproject's `project.xml` has no property for it, so a file read from `project.xml` alone has every slot before the
 fader. A hosted plugin instrument is a device of its channel with `deviceRole="instrument"` and the same state file
 under `plugins/`, named after the channel's id, which is its slot id.

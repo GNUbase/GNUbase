@@ -185,7 +185,8 @@ no editor is displayed in the lower zone.
                                    button.inspector-version-add, -duplicate and -remove
     [section=inserts]              audio tracks: .insert[slot=0..15] (.pre-fader, .post-fader, .empty, .bypassed,
                                    .inactive, .open with its control panel, .split with its split output on),
-                                   .insert-divider[gap=0..16] (.at at the divider's place), with
+                                   .insert-divider[gap=0..16] (.at at the divider's place, .drop where a dragged
+                                   insert lands), with
                                    button[control=inserts-0-bypass], button.insert-name,
                                    button[control=inserts-0-active], button.insert-edit,
                                    .insert-split with button[control=inserts-0-split] and
@@ -356,6 +357,8 @@ no editor is displayed in the lower zone.
   slots at `preFaderSlots` with a line (.insert-divider.at at the gap it is at). Dragging the divider, or a loaded
   pre-fader slot's context menu Set as Last Pre-Fader Slot (.insert-menu-last-pre, disabled on a post-fader slot), sends
   `channel.set` `preFaderSlots`, one undo step; rows above the divider are `.pre-fader`, those below it `.post-fader`.
+- **Moving and copying inserts** (pp. 546-547, [plugin-slots.md](plugin-slots.md)): a loaded slot's name is dragged to
+  another slot, with Alt to copy the effect.
 - **Notepad** (p. 168): the channel's notes. What is typed goes to the engine when the field loses the focus, also
   with Escape (`channel.set` `notes`, one undo step). When another track shows while the notepad or the name is being
   edited, the edit is taken first, for the track it started on. When another client replaces the project

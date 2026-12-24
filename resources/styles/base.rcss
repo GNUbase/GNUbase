@@ -3206,6 +3206,12 @@ splitter.column .splitter-grip-horizontal
 	overflow: hidden;
 	white-space: nowrap;
 	text-align: left;
+	drag: drag; /* a loaded slot's effect, to another slot */
+}
+
+.insert.empty .insert-name
+{
+	drag: none;
 }
 
 .insert .insert-bypass, .insert .insert-active, .insert .insert-edit
@@ -3312,6 +3318,19 @@ splitter.column .splitter-grip-horizontal
 {
 	display: block;
 	height: 2dp;
+}
+
+/* Where a dragged effect lands: a line that moves no row, so that the slot under the mouse stays the same. */
+.insert-divider.drop
+{
+	height: 2dp;
+	padding: 1dp 0;
+	margin: -2dp 0;
+}
+
+.insert-divider.at.drop
+{
+	margin: 0;
 }
 
 /* The event received indicator (the sampler's panel, the instruments' rack slots and panels): code sets .lit, the
