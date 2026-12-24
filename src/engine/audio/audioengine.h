@@ -270,7 +270,7 @@ namespace gnubase::engine
 		// Command thread: where the peaks of recordings in progress go (Recorder::setPeakCache).
 		void setPeakCache(peaks::PeakCache* peaks) { m_recorder.setPeakCache(peaks); }
 		// Command thread: the recording in progress, for recording.get.
-		Json recordingState() const { return m_recorder.state(); }
+		Json recordingState() const;
 
 		// Command thread: the controller data that record-enabled tracks that write automation received from their
 		// MIDI input since the last call, oldest first (reference manual pp. 1183-1185). The audio thread queues it

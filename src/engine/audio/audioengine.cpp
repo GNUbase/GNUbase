@@ -5342,6 +5342,30 @@ namespace gnubase::engine
 			restartCountIn();
 	}
 
+	Json AudioEngine::recordingState() const
+	{
+		Json state = m_recorder.state();
+		if (!m_transport.recordingNow())
+			return state;
+		// The recorder hears of a MIDI take only when input comes: it goes on to where the transport plays now, and
+		// so do the notes still held in it.
+		const time::Samples now = m_transport.position();
+		const auto extend = [now](Json& item)
+		{
+			item["length"] =
+				std::max(item.at("length").get<time::Samples>(), now - item.at("position").get<time::Samples>());
+		};
+		for (Json& track : state.at("tracks"))
+			if (track.value("recording", false) && !track.at("takes").empty())
+			{
+				extend(track.at("takes").back());
+				for (Json& note : track.at("notes"))
+					if (note.value("held", false))
+						extend(note);
+			}
+		return state;
+	}
+
 	Json AudioEngine::transportStatus() const
 	{
 		const TransportSettings& settings = m_transport.settings();

@@ -369,8 +369,13 @@ namespace gnubase::engine
 				"files so far with the temporary media id media.peaks answers under while the file grows (media), "
 				"path, "
 				"channels, sampleRate and takes (position in project samples, offset and length in the file's frames, "
-				"continues when a take goes on in the next file). The engine announces recording.changed as the takes "
-				"grow and on new takes; recording.added or recording.failed ends them.",
+				"continues when a take goes on in the next file). Each MIDI and instrument track that records lists "
+				"its takes (position and length in project samples) and what they hold so far, as recording.add takes "
+				"it: notes, those still held with held true and the length they have now, and controllers; recording "
+				"is whether its last take goes on. The engine announces recording.changed as the takes grow, as MIDI "
+				"comes in and on new takes; there a MIDI take that goes on, and its held notes, end at the last input: "
+				"they go on to where the transport plays. recording.added or recording.failed ends them, or "
+				"recording.changed without tracks if a MIDI recording recorded nothing.",
 				CommandInfo{}.parameters,
 				Json::parse(R"({"type": "object", "properties": {"tracks": {"type": "array", "items": {
 					"type": "object", "properties": {
@@ -384,8 +389,15 @@ namespace gnubase::engine
 										"position": {"type": "integer"}, "offset": {"type": "integer"},
 										"length": {"type": "integer"}, "continues": {"type": "boolean"}},
 									"required": ["position", "offset", "length"]}}},
-							"required": ["media", "path", "channels", "sampleRate", "takes"]}}},
-					"required": ["track", "files"]}}},
+							"required": ["media", "path", "channels", "sampleRate", "takes"]}},
+						"recording": {"type": "boolean"},
+						"takes": {"type": "array", "items": {
+							"type": "object", "properties": {
+								"position": {"type": "integer"}, "length": {"type": "integer"}},
+							"required": ["position", "length"]}},
+						"notes": {"type": "array", "items": {"type": "object"}},
+						"controllers": {"type": "array", "items": {"type": "object"}}},
+					"required": ["track"]}}},
 					"required": ["tracks"]})"),
 				true},
 			[this](CommandContext&) { return m_audio->recordingState(); });

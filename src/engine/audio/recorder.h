@@ -119,6 +119,8 @@ namespace gnubase::engine
 		time::Samples last() const { return m_last; }
 		const Json& notes() const { return m_notes; }
 		const Json& controllers() const { return m_controllers; }
+		// The notes that sound, as notes() would have them if they ended at position, each with held true.
+		Json held(time::Samples position) const;
 
 	private:
 		struct Sounding
@@ -129,6 +131,8 @@ namespace gnubase::engine
 			uint16_t attributeData = 0;
 			Json expressions; // its expression points so far, positions in project samples
 		};
+
+		Json noteJson(size_t index, time::Samples end, uint16_t releaseVelocity) const;
 
 		std::array<Sounding, size_t{16} * 128> m_sounding{};
 		Json m_notes = Json::array();
@@ -392,9 +396,13 @@ namespace gnubase::engine
 		// Adds the catch range's input before the chunk to its take.
 		void catchInput(const Chunk& chunk);
 		void endMidi();
-		Json recordingJson() const;                 // holding m_mutex
-		void announceRecording(bool force = false); // holding m_mutex
-		void clearRecordingState();
+		// Holding m_mutex: the recording in progress, for state() and recording.changed.
+		Json recordingJson() const;
+		void storeRecordingState(Json state);
+		void announceRecording(bool force = false); // as the audio files grow
+		// Holding m_mutex: MIDI came in or a MIDI take changed since the last announcement, and that one was long
+		// enough ago, or force: also when nothing records any longer.
+		void announceMidi(bool force = false);
 		// Whether a take that starts at start after one that ended at end is a cycle lap, by the latest setup.
 		bool startsLap(time::Samples end, time::Samples start) const;
 		// The latency a track's MIDI input moves later, by the latest setup: latency while its switch is on, else 0.
@@ -496,6 +504,8 @@ namespace gnubase::engine
 		bool m_midiCycled = false;     // a take began a cycle lap
 		bool m_midiPunchedOut = false; // the last take ended at such a punch out
 		std::map<ObjectId, MidiTakeBuilder> m_midiBuilders;
+		bool m_midiChanged = false; // since recording.changed last told
+		std::chrono::steady_clock::time_point m_midiReported;
 		// MIDI recordings that ended while an audio recording still runs (its input comes later by the record
 		// offset): recording.add gets them with it, as one undo step.
 		Json m_pendingMidi = Json::array();

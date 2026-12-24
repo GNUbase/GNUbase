@@ -35,6 +35,8 @@ namespace gnubase::engine
 		constexpr size_t g_historyPiece = 4096;
 		// recording.changed goes out as the takes grow at most every this many frames, and when a take changes.
 		constexpr time::Samples g_recordingUpdateFrames = 2048;
+		// ... and as MIDI comes in at most this often, and less often the more events there are (announceMidi).
+		constexpr std::chrono::milliseconds g_midiUpdate{40};
 		// The chunks hold this many frames in all, at least g_minChunks of them: over a second at 48 kHz.
 		constexpr uint32_t g_queuedFrames = 65536;
 		constexpr uint32_t g_minChunks = 32;
@@ -196,19 +198,8 @@ namespace gnubase::engine
 		{
 			Sounding& sounding = m_sounding[(size_t{channel} * 128) + (event.key % 128U)];
 			if (sounding.position >= 0)
-			{
-				m_notes.push_back({{"position", sounding.position},
-					{"length", std::max<time::Samples>(position - sounding.position, 1)}, {"pitch", event.key % 128U},
-					{"velocity", sounding.velocity / g_maxVelocity},
-					{"releaseVelocity",
-						(event.type == EventType::NoteOff ? event.velocity : g_defaultReleaseVelocity) / g_maxVelocity},
-					{"channel", channel}, {"take", m_take}});
-				if (sounding.attributeType != 0)
-					m_notes.back()["midi2Attribute"] = {
-						{"type", sounding.attributeType}, {"data", sounding.attributeData}};
-				if (!sounding.expressions.empty())
-					m_notes.back()["expressions"] = std::move(sounding.expressions);
-			}
+				m_notes.push_back(noteJson((size_t{channel} * 128) + (event.key % 128U), position,
+					event.type == EventType::NoteOff ? event.velocity : g_defaultReleaseVelocity));
 			sounding.position = event.type == EventType::NoteOn ? position : -1;
 			sounding.velocity = event.velocity;
 			sounding.attributeType = event.type == EventType::NoteOn ? event.attributeType : 0;
@@ -255,6 +246,32 @@ namespace gnubase::engine
 		json["position"] = position;
 		json["take"] = m_take;
 		m_controllers.push_back(std::move(json));
+	}
+
+	Json MidiTakeBuilder::noteJson(size_t index, time::Samples end, uint16_t releaseVelocity) const
+	{
+		const Sounding& sounding = m_sounding[index];
+		Json note = {{"position", sounding.position},
+			{"length", std::max<time::Samples>(end - sounding.position, 1)}, {"pitch", index % 128},
+			{"velocity", sounding.velocity / g_maxVelocity}, {"releaseVelocity", releaseVelocity / g_maxVelocity},
+			{"channel", index / 128}, {"take", m_take}};
+		if (sounding.attributeType != 0)
+			note["midi2Attribute"] = {{"type", sounding.attributeType}, {"data", sounding.attributeData}};
+		if (!sounding.expressions.empty())
+			note["expressions"] = sounding.expressions;
+		return note;
+	}
+
+	Json MidiTakeBuilder::held(time::Samples position) const
+	{
+		Json notes = Json::array();
+		for (size_t index = 0; index < m_sounding.size(); ++index)
+			if (m_sounding[index].position >= 0)
+			{
+				notes.push_back(noteJson(index, position, g_defaultReleaseVelocity));
+				notes.back()["held"] = true;
+			}
+		return notes;
 	}
 
 	void MidiTakeBuilder::endNotes(time::Samples position)
@@ -680,7 +697,9 @@ namespace gnubase::engine
 		while (!m_stopping)
 		{
 			// ponytail: polls, since the audio thread can't wake it; a semaphore if 2 ms ever matters.
-			if (drain(true))
+			const bool handled = drain(true);
+			announceMidi();
+			if (handled)
 				continue;
 			applySetups(m_latestSetup.load(std::memory_order_acquire)); // for the chunks to come
 			if (!m_filled)
@@ -1009,7 +1028,6 @@ namespace gnubase::engine
 			tracks.push_back({{"track", file.track.track}, {"path", file.path}, {"takes", std::move(takes)}});
 		}
 		m_files.clear();
-		clearRecordingState();
 		Json data = {{"project", m_current.project},
 			{"mode", g_audioRecordModes.at(static_cast<size_t>(m_current.mode))}, {"cycle", m_cycled}};
 		if (!m_pendingMidi.empty())
@@ -1024,6 +1042,8 @@ namespace gnubase::engine
 			data["snapToBars"] = m_pendingMidiSetup.snapToBars;
 		}
 		data["tracks"] = std::move(tracks);
+		m_reported = -1;
+		storeRecordingState(recordingJson()); // MIDI tracks may record on
 		if (!data.at("tracks").empty() && m_notify)
 			m_notify("recording.finished", data);
 	}
@@ -1051,6 +1071,7 @@ namespace gnubase::engine
 				for (auto& [channel, builder] : m_midiBuilders)
 					builder.endNotes(take.position + take.length + latencyShift(channel, take.latency));
 				m_midiPunchedOut = true;
+				m_midiChanged = true;
 			}
 			for (size_t i = 0; i < chunk.eventCount; ++i)
 				keepRetrospective(chunk.events[i], chunk);
@@ -1115,6 +1136,7 @@ namespace gnubase::engine
 				builder->second.add(
 					chunk.position + input.offset + latencyShift(input.channel, chunk.midiLatency), input.event);
 		}
+		m_midiChanged = true;
 	}
 
 	void Recorder::beginMidi(const Chunk& chunk)
@@ -1181,7 +1203,10 @@ namespace gnubase::engine
 		}
 		m_midiBuilders.clear();
 		if (tracks.empty())
+		{
+			announceMidi(true); // no recording.added follows
 			return;
+		}
 		if (m_recording)
 		{
 			// The audio recording ends later, by the record offset: one recording.add for both.
@@ -1189,8 +1214,10 @@ namespace gnubase::engine
 				m_pendingMidi.push_back(std::move(track));
 			m_pendingMidiSetup = m_midiCurrent;
 			m_pendingMidiCycled = m_pendingMidiCycled || m_midiCycled;
+			announceMidi(true);
 			return;
 		}
+		storeRecordingState(recordingJson());
 		if (m_notify)
 			m_notify("recording.finished",
 				{{"project", m_midiCurrent.project},
@@ -1338,6 +1365,34 @@ namespace gnubase::engine
 	Json Recorder::recordingJson() const
 	{
 		Json tracks = Json::array();
+		// The MIDI tracks: those that record, or that ended while the audio recording they go with runs on.
+		if (m_midiRecording)
+			for (const MidiRecordTrack& track : m_midiCurrent.midiTracks)
+			{
+				const auto builder = m_midiBuilders.find(track.channel);
+				if (track.chordsOnly || builder == m_midiBuilders.end())
+					continue; // it makes no part
+				Json takes = Json::array();
+				time::Samples end = 0;
+				for (const Take& take : m_midiTakes)
+				{
+					const time::Samples position = take.position + latencyShift(track.channel, take.latency);
+					end = position + take.length;
+					takes.push_back({{"position", position}, {"length", take.length}});
+				}
+				Json notes = builder->second.notes();
+				for (Json& note : builder->second.held(end))
+					notes.push_back(std::move(note));
+				tracks.push_back({{"track", track.track}, {"recording", !m_midiPunchedOut}, {"takes", std::move(takes)},
+					{"notes", std::move(notes)}, {"controllers", builder->second.controllers()}});
+			}
+		else
+			for (const Json& track : m_pendingMidi)
+				if (!track.value("chordsOnly", false))
+				{
+					tracks.push_back(track);
+					tracks.back()["recording"] = false;
+				}
 		for (const RecordTrack& track : m_current.tracks)
 		{
 			Json files = Json::array();
@@ -1377,20 +1432,38 @@ namespace gnubase::engine
 		if (!force && m_reported >= 0 && m_written - m_reported < g_recordingUpdateFrames)
 			return;
 		m_reported = m_written;
-		Json state = recordingJson();
-		{
-			const std::scoped_lock lock(m_stateMutex);
-			m_recordingState = state;
-		}
+		const Json state = recordingJson();
+		storeRecordingState(state);
 		if (m_notify && !state.at("tracks").empty())
 			m_notify("recording.changed", state);
 	}
 
-	void Recorder::clearRecordingState()
+	void Recorder::announceMidi(bool force)
 	{
+		// ponytail: tells every event so far each time, so it slows down as a take gets long; deltas if that matters.
+		const auto now = std::chrono::steady_clock::now();
+		if (!force)
+		{
+			if (!m_midiChanged || !m_midiRecording)
+				return;
+			size_t events = 0;
+			for (const auto& [channel, builder] : m_midiBuilders)
+				events += builder.notes().size() + builder.controllers().size();
+			if (now - m_midiReported < g_midiUpdate + std::chrono::microseconds(20 * events))
+				return;
+		}
+		m_midiReported = now;
+		const Json state = recordingJson();
+		storeRecordingState(state);
+		if (m_notify)
+			m_notify("recording.changed", state);
+	}
+
+	void Recorder::storeRecordingState(Json state)
+	{
+		m_midiChanged = false;
 		const std::scoped_lock lock(m_stateMutex);
-		m_recordingState = Json{{"tracks", Json::array()}};
-		m_reported = -1;
+		m_recordingState = std::move(state);
 	}
 
 	void Recorder::fail(const std::string& reason)

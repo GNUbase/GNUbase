@@ -530,6 +530,55 @@ TEST_CASE("the event display shows a growing take and its waveform while recordi
 	REQUIRE(fixture.waitUntil([&] { return same(waveforms(fixture.document)[0]->channels(), columnsOf(peaks)); }));
 }
 
+TEST_CASE("the event display shows a growing MIDI part with its notes while recording (#2884)", "[unit]")
+{
+	Fixture fixture;
+	fixture.call("audio.setDevice", {{"blockSize", 64}});
+	fixture.call("settings.set", {{"key", "midi.snapPartsToBars"}, {"value", false}});
+	const Json added = fixture.call("track.add", {{"type", "instrument"}});
+	const Json channel = added.at("channel").at("id");
+	fixture.call("channel.set", {{"channel", channel}, {"recordEnable", true}});
+	auto* contents = dynamic_cast<ui::PartContents*>(&fixture.element(".event-area part-contents"));
+	REQUIRE(contents != nullptr);
+	const auto shows = [&](size_t notes, double part, double lastNote)
+	{
+		if (contents->lanes().size() != 1 || contents->lanes()[0].parts.size() != 1 || fixture.lanes().size() != 1 ||
+			fixture.lanes()[0].events.size() != 1)
+			return false;
+		const ui::PartContents::Part& shown = contents->lanes()[0].parts[0];
+		return shown.notes.size() == notes && shown.start == Approx(0.0) && shown.length == Approx(part) &&
+			fixture.lanes()[0].events[0].length == Approx(part) && shown.notes.back().length == Approx(lastNote);
+	};
+	const auto inject = [&](int position, std::vector<int> bytes)
+	{
+		fixture.call("midi.inject",
+			{{"channel", channel}, {"messages", {{{"position", position}, {"bytes", std::move(bytes)}}}}});
+	};
+	fixture.call("transport.record");
+	inject(4800, {0x90, 60, 100});
+	inject(9600, {0x80, 60, 0});
+	inject(14400, {0x90, 64, 100});
+	fixture.call("audio.render", {{"frames", 24000}});
+	// The part reaches to the project cursor, and so does the note that is held.
+	REQUIRE(fixture.waitUntil([&] { return shows(2, 0.5, 0.2); }));
+	CHECK(contents->lanes()[0].parts[0].notes[0].pitch == 60);
+	CHECK(contents->lanes()[0].parts[0].notes[0].start == Approx(0.1));
+	CHECK(contents->lanes()[0].parts[0].notes[0].length == Approx(0.1));
+	CHECK(fixture.call("project.get").at("midiParts").empty());
+	fixture.call("audio.render", {{"frames", 24000}});
+	REQUIRE(fixture.waitUntil([&] { return shows(2, 1.0, 0.7); }));
+	inject(4800, {0x80, 64, 0});
+	fixture.call("audio.render", {{"frames", 24000}});
+	REQUIRE(fixture.waitUntil([&] { return shows(2, 1.5, 0.8); }));
+
+	// After the stop only the project's part shows.
+	fixture.call("transport.stop");
+	fixture.call("audio.render", {{"frames", 640}});
+	REQUIRE(fixture.waitUntil([&] { return !fixture.call("project.get").at("midiParts").empty(); }));
+	const auto part = fixture.call("project.get").at("midiParts").at(0).at("id").get<uint64_t>();
+	REQUIRE(fixture.waitUntil([&] { return shows(2, 1.5, 0.8) && contents->lanes()[0].parts[0].id == part; }));
+}
+
 TEST_CASE("audio events' waveforms are in their events' colors, or else their tracks'", "[unit]")
 {
 	// #1312: the event display gives each waveform the color its event shows in.

@@ -18,10 +18,12 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
 #include <string>
+#include <thread>
 #include <utility>
 #include <variant>
 #include <vector>
@@ -180,6 +182,110 @@ TEST_CASE("MIDI injected through MCP is recorded with exact timing and plays bac
 	CHECK(notesPlayed(client) ==
 		std::vector<std::vector<int64_t>>{
 			{0x90, 60, start + 1000}, {0x90, 64, start + 2500}, {0x80, 60, start + 3000}, {0x80, 64, start + 5000}});
+}
+
+TEST_CASE("recording.get and recording.changed show what MIDI tracks record so far (#2884)", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	// The disk thread takes the input after the audio thread: waits for the state that has it.
+	const auto recorded = [&](const std::function<bool(const Json& track)>& done)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		Json track;
+		do
+		{
+			const Json tracks = run(client, "recording.get").at("tracks");
+			track = tracks.empty() ? Json() : tracks.at(0);
+			if (!track.is_null() && done(track))
+				return track;
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		} while (std::chrono::steady_clock::now() < deadline);
+		INFO("recording.get shows " << track.dump());
+		FAIL("recording.get never showed what was played");
+		return track;
+	};
+
+	SECTION("notes, held ones too, and controllers")
+	{
+		run(client, "transport.record");
+		setup.inject({message(1000, {0x90, 60, 100}), message(2500, {0x80, 60, 0}), message(3000, {0x90, 64, 90}),
+			message(4000, {0xB0, 1, 64})});
+		run(client, "audio.render", {{"frames", 6400}});
+		const Json track = recorded([](const Json& each) { return each.at("controllers").size() == 1; });
+		CHECK(track.at("track") == setup.track);
+		CHECK(track.at("recording") == true);
+		CHECK(track.at("takes") == Json::array({{{"position", 0}, {"length", 6400}}}));
+		REQUIRE(track.at("notes").size() == 2);
+		CHECK(track.at("notes").at(0).at("position") == 1000);
+		CHECK(track.at("notes").at(0).at("length") == 1500);
+		CHECK(!track.at("notes").at(0).contains("held"));
+		CHECK(track.at("notes").at(1).at("position") == 3000);
+		CHECK(track.at("notes").at(1).at("held") == true);
+		CHECK(track.at("notes").at(1).at("length") == 3400);
+		CHECK(setup.parts().empty()); // nothing in the project yet
+		const Json changed = waitFor(client, "recording.changed");
+		REQUIRE(changed.is_object());
+		CHECK(changed.at("tracks").at(0).at("track") == setup.track);
+
+		// The held note and the take grow with playback until the key is released.
+		run(client, "audio.render", {{"frames", 3200}});
+		const Json grown = run(client, "recording.get").at("tracks").at(0);
+		CHECK(grown.at("takes").at(0).at("length") == 9600);
+		CHECK(grown.at("notes").at(1).at("length") == 6600);
+		setup.inject({message(400, {0x80, 64, 0})});
+		run(client, "audio.render", {{"frames", 3200}});
+		const Json released = recorded([](const Json& each) { return !each.at("notes").at(1).contains("held"); });
+		CHECK(released.at("notes").at(1).at("length") == 7000);
+
+		REQUIRE(setup.stop().is_object());
+		CHECK(run(client, "recording.get").at("tracks").empty());
+		REQUIRE(setup.parts().size() == 1);
+		CHECK(setup.parts()[0].at("notes").size() == 2);
+	}
+	SECTION("cycle laps")
+	{
+		run(client, "transport.set", {{"left", 0}, {"right", 4800}, {"cycle", true}});
+		run(client, "transport.record");
+		setup.inject({message(1000, {0x90, 60, 100}), message(6400, {0x90, 62, 100})});
+		run(client, "audio.render", {{"frames", 8000}});
+		const Json track = recorded([](const Json& each) { return each.at("notes").size() == 2; });
+		CHECK(track.at("takes") ==
+			Json::array({{{"position", 0}, {"length", 4800}}, {{"position", 0}, {"length", 3200}}}));
+		CHECK(track.at("notes").at(0).at("take") == 0);
+		CHECK(track.at("notes").at(0).at("length") == 3800); // up to the lap's end
+		CHECK(track.at("notes").at(1).at("take") == 1);
+		CHECK(track.at("notes").at(1).at("position") == 1600);
+		CHECK(track.at("notes").at(1).at("held") == true);
+		REQUIRE(setup.stop().is_object());
+	}
+	SECTION("punch in")
+	{
+		run(client, "transport.set", {{"left", 2400}, {"punchIn", true}});
+		run(client, "transport.play");
+		setup.inject({message(1000, {0x90, 60, 100}), message(1500, {0x80, 60, 0}), message(3000, {0x90, 62, 100})});
+		run(client, "audio.render", {{"frames", 4800}});
+		const Json track = recorded([](const Json& each) { return !each.at("notes").empty(); });
+		CHECK(track.at("takes") == Json::array({{{"position", 2400}, {"length", 2400}}}));
+		REQUIRE(track.at("notes").size() == 1);
+		CHECK(track.at("notes").at(0).at("pitch") == 62);
+		REQUIRE(setup.stop().is_object());
+	}
+	SECTION("a recording without input ends with recording.changed")
+	{
+		run(client, "transport.record");
+		run(client, "audio.render", {{"frames", 1600}});
+		recorded([](const Json& each) { return each.at("takes").size() == 1; });
+		run(client, "transport.stop");
+		run(client, "audio.render", {{"frames", 640}});
+		Json changed;
+		do
+			changed = waitFor(client, "recording.changed");
+		while (changed.is_object() && !changed.at("tracks").empty());
+		CHECK(changed.is_object());
+		CHECK(run(client, "recording.get").at("tracks").empty());
+		CHECK(setup.parts().empty());
+	}
 }
 
 TEST_CASE("recorded controllers take Type of New Controller Events, but CC 0, 32, 64, 98 to 101 and 120 to 122 "
