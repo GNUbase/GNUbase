@@ -116,15 +116,26 @@ namespace gnubase::engine::plugins
 		}
 		// Ports nobody asked for keep the plugin's own default. A plugin without the extension has them all on. The
 		// main one stays on: a return kept from another instrument may name it.
+		std::set<uint32_t> active = wanted;
 		if (auto* activation = plugin::extension<plugin::AudioPortsActivation>(*m_plugin); activation != nullptr)
 		{
 			const std::vector<plugin::AudioPortInfo> infos = readOutputs();
 			for (uint32_t port = 0; port < infos.size(); ++port)
-				if (const bool on = wanted.count(port) != 0;
-					(infos[port].flags & plugin::AudioPortInfo::Main) == 0 && (on || m_activeOutputs.count(port) != 0))
-					activation->setAudioPortActive(false, port, on);
+			{
+				const bool on = wanted.count(port) != 0;
+				if ((infos[port].flags & plugin::AudioPortInfo::Main) != 0 || (!on && m_activeOutputs.count(port) == 0))
+					continue;
+				// One that wasn't switched, e.g. as the plugin crashed, counts as the other way round: the next
+				// activation tries again.
+				if (activation->setAudioPortActive(false, port, on))
+					continue;
+				if (on)
+					active.erase(port);
+				else
+					active.insert(port);
+			}
 		}
-		m_activeOutputs = std::move(wanted);
+		m_activeOutputs = std::move(active);
 	}
 
 	void PluginSlot::copyOutput(uint32_t port, const graph::ProcessContext& context) const noexcept

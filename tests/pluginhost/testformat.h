@@ -26,13 +26,16 @@
 // (id 2) and asks for an Info rescan, and set to 2, changes Target's value and asks for a Values rescan;
 // test:touch, which turns a knob of its own like a plugin's editor: its Touch parameter (id 1), set to 1, begins a
 // gesture on Value (id 2) and moves it to 0.5, and set to 0 ends it; Stall (id 3) is test:stall's, and each text of
-// Value counts the texts asked for before;
-// test:editor, which asks its host through HostGui to resize (1), show (2), hide (3) or close (4) its editor;
-// test:activatecrash, which crashes while it is activated below 48 kHz, refuses to be above and has the number of its
-// activations as its state; test:manyparams, with 5000 parameters (ids 1 to 5000) and Stall (id 0), which holds a block
-// until its state was saved; test:lateparams, whose state has a value of its parameters 1 to 8 only once it processed a
-// block with it, whose Hold (id 8) holds calls on its main thread and whose state can name a file that holds its
-// loading; and test:toowide, whose ports have more channels than the engine takes.
+// Value counts the texts asked for before; Hold (id 4), set in a block, holds the block until the host asks for the
+// text of a higher value of Hold, for 2 minutes at most, and Turn (id 5) turns Value to half of what it is set to and
+// then to all of it, in one block and without a gesture; test:editor, which asks its host through HostGui to resize
+// (1), show (2), hide (3) or close (4) its editor; test:activatecrash, which crashes while it is activated below 48
+// kHz, refuses to be above and has the number of its activations as its state; test:manyparams, with 5000 parameters
+// (ids 1 to 5000) and Stall (id 0), which holds a block until its state was saved; test:lateparams, whose state has a
+// value of its parameters 1 to 8 only once it processed a block with it, whose Hold (id 8) holds calls on its main
+// thread and whose state can name a file that holds its loading; test:toowide, whose ports have more channels than the
+// engine takes; and test:switchcrash, an instrument with further outputs (test:multioutput) that crashes when one is
+// switched while its Latency (id 1) is 1.
 //
 // Like a format adapter, it passes on what a plugin asks of its host: a restart request, a changed latency when the
 // plugin is activated, and a values rescan after a state was loaded.

@@ -82,6 +82,7 @@ namespace gnubase::testformat
 			std::array<bool, 3> mainOutputs{true, false, false};
 			double maximumRate = 0.0; // activate refuses a higher sample rate, unless 0
 			uint32_t channels = 2;    // of each main port
+			uint32_t crashParam = 0;  // AudioPortsActivation: switching a port crashes while this parameter is 1
 		};
 
 		// test:stall's parameters.
@@ -238,10 +239,21 @@ namespace gnubase::testformat
 			return std::make_unique<TextStall>();
 		}
 
+		// Waits on the plugin's own thread until the condition is true, for the time at most.
+		template <typename Condition>
+		void waitFor(const Condition& condition, std::chrono::duration<double, std::milli> atMost)
+		{
+			const auto start = std::chrono::steady_clock::now();
+			while (!condition() && std::chrono::steady_clock::now() - start < atMost)
+				std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		}
+
 		// test:touch, only in this format (testformat.h).
 		constexpr uint32_t g_touchId = 1;
 		constexpr uint32_t g_touchValueId = 2;
 		constexpr uint32_t g_touchStallId = 3;
+		constexpr uint32_t g_touchHoldId = 4;
+		constexpr uint32_t g_touchTurnId = 5;
 
 		class Touch final : public testplugins::TestPlugin
 		{
@@ -250,6 +262,8 @@ namespace gnubase::testformat
 
 			bool valueToText(uint32_t id, double value, char* text, size_t size) const override
 			{
+				if (id == g_touchHoldId)
+					m_released = value;
 				if (id != g_touchValueId)
 					return TestPlugin::valueToText(id, value, text, size);
 				std::snprintf(text, size, "Text %d", m_texts.fetch_add(1));
@@ -258,19 +272,30 @@ namespace gnubase::testformat
 
 			void process(const testplugins::ProcessBlock& block) override
 			{
+				m_inBlock = true;
 				TestPlugin::process(block);
+				m_inBlock = false;
 				if (block.outEvents != nullptr)
 					turnKnob(*block.outEvents);
 			}
 
-			// The output events of a Touch that changed, in a block or a flush.
+			// The output events of a Turn or a Touch that changed, in a block or a flush.
 			void turnKnob(testplugins::EventOutput& out)
 			{
+				testplugins::Event event;
+				event.paramId = g_touchValueId;
+				if (const double turned = m_turn.exchange(0.0); turned > 0.0)
+				{
+					setParam(g_touchValueId, turned);
+					event.type = testplugins::EventType::ParamValue;
+					event.value = turned / 2.0;
+					out.push(event);
+					event.value = turned;
+					out.push(event);
+				}
 				const int touch = m_touch.exchange(0);
 				if (touch == 0)
 					return;
-				testplugins::Event event;
-				event.paramId = g_touchValueId;
 				if (touch == 2)
 				{
 					event.type = testplugins::EventType::GestureEnd;
@@ -290,6 +315,10 @@ namespace gnubase::testformat
 			{
 				if (id == g_touchStallId)
 					std::this_thread::sleep_for(std::chrono::duration<double, std::milli>(value));
+				if (id == g_touchHoldId && m_inBlock)
+					waitFor([this, value] { return m_released > value; }, std::chrono::minutes(2));
+				if (id == g_touchTurnId)
+					m_turn = value;
 				if (id != g_touchId)
 					return;
 				m_touch = value >= 0.5 ? 1 : 2;
@@ -299,7 +328,7 @@ namespace gnubase::testformat
 		private:
 			static std::vector<testplugins::ParamInfo> params()
 			{
-				std::vector<testplugins::ParamInfo> list(3);
+				std::vector<testplugins::ParamInfo> list(5);
 				list[0].id = g_touchId;
 				list[0].name = "Touch";
 				list[1].id = g_touchValueId;
@@ -307,11 +336,19 @@ namespace gnubase::testformat
 				list[2].id = g_touchStallId;
 				list[2].name = "Stall";
 				list[2].maxValue = 10000.0;
+				list[3].id = g_touchHoldId;
+				list[3].name = "Hold";
+				list[3].maxValue = 100.0;
+				list[4].id = g_touchTurnId;
+				list[4].name = "Turn";
 				return list;
 			}
 
 			testplugins::Host& m_host;
-			std::atomic<int> m_touch{0}; // 1: Touch went on, 2: off
+			std::atomic<int> m_touch{0};     // 1: Touch went on, 2: off
+			std::atomic<double> m_turn{0.0}; // what Turn was set to, until a block turned the knob
+			std::atomic<bool> m_inBlock{false};
+			mutable std::atomic<double> m_released{0.0}; // the last value of Hold whose text was asked for
 			mutable std::atomic<int> m_texts{0};
 		};
 
@@ -780,15 +817,6 @@ namespace gnubase::testformat
 			return std::make_unique<ActivateCrash>();
 		}
 
-		// Waits on the plugin's own thread until the condition is true, for the time at most.
-		template <typename Condition>
-		void waitFor(const Condition& condition, std::chrono::duration<double, std::milli> atMost)
-		{
-			const auto start = std::chrono::steady_clock::now();
-			while (!condition() && std::chrono::steady_clock::now() - start < atMost)
-				std::this_thread::sleep_for(std::chrono::milliseconds(1));
-		}
-
 		// test:manyparams: more parameters than a block or a flush has room for (remote::g_maxEvents). The parameters
 		// 1 to 5000 do nothing; Stall (id 0) set in a block makes the block wait until the plugin's state was saved
 		// once, for that many milliseconds at most.
@@ -1170,6 +1198,8 @@ namespace gnubase::testformat
 			Entry{"noremote", noRemoteDescriptor, createRemotePage, false, false, 0, 0, 0, 0, false, 0, false},
 			Entry{"multioutput", multiOutputDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0, false, 0,
 				true, false, {}, true},
+			Entry{"switchcrash", multiOutputDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0, false, 0,
+				true, false, {}, true, {true, false, false}, 0.0, 2, g_latencyInstrumentId},
 			Entry{"multioutputallmain", allMainDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0, false, 0,
 				true, false, {}, true, {true, true, true}},
 			Entry{"multioutputnomain", noMainDescriptor, createLatencyInstrument, false, false, 0, 0, 0, 0, false, 0,
@@ -1502,6 +1532,9 @@ namespace gnubase::testformat
 
 			bool setAudioPortActive(bool input, uint32_t index, bool active) override
 			{
+				double crash = 0.0;
+				if (m_entry.crashParam != 0 && m_core->paramValue(m_entry.crashParam, crash) && crash == 1.0)
+					testplugins::crashNow();
 				if (!input && index < m_activeOutputs.size())
 					m_activeOutputs[index] = active;
 				if (m_entry.sidechainParam != 0)

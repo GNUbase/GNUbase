@@ -2333,6 +2333,32 @@ TEST_CASE("a slot goes on with the plugin its reload activated, without another 
 	CHECK(savedState(*remote) == std::vector<uint8_t>{1});
 }
 
+namespace
+{
+	// Plays a note on a test:multioutput whose second output is on: it plays the main one's signal at a half.
+	void checkSecondOutput(plugins::PluginSlot& slot)
+	{
+		std::vector<float> left(128);
+		std::vector<float> right(128);
+		const std::array<float*, 2> audio{left.data(), right.data()};
+		graph::EventBuffer eventsIn(4);
+		graph::EventBuffer eventsOut(4);
+		const graph::TransportBlock transport;
+		graph::ProcessEvent note;
+		note.type = graph::ProcessEvent::Type::NoteOn;
+		note.key = 60;
+		note.velocity = 65535;
+		eventsIn.add(note);
+		const graph::ProcessContext context{audio.data(), 2, 128, eventsIn, eventsOut, transport};
+		slot.process(context);
+		slot.process(context); // it plays one block after its input
+		const float played = left.back();
+		CHECK(played != 0.0f);
+		slot.copyOutput(1, context);
+		CHECK(left.back() == played / 2.0f);
+	}
+}
+
 TEST_CASE("outputs switched on while a plugin has failed play once its slot goes on after a reload", "[integration]")
 {
 	plugins::HostManager::Options options;
@@ -2351,25 +2377,36 @@ TEST_CASE("outputs switched on while a plugin has failed play once its slot goes
 	CHECK(!slot.activate(48000.0, 128));
 	REQUIRE(reload(hosts, instance).empty());
 	REQUIRE(slot.activate(48000.0, 128));
+	checkSecondOutput(slot);
+}
 
-	std::vector<float> left(128);
-	std::vector<float> right(128);
-	const std::array<float*, 2> audio{left.data(), right.data()};
-	graph::EventBuffer eventsIn(4);
-	graph::EventBuffer eventsOut(4);
-	const graph::TransportBlock transport;
-	graph::ProcessEvent note;
-	note.type = graph::ProcessEvent::Type::NoteOn;
-	note.key = 60;
-	note.velocity = 65535;
-	eventsIn.add(note);
-	const graph::ProcessContext context{audio.data(), 2, 128, eventsIn, eventsOut, transport};
-	slot.process(context);
-	slot.process(context); // it plays one block after its input
-	const float played = left.back();
-	CHECK(played != 0.0f);
-	slot.copyOutput(1, context);
-	CHECK(left.back() == played / 2.0f);
+TEST_CASE("outputs whose switch crashed the plugin play once its slot goes on after a reload", "[integration]")
+{
+	plugins::HostManager::Options options;
+	options.executable = GNUBASE_PLUGINHOST;
+	options.deadlines.query = std::chrono::seconds(30);
+	plugins::HostManager hosts(options);
+	auto created = hosts.create({"test:switchcrash", "", "GNUbase"});
+	REQUIRE(created->init());
+	gnubase::plugin::remote::RemotePlugin& remote = *created;
+	const uint64_t instance = hosts.instanceOf(remote);
+	plugins::PluginSlot slot(std::move(created));
+	slot.setProcessMode(gnubase::plugin::ProcessMode::Offline);
+	REQUIRE(!savedState(remote).empty()); // the reload comes back with this one, so it doesn't crash again
+	gnubase::plugin::EventList in(1, 0, 0);
+	gnubase::plugin::EventList out(1);
+	gnubase::plugin::Event event;
+	event.type = gnubase::plugin::EventType::ParamValue;
+	event.param = 1;
+	event.value = 1.0;
+	REQUIRE(in.push(event));
+	remote.flushParams(in, out);
+	CHECK(slot.setOutputs({1}));
+	CHECK(!slot.activate(48000.0, 128)); // switching the output on takes the host process down
+	LateParams::waitUntil([&remote] { return remote.failure() != gnubase::plugin::remote::Failure::None; });
+	REQUIRE(reload(hosts, instance).empty());
+	REQUIRE(slot.activate(48000.0, 128));
+	checkSecondOutput(slot);
 }
 
 TEST_CASE("a plugin that failed while its slot processed is no failure any more once reloaded with the slot off",
