@@ -104,8 +104,9 @@ namespace gnubase::plugin::remote
 	// changed and passes it on to the engine's host extensions.
 	//
 	// Extensions: AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
-	// Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, RemoteControls, Gui and LowLatency, for the
-	// ids the remote plugin has, and TrackInfoListener for the engine. The others come with their tickets.
+	// Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, RemoteControls, Gui, LowLatency and
+	// NoteExpressions, for the ids the remote plugin has, and TrackInfoListener for the engine. The others come with
+	// their tickets.
 	class RemotePlugin final : public Plugin,
 							   public AudioPorts,
 							   public ConfigurableAudioPorts,
@@ -125,7 +126,8 @@ namespace gnubase::plugin::remote
 							   public RemoteControls,
 							   public Gui,
 							   public TrackInfoListener,
-							   public LowLatency
+							   public LowLatency,
+							   public NoteExpressions
 	{
 	public:
 		// The plugin `id` in the file `path`, to create in `host` on init(). `engineHost` is what the plugin asks of
@@ -228,6 +230,9 @@ namespace gnubase::plugin::remote
 		// KeySwitches: asks the instance each time, so they are those of the preset it has now; none if the host
 		// doesn't answer.
 		std::vector<KeySwitch> keySwitches() override;
+
+		// NoteExpressions: asks the instance each time too.
+		std::vector<NoteExpressionInfo> noteExpressions(uint32_t port, uint32_t channel) override;
 
 		// [main] The host process the instance runs in.
 		std::shared_ptr<HostConnection> host() const;

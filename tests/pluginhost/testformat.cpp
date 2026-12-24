@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -1342,6 +1343,7 @@ namespace gnubase::testformat
 								 public Tail,
 								 public Render,
 								 public KeySwitches,
+								 public NoteExpressions,
 								 public Voices,
 								 public LowLatency,
 								 public ContextMenu,
@@ -1451,7 +1453,7 @@ namespace gnubase::testformat
 					return nullptr;
 				return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params,
 					State, Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, MenuPopup, RemoteControls,
-					Gui, TrackInfoListener, LowLatency>(this, id);
+					Gui, TrackInfoListener, LowLatency, NoteExpressions>(this, id);
 			}
 
 			// AudioPorts: one stereo output, one stereo input for effects, and a side-chain input if the entry asks
@@ -1850,6 +1852,31 @@ namespace gnubase::testformat
 
 			// KeySwitches: none, but the extension is there for the coverage tests.
 			std::vector<KeySwitch> keySwitches() override { return {}; }
+
+			// NoteExpressions: a common one and one of its own that are right, among broken ones the proxy leaves out.
+			std::vector<NoteExpressionInfo> noteExpressions(uint32_t /*port*/, uint32_t /*channel*/) override
+			{
+				constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+				constexpr double infinity = std::numeric_limits<double>::infinity();
+				constexpr uint32_t own = g_firstPluginExpression;
+				const auto info = [](uint32_t id, const char* name, double low, double high, double initial)
+				{
+					NoteExpressionInfo each;
+					each.id = id;
+					each.name = name;
+					each.minValue = low;
+					each.maxValue = high;
+					each.defaultValue = initial;
+					return each;
+				};
+				return {info(expressionId(NoteExpression::Pressure), "Pressure", 0.0, 1.0, 0.0),
+					info(own, "No minimum", nan, 1.0, 0.5), info(own, "No maximum", 0.0, infinity, 0.5),
+					info(own, "No default", 0.0, 1.0, nan), info(own, "Reversed", 1.0, 0.0, 0.5),
+					info(own, "Empty", 0.5, 0.5, 0.5), info(own, "Default below", 0.0, 1.0, -0.1),
+					info(own, "Default above", 0.0, 1.0, 1.1),
+					info(expressionId(NoteExpression::MidiPitchBend), "The engine's", 0.0, 1.0, 0.0),
+					info(own - 1, "Unassigned", 0.0, 1.0, 0.0), info(own, "Own", -2.0, 2.0, 2.0)};
+			}
 
 			// LowLatency: records the mode and, on the stall plugin, shows it in a parameter for tests.
 			bool setLowLatency(bool enabled) override

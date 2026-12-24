@@ -68,6 +68,7 @@ namespace gnubase::pluginhost::vst3
 							 public plugin::Tail,
 							 public plugin::NoteNames,
 							 public plugin::KeySwitches,
+							 public plugin::NoteExpressions,
 							 public plugin::TrackInfoListener,
 							 public plugin::MenuPopup,
 							 private ComponentHandlerListener
@@ -133,6 +134,10 @@ namespace gnubase::pluginhost::vst3
 		// KeySwitches: the controller's IKeyswitchController on the first event input's first channel, each key
 		// switch's title and keyswitchMin, those with a key 0-127.
 		std::vector<plugin::KeySwitch> keySwitches() override;
+		// NoteExpressions: the controller's INoteExpressionController, the predefined types as the common expressions
+		// in the wrapper's units and the others as the plugin's own with normalized values; no text or
+		// phoneme types and no note-on or note-off attributes.
+		std::vector<plugin::NoteExpressionInfo> noteExpressions(uint32_t port, uint32_t channel) override;
 		// TrackInfoListener
 		void trackInfoChanged() override;
 		// MenuPopup
@@ -342,6 +347,7 @@ namespace gnubase::pluginhost::vst3
 		vst::IPtr<vst::Vst::IMidiMapping> m_midiMapping;
 		vst::IPtr<vst::Vst::IMidiMapping2> m_midiMapping2; // replaces m_midiMapping where the controller has it
 		vst::IPtr<vst::Vst::IKeyswitchController> m_keySwitches;
+		vst::IPtr<vst::Vst::INoteExpressionController> m_noteExpressions;
 		vst::IPtr<vst::Vst::ChannelContext::IInfoListener> m_infoListener;
 		bool m_separateController = false;
 		bool m_initialized = false;
