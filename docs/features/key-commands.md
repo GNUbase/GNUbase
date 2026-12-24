@@ -119,11 +119,13 @@ UI commands are added after the key map, so their keys are bound where the app a
 | Delete, Backspace | `edit.delete` | Delete; from the Edit menu with an editor focused what is selected there (#3004) |
 | Shift+M, Shift+U | `edit.mute`, `edit.unmute` | Mute Events, Unmute Events |
 | Mod+Shift+L, Mod+Shift+U | `edit.lock`, `edit.unlock` | Lock, Unlock |
+| Mod+G, Mod+U | `edit.group`, `edit.ungroup` | Group, Ungroup ([parts-and-events.md](parts-and-events.md)) |
 | Alt+X | `edit.splitAtCursor` | Split At Cursor |
 | Mod+D | `edit.duplicate` | Duplicate |
 | Mod+K | `edit.repeat` | Repeat |
 | Q | `edit.quantize` (the app's, everywhere) | Quantize ([quantize.md](quantize.md)) |
 | Mod+L | `edit.moveStartToCursor` | Move Event Start/Range Start to Cursor |
+| U | `edit.toFront` | Move Events to Front ([comping.md](comping.md)) |
 | Mod+Left, Mod+Right | `edit.nudgeLeft`, `edit.nudgeRight` | Nudge Left, Right |
 | Alt+Left, Alt+Shift+Right | `edit.nudgeStartLeft`, `edit.nudgeStartRight` | Nudge Start Left, Right |
 | Alt+Shift+Left, Alt+Right | `edit.nudgeEndLeft`, `edit.nudgeEndRight` | Nudge End Left, Right |
@@ -136,7 +138,6 @@ UI commands are added after the key map, so their keys are bound where the app a
 | Alt+F2 | `track.rename` | Rename Track |
 | M, S, R, W | `track.muteSelected`, `track.soloSelected`, `track.recordEnableSelected`, `track.writeSelected` | Mute, Solo, Record Enable, Write: the selected tracks (below) |
 | Mod+E, Return | `editor.openClose` | Open/Close Editor ([midi-editors.md](midi-editors.md)) |
-| Mod+G | `editor.openList` | Open List Editor ([list-editor.md](list-editor.md)) |
 | Mod+Shift+I | `editor.editInPlace` | Edit In-Place ([in-place-editor.md](in-place-editor.md)) |
 | Mod+X, Mod+C, Mod+V | `edit.cut`, `edit.copy`, `edit.paste` | Cut, Copy, Paste ([range-editing.md](range-editing.md)) |
 | Mod+Shift+X, Shift+Backspace, Mod+Shift+V | `edit.cutTime`, `edit.deleteTime`, `edit.pasteTime` | Cut Time, Delete Time, Paste Time |

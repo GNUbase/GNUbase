@@ -113,6 +113,7 @@ The extensions of the draft (`src/plugin/extensions.h`):
 | `Render` | plugin | the plugin depends on real time, so offline and prefetch blocks must come in real time |
 | `NoteNames` | plugin | names of keys, e.g. a drum kit; an instrument's are its sounds in the drum editor (p. 1234) |
 | `KeySwitches` | plugin | GNUbase extension, see "GNUbase extensions" |
+| `NoteExpressions` | plugin | the per-note expressions the plugin plays on a note port's channel, common ones and its own, with their names, units, ranges, defaults, steps and flags (bipolar, one-shot, absolute) |
 | `Voices`, `HostVoices` | both | how many voices the plugin plays and can play, for per-note modulators (pp. 1049–1077); its changes |
 | `Gui`, `HostGui` | both | the editor, see below; key presses the editor didn't handle go to GNUbase's key commands |
 | `Timers`, `HostTimers` | both | periodic timers, fired on the main thread; the host process serves them |
@@ -181,7 +182,8 @@ Further rules:
   2.0 note-on packet when the plugin's note input port supports the MIDI 2.0 dialect. The VST3 adapter sends it as VST
   3's integer note expression `kMidi2NoteOnAttributeStart` plus the type, for the voice's note id. The engine keeps MIDI
   1.0 outputs on the map's key switches and controllers.
-- **Per-note expressions:** `NoteExpression` events with a 32-bit expression id. Ids below `g_firstPluginExpression` (0x10000) are the common set of CLAP, VST3 and MPE (#176): volume, pan, tuning, vibrato, expression, brightness and pressure (`expressionId(NoteExpression::Pan)`), numbered as VST3 numbers its predefined types. Ids from `g_firstPluginExpression` on are the plugin's own, such as VST3's custom note expressions, which the plugin describes with names and ranges in an extension of #176.
+- **Per-note expressions:** `NoteExpression` events with a 32-bit expression id. Ids below `g_firstPluginExpression` (0x10000) are the common set of CLAP, VST3 and MPE (#176): volume, pan, tuning, vibrato, expression, brightness and pressure (`expressionId(NoteExpression::Pan)`), numbered as VST3 numbers its predefined types. Ids from `g_firstPluginExpression` on are the plugin's own, such as VST3's custom note expressions, which the plugin describes with names and ranges in `NoteExpressions` (#1516). In both directions, the adapters keep the common ones' values in their ranges and drop a value that isn't a finite number; the VST3 adapter also keeps the plugin's own ones, which are normalized, from 0 to 1. A plugin that says nothing about its expressions gets the common ones and ignores what it doesn't play.
+- **MIDI 2.0's per-note messages in the adapters (#1516):** `expressionFromPacket()` in `src/pluginhost/noteconverter.h` reads a per-note pitch bend, over 48 semitones, and the registered per-note controllers 7, 10, 11, 74 and 77 as the expressions that `NoteConverter` sends them for. The VST3 adapter does so with the packets a plugin gets and gives it the other registered and the assignable per-note controllers as VST3's note expression types for them (202000 and 201000 plus the number), as integer events (`kNoteExpressionIntValueEvent`) with the packet's 32-bit value; the SDK defines neither the kind of event nor the scale for them, so both are our reading. In the wrapper these types are the plugin's own expressions with values from 0 to 1, also when a plugin sends such an event. The CLAP adapter does so with the packets a plugin sends. Without a sounding note on their key they reach no VST3 plugin, whose expressions need a note. The engine doesn't take part yet: `PluginSlot` sends hosted plugins MIDI 1.0 messages and expression events but no per-note packets, and passes on the notes they send but not their expressions.
 - **Parameters:** `ParamValue`, `ParamMod`, and as outputs `ParamGestureBegin` and `ParamGestureEnd`.
 - **MIDI:** `Midi` (MIDI 1.0 bytes), `Midi2` (one universal MIDI packet) and `Sysex` (the bytes are in the list's byte arena, the event holds offset and size).
 
@@ -335,7 +337,7 @@ What the proxy does with each call, and what crosses the process boundary:
 | `setProcessMode`, `activate`, `deactivate` | control connection | `activate` first fetches the ports as they are (`Describe`), sizes the new audio connection for them, names it in the request and returns latency, tail and voice info |
 | `paramValue` | none | from the engine's mirror |
 | `paramValueToText`, `paramTextToValue` | control connection | the proxy keeps the texts of values until any parameter's value or the channel's info changes, the plugin notifies the engine of anything, a state or preset is loaded or the instance is replaced, as a text may depend on any of them |
-| `keySwitches`, `noteNames` | control connection | asked each time (`KeySwitches`, `NoteNames`), so they follow the instance's preset |
+| `keySwitches`, `noteNames`, `noteExpressions` | control connection | asked each time (`KeySwitches`, `NoteNames`, `NoteExpressions`), so they follow the instance's preset; note expressions with a broken range, default or id are left out |
 | `applyAudioPortRequests`, `setAudioPortActive` | control connection | while inactive; the plugin asks for a ports rescan when it changed them, and `Describe` fetches them |
 | `voiceInfo` | none | from the cache, valid while the plugin is active |
 | `remoteControlsPages` | none | from the proxy's cache, read from the instance with `RemoteControls` at init, activation, state and preset loads and rescans |
@@ -426,6 +428,7 @@ The tables name each format's own functions and flags. Where a format has no equ
 | `HostNotePorts` | `note-ports.rescan` | `restartComponent(kIoChanged)` | property listeners | none | `audioMasterIOChanged` |
 | `NoteNames` | `note-name` | `IUnitInfo` program pitch names | none | midnam extension | none |
 | `KeySwitches` | none | `IKeyswitchController`: each key switch's title and `keyswitchMin` | none | none | none |
+| `NoteExpressions` | none | `INoteExpressionController`: predefined types as the common expressions in the wrapper's units, others as the plugin's own with normalized values, no text types and no MIDI 2.0 note-on or note-off attributes | none | none | none |
 
 ### Parameters
 
@@ -508,7 +511,7 @@ Features that need no extension, because the engine builds them on the core for 
 6. **The editor header**: a glued GNUbase window, or drawn by the host process (#69)?
 7. **CLAP's thread pool** extension: the host process serves it with its own workers within the block's deadline. How many, per host process or per instance (#67)?
 8. **MIDI 2.0**: should notes and expressions be replaced by MIDI 2.0 packets as the engine's internal note format, or stay CLAP-like with MIDI 2.0 as a dialect?
-9. **Note expression ranges**: VST3 expressions are normalized and plugins can define their own. The adapter maps the common seven, and custom ones already have their ids (from `g_firstPluginExpression` on); their names and ranges need an extension (#176).
+9. **Note expression ranges**: VST3 expressions are normalized and plugins can define their own. The adapter maps the common seven, and custom ones have ids from `g_firstPluginExpression` on, with their names and ranges in `NoteExpressions` (#1516). Open: telling the host that they changed (`kNoteExpressionChanged`), and texts for their values.
 10. **Editors on Wayland**: X11 editors can't be linked to a native Wayland GNUbase window. Should GNUbase run on XWayland by default while such editors are open, or accept unlinked floating editors (#69)?
 11. **ARA** (#185) and LV2 UIs that need direct access to the plugin instance: both work inside the host process, but ARA's document controller also needs the engine's audio sources across the IPC, which ARA's own IPC support may cover.
 
@@ -521,7 +524,8 @@ Each step comes with its tests first.
 3. **New: remote plugin proxy and stub** (started in #64: `src/plugin/remote` with the core, `AudioPorts`, `Params`,
    `State`, `Latency` and `Tail`, the caches and the parameter mirror; `NotePorts`, `NoteNames`, `Render`,
    `KeySwitches`, `ConfigurableAudioPorts`, `AudioPortsActivation`, `Voices`, `ContextMenu`, `RemoteControls`, `Gui`,
-   `TrackInfoListener` and `LowLatency` follow; the extension-id coverage test checks every plugin extension except
+   `TrackInfoListener`, `LowLatency` and `NoteExpressions` follow; the extension-id coverage test checks every plugin
+   extension except
    `MenuPopup`, which the proxy doesn't offer yet, while `HostGui` waits for editors (#69), and `HostContextMenu`,
    `HostMenuPopup` and `MenuPopup` for their way through the host process (#2741)). Tests run a built-in plugin through proxy
    and stub in one process and compare its output with the direct path, bit for bit.

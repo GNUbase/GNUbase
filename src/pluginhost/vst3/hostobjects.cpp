@@ -241,6 +241,7 @@ namespace gnubase::pluginhost::vst3
 			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IMidiMapping::iid) ||
 			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IMidiMapping2::iid) ||
 			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IKeyswitchController::iid) ||
+			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::INoteExpressionController::iid) ||
 			vst::FUnknownPrivate::iidEqual(interfaceId, vst::IPlugView::iid) ||
 			vst::FUnknownPrivate::iidEqual(interfaceId, vst::IPlugViewContentScaleSupport::iid) ||
 			vst::FUnknownPrivate::iidEqual(interfaceId, vst::Vst::IProcessContextRequirements::iid);

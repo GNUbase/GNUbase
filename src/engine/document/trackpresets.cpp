@@ -173,9 +173,15 @@ namespace gnubase::engine
 					version = copyVersion(m_to, version, track.id);
 					// Real copies, as the active version's audio parts (copyEvents) and MIDI parts (copyPart) come in.
 					for (AudioPart& part : version.audioParts)
+					{
 						part.shared = 0;
+						part.group = group(part.group);
+					}
 					for (AudioEvent& event : version.audioEvents)
+					{
 						event.clip = clip(event.clip);
+						event.group = group(event.group);
+					}
 					for (MidiPart& part : version.midiParts)
 						copyPart(part);
 				}
@@ -397,6 +403,7 @@ namespace gnubase::engine
 						part.id = m_to.newId();
 						part.track = track;
 						part.shared = 0;
+						part.group = group(part.group);
 						parts[id] = part.id;
 						m_to.audioParts[part.id] = std::move(part);
 					}
@@ -419,6 +426,7 @@ namespace gnubase::engine
 					const auto part = parts.find(event.part);
 					event.part = part == parts.end() ? 0 : part->second;
 					event.clip = clip(event.clip);
+					event.group = group(event.group);
 					m_to.audioEvents[event.id] = event;
 				}
 				for (const auto& [id, original] : m_from.midiParts)
@@ -504,9 +512,21 @@ namespace gnubase::engine
 			void copyPart(MidiPart& part)
 			{
 				part.shared = 0;
+				part.group = group(part.group);
 				const auto pattern = m_patterns.find(part.pattern);
 				part.pattern = pattern == m_patterns.end() ? 0 : pattern->second;
 				renumber(m_to, part);
+			}
+
+			// The copies' own group for a group of the copied events and parts (#2908), on whichever of the tracks.
+			ObjectId group(ObjectId id)
+			{
+				if (id == 0)
+					return 0;
+				const auto [copy, added] = m_groups.try_emplace(id, 0);
+				if (added)
+					copy->second = m_to.newId();
+				return copy->second;
 			}
 
 			ObjectId media(ObjectId id)
@@ -632,6 +652,7 @@ namespace gnubase::engine
 			std::map<ObjectId, ObjectId> m_slots;
 			std::map<ObjectId, ObjectId> m_clips;
 			std::map<ObjectId, ObjectId> m_patterns;
+			std::map<ObjectId, ObjectId> m_groups;
 			std::map<ObjectId, ObjectId> m_media;
 			std::vector<ObjectId> m_addedMedia;
 		};

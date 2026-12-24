@@ -113,6 +113,15 @@ namespace gnubase::engine
 		return (m_state.load(std::memory_order_acquire) & 6U) == 2U; // recording, not counting in
 	}
 
+	bool Transport::recordsOrWill() const
+	{
+		if (m_appliedRequests.load(std::memory_order_acquire) != m_sentRequests) // what was asked last comes first
+			return m_requestedRecording || m_requestedCountingIn || m_requestedRecordWaits ||
+				(m_requestedPlaying && m_requested.punchIn);
+		// One load, so that a punch in or out in between isn't missed.
+		return (m_state.load(std::memory_order_acquire) & (2U | 4U | 8U | 16U)) != 0;
+	}
+
 	time::Samples Transport::position() const
 	{
 		// The audio thread may apply a locate before its count is stored, so a count it has reached or passed is no
@@ -461,7 +470,7 @@ namespace gnubase::engine
 		}
 	}
 
-	void Transport::publish(bool changed) noexcept
+	void Transport::publish(bool changed, const ArrangerPlan* plan) noexcept
 	{
 		// A count-in plays toward a recording: it counts as playing, and as recording if recording starts where
 		// playback starts, so recording stays as it is when the count-in ends.
@@ -485,7 +494,7 @@ namespace gnubase::engine
 		}
 		const bool waits = m_playing && !m_recording && !m_countingIn && m_recordAt >= 0;
 		const auto state = static_cast<uint8_t>((m_playing || m_countingIn ? 1U : 0U) | (recording ? 2U : 0U) |
-			(m_countingIn ? 4U : 0U) | (waits ? 8U : 0U));
+			(m_countingIn ? 4U : 0U) | (waits ? 8U : 0U) | (willPunchIn(plan) ? 16U : 0U));
 		if (state == m_published && !changed)
 			return;
 		m_published = state;
@@ -493,7 +502,24 @@ namespace gnubase::engine
 		m_changes.store(m_changes.load(std::memory_order_relaxed) + 1, std::memory_order_release);
 	}
 
-	void Transport::update() noexcept
+	bool Transport::willPunchIn(const ArrangerPlan* plan) const noexcept
+	{
+		if (!m_playing || m_recording || !m_settings.punchIn || m_punchInHeld)
+			return false;
+		const time::Samples point = m_settings.punchInPoint();
+		if (m_stopAt >= 0 && point >= m_stopAt)
+			return false;
+		if (plan != nullptr && plan->plays())
+			return arrangerReaches(*plan, arrangerNow(*plan), m_position, point);
+		const time::Samples left = m_settings.left;
+		const time::Samples right = m_settings.right;
+		// As advance cycles: at the right locator playback goes on at the left one.
+		if (!m_settings.cycle || left == right || m_stopAt >= 0 || m_position >= right)
+			return point >= m_position;
+		return (point >= m_position && point < right) || (point >= left && (point < right || right < left));
+	}
+
+	void Transport::update(const ArrangerPlan* plan) noexcept
 	{
 		Request request;
 		uint64_t applied = 0;
@@ -506,7 +532,7 @@ namespace gnubase::engine
 		if (applied == 0)
 			return;
 		// The state first: a sync that sees every request applied also sees what they did.
-		publish(true);
+		publish(true, plan);
 		m_appliedRequests.store(m_appliedRequests.load(std::memory_order_relaxed) + applied, std::memory_order_release);
 	}
 
@@ -520,7 +546,7 @@ namespace gnubase::engine
 
 	const graph::TransportBlock& Transport::advance(uint32_t frames, const ArrangerPlan* plan) noexcept
 	{
-		update();
+		update(plan);
 		const bool arranged = plan != nullptr && plan->plays();
 		// Playback enters the chain where it starts without the pre-roll, so that the pre-roll plays into the step. A
 		// new plan (a chain edit, another active chain) has other step indices: the state finds its step and a step
@@ -571,7 +597,7 @@ namespace gnubase::engine
 		if (!m_block.playing)
 		{
 			m_applied.store(m_locate, m_position);
-			publish(false);
+			publish(false, plan);
 			return m_block;
 		}
 
@@ -706,7 +732,7 @@ namespace gnubase::engine
 			}
 		}
 		m_applied.store(m_locate, m_position);
-		publish(false);
+		publish(false, plan);
 		return m_block;
 	}
 
@@ -750,6 +776,8 @@ namespace gnubase::engine
 				m_lap.locates = segment.locates;
 			}
 			m_played = segment.position + segment.frames;
+			if (segment.recording)
+				m_recordedEnd = static_cast<int64_t>(start + segment.offset + segment.frames);
 			for (uint32_t i = 0; i < segment.frames; ++i)
 			{
 				m_positions[(start + segment.offset + i) % size] = segment.position + i;
