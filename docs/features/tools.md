@@ -88,6 +88,7 @@ default. A modifier applies when exactly its keys are held. The display reads th
 | `dragDrop.constraintDirection` | Ctrl | A drag of events goes only across or only up and down, whichever way the mouse went further |
 | `dragDrop.copy` | Alt | A drag of events copies them |
 | `dragDrop.sharedCopy` | Alt+Shift | A drag of MIDI parts makes shared copies |
+| `select.slipContent` | Ctrl+Alt | A drag of events slips their content under their borders ([parts-and-events.md](parts-and-events.md), p. 273) |
 | `select.splitEvent` | Alt | A click with the object selection tool splits the event |
 | `select.setCursorPosition` | Alt+Shift | A click with the object selection tool moves the project cursor there |
 | `sizeObjects.disableSnapping` | Ctrl | Resizing at an event's lower corner doesn't snap |
@@ -97,7 +98,8 @@ default. A modifier applies when exactly its keys are held. The display reads th
 | `range.selectFullVertical` | Alt+Shift | A range takes every track |
 | `range.audioSegmentEditing` | Ctrl+Shift | With the range tool, a click or drag encompasses whole audio segments, and dragging a range's start or end moves it to a segment's start or end |
 
-The reference's other modifiers belong to features that come later (slip contents, time warp, trim, the info line).
+The reference's other modifiers belong to features that come later (slipping a selection range's content, time warp,
+trim, the info line).
 
 ## Toolbar and keys
 
@@ -161,7 +163,7 @@ RmlUi's `cursor` property; the pointers are SVG files in `resources/cursors` ([s
 | `pointer` | Where | Pointer |
 |---|---|---|
 | `objectSelection`, `comp`, `color` | The object selection, comp and color tools | The OS's arrow |
-| `resize` | The object selection tool at an event's lower left or right corner (the lower half of its lane), where a drag resizes it (6 dp, on events wider than 18 dp), except the repeat handle, and except with Ctrl or Shift held unless they are a tool modifier (they add to the selection then); the rest of the edge acts on the event's middle | `resize` |
+| `resize` | The object selection tool at an event's lower left or right corner (the lower half of its lane), where a drag resizes it (6 dp, on events wider than 18 dp), except the repeat handle, and except with Ctrl or Shift held unless they are a tool modifier (they add to the selection then); the rest of the edge acts on the event's middle. Also elsewhere on an event with the tool modifier Slip Event Content held, where a drag moves its content across | `resize` |
 | `repeat` | The object selection tool over the repeat handle in the middle of an event's right border, on lanes at least 80 dp high, or with Alt at the last selected event's lower right corner, where a drag repeats the selection ([parts-and-events.md](parts-and-events.md), p. 271) | The OS's pointing hand |
 | `copy` | The object selection tool on an event with the copy tool modifier (Alt) held, where a press drags it and the drag copies it (p. 270); where Alt is also Split Event's, the copy pointer wins over the split one, as a press drags. Also inside a selection range on one of its tracks with Alt, where a press drags its contents and the drag copies them (p. 291) | `copy`, an arrow with a plus |
 | `split` | The object selection tool on an event with the tool modifier Split Event held and the copy modifier not, e.g. remapped, where a click splits it (p. 268) | `tool-split` |
