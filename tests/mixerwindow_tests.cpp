@@ -2031,7 +2031,7 @@ TEST_CASE("the mixer's Quick Controls section assigns parameters to slots and ch
 	REQUIRE(app.waitUntil([&] { return channelJson(app, keys.channel).at("volume") == 0.0; }));
 	CHECK(app.waitUntil([&] { return element(app, window, field).at("attributes").value("value", "") == "0"; }));
 
-	// A stepped parameter gets a drop-down list of its options, and picking one sends quickControl.set.
+	// A stepped parameter gets a drop-down list of its options, and picking one sends parameter.set.
 	REQUIRE(app.waitUntil([&] { return select(section + " " + slot(0))->GetValue() == volume.dump(); }));
 	select(section + " " + slot(1))->SetValue(mute.dump());
 	REQUIRE(app.waitUntil([&] { return quickControls().at(1).at("target") == mute; }));

@@ -50,14 +50,15 @@ not in the project. The code is `src/engine/midi/genericremote.cpp`.
   `programChangeTrigger`, as the reference does. Learning ends with the first message; `genericRemote.learn` without a
   control ends it too.
 - **Input.** The audio engine's MIDI ports queue every channel message of the remote's input, tagged with its port, and
-  the cue thread (or `audio.render` offline) sends them in batches to `genericRemote.remoteInput` on the command
-  thread, as it does the quick controls' control changes. Messages tagged with another port are ignored, so changing
-  the input drops what the old port queued. A run of messages changes parameters in one undo step
-  (`genericRemote.setParameters`, an edit named Remote control that sets each with `parameter.set`, so the changes write
-  automation as other changes of the parameter do, p. 1081, but with `held` false, as a MIDI control has no release: a
-  cycle lap or a locate ends their write pass without blocking the lane, #2873); a command runs as if called, and one
-  that fails announces `genericRemote.failed` with the control, command and error while the other messages go on.
-  Nothing runs on an audio thread but the queueing, which the real-time rules allow (no allocation, a lock-free queue).
+  the cue thread (or `audio.render` offline) sends them in batches to `genericRemote.remoteInput` on the command thread,
+  as it does the quick controls' control changes. Messages tagged with another port are ignored, so changing the input
+  drops what the old port queued. A run of messages changes parameters with one `genericRemote.setParameters`, an edit
+  named Remote control that sets each with `parameter.set`, so the changes write automation as other changes of the
+  parameter do, p. 1081, but with `held` false, as a MIDI control has no release: a cycle lap or a locate ends their
+  write pass without blocking the lane, #2873. The runs of one movement are one undo step, as those of the quick
+  controls' remotes are ([quick-controls.md](quick-controls.md), #2936); a command runs as if called, and one that fails
+  announces `genericRemote.failed` with the control, command and error while the other messages go on. Nothing runs on
+  an audio thread but the queueing, which the real-time rules allow (no allocation, a lock-free queue).
 - **Not yet:** the Studio Setup page for the table (Import and Export of the reference's setup files, the Bank menu and
   the Add and Delete buttons), the Not Automated flag, the Transmit flag and the MIDI output, Smart Switch Delay and
   Enable Auto Select (p. 1081), the Remote Control Editor (pp. 1083-1087), joystick input (p. 1087), and the Mackie

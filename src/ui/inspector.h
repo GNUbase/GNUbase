@@ -130,7 +130,7 @@ namespace gnubase::ui
 		void showNoteExpression(const engine::Json& setup);
 		// The Quick Controls section (pp. 1007-1010, #195): shows the track's quick control slots (m_quickControls, as
 		// quickControl.list returns them) with the parameters to assign (m_quickParameters, as parameter.list returns
-		// them), and sends a slot's assignment (quickControl.assign) or value change (quickControl.set).
+		// them), and sends a slot's assignment (quickControl.assign) or value change (quickControlStep).
 		void showQuickControls();
 		void changeQuickControl(const std::string& name, Rml::Element& control, const Rml::Event& event);
 		// The Presets submenu of the section header's context menu (pp. 1011, 244): the user's presets

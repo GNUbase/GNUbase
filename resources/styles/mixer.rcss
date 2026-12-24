@@ -354,8 +354,9 @@ menu input.mixer-find-search
 
 /* The Quick Controls section's header, which opens its view menu (reference manual pp. 495-496), and its slots: the
    parameter a slot is assigned and, in the separate view, its value below it, since the strip is narrow. The
-   combined view puts destination and value side by side on one row. */
-.mixer-quick-controls-header
+   combined view puts destination and value side by side on one row. The Inserts section's header opens the FX chain
+   preset menu (p. 478). */
+.mixer-quick-controls-header, .mixer-inserts-header
 {
 	flex: none;
 	padding: 1dp 0;

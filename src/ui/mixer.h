@@ -367,7 +367,7 @@ namespace gnubase::ui
 		// The Quick Controls section (reference manual p. 495): the shown tracks' slots and the parameters a slot can
 		// be assigned, from quickControl.list and parameter.list, while the section is shown. requestQuickControls asks
 		// for all shown tracks, requestQuickControl for one, showQuickControls fills the strips, and changeQuickControl
-		// sends quickControl.assign or quickControl.set for a slot's list or value.
+		// sends quickControl.assign or a quickControlStep for a slot's list or value.
 		void requestQuickControls(bool parameters = true);
 		void requestQuickControl(uint64_t track, bool parameters = false);
 		void showQuickControls(uint64_t track);
