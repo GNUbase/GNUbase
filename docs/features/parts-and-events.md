@@ -180,7 +180,7 @@ p. 255). A selected folder brings the tracks inside it to both. Selecting takes 
 too ([folder-tracks.md](folder-tracks.md)). `edit.repeat` opens the Repeat Events dialog
 (`resources/ui/repeat-events.rml`, reference manual pp. 271–272): a count from 1 to 1000 and Shared Copies, which OK
 passes to `repeat(count, shared)`. The count is edited as the dialog opens, so Mod+K, a number and Enter repeat the
-selection.
+selection. A focused MIDI editor opens it without Shared Copies for its own events ([key-commands.md](key-commands.md)).
 Events also repeat by dragging (#2009, p. 271), on lanes at least two rows high: 80 dp, twice the default track
 height, as GNUbase sets track heights in dp (`trackLayout.set`), not in rows. The repeat handle is an event's right
 border (its 6 dp edge) from a quarter of the lane's height down to the middle, between the fade handle at the top and

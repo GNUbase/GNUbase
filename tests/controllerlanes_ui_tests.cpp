@@ -1272,6 +1272,85 @@ TEST_CASE("Ctrl and the draw tool paint controller events only where the mouse w
 		CHECK(events[i].at("value").get<double>() == Approx(0.25).margin(0.03));
 }
 
+TEST_CASE("with the editor's Snap off the lanes' tools are free, and Ctrl snaps them", "[ui]")
+{
+	// Reference manual pp. 1186, 1213 (#2898).
+	Fixture f;
+	f.app.call("settings.set", {{"key", "midi.newControllerEvents"}, {"value", "step"}});
+	f.app.call(
+		"editor.set", {{"editor", "window"}, {"snap", false}, {"lanes", {{{"type", "controller"}, {"number", 1}}}}});
+	REQUIRE(
+		f.app.waitUntil([&] { return f.elements(".controller-lane-type").at(0).at("text") == "Modulation (CC 1)"; }));
+	f.settle();
+	const auto onGrid = [&f]
+	{
+		const std::vector<Json> events = f.controllers();
+		return std::all_of(events.begin(), events.end(),
+			[](const Json& each) { return each.at("position").get<int64_t>() % g_sixteenth == 0; });
+	};
+	const auto undo = [&f]
+	{
+		f.app.call("history.undo");
+		REQUIRE(f.controllers().empty());
+		f.settle();
+	};
+	f.tool("draw");
+	f.drag(f.at(0, 0.5, 0.5), f.at(0, 2.5, 0.5));
+	REQUIRE(f.app.waitUntil([&] { return !f.controllers().empty(); }));
+	CHECK(f.controllers().front().at("position").get<int64_t>() > g_sixteenth / 4);
+	CHECK(!onGrid());
+	undo();
+	f.app.ui().drag(f.window, f.at(0, 0.5, 0.5), f.at(0, 2.5, 0.5), {"ctrl"});
+	REQUIRE(f.app.waitUntil([&] { return f.controllers().size() == 3; }));
+	CHECK(onGrid());
+	undo();
+	f.tool("line");
+	f.drag(f.at(0, 1.4, 0.0), f.at(0, 8.4, 1.0));
+	REQUIRE(f.app.waitUntil([&] { return !f.controllers().empty(); }));
+	CHECK(std::abs(f.controllers().front().at("position").get<double>() - (1.4 * g_sixteenth)) < g_sixteenth / 8.0);
+	undo();
+
+	// The selection rectangle encloses only what it covers; snapped, its left edge goes to the event at 4.
+	const Json added = f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{{{"position", 4 * g_sixteenth}, {"number", 1}, {"value", 0.5}},
+					{{"position", 6 * g_sixteenth}, {"number", 1}, {"value", 0.5}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.shows(0); }));
+	// Both the engine's view and the lane, which a click adds to.
+	const auto selects = [&f](const std::vector<uint64_t>& ids)
+	{
+		return f.app.waitUntil(
+			[&]
+			{
+				std::vector<uint64_t> selected;
+				const Json view = f.view();
+				for (const Json& each : view.at("controllerSelection"))
+					selected.push_back(each.at("controller").get<uint64_t>());
+				std::vector<uint64_t> shown;
+				for (const Json& step : f.elements(Fixture::area(0) + " .controller-step.selected"))
+					shown.push_back(std::stoull(step.at("attributes").at("controller").get<std::string>()));
+				std::sort(selected.begin(), selected.end());
+				std::sort(shown.begin(), shown.end());
+				return selected == ids && shown == ids;
+			});
+	};
+	const uint64_t first = added.at("controllers").at(0).at("id").get<uint64_t>();
+	const uint64_t second = added.at("controllers").at(1).at("id").get<uint64_t>();
+	f.tool("objectSelection");
+	f.drag(f.at(0, 4.4, 0.9), f.at(0, 8.4, 0.1));
+	CHECK(selects({second}));
+	f.click(f.at(0, 2.5, 0.9));
+	CHECK(selects({}));
+	// Ctrl still adds to the selection, and a plain click still doesn't.
+	f.click(f.at(0, 4.5, 0.25));
+	CHECK(selects({first}));
+	f.click(f.at(0, 6.5, 0.25));
+	CHECK(selects({second}));
+	f.click(f.at(0, 4.5, 0.25), {"ctrl"});
+	CHECK(selects({first, second}));
+}
+
 TEST_CASE("Remove Preset removes a controller lane preset", "[ui]")
 {
 	Fixture f;

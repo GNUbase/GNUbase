@@ -178,7 +178,7 @@ ends where the button goes up, also outside the window: the locators stay where 
 | Zoom to Selection (Horiz.): only across | `zoom.toSelectionHorizontally` | | |
 | Undo and redo zoom | `zoom.undo`, `zoom.redo` | | |
 | Auto-scroll on or off | `view.autoScroll` | F | |
-| Scroll | `scrollTo`, `scrollVertically` | | the wheel down, Shift and the wheel across (a tenth of the view per line) |
+| Scroll | `scrollTo`, `scrollVertically` | | the wheel down, a wheel or trackpad turned across, or Shift and the wheel, across (a tenth of the view per line). macOS turns Shift and the wheel into a wheel across |
 
 - Every zoom, and every drag that zooms, is one step in the zoom history; scrolling isn't. `zoomTo(from, to)` shows a
   stretch, such as a cycle marker's. Zoom stops at 10 µs and 60 s per dp, track heights at a quarter and eight times
