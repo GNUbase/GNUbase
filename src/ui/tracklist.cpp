@@ -1345,11 +1345,15 @@ namespace gnubase::ui
 		m_display.useLaneSelection([this] { return selectedLanes(true); },
 			[this](uint64_t lane)
 			{
-				if (lane == 0)
-					m_selectedLanes.clear();
-				else if (m_selectedLanes.count(lane) == 0) // as a right click on its row
-					m_selectedLanes = {lane};
+				m_selectedLanes.clear();
+				if (lane != 0)
+					m_selectedLanes.insert(lane);
 				showLaneSelection();
+			},
+			[this](uint64_t lane, uint64_t by) // layout() shows it
+			{
+				if (m_selectedLanes.erase(lane) != 0)
+					m_selectedLanes.insert(by);
 			});
 		layout();
 	}
@@ -1358,7 +1362,7 @@ namespace gnubase::ui
 	{
 		m_display.onLayout({});
 		m_display.onAddTrack({});
-		m_display.useLaneSelection({}, {});
+		m_display.useLaneSelection({}, {}, {});
 		if (auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_removeDialog.get()))
 		{
 			// Nothing removes the tracks any more: the dialog goes too.

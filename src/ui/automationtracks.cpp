@@ -228,7 +228,7 @@ namespace gnubase::ui
 							{{"lane", lane}, {"points", std::vector<uint64_t>(points.begin(), points.end())},
 								{"trim", editsTrim(lane)}}}});
 			selectPoints({});
-			m_binding.send("history.transaction",
+			edit("history.transaction",
 				{{"description", "Delete Automation Points"}, {"commands", std::move(commands)}});
 		};
 		// Cut, Copy and Paste act on the selected points too (#2876). Of the points and what the range clipboard has,
@@ -429,6 +429,7 @@ namespace gnubase::ui
 			{
 				if (lanes.count(id) != 0)
 					continue;
+				const uint64_t before = id;
 				if (const auto gone = m_automation.find(id);
 					gone != m_automation.end() && m_unadded.count(id) == 0 && linear.count(track) != 0)
 					id = addUnaddedLane(track, gone->second.target);
@@ -436,6 +437,8 @@ namespace gnubase::ui
 					for (const auto& [other, lane] : lanes)
 						if (lane.track == track && lane.target == unadded->second.at("target"))
 							id = other;
+				if (id != before && m_laneReplaced) // it stays selected
+					m_laneReplaced(before, id);
 			}
 		// The unadded lanes stay while they show, on tracks that are there and have their targets.
 		for (auto unadded = m_unadded.begin(); unadded != m_unadded.end();)
@@ -460,16 +463,17 @@ namespace gnubase::ui
 			++unadded;
 		}
 		m_automation = std::move(lanes);
-		// Points that went leave the selection.
-		for (auto& [lane, points] : m_selectedPoints)
-		{
-			const auto found = m_automation.find(lane);
-			std::set<uint64_t> ids;
-			if (found != m_automation.end())
-				ids.insert(found->second.ids.begin(), found->second.ids.end());
-			for (auto point = points.begin(); point != points.end();)
-				point = ids.count(*point) == 0 ? points.erase(point) : std::next(point);
-		}
+		// Points that went leave the selection, also the one that Escape brings back.
+		for (auto* selection : {&m_selectedPoints, &m_pointsBefore})
+			for (auto& [lane, points] : *selection)
+			{
+				const auto found = m_automation.find(lane);
+				std::set<uint64_t> ids;
+				if (found != m_automation.end())
+					ids.insert(found->second.ids.begin(), found->second.ids.end());
+				for (auto point = points.begin(); point != points.end();)
+					point = ids.count(*point) == 0 ? points.erase(point) : std::next(point);
+			}
 		for (auto lane = m_selectedPoints.begin(); lane != m_selectedPoints.end();)
 			lane = lane->second.empty() ? m_selectedPoints.erase(lane) : std::next(lane);
 		requestChangedTargets();
@@ -837,8 +841,9 @@ namespace gnubase::ui
 
 	void EventDisplay::deselectHiddenPoints()
 	{
-		for (auto lane = m_selectedPoints.begin(); lane != m_selectedPoints.end();)
-			lane = showsLane(lane->first) ? std::next(lane) : m_selectedPoints.erase(lane);
+		for (auto* selection : {&m_selectedPoints, &m_pointsBefore})
+			for (auto lane = selection->begin(); lane != selection->end();)
+				lane = showsLane(lane->first) ? std::next(lane) : selection->erase(lane);
 	}
 
 	void EventDisplay::selectAllPoints(const std::vector<uint64_t>& lanes)
@@ -1955,7 +1960,7 @@ namespace gnubase::ui
 			break;
 		case AutomationGesture::Erase:
 			if (const std::optional<size_t> point = pointAt(*lane, m_gestureLane, x, y))
-				m_binding.send("automationPoint.remove",
+				edit("automationPoint.remove",
 					{{"lane", lane->id}, {"points", {lane->ids[*point]}}, {"trim", lane->trims}});
 			break;
 		case AutomationGesture::None:

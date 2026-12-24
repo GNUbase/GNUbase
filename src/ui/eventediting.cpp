@@ -1367,7 +1367,9 @@ namespace gnubase::ui
 		// (#2876).
 		const std::optional<size_t> lane = visibleLaneAt(y);
 		const AutomationView* automation = lane ? automationAt(*lane) : nullptr;
-		if (m_chooseLane)
+		const std::vector<uint64_t> selected = m_laneSelection ? m_laneSelection() : std::vector<uint64_t>();
+		if (m_chooseLane && // one that is selected keeps the others too, as on its row
+			(automation == nullptr || std::find(selected.begin(), selected.end(), automation->id) == selected.end()))
 			m_chooseLane(automation != nullptr ? automation->id : 0);
 		if (automation != nullptr)
 			return;

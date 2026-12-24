@@ -308,12 +308,14 @@ namespace gnubase::ui
 		}
 
 		// The selected automation tracks' lanes, unadded ones too, e.g. the track list's: Paste puts copied automation
-		// points onto the one selected if they fit it. choose selects one, as a press on its lane does, or with 0 none.
-		void useLaneSelection(
-			std::function<std::vector<uint64_t>()> selection, std::function<void(uint64_t lane)> choose)
+		// points onto the one selected if they fit it. choose selects only this one, as a press on its lane does, or
+		// with 0 none. replaced: an automation track's lane has another id now, as its lane was added or went.
+		void useLaneSelection(std::function<std::vector<uint64_t>()> selection,
+			std::function<void(uint64_t lane)> choose, std::function<void(uint64_t lane, uint64_t by)> replaced)
 		{
 			m_laneSelection = std::move(selection);
 			m_chooseLane = std::move(choose);
+			m_laneReplaced = std::move(replaced);
 		}
 
 		// Auto-scroll (reference manual pp. 316-317). Suspended when editing: a click in the event display while
@@ -1413,6 +1415,7 @@ namespace gnubase::ui
 		// useLaneSelection
 		std::function<std::vector<uint64_t>()> m_laneSelection;
 		std::function<void(uint64_t)> m_chooseLane;
+		std::function<void(uint64_t, uint64_t)> m_laneReplaced;
 		// onDropEvent
 		std::function<bool(uint64_t, Rml::Element&)> m_dropEvent;
 		// onDropEventElsewhere

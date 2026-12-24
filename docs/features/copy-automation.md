@@ -45,7 +45,9 @@ cuts and pastes it shares; the track list's commands are in `src/ui/tracklist.cp
 
 - **Selecting automation tracks.** A click on an automation track's row (not on its buttons) selects it, Ctrl or
   Shift adds or removes it; a click on a track's own row deselects them. A right click on an automation track that
-  isn't selected selects it, for the context menu. `TrackList::selectedLanes()` has them. An unadded automation track
+  isn't selected selects it, for the context menu. In the event display a left press on an automation track selects only
+  it, a right click does as on its row, and a right click elsewhere deselects them all, also those chosen for the copy
+  commands ([automation-tracks.md](automation-tracks.md)). `TrackList::selectedLanes()` has them. An unadded automation track
   (one whose parameter has no lane yet, #1918, [automation-tracks.md](automation-tracks.md)) has nothing to copy, so
   the copy leaves it out; the paste sends it as its track and target in `automation.paste`'s targets, so that its
   lane comes in the paste's undo step, and only if the copy has its parameter and the paste succeeds (#2018).
