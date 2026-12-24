@@ -453,12 +453,55 @@ namespace
 					output(data, LastAttributeData, event.sampleOffset,
 						static_cast<double>(event.noteExpressionIntValue.value & 0xFFFFU) / 65535.0);
 				}
+				if (event.type == sv::Event::kNoteExpressionIntValueEvent &&
+					event.noteExpressionIntValue.typeId >= sv::kMidi2AssignablePerNoteControllerStart &&
+					event.noteExpressionIntValue.typeId <= sv::kMidi2RegisteredPerNoteControllerEnd)
+					output(data, LastAttributeData, event.sampleOffset,
+						static_cast<double>(event.noteExpressionIntValue.value) / 4294967295.0);
+				if (event.type == sv::Event::kNoteOnEvent && event.noteOn.pitch == g_brokenExpressionsKey)
+					sendBrokenExpressions(data, event);
 				// Every event comes back on the output bus, as it came in.
 				if (data.outputEvents != nullptr)
 				{
 					event.busIndex = 0;
 					data.outputEvents->addEvent(event);
 				}
+			}
+		}
+
+		// Expressions of a note out of their ranges or without a number, as a broken plugin might send them.
+		static void sendBrokenExpressions(sv::ProcessData& data, const sv::Event& note)
+		{
+			if (data.outputEvents == nullptr)
+				return;
+			constexpr double nan = std::numeric_limits<double>::quiet_NaN();
+			const std::array<std::pair<sv::NoteExpressionTypeID, double>, 6> values{
+				{{sv::kVolumeTypeID, -1.0}, {sv::kTuningTypeID, 1.5}, {sv::kPanTypeID, nan},
+					{sv::kPanTypeID, std::numeric_limits<double>::infinity()}, {sv::kCustomStart, 2.0},
+					{sv::kCustomStart, nan}}};
+			sv::Event event{};
+			event.sampleOffset = note.sampleOffset;
+			event.type = sv::Event::kNoteExpressionValueEvent;
+			for (const auto& [type, value] : values)
+			{
+				event.noteExpressionValue.typeId = type;
+				event.noteExpressionValue.noteId = note.noteOn.noteId;
+				event.noteExpressionValue.value = value;
+				data.outputEvents->addEvent(event);
+			}
+			event.type = sv::Event::kNoteExpressionIntValueEvent;
+			event.noteExpressionIntValue.typeId = sv::kMidi2RegisteredPerNoteControllerStart + 3;
+			event.noteExpressionIntValue.noteId = note.noteOn.noteId;
+			event.noteExpressionIntValue.value = vst::uint64{1} << 40U; // more than the controller's 32 bits
+			data.outputEvents->addEvent(event);
+			event.type = sv::Event::kPolyPressureEvent;
+			for (const float pressure : {3.0f, std::numeric_limits<float>::quiet_NaN()})
+			{
+				event.polyPressure.channel = note.noteOn.channel;
+				event.polyPressure.pitch = note.noteOn.pitch;
+				event.polyPressure.pressure = pressure;
+				event.polyPressure.noteId = note.noteOn.noteId;
+				data.outputEvents->addEvent(event);
 			}
 		}
 
@@ -1279,10 +1322,11 @@ namespace
 		}
 
 		// INoteExpressionController, on the event input's first channel: the predefined Tuning over 24 semitones each
-		// way, a text type, and two types of its own, Growl with a range and steps, and one that leaves its range out.
+		// way, a text type, two types of its own, Growl with a range and steps, and one that leaves its range out, and
+		// a MIDI 2.0 note-on and a note-off attribute.
 		vst::int32 PLUGIN_API getNoteExpressionCount(vst::int32 bus, vst::int16 channel) override
 		{
-			return bus == 0 && channel == 0 ? 4 : 0;
+			return bus == 0 && channel == 0 ? 6 : 0;
 		}
 
 		tresult PLUGIN_API getNoteExpressionInfo(
@@ -1315,10 +1359,20 @@ namespace
 				info.valueDesc = {0.5, 0.25, 0.75, 4};
 				info.flags = Info::kIsOneShot | Info::kIsAbsolute;
 				break;
-			default:
+			case 3:
 				info.typeId = sv::kCustomStart + 1;
 				copy(info.title, "Rangeless");
 				info.valueDesc = {3.0, 0.0, 0.0, 0};
+				break;
+			case 4:
+				info.typeId = sv::kMidi2NoteOnAttributeStart;
+				copy(info.title, "Attack");
+				info.valueDesc = {0.0, 0.0, 1.0, 0};
+				break;
+			default:
+				info.typeId = sv::kMidi2NoteOffAttributeEnd;
+				copy(info.title, "Release");
+				info.valueDesc = {0.0, 0.0, 1.0, 0};
 				break;
 			}
 			return kResultOk;

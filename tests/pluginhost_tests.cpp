@@ -979,15 +979,14 @@ TEST_CASE("low-latency mode passes through a host process in every hosting mode"
 TEST_CASE("the remote proxy covers every plugin extension id of the API", "[integration]")
 {
 	// Timers and FileDescriptors are served inside the host process, so they never cross to the engine. MenuPopup is
-	// missing until the host's menus cross host processes (#2741). NoteExpressions, which the test format lacks,
-	// crosses in vst3_adapter_tests.cpp.
+	// missing until the host's menus cross host processes (#2741).
 	constexpr std::array ids = {plugin::AudioPorts::extensionId(), plugin::ConfigurableAudioPorts::extensionId(),
 		plugin::AudioPortsActivation::extensionId(), plugin::NotePorts::extensionId(), plugin::NoteNames::extensionId(),
 		plugin::Params::extensionId(), plugin::State::extensionId(), plugin::Presets::extensionId(),
 		plugin::Latency::extensionId(), plugin::Tail::extensionId(), plugin::Render::extensionId(),
 		plugin::KeySwitches::extensionId(), plugin::Voices::extensionId(), plugin::ContextMenu::extensionId(),
 		plugin::RemoteControls::extensionId(), plugin::Gui::extensionId(), plugin::TrackInfoListener::extensionId(),
-		plugin::LowLatency::extensionId()};
+		plugin::LowLatency::extensionId(), plugin::NoteExpressions::extensionId()};
 	LocalHost host;
 	const std::unique_ptr<plugin::Plugin> local = localPlugin("test:gain", host);
 	for (const std::string_view id : ids)
@@ -1002,6 +1001,23 @@ TEST_CASE("the remote proxy covers every plugin extension id of the API", "[inte
 		CAPTURE(id);
 		CHECK(remote->extension(id) != nullptr);
 	}
+}
+
+TEST_CASE("the remote proxy leaves out note expressions with broken ranges, defaults or ids", "[integration]")
+{
+	plugins::HostManager manager(patientOptions());
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager, gain());
+	auto* expressions = plugin::extension<plugin::NoteExpressions>(*remote);
+	REQUIRE(expressions != nullptr);
+	const std::vector<plugin::NoteExpressionInfo> list = expressions->noteExpressions(0, 0);
+	REQUIRE(list.size() == 2);
+	CHECK(list[0].name == "Pressure");
+	CHECK(list[0].id == plugin::expressionId(plugin::NoteExpression::Pressure));
+	CHECK(list[1].name == "Own");
+	CHECK(list[1].id == plugin::g_firstPluginExpression);
+	CHECK(list[1].minValue == -2.0);
+	CHECK(list[1].maxValue == 2.0);
+	CHECK(list[1].defaultValue == 2.0);
 }
 
 TEST_CASE(

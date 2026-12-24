@@ -1896,7 +1896,12 @@ namespace gnubase::plugin::remote
 			each.defaultValue = reader.f64();
 			each.stepCount = reader.u32();
 			each.flags = reader.u32();
-			list.push_back(std::move(each));
+			// A plugin's mistakes stay out of the engine. Comparisons with a value that is no number are false.
+			const bool known = each.id <= expressionId(NoteExpression::Pressure) || each.id >= g_firstPluginExpression;
+			if (known && std::isfinite(each.minValue) && std::isfinite(each.maxValue) &&
+				each.minValue < each.maxValue && each.defaultValue >= each.minValue &&
+				each.defaultValue <= each.maxValue)
+				list.push_back(std::move(each));
 		}
 		if (!reader.ok())
 			list.clear();

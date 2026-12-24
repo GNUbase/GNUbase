@@ -60,7 +60,8 @@ namespace gnubase::tests::vst3adapter
 		HostContextRequirements = 26, // read only: 1 if IPlugInterfaceSupport says IProcessContextRequirements is
 									  // supported, otherwise 0
 		LastAttributeType = 27,       // read only: the last MIDI 2.0 note-on attribute type received / 32
-		LastAttributeData = 28,       // read only: its 16-bit data / 65535
+		LastAttributeData = 28,       // read only: its 16-bit data / 65535. An integer note expression of a MIDI 2.0
+									  // per-note controller reports its value / (2^32 - 1) here instead
 		ViewLog = 29,                 // read only: what the host did with the editor's view, as text
 		ViewResize = 30,              // hidden: setting it from 0.5 on makes the view ask its frame for that much of
 									  // 500 x 350
@@ -70,6 +71,9 @@ namespace gnubase::tests::vst3adapter
 		ViewDelay = 34,               // hidden: how long, in seconds, the next view takes to create and to attach
 		ParamCount = 35,
 	};
+
+	// A note on for this key makes the component send expressions out of their ranges and without numbers.
+	constexpr int16_t g_brokenExpressionsKey = 127;
 
 	// ViewAsks' steps; its normalized value is step / 3.
 	enum ViewAsk : uint8_t

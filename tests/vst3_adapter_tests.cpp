@@ -1381,7 +1381,7 @@ namespace
 		using Info = plugin::NoteExpressionInfo;
 		auto& expressions = ext<plugin::NoteExpressions>(plugin);
 		const std::vector<Info> list = expressions.noteExpressions(0, 0);
-		REQUIRE(list.size() == 3); // without the text type
+		REQUIRE(list.size() == 3); // without the text type and the note attributes
 		CHECK(list[0].id == plugin::expressionId(plugin::NoteExpression::Tuning));
 		CHECK(list[0].name == "Tuning");
 		CHECK(list[0].shortName == "Tun");
@@ -1428,6 +1428,7 @@ TEST_CASE("a VST3 plugin in a plugin host process lists its note expressions and
 		manager.create({pluginId(), GNUBASE_VST3_ADAPTERTEST, "GNUbase"});
 	REQUIRE(remote->init());
 	checkNoteExpressions(*remote);
+	REQUIRE(remote->setProcessMode(plugin::ProcessMode::Offline)); // no block is late on a loaded machine
 	start(*remote);
 	Runner runner(*remote);
 	plugin::Event tuning = noteEvent(plugin::EventType::NoteExpression, 20, 60, -7.25);
@@ -1490,8 +1491,21 @@ TEST_CASE("MIDI 2.0's per-note controllers reach a VST3 plugin as note expressio
 	CHECK(expressions(packet(0x40A13C00, 0xFFFFFFFF)) == Expressions{{plugin::expressionId(Kind::Pressure), 1.0}});
 	// The others are VST3's types for registered (from 202000) and assignable (from 201000) per-note controllers.
 	const uint32_t own = plugin::g_firstPluginExpression;
-	CHECK(expressions(packet(0x40013C03, 0xFFFFFFFF)) == Expressions{{own + 202003, 1.0}});
-	CHECK(expressions(packet(0x40113C07, 0xFFFFFFFF)) == Expressions{{own + 201007, 1.0}});
+	// They go as integer events with the packet's 32 bits, which the plugin reports, and come back from such events.
+	const auto check = [&](uint32_t word, uint32_t data, uint32_t type)
+	{
+		INFO("type " << type << " with " << data);
+		CHECK(
+			expressions(packet(word, data)) == Expressions{{own + type, std::round(data / 4294967295.0 * 1e9) / 1e9}});
+		const plugin::Event* raw = find(runner.out,
+			[](const plugin::Event& e) { return isParam(e, plugin::EventType::ParamValue, LastAttributeData); });
+		REQUIRE(raw != nullptr);
+		CHECK(std::llround(raw->value * 4294967295.0) == int64_t{data});
+	};
+	check(0x40013C03, 0xFFFFFFFF, 202003);
+	check(0x40013CFF, 0x12345678, 202255);
+	check(0x40113C07, 0x80000001, 201007);
+	check(0x40113C00, 0, 201000);
 	CHECK(expressions(packet(0x40113EFF, 1)).empty()); // another key
 
 	// A value that is no number reaches no plugin.
@@ -1500,6 +1514,26 @@ TEST_CASE("MIDI 2.0's per-note controllers reach a VST3 plugin as note expressio
 	broken.channel = 1;
 	broken.expression = plugin::expressionId(Kind::Pan);
 	CHECK(expressions(broken).empty());
+	stop(*plugin);
+}
+
+TEST_CASE("the expressions a VST3 plugin sends are kept in their ranges, and values that are no numbers dropped",
+	"[integration]")
+{
+	Vst3Fixture fixture;
+	const std::unique_ptr<plugin::Plugin> plugin = fixture.create();
+	start(*plugin);
+	Runner runner(*plugin);
+	runner.run(ramp(64), {noteEvent(plugin::EventType::NoteOn, 5, g_brokenExpressionsKey, 0.5)});
+	std::vector<std::pair<uint32_t, double>> sent;
+	for (const plugin::Event& event : runner.out)
+		if (event.type == plugin::EventType::NoteExpression)
+			sent.emplace_back(event.expression, event.value);
+	using Kind = plugin::NoteExpression;
+	const std::vector<std::pair<uint32_t, double>> expected{{plugin::expressionId(Kind::Volume), 0.0},
+		{plugin::expressionId(Kind::Tuning), 120.0}, {g_customExpression, 1.0},
+		{plugin::g_firstPluginExpression + 202003, 1.0}, {plugin::expressionId(Kind::Pressure), 1.0}};
+	CHECK(sent == expected);
 	stop(*plugin);
 }
 

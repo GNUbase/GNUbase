@@ -320,6 +320,7 @@ builder keeps all 131 MIDI kinds and ignores unknown kinds and points for keys w
   1314-1315).
 - A plugin's own expressions in the engine and the UI: the wrapper lists them with their names and ranges
   (`plugin::NoteExpressions`, [plugin-api.md](../plugin-api.md)), but no engine command reports them and a note's
-  `expressions` can't hold them. MPE output that allocates channels for notes that share one and a pitch range other
+  `expressions` can't hold them. Per-note MIDI 2.0 packets from the engine to hosted plugins, and expressions that
+  hosted plugins send, which their slot drops. MPE output that allocates channels for notes that share one and a pitch range other
   than 48, chasing expression after a jump into a note, per-note expression in DAWproject's own note content, and the
   arpeggiator and chord generator moving the expression of the notes they play (#1516).

@@ -135,7 +135,8 @@ namespace gnubase::pluginhost::vst3
 		// switch's title and keyswitchMin, those with a key 0-127.
 		std::vector<plugin::KeySwitch> keySwitches() override;
 		// NoteExpressions: the controller's INoteExpressionController, the predefined types as the common expressions
-		// in the wrapper's units and the others as the plugin's own with normalized values; no text or phoneme types.
+		// in the wrapper's units and the others as the plugin's own with normalized values; no text or
+		// phoneme types and no note-on or note-off attributes.
 		std::vector<plugin::NoteExpressionInfo> noteExpressions(uint32_t port, uint32_t channel) override;
 		// TrackInfoListener
 		void trackInfoChanged() override;

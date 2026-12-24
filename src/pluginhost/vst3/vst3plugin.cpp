@@ -232,9 +232,29 @@ namespace gnubase::pluginhost::vst3
 			return true;
 		}
 
-		bool expressionFromVst(
-			vst::Vst::NoteExpressionTypeID type, double normalized, uint32_t& expression, double& value)
+		// MIDI 2.0's per-note controllers are note expressions with 32-bit values, in integer events (VST 3.8).
+		constexpr bool isPerNoteController(vst::Vst::NoteExpressionTypeID type) noexcept
 		{
+			return (type >= vst::Vst::kMidi2AssignablePerNoteControllerStart &&
+					   type <= vst::Vst::kMidi2AssignablePerNoteControllerEnd) ||
+				(type >= vst::Vst::kMidi2RegisteredPerNoteControllerStart &&
+					type <= vst::Vst::kMidi2RegisteredPerNoteControllerEnd);
+		}
+
+		// MIDI 2.0's note-on and note-off attributes, which belong to those events and are no values to play.
+		constexpr bool isNoteAttribute(vst::Vst::NoteExpressionTypeID type) noexcept
+		{
+			return (type >= vst::Vst::kMidi2NoteOnAttributeStart && type <= vst::Vst::kMidi2NoteOnAttributeEnd) ||
+				(type >= vst::Vst::kMidi2NoteOffAttributeStart && type <= vst::Vst::kMidi2NoteOffAttributeEnd);
+		}
+
+		// The other way. The normalized value is limited; false also for one that is no finite number.
+		bool expressionFromVst(
+			vst::Vst::NoteExpressionTypeID type, double normalized, uint32_t& expression, double& value) noexcept
+		{
+			if (!std::isfinite(normalized))
+				return false;
+			normalized = std::clamp(normalized, 0.0, 1.0);
 			value = normalized;
 			switch (type)
 			{
@@ -1336,6 +1356,13 @@ namespace gnubase::pluginhost::vst3
 				out.polyPressure.pressure = static_cast<float>(std::clamp(event.value, 0.0, 1.0));
 				out.polyPressure.noteId = voice.id;
 			}
+			else if (isPerNoteController(type))
+			{
+				out.type = vst::Vst::Event::kNoteExpressionIntValueEvent;
+				out.noteExpressionIntValue.typeId = type;
+				out.noteExpressionIntValue.noteId = voice.id;
+				out.noteExpressionIntValue.value = static_cast<vst::uint64>(std::llround(normalized * g_maxUint32));
+			}
 			else
 			{
 				out.type = vst::Vst::Event::kNoteExpressionValueEvent;
@@ -1599,6 +1626,15 @@ namespace gnubase::pluginhost::vst3
 						in.noteExpressionValue.typeId, in.noteExpressionValue.value, event.expression, event.value))
 					add(event, -1);
 				break;
+			case vst::Vst::Event::kNoteExpressionIntValueEvent:
+				event.type = plugin::EventType::NoteExpression;
+				event.noteId = in.noteExpressionIntValue.noteId;
+				if (isPerNoteController(in.noteExpressionIntValue.typeId) &&
+					expressionFromVst(in.noteExpressionIntValue.typeId,
+						static_cast<double>(in.noteExpressionIntValue.value) / g_maxUint32, event.expression,
+						event.value))
+					add(event, -1);
+				break;
 			case vst::Vst::Event::kPolyPressureEvent:
 				event.type = plugin::EventType::NoteExpression;
 				event.expression = g_pressure;
@@ -1606,7 +1642,8 @@ namespace gnubase::pluginhost::vst3
 				event.key = in.polyPressure.pitch;
 				event.noteId = in.polyPressure.noteId;
 				event.value = in.polyPressure.pressure;
-				add(event, -1);
+				if (limitExpression(event))
+					add(event, -1);
 				break;
 			case vst::Vst::Event::kDataEvent:
 				if (in.data.type == vst::Vst::DataEvent::kMidiSysEx && in.data.bytes != nullptr)
@@ -2319,7 +2356,7 @@ namespace gnubase::pluginhost::vst3
 		for (vst::int32 i = 0; i < count; ++i)
 		{
 			TypeInfo type{};
-			if (!succeeded(m_noteExpressions->getNoteExpressionInfo(bus, ch, i, type)))
+			if (!succeeded(m_noteExpressions->getNoteExpressionInfo(bus, ch, i, type)) || isNoteAttribute(type.typeId))
 				continue;
 			// A range that isn't one is the whole range of normalized values.
 			double low = type.valueDesc.minimum;

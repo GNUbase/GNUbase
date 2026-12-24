@@ -1188,7 +1188,7 @@ namespace gnubase::pluginhost::clap
 			to.type = plugin::EventType::Midi2;
 			to.port = static_cast<int16_t>(midi.port_index);
 			std::copy(std::begin(midi.data), std::end(midi.data), std::begin(to.data));
-			// The engine takes per-note expressions as events of their own, not as packets.
+			// In the wrapper, per-note expressions are events of their own, not packets. PluginSlot drops both for now.
 			if (plugin::Event expression; expressionFromPacket(to, expression))
 				to = expression;
 			break;
