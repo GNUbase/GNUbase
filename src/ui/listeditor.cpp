@@ -60,7 +60,7 @@ namespace gnubase::ui
 			Rml::EventId::Mousescroll};
 
 		// The event types, as controller.add names them, with the list's names (p. 1253), in the filters bar's order.
-		constexpr std::array<std::pair<const char*, const char*>, 13> g_types = {{
+		constexpr std::array<std::pair<const char*, const char*>, 14> g_types = {{
 			{"note", "Note"},
 			{"controller", "Controller"},
 			{"registered", "Registered"},
@@ -74,6 +74,7 @@ namespace gnubase::ui
 			{"text", "Text"},                 // a MIDI file's meta events (#719), which have no channel either
 			{"lyrics", "Lyrics"},
 			{"smf", "SMF"},
+			{"dynamics", "Dynamics"}, // dynamics symbols (#737, p. 1177), without a channel
 		}};
 
 		constexpr std::array<std::pair<const char*, const char*>, 6> g_tools = {{
@@ -135,10 +136,11 @@ namespace gnubase::ui
 			return type == "text" || type == "lyrics" || type == "smf";
 		}
 
-		// Whether events of the type have a MIDI channel: SysEx, directions and meta events don't.
+		// Whether events of the type have a MIDI channel: SysEx, directions, dynamics and meta events
+		// don't.
 		bool hasChannel(const std::string& type)
 		{
-			return type != "sysEx" && type != "articulation" && !isMeta(type);
+			return type != "sysEx" && type != "articulation" && type != "dynamics" && !isMeta(type);
 		}
 
 		// Bytes typed as two hexadecimal digits each, separated by spaces, as hex() shows them; none for anything
@@ -772,7 +774,7 @@ namespace gnubase::ui
 						row.bank = controller.at("bank").get<int>();
 					row.data = controller.value("data", std::vector<int>());
 					row.articulation = controller.value("articulation", std::string());
-					row.text = controller.value("text", std::string());
+					row.text = controller.value(row.type == "dynamics" ? "dynamics" : "text", std::string());
 					row.reset = controller.value("reset", false);
 					row.muted = controller.value("muted", false);
 					row.unknown =
@@ -888,7 +890,7 @@ namespace gnubase::ui
 			// (#1112, p. 1291).
 			if (row.type == "sysEx" || row.type == "smf")
 				return hex(row.data);
-			if (row.type == "text" || row.type == "lyrics")
+			if (row.type == "text" || row.type == "lyrics" || row.type == "dynamics")
 				return row.text;
 			if (row.type == "articulation")
 				return row.articulation + (row.reset ? " (Reset)" : "");
@@ -1065,7 +1067,8 @@ namespace gnubase::ui
 				const bool editable = row.editable &&
 					(number(row, field) || (field == std::string("value") && row.type == "program") ||
 						(field == std::string("attributes") &&
-							(row.type == "articulation" || row.isNote() || isMeta(row.type))));
+							(row.type == "articulation" || row.type == "dynamics" || row.isNote() ||
+								isMeta(row.type))));
 				const bool menu =
 					field == std::string("attributes") && row.editable && (row.isNote() || row.type == "articulation");
 				rml += std::string(R"(<textdisplay class="list-cell" field=")") + field + '"' +
@@ -1800,9 +1803,10 @@ namespace gnubase::ui
 					edit(std::move(changes));
 				}
 			}
-			else if (edited.type == "text" || edited.type == "lyrics")
+			else if (edited.type == "text" || edited.type == "lyrics" || edited.type == "dynamics")
 			{
-				changes[{edited.part, "controller.set"}].push_back({{"id", edited.id}, {"text", typed}});
+				changes[{edited.part, "controller.set"}].push_back(
+					{{"id", edited.id}, {edited.type == "dynamics" ? "dynamics" : "text", typed}});
 				edit(std::move(changes));
 			}
 			else if (edited.type == "smf")
@@ -1922,6 +1926,10 @@ namespace gnubase::ui
 		if (m_insertType == "text" || m_insertType == "lyrics")
 		{
 			controller["text"] = "";
+		}
+		else if (m_insertType == "dynamics")
+		{
+			controller["dynamics"] = "mf";
 		}
 		else if (m_insertType == "smf")
 		{

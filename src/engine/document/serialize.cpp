@@ -16,6 +16,7 @@
 #include "engine/metronome/metronomesettings.h"
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/drummaps.h"
+#include "engine/midi/dynamics.h"
 #include "engine/midi/mpeinput.h"
 #include "engine/midi/patterns.h"
 #include "engine/processors/builtin.h"
@@ -85,6 +86,7 @@ namespace gnubase::engine
 			{ControllerType::Text, "text"},
 			{ControllerType::Lyrics, "lyrics"},
 			{ControllerType::Smf, "smf"},
+			{ControllerType::Dynamics, "dynamics"},
 		};
 
 		constexpr struct
@@ -973,7 +975,8 @@ namespace gnubase::engine
 			{"pitchbendGrid",
 				{{"show", track.pitchbendGrid.show}, {"snap", track.pitchbendGrid.snap}, {"up", track.pitchbendGrid.up},
 					{"down", track.pitchbendGrid.down}, {"link", track.pitchbendGrid.link}}},
-			{"groupEditing", track.groupEditing}, {"lock", track.lock}, {"showClickPatterns", track.showClickPatterns},
+			{"dynamicsMapping", midi::dynamicsMappingJson(track.dynamicsMapping)}, {"groupEditing", track.groupEditing},
+			{"lock", track.lock}, {"showClickPatterns", track.showClickPatterns},
 			{"writeAutomation", track.writeAutomation}, {"trimAutomation", track.trimAutomation}, {"mute", track.mute},
 			{"solo", track.solo}, {"eventType", track.patternEvents ? "pattern" : "midiPart"}};
 		Json quickControls = Json::array();
@@ -1426,6 +1429,9 @@ namespace gnubase::engine
 			json["articulation"] = controller.articulation;
 			json["reset"] = controller.value != 0;
 			return json;
+		case ControllerType::Dynamics:
+			json["dynamics"] = midi::dynamicsName(controller.number);
+			return json;
 		case ControllerType::Text:
 		case ControllerType::Lyrics:
 			json["text"] = std::string(controller.data.begin(), controller.data.end());
@@ -1477,6 +1483,14 @@ namespace gnubase::engine
 		else if (type == ControllerType::Program)
 		{
 			controller.value = json.value("bank", g_noBank);
+		}
+		else if (type == ControllerType::Dynamics)
+		{
+			const std::string symbol = json.value("dynamics", std::string());
+			const std::optional<uint16_t> number = midi::dynamicsFromName(symbol);
+			if (!number.has_value())
+				throw std::invalid_argument("no dynamics symbol " + symbol);
+			controller.number = *number;
 		}
 		else if (type == ControllerType::Text || type == ControllerType::Lyrics)
 		{
@@ -3389,6 +3403,8 @@ namespace gnubase::engine
 				throw std::invalid_argument("unknown name list " + track.nameList);
 			// The pitchbend lane's semitones grid (#737), files from before it have the defaults.
 			track.pitchbendGrid = pitchbendGridFromJson(item, track.id);
+			// Files from before #737 have none.
+			track.dynamicsMapping = midi::changedDynamicsMapping({}, item.value("dynamicsMapping", Json::object()));
 			track.groupEditing = track.type == TrackType::Folder && item.value("groupEditing", false); // #1579
 			track.lock = (track.type == TrackType::Signature || track.type == TrackType::Tempo) &&
 				item.value("lock", false); // #729, #2859

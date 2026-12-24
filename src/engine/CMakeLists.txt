@@ -382,6 +382,7 @@ add_library(gnubase-engine STATIC
 	midi/controllernames.cpp midi/controllernames.h
 	midi/devices.cpp midi/devices.h
 	midi/drummaps.cpp midi/drummaps.h
+	midi/dynamics.cpp midi/dynamics.h
 	midi/effects.h
 	midi/expressionevent.h
 	midi/functioncommands.cpp midi/functioncommands.h

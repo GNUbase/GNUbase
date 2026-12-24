@@ -229,6 +229,16 @@ menuitem.has-events > svg.lane-events
 	width: 3dp;
 }
 
+/* An event without a value on the SysEx and Dynamics lanes (#737, reference manual pp. 1158, 1177): a block as high as
+   the lane with its bytes or its symbol, beside the triangle that opens the symbols or the MIDI SysEx Editor. */
+.controller-step.symbol
+{
+	overflow: hidden;
+	white-space: nowrap;
+	padding-left: 10dp;
+	line-height: 14dp;
+}
+
 /* The object selection tool's pointing hand over pitchbend events (reference manual p. 1176). */
 .key-editor[tool=objectSelection] .controller-lane[lane-kind=pitchBend] .controller-step:not(.inactive)
 {
@@ -246,7 +256,7 @@ menuitem.has-events > svg.lane-events
 	cursor: tool-draw;
 }
 
-.key-editor[tool=line] .controller-lane:not([lane-kind=articulations]) .controller-lane-area
+.key-editor[tool=line] .controller-lane:not([lane-kind=articulations]):not([lane-kind=sysEx]):not([lane-kind=dynamics]) .controller-lane-area
 {
 	cursor: tool-line;
 }
@@ -263,6 +273,8 @@ menuitem.has-events > svg.lane-events
 .key-editor[tool=mute] .controller-lane[lane-kind=channelPressure] .controller-lane-area,
 .key-editor[tool=mute] .controller-lane[lane-kind=polyPressure] .controller-lane-area,
 .key-editor[tool=mute] .controller-lane[lane-kind=program] .controller-lane-area,
+.key-editor[tool=mute] .controller-lane[lane-kind=sysEx] .controller-lane-area,
+.key-editor[tool=mute] .controller-lane[lane-kind=dynamics] .controller-lane-area,
 .key-editor[tool=mute] .controller-lane[lane-kind=registered] .controller-lane-area,
 .key-editor[tool=mute] .controller-lane[lane-kind=assignable] .controller-lane-area
 {
@@ -526,8 +538,8 @@ menuitem.has-events > svg.lane-events
 	vertical-align: 0;
 }
 
-/* The arrow in a direction's upper left corner that opens its event pop-up menu (p. 1290), shown while the mouse is
-   over the direction or it is selected. */
+/* The arrow in a direction's upper left corner that opens its event pop-up menu (p. 1290), and that of a SysEx or
+   dynamics event (p. 1177), shown while the mouse is over the direction or event or it is selected. */
 .articulation-menu-arrow
 {
 	visibility: hidden;
@@ -543,6 +555,8 @@ menuitem.has-events > svg.lane-events
 	left: 4dp;
 }
 
+.controller-step.symbol:hover .articulation-menu-arrow,
+.controller-step.symbol.selected .articulation-menu-arrow,
 .articulation-item.direction:hover .articulation-menu-arrow,
 .articulation-item.direction.selected .articulation-menu-arrow
 {

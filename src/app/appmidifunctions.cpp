@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdlib>
 #include <filesystem>
 #include <functional>
 #include <map>
@@ -630,28 +631,35 @@ namespace gnubase::app
 			int semitones; // 0: delete
 			const char* keys;
 		};
-		for (const NoteKeys& command :
-			{NoteKeys{"keyEditor.transposeUp", "Transposes the key editor's selected notes up by a semitone.", 1, "Up"},
-				NoteKeys{"keyEditor.transposeDown", "Transposes the key editor's selected notes down by a semitone.",
-					-1, "Down"},
-				NoteKeys{"keyEditor.transposeOctaveUp", "Transposes the key editor's selected notes up by an octave.",
-					12, "Shift+Up"},
-				NoteKeys{"keyEditor.transposeOctaveDown",
-					"Transposes the key editor's selected notes down by an octave.", -12, "Shift+Down"},
-				NoteKeys{"keyEditor.delete",
-					"Deletes the key editor's selected notes, or with a controller lane focused the selected "
-					"controller "
-					"events, or the Articulations lane's selected directions and attributes.",
-					0, "Delete"}})
+		for (const NoteKeys& command : {NoteKeys{"keyEditor.transposeUp",
+											"Transposes the key editor's selected notes up by a semitone, or with the "
+											"Dynamics lane focused makes the "
+											"selected dynamics a symbol louder.",
+											1, "Up"},
+				 NoteKeys{"keyEditor.transposeDown",
+					 "Transposes the key editor's selected notes down by a semitone, or with the Dynamics lane focused "
+					 "makes the selected dynamics a symbol softer.",
+					 -1, "Down"},
+				 NoteKeys{"keyEditor.transposeOctaveUp", "Transposes the key editor's selected notes up by an octave.",
+					 12, "Shift+Up"},
+				 NoteKeys{"keyEditor.transposeOctaveDown",
+					 "Transposes the key editor's selected notes down by an octave.", -12, "Shift+Down"},
+				 NoteKeys{"keyEditor.delete",
+					 "Deletes the key editor's selected notes, or with a controller lane focused the selected "
+					 "controller "
+					 "events, or the Articulations lane's selected directions and attributes.",
+					 0, "Delete"}})
 		{
 			ui::UiCommand added(command.id, command.description,
 				[this, semitones = command.semitones](ui::Window& /*window*/, Rml::Element* zone)
 				{
 					ui::KeyEditor* keys = keyEditorOf(zone);
-					if (keys != nullptr && semitones != 0)
-						keys->transpose(semitones);
-					else if (keys != nullptr)
+					if (keys == nullptr)
+						return;
+					if (semitones == 0)
 						keys->removeSelected(zone);
+					else if (std::abs(semitones) != 1 || !keys->stepDynamics(zone, semitones))
+						keys->transpose(semitones);
 				});
 			added.repeats = command.semitones != 0; // holding Up or Down goes on transposing (#2109)
 			m_keys.add(std::move(added));
@@ -660,6 +668,8 @@ namespace gnubase::app
 		m_keys.bind({"Backspace", "keyEditor.delete", Json::object(), "keyEditor"});
 		// In the controller lanes' zone too, so that it gets that zone and acts on the focused lane (#3004).
 		m_keys.bind({"Delete", "keyEditor.delete", Json::object(), "controllerLanes"});
+		m_keys.bind({"Up", "keyEditor.transposeUp", Json::object(), "controllerLanes"});
+		m_keys.bind({"Down", "keyEditor.transposeDown", Json::object(), "controllerLanes"});
 		m_keys.bind({"Backspace", "keyEditor.delete", Json::object(), "controllerLanes"});
 		// Copy, Cut and Paste (Mod+C, Mod+X and Mod+V, reference manual pp. 1133, 1156, 1160, 1180, 1189): the selected
 		// notes to the lane clipboard and back in at the project cursor, or in the zone of the controller lanes while a

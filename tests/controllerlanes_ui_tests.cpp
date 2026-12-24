@@ -3469,3 +3469,187 @@ TEST_CASE("each lane's value at the project cursor follows the playback position
 	REQUIRE(f.app.waitUntil([&] { return value() == "0"; }));
 	f.app.call("transport.stop");
 }
+
+TEST_CASE("the Dynamics lane adds symbols and changes them with their menu, the wheel and Up and Down", "[ui]")
+{
+	// #737, reference manual pp. 1177-1178.
+	Fixture f;
+	f.add({0});
+	const std::string item = "[lane-type=dynamics]";
+	f.choose("#controller-lane-create", "#controller-create-menu menuitem" + item);
+	REQUIRE(f.app.waitUntil([&] { return f.elements(Fixture::area(1)).size() == 1; }));
+	CHECK(f.lanes()[1] == Json{{"type", "dynamics"}, {"number", 0}});
+	const auto symbols = [&f]
+	{
+		std::vector<std::string> found;
+		for (const Json& event : f.controllers())
+			found.push_back(event.at("dynamics").get<std::string>());
+		return found;
+	};
+	const auto shown = [&f](size_t index)
+	{
+		const Json steps = f.elements(".controller-step.symbol");
+		return index < steps.size() ? steps.at(index).value("text", std::string()) : std::string();
+	};
+	using Symbols = std::vector<std::string>;
+
+	// The draw tool inserts mezzo forte at the snapped position, also over an event before it, which lasts until there.
+	f.tool("draw");
+	f.click(f.at(1, 2.1, 0.5));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-step.symbol").size() == 1; }));
+	f.click(f.at(1, 8.1, 0.2));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-step.symbol").size() == 2; }));
+	CHECK(symbols() == Symbols{"mf", "mf"});
+	CHECK(f.controllers()[0].at("position") == 2 * g_sixteenth);
+	CHECK(f.controllers()[1].at("position") == 8 * g_sixteenth);
+	CHECK(shown(0) == "mf");
+	const Json first = f.elements(".controller-step.symbol").at(0).at("box");
+	const Json second = f.elements(".controller-step.symbol").at(1).at("box");
+	CHECK(first.at("x").get<double>() + first.at("width").get<double>() ==
+		Approx(second.at("x").get<double>()).margin(1.5));
+	CHECK(first.at("height").get<double>() == Approx(f.box(Fixture::area(1)).at("height").get<double>()).margin(2.0));
+
+	// The triangle's menu chooses another symbol.
+	f.tool("objectSelection");
+	const uint64_t firstId = f.controllers()[0].at("id").get<uint64_t>();
+	const std::string event = ".controller-step[controller=\"" + std::to_string(firstId) + "\"]";
+	f.click(f.at(1, 5.0, 0.3));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(event + ".selected").size() == 1; }));
+	f.choose(event + " .articulation-menu-arrow", "#controller-dynamics-menu menuitem[lane-dynamics=\"8\"]");
+	REQUIRE(f.app.waitUntil([&] { return symbols() == Symbols{"fff", "mf"}; }));
+	REQUIRE(f.app.waitUntil([&] { return shown(0) == "fff"; }));
+
+	// Several selected ones change by the same steps, each from its own symbol, up to the list's end.
+	f.click(f.at(1, 12.0, 0.3), {"shift"});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-step.symbol.selected").size() == 2; }));
+	f.app.ui().key(f.window, "Up");
+	REQUIRE(f.app.waitUntil([&] { return symbols() == Symbols{"ffff", "f"}; }));
+	REQUIRE(f.app.waitUntil([&] { return shown(0) == "ffff" && shown(1) == "f"; }));
+	f.app.ui().key(f.window, "Up");
+	REQUIRE(f.app.waitUntil([&] { return symbols() == Symbols{"ffff", "ff"}; }));
+	REQUIRE(f.app.waitUntil([&] { return shown(1) == "ff"; }));
+	f.app.ui().key(f.window, "Down");
+	REQUIRE(f.app.waitUntil([&] { return symbols() == Symbols{"fff", "f"}; }));
+	REQUIRE(f.app.waitUntil([&] { return shown(0) == "fff" && shown(1) == "f"; }));
+	CHECK(f.midiPart().at("notes").at(0).at("pitch") == 60); // the keys left the notes alone
+
+	// The wheel over one that isn't selected changes that one.
+	f.click(f.at(1, 0.5, 0.3)); // beside the events
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-step.symbol.selected").empty(); }));
+	f.app.ui().wheel(f.window, f.at(1, 12.0, 0.3), 0.0F, 1.0F);
+	REQUIRE(f.app.waitUntil([&] { return symbols() == Symbols{"fff", "mf"}; }));
+	REQUIRE(f.app.waitUntil([&] { return shown(1) == "mf"; }));
+
+	// A rectangle selects what starts in it, whatever its height, and opens no controller event editor (p. 1187).
+	f.drag(f.at(1, 0.5, 0.2), f.at(1, 9.0, 0.4));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-step.symbol.selected").size() == 2; }));
+	CHECK(f.elements(".controller-event-editor.open").empty());
+
+	// The list editor lists them with their symbols.
+	f.app.call("editor.set", {{"editor", "window"}, {"content", "list"}});
+	const std::string row = ".list-row[controller=\"" + std::to_string(firstId) + "\"]";
+	REQUIRE(f.app.waitUntil([&] { return f.elements(row).size() == 1; }));
+	CHECK(f.elements(row + " .list-type").at(0).at("text") == "Dynamics");
+	CHECK(f.elements(row + " textdisplay[field=attributes]").at(0).value("text", "") == "fff");
+}
+
+TEST_CASE("the Dynamics lane's Map button and Dynamics Mapping Setup set the track's dynamics mapping", "[ui]")
+{
+	// #737, reference manual pp. 1178-1179.
+	Fixture f;
+	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "dynamics"}}}}});
+	const std::string map = ".pitchbend-control[lane-action=mapDynamics]";
+	REQUIRE(f.app.waitUntil([&] { return f.visible(map); }));
+	const auto mapping = [&f]
+	{
+		const Json project = f.app.call("project.get");
+		for (const Json& each : project.at("tracks"))
+			if (each.at("id") == f.track)
+				return each.at("dynamicsMapping");
+		return Json();
+	};
+	f.click(of(map));
+	REQUIRE(f.app.waitUntil([&] { return mapping().at("active") == true; }));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(map + ".on").size() == 1; }));
+	f.app.call("track.set",
+		{{"track", f.track},
+			{"dynamicsMapping",
+				{{"sendVolume", "cc7"}, {"sendController", 2}, {"levels", {{"pp", {{"velocity", 33}}}}}}}});
+
+	// The setup, from the lane's button, shows the track's mapping; Initialize fills the table for the range chosen.
+	f.settle();
+	f.click(of(".pitchbend-control[lane-action=setupDynamics]"));
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#dynamics-velocity-pp"); }));
+	const auto value = [&f](const std::string& id) { return f.elements(id).at(0).at("attributes").value("value", ""); };
+	CHECK(value("#dynamics-velocity-pp") == "33");
+	CHECK(value("#dynamics-send-volume") == "cc7");
+	CHECK(value("#dynamics-send-controller") == "2");
+	CHECK(f.elements("#dynamics-active").at(0).at("attributes").contains("checked"));
+	f.click(of("#dynamics-range")); // the list's first option is pp-ff
+	f.app.ui().key(f.window, "Up");
+	f.app.ui().key(f.window, "Enter");
+	REQUIRE(f.app.waitUntil([&] { return value("#dynamics-range") == "pp-ff"; }));
+	f.click(of("#dynamics-initialize"));
+	const Json levels = f.app.call("dynamics.levels", {{"range", "pp-ff"}}).at("levels");
+	const std::string velocity = std::to_string(levels.at("pppp").at("velocity").get<int>());
+	REQUIRE(f.app.waitUntil([&] { return value("#dynamics-velocity-pppp") == velocity; }));
+	f.click(of("label[for=dynamics-change-velocities]"));
+	f.click(of("#dynamics-ok"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#dynamics-mapping-dialog").empty(); }));
+	CHECK(mapping() ==
+		Json({{"active", true}, {"changeVelocities", false}, {"sendVolume", "cc7"}, {"sendController", 2},
+			{"levels", levels}}));
+
+	// From the Controller Lane Setup menu too, and Cancel changes nothing.
+	f.choose("#controller-lane-setup", "#controller-setup-menu menuitem[lane-action=setupDynamics]");
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#dynamics-initialize"); }));
+	const Json before = mapping();
+	f.click(of("#dynamics-initialize"));
+	f.click(of("#dynamics-cancel"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#dynamics-mapping-dialog").empty(); }));
+	CHECK(mapping() == before);
+}
+
+TEST_CASE("the SysEx lane shows a part's messages, adds them and opens the MIDI SysEx Editor", "[ui]")
+{
+	// #737, reference manual p. 1158.
+	Fixture f;
+	const Json added = f.app.call("controller.add",
+		{{"part", f.part},
+			{"controllers", {{{"position", 0}, {"type", "sysEx"}, {"data", {0xF0, 0x41, 0x10, 0xF7}}}}}});
+	f.add({0}); // once its velocity shows, the editor has the event added before
+	f.choose("#controller-lane-create", "#controller-create-menu menuitem[lane-action=showUsed]");
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-step.symbol").size() == 1; }));
+	CHECK(f.lanes()[1] == Json{{"type", "sysEx"}, {"number", 0}});
+	CHECK(f.elements(".controller-lane-type").at(1).at("text") == "SysEx");
+	CHECK(f.elements(".controller-step.symbol").at(0).at("text") == "F0 41 10 F7");
+
+	f.tool("draw");
+	f.click(f.at(1, 8.1, 0.5));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(".controller-step.symbol").size() == 2; }));
+	CHECK(f.controllers()[1].at("data") == Json({0xF0, 0xF7}));
+	CHECK(f.controllers()[1].at("position") == 8 * g_sixteenth);
+
+	// The triangle opens the MIDI SysEx Editor (p. 1258) for the message.
+	f.tool("objectSelection");
+	const std::string event = ".controller-step[controller=\"" +
+		std::to_string(added.at("controllers").at(0).at("id").get<uint64_t>()) + "\"]";
+	f.click(f.at(1, 4.0, 0.3));
+	REQUIRE(f.app.waitUntil([&] { return f.elements(event + ".selected").size() == 1; }));
+	f.click(of(event + " .articulation-menu-arrow"));
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#sysex-editor-delete"); }));
+	CHECK(f.elements("#sysex-editor-bytes .sysex-byte").size() == 4);
+	f.click(of("#sysex-editor-delete"));
+	f.click(of("#sysex-editor-ok"));
+	REQUIRE(f.app.waitUntil([&] { return f.controllers()[0].at("data") == Json({0xF0, 0x10, 0xF7}); }));
+
+	// A drag of an event changes nothing, and the erase tool removes it.
+	const size_t steps = f.steps();
+	f.drag(f.at(1, 4.0, 0.3), f.at(1, 4.0, 0.9));
+	f.settle();
+	CHECK(f.steps() == steps);
+	f.tool("erase");
+	f.click(f.at(1, 4.0, 0.3));
+	REQUIRE(f.app.waitUntil([&] { return f.controllers().size() == 1; }));
+	CHECK(f.controllers()[0].at("data") == Json({0xF0, 0xF7}));
+}

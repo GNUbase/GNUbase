@@ -105,7 +105,7 @@ namespace gnubase::ui
 			std::optional<int> bank;                // program changes: the bank select, 0 to 16383
 			std::vector<int> data;                  // SysEx and SMF events
 			std::string articulation;               // a direction's name (#1112)
-			std::string text;                       // text and lyrics events (#719)
+			std::string text;                       // text and lyrics events (#719), a dynamics symbol
 			bool reset = false;                     // a direction that is a reset
 			bool muted = false;                     // an event that doesn't play (p. 1255)
 			std::vector<std::string> articulations; // a note's attributes

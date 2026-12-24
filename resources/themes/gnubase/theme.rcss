@@ -1380,6 +1380,12 @@
 	{
 		background-color: #3f4559;
 	}
+	.controller-step.symbol
+	{
+		font-size: 8dp;
+		border-left-width: 1px;
+		border-left-color: #303754;
+	}
 	.controller-curve-handle
 	{
 		background-color: #e12ad8;

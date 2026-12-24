@@ -10,6 +10,7 @@
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/midi/controllerlanes.h"
+#include "engine/midi/dynamics.h"
 #include "engine/midi/midivalues.h"
 #include "engine/midi/patterns.h"
 #include "engine/midi/trackchannel.h"
@@ -209,6 +210,9 @@ namespace gnubase::engine
 					sources.push_back(part);
 					if (project.patterns.count(part.pattern) != 0)
 						sources.back().notes = midi::playedNotes(project, part);
+					// The layers' tracks have no dynamics mapping: their parts have what the source's plays (#737).
+					if (std::optional<MidiPart> dynamics = midi::playedDynamics(project, sources.back()))
+						sources.back() = std::move(*dynamics);
 				}
 			for (const InstrumentLayer& layer : layered.layers)
 				for (const MidiPart& part : sources)

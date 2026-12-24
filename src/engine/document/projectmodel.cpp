@@ -46,6 +46,7 @@
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/controllerlanes.h"
 #include "engine/midi/drummaps.h"
+#include "engine/midi/dynamics.h"
 #include "engine/midi/functioncommands.h"
 #include "engine/midi/logicalcommands.h"
 #include "engine/midi/patterns.h"
@@ -2203,6 +2204,20 @@ namespace gnubase::engine
 				if (next.snap && !grid.contains("show"))
 					next.show = true;
 				track.pitchbendGrid = next;
+			}
+			if (parameters.contains("dynamicsMapping"))
+			{
+				require(track.type == TrackType::Midi || track.type == TrackType::Instrument,
+					"only MIDI and instrument tracks have a dynamics mapping");
+				try
+				{
+					track.dynamicsMapping =
+						midi::changedDynamicsMapping(track.dynamicsMapping, parameters.at("dynamicsMapping"));
+				}
+				catch (const std::invalid_argument& problem)
+				{
+					throw CommandError(problem.what());
+				}
 			}
 			if (parameters.contains("articulationMap"))
 			{
@@ -4745,7 +4760,7 @@ namespace gnubase::engine
 		if (!parsed.has_value())
 			throw CommandError(name +
 				".type must be controller, pitchBend, channelPressure, polyPressure, program, sysEx, articulation, "
-				"registered, assignable, text, lyrics or smf");
+				"registered, assignable, text, lyrics, smf or dynamics");
 		const ControllerType type = *parsed;
 		const auto needs = [&](const char* key) { require(item.contains(key), name + "." + key + " is required"); };
 		if (hasNumber(type))
@@ -4758,6 +4773,12 @@ namespace gnubase::engine
 		{
 			needs("articulation");
 			require(!item.at("articulation").get<std::string>().empty(), name + ".articulation must not be empty");
+		}
+		else if (type == ControllerType::Dynamics)
+		{
+			needs("dynamics");
+			const std::string symbol = item.at("dynamics").get<std::string>();
+			require(midi::dynamicsFromName(symbol).has_value(), name + ".dynamics: no dynamics symbol " + symbol);
 		}
 		else if (type == ControllerType::Text || type == ControllerType::Lyrics)
 		{
@@ -7973,7 +7994,16 @@ namespace gnubase::engine
 				"grid (reference manual pp. 1173-1176), saved with the project: show (Show Semitones Grid), snap (Snap "
 				"Pitchbend Events, which also activates show unless the same command says otherwise), up and down "
 				"(Pitchbend Range: Up 1-96 and Down -96 to -1 semitones, default 2 and -2) and link (Link, while on a "
-				"range given alone sets the other to its opposite). lock, for the tempo and signature tracks, is "
+				"range given alone sets the other to its opposite). dynamicsMapping, for a MIDI or instrument track, "
+				"is how its dynamics symbols play (controller.add's type dynamics, reference manual pp. 1177-1179), "
+				"saved with the project; what isn't given stays: active, whether the track plays them (default "
+				"false); changeVelocities, whether the notes from a symbol to the part's next one play with its "
+				"velocity, a share of their own in percent; sendVolume, how it sends its volume: off (the default), "
+				"cc11 (Expression), cc7 (Main Volume) or noteVolume, the volume expression of notes that have none of "
+				"their own, for a track that plays an instrument, 127 at unity gain; sendController, the controller "
+				"0-127 it sends, or -1 for none (the default); and levels, by symbol (pppp, ppp, pp, p, mp, mf, f, "
+				"ff, fff and ffff) its velocity (1-200), volume and controller (0-127), as dynamics.levels gives them "
+				"to begin with. lock, for the tempo and signature tracks, is "
 				"their Lock (reference manual pp. 162-163): while it is on, every command that would change the tempo "
 				"track's events (tempo track) or the time signature events (signature track) is refused. "
 				"showClickPatterns is the signature track's Show Click Patterns, with which its lane shows each time "
@@ -8009,6 +8039,15 @@ namespace gnubase::engine
 								{"up", {{"type", "integer"}, {"minimum", 1}, {"maximum", 96}}},
 								{"down", {{"type", "integer"}, {"minimum", -96}, {"maximum", -1}}},
 								{"link", booleanSchema}})},
+						{"dynamicsMapping",
+							objectSchema({{"active", booleanSchema}, {"changeVelocities", booleanSchema},
+								{"sendVolume", enumSchema({"off", "cc11", "cc7", "noteVolume"})},
+								{"sendController", {{"type", "integer"}, {"minimum", -1}, {"maximum", 127}}},
+								{"levels",
+									{{"type", "object"},
+										{"additionalProperties",
+											objectSchema({{"velocity", integerSchema}, {"volume", integerSchema},
+												{"controller", integerSchema}})}}}})},
 						{"lock", booleanSchema}, {"showClickPatterns", booleanSchema},
 						{"writeAutomation", booleanSchema}, {"trimAutomation", booleanSchema},
 						{"eventType", eventTypes}},
@@ -8662,16 +8701,16 @@ namespace gnubase::engine
 			[](Project& project, CommandContext& context)
 			{ return removeFromPart(project, context, &MidiPart::notes, "notes", "note"); });
 
-		const Json controller =
-			objectSchema({{"position", integerSchema},
-							 {"type",
-								 enumSchema({"controller", "pitchBend", "channelPressure", "polyPressure", "program",
-									 "sysEx", "articulation", "registered", "assignable", "text", "lyrics", "smf"})},
-							 {"number", integerSchema}, {"value", numberSchema}, {"channel", integerSchema},
-							 {"bank", integerSchema}, {"data", arraySchema(integerSchema)},
-							 {"articulation", stringSchema}, {"reset", booleanSchema}, {"text", stringSchema},
-							 {"muted", booleanSchema}, {"curve", enumSchema({"step", "ramp"})}, {"bend", numberSchema}},
-				{"position"});
+		const Json controller = objectSchema(
+			{{"position", integerSchema},
+				{"type",
+					enumSchema({"controller", "pitchBend", "channelPressure", "polyPressure", "program", "sysEx",
+						"articulation", "registered", "assignable", "text", "lyrics", "smf", "dynamics"})},
+				{"number", integerSchema}, {"value", numberSchema}, {"channel", integerSchema}, {"bank", integerSchema},
+				{"data", arraySchema(integerSchema)}, {"articulation", stringSchema}, {"reset", booleanSchema},
+				{"text", stringSchema}, {"dynamics", stringSchema}, {"muted", booleanSchema},
+				{"curve", enumSchema({"step", "ramp"})}, {"bend", numberSchema}},
+			{"position"});
 		add(engine,
 			{"controller.add", 1,
 				"Adds controller events to a MIDI part: position from the part's start in ticks, MIDI channel 0-15 "
@@ -8686,7 +8725,10 @@ namespace gnubase::engine
 				"parameter number and data entry. text and lyrics: a MIDI file's text and lyrics meta events, text "
 				"their text; smf: any other meta event of a MIDI file, number its meta type 0-127 (not 47, the end of "
 				"track) and data its bytes 0-255 (default none). These three have no channel and play nothing; "
-				"midiFile.export writes all three, midiFile.import reads text and lyrics only. A pitchBend event "
+				"midiFile.export writes all three, midiFile.import reads text and lyrics only. dynamics: a dynamics "
+				"symbol (reference manual pp. 1177-1179), dynamics one of pppp, ppp, pp, p, mp, mf, f, ff, fff and "
+				"ffff; it has no channel, holds until the part's next one and plays as its track's dynamics mapping "
+				"says (track.set dynamicsMapping). A pitchBend event "
 				"snaps to its track's semitones grid (track.set pitchbendGrid) while the track has Snap Pitchbend "
 				"Events on (reference manual pp. 1173-1176). curve (default the user setting midi.newControllerEvents) "
 				"says how a control change, pitch bend, channel pressure, poly pressure or registered or assignable "

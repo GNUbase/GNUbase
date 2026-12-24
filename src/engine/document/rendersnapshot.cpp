@@ -14,6 +14,7 @@
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/controllerlanes.h"
 #include "engine/midi/drummaps.h"
+#include "engine/midi/dynamics.h"
 #include "engine/midi/midivalues.h"
 #include "engine/midi/patterns.h"
 #include "engine/midi/trackchannel.h"
@@ -557,7 +558,7 @@ namespace gnubase::engine
 			for (const auto& [id, controller] : part.controllers)
 			{
 				if (controller.position >= end - start || controller.type == ControllerType::Articulation ||
-					isMeta(controller.type) || controller.muted)
+					controller.type == ControllerType::Dynamics || isMeta(controller.type) || controller.muted)
 					continue;
 				auto number = static_cast<uint16_t>(controller.number);
 				uint32_t output = 0;
@@ -2127,7 +2128,9 @@ namespace gnubase::engine
 				played = part;
 				played.notes = midi::playedNotes(project, part);
 			}
-			const MidiPart& compiled = isPattern ? played : part;
+			// Its dynamics as the track's dynamics mapping plays them (#737).
+			const std::optional<MidiPart> dynamics = midi::playedDynamics(project, isPattern ? played : part);
+			const MidiPart& compiled = dynamics.has_value() ? *dynamics : (isPattern ? played : part);
 			// The layers of a layered instrument whose source holds the part play it too (#1854), unless the source's
 			// own mute button mutes it: a layer's own mute and solo are its channel's.
 			if (!channel.muted)

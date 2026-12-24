@@ -1339,7 +1339,7 @@ TEST_CASE("the editor views have controller lanes, a controller selection and Au
 	CHECK(view.at("lanesHeight") == 300); // the divider's (p. 1158)
 	CHECK(view.at("lanes").at(1) == Json{{"type", "pitchBend"}, {"number", 0}});
 	CHECK(view.at("showLanes") == false);
-	CHECK_THAT(f.fails("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "sysEx"}}}}}),
+	CHECK_THAT(f.fails("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "text"}}}}}),
 		ContainsSubstring("lanes[0].type"));
 	CHECK_THAT(f.fails("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 128}}}}}),
 		ContainsSubstring("lanes[0].number"));
@@ -1868,4 +1868,297 @@ TEST_CASE("Snap Pitchbend Events snaps pitchbend events to the track's semitones
 	const Json loose = f.call("controller.add",
 		{{"part", f.part}, {"controllers", {{{"position", 7 * g_sixteenth}, {"type", "pitchBend"}, {"value", 0.7}}}}});
 	CHECK(loose.at("controllers").at(0).at("value").get<double>() == Approx(0.7).margin(1e-6));
+}
+
+namespace
+{
+	Json dynamicsAt(int64_t position, const std::string& symbol)
+	{
+		return {{"position", position}, {"type", "dynamics"}, {"dynamics", symbol}};
+	}
+
+	// The rendered control changes of a number, by position: their position and MIDI 1.0 value.
+	std::vector<std::pair<int64_t, int>> renderedControls(Fixture& f, int number)
+	{
+		std::vector<std::pair<int64_t, int>> events;
+		for (const engine::RenderController& controller : f.renderedControllers())
+			if (controller.type == engine::ControllerType::Control && controller.number == number)
+				events.emplace_back(
+					controller.position, static_cast<int>(engine::midi::controllerToMidi1(controller.value)));
+		std::sort(events.begin(), events.end());
+		return events;
+	}
+
+	double share(const engine::RenderNote& note)
+	{
+		return note.velocity / engine::g_maxVelocity;
+	}
+}
+
+TEST_CASE("dynamics events are symbols of a part, checked, changed and saved with the project", "[integration]")
+{
+	// #737, reference manual pp. 1177-1178.
+	const test::TempDir dir;
+	Fixture f;
+	const Json added = f.call("controller.add", {{"part", f.part}, {"controllers", {dynamicsAt(g_quarter, "mf")}}});
+	const Json event = added.at("controllers").at(0);
+	CHECK(event.at("dynamics") == "mf");
+	CHECK_FALSE(event.contains("channel"));
+	CHECK_FALSE(event.contains("value"));
+
+	const uint64_t id = event.at("id").get<uint64_t>();
+	f.call("controller.set", {{"part", f.part}, {"controllers", {{{"id", id}, {"dynamics", "ffff"}}}}});
+	CHECK(f.controllers().at(0).at("dynamics") == "ffff");
+	CHECK_THAT(f.fails("controller.set", {{"part", f.part}, {"controllers", {{{"id", id}, {"dynamics", "sfz"}}}}}),
+		ContainsSubstring("no dynamics symbol sfz"));
+	CHECK_THAT(f.fails("controller.set", {{"part", f.part}, {"controllers", {{{"id", id}, {"value", 0.5}}}}}),
+		ContainsSubstring("value"));
+	CHECK_THAT(
+		f.fails("controller.add", {{"part", f.part}, {"controllers", {{{"position", 0}, {"type", "dynamics"}}}}}),
+		ContainsSubstring("dynamics is required"));
+
+	f.call("track.set",
+		{{"track", f.track},
+			{"dynamicsMapping",
+				{{"active", true}, {"sendVolume", "cc7"}, {"sendController", 1},
+					{"levels", {{"ffff", {{"velocity", 150}}}}}}}});
+	const Json before = f.call("project.get");
+	const std::string file = (dir.path() / "song.dawproject").u8string();
+	f.call("project.save", {{"path", file}});
+	f.call("project.load", {{"path", file}});
+	const Json after = f.call("project.get");
+	CHECK(after.at("midiParts").at(0).at("controllers").at(0).at("dynamics") == "ffff");
+	CHECK(after.at("tracks").at(0).at("dynamicsMapping") == before.at("tracks").at(0).at("dynamicsMapping"));
+}
+
+TEST_CASE("a track's dynamics mapping goes through track.set and is refused out of range", "[unit]")
+{
+	// #737, reference manual pp. 1178-1179.
+	Fixture f;
+	const auto mapping = [&f] { return f.call("project.get").at("tracks").at(0).at("dynamicsMapping"); };
+	const auto set = [&f](Json changes)
+	{ f.call("track.set", {{"track", f.track}, {"dynamicsMapping", std::move(changes)}}); };
+	const auto refused = [&f](Json changes)
+	{ return f.fails("track.set", {{"track", f.track}, {"dynamicsMapping", std::move(changes)}}); };
+
+	const Json initial = mapping();
+	CHECK(initial.at("active") == false);
+	CHECK(initial.at("changeVelocities") == true);
+	CHECK(initial.at("sendVolume") == "off");
+	CHECK(initial.at("sendController") == -1);
+	CHECK(initial.at("levels") == f.call("dynamics.levels").at("levels"));
+
+	set({{"sendController", 2}, {"levels", {{"p", {{"velocity", 60}, {"controller", 9}}}}}});
+	CHECK(mapping().at("sendController") == 2);
+	CHECK(mapping().at("levels").at("p").at("velocity") == 60);
+	CHECK(mapping().at("levels").at("p").at("controller") == 9);
+	CHECK(mapping().at("levels").at("p").at("volume") == initial.at("levels").at("p").at("volume"));
+	CHECK(mapping().at("levels").at("f") == initial.at("levels").at("f"));
+	f.call("history.undo");
+	CHECK(mapping() == initial);
+
+	CHECK_THAT(refused({{"levels", {{"sfz", {{"velocity", 60}}}}}}), ContainsSubstring("no dynamics symbol sfz"));
+	CHECK_THAT(refused({{"levels", {{"p", {{"velocity", 0}}}}}}), ContainsSubstring("velocity must be 1 to 200"));
+	CHECK_THAT(refused({{"levels", {{"p", {{"volume", 128}}}}}}), ContainsSubstring("volume must be 0 to 127"));
+	CHECK(mapping() == initial);
+	const uint64_t audio = f.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	CHECK_THAT(f.fails("track.set", {{"track", audio}, {"dynamicsMapping", {{"active", true}}}}),
+		ContainsSubstring("dynamics mapping"));
+
+	// Initialize Dynamic Mapping (p. 1178): mf leaves the velocities; with pp-ff the extremes are as pp and ff.
+	const Json whole = f.call("dynamics.levels");
+	CHECK(whole.at("symbols") == Json({"pppp", "ppp", "pp", "p", "mp", "mf", "f", "ff", "fff", "ffff"}));
+	CHECK(whole.at("levels").at("mf").at("velocity") == 100);
+	CHECK(whole.at("levels").at("ffff").at("volume") == 127);
+	CHECK(whole.at("levels").at("pppp") != whole.at("levels").at("pp"));
+	const Json part = f.call("dynamics.levels", {{"range", "pp-ff"}}).at("levels");
+	CHECK(part.at("pppp") == part.at("pp"));
+	CHECK(part.at("ffff") == part.at("ff"));
+	CHECK(part.at("ff").at("volume") == 127);
+	CHECK(part.at("mf").at("velocity") == 100);
+}
+
+TEST_CASE("dynamics play through their track's active mapping: velocities, volume and a controller", "[unit]")
+{
+	// #737, reference manual pp. 1177-1179.
+	Fixture f;
+	const std::vector<uint64_t> ids = f.notes({0, g_quarter, 2 * g_quarter, 3 * g_quarter});
+	const Json added = f.call("controller.add",
+		{{"part", f.part}, {"controllers", {dynamicsAt(g_quarter, "p"), dynamicsAt(3 * g_quarter, "f")}}});
+	const auto velocities = [&f]
+	{
+		std::vector<double> shares;
+		for (const engine::RenderNote& note : f.played())
+			shares.push_back(share(note));
+		return shares;
+	};
+	const auto map = [&f](Json changes)
+	{ f.call("track.set", {{"track", f.track}, {"dynamicsMapping", std::move(changes)}}); };
+	const auto check = [&velocities](const std::vector<double>& expected)
+	{
+		const std::vector<double> shares = velocities();
+		REQUIRE(shares.size() == expected.size());
+		for (size_t i = 0; i < expected.size(); ++i)
+		{
+			CAPTURE(i);
+			CHECK(shares[i] == Approx(expected[i]).margin(0.001));
+		}
+	};
+
+	// Not active: they play nothing.
+	check({0.5, 0.5, 0.5, 0.5});
+	CHECK(f.renderedControllers().empty());
+
+	// Active, a symbol holds until the next one; the notes before the first keep their velocity.
+	map({{"active", true},
+		{"levels",
+			{{"p", {{"velocity", 50}, {"volume", 40}, {"controller", 30}}},
+				{"f", {{"velocity", 150}, {"volume", 100}, {"controller", 90}}}}}});
+	check({0.5, 0.25, 0.25, 0.75});
+	CHECK(f.renderedControllers().empty());
+
+	// Velocities stay within the range.
+	map({{"levels", {{"f", {{"velocity", 200}}}}}});
+	f.call("note.set", {{"part", f.part}, {"notes", {{{"id", ids[3]}, {"velocity", 0.9}}}}});
+	check({0.5, 0.25, 0.25, 1.0});
+
+	map({{"changeVelocities", false}, {"sendVolume", "cc11"}, {"sendController", 2}});
+	check({0.5, 0.5, 0.5, 0.9});
+	using Events = std::vector<std::pair<int64_t, int>>;
+	const int64_t quarter = 24000; // samples at 120 BPM and 48 kHz
+	CHECK(renderedControls(f, 11) == Events{{quarter, 40}, {3 * quarter, 100}});
+	CHECK(renderedControls(f, 2) == Events{{quarter, 30}, {3 * quarter, 90}});
+	map({{"sendVolume", "cc7"}, {"sendController", -1}});
+	CHECK(renderedControls(f, 7) == Events{{quarter, 40}, {3 * quarter, 100}});
+	CHECK(renderedControls(f, 11).empty());
+	CHECK(renderedControls(f, 2).empty());
+
+	// A muted symbol plays nothing: the one before it goes on.
+	f.call("controller.set",
+		{{"part", f.part}, {"controllers", {{{"id", added.at("controllers").at(1).at("id")}, {"muted", true}}}}});
+	CHECK(renderedControls(f, 7) == Events{{quarter, 40}});
+}
+
+TEST_CASE("dynamics send their control changes on the channels of the part's notes", "[unit]")
+{
+	Fixture f;
+	f.call("note.add",
+		{{"part", f.part},
+			{"notes",
+				{{{"position", 0}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 0.5}, {"channel", 2}},
+					{{"position", 0}, {"length", g_quarter}, {"pitch", 64}, {"velocity", 0.5}, {"channel", 5}}}}});
+	f.call("controller.add", {{"part", f.part}, {"controllers", {dynamicsAt(0, "mp")}}});
+	f.call("track.set", {{"track", f.track}, {"dynamicsMapping", {{"active", true}, {"sendVolume", "cc11"}}}});
+	std::set<int> channels;
+	for (const engine::RenderController& controller : f.renderedControllers())
+		channels.insert(controller.channel);
+	CHECK(channels == std::set<int>{2, 5});
+}
+
+TEST_CASE("dynamics as note volume become the volume expression of notes without one", "[unit]")
+{
+	// #737, p. 1179: the third choice of Send Volume.
+	Fixture f;
+	const std::vector<uint64_t> ids = f.notes({0, 2 * g_quarter});
+	f.call("note.set",
+		{{"part", f.part},
+			{"notes",
+				{{{"id", ids[0]}, {"length", g_quarter}},
+					{{"id", ids[1]}, {"expressions", {{{"type", "volume"}, {"position", 0}, {"value", 0.3}}}}}}}});
+	f.call("controller.add", {{"part", f.part}, {"controllers", {dynamicsAt(0, "p"), dynamicsAt(g_quarter / 2, "f")}}});
+	f.call("track.set",
+		{{"track", f.track},
+			{"dynamicsMapping",
+				{{"active", true}, {"sendVolume", "noteVolume"},
+					{"levels", {{"p", {{"volume", 0}}}, {"f", {{"volume", 127}}}}}}}});
+	std::vector<std::pair<int64_t, double>> points;
+	for (const engine::RenderExpression& point : f.engine.renderSnapshots().acquire().channels.at(0).expressions)
+		if (point.type == plugin::NoteExpression::Volume)
+			points.emplace_back(point.position, point.value);
+	std::sort(points.begin(), points.end());
+	CHECK(points == std::vector<std::pair<int64_t, double>>{{0, 0.0}, {12000, 1.0}, {48000, 0.3}});
+	CHECK(f.renderedControllers().empty());
+}
+
+TEST_CASE("Merge MIDI in Loop and MIDI file export write dynamics as they play", "[integration]")
+{
+	const test::TempDir dir;
+	Fixture f;
+	f.notes({0, g_quarter});
+	f.call("controller.add", {{"part", f.part}, {"controllers", {dynamicsAt(g_quarter, "p")}}});
+	f.call("track.set",
+		{{"track", f.track},
+			{"dynamicsMapping",
+				{{"active", true}, {"sendVolume", "cc11"}, {"levels", {{"p", {{"velocity", 50}, {"volume", 40}}}}}}}});
+	const auto check = [](const Json& part)
+	{
+		REQUIRE(part.at("notes").size() == 2);
+		std::vector<double> velocities;
+		for (const Json& note : part.at("notes"))
+			velocities.push_back(note.at("velocity").get<double>());
+		std::sort(velocities.begin(), velocities.end());
+		CHECK(velocities[0] == Approx(0.25).margin(0.01));
+		CHECK(velocities[1] == Approx(0.5).margin(0.01));
+		REQUIRE(part.at("controllers").size() == 1);
+		const Json& event = part.at("controllers").at(0);
+		CHECK(event.at("type") == "controller");
+		CHECK(event.at("number") == 11);
+		CHECK(event.at("position") == g_quarter);
+		CHECK(event.at("value").get<double>() == Approx(40 / 127.0).margin(0.01));
+	};
+	const auto partOf = [&f](uint64_t id)
+	{
+		const Json project = f.call("project.get");
+		for (const Json& part : project.at("midiParts"))
+			if (part.at("id") == id)
+				return part;
+		return Json();
+	};
+
+	const Json merged = f.call("midi.merge", {{"start", 0}, {"end", 96000}});
+	check(partOf(merged.at("parts").at(0).get<uint64_t>()));
+	f.call("history.undo");
+
+	const std::string file = (dir.path() / "song.mid").u8string();
+	f.call("midiFile.export", {{"path", file}});
+	f.call("midiFile.import", {{"path", file}});
+	const Json project = f.call("project.get");
+	REQUIRE(project.at("midiParts").size() == 2);
+	for (const Json& part : project.at("midiParts"))
+		if (part.at("id") != f.part)
+			check(part);
+}
+
+TEST_CASE("the SysEx and dynamics lanes paste events of their own type, and no line draws on them", "[unit]")
+{
+	// #737, reference manual pp. 1158, 1189.
+	Fixture f;
+	const Json added = f.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{dynamicsAt(0, "ff"), {{"position", 0}, {"type", "sysEx"}, {"data", {0xF0, 1, 2, 0xF7}}},
+					{{"position", 0}, {"type", "controller"}, {"number", 1}, {"value", 0.5}}}}});
+	const auto copy = [&](size_t index)
+	{
+		f.call("controller.copy",
+			{{"copies", {{{"part", f.part}, {"controllers", {added.at("controllers").at(index).at("id")}}}}}});
+	};
+	const auto pasteOn = [&f](const std::string& type) -> Json
+	{ return {{"part", f.part}, {"lane", {{"type", type}}}, {"position", g_quarter}}; };
+
+	copy(0);
+	CHECK(f.call("controller.paste", pasteOn("dynamics")).at("controllers").at(0).at("dynamics") == "ff");
+	CHECK_THAT(f.fails("controller.paste", pasteOn("sysEx")), ContainsSubstring("only sysEx events"));
+	CHECK_THAT(f.fails("controller.paste", pasteOn("pitchBend")), ContainsSubstring("dynamics event"));
+	copy(1);
+	CHECK(f.call("controller.paste", pasteOn("sysEx")).at("controllers").at(0).at("data") == Json({0xF0, 1, 2, 0xF7}));
+	copy(2);
+	CHECK_THAT(f.fails("controller.paste", pasteOn("dynamics")), ContainsSubstring("only dynamics events"));
+
+	for (const char* type : {"sysEx", "dynamics"})
+		CHECK_THAT(
+			f.fails("controller.line",
+				{{"part", f.part}, {"lane", {{"type", type}}}, {"mode", "line"},
+					{"from", {{"position", 0}, {"value", 0.0}}}, {"to", {{"position", g_quarter}, {"value", 1.0}}}}),
+			ContainsSubstring("lane types with values"));
 }

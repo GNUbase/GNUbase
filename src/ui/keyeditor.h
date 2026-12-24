@@ -151,6 +151,9 @@ namespace gnubase::ui
 		bool hasZone(const Rml::Element* zone) const;
 		// Transposes the selected notes, all or none (the transpose palette, keyEditor.transposeUp and the others).
 		void transpose(int semitones);
+		// The Up and Down keys with the Dynamics lane focused: its selected symbols change
+		// (ControllerLanes::stepDynamics). False with the keyboard focus elsewhere.
+		bool stepDynamics(const Rml::Element* zone, int steps);
 		// Delete (keyEditor.delete and the Edit menu's item) in a zone of the editor, null for the note display:
 		// removes the selected notes, or in the controller lanes' while a controller lane or the Articulations lane has
 		// the keyboard focus that lane's selected events (ControllerLanes::removeSelected, pp. 1139, 1289, #3004).

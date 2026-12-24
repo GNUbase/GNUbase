@@ -76,6 +76,7 @@ namespace gnubase::engine
 			case ControllerType::Text:
 			case ControllerType::Lyrics:
 			case ControllerType::Smf:
+			case ControllerType::Dynamics:
 				return nullptr;
 			}
 			return nullptr;

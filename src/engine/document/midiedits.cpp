@@ -615,6 +615,8 @@ namespace gnubase::engine
 				return key == "data";
 			case ControllerType::Articulation:
 				return key == "articulation" || key == "reset";
+			case ControllerType::Dynamics:
+				return key == "dynamics";
 			case ControllerType::Text:
 			case ControllerType::Lyrics:
 				return key == "text";
@@ -1054,7 +1056,8 @@ namespace gnubase::engine
 			{"controller.set", 1,
 				"Changes controller events of a MIDI part: each change names a controller event by id and gives what "
 				"changes: position in ticks, type, and the fields of the type as controller.add takes them (number, "
-				"value, channel, bank, data, articulation, reset, text, curve, bend), and muted, which every type has. "
+				"value, channel, bank, data, articulation, reset, dynamics, text, curve, bend), and muted, which every "
+				"type has. "
 				"A "
 				"field the "
 				"type "
@@ -1072,12 +1075,14 @@ namespace gnubase::engine
 							{{"type", "string"},
 								{"enum",
 									{"controller", "pitchBend", "channelPressure", "polyPressure", "program", "sysEx",
-										"articulation", "registered", "assignable", "text", "lyrics", "smf"}}}},
+										"articulation", "registered", "assignable", "text", "lyrics", "smf",
+										"dynamics"}}}},
 						{"number", integer}, {"value", number}, {"channel", integer},
 						{"bank", {{"type", {"integer", "null"}}}}, {"data", {{"type", "array"}, {"items", integer}}},
 						{"articulation", {{"type", "string"}}}, {"reset", {{"type", "boolean"}}},
-						{"text", {{"type", "string"}}}, {"muted", {{"type", "boolean"}}},
-						{"curve", {{"type", "string"}, {"enum", {"step", "ramp"}}}}, {"bend", number}}),
+						{"dynamics", {{"type", "string"}}}, {"text", {{"type", "string"}}},
+						{"muted", {{"type", "boolean"}}}, {"curve", {{"type", "string"}, {"enum", {"step", "ramp"}}}},
+						{"bend", number}}),
 				resultSchema("controllers"), false},
 			setControllers);
 

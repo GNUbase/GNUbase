@@ -1,0 +1,209 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The Dynamics Mapping Setup dialog (#737, docs/features/controller-lanes.md, reference manual pp. 1178-1179): how the
+     dynamics symbols of a track play. ui::ControllerLanes opens it from the Dynamics lane's Setup button and
+     Controller Lane Setup's Set up Dynamic Mapping, with the track's id in the document's attribute track. Its Lua
+     fills the fields from the track's dynamicsMapping, Initialize Dynamic Mapping fills the table with dynamics.levels
+     of the range chosen, and OK sends the fields with track.set; Cancel drops them. -->
+<rml>
+<head>
+	<title>Dynamics Mapping Setup</title>
+	<style>
+		dialog
+		{
+			width: 400dp;
+		}
+
+		.row
+		{
+			display: flex;
+			align-items: center;
+			margin: 6dp 12dp 0 12dp;
+		}
+
+		.row label
+		{
+			flex: 1;
+		}
+
+		.row select
+		{
+			width: 180dp;
+		}
+
+		.level
+		{
+			display: flex;
+			align-items: center;
+			margin: 2dp 12dp 0 12dp;
+		}
+
+		.level > *
+		{
+			flex: 1 1 0;
+			margin-right: 6dp;
+		}
+
+		.buttons
+		{
+			justify-content: flex-end;
+		}
+
+		.buttons button
+		{
+			margin-left: 6dp;
+		}
+
+		#dynamics-message
+		{
+			flex: 1;
+		}
+
+		#dynamics-initialize
+		{
+			margin-right: 6dp;
+		}
+	</style>
+	<script>
+		DynamicsMapping = {}
+		local dialog = DynamicsMapping
+
+		local symbols -- from the softest to the loudest
+		local fields = {velocity = {1, 200}, volume = {0, 127}, controller = {0, 127}}
+		local columns = {"velocity", "volume", "controller"}
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function element(document, id)
+			return document:GetElementById("dynamics-" .. id)
+		end
+
+		local function valueOf(document, id)
+			return tostring(element(document, id):GetAttribute("value") or "")
+		end
+
+		local function check(document, id, on)
+			if on then
+				element(document, id):SetAttribute("checked", "")
+			else
+				element(document, id):RemoveAttribute("checked")
+			end
+		end
+
+		-- The table, the loudest symbol on top.
+		local function showLevels(document, levels)
+			local rows = {}
+			for i = #symbols, 1, -1 do
+				local symbol = symbols[i]
+				rows[#rows + 1] = '<div class="level"><span data-i18n-user="">' .. symbol .. "</span>"
+				for _, column in ipairs(columns) do
+					rows[#rows + 1] = string.format(
+						'<valuefield id="dynamics-%s-%s" min="%d" max="%d" step="1" decimals="0" value="%d"/>',
+						column, symbol, fields[column][1], fields[column][2], levels[symbol][column])
+				end
+				rows[#rows + 1] = "</div>"
+			end
+			element(document, "levels").inner_rml = table.concat(rows)
+		end
+
+		function dialog.initialize(document)
+			showLevels(document, gnubase.dynamics.levels{range = valueOf(document, "range")}.levels)
+		end
+
+		function dialog.load(document)
+			symbols = gnubase.dynamics.levels{}.symbols
+			local id = math.tointeger(tonumber(tostring(document:GetAttribute("track") or "")))
+			local mapping
+			for _, track in ipairs(gnubase.project.get{}.tracks) do
+				if track.id == id then
+					mapping = track.dynamicsMapping
+				end
+			end
+			if mapping == nil then
+				document:Close()
+				return
+			end
+			local names = {}
+			for _, each in ipairs(gnubase.midiController.names{}.names) do
+				if each.kind == "controller" then
+					names[each.number] = each.label
+				end
+			end
+			local options = {'<option value="-1">' .. escape(gnubase.ui.translate{id="dynamicsMapping.off"}) .. "</option>"}
+			for number = 0, 127 do
+				options[#options + 1] = '<option value="' .. number .. '" data-i18n-user="">' ..
+					escape(names[number] or ("CC " .. number)) .. "</option>"
+			end
+			element(document, "send-controller").inner_rml = table.concat(options)
+			element(document, "send-controller"):SetAttribute("value", tostring(mapping.sendController))
+			element(document, "send-volume"):SetAttribute("value", mapping.sendVolume)
+			check(document, "active", mapping.active)
+			check(document, "change-velocities", mapping.changeVelocities)
+			showLevels(document, mapping.levels)
+		end
+
+		function dialog.ok(document)
+			local levels = {}
+			for _, symbol in ipairs(symbols) do
+				levels[symbol] = {}
+				for _, column in ipairs(columns) do
+					levels[symbol][column] = math.tointeger(tonumber(valueOf(document, column .. "-" .. symbol)))
+				end
+			end
+			local ok, failure = pcall(gnubase.track.set, {
+				track = math.tointeger(tonumber(tostring(document:GetAttribute("track")))),
+				dynamicsMapping = {
+					active = element(document, "active"):HasAttribute("checked"),
+					changeVelocities = element(document, "change-velocities"):HasAttribute("checked"),
+					sendVolume = valueOf(document, "send-volume"),
+					sendController = math.tointeger(tonumber(valueOf(document, "send-controller"))),
+					levels = levels}})
+			if ok then
+				document:Close()
+			else
+				element(document, "message").inner_rml = escape(failure)
+			end
+		end
+	</script>
+</head>
+<body data-i18n-help="help.dialog.dynamicsMapping" onshow="DynamicsMapping.load(document)" data-i18n-document-title="dynamicsMapping.title">
+	<dialog id="dynamics-mapping-dialog">
+		<div class="dialog-titlebar" data-i18n="dynamicsMapping.title">Dynamics Mapping Setup</div>
+		<div class="row"><input type="checkbox" id="dynamics-active"/><label for="dynamics-active" data-i18n="dynamicsMapping.active">Play the Track's Dynamics with this Mapping</label></div>
+		<div class="row">
+			<button id="dynamics-initialize" onclick="DynamicsMapping.initialize(document)" data-i18n="dynamicsMapping.initialize">Initialize Dynamic Mapping</button>
+			<select id="dynamics-range">
+				<option value="pp-ff" data-i18n-user="">pp-ff</option>
+				<option value="pppp-ffff" data-i18n-user="" selected="">pppp-ffff</option>
+			</select>
+		</div>
+		<div class="level">
+			<span data-i18n="dynamicsMapping.symbol">Symbol</span>
+			<span data-i18n="dynamicsMapping.velocity">Velocity (%)</span>
+			<span data-i18n="dynamicsMapping.volume">Volume</span>
+			<span data-i18n="dynamicsMapping.controller">Controller</span>
+		</div>
+		<div id="dynamics-levels"/>
+		<div class="row"><input type="checkbox" id="dynamics-change-velocities"/><label for="dynamics-change-velocities" data-i18n="dynamicsMapping.changeVelocities">Change Velocities</label></div>
+		<div class="row">
+			<label for="dynamics-send-volume" data-i18n="dynamicsMapping.sendVolume">Send Volume</label>
+			<select id="dynamics-send-volume">
+				<option value="off" data-i18n="dynamicsMapping.off">Off</option>
+				<option value="cc11" data-i18n="dynamicsMapping.expression">CC 11 (Expression)</option>
+				<option value="cc7" data-i18n="dynamicsMapping.mainVolume">CC 7 (Main Volume)</option>
+				<option value="noteVolume" data-i18n="dynamicsMapping.noteVolume">Note Volume</option>
+			</select>
+		</div>
+		<div class="row">
+			<label for="dynamics-send-controller" data-i18n="dynamicsMapping.sendController">Send Controller</label>
+			<select id="dynamics-send-controller"/>
+		</div>
+		<div class="row buttons">
+			<div id="dynamics-message" data-i18n-user=""/>
+			<button id="dynamics-cancel" result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button id="dynamics-ok" class="primary" onclick="DynamicsMapping.ok(document)" data-i18n="common.ok">OK</button>
+		</div>
+	</dialog>
+</body>
+</rml>

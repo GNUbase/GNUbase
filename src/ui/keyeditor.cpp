@@ -3003,6 +3003,11 @@ namespace gnubase::ui
 	// Relative to the pitches the engine has (note.move within each part), not to those shown: the OS's key repeats of
 	// Up and Down come faster than the project read that shows the last step, and each must transpose once more
 	// (#2109). The engine refuses a move past the pitches 0 to 127 for all of them, too.
+	bool KeyEditor::stepDynamics(const Rml::Element* zone, int steps)
+	{
+		return onLane(zone) && m_lanes->stepDynamics(steps);
+	}
+
 	void KeyEditor::transpose(int semitones)
 	{
 		transposeNotes(selectedNotes(), semitones);

@@ -11,6 +11,7 @@
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "engine/midi/dynamics.h"
 #include "engine/midi/functions.h"
 #include "engine/midi/midivalues.h"
 #include "engine/midi/noteclipboard.h"
@@ -214,7 +215,8 @@ namespace gnubase::engine::midi
 			MidiPart& part = findPart(project, parameters);
 			const Json& lane = parameters.at("lane");
 			const std::string type = lane.at("type").get<std::string>();
-			require(isLaneType(type), "lane.type must be one of the lane types, not " + type);
+			require(isLaneType(type) && type != "sysEx" && type != "dynamics",
+				"lane.type must be one of the lane types with values, not " + type);
 			const auto channel = lane.value("channel", int64_t{0});
 			laneNumber(lane, controllerTypeFromName(type).value_or(ControllerType::Control));
 			require(channel >= 0 && channel <= 15, "lane.channel must be 0 to 15");
@@ -244,7 +246,8 @@ namespace gnubase::engine::midi
 			return lineOnControllers(project, part, lane, shape, density, context);
 		}
 
-		// An event's value from 0 to 1, or -1 for one that has none to convert: SysEx and articulation events.
+		// An event's value from 0 to 1, or -1 for one that has none to convert: SysEx, articulation, dynamics and meta
+		// events.
 		double normalizedValue(const Controller& controller);
 
 		// The controller events the parameters name, each of the part's.
@@ -419,7 +422,8 @@ namespace gnubase::engine::midi
 			return clipboard;
 		}
 
-		// An event's value from 0 to 1, or -1 for one that has none to convert: SysEx and articulation events.
+		// An event's value from 0 to 1, or -1 for one that has none to convert: SysEx, articulation, dynamics and meta
+		// events.
 		double normalizedValue(const Controller& controller)
 		{
 			switch (controller.type)
@@ -442,7 +446,8 @@ namespace gnubase::engine::midi
 		bool isControllerLane(const std::string& type)
 		{
 			return type == "controller" || type == "pitchBend" || type == "channelPressure" || type == "polyPressure" ||
-				type == "program" || type == "registered" || type == "assignable";
+				type == "program" || type == "registered" || type == "assignable" || type == "sysEx" ||
+				type == "dynamics";
 		}
 
 		// The part a paste without part goes into: the one at the project cursor that starts latest, not locked.
@@ -504,21 +509,33 @@ namespace gnubase::engine::midi
 			const time::Ticks partStart = time::toTicks(part.position, project.tempo, project.sampleRate);
 			const time::Ticks length = lengthInTicks(project, part);
 
-			// Each source's position in project ticks, its value from 0 to 1 and its channel.
+			// Each source's position in project ticks, its value from 0 to 1 and its channel. On a lane whose events
+			// have no value, SysEx or dynamics, the event itself, of the lane's type (p. 1189).
 			struct Source
 			{
 				time::Ticks at = 0;
 				double value = 0.0;
 				int channel = 0;
+				const Controller* event = nullptr;
 			};
 			std::vector<Source> sources;
-			if (!asNotes)
+			if (!hasChannel(laneType))
+			{
+				require(!asNotes &&
+						std::all_of(clipboard.controllers.begin(), clipboard.controllers.end(),
+							[&](const Controller& event) { return event.type == laneType; }),
+					"only " + type + " events can be pasted onto a lane of them");
+				for (const Controller& event : clipboard.controllers)
+					sources.push_back({event.position, 0.0, 0, &event});
+			}
+			else if (!asNotes)
 			{
 				// The clipboard keeps the events' positions in project ticks as they were when copied.
 				for (const Controller& event : clipboard.controllers)
 				{
 					const double value = normalizedValue(event);
-					require(value >= 0.0, "a SysEx or articulation event can't be pasted onto a controller lane");
+					require(
+						value >= 0.0, "a SysEx, articulation or dynamics event can't be pasted onto a lane of values");
 					sources.push_back(
 						{event.position, value, channel.has_value() ? static_cast<int>(*channel) : event.channel});
 				}
@@ -578,12 +595,16 @@ namespace gnubase::engine::midi
 			Json added = Json::array();
 			for (size_t i = 0; i < sources.size(); ++i)
 			{
-				Controller event;
+				Controller event = sources[i].event != nullptr ? *sources[i].event : Controller();
 				event.id = project.newId();
 				event.position = positions[i];
 				event.type = laneType;
 				event.channel = static_cast<uint8_t>(sources[i].channel);
-				if (laneType == ControllerType::Program)
+				if (sources[i].event != nullptr)
+				{
+					event.quantizeOrigin.reset(); // of the event it was copied from
+				}
+				else if (laneType == ControllerType::Program)
 				{
 					event.number = static_cast<uint8_t>(std::lround(sources[i].value * 127.0));
 					event.value = g_noBank;
@@ -1000,7 +1021,8 @@ namespace gnubase::engine::midi
 				"lane of a MIDI part, as the controller lane context menu's Paste and Paste at Origin do (reference "
 				"manual "
 				"pp. 1160, 1180). lane: type, one of controller, pitchBend, channelPressure, polyPressure, program, "
-				"registered and assignable, number (the controller, 0-127 or a registered or assignable one's "
+				"registered, assignable, sysEx and dynamics, number (the controller, 0-127 or a registered or "
+				"assignable one's "
 				"0-16383, or the pitch of poly pressure, default 0) and channel 0-15, which the pasted "
 				"events "
 				"take; without it they keep the channel they were copied with. The clipboard's controller events come "
@@ -1009,13 +1031,15 @@ namespace gnubase::engine::midi
 				"and "
 				"values; the notes an editor copied come as events at their positions with their velocities as the "
 				"values, "
-				"as modulation (p. 1180). part: the MIDI part to paste into, default the one at the project cursor "
+				"as modulation (p. 1180); a sysEx or dynamics lane takes only events of its type. part: the MIDI part "
+				"to paste into, default the one at the project cursor "
 				"that "
 				"starts latest. position: where the first copied event or note lands, in project ticks, default the "
 				"project "
 				"cursor; with origin (Paste at Origin) they land where they were copied from. The lane's events in the "
 				"pasted span go, replaced. One undo step. Refuses a lane of a note property or articulations, an empty "
-				"clipboard, SysEx and articulation events, and events that would land outside the part. Returns the "
+				"clipboard, events of another kind than the lane's where either has no value (SysEx, articulation and "
+				"dynamics), and events that would land outside the part. Returns the "
 				"controller events added and the ids of those removed.",
 				{{"type", "object"}, {"additionalProperties", false}, {"required", {"lane"}},
 					{"properties",
@@ -1024,6 +1048,29 @@ namespace gnubase::engine::midi
 				pastedResult, false},
 			"Paste",
 			[&model](Project& project, CommandContext& context) { return pasteOnLane(project, model, context); });
+
+		engine.registerCommand(
+			{"dynamics.levels", 1,
+				"The levels that Initialize Dynamic Mapping of the Dynamics Mapping Setup starts with (reference "
+				"manual p. "
+				"1178), as track.set's dynamicsMapping.levels takes them: by symbol its velocity in percent, volume "
+				"and "
+				"controller value 0-127. range is pppp-ffff (the default), the whole dynamic range in even steps, or "
+				"pp-ff, with which the extreme symbols have no effect of their own: pppp and ppp are as pp, fff and "
+				"ffff as ff. symbols lists them from the softest to the loudest.",
+				{{"type", "object"}, {"additionalProperties", false},
+					{"properties", {{"range", {{"type", "string"}, {"enum", {"pppp-ffff", "pp-ff"}}}}}}},
+				{{"type", "object"}, {"required", {"symbols", "levels"}},
+					{"properties", {{"symbols", {{"type", "array"}}}, {"levels", {{"type", "object"}}}}}},
+				true},
+			[](CommandContext& context) -> Json
+			{
+				Json symbols = Json::array();
+				for (size_t symbol = 0; symbol < g_dynamicsSymbols; ++symbol)
+					symbols.push_back(dynamicsName(symbol));
+				const bool whole = context.parameters().value("range", std::string("pppp-ffff")) == "pppp-ffff";
+				return {{"symbols", symbols}, {"levels", dynamicsLevelsJson(initialDynamicsLevels(whole))}};
+			});
 
 		registerNoteClipboardCommands(model, engine);
 	}

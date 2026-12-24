@@ -1193,6 +1193,9 @@ namespace gnubase::engine
 		Text,
 		Lyrics,
 		Smf,
+		// A dynamics symbol (#737, reference manual pp. 1177-1179): number is the symbol, pppp (0) to ffff
+		// (g_dynamicsSymbols - 1). It holds until the part's next one, and plays as the track's dynamics mapping says.
+		Dynamics,
 	};
 
 	inline constexpr uint32_t g_noBank = 0xFFFFFFFFU;
@@ -1212,10 +1215,11 @@ namespace gnubase::engine
 		return type == ControllerType::Text || type == ControllerType::Lyrics || type == ControllerType::Smf;
 	}
 
-	// Whether events of the type have a MIDI channel: all but SysEx, directions and meta events.
+	// Whether events of the type have a MIDI channel: all but SysEx, directions, dynamics and meta events.
 	constexpr bool hasChannel(ControllerType type)
 	{
-		return type != ControllerType::SysEx && type != ControllerType::Articulation && !isMeta(type);
+		return type != ControllerType::SysEx && type != ControllerType::Articulation &&
+			type != ControllerType::Dynamics && !isMeta(type);
 	}
 
 	// Whether a controller lane of the type shows the events of one number: all but a program change lane, whose
@@ -1414,6 +1418,69 @@ namespace gnubase::engine
 		return std::tie(a.show, a.snap, a.up, a.down, a.link) == std::tie(b.show, b.snap, b.up, b.down, b.link);
 	}
 
+	// The dynamics symbols, pppp, ppp, pp, p, mp, mf, f, ff, fff and ffff (#737, reference manual pp. 1177-1179).
+	inline constexpr size_t g_dynamicsSymbols = 10;
+	inline constexpr int g_maxDynamicsVelocity = 200; // percent
+
+	// What a dynamics symbol plays as: the share of their velocities that the notes play with, in percent, the volume
+	// it sends and the value of the controller it sends, both 0-127.
+	struct DynamicsLevel
+	{
+		int velocity = 100;
+		int volume = 0;
+		int controller = 0;
+	};
+
+	inline bool operator==(const DynamicsLevel& a, const DynamicsLevel& b)
+	{
+		return std::tie(a.velocity, a.volume, a.controller) == std::tie(b.velocity, b.volume, b.controller);
+	}
+
+	using DynamicsLevels = std::array<DynamicsLevel, g_dynamicsSymbols>;
+
+	// What Initialize Dynamic Mapping sets (p. 1178): the levels in even steps over the whole dynamic range, or over pp
+	// to ff alone, with pppp and ppp as pp and fff and ffff as ff. mf keeps the velocities as they are.
+	constexpr DynamicsLevels initialDynamicsLevels(bool wholeRange)
+	{
+		constexpr int mezzoForte = 5;
+		const int first = wholeRange ? 0 : 2;
+		const int last = wholeRange ? 9 : 7;
+		DynamicsLevels levels;
+		for (int i = 0; i < static_cast<int>(levels.size()); ++i)
+		{
+			const int symbol = i < first ? first : (i > last ? last : i);
+			const int value = 127 * (symbol - first + 1) / (last - first + 1);
+			levels[static_cast<size_t>(i)] = {100 + ((symbol - mezzoForte) * (wholeRange ? 10 : 15)), value, value};
+		}
+		return levels;
+	}
+
+	// How a dynamics mapping sends the volume (p. 1179): not at all, as CC 11 (Expression) or CC 7 (Main Volume), or
+	// as the notes' volume expression, for a track that plays an instrument.
+	enum class DynamicsVolume : uint8_t
+	{
+		Off,
+		Expression,
+		MainVolume,
+		NoteVolume,
+	};
+
+	// How the dynamics symbols of a MIDI or instrument track play (#737, pp. 1178-1179), saved with the project.
+	struct DynamicsMapping
+	{
+		bool active = false;          // the track plays its dynamics
+		bool changeVelocities = true; // Change Velocities
+		DynamicsVolume volume = DynamicsVolume::Off;
+		int controller = -1; // Send Controller: the controller, 0-127, or -1 for none
+		DynamicsLevels levels = initialDynamicsLevels(true);
+	};
+
+	inline bool operator==(const DynamicsMapping& a, const DynamicsMapping& b)
+	{
+		return std::tie(a.active, a.changeVelocities, a.volume, a.controller, a.levels) ==
+			std::tie(b.active, b.changeVelocities, b.volume, b.controller, b.levels);
+	}
+
 	struct Track
 	{
 		ObjectId id = 0;
@@ -1449,6 +1516,7 @@ namespace gnubase::engine
 		// 1173-1176). Initialized like picture, so that Track{...} can leave it out.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see picture
 		PitchbendGrid pitchbendGrid = {};
+		DynamicsMapping dynamicsMapping = {}; // MIDI and instrument tracks
 		// Audio, instrument and MIDI tracks: their versions in the order they were made; none for a track that has
 		// only its first one, v1 with ID 1 (versionsOf). Initialized like picture.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see above
@@ -3138,12 +3206,12 @@ namespace gnubase::engine
 				   a.autoFades, a.timeFormat, a.enabled, a.picture, a.timeOffset, a.timeOffsetOn, a.frozen, a.drumMap,
 				   a.articulationMap, a.nameList, a.pitchbendGrid, a.versions, a.activeVersion, a.lock,
 				   a.showClickPatterns, a.quickControls, a.quickControlTracks, a.patternEvents, a.writeAutomation,
-				   a.trimAutomation, a.mute, a.solo) ==
+				   a.trimAutomation, a.mute, a.solo, a.dynamicsMapping) ==
 			std::tie(b.id, b.type, b.name, b.color, b.timeBase, b.parent, b.channel, b.children, b.groupEditing,
 				b.autoFades, b.timeFormat, b.enabled, b.picture, b.timeOffset, b.timeOffsetOn, b.frozen, b.drumMap,
 				b.articulationMap, b.nameList, b.pitchbendGrid, b.versions, b.activeVersion, b.lock,
 				b.showClickPatterns, b.quickControls, b.quickControlTracks, b.patternEvents, b.writeAutomation,
-				b.trimAutomation, b.mute, b.solo);
+				b.trimAutomation, b.mute, b.solo, b.dynamicsMapping);
 	}
 	// Where an audio event plays, in the project's samples (fadeedits.cpp).
 	struct EventSpan
