@@ -24,8 +24,8 @@ Standard MIDI files (SMF) are exported and imported in `src/engine/midifile` (#1
   bank as bank select and program change events and its MIDI volume and pan as CC 7 and CC 10 events at the file's start
   (`inspectorPatch`, `inspectorVolumePan`), the tracks' reading MIDI automation lanes as their controller events
   (`automation`), and what the tracks' MIDI modifiers and inserts (`inserts`) and sends (`sends`) make of their events,
-  as playback plays them; export includes Delay is still missing: the file has the events where they are, without the track's
-  delay ([playback.md](playback.md)). File > Export > MIDI File shows
+  as playback plays them; export includes Delay is still missing: the file has the events where they are,
+  without the track's delay ([playback.md](playback.md)). File > Export > MIDI File shows
   these options over the user settings `midi.export*` ([file-import.md](file-import.md)).
 - **Import** (`midiFile.import`) gives a MIDI or instrument track per file track with events, or per MIDI channel for
   type 0, with one part from the bar of its first event to the end of the bar of its last. The first note-on of a pitch

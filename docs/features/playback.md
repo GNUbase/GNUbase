@@ -81,7 +81,7 @@ The transport, and how audio, MIDI and instrument tracks play. The processing gr
   - `compile` in `rendersnapshot.cpp` moves the channel's events (audio events with their fades, notes, controllers,
     note expression, the parts that limit the chase, the chord track's notes on the track) by whole project samples, the
     same everywhere, whatever the tempo. Everything that plays the snapshot (real time, offline, mixdown, render in
-    place, freeze) so has the same positions, and playback sounds as if the events had been moved there. Without a delay
+    place, freeze) has the same positions, and playback sounds as if the events had been moved there. Without a delay
     the snapshot is what it was. The events in the project, automation, live input, monitoring and the metronome don't
     move; plugin delay compensation is separate and comes on top.
   - **At the project's start** nothing plays earlier: audio that would is cut and plays on from there, notes start there
@@ -90,10 +90,10 @@ The transport, and how audio, MIDI and instrument tracks play. The processing gr
     left locator is chased like one that starts there, and notes just after the right locator play before the jump. A
     note that then ends before the left locator doesn't sound in the cycle.
   - A **layer** of a layered instrument plays with the source's delay and its own
-    ([layered-instruments.md](layered-instruments.md)). A **frozen** track's delay is in its freeze file and can't be changed until it is
-    unfrozen, nor that of a MIDI track that plays into a frozen instrument track. Auditioning and scrubbing a track
-    ([audition.md](audition.md)) play its events where they are, without the delay. Links between channels don't pass
-    the delay on.
+    ([layered-instruments.md](layered-instruments.md)). A **frozen** track's delay is in its freeze file and can't be
+    changed until it is unfrozen, nor that of a MIDI track that plays into a frozen instrument track. Auditioning and
+    scrubbing a track ([audition.md](audition.md)) play its events where they are, without the delay. Links between
+    channels don't pass the delay on.
 - **Chase** (#105): where playback starts or jumps (a locate, a cycle jump), each sequencer sends what is in effect
   there, so instruments sound as they would have if playback had run up to that position. Right after the jump's
   note-offs come the controller events: the last control change of each channel and number, the last program change and
