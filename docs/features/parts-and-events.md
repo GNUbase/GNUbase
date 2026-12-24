@@ -47,8 +47,13 @@ nothing if it fails.
   it plays (#1906).
 - **Resizing** stops at the clip's start and end and keeps events at least a sample frame (a tick for parts) long.
   Normal sizing reveals or hides content: a part's start moved later moves its notes and controllers back, so they keep
-  their time. Sizing moves contents moves the content with the edge: an audio event's offset, a part's notes. A part's
-  notes and controllers that end up before its start are removed (they aren't kept hidden; parts have no offset yet).
+  their time. Sizing moves contents moves the content with the edge: an audio event's offset, a part's notes. A MIDI
+  part hides the notes and controllers that end up before its start and shows them again when they start in it once
+  more (#2958). They are in `MidiPart::hiddenNotes` and `hiddenControllers`, at negative positions, apart from the
+  others, so nothing plays, edits or exports them; `project.get` lists them under the same names. A long note is hidden
+  whole when its start is (p. 1610: a part doesn't play notes that start before it). Copies keep them, a split leaves
+  them with the first piece, and a glued part has those of its first part. Only `gnubase.json` saves them; importing a
+  `project.xml` hides what lies before a clip's `playStart`.
 - **Sizing applies time stretch** (`timeStretch`, p. 266, #2872) stretches the content to the new length instead.
   - An audio event keeps its section of its clip and plays it slower or faster at the same pitch, through the `stretch`
     of its clip's warp ([warp.md](warp.md)). A clip that another event, an inactive track version or a sampler plays
@@ -57,12 +62,13 @@ nothing if it fails.
     range, warp markers and the project's tempo in musical mode included. Its fades are stretched with the audio they
     fade, its crossfades' lengths too.
   - A MIDI part's notes, controllers and note expression keep their places in proportion to the part, those hidden
-    beyond its end too. Like the other modes that change its contents, this takes a shared copy out of its group. A
+    before its start and beyond its end too. Like the other modes that change its contents, this takes a shared copy out of its group. A
     pattern event sizes normally: its pattern plays at the project's tempo.
   - An audio part's events move in proportion and are stretched with it, as far as all of them can be; it leaves its
     group of shared copies. Hidden audio that would come before the project start is cut off.
 - **Splitting** an audio event gives the piece before the split its fade in, the piece after it its fade out; an event
-  that crossfaded from it now crossfades from the piece it overlaps. A MIDI part's notes stay in the part they start in,
+  that crossfaded from it now crossfades from the piece it overlaps. The pieces play what the event played, also of a
+  clip at another sample rate than the project's ([playback.md](playback.md), #2965). A MIDI part's notes stay in the part they start in,
   sticking out of it, or with `splitNotes` (the reference's Split MIDI Events preference) are cut in two. Events and
   parts are split where they show, in samples: a position in the sample a part or event on a musical track starts or
   ends in, whose start or end in ticks can lie up to half a sample from it, doesn't split it, so no piece shorter than
@@ -70,7 +76,7 @@ nothing if it fails.
   cut the same way ([range-editing.md](range-editing.md)).
 - **Gluing** audio events where one continues the other in the same clip, as after a split, makes one event; other
   audio events and audio parts become one audio part ([audio-parts.md](audio-parts.md)). MIDI parts become one part from
-  the first start to the last end, with every note and controller. Audio events that transpose differently or whose
+  the first start to the last end, with every note and controller that isn't hidden before a later part's start. Audio events that transpose differently or whose
   phase is inverted differently don't glue: the glued one keeps the first's.
 - **Muting.** Muted audio events and MIDI parts don't play (the render snapshot leaves muted parts out). In DAWproject a
   muted part, like a muted event, is a disabled clip.
@@ -168,10 +174,13 @@ tracks from the first selected one on, as many tracks apart as they are, where t
 `edit.nudgeLeft`, `edit.nudgeRight`, `edit.nudgeStartLeft`, `edit.nudgeStartRight`, `edit.nudgeEndLeft` and
 `edit.nudgeEndRight` (a step of the nudge grid, [snap.md](snap.md)), and the select
 submenu `edit.selectAll`, `edit.selectNone`, `edit.invertSelection`, `edit.selectInLoop`,
-`edit.selectFromStartToCursor`, `edit.selectFromCursorToEnd` and `edit.selectUnderCursor` (on every track, not yet only
-on the track list's selected tracks). `edit.repeat` opens the Repeat Events dialog (`resources/ui/repeat-events.rml`,
-reference manual pp. 271–272): a count from 1 to 1000 and Shared Copies, which OK passes to `repeat(count, shared)`.
-The count is edited as the dialog opens, so Mod+K, a number and Enter repeat the selection.
+`edit.selectFromStartToCursor`, `edit.selectFromCursorToEnd`, `edit.selectOnSelectedTracks` (All on Selected Tracks) and
+`edit.selectUnderCursor` (Events under Cursor, on the track list's selected tracks, or without any on every track,
+p. 255). A selected folder brings the tracks inside it to both. Selecting takes what folded folders show as folder parts
+too ([folder-tracks.md](folder-tracks.md)). `edit.repeat` opens the Repeat Events dialog
+(`resources/ui/repeat-events.rml`, reference manual pp. 271–272): a count from 1 to 1000 and Shared Copies, which OK
+passes to `repeat(count, shared)`. The count is edited as the dialog opens, so Mod+K, a number and Enter repeat the
+selection.
 Events also repeat by dragging (#2009, p. 271), on lanes at least two rows high: 80 dp, twice the default track
 height, as GNUbase sets track heights in dp (`trackLayout.set`), not in rows. The repeat handle is an event's right
 border (its 6 dp edge) from a quarter of the lane's height down to the middle, between the fade handle at the top and

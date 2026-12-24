@@ -121,7 +121,7 @@ UI commands are added after the key map, so their keys are bound where the app a
 | Shift+F | `zoom.full` | Zoom Full |
 | Alt+S | `zoom.toSelection` | Zoom to Selection |
 | F | `view.autoScroll` | Auto-Scroll On/Off |
-| Delete, Backspace | `edit.delete` | Delete |
+| Delete, Backspace | `edit.delete` | Delete; from the Edit menu with an editor focused what is selected there (#3004) |
 | Shift+M, Shift+U | `edit.mute`, `edit.unmute` | Mute Events, Unmute Events |
 | Mod+Shift+L, Mod+Shift+U | `edit.lock`, `edit.unlock` | Lock, Unlock |
 | Alt+X | `edit.splitAtCursor` | Split At Cursor |
@@ -182,17 +182,21 @@ and Unmute do, and Edit > Paste inserts its lane clipboard at the project cursor
 controller lanes' show their items' keys in `.menu-keys` elements.
 
 The controller lanes' element in it is the focus zone `controllerLanes` ([controller-lanes.md](controller-lanes.md),
-#2866), where Cut, Copy and Paste have their keys too: while a lane of controller events has the keyboard focus, they and
-the Edit menu's items act on that lane. For every other command it counts as the key editor's zone.
+#2866), where Cut, Copy, Paste and Delete have their keys too: while a lane of controller events has the keyboard focus,
+they and the Edit menu's items act on that lane. For every other command it counts as the key editor's zone.
 
 | Keys | Command | Reference |
 |---|---|---|
 | Up, Down | `keyEditor.transposeUp`, `keyEditor.transposeDown` | Transpose by a semitone (p. 1214) |
 | Shift+Up, Shift+Down | `keyEditor.transposeOctaveUp`, `keyEditor.transposeOctaveDown` | Transpose by an octave |
-| Delete, Backspace | `keyEditor.delete` | Delete |
+| Delete, Backspace | `keyEditor.delete` | Delete the selected notes; with a controller lane focused the selected controller events, with the Articulations lane focused its selected directions and attributes (pp. 1214, 1289, [controller-lanes.md](controller-lanes.md), #3004) |
 | Mod+X, Mod+C, Mod+V | `keyEditor.cut`, `keyEditor.copy`, `keyEditor.paste` | Cut, Copy, Paste the selected notes: Cut and Copy put them on the lane clipboard, Paste inserts them at the project cursor; Cut and Paste are one undo step each (pp. 1133, 1156, 1189, [key-editor.md](key-editor.md), #2850). With a controller lane focused the selected controller events, pasted on that lane (pp. 1160, 1180, [controller-lanes.md](controller-lanes.md), #2866) |
 | Right, Left | `keyEditor.stepRight`, `keyEditor.stepLeft` | Step input: the step input cursor a step on or back, or the held chord a step longer or shorter; with step input off the next or previous event (`edit.selectNext`, `edit.selectPrevious`) (p. 1220) |
 | Shift+M, Shift+U | `edit.mute`, `edit.unmute` | Mute, Unmute: the selected notes, dimmed, the notes of several parts in one undo step (pp. 1139, 1243, [key-editor.md](key-editor.md)) |
+
+The pool is the focus zone `pool` ([pool.md](pool.md), #2885), in the lower zone or a window of its own. There Delete
+and Backspace (`edit.delete`) remove its selected clips and folders, never the project's events; the lower zone has the
+same keys, so that they also do with the focus on the pool's tab.
 
 The sampler panel is the focus zone `sampler` ([sampler-track.md](sampler-track.md), #1122), which a press in its
 display gives the focus, in the lower zone or a window of its own; there the project window's zoom keys zoom its

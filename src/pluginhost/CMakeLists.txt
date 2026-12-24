@@ -34,6 +34,9 @@ add_library(gnubase-pluginhost-core STATIC
 	host.cpp host.h)
 target_link_libraries(gnubase-pluginhost-core PUBLIC gnubase-plugin-remote gnubase-platform gnubase-pluginhost-clap
 	gnubase-pluginhost-vst3)
+if(APPLE)
+	target_link_libraries(gnubase-pluginhost-core PRIVATE "-framework CoreFoundation")
+endif()
 gnubase_target_defaults(gnubase-pluginhost-core)
 
 add_executable(gnubase-pluginhost main.cpp)

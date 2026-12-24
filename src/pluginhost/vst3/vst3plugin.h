@@ -53,7 +53,8 @@ namespace gnubase::pluginhost::vst3
 	//   become parameter changes through the plugin's MIDI mapping, also MIDI 2.0's registered and assignable
 	//   controllers for a plugin with IMidiMapping2.
 	// - Blocks are split where the transport changes, so every sub-block gets its own process context.
-	// - The state is a .vstpreset with the component's and the controller's state.
+	// - The state is a .vstpreset with the component's and the controller's state. For a component without a state
+	//   (kNotImplemented) it has the parameters' values instead.
 	// - The controller's editor view is the Gui extension (Editor).
 	class Vst3Plugin final : public plugin::Plugin,
 							 public plugin::AudioPorts,
@@ -265,6 +266,8 @@ namespace gnubase::pluginhost::vst3
 		void stopComponent() noexcept;
 		// [main] Has the processor learn the value with its next block.
 		void tellProcessor(vst::Vst::ParamID id, double normalized);
+		// [main] The controller learns the values that the processor got or reported.
+		void updateController();
 		void readBuses();
 		void readParams();
 		void readMidiMapping();
@@ -278,6 +281,10 @@ namespace gnubase::pluginhost::vst3
 		static int32_t stepOf(const Param& param, double normalized) noexcept;
 		std::string unitPath(vst::Vst::UnitID unit) const;
 		const Param* programParam(vst::Vst::ProgramListID list) const;
+		// The normalized values of the parameters that aren't read only, for the state of a component without its own.
+		std::vector<std::pair<uint32_t, double>> parameterValues() const;
+		// Sets the values for the controller and the processor.
+		void setParameterValues(const std::vector<std::pair<uint32_t, double>>& values);
 		vst::Vst::ProgramListID rootProgramList() const;
 		bool loadPresetFile(const std::string& path);
 

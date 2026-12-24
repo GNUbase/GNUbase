@@ -43,20 +43,20 @@ namespace gnubase::engine::dsp
 
 	// Reads a file warped by a map whose first target is 0: frame t of this reader is the file's audio at
 	// warpSource(map, t), stretched in real-time mode by the slope of the map there (clamped to the real-time
-	// range). It is as long as the map's last target. A disk stream reads it like any file, on its disk thread:
-	// seeking resets the stretcher and allocates nothing else. Where a segment's slope is beyond the real-time range,
-	// the clamped ratio plays its audio too long or too short: the reader starts over at the segment's end, as after a
-	// seek, so the audio after it is back where the map puts it. A pitch map shifts the pitch of the audio from each of
-	// its points on, clamped to the real-time range, as global transposition does (#1368). The stretcher's latency
-	// depends on the pitch, so the reader starts over at each pitch point too. Where it starts over while reading on,
-	// it crossfades the next frames of the run it ends into the new run over a few milliseconds, so that sustained
-	// audio doesn't step there (#1564).
+	// range). It is as long as the map's last target, and reads on for tail frames after it. A disk stream reads it
+	// like any file, on its disk thread: seeking resets the stretcher and allocates nothing else. Where a segment's
+	// slope is beyond the real-time range, the clamped ratio plays its audio too long or too short: the reader starts
+	// over at the segment's end, as after a seek, so the audio after it is back where the map puts it. A pitch map
+	// shifts the pitch of the audio from each of its points on, clamped to the real-time range, as global transposition
+	// does (#1368). The stretcher's latency depends on the pitch, so the reader starts over at each pitch point too.
+	// Where it starts over while reading on, it crossfades the next frames of the run it ends into the new run over a
+	// few milliseconds, so that sustained audio doesn't step there (#1564).
 	class WarpReader : public AudioFileReader
 	{
 	public:
 		// Throws std::invalid_argument for a map with fewer than two points or a file the stretcher can't take.
 		WarpReader(std::unique_ptr<AudioFileReader> source, std::vector<WarpPoint> map, StretchPreset preset,
-			const std::vector<PitchPoint>& pitch = {});
+			const std::vector<PitchPoint>& pitch = {}, time::Samples tail = 0);
 		~WarpReader() override;
 		WarpReader(const WarpReader&) = delete;
 		WarpReader& operator=(const WarpReader&) = delete;

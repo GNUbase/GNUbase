@@ -1,0 +1,521 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// What hosted plugins change by themselves, such as a patch chosen in their editor, is kept (#2937): project files,
+// exports and duplicated tracks get the state that a plugin has at that moment. The plugins run in host processes.
+#include "engine/audiofile/audiofile.h"
+#include "engine/dawproject/dawproject.h"
+#include "engine/document/document.h"
+#include "engine/engine.h"
+#include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginmanager.h"
+#include "engine/time/tempomap.h"
+#include "platform/process.h"
+#include "testutils/heldjob.h"
+#include "testutils/testutils.h"
+#include "vst3adapter/adaptertest.h"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <functional>
+#include <future>
+#include <map>
+#include <memory>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+// CMake passes the tests' host's full path (tests/pluginhost); the fallback only serves tools that compile this file
+// on its own.
+#ifndef GNUBASE_PLUGINHOST
+#define GNUBASE_PLUGINHOST "gnubase-testpluginhost"
+#endif
+#ifndef GNUBASE_VST3_ADAPTERTEST
+#define GNUBASE_VST3_ADAPTERTEST "gnubase-vst3-adaptertest.vst3"
+#endif
+
+using namespace gnubase;
+using namespace gnubase::engine;
+
+namespace
+{
+	using Bytes = std::vector<uint8_t>;
+
+	Json run(Client& client, const std::string& command, Json parameters = Json::object())
+	{
+		const Result result = client.call(command, std::move(parameters));
+		INFO(command << " failed: " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	}
+
+	bool eventually(const std::function<bool()>& condition)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
+		while (!condition())
+		{
+			if (std::chrono::steady_clock::now() > deadline)
+				return false;
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		}
+		return true;
+	}
+
+	// An engine with the test format's patch plugins (tests/pluginhost/testformat.cpp), as an effect of an audio track
+	// or as the instrument of an instrument track. Showing the plugin's editor chooses the next patch.
+	struct Session
+	{
+		Engine engine;
+		Client client{engine};
+		bool instrument;
+		ObjectId track = 0;
+		ObjectId channel = 0;
+		ObjectId slot = 0; // a hosted instrument's is its channel's id
+
+		explicit Session(bool asInstrument) : instrument(asInstrument)
+		{
+			engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+			setStatesDeadline(test::g_waitTimeout);
+			for (const std::string name : {"patch", "patchsynth"})
+			{
+				plugin::Descriptor descriptor;
+				descriptor.id = "test:" + name;
+				descriptor.format = "test";
+				descriptor.formatId = "org.gnubase.test." + name;
+				descriptor.name = name;
+				descriptor.vendor = "GNUbase";
+				descriptor.features = {name == "patch" ? "audio-effect" : "instrument"};
+				engine.pluginManager().noteLoaded({descriptor.id, "", descriptor.vendor}, descriptor);
+			}
+			run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}});
+		}
+
+		// How long commands wait for the plugins' states; the plugins get patient deadlines for their blocks.
+		void setStatesDeadline(std::chrono::milliseconds states)
+		{
+			plugin::remote::Deadlines patient;
+			patient.realtimeMinimum = patient.realtimeMaximum = patient.offline;
+			patient.states = states;
+			engine.pluginHosts().setDeadlines(patient);
+		}
+
+		// The project with a track that has the plugin.
+		void make()
+		{
+			const Json added = run(client, "track.add", {{"type", instrument ? "instrument" : "audio"}});
+			track = added.at("track").at("id").get<ObjectId>();
+			channel = added.at("channel").at("id").get<ObjectId>();
+			if (instrument)
+				run(client, "channel.set", {{"channel", channel}, {"instrument", "test:patchsynth"}});
+			slot = instrument ? channel
+							  : run(client, "plugin.insert", {{"channel", channel}, {"plugin", "test:patch"}})
+									.at("slot")
+									.at("id")
+									.get<ObjectId>();
+			settle();
+		}
+
+		// Until the plugins that the slots want are made and activated.
+		void settle()
+		{
+			run(client, "audio.updatePlugins");
+			engine.pluginHosts().run([] {}).get();
+			run(client, "audio.updatePlugins");
+		}
+
+		void choosePatch(ObjectId of)
+		{
+			const Json opening = run(client, "plugin.openEditor", {{"slot", of}});
+			const Json job = test::waitForJob(client, opening.at("job").at("id").get<uint64_t>());
+			INFO(job.dump());
+			REQUIRE(job.at("state") == "done");
+			const Json closing = run(client, "plugin.closeEditor", {{"slot", of}});
+			REQUIRE(test::waitForJob(client, closing.at("job").at("id").get<uint64_t>()).at("state") == "done");
+		}
+
+		Json level(ObjectId of) const
+		{
+			return {{"type", instrument ? "instrument" : "plugin"}, {"slot", of}, {"parameter", 1}};
+		}
+
+		// The level's target on the plugin's own track.
+		Json ownLevel() const
+		{
+			Json target = level(slot);
+			if (instrument)
+				target.erase("slot");
+			return target;
+		}
+
+		void setLevel(double value)
+		{
+			run(client, "parameter.set", {{"channel", channel}, {"target", ownLevel()}, {"value", value}});
+		}
+
+		// The static value of the level's lane on a track, as automation tracks show it.
+		double staticLevel(ObjectId of)
+		{
+			const Json listed = run(client, "automationLane.targets", {{"track", of}});
+			for (const Json& target : listed.at("targets"))
+				if (target.at("lane") != 0)
+					return target.at("value").get<double>();
+			return -1.0;
+		}
+
+		// The samples of the first channel of the main mix from the project's start.
+		std::vector<float> exported(const std::filesystem::path& folder, const std::string& name)
+		{
+			const Json started = run(client, "mixdown.export",
+				{{"folder", folder.u8string()}, {"name", name}, {"start", 0}, {"end", 4800},
+					{"sampleFormat", "float32"}});
+			const Json job = test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
+			INFO(job.dump());
+			REQUIRE(job.at("state") == "done");
+			const std::unique_ptr<AudioFileReader> reader =
+				AudioFileReader::open(job.at("result").at("files").at(0).at("path").get<std::string>());
+			const auto frames = static_cast<size_t>(reader->info().frames);
+			const auto channels = static_cast<size_t>(reader->info().channels);
+			std::vector<float> samples(frames * channels);
+			REQUIRE(reader->read(samples.data(), frames) == frames);
+			std::vector<float> first(frames);
+			for (size_t i = 0; i < frames; ++i)
+				first[i] = samples[i * channels];
+			return first;
+		}
+
+		bool modified() { return run(client, "project.revision").at("modified").get<bool>(); }
+
+		// The host process that runs the plugin, and the plugin's instance in it.
+		std::pair<uint32_t, uint64_t> instance()
+		{
+			const std::vector<plugins::HostManager::HostStatus> hosts = engine.pluginHosts().hosts();
+			REQUIRE(hosts.size() == 1);
+			REQUIRE(hosts[0].instances.size() == 1);
+			return {hosts[0].process, hosts[0].instances[0].instance};
+		}
+	};
+
+	// What a project file has of a slot, or of a hosted instrument for its channel's id.
+	struct Saved
+	{
+		Bytes state;
+		std::map<uint32_t, double> parameters;
+	};
+
+	Saved savedIn(const std::filesystem::path& file, ObjectId slot)
+	{
+		const test::TempDir media;
+		const Project project = loadDawProject(file.u8string(), media.path().u8string());
+		if (const auto effect = project.slots.find(slot); effect != project.slots.end())
+			return {effect->second.state ? *effect->second.state : Bytes(), effect->second.parameters};
+		const Channel& channel = project.channels.at(slot);
+		return {channel.instrumentState ? *channel.instrumentState : Bytes(), channel.instrumentParameters};
+	}
+}
+
+TEST_CASE("saving a project keeps what a hosted plugin changed in its own state", "[integration]")
+{
+	const bool instrument = GENERATE(false, true);
+	CAPTURE(instrument);
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "song.dawproject";
+	ObjectId slot = 0;
+	{
+		Session session(instrument);
+		Client& client = session.client;
+		session.make();
+		slot = session.slot;
+		session.setLevel(1.0);
+		run(client, "audio.render", {{"frames", 256}}); // which brings the plugin the value
+		run(client, "project.save", {{"path", file.u8string()}});
+		CHECK(savedIn(file, slot).state == Bytes{'P', 100});
+		REQUIRE(!session.modified());
+		const Json history = run(client, "history.get");
+		const auto instance = session.instance();
+
+		// The plugin says that its state changed, and nothing else.
+		session.choosePatch(slot);
+		CHECK(eventually([&session] { return session.modified(); }));
+		run(client, "project.save");
+		CHECK(!session.modified());
+		// The level is what the patch set, not the value set before.
+		CHECK(savedIn(file, slot).state == Bytes{'P', 1, 25});
+		CHECK(savedIn(file, slot).parameters.empty());
+
+		// Auto saves, new versions and backups have it too.
+		session.choosePatch(slot);
+		REQUIRE(eventually([&session] { return session.modified(); }));
+		const Json autoSave = run(client, "project.autoSave");
+		REQUIRE(autoSave.at("file").is_string());
+		CHECK(savedIn(std::filesystem::u8path(autoSave.at("file").get<std::string>()), slot).state ==
+			Bytes{'P', 1, 2, 25});
+		const Json backup = run(client, "project.backup", {{"folder", (dir.path() / "backup").u8string()}});
+		const Json backedUp = test::waitForJob(client, backup.at("job").at("id").get<uint64_t>());
+		REQUIRE(backedUp.at("state") == "done");
+		CHECK(savedIn(std::filesystem::u8path(backedUp.at("result").at("file").get<std::string>()), slot).state ==
+			Bytes{'P', 1, 2, 25});
+		CHECK(savedIn(file, slot).state == Bytes{'P', 1, 25});
+		const Json version = run(client, "project.saveNewVersion");
+		CHECK(savedIn(std::filesystem::u8path(version.at("file").get<std::string>()), slot).state ==
+			Bytes{'P', 1, 2, 25});
+
+		// None of it was an undo step or made the plugin again.
+		CHECK(run(client, "history.get") == history);
+		session.settle();
+		CHECK(session.instance() == instance);
+	}
+
+	// Loaded again, the plugin has the state: it saves the same one.
+	Session session(instrument);
+	run(session.client, "project.load", {{"path", file.u8string()}});
+	session.settle();
+	run(session.client, "audio.render", {{"frames", 256}});
+	const std::filesystem::path again = dir.path() / "again.dawproject";
+	run(session.client, "project.save", {{"path", again.u8string()}});
+	CHECK(savedIn(again, slot).state == Bytes{'P', 1, 25});
+}
+
+TEST_CASE("a value set for a hosted plugin that it doesn't have yet is saved with the project", "[integration]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "song.dawproject";
+	Session session(false);
+	session.make();
+	session.setLevel(1.0); // which waits for the next block
+	run(session.client, "project.save", {{"path", file.u8string()}});
+	CHECK(savedIn(file, session.slot).state == Bytes{'P', 50});
+	CHECK(savedIn(file, session.slot).parameters == std::map<uint32_t, double>{{1, 1.0}});
+
+	// Loaded again, the value goes on top of the state, also in what the engine reports.
+	Session loaded(false);
+	run(loaded.client, "project.load", {{"path", file.u8string()}});
+	run(loaded.client, "plugin.set", {{"slot", session.slot}, {"active", true}});
+	loaded.settle();
+	const auto level = [&]
+	{
+		return run(
+			loaded.client, "parameter.get", {{"channel", session.channel}, {"target", session.level(session.slot)}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+	CHECK(level() == 1.0);
+	run(loaded.client, "audio.render", {{"frames", 256}});
+	CHECK(level() == 1.0);
+	run(loaded.client, "project.save", {{"path", file.u8string()}});
+	CHECK(savedIn(file, session.slot).state == Bytes{'P', 100});
+	CHECK(savedIn(file, session.slot).parameters.empty());
+}
+
+TEST_CASE("values set for a hosted VST3 plugin are saved, also without a state of its own or while it is off",
+	"[integration]")
+{
+	using namespace tests::vst3adapter;
+	const bool stateless = GENERATE(false, true);
+	const bool active = GENERATE(false, true);
+	CAPTURE(stateless, active);
+	const std::string id = std::string("vst3:") + (stateless ? g_statelessClassId : g_classId);
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "song.dawproject";
+	ObjectId channel = 0;
+	ObjectId slot = 0;
+	const auto target = [&] { return Json{{"type", "plugin"}, {"slot", slot}, {"parameter", int{Gain}}}; };
+	const auto know = [&id, stateless](Session& session)
+	{
+		plugin::Descriptor descriptor;
+		descriptor.id = id;
+		descriptor.format = "vst3";
+		descriptor.formatId = stateless ? g_statelessClassId : g_classId;
+		descriptor.name = "Adapter Test";
+		descriptor.vendor = "GNUbase";
+		descriptor.features = {"audio-effect"};
+		session.engine.pluginManager().noteLoaded({id, GNUBASE_VST3_ADAPTERTEST, descriptor.vendor}, descriptor);
+	};
+	{
+		Session session(false);
+		Client& client = session.client;
+		know(session);
+		channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+		slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", id}}).at("slot").at("id").get<ObjectId>();
+		session.settle();
+		run(client, "plugin.set", {{"slot", slot}, {"active", active}});
+		session.settle();
+		run(client, "parameter.set", {{"channel", channel}, {"target", target()}, {"value", 0.75}});
+		session.settle(); // while the slot is off, the plugin gets the value without a block
+		if (active)
+			run(client, "audio.render", {{"frames", 256}});
+		CHECK(run(client, "project.save", {{"path", file.u8string()}}).at("outdatedPlugins") == Json::array());
+		CHECK(!session.modified());
+		CHECK(!savedIn(file, slot).state.empty());
+		// The processor of a plugin that is off, whose state it is, doesn't have the value yet.
+		CHECK(savedIn(file, slot).parameters ==
+			(active ? std::map<uint32_t, double>{} : std::map<uint32_t, double>{{Gain, 0.75}}));
+		CHECK(run(client, "project.autoSave").at("file").is_null());
+	}
+
+	Session loaded(false);
+	know(loaded);
+	run(loaded.client, "project.load", {{"path", file.u8string()}});
+	loaded.settle();
+	CHECK(
+		run(loaded.client, "parameter.get", {{"channel", channel}, {"target", target()}}).at("parameter").at("value") ==
+		0.75);
+}
+
+TEST_CASE("a hosted plugin whose process is gone is saved with the state it had", "[integration]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "song.dawproject";
+	Session session(false);
+	session.make();
+	session.choosePatch(session.slot);
+	run(session.client, "project.save", {{"path", file.u8string()}});
+	REQUIRE(savedIn(file, session.slot).state == Bytes{'P', 1, 25});
+
+	const uint32_t process = session.instance().first;
+	REQUIRE(session.engine.pluginHosts().kill(process));
+	REQUIRE(eventually([process] { return !platform::processExists(process); }));
+	run(session.client, "project.save");
+	CHECK(savedIn(file, session.slot).state == Bytes{'P', 1, 25});
+}
+
+TEST_CASE("exports and duplicated tracks have what a hosted plugin changed in its own state", "[integration]")
+{
+	const bool instrument = GENERATE(false, true);
+	CAPTURE(instrument);
+	const test::TempDir dir;
+	Session session(instrument);
+	Client& client = session.client;
+	session.make();
+	const auto exportedPeak = [&session, &dir](const std::string& name)
+	{
+		float peak = 0.0f;
+		for (const float sample : session.exported(dir.path(), name))
+			peak = std::max(peak, std::abs(sample));
+		return peak;
+	};
+	session.setLevel(1.0);
+	run(client, "audio.render", {{"frames", 256}});
+	CHECK(exportedPeak("before") == 0.0f); // no patch yet
+	session.choosePatch(session.slot);
+	const float one = exportedPeak("one");
+	CHECK(one > 0.1f);
+	session.choosePatch(session.slot);
+	CHECK(exportedPeak("two") == Catch::Approx(2.0f * one));
+
+	const Json copy = run(client, "track.duplicate", {{"track", session.track}}).at("track");
+	const ObjectId channel = copy.at("channel").get<ObjectId>();
+	session.settle();
+	const std::filesystem::path file = dir.path() / "song.dawproject";
+	run(client, "project.save", {{"path", file.u8string()}});
+	const test::TempDir media;
+	const Project project = loadDawProject(file.u8string(), media.path().u8string());
+	const ObjectId slot = instrument ? channel : project.channels.at(channel).slots.at(0);
+	REQUIRE(slot != session.slot);
+	CHECK(savedIn(file, slot).state == Bytes{'P', 1, 2, 25});
+	CHECK(savedIn(file, session.slot).state == Bytes{'P', 1, 2, 25});
+}
+
+TEST_CASE("a project whose plugins don't tell their state in time stays modified", "[integration]")
+{
+	const bool instrument = GENERATE(false, true);
+	CAPTURE(instrument);
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "song.dawproject";
+	Session session(instrument);
+	Client& client = session.client;
+	session.make();
+	session.choosePatch(session.slot);
+	REQUIRE(eventually([&session] { return session.modified(); }));
+	CHECK(run(client, "project.save", {{"path", file.u8string()}}).at("outdatedPlugins") == Json::array());
+	REQUIRE(!session.modified());
+	session.choosePatch(session.slot);
+	REQUIRE(eventually([&session] { return session.modified(); }));
+
+	// The plugin job thread is busy, as with another plugin that loads.
+	const Json outdated = Json::array({session.slot});
+	std::promise<void> held; // it goes before the engine, which lets the job go on if the test fails
+	std::future<void> job = session.engine.pluginHosts().run([free = held.get_future().share()] { free.wait(); });
+	session.setStatesDeadline(std::chrono::milliseconds(20));
+	CHECK(run(client, "project.save").at("outdatedPlugins") == outdated);
+	CHECK(session.modified());
+	CHECK(savedIn(file, session.slot).state == Bytes{'P', 1, 25});
+	// Each auto save leaves it due for the next one.
+	for (int i = 0; i < 2; ++i)
+	{
+		const Json autoSave = run(client, "project.autoSave");
+		CHECK(autoSave.at("file").is_string());
+		CHECK(autoSave.value("outdatedPlugins", Json()) == outdated);
+	}
+	CHECK(run(client, "project.saveNewVersion").at("outdatedPlugins") == outdated);
+	CHECK(session.modified());
+	// A backup without the state doesn't replace the project that has it.
+	const Json backup =
+		run(client, "project.backup", {{"folder", (dir.path() / "backup").u8string()}, {"activate", true}});
+	const Json backedUp = test::waitForJob(client, backup.at("job").at("id").get<uint64_t>());
+	REQUIRE(backedUp.at("state") == "done");
+	CHECK(backedUp.at("result").at("outdatedPlugins") == outdated);
+	CHECK(backedUp.at("result").at("activated") == false);
+	CHECK(backedUp.at("result").at("activationError").is_string());
+
+	held.set_value();
+	job.get();
+	session.setStatesDeadline(test::g_waitTimeout);
+	CHECK(run(client, "project.save", {{"path", file.u8string()}}).at("outdatedPlugins") == Json::array());
+	CHECK(!session.modified());
+	CHECK(savedIn(file, session.slot).state == Bytes{'P', 1, 2, 25});
+	CHECK(run(client, "project.autoSave").at("file").is_null());
+}
+
+TEST_CASE("a hosted plugin's automated parameter keeps its static value", "[integration]")
+{
+	const bool instrument = GENERATE(false, true);
+	const bool set = GENERATE(true, false); // otherwise it is what the plugin reported
+	CAPTURE(instrument, set);
+	const double value = set ? 0.8 : 0.5;
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "song.dawproject";
+	Session session(instrument);
+	Client& client = session.client;
+	session.make();
+	session.choosePatch(session.slot);
+	if (set)
+		session.setLevel(value);
+	const Json lane =
+		run(client, "automationLane.add", {{"track", session.track}, {"target", session.ownLevel()}}).at("lane");
+	// 0.2 for 2400 samples, then a gap.
+	run(client, "automationPoint.add",
+		{{"lane", lane.at("id")},
+			{"points",
+				{{{"position", 0}, {"value", 0.2}, {"shape", "step"}},
+					{{"position", time::g_ticksPerQuarter / 10}, {"value", 0.2}, {"shape", "step"},
+						{"terminator", true}}}}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 256}});
+
+	// Exports play it in the lane's gap, as playback does.
+	const std::vector<float> samples = session.exported(dir.path(), "gap");
+	REQUIRE(samples.size() == 4800);
+	CHECK(samples[1000] > 0.01f);
+	CHECK(samples[4000] / samples[1000] == Catch::Approx(value / 0.2));
+
+	// Saved projects and duplicated tracks have it beside the state, which has what the lane played last.
+	run(client, "project.save", {{"path", file.u8string()}});
+	CHECK(savedIn(file, session.slot).state == Bytes{'P', 1, 20});
+	CHECK(savedIn(file, session.slot).parameters == std::map<uint32_t, double>{{1, value}});
+	const Json copy = run(client, "track.duplicate", {{"track", session.track}}).at("track");
+	session.settle();
+	CHECK(session.staticLevel(session.track) == value);
+	CHECK(session.staticLevel(copy.at("id").get<ObjectId>()) == value);
+
+	Session loaded(instrument);
+	run(loaded.client, "project.load", {{"path", file.u8string()}});
+	loaded.settle();
+	CHECK(loaded.staticLevel(session.track) == value);
+}

@@ -168,6 +168,8 @@ namespace gnubase::engine
 			copy.pattern = 0;
 			copy.notes.clear();
 			copy.controllers.clear();
+			copy.hiddenNotes.clear(); // the source doesn't play them
+			copy.hiddenControllers.clear();
 			const std::map<ObjectId, SourceNote> played = sourceNotes(project, part);
 			for (const auto& [id, note] : part.notes)
 			{

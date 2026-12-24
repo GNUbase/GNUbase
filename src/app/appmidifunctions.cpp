@@ -117,6 +117,14 @@ namespace gnubase::app
 		}
 	}
 
+	std::vector<uint64_t> AppUi::midiTargetParts(ui::Window& window, Rml::Element* zone) const
+	{
+		std::vector<uint64_t> parts;
+		for (const auto& [part, notes] : quantizeTarget(window, zone).parts)
+			parts.push_back(part);
+		return parts;
+	}
+
 	void AppUi::openArticulationMaps(ui::Window& window, uint64_t track)
 	{
 		const Json project = m_eventDisplay ? m_eventDisplay->project() : Json();
@@ -124,13 +132,23 @@ namespace gnubase::app
 		if (project.is_object())
 			for (const Json& each : project.value("tracks", Json::array()))
 				types[each.at("id").get<uint64_t>()] = each.value("type", std::string());
-		if (track == 0)
+		// From the editor window (#2899) for the track it edits, not one selected in the project window.
+		if (track == 0 && window.id() == m_editor.window)
+		{
+			const auto view = m_editorViews.find("window");
+			const uint64_t active = view != m_editorViews.end() ? view->value("activeTrack", uint64_t{0}) : 0;
+			if (types[active] == "midi" || types[active] == "instrument")
+				track = active;
+		}
+		else if (track == 0)
+		{
 			for (const uint64_t selected : m_trackList ? m_trackList->selection() : std::vector<uint64_t>())
 				if (types[selected] == "midi" || types[selected] == "instrument")
 				{
 					track = selected;
 					break;
 				}
+		}
 		std::vector<std::pair<std::string, std::string>> attributes;
 		if (track != 0)
 			attributes.emplace_back("track", std::to_string(track));
@@ -179,7 +197,7 @@ namespace gnubase::app
 			return std::make_pair(target, parameters);
 		};
 		const auto hasTarget = [this](ui::Window& window, Rml::Element* zone)
-		{ return !quantizeTarget(window, zone).parts.empty(); };
+		{ return !midiTargetParts(window, zone).empty(); };
 
 		for (const MidiFunction& each : g_midiFunctions)
 		{
@@ -325,13 +343,14 @@ namespace gnubase::app
 				for (const char* key : {"parts", "notes"})
 					if (parameters.contains(key))
 						attributes.emplace_back(key, listOf(parameters.at(key).get<std::vector<uint64_t>>()));
-				openDialog(window, "rule-editor.rml", attributes);
+				openOnce(window, "rule-editor.rml", m_ruleEditor, attributes);
 			}});
 		m_keys.enableWhen("midi.ruleEditor", hasTarget);
 		// The articulation map setup (#175, pp. 1264-1283, docs/features/articulation-maps.md), and the file dialogs of
 		// its Import Map and Export Map.
 		m_keys.add({"midi.articulationMapSetup",
-			"Opens the articulation map setup, for the selected MIDI or instrument track if there is one.",
+			"Opens the articulation map setup, for the selected MIDI or instrument track if there is one, or in the "
+			"editor window the track it edits.",
 			[this](ui::Window& window, Rml::Element* /*zone*/) { openArticulationMaps(window, 0); }});
 		m_lua.addFunction("ui.importArticulationMap",
 			[this](const Json& /*parameters*/)
@@ -339,7 +358,7 @@ namespace gnubase::app
 				ui::FileDialog dialog;
 				dialog.title = "Import Articulation Map";
 				dialog.filters = {{"Articulation maps", "articulationmap"}, {"All files", "*"}};
-				dialog.parent = m_main.id();
+				dialog.parent = callingWindow().id();
 				m_shell.showFileDialog(dialog,
 					[this](const ui::FileDialogResult& result)
 					{
@@ -364,7 +383,7 @@ namespace gnubase::app
 				dialog.filters = {{"Articulation maps", "articulationmap"}};
 				dialog.location = std::filesystem::u8path(
 					engine::safeFileName(parameters.value("name", std::string("Map"))) + ".articulationmap");
-				dialog.parent = m_main.id();
+				dialog.parent = callingWindow().id();
 				chooseProjectFile(dialog,
 					[this, map](std::filesystem::path file)
 					{
@@ -495,7 +514,7 @@ namespace gnubase::app
 		m_keys.add({"project.inputTransformer",
 			"Opens the project input transformer, which changes what MIDI input plays on the tracks that use it.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
-			{ openDialog(window, "rule-editor.rml", {{"target", "project"}}); }});
+			{ openOnce(window, "rule-editor.rml", m_ruleEditor, {{"target", "project"}}); }});
 		// MIDI Controller Setup (#737, pp. 1165, 1302): Controller Lane Setup's Set up Available Controllers and the
 		// Note Expression section's Show Additional Functions open it.
 		m_keys.add({"midi.controllerSetup",
@@ -565,6 +584,23 @@ namespace gnubase::app
 			}});
 		m_keys.enableWhen("midi.bounceMidi", hasParts);
 
+		// Freeze MIDI Modifiers (p. 1103, #737) of the selected MIDI and instrument tracks.
+		m_keys.add({"midi.freezeModifiersSelected",
+			"Writes the MIDI modifiers, MIDI inserts, program and bank of the selected MIDI and instrument tracks into "
+			"their parts' events and sets them back.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{
+				if (Json tracks = selectedNoteTracks(); !tracks.empty())
+					m_binding.send("midi.freezeModifiers", {{"tracks", std::move(tracks)}},
+						[this](const engine::Result& result)
+						{
+							if (!result.ok() && m_eventDisplay)
+								m_eventDisplay->showRefusal(result.error);
+						});
+			}});
+		m_keys.enableWhen("midi.freezeModifiersSelected",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { return !selectedNoteTracks().empty(); });
+
 		// MIDI > Note Expression > Convert to Note Expression (p. 1316, #1515): the parts quantizing takes, an editor's
 		// or the project window's selected ones, in one undo step.
 		m_keys.add({"midi.convertToNoteExpression",
@@ -601,7 +637,11 @@ namespace gnubase::app
 					12, "Shift+Up"},
 				NoteKeys{"keyEditor.transposeOctaveDown",
 					"Transposes the key editor's selected notes down by an octave.", -12, "Shift+Down"},
-				NoteKeys{"keyEditor.delete", "Deletes the key editor's selected notes.", 0, "Delete"}})
+				NoteKeys{"keyEditor.delete",
+					"Deletes the key editor's selected notes, or with a controller lane focused the selected "
+					"controller "
+					"events, or the Articulations lane's selected directions and attributes.",
+					0, "Delete"}})
 		{
 			ui::UiCommand added(command.id, command.description,
 				[this, semitones = command.semitones](ui::Window& /*window*/, Rml::Element* zone)
@@ -610,13 +650,16 @@ namespace gnubase::app
 					if (keys != nullptr && semitones != 0)
 						keys->transpose(semitones);
 					else if (keys != nullptr)
-						keys->removeSelected();
+						keys->removeSelected(zone);
 				});
 			added.repeats = command.semitones != 0; // holding Up or Down goes on transposing (#2109)
 			m_keys.add(std::move(added));
 			m_keys.bind({command.keys, command.id, Json::object(), "keyEditor"});
 		}
 		m_keys.bind({"Backspace", "keyEditor.delete", Json::object(), "keyEditor"});
+		// In the controller lanes' zone too, so that it gets that zone and acts on the focused lane (#3004).
+		m_keys.bind({"Delete", "keyEditor.delete", Json::object(), "controllerLanes"});
+		m_keys.bind({"Backspace", "keyEditor.delete", Json::object(), "controllerLanes"});
 		// Copy, Cut and Paste (Mod+C, Mod+X and Mod+V, reference manual pp. 1133, 1156, 1160, 1180, 1189): the selected
 		// notes to the lane clipboard and back in at the project cursor, or in the zone of the controller lanes while a
 		// controller lane has the keyboard focus its selected events, pasted on that lane (#2866).

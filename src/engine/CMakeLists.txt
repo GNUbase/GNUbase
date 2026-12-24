@@ -259,6 +259,7 @@ add_library(gnubase-engine STATIC
 	audio/audition.cpp audio/audition.h
 	audio/automation.cpp audio/automation.h
 	audio/exportqueue.cpp
+	audio/externaleffects.cpp audio/externaleffects.h
 	audio/fades.cpp audio/fades.h
 	audio/heardagain.h
 	audio/metercommands.cpp
@@ -310,8 +311,10 @@ add_library(gnubase-engine STATIC
 	document/exportqueue.cpp
 	document/exportqueue.h
 	document/fadeedits.cpp
+	document/folderparts.cpp document/folderparts.h
 	document/history.cpp document/history.h
 	document/hitpoints.cpp document/hitpoints.h
+	document/lanes.cpp document/lanes.h
 	document/latencycommands.cpp document/latencycommands.h
 	document/layered.cpp document/layered.h
 	document/linkgroups.cpp document/linkgroups.h

@@ -15,7 +15,9 @@
 #include "engine/document/drumtrack.h"
 #include "engine/document/editors.h"
 #include "engine/document/exportqueue.h"
+#include "engine/document/folderparts.h"
 #include "engine/document/hitpoints.h"
+#include "engine/document/lanes.h"
 #include "engine/document/latencycommands.h"
 #include "engine/document/layered.h"
 #include "engine/document/linkgroups.h"
@@ -493,7 +495,7 @@ namespace gnubase::engine
 			if (project.trackById.at(channel.track).type == TrackType::Midi)
 			{
 				const auto target = project.channels.find(output);
-				require(target != project.channels.end() &&
+				require(target != project.channels.end() && target->second.instrumentOutput.channel == 0 &&
 						hostsInstrument(project.trackById.at(target->second.track).type),
 					"a MIDI channel's output must be an instrument channel");
 				return;
@@ -668,15 +670,28 @@ namespace gnubase::engine
 	void changeSampleRate(Project& project, double sampleRate, CommandContext* context)
 	{
 		const double factor = sampleRate / project.sampleRate;
+		const auto rescalePosition = [factor](time::Position& position)
+		{
+			if (position.base == time::TimeBase::Linear)
+				position.value = rescale(position.value, factor);
+		};
 		// Only linear positions are in samples; the inactive versions' events and parts change without an event, since
 		// nothing shows them. An audio event's offset and length stay: they are frames of its file.
 		forEveryEventAndPart(
 			project,
 			[&](AudioEvent& event, bool plays)
 			{
+				// Where it was before quantizing and before slicing too, which resetting puts it back to (#2957).
+				if (event.quantizeOrigin)
+				{
+					rescalePosition(event.quantizeOrigin->original.position);
+					rescalePosition(event.quantizeOrigin->quantized.position);
+				}
+				if (event.sliceOrigin)
+					rescalePosition(event.sliceOrigin->timing.position);
 				if (event.position.base != time::TimeBase::Linear)
 					return;
-				event.position.value = rescale(event.position.value, factor);
+				rescalePosition(event.position);
 				if (context != nullptr && plays)
 					context->emit("audioEvent.changed", {{"event", toJson(event)}});
 			},
@@ -1640,6 +1655,8 @@ namespace gnubase::engine
 				changed.instrument = parameters.at("instrument").get<std::string>();
 				require(hostsInstrument(type) || changed.instrument.empty(),
 					"only an instrument track's or rack return's channel plays an instrument");
+				require(changed.instrument.empty() || changed.instrumentOutput.channel == 0,
+					"channel " + idText(changed.id) + " plays an output of another instrument");
 				if (!changed.instrument.empty())
 				{
 					const processors::BuiltinInfo* info = processors::findBuiltin(changed.instrument);
@@ -2029,7 +2046,11 @@ namespace gnubase::engine
 				const bool sideChain = channel.instrumentSideChain.size() != sideChains;
 				if (input)
 					channel.input = 0;
-				if (input || routes || send || sideChain)
+				const bool instrument =
+					channel.instrumentOutput.channel != 0 && isGone(channel.instrumentOutput.channel);
+				if (instrument)
+					channel.instrumentOutput = {};
+				if (input || routes || send || sideChain || instrument)
 					context.emit("channel.changed", {{"channel", toJson(channel)}});
 			}
 			// A slot's split output to a channel that goes is turned off, like a send's destination (#638), and its
@@ -2251,9 +2272,10 @@ namespace gnubase::engine
 
 		// Copies a track with its channel, events, parts, markers and automation, and the tracks inside it, into the
 		// folder parent; returns the copy, not yet among parent's tracks. channels and slots map each copied channel
-		// and slot to its copy.
+		// and slot to its copy. The copied hosted plugins get the originals' states.
 		ObjectId copyTrack(Project& project, ObjectId id, ObjectId parent, std::map<ObjectId, ObjectId>& channels,
-			std::map<ObjectId, ObjectId>& slots, std::vector<std::pair<std::string, Json>>& added)
+			std::map<ObjectId, ObjectId>& slots, const plugins::SlotInstances::LiveStates& states,
+			std::vector<std::pair<std::string, Json>>& added)
 		{
 			Track copy = project.trackById.at(id);
 			copy.id = project.newId();
@@ -2281,13 +2303,18 @@ namespace gnubase::engine
 			if (copy.channel != 0)
 			{
 				Channel channel = project.channels.at(copy.channel);
+				if (const auto live = states.find(channel.id); live != states.end())
+					live->second.store(channel.instrument, channel.instrumentState, channel.instrumentParameters);
 				channel.id = project.newId();
 				channel.track = copy.id;
 				// The copy's instrument side-chain connections stay with the source channel (#74).
 				channel.instrumentSideChain.clear();
+				channel.instrumentOutput = {}; // duplicateTrack connects it to a copied instrument (#73)
 				for (ObjectId& slotId : channel.slots)
 				{
 					Slot slot = project.slots.at(slotId);
+					if (const auto live = states.find(slotId); live != states.end())
+						live->second.store(slot.plugin, slot.state, slot.parameters);
 					slot.id = project.newId();
 					slot.channel = channel.id;
 					// The copy's split output stays off: it was routed to the source track's destinations (#638).
@@ -2416,14 +2443,64 @@ namespace gnubase::engine
 
 			const std::vector<ObjectId> children = project.trackById.at(id).children;
 			for (const ObjectId child : children)
-				copy.children.push_back(copyTrack(project, child, copy.id, channels, slots, added));
+				copy.children.push_back(copyTrack(project, child, copy.id, channels, slots, states, added));
 			added[trackEvent].second["track"] = toJson(copy);
 			const ObjectId copyId = copy.id;
 			project.trackById[copyId] = std::move(copy);
 			return copyId;
 		}
 
-		Json duplicateTrack(Project& project, CommandContext& context)
+		// The static values of the hosted plugins' parameters that automation lanes with points play, by slot, a hosted
+		// instrument's by its channel's id: what the lanes' gaps play and what the parameters have without the lanes.
+		std::map<ObjectId, std::map<uint32_t, double>> automatedStaticValues(const Project& project)
+		{
+			std::map<ObjectId, std::map<uint32_t, double>> values;
+			for (const auto& [id, lane] : project.automation)
+			{
+				if (lane.points.empty())
+					continue;
+				ObjectId slot = 0;
+				if (lane.target.type == AutomationTargetType::Plugin)
+					slot = lane.target.slot;
+				else if (lane.target.type == AutomationTargetType::Instrument)
+					if (const Channel* played = instrumentChannelOf(project, project.trackById.at(lane.track)))
+						slot = played->id;
+				if (slot == 0)
+					continue;
+				// The value set, unless there is none or the plugin reported another one since (channelAutomation).
+				const auto effect = project.slots.find(slot);
+				const std::map<uint32_t, double>& parameters = effect != project.slots.end()
+					? effect->second.parameters
+					: project.channels.at(slot).instrumentParameters;
+				const auto set = parameters.find(lane.target.parameter);
+				if (set != parameters.end())
+					values[slot][set->first] = set->second;
+				if (const auto reported = project.pluginParameters.find(slot);
+					reported != project.pluginParameters.end())
+					for (const PluginParameter& each : reported->second)
+						if (each.id == lane.target.parameter && (each.fromPlugin || set == parameters.end()))
+							values[slot][each.id] = each.value;
+			}
+			return values;
+		}
+
+		// The slots of a track and the tracks inside it, a hosted instrument's by its channel's id.
+		std::vector<ObjectId> slotsInside(const Project& project, ObjectId track)
+		{
+			std::vector<ObjectId> slots;
+			if (project.trackById.count(track) == 0)
+				return slots;
+			for (const ObjectId id : subtree(project, track))
+				if (const auto channel = project.channels.find(project.trackById.at(id).channel);
+					channel != project.channels.end())
+				{
+					slots.push_back(channel->first);
+					slots.insert(slots.end(), channel->second.slots.begin(), channel->second.slots.end());
+				}
+			return slots;
+		}
+
+		Json duplicateTrack(Project& project, CommandContext& context, const plugins::SlotInstances::LiveStates& states)
 		{
 			const ObjectId id = context.parameters().at("track").get<ObjectId>();
 			const Track& track = find(project.trackById, id, "track");
@@ -2438,7 +2515,7 @@ namespace gnubase::engine
 			std::map<ObjectId, ObjectId> channels;
 			std::map<ObjectId, ObjectId> slots;
 			std::vector<std::pair<std::string, Json>> added;
-			const ObjectId copy = copyTrack(project, id, parent, channels, slots, added);
+			const ObjectId copy = copyTrack(project, id, parent, channels, slots, states, added);
 			std::map<ObjectId, ObjectId> targets = channels;
 			targets.insert(slots.begin(), slots.end()); // routes to a copied plugin's side-chain input (#74)
 			const std::vector<Bus> previous = project.busses;
@@ -2467,6 +2544,10 @@ namespace gnubase::engine
 				for (midi::EffectSlot& slot : channel.midiSends.slots)
 					if (const auto output = channels.find(slot.output); output != channels.end())
 						slot.output = output->second;
+				// And a copied return plays the output of the copied instrument (#73).
+				const InstrumentOutput played = project.channels.at(original).instrumentOutput;
+				if (const auto instrument = channels.find(played.channel); instrument != channels.end())
+					channel.instrumentOutput = {instrument->second, played.output};
 			}
 			std::vector<ObjectId>& list = siblings(project, parent);
 			list.insert(std::next(std::find(list.begin(), list.end(), id)), copy);
@@ -3306,7 +3387,7 @@ namespace gnubase::engine
 						"a MIDI send without an effect has no output");
 					const auto target = project.channels.find(slot.output);
 					require(slot.output == 0 ||
-							(target != project.channels.end() &&
+							(target != project.channels.end() && target->second.instrumentOutput.channel == 0 &&
 								hostsInstrument(project.trackById.at(target->second.track).type)),
 						"a MIDI send's output must be an instrument track's channel, or 0 for the track's output");
 					require(slot.output == 0 || !midiEventLoops(project, changed.id, slot.output),
@@ -4961,6 +5042,7 @@ namespace gnubase::engine
 			{"quickControl.clear", "Remove all quick control assignments"},
 			{"quickControl.loadDefaults", "Get default quick controls"},
 			{"instrument.loadProgram", "Load program"},
+			{"instrument.setOutputActive", "Activate instrument output"},
 			{"instrument.setSideChain", "Change instrument side-chain"},
 			{"plugin.insert", "Insert plugin"},
 			{"plugin.remove", "Remove plugin"},
@@ -6158,32 +6240,46 @@ namespace gnubase::engine
 			m_autoSavedRevision = m_revision;
 	}
 
-	std::map<ObjectId, bool> ProjectModel::useSavedSolo(Project& project) const
+	Project ProjectModel::asSaved(std::vector<ObjectId>* outdated) const
 	{
-		std::map<ObjectId, bool> replaced;
-		if (!m_selectionSoloActive)
-			return replaced;
-		for (auto& [id, channel] : project.channels)
+		Project project = m_project;
+		useSaved(project, outdated);
+		return project;
+	}
+
+	void ProjectModel::useSaved(Project& project, std::vector<ObjectId>* outdated) const
+	{
+		if (m_selectionSoloActive)
+			for (const auto& [id, solo] : m_selectionSoloBefore)
+				if (const auto channel = project.channels.find(id); channel != project.channels.end())
+					channel->second.solo = solo;
+		for (const auto& [id, live] : liveStates(std::nullopt, outdated))
 		{
-			const auto found = m_selectionSoloBefore.find(id);
-			if (found == m_selectionSoloBefore.end() || channel.solo == found->second)
-				continue;
-			replaced.emplace(id, channel.solo);
-			channel.solo = found->second;
+			if (const auto slot = project.slots.find(id); slot != project.slots.end())
+				live.store(slot->second.plugin, slot->second.state, slot->second.parameters);
+			else if (const auto channel = project.channels.find(id); channel != project.channels.end())
+				live.store(
+					channel->second.instrument, channel->second.instrumentState, channel->second.instrumentParameters);
 		}
-		return replaced;
 	}
 
-	ProjectModel::SavedSolo::SavedSolo(ProjectModel& model)
-		: m_model(model), m_playing(model.useSavedSolo(model.m_project))
+	plugins::SlotInstances::LiveStates ProjectModel::liveStates(
+		const std::optional<std::vector<ObjectId>>& slots, std::vector<ObjectId>* outdated) const
 	{
-	}
-
-	ProjectModel::SavedSolo::~SavedSolo()
-	{
-		for (const auto& [id, solo] : m_playing)
-			if (const auto found = m_model.m_project.channels.find(id); found != m_model.m_project.channels.end())
-				found->second.solo = solo;
+		if (!m_slotPresets.saveStates)
+			return {};
+		const plugins::SlotInstances::PendingStates pending = m_slotPresets.saveStates(slots);
+		pending.wait();
+		std::vector<ObjectId> late;
+		plugins::SlotInstances::LiveStates states = pending.get(&late);
+		if (!late.empty())
+			logging::warning("{} plugins didn't tell their state in time; what they saved last is used", late.size());
+		if (outdated != nullptr)
+			*outdated = std::move(late);
+		std::map<ObjectId, std::map<uint32_t, double>> automated = automatedStaticValues(m_project);
+		for (auto& [id, live] : states)
+			live.automated = std::move(automated[id]);
+		return states;
 	}
 
 	void ProjectModel::restoreSelectionSolo(CommandContext& context)
@@ -6369,7 +6465,7 @@ namespace gnubase::engine
 		}
 		if (info.name == "track.add" || info.name == "channel.set" || info.name == "instrument.createRack")
 		{
-			handler = [this, edit = std::move(handler)](Project& project, CommandContext& context)
+			handler = [this, &engine, edit = std::move(handler)](Project& project, CommandContext& context)
 			{
 				std::map<ObjectId, std::string> instruments;
 				for (const auto& [id, channel] : project.channels)
@@ -6385,7 +6481,17 @@ namespace gnubase::engine
 				if (!m_instrumentLoaded || m_runningEdits > 0)
 					return result;
 				for (const ObjectId id : loaded)
+				{
 					m_instrumentLoaded(project, id, context);
+					// A hosted instrument starts with its plugin's default preset (#72), as an insert slot's plugin
+					// does.
+					Channel& channel = project.channels.at(id);
+					if (processors::findBuiltin(channel.instrument) != nullptr)
+						continue;
+					channel.instrumentState = defaultPluginState(engine, channel.instrument);
+					if (channel.instrumentState)
+						context.emit("channel.changed", {{"channel", toJson(channel)}});
+				}
 				// The result shows the channel as the default preset left it.
 				if (result.is_object() && result.contains("channel") && result.at("channel").is_object())
 					if (const auto id = result.at("channel").value("id", ObjectId{0});
@@ -7176,7 +7282,12 @@ namespace gnubase::engine
 		addControl(engine,
 			{"project.save", 1,
 				"Saves the project as a DAWproject file: as path, which is then the project's file (save as), or "
-				"without path to the project's file (save). Media files, frozen tracks' freeze files and track "
+				"without path to the project's file (save). Hosted plugins are asked for their state, so that the file "
+				"has what was changed in their editors; one that failed keeps the state it had last. So does one that "
+				"runs but doesn't tell its state within 10 seconds: the result lists the slots of these, a hosted "
+				"instrument's by its channel's id (outdatedPlugins), and with any the project stays modified and due "
+				"for an auto save, so that the next save gets what the file may lack. "
+				"Media files, frozen tracks' freeze files and track "
 				"pictures are copied into it unless embedMedia is false; then the file refers to them where they are, "
 				"relative to itself if they are in its folder. A media or freeze file that is missing is referred to "
 				"by its absolute path, so that the file has no copy of it: the result lists them (missing). A media "
@@ -7193,8 +7304,9 @@ namespace gnubase::engine
 				"job has, and points the media and frozen tracks at the copies as an undo step of its own, which "
 				"the next save keeps.",
 				objectSchema({{"path", stringSchema}, {"embedMedia", booleanSchema}}),
-				objectSchema(
-					{{"missing", {{"type", "array"}, {"items", stringSchema}}}, {"job", saveJob}}, {"missing", "job"}),
+				objectSchema({{"missing", {{"type", "array"}, {"items", stringSchema}}},
+								 {"outdatedPlugins", {{"type", "array"}, {"items", integerSchema}}}, {"job", saveJob}},
+					{"missing", "outdatedPlugins", "job"}),
 				false},
 			[this, &jobs](CommandContext& context)
 			{
@@ -7206,16 +7318,16 @@ namespace gnubase::engine
 					parameters.contains("path") || !m_file.empty(), "the project has no file yet: save it with a path");
 				const std::string path = parameters.value("path", m_file);
 				std::vector<std::string> missing;
+				std::vector<ObjectId> outdated;
 				try
 				{
-					const SavedSolo savedSolo(*this);
-					missing = saveDawProject(m_project, path, options);
+					missing = saveDawProject(asSaved(&outdated), path, options);
 				}
 				catch (const std::exception& error)
 				{
 					throw CommandError(error.what());
 				}
-				saved(std::filesystem::absolute(std::filesystem::u8path(path)).u8string(), context);
+				saved(std::filesystem::absolute(std::filesystem::u8path(path)).u8string(), outdated, context);
 				// What the project recorded and converted while it had no file goes into its media folder (reference
 				// manual p. 360), as media.prepareArchive does it: once, so a save while the copies run starts none
 				// (the next one copies what is left), and not from a project folder inside that folder.
@@ -7234,7 +7346,7 @@ namespace gnubase::engine
 					job = startMediaCopy(jobs, "project.save", std::move(recordings),
 						mediaFolderFor(std::filesystem::u8path(m_file)), "Copy recordings into the project",
 						m_openedRevision);
-				return Json{{"missing", missing}, {"job", std::move(job)}};
+				return Json{{"missing", missing}, {"outdatedPlugins", outdated}, {"job", std::move(job)}};
 			});
 		addControl(engine,
 			{"project.load", 1,
@@ -7858,9 +7970,15 @@ namespace gnubase::engine
 			{"track.duplicate", 1,
 				"Duplicates a track below it: its channel with every setting, its events, parts, patterns, markers and "
 				"automation, and for a folder the tracks inside it, whose channels play through the copies of the "
-				"group channels they played through. Returns the copy.",
+				"group channels they played through. Hosted plugins are copied as they are now, with what "
+				"was changed in their editors. Returns the copy.",
 				objectSchema({{"track", idSchema}}, {"track"}), resultSchema({"track"}), false},
-			duplicateTrack);
+			[this](Project& project, CommandContext& context)
+			{
+				const std::vector<ObjectId> slots =
+					slotsInside(project, context.parameters().at("track").get<ObjectId>());
+				return duplicateTrack(project, context, liveStates(slots));
+			});
 
 		add(engine,
 			{"channel.set", 1,
@@ -8509,6 +8627,8 @@ namespace gnubase::engine
 		registerFadeCommands(engine);
 		registerVolumeCurveCommands(*this, engine);
 		registerEventEditCommands(engine);
+		registerLaneCommands(*this, engine);
+		registerFolderPartCommands(*this, engine);
 		registerSnapCommands(*this, engine);
 		registerNudgeCommands(*this, engine);
 		registerMixerCommands(*this, engine);
@@ -9454,7 +9574,8 @@ namespace gnubase::engine
 				"while it is on, even if what plays stays the same. Neither changes the project: modified stays as "
 				"it was. project.load with revision loads only if it hasn't changed. modified says "
 				"whether the project changed since it was last saved, loaded or started; undoing back to the saved "
-				"state still counts as a change. project identifies the open project: the revision at which it was "
+				"state still counts as a change, and so does a hosted plugin that says its state changed, which "
+				"doesn't advance the revision. project identifies the open project: the revision at which it was "
 				"loaded or started, so it changes only when another project is opened.",
 				objectSchema(Json::object()),
 				objectSchema({{"revision", integerSchema}, {"modified", booleanSchema}, {"project", integerSchema}},
@@ -9486,11 +9607,12 @@ namespace gnubase::engine
 				"done, unless the project changed meanwhile. The backup runs as a job: this returns at once, "
 				"job.progress and job.finished events follow, and job.cancel stops it and removes what it wrote. A "
 				"folder that a running job writes into can't be used. The job's result is {file, files, missing, "
-				"activated, activationError}: missing lists the media files ({media, path}) and freeze files ({track, "
+				"outdatedPlugins, activated, activationError}: missing lists the media files ({media, path}) and "
+				"freeze files ({track, "
 				"path}) and track pictures ({track, path, picture: true}) that couldn't be read and keep their old "
 				"paths, and the files ({path}) and folders ({path, "
-				"folder: true}) of the Mixdown folder that couldn't be read and were left out; activated says whether "
-				"the backup was "
+				"folder: true}) of the Mixdown folder that couldn't be read and were left out; outdatedPlugins is as "
+				"project.save's, and with any the backup isn't opened; activated says whether the backup was "
 				"opened, and activationError why not, if it was asked to be.",
 				objectSchema({{"folder", stringSchema}, {"name", stringSchema}, {"minimize", booleanSchema},
 								 {"handles", numberSchema}, {"removeUnused", booleanSchema},
@@ -9514,8 +9636,9 @@ namespace gnubase::engine
 					require(std::filesystem::directory_iterator(folder, error) == std::filesystem::directory_iterator(),
 						"choose an empty or a new folder: " + options.folder + " isn't empty");
 				}
-				auto project = std::make_shared<Project>(m_project); // the project as it is now, for the job's thread
-				useSavedSolo(*project);
+				std::vector<ObjectId> outdated;
+				// The project as it is now, for the job's thread.
+				auto project = std::make_shared<Project>(asSaved(&outdated));
 				if (parameters.contains("name"))
 				{
 					options.name = parameters.at("name").get<std::string>();
@@ -9542,13 +9665,20 @@ namespace gnubase::engine
 				return Json{{"job",
 					jobs.start(
 						"project.backup",
-						[project = std::shared_ptr<const Project>(std::move(project)), options, activate, revision](
-							JobContext& job)
+						[project = std::shared_ptr<const Project>(std::move(project)), options, activate, revision,
+							outdated = std::move(outdated)](JobContext& job)
 						{
 							Json result = backupProject(*project, options, job);
 							result["activated"] = false;
 							result["activationError"] = nullptr;
-							if (activate)
+							result["outdatedPlugins"] = outdated;
+							if (activate && !outdated.empty())
+							{
+								result["activationError"] =
+									"the backup wasn't opened: not all plugins told their settings in time, so it may "
+									"lack changes that the project has";
+							}
+							else if (activate)
 							{
 								try
 								{

@@ -1,12 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginmanager.h"
 #include "testutils/pseudoaudit.h"
 #include "uiapp.h"
 
 #include "ui/automation.h"
 #include "ui/docking.h"
+#include "ui/mixer.h"
 #include "ui/pseudolocale.h"
 #include "ui/tracklist.h"
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+#include "pluginhost/testformat.h"
+#endif
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -1613,22 +1619,125 @@ TEST_CASE("the instrument panel's Default Preset opens the preset library", "[ui
 }
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
+namespace
+{
+	// Makes an instrument of the test format known and runs it in this process: the tests of the rack don't depend on
+	// how fast a plugin host process starts.
+	void useTestInstrument(test::UiApp& app, const std::string& name)
+	{
+		app.engine().setRenderPluginFactory([](const std::string& plugin, uint32_t /*channels*/, plugin::Host& host)
+			{ return testformat::createTestPlugin(plugin, host); });
+		plugin::Descriptor descriptor;
+		descriptor.id = "test:" + name;
+		descriptor.format = "test";
+		descriptor.formatId = "org.gnubase.test." + name;
+		descriptor.name = "GNUbase Test " + name;
+		descriptor.vendor = "GNUbase";
+		descriptor.version = "1";
+		descriptor.features = {"instrument"};
+		app.engine().pluginManager().noteLoaded({descriptor.id, "", "GNUbase"}, descriptor);
+	}
+}
+
+TEST_CASE("the rack's Input Options activate a hosted instrument's outputs", "[ui]")
+{
+	// Reference manual p. 987: Activate Outputs, in the Input/Output Options menu of an instrument with several.
+	test::UiApp app({1024, 684});
+	useTestInstrument(app, "multioutput");
+	const Json kit = app.call("track.add", {{"type", "instrument"}, {"name", "Kit"}});
+	const Json channel = kit.at("channel").at("id");
+	app.call("channel.set", {{"channel", channel}, {"instrument", "test:multioutput"}});
+	const auto outputs = [&] { return app.call("instrument.outputs", {{"channel", channel}}).at("outputs"); };
+	REQUIRE(app.waitUntil([&] { return outputs().size() == 3; }, std::chrono::seconds(30)));
+	open(app);
+	const std::string inputs = row(kit) + " .instrument-inputs";
+	REQUIRE(app.waitUntil([&] { return elements(app, inputs).size() == 1; }));
+	const std::string items = "#instrument-input-menu .instrument-output";
+	const std::string bass = items + "[output=1]";
+	const auto checked = [&] { return elements(app, bass)[0].at("attributes").contains("checked"); };
+	click(app, inputs);
+	REQUIRE(app.waitUntil([&] { return elements(app, items).size() == 2; }));
+	CHECK(elements(app, bass)[0].at("text") == "Bass");
+	CHECK_FALSE(checked());
+	click(app, bass);
+	REQUIRE(app.waitUntil([&] { return outputs().at(1).at("return") != 0; }));
+
+	// The return is a track and channel, but no instrument of the rack, and the menu shows the output as active.
+	const Json project = app.call("project.get");
+	const Json& tracks = project.at("tracks");
+	REQUIRE(tracks.size() == 2);
+	CHECK(tracks[1].at("name") == "Kit Bass");
+	// The lists of outputs don't offer the return its instrument's side-chain input, as the engine refuses that loop.
+	const uint64_t kitChannel = channel.get<uint64_t>();
+	const uint64_t bassChannel = tracks[1].at("channel").get<uint64_t>();
+	CHECK(gnubase::ui::routesTo(project, kitChannel, bassChannel));
+	CHECK_FALSE(gnubase::ui::routesTo(project, bassChannel, kitChannel));
+	click(app, inputs);
+	REQUIRE(app.waitUntil([&] { return elements(app, items).size() == 2 && checked(); }));
+	CHECK(elements(app, ".instrument-entry").size() == 1);
+	click(app, bass);
+	REQUIRE(app.waitUntil([&] { return outputs().at(1).at("return") == 0; }));
+	CHECK(app.call("project.get").at("tracks").size() == 1);
+
+	// Two clicks before the engine answers the first list each output once, and a menu closed by then stays closed.
+	const auto answered = [&app]
+	{
+		app.call("engine.version"); // after the menu's request
+		for (int i = 0; i < 3; ++i)
+			app.shell().step(std::chrono::milliseconds(0));
+	};
+	click(app, inputs);
+	click(app, inputs);
+	answered();
+	CHECK(elements(app, items).size() == 2);
+	app.ui().key(std::nullopt, "Escape");
+	REQUIRE(elements(app, "#instrument-input-menu.open").empty());
+	click(app, inputs);
+	app.ui().key(std::nullopt, "Escape");
+	answered();
+	CHECK(elements(app, "#instrument-input-menu.open").empty());
+}
+
+TEST_CASE("the inspector's MIDI Sends leave out the returns of an instrument's further outputs", "[ui]")
+{
+	test::UiApp app({1024, 684});
+	useTestInstrument(app, "multioutput");
+	const Json kit =
+		app.call("track.add", {{"type", "instrument"}, {"name", "Kit"}, {"instrument", "test:multioutput"}});
+	const Json channel = kit.at("channel").at("id");
+	REQUIRE(
+		app.waitUntil([&] { return app.call("instrument.outputs", {{"channel", channel}}).at("outputs").size() == 3; },
+			std::chrono::seconds(30)));
+	app.call("instrument.setOutputActive", {{"channel", channel}, {"output", 1}, {"active", true}});
+	const Json rack = app.call("track.add", {{"type", "rackInstrument"}, {"name", "Rack"}});
+	const uint64_t keys =
+		app.call("track.add", {{"type", "midi"}, {"name", "Keys"}}).at("track").at("id").get<uint64_t>();
+	open(app);
+	app.appUi().docking().open("inspector");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			app.appUi().trackList()->select({keys});
+			return app.appUi().trackList()->selection() == std::vector<uint64_t>{keys};
+		}));
+	const std::string output = ".inspector select[control=midiSends-0-output]";
+	const auto offered = [&](const std::string& value)
+	{
+		const Json options = test::selectOptions(app, output);
+		return std::any_of(
+			options.begin(), options.end(), [&](const Json& option) { return option.at("value") == value; });
+	};
+	REQUIRE(app.waitUntil([&] { return offered(channel.dump()) && offered(rack.at("channel").at("id").dump()); }));
+	const Json plays = app.call("instrument.outputs", {{"channel", channel}}).at("outputs").at(1).at("return");
+	REQUIRE(plays != 0);
+	CHECK_FALSE(offered(plays.dump()));
+}
+
 TEST_CASE("the rack's preset browser lists loads saves and removes a hosted instrument's presets", "[ui]")
 {
 	test::UiApp app({1024, 684});
 	app.setDpRatio(1.0F);
-	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
-	const test::TempDir dir;
-	const std::filesystem::path file = dir.path() / "synth.test";
-	std::ofstream(file, std::ios::binary | std::ios::trunc) << "plugin";
-	app.call("plugins.scan", {{"paths", Json::array({file.u8string()})}, {"timeout", 30000}});
-	REQUIRE(app.waitUntil(
-		[&]
-		{
-			const Json plugins = app.call("plugins.get");
-			return std::any_of(plugins.at("plugins").begin(), plugins.at("plugins").end(),
-				[](const Json& plugin) { return plugin.at("id") == "test:synth"; });
-		}));
+	useTestInstrument(app, "synth");
 	const Json added = app.call("track.add", {{"type", "instrument"}});
 	const Json channel = added.at("channel").at("id");
 	app.call("channel.set", {{"channel", channel}, {"instrument", "test:synth"}});
@@ -1753,8 +1862,36 @@ TEST_CASE("the rack's preset browser lists loads saves and removes a hosted inst
 	REQUIRE(app.waitUntil([&] { return options().size() == 3; }));
 	choosePreset("Mine");
 	CHECK(!disabled("#instrument-preset-remove"));
-	CHECK(disabled("#instrument-preset-rename"));
-	CHECK(disabled("#instrument-preset-default"));
+	CHECK(!disabled("#instrument-preset-rename"));
+	CHECK(!disabled("#instrument-preset-default"));
+
+	// Rename and Default work on user presets; the preset stays chosen and the default under its new name.
+	const auto isDefault = [&]
+	{ return elements(app, "#instrument-preset-default")[0].at("attributes").contains("checked"); };
+	const auto defaultName = [&app]
+	{
+		const Json defaults = app.call("plugin.defaultPresets").at("defaults");
+		return defaults.empty() ? std::string() : defaults[0].at("name").get<std::string>();
+	};
+	click(app, "#instrument-preset-default");
+	REQUIRE(app.waitUntil([&] { return isDefault(); }));
+	CHECK(defaultName() == "Mine");
+	const auto rename = [&](const std::string& name)
+	{
+		click(app, "#instrument-preset-name");
+		app.ui().key(std::nullopt, "Ctrl+A");
+		app.ui().text(std::nullopt, name);
+		click(app, "#instrument-preset-rename");
+		REQUIRE(app.waitUntil([&] { return options()[2].at("text") == name; }));
+		CHECK(options()[2].at("selected").get<bool>());
+		CHECK(isDefault());
+		CHECK(defaultName() == name);
+	};
+	rename("Yours");
+	rename("Mine");
+	click(app, "#instrument-preset-default");
+	REQUIRE(app.waitUntil([&] { return !isDefault(); }));
+	CHECK(defaultName().empty());
 	click(app, "#instrument-preset-load");
 	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog").empty(); }));
 	REQUIRE(app.waitUntil(

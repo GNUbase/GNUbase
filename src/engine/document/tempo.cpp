@@ -460,17 +460,26 @@ namespace gnubase::engine
 				update(position, retime(position));
 				update(length, std::max<time::Ticks>(length > 0 ? 1 : 0, end - position));
 			};
-			for (auto& [noteId, note] : part.notes)
-			{
-				retimeNote(note.position, note.length);
-				if (note.origin)
+			for (auto* notes : {&part.notes, &part.hiddenNotes})
+				for (auto& [noteId, note] : *notes)
 				{
-					retimeNote(note.origin->original.position, note.origin->original.length);
-					retimeNote(note.origin->quantized.position, note.origin->quantized.length);
+					retimeNote(note.position, note.length);
+					if (note.origin)
+					{
+						retimeNote(note.origin->original.position, note.origin->original.length);
+						retimeNote(note.origin->quantized.position, note.origin->quantized.length);
+					}
 				}
-			}
-			for (auto& [controllerId, controller] : part.controllers)
-				update(controller.position, retime(controller.position));
+			for (auto* controllers : {&part.controllers, &part.hiddenControllers})
+				for (auto& [controllerId, controller] : *controllers)
+				{
+					update(controller.position, retime(controller.position));
+					if (controller.quantizeOrigin)
+					{
+						update(controller.quantizeOrigin->position, retime(controller.quantizeOrigin->position));
+						update(controller.quantizeOrigin->movedTo, retime(controller.quantizeOrigin->movedTo));
+					}
+				}
 			return moved;
 		};
 		std::set<ObjectId> changed;
@@ -504,8 +513,8 @@ namespace gnubase::engine
 				if (plays)
 					playing.insert(&part);
 				std::vector<std::vector<MidiPart*>>& sets = groups[part.shared];
-				const auto matching = std::find_if(sets.begin(), sets.end(), [&part](const std::vector<MidiPart*>& set)
-					{ return set.front()->notes == part.notes && set.front()->controllers == part.controllers; });
+				const auto matching = std::find_if(sets.begin(), sets.end(),
+					[&part](const std::vector<MidiPart*>& set) { return sameContents(*set.front(), part); });
 				if (matching != sets.end())
 					matching->push_back(&part);
 				else
@@ -541,8 +550,7 @@ namespace gnubase::engine
 				for (auto other = std::next(set->begin()); other != set->end(); ++other)
 				{
 					(*other)->shared = source.shared;
-					(*other)->notes = source.notes;
-					(*other)->controllers = source.controllers;
+					copyContents(source, **other);
 					report(**other);
 				}
 			}

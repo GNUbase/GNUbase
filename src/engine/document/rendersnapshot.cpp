@@ -595,6 +595,7 @@ namespace gnubase::engine
 			const time::Samples start = toSamples(project, part.position);
 			const time::Samples end =
 				toSamples(project, time::Position{part.position.base, part.position.value + part.length});
+			event.partEnd = end;
 			const auto frames = [ratio](time::Samples samples)
 			{ return static_cast<time::Samples>(std::llround(static_cast<double>(samples) / ratio)); };
 			if (const time::Samples cut = frames(start - event.start); cut > 0)
@@ -761,9 +762,10 @@ namespace gnubase::engine
 
 		// Mute, solo and disabled tracks: with a channel soloed, only soloed channels, those they play into and those
 		// that play into them are heard, and channels with solo defeat with those they play into (feeds: the channels
-		// each channel plays or sends into, by index). Pre-fader sends don't follow the mute button, so only a channel
-		// that isn't heard or is on a disabled track silences them.
-		void markSilent(const Project& project, const std::vector<std::vector<size_t>>& feeds,
+		// each channel plays or sends into, by index, but for an instrument the returns that play its further outputs).
+		// Pre-fader sends don't follow the mute button, so only a channel that isn't heard or is on a disabled track
+		// silences them.
+		void markSilent(const Project& project, std::vector<std::vector<size_t>> feeds,
 			const std::set<ObjectId>& unsilenced, RenderSnapshot& snapshot)
 		{
 			const size_t count = snapshot.channels.size();
@@ -784,6 +786,16 @@ namespace gnubase::engine
 				for (size_t i = 0; i < count; ++i)
 					for (const size_t to : feeds[i])
 						fedBy[to].push_back(i);
+				// A return that plays an instrument's further output is heard with the instrument, but not the
+				// instrument's own channel with the return, so that one output can be heard alone (reference manual p.
+				// 466): the plugin plays while its channel is silent. What plays the instrument is heard with both.
+				for (size_t i = 0; i < count; ++i)
+					if (const int instrument = snapshot.channels[i].outputOf; instrument >= 0)
+					{
+						const std::vector<size_t>& players = fedBy[static_cast<size_t>(instrument)];
+						fedBy[i].insert(fedBy[i].end(), players.begin(), players.end());
+						feeds[static_cast<size_t>(instrument)].push_back(i);
+					}
 				heard.assign(count, false);
 				const auto reach = [&heard](const std::vector<std::vector<size_t>>& links, std::vector<size_t> pending)
 				{
@@ -1982,6 +1994,16 @@ namespace gnubase::engine
 			// The hosted instrument's side-chain sources, by their channels' indices and levels.
 			if (render.instrumentSlot)
 				resolveSideChain(channel.instrumentSideChain, render.instrumentSlot->sideChain);
+			// The instrument output a return plays (markSilent links the two for solo).
+			if (const auto source = channelIndex.find(channel.instrumentOutput.channel); source != channelIndex.end())
+				if (std::optional<RenderSlot>& slot =
+						snapshot->channels[static_cast<size_t>(source->second)].instrumentSlot;
+					slot.has_value())
+				{
+					render.outputOf = source->second;
+					render.outputPort = channel.instrumentOutput.output;
+					slot->outputs.insert(render.outputPort);
+				}
 			// A slot's split output plays into its two destinations, as a send's does, so solo keeps them heard
 			// together.
 			for (const RenderSlot& slot : render.slots)
@@ -2007,7 +2029,7 @@ namespace gnubase::engine
 				if (from != channelIndex.end() && to != channelIndex.end())
 					feeds[static_cast<size_t>(from->second)].push_back(static_cast<size_t>(to->second));
 			}
-		markSilent(project, feeds, unsilenced, *snapshot);
+		markSilent(project, std::move(feeds), unsilenced, *snapshot);
 
 		// A frozen track's events and parts don't play: its freeze file does.
 		const auto plays = [&project](ObjectId track)
