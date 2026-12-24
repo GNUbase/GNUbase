@@ -15,7 +15,9 @@
 #include "engine/document/drumtrack.h"
 #include "engine/document/editors.h"
 #include "engine/document/exportqueue.h"
+#include "engine/document/folderparts.h"
 #include "engine/document/hitpoints.h"
+#include "engine/document/lanes.h"
 #include "engine/document/latencycommands.h"
 #include "engine/document/layered.h"
 #include "engine/document/linkgroups.h"
@@ -8625,6 +8627,8 @@ namespace gnubase::engine
 		registerFadeCommands(engine);
 		registerVolumeCurveCommands(*this, engine);
 		registerEventEditCommands(engine);
+		registerLaneCommands(*this, engine);
+		registerFolderPartCommands(*this, engine);
 		registerSnapCommands(*this, engine);
 		registerNudgeCommands(*this, engine);
 		registerMixerCommands(*this, engine);
