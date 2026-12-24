@@ -442,14 +442,14 @@ namespace gnubase::ui
 	}
 
 	// Opens a dialog from the folder of the display's document, modal.
-	void EventDisplay::openDialog(const char* file)
+	void EventDisplay::openDialog(const char* file, Rml::Context* context)
 	{
 		if (m_dialog)
 			return;
 		const std::string path = std::filesystem::u8path(m_root->GetOwnerDocument()->GetSourceURL())
 									 .replace_filename(file)
 									 .generic_u8string();
-		Rml::ElementDocument* dialog = m_root->GetContext()->LoadDocument(path);
+		Rml::ElementDocument* dialog = (context != nullptr ? context : m_root->GetContext())->LoadDocument(path);
 		if (dialog == nullptr)
 		{
 			logging::warning("The event display can't open the dialog {}", path);
@@ -471,6 +471,14 @@ namespace gnubase::ui
 		m_dialog = dialog->GetObserverPtr();
 		// All but the zoom presets' are for the selected events or parts, or the files and tracks of an import.
 		m_dialogForObjects = std::string_view(file).rfind("zoom-preset", 0) != 0;
+	}
+
+	void EventDisplay::calculateTempo(std::vector<uint64_t> parts, Rml::Context& context)
+	{
+		if (parts.empty() || m_dialog)
+			return;
+		m_tempoParts = std::move(parts);
+		openDialog("calculate-tempo.rml", &context);
 	}
 
 	// A click in a dialog, before a button with a result closes it: OK, also when Enter clicks it, takes what the
@@ -502,11 +510,9 @@ namespace gnubase::ui
 		else if (Rml::Element* distance = dialog->GetElementById("calculate-tempo-distance"))
 		{
 			const Rml::Element* barStart = dialog->GetElementById("calculate-tempo-bar-start");
-			const std::vector<uint64_t> parts = selectedMidi();
-			if (!parts.empty())
-				edit("tempo.fromMidi",
-					{{"parts", parts}, {"distance", std::stoll(valueOf(distance))},
-						{"beginAtBarStart", barStart != nullptr && barStart->HasAttribute("checked")}});
+			edit("tempo.fromMidi",
+				{{"parts", m_tempoParts}, {"distance", std::stoll(valueOf(distance))},
+					{"beginAtBarStart", barStart != nullptr && barStart->HasAttribute("checked")}});
 		}
 		else if (dialog->GetElementById("import-copy") != nullptr)
 		{
