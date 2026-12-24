@@ -1290,9 +1290,74 @@ TEST_CASE("plugin presets work for a hosted instrument slot", "[integration]")
 			return v && *v == 9.0;
 		}));
 
-	run(client, "plugin.removePreset", {{"slot", channel}, {"name", "Warm"}});
+	// Renaming keeps the file's content, the attributes and the default preset.
+	CHECK_THAT(reject(client, "plugin.renamePreset", {{"slot", channel}, {"name", "Nope"}, {"newName", "Cosy"}}),
+		ContainsSubstring("there is no plugin preset"));
+	run(client, "plugin.setDefaultPreset", {{"plugin", "test:synth"}, {"name", "Warm"}});
+	const Json other =
+		run(client, "plugin.savePreset", {{"slot", channel}, {"name", "Other"}, {"attributes", {{"category", "Pad"}}}});
+	REQUIRE(gnubase::test::waitForJob(client, other.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	CHECK_THAT(reject(client, "plugin.renamePreset", {{"slot", channel}, {"name", "Warm"}, {"newName", "Other"}}),
+		ContainsSubstring("there already is a plugin preset"));
+	run(client, "plugin.renamePreset", {{"slot", channel}, {"name", "Other"}, {"newName", "Another"}});
+	const std::string renamed =
+		run(client, "plugin.renamePreset", {{"slot", channel}, {"name", "Warm"}, {"newName", "Cosy"}})
+			.at("file")
+			.get<std::string>();
 	CHECK(!std::filesystem::exists(file));
-	CHECK(presetsReady(client, channel, "test:synth").at("presets").size() == 3);
+	CHECK(std::filesystem::is_regular_file(renamed));
+	const Json after = presetsReady(client, channel, "test:synth").at("presets");
+	REQUIRE(after.size() == 5);
+	CHECK(after.at(0).at("default") == false);
+	CHECK(after.at(3).at("name") == "Another");
+	CHECK(after.at(3).at("attributes") == Json{{"category", "Pad"}});
+	CHECK(after.at(3).at("default") == false);
+	CHECK(after.at(4).at("name") == "Cosy");
+	CHECK(after.at(4).at("default") == true);
+
+	// A new instance of the instrument starts with the default preset, in the undo step that loads it.
+	const ObjectId third = run(client, "track.add", {{"type", "instrument"}}).at("channel").at("id").get<ObjectId>();
+	const size_t steps = run(client, "history.get").at("steps").size();
+	const Json set = run(client, "channel.set", {{"channel", third}, {"instrument", "test:synth"}});
+	CHECK(set.at("channel").contains("instrumentState"));
+	CHECK(run(client, "history.get").at("steps").size() == steps + 1);
+	settle();
+	REQUIRE(until([&] { return valueOf(third) == -6.0; }));
+
+	// A track preset brings the instrument's state along, and one without a state doesn't leave the old one.
+	const auto channelOf = [&client](ObjectId id)
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& each : project.at("channels"))
+			if (each.at("id") == id)
+				return each;
+		return Json();
+	};
+	const auto trackOf = [&channelOf](ObjectId id) { return channelOf(id).at("track").get<ObjectId>(); };
+	const Json fourthTrack = run(client, "track.add", {{"type", "instrument"}});
+	const ObjectId fourth = fourthTrack.at("channel").at("id").get<ObjectId>();
+	run(client, "track.savePreset", {{"tracks", {trackOf(fourth)}}, {"name", "Empty"}});
+	run(client, "track.savePreset", {{"tracks", {trackOf(third)}}, {"name", "Hosted"}});
+	run(client, "track.loadPreset", {{"tracks", {trackOf(fourth)}}, {"name", "Hosted"}});
+	const auto stateOf = [&channelOf](ObjectId id) { return channelOf(id).value("instrumentState", std::string()); };
+	CHECK_FALSE(stateOf(third).empty());
+	CHECK(stateOf(fourth) == stateOf(third));
+	settle();
+	REQUIRE(until([&] { return valueOf(fourth) == -6.0; }));
+	run(client, "track.loadPreset", {{"tracks", {trackOf(fourth)}}, {"name", "Empty"}});
+	CHECK(stateOf(fourth).empty());
+	for (int step = 0; step < 3; ++step) // back to the third track's instrument
+		run(client, "history.undo");
+
+	run(client, "history.undo");
+	run(client, "plugin.clearDefaultPreset", {{"plugin", "test:synth"}});
+	CHECK_FALSE(run(client, "channel.set", {{"channel", third}, {"instrument", "test:synth"}})
+			.at("channel")
+			.contains("instrumentState"));
+
+	run(client, "plugin.removePreset", {{"slot", channel}, {"name", "Cosy"}});
+	CHECK(!std::filesystem::exists(renamed));
+	CHECK(presetsReady(client, channel, "test:synth").at("presets").size() == 4);
 }
 
 TEST_CASE("channel FX chain presets save a channel's inserts and load them onto another channel", "[integration]")

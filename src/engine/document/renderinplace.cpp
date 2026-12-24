@@ -301,8 +301,8 @@ namespace gnubase::engine
 			};
 			std::set<std::pair<ObjectId, size_t>> automated; // the tracks' direct routing slots that a lane switches
 			for (const auto& [id, lane] : project.automation)
-				if (lane.target.type == AutomationTargetType::DirectRoute && readsAutomation(lane) &&
-					!lane.points.empty())
+				if (lane.target.type == AutomationTargetType::DirectRoute &&
+					readsAutomation(lane, project.automationSettings) && !lane.points.empty())
 					automated.insert({lane.track, lane.target.number});
 			for (const auto& [id, each] : project.channels)
 			{
@@ -657,6 +657,11 @@ namespace gnubase::engine
 				channel.erase("strip");
 			}
 			input["channels"].push_back(channel);
+			// A frozen instrument has no further outputs active (track.freeze).
+			if (render.freeze)
+				for (const auto& [returnId, played] : project.channels)
+					if (played.instrumentOutput.channel == track.channel)
+						input["outputs"].push_back({{"channel", returnId}, {"output", played.instrumentOutput.output}});
 			for (const ObjectId slot : project.channels.at(track.channel).slots)
 				input["slots"].push_back(toJson(project.slots.at(slot)));
 			for (const auto& [laneId, lane] : project.automation)
@@ -789,7 +794,8 @@ namespace gnubase::engine
 				if (*value)
 				{
 					if (render.inputObjects.count((*value)->track) != 0 ||
-						render.inputObjects.count((*value)->output) != 0)
+						render.inputObjects.count((*value)->output) != 0 ||
+						render.inputObjects.count((*value)->instrumentOutput.channel) != 0)
 						return true;
 					for (const auto& send : (*value)->midiSends.slots)
 						if (render.inputObjects.count(send.output) != 0)
@@ -999,7 +1005,8 @@ namespace gnubase::engine
 				"and can't be turned on while it is frozen (see channel.set). The file skips the latency of the path "
 				"it replaces (up to inserts, or the instrument up to source), so the frozen track plays at the same "
 				"project positions as the unfrozen one. Renders as mixdown.export does, and is refused when it is, for "
-				"a frozen or disabled track and for one with nothing to play. One undo step. "
+				"a frozen or disabled track, for one with nothing to play and for an instrument with further outputs "
+				"active (instrument.setOutputActive). One undo step. "
 				"Notes routed through MIDI outputs and sends count for instrument tracks and rack returns. "
 				"includeInserts false (Include Inserts for Instrument Tracks, p. 992; default true) renders a track "
 				"instrument or rack return's instrument only, before its pre section and pre-fader slots, which then "
@@ -1026,6 +1033,10 @@ namespace gnubase::engine
 					const Track& track = renderable(project, id, true);
 					require(!track.frozen, track.name + " is frozen already");
 					require(track.enabled, track.name + " is disabled");
+					// The freeze file holds the main output only, and the instrument is unloaded.
+					require(std::none_of(project.channels.begin(), project.channels.end(), [&track](const auto& entry)
+								{ return entry.second.instrumentOutput.channel == track.channel; }),
+						track.name + " has active instrument outputs: deactivate them to freeze it");
 					spans.push_back(spanOf(snapshot, track.channel));
 					require(spans.back().start.has_value(), track.name + " has nothing to freeze");
 				}

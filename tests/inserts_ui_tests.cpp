@@ -164,6 +164,37 @@ TEST_CASE("the mixer's insert rack selects, bypasses and removes effects in a ch
 	REQUIRE(app.waitUntil([&] { return has(element(app, window, first), "empty"); }));
 }
 
+TEST_CASE("the insert effect selector offers the external effects that are set up", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	const Added vox = addTrack(app, "audio", "Vox");
+	REQUIRE(app.appUi().openChannelSettings(vox.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	const std::string first = strip(vox.channel) + " [section=inserts] .insert[slot=0]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, first).size() == 1; }));
+	click(app, window, first + " .insert-name");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-effect-menu.open").size() == 1; }));
+	CHECK(elements(app, window, "#mixer-effect-menu .effect-header").empty());
+
+	// The open selector follows the setting.
+	const std::string item = "#mixer-effect-menu menuitem[effect=\"external:Spring Tank\"]";
+	app.call("externalEffect.add", {{"name", "Spring Tank"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, window, item).size() == 1; }));
+	CHECK(element(app, window, "#mixer-effect-menu .effect-header").at("text") == "External Plug-ins");
+
+	// As a favorite it is listed there, and no empty External Plug-ins stays behind.
+	click(app, window, item + " .effect-favorite");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, item + ".favorite").size() == 1; }));
+	REQUIRE(elements(app, window, "#mixer-effect-menu .effect-header").size() == 1);
+	CHECK(element(app, window, "#mixer-effect-menu .effect-header").at("text") == "Favorites");
+	click(app, window, item);
+	REQUIRE(app.waitUntil([&] { return slotsOf(app, vox.channel).size() == 1; }));
+	CHECK(slotsOf(app, vox.channel)[0].at("plugin") == "external:Spring Tank");
+	REQUIRE(app.waitUntil([&] { return element(app, window, first + " .insert-name").at("text") == "Spring Tank"; }));
+}
+
 TEST_CASE("the channel settings window shows the insert rack and edits the channel's slots", "[ui]")
 {
 	test::UiApp app({1280, 800});

@@ -270,7 +270,8 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
 - Copying the track's automation to the new track.
 - Inserts and strip settings of the output busses, which have only a fader so far: + Master FX renders them once they
   have them.
-- Freezing external instruments and effects.
+- Freezing external instruments and effects: until then a render whose way has an external effect is refused
+  (`external-hardware.md`).
 - A frozen track's pre section and cut filters glide from their old settings over the first block after freezing.
 
 ## Tests

@@ -12,6 +12,7 @@
 #include "platform/rt/snapshotpublisher.h"
 #include "plugin/extensions.h"
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -48,7 +49,31 @@ namespace gnubase::engine
 		bool fillToEnd = false;
 		bool fillLoop = false;
 		bool fillGaps = false;
+		// Which of them are on for the next pass only (one shot, pp. 891-892): off once that pass ends.
+		bool fillToPunchOnce = false;
+		bool fillToStartOnce = false;
+		bool fillToEndOnce = false;
+		bool fillLoopOnce = false;
+		bool fillGapsOnce = false;
 	};
+
+	// The fill options by the names automation.set takes, with their one-shot flags.
+	struct FillSetting
+	{
+		const char* name;
+		const char* onceName;
+		bool AutomationUserSettings::* on;
+		bool AutomationUserSettings::* once;
+	};
+	inline constexpr std::array<FillSetting, 5> g_fillSettings = {{
+		{"fillToPunch", "fillToPunchOnce", &AutomationUserSettings::fillToPunch,
+			&AutomationUserSettings::fillToPunchOnce},
+		{"fillToStart", "fillToStartOnce", &AutomationUserSettings::fillToStart,
+			&AutomationUserSettings::fillToStartOnce},
+		{"fillToEnd", "fillToEndOnce", &AutomationUserSettings::fillToEnd, &AutomationUserSettings::fillToEndOnce},
+		{"fillLoop", "fillLoopOnce", &AutomationUserSettings::fillLoop, &AutomationUserSettings::fillLoopOnce},
+		{"fillGaps", "fillGapsOnce", &AutomationUserSettings::fillGaps, &AutomationUserSettings::fillGapsOnce},
+	}};
 
 	inline const char* automationWriteModeName(AutomationWriteMode mode)
 	{
@@ -338,6 +363,11 @@ namespace gnubase::engine
 		};
 		void setSlotParameterText(SlotParameterText text) { m_slotParameterText = std::move(text); }
 		const SlotParameterText& slotParameterText() const { return m_slotParameterText; }
+		// The audio output ports of a slot's plugin, wired here (AudioEngine::slotOutputs); none while it isn't made.
+		void setSlotOutputs(std::function<std::vector<plugin::AudioPortInfo>(ObjectId slot)> outputs)
+		{
+			m_slotOutputs = std::move(outputs);
+		}
 		// The audio engine's remote control pages of a slot's plugin (RemoteControls::remoteControlsPages), wired here
 		// (AudioEngine::slotRemoteControls). Optional for commands without a live plugin: a hosted instrument's global
 		// quick controls then use its reported parameters.
@@ -456,6 +486,10 @@ namespace gnubase::engine
 		{
 			m_instrumentLoaded = std::move(loaded);
 		}
+		// The state of a plugin's default preset (plugin.setDefaultPreset), which a new slot or hosted instrument
+		// starts with; none without a default preset or with an unreadable file.
+		static std::shared_ptr<const std::vector<uint8_t>> defaultPluginState(
+			const Engine& engine, const std::string& plugin);
 		// The project the commands run on, and the lane clipboard of the controller lanes (#128): controller.copy,
 		// controller.cut, note.copy and range.copy set it. Only on the command thread.
 		Project& project() { return m_project; }
@@ -718,6 +752,8 @@ namespace gnubase::engine
 		// Announces automation.writing with automation.get's writingLanes when the lanes a write pass runs on changed
 		// since the last announcement: the W buttons show which lanes write (reference manual p. 871).
 		void announceWriting(CommandContext& context);
+		// What automation.get returns and automation.changed carries.
+		Json automationSettingsJson() const;
 		std::vector<ObjectId> m_announcedWriting;
 		// The writing lanes' deviations from their previous curves, as automation.get's writingDeltas, which the same
 		// announcement carries.
@@ -796,7 +832,7 @@ namespace gnubase::engine
 		void punchOutLane(Project& project, CommandContext& context, AutomationLane& lane, AutomationPass& pass,
 			const Json& transport, bool held = false, const AutomationWrite* write = nullptr);
 		// Ends a lane's write pass at the project cursor, if one runs: write turned off, or the lane's writing
-		// suspended, punches a running pass out (reference manual pp. 885, 892).
+		// suspended, punches a running pass out (reference manual pp. 885, 892-893).
 		void endPassOfLane(Project& project, CommandContext& context, ObjectId lane);
 		// Freezes the trim curves of the lanes which picks (automation.freezeTrim, reference manual p. 889), punching
 		// out their running passes first; the lanes it froze.
@@ -815,6 +851,7 @@ namespace gnubase::engine
 		std::function<std::string(ObjectId)> m_slotStatus;
 		SlotParameterText m_slotParameterText;
 		std::function<std::vector<plugin::RemoteControlsPage>(ObjectId slot)> m_slotRemoteControls;
+		std::function<std::vector<plugin::AudioPortInfo>(ObjectId slot)> m_slotOutputs;
 		struct PendingDefaultQuickControls
 		{
 			ObjectId channel = 0;

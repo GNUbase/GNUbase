@@ -408,7 +408,8 @@ and export include this file. Unreadable preset entries are reported in `problem
 ## Not yet
 
 - 8-bit files.
-- External effects and instruments, which a private render doesn't reach.
+- External effects and instruments, which a private render doesn't reach: an export through an external effect that isn't
+  bypassed is refused (`external-hardware.md`).
 - Tempo changes within a file in its iXML chunk.
 - AIFF files with 32- and 64-bit float samples (p. 1497).
 

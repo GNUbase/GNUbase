@@ -449,7 +449,8 @@ namespace gnubase::engine::midifile
 				const std::optional<int> own = midi::trackMidiChannel(m_project, track.id);
 				for (const auto& [id, lane] : m_project.automation)
 				{
-					if (lane.track != track.id || !readsAutomation(lane) || lane.points.empty())
+					if (lane.track != track.id || !readsAutomation(lane, m_project.automationSettings) ||
+						lane.points.empty())
 						continue;
 					std::optional<ControllerType> type;
 					if (lane.target.type == AutomationTargetType::Controller)

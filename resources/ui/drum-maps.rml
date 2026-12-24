@@ -315,8 +315,10 @@
 			project = ok and project or {}
 			maps = project.drumMaps or {}
 			instruments = {}
+			local returns = {} -- the returns that play a further output of an instrument take no MIDI
+			for _, channel in ipairs(project.channels or {}) do returns[channel.id] = channel.instrumentOutput end
 			for _, track in ipairs(project.tracks or {}) do
-				if track.type == "instrument" or track.type == "rackInstrument" then
+				if (track.type == "instrument" or track.type == "rackInstrument") and not returns[track.channel] then
 					instruments[#instruments + 1] = {tostring(track.channel), track.name}
 				end
 			end

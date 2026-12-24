@@ -104,6 +104,7 @@ add_executable(gnubase-tests
 	eventedit_tests.cpp
 	eventediting_tests.cpp
 	exportqueue_tests.cpp
+	externaleffects_tests.cpp
 	fade_tests.cpp
 	fades_ui_tests.cpp
 	fileimport_tests.cpp
@@ -215,6 +216,7 @@ add_executable(gnubase-tests
 	processor_tests.cpp
 	projectdialogs_ui_tests.cpp
 	projectfiles_tests.cpp
+	projectreset_ui_tests.cpp
 	projectrules_tests.cpp
 	projectrules_ui_tests.cpp
 	projectsetup_tests.cpp

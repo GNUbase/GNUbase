@@ -595,6 +595,16 @@ namespace gnubase::ui
 				tracks.begin(), tracks.end(), [&state](const Json& track) { return track.value(state, false); });
 	}
 
+	bool takesNotes(const Json& project, const Json& track)
+	{
+		if (track.at("type") != "rackInstrument")
+			return track.at("type") == "instrument";
+		const auto channels = project.find("channels");
+		return channels == project.end() ||
+			std::none_of(channels->begin(), channels->end(), [&track](const Json& channel)
+				{ return channel.at("id") == track.at("channel") && channel.contains("instrumentOutput"); });
+	}
+
 	widgets::Options outputChoices(const Json& project, const std::string& type, uint64_t channel)
 	{
 		widgets::Options options;
@@ -602,7 +612,7 @@ namespace gnubase::ui
 		{
 			options.emplace_back("0", "Not Connected");
 			for (const Json& track : project.at("tracks"))
-				if (track.at("type") == "instrument" || track.at("type") == "rackInstrument")
+				if (takesNotes(project, track))
 					options.emplace_back(std::to_string(track.at("channel").get<uint64_t>()), track.at("name"));
 			return options;
 		}
@@ -738,7 +748,7 @@ namespace gnubase::ui
 	{
 		widgets::Options options{{"", "Default"}};
 		for (const Json& track : project.value("tracks", Json::array()))
-			if (track.at("type") == "instrument" || track.at("type") == "rackInstrument")
+			if (takesNotes(project, track))
 				options.emplace_back(std::to_string(track.at("channel").get<uint64_t>()), track.at("name"));
 		widgets::Options portChoices = midiOutputPortChoices(ports, "");
 		options.insert(options.end(), portChoices.begin(), portChoices.end());
@@ -778,9 +788,11 @@ namespace gnubase::ui
 				for (const Json& bus : *busses)
 					if (bus.at("id") == next && bus.at("direction") == "output" && bus.at("parent") != 0)
 						pending.push_back(bus.at("parent").get<uint64_t>());
-			// The channels that record next's audio play after it, as its output and sends do.
+			// The channels that record next's audio play after it, as its output and sends do, and so do the returns
+			// that play further outputs of its instrument (#73).
 			for (const Json& recording : *channels)
-				if (recording.at("input") == next || takesFrom(recording, "instrumentSideChain", next))
+				if (recording.at("input") == next || takesFrom(recording, "instrumentSideChain", next) ||
+					(recording.contains("instrumentOutput") && recording.at("instrumentOutput").at("channel") == next))
 					pending.push_back(recording.at("id").get<uint64_t>());
 			// So do the channels of the plugins with a side-chain source on it, or that it is routed to (#74).
 			if (slots != project.end())
@@ -1092,6 +1104,10 @@ namespace gnubase::ui
 						m_directSource.reset();
 						m_quickSource.reset();
 						m_pannerSource.reset();
+						m_selected.clear();
+						m_anchor = 0;
+						m_lockedLeft.clear(); // until requestView's answer brings the new project's
+						m_lockedRight.clear();
 						m_writing.clear();       // and the lanes its write passes ran on
 						m_pendingClicks.clear(); // the old project's channels' clicks, whose ids the new one's may have
 						showHistoryButtons(false, false);

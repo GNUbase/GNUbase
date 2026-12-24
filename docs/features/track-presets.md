@@ -52,7 +52,10 @@ they are.
   the project's, as in the project the preset was saved in, shares the project's file, and the lanes of a drum track's
   patterns take the names of the pads (`pattern.changed`). Not the name, routing, sends, buttons or notes. The tracks
   must be as many as the preset's, of the same types in the same order (p. 241): the first of `tracks` gets the sound of
-  the preset's top track, and so on.
+  the preset's top track, and so on. `track.savePreset` saves no rack returns, but a project file put into the presets'
+  folder may have one: a return that plays another instrument's output ([plugin-slots.md](plugin-slots.md)) refuses it
+  if it has an instrument, as `channel.set` refuses the instrument, and otherwise keeps its output. Checked in
+  `tests/instrumenthosting_tests.cpp`.
 - **Adding tracks from a preset** (Use Track Preset, p. 199). `track.addFromPreset` `{name, track}` adds the preset's
   tracks below `track` in its folder, or at the bottom of the track list, with their sound. Outputs go to the project's
   busses with the same names, or the main output.

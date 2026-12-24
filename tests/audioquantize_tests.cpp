@@ -411,6 +411,29 @@ TEST_CASE("splitting a quantized audio event of a musical track keeps both piece
 		std::vector<std::vector<int64_t>>{{original, 0, 30000}, {afterSplit, 30000, 66000}});
 }
 
+TEST_CASE("audio events reset to where they were before quantizing and slicing at a new sample rate", "[integration]")
+{
+	// #2957.
+	const test::TempDir dir;
+	engine::Engine engine;
+	engine::Client client(engine);
+	run(client, "quantize.set", {{"preset", "1/4"}});
+	const Loop loop = addLoop(client, dir, "loop", clicks({1000}, 4 * g_quarter), g_quarter + 2000);
+	const Loop sliced = addLoop(client, dir, "sliced", clicks({6200, 25600}, 4 * g_quarter), 3000);
+	setHitpoints(client, sliced.clip, {6200, 25600});
+	const Json slices = run(client, "quantize.slice", {{"events", {sliced.event}}}).at("events");
+	REQUIRE(slices.size() == 3);
+	run(client, "quantize.apply", {{"events", {loop.event}}});
+	REQUIRE(positionOf(client, loop.event) == g_quarter);
+
+	run(client, "project.set", {{"sampleRate", 96000}});
+	REQUIRE(positionOf(client, loop.event) == 2 * g_quarter);
+	run(client, "quantize.reset", {{"events", {loop.event}}});
+	CHECK(positionOf(client, loop.event) == 2 * (g_quarter + 2000));
+	run(client, "quantize.resetSlices", {{"events", slices}});
+	CHECK(eventsOn(client, sliced.track) == std::vector<std::vector<int64_t>>{{6000, 0, 4 * g_quarter}});
+}
+
 TEST_CASE("Warp quantizing aligns warp markers with the grid by time stretch", "[integration]")
 {
 	const test::TempDir dir;
