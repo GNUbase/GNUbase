@@ -1751,6 +1751,83 @@ TEST_CASE("the mixdown dialog shows and reads its range in the project's primary
 	CHECK(app.call("job.list").at("jobs").size() == 1);
 }
 
+TEST_CASE("the mixdown dialog opens with the settings of the project's last export", "[ui]")
+{
+	test::UiApp app({1024, 700});
+	app.setDpRatio(1);
+	const test::TempDir dir;
+	const uint64_t lead = addTrack(app, dir);
+	const Json group = app.call("track.add", {{"type", "group"}, {"name", "Band"}});
+	const auto band = group.at("channel").at("id").get<uint64_t>();
+	const uint64_t main = mainMixId(app);
+	app.call("project.setTimeFormat", {{"timeFormat", "samples"}});
+	app.call("transport.set", {{"left", 0}, {"right", 1000}});
+	const auto show = [&]
+	{
+		app.keys().run("file.exportMixdown", Json::object(), app.main(), nullptr);
+		REQUIRE(app.waitUntil([&] { return open(app); }));
+	};
+	const auto isChecked = [&app](const std::string& id)
+	{ return element(app, "#mixdown-" + id).at("attributes").contains("checked"); };
+	const auto channel = [](uint64_t id) { return "channel-" + std::to_string(id); };
+	const std::string folder = (dir.path() / "stems").u8string();
+
+	show();
+	CHECK(isChecked(channel(main)));
+	click(app, "#mixdown-" + channel(main));
+	click(app, "#mixdown-" + channel(lead));
+	click(app, "#mixdown-" + channel(band));
+	type(app, "#mixdown-name", "Stem");
+	type(app, "#mixdown-folder", folder);
+	choose(app, "#mixdown-format", 2);
+	choose(app, "#mixdown-bit-depth", -1);
+	choose(app, "#mixdown-sample-rate", -1);
+	choose(app, "#mixdown-channel-mode", 2);
+	click(app, "#mixdown-dither");
+	click(app, "#mixdown-normalize");
+	const Json undo = app.call("history.get");
+	click(app, "#mixdown-export");
+	REQUIRE(app.waitUntil([&] { return !open(app); }));
+	CHECK(exported(app, app.call("job.list").at("jobs").at(0).at("id")).size() == 2);
+	CHECK(app.call("history.get") == undo);
+
+	const auto check = [&]
+	{
+		CHECK(!isChecked(channel(main)));
+		CHECK(isChecked(channel(lead)));
+		CHECK(element(app, "#mixdown-name").at("value") == "Stem");
+		CHECK(element(app, "#mixdown-folder").at("value") == folder);
+		CHECK(element(app, "#mixdown-format").at("value") == "flac");
+		CHECK(element(app, "#mixdown-bit-depth").at("value") == "int16");
+		CHECK(element(app, "#mixdown-sample-rate").at("value") == "44100");
+		CHECK(element(app, "#mixdown-channel-mode").at("value") == "mono");
+		CHECK(isChecked("dither"));
+		CHECK(isChecked("normalize"));
+		CHECK(!isChecked("realtime"));
+	};
+	// The range is that of the locators now.
+	app.call("transport.set", {{"left", 500}, {"right", 2000}});
+	show();
+	check();
+	CHECK(isChecked(channel(band)));
+	CHECK(element(app, "#mixdown-start").at("value") == "500");
+	CHECK(element(app, "#mixdown-end").at("value") == "2000");
+	click(app, "#mixdown-cancel");
+
+	const std::string file = (dir.path() / "song.dawproject").u8string();
+	app.call("project.save", {{"path", file}});
+	app.call("project.new");
+	show();
+	CHECK(element(app, "#mixdown-format").at("value") == "wav");
+	click(app, "#mixdown-cancel");
+	app.call("project.load", {{"path", file}});
+	app.call("track.remove", {{"track", group.at("track").at("id")}});
+	show();
+	check();
+	CHECK(elements(app, "#mixdown-missing-channels .channel").empty());
+	click(app, "#mixdown-cancel");
+}
+
 TEST_CASE("mixdown MP3 and Ogg Vorbis controls affect presets, queued jobs and exported files (#2412)", "[ui]")
 {
 	test::UiApp app({1024, 600});

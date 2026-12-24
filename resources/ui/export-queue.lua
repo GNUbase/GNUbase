@@ -146,15 +146,9 @@ function mixdown.changed(document, event)
 	if st.selected then document:GetElementById("mixdown-queue-update"):SetClass("primary", true) end
 end
 
-function mixdown.selectJob(document)
+-- Shows an export's settings but for a range in samples, with st.channels as the channels listed.
+local function applySettings(document, settings)
 	local st = state(document)
-	if not st or st.busy then return end
-	local index = tonumber(valueOf(document, "mixdown-queue-list"))
-	local entry = index and st.entries[index]
-	if not entry then return end
-	mixdown.stopAsking(document)
-	st.busy, st.selected, st.base = true, index, entry.settings
-	local settings = entry.settings
 	for _, key in ipairs({"name", "folder"}) do set(document, "mixdown-" .. key, settings[key]) end
 	st.formatPreset = nil
 	set(document, "mixdown-format-preset", "")
@@ -170,6 +164,37 @@ function mixdown.selectJob(document)
 	mixdown.applyGeneral(document, settings)
 	local wanted = {}
 	for _, id in ipairs(settings.channels) do wanted[id] = true end
+	for _, id in ipairs(st.channels) do check(document, "mixdown-channel-" .. id, wanted[id]) end
+end
+
+-- Shows the settings of the project's last export, if it has any. The range stays the locators', the name the next one
+-- of Auto Update Name, and the main mix is checked if the channels are gone.
+local function applyLastExport(document)
+	local st, settings = state(document), gnubase.mixdown.lastExport().settings
+	if not settings then return end
+	st.busy = true
+	if checked(document, "mixdown-auto-name") then settings.name = valueOf(document, "mixdown-name") end
+	if #settings.channels == 0 then
+		for _, id in ipairs(st.channels) do
+			if checked(document, "mixdown-channel-" .. id) then settings.channels = {id} end
+		end
+	end
+	applySettings(document, settings)
+	st.busy = false
+	mixdown.refreshScheme(document)
+end
+
+function mixdown.selectJob(document)
+	local st = state(document)
+	if not st or st.busy then return end
+	local index = tonumber(valueOf(document, "mixdown-queue-list"))
+	local entry = index and st.entries[index]
+	if not entry then return end
+	mixdown.stopAsking(document)
+	st.busy, st.selected, st.base = true, index, entry.settings
+	local settings = entry.settings
+	local wanted = {}
+	for _, id in ipairs(settings.channels) do wanted[id] = true end
 	-- Keep stale references visible and checked so Update cannot silently discard a missing channel.
 	local missing = {}
 	st.channels = {}
@@ -182,9 +207,7 @@ function mixdown.selectJob(document)
 			'</span></div>'
 	end
 	document:GetElementById("mixdown-missing-channels").inner_rml = table.concat(missing)
-	wanted = {}
-	for _, id in ipairs(settings.channels) do wanted[id] = true end
-	for _, id in ipairs(st.channels) do check(document, "mixdown-channel-" .. id, wanted[id]) end
+	applySettings(document, settings)
 	if settings.start then
 		mixdown.showRange(document, settings.start, settings["end"], entry.projectSampleRate)
 	end
@@ -287,6 +310,7 @@ function mixdown.loadQueue(document, project, channels)
 		end
 	end
 	for _, name in ipairs(queueEvents) do gnubase.on(name, st.follow) end
+	applyLastExport(document)
 	showQueue(document)
 end
 

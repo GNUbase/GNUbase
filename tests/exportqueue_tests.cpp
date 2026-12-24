@@ -303,3 +303,58 @@ TEST_CASE("the saved export queue keeps missing channel references for repair", 
 	f.call("mixdown.queueUpdate", {{"index", 0}, {"settings", f.settings("Repaired")}});
 	CHECK(f.entries()[0].at("settings").at("channels") == Json::array({f.output}));
 }
+
+TEST_CASE("the last export's settings stay with the project without its range or an undo step", "[integration]")
+{
+	Fixture f;
+	const auto last = [&f] { return f.call("mixdown.lastExport").at("settings"); };
+	CHECK(last().is_null());
+	const auto addTrack = [&f](const char* type) { return f.call("track.add", {{"type", type}}); };
+	const Json lead = addTrack("audio");
+	const Json markers = addTrack("marker");
+	const Json folder = f.call("poolFolder.add", {{"name", "Stems"}}).at("folder").at("id");
+	const Json undo = f.call("history.get");
+	const Json revision = f.call("project.revision").at("revision");
+	Json settings = f.settings("Stems");
+	settings["channels"].push_back(lead.at("channel").at("id"));
+	settings.update({{"markerChunk", {markers.at("track").at("id")}}, {"afterExport", "insertToPool"},
+		{"poolFolder", folder}, {"sampleFormat", "int16"}, {"realTime", true}});
+	f.call("mixdown.setLastExport", {{"settings", settings}});
+	Json expected = settings;
+	expected.erase("start");
+	expected.erase("end");
+	for (const auto& [key, value] : expected.items())
+		CHECK(last().at(key) == value);
+	CHECK(last().at("sampleRate") == 48000);
+	CHECK(!last().contains("start"));
+	CHECK(!last().contains("end"));
+	CHECK(f.call("history.get") == undo);
+	CHECK(f.call("project.revision").at("revision") != revision);
+
+	const auto file = (f.folder.path() / "last.dawproject").u8string();
+	const Json stored = last();
+	f.call("project.save", {{"path", file}});
+	f.call("project.new");
+	CHECK(last().is_null());
+	f.call("project.load", {{"path", file}});
+	CHECK(last() == stored);
+
+	// Cycle markers are a range too, and what is gone is left out.
+	settings.erase("start");
+	settings.erase("end");
+	settings["cycleMarkers"] = Json::array({12345});
+	f.call("mixdown.setLastExport", {{"settings", settings}});
+	CHECK(last() == stored);
+	for (const Json& track : {lead, markers})
+		f.call("track.remove", {{"track", track.at("track").at("id")}});
+	f.call("poolFolder.remove", {{"folder", folder}});
+	CHECK(last().at("channels") == Json::array({f.output}));
+	CHECK(!last().contains("markerChunk"));
+	CHECK(!last().contains("poolFolder"));
+
+	settings["format"] = "flac"; // which has no marker chunk
+	CHECK(!f.fails("mixdown.setLastExport", {{"settings", settings}}).empty());
+	Json json = f.call("project.get");
+	json["lastExport"] = "broken";
+	CHECK(!engine::toJson(engine::projectFromJson(json)).contains("lastExport"));
+}

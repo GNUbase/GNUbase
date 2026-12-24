@@ -277,6 +277,16 @@ graph or transport. After publication each entry's `afterExport` runs, in order:
 add an undo step for each entry that has them, whose result then also has the `media`, `clips`, `tracks` and `events`
 ids; `createNewProject` leaves the open project as it is, and the entry's result has the new file as `project`.
 
+## The settings of the last export
+
+`mixdown.setLastExport` keeps `{settings}` with the project as those of its last export (#2927), and
+`mixdown.lastExport` returns them as `{settings}`, or null. They are `mixdown.export`'s parameters with the defaults
+captured as in a queue entry, but without the range, as the next export takes the current locators. The Export Audio
+Mixdown dialog sets them for each export it starts and opens with them; an export by `mixdown.export` alone, or of the
+queue, leaves them. They are stored next to the queue in the project, and a change marks the project modified without an
+undo step. Channels, marker tracks and a pool folder that are gone are left out when they are read, not when they are
+stored, so undoing their removal brings them back. Settings that can't be read count as none.
+
 ## File format presets
 
 `mixdown.formatPresets` lists user presets (reference manual pp. 1501–1502), each with `name`, `factory` (false) and
@@ -312,6 +322,9 @@ and export include this file. Unreadable preset entries are reported in `problem
   Open leaves it available for the next export (p. 1485), with Export Audio disabled until the job finishes, fails or is
   cancelled. A refused export keeps the settings and shows its reason. The render progress appears in a separate,
   nonmodal dialog with Cancel; editing stays available.
+- **The last export's settings.** After an export the dialog opens with its settings (see above): the channels, name,
+  path, file type and its options, Effects, After Export and Real Time Export, with the current locators as the range.
+  With Auto Update Name the name is the next one. If all its channels are gone the main mix is checked.
 - **File locations** (pp. 1481–1482). The Path field's browse button opens a native folder chooser through
   `gnubase.ui.chooseMixdownFolder()`, a Lua helper in the calling document's window. Cancelling leaves the path
   unchanged, and an error appears in the dialog. Recent Paths lists previously browsed folders, newest first, without
@@ -329,8 +342,8 @@ and export include this file. Unreadable preset entries are reported in `problem
   Channels from Surround writes only the left and right speakers into a stereo file. The choice applies to every checked
   channel and every offered file type, through the same engine command as MCP and Lua. If a checked output has no left
   and right speakers, exporting L/R keeps the dialog open with the engine's reason, without starting a job or creating
-  the destination folder; changing the mode keeps the other fields ready for another export. Cancel starts no export,
-  and reopening the dialog starts with Interleaved. The bit-depth handler is attached after the controls are created, so
+  the destination folder; changing the mode keeps the other fields ready for another export. Cancel starts no export
+  and keeps no settings. The bit-depth handler is attached after the controls are created, so
   populating its choices cannot call it before Dither exists.
 - **Export Queue** (pp. 1490–1494) expands a section below the settings. Add to Queue validates and saves the displayed
   settings and explicit range through `mixdown.queueAdd`. The list shows numbered jobs; Expand All shows their path,

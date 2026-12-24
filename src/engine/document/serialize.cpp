@@ -2015,6 +2015,8 @@ namespace gnubase::engine
 			{"metronome", metronome::toJson(project.metronome)}, {"workspaces", toJson(project.workspaces)},
 			{"exportQueue", exportQueueJson(project.exportQueue)}};
 		json.update(toJson(project.setup));
+		if (!project.lastExport.empty())
+			json["lastExport"] = Json::parse(project.lastExport);
 		if (project.previewStart)
 			json["previewStart"] = *project.previewStart;
 		if (!project.presetKeeps.empty())
@@ -3219,6 +3221,7 @@ namespace gnubase::engine
 		{
 			project.workspaces = workspacesFromJson(json.value("workspaces", Json::object()));   // before #163: none
 			project.exportQueue = exportQueueFromJson(json.value("exportQueue", Json::array())); // before #115: empty
+			project.lastExport = lastExportFromJson(json.value("lastExport", Json()), project.sampleRate);
 			// Files from before #542 have no mixer snapshots.
 			project.mixerSnapshots = mixerSnapshotsFromJson(json.value("mixerSnapshots", Json::array()));
 			layeredFromJson(project, json.value("layered", Json::array())); // before #1854: none, after the tracks

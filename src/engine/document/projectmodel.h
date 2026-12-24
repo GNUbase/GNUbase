@@ -334,6 +334,13 @@ namespace gnubase::engine
 			m_project.exportQueue = std::move(entries);
 			++m_revision;
 		}
+		void setLastExport(std::string settings)
+		{
+			if (settings == m_project.lastExport)
+				return;
+			m_project.lastExport = std::move(settings);
+			++m_revision;
+		}
 		// The project file it was last saved as or loaded from, absolute; empty for none. Only on the command thread.
 		const std::string& file() const { return m_file; }
 		// Identifies the open project: the revision at which it was loaded or started (project.revision's project).

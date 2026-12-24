@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Saved export definitions (#115, reference manual pp. 1490-1494); execution is in audio/exportqueue.cpp.
+// Saved export definitions (#115, reference manual pp. 1490-1494), whose execution is in audio/exportqueue.cpp, and the
+// settings of the last export (#2927).
 #include "engine/document/exportqueue.h"
 
 #include "engine/audio/mixdown.h"
@@ -142,6 +143,71 @@ namespace gnubase::engine
 					.u8string();
 			return settings;
 		}
+
+		// The next export starts with the locators again, so its range isn't one of the settings.
+		void eraseRange(Json& settings)
+		{
+			for (const char* key : {"start", "end", "cycleMarkers", "arrangerChains"})
+				settings.erase(key);
+		}
+
+		// Checked as a queue entry, which has a range.
+		std::string lastExportText(Json settings, double projectRate)
+		{
+			eraseRange(settings);
+			settings["start"] = 0;
+			settings["end"] = 1;
+			settings = checkedSettings(std::move(settings), projectRate, nullptr);
+			eraseRange(settings);
+			return settings.dump();
+		}
+
+		// The last export's settings without what the project no longer has, or null.
+		Json lastExportJson(const Project& project)
+		{
+			if (project.lastExport.empty())
+				return nullptr;
+			Json settings = Json::parse(project.lastExport);
+			const auto keep = [&settings](const char* key, const auto& exists)
+			{
+				Json kept = Json::array();
+				for (const Json& id : settings.at(key))
+					if (exists(id.get<ObjectId>()))
+						kept.push_back(id);
+				settings[key] = std::move(kept);
+			};
+			keep("channels",
+				[&project](ObjectId id)
+				{
+					return project.channels.count(id) != 0 ||
+						std::any_of(project.busses.begin(), project.busses.end(),
+							[id](const Bus& bus) { return bus.id == id; });
+				});
+			if (settings.contains("markerChunk"))
+			{
+				keep("markerChunk", [&project](ObjectId id) { return project.trackById.count(id) != 0; });
+				if (settings.at("markerChunk").empty())
+					settings.erase("markerChunk");
+			}
+			if (settings.contains("poolFolder") &&
+				project.poolFolders.count(settings.at("poolFolder").get<ObjectId>()) == 0)
+				settings.erase("poolFolder");
+			return settings;
+		}
+	}
+
+	std::string lastExportFromJson(const Json& json, double projectRate)
+	{
+		if (!json.is_object())
+			return {};
+		try
+		{
+			return lastExportText(json, projectRate);
+		}
+		catch (const std::exception&)
+		{
+			return {}; // as a malformed queue entry
+		}
 	}
 
 	Json exportQueueJson(const std::vector<std::string>& entries)
@@ -195,6 +261,33 @@ namespace gnubase::engine
 				"Missing channel references stay for repair. This reads only queue settings, not the whole project.",
 				CommandInfo{}.parameters, result, true},
 			[current](CommandContext&) { return current(); });
+		Json lastSchema = settingsSchema();
+		eraseRange(lastSchema["properties"]);
+		Json reportedSchema = lastSchema;
+		reportedSchema["type"] = {"object", "null"};
+		reportedSchema["properties"]["channels"].erase("minItems");
+		engine.registerCommand(
+			{"mixdown.lastExport", 1,
+				"The settings that mixdown.setLastExport kept with the project, which the Export Audio Mixdown dialog "
+				"opens with: settings, as mixdown.export's parameters without a range (start and end, cycleMarkers or "
+				"arrangerChains), or null if there are none. Channels, marker tracks and a pool folder that the project "
+				"no longer has are left out, so channels can be empty.",
+				CommandInfo{}.parameters, object({{"settings", reportedSchema}}, {"settings"}), true},
+			[&model](CommandContext&) { return Json{{"settings", lastExportJson(model.project())}}; });
+		engine.registerCommand(
+			{"mixdown.setLastExport", 1,
+				"Keeps settings with the project as those of its last export, for mixdown.lastExport. The export dialog "
+				"does so for every export it starts; mixdown.export itself doesn't. settings uses mixdown.export's "
+				"parameters with explicit channels; a range in them is left out, and defaults are captured now, "
+				"including the output sample rate. Marks the project modified if they changed, without an undo step. "
+				"Not allowed in history.transaction.",
+				object({{"settings", settingsSchema()}}, {"settings"}), object(Json::object(), Json::array()), false},
+			[&model](CommandContext& context)
+			{
+				model.setLastExport(
+					lastExportText(context.parameters().at("settings"), model.project().sampleRate));
+				return Json::object();
+			});
 		const Json index = {{"type", "integer"}, {"minimum", 0}, {"maximum", g_maxEntries - 1}};
 		for (const std::string action : {"Add", "Update", "Remove", "Clear"})
 		{
