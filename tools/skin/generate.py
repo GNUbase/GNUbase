@@ -1130,6 +1130,19 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
                          < abs(luminance(c["danger"]) - luminance(c["background"]))
                          else mix(c["border"], c["background"], .75)}),
         (".mixer-clip.clipped", {"background-color": c["danger"]}),
+        # The strip modules' gain reduction bars, and the equalizer's curve display (docs/features/widgets.md): what
+        # sounds in the accent, a bypassed equalizer's curve and points in the muted color
+        (".mixer-reduction", {"background-color": c["background"]}),
+        (".mixer-reduction-bar", {"background-color": c["warning"]}),
+        ("eqdisplay", {"background-color": c["background"], "border-radius": f"{theme['radii']['small']}dp"}),
+        ("eqdisplay curve.grid", {"stroke-color": c["border"], "stroke-width": f"{widths['hairline']}dp"}),
+        ("eqdisplay curve.line", {"stroke-color": c["accent"]}),
+        ("eqdisplay curve.bypassed", {"stroke-color": c["textMuted"], "stroke-width": f"{widths['hairline']}dp"}),
+        ("eqdisplay .eq-point", {"color": c["background"], "background-color": c["accent2"], "border-radius": "6dp",
+                                 "font-size": f"{sizes['tiny']}dp"}),
+        ("eqdisplay .eq-point:hover", {"background-color": c["text"]}),
+        ("eqdisplay .eq-point.bypassed", {"background-color": c["textMuted"]}),
+        ("eqdisplay .eq-frequency, eqdisplay .eq-gain", {"color": c["textMuted"], "font-size": f"{sizes['micro']}dp"}),
         # The meter scales' marks, small enough that each fits between its neighbors
         (".mixer-meter-scale span, .meter-display .meter-scale span", {"font-size": f"{sizes['micro']}dp"}),
         # The MIDI editors (docs/features/midi-editors.md): parts outside the part editing mode dimmed, the active part

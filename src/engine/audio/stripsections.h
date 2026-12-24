@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/audio/meters.h"
 #include "engine/document/document.h"
 #include "engine/dsp/dsp.h"
 #include "engine/dsp/dynamics.h"
@@ -60,6 +61,9 @@ namespace gnubase::engine
 		void processPost(const graph::EventBuffer& events, bool lookAhead, float* const* audio, int channels,
 			uint32_t frames) noexcept;
 
+		// How much the gate, the compressor and the limiter reduce the level now: processPost measures it.
+		ReductionMeter& reductions() { return m_reductions; }
+
 		// The delay processPost adds while the limiter's look-ahead counts (processPost's lookAhead). After prepare.
 		uint32_t latency(bool limiter) const { return limiter ? m_limiter.latency() : 0; }
 
@@ -100,6 +104,7 @@ namespace gnubase::engine
 		uint32_t m_switchFrames = 0; // that a switch of the gate or the compressor crossfades over
 		std::vector<float> m_dry;    // the input while they do, dsp::g_maxChannels channels of m_maxFrames
 		bool m_limiterRuns = false;
+		ReductionMeter m_reductions;
 		ChannelSections m_appliedPre; // the values the cores have
 		ChannelSections m_appliedPost;
 		bool m_freshPre = true; // nothing applied yet: the values apply at once

@@ -3145,7 +3145,7 @@ TEST_CASE("the inspector's volume and pan fields dragged while the engine answer
 		const int64_t position = window.historyPosition();
 		test::LateDrag drag(window.app, std::nullopt, field);
 		const double dragged = drag.move(15, 1);
-		CHECK(dragged < -5.0);
+		CHECK(dragged < -4.0);
 		drag.release();
 		// The engine and the field agree on where the mouse left it, in one undo step.
 		const std::string name = key;

@@ -1159,6 +1159,53 @@
 	{
 		background-color: #ff8c8c;
 	}
+	.mixer-reduction
+	{
+		background-color: #000000;
+	}
+	.mixer-reduction-bar
+	{
+		background-color: #ffb000;
+	}
+	eqdisplay
+	{
+		background-color: #000000;
+		border-radius: 2dp;
+	}
+	eqdisplay curve.grid
+	{
+		stroke-color: #ffffff;
+		stroke-width: 1dp;
+	}
+	eqdisplay curve.line
+	{
+		stroke-color: #ffff00;
+	}
+	eqdisplay curve.bypassed
+	{
+		stroke-color: #c8c8c8;
+		stroke-width: 1dp;
+	}
+	eqdisplay .eq-point
+	{
+		color: #000000;
+		background-color: #00ffff;
+		border-radius: 6dp;
+		font-size: 9dp;
+	}
+	eqdisplay .eq-point:hover
+	{
+		background-color: #ffffff;
+	}
+	eqdisplay .eq-point.bypassed
+	{
+		background-color: #c8c8c8;
+	}
+	eqdisplay .eq-frequency, eqdisplay .eq-gain
+	{
+		color: #c8c8c8;
+		font-size: 8dp;
+	}
 	.mixer-meter-scale span, .meter-display .meter-scale span
 	{
 		font-size: 8dp;

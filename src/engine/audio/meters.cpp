@@ -244,6 +244,51 @@ namespace gnubase::engine
 		m_rmsResets.fetch_add(1, std::memory_order_release);
 	}
 
+	void ReductionMeter::process(
+		const std::array<float, StripModuleCount>& reductions, uint32_t frames, double sampleRate) noexcept
+	{
+		m_windowFrames += frames;
+		const bool ended = m_windowFrames >= g_publishSeconds * sampleRate;
+		if (ended)
+			m_windowFrames = 0;
+		for (size_t i = 0; i < reductions.size(); ++i)
+		{
+			const float reduction = reductions[i];
+			if (reduction < 0.0f)
+			{
+				m_window[i] = 0.0f;
+				m_published[i].store(g_off, std::memory_order_relaxed);
+				m_frame[i].store(0.0f, std::memory_order_relaxed);
+				continue;
+			}
+			m_window[i] = std::max(m_window[i], reduction);
+			// A module that came on shows at once.
+			if (ended || m_published[i].load(std::memory_order_relaxed) < 0.0f)
+				m_published[i].store(m_window[i], std::memory_order_relaxed);
+			if (ended)
+				m_window[i] = 0.0f;
+			raise(m_frame[i], reduction);
+		}
+	}
+
+	ReductionReading ReductionMeter::read() const noexcept
+	{
+		ReductionReading reading;
+		for (size_t i = 0; i < reading.size(); ++i)
+			if (const float reduction = m_published[i].load(std::memory_order_relaxed); reduction >= 0.0f)
+				reading[i] = reduction;
+		return reading;
+	}
+
+	ReductionReading ReductionMeter::readFrame() noexcept
+	{
+		ReductionReading reading = read(); // which modules are on
+		for (size_t i = 0; i < reading.size(); ++i)
+			if (const float strongest = m_frame[i].exchange(0.0f, std::memory_order_acquire); reading[i])
+				reading[i] = strongest;
+		return reading;
+	}
+
 	void LoudnessMeter::Histogram::add(double meanSquare) noexcept
 	{
 		if (!(meanSquare > 0.0))

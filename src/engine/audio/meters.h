@@ -88,6 +88,40 @@ namespace gnubase::engine
 		std::atomic<bool> m_aes17{false};
 	};
 
+	// The strip's modules that reduce the signal's level.
+	enum StripModule : uint8_t
+	{
+		GateModule,
+		CompressorModule,
+		LimiterModule,
+		StripModuleCount,
+	};
+
+	// By how many dB each strip module reduces the level, 0 or more, or nothing while the module is off.
+	using ReductionReading = std::array<std::optional<float>, StripModuleCount>;
+
+	// The gain reduction meters of a strip's modules (reference manual pp. 481-489).
+	class ReductionMeter
+	{
+	public:
+		// Audio thread: each module's strongest reduction in a block, in dB, below 0 for a module that is off.
+		void process(
+			const std::array<float, StripModuleCount>& reductions, uint32_t frames, double sampleRate) noexcept;
+
+		// Any thread: the strongest reductions of the last 100 ms.
+		ReductionReading read() const noexcept;
+		// The one reader that reads once a frame (Engine::readMeters): the strongest since its last readFrame.
+		ReductionReading readFrame() noexcept;
+
+	private:
+		static constexpr float g_off = -1.0f;
+
+		std::array<float, StripModuleCount> m_window{}; // audio thread: the strongest so far in the current 100 ms
+		uint32_t m_windowFrames = 0;
+		std::array<std::atomic<float>, StripModuleCount> m_published{g_off, g_off, g_off};
+		std::array<std::atomic<float>, StripModuleCount> m_frame{}; // since the last readFrame
+	};
+
 	// The loudness meter's reading (EBU R 128, ITU-R BS.1770-4, EBU Tech 3341 and 3342). Loudness in LUFS, nothing
 	// until there is a value or for silence; true peak as a linear level.
 	struct LoudnessReading
@@ -211,7 +245,8 @@ namespace gnubase::engine
 		std::vector<LevelReading> levels; // one per channel; no channels for one without a meter (yet)
 		// One per channel: whether a note-on or controller reached it in the last 100 ms (meter.get's midiActivity).
 		std::vector<uint8_t> midi;
-		LevelReading main; // the main mix
+		std::vector<ReductionReading> reductions; // one per channel: its strip modules' gain reductions
+		LevelReading main;                        // the main mix
 		LoudnessReading loudness;
 	};
 }

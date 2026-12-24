@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // The mixer's value controls in the channel settings window (docs/features/mixer-window.md), driven with
-// ui::Automation as MCP's UI tools drive them: the volume scale of faders and send levels.
+// ui::Automation as MCP's UI tools drive them: the volume scale of faders and send levels, the values that knobs show
+// and take typed, the equalizer's curve display and the gain reduction bars.
 #include "ui/automation.h"
 #include "ui/mixer.h"
 #include "uiapp.h"
@@ -306,4 +307,142 @@ TEST_CASE("a send level knob goes down to silence on the faders' scale", "[ui]")
 	CHECK(f.renderedPeak() == 0.0);
 	f.wheel(knob, -1.0F);
 	REQUIRE(f.app.waitUntil([&] { return level() == Approx(-60.0); }));
+}
+
+TEST_CASE("the equalizer's curve display sets its bands with the mouse", "[ui]")
+{
+	Settings f;
+	const std::string display = "eqdisplay";
+	const auto point = [](int band) { return "eqdisplay .eq-point[band=\"" + std::to_string(band) + "\"]"; };
+	const auto band = [&f](int number)
+	{ return f.engineChannel().at("eq").at("bands").at(static_cast<size_t>(number) - 1); };
+	const auto shown = [&f](const std::string& selector)
+	{ return f.found(selector) == 1 && f.element(selector).at("visible") == true; };
+	const Json box = f.element(display).at("box");
+	const auto width = box.at("width").get<double>();
+	const auto height = box.at("height").get<double>();
+	// Where a frequency and a gain are: 20 Hz to 20 kHz over the width, 60 dB over the height.
+	const auto at = [&](double frequency, double gain)
+	{
+		return ui::Point{
+			static_cast<int>(std::lround(box.at("x").get<double>() + (std::log10(frequency / 20.0) / 3.0 * width))),
+			static_cast<int>(std::lround(box.at("y").get<double>() + ((0.5 - (gain / 60.0)) * height)))};
+	};
+	const double decibelsPerPixel = 60.0 / height;
+	const auto click = [&f](ui::Point to, int count)
+	{ f.app.ui().click(f.window, {"", 0, to}, ui::MouseButton::Left, count, {}); };
+	CHECK(f.found("eqdisplay .eq-point") == 0);
+
+	// A click turns on the band that is nearest in frequency, there.
+	size_t before = f.steps();
+	click(at(600.0, 12.0), 1);
+	REQUIRE(f.app.waitUntil([&] { return band(2).at("on") == true && shown(point(2)); }));
+	CHECK(f.steps() == before + 1);
+	CHECK(band(2).at("frequency").get<double>() == Approx(600.0).epsilon(0.05));
+	CHECK(band(2).at("gain").get<double>() == Approx(12.0).margin(decibelsPerPixel));
+
+	// A drag moves its frequency and gain, as one undo step.
+	before = f.steps();
+	f.drag(point(2), static_cast<int>(std::lround(width / 6.0)), static_cast<int>(std::lround(height / 5.0)));
+	const auto gain = [&] { return band(2).at("gain").get<double>(); };
+	const auto frequency = [&] { return band(2).at("frequency").get<double>(); };
+	REQUIRE(f.app.waitUntil([&] { return gain() == Approx(0.0).margin(2.0 * decibelsPerPixel); }));
+	CHECK(frequency() == Approx(600.0 * std::sqrt(10.0)).epsilon(0.1));
+	CHECK(f.steps() == before + 1);
+
+	// Only the gain with Ctrl, only the frequency with Alt, and the Q-factor with Shift.
+	double kept = frequency();
+	double old = gain();
+	f.drag(point(2), 30, -20, {"ctrl"});
+	REQUIRE(f.app.waitUntil([&] { return gain() == Approx(old + (20.0 * decibelsPerPixel)).margin(0.01); }));
+	CHECK(frequency() == kept);
+	old = gain();
+	f.drag(point(2), -20, 20, {"alt"});
+	REQUIRE(f.app.waitUntil([&] { return frequency() < kept * 0.9; }));
+	CHECK(gain() == old);
+	kept = frequency();
+	f.drag(point(2), 20, -20, {"shift"});
+	REQUIRE(f.app.waitUntil(
+		[&] { return band(2).at("q").get<double>() == Approx(std::pow(120.0, 20.0 / height)).epsilon(0.01); }));
+	CHECK(frequency() == kept);
+	CHECK(gain() == old);
+
+	// A double click on the point turns the band off, one elsewhere leaves the band it turned on.
+	const ui::Point middle = f.middle(point(2));
+	click(middle, 2);
+	REQUIRE(f.app.waitUntil([&] { return band(2).at("on") == false && !shown(point(2)); }));
+	click(at(8000.0, -10.0), 2);
+	REQUIRE(f.app.waitUntil([&] { return band(4).at("on") == true && shown(point(4)); }));
+	f.app.ui().click(f.window, {"[param=\"eq.bypass\"]", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(f.app.waitUntil([&] { return f.engineChannel().at("eq").at("bypass") == true; }));
+	CHECK(band(4).at("on") == true); // whatever the double click sent came before
+}
+
+TEST_CASE("the equalizer's curve display follows other clients and draws the curve", "[ui]")
+{
+	Settings f;
+	const auto left = [&f](int band)
+	{ return f.middle("eqdisplay .eq-point[band=\"" + std::to_string(band) + "\"]").x; };
+	const auto shows = [&f](size_t points)
+	{ return f.app.waitUntil([&] { return f.found("eqdisplay .eq-point") == points; }); };
+	f.set(Json::parse(R"({"eq": {"bands": [{"band": 2, "on": true, "frequency": 300.0, "gain": 9.0, "q": 1.5},
+		{"band": 4, "on": true, "frequency": 5000.0, "gain": -12.0}]},
+		"pre": {"lowCut": {"on": true, "frequency": 60.0, "slope": 24}}})"));
+	REQUIRE(shows(2));
+	f.app.ui().move(f.window, {"", 0, ui::Point{2, 2}});
+	test::UiApp::checkGolden("equalizer-curve", f.app.ui().screenshot(f.window, {"eqdisplay", 0, std::nullopt}));
+
+	// Another client moves a band during a drag of another one, and takes the dragged one after its last change.
+	const int still = left(4);
+	const ui::Point from = f.middle("eqdisplay .eq-point[band=\"2\"]");
+	f.app.ui().press(f.window, {"", 0, from}, ui::MouseButton::Left);
+	f.app.ui().move(f.window, {"", 0, ui::Point{from.x + 20, from.y}});
+	const auto frequency = [&f] { return f.engineChannel().at("eq").at("bands").at(1).at("frequency").get<double>(); };
+	REQUIRE(f.app.waitUntil([&] { return frequency() > 400.0; }));
+	f.set(Json::parse(R"({"eq": {"bands": [{"band": 2, "frequency": 100.0}, {"band": 4, "frequency": 1000.0}]}})"));
+	REQUIRE(f.app.waitUntil([&] { return left(4) < still; }));
+	CHECK(left(2) == from.x + 20);
+	f.app.ui().release(f.window, {}, ui::MouseButton::Left);
+	REQUIRE(f.app.waitUntil([&] { return left(2) < from.x; }));
+	CHECK(frequency() == 100.0);
+
+	// A bypassed equalizer is told apart.
+	CHECK(f.found("eqdisplay .eq-point.bypassed") == 0);
+	f.set({{"eq", {{"bypass", true}}}});
+	CHECK(f.app.waitUntil([&] { return f.found("eqdisplay .eq-point.bypassed") == 2; }));
+}
+
+TEST_CASE("the strip's gain reduction bars move while playing and clear when a module is off", "[ui]")
+{
+	Settings f;
+	const auto width = [&f](const std::string& module)
+	{
+		return f.element(".mixer-reduction[module=" + module + "] .mixer-reduction-bar")
+			.at("box")
+			.at("width")
+			.get<double>();
+	};
+	const double full = f.element(".mixer-reduction[module=limiter]").at("box").at("width").get<double>();
+	const auto plays = [&](const std::string& module, double decibels)
+	{
+		return f.app.waitUntil(
+			[&]
+			{
+				f.app.call("audio.render", {{"frames", 4800}});
+				return width(module) == Approx(full * decibels / 30.0).margin(1.5);
+			});
+	};
+	for (const std::string module : {"gate", "compressor", "limiter"})
+		CHECK(width(module) == 0.0);
+	// The input's sine is at -6 dB.
+	f.set({{"strip", {{"limiter", {{"on", true}, {"threshold", -21.0}}}}}});
+	CHECK(plays("limiter", 15.0));
+	CHECK(width("gate") == 0.0);
+	f.set({{"strip", {{"limiter", {{"threshold", -9.0}}}}}}); // it falls back
+	CHECK(plays("limiter", 3.0));
+	f.set({{"strip", {{"gate", {{"on", true}, {"threshold", -1.0}, {"range", -24.0}}}}}});
+	CHECK(plays("gate", 24.0));
+	f.set({{"strip", {{"gate", {{"on", false}}}, {"limiter", {{"on", false}}}}}});
+	CHECK(plays("gate", 0.0));
+	CHECK(plays("limiter", 0.0));
 }

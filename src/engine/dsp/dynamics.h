@@ -31,6 +31,8 @@ namespace gnubase::engine::dsp
 
 		// The gain applied to the last sample, linear: for tests and meters.
 		double gain() const { return m_gain; }
+		// The lowest gain that the last process call applied, linear: for the gain reduction meters.
+		double lowestGain() const { return m_lowestGain; }
 
 	private:
 		void update() noexcept;
@@ -49,6 +51,7 @@ namespace gnubase::engine::dsp
 		uint64_t m_holdFrames = 0;
 
 		double m_gain = 0.0; // starts closed
+		double m_lowestGain = 1.0;
 		uint64_t m_holding = 0;
 	};
 
@@ -85,6 +88,9 @@ namespace gnubase::engine::dsp
 
 		// The gain reduction applied to the last sample, in dB (0 or less): for tests and meters.
 		double gainReduction() const { return m_reduction; }
+		// The strongest that the last process call applied, in dB (0 or less), without the makeup gain: for the gain
+		// reduction meters.
+		double strongestReduction() const { return m_strongestReduction; }
 
 	private:
 		void update() noexcept;
@@ -104,8 +110,9 @@ namespace gnubase::engine::dsp
 
 		double m_meanSquare = 0.0;
 		double m_reduction = 0.0; // dB
-		Smoothed m_makeup;        // dB
-		bool m_fresh = true;      // nothing processed since the last reset: parameters apply at once
+		double m_strongestReduction = 0.0;
+		Smoothed m_makeup;   // dB
+		bool m_fresh = true; // nothing processed since the last reset: parameters apply at once
 	};
 
 	// A look-ahead peak limiter: no sample leaves it above the ceiling. It delays the signal by 1 ms and lowers the
@@ -144,6 +151,8 @@ namespace gnubase::engine::dsp
 		// The gain computed for the last frame, before the final clamp: for tests and meters. While bypassed it is
 		// not applied to the output, but it keeps following the input.
 		double gain() const { return m_gain; }
+		// The lowest of the last process call: for the gain reduction meters.
+		double lowestGain() const { return m_lowestGain; }
 
 	private:
 		void update() noexcept;
@@ -173,6 +182,7 @@ namespace gnubase::engine::dsp
 		uint64_t m_frame = 0;
 		double m_released = 1.0;
 		double m_gain = 1.0;
+		double m_lowestGain = 1.0;
 		bool m_fresh = true; // nothing processed since the last reset: parameters apply at once
 		bool m_bypass = false;
 	};

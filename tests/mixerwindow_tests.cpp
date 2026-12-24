@@ -5145,6 +5145,8 @@ TEST_CASE("bus strip section gestures keep one undo step without full project re
 			REQUIRE(elements(app, window, selector).size() == 1);
 			const double before = valueOf(app, window, selector);
 			const int64_t position = historyPosition(app);
+			// The Equalizer section scrolls in this window: the mouse goes there, which brings the knob into view.
+			app.ui().move(window, {selector, 0, std::nullopt});
 			const Drag moved = drag(app, window, selector, 4);
 			CHECK(moved.reads == 0);
 			CHECK(moved.value != before);

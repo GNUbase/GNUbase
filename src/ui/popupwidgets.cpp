@@ -734,7 +734,8 @@ namespace gnubase::ui
 				// Under the mouse where it rests now, not where it entered the element, or under a widget that the
 				// keyboard changes.
 				const float ratio = GetContext()->GetDensityIndependentPixelRatio();
-				if (m_changing && !titled->IsPseudoClassSet("hover") && !titled->IsPseudoClassSet("active"))
+				if ((m_changing || now() < m_until) && !titled->IsPseudoClassSet("hover") &&
+					!titled->IsPseudoClassSet("active"))
 					m_at = titled->GetAbsoluteOffset(Rml::BoxArea::Border) +
 						Rml::Vector2f(0.0F, titled->GetOffsetHeight() + (g_readoutGap * ratio));
 				else

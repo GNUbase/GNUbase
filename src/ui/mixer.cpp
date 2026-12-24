@@ -3,10 +3,12 @@
 
 #include "engine/analysis/analysis.h"
 #include "engine/document/channelformat.h"
+#include "engine/document/serialize.h"
 #include "platform/log.h"
 #include "platform/text.h"
 #include "ui/channelstrip.h"
 #include "ui/docking.h"
+#include "ui/eqdisplay.h"
 #include "ui/insertrack.h"
 #include "ui/localization.h"
 #include "ui/metercolors.h"
@@ -67,6 +69,11 @@ namespace gnubase::ui
 			{"output", "Output Channels"},
 		}};
 
+		// The gain reduction that fills its bar, in dB, and the strip's modules in the order of engine::StripModule.
+		constexpr float g_fullReduction = 30.0F;
+		constexpr std::array<const char*, engine::StripModuleCount> g_modules = {"gate", "compressor", "limiter"};
+		// What a channel's meter strings (readMeters) end with: the peak level, the clipping and the reductions.
+		constexpr size_t g_meterTail = 2 + engine::StripModuleCount;
 		constexpr float g_meterEnd = 0.001f;       // -60 dB, where a channel meter's bar ends
 		constexpr int g_sends = 16;                // engine::g_maxSends
 		constexpr int g_cueSends = 8;              // engine::g_maxCueMixes
@@ -389,7 +396,9 @@ namespace gnubase::ui
 					(shown ? R"(">)" : R"(" default="hidden">)") + (audio ? controls : "") + "</div>";
 			};
 
-			std::string eq = toggle("eq.bypass", "Equalizers Bypass", "Bypass");
+			// The channel settings window has the room for the axes' labels.
+			std::string eq = toggle("eq.bypass", "Equalizers Bypass", "Bypass") +
+				(shown ? R"(<eqdisplay labels=""/>)" : "<eqdisplay/>");
 			for (int band = 1; band <= 4; ++band)
 			{
 				const std::string path = "eq.bands." + std::to_string(band) + ".";
@@ -420,6 +429,11 @@ namespace gnubase::ui
 				sends += knob(path + "panLeft", "Send Left Pan", {-1.0, 1.0, -1.0}, "pan");
 				sends += knob(path + "panRight", "Send Right Pan", {-1.0, 1.0, 1.0}, "pan") + "</div>";
 			}
+			const auto reduction = [](const char* module)
+			{
+				return R"(<div class="mixer-reduction" title="Gain Reduction" module=")" + std::string(module) +
+					R"("><div class="mixer-reduction-bar"/></div>)";
+			};
 			std::string rml = section("pre", "Pre",
 				knob("pre.gain", "Pre-Gain", channelstrip::g_preGain, "dB") + toggle("pre.phase", "Phase", "Ø") +
 					row(toggle("pre.lowCut.on", "Low-Cut Filter", "LC") + choice("pre.lowCut.slope", "Low-Cut Slope") +
@@ -433,13 +447,15 @@ namespace gnubase::ui
 				section("strip", "Strip",
 					row(toggle("strip.gate.on", "Noise Gate", "Gate") +
 						knob("strip.gate.threshold", "Threshold", channelstrip::g_gateThreshold, "dB") +
-						knob("strip.gate.range", "Range", channelstrip::g_gateRange, "dB")) +
+						knob("strip.gate.range", "Range", channelstrip::g_gateRange, "dB") + reduction("gate")) +
 						row(toggle("strip.compressor.on", "Compressor", "Comp") +
 							knob("strip.compressor.threshold", "Threshold", channelstrip::g_compressorThreshold, "dB") +
 							knob("strip.compressor.ratio", "Ratio", channelstrip::g_compressorRatio, "ratio") +
-							knob("strip.compressor.makeup", "MakeUp Gain", channelstrip::g_compressorMakeup, "dB")) +
+							knob("strip.compressor.makeup", "MakeUp Gain", channelstrip::g_compressorMakeup, "dB") +
+							reduction("compressor")) +
 						row(toggle("strip.limiter.on", "Limiter", "Limit") +
-							knob("strip.limiter.threshold", "Threshold", channelstrip::g_limiterThreshold, "dB"))) +
+							knob("strip.limiter.threshold", "Threshold", channelstrip::g_limiterThreshold, "dB") +
+							reduction("limiter"))) +
 				section("sends", "Sends", hasSends ? sends : "");
 			if (cueSends)
 			{
@@ -2643,8 +2659,8 @@ namespace gnubase::ui
 	{
 		const auto now = std::chrono::steady_clock::now();
 		// The bars fall back from the peaks by meter.fallback (p. 1614), and below their scale to silence.
-		const auto fall = static_cast<float>(
-			std::pow(10.0, -m_fallback * std::chrono::duration<double>(now - m_metersRead).count() / 20.0));
+		const double fallen = m_fallback * std::chrono::duration<double>(now - m_metersRead).count();
+		const auto fall = static_cast<float>(std::pow(10.0, -fallen / 20.0));
 		m_metersRead = now;
 		std::vector<std::vector<std::string>> shown;
 		for (const uint64_t id : *m_metered)
@@ -2674,6 +2690,16 @@ namespace gnubase::ui
 			const std::optional<double> peak = engine::analysis::decibels(largest);
 			values.push_back(peak ? decibels(*peak) : "-inf");
 			values.emplace_back(largest >= 1.0f ? "clipped" : ""); // 0 dBFS reached since the last reset
+			// The strip modules' gain reductions as their bars' widths, none for a module that is off.
+			const engine::ReductionReading reductions = m_meterReader.reductions(id);
+			std::array<float, engine::StripModuleCount>& bars = m_reductions[id];
+			for (size_t module = 0; module < bars.size(); ++module)
+			{
+				float& bar = bars.at(module);
+				const std::optional<float>& reduction = reductions.at(module);
+				bar = reduction ? std::max({*reduction, bar - static_cast<float>(fallen), 0.0F}) : 0.0F;
+				values.push_back(widgets::format(std::min(bar / g_fullReduction, 1.0F) * 100.0F, 1) + "%");
+			}
 			shown.push_back(std::move(values));
 		}
 		return shown;
@@ -2691,7 +2717,8 @@ namespace gnubase::ui
 			if (bars == nullptr || peak == nullptr)
 				continue;
 			const std::vector<std::string>& values = shown[i];
-			const auto channels = static_cast<int>((values.size() - 2) / 2);
+			const size_t tail = values.size() - g_meterTail;
+			const auto channels = static_cast<int>(tail / 2);
 			if (bars->GetNumChildren() != channels)
 			{
 				std::string rml;
@@ -2710,9 +2737,13 @@ namespace gnubase::ui
 				else
 					meter->SetAttribute("peak", mark);
 			}
-			setText(*peak, values[values.size() - 2]);
+			setText(*peak, values[tail]);
 			if (Rml::Element* clip = strip->second->QuerySelector(".mixer-clip"))
-				clip->SetClass("clipped", !values.back().empty());
+				clip->SetClass("clipped", !values[tail + 1].empty());
+			for (size_t module = 0; module < g_modules.size(); ++module)
+				if (Rml::Element* bar = strip->second->QuerySelector(
+						std::string(".mixer-reduction[module=") + g_modules.at(module) + "] .mixer-reduction-bar"))
+					bar->SetProperty("width", values[tail + 2 + module]);
 		}
 	}
 
@@ -2859,6 +2890,43 @@ namespace gnubase::ui
 		}
 	}
 
+	void Mixer::showEqualizer(Rml::Element& strip, const MixerChannel& channel)
+	{
+		auto* display = dynamic_cast<EqDisplay*>(strip.QuerySelector("eqdisplay"));
+		const Json* json = channel.channel != nullptr ? channel.channel : channel.bus;
+		if (display == nullptr || json == nullptr)
+			return;
+		for (size_t band = 1; band <= 4; ++band)
+			if (m_binding.sending(stepKey(m_stepOwner, channel.id, "eq.bands." + std::to_string(band))))
+				return; // the display is ahead of the engine
+		display->setSections(engine::sectionsFromJson({{"pre", m_binding.playing(*json, "pre").at("pre")},
+								 {"eq", m_binding.playing(*json, "eq").at("eq")}}),
+			m_project.value("sampleRate", 48000.0));
+	}
+
+	void Mixer::changeEqualizer(Rml::Element& display, const Rml::Event& event)
+	{
+		const MixerChannel* channel = channelOf(&display);
+		if (channel == nullptr)
+			return;
+		const int number = event.GetParameter("band", 0);
+		Json band = {{"band", number}};
+		for (const auto& [name, value] : event.GetParameters())
+			if (name == "on")
+				band[name] = value.Get<bool>();
+			else if (name == "frequency" || name == "gain" || name == "q")
+				band[name] = value.Get<double>();
+		const bool bus = channel->bus != nullptr;
+		Json parameters = {{bus ? "bus" : "channel", channel->id}, {"eq", {{"bands", Json::array({band})}}}};
+		if (!bus)
+			applyLinkModes(parameters);
+		// A press and its drag are one undo step.
+		const std::string what = stepKey(m_stepOwner, channel->id, "eq.bands." + std::to_string(number));
+		m_binding.sendStep(event.GetParameter("gesture", 0), what, "Change Equalizer",
+			Json::array({Json{{"command", bus ? "bus.set" : "channel.set"}, {"parameters", std::move(parameters)}}}),
+			whenAnswered(what, channel->id));
+	}
+
 	void Mixer::showButton(Rml::Element& strip, uint64_t channel, const Json& json, const std::string& control)
 	{
 		Rml::Element* button = strip.QuerySelector("button[control=" + control + "]");
@@ -2892,6 +2960,8 @@ namespace gnubase::ui
 				showFader(*strip->second, channel);
 			if (moved.count("mute") != 0)
 				showButton(*strip->second, channel.id, *json, "mute");
+			if (moved.count("eq") != 0 || moved.count("pre") != 0)
+				showEqualizer(*strip->second, channel);
 			Rml::ElementList controls;
 			strip->second->QuerySelectorAll(controls, "[param]");
 			m_updating = true; // filling a drop-down list sends a change
@@ -3123,6 +3193,7 @@ namespace gnubase::ui
 			}
 		}
 		m_updating = false;
+		showEqualizer(strip, channel);
 		showAutomation(strip, channel);
 	}
 
@@ -4588,6 +4659,10 @@ namespace gnubase::ui
 				!m_updating)
 			{
 				changeQuickControl(*target, event);
+			}
+			else if (target->GetTagName() == "eqdisplay")
+			{
+				changeEqualizer(*target, event);
 			}
 			else if (target->HasAttribute("param") && !m_updating)
 			{

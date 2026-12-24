@@ -80,6 +80,7 @@ namespace gnubase::engine::dsp
 	{
 		const int count = std::min(channels, g_maxChannels);
 		const double threshold = m_threshold * m_threshold;
+		m_lowestGain = 1.0;
 		for (uint32_t i = begin; i < end; ++i)
 		{
 			bool open = false;
@@ -95,6 +96,7 @@ namespace gnubase::engine::dsp
 			}
 			const double target = open ? 1.0 : m_range;
 			m_gain = follow(m_gain, target, target > m_gain ? m_attack : m_release);
+			m_lowestGain = std::min(m_lowestGain, m_gain);
 			const auto gain = static_cast<float>(m_gain);
 			for (int c = 0; c < count; ++c)
 				audio[c][i] = flushDenormal(audio[c][i] * gain);
@@ -175,6 +177,7 @@ namespace gnubase::engine::dsp
 	{
 		const int count = std::min(channels, g_maxChannels);
 		m_fresh = m_fresh && begin == end;
+		m_strongestReduction = 0.0;
 		for (uint32_t i = begin; i < end; ++i)
 		{
 			double square = peakSquare(audio, count, i);
@@ -186,6 +189,7 @@ namespace gnubase::engine::dsp
 			const double levelDb = 10.0 * std::log10(std::max(square, 1e-30));
 			const double target = curve(levelDb, m_thresholdDb, m_ratio, m_kneeDb) - levelDb;
 			m_reduction = flushDenormal(follow(m_reduction, target, target < m_reduction ? m_attack : m_release));
+			m_strongestReduction = std::min(m_strongestReduction, m_reduction);
 			const auto gain = static_cast<float>(dbToGain(m_reduction + m_makeup.next()));
 			for (int c = 0; c < count; ++c)
 				audio[c][i] = flushDenormal(audio[c][i] * gain);
@@ -255,6 +259,7 @@ namespace gnubase::engine::dsp
 		const int count = std::min(channels, g_maxChannels);
 		const auto ceiling = static_cast<float>(m_ceiling);
 		const uint32_t window = m_window;
+		m_lowestGain = 1.0;
 		m_fresh = m_fresh && begin == end;
 		for (uint32_t i = begin; i < end; ++i)
 		{
@@ -294,6 +299,7 @@ namespace gnubase::engine::dsp
 			}
 			const auto gain = static_cast<float>(m_sum / window);
 			m_gain = gain;
+			m_lowestGain = std::min(m_lowestGain, m_gain);
 
 			for (int c = 0; c < count; ++c)
 			{

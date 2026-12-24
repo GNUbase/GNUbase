@@ -49,9 +49,6 @@ namespace gnubase::ui
 		constexpr std::array<Rml::EventId, 6> g_gestureEvents = {Rml::EventId::Mousescroll, Rml::EventId::Mouseout,
 			Rml::EventId::Mousedown, Rml::EventId::Mouseup, Rml::EventId::Dragend, Rml::EventId::Keyup};
 
-		// The last gesture of any ValueControl, so that no two gestures have the same number. Only on the UI thread.
-		int g_lastGesture = 0;
-
 		std::string percent(float fraction)
 		{
 			return format(fraction * 100.0F) + "%";
@@ -294,7 +291,7 @@ namespace gnubase::ui
 				m_changing = false;
 				if (!m_gesturing)
 				{
-					m_gesture = ++g_lastGesture;
+					m_gesture = widgets::nextGesture();
 					m_gesturing = true;
 				}
 				m_taken = true;
@@ -474,9 +471,18 @@ namespace gnubase::ui
 			void ProcessDefaultAction(Rml::Event& event) override
 			{
 				ValueControl::ProcessDefaultAction(event);
+				// Dblclick comes with the second press, which may start a drag, as right after a Ctrl-click: editing
+				// starts once it is let go without one. Its propagation goes on, or RmlUi starts no drag.
 				if (event == Rml::EventId::Dblclick && active())
 				{
-					event.StopPropagation();
+					m_doubleClicked = !event.GetParameter("ctrl_key", false) && !event.GetParameter("meta_key", false);
+				}
+				else if (event == Rml::EventId::Dragstart)
+				{
+					m_doubleClicked = false;
+				}
+				else if (event == Rml::EventId::Click && std::exchange(m_doubleClicked, false) && active())
+				{
 					startEditing();
 				}
 			}
@@ -526,7 +532,8 @@ namespace gnubase::ui
 
 			Rml::ElementFormControlInput* m_input = nullptr;
 			bool m_editing = false;
-			bool m_typed = false; // the user typed while editing, even if the text is the same again
+			bool m_typed = false;         // the user typed while editing, even if the text is the same again
+			bool m_doubleClicked = false; // the second press of a double click is held
 		};
 
 		// <knob>: a rotary control whose pointer turns from -135 to 135 degrees, dragged up and down.

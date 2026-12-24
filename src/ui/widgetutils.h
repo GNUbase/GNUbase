@@ -28,6 +28,10 @@ namespace gnubase::ui::widgets
 	float volumePosition(float decibels, float maximum);
 	float volumeAt(float position, float maximum);
 
+	// The number of the next gesture of any widget (the "gesture" of its change events): higher than all before. Only
+	// on the UI thread.
+	int nextGesture();
+
 	// What other code asks of a widget with a number, a dynamic_cast from its element away.
 	class NumberWidget
 	{

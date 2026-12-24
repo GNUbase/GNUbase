@@ -48,6 +48,8 @@ add_library(gnubase-ui STATIC
 	drummachinepanel.h
 	enginebinding.cpp
 	enginebinding.h
+	eqdisplay.cpp
+	eqdisplay.h
 	eventdisplay.cpp
 	eventdisplay.h
 	eventdisplaymenus.cpp

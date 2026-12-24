@@ -54,6 +54,14 @@ Widgets with a number share their behaviour (reference manual p. 1598, "Editing 
   a drag is finest around 0 dB. The wheel and the arrow keys still step in dB, except that one step goes from -60 dB to
   silence and back. The mixers' faders and send knobs, the track list's volume slider and the inspector's volume and
   send level fields have it.
+- **Reading and typing values** (#2919, reference manual pp. 465-466). With a `unit` or `decimals` (2) attribute, a
+  widget's tooltip shows its value after its title, "Gain: 3.0 dB", while the mouse rests on it and as long as the user
+  changes it, by drag, wheel or keyboard ([Tooltips](#tooltips)); a value set by someone else shows there too. The unit
+  `pan` reads L50, C and R50, `ratio` 4.0:1, any other follows the number; silence on the volume scale reads -inf. A
+  double click on a knob types the value into a text field over it, as in a value field: Enter or leaving the field
+  takes it, clamped to the range, Escape keeps the old one. A pan takes L50, R50 and C, a volume or send level -inf for
+  silence. Code that has text for a widget from elsewhere, as the volume under a mixer's fader does, hands it on with
+  `widgets::NumberWidget::enter`.
 - **Gestures.** `change` also sends `gesture`, an integer: the changes of one drag, of wheel turns until the mouse
   leaves the widget, of an arrow key until it is released, and a typed value each have one, and the next gesture of any
   widget has a higher one. Documents make a gesture one undo step with it (`EngineBinding::sendStep`,
@@ -174,7 +182,10 @@ inside it without a title of its own, the document's `<tooltip>` shows the text 
 then and not where it entered the element, inside the window, with the state class `.shown`. A control that runs a key
 command shows the keys bound to it at the end of the tooltip, or the trailing exclamation mark when it has none
 ([key-commands.md](key-commands.md)). It goes when the mouse moves to an element without a title or leaves the window,
-and on a click, a key or the wheel. The tooltip goes with its element: no tooltip comes when the element is removed
+and on a click, a key or the wheel. A widget with a number (`widgets::NumberWidget`) shows its value after the title,
+kept up to date: its tooltip stays on a click and the wheel, shows at once when the user changes the value, stays
+through a drag wherever the mouse goes, and shows under the widget when the keyboard changes it, until a second after
+the key is up (#2919). The tooltip goes with its element: no tooltip comes when the element is removed
 while the mouse rests on it, and a shown one goes when its element is removed, as when a list under the mouse is
 rendered anew, or kept elsewhere instead of destroyed. A new element with a title in the removed one's place, under the
 resting mouse, gets its tooltip after the usual rest, without another mouse move; if it has the same title as a shown
@@ -281,6 +292,26 @@ and the hue strip are in the themes; code gives the field its hue and the swatch
 code sets a color, since there the color is the user's data: `background-color` only, as CLAUDE.md's UI conventions
 allow (`tests/stylerules_tests.cpp` lists the files that may). Dialogs put the
 picker next to their OK and Cancel buttons. Not yet: the reference's context menu to copy, paste and reset colors.
+
+## Equalizer display
+
+`<eqdisplay>` (`src/ui/eqdisplay.h`, #2922) shows what a channel's equalizer does to the sound (reference manual
+p. 480): the frequency from 20 Hz to 20 kHz on a logarithmic axis, the gain from -30 to 30 dB, and over a grid at 0 dB,
+100 Hz, 1 kHz and 10 kHz the summed response of the equalizer's bands and the pre section's low and high cut that are
+on. Code gives it the settings with `setSections`; the response is `engine::eqResponse`, from the coefficients the
+engine filters with at the project's sample rate. A bypassed equalizer doesn't count in that curve (`<curve
+class="line">`): what it would do is a second one, `line bypassed`, and its points are `.bypassed`. Each band that is on
+has a point, `.eq-point` with its `band` number; a cut's stays at 0 dB. The cuts of the pre section have none.
+
+- A click where no point is turns on the band nearest in frequency that is off, there; with all four on it does
+  nothing.
+- A drag moves a point's frequency and gain, with Ctrl (Cmd on macOS) only the gain, with Alt only the frequency, and
+  with Shift up and down the Q-factor.
+- A double click on a point turns its band off.
+
+Each change shows at once and sends `change` with `band` (1 to 4), those of `on`, `frequency`, `gain` and `q` that
+changed, and `gesture`, the same for a press and its drag, which is so one undo step. As a dragged knob, the dragged
+band shows the mouse's settings until the mouse lets go. With the attribute `labels` the axes have labels.
 
 ## Fade display
 

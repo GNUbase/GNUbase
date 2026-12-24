@@ -318,6 +318,42 @@ menu input.mixer-find-search
 	height: 18dp;
 }
 
+/* In a short window the Equalizer section gives way to the sections around it, down to its curve and a band, and
+   scrolls inside, as the Sends section does. */
+.mixer-eq.filled
+{
+	flex-shrink: 1;
+	min-height: 120dp;
+	overflow-y: auto;
+}
+
+/* The equalizer's curve, larger in the channel settings window (reference manual p. 480). */
+.mixer-eq eqdisplay
+{
+	flex-shrink: 0;
+	height: 48dp;
+	margin-top: 2dp;
+}
+
+.channel-settings .mixer-eq eqdisplay
+{
+	height: 120dp;
+}
+
+/* How much a strip module reduces the level: a bar under its controls that code widens from the left. */
+.mixer-reduction
+{
+	flex: 1 0 100%;
+	height: 4dp;
+	margin: 1dp 0;
+}
+
+.mixer-reduction-bar
+{
+	width: 0%;
+	height: 100%;
+}
+
 .mixer-section button.toggle
 {
 	margin: 1dp;

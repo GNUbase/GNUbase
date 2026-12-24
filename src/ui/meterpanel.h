@@ -67,6 +67,8 @@ namespace gnubase::ui
 		const engine::MeterFrame& frame() const { return m_frame; }
 		// A channel's level in the last frame, or null if no view showed it then.
 		const engine::LevelReading* level(uint64_t channel) const;
+		// The gain reductions of a channel's strip modules in the last frame, none if no view showed it then.
+		engine::ReductionReading reductions(uint64_t channel) const;
 		// Whether a note-on or controller reached the channel in the 100 ms before the last frame (meter.get's
 		// midiActivity); false if no view showed it then.
 		bool midiActivity(uint64_t channel) const;

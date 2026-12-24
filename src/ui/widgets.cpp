@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/widgets.h"
 
+#include "ui/eqdisplay.h"
 #include "ui/rmlui.h"
 #include "ui/widgetutils.h"
 
@@ -137,6 +138,12 @@ namespace gnubase::ui
 			return between(position, low.second, 1.0F, low.first, maximum);
 		}
 
+		int nextGesture()
+		{
+			static int last = 0;
+			return ++last;
+		}
+
 		Rml::Element* appendPart(Rml::Element& parent, const std::string& className)
 		{
 			Rml::ElementPtr part = Rml::Factory::InstanceElement(&parent, "*", "div", Rml::XMLAttributes());
@@ -204,5 +211,6 @@ namespace gnubase::ui
 		registerViewWidgets(rmlui);
 		registerColorWidgets(rmlui, strings);
 		registerFadeWidgets(rmlui);
+		registerEqDisplay(rmlui);
 	}
 }
