@@ -7,6 +7,7 @@
 #include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
 #include "engine/midi/drummaps.h"
+#include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
 #include "engine/time/tempomap.h"
 #include "platform/audio/device.h"
@@ -1076,5 +1077,43 @@ TEST_CASE("a plugin instrument's named keys are its sounds in use", "[integratio
 	// Another instrument's names don't count.
 	f.call("channel.set", {{"channel", channel}, {"instrument", ""}});
 	CHECK(f.call("editor.get", {{"editor", "window"}}).at("soundsInUse").is_null());
+}
+
+TEST_CASE("a plugin instrument that only reports changed key names brings its new sounds", "[integration]")
+{
+	// The patch synth names a key after the patch its editor chooses and tells that with HostNoteNames alone.
+	const bool hosted = GENERATE(false, true);
+	CAPTURE(hosted);
+	Fixture f;
+	if (hosted)
+		f.engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	else
+		f.engine.setRenderPluginFactory(
+			[](const std::string& plugin, uint32_t /*channels*/, gnubase::plugin::Host& host)
+			{ return gnubase::testformat::createTestPlugin(plugin, host); });
+	gnubase::plugin::Descriptor descriptor;
+	descriptor.id = "test:patchsynth";
+	descriptor.format = "test";
+	descriptor.formatId = "org.gnubase.test.patchsynth";
+	descriptor.name = "GNUbase Test Patch Synth";
+	descriptor.vendor = "GNUbase";
+	descriptor.features = {"instrument"};
+	f.engine.pluginManager().noteLoaded({"test:patchsynth", "", "GNUbase"}, descriptor);
+	f.call("audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"inputChannels", 0}});
+	f.call("track.set", {{"track", f.track}, {"nameList", "pads"}});
+	f.call("editor.open", {{"editor", "window"}, {"parts", {f.part}}, {"content", "drum"}});
+	const Json channel = f.trackJson().at("channel");
+	f.call("channel.set", {{"channel", channel}, {"instrument", "test:patchsynth"}});
+	const auto sounds = [&f](const Json& keys)
+	{
+		return gnubase::test::waitForEvent(
+			f.client, "editor.changed", [&keys](const Json& view) { return view.at("soundsInUse") == keys; });
+	};
+	REQUIRE(sounds(Json::array({36, 38})).has_value());
+
+	f.call("plugin.openEditor", {{"slot", channel}});
+	const auto announced = sounds(Json::array({41}));
+	REQUIRE(announced.has_value());
+	CHECK(announced.value_or(Json()).at("soundNames").at(41) == "Patch 1");
 }
 #endif

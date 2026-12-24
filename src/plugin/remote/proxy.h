@@ -356,6 +356,7 @@ namespace gnubase::plugin::remote
 		HostParams* m_hostParams = nullptr;
 		HostAudioPorts* m_hostAudioPorts = nullptr;
 		HostNotePorts* m_hostNotePorts = nullptr;
+		HostNoteNames* m_hostNoteNames = nullptr;
 		HostState* m_hostState = nullptr;
 		HostLatency* m_hostLatency = nullptr;
 		HostTail* m_hostTail = nullptr;

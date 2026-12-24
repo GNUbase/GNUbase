@@ -75,6 +75,7 @@ namespace
 								public plugin::HostState,
 								public plugin::HostAudioPorts,
 								public plugin::HostNotePorts,
+								public plugin::HostNoteNames,
 								public plugin::HostContextMenu,
 								public plugin::HostMenuPopup,
 								public plugin::HostVoices,
@@ -94,8 +95,9 @@ namespace
 			if (offerMenuPopup && id == plugin::HostMenuPopup::extensionId())
 				return static_cast<plugin::HostMenuPopup*>(this);
 			return plugin::provide<plugin::HostParams, plugin::HostLatency, plugin::HostTail, plugin::HostState,
-				plugin::HostAudioPorts, plugin::HostNotePorts, plugin::HostVoices, plugin::HostContextMenu,
-				plugin::HostGui, plugin::HostTimers, plugin::HostFileDescriptors, plugin::HostTrackInfo>(this, id);
+				plugin::HostAudioPorts, plugin::HostNotePorts, plugin::HostNoteNames, plugin::HostVoices,
+				plugin::HostContextMenu, plugin::HostGui, plugin::HostTimers, plugin::HostFileDescriptors,
+				plugin::HostTrackInfo>(this, id);
 		}
 
 		void rescanParams(uint32_t what) override { rescans |= what; }
@@ -105,6 +107,7 @@ namespace
 		void markStateDirty() override { ++dirty; }
 		void rescanAudioPorts() override { ++audioPortRescans; }
 		void rescanNotePorts(uint32_t what) override { notePortRescans |= what; }
+		void noteNamesChanged() override { ++noteNameChanges; }
 		void voiceInfoChanged() override { ++voiceChanges; }
 		bool guiRequestResize(uint32_t width, uint32_t height) override
 		{
@@ -220,6 +223,7 @@ namespace
 		std::atomic<int> tailChanges{0};
 		std::atomic<int> dirty{0};
 		std::atomic<int> voiceChanges{0};
+		std::atomic<int> noteNameChanges{0};
 		std::atomic<int> audioPortRescans{0};
 		std::atomic<uint32_t> notePortRescans{0};
 		std::atomic<int> guiResizeRequests{0};
@@ -823,6 +827,8 @@ namespace
 			hostExtension<clap_host_state_t>(CLAP_EXT_STATE)->mark_dirty(g_host);
 			hostExtension<clap_host_audio_ports_t>(CLAP_EXT_AUDIO_PORTS)->rescan(g_host, CLAP_AUDIO_PORTS_RESCAN_NAMES);
 			hostExtension<clap_host_note_ports_t>(CLAP_EXT_NOTE_PORTS)->rescan(g_host, CLAP_NOTE_PORTS_RESCAN_NAMES);
+			if (const auto* hostNames = hostExtension<clap_host_note_name_t>(CLAP_EXT_NOTE_NAME); hostNames != nullptr)
+				hostNames->changed(g_host);
 			if (const auto* hostVoices = hostExtension<clap_host_voice_info_t>(CLAP_EXT_VOICE_INFO);
 				hostVoices != nullptr)
 				hostVoices->changed(g_host);
@@ -3946,6 +3952,7 @@ TEST_CASE("what a CLAP plugin asks of its host on the audio thread reaches the h
 	CHECK(host.tailChanges == tailChanges);
 	CHECK(host.dirty == 0);
 	CHECK(host.voiceChanges == 0);
+	CHECK(host.noteNameChanges == 0);
 	CHECK(host.audioPortRescans == 0);
 	CHECK(host.notePortRescans == 0);
 	CHECK(host.guiResizeRequests == 0);
@@ -3958,6 +3965,7 @@ TEST_CASE("what a CLAP plugin asks of its host on the audio thread reaches the h
 	CHECK(host.tailChanges == tailChanges + 1);
 	CHECK(host.dirty == 1);
 	CHECK(host.voiceChanges == 1);
+	CHECK(host.noteNameChanges == 1);
 	CHECK(host.audioPortRescans == 1);
 	CHECK(host.notePortRescans == plugin::HostNotePorts::Names);
 	CHECK(host.guiResizeRequests == 1);
@@ -3980,6 +3988,7 @@ TEST_CASE("what a CLAP plugin asks of its host on the audio thread reaches the h
 	CHECK(host.latencyChanges == 2);
 	CHECK(host.dirty == 2);
 	CHECK(host.voiceChanges == 2);
+	CHECK(host.noteNameChanges == 2);
 	CHECK(host.audioPortRescans == 2);
 	CHECK(host.guiResizeRequests == 2);
 	CHECK(host.guiShowRequests == 2);

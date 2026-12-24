@@ -118,6 +118,7 @@ namespace gnubase::plugin::remote
 			m_hostParams = plugin::extension<HostParams>(*m_host);
 			m_hostAudioPorts = plugin::extension<HostAudioPorts>(*m_host);
 			m_hostNotePorts = plugin::extension<HostNotePorts>(*m_host);
+			m_hostNoteNames = plugin::extension<HostNoteNames>(*m_host);
 			m_hostState = plugin::extension<HostState>(*m_host);
 			m_hostLatency = plugin::extension<HostLatency>(*m_host);
 			m_hostTail = plugin::extension<HostTail>(*m_host);
@@ -557,6 +558,8 @@ namespace gnubase::plugin::remote
 			m_hostAudioPorts->rescanAudioPorts();
 		if (has(Notification::RescanNotePorts) && m_hostNotePorts != nullptr)
 			m_hostNotePorts->rescanNotePorts(notePortRescan);
+		if (has(Notification::NoteNamesChanged) && m_hostNoteNames != nullptr)
+			m_hostNoteNames->noteNamesChanged();
 		if (has(Notification::LatencyChanged) && m_hostLatency != nullptr)
 			m_hostLatency->latencyChanged();
 		if (has(Notification::TailChanged) && m_hostTail != nullptr)

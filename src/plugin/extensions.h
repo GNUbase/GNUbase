@@ -416,6 +416,19 @@ namespace gnubase::plugin
 		~NoteNames() = default;
 	};
 
+	class HostNoteNames
+	{
+	public:
+		static constexpr std::string_view extensionId() { return "gnubase.host-note-names"; }
+
+		// [main] The names changed, e.g. with a kit chosen in the plugin's editor; the host reads them again. A loaded
+		// preset or state and a parameter rescan need no call: the host reads the names after those anyway.
+		virtual void noteNamesChanged() = 0;
+
+	protected:
+		~HostNoteNames() = default;
+	};
+
 	struct KeySwitch
 	{
 		std::string name; // the articulation it plays, e.g. "Staccato"

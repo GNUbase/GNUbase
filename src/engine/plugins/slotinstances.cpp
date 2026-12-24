@@ -373,6 +373,7 @@ namespace gnubase::engine::plugins
 	// slot's tracked editor and post the change's event.
 	class SlotInstances::EngineHost final : public plugin::Host,
 											public plugin::HostParams,
+											public plugin::HostNoteNames,
 											public plugin::HostState,
 											public plugin::HostGui
 	{
@@ -395,7 +396,8 @@ namespace gnubase::engine::plugins
 		void requestCallback() override {}
 		void* extension(std::string_view id) override
 		{
-			return plugin::provide<plugin::HostParams, plugin::HostState, plugin::HostGui>(this, id);
+			return plugin::provide<plugin::HostParams, plugin::HostNoteNames, plugin::HostState, plugin::HostGui>(
+				this, id);
 		}
 
 		void markStateDirty() override
@@ -431,6 +433,13 @@ namespace gnubase::engine::plugins
 			}
 			instance->rescans.fetch_or(what, std::memory_order_release);
 			m_shared->changed();
+		}
+		void noteNamesChanged() override
+		{
+			if (rt::isRealtimeContext() || m_shared->closing)
+				return;
+			if (const std::shared_ptr<Instance> instance = m_instance.lock(); instance && instance->readNoteNames())
+				m_shared->changed();
 		}
 		void requestParamFlush() override
 		{
