@@ -1860,7 +1860,7 @@ namespace gnubase::ui
 
 	std::optional<InsertRack::Drop> InsertRack::dropAt(const Rml::Event& event) const
 	{
-		Rml::Context* context = m_root ? m_root->GetContext() : nullptr;
+		const Rml::Context* context = m_root ? m_root->GetContext() : nullptr;
 		const Json* dragged = findIn(m_project, "slots", m_dragSlot);
 		if (context == nullptr || dragged == nullptr)
 			return std::nullopt;
