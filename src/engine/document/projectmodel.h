@@ -317,7 +317,7 @@ namespace gnubase::engine
 		{
 			m_soloNotesSource = std::move(source);
 		}
-		// The same for Project::soloParts, Solo Editor of the audio part editors.
+		// The same for Project::soloParts, the editors' Solo Editor.
 		void setSoloPartsSource(std::function<std::optional<std::vector<ObjectId>>()> source)
 		{
 			m_soloPartsSource = std::move(source);
