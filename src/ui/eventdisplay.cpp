@@ -8,6 +8,7 @@
 #include "ui/livereload.h"
 #include "ui/rmlui.h"
 #include "ui/stringtable.h"
+#include "ui/wheel.h"
 #include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
@@ -2600,15 +2601,13 @@ namespace gnubase::ui
 
 	void EventDisplay::wheel(Rml::Event& event)
 	{
-		const auto lines = event.GetParameter<float>("wheel_delta_y", 0.0F);
+		const float lines = wheelLines(event);
 		const auto across = event.GetParameter<float>("wheel_delta_x", 0.0F);
 		const bool control = event.GetParameter<int>("ctrl_key", 0) != 0 || event.GetParameter<int>("meta_key", 0) != 0;
 		const bool shift = event.GetParameter<int>("shift_key", 0) != 0;
-		// Some systems turn the wheel with Shift into one across.
-		if (const float turned = lines != 0.0F || !shift ? lines : across; !control && m_wheelVolume &&
-			inside(event.GetTargetElement(), m_area) &&
+		if (!control && m_wheelVolume && inside(event.GetTargetElement(), m_area) &&
 			wheelVolume(dpFrom(*m_lanes, event.GetParameter<float>("mouse_x", 0.0F)),
-				(event.GetParameter<float>("mouse_y", 0.0F) - m_lanes->GetAbsoluteTop()) / dpRatio(), turned, shift))
+				(event.GetParameter<float>("mouse_y", 0.0F) - m_lanes->GetAbsoluteTop()) / dpRatio(), lines, shift))
 		{
 			event.StopPropagation();
 			return;

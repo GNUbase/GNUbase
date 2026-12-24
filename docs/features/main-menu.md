@@ -77,14 +77,13 @@ project window.
   Quit), Edit (Undo, Redo, Key Commands...), Studio (Mixer to Mixer 4, On-Screen Keyboard, Studio Setup...) and Window
   (Windows...) (p. 55). Its Set up Window Layout pane has Menu Bar too, GNUbase's own addition for platforms whose
   title bar has no Show Menu Bar item. The editor window (`resources/ui/editor.rml`) has File, Edit (Undo, Redo, Cut,
-  Copy, Paste, Delete, Mute, Unmute, Select All, Select None, Quantize, Reset Quantize, Quantize Panel), MIDI (#2899:
-  Open Key, Drum and List Editor, Transpose Setup..., Rule Editor..., Articulation Map Setup..., Drum Map Setup...,
-  O-Note Conversion, Note Expression and Functions, as in the project window) and Window. Its MIDI items run on the
-  notes selected in the editor, or without any on those of its editable parts, and are disabled while it shows none;
-  Articulation Map Setup opens for the active track. Their dialogs open over the editor window, and Quantize Panel
-  brings the window the panel is in to the front. The window has no such pane, so its menu
-  bar is hidden by default only on Windows, whose title bar can show it, and shows elsewhere (`default="title-bar"`,
-  #2092).
+  Copy, Paste, Delete, Mute, Unmute, Duplicate, Repeat..., the Select submenu, Quantize, Reset Quantize, Quantize
+  Panel), MIDI (#2899: Open Key, Drum and List Editor, Transpose Setup..., Rule Editor..., Articulation Map Setup...,
+  Drum Map Setup..., O-Note Conversion, Note Expression and Functions, as in the project window) and Window. Its MIDI
+  items run on the notes selected in the editor, or without any on those of its editable parts, and are disabled while
+  it shows none; Articulation Map Setup opens for the active track. Their dialogs open over the editor window, and
+  Quantize Panel brings the window the panel is in to the front. The window has no such pane, so its menu bar is hidden
+  by default only on Windows, whose title bar can show it, and shows elsewhere (`default="title-bar"`, #2092).
 
 ## Menus
 
