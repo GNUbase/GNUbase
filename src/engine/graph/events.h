@@ -64,7 +64,7 @@ namespace gnubase::engine::graph
 		uint16_t attributeData = 0;
 		// Which MIDI send of another track the event comes from on its way to an instrument track (MidiSendTap), 0 for
 		// none; and for a note-off or a pedal's release, whether it only ends what that send holds there, as its track
-		// went silent: the instrument leaves it out while anything else holds the note or the pedal
+		// went silent or is heard again: the instrument leaves it out while anything else holds the note or the pedal
 		// (InstrumentChannel::followHolds).
 		uint32_t send = 0;
 		bool endsSendOnly = false;
@@ -189,11 +189,17 @@ namespace gnubase::engine::graph
 			m_after = 0;
 		}
 
-		// Sets the MIDI send that all the events come from (ProcessEvent::send).
-		void comesFrom(uint32_t send) noexcept
+		// Sets the MIDI send that all the events come from (ProcessEvent::send). heardAgain: its track is heard again
+		// at the block's start, where the pedals chased as up end only what the send holds (endsSendOnly).
+		void comesFrom(uint32_t send, bool heardAgain) noexcept
 		{
 			for (size_t i = 0; i < m_size; ++i)
-				m_events[i].send = send;
+			{
+				ProcessEvent& event = m_events[i];
+				event.send = send;
+				if (heardAgain && event.offset == 0 && event.type == ProcessEvent::Type::Controller && endsNotes(event))
+					event.endsSendOnly = true;
+			}
 		}
 
 		size_t size() const { return m_size; }

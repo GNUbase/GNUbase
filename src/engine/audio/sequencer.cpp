@@ -2362,9 +2362,16 @@ namespace gnubase::engine
 	void MidiHolds::follow(const graph::ProcessEvent& event) noexcept
 	{
 		if (event.type == graph::ProcessEvent::Type::NoteOn || event.type == graph::ProcessEvent::Type::NoteOff)
+		{
 			notes[static_cast<size_t>(graph::noteKey(event))] = event.type == graph::ProcessEvent::Type::NoteOn;
+		}
 		else
-			followControl(controls, event);
+		{
+			graph::ProcessEvent at = event;
+			if (graph::endsNotes(event)) // pressed less than half, a pedal holds nothing
+				at.value = 0;
+			followControl(controls, at);
+		}
 	}
 
 	bool MidiHolds::holds(const graph::ProcessEvent& event) const noexcept
@@ -2400,7 +2407,7 @@ namespace gnubase::engine
 				context.eventsOut.add(event);
 			else
 				context.eventsOut.addEnd(event);
-		context.eventsOut.comesFrom(m_id);
+		context.eventsOut.comesFrom(m_id, false);
 	}
 
 	SoundTap::SoundTap(std::shared_ptr<const SoundPortEvents> source, uint32_t output)

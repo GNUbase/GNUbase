@@ -699,8 +699,8 @@ namespace gnubase::engine
 		std::array<std::array<bool, g_notes>, midi::g_effectSlots> m_sendHeld{};
 	};
 
-	// What one of an instrument's sources holds there: the notes, by channel * 128 + pitch, and the pedals (the other
-	// controls of ControlBits are followed but not used).
+	// What one of an instrument's sources holds there: the notes, by channel * 128 + pitch, and the pedals pressed at
+	// least half (graph::endsNotes; the other controls of ControlBits are followed but not used).
 	struct MidiHolds
 	{
 		std::array<bool, MidiSequencer::g_notes> notes{};

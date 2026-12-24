@@ -1627,7 +1627,7 @@ namespace gnubase::engine
 		{
 			muteMidi(context.eventsOut, context.transport);
 			if (m_send != 0)
-				context.eventsOut.comesFrom(m_send);
+				context.eventsOut.comesFrom(m_send, m_state->automation.heardNow() != HeardAgain::No);
 			if (m_chaser)
 				m_chaser->liveControls()->setSilent(m_state->midiMuted || m_state->midiSilenced);
 			meterMidi(context);
@@ -2031,11 +2031,13 @@ namespace gnubase::engine
 		size_t ahead = 0; // but this many of them, which went out early
 		// Sends what the mute dropped at offset, as far as it fits with room left for the block's events still to
 		// come; the rest follows in the next block.
-		const auto resend = [&state, &out, &next, &ahead, &track, &events](uint32_t offset) noexcept
+		const auto resend = [this, &state, &out, &next, &ahead, &track, &events](uint32_t offset) noexcept
 		{
 			state.midiDropped.send(offset,
-				[&out, &next, &ahead, &track, &events](const graph::ProcessEvent& event) noexcept
+				[this, &out, &next, &ahead, &track, &events](graph::ProcessEvent event) noexcept
 				{
+					// The mute released the send's pedal already.
+					event.endsSendOnly = m_send != 0 && graph::endsNotes(event);
 					if (out.size() + (events.size() - next - ahead) >= out.capacity() || !out.add(event))
 						return false;
 					track(event);
