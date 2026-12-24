@@ -677,6 +677,7 @@ namespace gnubase::ui
 			std::vector<double> hitpoints;
 			uint64_t track = 0;
 			bool linear = false; // its track's time base
+			bool midi = false;   // a MIDI part
 		};
 
 		void ProcessEvent(Rml::Event& event) override;

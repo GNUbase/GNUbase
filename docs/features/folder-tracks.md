@@ -69,14 +69,15 @@ manual pp. 160–161, 221–226). Adding, nesting, moving and folding folders is
 - **Folder parts** (p. 251, #2910): the blocks joined where they touch or overlap (`EventDisplay::folderParts`;
   `track.folderParts` lists them for other clients) are edited as one with the object selection tool, on folded and
   unfolded folders, nested ones too. A press on one selects the events and parts it contains, also those on tracks that
-  a folded folder hides, so that every edit of the selection edits all of it with the usual `event.*` commands, one
-  undo step: moving, copying, deleting, splitting, muting, duplicating and so on. The folder part shows selected while
-  all it contains is, and follows a drag. A drag moves the contents in time, not onto other tracks. Its lower corners
-  resize every event in it by as much, as a selection of several events does. The split, mute, erase and color tools and
-  Alt and a click take it whole; the mute tool unmutes it when all of it is muted. The range selection tool's double
-  click selects its range. Clicking an empty spot, rectangles, Select All and the other select commands treat it as
-  its contents. A double click opens the editors for the contents: the MIDI parts in one editor, or without any the
-  audio parts, and the first audio event in the sample editor. While `ui.folderData` shows no data, there are none.
+  a folded folder hides, so that every edit of the selection edits all of it with the usual `event.*` commands, one undo
+  step: moving, copying, deleting, splitting, muting, duplicating and so on. The folder part shows selected while all it
+  contains is, and follows a drag; while only some of it is, the folder's lane shows the selected events that a folded
+  folder hides. A drag moves the contents in time, not onto other tracks. Its lower corners resize every event in it by
+  as much, as a selection of several events does. The split, mute, erase and color tools and Alt and a click take it
+  whole; the mute tool unmutes it when all of it is muted. The range selection tool's double click selects its range.
+  Clicking an empty spot, rectangles, Select All and the other select commands treat it as its contents. A double click
+  opens the editors for the contents: the MIDI parts in one editor, or without any the audio parts, and the first audio
+  event in the sample editor. While `ui.folderData` shows no data, there are none.
 - A folder with a group channel shows the track controls of its channel (mute, solo and read), as a group track does.
   Write Automation is not among a folder's default controls, since a folder without a group channel can't write, but a
   folder with one can add `write` to its `ui.trackControls`.
@@ -126,7 +127,10 @@ Folding; and a folder's data blocks following the drag of part of their events (
   track; `tests/audioquantize_ui_tests.cpp` turns it on and off with the folder's button and selects events and a
   range of the folder's tracks with it; `tests/eventediting_tests.cpp` selects MIDI and audio parts with it, not one on
   another lane, by the outermost folder with it, and takes a group out with Ctrl and a click.
-- `tests/eventediting_tests.cpp`, folder parts, on a folded and an unfolded folder with another one inside it:
-  selecting with clicks, Ctrl and a rectangle, moving, copying, resizing and deleting in one undo step each, with the
-  other events left alone; the split, mute and erase tools and Alt and a click; a double click opening the contents;
-  Select All, unfolding with a selection and `ui.folderData` never; and `track.folderParts` listing the same.
+- `tests/eventediting_tests.cpp`, folder parts, on a folded and an unfolded folder with another one inside it: selecting
+  with clicks, Ctrl and a rectangle, moving, copying, resizing and deleting in one undo step each, with the other events
+  left alone; the split, mute and erase tools and Alt and a click; a double click opening the contents; the color tool,
+  the eraser with Delete Later Events, a right click and the range selection tool's double click; Invert Phase, Snap
+  Point to Cursor and Dissolve Part; the selected events that show on a folded folder's lane; Group Editing with a
+  folded folder in the group; Select All, unfolding with a selection and `ui.folderData` never; and `track.folderParts`
+  listing the same.

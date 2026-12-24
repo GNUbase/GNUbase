@@ -87,7 +87,8 @@ namespace gnubase::engine
 			return {span.start, span.end};
 		}
 
-		Stretch spanOf(const Project& project, const MidiPart& part)
+		// Of an audio or MIDI part.
+		template <typename Part> Stretch spanOf(const Project& project, const Part& part)
 		{
 			const auto at = [&project](const time::Position& position)
 			{ return time::toSamples(position, project.tempo, project.sampleRate); };
@@ -214,24 +215,32 @@ namespace gnubase::engine
 				const auto part = project.audioParts.find(event.part);
 				return part == project.audioParts.end() ? nullptr : &part->second;
 			};
+			// Where an event is, in an audio part cut to the part's edges: with nothing within them its end isn't after
+			// its start.
+			const auto within = [&project, &partOf](const AudioEvent& event)
+			{
+				Stretch span = spanOf(project, event);
+				if (const AudioPart* part = partOf(event))
+				{
+					const Stretch edges = spanOf(project, *part);
+					span = {std::max(span.start, edges.start), std::min(span.end, edges.end)};
+				}
+				return span;
+			};
 			// A muted audio part covers nothing, and neither does a muted event that counts as deleted.
 			const auto covers = [&partOf, mutedLikeDeleted](const AudioEvent& event)
 			{
 				const AudioPart* part = partOf(event);
 				return !(event.mute && mutedLikeDeleted) && (part == nullptr || !part->mute);
 			};
-			// What shows of an event: what it plays, or of a muted one, which plays nothing, what those in front of it
-			// leave free.
+			// What shows of an event: what it plays, or of one that plays nothing, such as a muted one, what those in
+			// front of it leave free.
 			const auto shows = [&](const AudioEvent& event)
 			{
-				const AudioPart* part = partOf(event);
-				if (!event.mute && (part == nullptr || !part->mute))
+				const Stretch span = within(event);
+				if (const auto found = played.find(event.id); !event.mute && found != played.end())
 				{
-					const auto found = played.find(event.id);
-					if (found == played.end())
-						return Stretches();
 					Stretches kept = joined(found->second, g_shortest);
-					const Stretch span = spanOf(project, event);
 					if (kept.front().start - span.start < g_shortest)
 						kept.front().start = span.start;
 					if (span.end - kept.back().end < g_shortest)
@@ -241,18 +250,19 @@ namespace gnubase::engine
 				Stretches front;
 				for (const auto& [id, other] : project.audioEvents)
 					if (id != event.id && covers(other) && (!covers(event) || stackKey(other) > stackKey(event)))
-						front.push_back(spanOf(project, other));
-				return uncovered(spanOf(project, event), std::move(front));
+						front.push_back(within(other));
+				return uncovered(span, std::move(front));
 			};
 
 			std::vector<Trim> wanted;
 			std::vector<const AudioEvent*> stacked;
-			std::map<ObjectId, bool> hiddenParts; // the audio parts with events, and whether all of them are hidden
+			// The audio parts with events within their edges, and whether all of those are hidden.
+			std::map<ObjectId, bool> hiddenParts;
 			for (const auto& [id, event] : project.audioEvents)
 			{
 				if (event.part == 0)
 					stacked.push_back(&event);
-				else
+				else if (const Stretch span = within(event); span.end > span.start)
 					hiddenParts.try_emplace(event.part, true).first->second &= shows(event).empty();
 			}
 			std::sort(stacked.begin(), stacked.end(),
@@ -540,12 +550,12 @@ namespace gnubase::engine
 				"and "
 				"closes their empty lanes, one undo step; tracks other than audio, instrument and MIDI tracks have no "
 				"lanes and stay. On an audio track goes what the events in front (event.toFront) cover: events hidden "
-				"whole, the hidden stretches of others, and audio parts whose events are all hidden. The track plays "
-				"exactly what it did: a stretch whose removal would change that stays, as where it would cut into a "
-				"fade or an event played through the time stretcher. On instrument and MIDI tracks go the stretches of "
-				"muted parts under unmuted ones on other lanes, as unmuted parts play together. Locked events and "
-				"parts "
-				"stay. The lanes with something on them then close up from the first lane on. Returns the events and "
+				"whole, the hidden stretches of others, and audio parts whose events are all hidden within the part's "
+				"edges. The track plays exactly what it did: a stretch whose removal would change that stays, as where "
+				"it would cut into a fade or an event played through the time stretcher. On instrument and MIDI tracks "
+				"go the stretches of muted parts under unmuted ones on other lanes, as unmuted parts play together. "
+				"Locked events and parts stay. The lanes with something on them then close up from the first lane on. "
+				"Returns the events and "
 				"parts removed and those trimmed, by the ids they had.",
 				tracks, result({"removed", "trimmed"}), false},
 			"Clean Up Lanes",

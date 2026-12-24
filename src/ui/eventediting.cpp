@@ -362,8 +362,8 @@ namespace gnubase::ui
 		for (const char* kind : {"audioEvents", "midiParts", "audioParts"})
 			for (const Json& item : m_project.value(kind, Json::array()))
 				lanes[item.at("id").get<uint64_t>()] = item.value("lane", 0);
-		// The shown events of the edit groups by group, start and end (to the sample) and lane, once: after Slice
-		// every slice of a multi-track recording is selected (#1668).
+		// The events of the edit groups, also those that a folded folder hides, by group, start and end (to the sample)
+		// and lane, once: after Slice every slice of a multi-track recording is selected (#1668).
 		using Place = std::tuple<uint64_t, int64_t, int64_t, int>;
 		const auto placeOf = [&](const Shown& shown, uint64_t group)
 		{
@@ -373,21 +373,19 @@ namespace gnubase::ui
 		std::map<Place, std::vector<const Shown*>> places;
 		std::vector<std::pair<const Shown*, uint64_t>> selected; // with its group
 		const std::set<uint64_t> wanted(events.begin(), events.end());
-		for (const Shown& shown : m_events)
+		for (const Shown* shown : selectable())
 		{
-			if (shown.lane >= m_laneTracks.size())
-				continue;
-			const auto group = groups.find(m_laneTracks[shown.lane]);
+			const auto group = groups.find(shown->track);
 			if (group == groups.end())
 				continue;
-			places[placeOf(shown, group->second)].push_back(&shown);
-			if (wanted.count(shown.id) != 0)
-				selected.emplace_back(&shown, group->second);
+			places[placeOf(*shown, group->second)].push_back(shown);
+			if (wanted.count(shown->id) != 0)
+				selected.emplace_back(shown, group->second);
 		}
 		std::vector<uint64_t> grouped = events;
 		for (const auto& [one, group] : selected)
 			for (const Shown* other : places.at(placeOf(*one, group)))
-				if (m_laneTracks[other->lane] != m_laneTracks[one->lane])
+				if (other->track != one->track)
 					grouped.push_back(other->id);
 		return grouped;
 	}
@@ -936,21 +934,19 @@ namespace gnubase::ui
 					const double end = inRange ? static_cast<double>(m_range->end) / m_time.sampleRate : 0.0;
 					std::optional<uint64_t> first;
 					double earliest = 0.0;
-					for (const Shown& shown : m_events)
+					for (const Shown* shown : inRange ? selectable() : selectedEvents())
 					{
-						if (!shown.audio || shown.lane >= m_laneTracks.size())
+						if (!shown->audio)
 							continue;
 						if (inRange &&
-							(shown.start >= end || shown.end <= start ||
-								std::find(m_range->tracks.begin(), m_range->tracks.end(), m_laneTracks[shown.lane]) ==
+							(shown->start >= end || shown->end <= start ||
+								std::find(m_range->tracks.begin(), m_range->tracks.end(), shown->track) ==
 									m_range->tracks.end()))
 							continue;
-						const bool wanted =
-							inRange || std::binary_search(m_selection.begin(), m_selection.end(), shown.id);
-						if (wanted && (!first || shown.start < earliest))
+						if (!first || shown->start < earliest)
 						{
-							first = shown.id;
-							earliest = shown.start;
+							first = shown->id;
+							earliest = shown->start;
 						}
 					}
 					if (!first)
@@ -1022,10 +1018,9 @@ namespace gnubase::ui
 				[this]
 				{
 					std::vector<uint64_t> parts;
-					for (const Shown& shown : m_events)
-						if (m_laneTypes[shown.lane] == "audio" && m_fades.count(shown.id) == 0 &&
-							std::binary_search(m_selection.begin(), m_selection.end(), shown.id))
-							parts.push_back(shown.id);
+					for (const Shown* shown : selectedEvents())
+						if (!shown->audio && !shown->midi)
+							parts.push_back(shown->id);
 					if (!parts.empty())
 						edit("event.dissolvePart", {{"events", parts}}, true);
 				}},
@@ -1049,10 +1044,9 @@ namespace gnubase::ui
 				[this]
 				{
 					std::vector<uint64_t> events;
-					for (const Shown& shown : m_events)
-						if (m_fades.count(shown.id) != 0 && shown.start <= m_cursor && m_cursor < shown.end &&
-							std::binary_search(m_selection.begin(), m_selection.end(), shown.id))
-							events.push_back(shown.id);
+					for (const Shown* shown : selectedEvents())
+						if (m_fades.count(shown->id) != 0 && shown->start <= m_cursor && m_cursor < shown->end)
+							events.push_back(shown->id);
 					if (!events.empty())
 						edit("event.setSnapPoint", {{"events", events}, {"position", m_cursorSample}});
 				}},

@@ -3636,6 +3636,190 @@ TEST_CASE("the tools split, mute and erase a folder part, and a double click ope
 	CHECK(f.Fixture::parts().size() == 2);
 }
 
+TEST_CASE("the color tool, the eraser with Delete Later Events, a right click and the range selection tool take a "
+		  "folder part whole",
+	"[unit]")
+{
+	FolderFixture f(GENERATE(false, true));
+	const std::vector<uint64_t> contents = {f.event, f.part};
+	// A right click selects what it contains, for the context menu; one on a selected part leaves the selection.
+	const auto rightClick = [&f](double x, double y)
+	{
+		f.automation.click(std::nullopt, f.at(x, y), ui::MouseButton::Right, 1, {});
+		f.step();
+	};
+	rightClick(110, 20);
+	CHECK(f.display.selection() == contents);
+	f.run("edit.selectAll");
+	rightClick(110, 20);
+	CHECK(f.display.selection().size() == 4);
+	f.display.select({});
+
+	// The color tool colors all of it, and with Ctrl selects it and asks for a color.
+	f.call("project.set", {{"colors", {{{"name", "Warm"}, {"color", "#e04020"}}}}});
+	REQUIRE(f.waitUntil([&f] { return f.display.toolColor() == "#e04020"; }));
+	int panes = 0;
+	f.display.onChooseColor([&panes](float, float) { ++panes; });
+	f.display.setTool(ui::Tool::Color);
+	f.click(130, 20, {"ctrl"});
+	CHECK(panes == 1);
+	CHECK(f.display.selection() == contents);
+	f.display.select({});
+	const size_t before = f.steps();
+	f.click(130, 20);
+	REQUIRE(f.waitUntil([&f] { return f.object("audioEvents", f.event).at("color") == "#e04020"; }));
+	CHECK(f.object("midiParts", f.part).at("color") == "#e04020");
+	CHECK(f.object("midiParts", f.later).at("color").is_null());
+	CHECK(f.object("midiParts", f.outside).at("color").is_null());
+	CHECK(f.steps() == before + 1);
+
+	// A double click of the range selection tool selects its range on the folder.
+	f.display.setTool(ui::Tool::RangeSelection);
+	f.click(110, 20, {}, 2);
+	REQUIRE(f.display.range().has_value());
+	const ui::RangeSelection range = f.display.range().value_or(ui::RangeSelection{});
+	CHECK(range.start == 48000);
+	CHECK(range.end == 144000);
+	CHECK(range.tracks == std::vector<uint64_t>{f.folder});
+
+	// The eraser with Delete Later Events takes the folder part after it too, and nothing outside the folder.
+	f.display.setTool(ui::Tool::Erase);
+	f.click(110, 20, {"alt"});
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents().empty(); }));
+	REQUIRE(f.Fixture::parts().size() == 1);
+	CHECK(f.Fixture::parts()[0].at("id") == f.outside);
+	CHECK(f.steps() == before + 2);
+}
+
+TEST_CASE("Invert Phase, Snap Point to Cursor and Dissolve Part edit what a folder part contains", "[unit]")
+{
+	FolderFixture f(GENERATE(false, true));
+	// An audio event at the same place on a track outside the folder, selected along with the folder part.
+	const Json track = f.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
+	const auto other =
+		f.call("audioEvent.add",
+			 {{"track", track}, {"clip", f.audioEvents()[0].at("clip")}, {"position", 96000}, {"length", 24000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	REQUIRE(f.waitUntil([&f] { return f.display.project().at("audioEvents").size() == 2; }));
+	const bool both = GENERATE(false, true);
+	CAPTURE(both);
+	f.click(110, 20);
+	if (both)
+	{
+		std::vector<uint64_t> selection = f.display.selection();
+		selection.push_back(other);
+		f.display.select(selection);
+	}
+	REQUIRE(f.display.selection().size() == (both ? 3 : 2));
+
+	const auto inverted = [&f](uint64_t id) { return f.object("audioEvents", id).at("invertPhase") == true; };
+	f.run("audio.invertPhase");
+	REQUIRE(f.waitUntil([&] { return inverted(f.event); }));
+	CHECK(inverted(other) == both);
+
+	f.call("transport.locate", {{"position", 108000}});
+	REQUIRE(f.waitUntil([&f] { return f.display.cursor() == 2.25; }));
+	f.run("edit.snapPointToCursor");
+	REQUIRE(f.waitUntil([&f] { return f.object("audioEvents", f.event).at("snapPoint") == 12000; }));
+	CHECK(f.object("audioEvents", other).at("snapPoint").is_null() != both);
+
+	// The audio events as audio parts, beside the MIDI part, which Dissolve Part leaves alone.
+	const Json parts = {f.call("event.toPart", {{"events", {f.event}}}).at("events").at(0),
+		f.call("event.toPart", {{"events", {other}}}).at("events").at(0)};
+	const auto inside = parts.at(0).get<uint64_t>();
+	REQUIRE(f.waitUntil(
+		[&f, inside]
+		{
+			return f.display.project().at("audioParts").size() == 2 &&
+				f.parts(0)[0].events == std::vector<uint64_t>{f.part, inside};
+		}));
+	f.click(700, 20);
+	f.click(110, 20);
+	if (both)
+		f.display.select({f.part, inside, parts.at(1).get<uint64_t>()});
+	f.run("audio.dissolvePart");
+	REQUIRE(f.waitUntil([&f] { return f.object("audioEvents", f.event).at("part") == 0; }));
+	CHECK(f.audioParts().size() == (both ? 0 : 1));
+	CHECK(f.object("midiParts", f.part).is_object());
+}
+
+TEST_CASE("selected events that a folded folder hides show on its lane", "[unit]")
+{
+	FolderFixture f(false);
+	const std::vector<uint64_t> tracks = f.display.laneTracks(); // the folder, the one in it, audio, MIDI, outside
+	f.display.select({f.event});
+	CHECK(f.lanes("selected-events")[0].events.empty()); // it shows on its own lane
+	CHECK(f.lanes("selected-events")[2].events.size() == 1);
+
+	// Folded with it selected, and with a command that selects only a part of the folder part.
+	f.display.setHiddenTracks({tracks.at(1), tracks.at(2), tracks.at(3)});
+	REQUIRE(f.waitUntil([&f] { return f.display.laneTracks().size() == 2; }));
+	const auto shown = [&f](double start, double length)
+	{
+		const std::vector<ui::TimeSpan>& events = f.lanes("selected-events")[0].events;
+		REQUIRE(events.size() == 1);
+		CHECK(events[0].start == start);
+		CHECK(events[0].length == length);
+	};
+	CHECK(f.display.selection() == std::vector<uint64_t>{f.event});
+	shown(2.0, 0.5);
+	f.call("transport.locate", {{"position", 72000}});
+	REQUIRE(f.waitUntil([&f] { return f.display.cursor() == 1.5; }));
+	f.run("edit.selectUnderCursor");
+	CHECK(f.display.selection() == std::vector<uint64_t>{f.part, f.outside});
+	shown(1.0, 2.0);
+	f.call("transport.set", {{"left", 96000}, {"right", 120000}});
+	f.display.select({f.event, f.part}); // all of it: the folder part, once
+	shown(1.0, 2.0);
+
+	// With only the inner folder folded, on its lane and not on the outer one's.
+	f.display.setHiddenTracks({tracks.at(2)});
+	REQUIRE(f.waitUntil([&f] { return f.display.laneTracks().size() == 4; }));
+	f.display.select({f.event});
+	CHECK(f.lanes("selected-events")[0].events.empty());
+	CHECK(f.lanes("selected-events")[1].events.size() == 1);
+}
+
+TEST_CASE("Group Editing takes the events that a folded folder in the group hides", "[unit]")
+{
+	FolderFixture f(false);
+	const uint64_t audio = f.display.laneTracks().at(2);
+	// A second audio track in the outer folder, with an event at the same place.
+	const Json track =
+		f.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"parent", f.folder}}).at("track").at("id");
+	const auto twin =
+		f.call("audioEvent.add",
+			 {{"track", track}, {"clip", f.audioEvents()[0].at("clip")}, {"position", 96000}, {"length", 24000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	f.call("track.set", {{"track", f.folder}, {"groupEditing", true}});
+	f.display.setHiddenTracks({audio});
+	REQUIRE(f.waitUntil(
+		[&f, twin]
+		{
+			const Json& tracks = f.display.project().at("tracks");
+			const std::vector<ui::EventDisplay::FolderPart> parts = f.parts(0);
+			return f.display.laneTracks().size() == 5 && !parts.empty() && parts[0].events.size() == 3 &&
+				parts[0].events.back() == twin &&
+				std::any_of(
+					tracks.begin(), tracks.end(), [](const Json& each) { return each.value("groupEditing", false); });
+		}));
+
+	// A press on the folded folder's folder part, on the second lane, takes the twin along, and so does its drag.
+	const std::vector<uint64_t> group = {f.event, twin};
+	f.click(225, 60);
+	CHECK(f.display.selection() == group);
+	f.display.select({twin});
+	CHECK(f.display.selection() == group);
+	f.display.select({});
+	f.drag(225, 60, 325, 60);
+	REQUIRE(f.waitUntil([&f] { return f.object("audioEvents", f.event).at("position") == 144000; }));
+	CHECK(f.object("audioEvents", twin).at("position") == 144000);
+}
+
 TEST_CASE("folder parts follow the folder data setting, nested folders and Select All", "[unit]")
 {
 	FolderFixture f(true);

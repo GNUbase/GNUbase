@@ -1843,6 +1843,49 @@ TEST_CASE("range.cutHead and range.cutTail delete everything before or after a p
 	CHECK(f.count("audioEvents") == 1); // the locked one
 }
 
+TEST_CASE("range.cutTail ends the automation in a gap with virgin territory, and takes that of the busses", "[unit]")
+{
+	RangeFixture f;
+	using Listed = std::vector<std::tuple<int64_t, double, bool>>;
+	const Json bus = f.call("project.get").at("busses").at(0).at("id");
+	const auto lane = f.call("automationLane.add", {{"bus", bus}, {"target", {{"type", "strip"}, {"parameter", 0}}}})
+						  .at("lane")
+						  .at("id")
+						  .get<int64_t>();
+	// A bus has a musical time base: from the start to 4 seconds.
+	f.call("automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", 0.0}}, {{"position", 2 * g_bar}, {"value", -12.0}}}}});
+	const auto points = [&f, &bus]
+	{
+		Listed list;
+		const Json lanes = f.call("automationLane.list", {{"bus", bus}}).at("lanes");
+		for (const Json& point : lanes.at(0).at("points"))
+			list.emplace_back(
+				point.at("position").get<int64_t>(), point.at("value").get<double>(), point.value("terminator", false));
+		return list;
+	};
+	const Listed whole = points();
+	REQUIRE(whole.size() == 2);
+	const Listed pan = f.points(f.pan);
+
+	// A track named: its curve only. A bus named: that alone, and no events.
+	f.call("range.cutTail", {{"position", g_end}, {"tracks", {f.audioTrack}}});
+	CHECK(points() == whole);
+	CHECK(f.points(f.pan) == Listed{{0, -1.0, false}, {3 * g_second, 0.5, false}, {g_end, 0.75, false}});
+	f.call("history.undo");
+	f.call("range.cutTail", {{"position", 2 * g_second}, {"tracks", {bus}}});
+	CHECK(points() == Listed{{0, 0.0, false}, {g_bar, -6.0, false}});
+	CHECK(f.points(f.pan) == pan);
+	CHECK(f.spans(f.audioTrack) == Spans{{g_second, 3 * g_second}});
+	f.call("history.undo");
+
+	// With virgin territory what lies after the cut is a gap, on every track and bus by default.
+	f.call("automation.set", {{"virginTerritory", true}});
+	f.call("range.cutTail", {{"position", 2 * g_second}});
+	CHECK(points() == Listed{{0, 0.0, false}, {g_bar, -6.0, true}});
+	CHECK(f.points(f.pan) == Listed{{0, -1.0, false}, {2 * g_second, 0.0, true}});
+}
+
 TEST_CASE("range.cutHead and range.cutTail with events cut only those, and leave locked ones as they are", "[unit]")
 {
 	RangeFixture f;

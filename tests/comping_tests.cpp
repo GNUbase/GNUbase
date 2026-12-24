@@ -1214,6 +1214,52 @@ TEST_CASE("track.cleanUpLanes removes an audio part whose events are all hidden"
 	CHECK(f.object("audioEvents", front).at("lane") == 0);
 }
 
+TEST_CASE("track.cleanUpLanes takes the events in an audio part as they are within its edges", "[unit]")
+{
+	using Lanes = std::vector<std::array<int64_t, 3>>;
+	const gnubase::test::TempDir dir;
+	Fixture f;
+	const int64_t clip = f.rampClip(dir.path());
+	SECTION("a muted take stays where an event reaches past the edge of the part in front of it")
+	{
+		const int64_t track = f.track("audio");
+		const int64_t behind = f.take(track, clip, 0, 1000, 0);
+		const int64_t past = f.take(track, clip, 0, 300, 1);
+		f.call("event.move", {{"events", {past}}, {"delta", 600}});
+		f.call("event.set", {{"events", {behind, past}}, {"mute", true}});
+		const int64_t inside = f.take(track, clip, 2000, 1000, 2);
+		const Json part = f.call("event.toPart", {{"events", {inside}}}).at("events").at(0);
+		f.call("event.resize", {{"events", {part}}, {"edge", "end"}, {"delta", -600}});
+		REQUIRE(f.object("audioEvents", inside).at("length") == 1000);
+
+		const Json cleaned = f.call("track.cleanUpLanes", {{"tracks", {track}}});
+		CHECK(cleaned.at("removed").empty());
+		CHECK(cleaned.at("trimmed") == Json({behind}));
+		Lanes muted;
+		for (const std::array<int64_t, 3>& each : f.onLanes(track))
+			if (each != std::array<int64_t, 3>{0, 1000, f.object("audioEvents", inside).at("lane").get<int64_t>()})
+				muted.push_back(each);
+		CHECK(muted == Lanes{{400, 1000, 0}, {600, 900, 1}});
+	}
+	SECTION("a part with its only event outside its edges stays, and hides nothing")
+	{
+		const int64_t track = f.track("audio");
+		const int64_t behind = f.take(track, clip, 0, 1000, 0);
+		f.call("event.set", {{"events", {behind}}, {"mute", true}});
+		const int64_t inside = f.take(track, clip, 0, 1000, 1);
+		const Json part = f.call("event.toPart", {{"events", {inside}}}).at("events").at(0);
+		f.call("audioEvent.set", {{"event", inside}, {"position", 700}, {"length", 300}});
+		f.call("event.resize", {{"events", {part}}, {"edge", "end"}, {"delta", -500}});
+		REQUIRE(f.object("audioEvents", inside).at("position") == 700);
+
+		const Json cleaned = f.call("track.cleanUpLanes", {{"tracks", {track}}});
+		CHECK(cleaned.at("removed").empty());
+		CHECK(cleaned.at("trimmed").empty());
+		CHECK(f.object("audioParts", part).at("length") == 500);
+		CHECK(f.object("audioEvents", behind).at("length") == 1000);
+	}
+}
+
 TEST_CASE("track.cleanUpLanes removes the muted MIDI takes that unmuted ones hide, and keeps those that play together",
 	"[unit]")
 {
@@ -1286,6 +1332,40 @@ TEST_CASE("track.fromLanes makes a track of each lane with the track's settings"
 	CHECK(f.object("audioEvents", third).at("lane") == 2);
 	CHECK(f.object("audioEvents", third).at("track") == track);
 	CHECK_THAT(f.fails("track.fromLanes", {{"tracks", {below}}}), ContainsSubstring("one lane"));
+}
+
+TEST_CASE("track.fromLanes ends the crossfades between lanes only, and refuses a frozen track", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Fixture f;
+	const int64_t clip = f.rampClip(dir.path());
+	const int64_t track = f.track("audio");
+	const auto takeAt = [&](int64_t position, int lane)
+	{
+		const int64_t take = f.take(track, clip, 0, 1000, lane);
+		f.call("event.move", {{"events", {take}}, {"delta", position}});
+		return take;
+	};
+	const int64_t first = takeAt(0, 0);
+	const int64_t second = takeAt(800, 1);
+	const int64_t third = takeAt(1600, 1);
+	f.call("event.crossfade", {{"events", {first, second, third}}});
+	REQUIRE(f.object("audioEvents", second).at("crossfade").at("from") == first);
+	REQUIRE(f.object("audioEvents", third).at("crossfade").at("from") == second);
+	f.call("track.fromLanes", {{"tracks", {track}}});
+	CHECK(f.object("audioEvents", second).at("crossfade").is_null());
+	CHECK(f.object("audioEvents", third).at("crossfade").at("from") == second);
+	f.call("history.undo");
+	CHECK(f.object("audioEvents", second).at("crossfade").at("from") == first);
+
+	f.call("project.save", {{"path", (dir.path() / "lanes.dawproject").u8string()}}); // freeze files go next to it
+	const Json job = f.call("track.freeze", {{"tracks", {track}}, {"tail", 0}}).at("job").at("id");
+	REQUIRE(gnubase::test::waitForJob(f.client, job.get<uint64_t>()).at("state") == "done");
+	const size_t steps = f.call("history.get").at("steps").size();
+	CHECK_THAT(f.fails("track.fromLanes", {{"tracks", {track}}}), ContainsSubstring("frozen"));
+	CHECK(f.call("history.get").at("steps").size() == steps);
+	CHECK(f.call("project.get").at("tracks").size() == 1);
+	CHECK(f.object("audioEvents", second).at("lane") == 1);
 }
 
 TEST_CASE("track.fromLanes gives pattern events their patterns on the new tracks", "[unit]")

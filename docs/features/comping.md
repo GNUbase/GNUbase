@@ -31,14 +31,15 @@ own, and works the same on takes and overlapping events put on lanes by hand (`e
 - **Cleaning up** (p. 227, #2894). `track.cleanUpLanes` removes what other takes hide on the lanes of `tracks` and
   closes their empty lanes, one undo step "Clean Up Lanes" (`src/engine/document/lanes.cpp`). On an audio track that is
   what the playlist doesn't play: events hidden whole go, others are cut to what plays of them, crossfade tails
-  included, and an audio part goes when all of its events are hidden. A muted event, which plays nothing, is hidden where
-  those in front of it cover it, or with `editing.treatMutedAudioLikeDeleted` on, where any event that plays does. The
-  track plays the same, bit for bit: the cuts are tried on a copy of the project whose playlist is compared with the
-  one before, and one that would change it stays out, such as one that cuts into a fade or, with auto fades on, makes a
-  new event end that would get one. Events that play through the time stretcher are only removed, not cut, as the
-  stretcher starts anew at a cut. On instrument and MIDI tracks unmuted parts play together, so only muted parts go,
-  where unmuted ones on other lanes cover them. Locked events and parts stay. Then the lanes with something on them
-  close up, in their order; locked events move up with their lane.
+  included, and an audio part goes when all of its events are hidden. The events in a part count within its edges only:
+  what lies past them hides nothing, and a part with nothing within them stays. A muted event, which plays nothing, is
+  hidden where those in front of it cover it, or with `editing.treatMutedAudioLikeDeleted` on, where any event that
+  plays does. The track plays the same, bit for bit: the cuts are tried on a copy of the project whose playlist is
+  compared with the one before, and one that would change it stays out, such as one that cuts into a fade or, with auto
+  fades on, makes a new event end that would get one. Events that play through the time stretcher are only removed, not
+  cut, as the stretcher starts anew at a cut. On instrument and MIDI tracks unmuted parts play together, so only muted
+  parts go, where unmuted ones on other lanes cover them. Locked events and parts stay. Then the lanes with something on
+  them close up, in their order; locked events move up with their lane.
 - **Tracks from lanes** (p. 227, #2894). `track.fromLanes` makes a track of each lane with something on it: a copy of
   the track (`track.duplicate`: channel, inserts, settings, automation and versions) right below it, in the lanes'
   order, named "Bass Lane 1" for the track Bass. The lane's events and parts move onto it with their ids, pattern
@@ -72,9 +73,10 @@ overlap, its zero crossings are the ones snapped to, and it stays in front in co
 front, named in both orders; each order undoes its bringing to the front, so that both meet the pieces at one place.
 
 `tests/comping_tests.cpp` also cleans up lanes: comped takes, a take that shows on both sides of a shorter one, a locked
-one, audio parts and muted MIDI takes, with undo; and random takes with fades, auto fades and crossfades, muted ones
-and a clip at another sample rate, whose render before and after must be the same bits. It makes tracks of lanes with
-audio parts and pattern events. `tests/tracklist_tests.cpp` runs both from the track list's context menu.
+one, audio parts, also with events past their edges, and muted MIDI takes, with undo; and random takes with fades, auto
+fades and crossfades, muted ones and a clip at another sample rate, whose render before and after must be the same bits.
+It makes tracks of lanes with audio parts, crossfades and pattern events, and refuses a frozen track.
+`tests/tracklist_tests.cpp` runs both from the track list's context menu.
 
 ## Event display and track list
 
@@ -111,8 +113,10 @@ overlap finds the one in front in both. `tests/fileimport_tests.cpp` drops a fil
 
 ## Not yet
 
-The reference's Show Lanes button among the track controls, and the lanes' own headers with their solo buttons
-(p. 227); reordering and sizing lanes; clicking a take twice to toggle; the comp tool on the main track (moving,
-resizing all takes with the same edges, adjusting and gluing splits, auditioning with Ctrl, p. 228) and merging
-adjacent takes of matching material in a comp; To Front and Set to Region in the event context menu and the stacked
-event's handle (p. 226), which needs regions in the pool; the comp tool in the audio part editor.
+The reference's Show Lanes button among the track controls, and the lanes' own headers with their solo buttons (p. 227);
+reordering and sizing lanes; clicking a take twice to toggle; the comp tool on the main track (moving, resizing all
+takes with the same edges, adjusting and gluing splits, auditioning with Ctrl, p. 228) and merging adjacent takes of
+matching material in a comp; To Front and Set to Region in the event context menu and the stacked event's handle (p.
+226), which needs regions in the pool; Bounce Selection (p. 227, #2871), and Delete Overlaps as there, which puts all
+takes on one lane and removes those in the background (`event.deleteOverlaps` trims the events that overlap on one
+lane); the comp tool in the audio part editor.
