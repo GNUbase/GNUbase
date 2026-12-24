@@ -82,6 +82,7 @@ namespace
 		{
 			engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
 			setStatesDeadline(test::g_waitTimeout);
+			engine.pluginHosts().setLaunchTimeout(test::g_waitTimeout);
 			for (const std::string name : {"patch", "patchsynth"})
 			{
 				plugin::Descriptor descriptor;
