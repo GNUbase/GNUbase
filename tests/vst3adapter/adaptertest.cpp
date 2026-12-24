@@ -673,9 +673,9 @@ namespace
 	// ---- The controller: parameters, units, programs, key switches, MIDI mapping, edits ----
 
 	class Controller final
-		: public vst::U::Implements<
-			  vst::U::Directly<sv::IEditController, sv::IUnitInfo, sv::IMidiMapping, sv::IMidiMapping2,
-				  sv::IConnectionPoint, sv::IKeyswitchController, sv::ChannelContext::IInfoListener>,
+		: public vst::U::Implements<vst::U::Directly<sv::IEditController, sv::IUnitInfo, sv::IMidiMapping,
+										sv::IMidiMapping2, sv::IConnectionPoint, sv::IKeyswitchController,
+										sv::INoteExpressionController, sv::ChannelContext::IInfoListener>,
 			  vst::U::Indirectly<vst::IPluginBase>>
 	{
 	public:
@@ -800,7 +800,8 @@ namespace
 				const auto supported = [&](const vst::FUID& id)
 				{ return support->isPlugInterfaceSupported(id) == kResultTrue; };
 				m_values[HostSupported] = supported(sv::IMidiMapping::iid) && supported(sv::IMidiMapping2::iid) &&
-						supported(vst::IPlugView::iid) && supported(vst::IPlugViewContentScaleSupport::iid)
+						supported(sv::INoteExpressionController::iid) && supported(vst::IPlugView::iid) &&
+						supported(vst::IPlugViewContentScaleSupport::iid)
 					? 1.0
 					: 0.0;
 				m_values[HostUnsupported] =
@@ -1275,6 +1276,64 @@ namespace
 			info.keyswitchMax = info.keyswitchMin;
 			info.keyRemapped = -1;
 			return kResultOk;
+		}
+
+		// INoteExpressionController, on the event input's first channel: the predefined Tuning over 24 semitones each
+		// way, a text type, and two types of its own, Growl with a range and steps, and one that leaves its range out.
+		vst::int32 PLUGIN_API getNoteExpressionCount(vst::int32 bus, vst::int16 channel) override
+		{
+			return bus == 0 && channel == 0 ? 4 : 0;
+		}
+
+		tresult PLUGIN_API getNoteExpressionInfo(
+			vst::int32 bus, vst::int16 channel, vst::int32 index, sv::NoteExpressionTypeInfo& info) override
+		{
+			using Info = sv::NoteExpressionTypeInfo;
+			if (index < 0 || index >= getNoteExpressionCount(bus, channel))
+				return kResultFalse;
+			info = {};
+			info.unitId = -1;
+			switch (index)
+			{
+			case 0:
+				info.typeId = sv::kTuningTypeID;
+				copy(info.title, "Tuning");
+				copy(info.shortTitle, "Tun");
+				copy(info.units, "st");
+				info.valueDesc = {0.5, 0.4, 0.6, 0};
+				info.flags = Info::kIsBipolar;
+				break;
+			case 1:
+				info.typeId = sv::kTextTypeID;
+				copy(info.title, "Lyrics");
+				info.valueDesc = {0.0, 0.0, 1.0, 0};
+				break;
+			case 2:
+				info.typeId = sv::kCustomStart;
+				copy(info.title, "Growl");
+				copy(info.units, "%");
+				info.valueDesc = {0.5, 0.25, 0.75, 4};
+				info.flags = Info::kIsOneShot | Info::kIsAbsolute;
+				break;
+			default:
+				info.typeId = sv::kCustomStart + 1;
+				copy(info.title, "Rangeless");
+				info.valueDesc = {3.0, 0.0, 0.0, 0};
+				break;
+			}
+			return kResultOk;
+		}
+
+		tresult PLUGIN_API getNoteExpressionStringByValue(vst::int32 /*bus*/, vst::int16 /*channel*/,
+			sv::NoteExpressionTypeID /*id*/, sv::NoteExpressionValue /*value*/, sv::String128 /*text*/) override
+		{
+			return vst::kNotImplemented;
+		}
+
+		tresult PLUGIN_API getNoteExpressionValueByString(vst::int32 /*bus*/, vst::int16 /*channel*/,
+			sv::NoteExpressionTypeID /*id*/, const sv::TChar* /*text*/, sv::NoteExpressionValue& /*value*/) override
+		{
+			return vst::kNotImplemented;
 		}
 
 		// IConnectionPoint

@@ -31,6 +31,7 @@
 #include <filesystem>
 #include <fstream>
 #include <iterator>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -613,6 +614,8 @@ namespace
 		{
 			std::mutex mutex;
 			std::vector<Recorded> events;       // of the last block or flush
+			std::vector<AnyEvent> outputs;      // the next blocks' output events, in place of one of every kind
+			std::vector<bool> taken;            // whether the host took each of them in the last block
 			clap_event_transport_t transport{}; // the last block's
 			bool hadTransport = false;
 			int64_t steadyTime = 0;
@@ -1006,7 +1009,11 @@ namespace
 					process->audio_inputs[0].data32[c] + process->frames_count, process->audio_outputs[0].data32[c]);
 			}
 			process->audio_outputs[0].constant_mask = 1;
-			output(process->out_events);
+			if (g_record.outputs.empty())
+				output(process->out_events);
+			g_record.taken.clear();
+			for (const AnyEvent& event : g_record.outputs)
+				g_record.taken.push_back(push(process->out_events, event.header));
 			if (g_record.requestFromAudio)
 				askHost();
 			return CLAP_PROCESS_TAIL;
@@ -3677,6 +3684,163 @@ TEST_CASE("notes, expressions, parameters, modulation, MIDI, sysex and transport
 		CHECK(std::vector<uint8_t>(out.bytes(out[8]), out.bytes(out[8]) + out[8].data[1]) ==
 			std::vector<uint8_t>{0xF0, 0x01, 0xF7});
 	}
+	stop(*plugin);
+}
+
+TEST_CASE("a CLAP plugin gets every common expression in CLAP's range, for the notes it is for", "[integration]")
+{
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	const std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin->init());
+	start(*plugin);
+	Runner runner(*plugin);
+	const auto expression = [](uint32_t offset, plugin::NoteExpression kind, double value)
+	{
+		plugin::Event event = noteEvent(plugin::EventType::NoteExpression, offset, 60, value);
+		event.expression = plugin::expressionId(kind);
+		return event;
+	};
+	struct Sent
+	{
+		plugin::NoteExpression kind;
+		clap_note_expression id;
+		double value;
+		double received;
+	};
+	using Kind = plugin::NoteExpression;
+	const std::vector<Sent> sent{{Kind::Volume, CLAP_NOTE_EXPRESSION_VOLUME, 2.0, 2.0},
+		{Kind::Volume, CLAP_NOTE_EXPRESSION_VOLUME, 5.0, 4.0}, {Kind::Pan, CLAP_NOTE_EXPRESSION_PAN, 0.25, 0.25},
+		{Kind::Pan, CLAP_NOTE_EXPRESSION_PAN, -1.0, 0.0}, {Kind::Tuning, CLAP_NOTE_EXPRESSION_TUNING, -7.5, -7.5},
+		{Kind::Tuning, CLAP_NOTE_EXPRESSION_TUNING, 130.0, 120.0},
+		{Kind::Vibrato, CLAP_NOTE_EXPRESSION_VIBRATO, 0.5, 0.5},
+		{Kind::Expression, CLAP_NOTE_EXPRESSION_EXPRESSION, 0.6, 0.6},
+		{Kind::Brightness, CLAP_NOTE_EXPRESSION_BRIGHTNESS, 0.7, 0.7},
+		{Kind::Pressure, CLAP_NOTE_EXPRESSION_PRESSURE, 1.5, 1.0}};
+
+	SECTION("values and order")
+	{
+		// All on the note's own frame: they stay behind the note-on, and ahead of the note-off on theirs.
+		std::vector<plugin::Event> events{noteEvent(plugin::EventType::NoteOn, 3, 60, 1.0)};
+		for (const Sent& each : sent)
+			events.push_back(expression(3, each.kind, each.value));
+		events.push_back(expression(3, Kind::Tuning, std::numeric_limits<double>::quiet_NaN())); // dropped
+		plugin::Event own = expression(3, Kind::Volume, 0.5);
+		own.expression = plugin::g_firstPluginExpression; // CLAP has no plugin's own expressions
+		events.push_back(own);
+		events.push_back(noteEvent(plugin::EventType::NoteOff, 9, 60, 0.0));
+		events.push_back(expression(9, Kind::Pressure, 0.5)); // the note's release
+		runner.prepare(std::vector<float>(32, 0.0f), events);
+		runner.process();
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		const std::vector<recorder::Recorded>& in = recorder::g_record.events;
+		REQUIRE(in.size() == sent.size() + 3);
+		CHECK(in[0].event.header.type == CLAP_EVENT_NOTE_ON);
+		for (size_t i = 0; i < sent.size(); ++i)
+		{
+			INFO("expression " << i);
+			const clap_event_note_expression_t& received = in[i + 1].event.expression;
+			CHECK(received.header.type == CLAP_EVENT_NOTE_EXPRESSION);
+			CHECK(received.header.size == sizeof(clap_event_note_expression_t));
+			CHECK(received.header.time == 3);
+			CHECK(received.expression_id == sent[i].id);
+			CHECK(received.value == sent[i].received);
+		}
+		CHECK(in[in.size() - 2].event.header.type == CLAP_EVENT_NOTE_OFF);
+		CHECK(in.back().event.header.type == CLAP_EVENT_NOTE_EXPRESSION);
+		CHECK(in.back().event.header.time == 9);
+	}
+	SECTION("the note match, wildcards as wildcards")
+	{
+		std::vector<plugin::Event> events{expression(1, Kind::Pan, 0.5)}; // by port, channel and key
+		plugin::Event byId = expression(2, Kind::Pan, 0.5);
+		byId.noteId = 9;
+		byId.port = byId.channel = byId.key = -1;
+		events.push_back(byId);
+		plugin::Event everyNote = byId;
+		everyNote.offset = 3;
+		everyNote.noteId = -1;
+		events.push_back(everyNote);
+		runner.prepare(std::vector<float>(32, 0.0f), events);
+		runner.process();
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		const std::vector<recorder::Recorded>& in = recorder::g_record.events;
+		REQUIRE(in.size() == 3);
+		const auto match = [&in](size_t index)
+		{
+			const clap_event_note_expression_t& event = in[index].event.expression;
+			return std::array<int, 4>{event.note_id, event.port_index, event.channel, event.key};
+		};
+		CHECK(match(0) == std::array<int, 4>{-1, 0, 0, 60});
+		CHECK(match(1) == std::array<int, 4>{9, -1, -1, -1});
+		CHECK(match(2) == std::array<int, 4>{-1, -1, -1, -1});
+	}
+	stop(*plugin);
+}
+
+TEST_CASE("a CLAP plugin's own expressions and MIDI 2.0 per-note packets come back as expressions", "[integration]")
+{
+	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeClapFactory(recorder::g_entry, "recorder.clap");
+	RecordingHost host;
+	const std::unique_ptr<plugin::Plugin> plugin = factory->create("clap:org.gnubase.test.recorder", host);
+	REQUIRE(plugin->init());
+	start(*plugin);
+	const auto expression = [](clap_note_expression id, double value)
+	{
+		recorder::AnyEvent event{};
+		event.expression = {{sizeof(clap_event_note_expression_t), 2, CLAP_CORE_EVENT_SPACE_ID,
+								CLAP_EVENT_NOTE_EXPRESSION, CLAP_EVENT_IS_LIVE},
+			id, 5, 0, 1, 60, value};
+		return event;
+	};
+	const auto packet = [](uint32_t word0, uint32_t word1)
+	{
+		recorder::AnyEvent event{};
+		event.midi2 = {
+			{sizeof(clap_event_midi2_t), 4, CLAP_CORE_EVENT_SPACE_ID, CLAP_EVENT_MIDI2, 0}, 0, {word0, word1, 0, 0}};
+		return event;
+	};
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		recorder::g_record.outputs = {expression(CLAP_NOTE_EXPRESSION_TUNING, 2.5),
+			expression(CLAP_NOTE_EXPRESSION_VOLUME, 9.0),
+			expression(CLAP_NOTE_EXPRESSION_PAN, std::numeric_limits<double>::quiet_NaN()), expression(7, 0.5),
+			packet(0x40623C00, 0xC0000000), packet(0x40023C07, 0xFFFFFFFF), packet(0x40123C07, 1),
+			packet(0x40A23C00, 1)};
+	}
+	Runner runner(*plugin);
+	runner.prepare(std::vector<float>(32, 0.0f));
+	runner.process();
+	{
+		const std::scoped_lock lock(recorder::g_record.mutex);
+		CHECK(recorder::g_record.taken == std::vector<bool>{true, true, false, false, true, true, true, true});
+		recorder::g_record.outputs.clear();
+	}
+	const plugin::EventList& out = runner.out;
+	REQUIRE(out.size() == 6);
+	const auto check = [&out](size_t index, plugin::NoteExpression kind, double value)
+	{
+		INFO("event " << index);
+		CHECK(out[index].type == plugin::EventType::NoteExpression);
+		CHECK(out[index].expression == plugin::expressionId(kind));
+		CHECK(out[index].value == value);
+	};
+	check(0, plugin::NoteExpression::Tuning, 2.5);
+	CHECK(out[0].offset == 2);
+	CHECK(out[0].flags == plugin::Event::Live);
+	CHECK(out[0].noteId == 5);
+	CHECK(out[0].channel == 1);
+	CHECK(out[0].key == 60);
+	check(1, plugin::NoteExpression::Volume, 4.0);
+	check(2, plugin::NoteExpression::Tuning, 24.0);
+	CHECK(out[2].offset == 4);
+	CHECK(out[2].noteId == -1);
+	CHECK(out[2].channel == 2);
+	CHECK(out[2].key == 60);
+	check(3, plugin::NoteExpression::Volume, 1.0);
+	// An assignable per-note controller has no expression, and poly pressure is a message the engine knows.
+	CHECK(out[4].type == plugin::EventType::Midi2);
+	CHECK(out[5].type == plugin::EventType::Midi2);
 	stop(*plugin);
 }
 

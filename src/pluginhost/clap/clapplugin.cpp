@@ -1014,13 +1014,16 @@ namespace gnubase::pluginhost::clap
 			break;
 		}
 		case plugin::EventType::NoteExpression:
-			if (event.expression >= g_expressionCount)
+		{
+			plugin::Event limited = event;
+			if (event.expression >= g_expressionCount || !limitExpression(limited))
 				return; // GNUbase's MIDI expressions and plugins' own: CLAP has none of them
 			to.expression = {
 				header(sizeof(clap_event_note_expression_t), event.offset, CLAP_EVENT_NOTE_EXPRESSION, flags),
 				static_cast<clap_note_expression>(event.expression), event.noteId, event.port, event.channel, event.key,
-				event.value};
+				limited.value};
 			break;
+		}
 		case plugin::EventType::ParamValue:
 			to.value = {header(sizeof(clap_event_param_value_t), event.offset, CLAP_EVENT_PARAM_VALUE, flags),
 				event.param, cookieOf(event.param), event.noteId, event.port, event.channel, event.key, event.value};
@@ -1135,6 +1138,8 @@ namespace gnubase::pluginhost::clap
 			to.channel = expression.channel;
 			to.key = expression.key;
 			to.value = expression.value;
+			if (!limitExpression(to))
+				return false;
 			break;
 		}
 		case CLAP_EVENT_PARAM_VALUE:
@@ -1183,6 +1188,9 @@ namespace gnubase::pluginhost::clap
 			to.type = plugin::EventType::Midi2;
 			to.port = static_cast<int16_t>(midi.port_index);
 			std::copy(std::begin(midi.data), std::end(midi.data), std::begin(to.data));
+			// The engine takes per-note expressions as events of their own, not as packets.
+			if (plugin::Event expression; expressionFromPacket(to, expression))
+				to = expression;
 			break;
 		}
 		case CLAP_EVENT_MIDI_SYSEX:

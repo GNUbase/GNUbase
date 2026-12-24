@@ -285,10 +285,10 @@ On the engine's side (`src/plugin/remote`, `src/engine/plugins`):
 
 - **`plugin::remote::RemotePlugin`**, the proxy, implements `plugin::Plugin` with the extensions `AudioPorts`,
   `ConfigurableAudioPorts`, `AudioPortsActivation`, `NotePorts`, `NoteNames`, `Params`, `State`, `Presets`, `Latency`,
-  `Tail`, `Render`, `KeySwitches`, `Voices`, `ContextMenu`, `RemoteControls`, `Gui` and `TrackInfoListener` by
+  `Tail`, `Render`, `KeySwitches`, `Voices`, `ContextMenu`, `RemoteControls`, `Gui`, `NoteExpressions` and `TrackInfoListener` by
   forwarding to its instance; it caches ports, note ports, parameter infos, latency, tail, the render requirement, the
   voice info and the remote control pages, and mirrors every parameter value from the events it sends and gets back.
-  Note names and key switches are asked each time, so they follow the loaded preset. A port switch while processing
+  Note names, key switches and note expressions are asked each time, so they follow the loaded preset. A port switch while processing
   goes with the next block on the audio connection. The proxy reads the ports again as soon as a layout request is
   applied, and keeps the last layout requested per port and the ports switched, to configure a new instance the same
   way after a move or a reload before it activates. The engine's track info goes with the plugin's creation, so the

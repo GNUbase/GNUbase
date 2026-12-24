@@ -43,7 +43,8 @@ namespace gnubase::tests::vst3adapter
 		BankMsb = 15,     // controlled by controller 0, bank select, through the MIDI mapping
 		BankLsb = 16,     // controlled by controller 32, bank select's LSB, through the MIDI mapping
 		HostSupported = 17,     // read only: 1 if the host context's IPlugInterfaceSupport says IMidiMapping,
-								// IMidiMapping2, IPlugView and IPlugViewContentScaleSupport are supported, otherwise 0
+								// IMidiMapping2, INoteExpressionController, IPlugView and
+								// IPlugViewContentScaleSupport are supported, otherwise 0
 		HostUnsupported = 18,   // read only: 1 if it says IMidiLearn is not supported, otherwise 0
 		Menu = 19,              // hidden: setting it to 1 makes the controller ask its component handler for
 								// IComponentHandler3, take the host's menu for Gain with createContextMenu, run the

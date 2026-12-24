@@ -4,8 +4,11 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <cmath>
 #include <cstdint>
 #include <initializer_list>
+#include <limits>
+#include <utility>
 #include <vector>
 
 namespace plugin = gnubase::plugin;
@@ -265,6 +268,83 @@ TEST_CASE("the range of MIDI 2.0's per-note pitch bend is set once for each chan
 	midi2.converter.reset();
 	CHECK(ranges(0, 60) == Packets{{0x40200007, 0x60000000}});
 	CHECK(ranges(15, 60) == Packets{{0x402F0007, 0x60000000}});
+}
+
+TEST_CASE("an expression's value is kept in its range, and one that is no number is refused", "[unit]")
+{
+	const auto limited = [](uint32_t id, double value)
+	{
+		plugin::Event event = expression(NoteExpression::Volume, 1, value);
+		event.expression = id;
+		CHECK(pluginhost::limitExpression(event));
+		return event.value;
+	};
+	for (uint32_t id = 0; id <= plugin::expressionId(NoteExpression::Pressure); ++id)
+	{
+		INFO("expression " << id);
+		const bool volume = id == plugin::expressionId(NoteExpression::Volume);
+		const bool tuning = id == plugin::expressionId(NoteExpression::Tuning);
+		const double low = tuning ? -120.0 : 0.0;
+		const double high = tuning ? 120.0 : (volume ? 4.0 : 1.0);
+		CHECK(limited(id, -1000.0) == low);
+		CHECK(limited(id, low) == low);
+		CHECK(limited(id, 0.75) == 0.75);
+		CHECK(limited(id, high) == high);
+		CHECK(limited(id, 1000.0) == high);
+		for (const double value : {std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()})
+		{
+			plugin::Event event = expression(NoteExpression::Volume, 1, value);
+			event.expression = id;
+			CHECK(!pluginhost::limitExpression(event));
+		}
+	}
+	CHECK(limited(plugin::g_firstPluginExpression + 5, 20.0) == 20.0); // only the plugin knows its range
+
+	Converted midi2(Dialect::Midi2);
+	midi2.run({note(EventType::NoteOn, 1, 0, 60, 1.0)});
+	CHECK(midi2.packets({expression(NoteExpression::Tuning, 1, std::numeric_limits<double>::quiet_NaN())}).empty());
+}
+
+TEST_CASE("MIDI 2.0's per-note pitch bend and controllers are read as the expressions they are sent for", "[unit]")
+{
+	Converted midi2(Dialect::Midi2);
+	midi2.run({note(EventType::NoteOn, 1, 3, 60, 1.0)});
+	const std::vector<std::pair<NoteExpression, double>> sent{{NoteExpression::Volume, 0.25},
+		{NoteExpression::Pan, 0.75}, {NoteExpression::Tuning, -12.0}, {NoteExpression::Tuning, 0.0},
+		{NoteExpression::Vibrato, 0.1}, {NoteExpression::Expression, 0.0}, {NoteExpression::Brightness, 1.0}};
+	for (const auto& [kind, value] : sent)
+	{
+		INFO("expression " << plugin::expressionId(kind) << " at " << value);
+		midi2.run({expression(kind, 1, value)});
+		REQUIRE(midi2.out.size() == 1);
+		plugin::Event read;
+		REQUIRE(pluginhost::expressionFromPacket(midi2.out[0], read));
+		CHECK(read.type == EventType::NoteExpression);
+		CHECK(read.expression == plugin::expressionId(kind));
+		CHECK(std::abs(read.value - value) < 1e-7);
+		CHECK(read.offset == 7);
+		CHECK(read.port == 1);
+		CHECK(read.noteId == -1);
+		CHECK(read.channel == 3);
+		CHECK(read.key == 60);
+	}
+	// Another registered controller, an assignable one, poly pressure, a channel's controller and a MIDI 1.0 packet.
+	plugin::Event read;
+	for (const uint32_t word : {0x40003C03U, 0x40103C07U, 0x40A03C00U, 0x40B00700U, 0x20003C07U})
+		CHECK(!pluginhost::expressionFromPacket(packet(word, 1), read));
+	CHECK(!pluginhost::expressionFromPacket(midi(0xB0, 7, 1), read));
+}
+
+TEST_CASE("MIDI 2.0's per-note packets reach the note's channel in MPE and nothing in MIDI 1.0", "[unit]")
+{
+	const plugin::Event bend = packet(0x40603C00, 0xFFFFFFFF);
+	const plugin::Event brightness = packet(0x40003C4A, 0xFFFFFFFF);
+	Converted mpe(Dialect::MidiMpe);
+	mpe.run({note(EventType::NoteOn, 1, 0, 60, 1.0), note(EventType::NoteOn, 2, 0, 64, 1.0)});
+	CHECK(mpe.bytes({bend, brightness, packet(0x40603E00, 0)}) == Bytes{0xE17F7F, 0xB14A7F});
+	Converted midi1(Dialect::Midi);
+	midi1.run({note(EventType::NoteOn, 1, 0, 60, 1.0)});
+	CHECK(midi1.bytes({bend, brightness}).empty());
 }
 
 TEST_CASE("events that aren't for a note port are not converted", "[unit]")

@@ -263,7 +263,7 @@ namespace gnubase::plugin::remote
 				 Params::extensionId(), State::extensionId(), Presets::extensionId(), Latency::extensionId(),
 				 Tail::extensionId(), Render::extensionId(), KeySwitches::extensionId(), Voices::extensionId(),
 				 ContextMenu::extensionId(), RemoteControls::extensionId(), Gui::extensionId(),
-				 TrackInfoListener::extensionId(), LowLatency::extensionId()})
+				 TrackInfoListener::extensionId(), LowLatency::extensionId(), NoteExpressions::extensionId()})
 		{
 			if (plugin.extension(id) != nullptr)
 				info.extensions.emplace_back(id);

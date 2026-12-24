@@ -710,7 +710,7 @@ namespace gnubase::plugin::remote
 			return nullptr;
 		return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
 			Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, RemoteControls, Gui, TrackInfoListener,
-			LowLatency>(this, id);
+			LowLatency, NoteExpressions>(this, id);
 	}
 
 	void RemotePlugin::fail(Failure failure, bool caused) noexcept
@@ -1865,6 +1865,37 @@ namespace gnubase::plugin::remote
 			KeySwitch each;
 			each.name = reader.string();
 			each.key = static_cast<int16_t>(reader.u16());
+			list.push_back(std::move(each));
+		}
+		if (!reader.ok())
+			list.clear();
+		return list;
+	}
+
+	std::vector<NoteExpressionInfo> RemotePlugin::noteExpressions(uint32_t port, uint32_t channel)
+	{
+		Writer writer;
+		writer.u32(port);
+		writer.u32(channel);
+		const HostConnection::Reply reply =
+			call(*binding(), Message::NoteExpressions, writer.data(), m_deadlines.query);
+		std::vector<NoteExpressionInfo> list;
+		if (!reply.ok)
+			return list;
+		Reader reader(reply.body);
+		const uint32_t count = reader.count((6 * sizeof(uint32_t)) + (3 * sizeof(double)));
+		for (uint32_t i = 0; i < count && reader.ok(); ++i)
+		{
+			NoteExpressionInfo each;
+			each.id = reader.u32();
+			each.name = reader.string();
+			each.shortName = reader.string();
+			each.unit = reader.string();
+			each.minValue = reader.f64();
+			each.maxValue = reader.f64();
+			each.defaultValue = reader.f64();
+			each.stepCount = reader.u32();
+			each.flags = reader.u32();
 			list.push_back(std::move(each));
 		}
 		if (!reader.ok())
