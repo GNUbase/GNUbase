@@ -312,6 +312,7 @@ add_library(gnubase-engine STATIC
 	document/fadeedits.cpp
 	document/history.cpp document/history.h
 	document/hitpoints.cpp document/hitpoints.h
+	document/lanes.cpp document/lanes.h
 	document/latencycommands.cpp document/latencycommands.h
 	document/layered.cpp document/layered.h
 	document/linkgroups.cpp document/linkgroups.h

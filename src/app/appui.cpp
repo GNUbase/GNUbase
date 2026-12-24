@@ -465,7 +465,7 @@ namespace gnubase::app
 		}
 
 		// The track list's commands (ui::TrackList::actions, docs/features/track-list.md) and their keys.
-		constexpr std::array<ProjectCommand, 40> g_trackCommands{{
+		constexpr std::array<ProjectCommand, 42> g_trackCommands{{
 			{"track.selectPrevious",
 				"Selects the track above the topmost selected track, and its first event while an event is selected "
 				"(unless ui.upDownSelectsTracksOnly).",
@@ -569,6 +569,10 @@ namespace gnubase::app
 			// Lanes (docs/features/comping.md).
 			{"track.toggleLanesSelected",
 				"Shows the lanes of the selected tracks, or hides them if every one shows them.", nullptr},
+			{"track.cleanUpLanesSelected",
+				"Removes what other takes hide on the lanes of the selected tracks and closes their empty lanes.",
+				nullptr},
+			{"track.createFromLanesSelected", "Makes a new track of each lane of the selected tracks.", nullptr},
 		}};
 
 		// The track version commands (docs/features/track-versions.md), their own key command category as in the

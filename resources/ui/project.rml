@@ -693,6 +693,8 @@
 		<!-- Automation tracks (reference manual p. 880) -->
 		<menuitem command="track.toggleAutomationSelected" data-i18n="menu.trackList.toggleAutomation">Show/Hide Automation</menuitem>
 		<menuitem command="track.toggleLanesSelected" data-i18n="menu.trackList.toggleLanes">Show Lanes</menuitem>
+		<menuitem command="track.cleanUpLanesSelected" data-i18n="menu.trackList.cleanUpLanes">Clean Up Lanes</menuitem>
+		<menuitem command="track.createFromLanesSelected" data-i18n="menu.trackList.createTracksFromLanes">Create Tracks from Lanes</menuitem>
 		<menuitem command="track.showUsedAutomation" data-i18n="menu.trackList.showUsedAutomation">Show All Used Automation</menuitem>
 		<menuitem command="track.hideAllAutomation" data-i18n="menu.trackList.hideAllAutomation">Hide All Automation</menuitem>
 		<!-- Copying automation to other tracks (reference manual pp. 878-879) -->
