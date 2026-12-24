@@ -19,6 +19,11 @@
 #include <utility>
 #include <vector>
 
+namespace gnubase::engine
+{
+	struct ExternalEffectSetup;
+}
+
 namespace gnubase::engine::plugins
 {
 	class HostManager;
@@ -38,6 +43,9 @@ namespace gnubase::engine::plugins
 			uint32_t channels = 2;
 			// An instrument track's instrument (#73) instead of an insert effect; a change makes a new instance.
 			bool instrument = false;
+			// For a slot with an external effect (#1867) that is set up: how it meets the device; a change makes a new
+			// instance. Without it such a slot is unavailable.
+			std::shared_ptr<const ExternalEffectSetup> external = nullptr;
 		};
 
 		// [plugin job thread] Makes the plugin with this id for that many audio channels, or returns none if there is
@@ -79,6 +87,8 @@ namespace gnubase::engine::plugins
 		// [command thread] The parameters the slot's plugin reported when it was made or it asked for a rescan, and
 		// their values then; empty for no slot or while its plugin isn't made.
 		std::vector<PluginParameter> pluginParameters(uint64_t slot) const;
+		// [command thread] The slot plugin's audio output ports, or none for no slot or while its plugin isn't made.
+		std::vector<plugin::AudioPortInfo> outputPorts(uint64_t slot) const;
 		// [command thread] The slot plugin's remote control pages, or none for no slot or plugin, or a plugin without
 		// the RemoteControls extension.
 		std::vector<plugin::RemoteControlsPage> remoteControls(uint64_t slot) const;
@@ -241,6 +251,8 @@ namespace gnubase::engine::plugins
 
 		void start(const std::shared_ptr<Instance>& instance, const Wanted& wanted);
 		void post(std::function<void()> job);
+		// [any thread, not real-time] Queues PluginSlot::flushParameters for the instance's plugin.
+		static void postFlush(Shared& shared, const std::shared_ptr<Instance>& instance);
 		// [retirer thread] Queues the work of each retirement as a job once the audio thread can't process a graph
 		// older than its generation any more, or the slots close, and sleeps until the next wake in between.
 		static void retireWhenDue(Shared& shared);

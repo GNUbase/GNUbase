@@ -68,6 +68,10 @@ namespace gnubase::ui
 	// The mixer's send destination and input lists and the inspector's output and input lists leave such channels out.
 	bool routesTo(const engine::Json& project, uint64_t from, uint64_t to);
 
+	// Whether MIDI can play into a track: an instrument track or a rack return, but not a return that plays a further
+	// output of another instrument. The lists of MIDI outputs offer these.
+	bool takesNotes(const engine::Json& project, const engine::Json& track);
+
 	// Where the channel of a track of the type can play: output busses, group and effect channels whose audio doesn't
 	// come back to it (routesTo), or for MIDI tracks the instrument channels, as in the add track dialog; and where an
 	// audio track records from: the input busses, and the output busses and group and effect channels whose audio

@@ -1335,7 +1335,7 @@ namespace gnubase::engine
 				}
 			}
 
-			// An event's start and end in seconds, and its clip's sample rate.
+			// An event's start and end in seconds, where its clip's warp has it end, and its clip's sample rate.
 			struct Seconds
 			{
 				double start = 0.0;
@@ -1347,10 +1347,9 @@ namespace gnubase::engine
 			{
 				Seconds result;
 				result.rate = m_project.media.at(m_project.clips.at(event.clip).media).sampleRate;
-				result.start =
-					static_cast<double>(time::toSamples(event.position, m_project.tempo, m_project.sampleRate)) /
-					m_project.sampleRate;
-				result.end = result.start + (static_cast<double>(event.length) / result.rate);
+				const EventSpan span = eventSpan(m_project, event);
+				result.start = static_cast<double>(span.start) / m_project.sampleRate;
+				result.end = static_cast<double>(span.end) / m_project.sampleRate;
 				return result;
 			}
 
@@ -1393,7 +1392,8 @@ namespace gnubase::engine
 				element.append_attribute("name") = part.name.c_str();
 				if (!part.color.empty())
 					element.append_attribute("color") = part.color.c_str();
-				// Notes alone, or a lane each for the notes and every controller.
+				// Notes alone, or a lane each for the notes and every controller. What is hidden before the part's
+				// start isn't exported: only GNUbase's entry keeps it (#2958).
 				pugi::xml_node content = element;
 				if (!part.controllers.empty())
 				{
@@ -2220,14 +2220,23 @@ namespace gnubase::engine
 				return m_project.tempo.toTicks(timing.startSeconds + time - timing.playStart) - part.position.value;
 			}
 
+			// Whether a note or point starts before its clip's playStart: it doesn't play, and the part hides it
+			// (#2958). Up to a thousandth of a beat before is the file's rounding, and starts with the part.
+			static bool startsBefore(time::Ticks& position)
+			{
+				if (position < -time::g_ticksPerQuarter / 1000)
+					return true;
+				position = std::max<time::Ticks>(position, 0);
+				return false;
+			}
+
 			void readNotes(const pugi::xml_node& notes, MidiPart& part, const ClipTiming& timing)
 			{
 				for (const pugi::xml_node element : notes.children("Note"))
 				{
 					Note note;
 					note.id = m_project.newId();
-					note.position =
-						std::max<time::Ticks>(0, partTicks(part, timing, element.attribute("time").as_double()));
+					note.position = partTicks(part, timing, element.attribute("time").as_double());
 					note.length = std::max<time::Ticks>(1, fromBeats(element.attribute("duration").as_double()));
 					note.pitch = static_cast<uint8_t>(std::clamp(element.attribute("key").as_int(60), 0, 127));
 					note.channel = static_cast<uint8_t>(std::clamp(element.attribute("channel").as_int(0), 0, 15));
@@ -2236,7 +2245,7 @@ namespace gnubase::engine
 					const double release = std::clamp(
 						element.attribute("rel").as_double(g_defaultReleaseVelocity / g_maxVelocity), 0.0, 1.0);
 					note.releaseVelocity = static_cast<uint16_t>(std::lround(release * g_maxVelocity));
-					part.notes[note.id] = note;
+					(startsBefore(note.position) ? part.hiddenNotes : part.notes)[note.id] = note;
 				}
 			}
 
@@ -2255,13 +2264,13 @@ namespace gnubase::engine
 					Controller controller;
 					controller.id = m_project.newId();
 					controller.type = type;
-					controller.position =
-						std::max<time::Ticks>(0, partTicks(part, timing, point.attribute("time").as_double()));
+					controller.position = partTicks(part, timing, point.attribute("time").as_double());
 					controller.number = static_cast<uint8_t>(usesNumber(type) ? number : 0);
 					controller.channel = static_cast<uint8_t>(channel);
 					const double value = std::clamp(point.attribute("value").as_double(0.0), 0.0, 1.0);
 					controller.value = static_cast<uint32_t>(std::llround(value * g_maxControllerValue));
-					part.controllers[controller.id] = controller;
+					(startsBefore(controller.position) ? part.hiddenControllers : part.controllers)[controller.id] =
+						controller;
 				}
 			}
 
@@ -2389,9 +2398,8 @@ namespace gnubase::engine
 
 			// A Warps element's points (time in its timeUnit from the content's start, contentTime in seconds of the
 			// audio) as the warp of a clip of the event's own: in beats musical mode, whose definition puts the beats
-			// where the points do, in seconds free warp markers. Points that GNUbase's warp can't play, such as
-			// markers beyond the real-time range, leave the event unwarped.
-			// ponytail: in seconds the clip's ends stay put, so a warp that stretches the whole clip doesn't fit.
+			// where the points do, in seconds a stretch and free warp markers (secondsFromWarps). Points that GNUbase's
+			// warp can't play, such as sections beyond the real-time range, leave the event unwarped.
 			void readWarps(const pugi::xml_node& warps, AudioEvent& event, const WarpsClip& where)
 			{
 				if (std::string(warps.attribute("contentTimeUnit").as_string("seconds")) != "seconds")
@@ -2438,31 +2446,15 @@ namespace gnubase::engine
 					!beatsFromWarps(
 						clip.warp, frameAt, points.front().target, dsp::warpTarget(points, 0.0), rate, media.length))
 					return;
-				if (!beats)
-				{
-					// The first point's audio stays where it is; the others' play as far after it as their time says.
-					const double shift = frameAt(points.front().target) - (points.front().target * rate);
-					for (const dsp::WarpPoint& point : withoutStraightPoints(points))
-					{
-						const WarpMarker marker{
-							std::llround(point.source * rate), std::llround((point.target * rate) + shift)};
-						if (marker.position > 0 && marker.position < media.length)
-							clip.warp.markers.push_back(marker);
-					}
-					try
-					{
-						checkMarkers(clip.warp, media.length, {});
-					}
-					catch (const CommandError&)
-					{
-						return;
-					}
-				}
+				if (!beats && !secondsFromWarps(clip.warp, points, rate, media.length))
+					return;
+				event.offset = offset;
+				event.length = length;
+				if (!warped(clip)) // the points play the audio as it is
+					return;
 				m_project.clips[clip.id] = clip;
 				m_warpedCopies[shared].push_back(clip.id);
 				event.clip = clip.id;
-				event.offset = offset;
-				event.length = length;
 			}
 
 			// readWarps gives each warped event a copy of its file's clip: events whose copies warp alike share one,
@@ -2502,6 +2494,66 @@ namespace gnubase::engine
 					for (const auto& entry : into)
 						m_project.clips.erase(entry.first);
 				}
+			}
+
+			// Points in seconds as a warp: on a straight line a stretch alone (#2975), else free warp markers, which
+			// keep the audio of the first point and the clip's ends where they are. Where the ends don't stay, as when
+			// the audio up to the clip's end is stretched, or the markers would leave the real-time range, the markers
+			// come with the stretch from the first point to the last. false if neither plays within the range.
+			static bool secondsFromWarps(
+				ClipWarp& warp, const std::vector<dsp::WarpPoint>& points, double rate, time::Samples length)
+			{
+				const auto frames = static_cast<double>(length);
+				// Only what lies within the audio.
+				const double from = std::max(points.front().source, 0.0);
+				const double to = std::min(points.back().source, frames / rate);
+				if (to <= from)
+					return false;
+				std::vector<dsp::WarpPoint> inside{{from, dsp::warpTarget(points, from)}};
+				for (const dsp::WarpPoint& point : points)
+					if (point.source > from && point.source < to)
+						inside.push_back(point);
+				inside.push_back({to, dsp::warpTarget(points, to)});
+				inside = withoutStraightPoints(inside);
+				const double start = inside.front().target;
+				// Rounded, so that events stretched alike get the same one from times that aren't quite.
+				const double overall = std::round((inside.back().target - start) / (to - from) * 1e9) / 1e9;
+				if (overall < dsp::g_minRealtimeRatio || overall > dsp::g_maxRealtimeRatio)
+					return false;
+				if (inside.size() == 2)
+				{
+					warp.stretch = overall;
+					return true;
+				}
+				for (const double stretch : {1.0, overall})
+				{
+					warp.stretch = stretch;
+					warp.markers.clear();
+					bool fits = true;
+					for (const dsp::WarpPoint& point : inside)
+					{
+						const double position = point.source * rate;
+						const double target = (from + ((point.target - start) / stretch)) * rate;
+						if (position < 0.5 || position > frames - 0.5) // the clip's ends stay put
+							fits = fits && std::abs(target - position) <= 1.0;
+						else if (target > 0.0 && target < frames)
+							warp.markers.push_back({std::llround(position), std::llround(target)});
+						else
+							fits = false;
+					}
+					if (!fits)
+						continue;
+					try
+					{
+						checkMarkers(warp, length, {});
+						return true;
+					}
+					catch (const CommandError&)
+					{
+						continue;
+					}
+				}
+				return false;
 			}
 
 			// Musical mode with a definition whose beat 0 is the content's first whole beat within the audio, its tempo

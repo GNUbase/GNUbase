@@ -151,6 +151,10 @@ sends `editor.*` commands.
   The MIDI menu's `editor.openKey` (Open Key Editor, p. 1189), `editor.openDrum` (Open Drum Editor, p. 1221) and
   `editor.openList` (Open List Editor, Mod+G, p. 1243) open the selected MIDI parts in the editor window's key, drum or
   list editor (#719).
+- **Its window comes to the front.** When the user opens parts in the editor window with any of these, or with Open in
+  Separate Window, and the window is open already, it is raised with the keyboard focus, restored if it is minimized
+  (`Shell::raise`, #2962). Following the project window's selection, or another client's `editor.open`, changes what it
+  shows without raising it. The sample editor's window does the same ([sample-editor.md](sample-editor.md)).
 
 `resources/styles/midieditor.rcss` lays the editors out; the themes color the states (`tools/skin/generate.py`), the
 Visibility tab's checks with the check box skins.

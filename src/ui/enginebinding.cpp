@@ -117,7 +117,7 @@ namespace gnubase::ui
 		{
 			const std::string& key = value.key();
 			const bool level = key == "volume" || key == "pan" || key == "panLeft" || key == "panRight" ||
-				key == "midiVolume" || key == "midiPan" || key == "sends";
+				key == "midiVolume" || key == "midiPan" || key == "sends" || key == "cueSends";
 			if (!level && before.value(key, engine::Json()) != value.value())
 				return false;
 		}

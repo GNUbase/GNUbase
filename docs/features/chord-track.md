@@ -72,6 +72,7 @@ and auditioning chord events.
 - **Chord events from audio** (`chord.fromAudio`, pp. 1343-1344): each quarter note of an audio event is matched against
   the triads, sus chords and sevenths on every root by the strength of its pitch classes (from the power spectrum,
   100 Hz to 4 kHz); a quarter note whose chord differs from the one before starts a chord event, silence makes none.
+  The audio is what the event plays in that quarter note, through its clip's warp ([warp.md](warp.md), #2975).
   The events keep the audio event and the five chords that fit best (`detected`), as the chord assistant's Detected
   tab lists them, and replace the chord events within the audio event. Once the audio event is removed, `chord.get`
   lists neither, until undo brings the audio event back.

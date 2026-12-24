@@ -448,7 +448,9 @@ namespace gnubase::engine
 					std::none_of(project.audioEvents.begin(), project.audioEvents.end(),
 						[id = id](const auto& entry) { return entry.second.part == id; }));
 			for (const auto& [id, item] : project.midiParts)
-				part(Kind::MidiPart, item, item.notes.empty() && item.controllers.empty());
+				part(Kind::MidiPart, item,
+					item.notes.empty() && item.controllers.empty() && item.hiddenNotes.empty() &&
+						item.hiddenControllers.empty());
 			for (const auto& [id, event] : project.audioEvents)
 			{
 				Element element;

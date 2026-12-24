@@ -193,6 +193,61 @@ TEST_CASE("Audio Connections lists cue mixes with the busses in the device port 
 	REQUIRE(app.waitUntil([&] { return test::selectedOption(app, port) == "Output 1 [Stereo Out]"; }));
 }
 
+TEST_CASE("Audio Connections adds, names, formats, connects and removes cue mixes on the Control Room page", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	app.call("audio.setDevice", {{"outputChannels", 6}});
+	open(app);
+	click(app, "#connections-cues");
+	settle(app);
+	const auto cues = [&app] { return app.call("project.get").at("cueMixes"); };
+	const auto cueRow = [](int slot) { return ".connection-cue[cue='" + std::to_string(slot) + "']"; };
+	const auto rows = [&app] { return elements(app, ".connection-cue").size(); };
+	CHECK(elements(app, ".connection-bus").empty());
+	CHECK(elements(app, "#connections-add")[0].at("visible") == false);
+	CHECK(elements(app, "#connections-remove-selected")[0].at("visible") == false);
+	click(app, "#connections-add-cue");
+	REQUIRE(app.waitUntil([&] { return rows() == 1; }));
+	CHECK(cues()[0].at("format") == "stereo");
+	CHECK(cues()[0].at("ports").empty()); // laying out the port lists doesn't connect it
+
+	type(app, cueRow(1) + " .bus-name", "Singer <1>");
+	app.ui().key(std::nullopt, "Return");
+	REQUIRE(app.waitUntil([&] { return cues()[0].at("name") == "Singer <1>"; }));
+	settle(app);
+	choose(app, cueRow(1) + " .bus-port[speaker='2']", "Output 4");
+	REQUIRE(app.waitUntil([&] { return cues()[0].at("ports") == Json::array({"", "Output 4"}); }));
+	settle(app);
+	choose(app, cueRow(1) + " .bus-port[speaker='1']", "Output 3");
+	REQUIRE(app.waitUntil([&] { return cues()[0].at("ports") == Json::array({"Output 3", "Output 4"}); }));
+	settle(app);
+	CHECK(test::selectedOption(app, cueRow(1) + " .bus-port[speaker='1']") == "Output 3 [Singer <1>]");
+	choose(app, cueRow(1) + " .cue-format", "mono");
+	REQUIRE(app.waitUntil([&] { return cues()[0].at("format") == "mono"; }));
+	CHECK(cues()[0].at("ports").empty());
+	REQUIRE(app.waitUntil([&] { return elements(app, cueRow(1) + " .bus-port").size() == 1; }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return elements(app, cueRow(1) + " .bus-port").size() == 2; }));
+
+	// Up to eight; another client's cue mixes show too.
+	for (int cue = 2; cue <= 7; ++cue)
+		app.call("cue.add");
+	REQUIRE(app.waitUntil([&] { return rows() == 7; }));
+	click(app, "#connections-add-cue");
+	REQUIRE(app.waitUntil([&] { return rows() == 8; }));
+	CHECK(elements(app, "#connections-add-cue")[0].at("attributes").contains("disabled"));
+	click(app, "#connections-collapse");
+	settle(app);
+	CHECK(elements(app, ".connection-cue.collapsed").size() == 8);
+	click(app, cueRow(1) + " .bus-remove");
+	REQUIRE(app.waitUntil([&] { return rows() == 7; }));
+	CHECK(cues()[0].at("slot") == 2);
+	CHECK(!elements(app, "#connections-add-cue")[0].at("attributes").contains("disabled"));
+	click(app, "#connections-outputs");
+	REQUIRE(app.waitUntil([&] { return elements(app, ".connection-bus").size() == 1; }));
+	CHECK(elements(app, "#connections-add-cue")[0].at("visible") == false);
+}
+
 TEST_CASE("Audio Connections saves, applies and removes bus presets for each direction", "[ui]")
 {
 	test::UiApp app({1000, 700});

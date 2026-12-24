@@ -77,7 +77,11 @@ equalizer and the strip's dynamics, and their controls in the mixer. The fader a
   its lanes are its own: `automationLane.add` takes `bus` instead of `track` (target type `strip` only, one lane per
   parameter), `automationLane.list` and `automationLane.targets` take `bus` (the targets are grouped Pre, Equalizer and
   Strip with the bus's lane for each), and `project.get`'s `automation` lists them with `track` 0 and their `bus`; the
-  track-wise lists of lanes leave them out. Their points are musical (ticks), so they follow the tempo map. The lane
+  track-wise lists of lanes leave them out. The project window shows them on automation tracks in the bus's row
+  ([automation-tracks.md](automation-tracks.md)), and the automation functions and range edits that act on every track
+  take them too (#2761): `automation.delete`, `automation.fillGaps`, `automation.copy`, `automation.paste` and the
+  `range.*` commands take the ids of busses in `tracks` as they take tracks', and without `tracks` every bus. Their
+  points are musical (ticks), so they follow the tempo map. The lane
   is saved with the project and goes with its bus (`bus.remove` takes the lanes away in the same undo step; undo brings
   them back). Playing: the bus's `BusStrip` plays its `ChannelState::automation` like a channel's strip does, with
   the bus's settings as the static values (`busAutomation`, `RenderBus::automation`): a lane that reads and has points
@@ -126,9 +130,8 @@ Sections shows them, with the same settings, ranges, choices and `channel.set` p
 
 The strip's other modules (tools: de-esser and envelope shaper; saturation), the tube and vintage compressors and the
 maximizer and standard limiter, moving modules in the signal flow, side-chains, auto release and auto makeup, gain
-reduction and gate state LEDs, the EQ curve display and note names for frequencies, EQ and strip presets, pre-fader
-and post-fader insert slots, and automation tracks for bus lanes in the project window and in the project-wide
-automation functions, which skip them (#2761). The channel settings window shows them for one channel
+reduction and gate state LEDs, the EQ curve display and note names for frequencies, EQ and strip presets, and pre-fader
+and post-fader insert slots. The channel settings window shows them for one channel
 ([channel-settings.md](channel-settings.md)). The mixers' Routing section is in [mixer-window.md](mixer-window.md). The
 sends are in [routing.md](routing.md). Mapping the equalizer onto DAWproject's `Equalizer` device comes with DAWproject
 devices.
@@ -151,7 +154,8 @@ devices.
   bus; an output bus's pre gain lane steps the level of the sine it passes and the static value plays again with reading
   off, and a lane that reads takes over from the bus's setting; a lane that writes, and the bus's W, write `bus.set`'s
   changes at the cursor while playback runs, undone in one step, with W turning reading on and off punching out, and
-  saved.
+  saved; deleting, filling gaps, copying and pasting its automation, also onto a track and back; Insert Silence, Delete
+  Time, copying, pasting, moving and flattening a range with it; and its row's height, saved.
 - Bus checks in `tests/channelstrip_tests.cpp` cover input and output section validation, atomic rejection, undo/redo,
   save/load and defaults in older files, and compare each processing core with the equivalent channel settings,
   including bit-exact bypass and the limiter's delay at two sample rates. `tests/mixer_tests.cpp` checks that bus pre

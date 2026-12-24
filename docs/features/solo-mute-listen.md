@@ -18,7 +18,10 @@ modes, solo defeat, the Deactivate All buttons and listen.
   either way. The others are `silent` in the render snapshot and glide out over one block. Sends are links of the
   same graph: a soloed track keeps the effect channels it sends to ([routing.md](routing.md)), and so are a MIDI
   track's MIDI sends, as its output is. An instrument track's MIDI send isn't: soloing the instrument it sends to
-  silences the sender's audio, not the notes it sends.
+  silences the sender's audio, not the notes it sends. A return that plays a further output of a hosted instrument
+  ([plugin-slots.md](plugin-slots.md#outputs-of-a-hosted-instrument-73)) is heard with the soloed instrument, but
+  soloing the return leaves the instrument's own channel silent, so that one output can be heard alone; what plays into
+  the instrument, such as its MIDI tracks, is heard as when the instrument is soloed.
 - **Folders without a group channel** have mute and solo of their own, which act on every track inside them as if
   each track's button were on ([folder-tracks.md](folder-tracks.md), #2726).
 - **Group Channels: Mute Sources as well** (p. 1623): with the user setting `audio.groupMuteSources` (off by default),
@@ -80,6 +83,8 @@ monitored inputs with dimming.
   Mute Sources as well muting and unmuting a group channel's and a folder's group channel's direct sources with the
   preference off and on, sources muted beforehand, indirect channels and other groups unaffected, undo and redo and
   the channels announced.
+- `tests/instrumenthosting_tests.cpp`: a soloed return of a hosted instrument's further output plays alone, also when a
+  MIDI track plays the instrument, and a soloed instrument with its returns.
 - `tests/mixer_tests.cpp` renders a listening track at -20 dB beside another one, sample by sample: the mix glides
   out to the default dim while the track glides in, a new dim and listen level glide in, the mix glides back and the
   track out once listening ends, and the track glides in again and a second listening track beside it.
