@@ -163,6 +163,43 @@ namespace gnubase::engine
 			}
 		}
 
+		// A track's events where they play, with the pieces of a split joined.
+		std::vector<Placed> placedEvents(
+			const RenderSnapshot& snapshot, const RenderChannel& channel, bool treatMutedLikeDeleted)
+		{
+			std::vector<Placed> events;
+			bool join = true;
+			for (const RenderAudioEvent& event : channel.audioEvents)
+			{
+				if (event.media < 0 || static_cast<size_t>(event.media) >= snapshot.media.size())
+					continue;
+				// A muted event is skipped when it is treated as deleted; else it stays in the stack, covering what
+				// lies behind it while playing nothing (front() leaves a silent gap where it is in front).
+				if (event.muted && treatMutedLikeDeleted)
+					continue;
+				Placed placed;
+				placed.event = &event;
+				placed.muted = event.muted;
+				placed.media = &snapshot.media[static_cast<size_t>(event.media)];
+				placed.ratio = snapshot.sampleRate / placed.media->sampleRate;
+				placed.start = event.start;
+				placed.end = std::min(uncutEnd(placed), event.partEnd);
+				placed.frame = scaled(event.offset, placed.ratio);
+				if (event.place)
+				{
+					placed.start = event.place->start;
+					placed.end = event.place->end;
+					placed.frame = event.place->frame;
+					join = false; // they are joined already
+				}
+				if (placed.end > placed.start)
+					events.push_back(placed);
+			}
+			if (join)
+				joinPieces(events);
+			return events;
+		}
+
 		// Where two events play together: out fades out and in fades in. Fades that only apply where an event plays
 		// behind the other one come with the transition; the others are the events' own.
 		struct Transition
@@ -629,29 +666,18 @@ namespace gnubase::engine
 				[&](const GainRamp& ramp) { return ramp.start < position + frames && ramp.end > position; });
 	}
 
+	std::map<ObjectId, RenderPlace> eventPlaces(
+		const RenderSnapshot& snapshot, const RenderChannel& channel, bool treatMutedLikeDeleted)
+	{
+		std::map<ObjectId, RenderPlace> places;
+		for (const Placed& placed : placedEvents(snapshot, channel, treatMutedLikeDeleted))
+			places[placed.event->id] = {placed.start, placed.end, placed.frame};
+		return places;
+	}
+
 	Playlist makePlaylist(const RenderSnapshot& snapshot, const RenderChannel& channel, bool treatMutedLikeDeleted)
 	{
-		std::vector<Placed> events;
-		for (const RenderAudioEvent& event : channel.audioEvents)
-		{
-			if (event.media < 0 || static_cast<size_t>(event.media) >= snapshot.media.size())
-				continue;
-			// A muted event is skipped when it is treated as deleted; else it stays in the stack, covering what lies
-			// behind it while playing nothing (front() leaves a silent gap where it is in front).
-			if (event.muted && treatMutedLikeDeleted)
-				continue;
-			Placed placed;
-			placed.event = &event;
-			placed.muted = event.muted;
-			placed.media = &snapshot.media[static_cast<size_t>(event.media)];
-			placed.ratio = snapshot.sampleRate / placed.media->sampleRate;
-			placed.start = event.start;
-			placed.end = std::min(uncutEnd(placed), event.partEnd);
-			placed.frame = scaled(event.offset, placed.ratio);
-			if (placed.end > placed.start)
-				events.push_back(placed);
-		}
-		joinPieces(events);
+		std::vector<Placed> events = placedEvents(snapshot, channel, treatMutedLikeDeleted);
 		std::sort(events.begin(), events.end(),
 			[](const Placed& a, const Placed& b)
 			{

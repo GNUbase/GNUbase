@@ -294,21 +294,66 @@ TEST_CASE("events of a track that overlap or follow each other bounce into one f
 	CHECK(difference(s.mix(), mix) == 0.0f);
 }
 
-TEST_CASE("the pieces of a split bounce into one file at another sample rate too", "[integration]")
+TEST_CASE("the pieces of a split bounce as they play together at another sample rate too", "[integration]")
 {
 	Session s;
+	const bool autoFades = GENERATE(false, true);
+	// By its own length, the first piece ends at the split, a sample after it or a sample before it. The pieces' own
+	// ends and first frames round either way too.
+	const int64_t at = GENERATE(1000, 1003, 1028);
+	const std::string bounced = GENERATE("both", "first", "last");
+	CAPTURE(autoFades, at, bounced);
+	if (autoFades)
+		s.run("autoFades.set", {{"fadeIn", true}, {"fadeOut", true}, {"crossfades", true}, {"length", 20}});
 	const ObjectId event = s.event(s.clip(2, 44100), 0);
-	// The first piece is 944 whole frames of the clip, so it ends at 1027, a sample before the second one starts.
-	s.run("event.split", {{"events", {event}}, {"positions", {1028}}});
-	Json pieces = Json::array();
-	const Json split = s.run("project.get");
-	for (const Json& piece : split.at("audioEvents"))
-		pieces.push_back(piece.at("id"));
-	REQUIRE(pieces.size() == 2);
+	const Json last = s.run("event.split", {{"events", {event}}, {"positions", {at}}}).at("events").at(0);
 	const std::vector<float> mix = s.mix();
+	const auto split = static_cast<std::ptrdiff_t>(at * 2); // in the mix's samples
+	const auto part = [](const std::vector<float>& samples, std::ptrdiff_t from, std::ptrdiff_t to)
+	{ return std::vector<float>(samples.begin() + from, samples.begin() + to); };
+	const auto end = static_cast<std::ptrdiff_t>(mix.size());
 
-	CHECK(s.bounce(pieces).at("events").size() == 1);
-	CHECK(s.run("project.get").at("audioEvents").size() == 1);
+	if (bounced == "both")
+	{
+		CHECK(s.bounce({event, last}).at("events").size() == 1);
+		CHECK(s.run("project.get").at("audioEvents").size() == 1);
+		CHECK(difference(s.mix(), mix) == 0.0f);
+	}
+	else if (bounced == "first")
+	{
+		// The piece that stays plays as it does without the other one.
+		s.run("event.remove", {{"events", {event}}});
+		const std::vector<float> alone = s.mix();
+		s.run("history.undo");
+		const Json added = s.bounce({event}).at("events").at(0);
+		CHECK(s.object("audioEvents", added).at("length") == at);
+		const std::vector<float> after = s.mix();
+		CHECK(difference(part(after, 0, split), part(mix, 0, split)) == 0.0f);
+		CHECK(difference(part(after, split, end), part(alone, split, end)) == 0.0f);
+	}
+	else
+	{
+		const Json added = s.bounce(Json::array({last})).at("events").at(0);
+		CHECK(s.object("audioEvents", added).at("position") == at);
+		// No silent sample before the bounced piece. An auto fade out of the other one can end a sample or two later.
+		CHECK(difference(s.mix(), mix) <= (autoFades ? 2e-3f : 0.0f));
+	}
+}
+
+TEST_CASE("an event of another sample rate that its audio part cuts bounces up to the part's end", "[integration]")
+{
+	Session s;
+	const int64_t length = GENERATE(5000, 5001, 5002, 5003);
+	const bool whole = GENERATE(false, true);
+	CAPTURE(length, whole);
+	const ObjectId event = s.event(s.clip(2, 44100), 0);
+	const Json part = s.run("event.toPart", {{"events", {event}}}).at("events").at(0);
+	const int64_t delta = length - s.object("audioParts", part).at("length").get<int64_t>();
+	s.run("event.resize", {{"events", {part}}, {"edge", "end"}, {"delta", delta}});
+	REQUIRE(s.object("audioParts", part).at("length") == length);
+	const std::vector<float> mix = s.mix();
+	const Json added = s.bounce(Json::array({whole ? part : s.run("project.get").at("audioEvents").at(0).at("id")}));
+	CHECK(s.object("audioEvents", added.at("events").at(0)).at("length") == length);
 	CHECK(difference(s.mix(), mix) == 0.0f);
 }
 

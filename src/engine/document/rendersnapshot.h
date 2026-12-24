@@ -107,6 +107,14 @@ namespace gnubase::engine
 		ObjectId plugin = 0; // SideChain: the plugin's slot, or the channel for its hosted instrument
 	};
 
+	// Where an audio event plays, in the project's samples, and its clip's frame at start, at the project's rate.
+	struct RenderPlace
+	{
+		time::Samples start = 0;
+		time::Samples end = 0;
+		time::Samples frame = 0;
+	};
+
 	struct RenderAudioEvent
 	{
 		ObjectId id = 0;
@@ -138,6 +146,8 @@ namespace gnubase::engine
 		bool fadedOut = false;
 		// Where that part ends, in the project's samples: the event plays no further.
 		time::Samples partEnd = std::numeric_limits<time::Samples>::max();
+		// In event.bounce's render, which has only the events bounced: where it plays among all of its track's.
+		std::optional<RenderPlace> place = std::nullopt;
 	};
 
 	struct RenderNoteRoll

@@ -5,6 +5,7 @@
 // replace new events that play them take the events' place, as one undo step.
 #include "engine/document/bounce.h"
 
+#include "engine/audio/playback.h"
 #include "engine/document/channelformat.h"
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
@@ -40,18 +41,16 @@ namespace gnubase::engine
 				throw CommandError(message);
 		}
 
-		// Where an event plays, in project samples, as the renderer has it.
+		// Where an event plays among all of its track's (eventPlaces).
 		struct Played
 		{
-			time::Samples start = 0;
-			time::Samples end = 0;
+			RenderPlace place;
 			bool cutStart = false; // its audio part cuts its start or end
 			bool cutEnd = false;
 		};
 
 		// What goes into one file: an audio part's events, or events that overlap or follow each other on a track (in
-		// the same part, for events in one), up to one sample apart: a split rounds the first piece to whole frames of
-		// its clip.
+		// the same part, for events in one).
 		struct Group
 		{
 			ObjectId part = 0; // the audio part bounced as a whole, or 0
@@ -82,6 +81,7 @@ namespace gnubase::engine
 			uint64_t opened = 0;
 			uint64_t job = 0;
 			std::vector<Bounce> bounces;
+			std::map<ObjectId, time::Samples> lengths; // of events that stay (lengthened)
 		};
 
 		time::Samples samples(const Project& project, const time::Position& position)
@@ -130,21 +130,60 @@ namespace gnubase::engine
 			input.audioParts[event.part].mute = false;
 		}
 
-		// Where the events play. An event that its part hides isn't there.
-		std::map<ObjectId, Played> playedBy(const Project& input)
+		// Where the events play. An event that its part hides isn't there. Muted events that are treated as deleted
+		// are where they would play: they don't change where the others do.
+		std::map<ObjectId, Played> playedBy(const Project& input, bool mutedLikeDeleted)
 		{
 			std::map<ObjectId, Played> played;
 			const std::unique_ptr<const RenderSnapshot> snapshot = compile(input, 0);
 			for (const RenderChannel& channel : snapshot->channels)
+			{
+				std::map<ObjectId, RenderPlace> places = eventPlaces(*snapshot, channel, mutedLikeDeleted);
+				places.merge(eventPlaces(*snapshot, channel, false));
 				for (const RenderAudioEvent& event : channel.audioEvents)
-				{
-					const double ratio =
-						snapshot->sampleRate / snapshot->media.at(static_cast<size_t>(event.media)).sampleRate;
-					played[event.id] = {event.start,
-						event.start + std::llround(static_cast<double>(event.length) * ratio), event.cutStart > 0,
-						event.cutEnd > 0};
-				}
+					if (const auto place = places.find(event.id); place != places.end())
+						played[event.id] = {place->second, event.cutStart > 0, event.cutEnd > 0};
+			}
 			return played;
+		}
+
+		// The lengths, by id, of the events that stay and play up to a bounced piece of their split. Playback closes
+		// the gap that rounding to whole clip frames leaves between the pieces (joinPieces in playback.cpp), but not
+		// one before another clip, as the bounced event's is. So these events get the clip frames they lack.
+		std::map<ObjectId, time::Samples> lengthened(Project rest, const std::vector<Group>& groups,
+			const std::map<ObjectId, Played>& played, bool mutedLikeDeleted)
+		{
+			std::vector<AudioEvent> bounced;
+			for (const Group& group : groups)
+				for (const ObjectId id : group.events)
+				{
+					bounced.push_back(rest.audioEvents.at(id));
+					rest.audioEvents.erase(id);
+				}
+			std::map<ObjectId, time::Samples> lengths;
+			std::map<ObjectId, Played> alone = playedBy(rest, mutedLikeDeleted);
+			for (auto& [id, event] : rest.audioEvents)
+			{
+				const auto before = played.find(id);
+				if (event.mute || before == played.end())
+					continue;
+				const time::Samples end = before->second.place.end;
+				const AudioEvent& piece = event;
+				if (std::none_of(bounced.begin(), bounced.end(),
+						[&](const AudioEvent& next)
+						{
+							return next.track == piece.track && next.clip == piece.clip &&
+								next.offset == piece.offset + piece.length && played.at(next.id).place.start == end;
+						}))
+					continue;
+				const time::Samples frames = rest.media.at(rest.clips.at(event.clip).media).length;
+				while (alone.at(id).place.end < end && event.offset + event.length < frames)
+				{
+					lengths[id] = ++event.length;
+					alone = playedBy(rest, mutedLikeDeleted);
+				}
+			}
+			return lengths;
 		}
 
 		// The events and parts that ids name, as groups that make a file each.
@@ -171,7 +210,7 @@ namespace gnubase::engine
 			const auto order = [&](ObjectId id)
 			{
 				const AudioEvent& event = project.audioEvents.at(id);
-				return std::make_tuple(event.track, event.part, played.at(id).start, id);
+				return std::make_tuple(event.track, event.part, played.at(id).place.start, id);
 			};
 			const auto before = [&order](ObjectId a, ObjectId b) { return order(a) < order(b); };
 			for (const ObjectId id : single)
@@ -181,9 +220,9 @@ namespace gnubase::engine
 			for (const ObjectId id : single)
 			{
 				const AudioEvent& event = project.audioEvents.at(id);
-				const Played& at = played.at(id);
+				const RenderPlace& at = played.at(id).place;
 				const bool joins = previous != 0 && project.audioEvents.at(previous).track == event.track &&
-					project.audioEvents.at(previous).part == event.part && at.start <= groups.back().end + 1;
+					project.audioEvents.at(previous).part == event.part && at.start <= groups.back().end;
 				if (!joins)
 					groups.push_back({0, event.track, at.start, at.end, {}});
 				groups.back().events.push_back(id);
@@ -248,7 +287,7 @@ namespace gnubase::engine
 				const AudioEvent* found = nullptr;
 				for (const AudioEvent* event : events)
 				{
-					const Played& at = played.at(event->id);
+					const RenderPlace& at = played.at(event->id).place;
 					if ((allMuted || !event->mute) && (end ? at.end == group.end : at.start == group.start) &&
 						(found == nullptr || stackKey(*found) < stackKey(*event)))
 						found = event;
@@ -267,16 +306,10 @@ namespace gnubase::engine
 						const AudioEvent& other = entry.second;
 						if (other.track != group.track || other.mute || inGroup(other.id))
 							return false;
-						EventSpan span = eventSpan(project, other);
-						if (other.part != 0)
-						{
-							const AudioPart& part = project.audioParts.at(other.part);
-							if (part.mute)
-								return false;
-							span.start = std::max(span.start, samples(project, part.position));
-							span.end = std::min(span.end, endOf(project, part));
-						}
-						return span.start < at && at < span.end;
+						if (other.part != 0 && project.audioParts.at(other.part).mute)
+							return false;
+						const auto found = played.find(other.id);
+						return found != played.end() && found->second.place.start < at && at < found->second.place.end;
 					});
 			};
 			const bool crossfadeIn = first != nullptr && !inGroup(first->crossfade.from) &&
@@ -378,15 +411,22 @@ namespace gnubase::engine
 			std::string name = event.name.empty() ? project.clips.at(lead.clip).name : event.name;
 			if (name.empty())
 				name = "Bounce";
+			Json places = Json::object();
+			for (const ObjectId id : group.events)
+			{
+				const RenderPlace& place = played.at(id).place;
+				places[std::to_string(id)] = {place.start, place.end, place.frame};
+			}
 			result.request = {{"folder", folder}, {"name", name}, {"channels", {track.channel}}, {"start", group.start},
 				{"end", group.end}, {"point", "source"}, {"sampleFormat", "float32"}, {"liveStart", liveIn},
-				{"liveEnd", liveOut}};
+				{"liveEnd", liveOut}, {"places", std::move(places)}};
 			result.project = toJson(input);
 			return result;
 		}
 
-		std::vector<Bounce> bouncesOf(
-			const Project& project, const std::vector<ObjectId>& ids, bool replace, const std::string& folder)
+		// Fills in the bounces of the events and parts that ids name.
+		void prepare(const Project& project, const std::vector<ObjectId>& ids, const std::string& folder,
+			bool mutedLikeDeleted, Pending& pending)
 		{
 			require(!ids.empty(), "events must not be empty");
 			std::set<ObjectId> seen;
@@ -407,20 +447,25 @@ namespace gnubase::engine
 				require(!track.frozen, track.name + " is frozen: unfreeze it to bounce its events");
 			}
 			const Project empty = withoutEvents(project, tracks);
-			Project selected = empty;
+			// All events of the tracks, as those that stay count in where the others play.
+			Project whole = empty;
+			whole.audioParts = project.audioParts;
 			for (const auto& [id, event] : project.audioEvents)
 			{
 				require(seen.count(id) == 0 || seen.count(event.part) == 0,
 					"event " + std::to_string(id) + " is in audio part " + std::to_string(event.part) +
 						", which is bounced as a whole");
-				if (seen.count(id) != 0 || seen.count(event.part) != 0)
-					addEvent(project, id, selected);
+				if (tracks.count(event.track) != 0)
+					whole.audioEvents[id] = event;
+				if (event.part != 0 && (seen.count(id) != 0 || seen.count(event.part) != 0))
+					whole.audioParts.at(event.part).mute = false;
 			}
-			const std::map<ObjectId, Played> played = playedBy(selected);
-			std::vector<Bounce> bounces;
-			for (const Group& group : groupsOf(project, ids, replace, played))
-				bounces.push_back(bounceOf(project, empty, group, played, folder));
-			return bounces;
+			const std::map<ObjectId, Played> played = playedBy(whole, mutedLikeDeleted);
+			const std::vector<Group> groups = groupsOf(project, ids, pending.replace, played);
+			for (const Group& group : groups)
+				pending.bounces.push_back(bounceOf(project, empty, group, played, folder));
+			if (pending.replace)
+				pending.lengths = lengthened(std::move(whole), groups, played, mutedLikeDeleted);
 		}
 
 		// The job: renders the files, then puts them into the project on the command thread.
@@ -491,6 +536,12 @@ namespace gnubase::engine
 				}
 				events.push_back(event.id);
 			}
+			for (const auto& [id, length] : pending.lengths)
+			{
+				AudioEvent& event = project.audioEvents.at(id);
+				event.length = length;
+				context.emit("audioEvent.changed", {{"event", toJson(event)}});
+			}
 			return {{"events", std::move(events)}, {"media", std::move(media)}, {"clips", std::move(clips)}};
 		}
 	}
@@ -508,11 +559,10 @@ namespace gnubase::engine
 				"sample rate in the project's media folder (for a project without a file, the folder its recordings go "
 				"to, and refused without that folder), without the track's plugins, strip and fader, and adds a clip "
 				"of each to the pool. events are audio events and audio parts, by id: a part makes one file of all "
-				"its events, as long as the part, and so do events of one track that overlap or follow each other "
-				"at most one sample apart, such as comped takes; other events make a file each. A file is named after "
-				"the audio part or its first event. With replace true a new event that plays the new clip takes the "
-				"place of "
-				"each file's events or part, at the front one's place in the stack and on its lane; it sounds "
+				"its events, as long as the part, and so do events of one track that overlap or follow each other, "
+				"such as comped takes; other events make a file each. A file is named after the audio part or its "
+				"first event. With replace true a new event that plays the new clip takes the place of each file's "
+				"events or part, at the front one's place in the stack and on its lane; it sounds "
 				"bit-identical to them. Where they crossfade with an event that isn't bounced, by a crossfade or an "
 				"auto crossfade, the fade and the crossfade there stay on the new event instead of in the file, and "
 				"the samples there can differ by rounding. "
@@ -538,8 +588,11 @@ namespace gnubase::engine
 				pending->replace = parameters.value("replace", false);
 				pending->revision = context.call("project.revision").at("revision").get<uint64_t>();
 				pending->opened = model.openedRevision();
-				pending->bounces = bouncesOf(model.project(), parameters.at("events").get<std::vector<ObjectId>>(),
-					pending->replace, folder.u8string());
+				prepare(model.project(), parameters.at("events").get<std::vector<ObjectId>>(), folder.u8string(),
+					context.call("settings.get", {{"key", "editing.treatMutedAudioLikeDeleted"}})
+						.at("value")
+						.get<bool>(),
+					*pending);
 				std::vector<Jobs::Work> work;
 				for (Bounce& bounce : pending->bounces)
 				{
