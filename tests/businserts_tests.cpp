@@ -442,6 +442,28 @@ TEST_CASE("the plugin commands work on an output bus's slots, with undo and even
 		ContainsSubstring("at most 16"));
 }
 
+TEST_CASE("a bus insert's parameter changes while tracks write automation, and gets no lane", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1}});
+	const ObjectId main = bus(client, "output");
+	const Json track = run(client, "track.add", {{"type", "audio"}});
+	run(client, "track.set", {{"track", track.at("track").at("id")}, {"writeAutomation", true}});
+	const ObjectId gain = insert(client, main, "builtin:gainPan");
+	waitForPlugin(client, gain);
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 4800}});
+	setParameter(client, main, gain, g_gain, -6.0);
+	run(client, "parameter.set", {{"channel", main}, {"target", target(gain, g_gain)}, {"released", true}});
+	CHECK_THAT(parameterValue(client, main, gain, g_gain), WithinAbs(-6.0, 1e-9));
+	CHECK(run(client, "project.get").at("automation").empty());
+	// A track's own control does write then.
+	run(client, "parameter.set",
+		{{"channel", track.at("channel").at("id")}, {"target", {{"type", "volume"}}}, {"value", -6.0}});
+	CHECK(run(client, "project.get").at("automation").size() == 1);
+}
+
 TEST_CASE("a removed or replaced output bus takes its plugins with it, and undo brings them back", "[unit]")
 {
 	const gnubase::test::TempDir dir;
