@@ -817,6 +817,7 @@ namespace gnubase::app
 		addScripts();
 		addKeyCommandsDialog();
 		addWorkspaces();
+		addAutomationCommands();
 		// The windowed app opens the audio device before the UI exists, so a fallback at startup has no audio.fallback
 		// event for the binding to hear: show what audio.get says failed, if anything.
 		m_binding.send("audio.get", engine::Json::object(),

@@ -204,7 +204,11 @@ display (p. 717):
 | Shift+F | `samplerPanel.zoomFull` | Zoom Full |
 
 The UI command `file.quit` (Quit, in the main menu's File menu) has Mod+Q, everywhere, and `window.onScreenKeyboard`
-(Show/Hide On-Screen Keyboard, [onscreen-keyboard.md](onscreen-keyboard.md)) Alt+K. Commands that come with their
+(Show/Hide On-Screen Keyboard, [onscreen-keyboard.md](onscreen-keyboard.md)) Alt+K.
+
+Read and Write for All Tracks (`automation.readAll`, `automation.writeAll`), the write modes (`automation.set` with
+`writeMode`), punching out (`automation.punchOut`) and Automation Follows Events (`automation.followsEvents`,
+[automation-panel.md](automation-panel.md)) have no default keys (#2877). Commands that come with their
 tickets bring their keys, such as the mixer's F3 and Alt+F3 ([mixer-window.md](mixer-window.md)), cycle, record and the
 rest of the reference's tables.
 
@@ -280,7 +284,7 @@ the commands with their default keys from `gnubase.ui.keyCommands()` (`KeyComman
 engine's that change something and run without parameters, the default bindings' commands with their parameters, and
 Trigger Arranger Event 1 to 9, `arranger.trigger` with `number`, without default keys ([arranger.md](arranger.md)),
 Lock Record and Unlock Record, `transport.set` with `lockRecord` true and false, likewise
-([recording.md](recording.md)), and Save Mixer Snapshot, `mixer.saveSnapshot`, and Recall Snapshot 1 to 10, the UI
+([recording.md](recording.md)), the automation write modes, `automation.set` with `writeMode`, likewise, and Save Mixer Snapshot, `mixer.saveSnapshot`, and Recall Snapshot 1 to 10, the UI
 commands `mixer.recallSnapshot1` to `mixer.recallSnapshot10`, likewise ([mixer-snapshots.md](mixer-snapshots.md)); not
 those that need one of their parameters though none is required, such as `chordPads.trigger` and `marker.locate`, whose
 schema says so with `minProperties`, `engine::needsOne`) and writes keys with `gnubase.ui.keyName`, which takes `keys`

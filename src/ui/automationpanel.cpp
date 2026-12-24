@@ -486,31 +486,7 @@ namespace gnubase::ui
 
 	void AutomationPanel::switchAll(const std::string& what, bool on)
 	{
-		m_binding.send("project.get", Json::object(),
-			[this, alive = std::weak_ptr<bool>(m_alive), what, on](const engine::Result& result)
-			{
-				if (alive.expired() || !result.ok())
-					return;
-				Json commands = Json::array();
-				const auto add = [&commands](const char* command, Json parameters)
-				{ commands.push_back({{"command", command}, {"parameters", std::move(parameters)}}); };
-				for (const Json& lane : result.value.at("automation"))
-					if (what == "read" ? lane.value("read", false) != on : !on && lane.value("write", false))
-						add("automationLane.set", {{"lane", lane.at("id")}, {what, on}});
-				if (what == "write")
-				{
-					for (const Json& track : result.value.at("tracks"))
-						if (track.value("channel", 0) != 0 && track.value("writeAutomation", false) != on)
-							add("track.set", {{"track", track.at("id")}, {"writeAutomation", on}});
-					for (const Json& bus : result.value.at("busses"))
-						if (bus.value("writeAutomation", false) != on)
-							add("bus.set", {{"bus", bus.at("id")}, {"writeAutomation", on}});
-				}
-				if (!commands.empty())
-					m_binding.send("history.transaction",
-						{{"description", what == "read" ? "Read Automation" : "Write Automation"},
-							{"commands", std::move(commands)}});
-			});
+		m_binding.send("automation.switchAll", {{what, on}});
 	}
 
 	void AutomationPanel::requestPanelState()

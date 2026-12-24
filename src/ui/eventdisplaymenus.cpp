@@ -168,6 +168,9 @@ namespace gnubase::ui
 		buttons.clear();
 		document.QuerySelectorAll(buttons, "[strip=toolbar] button[deactivate]");
 		controls.stateButtons.assign(buttons.begin(), buttons.end());
+		buttons.clear();
+		document.QuerySelectorAll(buttons, "[strip=toolbar] button[automation-all]");
+		controls.automationButtons.assign(buttons.begin(), buttons.end());
 		controls.combineButton = document.GetElementById("combine-selection-tools");
 		controls.objectMenu = document.GetElementById("object-selection-menu");
 		controls.lineMenu = document.GetElementById("line-menu");
@@ -765,13 +768,19 @@ namespace gnubase::ui
 		}
 	}
 
-	// The toolbar's state buttons light up while any channel has their state, as the mixer's do.
+	// The toolbar's state buttons light up while any channel has their state, or any track reads or writes automation,
+	// as the mixer's do.
 	void EventDisplay::showStates(const Json& project)
 	{
 		for (const ToolbarControls* controls : toolbars())
+		{
 			for (Rml::Element* button : controls->stateButtons)
 				button->SetClass(
 					"checked", anyChannelHas(project, button->GetAttribute<Rml::String>("deactivate", "")));
+			for (Rml::Element* button : controls->automationButtons)
+				button->SetClass(
+					"checked", anyAutomation(project, button->GetAttribute<Rml::String>("automation-all", "")));
+		}
 	}
 
 	// The buttons show the settings, the snap type menu checks the type, the grid type menu has the format's grid

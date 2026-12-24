@@ -729,3 +729,162 @@ TEST_CASE("the automation panel's R, W and Suspend buttons act on all tracks (pp
 	f.app.call("automation.set", {{"suspendWrite", {"eq"}}});
 	REQUIRE(f.app.waitUntil([&] { return isChecked(suspend("suspendWrite", "eq")); }));
 }
+
+TEST_CASE("Read All and Write All on the project window's and the mixer's toolbar (pp. 58, 447, 871)", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	// CI's monitors can be too narrow for every toolbar section, so only the state buttons are shown.
+	ui::Docking& docking = app.appUi().docking();
+	for (const std::string& section : docking.sections("project", "toolbar"))
+		docking.setSectionHidden("project", "toolbar", section, section != "states");
+	const auto addTrack = [&app] { return app.call("track.add", {{"type", "audio"}}).at("track"); };
+	const uint64_t first = addTrack().at("id").get<uint64_t>();
+	const uint64_t second = addTrack().at("id").get<uint64_t>();
+	for (const uint64_t track : {first, second})
+		app.call("automationLane.add", {{"track", track}, {"target", {{"type", "volume"}}}, {"read", false}});
+	app.keys().run("window.mixer", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.appUi().mixer(1) != nullptr; }));
+	const std::optional<ui::WindowId> mixer = app.appUi().mixerWindow(1);
+	const auto button = [](const char* command) { return " button[command=\"" + std::string(command) + "\"]"; };
+	// Whether the button is lit in both toolbars, or in neither.
+	const auto lit = [&](const char* command, bool on)
+	{
+		const Json project = app.ui().dom(std::nullopt, "#toolbar" + button(command), 0).at("elements");
+		const Json strip = app.ui().dom(mixer, ".mixer-toolbar" + button(command), 0).at("elements");
+		return project.size() == 1 && strip.size() == 1 && hasClass(project.at(0), "checked") == on &&
+			hasClass(strip.at(0), "checked") == on;
+	};
+	const auto press = [&](std::optional<ui::WindowId> window, const std::string& selector)
+	{
+		app.ui().click(window, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto reading = [&]
+	{
+		const Json lanes = app.call("automationLane.list").at("lanes");
+		return std::count_if(lanes.begin(), lanes.end(), [](const Json& lane) { return lane.at("read") == true; });
+	};
+	const auto writing = [&]
+	{
+		int count = 0;
+		const Json project = app.call("project.get");
+		for (const char* kind : {"tracks", "busses"})
+			for (const Json& each : project.at(kind))
+				count += each.value("writeAutomation", false) ? 1 : 0;
+		return count;
+	};
+	REQUIRE(app.waitUntil([&] { return lit("automation.readAll", false) && lit("automation.writeAll", false); }));
+
+	// Lit as soon as one lane reads; then a click turns all off, the next one all on.
+	const Json lanes = app.call("automationLane.list").at("lanes");
+	app.call("automationLane.set", {{"lane", lanes.at(0).at("id")}, {"read", true}});
+	REQUIRE(app.waitUntil([&] { return lit("automation.readAll", true); }));
+	press(std::nullopt, "#toolbar" + button("automation.readAll"));
+	REQUIRE(app.waitUntil([&] { return reading() == 0 && lit("automation.readAll", false); }));
+	press(mixer, ".mixer-toolbar" + button("automation.readAll"));
+	REQUIRE(app.waitUntil([&] { return reading() == 2 && lit("automation.readAll", true); }));
+
+	// The same for one track's Write Automation, a lane's own and a bus's.
+	app.call("track.set", {{"track", second}, {"writeAutomation", true}});
+	REQUIRE(app.waitUntil([&] { return lit("automation.writeAll", true); }));
+	press(mixer, ".mixer-toolbar" + button("automation.writeAll"));
+	REQUIRE(app.waitUntil([&] { return writing() == 0 && lit("automation.writeAll", false); }));
+	const Json bus = app.call("project.get").at("busses").at(0);
+	app.call("bus.set", {{"bus", bus.at("id")}, {"writeAutomation", true}});
+	REQUIRE(app.waitUntil([&] { return lit("automation.writeAll", true); }));
+	app.call("bus.set", {{"bus", bus.at("id")}, {"writeAutomation", false}});
+	REQUIRE(app.waitUntil([&] { return lit("automation.writeAll", false); }));
+	app.call("automationLane.set", {{"lane", lanes.at(0).at("id")}, {"write", true}});
+	REQUIRE(app.waitUntil([&] { return lit("automation.writeAll", true); }));
+	app.call("automationLane.set", {{"lane", lanes.at(0).at("id")}, {"write", false}});
+	REQUIRE(app.waitUntil([&] { return lit("automation.writeAll", false); }));
+	press(std::nullopt, "#toolbar" + button("automation.writeAll"));
+	REQUIRE(app.waitUntil([&] { return writing() > 2 && lit("automation.writeAll", true); }));
+
+	// While automation is written, Write All punches out and the tracks stay write-enabled (p. 872).
+	app.call("audio.setDevice", {{"blockSize", 64}});
+	app.call("transport.play");
+	app.call("audio.render", {{"frames", 4800}});
+	const Json project = app.call("project.get");
+	for (const Json& track : project.at("tracks"))
+		if (track.at("id") == first)
+			app.call("channel.set", {{"channel", track.at("channel")}, {"volume", 0.5}});
+	REQUIRE(app.call("automation.get").at("writingLanes").size() == 1);
+	app.keys().run("automation.writeAll", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.call("automation.get").at("writingLanes").empty(); }));
+	CHECK(writing() > 2);
+	app.call("transport.stop");
+}
+
+TEST_CASE("key commands for all tracks' Read and Write, the write modes and Punch Out (pp. 885-886)", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Json commands = app.keys().commands();
+	const auto listed = [&](const std::string& command, const Json& parameters)
+	{
+		return std::any_of(commands.begin(), commands.end(),
+			[&](const Json& each)
+			{
+				return each.at("command") == command && each.at("parameters") == parameters && each.at("keys").empty();
+			});
+	};
+	CHECK(listed("automation.readAll", Json::object()));
+	CHECK(listed("automation.writeAll", Json::object()));
+	CHECK(listed("automation.punchOut", Json::object()));
+	CHECK(!listed("automation.switchAll", Json::object())); // it needs a parameter
+	Json assigned = Json::array();
+	for (const auto& [mode, keys] :
+		{std::pair{"touch", "F13"}, std::pair{"latch", "F14"}, std::pair{"crossover", "F15"}})
+	{
+		CHECK(listed("automation.set", {{"writeMode", mode}}));
+		assigned.push_back({{"command", "automation.set"}, {"parameters", {{"writeMode", mode}}}, {"keys", {keys}}});
+	}
+	assigned.push_back({{"command", "automation.writeAll"}, {"keys", {"F16"}}});
+	app.call("settings.set", {{"key", "ui.keyCommands"}, {"value", assigned}});
+	REQUIRE(app.waitUntil([&] { return !app.keys().keysFor("automation.writeAll").empty(); }));
+	for (const auto& [mode, keys] :
+		{std::pair{"touch", "F13"}, std::pair{"crossover", "F15"}, std::pair{"latch", "F14"}})
+	{
+		app.ui().key(std::nullopt, keys);
+		REQUIRE(app.waitUntil([&, mode = mode] { return app.call("automation.get").at("writeMode") == mode; }));
+	}
+	const uint64_t track = app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	app.ui().key(std::nullopt, "F16");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json project = app.call("project.get");
+			return std::any_of(project.at("tracks").begin(), project.at("tracks").end(),
+				[track](const Json& each) { return each.at("id") == track && each.at("writeAutomation") == true; });
+		}));
+}
+
+TEST_CASE("Edit > Automation Follows Events is checked while it is on, also after a restart (p. 874)", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	const std::string item = "#edit-menu menuitem[command=\"automation.followsEvents\"]";
+	const auto shown = [&](bool on)
+	{
+		const Json found = elements(app, item);
+		return found.size() == 1 && found.at(0).at("attributes").contains("checked") == on;
+	};
+	const auto toggle = [&]
+	{
+		click(app, "#menu-bar button[menu=\"edit-menu\"]");
+		REQUIRE(app.waitUntil([&] { return visible(app, item); }));
+		click(app, item);
+	};
+	app.appUi().showProject();
+	REQUIRE(app.waitUntil([&] { return shown(false); }));
+	toggle();
+	REQUIRE(app.waitUntil([&] { return app.call("automation.get").at("followsEvents") == true && shown(true); }));
+
+	app.restart();
+	app.appUi().showProject();
+	CHECK(app.call("automation.get").at("followsEvents") == true);
+	REQUIRE(app.waitUntil([&] { return shown(true); }));
+	toggle();
+	REQUIRE(app.waitUntil([&] { return app.call("automation.get").at("followsEvents") == false && shown(false); }));
+}

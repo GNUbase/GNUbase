@@ -413,13 +413,19 @@ namespace gnubase::ui
 			add(binding.command, binding.parameters, about);
 		}
 		// Commands with parameters that no default key runs, for the user to give keys to: Trigger Arranger Event 1 to
-		// 9 in the arranger area (p. 411), Lock Record and Unlock Record in the transport area (p. 356, #645).
+		// 9 in the arranger area (p. 411), Lock Record and Unlock Record in the transport area (p. 356, #645), and the
+		// automation write modes Touch, Auto-Latch and Cross-Over in the automation area (p. 885, #2877).
 		if (const auto trigger = m_engineCommands.find("arranger.trigger"); trigger != m_engineCommands.end())
 			for (int number = 1; number <= 9; ++number)
 				add(trigger->first, Json{{"number", number}}, trigger->second.description);
 		if (const auto set = m_engineCommands.find("transport.set"); set != m_engineCommands.end())
 			for (const bool locked : {true, false})
 				add(set->first, Json{{"lockRecord", locked}}, set->second.description);
+		if (const auto set = m_engineCommands.find("automation.set"); set != m_engineCommands.end())
+			for (const auto& [mode, description] : {std::pair{"touch", "Sets the automation write mode to Touch."},
+					 std::pair{"latch", "Sets the automation write mode to Auto-Latch."},
+					 std::pair{"crossover", "Sets the automation write mode to Cross-Over."}})
+				add(set->first, Json{{"writeMode", mode}}, description);
 		std::stable_sort(found.begin(), found.end(), [](const Json& a, const Json& b)
 			{ return a.at("command").get<std::string>() < b.at("command").get<std::string>(); });
 		return found;

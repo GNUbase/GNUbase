@@ -395,6 +395,7 @@ namespace gnubase::engine
 		m_audio->setPeakCache(m_peaks.get());
 		m_pluginManager->onFound([this] { m_audio->pluginsFound(); });
 		applySettings();
+		applyAutomationSettings();
 		if (!deactivated && !m_settings->file().empty())
 			m_pluginManager->startStartupScan();
 		// The first project gets the user's defaults too, as project.new gives them (#2119): the start screen's Close,
@@ -467,11 +468,21 @@ namespace gnubase::engine
 			m_plugins->setHosting(hosting.mode, std::move(hosting.overrides));
 	}
 
+	void Engine::applyAutomationSettings(CommandContext* context)
+	{
+		m_project->setAutomationUserSettings(m_settings->get(settings::g_editingAutomationFollowsEvents),
+			automationWriteModeFromName(m_settings->get(settings::g_editingAutomationWriteMode)), context);
+	}
+
 	void Engine::settingsChanged(CommandContext& context, const std::vector<std::string>& keys)
 	{
 		applySettings(&context);
 		const auto changed = [&keys](std::string_view key)
 		{ return std::find(keys.begin(), keys.end(), key) != keys.end(); };
+		// Only when they changed: what automation.set couldn't save stays until GNUbase ends.
+		if (changed(settings::g_editingAutomationFollowsEvents.name) ||
+			changed(settings::g_editingAutomationWriteMode.name))
+			applyAutomationSettings(&context);
 		m_audio->portSettingsChanged(context, changed("audio.portSettings"), changed("midi.portSettings"));
 	}
 

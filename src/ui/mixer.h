@@ -63,6 +63,10 @@ namespace gnubase::ui
 	// pp. 58, 447).
 	bool anyChannelHas(const engine::Json& project, const std::string& state);
 
+	// Whether any automation lane, track or bus of the project reads (what is "read") or writes ("write") automation:
+	// what the Read and Write for All Tracks buttons of the toolbars show (reference manual p. 871).
+	bool anyAutomation(const engine::Json& project, const std::string& what);
+
 	// Whether the audio of channel from reaches channel to through outputs, sends and the tracks that record a channel
 	// or plugins' side-chain inputs (engine::routingLoops): a channel can't play into one whose audio comes back to it.
 	// The mixer's send destination and input lists and the inspector's output and input lists leave such channels out.

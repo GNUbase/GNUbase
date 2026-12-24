@@ -3,6 +3,7 @@
 // strip keys (#122, reference manual pp. 870-871).
 #include "engine/document/document.h"
 #include "engine/engine.h"
+#include "platform/audio/device.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -675,4 +676,130 @@ TEST_CASE("Suspend Write keeps a bus's lanes out of passes too (pp. 892-893)", "
 	run(offline.client, "automation.set", {{"suspendWrite", Json::array()}});
 	run(offline.client, "bus.set", {{"bus", bus}, {"eq", {{"bands", {{{"band", 2}, {"gain", 6.0}}}}}}});
 	CHECK(lanes() == 1);
+}
+
+TEST_CASE("automation.switchAll switches reading and writing on every track and bus in one undo step", "[unit]")
+{
+	Offline offline;
+	const ObjectId folder = run(offline.client, "track.add", {{"type", "folder"}}).at("track").at("id").get<ObjectId>();
+	const ObjectId bus = run(offline.client, "bus.add", {{"direction", "output"}}).at("bus").at("id").get<ObjectId>();
+	const auto addLane = [&](const char* owner, ObjectId id, const Json& target, bool write)
+	{
+		run(offline.client, "automationLane.add", {{owner, id}, {"target", target}, {"read", false}, {"write", write}});
+	};
+	addLane("track", offline.track, volumeTarget(), true);
+	addLane("bus", bus, band2GainTarget(), false);
+	const auto lanes = [&](const char* flag)
+	{
+		std::vector<bool> found;
+		const Json project = run(offline.client, "project.get");
+		for (const Json& lane : project.at("automation")) // busses' lanes too
+			found.push_back(lane.at(flag).get<bool>());
+		return found;
+	};
+	// Whether every track with a channel and every bus has Write Automation, or none has.
+	const auto writers = [&](bool on)
+	{
+		const Json project = run(offline.client, "project.get");
+		for (const char* kind : {"tracks", "busses"})
+			for (const Json& each : project.at(kind))
+				if (each.at("id") != folder && each.at("writeAutomation") != on)
+					return false;
+		return true;
+	};
+	const auto steps = [&] { return run(offline.client, "history.get").at("position").get<int>(); };
+	const int before = steps();
+
+	// Read on every lane, those of busses too; writing stays as it is.
+	Json changed = run(offline.client, "automation.switchAll", {{"read", true}});
+	CHECK(lanes("read") == std::vector<bool>{true, true});
+	CHECK(changed.at("lanes").size() == 2);
+	CHECK(changed.at("tracks").empty());
+	CHECK(changed.at("busses").empty());
+	CHECK(writers(false));
+	CHECK(steps() == before + 1);
+
+	// What is as asked already makes no undo step.
+	changed = run(offline.client, "automation.switchAll", {{"read", true}});
+	CHECK(changed.at("lanes").empty());
+	CHECK(steps() == before + 1);
+
+	// Write on turns reading on with it (p. 871); a folder without a channel writes nothing.
+	run(offline.client, "automation.switchAll", {{"read", false}});
+	CHECK(lanes("read") == std::vector<bool>{false, false});
+	changed = run(offline.client, "automation.switchAll", {{"write", true}});
+	CHECK(writers(true));
+	CHECK(lanes("read") == std::vector<bool>{true, true});
+	CHECK(changed.at("tracks") == Json::array({offline.track}));
+
+	// Write off takes the lanes' own write along and punches the running passes out.
+	offline.play(4800);
+	run(offline.client, "channel.set", {{"channel", offline.channel}, {"volume", 0.5}});
+	REQUIRE(run(offline.client, "automation.get").at("writingLanes").size() == 1);
+	run(offline.client, "automation.switchAll", {{"write", false}});
+	CHECK(run(offline.client, "automation.get").at("writingLanes").empty());
+	CHECK(writers(false));
+	CHECK(lanes("write") == std::vector<bool>{false, false});
+	CHECK(lanes("read") == std::vector<bool>{true, true});
+
+	// One undo step takes it back for every track.
+	run(offline.client, "history.undo");
+	CHECK(writers(true));
+
+	CHECK(!offline.client.call("automation.switchAll", Json::object()).ok());
+}
+
+TEST_CASE("the automation write mode and Automation Follows Events survive a restart", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	const auto settings = [](Client& client)
+	{
+		const Json got = run(client, "automation.get");
+		return std::make_pair(got.at("writeMode").get<std::string>(), got.at("followsEvents").get<bool>());
+	};
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client(engine);
+		CHECK(settings(client) == std::make_pair(std::string("latch"), false));
+		run(client, "automation.set", {{"writeMode", "touch"}, {"followsEvents", true}, {"trim", true}});
+	}
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path());
+		Client client(engine);
+		CHECK(settings(client) == std::make_pair(std::string("touch"), true));
+		CHECK(run(client, "automation.get").at("trim") == false); // not one of them
+
+		// In a transaction too, and a failed one leaves both as they were.
+		const auto transaction = [&](Json more)
+		{
+			Json commands = Json::array({{{"command", "automation.set"},
+				{"parameters", {{"writeMode", "crossover"}, {"followsEvents", false}}}}});
+			if (!more.is_null())
+				commands.push_back(std::move(more));
+			return client.call("history.transaction", {{"description", "Modes"}, {"commands", std::move(commands)}})
+				.ok();
+		};
+		CHECK(!transaction({{"command", "track.remove"}, {"parameters", {{"track", 999999}}}}));
+		CHECK(settings(client) == std::make_pair(std::string("touch"), true));
+		CHECK(run(client, "settings.get", {{"key", "editing.automationWriteMode"}}).at("value") == "touch");
+		CHECK(transaction(nullptr));
+	}
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	CHECK(settings(client) == std::make_pair(std::string("crossover"), false));
+
+	// The settings and automation.set are the same values, whichever changes.
+	std::mutex mutex;
+	std::vector<Json> events;
+	const Listener listener{engine, [&](const Event& event)
+		{
+			const std::scoped_lock lock(mutex);
+			if (event.name == "automation.changed")
+				events.push_back(event.data);
+		}};
+	run(client, "settings.set", {{"key", "editing.automationWriteMode"}, {"value", "latch"}});
+	CHECK(settings(client) == std::make_pair(std::string("latch"), false));
+	const std::scoped_lock lock(mutex);
+	REQUIRE(events.size() == 1);
+	CHECK(events[0].at("writeMode") == "latch");
 }
