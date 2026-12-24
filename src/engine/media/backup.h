@@ -32,6 +32,9 @@ namespace gnubase::engine
 	// Windows and macOS. Only ASCII letters fold.
 	std::string foldedName(const std::filesystem::path& name);
 
+	// What tells whether two paths name the same file, also a missing one: the absolute path, folded (foldedName).
+	std::string fileKey(const std::filesystem::path& file);
+
 	// Creates an empty file in folder, which must exist, and returns its path: name, or if a file of that name is
 	// there, "<stem>-2<extension>", "<stem>-3<extension>" and so on; names that differ only in case count as there.
 	// Creating fails if the file is there, even if another job or program creates it at the same moment, so two writers

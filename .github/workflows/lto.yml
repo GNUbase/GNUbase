@@ -45,9 +45,7 @@ jobs:
       - name: Install packages (Linux)
         timeout-minutes: 15
         if: runner.os == 'Linux'
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends $(yq '.env.LINUX_PACKAGES' .github/workflows/ci.yml)
+        run: tools/ci-apt-install.sh $(yq '.env.LINUX_PACKAGES' .github/workflows/ci.yml)
 
       - name: Configure
         run: cmake --preset ${{ matrix.preset }}

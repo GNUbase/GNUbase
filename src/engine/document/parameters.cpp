@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <map>
@@ -987,11 +988,13 @@ namespace gnubase::engine
 		}
 
 		// Takes a value or a text for the parameter, stops at its range, sets it, announces the channel or slot it
-		// changed and passes it on to linked channels, and returns the parameter. Shared by parameter.set and
-		// quickControl.set.
-		Json applyParameterValue(Project& project, CommandContext& context, const ProjectModel& model, Channel& channel,
-			const ChannelParameter& parameter, const Json& parameters)
+		// changed and passes it on to linked channels, and returns the parameter.
+		Json setParameter(Project& project, CommandContext& context, const ProjectModel& model)
 		{
+			const Json& parameters = context.parameters();
+			Channel busSlots;
+			Channel& channel = parameterChannel(project, parameters, busSlots);
+			const ChannelParameter parameter = findParameter(project, channel, target(parameters.at("target")));
 			const processors::ParameterInfo& info = parameter.info;
 			SlotTexts texts(model);
 			require(parameters.contains("value") != parameters.contains("text"), "give a value or text, not both");
@@ -1021,15 +1024,6 @@ namespace gnubase::engine
 				context.emit("channel.changed", {{"channel", toJson(channel)}});
 			passOn(project, model, channel, parameter, before, newValue, parameters, context);
 			return {{"parameter", describe(project, channel, parameter, texts)}};
-		}
-
-		Json setParameter(Project& project, CommandContext& context, const ProjectModel& model)
-		{
-			const Json& parameters = context.parameters();
-			Channel busSlots;
-			Channel& channel = parameterChannel(project, parameters, busSlots);
-			const ChannelParameter parameter = findParameter(project, channel, target(parameters.at("target")));
-			return applyParameterValue(project, context, model, channel, parameter, parameters);
 		}
 
 		// The host of an instrument that only loads a program.
@@ -1108,8 +1102,8 @@ namespace gnubase::engine
 
 		// What quickControl.list reports for one slot: the slot and its target, with the track of another track's
 		// parameter, and for an assigned one the parameter's description as parameter.list returns it, with the slot
-		// added. A target that no longer fits the channel, e.g. from a newer build's file or of a track that is gone,
-		// reports no parameter.
+		// and the parameter's channel added. A target that no longer fits the channel, e.g. from a newer build's file
+		// or of a track that is gone, reports no parameter.
 		Json describeQuickControl(const Project& project, const Track& track, size_t slot, SlotTexts& texts)
 		{
 			const std::optional<AutomationTarget>& assigned = track.quickControls.at(slot);
@@ -1127,6 +1121,7 @@ namespace gnubase::engine
 				return item;
 			Json description = describe(project, *channel, *found, texts);
 			description["slot"] = slot;
+			description["channel"] = channel->id;
 			description["target"] = std::move(target);
 			return description;
 		}
@@ -1179,11 +1174,11 @@ namespace gnubase::engine
 			return quickControlSlots(model, project, track);
 		}
 
-		// Changes the value of the parameter assigned to a slot, as parameter.set does for the track's channel.
-		Json setQuickControl(Project& project, CommandContext& context, const ProjectModel& model)
+		// Changes the value of the parameter assigned to a slot with parameter.set, on the channel the parameter is on.
+		Json setQuickControl(Project& project, CommandContext& context, ProjectModel& model)
 		{
-			const Json& parameters = context.parameters();
-			Track& track = quickControlTrack(project, parameters);
+			Json parameters = context.parameters();
+			const Track& track = quickControlTrack(project, parameters);
 			const size_t slot = quickControlSlot(parameters);
 			const std::optional<AutomationTarget>& assigned = track.quickControls.at(slot);
 			if (!assigned.has_value())
@@ -1191,9 +1186,11 @@ namespace gnubase::engine
 			const Channel* on = quickControlChannel(project, track, slot);
 			require(on != nullptr,
 				"slot " + std::to_string(slot) + "'s track " + idText(track.quickControlTracks.at(slot)) + " is gone");
-			Channel& channel = project.channels.at(on->id);
-			const ChannelParameter parameter = findParameter(project, channel, *assigned);
-			return applyParameterValue(project, context, model, channel, parameter, parameters);
+			parameters.erase("track");
+			parameters.erase("slot");
+			parameters["channel"] = on->id;
+			parameters["target"] = toJson(*assigned);
+			return model.runEdit("parameter.set", project, parameters, context);
 		}
 
 		// Remove All QC Assignments (reference manual p. 1010): clears every slot.
@@ -1308,6 +1305,7 @@ namespace gnubase::engine
 				return item;
 			Json description = describe(project, channel, *found, texts);
 			description["slot"] = slot;
+			description["channel"] = channel.id;
 			description["target"] = std::move(target);
 			return description;
 		}
@@ -1926,14 +1924,14 @@ namespace gnubase::engine
 			remote.controls = controls;
 		}
 
-		// Applies a hardware control value to a slot's channel parameter, with pick-up mode when on, and touches the
-		// parameter in the command's undo step.
-		void applyRemoteHardwareValue(Project& project, CommandContext& context, ProjectModel& model,
+		// Applies a hardware control value to a slot's channel parameter with parameter.set, with pick-up mode when on.
+		// Returns whether it set the parameter.
+		bool applyRemoteHardwareValue(Project& project, CommandContext& context, ProjectModel& model,
 			QuickControlRemote& remote, size_t slot, Channel& channel, const ChannelParameter& parameter, int hardware)
 		{
 			const processors::ParameterInfo& info = parameter.info;
 			if (!(info.maximum > info.minimum))
-				return;
+				return false;
 			const double current = value(project, channel, parameter);
 			QuickControlRemote::SlotState& state = remote.states.at(slot);
 			if (remote.pickup)
@@ -1957,42 +1955,44 @@ namespace gnubase::engine
 					{
 						state.hardware = hardware;
 						state.tracking = false;
-						return;
+						return false;
 					}
 				}
 			}
 			const double newValue =
 				info.minimum + ((static_cast<double>(hardware) / 127.0) * (info.maximum - info.minimum));
-			const Json result =
-				applyParameterValue(project, context, model, channel, parameter, Json{{"value", newValue}});
+			// held false: a MIDI control has no release, so a jump must not block the lanes it writes (#2873).
+			const Json result = model.runEdit("parameter.set", project,
+				{{"channel", channel.id}, {"target", toJson(parameter.target)}, {"value", newValue}, {"held", false}},
+				context);
 			state.tracking = true;
 			state.hardware = hardware;
 			state.parameterValue = result.at("parameter").at("value").get<double>();
-			model.touchParameter(project, channel.id, toJson(parameter.target), context);
+			return true;
 		}
 
-		void applyRemoteControlValue(Project& project, CommandContext& context, ProjectModel& model,
+		bool applyRemoteControlValue(Project& project, CommandContext& context, ProjectModel& model,
 			QuickControlRemote& remote, size_t slot, int hardware)
 		{
 			if (remote.track == 0)
-				return;
+				return false;
 			const auto foundTrack = project.trackById.find(remote.track);
 			if (foundTrack == project.trackById.end())
-				return;
+				return false;
 			const Track& track = foundTrack->second;
 			if (track.channel == 0 || project.channels.count(track.channel) == 0)
-				return;
+				return false;
 			const std::optional<AutomationTarget>& assigned = track.quickControls.at(slot);
 			if (!assigned.has_value())
 			{
 				remote.states.at(slot) = {};
-				return;
+				return false;
 			}
 			const Channel* on = quickControlChannel(project, track, slot);
 			if (on == nullptr)
 			{
 				remote.states.at(slot) = {};
-				return;
+				return false;
 			}
 			Channel& channel = project.channels.at(on->id);
 			ChannelParameter parameter;
@@ -2003,46 +2003,46 @@ namespace gnubase::engine
 			catch (const CommandError&)
 			{
 				remote.states.at(slot) = {};
-				return; // the assigned parameter is gone
+				return false; // the assigned parameter is gone
 			}
-			applyRemoteHardwareValue(project, context, model, remote, slot, channel, parameter, hardware);
+			return applyRemoteHardwareValue(project, context, model, remote, slot, channel, parameter, hardware);
 		}
 
-		void applyGlobalRemoteControlValue(Project& project, CommandContext& context, ProjectModel& model,
+		bool applyGlobalRemoteControlValue(Project& project, CommandContext& context, ProjectModel& model,
 			QuickControlRemote& remote, size_t slot, int hardware)
 		{
 			if (remote.track == 0)
-				return;
+				return false;
 			const auto foundTrack = project.trackById.find(remote.track);
 			if (foundTrack == project.trackById.end())
 			{
 				remote.states.at(slot) = {};
-				return;
+				return false;
 			}
 			const Track& track = foundTrack->second;
 			if (track.channel == 0 || project.channels.count(track.channel) == 0)
 			{
 				remote.states.at(slot) = {};
-				return;
+				return false;
 			}
 			Channel& channel = project.channels.at(track.channel);
 			if (channel.instrument.empty())
 			{
 				remote.states.at(slot) = {};
-				return;
+				return false;
 			}
 			const std::vector<std::optional<AutomationTarget>> targets =
 				globalQuickControlTargets(model, project, channel);
 			if (slot >= targets.size())
 			{
 				remote.states.at(slot) = {};
-				return;
+				return false;
 			}
 			const std::optional<AutomationTarget>& target = targets.at(slot);
 			if (!target.has_value())
 			{
 				remote.states.at(slot) = {};
-				return;
+				return false;
 			}
 			ChannelParameter parameter;
 			try
@@ -2052,9 +2052,9 @@ namespace gnubase::engine
 			catch (const CommandError&)
 			{
 				remote.states.at(slot) = {};
-				return; // the instrument parameter is gone
+				return false; // the instrument parameter is gone
 			}
-			applyRemoteHardwareValue(project, context, model, remote, slot, channel, parameter, hardware);
+			return applyRemoteHardwareValue(project, context, model, remote, slot, channel, parameter, hardware);
 		}
 
 		void applyRemoteInput(
@@ -2063,6 +2063,7 @@ namespace gnubase::engine
 			const uint64_t inputPort = chordPadPortHash(remote.input);
 			auto controls = remote.controls;
 			bool learned = false;
+			bool applied = false;
 			for (const Json& event : context.parameters().at("events"))
 			{
 				if (const auto port = event.find("port"); port != event.end() && port->get<uint64_t>() != inputPort)
@@ -2087,12 +2088,14 @@ namespace gnubase::engine
 					if (const std::optional<QuickControlRemoteBinding>& binding = remote.controls.at(slot);
 						binding.has_value() && binding->channel == channel && binding->controller == controller)
 					{
-						if (global)
-							applyGlobalRemoteControlValue(project, context, model, remote, slot, hardware);
-						else
-							applyRemoteControlValue(project, context, model, remote, slot, hardware);
+						applied =
+							(global ? applyGlobalRemoteControlValue(project, context, model, remote, slot, hardware)
+									: applyRemoteControlValue(project, context, model, remote, slot, hardware)) ||
+							applied;
 					}
 			}
+			if (!applied)
+				context.markUnchanged(); // such as a controller that no slot has, which mustn't keep a movement going
 			if (learned)
 			{
 				storeRemote(remote, remote.input, remote.pickup, controls);
@@ -2101,6 +2104,17 @@ namespace gnubase::engine
 					global ? "quickControl.globalRemoteChanged" : "quickControl.remoteChanged", remoteToJson(remote));
 			}
 		}
+	}
+
+	std::string ProjectModel::remoteMovement(const Json& parameters)
+	{
+		constexpr double pause = 500.0; // ms
+		const double time = parameters.value("time",
+			std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now().time_since_epoch()).count());
+		if (std::abs(time - m_remoteTime) > pause)
+			++m_remoteMovement;
+		m_remoteTime = time;
+		return "remote control " + std::to_string(m_remoteMovement);
 	}
 
 	void ProjectModel::registerQuickControlCommands(Engine& engine)
@@ -2127,7 +2141,8 @@ namespace gnubase::engine
 				"target, the automation target of the channel parameter assigned to it, with track for another track's "
 				"parameter (see quickControl.assign), or null for an empty slot; an "
 				"assigned slot also has the parameter as parameter.list describes it (name, minimum, maximum, default, "
-				"unit, stepped, options, value, text), with its slot. Assignments are saved with the project.",
+				"unit, stepped, options, value, text), with its slot and channel, the id of the channel the parameter "
+				"is on, which parameter.set and automation.values name it by. Assignments are saved with the project.",
 				objectSchema({{"track", idSchema}}, {"track"}), slotsResult, true},
 			[this](Project& project, CommandContext& context) { return listQuickControls(*this, project, context); });
 		add(engine,
@@ -2149,13 +2164,17 @@ namespace gnubase::engine
 				"quickControl.assign): values beyond the range stop at "
 				"its ends, stepped parameters round to their steps, and on a channel in a link group a change of the "
 				"fader's volume, pan or mute or of the strip's equalizer or dynamics goes on to its other channels "
-				"unless linked is false, and absolute and quickLink work as parameter.set's (Abs and Q-Link, "
-				"reference manual pp. 460-461). The slot must have a parameter assigned. One undo step. Returns the "
-				"parameter.",
+				"unless linked is false, and absolute, quickLink and from work as parameter.set's (Abs and Q-Link, "
+				"reference manual pp. 460-461). It touches the parameter (automation.touched) and writes automation "
+				"on the parameter's track as parameter.set does, with its released and held: released true, with or "
+				"without a value, lets go of the control, which punches out in touch mode. The slot must have a "
+				"parameter assigned. One undo step. Returns the parameter.",
 				objectSchema(
 					{{"track", idSchema}, {"slot", slotSchema}, {"value", {{"type", "number"}}},
 						{"text", {{"type", "string"}}}, {"linked", {{"type", "boolean"}}},
-						{"absolute", {{"type", "boolean"}}}, {"quickLink", {{"type", "array"}, {"items", idSchema}}}},
+						{"absolute", {{"type", "boolean"}}}, {"quickLink", {{"type", "array"}, {"items", idSchema}}},
+						{"released", {{"type", "boolean"}}}, {"held", {{"type", "boolean"}}},
+						{"from", {{"type", "number"}}}},
 					{"track", "slot"}),
 				{{"type", "object"}, {"properties", {{"parameter", {{"type", "object"}}}}},
 					{"required", {"parameter"}}},
@@ -2203,7 +2222,7 @@ namespace gnubase::engine
 				"with the project. Only the track that plays the instrument has them: an instrument track or a rack "
 				"return. Each slot has its index (slot, 0 to 7) and its target, the instrument parameter the "
 				"instrument puts there, or null; a target also has the parameter as parameter.list describes it, with "
-				"its slot. Change a value with parameter.set, its target the slot's.",
+				"its slot and channel. Change a value with parameter.set, its channel and target the slot's.",
 				objectSchema({{"track", idSchema}}, {"track"}), slotsResult, true},
 			[this](Project& project, CommandContext& context)
 			{ return listGlobalQuickControls(*this, project, context); });
@@ -2311,13 +2330,14 @@ namespace gnubase::engine
 				{});
 		const Json remoteEventsSchema = objectSchema(
 			{{"events",
-				{{"type", "array"},
-					{"items",
-						objectSchema({{"channel", {{"type", "integer"}, {"minimum", 0}, {"maximum", 15}}},
-										 {"controller", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}},
-										 {"value", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}},
-										 {"port", {{"type", "integer"}, {"minimum", 0}}}},
-							{"channel", "controller", "value"})}}}},
+				 {{"type", "array"},
+					 {"items",
+						 objectSchema({{"channel", {{"type", "integer"}, {"minimum", 0}, {"maximum", 15}}},
+										  {"controller", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}},
+										  {"value", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}},
+										  {"port", {{"type", "integer"}, {"minimum", 0}}}},
+							 {"channel", "controller", "value"})}}},
+				{"time", {{"type", "number"}}}},
 			{"events"});
 		const auto registerRemote = [this, &engine, remoteResult, remoteSetSchema, remoteEventsSchema](
 										const std::shared_ptr<QuickControlRemote>& remote, bool global)
@@ -2369,8 +2389,8 @@ namespace gnubase::engine
 						"or "
 						"nulls. It is saved globally in the settings folder, not in the project; emits " +
 						changed + " and returns the setup. One control change drives one quick control slot: " + slots +
-						" take the control's value over the parameter's range, in one undo step per " + input +
-						" call.",
+						" take the control's value over the parameter's range, in one undo step per movement (see " +
+						input + ").",
 					remoteSetSchema, remoteResult, false},
 				[remote, changed, setInput](CommandContext& context)
 				{
@@ -2458,7 +2478,8 @@ namespace gnubase::engine
 					context.emit(changed, state);
 					return state;
 				});
-			addEdit(engine,
+			addEdit(
+				engine,
 				{input, 1,
 					"The control changes that came in on the remote control's MIDI input, as the audio engine reports "
 					"them (#195): each event has its MIDI channel (0 to 15), controller (0 to 127) and value (0 to "
@@ -2470,15 +2491,16 @@ namespace gnubase::engine
 						"otherwise " +
 						slots +
 						" bound to it change their parameters over their ranges, with pick-up mode "
-						"waiting until the control reaches the parameter's value when it is on. One undo step per "
-						"call.",
+						"waiting until the control reaches the parameter's value when it is on. " +
+						g_remoteMovementText,
 					remoteEventsSchema, objectSchema(Json::object()), false},
 				"Remote control",
 				[this, remote, global](Project& project, CommandContext& context)
 				{
 					applyRemoteInput(*this, project, context, *remote, global);
 					return Json::object();
-				});
+				},
+				[this](const Json& parameters) { return remoteMovement(parameters); });
 		};
 		registerRemote(std::make_shared<QuickControlRemote>(engine.settingsDirectory(), "quickControl.remote"), false);
 		registerRemote(

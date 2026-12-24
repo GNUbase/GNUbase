@@ -340,6 +340,9 @@ namespace gnubase::ui
 		// the locators when the click is between them; one below the tracks adds a MIDI track (see onAddTrack).
 		const std::vector<uint64_t>& selection() const { return m_selection; }
 		void select(std::vector<uint64_t> events);
+		// The project's audio events that play one of the clips, also those inside audio parts, by where they start:
+		// objects of project(), valid until its next update. Not those that inactive track versions hold.
+		std::vector<const engine::Json*> eventsPlaying(const std::vector<uint64_t>& clips) const;
 		// Where the selection starts, in ticks: the selection range's start, else the first selected event's; none
 		// without either (Tap Tempo's tempo event, reference manual p. 1458).
 		std::optional<int64_t> selectionStart() const;

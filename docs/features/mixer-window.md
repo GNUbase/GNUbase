@@ -108,7 +108,8 @@ cursor (`automation.values`, [automation.md](automation.md), #2874) in place of 
       .mixer-routing[section=routing]   Routing (mixers only): select[param=input] (audio tracks), select[param=output], hidden by default
       .mixer-pre, .mixer-eq, .mixer-strip   Pre, Equalizer and Strip (audio channels), hidden by default (channel-strip.md)
       .mixer-inserts[section=inserts]   Inserts (audio channels, output busses), hidden by default: the shared insert rack
-                                        (.insert rows, plugin-slots.md)
+                                        (.insert rows, plugin-slots.md) below .mixer-inserts-header,
+                                        contextmenu #mixer-chain-menu (FX chain presets)
       .mixer-sends[section=sends]       Sends (audio channels), hidden by default (routing.md)
       .mixer-cue-sends[section=cueSends]   Cue Sends (audio channels; mixer windows and channel settings only), hidden
                                         by default (control-room.md)
@@ -125,8 +126,9 @@ cursor (`automation.values`, [automation.md](automation.md), #2874) in place of 
 ```
 
 - **Inserts** (p. 477, [plugin-slots.md](plugin-slots.md)): the shared `ui::InsertRack` rack in the strips of
-  audio channels and top-level output busses, hidden by default until Set up Window Layout shows it. Its menus are `#mixer-effect-menu` and
-  `#mixer-insert-menu`.
+  audio channels and top-level output busses, hidden by default until Set up Window Layout shows it. Its menus are
+  `#mixer-effect-menu`, `#mixer-insert-menu`, `#mixer-preset-menu` and, on the section's header
+  (`.mixer-inserts-header`, p. 478), `#mixer-chain-menu` with the FX chain presets.
 - **Channels** (p. 438): the input busses first, then the channels of the tracks from top to bottom (audio,
   instrument, MIDI, group and effect tracks, and folders with a group channel), then the output busses, as in the
   reference, where input and output channels have fixed places. MIDI channels have mute and solo but no fader; busses
