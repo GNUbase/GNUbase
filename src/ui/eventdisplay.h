@@ -474,12 +474,13 @@ namespace gnubase::ui
 		// zoom.full, zoom.undo, zoom.redo and view.autoScroll (on or off); locate.nudgeCursorLeft and
 		// locate.nudgeCursorRight move the project cursor by a grid step; and the edits of parts and events:
 		// edit.delete, edit.mute, edit.unmute, edit.lock, edit.unlock, edit.splitAtCursor, edit.splitLoop, edit.glue,
-		// edit.duplicate, edit.repeat (opens the Repeat Events dialog), edit.fillLoop, edit.toRealCopy, edit.nudgeLeft,
+		// edit.duplicate, edit.repeat (opens the Repeat Events dialog), edit.fillLoop, edit.toRealCopy, edit.group,
+		// edit.ungroup, edit.slipContentLeft, edit.slipContentRight, edit.nudgeLeft,
 		// edit.nudgeRight, edit.nudgeStartLeft, edit.nudgeStartRight, edit.nudgeEndLeft, edit.nudgeEndRight,
 		// edit.nudgeTopUp, edit.nudgeTopDown, edit.nudgeBottomUp, edit.nudgeBottomDown,
-		// edit.moveStartToCursor, edit.moveEndToCursor, edit.selectAll, edit.selectNone, edit.invertSelection,
-		// edit.selectInLoop, edit.selectFromStartToCursor, edit.selectFromCursorToEnd, edit.selectUnderCursor and
-		// edit.selectOnSelectedTracks (both on useTrackSelection's tracks), and
+		// edit.moveStartToCursor, edit.moveEndToCursor, edit.toFront, edit.toBack, edit.selectAll, edit.selectNone,
+		// edit.invertSelection, edit.selectInLoop, edit.selectFromStartToCursor, edit.selectFromCursorToEnd,
+		// edit.selectUnderCursor and edit.selectOnSelectedTracks (both on useTrackSelection's tracks), and
 		// Left and Right's edit.selectPrevious and edit.selectNext; and edit.locatorsToSelection sets the locators
 		// around the selected events. The Fades menu (#138, docs/features/fades.md): audio.fadeInToRange,
 		// audio.fadeOutFromRange and audio.adjustFadesToRange on the selection range, audio.crossfade (crossfades the
@@ -600,6 +601,7 @@ namespace gnubase::ui
 			Events,        // moves or copies the selection
 			ResizeStart,   // the start of the selection
 			ResizeEnd,     // its end
+			Slip,          // the content of the selection, under its borders (#2905)
 			Rectangle,     // a rectangle that selects, mutes or zooms
 			Range,         // a selection range
 			RangeMove,     // the selection range's contents, or a copy of them, from m_dragRange
@@ -678,13 +680,14 @@ namespace gnubase::ui
 			double end = 0.0;
 			bool mute = false;
 			std::optional<double> snapPoint; // audio events, inside them, in seconds
-			// An audio event's entry on its track's lane, which shows it only where none in front covers it (#99): if
-			// it is muted, m_mutedPieces has what shows.
+			// An audio event's or audio part's entry on its track's lane, which shows it only where none in front
+			// covers it (#99): if it is muted, m_mutedPieces has what shows.
 			bool onTrackLane = false;
 			bool audio = false; // audio events keep their length in samples when moved by ticks
 			// An audio event's hitpoints that count, inside it, where they play, in seconds (reference manual
 			// p. 636): the project window shows them for the selected event.
 			std::vector<double> hitpoints;
+			std::string name;
 			uint64_t track = 0;
 			bool linear = false; // its track's time base
 			bool midi = false;   // a MIDI part
@@ -886,6 +889,9 @@ namespace gnubase::ui
 		void areaDown(Rml::Event& event, double x, double y);
 		// A right click that opens the context menu selects the event there, unless it's selected already.
 		void areaRightDown(Rml::Event& event, double x, double y);
+		// Fills the context menu's To Front submenu (reference manual p. 226) with the events that overlap at x and y
+		// on their track, by name, the one in front first; it is hidden where fewer than two do.
+		void showToFrontMenu(double x, double y);
 		void areaMove(Rml::Event& event, double dx, double dy);
 		// A Ctrl/Shift press left for a click: drags the pressed event once the drag starts.
 		void narrowToPressed();
@@ -907,6 +913,9 @@ namespace gnubase::ui
 		// the preview of them that the display shows while the edge is dragged; the release, which sends them; and
 		// Escape, which cancels the drag if it is one of edges.
 		engine::Json resizeParameters(double dx, Drag drag) const;
+		// event.slip's for a drag of the content dx dp across: with a snap type that has the grid, the distance snaps
+		// to whole grid steps.
+		engine::Json slipParameters(double dx) const;
 		void previewResize(engine::Json parameters);
 		void askResizePreview();
 		void endResize(); // drops the preview and the answers still on their way
@@ -923,7 +932,7 @@ namespace gnubase::ui
 		// Sends the move or copy of the selection: the shift's parameters (event.move's delta or ticks), lanes down.
 		void moveSelection(engine::Json shift, int lanes, bool copy, bool shared);
 		// Sends the move or copy of events onto other tracks, by the track each goes onto, in one undo step.
-		void moveOnto(engine::Json shift, std::map<uint64_t, std::vector<uint64_t>> byTrack, bool copy);
+		void moveOnto(engine::Json shift, const std::map<uint64_t, std::vector<uint64_t>>& byTrack, bool copy);
 		void doubleClick(Rml::Event& event);
 		void showSelection();
 		// Sends an event.* command for the selection; with selectResult, the events it returns become the selection.
@@ -937,8 +946,8 @@ namespace gnubase::ui
 		void selectWhere(const std::function<bool(const Shown&)>& selected);
 		// Group Editing of folder tracks (#1579, reference manual p. 274): each track's outermost folder with Group
 		// Editing on, for the tracks that have one; the events and parts with those of their folder's other tracks
-		// that have the same start, end and lane; and a range's tracks with the other tracks of their folders, in the
-		// project's order.
+		// that have the same start, end and lane, or on other tracks the others of their group (#2908), each once by
+		// id; and a range's tracks with the other tracks of their folders, in the project's order.
 		std::map<uint64_t, uint64_t> editGroups() const;
 		std::vector<uint64_t> withEditGroups(std::vector<uint64_t> events) const;
 		std::vector<uint64_t> withEditGroupTracks(const std::vector<uint64_t>& tracks) const;
@@ -1033,7 +1042,7 @@ namespace gnubase::ui
 		bool crossfadeDown(const Shown& shown, double x);
 		// The release of a Drag::Crossfade at y dp: dragged out of the event's lane, the crossfade is removed.
 		void crossfadeUp(double y);
-		// The fade length in seconds that a drag of a handle gives an event's fade in or fade out.
+		// The fade length in seconds that a drag of a handle gives the fade in or fade out of one of fadedAudio.
 		double draggedFade(uint64_t event, bool in) const;
 		void showFades(); // the fade lines and the selected audio events' handles
 		// A double click on an event at seconds: in a crossfade's zone, opens the crossfade editor.
@@ -1043,6 +1052,9 @@ namespace gnubase::ui
 		bool openSelectedCrossfade();
 		// The selected audio events, by id.
 		std::vector<uint64_t> selectedAudio() const;
+		// The audio events whose fades change together: the selected ones by id, then the others of the selection's
+		// groups (#2908), which are on hidden tracks.
+		std::vector<uint64_t> fadedAudio() const;
 		// The selected MIDI parts, by id.
 		std::vector<uint64_t> selectedMidi() const;
 		// A click on one of the Tempo Detection dialog's buttons: tempo.detect with what they say.
@@ -1402,8 +1414,12 @@ namespace gnubase::ui
 		std::string m_toolColor;                         // empty: the color set's first
 		std::vector<std::string> m_laneTypes;            // and its type
 		std::vector<bool> m_laneLinear;                  // and whether its time base is linear
+		// Audio events and audio parts in the order they are stacked, the one in front last, then MIDI parts.
 		std::vector<Shown> m_events;
 		std::vector<std::pair<size_t, TimeSpan>> m_mutedPieces; // by lane: what shows of covered muted events
+		// By audio event and audio part: what its track's lane shows of it, where none in front covers it. A selected
+		// event shows there too, so that one behind another doesn't look like the one that plays (#2906).
+		std::map<uint64_t, std::vector<TimeSpan>> m_pieces;
 		std::vector<uint64_t> m_selection;
 		int64_t m_sentSelectionStart = -1;
 		int64_t m_sentSelectionEnd = -1;
@@ -1414,11 +1430,16 @@ namespace gnubase::ui
 		FadeLines* m_fadeLines = nullptr;      // over the waveforms
 		// The .part-mark icons (attribute part, its id) in a .part-marks-of at the upper right corner of each MIDI part
 		// and audio event shown: .independent if it is excluded from global transpose (#168, #1368, reference manual
-		// p. 421), .locked if it is locked (#384, p. 276), .shared if it is a shared copy (p. 272).
+		// p. 421), .locked if it is locked (#384, p. 276), .shared if it is a shared copy (p. 272), .stretched if it
+		// plays time-stretched (#2904, p. 266), and for an audio part if one of its events does, .grouped if it is
+		// grouped with others (#2908, p. 274).
 		Rml::Element* m_partMarks = nullptr;
 		std::set<uint64_t> m_independent;
 		std::set<uint64_t> m_locked;
 		std::set<uint64_t> m_shared;
+		std::set<uint64_t> m_stretched;
+		std::set<uint64_t> m_grouped;               // events whose group (#2908) has others
+		std::map<uint64_t, uint64_t> m_eventGroups; // the group of each event that has one, on hidden tracks too
 		std::map<uint64_t, AudioEventSpan> m_audioSpans;
 		// The recording in progress (recording.changed / recording.get), shown as events until recording.added or
 		// recording.failed: its temporary media ids and stable display event ids for each file and take.

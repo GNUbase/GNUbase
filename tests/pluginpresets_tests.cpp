@@ -8,6 +8,9 @@
 #include "plugin/events.h"
 #include "plugin/extensions.h"
 #include "plugin/plugin.h"
+#include "plugin/remote/hostconnection.h"
+#include "plugin/remote/protocol.h"
+#include "plugin/remote/proxy.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
@@ -1965,4 +1968,53 @@ TEST_CASE("channel FX chain presets save a channel's inserts and load them onto 
 	CHECK(run(client, "channel.fxChainPresets").at("presets").empty());
 	CHECK_THAT(reject(client, "channel.loadFxChainPreset", {{"channel", target}, {"name", "Vocal"}}),
 		ContainsSubstring("no FX chain preset"));
+}
+
+TEST_CASE("listing a hosted plugin's presets leaves only the slot's instance in the host process", "[integration]")
+{
+	namespace remote = gnubase::plugin::remote;
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	gnubase::plugin::Descriptor descriptor;
+	descriptor.id = "test:synth";
+	descriptor.format = "test";
+	descriptor.formatId = "org.gnubase.test.synth";
+	descriptor.name = "GNUbase Test Synth";
+	descriptor.vendor = "GNUbase";
+	descriptor.version = "1";
+	descriptor.features = {"instrument"};
+	engine.pluginManager().noteLoaded({"test:synth", "", "GNUbase"}, descriptor);
+	Client client(engine);
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1}});
+	const ObjectId channel = run(client, "track.add", {{"type", "instrument"}}).at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", channel}, {"instrument", "test:synth"}});
+	engine.pluginHosts().run([] {}).get(); // the slot's instance is made
+	CHECK(presetsReady(client, channel, "test:synth").at("presets").size() == 2);
+
+	// A plugin of the test's own in the same process shows its connection. Initialized twice, it is one instance too.
+	const std::unique_ptr<remote::RemotePlugin> probe = engine.pluginHosts().create({"test:synth", "", "GNUbase"});
+	REQUIRE(engine.pluginHosts().hosts().size() == 1);
+	REQUIRE(probe->init());
+	REQUIRE(probe->init());
+	const std::shared_ptr<remote::HostConnection> host = probe->host();
+	const uint32_t next = host->newInstance();
+	CHECK(next == 4); // after the slot's, the discovery's and the test's
+	size_t instances = 0;
+	for (uint32_t id = 1; id < next; ++id)
+	{
+		// An instance no proxy knows asks its host for a rescan here, which would go to a proxy that is gone.
+		remote::Writer state;
+		state.u8(static_cast<uint8_t>(gnubase::plugin::StateContext::Project));
+		const remote::HostConnection::Reply saved =
+			host->request(remote::Message::SaveState, id, state.data(), std::chrono::seconds(30));
+		if (!saved.ok)
+			continue;
+		++instances;
+		remote::Reader reader(saved.body);
+		const std::vector<uint8_t> bytes = reader.bytes();
+		state.bytes(bytes.data(), bytes.size());
+		CHECK(host->request(remote::Message::LoadState, id, state.data(), std::chrono::seconds(30)).ok);
+	}
+	CHECK(instances == 2); // the slot's and the test's
 }

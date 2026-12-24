@@ -1664,8 +1664,9 @@ meter .meter-peak
 }
 
 /* Marks at the upper right corner of events and parts: .independent if excluded from global transpose (reference manual
-   p. 421), .locked (p. 276), .shared for shared copies (p. 272). Code puts each event's marks in a .part-marks-of and
-   sets its right to the event's end, so the icons line up leftwards inside the event. */
+   p. 421), .locked (p. 276), .shared for shared copies (p. 272), .stretched for time-stretched audio (p. 266),
+   .grouped for grouped events (p. 274). Code puts each event's marks in a .part-marks-of and sets its right to the
+   event's end, so the icons line up leftwards inside the event. */
 .event-display .part-marks
 {
 	position: absolute;
