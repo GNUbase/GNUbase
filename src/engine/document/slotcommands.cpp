@@ -921,9 +921,10 @@ namespace gnubase::engine
 					each["channel"] = channel->first;
 					each["track"] = channel->second.track;
 					each["trackName"] = track != project.trackById.end() ? track->second.name : std::string();
-					each["name"] = instrument       ? instrumentName(plugin)
-						: slot->second.name.empty() ? plugin
-													: slot->second.name;
+					if (instrument)
+						each["name"] = instrumentName(plugin);
+					else
+						each["name"] = slot->second.name.empty() ? plugin : slot->second.name;
 					each["instrument"] = instrument;
 					known.push_back(std::move(each));
 				}
