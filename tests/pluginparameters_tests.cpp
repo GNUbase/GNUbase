@@ -2912,6 +2912,7 @@ namespace
 
 		explicit KnobPlugin(gnubase::plugin::Host& host) : m_host(host) { m_descriptor.id = "test:knob"; }
 
+		std::atomic<double> defaultValue{0.0}; // of both; the caller asks for the rescan
 		double value(uint32_t param) const { return m_values.at(param - 1).load(); }
 		// With the next block or flush.
 		void turn(uint32_t param, double value)
@@ -2959,6 +2960,7 @@ namespace
 			info.flags = gnubase::plugin::ParamInfo::Automatable;
 			info.minimum = -24.0;
 			info.maximum = 24.0;
+			info.defaultValue = defaultValue.load();
 			return index < 2;
 		}
 		bool paramValue(uint32_t param, double& result) const override
@@ -3194,4 +3196,92 @@ TEST_CASE("a gesture in a hosted instrument's editor writes its track's automati
 	const size_t steps = historySteps(client);
 	session.turn(KnobPlugin::g_second, 2.0);
 	CHECK(historySteps(client) == steps);
+}
+
+TEST_CASE("a linked channel's hosted plugin gets a parameter passed on to it, and what undo and redo give it",
+	"[integration]")
+{
+	const bool quickLink = GENERATE(false, true);
+	CAPTURE(quickLink);
+	KnobSession session(false);
+	Client& client = session.client;
+	KnobPlugin* const plugin = session.made->load();
+	const auto other =
+		run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("channel").at("id").get<ObjectId>();
+	const auto otherSlot = insert(client, other, "test:knob").get<ObjectId>();
+	session.settle();
+	REQUIRE(until([&] { return !parameterOf(client, other, "First").is_null(); }));
+	KnobPlugin* const linked = session.made->load();
+	REQUIRE(linked != plugin);
+	if (!quickLink)
+		run(client, "linkGroup.add", {{"channels", {session.channel, other}}, {"inserts", true}});
+
+	const auto document = [&]
+	{
+		const Json target = {{"type", "plugin"}, {"slot", otherSlot}, {"parameter", KnobPlugin::g_first}};
+		return run(client, "parameter.get", {{"channel", other}, {"target", target}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+	const auto turnLinked = [&](double value)
+	{
+		linked->turn(KnobPlugin::g_first, value);
+		REQUIRE(until(
+			[&]
+			{
+				session.settle();
+				return document() == value;
+			}));
+	};
+	const auto set = [&](double value)
+	{
+		Json parameters = {
+			{"channel", session.channel}, {"target", session.target(KnobPlugin::g_first)}, {"value", value}};
+		if (quickLink)
+			parameters["quickLink"] = Json::array({other});
+		run(client, "parameter.set", parameters);
+		session.settle();
+	};
+	const auto plays = [&](double own, double linkedValue)
+	{
+		CHECK(session.document(KnobPlugin::g_first) == own);
+		CHECK(plugin->value(KnobPlugin::g_first) == own);
+		CHECK(document() == linkedValue);
+		CHECK(linked->value(KnobPlugin::g_first) == linkedValue);
+	};
+
+	// The value moves by as much, from the one that the linked plugin turned to itself.
+	turnLinked(10.0);
+	plays(KnobPlugin::g_firstValue, 10.0);
+	set(3.0);
+	plays(3.0, 7.0);
+	session.history("history.undo");
+	plays(KnobPlugin::g_firstValue, 10.0);
+	session.history("history.redo");
+	plays(3.0, 7.0);
+
+	// The same once a value was set for it.
+	turnLinked(12.0);
+	set(1.0);
+	plays(1.0, 10.0);
+	session.history("history.undo");
+	plays(3.0, 12.0);
+}
+
+TEST_CASE("a rescan that changes a parameter's default leaves an inactive plugin the value it has", "[unit]")
+{
+	TestHost host;
+	auto made = std::make_unique<KnobPlugin>(host);
+	KnobPlugin& plugin = *made;
+	plugins::PluginSlot slot(std::move(made));
+	plugin.defaultValue.store(1.0);
+	REQUIRE(slot.refreshParameters(gnubase::plugin::HostParams::All));
+	slot.flushParameters();
+	CHECK(plugin.value(KnobPlugin::g_first) == KnobPlugin::g_firstValue);
+	const std::vector<plugins::PluginParameter> parameters = slot.parameters();
+	REQUIRE(parameters.size() == 2);
+	CHECK(parameters[0].info.defaultValue == 1.0);
+	CHECK(parameters[0].value == KnobPlugin::g_firstValue);
+	slot.destroy();
 }

@@ -23,7 +23,8 @@ namespace gnubase::tests::vst3adapter
 		Mode = 2,         // list: Clean, Invert, Mute (VST3's rule for steps); unit "Amp"
 		Latency = 3,      // latency 1000 * normalized samples, applied at activation; a change restarts the component
 		Program = 4,      // program change of the root unit's program list: Init (gain 0.5), Loud (1.0), Quiet (0.25).
-						  // Its default, 0.7, lies between two steps: Quiet by VST3's rule.
+						  // Its default, 0.7, lies between two steps: Quiet by VST3's rule. A program also sets Mode
+						  // to Clean. The component reports both; the controller knows the gain by itself.
 		NoteCount = 5,    // read only: note ons received / 128, reported at the note on's sample
 		LastTuning = 6,   // read only: the last tuning note expression received (normalized)
 		Tempo = 7,        // read only: the tempo / 1000 at the start of every process call

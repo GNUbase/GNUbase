@@ -220,15 +220,12 @@ namespace gnubase::engine::plugins
 		std::vector<PluginParameter> parameters;
 		static_cast<void>(readParameters(parameters));
 		std::vector<uint32_t> ids;
-		std::vector<double> defaults;
 		std::vector<std::pair<uint32_t, uint32_t>> index;
 		ids.reserve(parameters.size());
-		defaults.reserve(parameters.size());
 		index.reserve(parameters.size());
 		for (size_t i = 0; i < parameters.size(); ++i)
 		{
 			ids.push_back(parameters[i].info.id);
-			defaults.push_back(parameters[i].info.defaultValue);
 			index.emplace_back(parameters[i].info.id, static_cast<uint32_t>(i));
 		}
 		std::sort(index.begin(), index.end());
@@ -247,7 +244,6 @@ namespace gnubase::engine::plugins
 		{
 			const std::scoped_lock lock(m_parameterDataMutex);
 			m_parameterIds = std::move(ids);
-			m_defaults = std::move(defaults);
 			m_set.assign(m_parameterIds.size(), std::nullopt);
 			m_own.assign(m_parameterIds.size(), false);
 			m_targets = std::move(targets);
@@ -274,26 +270,11 @@ namespace gnubase::engine::plugins
 					[](const PluginParameter& parameter, uint32_t id) { return parameter.info.id == id; });
 			if (same)
 			{
-				bool changed = false;
 				for (size_t i = 0; i < parameters.size(); ++i)
-				{
 					// A set value that waits for a block is what the parameter will have, not what the plugin says yet,
 					// e.g. of the state it was just made with.
 					if (m_changed[i].load(std::memory_order_acquire))
 						parameters[i].value = m_targets[i].load(std::memory_order_relaxed);
-					const double defaultValue = parameters[i].info.defaultValue;
-					if (m_defaults[i] == defaultValue)
-						continue;
-					m_defaults[i] = defaultValue;
-					if (!m_active && !m_set[i].has_value())
-					{
-						m_targets[i].store(defaultValue, std::memory_order_relaxed);
-						m_changed[i].store(true, std::memory_order_release);
-						changed = true;
-					}
-				}
-				if (changed)
-					m_changes.fetch_add(1, std::memory_order_release);
 				const std::scoped_lock parameterLock(m_parameterMutex);
 				m_parameters = std::move(parameters);
 				return true;
@@ -309,12 +290,10 @@ namespace gnubase::engine::plugins
 		const std::scoped_lock parameterLock(m_parameterMutex);
 		const size_t count = parameters.size();
 		std::vector<uint32_t> ids;
-		std::vector<double> defaults;
 		std::vector<std::optional<double>> set(count);
 		std::vector<bool> own(count);
 		std::vector<std::pair<uint32_t, uint32_t>> index;
 		ids.reserve(count);
-		defaults.reserve(count);
 		index.reserve(count);
 		auto targets = std::make_unique<std::atomic<double>[]>(count);
 		auto changed = std::make_unique<std::atomic<bool>[]>(count);
@@ -323,7 +302,6 @@ namespace gnubase::engine::plugins
 		{
 			const PluginParameter& parameter = parameters[i];
 			ids.push_back(parameter.info.id);
-			defaults.push_back(parameter.info.defaultValue);
 			index.emplace_back(parameter.info.id, static_cast<uint32_t>(i));
 			targets[i].store(0.0, std::memory_order_relaxed);
 			changed[i].store(false, std::memory_order_relaxed);
@@ -345,7 +323,6 @@ namespace gnubase::engine::plugins
 		if (pending)
 			m_changes.fetch_add(1, std::memory_order_release);
 		m_parameterIds = std::move(ids);
-		m_defaults = std::move(defaults);
 		m_set = std::move(set);
 		m_own = std::move(own);
 		m_targets = std::move(targets);

@@ -37,8 +37,13 @@ namespace gnubase::engine
 		}
 
 		// The settings of the busses and of the channels with audio, and the VCA faders; MIDI channels have none.
-		std::vector<SnapshotChannel> capture(const Project& project, const plugins::SlotInstances::LiveStates& states)
+		std::vector<SnapshotChannel> capture(const Project& project, const ProjectModel& model)
 		{
+			std::vector<ObjectId> inserts; // without the hosted instruments, which a snapshot doesn't save
+			inserts.reserve(project.slots.size());
+			for (const auto& [id, slot] : project.slots)
+				inserts.push_back(id);
+			const plugins::SlotInstances::LiveStates states = model.liveStates(inserts);
 			std::vector<SnapshotChannel> channels;
 			for (const Bus& bus : project.busses)
 			{
@@ -350,7 +355,7 @@ namespace gnubase::engine
 					parameters.value("name", "Snapshot " + std::to_string(project.mixerSnapshots.size() + 1));
 				require(!snapshot.name.empty(), "a snapshot needs a name");
 				snapshot.notes = parameters.value("notes", std::string());
-				snapshot.channels = capture(project, model.liveStates());
+				snapshot.channels = capture(project, model);
 				project.mixerSnapshots.push_back(std::move(snapshot));
 				return announce(project, project.mixerSnapshots.size() - 1, context);
 			});
@@ -367,7 +372,7 @@ namespace gnubase::engine
 			[&model](Project& project, CommandContext& context)
 			{
 				const size_t index = snapshotIndex(project, context.parameters());
-				std::vector<SnapshotChannel> channels = capture(project, model.liveStates());
+				std::vector<SnapshotChannel> channels = capture(project, model);
 				// The snapshot the settings already have changes nothing (#1258).
 				if (channels == project.mixerSnapshots[index].channels)
 				{

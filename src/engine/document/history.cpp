@@ -10,6 +10,7 @@
 #include <memory>
 #include <set>
 #include <tuple>
+#include <unordered_map>
 #include <utility>
 
 namespace gnubase::engine
@@ -180,11 +181,13 @@ namespace gnubase::engine
 		void applyReported(Project& project, const ProjectChange& change, Direction direction,
 			const std::set<ObjectId>& running, const std::set<ObjectId>& replaced)
 		{
-			const auto find = [](const std::vector<PluginParameter>& parameters, uint32_t id)
+			// By id: some plugins have thousands of parameters, and record does this for each step of a drag.
+			const auto values = [](const std::vector<PluginParameter>& parameters)
 			{
-				const auto found = std::find_if(parameters.begin(), parameters.end(),
-					[id](const PluginParameter& parameter) { return parameter.id == id; });
-				return found != parameters.end() ? &*found : nullptr;
+				std::unordered_map<uint32_t, std::pair<double, bool>> result;
+				for (const PluginParameter& parameter : parameters)
+					result.try_emplace(parameter.id, parameter.value, parameter.fromPlugin);
+				return result;
 			};
 			for (const ObjectChange<std::vector<PluginParameter>>& each : change.pluginParameters)
 			{
@@ -203,18 +206,18 @@ namespace gnubase::engine
 					source.swap(target);
 				if (change.liveSettings.count(each.id) != 0)
 					source = now->second; // a step that stored all settings gives back all of them
+				const auto sourceValues = values(source);
+				const auto targetValues = values(target);
 				for (PluginParameter& parameter : now->second)
 				{
-					const PluginParameter* const from = find(source, parameter.id);
-					const PluginParameter* const to = find(target, parameter.id);
-					if (from == nullptr || to == nullptr ||
-						std::tie(from->value, from->fromPlugin) == std::tie(to->value, to->fromPlugin))
+					const auto from = sourceValues.find(parameter.id);
+					const auto to = targetValues.find(parameter.id);
+					if (from == sourceValues.end() || to == targetValues.end() || from->second == to->second)
 						continue;
-					parameter.value = to->value;
-					parameter.fromPlugin = to->fromPlugin;
-					if (ParameterValues* const values = hostedValues(project, each.id, parameter.id))
+					std::tie(parameter.value, parameter.fromPlugin) = to->second;
+					if (ParameterValues* const set = hostedValues(project, each.id, parameter.id))
 					{
-						(*values)[parameter.id] = to->value;
+						(*set)[parameter.id] = parameter.value;
 						parameter.fromPlugin = false;
 					}
 				}

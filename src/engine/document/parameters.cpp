@@ -721,19 +721,20 @@ namespace gnubase::engine
 				const std::string& plugin = project.slots.at(parameter.target.slot).plugin;
 				for (const ObjectId other : linkedTo(project, channel.id, "inserts", linked, quick))
 				{
-					const Channel& otherChannel = project.channels.at(other);
+					Channel& otherChannel = project.channels.at(other);
 					if (otherChannel.format == ChannelFormat::None || index >= otherChannel.slots.size())
 						continue;
-					Slot& otherSlot = project.slots.at(otherChannel.slots[index]);
+					const Slot& otherSlot = project.slots.at(otherChannel.slots[index]);
 					if (otherSlot.plugin != plugin)
 						continue;
-					const processors::ParameterInfo& info = parameter.info;
-					const auto current = otherSlot.parameters.find(parameter.target.parameter);
-					const double old = current != otherSlot.parameters.end() ? current->second : info.defaultValue;
-					const double value = follow(old, info);
-					if (value == old)
+					// From what its plugin has, which may have changed the parameter itself.
+					ChannelParameter otherParameter = parameter;
+					otherParameter.target.slot = otherSlot.id;
+					const double old = value(project, otherChannel, otherParameter);
+					const double followed = follow(old, parameter.info);
+					if (followed == old)
 						continue;
-					otherSlot.parameters[parameter.target.parameter] = value;
+					setValue(project, otherChannel, otherParameter, followed);
 					context.emit("plugin.changed", {{"slot", model.describeSlot(project, otherSlot.id)}});
 				}
 				return;

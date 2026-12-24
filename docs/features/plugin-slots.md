@@ -362,8 +362,9 @@ chain presets and copied plugin settings (see above).
   project context. The audio thread takes no part in it. A VST3 plugin whose component has no state, such as a simple
   meter, saves its parameters' values in its place (`presetfile.h`), so it isn't outdated and loses nothing.
 - Files, copies and offline renders, whose plugins are new instances, use what it returns. A render waits for
-  it in its job, the commands on the command thread, for 10 seconds at most (`Deadlines::states`), which includes what
-  the plugin job thread does first, such as loading another plugin.
+  it in its job, the commands on the command thread, also `track.renderInPlace` for the inserts that a dry one copies,
+  so that a save while it renders doesn't change them. They wait for 10 seconds at most (`Deadlines::states`), which
+  includes what the plugin job thread does first, such as loading another plugin.
 - They put it into their copy of the slot (`LiveState::store`), never into the project itself: the plugin isn't made
   again, there is no undo step, and undo doesn't put an older state into a plugin that went on.
 - The values set with `parameter.set` that the plugin has are part of its state, so they are left out of the copy: the

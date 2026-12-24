@@ -265,7 +265,6 @@ namespace gnubase::engine::plugins
 		// Parameter values from setParameters, by the plugin's parameter index.
 		mutable std::mutex m_parameterDataMutex; // guards the arrays below against capture, rescan and setParameters
 		std::vector<uint32_t> m_parameterIds;
-		std::vector<double> m_defaults;
 		std::vector<std::optional<double>> m_set; // command thread: what was set last
 		std::vector<bool> m_own;                  // the same: the plugin changed it itself since
 		std::unique_ptr<std::atomic<double>[]> m_targets;

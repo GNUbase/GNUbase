@@ -467,7 +467,9 @@ namespace gnubase::engine
 		// events at its edges (range.set).
 		bool splitSourceEvents = false;
 		uint64_t job = 0;
-		plugins::SlotInstances::PendingStates states; // dry: of the hosted inserts that the new tracks get
+		// dry: what the hosted inserts that the new tracks get held at the command. A save while it renders replaces
+		// what the instances saved last.
+		plugins::SlotInstances::LiveStates states;
 		std::atomic<bool> ready{false};
 	};
 
@@ -1305,7 +1307,7 @@ namespace gnubase::engine
 						const Channel& channel = project.channels.at(project.trackById.at(id).channel);
 						slots.insert(slots.end(), channel.slots.begin(), channel.slots.end());
 					}
-					render->states = saveLiveStates(slots);
+					render->states = liveStates(slots);
 				}
 				return startTrackRender(engine, render, context);
 			});
@@ -1396,7 +1398,6 @@ namespace gnubase::engine
 				Json media = Json::array();
 				Json events = Json::array();
 				std::map<ObjectId, ObjectId> destinations;
-				const plugins::SlotInstances::LiveStates states = collectLiveStates(render->states);
 
 				for (size_t i = 0; i < files.size(); ++i)
 				{
@@ -1466,7 +1467,7 @@ namespace gnubase::engine
 						channel.preFaderSlots = from.preFaderSlots;
 						for (const ObjectId id : from.slots)
 						{
-							Slot slot = liveSlot(project, states, id);
+							Slot slot = liveSlot(project, render->states, id);
 							slot.id = project.newId();
 							slot.channel = channel.id;
 							// The copied slot's split output stays off: it was routed to another channel (#638), and

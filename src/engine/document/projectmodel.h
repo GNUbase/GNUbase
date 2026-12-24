@@ -556,12 +556,10 @@ namespace gnubase::engine
 	private:
 		// Makes a copy of the project what asSaved returns.
 		void useSaved(Project& project, std::vector<ObjectId>* outdated = nullptr) const;
-		// The two halves of liveStates, for a job that collects them later: starts saving, and waits and collects.
-		// automated: the static values of the parameters that automation lanes play, by slot; none: the project's now.
+		// As the public liveStates, with the static values of the parameters that automation lanes play, by slot.
 		using StaticValues = std::map<ObjectId, std::map<uint32_t, double>>;
-		plugins::SlotInstances::PendingStates saveLiveStates(const std::optional<std::vector<ObjectId>>& slots) const;
-		plugins::SlotInstances::LiveStates collectLiveStates(const plugins::SlotInstances::PendingStates& pending,
-			std::optional<StaticValues> automated = std::nullopt, std::vector<ObjectId>* outdated = nullptr) const;
+		plugins::SlotInstances::LiveStates liveStates(const std::optional<std::vector<ObjectId>>& slots,
+			StaticValues automated, std::vector<ObjectId>* outdated) const;
 		// After an edit that changed the project from before: keeps what the hosted plugins hold that it stops, as
 		// their slot went, their track was frozen or their channel got another format, in before, for undo, and in the
 		// project, for the plugins that are made anew (#3038).

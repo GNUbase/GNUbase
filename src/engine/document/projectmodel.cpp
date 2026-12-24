@@ -6286,24 +6286,18 @@ namespace gnubase::engine
 		}
 	}
 
-	plugins::SlotInstances::PendingStates ProjectModel::saveLiveStates(
-		const std::optional<std::vector<ObjectId>>& slots) const
-	{
-		return m_slotPresets.saveStates ? m_slotPresets.saveStates(slots) : plugins::SlotInstances::PendingStates{};
-	}
-
 	plugins::SlotInstances::LiveStates ProjectModel::liveStates(const std::optional<std::vector<ObjectId>>& slots,
 		std::vector<ObjectId>* outdated, const Project* project) const
 	{
-		return collectLiveStates(
-			saveLiveStates(slots), automatedStaticValues(project != nullptr ? *project : m_project), outdated);
+		return liveStates(slots, automatedStaticValues(project != nullptr ? *project : m_project), outdated);
 	}
 
-	plugins::SlotInstances::LiveStates ProjectModel::collectLiveStates(
-		const plugins::SlotInstances::PendingStates& pending, std::optional<StaticValues> automated,
-		std::vector<ObjectId>* outdated) const
+	plugins::SlotInstances::LiveStates ProjectModel::liveStates(const std::optional<std::vector<ObjectId>>& slots,
+		StaticValues automated, std::vector<ObjectId>* outdated) const
 	{
-		StaticValues values = automated ? std::move(*automated) : automatedStaticValues(m_project);
+		if (!m_slotPresets.saveStates)
+			return {};
+		const plugins::SlotInstances::PendingStates pending = m_slotPresets.saveStates(slots);
 		pending.wait();
 		std::vector<ObjectId> late;
 		plugins::SlotInstances::LiveStates states = pending.get(&late);
@@ -6312,7 +6306,7 @@ namespace gnubase::engine
 		if (outdated != nullptr)
 			*outdated = std::move(late);
 		for (auto& [id, live] : states)
-			live.automated = std::move(values[id]);
+			live.automated = std::move(automated[id]);
 		return states;
 	}
 
@@ -6475,7 +6469,7 @@ namespace gnubase::engine
 			stopped.end());
 		if (stopped.empty())
 			return;
-		plugins::SlotInstances::LiveStates states = collectLiveStates(saveLiveStates(stopped), std::move(automated));
+		plugins::SlotInstances::LiveStates states = liveStates(stopped, std::move(automated), nullptr);
 		for (const ObjectId id : stopped)
 		{
 			const auto live = states.find(id);

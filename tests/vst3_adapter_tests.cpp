@@ -2436,3 +2436,28 @@ TEST_CASE("an inactive VST3 plugin saves the values that no block took to its pr
 	CHECK(valueOf(*plugin, Gain) == Approx(gain));
 	CHECK(playedGain(*plugin) == Approx(2.0 * gain));
 }
+
+TEST_CASE("a program that an inactive VST3 plugin's processor takes for its state changes the reported values too",
+	"[integration]")
+{
+	Vst3Fixture fixture;
+	const std::unique_ptr<plugin::Plugin> plugin = fixture.create();
+	plugin::EventList in(4);
+	plugin::EventList out(16);
+	REQUIRE(in.push(paramEvent(0, Mode, 1.0)));    // Mute
+	REQUIRE(in.push(paramEvent(0, Program, 0.5))); // Loud, which sets Mode to Clean in the processor only
+	ext<plugin::Params>(*plugin).flushParams(in, out);
+	REQUIRE(valueOf(*plugin, Mode) == 1.0);
+	fixture.host.rescans = 0;
+
+	std::vector<uint8_t> state;
+	REQUIRE(ext<plugin::State>(*plugin).saveState(state, plugin::StateContext::Preset));
+	CHECK((fixture.host.rescans & plugin::HostParams::Values) != 0); // so that the document follows
+	CHECK(valueOf(*plugin, Mode) == 0.0);
+	CHECK(valueOf(*plugin, Gain) == 1.0);
+
+	// Without a waiting value there is nothing to report.
+	fixture.host.rescans = 0;
+	REQUIRE(ext<plugin::State>(*plugin).saveState(state, plugin::StateContext::Preset));
+	CHECK(fixture.host.rescans == 0);
+}

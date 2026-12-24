@@ -353,7 +353,8 @@ TEST_CASE("values set for a hosted VST3 plugin are saved, also without a state o
 		CHECK(run(client, "project.save", {{"path", file.u8string()}}).at("outdatedPlugins") == Json::array());
 		CHECK(!session.modified());
 		CHECK(!savedIn(file, slot).state.empty());
-		// The processor of a plugin that is off, whose state it is, doesn't have the value yet.
+		// Saving gave the processor of a plugin that is off the value, but the value is saved beside the state too, as
+		// the state of a plugin that can't be activated for that lacks it.
 		CHECK(savedIn(file, slot).parameters ==
 			(active ? std::map<uint32_t, double>{} : std::map<uint32_t, double>{{Gain, 0.75}}));
 		CHECK(run(client, "project.autoSave").at("file").is_null());
@@ -681,7 +682,16 @@ TEST_CASE("the inserts on a dry render's new track have what a plugin had when t
 	addContent(session, dir);
 	run(client, "project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
 	session.choosePatch(session.slot);
-	const Json rendered = finished(client, "track.renderInPlace", {{"tracks", {session.track}}, {"processing", "dry"}});
+	const Json job = test::whileHeld(session.engine, client, "track.renderInPlace",
+		{{"tracks", {session.track}}, {"processing", "dry"}},
+		[&](uint64_t)
+		{
+			session.choosePatch(session.slot);
+			run(client, "project.save"); // which asks the plugin for its state
+		});
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	const Json& rendered = job.at("result");
 	const auto track = rendered.at("tracks").at(0).get<ObjectId>();
 	ObjectId channel = 0;
 	const Json project = run(client, "project.get");
@@ -691,6 +701,7 @@ TEST_CASE("the inserts on a dry render's new track have what a plugin had when t
 	const Json slots = run(client, "plugin.list", {{"channel", channel}}).at("slots");
 	REQUIRE(slots.size() == 1);
 	CHECK(stateNow(session, dir, slots.at(0).at("id").get<ObjectId>()) == Bytes{'P', 1, 25});
+	CHECK(stateNow(session, dir, session.slot) == Bytes{'P', 1, 2, 25});
 }
 
 TEST_CASE("a plugin that is removed or undone comes back as it was", "[integration]")
