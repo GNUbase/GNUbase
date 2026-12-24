@@ -235,7 +235,7 @@ menuitem.has-events > svg.lane-events
 {
 	overflow: hidden;
 	white-space: nowrap;
-	padding-left: 10dp;
+	padding-left: 16dp;
 	line-height: 14dp;
 }
 

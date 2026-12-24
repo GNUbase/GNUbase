@@ -3515,6 +3515,11 @@ TEST_CASE("the Dynamics lane adds symbols and changes them with their menu, the 
 	const std::string event = ".controller-step[controller=\"" + std::to_string(firstId) + "\"]";
 	f.click(f.at(1, 5.0, 0.3));
 	REQUIRE(f.app.waitUntil([&] { return f.elements(event + ".selected").size() == 1; }));
+	const auto info = [&f](const std::string& field)
+	{ return f.elements("textdisplay[field=" + field + "]").at(0).at("attributes").value("value", "?"); };
+	CHECK(info("controllerType") == "Dynamics");
+	CHECK(info("controllerValue") == "mf");
+	CHECK(info("controllerChannel").empty());
 	f.choose(event + " .articulation-menu-arrow", "#controller-dynamics-menu menuitem[lane-dynamics=\"8\"]");
 	REQUIRE(f.app.waitUntil([&] { return symbols() == Symbols{"fff", "mf"}; }));
 	REQUIRE(f.app.waitUntil([&] { return shown(0) == "fff"; }));

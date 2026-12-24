@@ -1448,7 +1448,7 @@ namespace gnubase::engine
 		DynamicsLevels levels;
 		for (int i = 0; i < static_cast<int>(levels.size()); ++i)
 		{
-			const int symbol = i < first ? first : (i > last ? last : i);
+			const int symbol = std::clamp(i, first, last);
 			const int value = 127 * (symbol - first + 1) / (last - first + 1);
 			levels[static_cast<size_t>(i)] = {100 + ((symbol - mezzoForte) * (wholeRange ? 10 : 15)), value, value};
 		}

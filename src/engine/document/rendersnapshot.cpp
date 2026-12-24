@@ -2132,8 +2132,9 @@ namespace gnubase::engine
 				played.notes = midi::playedNotes(project, part);
 			}
 			// Its dynamics as the track's dynamics mapping plays them (#737).
-			const std::optional<MidiPart> dynamics = midi::playedDynamics(project, isPattern ? played : part);
-			const MidiPart& mapped = dynamics.has_value() ? *dynamics : (isPattern ? played : part);
+			const MidiPart& own = isPattern ? played : part;
+			const std::optional<MidiPart> dynamics = midi::playedDynamics(project, own);
+			const MidiPart& mapped = dynamics.has_value() ? *dynamics : own;
 			// In the Independent Track Loop of an editor that shows it (#719).
 			const std::optional<MidiPart> looped = midi::playedLoop(project, mapped);
 			const MidiPart& compiled = looped.has_value() ? *looped : mapped;

@@ -187,7 +187,9 @@ namespace gnubase::ui
 			bool curveHandle = false;
 			int64_t curveFrom = 0;       // project ticks of the event before
 			double curveFromValue = 0.0; // its value
-			std::string text;            // what a SysEx or dynamics event shows: its bytes or its symbol
+			// What a SysEx or dynamics event shows: its bytes or its symbol. The braced inits that leave it out need
+			// the initializer, or GCC and Clang warn. NOLINTNEXTLINE(readability-redundant-member-init): see above
+			std::string text{};
 		};
 
 		struct Lane

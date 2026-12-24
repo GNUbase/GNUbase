@@ -1,6 +1,6 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The Dynamics Mapping Setup dialog (#737, docs/features/controller-lanes.md, reference manual pp. 1178-1179): how the
-     dynamics symbols of a track play. ui::ControllerLanes opens it from the Dynamics lane's Setup button and
+     dynamics symbols of a track play. ui::ControllerLanes opens it from the Dynamics lane's Set button and
      Controller Lane Setup's Set up Dynamic Mapping, with the track's id in the document's attribute track. Its Lua
      fills the fields from the track's dynamicsMapping, Initialize Dynamic Mapping fills the table with dynamics.levels
      of the range chosen, and OK sends the fields with track.set; Cancel drops them. -->

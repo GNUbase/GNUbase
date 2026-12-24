@@ -2492,15 +2492,16 @@ namespace gnubase::ui
 			}
 			break;
 		case Rml::EventId::Change:
-			if (target->GetId() == "list-insert-velocity")
-				setView({{"insertVelocity",
-					std::clamp(event.GetParameter<float>("value", 100.0F) / g_maxVelocity, 0.0, 1.0)}});
-			else if (target->HasAttribute("loop-field"))
+			if (target->HasAttribute("loop-field"))
 			{
 				if (std::optional<Json> loop = typedTrackLoop(attribute(*target, "loop-field"),
 						event.GetParameter<Rml::String>("value", ""), m_view, m_project, m_time))
 					setView(std::move(*loop));
+				break;
 			}
+			if (target->GetId() == "list-insert-velocity")
+				setView({{"insertVelocity",
+					std::clamp(event.GetParameter<float>("value", 100.0F) / g_maxVelocity, 0.0, 1.0)}});
 			else if (const Row* row = rowOf(target); row != nullptr && target->HasAttribute("field"))
 				editField(*row, attribute(*target, "field"), event.GetParameter<Rml::String>("value", ""));
 			break;

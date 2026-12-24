@@ -179,7 +179,7 @@ track, the lanes keep their height.
         button.poly-pressure-pitch    on a poly pressure lane its pitch, opens #controller-pitch-menu: the pitches
                                       with poly pressure events and those of the lanes (p. 1180)
         .pitchbend-controls           on a pitchbend lane Snap and Grid, on the Dynamics lane Map (.on while the
-                                      track's mapping is active) and Setup (dynamics-mapping.rml)
+                                      track's mapping is active) and Set (dynamics-mapping.rml)
       .controller-lane-area[lane]     .controller-bar[part][note] per note (note lanes), .controller-step[part]
                                       [controller] per event, as wide as until the next one; .selected, .inactive,
                                       .muted for an event the mute tool muted, which playback skips; .symbol on the
@@ -331,7 +331,7 @@ the next event that plays, while the muted one keeps its own span, as a muted di
   The symbol chosen, the mouse wheel over an event, and the Up and Down keys with the lane focused, move an event
   through the list of symbols, with a selected one all selected ones by as many steps, each from its own symbol
   (`ControllerLanes::moveDynamics`). Paste on these lanes takes only events of their type. The lane's Map button
-  switches the track's mapping on and off; Setup and Controller Lane Setup's Set up Dynamic Mapping open the Dynamics
+  switches the track's mapping on and off; Set and Controller Lane Setup's Set up Dynamic Mapping open the Dynamics
   Mapping Setup (`dynamics-mapping.rml`), whose OK sends `track.set` in one undo step. The buttons are for the track of
   the active part, as the pitchbend lane's are.
 

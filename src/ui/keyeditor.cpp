@@ -2475,9 +2475,14 @@ namespace gnubase::ui
 			const double start = time.tempo.toSeconds(partStart + event->at("position").get<int64_t>());
 			// The value as the event's kind shows it, with the list editor's conversions (ui/controllerlanes.h): a
 			// program change's program number, a pitch bend in -8192 to 8191, a registered or assignable
-			// controller's 14 bits, controllers and pressure in MIDI 1.0's 0-127.
+			// controller's 14 bits, controllers and pressure in MIDI 1.0's 0-127; a dynamics event's symbol. SysEx,
+			// dynamics and directions have no channel, and but for the symbols no value.
 			std::string controllerValue;
-			if (type == "program")
+			if (type == "dynamics")
+				controllerValue = event->value("dynamics", "");
+			else if (!event->contains("channel"))
+				controllerValue = "";
+			else if (type == "program")
 				controllerValue = std::to_string(number);
 			else if (type == "pitchBend")
 				controllerValue = std::to_string(pitchBendValueMidi1(value));
@@ -2487,7 +2492,8 @@ namespace gnubase::ui
 				controllerValue = std::to_string(controllerValueMidi1(value));
 			const std::map<std::string, std::string> texts = {{"controllerType", m_lanes->displayName(type, number)},
 				{"controllerStart", formatTime(format, start, time)}, {"controllerValue", std::move(controllerValue)},
-				{"controllerChannel", std::to_string(event->value("channel", 0) + 1)}};
+				{"controllerChannel",
+					event->contains("channel") ? std::to_string(event->at("channel").get<int>() + 1) : std::string()}};
 			for (const auto& [field, text] : texts)
 				if (Rml::Element* display = line->QuerySelector("textdisplay[field=" + field + "]");
 					display != nullptr && attribute(*display, "value") != text)
@@ -3709,17 +3715,16 @@ namespace gnubase::ui
 			toolbar(*target);
 			break;
 		case Rml::EventId::Change:
-			if (target->HasAttribute("field"))
-			{
-				editInfo(attribute(*target, "field"), event.GetParameter<Rml::String>("value", ""));
-			}
-			else if (target->HasAttribute("loop-field"))
+			if (target->HasAttribute("loop-field"))
 			{
 				if (std::optional<Json> loop =
 						typedTrackLoop(attribute(*target, "loop-field"), event.GetParameter<Rml::String>("value", ""),
 							m_view, m_project, projectTime(m_project, m_userFramesPerSecond)))
 					setView(std::move(*loop));
+				break;
 			}
+			if (target->HasAttribute("field"))
+				editInfo(attribute(*target, "field"), event.GetParameter<Rml::String>("value", ""));
 			else if (const Rml::Element* row = withAttribute(target, "pitch", m_root.get());
 				row != nullptr && target->HasAttribute("sound-field"))
 				editSound(std::stoi(attribute(*row, "pitch")), attribute(*target, "sound-field"),

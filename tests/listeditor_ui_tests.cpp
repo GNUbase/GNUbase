@@ -2824,7 +2824,7 @@ TEST_CASE("Independent Track Loop from the list editor's toolbar and ruler, and 
 
 	// MIDI > Repeat Loop fills the part up: the second quarter's note, cut at the loop's end, comes six times.
 	REQUIRE(f.app.waitUntil([&] { return !disabled() && status("loopEnd") == "36000"; })); // the editor has it too
-	f.app.keys().run("editor.repeatLoop", Json::object(), *f.app.shell().find(*f.window), nullptr);
+	f.app.keys().run("editor.repeatLoop", Json::object(), *f.app.shell().find(f.app.appUi().editorWindowId()), nullptr);
 	REQUIRE(f.app.waitUntil([&] { return f.notes() == 7; }));
 	CHECK(f.event("notes", f.high).at("length") == g_quarter / 2);
 	f.app.call("history.undo");

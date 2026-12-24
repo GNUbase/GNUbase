@@ -986,7 +986,7 @@ namespace gnubase::ui
 					header += " on";
 				header += R"(" lane-action="mapDynamics" title="Dynamics Mapping">Map</button>)"
 						  R"(<button class="pitchbend-control" lane-action="setupDynamics" )"
-						  R"(title="Set up Dynamic Mapping">Setup</button></div>)";
+						  R"(title="Set up Dynamic Mapping">Set</button></div>)";
 			}
 			rml += R"(<div class="controller-lane" lane=")";
 			rml += index;
@@ -1777,8 +1777,9 @@ namespace gnubase::ui
 		// The symbol chosen for a dynamics event (p. 1177), which the other selected ones move along with.
 		if (item.HasAttribute("lane-dynamics") && m_menuDirection)
 		{
+			const auto [part, controller] = *m_menuDirection;
 			for (const Item& each : items({"dynamics", 0}))
-				if (each.part == m_menuDirection->first && each.id == m_menuDirection->second)
+				if (each.part == part && each.id == controller)
 					moveDynamics(each,
 						std::stoi(attribute(item, "lane-dynamics")) -
 							static_cast<int>(engine::midi::dynamicsFromName(each.text).value_or(0)));
