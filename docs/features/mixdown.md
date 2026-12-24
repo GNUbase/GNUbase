@@ -99,7 +99,9 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   those that it only keys as a side-chain source of an insert aren't heard. A track that monitors one of the path's
   channels passes it on, and so does a plugin whose side-chain input the channel plays or sends into (#74) and a hosted
   instrument that it keys, without the events of their own tracks, but with the notes that play the instrument
-  (`leftOutTracks`, [render-in-place.md](render-in-place.md)). An output bus among the channels is its own path.
+  (`leftOutTracks`, [render-in-place.md](render-in-place.md)). The returns that play an instrument's further outputs
+  (#73) are channels of their own: the file of the instrument's channel leaves them out, and each has its own file when
+  it is exported too, so the files add up to the mix. An output bus among the channels is its own path.
   `processing` and `point` exclude each other.
 - **Formats** (pp. 1495–1500): `format` `wav`, `aiff` or `flac`, written by `AudioFileWriter`; `sampleFormat`
   `int16`, `int24` (the default), `int32`, `float32` or `float64`, the names `project.set` uses for the record bit

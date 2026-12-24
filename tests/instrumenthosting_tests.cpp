@@ -821,6 +821,46 @@ TEST_CASE("a hosted instrument's active outputs play on rack returns of their ow
 	CHECK(written[8000] == 0.125f);
 }
 
+TEST_CASE("an instrument's complete signal path file leaves its returns to their own files", "[integration]")
+{
+	// Reference manual p. 1484: the file has the channel's own path to the output channel, and a return is a channel
+	// of its own, so the files add up to the mix.
+	MultiOutputSong song(false);
+	song.settle();
+	const ObjectId bass = song.activate(1);
+	const gnubase::test::TempDir folder;
+	const auto exported = [&](const std::string& name, const Json& more)
+	{
+		Json parameters = {{"folder", folder.path().u8string()}, {"name", name}, {"start", 0}, {"end", 4800},
+			{"sampleFormat", "float32"}};
+		parameters.update(more);
+		const Json started = run(song.client, "mixdown.export", parameters);
+		const Json job = gnubase::test::waitForJob(song.client, started.at("job").at("id").get<uint64_t>());
+		INFO(job.dump());
+		REQUIRE(job.at("state") == "done");
+		std::vector<std::vector<float>> files;
+		for (const Json& file : job.at("result").at("files"))
+			files.push_back(HostedSong::read(file.at("path").get<std::string>()));
+		return files;
+	};
+	const std::vector<std::vector<float>> mix = exported("mix", Json::object());
+	REQUIRE(mix.size() == 1);
+	REQUIRE(mix[0].size() == 9600);
+	const std::string processing = GENERATE("completeSignalPath", "completeSignalPathMasterFx");
+	CAPTURE(processing);
+	const std::vector<std::vector<float>> files =
+		exported("path", {{"channels", {song.channel, bass}}, {"processing", processing}});
+	REQUIRE(files.size() == 2);
+	REQUIRE(files[0].size() == mix[0].size());
+	REQUIRE(files[1].size() == mix[0].size());
+	CHECK(files[0][8000] == 0.25f); // frame 4000
+	CHECK(files[1][8000] == 0.125f);
+	std::vector<float> sum = files[0];
+	for (size_t i = 0; i < sum.size(); ++i)
+		sum[i] += files[1][i];
+	CHECK(sum == mix[0]);
+}
+
 TEST_CASE("a hosted instrument's outputs are checked, undone, deactivated and disconnected", "[integration]")
 {
 	MultiOutputSong song(false);

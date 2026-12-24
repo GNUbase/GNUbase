@@ -353,11 +353,15 @@ namespace gnubase::engine
 		// of channels heard on all of their outputs: those that play into it (through a send or a side-chain, say),
 		// which here play nowhere else, and those that it only keys as a side-chain source of an insert or that record
 		// from it without monitoring it, which here take nothing from it, so that they aren't heard. One that can
-		// monitor it passes it on, and so does a hosted instrument it is a source of. What the other tracks play
-		// themselves is left out by leftOutTracks.
+		// monitor it passes it on, and so does a hosted instrument it is a source of, on its returns too. The returns
+		// of the channel's own instrument (#73) are channels of their own, which solo would keep heard with it: they
+		// are disconnected. What the other tracks play themselves is left out by leftOutTracks.
 		// ponytail: a slot's split output keeps both sides if one of them plays into the channel.
 		void isolate(Project& project, ObjectId channel)
 		{
+			for (auto& [id, other] : project.channels)
+				if (other.instrumentOutput.channel == channel)
+					other.instrumentOutput = {};
 			std::map<ObjectId, bool> known;
 			const auto leads = [&project, &known, channel](ObjectId from)
 			{
