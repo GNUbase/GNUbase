@@ -32,7 +32,8 @@ own, and works the same on takes and overlapping events put on lanes by hand (`e
   submenu (pp. 225-226) that lists those at the mouse on the track by name, the one in front first; the one chosen
   comes to the front and is selected, in an edit group ([folder-tracks.md](folder-tracks.md)) with the corresponding
   takes of its other tracks (p. 275). A selected event shows as selected only where the track's lane shows it, so that
-  one behind another doesn't look like the one that plays.
+  one behind another doesn't look like the one that plays. Audio parts are drawn, picked and listed at the place of
+  their event in front, muted ones behind the others, as they play nothing.
 - **`event.comp`** is the comp tool's drag on a lane (p. 228): it splits every unlocked audio event, audio part and
   MIDI part on the track at the range's start and end (project samples), as `range.split` does, then brings what
   lies on the lane between them to the front, as `event.toFront` does; one undo step "Comp". A lane with nothing in

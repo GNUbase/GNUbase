@@ -816,13 +816,14 @@ namespace gnubase::ui
 			const Json& own = event.at("color");
 			return own.is_string() ? spanColor(own.get<std::string>()) : colors[event.at("track").get<uint64_t>()];
 		};
-		// With wholeSpan false, the track's lane gets no span for it: audio events show there where they are in
-		// front.
+		// With wholeSpan false, the track's lane gets no span for it: audio events and audio parts show there where
+		// they are in front.
 		const auto addEvent = [&](const Json& event, double start, double end, bool wholeSpan = true)
 		{
 			const auto track = event.at("track").get<uint64_t>();
 			const uint64_t id = event.at("id").get<uint64_t>();
 			const bool mute = event.value("mute", false);
+			const bool audio = event.contains("clip");
 			const TimeSpan span{start, end - start, colorOf(event)};
 			// The folders around the track show it as a data block.
 			for (uint64_t folder = parents[track]; folder != 0; folder = parents[folder])
@@ -841,24 +842,28 @@ namespace gnubase::ui
 				m_trackNames[lanes[track]].names.push_back({start, end - start, nameOf(event), id, mute});
 			}
 			m_events.push_back(
-				{id, lanes[track], start, end, mute, std::nullopt, !wholeSpan, !wholeSpan, {}, nameOf(event)});
+				{id, lanes[track], start, end, mute, std::nullopt, !wholeSpan, audio, {}, nameOf(event)});
 			if (const std::optional<size_t> taken = takeLane(event))
 			{
 				m_tracks[*taken].events.push_back(span);
 				m_trackNames[*taken].names.push_back({start, end - start, nameOf(event), id, mute});
-				m_events.push_back({id, *taken, start, end, mute, std::nullopt, false, !wholeSpan, {}, nameOf(event)});
+				m_events.push_back({id, *taken, start, end, mute, std::nullopt, false, audio, {}, nameOf(event)});
 			}
 			m_end = std::max(m_end, end);
 		};
 		// Audio parts (#471) show as parts; their events only as the waveforms within them, in the part's color
 		// (#1312).
+		using Place = std::tuple<bool, uint64_t, int64_t, uint64_t>;
 		struct AudioPart
 		{
+			const Json* json = nullptr;
 			double start = 0.0;
 			double end = 0.0;
 			uint32_t color = 0;
 			bool independent = false; // it has events, and all of them are Independent (#1644)
 			bool follows = false;     // one of them follows global transposition
+			Place place;              // its event's in front
+			std::vector<EventWaveforms::Event> waves;
 		};
 		std::map<uint64_t, AudioPart> audioParts;
 		for (const Json& part : project.at("audioParts"))
@@ -867,39 +872,89 @@ namespace gnubase::ui
 			const auto position = part.at("position").get<int64_t>();
 			const double start = seconds(position, linear[track]);
 			const double end = seconds(position + part.at("length").get<int64_t>(), linear[track]);
-			audioParts[part.at("id").get<uint64_t>()] = {start, end, colorOf(part), false, false};
-			addEvent(part, start, end);
+			audioParts[part.at("id").get<uint64_t>()] = {&part, start, end, colorOf(part), false, false, {}, {}};
 		}
 		std::vector<EventWaveforms::Event> waves;
-		// Audio events in the order they are stacked, the one in front last, so that a click finds it (#99). With
+		// Audio events in the order they are stacked, the one in front last, so that a click finds it (#99), and audio
+		// parts where their event in front is (#2906), after all events in parts, whose waveforms they show. With
 		// editing.treatMutedAudioLikeDeleted, muted ones play nothing and hide nothing (makePlaylist): they come behind
 		// every other. Without it, they keep their place in the stack and silence what lies behind them.
-		std::vector<const Json*> stacked;
-		for (const Json& event : project.at("audioEvents"))
-			stacked.push_back(&event);
-		const bool asDeleted = m_treatMutedAudioLikeDeleted;
-		const auto front = [asDeleted](const Json* event)
+		struct Stacked
 		{
-			const auto own = event->value("front", uint64_t{0});
-			const auto id = event->at("id").get<uint64_t>();
-			return std::make_tuple(
-				asDeleted && !event->value("mute", false), own != 0 ? own : id, event->value("rank", int64_t{0}), id);
+			bool inPart = false;
+			Place place;
+			const Json* json = nullptr;
+			bool isPart = false;
 		};
-		std::stable_sort(
-			stacked.begin(), stacked.end(), [&front](const Json* a, const Json* b) { return front(a) < front(b); });
-		// What a track's lane shows of its audio events: where none in front of them covers them.
+		std::vector<Stacked> stacked;
+		const bool asDeleted = m_treatMutedAudioLikeDeleted;
+		for (const Json& event : project.at("audioEvents"))
+		{
+			const auto own = event.value("front", uint64_t{0});
+			const auto id = event.at("id").get<uint64_t>();
+			const Place place{
+				!asDeleted || !event.value("mute", false), own != 0 ? own : id, event.value("rank", int64_t{0}), id};
+			const auto part = audioParts.find(event.value("part", uint64_t{0}));
+			stacked.push_back({part != audioParts.end(), place, &event, false});
+			if (part != audioParts.end())
+				part->second.place = std::max(part->second.place, place);
+		}
+		// A muted part's events are left out of playback (rendersnapshot.cpp's inPart), so it hides nothing either way.
+		for (auto& [id, part] : audioParts)
+		{
+			if (part.json->value("mute", false))
+				std::get<0>(part.place) = false;
+			stacked.push_back({false, part.place, part.json, true});
+		}
+		std::stable_sort(stacked.begin(), stacked.end(), [](const Stacked& a, const Stacked& b)
+			{ return std::make_pair(!a.inPart, a.place) < std::make_pair(!b.inPart, b.place); });
+		// What a track's lane shows of its audio events and audio parts: where none in front of them covers them.
 		struct Piece
 		{
 			TimeSpan span;
-			EventWaveforms::Event wave; // with media 0 for none
+			std::vector<EventWaveforms::Event> waves; // of the whole event or part
 			bool mute = false;
 			std::string name;
 			uint64_t id = 0;
 		};
 		std::map<size_t, std::vector<Piece>> pieces; // by lane
-		for (const Json* stackedEvent : stacked)
+		const auto cover = [&pieces](size_t lane, Piece piece)
 		{
-			const Json& event = *stackedEvent;
+			std::vector<Piece> covered;
+			for (const Piece& other : pieces[lane])
+			{
+				// What lies before it and after it stays.
+				if (other.span.start < piece.span.start)
+				{
+					Piece before = other;
+					before.span.length = std::min(other.span.end(), piece.span.start) - other.span.start;
+					covered.push_back(std::move(before));
+				}
+				if (other.span.end() > piece.span.end())
+				{
+					Piece after = other;
+					after.span.start = std::max(other.span.start, piece.span.end());
+					after.span.length = other.span.end() - after.span.start;
+					covered.push_back(std::move(after));
+				}
+			}
+			covered.push_back(std::move(piece));
+			pieces[lane] = std::move(covered);
+		};
+		for (const Stacked& entry : stacked)
+		{
+			const Json& event = *entry.json;
+			if (entry.isPart)
+			{
+				const auto id = event.at("id").get<uint64_t>();
+				const AudioPart& part = audioParts.at(id);
+				addEvent(event, part.start, part.end, false);
+				if (const auto lane = lanes.find(event.at("track").get<uint64_t>()); lane != lanes.end())
+					cover(lane->second,
+						{{part.start, part.end - part.start, part.color}, part.waves, event.value("mute", false),
+							nameOf(event), id});
+				continue;
+			}
 			const auto track = event.at("track").get<uint64_t>();
 			const auto file = media.find(clipMedia[event.at("clip").get<uint64_t>()]);
 			const double rate = file == media.end() ? 0.0 : file->second->at("sampleRate").get<double>();
@@ -925,7 +980,7 @@ namespace gnubase::ui
 				const double from = std::max(start, part->second.start);
 				const double to = std::min(start + length, part->second.end);
 				if (file != media.end() && rate > 0.0 && lanes.count(track) != 0 && to > from)
-					waves.push_back(
+					part->second.waves.push_back(
 						{event.at("id").get<uint64_t>(), lanes[track], {from, to - from, part->second.color},
 							file->first, waveRate, file->second->at("channels").get<int>(),
 							event.at("offset").get<int64_t>() +
@@ -942,28 +997,9 @@ namespace gnubase::ui
 				Piece piece{{start, length, colorOf(event)}, {}, event.value("mute", false), nameOf(event),
 					event.at("id").get<uint64_t>()};
 				if (file != media.end() && rate > 0.0)
-					piece.wave = {event.at("id").get<uint64_t>(), lanes[track], piece.span, file->first, waveRate,
-						file->second->at("channels").get<int>(), event.at("offset").get<int64_t>()};
-				std::vector<Piece> covered;
-				for (const Piece& other : pieces[lanes[track]])
-				{
-					// What lies before it and after it stays.
-					if (other.span.start < start)
-					{
-						Piece before = other;
-						before.span.length = std::min(other.span.end(), start) - other.span.start;
-						covered.push_back(before);
-					}
-					if (other.span.end() > start + length)
-					{
-						Piece after = other;
-						after.span.start = std::max(other.span.start, start + length);
-						after.span.length = other.span.end() - after.span.start;
-						covered.push_back(after);
-					}
-				}
-				covered.push_back(piece);
-				pieces[lanes[track]] = std::move(covered);
+					piece.waves.push_back({event.at("id").get<uint64_t>(), lanes[track], piece.span, file->first,
+						waveRate, file->second->at("channels").get<int>(), event.at("offset").get<int64_t>()});
+				cover(lanes[track], std::move(piece));
 			}
 
 			// The snap point counts while it is inside the event.
@@ -1005,12 +1041,17 @@ namespace gnubase::ui
 				if (piece.mute)
 					m_mutedPieces.emplace_back(lane, piece.span);
 				m_pieces[piece.id].push_back(piece.span);
-				if (piece.wave.media == 0)
-					continue;
-				EventWaveforms::Event wave = piece.wave;
-				wave.offset += std::llround((piece.span.start - wave.time.start) * wave.sampleRate);
-				wave.time = piece.span;
-				waves.push_back(wave);
+				for (EventWaveforms::Event wave : piece.waves)
+				{
+					const double from = std::max(wave.time.start, piece.span.start);
+					const double to = std::min(wave.time.end(), piece.span.end());
+					if (to <= from)
+						continue;
+					wave.offset += std::llround((from - wave.time.start) * wave.sampleRate);
+					wave.time.start = from;
+					wave.time.length = to - from;
+					waves.push_back(wave);
+				}
 			}
 		// The takes being recorded, over their tracks' lanes, until recording.added or recording.failed ends them.
 		if (m_recording.is_object() && m_recording.value("tracks", Json::array()).is_array())

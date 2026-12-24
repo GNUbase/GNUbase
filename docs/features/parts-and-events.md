@@ -118,7 +118,8 @@ it.
 - **`wholeGroups`**: with it, `event.move`, `event.copy`, `event.duplicate`, `event.fillLoop`, `event.resize`,
   `event.previewResize`, `event.slip`, `event.previewSlip`, `event.split`, `event.set`, `event.remove` and
   `audioEvent.setFades` edit the other events of their events' groups too, as the project window does; without it, only
-  the events named. A locked one among them refuses the edit. `event.move` and `event.copy` put the events they name
+  the events named. A locked one among them refuses `event.move`, `event.resize`, `event.slip`, `event.split`,
+  `event.remove` and the two previews; the others take locked events. `event.move` and `event.copy` put the events they name
   onto `track`, or each onto its own of `tracks`, while the others stay on their tracks. Fades are as long in seconds,
   as far as they fit.
 - **Copies** made together, by a copy, a duplicate or fill loop round or a paste, form a group of their own where

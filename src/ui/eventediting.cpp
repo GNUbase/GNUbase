@@ -377,8 +377,15 @@ namespace gnubase::ui
 				if (const auto group = m_eventGroups.find(shown.id); group != m_eventGroups.end() &&
 					own.count(group->second) != 0 && groups.count(m_laneTracks[shown.lane]) == 0)
 					events.push_back(shown.id);
+		// Each once: an event comes with its own group, and is shown twice where its track's lanes show.
+		const auto once = [](std::vector<uint64_t> ids)
+		{
+			std::sort(ids.begin(), ids.end());
+			ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+			return ids;
+		};
 		if (groups.empty() || events.empty())
-			return events;
+			return once(std::move(events));
 		// The lane on its track that each event and part plays on: where events overlap, the playback priority.
 		std::map<uint64_t, int> lanes;
 		for (const char* kind : {"audioEvents", "midiParts", "audioParts"})
@@ -411,7 +418,7 @@ namespace gnubase::ui
 			for (const Shown* other : places.at(placeOf(*one, group)))
 				if (m_laneTracks[other->lane] != m_laneTracks[one->lane])
 					grouped.push_back(other->id);
-		return grouped;
+		return once(std::move(grouped));
 	}
 
 	std::vector<uint64_t> EventDisplay::withEditGroupTracks(const std::vector<uint64_t>& tracks) const
@@ -437,10 +444,7 @@ namespace gnubase::ui
 
 	void EventDisplay::select(std::vector<uint64_t> events)
 	{
-		events = withEditGroups(std::move(events));
-		std::sort(events.begin(), events.end());
-		events.erase(std::unique(events.begin(), events.end()), events.end());
-		m_selection = std::move(events);
+		m_selection = withEditGroups(std::move(events));
 		if (!m_selection.empty())
 			m_selectedPoints.clear(); // events or automation points (#121); setLanes shows it
 		if (!std::binary_search(m_selection.begin(), m_selection.end(), m_curveEvent))

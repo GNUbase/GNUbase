@@ -6353,6 +6353,156 @@ TEST_CASE("Events to Front and to Back restack the selected events, and the disp
 	REQUIRE(f.waitUntil([&] { return drawn("events") == Spans{{2.0, 2.5}, {2.5, 2.75}}; }));
 }
 
+TEST_CASE("audio parts are drawn and picked where their events are stacked (#2906)", "[unit]")
+{
+	Fixture f;
+	using Spans = std::vector<std::pair<double, double>>;
+	const auto drawn = [&f](const char* lanes)
+	{
+		Spans spans;
+		for (const ui::TimeSpan& span : f.lanes(lanes)[0].events)
+			spans.emplace_back(span.start, span.end());
+		return spans;
+	};
+	// The second one from 2.25 to 2.75 seconds, in front as added last; the first from 2 to 2.5.
+	const auto second = f.call("event.copy", {{"events", {f.event}}, {"delta", 12000}}).at("events")[0].get<uint64_t>();
+	const auto toPart = [&f](uint64_t event)
+	{ return f.call("event.toPart", {{"events", {event}}}).at("events")[0].get<uint64_t>(); };
+	const Spans secondInFront = {{2.0, 2.25}, {2.25, 2.75}};
+	const Spans firstInFront = {{2.0, 2.5}, {2.5, 2.75}};
+	// The first one's id, the second one's.
+	const auto restack = [&](uint64_t a, uint64_t b)
+	{
+		REQUIRE(f.waitUntil([&] { return drawn("events") == secondInFront; }));
+		f.click(240, 20); // where they overlap, a click takes the one in front
+		CHECK(f.display.selection() == std::vector<uint64_t>{b});
+		f.display.select({a});
+		CHECK(drawn("selected-events") == Spans{{2.0, 2.25}});
+		f.run("edit.toFront");
+		REQUIRE(f.waitUntil([&] { return drawn("events") == firstInFront; }));
+		CHECK(drawn("selected-events") == Spans{{2.0, 2.5}});
+		f.click(240, 20);
+		CHECK(f.display.selection() == std::vector<uint64_t>{a});
+		f.run("edit.toBack");
+		REQUIRE(f.waitUntil([&] { return drawn("events") == secondInFront; }));
+		f.click(240, 20);
+		CHECK(f.display.selection() == std::vector<uint64_t>{b});
+		f.call("history.undo");
+		REQUIRE(f.waitUntil([&] { return drawn("events") == firstInFront; }));
+		f.click(240, 20);
+		CHECK(f.display.selection() == std::vector<uint64_t>{a});
+	};
+	SECTION("two parts")
+	{
+		const uint64_t a = toPart(f.event);
+		const uint64_t b = toPart(second);
+		REQUIRE(f.waitUntil([&f] { return f.display.project().at("audioParts").size() == 2; }));
+		restack(a, b);
+	}
+	SECTION("a part over an event")
+	{
+		const uint64_t b = toPart(second);
+		REQUIRE(f.waitUntil([&f] { return f.display.project().at("audioParts").size() == 1; }));
+		restack(f.event, b);
+	}
+	SECTION("an event over a part")
+	{
+		const uint64_t a = toPart(f.event);
+		REQUIRE(f.waitUntil([&f] { return f.display.project().at("audioParts").size() == 1; }));
+		restack(a, second);
+	}
+	SECTION("a muted part plays nothing and hides nothing")
+	{
+		const uint64_t b = toPart(second);
+		f.call("event.set", {{"events", {b}}, {"mute", true}});
+		REQUIRE(f.waitUntil([&] { return drawn("events") == firstInFront; }));
+		CHECK(drawn("muted-events") == Spans{{2.5, 2.75}});
+	}
+}
+
+TEST_CASE("fades of a grouped event change those of its group, on hidden tracks too (#2908)", "[unit]")
+{
+	Fixture f;
+	const Json first = f.audioEvents()[0];
+	const Json track = f.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
+	const auto add = [&](int64_t position, int64_t length)
+	{
+		return f
+			.call("audioEvent.add",
+				{{"track", track}, {"clip", first.at("clip")}, {"position", position}, {"length", length}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	};
+	const uint64_t mate = add(96000, 48000);
+	const uint64_t brief = add(192000, 2400);
+	const uint64_t alone = add(240000, 48000);
+	f.call("event.group", {{"events", {f.event, mate, brief}}});
+	const auto length = [&f](uint64_t id, const char* fade)
+	{
+		for (const Json& event : f.audioEvents())
+			if (event.at("id") == id)
+				return fadeLength(event, fade);
+		return int64_t{-1};
+	};
+	const auto steps = [&f] { return f.call("history.get").at("steps").size(); };
+	REQUIRE(f.waitUntil([&f] { return f.lanes("events").size() == 3 && f.lanes("events")[2].events.size() == 3; }));
+
+	SECTION("the mouse wheel")
+	{
+		f.call("settings.set", {{"key", "editing.wheelEventVolumeAndFades"}, {"value", true}});
+		f.step();
+		const size_t before = steps();
+		f.automation.wheel(std::nullopt, f.at(210, 20), 0.0F, -1.0F, {"shift"});
+		REQUIRE(f.waitUntil([&] { return length(f.event, "fadeIn") == 4800; }));
+		CHECK(length(mate, "fadeIn") == 4800);
+		CHECK(length(brief, "fadeIn") == 2400); // as far as it fits
+		CHECK(length(alone, "fadeIn") == 0);
+		CHECK(steps() == before + 1);
+	}
+	SECTION("with the track hidden")
+	{
+		f.display.setHiddenTracks({track.get<uint64_t>()});
+		REQUIRE(f.waitUntil([&f] { return f.lanes("events").size() == 2; }));
+		f.display.select({f.event});
+		CHECK(f.display.selection() == std::vector<uint64_t>{f.event});
+		const size_t before = steps();
+		f.drag(200, 3, 210, 3); // the fade in's handle, a tenth of a second
+		REQUIRE(f.waitUntil([&] { return length(f.event, "fadeIn") == 4800; }));
+		CHECK(length(mate, "fadeIn") == 4800);
+		CHECK(length(brief, "fadeIn") == 2400);
+		CHECK(length(alone, "fadeIn") == 0);
+		CHECK(steps() == before + 1);
+
+		f.call("audioEvent.setFades", {{"event", brief}, {"fadeIn", {{"length", 0}}}});
+		f.run("audio.applyStandardFadeOut"); // 10 ms
+		REQUIRE(f.waitUntil([&] { return length(f.event, "fadeOut") == 480; }));
+		CHECK(length(mate, "fadeOut") == 480);
+		CHECK(length(alone, "fadeOut") == 0);
+		f.run("audio.removeFades");
+		REQUIRE(f.waitUntil([&] { return length(f.event, "fadeIn") == 0; }));
+		CHECK(length(mate, "fadeIn") == 0);
+		CHECK(length(mate, "fadeOut") == 0);
+	}
+	SECTION("not where Group Editing overrides the group")
+	{
+		const Json folder = f.call("track.add", {{"type", "folder"}, {"tracks", {track}}}).at("track").at("id");
+		f.call("track.set", {{"track", folder}, {"groupEditing", true}});
+		f.display.setHiddenTracks({track.get<uint64_t>()});
+		REQUIRE(f.waitUntil(
+			[&f]
+			{
+				const Json& tracks = f.display.project().at("tracks");
+				return std::any_of(
+					tracks.begin(), tracks.end(), [](const Json& each) { return each.value("groupEditing", false); });
+			}));
+		f.display.select({f.event});
+		f.run("audio.applyStandardFadeIn");
+		REQUIRE(f.waitUntil([&] { return length(f.event, "fadeIn") == 480; }));
+		CHECK(length(mate, "fadeIn") == 0);
+	}
+}
+
 TEST_CASE("grouped events are selected and edited together and show an icon (#2908)", "[unit]")
 {
 	Fixture f;

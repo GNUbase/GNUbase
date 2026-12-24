@@ -696,10 +696,6 @@ namespace gnubase::engine
 			part.length = length;
 		}
 
-		// Sizing applies time stretch (#2872, reference manual p. 266): the content plays from the new start to the new
-		// end. An audio event keeps its section of its clip, whose stretch changes (applyStretches), within the
-		// real-time stretcher's range.
-
 		// Slip Event Content (#2905, reference manual p. 273): the content moves by shift under the event's borders.
 		// How far that is from the event's start in the other unit; backwards, as far as forwards.
 		int64_t shiftIn(const Project& project, const time::Position& from, const Shift& shift, bool musical)
@@ -773,6 +769,10 @@ namespace gnubase::engine
 			detach(project, *item.part);
 			shiftContents(*item.part, by);
 		}
+
+		// Sizing applies time stretch (#2872, reference manual p. 266): the content plays from the new start to the new
+		// end. An audio event keeps its section of its clip, whose stretch changes (applyStretches), within the
+		// real-time stretcher's range.
 
 		// The stretch each audio event's clip gets, by the event's id.
 		using Stretches = std::map<ObjectId, double>;
@@ -1670,13 +1670,13 @@ namespace gnubase::engine
 				created.id = project.newId();
 				created.track = track.id;
 				created.name = track.name;
-				created.group = items[0].group(); // as a glue keeps the first event's (#2908)
 				part = &(project.audioParts[created.id] = created);
 			}
 			else
 			{
 				part = found->audioPart;
 			}
+			part->group = items[0].group(); // as a glue keeps the first event's (#2908)
 			const time::TimeBase base = project.trackById.at(part->track).timeBase;
 			const int64_t start = rebased(project, items[0].position(), base).value;
 			int64_t end = start + 1;

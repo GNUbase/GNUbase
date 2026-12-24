@@ -654,8 +654,8 @@ namespace gnubase::ui
 			double end = 0.0;
 			bool mute = false;
 			std::optional<double> snapPoint; // audio events, inside them, in seconds
-			// An audio event's entry on its track's lane, which shows it only where none in front covers it (#99): if
-			// it is muted, m_mutedPieces has what shows.
+			// An audio event's or audio part's entry on its track's lane, which shows it only where none in front
+			// covers it (#99): if it is muted, m_mutedPieces has what shows.
 			bool onTrackLane = false;
 			bool audio = false; // audio events keep their length in samples when moved by ticks
 			// An audio event's hitpoints that count, inside it, where they play, in seconds (reference manual
@@ -893,8 +893,8 @@ namespace gnubase::ui
 		void selectWhere(const std::function<bool(const Shown&)>& selected);
 		// Group Editing of folder tracks (#1579, reference manual p. 274): each track's outermost folder with Group
 		// Editing on, for the tracks that have one; the events and parts with those of their folder's other tracks
-		// that have the same start, end and lane, or on other tracks the others of their group (#2908); and a range's
-		// tracks with the other tracks of their folders, in the project's order.
+		// that have the same start, end and lane, or on other tracks the others of their group (#2908), each once by
+		// id; and a range's tracks with the other tracks of their folders, in the project's order.
 		std::map<uint64_t, uint64_t> editGroups() const;
 		std::vector<uint64_t> withEditGroups(std::vector<uint64_t> events) const;
 		std::vector<uint64_t> withEditGroupTracks(const std::vector<uint64_t>& tracks) const;
@@ -989,7 +989,7 @@ namespace gnubase::ui
 		bool crossfadeDown(const Shown& shown, double x);
 		// The release of a Drag::Crossfade at y dp: dragged out of the event's lane, the crossfade is removed.
 		void crossfadeUp(double y);
-		// The fade length in seconds that a drag of a handle gives an event's fade in or fade out.
+		// The fade length in seconds that a drag of a handle gives the fade in or fade out of one of fadedAudio.
 		double draggedFade(uint64_t event, bool in) const;
 		void showFades(); // the fade lines and the selected audio events' handles
 		// A double click on an event at seconds: in a crossfade's zone, opens the crossfade editor.
@@ -999,6 +999,9 @@ namespace gnubase::ui
 		bool openSelectedCrossfade();
 		// The selected audio events, by id.
 		std::vector<uint64_t> selectedAudio() const;
+		// The audio events whose fades change together: the selected ones by id, then the others of the selection's
+		// groups (#2908), which are on hidden tracks.
+		std::vector<uint64_t> fadedAudio() const;
 		// The selected MIDI parts, by id.
 		std::vector<uint64_t> selectedMidi() const;
 		// A click on one of the Tempo Detection dialog's buttons: tempo.detect with what they say.
@@ -1358,10 +1361,11 @@ namespace gnubase::ui
 		std::string m_toolColor;                                // empty: the color set's first
 		std::vector<std::string> m_laneTypes;                   // and its type
 		std::vector<bool> m_laneLinear;                         // and whether its time base is linear
+		// Audio events and audio parts in the order they are stacked, the one in front last, then MIDI parts.
 		std::vector<Shown> m_events;
 		std::vector<std::pair<size_t, TimeSpan>> m_mutedPieces; // by lane: what shows of covered muted events
-		// By audio event: what its track's lane shows of it, where none in front covers it. A selected event shows
-		// there too, so that one behind another doesn't look like the one that plays (#2906).
+		// By audio event and audio part: what its track's lane shows of it, where none in front covers it. A selected
+		// event shows there too, so that one behind another doesn't look like the one that plays (#2906).
 		std::map<uint64_t, std::vector<TimeSpan>> m_pieces;
 		std::vector<uint64_t> m_selection;
 		int64_t m_sentSelectionStart = -1;
