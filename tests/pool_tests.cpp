@@ -2468,7 +2468,7 @@ TEST_CASE("clip.set keeps the names of external and shared files", "[integration
 	song.clip(song.media / "twice.wav"); // another media file of the pool, the same on the disk
 	rename(twice, "Two media files");
 
-	// A project that has no file has no folder.
+	// A project that has no file and wasn't made in a folder has no project folder.
 	Engine engine;
 	Client client(engine);
 	const Json media = run(client, "media.add", {{"path", utf8(song.library / "outside.wav")}}).at("media").at("id");

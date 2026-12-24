@@ -48,6 +48,19 @@ namespace
 		return run(client, "project.get").at("media").at(0).at("path").get<std::string>();
 	}
 
+	// The id of the clip that plays the file.
+	Json clipOf(Client& client, const fs::path& file)
+	{
+		INFO(utf8(file));
+		const Json pool = run(client, "pool.get");
+		Json found;
+		for (const Json& clip : pool.at("clips"))
+			if (clip.at("path") == utf8(file))
+				found = clip.at("id");
+		REQUIRE(!found.is_null());
+		return found;
+	}
+
 	// Half a second of mono audio.
 	void writeTone(const fs::path& file)
 	{
@@ -343,6 +356,39 @@ TEST_CASE("a project made in a folder records and imports into it before it is s
 		const Json pool = run(client, "pool.get");
 		CHECK(pool.at("missingFiles") == 0);
 		CHECK(pool.at("externalFiles") == 0);
+	}
+	SECTION("a renamed clip renames its take, which closing deletes under its new name if asked to")
+	{
+		test::settlePeaks(client);
+		const Json clip = clipOf(client, take);
+		run(client, "clip.set", {{"clip", clip}, {"name", "Vocals"}});
+		const fs::path renamed = folder / "Audio" / "Vocals.wav";
+		CHECK(clipOf(client, renamed) == clip);
+		CHECK(fs::exists(renamed));
+		CHECK(!fs::exists(take));
+		run(client, "history.undo");
+		CHECK(fs::exists(take));
+		CHECK(!fs::exists(renamed));
+		run(client, "history.redo");
+		CHECK(fs::exists(renamed));
+
+		const Json files = run(client, "project.newFiles").at("files");
+		CHECK(files == Json::array({utf8(renamed), utf8(kick)}));
+		CHECK(run(client, "project.close", {{"deleteNewFiles", true}}).at("deleted") == files);
+		CHECK(!fs::exists(renamed));
+		CHECK(!fs::exists(take));
+	}
+	SECTION("Empty Trash deletes a take in the Trash")
+	{
+		test::settlePeaks(client);
+		const Json clip = clipOf(client, take);
+		run(client, "pool.trash", {{"clips", {clip}}, {"withEvents", true}});
+		const Json emptied = run(client, "media.emptyTrash");
+		CHECK(emptied.at("clips") == Json::array({clip}));
+		CHECK(emptied.at("files") == Json::array({utf8(take)}));
+		CHECK(!fs::exists(take));
+		CHECK(fs::exists(kick));
+		CHECK(run(client, "project.newFiles").at("files") == Json::array({utf8(kick)}));
 	}
 	SECTION("closed without saving, it deletes only the files made for it, if asked to")
 	{

@@ -28,7 +28,8 @@ their clips and emptying the Trash, in `poolfiles.cpp`; the panel is `ui::PoolPa
 - **Renaming a clip renames its file** (#2892, p. 745). `clip.set` with a new `name` renames the clip's media file and
   its peak file, if the file is in the project folder and only this clip uses it: not one that another clip plays or
   renders its offline processing from, that another media file, a freeze file or a track picture is too, or that is
-  outside the project folder, as every file of a project without a file is. A processed clip's rendered file, which it
+  outside the project folder, as every file of a project without a project folder is; one that `project.new` made in a
+  folder has it before the first save ([project-files.md](project-files.md)). A processed clip's rendered file, which it
   plays, is renamed, and its source keeps its name. The new name is the clip's, made one that every platform can have
   (`safeFileName`: `Lead: Vox` is `Lead_ Vox.wav`), with a number if another file has it (`Kick-2.wav`), as recordings
   get theirs (`createFreeFile`); a change of letter case only is a rename of the same file. A missing file, one that the
