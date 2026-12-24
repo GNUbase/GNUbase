@@ -5348,8 +5348,8 @@ namespace gnubase::engine
 		}
 		else if (on && m_transport.recording() && m_transport.settings().recordMode == RecordMode::ReRecord)
 		{
-			// From the exact same position, with the pre-roll and the count-in (reference manual p. 339). A recording
-			// that the audio thread hasn't started yet starts where a new one does.
+			// From the exact same position, with the pre-roll and the count-in (reference manual p. 339). One from the
+			// cursor that the audio thread hasn't started yet starts where a new one does.
 			from = m_transport.recordedFrom();
 			if (from < 0)
 				from = recordFrom();

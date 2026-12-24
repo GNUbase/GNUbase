@@ -195,11 +195,13 @@ namespace
 	}
 
 	// Hands a Recorder prepared for one channel and g_blockFrames frames block number index of the device's input,
-	// recorded at its own position or not recorded.
+	// recorded at its own position, or where plays says, or not recorded. discards counts the recordings that Re-Record
+	// has thrown away so far.
 	constexpr uint32_t g_blockFrames = 64;
 
 	void processBlock(gnubase::engine::Recorder& recorder, gnubase::engine::PlayedPositions& played, uint64_t index,
-		bool recording, const gnubase::engine::MidiTap::Sequencers& sequencers = {})
+		bool recording, const gnubase::engine::MidiTap::Sequencers& sequencers = {},
+		std::optional<int64_t> plays = std::nullopt, uint64_t discards = 0)
 	{
 		namespace engine = gnubase::engine;
 		std::vector<float> input(g_blockFrames, 0.25f);
@@ -207,12 +209,14 @@ namespace
 		const gnubase::audio::MidiBuffer midiIn;
 		gnubase::audio::MidiBuffer midiOut;
 		const uint64_t position = index * g_blockFrames;
-		const engine::graph::TransportSegment segment{0, g_blockFrames, static_cast<int64_t>(position), recording};
+		const engine::graph::TransportSegment segment{
+			0, g_blockFrames, plays.value_or(static_cast<int64_t>(position)), recording};
 		engine::graph::TransportBlock transport;
 		transport.playing = true;
 		transport.segments = &segment;
 		transport.segmentCount = 1;
 		transport.recording = recording;
+		transport.discards = discards;
 		played.add(position, g_blockFrames, transport);
 		recorder.process({inputs, nullptr, g_blockFrames, position, 0, midiIn, midiOut}, played, 0, sequencers,
 			engine::graph::EventBuffer());
@@ -1728,6 +1732,58 @@ TEST_CASE("a recording the audio thread started keeps its setup when the next on
 	CHECK(!std::filesystem::exists(second));
 }
 
+TEST_CASE("a cycle recording thrown away after its MIDI ended leaves the next one no cycle (#2893)", "[unit]")
+{
+	using namespace std::chrono_literals;
+	namespace engine = gnubase::engine;
+	const gnubase::test::TempDir dir;
+	std::mutex mutex;
+	std::condition_variable changed;
+	std::vector<Json> finished;
+	{
+		engine::Recorder recorder(
+			[&](const std::string& name, const Json& data)
+			{
+				if (name != "recording.finished")
+					return;
+				const std::scoped_lock lock(mutex);
+				finished.push_back(data);
+				changed.notify_all();
+			});
+		recorder.prepare(1, g_blockFrames);
+		engine::RecordSetup cycle = recordInto(dir.path());
+		cycle.midiTracks = {{2, 2, false, {}}};
+		cycle.cycleLeft = 0;
+		cycle.cycleRight = int64_t{2} * g_blockFrames;
+		recorder.setup(cycle);
+		engine::PlayedPositions played(size_t{8} * g_blockFrames);
+		const auto keys = std::make_shared<engine::MidiSequencer>();
+		engine::graph::ProcessEvent note;
+		note.key = 60;
+		note.velocity = 30000;
+		keys->input().add(note);
+		processBlock(recorder, played, 0, true, {{2, keys}});
+		processBlock(recorder, played, 1, true);
+		processBlock(recorder, played, 2, true, {}, 0); // the second lap
+		engine::RecordSetup disarmed = cycle;
+		disarmed.midiTracks.clear();
+		recorder.setup(disarmed);
+		processBlock(recorder, played, 3, true, {}, g_blockFrames); // the MIDI recording ends
+		engine::RecordSetup next = recordInto(dir.path());
+		next.midiTracks = cycle.midiTracks;
+		recorder.setup(next);
+		processBlock(recorder, played, 4, true, {{2, keys}}, 1000, 1); // Re-Record
+		processBlock(recorder, played, 5, false, {}, 1000 + g_blockFrames, 1);
+		std::unique_lock lock(mutex);
+		REQUIRE(changed.wait_for(lock, 5s, [&] { return finished.size() == 2; }));
+	}
+	CHECK(finished[0].value("discarded", false));
+	CHECK(finished[0].at("cycle") == true);
+	CHECK(!finished[1].contains("discarded"));
+	CHECK(finished[1].at("tracks").size() == 2);
+	CHECK(finished[1].at("cycle") == false);
+}
+
 TEST_CASE("the retrospective buffer doesn't wait while the disk thread creates a recording's files", "[unit]")
 {
 	using namespace std::chrono_literals;
@@ -2570,17 +2626,24 @@ TEST_CASE("a recording from stop starts at the cursor, the left locator or the s
 	run(client, "channel.set", {{"channel", idOf(keys, "channel")}, {"recordEnable", true}});
 	run(client, "settings.set", {{"key", "midi.snapPartsToBars"}, {"value", false}});
 	run(client, "transport.set", {{"left", 48000}, {"right", 96000}});
-	// Records 1600 frames and returns where the audio event and the MIDI part start, in samples.
-	const auto recordedAt = [&](int64_t preRoll = 0)
+	// Records 1600 frames after the frames before it, a pre-roll or a count-in, and returns where the audio event and
+	// the MIDI part start, in samples. With locate, the cursor goes there a little later.
+	const auto recordedAt = [&](int64_t before = 0, std::optional<int64_t> locate = std::nullopt)
 	{
 		run(client, "transport.locate", {{"position", 2400}});
 		run(client, "transport.record");
+		if (locate)
+		{
+			run(client, "audio.render", {{"frames", 640}});
+			CHECK(run(client, "transport.get").at("countingIn") == true);
+			run(client, "transport.locate", {{"position", *locate}});
+		}
 		run(client, "midi.inject",
 			{{"channel", idOf(keys, "channel")},
 				{"messages",
-					Json::array({{{"position", run(client, "audio.get").at("position").get<int64_t>() + preRoll + 100},
+					Json::array({{{"position", run(client, "audio.get").at("position").get<int64_t>() + before + 100},
 						{"bytes", {0x90, 60, 100}}}})}});
-		run(client, "audio.render", {{"frames", preRoll + 1600}});
+		run(client, "audio.render", {{"frames", before + 1600}});
 		REQUIRE(setup.stop().is_object());
 		const Json event = eventsOn(client, setup.track).at(0);
 		const Json project = run(client, "project.get");
@@ -2598,7 +2661,13 @@ TEST_CASE("a recording from stop starts at the cursor, the left locator or the s
 	CHECK(recordedAt() == both(48000));
 	run(client, "transport.set", {{"preRoll", true}, {"preRollAmount", 4800}});
 	CHECK(recordedAt(4800) == both(48000));
-	run(client, "transport.set", {{"preRoll", false}, {"punchIn", true}, {"lockPunchToLocators", false}});
+	run(client, "transport.set", {{"preRoll", false}});
+	// A count-in of a bar plays before it; a locate while it counts in moves the start.
+	run(client, "metronome.set", {{"countIn", {{"enabled", true}, {"bars", 1}}}});
+	CHECK(recordedAt(96000) == both(48000));
+	CHECK(recordedAt(96000, 12000) == both(12000));
+	run(client, "metronome.set", {{"countIn", {{"enabled", false}}}});
+	run(client, "transport.set", {{"punchIn", true}, {"lockPunchToLocators", false}});
 	run(client, "transport.set", {{"punchInPosition", 72000}});
 	CHECK(recordedAt() == both(72000));
 	run(client, "transport.set", {{"punchIn", false}});

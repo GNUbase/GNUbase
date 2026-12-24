@@ -943,6 +943,29 @@ TEST_CASE("record enable follows the track selection without an undo step (#2887
 	run(client, "channel.set", {{"channel", instrument}, {"recordEnable", false}});
 	CHECK(!armed(instrument));
 
+	// Also through what passes the button on: the VCA fader that controls the channel, and quickLink.
+	const auto vca = run(client, "track.add", {{"type", "vca"}}).at("track");
+	const Json group = run(client, "linkGroup.add",
+		{{"channels", {midi.at("channel"), audio.at("channel")}}, {"vca", vca.at("channel")}, {"record", false}});
+	select(Json::array());
+	select(Json::array({midi.at("id")}));
+	REQUIRE(armed(midi.at("channel")));
+	run(client, "channel.set", {{"channel", vca.at("channel")}, {"recordEnable", false}});
+	CHECK(!armed(midi.at("channel")));
+	select({midi.at("id"), setup.track});
+	CHECK(!armed(midi.at("channel")));
+	REQUIRE(armed(instrument));
+	run(client, "channel.set",
+		{{"channel", audio.at("channel")}, {"recordEnable", false}, {"quickLink", {instrument}}, {"linked", false}});
+	CHECK(!armed(instrument));
+	select(Json::array());
+	select({setup.track});
+	CHECK_THAT(reject(client, "channel.set",
+				   {{"channel", audio.at("channel")}, {"recordEnable", false}, {"quickLink", {instrument, 999999}}}),
+		ContainsSubstring("no channel 999999"));
+	CHECK(armed(instrument));
+	run(client, "linkGroup.remove", {{"group", group.at("group").at("id")}});
+
 	// A recording keeps the tracks it started with; the selection takes effect once it has ended.
 	select(Json::array());
 	select({setup.track});

@@ -1009,7 +1009,8 @@ namespace gnubase::ui
 				wave.time = piece.span;
 				waves.push_back(wave);
 			}
-		// The takes being recorded, over their tracks' lanes, until recording.added or recording.failed ends them.
+		// The takes being recorded, over their tracks' lanes, until recording.added, recording.failed or a
+		// recording.changed without tracks ends them.
 		m_recordingShown = m_cursorSample;
 		if (m_recording.is_object() && m_recording.value("tracks", Json::array()).is_array())
 			for (const Json& recorded : m_recording.at("tracks"))

@@ -8237,16 +8237,18 @@ namespace gnubase::engine
 				const ChannelSections sections =
 					before != project.channels.end() ? before->second.sections : ChannelSections{};
 				// The Record Enable button decides: the track no longer follows the selection (#2887), nor do those
-				// that a link group passes the button on to.
+				// that a link group, a VCA fader or quickLink passes the button on to.
 				std::set<ObjectId> decided;
 				if (context.parameters().contains("recordEnable") && before != project.channels.end())
 				{
+					auto quick = context.parameters().value("quickLink", std::vector<ObjectId>{});
+					quick.erase(std::remove_if(quick.begin(), quick.end(),
+									[&project](ObjectId id) { return project.channels.count(id) == 0; }),
+						quick.end()); // setChannel refuses them
+					const std::vector<ObjectId> linked = linkedTo(
+						project, before->first, "recordEnable", context.parameters().value("linked", true), quick);
+					decided.insert(linked.begin(), linked.end());
 					decided.insert(before->first);
-					for (const auto& [id, group] : project.linkGroups)
-						if (group.record && context.parameters().value("linked", true) &&
-							std::find(group.channels.begin(), group.channels.end(), before->first) !=
-								group.channels.end())
-							decided.insert(group.channels.begin(), group.channels.end());
 				}
 				bool followed = false;
 				for (const ObjectId id : decided)

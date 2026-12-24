@@ -132,8 +132,9 @@ transport's record state and the record mode setting.
   with that id, path, channels, sample rate and takes, in the same positions and offsets `recording.add` uses. The event
   display draws those takes on their tracks with their growing waveforms, for normal, punch-in and cycle recordings,
   without putting events into the project; `recording.added` or `recording.failed` ends them and the project's own
-  events take over. Tests: `tests/recording_tests.cpp` (growing takes and peaks, cycle and punch-in takes) and
-  `tests/eventdisplay_tests.cpp` (the growing take and waveform in the display).
+  events take over, or `recording.changed` without tracks if Re-Record threw the recording away. Tests:
+  `tests/recording_tests.cpp` (growing takes and peaks, cycle and punch-in takes) and `tests/eventdisplay_tests.cpp`
+  (the growing take and waveform in the display).
 - **Audio record modes** (p. 345). `transport.set` with `audioRecordMode`, which `transport.get` reports and the
   Transport menu's Audio Record Mode sets, decides what happens to the unlocked events of the track that the takes
   overlap: `keepHistory` (the default) keeps them, and the newest event plays where they overlap; `cycleHistoryReplace`

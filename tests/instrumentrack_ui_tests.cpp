@@ -359,6 +359,9 @@ TEST_CASE("the instrument rack adds MIDI tracks routed to the chosen instrument"
 		if (each.at("id") == midi.at("channel"))
 			channel = each;
 	CHECK(channel.at("output") == synth.at("channel").at("id"));
+	// It is selected, as other added tracks are, so that it plays the keyboard at once (#2887).
+	const std::vector<uint64_t> added = {midi.at("id").get<uint64_t>()};
+	CHECK(app.waitUntil([&] { return app.appUi().trackList()->selection() == added; }));
 	app.call("history.undo");
 	CHECK(app.call("project.get").at("tracks").size() == 2);
 	app.call("history.redo");

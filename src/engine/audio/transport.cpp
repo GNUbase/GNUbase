@@ -82,9 +82,9 @@ namespace gnubase::engine
 
 	time::Samples Transport::recordedFrom() const
 	{
-		return m_appliedRequests.load(std::memory_order_acquire) == m_sentRequests
+		return m_appliedRequests.load(std::memory_order_acquire) >= m_recordRequest
 			? m_recordedFrom.load(std::memory_order_acquire)
-			: -1;
+			: m_recordRequestFrom;
 	}
 
 	bool Transport::sync()
@@ -157,6 +157,11 @@ namespace gnubase::engine
 		request.countIn = countIn;
 		if (!send(request))
 			return false;
+		if (on && !m_requestedRecording) // a recording that runs goes on
+		{
+			m_recordRequest = m_sentRequests;
+			m_recordRequestFrom = from;
+		}
 		// What the audio thread will do, unless playback reaches a locator meanwhile; sync() corrects it.
 		if (!on && m_requestedCountingIn) // nothing played yet
 		{

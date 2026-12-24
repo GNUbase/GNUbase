@@ -691,6 +691,29 @@ TEST_CASE("a count-in that the command thread restarts after it ended doesn't pu
 	CHECK(transport.recording());
 }
 
+TEST_CASE("where a recording started is known while other requests wait (#2893)", "[unit]")
+{
+	Transport transport;
+	REQUIRE(transport.locate(5000));
+	REQUIRE(transport.record(true));
+	CHECK(transport.recordedFrom() == -1); // the audio thread starts it at its next block
+	CHECK(recordedPositions(transport, 300, 100) == range(5000, 5300));
+	CHECK(transport.recordedFrom() == 5000);
+	TransportSettings settings;
+	settings.metronome = true;
+	REQUIRE(transport.set(settings));
+	CHECK(transport.recordedFrom() == 5000);
+	REQUIRE(transport.record(true)); // the recording goes on
+	CHECK(transport.recordedFrom() == 5000);
+
+	// Re-Record, and again before the audio thread has started it.
+	REQUIRE(transport.stop(true));
+	REQUIRE(transport.record(true, {}, 5000));
+	CHECK(transport.recordedFrom() == 5000);
+	CHECK(recordedPositions(transport, 200, 100) == range(5000, 5200));
+	CHECK(transport.recordedFrom() == 5000);
+}
+
 TEST_CASE("a lost device ends recording, and the playback that goes on doesn't punch in again (#2952)", "[unit]")
 {
 	constexpr uint32_t blockSize = 64;

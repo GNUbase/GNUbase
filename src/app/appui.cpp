@@ -642,7 +642,7 @@ namespace gnubase::app
 							[this, track]
 							{
 								if (m_trackList)
-									m_trackList->select({track});
+									m_trackList->selectAdded({track}); // the rack may have just added it
 							});
 					},
 					[this](Rml::Element& from, uint64_t track)

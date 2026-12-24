@@ -162,7 +162,8 @@ namespace gnubase::engine
 		// and off ends it as stop does. With from at or after 0, recording from stop starts there, less the pre-roll,
 		// and not where play would; a locate while it counts in moves it.
 		bool record(bool on, const graph::CountIn& countIn = {}, time::Samples from = -1);
-		// Command thread: where the recording that runs started, or -1 while a request still waits to be applied.
+		// Command thread: where the recording that runs started. While the request that starts it still waits to be
+		// applied, the from it was asked to start at, -1 without one.
 		time::Samples recordedFrom() const;
 		// Positions and locators are clamped to 0 to g_maxPosition.
 		bool locate(time::Samples position);         // also the new start position for returnToStart
@@ -311,9 +312,11 @@ namespace gnubase::engine
 		bool m_requestedRecording = false;
 		bool m_requestedCountingIn = false;
 		bool m_requestedRecordWaits = false;
-		time::Samples m_requestedFrom = -1; // record's from, for the count-in that runs
-		uint64_t m_locates = 0;             // how many locates were sent
-		uint64_t m_sentRequests = 0;        // how many requests were sent
+		time::Samples m_requestedFrom = -1;     // record's from, for the count-in that runs
+		uint64_t m_locates = 0;                 // how many locates were sent
+		uint64_t m_sentRequests = 0;            // how many requests were sent
+		uint64_t m_recordRequest = 0;           // m_sentRequests with the last one that started a recording
+		time::Samples m_recordRequestFrom = -1; // its from
 		time::Samples m_playbackStart = 0;
 
 		// Audio thread.

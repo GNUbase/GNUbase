@@ -1055,6 +1055,7 @@ namespace gnubase::engine
 		{
 			data["discarded"] = true;
 			m_pendingMidi = Json::array();
+			m_pendingMidiCycled = false;
 		}
 		if (!m_pendingMidi.empty())
 		{

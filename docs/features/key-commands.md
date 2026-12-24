@@ -155,6 +155,8 @@ M, S, R and W switch the selected tracks as their buttons do ([track-list.md](tr
 `track.monitorSelected`, which has no default key, switches their Monitor: all on if one of them is off, otherwise all
 off, in one undo step (`ui::TrackList::toggleSelected`). Tracks without the switch are left out, and frozen ones for
 Record Enable and Monitor; the chord and transpose tracks switch their own Mute, the chord track also its Record Enable.
+W differs from the button in one case: while a track writes, a click on its button punches out and Write stays on
+(pp. 872, 885), but the key turns Write off.
 An editor zone that binds one of these keys keeps it.
 
 The other edit commands ([parts-and-events.md](parts-and-events.md)) have no default keys in the reference. The

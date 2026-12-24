@@ -1411,8 +1411,11 @@ namespace gnubase::ui
 		m_binding.send("track.add", {{"type", "midi"}, {"name", entry->at("name")}, {"output", channel}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
-				if (!alive.expired())
-					message(result.error);
+				if (alive.expired())
+					return;
+				message(result.error);
+				if (result.ok())
+					m_selectTrack(result.value.at("track").at("id").get<uint64_t>());
 			});
 	}
 }
