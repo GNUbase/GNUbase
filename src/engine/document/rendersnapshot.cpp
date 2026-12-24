@@ -96,6 +96,34 @@ namespace gnubase::engine
 			return pitches;
 		}
 
+		// Solo Editor (reference manual pp. 693, 1191) silences the events of audio tracks outside the parts it solos,
+		// and with a MIDI part among those the other MIDI parts: the audio part editor's solo leaves MIDI playing.
+		bool soloes(const Project& project, bool midi)
+		{
+			return project.soloParts &&
+				(!midi ||
+					std::any_of(project.soloParts->begin(), project.soloParts->end(),
+						[&project](ObjectId part) { return project.midiParts.count(part) != 0; }));
+		}
+
+		bool soloed(const Project& project, ObjectId part)
+		{
+			return project.soloParts && std::binary_search(project.soloParts->begin(), project.soloParts->end(), part);
+		}
+
+		// Of the frozen tracks, whose freeze files have all their parts in one, those with a soloed part play.
+		bool soloPlaysTrack(const Project& project, const Track& track)
+		{
+			const auto on = [&track](const auto& parts, ObjectId part)
+			{
+				const auto found = parts.find(part);
+				return found != parts.end() && found->second.track == track.id;
+			};
+			return !soloes(project, track.type != TrackType::Audio) || !project.soloParts ||
+				std::any_of(project.soloParts->begin(), project.soloParts->end(),
+					[&](ObjectId part) { return on(project.midiParts, part) || on(project.audioParts, part); });
+		}
+
 		// A note that selects a sound slot (#175): where it starts in the project, where it plays (earlier by its
 		// slot's Attack Compensation, unclamped so that it orders the notes), its slot, the channel it plays on and
 		// the add-on slots it plays besides (#1113).
@@ -717,7 +745,8 @@ namespace gnubase::engine
 		// the pre section and pre-fader slots that it was rendered through (RenderPoint::Inserts), or through them if
 		// it was rendered before them (RenderPoint::Source, Freeze::inserts); its post-fader slots still play after the
 		// fader. The media file and the event take the ids of the channel and the track, which nothing else has.
-		void freeze(const Track& track, const Freeze& frozen, RenderSnapshot& snapshot, RenderChannel& channel)
+		void freeze(
+			const Track& track, const Freeze& frozen, bool plays, RenderSnapshot& snapshot, RenderChannel& channel)
 		{
 			channel.type = TrackType::Audio;
 			channel.instrument.clear();
@@ -735,7 +764,7 @@ namespace gnubase::engine
 				channel.sections.lowCut.on = false;
 				channel.sections.highCut.on = false;
 			}
-			if (!track.enabled)
+			if (!track.enabled || !plays)
 				return;
 			RenderAudioEvent event;
 			event.id = track.id;
@@ -1849,7 +1878,7 @@ namespace gnubase::engine
 			}
 			render.autoFades = track.autoFades.value_or(project.autoFades);
 			if (track.frozen)
-				freeze(track, *track.frozen, *snapshot, render);
+				freeze(track, *track.frozen, soloPlaysTrack(project, track), *snapshot, render);
 			snapshot->channels.push_back(std::move(render));
 		}
 
@@ -2060,6 +2089,8 @@ namespace gnubase::engine
 			const Track& found = project.trackById.at(track);
 			return found.enabled && !found.frozen;
 		};
+		const bool audioSoloed = soloes(project, false);
+		const bool midiSoloed = soloes(project, true);
 		for (const auto& [id, event] : project.audioEvents)
 		{
 			if (!plays(event.track))
@@ -2084,9 +2115,7 @@ namespace gnubase::engine
 				if (warped(clip) || !pitch.empty())
 					warpEvent(project, event, std::move(map), std::move(pitch), *snapshot, render);
 			}
-			// Solo Editor (p. 693): only the events of the audio parts that an editor soloes play.
-			if (project.soloParts &&
-				!std::binary_search(project.soloParts->begin(), project.soloParts->end(), event.part))
+			if (audioSoloed && !soloed(project, event.part))
 				continue;
 			if (const auto part = project.audioParts.find(event.part); part != project.audioParts.end() &&
 				!inPart(project, part->second, project.sampleRate / project.media.at(clip.media).sampleRate, render))
@@ -2110,7 +2139,7 @@ namespace gnubase::engine
 		for (const auto& [id, part] : project.midiParts)
 		{
 			RenderChannel& channel = snapshot->channels[static_cast<size_t>(trackChannel.at(part.track))];
-			if (part.mute || !plays(part.track))
+			if (part.mute || !plays(part.track) || (midiSoloed && !soloed(project, id)))
 				continue;
 			const bool isPattern = project.patterns.count(part.pattern) != 0;
 			MidiPart played;

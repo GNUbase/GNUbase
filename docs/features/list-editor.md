@@ -37,6 +37,8 @@ message as `data` into one (p. 1258).
 ```
 .list-editor[tool=objectSelection|draw|erase|trim|mute|zoom]   .no-filters, .no-status-line, .no-value-display: hidden
   .toolbar.list-editor-toolbar
+    #list-solo                      Solo Editor, .checked while on; #list-solo-mode, its menu #list-solo-menu
+                                    (menuitem[solo-mode=allParts|editingMode])
     button.list-tool[list-tool]     the tools; .checked for the current one
     #list-insert-type               Insert Event Type, menu #list-insert-type-menu (menuitem[insert-type])
     #list-length-quantize           Length Quantize, menu #list-length-menu, the view's lengthQuantize
@@ -182,9 +184,17 @@ doesn't have (#1580).
   notes of several parts in one undo step. A click on an event without a length, or without a drag off the events,
   changes nothing; it selects nothing.
 - **Delete and Backspace** (pp. 1255, 1258) delete the selected events, those of several parts in one undo step, while
-  the list, the event display or the value display has the keyboard focus, as a press there gives it: the list editor
-  takes them before the key commands. While a value is typed they edit its text. Edit > Delete of the menu bars deletes
-  them too, wherever in the editor the focus is (#3004).
+  anything in the list editor has the keyboard focus, also a button of its toolbar after a click: the list editor takes
+  them before the key commands. While a value is typed they edit its text. Edit > Delete of the menu bars deletes them
+  too (#3004).
+- **Key commands** (pp. 1137-1138, 1141, #2896, #2897). The list editor's element is the focus zone `listEditor`: Edit >
+  Select's commands and Mod+A, Mod+Shift+A and Mod+Alt+I select the events of the editable parts that the list shows,
+  Left and Right the previous or next one, scrolled to and with Acoustic Feedback on (the view's `acousticFeedback`)
+  played while the key is held, with Shift added to the selection; Mod+D (Duplicate) and Mod+K (Repeat) put copies of
+  the selected events behind them, and the six nudge keys nudge them as the toolbar's buttons do.
+  [key-commands.md](key-commands.md) lists them.
+- **Solo Editor** (p. 1191, #2901): `#list-solo` and its mode menu `#list-solo-menu` at the toolbar's start
+  ([midi-editors.md](midi-editors.md)).
 - **Ruler, zoom and scrolling** (pp. 101, 1243, #719). The ruler over the event display shows its stretch in the view's
   ruler time format (#2345, pp. 1132, 69): `editor.set timeFormat`, `project` to follow the project's primary time
   format, else one of bars and beats, seconds, timecode, samples or user frames, in the project's signatures, bar
@@ -239,7 +249,7 @@ doesn't have (#1580).
 - **Snap** (p. 1247, #719). Snap On/Off and the Snap Type menu change the project's snap settings (`snap.set`), which
   the project window's toolbar shows too. While snap is on, the event display's mouse snaps as the project window's
   does (`engine::snap`): to the grid of the snap format in use, or to the other events' edges and the project cursor
-  when the type has them; while it is off, the mouse keeps snapping to the quantize grid, as the key editor's does.
+  when the type has them; while it is off, the mouse keeps snapping to the quantize grid.
 - **Quantize** (p. 1247, #719, docs/features/quantize.md). The section is a `ui::QuantizePanel` of its own ids in the
   editor's document: Apply Quantize runs `edit.quantize` in the editor's window, so that it quantizes the selected
   notes of the editor's view, or every note of its editable parts when none is selected, through `quantize.apply`;
@@ -262,7 +272,7 @@ doesn't have (#1580).
 ## Not yet
 
 The setup panes of the toolbar and the info line (p. 1575), which only the project window and the key, drum and in-place
-editors have so far ([docking.md](docking.md)); key commands other than Delete and Backspace, such as zooming with H and
+editors have so far ([docking.md](docking.md)); zooming with H and
 G; the zoom tool's rectangle and the zoom history; the status line's Track Loop Start/End, as there is no independent
 track loop yet; windows of their own for the key and list editors, which share the editor window.
 

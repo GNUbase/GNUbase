@@ -163,6 +163,7 @@ add_executable(gnubase-tests
 	mididevices_ui_tests.cpp
 	midiedit_tests.cpp
 	midieditor_tests.cpp
+	midieditorkeys_ui_tests.cpp
 	midieffects_tests.cpp
 	midifile_tests.cpp
 	midifileimport_tests.cpp
@@ -202,6 +203,7 @@ add_executable(gnubase-tests
 	pluginmanager_ui_tests.cpp
 	pluginpresets_tests.cpp
 	pluginscan_tests.cpp
+	pluginsettingsjobs_tests.cpp
 	pluginslots_tests.cpp
 	peaks_tests.cpp
 	performance_tests.cpp

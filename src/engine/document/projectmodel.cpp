@@ -1109,8 +1109,36 @@ namespace gnubase::engine
 		bool stepCurve(const Project& project, const AutomationLane& lane)
 		{
 			const std::optional<processors::ParameterInfo> parameter = automatedParameter(project, lane);
-			return isLatchingAutomation(lane.target.type) || lane.target.type == AutomationTargetType::SendOn ||
-				lane.target.type == AutomationTargetType::SendPreFader || (parameter.has_value() && parameter->stepped);
+			return isSwitchAutomation(lane.target.type) || (parameter.has_value() && parameter->stepped);
+		}
+
+		// The mode a lane's passes end by: on/off switches always latch, whatever the write mode (reference manual
+		// pp. 493, 887).
+		AutomationWriteMode writeModeOf(const Project& project, const AutomationLane& lane, AutomationWriteMode mode)
+		{
+			const std::optional<processors::ParameterInfo> parameter = automatedParameter(project, lane);
+			const bool onOff = isSwitchAutomation(lane.target.type) ||
+				(parameter && parameter->stepped && parameter->stepCount <= 1 &&
+					parameter->maximum - parameter->minimum == 1.0);
+			return onOff ? AutomationWriteMode::Latch : mode;
+		}
+
+		// Whether a track or a bus (owner) can have a lane for a target: what automationLane.add takes, so that a write
+		// adds no lane that the project's loader leaves out (#2954).
+		bool canAutomate(const Project& project, ObjectId owner, const AutomationTarget& target)
+		{
+			try
+			{
+				if (const auto track = project.trackById.find(owner); track != project.trackById.end())
+					automationTarget(project, track->second, toJson(target));
+				else
+					busAutomationTarget(toJson(target));
+				return true;
+			}
+			catch (const CommandError&)
+			{
+				return false;
+			}
 		}
 
 		// The values a lane's points can have, in its target's unit.
@@ -1220,18 +1248,6 @@ namespace gnubase::engine
 				if (automationOwner(lane) == owner && lane.target == target)
 					return &lane;
 			return nullptr;
-		}
-
-		// How a lane's write pass ends: on/off switches, such as the mute, a send's and the strip sections' ones,
-		// always latch, whatever the write mode (reference manual p. 887).
-		AutomationWriteMode writeModeOf(const Project& project, const AutomationLane& lane, AutomationWriteMode mode)
-		{
-			const AutomationTargetType type = lane.target.type;
-			const std::optional<processors::ParameterInfo> parameter = automatedParameter(project, lane);
-			const bool onOff = isLatchingAutomation(type) || type == AutomationTargetType::SendOn ||
-				type == AutomationTargetType::SendPreFader ||
-				(parameter && parameter->stepped && parameter->maximum - parameter->minimum == 1.0);
-			return onOff ? AutomationWriteMode::Latch : mode;
 		}
 
 		// The value a lane's curve has at a position, from its points alone, as a write pass sees the curve it
@@ -1475,9 +1491,7 @@ namespace gnubase::engine
 			const std::pair<double, double> range = trim ? trimRange(project, lane) : automationRange(project, lane);
 			const std::optional<processors::ParameterInfo> parameter =
 				trim ? std::nullopt : automatedParameter(project, lane);
-			const bool stepped = !trim &&
-				(isLatchingAutomation(lane.target.type) || lane.target.type == AutomationTargetType::SendOn ||
-					lane.target.type == AutomationTargetType::SendPreFader || (parameter && parameter->stepped));
+			const bool stepped = !trim && (isSwitchAutomation(lane.target.type) || (parameter && parameter->stepped));
 			const Track& track = laneTrack(project, lane);
 			std::vector<AutomationPoint> points;
 			for (size_t i = 0; i < items.size(); ++i)
@@ -1506,9 +1520,7 @@ namespace gnubase::engine
 			const std::pair<double, double> range = trim ? trimRange(project, lane) : automationRange(project, lane);
 			const std::optional<processors::ParameterInfo> parameter =
 				trim ? std::nullopt : automatedParameter(project, lane);
-			const bool stepped = !trim &&
-				(isLatchingAutomation(lane.target.type) || lane.target.type == AutomationTargetType::SendOn ||
-					lane.target.type == AutomationTargetType::SendPreFader || (parameter && parameter->stepped));
+			const bool stepped = !trim && (isSwitchAutomation(lane.target.type) || (parameter && parameter->stepped));
 			const Track& track = laneTrack(project, lane);
 			std::map<ObjectId, AutomationPoint>& edited = editedPoints(lane, trim);
 			std::vector<AutomationPoint> points;
@@ -4957,10 +4969,29 @@ namespace gnubase::engine
 			const std::string timeFormat = project.setup.timeFormat;
 			project.setup = std::move(setup);
 			followTimeFormat(project, timeFormat, context);
-			// Faders and send levels above a lower maximum come down to it.
+			// Faders, send levels and side-chain levels above a lower maximum come down to it.
+			const auto lower = [maxVolume](std::vector<SideChainSource>& sources)
+			{
+				bool lowered = false;
+				for (SideChainSource& source : sources)
+					if (source.level > maxVolume)
+					{
+						source.level = maxVolume;
+						lowered = true;
+					}
+				return lowered;
+			};
+			const std::vector<Bus> busses = project.busses;
+			for (Bus& bus : project.busses)
+				bus.volume = std::min(bus.volume, maxVolume);
+			announceBusses(busses, project.busses, context);
+			for (auto& [id, slot] : project.slots)
+				if (lower(slot.sideChain))
+					context.emit("plugin.changed", {{"slot", toJson(slot)}});
 			for (auto& [id, channel] : project.channels)
 			{
 				const Channel before = channel;
+				lower(channel.instrumentSideChain);
 				channel.volume = std::min(channel.volume, maxVolume);
 				for (Send& send : channel.sends)
 					send.level = std::min(send.level, maxVolume);
@@ -5365,10 +5396,8 @@ namespace gnubase::engine
 	}
 
 	void ProjectModel::writeChangedChannelAutomation(
-		Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections)
+		Project& project, CommandContext& context, const Json& parameters, const Channel& before)
 	{
-		if (!writesAutomation(project))
-			return;
 		const ObjectId channelId = parameters.at("channel").get<ObjectId>();
 		const auto channel = project.channels.find(channelId);
 		if (channel == project.channels.end())
@@ -5378,38 +5407,22 @@ namespace gnubase::engine
 			return;
 		const Json transport = context.call("transport.get");
 		const Channel& after = channel->second;
-		const std::pair<const char*, AutomationTargetType> targets[] = {{"volume", AutomationTargetType::Volume},
-			{"pan", AutomationTargetType::Pan}, {"panLeft", AutomationTargetType::PanLeft},
-			{"panRight", AutomationTargetType::PanRight}, {"mute", AutomationTargetType::Mute}};
-		for (const auto& [key, type] : targets)
+		const auto write = [&](const AutomationTarget& target, double old, double value)
 		{
-			if (!parameters.contains(key))
-				continue;
-			AutomationTarget target;
-			target.type = type;
-			double value = 0.0;
-			switch (type)
-			{
-			case AutomationTargetType::Volume:
-				value = after.volume;
-				break;
-			case AutomationTargetType::Pan:
-				value = after.pan;
-				break;
-			case AutomationTargetType::PanLeft:
-				value = after.panLeft;
-				break;
-			case AutomationTargetType::PanRight:
-				value = after.panRight;
-				break;
-			case AutomationTargetType::Mute:
-				value = after.mute ? 1.0 : 0.0;
-				break;
-			default:
-				break;
-			}
-			writeAutomationPoint(project, context, track->first, target, value, transport);
-		}
+			AutomationWrite change;
+			change.before = old;
+			writeAutomationPoint(project, context, track->first, target, value, transport, change);
+		};
+		const std::tuple<const char*, AutomationTargetType, double Channel::*> values[] = {
+			{"volume", AutomationTargetType::Volume, &Channel::volume},
+			{"pan", AutomationTargetType::Pan, &Channel::pan},
+			{"panLeft", AutomationTargetType::PanLeft, &Channel::panLeft},
+			{"panRight", AutomationTargetType::PanRight, &Channel::panRight}};
+		for (const auto& [key, type, member] : values)
+			if (parameters.contains(key))
+				write({type, 0, 0, 0, 0}, before.*member, after.*member);
+		if (parameters.contains("mute"))
+			write({AutomationTargetType::Mute, 0, 0, 0, 0}, before.mute ? 1.0 : 0.0, after.mute ? 1.0 : 0.0);
 		if (parameters.contains("sends"))
 			for (const Json& send : parameters.at("sends"))
 				for (const auto& [key, type] :
@@ -5418,16 +5431,18 @@ namespace gnubase::engine
 					if (send.contains(key))
 					{
 						const auto number = send.at("send").get<uint8_t>();
-						const Send& value = after.sends[number - 1];
-						double changed = value.level;
-						if (type == AutomationTargetType::SendOn)
-							changed = value.on ? 1.0 : 0.0;
-						if (type == AutomationTargetType::SendPreFader)
-							changed = value.preFader ? 1.0 : 0.0;
-						writeAutomationPoint(
-							project, context, track->first, {type, 0, number, 0, 0}, changed, transport);
+						const auto valueOf = [type = type](const Send& value)
+						{
+							if (type == AutomationTargetType::SendOn)
+								return value.on ? 1.0 : 0.0;
+							if (type == AutomationTargetType::SendPreFader)
+								return value.preFader ? 1.0 : 0.0;
+							return value.level;
+						};
+						write({type, 0, number, 0, 0}, valueOf(before.sends[number - 1]),
+							valueOf(after.sends[number - 1]));
 					}
-		writeChangedSections(project, context, track->first, sections, after.sections, transport);
+		writeChangedSections(project, context, track->first, before.sections, after.sections, transport);
 	}
 
 	void ProjectModel::writeChangedSections(Project& project, CommandContext& context, ObjectId owner,
@@ -5451,18 +5466,20 @@ namespace gnubase::engine
 		{
 			const AutomationTarget target{AutomationTargetType::Strip, info.id, 0, 0, 0};
 			const double value = stripValue(after, info.id);
-			bool changed = value != stripValue(before, info.id);
+			AutomationWrite write;
+			write.before = stripValue(before, info.id);
+			bool changed = value != *write.before;
 			// Set to the static value that it has while its lane plays another one: a change of what plays.
 			if (!changed && stripValue(low, info.id) == stripValue(high, info.id))
 				if (const std::optional<double> played = playedValue(owner, target, at))
 					changed = std::abs(*played - value) > 1e-6; // a gain comes back from a linear one
 			if (changed)
-				writeAutomationPoint(project, context, owner, target, value, transport);
+				writeAutomationPoint(project, context, owner, target, value, transport, write);
 		}
 	}
 
-	void ProjectModel::writeDirectRouteSwitches(
-		Project& project, CommandContext& context, const std::map<ObjectId, uint8_t>& actives, uint8_t named)
+	void ProjectModel::writeDirectRouteSwitches(Project& project, CommandContext& context,
+		const std::map<ObjectId, uint8_t>& actives, uint8_t named, uint8_t on)
 	{
 		if (actives.empty() || !writesAutomation(project))
 			return;
@@ -5482,8 +5499,8 @@ namespace gnubase::engine
 			for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
 				if ((slot == 0 ? after.output : after.directRouting.destinations[slot - 1]) != 0)
 					configured |= static_cast<uint8_t>(1u << slot);
-			if (id != source && (named & ~configured) != 0)
-				continue; // a channel without a named slot's destination can't take the switch
+			if (id != source && (on & ~configured) != 0)
+				continue; // a channel without the destination of a slot to switch on can't take the switch
 			// The stored slots aren't what plays while the lanes do: without Summing Mode every configured slot is
 			// written, so that no other lane keeps playing beside the chosen one.
 			const uint8_t before = actives.at(id);
@@ -5582,6 +5599,15 @@ namespace gnubase::engine
 		// The values text and the static values follow the plugin, as its own changes reach it. They are no part of the
 		// undo step.
 		context.ignorePluginParameters();
+		std::optional<double> before; // the value before the changes, which a slot's write keeps
+		if (const auto reported = project.pluginParameters.find(slotId);
+			hosted == nullptr && reported != project.pluginParameters.end())
+			for (const PluginParameter& each : reported->second)
+				if (each.id == target.parameter)
+				{
+					const auto set = slot->second.parameters.find(target.parameter);
+					before = each.fromPlugin || set == slot->second.parameters.end() ? each.value : set->second;
+				}
 		if (auto reported = project.pluginParameters.find(slotId); reported != project.pluginParameters.end())
 			for (const Json& change : parameters.at("changes"))
 				if (change.at("kind") == "value")
@@ -5643,6 +5669,7 @@ namespace gnubase::engine
 			// A value inside a gesture is a touch that stays held until the gesture's end; one without a gesture is
 			// no held control.
 			write.held = change.value("gesture", uint64_t{0}) != 0;
+			write.before = before;
 			wrote = writeAutomationPoint(project, context, channel->second.track, target,
 						change.at("value").get<double>(), transport, write) ||
 				wrote;
@@ -5780,9 +5807,11 @@ namespace gnubase::engine
 		// An arranger turn before the write stays in its stamp: the pass punches out there and the write is placed.
 		const bool playing = stamp != nullptr ? stamp->playing : transport.at("playing").get<bool>();
 		// A write-enabled track writes every parameter of its channel, and one without a lane gets one, which reads
-		// (reference manual pp. 870-871); trim mode changes only existing curves, so it adds no volume lane.
+		// (reference manual pp. 870-871); trim mode changes only existing curves, so it adds no volume lane. What
+		// can't be automated, such as a VCA fader's mute, gets none.
 		if (lane == nullptr && writesAll && playing &&
-			(!inTrimMode(track) || target.type != AutomationTargetType::Volume))
+			(!inTrimMode(track) || target.type != AutomationTargetType::Volume) &&
+			canAutomate(project, trackId, target))
 		{
 			AutomationLane added;
 			added.id = project.newId();
@@ -5829,21 +5858,24 @@ namespace gnubase::engine
 			return true;
 		}
 		pass.held = write.held; // a parameter write is a touch: the control is held; controller input isn't
-		// A switch's first write on a lane without points: the lane plays its first point's value before it, so the
-		// state before the switch gets a point at the project's start (reference manual pp. 493, 872).
-		if (!pass.active && write.before && lane->points.empty() && !project.virginTerritory && at > 0)
-		{
-			AutomationPoint start;
-			start.id = project.newId();
-			start.position = {track.timeBase, 0};
-			start.value = *write.before;
-			start.shape = AutomationShape::Step;
-			lane->points[start.id] = start;
-		}
 		// Trim mode (p. 888) writes the change to the curve of a previous pass, on volume lanes. It changes only
 		// existing automation: where the lane has no curve, or a gap, nothing is written.
 		const bool trims =
 			pass.active ? pass.trim : inTrimMode(track) && lane->target.type == AutomationTargetType::Volume;
+		const std::pair<double, double> range = automationRange(project, *lane);
+		// The first write on a lane without points: the lane plays its first point's value before it, so the value
+		// before the write gets a point at the project's start, the initial value (reference manual pp. 872, 881).
+		bool first = false;
+		if (!pass.active && !trims && write.before && lane->points.empty() && !project.virginTerritory && at > 0)
+		{
+			first = true;
+			AutomationPoint start;
+			start.id = project.newId();
+			start.position = {track.timeBase, 0};
+			start.value = std::clamp(*write.before, range.first, range.second);
+			start.shape = AutomationShape::Step;
+			lane->points[start.id] = start;
+		}
 		const std::optional<double> original = curveValueAt(project, pass.active ? pass.before : lane->points, at);
 		if (trims && !original)
 			return false;
@@ -5852,6 +5884,7 @@ namespace gnubase::engine
 			// The pass starts where the control is first touched: the lane's points from there on are replaced as
 			// the pass writes them ("if you draw over existing events, a new curve is created", p. 872).
 			pass.active = true;
+			pass.first = first;
 			pass.before = lane->points;
 			pass.punchIn = at;
 			pass.lastAt = -1; // nothing written yet: the cross-over check starts from the second write
@@ -5873,9 +5906,8 @@ namespace gnubase::engine
 		}
 		// The point at the cursor; one at the same position is replaced, the last one at a position being the value
 		// from there on.
-		const std::pair<double, double> range = automationRange(project, *lane);
 		const std::optional<processors::ParameterInfo> parameter = automatedParameter(project, *lane);
-		const bool stepped = isLatchingAutomation(lane->target.type) || (parameter && parameter->stepped);
+		const bool stepped = isSwitchAutomation(lane->target.type) || (parameter && parameter->stepped);
 		double written = std::clamp(value, range.first, range.second);
 		if (parameter && parameter->stepped)
 			written =
@@ -5902,14 +5934,14 @@ namespace gnubase::engine
 		const std::optional<double> previous = original
 			? std::optional<double>{pass.trim ? *original + trimValueAt(pass.trimBefore, at) : *original}
 			: std::nullopt;
-		pass.delta = previous ? std::optional<double>{written - *previous} : std::nullopt;
+		pass.delta = previous && !pass.first ? std::optional<double>{written - *previous} : std::nullopt;
 		if (pass.trim)
 		{
 			pass.lastTrim = point.value;
 			writeTrim(project, *lane, pass.before, pass.trimCurve);
 		}
 		// Cross-Over: the pass ends as soon as a re-touched control crosses the previous curve (p. 887). The first
-		// write of a pass never crosses it.
+		// write of a pass never crosses it. On/off switches like the mute always latch, whatever the write mode.
 		const AutomationWriteMode mode = writeModeOf(project, *lane, m_automationSettings.writeMode);
 		bool crossed = false;
 		if (mode == AutomationWriteMode::Crossover && pass.lastAt >= 0 && pass.lastAt < at && previous)
@@ -6033,7 +6065,8 @@ namespace gnubase::engine
 			}
 			addPoint(position, value, shape, terminator);
 		};
-		// A control still held latches.
+		// On/off switches like the mute always latch, whatever the write mode (p. 887), and so does a control still
+		// held.
 		const AutomationWriteMode mode =
 			held ? AutomationWriteMode::Latch : writeModeOf(project, lane, m_automationSettings.writeMode);
 		// The shape the previous curve (in trim mode the previous trim curve, 0 before its first point) goes on with
@@ -7389,11 +7422,14 @@ namespace gnubase::engine
 				"those still in it into the project's media and Freeze folders as a job, returned as job (null "
 				"without one, and while an earlier save's copies still run) with the result media.prepareArchive's "
 				"job has, and points the media and frozen tracks at the copies as an undo step of its own, which "
-				"the next save keeps.",
+				"the next save keeps. A file whose GNUbase data project.load couldn't read isn't lost: the first save "
+				"over it keeps a copy of it next to it, named \"<name> original\", and returns the copy's path as "
+				"original (null otherwise); without the copy the save fails.",
 				objectSchema({{"path", stringSchema}, {"embedMedia", booleanSchema}}),
 				objectSchema({{"missing", {{"type", "array"}, {"items", stringSchema}}},
-								 {"outdatedPlugins", {{"type", "array"}, {"items", integerSchema}}}, {"job", saveJob}},
-					{"missing", "outdatedPlugins", "job"}),
+								 {"outdatedPlugins", {{"type", "array"}, {"items", integerSchema}}}, {"job", saveJob},
+								 {"original", {{"type", {"string", "null"}}}}},
+					{"missing", "outdatedPlugins", "job", "original"}),
 				false},
 			[this, &jobs](CommandContext& context)
 			{
@@ -7401,6 +7437,7 @@ namespace gnubase::engine
 				DawProjectSaveOptions options;
 				options.embedMedia = parameters.value("embedMedia", true);
 				options.preview = m_preview;
+				std::string original;
 				require(
 					parameters.contains("path") || !m_file.empty(), "the project has no file yet: save it with a path");
 				const std::string path = parameters.value("path", m_file);
@@ -7408,10 +7445,15 @@ namespace gnubase::engine
 				std::vector<ObjectId> outdated;
 				try
 				{
+					original = keepUnreadFile(std::filesystem::u8path(path));
 					missing = saveDawProject(asSaved(&outdated), path, options);
 				}
 				catch (const std::exception& error)
 				{
+					// The file is as it was, so its copy goes again.
+					std::error_code ignored;
+					if (!original.empty())
+						std::filesystem::remove(std::filesystem::u8path(original), ignored);
 					throw CommandError(error.what());
 				}
 				saved(std::filesystem::absolute(std::filesystem::u8path(path)).u8string(), outdated, context);
@@ -7433,7 +7475,8 @@ namespace gnubase::engine
 					job = startMediaCopy(jobs, "project.save", std::move(recordings),
 						mediaFolderFor(std::filesystem::u8path(m_file)), "Copy recordings into the project",
 						m_openedRevision);
-				return Json{{"missing", missing}, {"outdatedPlugins", outdated}, {"job", std::move(job)}};
+				return Json{{"missing", missing}, {"outdatedPlugins", outdated}, {"job", std::move(job)},
+					{"original", original.empty() ? Json() : Json(original)}};
 			});
 		addControl(engine,
 			{"project.load", 1,
@@ -7449,7 +7492,11 @@ namespace gnubase::engine
 				"clips' files were renamed since the project it replaces was saved, they get their saved names back, "
 				"and it is refused while an export, a render or a backup reads that project's files, while a job "
 				"such as clip.process, an import or a conversion writes files, and while a recording runs. Returns "
-				"warnings, an array of repair messages (empty when no repair was needed).",
+				"warnings, an array of messages about what couldn't be loaded as it was saved, such as repairs (empty "
+				"when nothing had to change); project.reset and project.location have them too. If GNUbase's own data "
+				"in the file is damaged, of an unknown format or older than its project.xml, which another "
+				"application changed, the project comes from project.xml alone: a warning says why, and the next "
+				"project.save keeps a copy of the file.",
 				objectSchema(
 					{{"path", stringSchema}, {"mediaFolder", stringSchema}, {"revision", integerSchema}}, {"path"}),
 				objectSchema({{"warnings", {{"type", "array"}, {"items", stringSchema}}}}, {"warnings"}), false},
@@ -7465,9 +7512,10 @@ namespace gnubase::engine
 				const std::string folder = parameters.value("mediaFolder", extractedMediaFolderFor(file).u8string());
 				Project project;
 				std::vector<std::string> warnings;
+				bool unread = false;
 				try
 				{
-					project = loadDawProject(path, folder, true, &warnings);
+					project = loadDawProject(path, folder, true, &warnings, &unread);
 				}
 				catch (const std::exception& error)
 				{
@@ -7482,9 +7530,9 @@ namespace gnubase::engine
 				{
 					logging::warning("The preview of {} isn't read: {}", path, error.what());
 				}
-				opened(std::move(project), std::filesystem::absolute(file).u8string(), context);
+				opened(std::move(project), std::filesystem::absolute(file).u8string(), context, warnings, unread);
 				m_preview = std::move(preview);
-				return Json{{"warnings", warnings}};
+				return Json{{"warnings", m_loadWarnings}};
 			});
 		addControl(engine,
 			{"project.new", 1,
@@ -7494,10 +7542,10 @@ namespace gnubase::engine
 				"settings editing.defaultCcAutomation, or with template, a copy "
 				"of the project template of that name (see project.templates), and clears the undo history. The "
 				"busses of the project it replaces become the last used bus configuration, also with a template. The "
-				"new project has no file until it is saved. Empty projects copy the user's per-signature click "
-				"pattern defaults (metronome.setDefaultPattern). Refused while a job reads or writes files or a "
-				"recording "
-				"runs, as project.load is.",
+				"new project has no file until it is saved. What couldn't be loaded from a template as it was saved is "
+				"in the warnings of project.reset and project.location, as for project.load. Empty projects copy the "
+				"user's per-signature click pattern defaults (metronome.setDefaultPattern). Refused while a job reads "
+				"or writes files or a recording runs, as project.load is.",
 				objectSchema({{"template", stringSchema}}), noResult, false},
 			[this, &engine](CommandContext& context)
 			{
@@ -7517,7 +7565,9 @@ namespace gnubase::engine
 				}
 				if (context.parameters().contains("template"))
 				{
-					opened(loadTemplate(context.parameters().at("template").get<std::string>()), {}, context);
+					std::vector<std::string> warnings;
+					Project project = loadTemplate(context.parameters().at("template").get<std::string>(), warnings);
+					opened(std::move(project), {}, context, warnings);
 					return Json::object();
 				}
 				Project project = newProject();
@@ -7569,8 +7619,9 @@ namespace gnubase::engine
 				"media files keep theirs (see media.conform). panLaw is how much a mono channel panned to the center "
 				"is turned down on each side: 0dB, -3dB (the default), -4.5dB, -6dB or equalPower (-3.01 dB, the "
 				"power stays the same wherever it is panned); the side panned toward is always at 0 dB. maxVolume is "
-				"the top of the faders, 6 (the default) or 12 dB; faders, send levels and volume automation above a "
-				"lower maximum come down to it. tempo (1 to 999 BPM) and signature {numerator 1 to 99, denominator "
+				"the top of the faders, 6 (the default) or 12 dB; the faders of channels and busses, send, cue send "
+				"and side-chain levels and volume and send level automation above a lower maximum come down to it. "
+				"tempo (1 to 999 BPM) and signature {numerator 1 to 99, denominator "
 				"1, 2, 4, 8 or 16} are the project's first tempo and time signature, as the transport bar sets them: "
 				"the fixed tempo, or in tempo track mode the tempo track's first event; later changes stay, and "
 				"musical positions keep their ticks. tempoTrackActive switches between fixed tempo mode (false, a "
@@ -8320,9 +8371,10 @@ namespace gnubase::engine
 					if (const auto instrument = context.parameters().at("instrument").get<std::string>();
 						!instrument.empty() && processors::findBuiltin(instrument) == nullptr)
 						requireInstrumentPlugin(manager, hosts, instrument);
-				const auto before = project.channels.find(context.parameters().at("channel").get<ObjectId>());
-				const ChannelSections sections =
-					before != project.channels.end() ? before->second.sections : ChannelSections{};
+				std::optional<Channel> before; // for the automation it writes
+				if (const auto found = project.channels.find(context.parameters().at("channel").get<ObjectId>());
+					found != project.channels.end() && writesAutomation(project))
+					before = found->second;
 				std::map<ObjectId, uint8_t> actives;
 				if (context.parameters().contains("directRouting"))
 					for (const auto& [id, each] : project.channels)
@@ -8361,13 +8413,20 @@ namespace gnubase::engine
 					context.emit("automation.touched", touchedParametersJson());
 				// A parameter change on a write-enabled lane while playback runs is written as a point of the
 				// lane's write pass (reference manual p. 871).
-				writeChangedChannelAutomation(project, context, parameters, sections);
-				uint8_t named = 0; // the slots the command switches
+				if (before)
+					writeChangedChannelAutomation(project, context, parameters, *before);
+				uint8_t named = 0; // the slots the command switches, and those of them it switches on
+				uint8_t on = 0;
 				if (!actives.empty())
 					for (const Json& route : parameters.at("directRouting").value("routes", Json::array()))
 						if (route.contains("active"))
-							named |= static_cast<uint8_t>(1u << (route.at("slot").get<unsigned>() - 1));
-				writeDirectRouteSwitches(project, context, actives, named);
+						{
+							const auto slot = static_cast<uint8_t>(1u << (route.at("slot").get<unsigned>() - 1));
+							named |= slot;
+							if (route.at("active").get<bool>())
+								on |= slot;
+						}
+				writeDirectRouteSwitches(project, context, actives, named, on);
 				// The control released (released: the mouse button up): a lane a jump punched out while its
 				// control was held writes again from the next touch, and in touch mode the release punches a
 				// running pass out (p. 894).
@@ -8789,8 +8848,7 @@ namespace gnubase::engine
 				"sendLevel is an audio send level in dB, with target.number 1-16. sendOn and sendPreFader are stepped "
 				"send controls, 0 off/post-fader and 1 on/pre-fader, with target.number 1-16. directRoute is a stepped "
 				"direct routing destination switch of an audio channel, 0 off and 1 on, with target.number the slot "
-				"1-8; "
-				"it always latches. "
+				"1-8. On/off switches always latch, whatever the write mode. "
 				"A track has one lane per target. read (default true): the curve plays; without it, or without points, "
 				"the parameter keeps its static value. write (default false): parameter changes on the lane's target "
 				"while playback runs are written as points of a write pass at the project cursor (see automation.set's "
@@ -9548,20 +9606,24 @@ namespace gnubase::engine
 				"either made a name that files can have on every platform; and autoSaveOf, for a project opened from "
 				"an auto save (see project.autoSave) of a project file, that file, next to the folder Auto Saves and "
 				"named as the auto save without its number, which may be gone: null otherwise, also for an auto save "
-				"of an untitled project. Save proposes it.",
+				"of an untitled project. Save proposes it. warnings are those of the project.load, or of the template "
+				"of project.new, that opened the project, until it is saved.",
 				objectSchema(Json::object()),
 				objectSchema({{"file", nullableString}, {"folder", nullableString}, {"mediaFolder", nullableString},
-								 {"name", stringSchema}, {"autoSaveOf", nullableString}},
-					{"file", "folder", "mediaFolder", "name", "autoSaveOf"}),
+								 {"name", stringSchema}, {"autoSaveOf", nullableString},
+								 {"warnings", {{"type", "array"}, {"items", stringSchema}}}},
+					{"file", "folder", "mediaFolder", "name", "autoSaveOf", "warnings"}),
 				true},
 			[this](Project&, CommandContext&)
 			{
 				if (m_file.empty())
 					return Json{{"file", nullptr}, {"folder", nullptr}, {"mediaFolder", nullptr},
-						{"name", backupName()}, {"autoSaveOf", m_autoSaveOf.empty() ? Json() : Json(m_autoSaveOf)}};
+						{"name", backupName()}, {"autoSaveOf", m_autoSaveOf.empty() ? Json() : Json(m_autoSaveOf)},
+						{"warnings", m_loadWarnings}};
 				const std::filesystem::path file = std::filesystem::u8path(m_file);
 				return Json{{"file", m_file}, {"folder", file.parent_path().u8string()},
-					{"mediaFolder", mediaFolderFor(file).u8string()}, {"name", backupName()}, {"autoSaveOf", nullptr}};
+					{"mediaFolder", mediaFolderFor(file).u8string()}, {"name", backupName()}, {"autoSaveOf", nullptr},
+					{"warnings", m_loadWarnings}};
 			});
 
 		const Json integerSchema = {{"type", "integer"}};

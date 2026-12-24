@@ -113,6 +113,16 @@ namespace gnubase::engine
 			return track != project.trackById.end() && hostsInstrument(track->second.type) ? &found->second : nullptr;
 		}
 
+		// The target of a channel's lane for a parameter.set target: a hosted instrument's parameter named as one of
+		// the plugin in the slot with the channel's id has an instrument lane (#2954).
+		AutomationTarget laneTarget(const Project& project, const Channel& channel, AutomationTarget target)
+		{
+			if (target.type == AutomationTargetType::Plugin && target.slot == channel.id &&
+				hostedInstrumentChannel(project, target.slot) != nullptr)
+				return {AutomationTargetType::Instrument, target.parameter, 0, 0, 0};
+			return target;
+		}
+
 		// A command's value and text conversions through the plugins of its slots. A plugin that got no answer to one
 		// query isn't asked again for the rest of the command, so a hung host stalls the command once, not per
 		// parameter.
@@ -1644,22 +1654,32 @@ namespace gnubase::engine
 					if (parameters.at("target").value("type", "") == "directRoute")
 						for (const auto& [id, each] : project.channels)
 							actives[id] = each.directRouting.actives;
+					AutomationWrite write;
+					write.held = parameters.value("held", true);
+					const bool writes =
+						actives.empty() && writesAutomation(project) && project.trackById.count(track) != 0;
+					if (writes)
+					{
+						const Channel& changed = found->second;
+						write.before =
+							value(project, changed, findParameter(project, changed, target(parameters.at("target"))));
+					}
 					result = setParameter(project, context, *this);
 					touchParameter(project, context); // the last touched parameter (automation.touched)
 					// A change on a write-enabled lane while playback runs is written as a point of the lane's write
 					// pass, as channel.set's are (reference manual p. 871): instrument, plugin, strip and MIDI effect
 					// parameters too.
+					const double newValue = result.at("parameter").at("value").get<double>();
 					if (!actives.empty())
 					{
-						writeDirectRouteSwitches(project, context, actives,
-							static_cast<uint8_t>(1u << (target(parameters.at("target")).number - 1u)));
+						const auto slot = static_cast<uint8_t>(1u << (target(parameters.at("target")).number - 1u));
+						writeDirectRouteSwitches(project, context, actives, slot, newValue != 0.0 ? slot : uint8_t{0});
 					}
-					else if (writesAutomation(project) && project.trackById.count(track) != 0)
+					else if (writes)
 					{
-						AutomationWrite write;
-						write.held = parameters.value("held", true);
-						writeAutomationPoint(project, context, track, target(parameters.at("target")),
-							result.at("parameter").at("value").get<double>(), context.call("transport.get"), write);
+						writeAutomationPoint(project, context, track,
+							laneTarget(project, found->second, target(parameters.at("target"))), newValue,
+							context.call("transport.get"), write);
 					}
 				}
 				else
@@ -1675,7 +1695,8 @@ namespace gnubase::engine
 				// control was held writes again from the next touch, and in touch mode the release punches a
 				// running pass out (p. 894).
 				if (released && track != 0)
-					releaseAutomationLane(project, context, track, target(parameters.at("target")));
+					releaseAutomationLane(
+						project, context, track, laneTarget(project, found->second, target(parameters.at("target"))));
 				return result;
 			});
 		add(engine,
@@ -1713,7 +1734,8 @@ namespace gnubase::engine
 						releaseChangedChannelAutomation(project, context, control);
 					else if (const auto channel = project.channels.find(control.at("channel").get<ObjectId>());
 						channel != project.channels.end())
-						releaseAutomationLane(project, context, channel->second.track, target(control.at("target")));
+						releaseAutomationLane(project, context, channel->second.track,
+							laneTarget(project, channel->second, target(control.at("target"))));
 				}
 				if (running() == before)
 					context.markUnchanged(); // no pass ended: no modified project without an undo step
