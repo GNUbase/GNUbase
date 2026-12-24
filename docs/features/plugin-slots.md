@@ -444,6 +444,24 @@ A loaded slot's control panel has the Preset Management pop-up (`.insert-presets
 Preset's submenu removes a user preset with `plugin.removePreset`. Preset names are user data, and the Delete Preset
 entry is disabled while the slot has no user preset; the open menu follows user presets another client saves or removes.
 
+The pop-up's Save as Default Preset... (p. 569) opens the same dialog with the name Default filled in, and saves with
+`plugin.savePreset`'s `default`, which also makes the preset the plugin's default one: new slots of the plugin start with
+it.
+
+The field above the pop-up (`.insert-preset-field`) shows the preset that the slot loaded last (`plugin.presets`'
+`current`), or No Preset, and opens the preset browser (pp. 564, 567): the dialog of the instruments' presets
+(`instrument-presets.rml`, [instrument-rack.md](instrument-rack.md)) for the slot, which its attribute `slot` names. It
+loads, renames and removes presets, saves them with attributes and sets or clears the default one, and closes when the
+slot goes.
+
+**Moving and copying inserts** (pp. 546–547): a loaded slot's name dragged onto another slot, of the same channel or
+another in the window, moves the effect there (`plugin.move`), and with Alt/Opt held as it is dropped copies it
+(`plugin.copy`), one undo step each; the slot under the mouse has the state class `.drop-target`. The slots are packed:
+the effect takes the slot it is dropped on, and below the last one it becomes the last. `plugin.copy` puts a copy of a
+slot at an `index` of any channel with audio, whose effects from there on move down: with the plugin as it is now, also
+what its editor changed, its bypass, active and A/B settings, but without automation, and without side-chain
+connections (p. 558) or a split. Alt/Opt-click on Bypass sends `plugin.set` `active` instead (p. 547).
+
 A loaded slot's split row sends `plugin.set` `split` (#638): its Split switch turns the split on with the two mono
 tracks the L and R lists show — the first two of the offered ones while it was off, and the lists show them disabled
 then — and off with `split: null`, and a list changes its side and keeps the other. The lists offer the project's mono
@@ -502,6 +520,11 @@ the divider is after every slot.
   the channel node`): a limiter before the fader limits the signal and then the fader lowers it, while after the fader
   the fader lowers the signal below the ceiling first, and `graph.get` has the pre-fader slot before the channel node
   and the post-fader slot after it.
+- `tests/inserts_ui_tests.cpp` also covers dragging an effect to another slot of its channel, below the last one and
+  to another channel, copying it with Alt, an empty slot with nothing to drag and Alt-click on Bypass; and the preset
+  browser field: saving, loading and renaming a preset in the browser, the field's name, Save as Default Preset, and
+  the browser closing with its slot. `tests/plugincommands_tests.cpp` covers `plugin.copy`, and
+  `tests/pluginpresets_tests.cpp` the `current` preset and `plugin.savePreset` with `default`.
 - `tests/inserts_ui_tests.cpp` (`the insert rack's Preset Management pop-up lists, loads, saves and removes a slot's
   presets and follows another client`): a loaded slot's control panel has the Preset Management pop-up at its top while
   the slot row has no presets button and an empty slot has none; the pop-up lists the scanned test effect's factory
@@ -680,12 +703,9 @@ the divider is after every slot.
   either.
 - Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops
   before post-fader slots, so a channel with post-fader slots renders without them there; a full mixdown includes them.
-- Favorites of plugin presets, and for insert slots renaming and a full preset browser, are not in the UI. The insert
-  rack offers each insert slot's presets in its control panel's Preset Management pop-up, and the instrument rack's and
-  panel's preset browser offers a hosted instrument's ([instrument-rack.md](instrument-rack.md)). The insert rack has no
-  Default Preset menu item, and there are no preset key commands. The built-in instruments keep `instrument.loadProgram`,
+- Favorites of plugin presets, and filters and Revert to Last Setting in the preset browser (p. 568), are not in the
+  UI, and there are no preset key commands. The built-in instruments keep `instrument.loadProgram`,
   `instrument.presets`, `instrument.savePreset` and `instrument.loadPreset` for their programs and sounds.
-- Dragging an insert to another slot or channel (pp. 546-547) and Alt/Opt-click on Bypass to deactivate (p. 547).
 
 ## Files
 
