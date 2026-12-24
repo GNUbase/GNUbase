@@ -365,8 +365,7 @@ namespace gnubase::app
 			{"edit.selectOnSelectedTracks", "Selects every event on the selected tracks.", nullptr},
 			{"edit.leftSelectionSideToCursor", "Moves the start of the selection range to the project cursor.",
 				nullptr},
-			{"edit.rightSelectionSideToCursor", "Moves the end of the selection range to the project cursor.",
-				nullptr},
+			{"edit.rightSelectionSideToCursor", "Moves the end of the selection range to the project cursor.", nullptr},
 			// Left and Right (reference manual p. 253); Up and Down are the track list's track.selectPrevious and
 			// track.selectNext (p. 218).
 			{"edit.selectPrevious", "Selects the event before the selected one on its track.", "Left"},
@@ -389,8 +388,8 @@ namespace gnubase::app
 			{"edit.fillRange", "Fills the selection range with copies of the clipboard.", nullptr},
 			{"edit.cutHead",
 				"Deletes everything before the selection range on its tracks, or before the project cursor.", nullptr},
-			{"edit.cutTail",
-				"Deletes everything after the selection range on its tracks, or after the project cursor.", nullptr},
+			{"edit.cutTail", "Deletes everything after the selection range on its tracks, or after the project cursor.",
+				nullptr},
 			// Snap and grid (docs/features/snap.md).
 			{"edit.snap", "Switches snap on or off.", "J"},
 			{"edit.snapPointToCursor", "Sets the snap point of the selected audio events at the project cursor.",
@@ -2967,7 +2966,8 @@ namespace gnubase::app
 		// Imports into the project window that the engine refuses say why, as the project file commands do (#1976).
 		m_eventDisplay->onImportFailed([this](const std::string& error) { m_files.showError(m_main.id(), error); });
 		// A double click on a part opens it where the preference says (p. 1603).
-		m_eventDisplay->onOpenEditor([this](uint64_t part) { openEditor(doubleClickEditor(), {part}); });
+		m_eventDisplay->onOpenEditor(
+			[this](const std::vector<uint64_t>& parts) { openEditor(doubleClickEditor(), parts); });
 		m_eventDisplay->onOpenSampleEditor([this](uint64_t event) { openSampleEditor(event); });
 		// An audio event dragged onto the sampler panel loads into its sampler track (p. 710).
 		const auto isAudioEvent = [this](uint64_t event)

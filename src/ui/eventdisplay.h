@@ -258,14 +258,29 @@ namespace gnubase::ui
 		// and parts of the tracks inside a folder's lane, by the user setting ui.folderData (always, never, or
 		// hideWhenExpanded: while the folder is folded); empty for the other lanes.
 		const std::vector<EventLanes::Lane>& folderData() const { return m_folderData; }
+		// Its folder parts (#2910, reference manual p. 251): the data blocks joined where they touch or overlap, which
+		// a press takes as one. Selecting one selects what it contains, also on tracks that a folded folder hides, and
+		// the edits of the selection then edit it all.
+		struct FolderPart
+		{
+			size_t lane = 0;
+			double start = 0.0; // seconds
+			double end = 0.0;
+			std::vector<uint64_t> events; // ascending
+		};
+		const std::vector<FolderPart>& folderParts() const { return m_folderParts; }
 		// Called after the lanes, the view or a channel (channel.changed, #1881) changed.
 		void onLayout(std::function<void()> listener) { m_layoutListener = std::move(listener); }
 		// Called for a double click below the tracks instead of adding a MIDI track, e.g. by the track list, which
 		// adds a track like the selected one (docs/features/add-track.md).
 		void onAddTrack(std::function<void()> listener) { m_addTrack = std::move(listener); }
-		// Called with the part for a double click on a MIDI part or an audio part instead of opening it in the editor
-		// window, e.g. by the app, which opens it where the preference editing.doubleClickOpensEditorIn says.
-		void onOpenEditor(std::function<void(uint64_t)> listener) { m_openEditor = std::move(listener); }
+		// Called with the part for a double click on a MIDI part or an audio part, or with the MIDI parts or else the
+		// audio parts in a double-clicked folder part, instead of opening them in the editor window, e.g. by the app,
+		// which opens them where the preference editing.doubleClickOpensEditorIn says.
+		void onOpenEditor(std::function<void(const std::vector<uint64_t>&)> listener)
+		{
+			m_openEditor = std::move(listener);
+		}
 		// Called with the event for a double click on an audio event instead of opening it in the sample editor, e.g.
 		// by the app, which also brings an open sample editor window to the front.
 		void onOpenSampleEditor(std::function<void(uint64_t)> listener) { m_openSampleEditor = std::move(listener); }
@@ -660,6 +675,8 @@ namespace gnubase::ui
 			// An audio event's hitpoints that count, inside it, where they play, in seconds (reference manual
 			// p. 636): the project window shows them for the selected event.
 			std::vector<double> hitpoints;
+			uint64_t track = 0;
+			bool linear = false; // its track's time base
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -832,6 +849,25 @@ namespace gnubase::ui
 		// Editing parts and events (eventediting.cpp).
 		void addEditActions();
 		const Shown* eventAt(double x, double y) const; // dp in the event lanes
+		// The events and parts that can be selected: those the lanes show, and those a folder part stands for on
+		// tracks that a folded folder hides (m_hiddenEvents).
+		std::vector<const Shown*> selectable() const;
+		std::vector<const Shown*> selectedEvents() const; // those of them that are selected
+		// Folder parts (folderparts.cpp): the one at a point (dp in the event lanes); as an event of its start and end;
+		// a press of the object selection tool on one, whether there was one; what the click of another tool on the
+		// pressed one does; a double click, which opens the editors for its contents.
+		const FolderPart* folderPartAt(double x, double y) const;
+		static Shown asEvent(const FolderPart& part);
+		bool folderPartDown(double x, double y, bool add);
+		void folderPartClick(double seconds);
+		void openFolderPart(const FolderPart& part);
+		// What a press took, m_dragEvent or the events of the pressed folder part (m_pressedPart), whether all of it is
+		// selected, and it as an event with the start and end it has now; none if it went.
+		std::vector<uint64_t> pressedEvents() const;
+		bool pressedSelected() const;
+		std::optional<Shown> pressedEvent() const;
+		// Whether the keys pressed are a tool modifier for a press on an event, at its edge or elsewhere.
+		bool pressModifier(bool atEdge) const;
 		size_t laneAt(double y) const; // dp from the top of the first lane; 0 above it, the lane count below the last
 		void areaDown(Rml::Event& event, double x, double y);
 		// A right click that opens the context menu selects the event there, unless it's selected already.
@@ -1100,7 +1136,7 @@ namespace gnubase::ui
 		// The color tool's color in the root's attribute, and onToolColor.
 		void showToolColor();
 		// A click of the color tool on that event, with the modifier keys pressed.
-		void colorClick(uint64_t event);
+		void colorClick(const std::vector<uint64_t>& events);
 		// The tool a press y dp down the event lanes uses: the range selection tool in a lane's upper half when the
 		// selection tools are combined, else the tool.
 		Tool toolAt(double y) const;
@@ -1342,16 +1378,16 @@ namespace gnubase::ui
 		std::function<bool(uint64_t, Rml::Element&)> m_dropEvent;
 		// onDropEventElsewhere
 		std::function<void(uint64_t, float, float)> m_dropEventElsewhere;
-		std::function<void()> m_addTrack;                       // onAddTrack
-		std::function<void(uint64_t)> m_openEditor;             // onOpenEditor
-		std::function<void(uint64_t)> m_openSampleEditor;       // onOpenSampleEditor
-		std::function<void(const std::string&)> m_importFailed; // onImportFailed
-		std::set<uint64_t> m_importJobs;                        // imports whose job runs, until they finish or fail
-		std::function<void()> m_toolColorListener;              // onToolColor
-		std::function<void(float, float)> m_chooseColor;        // onChooseColor
-		std::string m_toolColor;                                // empty: the color set's first
-		std::vector<std::string> m_laneTypes;                   // and its type
-		std::vector<bool> m_laneLinear;                         // and whether its time base is linear
+		std::function<void()> m_addTrack;                               // onAddTrack
+		std::function<void(const std::vector<uint64_t>&)> m_openEditor; // onOpenEditor
+		std::function<void(uint64_t)> m_openSampleEditor;               // onOpenSampleEditor
+		std::function<void(const std::string&)> m_importFailed;         // onImportFailed
+		std::set<uint64_t> m_importJobs;                 // imports whose job runs, until they finish or fail
+		std::function<void()> m_toolColorListener;       // onToolColor
+		std::function<void(float, float)> m_chooseColor; // onChooseColor
+		std::string m_toolColor;                         // empty: the color set's first
+		std::vector<std::string> m_laneTypes;            // and its type
+		std::vector<bool> m_laneLinear;                  // and whether its time base is linear
 		std::vector<Shown> m_events;
 		std::vector<std::pair<size_t, TimeSpan>> m_mutedPieces; // by lane: what shows of covered muted events
 		std::vector<uint64_t> m_selection;
@@ -1386,6 +1422,9 @@ namespace gnubase::ui
 		size_t m_cutsShown = 0;                 // lines in m_cuts
 		std::map<uint64_t, AudioFades> m_fades; // by audio event
 		std::vector<EventLanes::Lane> m_folderData;
+		std::vector<FolderPart> m_folderParts;
+		std::vector<Shown> m_hiddenEvents;   // on tracks that aren't shown, inside a folder whose data shows
+		std::vector<uint64_t> m_pressedPart; // the events of the folder part that a press took, empty for none
 		std::string m_folderMode = "always"; // ui.folderData
 		int64_t m_left = 0;                  // the locators, in samples
 		int64_t m_right = 0;

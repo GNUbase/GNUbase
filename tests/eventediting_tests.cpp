@@ -3336,7 +3336,7 @@ TEST_CASE("a click on an event right after a scripted drag is a single click", "
 {
 	Fixture f;
 	uint64_t opened = 0;
-	f.display.onOpenEditor([&opened](uint64_t id) { opened = id; });
+	f.display.onOpenEditor([&opened](const std::vector<uint64_t>& parts) { opened = parts.at(0); });
 	// The drag starts on the part, so RmlUi's clock moves on for the drag delay and stays there: the click at the
 	// same point is a click of its own, not a double click that opens the part's editor.
 	f.drag(150, 60, 150, 60);
@@ -3451,6 +3451,216 @@ TEST_CASE("the arrow keys scroll the event they select into view", "[unit]")
 	CHECK(std::abs(f.display.view().start - 1.0) < 1e-9);
 }
 
+namespace
+{
+	// The fixture's audio track, in a folder of its own, and its MIDI track in a folder, unfolded or folded: the
+	// folder's lane, the first one, 0 to 40 dp down, has a folder part from 1 to 3 seconds with the event and the part,
+	// and one from 5 to 6 seconds with a later part. A part from 1 to 3 seconds on a MIDI track below isn't in the
+	// folder.
+	struct FolderFixture : Fixture
+	{
+		explicit FolderFixture(bool folded)
+		{
+			const Json tracks = call("project.get").at("tracks");
+			const auto audio = tracks[0].at("id").get<uint64_t>();
+			const auto midi = tracks[1].at("id").get<uint64_t>();
+			later = add(midi, 10 * g_quarter, 2 * g_quarter);
+			outside = add(call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>(), 2 * g_quarter,
+				4 * g_quarter);
+			const Json inner = call("track.add", {{"type", "folder"}, {"tracks", {audio}}}).at("track").at("id");
+			folder = call("track.add", {{"type", "folder"}, {"tracks", {inner, midi}}, {"index", 0}})
+						 .at("track")
+						 .at("id")
+						 .get<uint64_t>();
+			REQUIRE(waitUntil([this] { return display.laneTracks().size() == 5; }));
+			if (folded)
+				display.setHiddenTracks({inner.get<uint64_t>(), audio, midi});
+			REQUIRE(waitUntil(
+				[this, folded] { return display.laneTracks().size() == (folded ? 2U : 5U) && !parts(0).empty(); }));
+			REQUIRE(display.laneTracks().front() == folder);
+		}
+
+		uint64_t add(uint64_t track, int64_t position, int64_t length)
+		{
+			return call("midiPart.add", {{"track", track}, {"position", position}, {"length", length}})
+				.at("part")
+				.at("id")
+				.get<uint64_t>();
+		}
+
+		// The folder parts on a lane.
+		std::vector<ui::EventDisplay::FolderPart> parts(size_t lane) const
+		{
+			std::vector<ui::EventDisplay::FolderPart> found;
+			for (const ui::EventDisplay::FolderPart& each : display.folderParts())
+				if (each.lane == lane)
+					found.push_back(each);
+			return found;
+		}
+
+		Json object(const char* kind, uint64_t id)
+		{
+			const Json project = call("project.get");
+			for (const Json& item : project.at(kind))
+				if (item.at("id") == id)
+					return item;
+			return {};
+		}
+
+		size_t steps() { return call("history.get").at("steps").size(); }
+
+		uint64_t folder = 0;
+		uint64_t later = 0;
+		uint64_t outside = 0;
+	};
+}
+
+TEST_CASE("a folder part is selected, moved, copied, resized and deleted as one", "[unit]")
+{
+	FolderFixture f(GENERATE(false, true));
+	const std::vector<uint64_t> contents = {f.event, f.part};
+	REQUIRE(f.parts(0).size() == 2);
+	CHECK(f.parts(0)[0].events == contents);
+	CHECK(f.parts(0)[1].events == std::vector<uint64_t>{f.later});
+	// The engine says the same.
+	const Json engine = f.call("track.folderParts", {{"track", f.folder}}).at("parts");
+	REQUIRE(engine.size() == 2);
+	CHECK(engine[0] == Json({{"start", 48000}, {"end", 144000}, {"events", contents}}));
+
+	// A click selects what it contains and shows the part selected; Ctrl adds the other one and takes it out.
+	f.click(110, 20);
+	CHECK(f.display.selection() == contents);
+	REQUIRE(f.lanes("selected-events")[0].events.size() == 1);
+	CHECK(f.lanes("selected-events")[0].events[0].start == 1.0);
+	CHECK(f.lanes("selected-events")[0].events[0].length == 2.0);
+	f.click(550, 20, {"ctrl"});
+	CHECK(f.display.selection().size() == 3);
+	f.click(550, 20, {"ctrl"});
+	CHECK(f.display.selection() == contents);
+	f.click(450, 20); // between the two
+	CHECK(f.display.selection().empty());
+
+	// A drag moves all of it, a second later here, in one undo step, and onto no other track.
+	const size_t before = f.steps();
+	f.drag(150, 20, 250, 60);
+	REQUIRE(f.waitUntil([&f] { return f.object("midiParts", f.part).at("position") == 4 * g_quarter; }));
+	CHECK(f.object("audioEvents", f.event).at("position") == 144000);
+	CHECK(f.object("midiParts", f.later).at("position") == 10 * g_quarter);
+	CHECK(f.object("midiParts", f.outside).at("position") == 2 * g_quarter);
+	CHECK(f.steps() == before + 1);
+	CHECK(f.display.selection() == contents);
+	// The display shows each edit before it is undone, so that the next press finds the folder part where it was.
+	REQUIRE(f.waitUntil([&f] { return f.parts(0)[0].start == 2.0; }));
+	f.call("history.undo");
+	REQUIRE(f.waitUntil([&f] { return f.parts(0).size() == 2 && f.parts(0)[0].start == 1.0; }));
+
+	// With Alt a copy of all of it.
+	f.drag(150, 20, 750, 20, {"alt"});
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents().size() == 2 && f.Fixture::parts().size() == 4; }));
+	CHECK(f.steps() == before + 1);
+	CHECK(f.audioEvents()[1].at("position") == 96000 + (6 * 48000));
+	CHECK(f.Fixture::parts()[3].at("position") == 14 * g_quarter);
+	REQUIRE(f.waitUntil([&f] { return f.parts(0).size() == 3; }));
+	f.call("history.undo");
+	REQUIRE(f.waitUntil([&f] { return f.parts(0).size() == 2; }));
+
+	// The lower right corner resizes them, each end as far.
+	f.drag(297, 35, 347, 35);
+	REQUIRE(f.waitUntil([&f] { return f.object("midiParts", f.part).at("length") == 5 * g_quarter; }));
+	CHECK(f.object("audioEvents", f.event).at("length") == 48000);
+	CHECK(f.steps() == before + 1);
+	REQUIRE(f.waitUntil([&f] { return f.parts(0)[0].end == 3.5; }));
+	f.call("history.undo");
+	REQUIRE(f.waitUntil([&f] { return f.parts(0)[0].end == 3.0; }));
+
+	// Delete.
+	f.click(110, 20);
+	f.run("edit.delete");
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents().empty(); }));
+	CHECK(f.object("midiParts", f.part).is_null());
+	CHECK(f.object("midiParts", f.later).is_object());
+	CHECK(f.object("midiParts", f.outside).is_object());
+	CHECK(f.steps() == before + 1);
+}
+
+TEST_CASE("the tools split, mute and erase a folder part, and a double click opens its contents", "[unit]")
+{
+	FolderFixture f(GENERATE(false, true));
+	const size_t before = f.steps();
+	// Alt and a click splits what it contains there, at 2.25 seconds; so does the split tool, at 1.5 only the part.
+	f.click(225, 20, {"alt"});
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents().size() == 2 && f.Fixture::parts().size() == 4; }));
+	CHECK(f.object("midiParts", f.outside).at("length") == 4 * g_quarter);
+	CHECK(f.steps() == before + 1);
+	REQUIRE(f.waitUntil([&f] { return f.parts(0)[0].events.size() == 4; }));
+	f.call("history.undo");
+	REQUIRE(f.waitUntil([&f] { return f.parts(0)[0].events.size() == 2; }));
+	f.display.setTool(ui::Tool::Split);
+	f.click(150, 20);
+	REQUIRE(f.waitUntil([&f] { return f.Fixture::parts().size() == 4; }));
+	CHECK(f.audioEvents().size() == 1);
+	REQUIRE(f.waitUntil([&f] { return f.parts(0)[0].events.size() == 3; }));
+	f.call("history.undo");
+	REQUIRE(f.waitUntil([&f] { return f.parts(0)[0].events.size() == 2; }));
+
+	// The mute tool mutes all of it, and unmutes it when all of it is muted.
+	f.display.setTool(ui::Tool::Mute);
+	const auto muted = [&f](bool event, bool part)
+	{
+		return f.object("audioEvents", f.event).at("mute") == event &&
+			f.object("midiParts", f.part).at("mute") == part && f.object("midiParts", f.outside).at("mute") == false;
+	};
+	f.call("event.set", {{"events", {f.event}}, {"mute", true}});
+	REQUIRE(f.waitUntil([&f] { return f.display.project().at("audioEvents")[0].at("mute") == true; }));
+	f.click(130, 20);
+	REQUIRE(f.waitUntil([&muted] { return muted(true, true); }));
+	REQUIRE(f.waitUntil([&f, steps = f.steps()]
+		{ return f.display.project().at("midiParts")[0].at("mute") == true && f.steps() == steps; }));
+	f.click(170, 20);
+	REQUIRE(f.waitUntil([&muted] { return muted(false, false); }));
+
+	// A double click opens the MIDI parts in their editor and the audio event in the sample editor.
+	f.display.setTool(ui::Tool::ObjectSelection);
+	std::vector<uint64_t> parts;
+	uint64_t sample = 0;
+	f.display.onOpenEditor([&parts](const std::vector<uint64_t>& opened) { parts = opened; });
+	f.display.onOpenSampleEditor([&sample](uint64_t opened) { sample = opened; });
+	f.click(200, 20, {}, 2);
+	CHECK(parts == std::vector<uint64_t>{f.part});
+	CHECK(sample == f.event);
+
+	// The eraser.
+	f.display.setTool(ui::Tool::Erase);
+	f.click(280, 20);
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents().empty(); }));
+	CHECK(f.Fixture::parts().size() == 2);
+}
+
+TEST_CASE("folder parts follow the folder data setting, nested folders and Select All", "[unit]")
+{
+	FolderFixture f(true);
+	// Everything the folder parts stand for is selected with the rest, and a rectangle over the lane takes it too.
+	f.run("edit.selectAll");
+	CHECK(f.display.selection().size() == 4);
+	f.drag(50, 10, 320, 30);
+	CHECK(f.display.selection() == std::vector<uint64_t>{f.event, f.part});
+	// Unfolded, the selection stays, and the inner folder has a part of its own with the audio event.
+	f.display.setHiddenTracks({});
+	REQUIRE(f.waitUntil([&f] { return f.display.laneTracks().size() == 5; }));
+	CHECK(f.display.selection() == std::vector<uint64_t>{f.event, f.part});
+	REQUIRE(f.parts(1).size() == 1);
+	CHECK(f.parts(1)[0].events == std::vector<uint64_t>{f.event});
+	f.click(700, 60);
+	f.click(225, 60);
+	CHECK(f.display.selection() == std::vector<uint64_t>{f.event});
+	// Folders that show no data have no parts to edit.
+	f.call("settings.set", {{"key", "ui.folderData"}, {"value", "never"}});
+	REQUIRE(f.waitUntil([&f] { return f.display.folderParts().empty(); }));
+	f.click(110, 20);
+	CHECK(f.display.selection().empty());
+	CHECK(!engine::Client(f.engine).call("track.folderParts", {{"track", 12345}}).ok());
+}
+
 TEST_CASE("Cut Head and Cut Tail cut at the range, or at the cursor the selected events or everything", "[unit]")
 {
 	Fixture f;
@@ -3528,8 +3738,9 @@ TEST_CASE("All on Selected Tracks and Events under Cursor select on the selected
 	const Json tracks = f.call("project.get").at("tracks");
 	const auto audio = tracks[0].at("id").get<uint64_t>();
 	const auto midi = tracks[1].at("id").get<uint64_t>();
-	const auto later =
-		f.call("midiPart.add", {{"track", midi}, {"position", 8 * g_quarter}, {"length", g_quarter}}).at("part").at("id");
+	const auto later = f.call("midiPart.add", {{"track", midi}, {"position", 8 * g_quarter}, {"length", g_quarter}})
+						   .at("part")
+						   .at("id");
 	REQUIRE(f.waitUntil([&f] { return f.lanes("events")[1].events.size() == 2; }));
 	std::vector<uint64_t> selected;
 	f.display.useTrackSelection([&selected] { return selected; });

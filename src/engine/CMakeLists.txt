@@ -310,6 +310,7 @@ add_library(gnubase-engine STATIC
 	document/exportqueue.cpp
 	document/exportqueue.h
 	document/fadeedits.cpp
+	document/folderparts.cpp document/folderparts.h
 	document/history.cpp document/history.h
 	document/hitpoints.cpp document/hitpoints.h
 	document/lanes.cpp document/lanes.h

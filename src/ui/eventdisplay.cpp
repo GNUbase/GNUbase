@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/eventdisplay.h"
 
+#include "engine/document/folderparts.h"
 #include "engine/midi/patterns.h"
 #include "platform/log.h"
 #include "ui/cursors.h"
@@ -688,6 +689,7 @@ namespace gnubase::ui
 		m_laneTakes.clear();
 		m_events.clear();
 		m_independent.clear();
+		m_hiddenEvents.clear();
 		m_locked.clear();
 		m_shared.clear();
 		m_audioSpans.clear();
@@ -788,6 +790,7 @@ namespace gnubase::ui
 			return name;
 		};
 		m_folderData.assign(m_tracks.size(), {});
+		std::map<size_t, std::vector<engine::FolderPart>> folderEvents; // by a folder's lane, what is inside it
 		m_trackNames.assign(m_tracks.size(), {});
 		m_trackContents.assign(m_tracks.size(), {});
 		m_contentsHeights.clear();
@@ -813,12 +816,22 @@ namespace gnubase::ui
 			const bool mute = event.value("mute", false);
 			const TimeSpan span{start, end - start, colorOf(event)};
 			// The folders around the track show it as a data block.
+			std::optional<size_t> folderLane;
 			for (uint64_t folder = parents[track]; folder != 0; folder = parents[folder])
 				if (const auto lane = lanes.find(folder); lane != lanes.end() &&
 					(m_folderMode == "always" || (m_folderMode == "hideWhenExpanded" && folded.count(folder) != 0)))
+				{
 					m_folderData[lane->second].events.push_back(span);
+					folderEvents[lane->second].push_back({samples(start), samples(end), {id}});
+					folderLane = folderLane.value_or(lane->second);
+				}
 			if (lanes.count(track) == 0)
+			{
+				if (folderLane)
+					m_hiddenEvents.push_back(
+						{id, *folderLane, start, end, mute, std::nullopt, false, !wholeSpan, {}, track, linear[track]});
 				return;
+			}
 			if (event.value("lock", false))
 				m_locked.insert(id);
 			if (event.value("shared", uint64_t{0}) != 0)
@@ -828,12 +841,14 @@ namespace gnubase::ui
 				m_tracks[lanes[track]].events.push_back(span);
 				m_trackNames[lanes[track]].names.push_back({start, end - start, nameOf(event), id, mute});
 			}
-			m_events.push_back({id, lanes[track], start, end, mute, std::nullopt, !wholeSpan, !wholeSpan, {}});
+			m_events.push_back(
+				{id, lanes[track], start, end, mute, std::nullopt, !wholeSpan, !wholeSpan, {}, track, linear[track]});
 			if (const std::optional<size_t> taken = takeLane(event))
 			{
 				m_tracks[*taken].events.push_back(span);
 				m_trackNames[*taken].names.push_back({start, end - start, nameOf(event), id, mute});
-				m_events.push_back({id, *taken, start, end, mute, std::nullopt, false, !wholeSpan, {}});
+				m_events.push_back(
+					{id, *taken, start, end, mute, std::nullopt, false, !wholeSpan, {}, track, linear[track]});
 			}
 			m_end = std::max(m_end, end);
 		};
@@ -1117,10 +1132,19 @@ namespace gnubase::ui
 		for (PartContents::Lane& lane : m_trackContents)
 			std::stable_sort(lane.parts.begin(), lane.parts.end(),
 				[](const PartContents::Part& a, const PartContents::Part& b) { return a.start < b.start; });
+		// The folder parts (#2910): the blocks joined.
+		m_folderParts.clear();
+		for (auto& [lane, inside] : folderEvents)
+			for (engine::FolderPart& part : engine::joinFolderParts(std::move(inside)))
+				m_folderParts.push_back({lane, static_cast<double>(part.start) / m_time.sampleRate,
+					static_cast<double>(part.end) / m_time.sampleRate, std::move(part.events)});
 		// Events that are gone leave the selection.
+		std::set<uint64_t> there;
+		for (const Shown* shown : selectable())
+			there.insert(shown->id);
 		std::vector<uint64_t> selection;
 		for (const uint64_t id : m_selection)
-			if (std::any_of(m_events.begin(), m_events.end(), [id](const Shown& shown) { return shown.id == id; }))
+			if (there.count(id) != 0)
 				selection.push_back(id);
 		m_selection = std::move(selection);
 		if (!std::binary_search(m_selection.begin(), m_selection.end(), m_curveEvent))
@@ -1165,6 +1189,30 @@ namespace gnubase::ui
 			if (lane < muted.size())
 				muted[lane].events.push_back({piece.start, piece.length});
 		const std::optional<TimeSpan> repeated = m_drag == Drag::Repeat ? selectionBlock() : std::nullopt;
+		// Folder parts whose events are all selected, where a drag moves them; they stay on their folder's lane.
+		if (!m_selection.empty() && !m_folderParts.empty())
+		{
+			std::map<uint64_t, TimeSpan> moved;
+			for (const Shown* shown : selectedEvents())
+				moved[shown->id] = movedSpan(*shown);
+			for (const FolderPart& part : m_folderParts)
+			{
+				if (part.lane >= selected.size() ||
+					!std::includes(m_selection.begin(), m_selection.end(), part.events.begin(), part.events.end()))
+					continue;
+				TimeSpan whole = moved.at(part.events.front());
+				for (const uint64_t id : part.events)
+				{
+					const TimeSpan& each = moved.at(id);
+					const double end = std::max(whole.end(), each.end());
+					whole.start = std::min(whole.start, each.start);
+					whole.length = end - whole.start;
+				}
+				for (int copy = 0; copy <= (repeated ? m_repeatCount : 0); ++copy)
+					selected[part.lane].events.push_back(
+						{whole.start + (repeated ? copy * repeated->length : 0.0), whole.length});
+			}
+		}
 		for (const Shown& shown : m_events)
 		{
 			if (shown.mute && !shown.onTrackLane)
