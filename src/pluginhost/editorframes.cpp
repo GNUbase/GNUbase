@@ -339,6 +339,10 @@ namespace gnubase::pluginhost
 
 #else
 
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#endif
+
 namespace gnubase::pluginhost
 {
 	EditorFrames::EditorFrames(bool /*visible*/, uint32_t /*engine*/, const std::function<void()>& /*serve*/)
@@ -347,6 +351,14 @@ namespace gnubase::pluginhost
 	EditorFrames::~EditorFrames() = default;
 	void EditorFrames::pump()
 	{
+#ifdef __APPLE__
+		// The main run loop, which also runs the main dispatch queue. Without waiting, and not for good if a plugin
+		// always has more, so that the host goes on serving.
+		constexpr int maxPasses = 100;
+		for (int i = 0; i < maxPasses; ++i)
+			if (CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.0, true) != kCFRunLoopRunHandledSource)
+				break;
+#endif
 	}
 }
 

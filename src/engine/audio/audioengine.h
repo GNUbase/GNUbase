@@ -3,6 +3,7 @@
 
 #include "engine/audio/audition.h"
 #include "engine/audio/automation.h"
+#include "engine/audio/externaleffects.h"
 #include "engine/audio/meters.h"
 #include "engine/audio/midiports.h"
 #include "engine/audio/miditap.h"
@@ -205,11 +206,12 @@ namespace gnubase::engine
 
 		// Command thread: the project's preview (reference manual pp. 132-133). renderPreview renders the main mix
 		// offline for seconds seconds from start samples, or from a middle section of the project without one, on the
-		// timeline also in arranger mode, and fails without a device, a stereo main mix or audio to play. playPreview
+		// timeline also in arranger mode, and fails without a device, a stereo main mix or audio to play, or with an
+		// external effect on the way (requireNoExternalEffects; project is the project's JSON). playPreview
 		// plays samples at sampleRate, named as file, on the device's first two outputs, replacing what played;
 		// stopPreview stops it; previewPlaying and previewFile say whether one plays and which. The preview belongs to
 		// the hub, not to the open project.
-		PreviewAudio renderPreview(double seconds, std::optional<time::Samples> start);
+		PreviewAudio renderPreview(double seconds, std::optional<time::Samples> start, const Json& project);
 		void playPreview(std::vector<float> samples, int channels, double sampleRate, std::string file);
 		void stopPreview();
 		bool previewPlaying() const { return m_preview.playing(); }
@@ -222,6 +224,8 @@ namespace gnubase::engine
 		plugins::ParameterText slotParameterValueToText(ObjectId slot, uint32_t parameter, double value) const;
 		plugins::ParameterNumber slotParameterTextToValue(
 			ObjectId slot, uint32_t parameter, const std::string& text) const;
+		// Command thread: the slot plugin's audio output ports, empty while it isn't made.
+		std::vector<plugin::AudioPortInfo> slotOutputs(ObjectId slot) const;
 		// Command thread: the slot plugin's remote control pages, empty for no plugin or without the extension.
 		std::vector<plugin::RemoteControlsPage> slotRemoteControls(ObjectId slot) const;
 		// Command thread: a plugin's cached preset list, and whether discovery is still running. The first request
@@ -236,6 +240,10 @@ namespace gnubase::engine
 		plugins::SlotInstances::PendingLoad loadSlot(ObjectId slot, std::function<bool(plugins::PluginSlot&)> action);
 		// Command thread: starts saving the slot's plugin state on the plugin job thread.
 		plugins::SlotInstances::PendingSave saveSlotState(ObjectId slot, plugin::StateContext context);
+		// Command thread: starts fetching what the hosted plugins of these slots, or of all, hold now (#2937).
+		plugins::SlotInstances::PendingStates saveSlotStates(const std::optional<std::vector<ObjectId>>& slots) const;
+		// Called on the command thread when a slot's plugin marked its state as changed.
+		void setPluginStateChanged(std::function<void()> changed) { m_pluginStateChanged = std::move(changed); }
 		// Command thread: starts opening, closing or resizing the slot's plugin editor on the plugin job thread.
 		plugins::SlotInstances::PendingEditor openSlotEditor(ObjectId slot, bool floating, double scale);
 		plugins::SlotInstances::PendingEditor closeSlotEditor(ObjectId slot);
@@ -250,6 +258,8 @@ namespace gnubase::engine
 		// Command thread: what the channel.latency command reports for a slot's plugin: its latency in samples and
 		// whether latency constraining turned it off (off) or switched it to its low-latency mode (lowLatency).
 		Json slotLatency(ObjectId slot) const;
+		// Command thread: a scan found plugins that were not known; makes those that slots wait for.
+		void pluginsFound();
 		// Command thread: describes a slot for the plugin.changed that audio.updatePlugins and the device commands emit
 		// when the status of its plugin changed (ProjectModel::describeSlot).
 		void setSlotDescriber(std::function<Json(ObjectId slot)> describe) { m_describeSlot = std::move(describe); }
@@ -375,6 +385,7 @@ namespace gnubase::engine
 			graph::CompiledGraph graph;
 			std::vector<BusLink> inputs;
 			std::vector<BusLink> outputs;
+			std::vector<ExternalEffect*> externalSlots;   // the external effects in the graph's slots, in node order
 			time::TempoMap tempo{120.0};                  // the project's, for the tempo in each transport block
 			std::shared_ptr<const ArrangerPlan> arranger; // what arranger mode plays
 			double sampleRate = 48000.0;                  // the project's: transport positions are in its samples
@@ -668,6 +679,23 @@ namespace gnubase::engine
 		// noDevice when the device closed or opened. Without a context, as for a failed command, every client gets it
 		// at once.
 		void announceSlots(CommandContext* context);
+		// External effects (#1867, externaleffects.cpp).
+		void registerExternalEffectCommands(Engine& engine);
+		Json externalEffects() const; // externalEffect.list
+		// The open device's input and output latency, in frames.
+		uint32_t deviceRoundTrip() const;
+		// How the slot plugin's external effect meets the open device; none for another plugin, for an effect that
+		// isn't set up, or in a private render.
+		std::shared_ptr<const ExternalEffectSetup> externalSetup(const std::string& plugin) const;
+		// Command thread: an offline render has no hardware, so this fails if rendering one of objects from point would
+		// leave out an active external effect that isn't bypassed. project, its JSON, names the slot (mixdown.cpp).
+		void requireNoExternalEffects(const RenderSnapshot& snapshot, const Json& project,
+			const std::vector<ObjectId>& objects, const std::string& point) const;
+		// The external effects in the graph's slot nodes, with their gains, after attachSlots.
+		std::vector<ExternalEffect*> externalSlots(const graph::GraphDesc& desc) const;
+		// Audio thread, after the graph: the external effects' sends, or the click of a delay measurement.
+		void processExternalSends(const audio::DeviceBlock& block, const Program& program) noexcept;
+		void abortMeasurement(); // while the device stands
 		// The node that plays what a channel plays in the graph rebuild describes: its source node if it has plugin
 		// slots (graph::describe), else its own; -1 for none.
 		int sourceNode(ObjectId channel) const;
@@ -822,6 +850,9 @@ namespace gnubase::engine
 			// The processor the instrument channel plays: a built-in instrument, or a plugin instrument's slot (#73).
 			// When it changes, e.g. a plugin becomes ready, the channel is made again.
 			std::shared_ptr<graph::Processor> playing;
+			// A return that plays a further output of another channel's plugin: that plugin's slot, and the port.
+			std::shared_ptr<plugins::PluginSlot> outputOf;
+			uint32_t outputPort = 0;
 			// A sampler or drum machine, which loads its samples when they change.
 			std::shared_ptr<processors::SamplePlayer> player;
 			std::vector<std::string> samples; // the media files it is to play, by slot (RenderChannel::samples)
@@ -893,6 +924,12 @@ namespace gnubase::engine
 		// plays to them.
 		std::map<std::string, std::string> m_deviceOutputs;
 		std::map<std::string, std::string> deviceOutputs() const;
+		Json m_externalEffects = Json::object(); // the user setting audio.externalEffects, as the newest program has it
+		uint32_t m_externalRoundTrip = 0;        // deviceRoundTrip, as the newest program's external effects have it
+		// A delay measurement that runs (externalEffect.measureDelay): the audio thread lets go of it once it is done,
+		// and the command thread frees it with the next one.
+		std::shared_ptr<DelayMeasurement> m_measurementOwner;
+		std::atomic<DelayMeasurement*> m_measurement{nullptr};
 
 		std::unique_ptr<rt::SnapshotPublisher<Program>> m_programs;
 		uint64_t m_generation = 0;          // the newest program's
@@ -912,6 +949,7 @@ namespace gnubase::engine
 		uint64_t m_pluginGestureSession = 0;
 		size_t m_openPluginGestures = 0;
 		std::atomic<bool> m_updatingPlugins{false}; // an audio.updatePlugins it posted hasn't run yet
+		std::function<void()> m_pluginStateChanged;
 		std::function<Json(ObjectId)> m_describeSlot;
 		std::map<ObjectId, std::string> m_slotStatuses; // as announced last
 		bool m_slotsHadDevice = false;                  // whether a device was open when they were announced last

@@ -414,6 +414,19 @@ namespace gnubase::engine
 		}
 	};
 
+	// The further output of a hosted instrument that a rack return plays (#73, Activate Outputs, reference manual pp.
+	// 74, 987): an audio output port of the plugin on another channel.
+	struct InstrumentOutput
+	{
+		ObjectId channel = 0; // the instrument's channel, or 0 for none
+		uint32_t output = 0;  // the plugin's output port
+
+		bool operator==(const InstrumentOutput& other) const
+		{
+			return channel == other.channel && output == other.output;
+		}
+	};
+
 	// The mixer channel of a track. MIDI tracks have a MIDI channel: no audio channels, and their output is an
 	// instrument track's or standalone rack instrument's channel.
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
@@ -476,6 +489,9 @@ namespace gnubase::engine
 		// order.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see above
 		std::vector<SideChainSource> instrumentSideChain = {};
+		// Rack returns without an instrument of their own: the further output of another channel's instrument they
+		// play. NOLINTNEXTLINE(readability-redundant-member-init): see above
+		InstrumentOutput instrumentOutput = {};
 		// A hosted plugin instrument's own state from a file (#73), loaded before instrumentParameters; none: its
 		// defaults. Shared, since copies of the project (undo, render snapshots) don't change it.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see instrumentParameters
@@ -2772,13 +2788,15 @@ namespace gnubase::engine
 				a.midiPort, a.modifiers, a.midiInserts, a.midiSends, a.inputTransformer, a.noteExpression,
 				a.instrumentParameters, a.sample, a.settingsB, a.otherParameters, a.pads, a.monitor, a.recordEnable,
 				a.midiInput, a.latencyCompensation, a.mute, a.solo, a.soloDefeat, a.listen, a.slots, a.preFaderSlots,
-				a.notes, a.sections, a.sends, a.cueSends, a.directRouting, a.instrumentActive, a.instrumentSideChain) ==
+				a.notes, a.sections, a.sends, a.cueSends, a.directRouting, a.instrumentActive, a.instrumentSideChain,
+				a.instrumentOutput) ==
 			std::tie(b.id, b.track, b.format, b.input, b.output, b.instrument, b.volume, b.pan, b.panner, b.panLeft,
 				b.panRight, b.panBypass, b.midiVolume, b.midiPan, b.program, b.bank, b.midiChannel, b.device,
 				b.midiPort, b.modifiers, b.midiInserts, b.midiSends, b.inputTransformer, b.noteExpression,
 				b.instrumentParameters, b.sample, b.settingsB, b.otherParameters, b.pads, b.monitor, b.recordEnable,
 				b.midiInput, b.latencyCompensation, b.mute, b.solo, b.soloDefeat, b.listen, b.slots, b.preFaderSlots,
-				b.notes, b.sections, b.sends, b.cueSends, b.directRouting, b.instrumentActive, b.instrumentSideChain);
+				b.notes, b.sections, b.sends, b.cueSends, b.directRouting, b.instrumentActive, b.instrumentSideChain,
+				b.instrumentOutput);
 	}
 
 	inline bool operator==(const Slot& a, const Slot& b)

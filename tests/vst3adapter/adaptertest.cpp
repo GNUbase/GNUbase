@@ -61,6 +61,8 @@ namespace
 	// With IMidiMapping2 (g_midi2ClassId)
 	const vst::TUID g_midi2ComponentId = INLINE_UID(0x6E7A2B11, 0x4C3D4E5F, 0x8A9B0C1D, 0x2E3F4052);
 	const vst::TUID g_midi2ControllerId = INLINE_UID(0x1F2E3D4C, 0x5B6A7988, 0x97A6B5C4, 0xD3E2F101);
+	// Without a component state (g_statelessClassId), with the first controller
+	const vst::TUID g_statelessComponentId = INLINE_UID(0x6E7A2B11, 0x4C3D4E5F, 0x8A9B0C1D, 0x2E3F4053);
 	constexpr std::array<double, 3> g_programGains{0.5, 1.0, 0.25}; // normalized Gain of each program
 	constexpr std::array<const char*, 3> g_programNames{"Init", "Loud", "Quiet"};
 	constexpr std::array<const char*, 3> g_modeNames{"Clean", "Invert", "Mute"};
@@ -146,7 +148,7 @@ namespace
 								vst::U::Indirectly<vst::IPluginBase>>
 	{
 	public:
-		explicit Component(bool midi2) : m_midi2(midi2) {}
+		explicit Component(bool midi2, bool stateless = false) : m_midi2(midi2), m_stateless(stateless) {}
 
 		// IPluginBase
 		tresult PLUGIN_API initialize(vst::FUnknown* context) override
@@ -236,10 +238,14 @@ namespace
 
 		tresult PLUGIN_API setState(vst::IBStream* state) override
 		{
+			if (m_stateless)
+				return vst::kNotImplemented;
 			return m_state.read(state) ? kResultOk : kResultFalse;
 		}
 		tresult PLUGIN_API getState(vst::IBStream* state) override
 		{
+			if (m_stateless)
+				return vst::kNotImplemented;
 			return m_state.write(state) ? kResultOk : kResultFalse;
 		}
 
@@ -491,6 +497,7 @@ namespace
 		vst::IPtr<sv::IHostApplication> m_host;
 		sv::IComponentHandler* m_handler = nullptr; // the controller's, which outlives processing
 		const bool m_midi2;
+		const bool m_stateless;
 		vst::int32 m_setupMode = -1;
 		bool m_wantMono = false;
 		ComponentState m_state;
@@ -1353,7 +1360,7 @@ namespace
 			return kResultOk;
 		}
 
-		vst::int32 PLUGIN_API countClasses() override { return 4; }
+		vst::int32 PLUGIN_API countClasses() override { return 5; }
 
 		tresult PLUGIN_API getClassInfo(vst::int32 index, vst::PClassInfo* info) override
 		{
@@ -1374,13 +1381,15 @@ namespace
 			const bool component = index % 2 == 0;
 			if (index < 2)
 				std::memcpy(info->cid, component ? g_componentId : g_controllerId, sizeof(vst::TUID));
+			else if (index == 4)
+				std::memcpy(info->cid, g_statelessComponentId, sizeof(vst::TUID));
 			else
 				std::memcpy(info->cid, component ? g_midi2ComponentId : g_midi2ControllerId, sizeof(vst::TUID));
 			info->cardinality = vst::PClassInfo::kManyInstances;
 			copy(info->category, component ? kVstAudioEffectClass : kVstComponentControllerClass,
 				sizeof(info->category));
-			static constexpr std::array<const char*, 4> names{
-				"Adapter Test", "Adapter Test Controller", "Adapter Test MIDI 2", "Adapter Test MIDI 2 Controller"};
+			static constexpr std::array<const char*, 5> names{"Adapter Test", "Adapter Test Controller",
+				"Adapter Test MIDI 2", "Adapter Test MIDI 2 Controller", "Adapter Test No State"};
 			copy(info->name, names[static_cast<size_t>(index)], sizeof(info->name));
 			info->classFlags = 0;
 			copy(info->subCategories, "Fx|Tools", sizeof(info->subCategories));
@@ -1400,6 +1409,8 @@ namespace
 				instance = static_cast<sv::IEditController*>(new Controller(false));
 			else if (sameId(classId, g_midi2ComponentId))
 				instance = static_cast<sv::IComponent*>(new Component(true));
+			else if (sameId(classId, g_statelessComponentId))
+				instance = static_cast<sv::IComponent*>(new Component(false, true));
 			else if (sameId(classId, g_midi2ControllerId))
 				instance = static_cast<sv::IEditController*>(new Controller(true));
 			else
