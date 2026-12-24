@@ -356,6 +356,8 @@ it itself. Requests for a slot without an open editor are ignored. A plugin that
 `plugin.openEditor`, `plugin.resizeEditor` and `plugin.closeEditor` address both a channel's insert slots and its hosted
 instrument slot, whose slot id is the channel's id (#73): a hosted instrument's editor opens, resizes and closes like an
 insert slot's, follows its plugin's visibility and closes once when another instrument loads.
+`plugin.saveEditorScreenshot` saves a picture of the open editor as a PNG file
+([plugin-editor-windows.md](plugin-editor-windows.md#pictures-75)).
 
 ## What a plugin changes by itself (#2937)
 
@@ -669,7 +671,7 @@ the divider is after every slot.
 - `channel.copySettings`, mixer snapshots, `mixer.saveChannels` and the inserts that render in place copies to the new
   track in dry mode don't ask the plugin for its state: they copy the slot's stored one, without what the plugin changed
   by itself.
-- Editor windows on macOS and Linux, editors of VST3 plugins, editor headers, screenshots, input and key forwarding are
+- Editor windows on macOS and Linux, editors of VST3 plugins, editor headers, input and key forwarding are
   still #69's ([plugin-editor-windows.md](plugin-editor-windows.md)).
 - An instrument slot hosts a plugin instrument already (#73), with its parameters, state, presets, automation
   and further outputs wired; its A/B settings are not in this slice.

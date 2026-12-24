@@ -44,9 +44,24 @@ supported, so only plug-ins with floating editors open one.
 - The host process isn't aware of the monitors' scales: Windows scales its windows as a whole.
 
 Only the app with its windows shows the frames (`HostManager::setVisibleEditors`, `--editors visible` for the host
-process). Headless runs and tests open the same frames where no monitor shows them. Windows doesn't ask a window there to
-paint, so screenshots (below) need another place for them. A floating editor is the plug-in's own window and shows
-wherever the plug-in puts it, also in a headless run.
+process). Headless runs and tests open the same frames where no monitor shows them. A floating editor is the plug-in's
+own window and shows wherever the plug-in puts it, also in a headless run.
+
+## Pictures (#75)
+
+`plugin.saveEditorScreenshot` saves a picture of a slot's open editor as a PNG file, a background job, and the MCP tool
+`plugin_editorScreenshot` returns the same picture as image content, with and without GNUbase's UI. The picture is the
+frame's content, the plug-in's own part, in the frame's pixels.
+
+- The proxy offers the engine `plugin::GuiCapture` for a plug-in with an editor. Its host process takes the picture
+  (`EditorFrame::capture`) and answers with the pixels; the engine writes the PNG file (`engine/media/png.h`). The MCP
+  server runs the command into a temporary file and reads that.
+- On Windows `PrintWindow` has the frame and the views in it paint for the picture, whether other windows cover it or no
+  monitor shows it: Windows doesn't ask a window outside every monitor to paint by itself. What a view presents through
+  a flip-model swap chain comes from the compositor. A view that only ever draws by itself, not when Windows asks it to
+  paint, through OpenGL or an older kind of swap chain, may come out blank.
+- The job waits for the editor's jobs sent before it, so an open and a picture can go out together. It fails while no
+  editor is open or the plug-in has it hidden, and for a floating editor, which has no frame.
 
 ## macOS
 
@@ -60,7 +75,10 @@ Dispatching AppKit's events to windows comes with the frames.
   its size, title, style and the view in it, resizing and closing by the user, the engine and the plug-in, the sizes it
   offers while the user drags its border, an editor that takes long to build its view, its place in front of GNUbase's
   windows but not of another application's, the editor the user activates in front of the others, and the engine's
-  requests while Windows runs a message loop of its own.
+  requests while Windows runs a message loop of its own. Also its picture, on no monitor: the size, the colors of what
+  the view painted, and none of a hidden or a floating editor.
+- `tests/mcptools_tests.cpp` takes the picture through MCP, as image content and as a file, right after asking for the
+  editor, and checks why there is none of a closed or floating one.
 - `tests/clap_adapter_tests.cpp` checks the adapter's embedded editors.
 - `tests/inserts_ui_tests.cpp` checks the edit button.
 - `tests/pluginhost_tests.cpp` checks that work a plug-in posts to its main thread runs without an editor, on Windows
@@ -72,6 +90,5 @@ Dispatching AppKit's events to windows comes with the frames.
   control panel with the parameters.
 - Frames on macOS, X11 and Wayland, and editors of VST3 plug-ins (`IPlugView`).
 - Running key commands for the keys an editor didn't handle ([plugin-editor-keys.md](plugin-editor-keys.md)).
-- The editor header, sharp scaling on HiDPI monitors and the UI scale, minimizing with GNUbase, screenshots through MCP,
-  and hiding, showing and closing all plug-in windows (reference manual p. 566).
+- The editor header, sharp scaling on HiDPI monitors and the UI scale, minimizing with GNUbase, and hiding, showing and closing all plug-in windows (reference manual p. 566).
 - Opening the editor when a plug-in is added; today the rack's control panel opens.
