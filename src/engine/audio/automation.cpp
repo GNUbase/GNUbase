@@ -1626,6 +1626,8 @@ namespace gnubase::engine
 		if (context.channels == 0)
 		{
 			muteMidi(context.eventsOut, context.transport);
+			if (m_send != 0)
+				context.eventsOut.comesFrom(m_send);
 			if (m_chaser)
 				m_chaser->liveControls()->setSilent(m_state->midiMuted || m_state->midiSilenced);
 			meterMidi(context);
@@ -2075,7 +2077,7 @@ namespace gnubase::engine
 			return false;
 		};
 		// Ends the notes that sound at offset and then releases the pedals that hold notes.
-		const auto silence = [&state, &out, &makeRoom, &jumped, &pedal](uint32_t offset) noexcept
+		const auto silence = [this, &state, &out, &makeRoom, &jumped, &pedal](uint32_t offset) noexcept
 		{
 			size_t ends = static_cast<size_t>(std::count(state.midiHeld.begin(), state.midiHeld.end(), true)) +
 				state.midiRoutedHeld.size();
@@ -2091,6 +2093,7 @@ namespace gnubase::engine
 					off.type = Type::NoteOff;
 					off.channel = static_cast<uint8_t>(n / 128);
 					off.key = static_cast<uint8_t>(n % 128);
+					off.endsSendOnly = m_send != 0;
 					out.addEnd(off);
 					state.midiHeld[n] = false;
 				}
@@ -2117,6 +2120,7 @@ namespace gnubase::engine
 						up.channel = static_cast<uint8_t>(channel);
 						up.key = controller;
 						up.value = 0;
+						up.endsSendOnly = m_send != 0;
 						out.addEnd(up);
 						up.value = value;
 						if (!atJump)

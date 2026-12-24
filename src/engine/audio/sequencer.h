@@ -220,8 +220,8 @@ namespace gnubase::engine
 		// sends to other destinations, which nothing else chases.
 		bool chaseIntoStrip = false;
 		// An instrument track's: what the input of the other tracks that play to its instrument holds, those routed to
-		// it, whose strips may drop it, and those whose MIDI sends lead there, which don't pass a strip
-		// (MidiSequencer::liveControls).
+		// it and those whose MIDI sends lead there, whose strips may drop it, except for an instrument track's sends,
+		// which don't pass a strip (MidiSequencer::liveControls).
 		struct LiveSource
 		{
 			std::shared_ptr<const LiveControls> controls;
@@ -699,24 +699,47 @@ namespace gnubase::engine
 		std::array<std::array<bool, g_notes>, midi::g_effectSlots> m_sendHeld{};
 	};
 
+	// What one of an instrument's sources holds there: the notes, by channel * 128 + pitch, and the pedals (the other
+	// controls of ControlBits are followed but not used).
+	struct MidiHolds
+	{
+		std::array<bool, MidiSequencer::g_notes> notes{};
+		ControlBits controls{};
+
+		// An event of the source that arrives.
+		void follow(const graph::ProcessEvent& event) noexcept;
+		// Whether it holds the note or the pedal that the event ends.
+		bool holds(const graph::ProcessEvent& event) const noexcept;
+		// A jump or a stop puts the controls back to rest, except those that MIDI input holds (ControlReset).
+		void rest(const ControlBits& live) noexcept;
+	};
+
 	// A MIDI send's way to another instrument track (graph::NodeKind::MidiSend): it outputs what the send's effect
-	// played in the block (MidiSequencer::sendOutput), after the track's sequencer, and remembers the notes it holds
-	// there, so that the instrument ends them when the send goes (InstrumentChannel::releaseNotesOf).
+	// played in the block (MidiSequencer::sendOutput), after the track's sequencer. A MIDI track's goes through a
+	// ChannelStrip of its own, which silences it with the track. The instrument notes here what of it arrives and
+	// still holds there, so that it ends the notes when the send goes (InstrumentChannel::releaseNotesOf).
 	class MidiSendTap : public graph::Processor
 	{
 	public:
-		MidiSendTap(std::shared_ptr<MidiSequencer> source, size_t slot);
+		// id: the send's ProcessEvent::send, unique in the engine; 0 for a send to a MIDI output port.
+		MidiSendTap(std::shared_ptr<MidiSequencer> source, size_t slot, uint32_t id = 0);
 
 		void process(const graph::ProcessContext& context) noexcept override;
 
-		// Audio thread: whether a note-on for the note, channel * 128 + pitch, went through and no note-off since.
-		bool holds(uint16_t index) const noexcept { return m_held[index]; }
-		void forget() noexcept { m_held.fill(false); }
+		uint32_t id() const noexcept { return m_id; }
+		// Audio thread, for the instrument it plays to.
+		MidiHolds& held() noexcept { return m_held; }
+		// The controls that its track's MIDI input holds and that reach the instrument.
+		ControlBits live() const noexcept;
+		// Audio thread: whether a note-on for the note, channel * 128 + pitch, arrived and no note-off since.
+		bool holds(uint16_t index) const noexcept { return m_held.notes[index]; }
+		void forget() noexcept { m_held = {}; }
 
 	private:
 		std::shared_ptr<MidiSequencer> m_source;
 		size_t m_slot = 0;
-		std::array<bool, MidiSequencer::g_notes> m_held{};
+		uint32_t m_id = 0;
+		MidiHolds m_held;
 	};
 
 	// A drum sound's way to another instrument track (graph::NodeKind::SoundOutput): it outputs what the source
@@ -764,6 +787,10 @@ namespace gnubase::engine
 		// gets them (SoundPortEvents).
 		void playsSoundPorts(std::shared_ptr<SoundPortEvents> sounds) { m_soundPorts = std::move(sounds); }
 
+		// Command thread: the other tracks' MIDI sends that play here from the graph of that generation on.
+		void playsSends(
+			std::vector<std::shared_ptr<MidiSendTap>> sends, uint64_t generation, rt::BlockGenerations blocks);
+
 		// The notes a staying MIDI track's strip let through to the instrument and that haven't ended, by
 		// channel * 128 + pitch (ChannelState::midiHeld): its mute drops notes that its sequencer holds.
 		using PassedNotes = std::shared_ptr<const std::array<bool, MidiSequencer::g_notes>>;
@@ -806,6 +833,16 @@ namespace gnubase::engine
 			const std::vector<std::shared_ptr<MidiSendTap>>& stayingSends,
 			const std::vector<std::shared_ptr<SoundTap>>& stayingSounds,
 			const std::vector<PassedNotes>& passed) noexcept;
+		// Follows what each MIDI send that plays here holds, and all other sources together, through the block's
+		// events, and leaves out the ends of a silenced send's notes and pedals that something else still holds
+		// (ProcessEvent::endsSendOnly).
+		void followHolds(const graph::TransportBlock& transport) noexcept;
+
+		struct Sends
+		{
+			std::vector<std::shared_ptr<MidiSendTap>> taps;
+			uint64_t generation = 0;
+		};
 
 		std::shared_ptr<MidiSequencer> m_sequencer;
 		std::shared_ptr<graph::Processor> m_instrument;
@@ -818,5 +855,8 @@ namespace gnubase::engine
 		bool m_playing = false;                              // in the last block
 		bool m_resetMidi = false;
 		ControlReset m_controls; // where the events left the pedals, modulation and pitch bend
+		rt::GenerationPublisher<Sends> m_sends{std::make_unique<Sends>()}; // see playsSends
+		MidiHolds m_others;     // what the sources that aren't MIDI sends hold
+		TransportJumps m_jumps; // for followHolds
 	};
 }

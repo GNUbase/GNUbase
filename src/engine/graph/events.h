@@ -62,6 +62,12 @@ namespace gnubase::engine::graph
 		// reset round robin, 2-0 string assignment.
 		uint8_t attributeType = 0;
 		uint16_t attributeData = 0;
+		// Which MIDI send of another track the event comes from on its way to an instrument track (MidiSendTap), 0 for
+		// none; and for a note-off or a pedal's release, whether it only ends what that send holds there, as its track
+		// went silent: the instrument leaves it out while anything else holds the note or the pedal
+		// (InstrumentChannel::followHolds).
+		uint32_t send = 0;
+		bool endsSendOnly = false;
 	};
 
 	// Whether an event is a registered or assignable controller as one event (ProcessEvent::ControllerKind). The
@@ -181,6 +187,13 @@ namespace gnubase::engine::graph
 		{
 			m_size = 0;
 			m_after = 0;
+		}
+
+		// Sets the MIDI send that all the events come from (ProcessEvent::send).
+		void comesFrom(uint32_t send) noexcept
+		{
+			for (size_t i = 0; i < m_size; ++i)
+				m_events[i].send = send;
 		}
 
 		size_t size() const { return m_size; }
