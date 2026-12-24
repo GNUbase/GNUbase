@@ -951,8 +951,8 @@ namespace gnubase::engine
 		}
 
 		// The same of a project that isn't compiled yet, on any thread: with renderEvents the selected material alone,
-		// isolated before compiling overlaps, MIDI and tails, and nothing that the tracks in silentTracks play
-		// themselves, but the MIDI parts of those also in noteTracks.
+		// isolated before compiling overlaps, MIDI and tails, with all that the tracks in keyTracks play, and nothing
+		// that the tracks in silentTracks play themselves, but the MIDI parts of those also in noteTracks.
 		RenderSnapshot requestedSnapshot(Project project, const Json& request, uint64_t revision)
 		{
 			const auto listed = [&request](const char* key)
@@ -961,14 +961,17 @@ namespace gnubase::engine
 			const std::set<ObjectId> selected = listed("renderEvents");
 			const std::set<ObjectId> silent = listed("silentTracks");
 			const std::set<ObjectId> notes = listed("noteTracks");
+			const std::set<ObjectId> keys = listed("keyTracks");
+			const auto selects = [&](ObjectId object, ObjectId track)
+			{ return !select || selected.count(object) != 0 || keys.count(track) != 0; };
 			for (auto it = project.audioEvents.begin(); it != project.audioEvents.end();)
-				if (select && selected.count(it->first) == 0 && selected.count(it->second.part) == 0)
+				if (!selects(it->first, it->second.track) && selected.count(it->second.part) == 0)
 					it = project.audioEvents.erase(it);
 				else
 					++it;
 			for (auto it = project.midiParts.begin(); it != project.midiParts.end();)
 				if (silent.count(it->second.track) != 0 ? notes.count(it->second.track) == 0
-														: select && selected.count(it->first) == 0)
+														: !selects(it->first, it->second.track))
 					it = project.midiParts.erase(it);
 				else
 					++it;
