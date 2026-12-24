@@ -1062,6 +1062,7 @@
 	"instrumentPresets.subStyle": "Sub Style",
 	"instrumentPresets.title": "Instrument Presets",
 	"instrumentPresets.userPreset": "User preset",
+	"instrumentRack.activateOutputs": "Activate Outputs",
 	"latency.insert": "Insert effect",
 	"latency.ms": "Latency (ms)",
 	"latency.panner": "Panner",

@@ -160,8 +160,6 @@ namespace gnubase::engine
 				processors::findBuiltinPlugin(plugin) != nullptr};
 		}
 
-		std::filesystem::path defaultPresetFile(const Engine& engine, const std::string& plugin);
-
 		Json insertPlugin(Project& project, CommandContext& context, const SlotStatus& status, const Engine& engine,
 			const plugins::PluginManager& manager, const plugins::HostManager& hosts)
 		{
@@ -189,10 +187,7 @@ namespace gnubase::engine
 			slot.channel = channel.id;
 			slot.plugin = plugin;
 			slot.name = known.name;
-			if (const std::filesystem::path preset = defaultPresetFile(engine, plugin); !preset.empty())
-				if (const std::optional<std::string> bytes = files::readFile(preset);
-					bytes.has_value() && !bytes->empty())
-					slot.state = std::make_shared<const std::vector<uint8_t>>(bytes->begin(), bytes->end());
+			slot.state = ProjectModel::defaultPluginState(engine, plugin);
 			channel.slots.insert(channel.slots.begin() + index, slot.id);
 			const ObjectId id = slot.id;
 			project.slots[id] = std::move(slot);
@@ -307,6 +302,14 @@ namespace gnubase::engine
 		PresetSlot presetSlot(const Project& project, const Json& parameters)
 		{
 			return presetSlot(project, parameters.at("slot").get<ObjectId>());
+		}
+
+		// The return that plays an output of the instrument on a channel, or none.
+		const Channel* outputReturn(const Project& project, const InstrumentOutput& output)
+		{
+			const auto found = std::find_if(project.channels.begin(), project.channels.end(),
+				[&output](const auto& entry) { return entry.second.instrumentOutput == output; });
+			return found != project.channels.end() ? &found->second : nullptr;
 		}
 
 		// The side-chain sources a command gives, checked against the project as it is: a channel with audio, a level
@@ -541,7 +544,8 @@ namespace gnubase::engine
 				{"category", preset.category}, {"source", source},
 				{"factory", (preset.flags & plugin::PresetInfo::Factory) != 0},
 				{"user", (preset.flags & plugin::PresetInfo::User) != 0},
-				{"favorite", (preset.flags & plugin::PresetInfo::Favorite) != 0}, {"attributes", Json::object()}};
+				{"favorite", (preset.flags & plugin::PresetInfo::Favorite) != 0}, {"default", false},
+				{"attributes", Json::object()}};
 		}
 
 		std::vector<std::filesystem::path> userPresetFiles(const Engine& engine, const std::string& plugin)
@@ -818,6 +822,18 @@ namespace gnubase::engine
 		return found != project.slots.end() ? describe(project, found->second, m_slotStatus) : Json();
 	}
 
+	std::shared_ptr<const std::vector<uint8_t>> ProjectModel::defaultPluginState(
+		const Engine& engine, const std::string& plugin)
+	{
+		const std::filesystem::path preset = defaultPresetFile(engine, plugin);
+		if (preset.empty())
+			return nullptr;
+		const std::optional<std::string> bytes = files::readFile(preset);
+		if (!bytes.has_value() || bytes->empty())
+			return nullptr;
+		return std::make_shared<const std::vector<uint8_t>>(bytes->begin(), bytes->end());
+	}
+
 	void ProjectModel::registerSlotCommands(Engine& engine)
 	{
 		const Json idSchema = {{"type", "integer"}};
@@ -964,11 +980,95 @@ namespace gnubase::engine
 			});
 
 		const Json booleanSchema = {{"type", "boolean"}};
+		const Json countSchema = {{"type", "integer"}, {"minimum", 0}};
+		const auto outputsOf = [this](ObjectId channel)
+		{ return m_slotOutputs ? m_slotOutputs(channel) : std::vector<plugin::AudioPortInfo>{}; };
+		add(engine,
+			{"instrument.outputs", 1,
+				"The audio outputs of the hosted instrument of an instrument track or rack return (a plugin "
+				"instrument, see channel.set), in the plugin's order: output (its index), name, channels, main (true "
+				"for the one that plays on the instrument's own channel), and return, the channel of the rack return "
+				"that plays a further output while it is active (instrument.setOutputActive), or 0. Empty while the "
+				"plugin isn't loaded or without an audio device.",
+				objectSchema({{"channel", idSchema}}, {"channel"}),
+				objectSchema({{"outputs",
+								 arraySchema(objectSchema(
+									 {{"output", countSchema}, {"name", {{"type", "string"}}},
+										 {"channels", countSchema}, {"main", booleanSchema}, {"return", idSchema}},
+									 {"output", "name", "channels", "main", "return"}))}},
+					{"outputs"}),
+				true},
+			[outputsOf](Project& project, CommandContext& context)
+			{
+				const ObjectId channel = hostedInstrumentChannel(project, context.parameters()).id;
+				Json outputs = Json::array();
+				const std::vector<plugin::AudioPortInfo> ports = outputsOf(channel);
+				for (uint32_t i = 0; i < ports.size(); ++i)
+				{
+					const Channel* plays = outputReturn(project, {channel, i});
+					outputs.push_back({{"output", i}, {"name", ports[i].name}, {"channels", ports[i].channelCount},
+						{"main", (ports[i].flags & plugin::AudioPortInfo::Main) != 0},
+						{"return", plays != nullptr ? plays->id : 0}});
+				}
+				return Json{{"outputs", std::move(outputs)}};
+			});
+		add(engine,
+			{"instrument.setOutputActive", 1,
+				"Activates or deactivates a further output of a hosted instrument (Activate Outputs, reference manual "
+				"pp. 987-988), named by its index in instrument.outputs. An active output plays on a rack return of "
+				"its own (track type rackInstrument, whose channel has instrumentOutput with the instrument's channel "
+				"and the output), with its own inserts, fader, sends and routing. Activating adds that track after "
+				"the instrument's, named after both, in the output's channel format and with the instrument "
+				"channel's output; deactivating removes the track. The plugin restarts to switch the output, so it "
+				"is silent for a moment. Refuses the main output, an output the plugin doesn't have, a plugin that "
+				"isn't loaded and a frozen instrument. Setting the state it has changes nothing. One undo step; emits "
+				"track.added and channel.changed, or track.removed. Returns the return's track and channel ids, 0 "
+				"while the output is inactive.",
+				objectSchema({{"channel", idSchema}, {"output", countSchema}, {"active", booleanSchema}},
+					{"channel", "output", "active"}),
+				objectSchema({{"track", idSchema}, {"channel", idSchema}}, {"track", "channel"}), false},
+			[this, outputsOf](Project& project, CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const Channel instrument = hostedInstrumentChannel(project, parameters);
+				const InstrumentOutput output{instrument.id, parameters.at("output").get<uint32_t>()};
+				const bool active = parameters.at("active").get<bool>();
+				const Channel* plays = outputReturn(project, output);
+				if (active == (plays != nullptr))
+					return Json{{"track", active ? plays->track : 0}, {"channel", active ? plays->id : 0}};
+				if (!active)
+				{
+					runEdit("track.remove", project, {{"track", plays->track}}, context);
+					return Json{{"track", 0}, {"channel", 0}};
+				}
+				const Track& track = project.trackById.at(instrument.track);
+				require(!track.frozen, track.name + " is frozen");
+				const std::vector<plugin::AudioPortInfo> ports = outputsOf(instrument.id);
+				require(!ports.empty(), "the instrument of channel " + std::to_string(instrument.id) + " isn't loaded");
+				require(output.output < ports.size(), "the instrument has no output " + std::to_string(output.output));
+				const plugin::AudioPortInfo& port = ports[output.output];
+				require((port.flags & plugin::AudioPortInfo::Main) == 0,
+					"the main output plays on the instrument's own channel");
+				const std::vector<ObjectId>& siblings =
+					track.parent != 0 ? project.trackById.at(track.parent).children : project.tracks;
+				const auto after =
+					std::distance(siblings.begin(), std::find(siblings.begin(), siblings.end(), track.id)) + 1;
+				const bool format = defaultFormat(static_cast<int>(port.channelCount)) != ChannelFormat::None;
+				Json arguments = {{"type", "rackInstrument"}, {"name", track.name + " " + port.name}, {"index", after},
+					{"channels", format ? port.channelCount : 2U}, {"output", instrument.output}};
+				if (track.parent != 0)
+					arguments["parent"] = track.parent;
+				const Json added = runEdit("track.add", project, arguments, context);
+				Channel& channel = project.channels.at(added.at("channel").at("id").get<ObjectId>());
+				channel.instrumentOutput = output;
+				context.emit("channel.changed", {{"channel", toJson(channel)}});
+				return Json{{"track", channel.track}, {"channel", channel.id}};
+			});
 		const Json attributesSchema = presetAttributesSchema();
 		const Json preset = objectSchema({{"name", {{"type", "string"}}}, {"location", {{"type", "string"}}},
 			{"key", {{"type", "string"}}}, {"category", {{"type", "string"}}},
 			{"source", enumSchema({"plugin", "user"})}, {"factory", booleanSchema}, {"user", booleanSchema},
-			{"favorite", booleanSchema}, {"attributes", attributesSchema}});
+			{"favorite", booleanSchema}, {"default", booleanSchema}, {"attributes", attributesSchema}});
 		const Json jobResult = objectSchema({{"job", Jobs::schema()}}, {"job"});
 		// Where plugin.stepPreset keeps the preset each slot loaded last, and the settings plugin.copySettings copied.
 		const auto stepStates = std::make_shared<std::map<ObjectId, StepState>>();
@@ -1002,7 +1102,8 @@ namespace gnubase::engine
 			{"plugin.presets", 1,
 				"The presets of a slot's plugin: the factory presets it reported (source \"plugin\") and GNUbase user "
 				"presets saved with plugin.savePreset (source \"user\"), each with name, location, key, category and "
-				"its flags (factory, user, favorite), and the attributes it was saved with (empty without). A plugin "
+				"its flags (factory, user, favorite, and default for the plugin's default preset, "
+				"plugin.setDefaultPreset), and the attributes it was saved with (empty without). A plugin "
 				"preset's location is its file, empty for one inside "
 				"the plugin, and key is the plugin's own load key. User presets are files in Plugin Presets in the "
 				"settings folder. A slot is an insert slot, or a hosted instrument's slot, which has its channel's id "
@@ -1020,6 +1121,7 @@ namespace gnubase::engine
 				const ProjectModel::SlotPresets::List listed =
 					m_slotPresets.list ? m_slotPresets.list(slot.plugin) : ProjectModel::SlotPresets::List{};
 				const Json attributes = presetAttributes(engine, slot.plugin);
+				const std::filesystem::path defaultFile = defaultPresetFile(engine, slot.plugin);
 				Json list = Json::array();
 				for (const plugin::PresetInfo& each : listed.presets)
 					list.push_back(presetJson(each, "plugin"));
@@ -1028,7 +1130,7 @@ namespace gnubase::engine
 					const std::string name = file.stem().u8string();
 					list.push_back({{"name", name}, {"location", file.u8string()}, {"key", ""}, {"category", ""},
 						{"source", "user"}, {"factory", false}, {"user", true}, {"favorite", false},
-						{"attributes", attributes.value(name, Json::object())}});
+						{"default", file == defaultFile}, {"attributes", attributes.value(name, Json::object())}});
 				}
 				return Json{{"presets", std::move(list)}, {"pending", listed.pending}};
 			});
@@ -1240,6 +1342,47 @@ namespace gnubase::engine
 				context.emit("plugin.presetsChanged", {{"slot", slot.id}, {"name", name}});
 				return result;
 			});
+		addControl(engine,
+			{"plugin.renamePreset", 1,
+				"Renames the GNUbase user preset name of a slot's plugin (an insert slot, or a hosted instrument's "
+				"slot, which has its channel's id) to newName, which no other user preset of the plugin may have "
+				"(Preset Management, reference manual p. 983). The preset keeps its attributes and stays the plugin's "
+				"default preset under its new name. Changes no project or history. Emits plugin.presetsChanged with "
+				"the slot and newName as name, and returns newName as name and its file.",
+				objectSchema({{"slot", idSchema}, {"name", {{"type", "string"}}}, {"newName", {{"type", "string"}}}},
+					{"slot", "name", "newName"}),
+				objectSchema({{"name", {{"type", "string"}}}, {"file", {{"type", "string"}}}}, {"name", "file"}),
+				false},
+			[this, &engine](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const PresetSlot slot = presetSlot(m_project, parameters);
+				const std::string name = parameters.at("name").get<std::string>();
+				const std::string newName = parameters.at("newName").get<std::string>();
+				const std::filesystem::path file = presetFile(engine, slot.plugin, name);
+				const std::filesystem::path renamed = presetFile(engine, slot.plugin, newName);
+				std::error_code error;
+				require(std::filesystem::is_regular_file(file, error) && !error, "there is no plugin preset " + name);
+				// Another spelling of the same name is the same file where the file system ignores case.
+				require(!std::filesystem::exists(renamed, error) || std::filesystem::equivalent(file, renamed, error),
+					"there already is a plugin preset " + newName);
+				const bool isDefault = file == defaultPresetFile(engine, slot.plugin);
+				std::filesystem::rename(file, renamed, error);
+				require(!error, "cannot rename plugin preset " + name);
+				const Json attributes = presetAttributes(engine, slot.plugin).value(name, Json::object());
+				setPresetAttributes(engine, slot.plugin, name, Json::object());
+				setPresetAttributes(engine, slot.plugin, newName, attributes);
+				if (isDefault)
+					engine.modifySetting(context, g_defaultPresetsKey,
+						[&slot, &newName](const Json& current)
+						{
+							Json defaults = current.is_object() ? current : Json::object();
+							defaults[slot.plugin] = newName;
+							return defaults;
+						});
+				context.emit("plugin.presetsChanged", {{"slot", slot.id}, {"name", newName}});
+				return Json{{"name", newName}, {"file", renamed.u8string()}};
+			});
 		const Json settingsPlugin = objectSchema({{"plugin", {{"type", "string"}, {"minLength", 1}}}}, {"plugin"});
 		addControl(engine,
 			{"plugin.copySettings", 1,
@@ -1331,8 +1474,9 @@ namespace gnubase::engine
 		addControl(engine,
 			{"plugin.setDefaultPreset", 1,
 				"Makes the GNUbase user preset name (plugin.savePreset) the default preset of the plugin id (Default "
-				"Preset, reference manual p. 569). Every new slot of that plugin that plugin.insert creates starts "
-				"with its state in the same undo step as the creation. The defaults are kept in the user setting "
+				"Preset, reference manual pp. 569, 988). Every new slot of that plugin that plugin.insert creates "
+				"starts with its state in the same undo step as the creation, and so does a hosted instrument that "
+				"track.add, instrument.createRack or channel.set loads. The defaults are kept in the user setting "
 				"plugins.defaultPresets, not in the project. Refuses a missing user preset. Changes no project or "
 				"history; announces plugin.presetsChanged with the plugin id.",
 				objectSchema(

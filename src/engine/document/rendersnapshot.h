@@ -16,6 +16,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -248,6 +249,8 @@ namespace gnubase::engine
 		int splitLeft = -1;
 		int splitRight = -1;
 		std::vector<RenderSideChainSource> sideChain; // its side-chain sources, in the order their sends add up
+		// A hosted instrument's further output ports that returns play (RenderChannel::outputOf): the active ones.
+		std::set<uint32_t> outputs;
 	};
 
 	// Whether a slot's stereo output is split into two mono ones, routed to two channels (#638).
@@ -343,6 +346,10 @@ namespace gnubase::engine
 		// Instrument tracks whose instrument is a plugin (#73): the slot the engine hosts it in, keyed by the channel's
 		// id; none for a built-in instrument.
 		std::optional<RenderSlot> instrumentSlot;
+		// A rack return that plays a further output of another channel's plugin instrument: that channel's index in
+		// RenderSnapshot::channels, or -1, and the plugin's output port.
+		int outputOf = -1;
+		uint32_t outputPort = 0;
 		double volume = 1.0;          // the fader's static value, a linear gain
 		double pan = 0.0;             // the static pan, -1 to 1
 		Panner panner = Panner::None; // by its format and its destination's

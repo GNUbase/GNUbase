@@ -716,8 +716,14 @@ namespace gnubase::engine
 				for (const SideChainSource& source : slot.sideChain)
 					sideChained[source.channel].push_back(slotId);
 			for (const auto& [id, each] : project.channels)
-				for (const SideChainSource& source : routed(id)->instrumentSideChain)
+			{
+				const Channel& chained = *routed(id);
+				for (const SideChainSource& source : chained.instrumentSideChain)
 					sideChained[source.channel].push_back(id);
+				// And an instrument feeds the returns that play its further outputs (#73).
+				if (const ObjectId instrument = chained.instrumentOutput.channel; instrument != 0)
+					sideChained[instrument].push_back(id);
+			}
 			// A layered instrument's source plays its parts into the layers (#1854).
 			for (const LayeredInstrument& layered : project.layered)
 				for (const InstrumentLayer& layer : layered.layers)
