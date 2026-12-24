@@ -1031,6 +1031,9 @@ meter .meter-peak
 	right: 0;
 	top: 0;
 	height: 24dp;
+	/* A press on the locators is a drag for RmlUi, whose end comes when the button goes up outside the window too. The
+	   range and the handles are drag elements of their own, so that their pointers stay while they are dragged. */
+	drag: drag;
 }
 
 /* A document's button at the ruler's right end, for the ruler's time format menu. */
@@ -1127,6 +1130,7 @@ meter .meter-peak
 {
 	height: 12dp;
 	cursor: pointer;
+	drag: drag;
 }
 
 .event-display .locator-area
@@ -1144,6 +1148,7 @@ meter .meter-peak
 	height: 12dp;
 	border-left-width: 3dp;
 	cursor: ew-resize;
+	drag: drag;
 }
 
 .event-display .locator-handle.right-locator

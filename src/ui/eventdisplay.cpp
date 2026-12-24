@@ -1438,7 +1438,7 @@ namespace gnubase::ui
 				top = std::min(top, m_laneTops[lane]);
 				bottom = std::max(bottom, m_laneTops[lane + 1]);
 			};
-			if (m_range)
+			if (m_range && rangeHasLength())
 			{
 				for (size_t lane = 0; lane < m_laneTracks.size(); ++lane)
 					if (std::find(m_range->tracks.begin(), m_range->tracks.end(), m_laneTracks[lane]) !=
@@ -2421,6 +2421,7 @@ namespace gnubase::ui
 		else if (inside(&target, m_ruler) && y < m_ruler->GetAbsoluteTop() + (m_ruler->GetClientHeight() / 2.0F))
 		{
 			locatorDown(event, target);
+			return; // goes on, so that RmlUi's drag starts, whose dragend comes outside the window too
 		}
 		else if (inside(&target, m_ruler))
 		{
@@ -2470,6 +2471,7 @@ namespace gnubase::ui
 
 	void EventDisplay::locatorDown(Rml::Event& event, const Rml::Element& target)
 	{
+		m_drag = Drag::None;
 		m_dragMoved = false;
 		m_dragTime = std::max(m_view.start + (dpFrom(*m_ruler, m_dragX) * m_view.scale), 0.0);
 		const bool left = event.GetParameter<int>("ctrl_key", 0) != 0 || event.GetParameter<int>("meta_key", 0) != 0;

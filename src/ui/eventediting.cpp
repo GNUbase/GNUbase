@@ -163,7 +163,7 @@ namespace gnubase::ui
 
 	std::optional<SelectionBounds> EventDisplay::selectionBounds() const
 	{
-		if (m_range)
+		if (m_range && (rangeHasLength() || m_selection.empty()))
 			return SelectionBounds{m_range->start, m_range->end, m_range->tracks};
 		std::optional<double> start;
 		double end = 0.0;
@@ -1593,8 +1593,16 @@ namespace gnubase::ui
 
 	// A drag of events released outside the window, where RmlUi sends no mouseup: the event area's RmlUi drag ends
 	// with dragend instead. The event is not moved; another window under the mouse may take it (onDropEventElsewhere).
+	// A drag of the locators, the ruler's, ends there too: they stay where it brought them.
 	void EventDisplay::dragEndedOutside(Rml::Event& event)
 	{
+		if (m_drag == Drag::LocatorLeft || m_drag == Drag::LocatorRight || m_drag == Drag::LocatorRange ||
+			m_drag == Drag::LocatorMove)
+		{
+			m_drag = Drag::None;
+			m_dragMoved = false;
+			return;
+		}
 		if (m_drag != Drag::Events)
 			return;
 		const Rml::Context* context = m_root.get() == nullptr ? nullptr : m_root->GetContext();

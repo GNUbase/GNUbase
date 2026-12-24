@@ -62,8 +62,9 @@ sections fit 1280 dp, a 1920-pixel display at 150 % (#1450).
   disabled without a selected track. The Play Project Range items (`transport.playProjectRange` with `fromSelectionStart`, `fromSelectionEnd`,
   `untilSelectionStart`, `untilSelectionEnd`, `selection`, `loopSelection`, `selectionSolo` and `loopSelectionSolo`) act
   on the project window's selection, which the event display sends to the engine as `transport.setSelection` when its
-  range, selected events or their tracks change ([playback.md](playback.md)); without a selection they are disabled and
-  the command is refused. They start at the selection's bounds or two seconds before them, stop at the selection start
+  range, selected events or their tracks change ([playback.md](playback.md)); without a selection, or with only a range
+  of no length, they are disabled, and the command is refused without a selection, for the last four also while it has
+  no length. They start at the selection's bounds or two seconds before them, stop at the selection start
   or end at its exact sample, loop the selection by setting the locators and cycle, and the solo variants solo the
   selection's tracks while playing and restore the previous solo state when playback stops. The selection pre-roll and
   post-roll items (p. 303) are not there yet.
@@ -249,8 +250,9 @@ step, and a play stop position stopping at its exact sample.
 It also checks the selection targets of `transport.locate`, `transport.toggle` `returnToStart`, and
 `event.locateNext` and `event.locatePrevious` through several tracks' events, without a further one and past the largest
 position. `tests/locators_ui_tests.cpp` runs the Transport menu's locate items, Go to Project End and Return to Start
-Position on Stop, their keys and those of Play and Loop Selection, also without a selection and a selected track, and
-Locators to Selection with a selection range.
+Position on Stop, their keys and those of Play and Loop Selection, also without a selection, with a range of no length
+and without a selected track, and Locators to Selection with a selection range and with events beside a range of no
+length.
 `tests/timeformat_tests.cpp`: positions typed in every format read back as the engine converts them, partial and invalid
 text, timecode hours past 2147483647, lengths in bars and beats across a tempo change, and the time context from
 `project.get`. `tests/punchpoints_ui_tests.cpp` checks the lock switch and the position fields in the transport bar and panel and the

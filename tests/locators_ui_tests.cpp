@@ -248,6 +248,14 @@ TEST_CASE("a click on the locator range switches cycle mode, and the lower half 
 	CHECK(window.app.call("transport.get").at("cycle") == false);
 	CHECK(window.locators(g_bar, 2 * g_bar, true));
 
+	// A press that moves less than 3 dp is still a click.
+	const ui::Point shaky = window.at(g_bar + 48000);
+	window.drag(shaky, {shaky.x + 2, shaky.y});
+	CHECK(cycles(true));
+	CHECK(window.locators(g_bar, 2 * g_bar, true));
+	window.click(shaky);
+	CHECK(cycles(false));
+
 	// Under the range, a click locates and a drag down zooms.
 	window.click(window.at(g_bar + 48000, g_lower));
 	CHECK(window.app.waitUntil(
@@ -261,6 +269,44 @@ TEST_CASE("a click on the locator range switches cycle mode, and the lower half 
 	window.drag(from, {from.x, from.y + 40});
 	CHECK(window.display.view().scale == Approx(scale / 2.0));
 	CHECK(window.locators(g_bar, 2 * g_bar, true));
+	CHECK(window.app.call("transport.get").at("cycle") == false);
+}
+
+TEST_CASE("a drag of the locators ends when the button goes up outside the window", "[ui]")
+{
+	Window window(false);
+	const auto step = [&] { window.app.shell().step(std::chrono::milliseconds(0)); };
+	// The mouse back over the ruler with no button held moves nothing.
+	const auto stays = [&]
+	{
+		step();
+		const Json before = window.app.call("transport.get");
+		for (const int64_t to : {g_bar, 2 * g_bar, 3 * g_bar})
+			window.app.ui().move(std::nullopt, {"", 0, window.at(to)});
+		step();
+		CHECK(window.app.call("transport.get") == before);
+	};
+	const int y = window.at(0).y;
+
+	window.setLocators(g_bar, 2 * g_bar);
+	window.drag({window.at(g_bar).x + 2, y}, {-40, y}); // the left handle
+	stays();
+	CHECK(window.transport("right") == 2 * g_bar);
+	window.setLocators(g_bar, 2 * g_bar);
+	window.drag(window.at(g_bar + 48000), {-40, y}); // the range
+	stays();
+	CHECK(window.transport("right") - window.transport("left") == g_bar);
+	window.setLocators(g_bar, 2 * g_bar);
+	window.drag(window.at(3 * g_bar), {-40, y}); // a new range
+	stays();
+
+	// The next click with Ctrl (Cmd) sets the left locator and doesn't switch cycle mode.
+	window.setLocators(g_bar, 2 * g_bar);
+	window.drag(window.at(g_bar + 48000), {-40, y});
+	window.setLocators(g_bar, 2 * g_bar);
+	window.click(window.at(g_bar + 48000), {"Mod"});
+	CHECK(window.locators(g_bar + 48000, 2 * g_bar));
+	step();
 	CHECK(window.app.call("transport.get").at("cycle") == false);
 }
 
@@ -359,6 +405,19 @@ TEST_CASE("Locators to Selection takes the selection range, or else the selected
 	window.display.select({part});
 	window.app.ui().key(std::nullopt, "P");
 	CHECK(window.locators(24000, 72000, true));
+
+	// Events selected beside a range of no length, as Select All after a click with the range selection tool.
+	window.setLocators(1000, 2000);
+	window.display.setTool(ui::Tool::RangeSelection);
+	window.display.setRange(ui::RangeSelection{g_bar, g_bar, {track}});
+	window.app.ui().key(std::nullopt, "Mod+A");
+	REQUIRE(window.app.waitUntil([&] { return window.display.selection() == std::vector<uint64_t>{part}; }));
+	REQUIRE(window.display.range().has_value());
+	CHECK(window.display.hasSelection());
+	window.app.ui().key(std::nullopt, "P");
+	CHECK(window.locators(24000, 72000, true));
+	window.app.ui().key(std::nullopt, "L"); // the engine has the same bounds
+	CHECK(window.cursorAt(24000));
 }
 
 TEST_CASE("the Transport menu and its keys locate to the selection and to events", "[ui]")
@@ -430,10 +489,26 @@ TEST_CASE("the Transport menu and its keys locate to the selection and to events
 TEST_CASE("Play Selection, Loop Selection and their solo variants have the reference's keys", "[ui]")
 {
 	Window window(false);
-	const uint64_t part = window.addPart(window.addTrack(), 24000, 48000);
+	const uint64_t track = window.addTrack();
+	const uint64_t part = window.addPart(track, 24000, 48000);
 	window.app.ui().key(std::nullopt, "Alt+Space"); // nothing selected
 	window.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(window.app.call("transport.get").at("playing") == false);
+
+	// A range of no length, as a click with the range selection tool makes: the keys change nothing.
+	window.setLocators(1000, 2000);
+	window.display.setTool(ui::Tool::RangeSelection);
+	window.display.setRange(ui::RangeSelection{g_bar, g_bar, {track}});
+	window.app.shell().step(std::chrono::milliseconds(0));
+	const Json before = window.app.call("transport.get");
+	for (const char* keys : {"Alt+Space", "Mod+Alt+Space", "Alt+P", "Alt+Shift+P"})
+	{
+		INFO(keys);
+		window.app.ui().key(std::nullopt, keys);
+		window.app.shell().step(std::chrono::milliseconds(0));
+		CHECK(window.app.call("transport.get") == before);
+	}
+	window.display.setTool(ui::Tool::ObjectSelection);
 
 	window.display.select({part});
 	const auto solo = [&]

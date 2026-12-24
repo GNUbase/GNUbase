@@ -2118,6 +2118,29 @@ TEST_CASE(
 	CHECK(solo(secondChannel) == true);
 }
 
+TEST_CASE("Play and Loop Selection are refused, changing nothing, while the selection has no length", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const Json track = run(client, "track.add", {{"type", "midi"}}).at("track").at("id");
+	run(client, "transport.set", {{"left", 1000}, {"right", 2000}, {"cycle", false}});
+	run(client, "transport.setSelection", {{"start", 48000}, {"end", 48000}, {"tracks", {track}}});
+	const Json before = run(client, "transport.get");
+	const Json channels = run(client, "project.get").at("channels");
+	for (const char* action : {"selection", "selectionSolo", "loopSelection", "loopSelectionSolo"})
+	{
+		INFO(action);
+		CHECK_THAT(
+			reject(client, "transport.playProjectRange", {{"action", action}}), ContainsSubstring("has no length"));
+		CHECK(run(client, "transport.get") == before);
+		CHECK(run(client, "project.get").at("channels") == channels);
+	}
+	// The others need only a position.
+	CHECK(run(client, "transport.playProjectRange", {{"action", "fromSelectionStart"}}).at("start") == 48000);
+	run(client, "transport.stop");
+}
+
 TEST_CASE("a play stop position stops at its exact sample and overrides cycle", "[unit]")
 {
 	Transport transport;

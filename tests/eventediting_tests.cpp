@@ -6279,11 +6279,11 @@ TEST_CASE("grid lines show the grid behind the events, and a line at an audio ev
 			std::any_of(grid[0].events.begin(), grid[0].events.end(),
 				[seconds](const ui::TimeSpan& line) { return std::abs(line.start - seconds) < 1e-6; });
 	};
-	// Bars at 120 BPM in 4/4, every 2 seconds, with snap off too (reference manual p. 109), behind everything.
+	// Bars at 120 BPM in 4/4, every 2 seconds, with snap off too (reference manual p. 109), behind everything
+	// but the locator range.
 	REQUIRE(f.waitUntil([&] { return has(0.0) && has(2.0) && has(4.0); }));
 	CHECK_FALSE(has(1.0));
-	CHECK(
-		f.document.QuerySelector(".event-area")->GetFirstChild() == f.document.QuerySelector("event-lanes.grid-lines"));
+	CHECK(f.document.QuerySelector(".event-area")->GetChild(1) == f.document.QuerySelector("event-lanes.grid-lines"));
 	f.call("snap.set", {{"grid", "beat"}});
 	REQUIRE(f.waitUntil([&] { return has(0.5) && has(1.5); }));
 	// The quantize grid, and its lines move with quantize's settings.

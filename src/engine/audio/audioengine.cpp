@@ -5776,6 +5776,8 @@ namespace gnubase::engine
 		require(m_selectionStart >= 0 && m_selectionEnd >= 0, "there is no selection");
 		const time::Samples start = m_selectionStart;
 		const time::Samples end = m_selectionEnd;
+		// Refused before anything changes: the locators, cycle mode and solo states stay.
+		const auto needLength = [start, end] { require(end > start, "the selection has no length"); };
 		const auto twoSeconds = static_cast<time::Samples>(std::llround(2.0 * m_snapshots.latest().sampleRate));
 		bool loop = false;
 		bool solo = false;
@@ -5801,12 +5803,14 @@ namespace gnubase::engine
 		}
 		else if (action == "selection" || action == "selectionSolo")
 		{
+			needLength();
 			from = start;
 			stopAt = end;
 			solo = action == "selectionSolo";
 		}
 		else if (action == "loopSelection" || action == "loopSelectionSolo")
 		{
+			needLength();
 			from = start;
 			loop = true;
 			solo = action == "loopSelectionSolo";
@@ -6069,7 +6073,9 @@ namespace gnubase::engine
 				"the selection's start and stops at its end; loopSelection sets the locators to the selection, turns "
 				"cycle on and plays from its start; selectionSolo and loopSelectionSolo do the same, soloing the "
 				"selection's tracks during playback and restoring the solo state when playback stops. A playback that "
-				"stops at a position plays through to it, also with cycle on. Refused without a selection.",
+				"stops at a position plays through to it, also with cycle on. Refused without a selection; selection, "
+				"loopSelection, selectionSolo and loopSelectionSolo also while it has no length (its start is its "
+				"end).",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
 				"action": {"type": "string", "enum": ["fromSelectionStart", "fromSelectionEnd", "untilSelectionStart",
 					"untilSelectionEnd", "selection", "loopSelection", "selectionSolo", "loopSelectionSolo"]}},

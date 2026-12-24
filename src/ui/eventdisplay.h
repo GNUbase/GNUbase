@@ -332,11 +332,12 @@ namespace gnubase::ui
 		// without either (Tap Tempo's tempo event, reference manual p. 1458).
 		std::optional<int64_t> selectionStart() const;
 		// The selection's bounds for the transport, in project samples, with the tracks of the range or selected
-		// events; none without a range or selected events.
+		// events; none without a range or selected events. A range of no length, as a click with the range selection
+		// tool makes, gives way to selected events.
 		std::optional<SelectionBounds> selectionBounds() const;
-		// Whether there is a selection range with a length or, without a range, selected events: what the commands on
-		// the selection, such as Play Selection and Zoom to Selection, need.
-		bool hasSelection() const { return m_range ? m_range->end > m_range->start : !m_selection.empty(); }
+		// Whether there is a selection range with a length or, without one, selected events: what the commands on the
+		// selection, such as Play Selection and Zoom to Selection, need.
+		bool hasSelection() const { return rangeHasLength() || !m_selection.empty(); }
 		// Selects the first event on the track's lane, by start; with none there or the track not shown, the
 		// selection stays (Up and Down while an event is selected, reference manual p. 218, ui/tracklist.h).
 		void selectFirstOn(uint64_t track);
@@ -672,6 +673,7 @@ namespace gnubase::ui
 		void ProcessEvent(Rml::Event& event) override;
 		void mouseDown(Rml::Event& event, Rml::Element& target);
 		void dragEndedOutside(Rml::Event& event);
+		bool rangeHasLength() const { return m_range && m_range->end > m_range->start; }
 		void mouseMove(Rml::Event& event);
 		// The locators in the ruler's upper half (reference manual pp. 313-315): a press there, a drag dx dp from it,
 		// its release, and the range and the handles where the locators are.
