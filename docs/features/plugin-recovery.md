@@ -57,8 +57,8 @@ The count is per plugin id for as long as GNUbase runs. Reloading a plugin does 
 again after a reload reaches the limit, which is what keeps a plugin that crashes on every load from being reloaded
 forever. It starts again when GNUbase restarts, and when `plugins.reactivate` takes the plugin off the blocklist
 (`HostManager::resetFailures`): only two more failures put it back. Reactivating a file that failed a scan resets the
-counts of that file's plugins too, except those still on the list with an entry of their own. A failure from before
-that the engine hasn't announced yet is still reported, but no longer puts the plugin on the list.
+counts of that file's plugins too, except those still on the list with an entry of their own. A failure that was
+counted before but not announced yet is still reported, but no longer puts the plugin on the list.
 
 ## The notice in the project window
 

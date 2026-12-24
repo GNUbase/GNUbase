@@ -78,7 +78,8 @@ plugin selectors, and the collections still hold it (the window's lists show it 
 takes `plugins` ids off the blocklist (pp. 1005–1006); each must be on it, and it starts a rescan of their files at
 once on the plugin job thread (p. 1005: the reference rescans the plug-in), forcing the scan past the cache, so the
 command returns at once and `plugins.scanned` follows: a file that still crashes, hangs or cannot be loaded goes back on the blocklist by
-its path, and one that loads comes off it and its plugins become known.
+its path, and one that loads comes off it and its plugins become known. The plugin's failures count from zero again
+([plugin-recovery.md](plugin-recovery.md)).
 
 Both are user settings: `plugins.hidden`, the hidden ids, and `plugins.blocklist`, the blocklisted plugins with their
 `id`, `path` and `reason`. A blocklisted plugin is installed but not loaded, so it is on the blocklist and out of the

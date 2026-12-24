@@ -1229,7 +1229,8 @@ namespace gnubase::engine::plugins
 				"rescan of their files at once on the plugin scan thread, as the scan for new and blocked plug-ins "
 				"does, so the command returns at once and plugins.scanned reports the outcome: a file that still "
 				"crashes, hangs or cannot be loaded goes back on the blocklist by its path, and one that loads comes "
-				"off it. Failures from before no longer count: a reactivated plugin goes back on the blocklist after "
+				"off it. Failures counted before no longer matter: a reactivated plugin goes back on the blocklist "
+				"after "
 				"failing twice again. Emits plugins.changed.",
 				Json{{"type", "object"}, {"additionalProperties", false}, {"required", Json::array({"plugins"})},
 					{"properties", {{"plugins", {{"type", "array"}, {"minItems", 1}, {"items", pluginIdSchema()}}}}}},
