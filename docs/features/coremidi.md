@@ -17,7 +17,8 @@ other backends are in [architecture.md](../architecture.md#midi-ports).
   type 1; SysEx isn't carried yet.
 - **Time.** CoreMIDI stamps input with mach absolute time; the backend turns it into host time. The two clocks drift
   apart by the time the Mac slept, so each conversion reads both clocks. Outputs stamp what is sent for later with its
-  mach time and leave the scheduling to CoreMIDI.
+  mach time and leave the scheduling to CoreMIDI. It doesn't tell when a message is out, so before a port closes on
+  quitting, `flush` waits until 10 ms after the last one is due (#2944).
 - **One client.** The process has one CoreMIDI client, since CoreMIDI advises against disposing clients. It starts with
   the first listing or port, so an engine that never uses MIDI leaves CoreMIDI alone. Its notifications arrive on the
   run loop of a thread of its own; each setup change makes every CoreMIDI backend that has listed or opened ports
