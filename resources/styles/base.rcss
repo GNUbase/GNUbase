@@ -533,6 +533,33 @@ knob .knob, knob .knob-pointer
 	height: 100%;
 }
 
+/* A double click types the value into a text field over the knob, wider than it and not cut off by the strip or the
+   section around it. */
+knob input.text
+{
+	display: none;
+	position: absolute;
+	left: 50%;
+	top: 50%;
+	width: 52dp;
+	height: 18dp;
+	margin-left: -26dp;
+	margin-top: -9dp;
+	text-align: center;
+	clip: none;
+	z-index: 1;
+}
+
+knob.editing
+{
+	drag: none;
+}
+
+knob.editing input.text
+{
+	display: block;
+}
+
 fader
 {
 	display: inline-block;

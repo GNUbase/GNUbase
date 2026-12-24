@@ -612,6 +612,15 @@ menu input.mixer-find-search
 	cursor: pointer;
 }
 
+/* The fader's volume, which a double click types, takes the room its text needs. */
+.mixer-volume
+{
+	min-width: 32dp;
+	height: auto;
+	padding: 0;
+	text-align: left;
+}
+
 /* The Channel Latency section (reference manual p. 498): the channel's total latency under the fader section's
    readouts, and the button that opens the Channel Latency Overview. */
 .mixer-latency
