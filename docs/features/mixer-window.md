@@ -107,7 +107,7 @@ cursor (`automation.values`, [automation.md](automation.md), #2874) in place of 
       .mixer-picture[section=picture]   Pictures, hidden by default
       .mixer-routing[section=routing]   Routing (mixers only): select[param=input] (audio tracks), select[param=output], hidden by default
       .mixer-pre, .mixer-eq, .mixer-strip   Pre, Equalizer and Strip (audio channels), hidden by default (channel-strip.md)
-      .mixer-inserts[section=inserts]   Inserts (audio channels), hidden by default: the shared insert rack
+      .mixer-inserts[section=inserts]   Inserts (audio channels, output busses), hidden by default: the shared insert rack
                                         (.insert rows, plugin-slots.md)
       .mixer-sends[section=sends]       Sends (audio channels), hidden by default (routing.md)
       .mixer-cue-sends[section=cueSends]   Cue Sends (audio channels; mixer windows and channel settings only), hidden
@@ -124,8 +124,8 @@ cursor (`automation.values`, [automation.md](automation.md), #2874) in place of 
         and button.mixer-latency-overview, Open Channel Latency Overview (#119, latency-and-monitoring.md)
 ```
 
-- **Inserts** (p. 477, [plugin-slots.md](plugin-slots.md)): the shared `ui::InsertRack` rack in the audio channels'
-  strips, hidden by default until Set up Window Layout shows it. Its menus are `#mixer-effect-menu` and
+- **Inserts** (p. 477, [plugin-slots.md](plugin-slots.md)): the shared `ui::InsertRack` rack in the strips of
+  audio channels and top-level output busses, hidden by default until Set up Window Layout shows it. Its menus are `#mixer-effect-menu` and
   `#mixer-insert-menu`.
 - **Channels** (p. 438): the input busses first, then the channels of the tracks from top to bottom (audio,
   instrument, MIDI, group and effect tracks, and folders with a group channel), then the output busses, as in the

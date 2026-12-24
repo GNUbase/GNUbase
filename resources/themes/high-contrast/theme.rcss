@@ -2019,6 +2019,10 @@
 	{
 		background-color: #ffff00;
 	}
+	.insert-divider.drop .insert-divider-line
+	{
+		background-color: #40ff80;
+	}
 	menuitem svg.effect-favorite
 	{
 		color: #c8c8c8;
