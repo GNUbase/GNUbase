@@ -1269,6 +1269,17 @@ namespace gnubase::engine
 		}
 	}
 
+	AutoMonitoring autoMonitoringFromName(const std::string& name)
+	{
+		if (name == "manual")
+			return AutoMonitoring::Manual;
+		if (name == "whileRecordEnabled")
+			return AutoMonitoring::WhileRecordEnabled;
+		if (name == "whileRecording")
+			return AutoMonitoring::WhileRecording;
+		return AutoMonitoring::TapeMachine;
+	}
+
 	bool Monitoring::active(bool playing, bool recording) const noexcept
 	{
 		if (monitor)

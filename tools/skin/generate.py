@@ -1126,10 +1126,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # An input or output channel's clipping indicator (reference manual p. 468): dark, red once it clipped. Unlit
         # it takes the border's color, or that dimmed toward the background where the border stands out from the
         # background more than the red does (high contrast's white), so that the unlit indicator never looks lit
-        (".mixer-clip", {"background-color": c["border"] if abs(luminance(c["border"]) - luminance(c["background"]))
+        (".mixer-clip, .track-clip", {"background-color": c["border"] if abs(luminance(c["border"]) - luminance(c["background"]))
                          < abs(luminance(c["danger"]) - luminance(c["background"]))
                          else mix(c["border"], c["background"], .75)}),
-        (".mixer-clip.clipped", {"background-color": c["danger"]}),
+        (".mixer-clip.clipped, .track-clip.clipped", {"background-color": c["danger"]}),
         # The meter scales' marks, small enough that each fits between its neighbors
         (".mixer-meter-scale span, .meter-display .meter-scale span", {"font-size": f"{sizes['micro']}dp"}),
         # The MIDI editors (docs/features/midi-editors.md): parts outside the part editing mode dimmed, the active part

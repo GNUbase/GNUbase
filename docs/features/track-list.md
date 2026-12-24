@@ -241,6 +241,16 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   (`EngineBinding::sendStep`, description "Change Volume" or "Change Pan"); a refused step shows the engine's value
   again. The track controls settings dialog offers them as Volume and Pan, MIDI Pan on MIDI tracks, for each applicable
   type, and `ui.trackControls`' schema accepts them.
+- **Level meters** (pp. 341, 467, #2891). Every track with a channel has a narrow meter at its row's right edge
+  (`.track-meter`, `ui::TrackMeters`), a bar per channel for mono and stereo tracks and one with the loudest channel for
+  others, on the mixer's +3 dB digital scale with its color handles (`meter.colorHandles`), falling back by
+  `meter.fallback`. It shows what the channel's meter measures (`meter.get`), so a monitoring track shows its input
+  after its fader. A record-enabled audio track that doesn't monitor, by its button or `audio.autoMonitoring`, shows
+  what it records instead: the level of its input's meter, of the channel with each bar's number or the one it takes
+  (`inputChannel`). So does a monitoring track with direct monitoring on, as the device plays its input past the
+  channel. The clip mark over the bars (`.track-clip`) lights at 0 dBFS and stays until a click on it, which resets all
+  channels' maxima as in the mixer (`meter.reset` with `channels`). The meters are read once a frame through the UI's
+  one meter reader ([metering.md](metering.md)), only those of the rows in view.
 - **Selection** (pp. 218–219) is the list view's: a click selects a track, Ctrl-click adds or removes one,
   Shift-click selects a range, and Shift-click on a selected track deselects it (the list view's `shiftdeselects`,
   [widgets.md](widgets.md)). Up and Down step through the shown tracks, in the list and wherever the project window
@@ -397,6 +407,9 @@ events refresh the choices, without adding project reads on level changes. The c
 
 ## Checks
 
+- `tests/trackmeters_ui_tests.cpp`: a signal on the input moves the meter of the record-enabled track with monitoring
+  on and off and with direct monitoring, one without signal stays dark; a mono track's bar shows the channel it takes;
+  the clip mark stays until clicked; rows out of view have no reading.
 - `tests/document_tests.cpp`: which channels mute and solo silence, also through groups and from MIDI tracks to
   instruments, with undo; disabled tracks in the snapshot and which types refuse it; `track.duplicate` with a
   channel, events, automation, MIDI notes, a folder with its routing, undo and the marker track limit.

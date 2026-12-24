@@ -151,6 +151,7 @@ add_library(gnubase-ui STATIC
 	toolbox.cpp
 	toolbox.h
 	tracklist.cpp
+	trackmeters.cpp
 	tracklist.h
 	trackvisibility.cpp
 	trackvisibility.h

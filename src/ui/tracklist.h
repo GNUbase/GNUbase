@@ -34,6 +34,9 @@ namespace gnubase::ui
 	// control.
 	std::string trackControlRml(const StringTable& strings, const std::string& control);
 
+	class MeterReader;
+	class TrackMeters;
+
 	// Fills an element of a document with a row per track of the event display's project, at its lanes' heights and
 	// scrolled with them: a <listview multiple> with a tree row (<listitem>) per track, whose value is the track's id,
 	// with its name (.track-name) and its controls (button.toggle with a control attribute) in its controls area
@@ -50,7 +53,8 @@ namespace gnubase::ui
 	class TrackList final : private Rml::EventListener
 	{
 	public:
-		TrackList(EventDisplay& display, EngineBinding& binding, const StringTable& strings, Rml::Element& root);
+		TrackList(EventDisplay& display, EngineBinding& binding, MeterReader& meters, const StringTable& strings,
+			Rml::Element& root);
 		~TrackList() override;
 		TrackList(const TrackList&) = delete;
 		TrackList& operator=(const TrackList&) = delete;
@@ -420,6 +424,7 @@ namespace gnubase::ui
 		};
 		std::map<std::pair<uint64_t, std::string>, PendingClick> m_pendingClicks;
 		SoloHold m_soloHold;
+		std::unique_ptr<TrackMeters> m_meters; // the rows' level meters (#2891)
 
 		std::map<std::string, std::function<void()>> m_actions;
 		std::function<void(uint64_t, bool)> m_onMarker;

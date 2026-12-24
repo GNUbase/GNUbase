@@ -1057,14 +1057,7 @@ namespace gnubase::engine
 
 	AutoMonitoring AudioEngine::autoMonitoring() const
 	{
-		const std::string mode = m_settings.get(settings::g_audioAutoMonitoring);
-		if (mode == "manual")
-			return AutoMonitoring::Manual;
-		if (mode == "whileRecordEnabled")
-			return AutoMonitoring::WhileRecordEnabled;
-		if (mode == "whileRecording")
-			return AutoMonitoring::WhileRecording;
-		return AutoMonitoring::TapeMachine;
+		return autoMonitoringFromName(m_settings.get(settings::g_audioAutoMonitoring));
 	}
 
 	bool AudioEngine::constrainLatency() const
