@@ -120,6 +120,38 @@ namespace gnubase::ui
 			return path;
 		}
 
+		// Whether the element is the ancestor or inside it.
+		bool contains(const Rml::Element& ancestor, const Rml::Element* element)
+		{
+			while (element != nullptr && element != &ancestor)
+				element = element->GetParentNode();
+			return element != nullptr;
+		}
+
+		// An element that had the focus and what it was in, innermost first, up to its document: as they were, since an
+		// element taken out of its document has no ancestors any more. Observers, so that one that is destroyed, or
+		// whose document reloads, is null.
+		using FocusPath = std::vector<Rml::ObserverPtr<Rml::Element>>;
+
+		// The path of the element with the focus, empty without one. A button that opens a menu and what is in it are
+		// left out: Space and Enter there would open the menu again.
+		FocusPath focusPath(Rml::Element* focused)
+		{
+			FocusPath path;
+			if (Rml::Element* button = closestWith(focused, "menu"))
+				focused = button->GetParentNode();
+			if (focused == nullptr || focused->GetOwnerDocument() == nullptr)
+				return path;
+			const Rml::Element* document = focused->GetOwnerDocument();
+			for (Rml::Element* each = focused; each != nullptr; each = each->GetParentNode())
+			{
+				path.push_back(each->GetObserverPtr());
+				if (each == document)
+					break;
+			}
+			return path;
+		}
+
 		class Menu;
 
 		// The menu whose id the button's menu attribute names, or null.
@@ -179,13 +211,17 @@ namespace gnubase::ui
 				Focus();
 			}
 
-			// Opens the menu under its button.
-			void openUnder(Rml::Element& button)
+			// Opens the menu under its button. A press on the button took the focus from what pressedFrom has, if it
+			// isn't null: the menu gives it back there, not to the button (#3048).
+			void openUnder(Rml::Element& button, const FocusPath* pressedFrom = nullptr)
 			{
+				const bool wasOpen = IsClassSet("open");
 				open(button.GetAbsoluteOffset(Rml::BoxArea::Border) +
 					Rml::Vector2f(0.0F, button.GetBox().GetSize(Rml::BoxArea::Border).y));
 				m_button = button.GetObserverPtr();
 				m_buttonPath = pathOf(button);
+				if (pressedFrom != nullptr && !wasOpen)
+					m_before = *pressedFrom;
 			}
 
 			// Whether the menu is open under the button: of the buttons that share a menu, such as the list editor's
@@ -198,9 +234,20 @@ namespace gnubase::ui
 					(m_button.get() == &button || (!m_button && m_buttonPath == pathOf(button)));
 			}
 
+			// What had the focus before the menu opened, for another menu's button pressed while this one is open.
+			const FocusPath& before() const { return m_before; }
+
+			// Closes the menu for a click on its button, which may be made anew since the menu opened under it.
+			void closeFrom(Rml::Element& button)
+			{
+				m_button = button.GetObserverPtr();
+				close();
+			}
+
 			// Closes the menu and the submenus that keys opened in it. The focus doesn't stay on a hidden item: it goes
-			// to a submenu's item, or else back to the element that had it before the menu opened, if that still can,
-			// or else to the document.
+			// to a submenu's item, or else back to where it was before the menu opened (giveBack), also from the button
+			// whose press took it. What took the focus meanwhile keeps it, such as the dialog that an item opened, or
+			// the element that a click elsewhere hit.
 			void close()
 			{
 				SetClass("open", false);
@@ -210,21 +257,28 @@ namespace gnubase::ui
 				QuerySelectorAll(open, "menu.open");
 				for (Rml::Element* submenu : open)
 					submenu->SetClass("open", false);
-				Rml::Element* before = m_before.get();
-				m_before.reset();
-				for (const Rml::Element* focused = GetContext() != nullptr ? GetContext()->GetFocusElement() : nullptr;
-					focused != nullptr; focused = focused->GetParentNode())
-					if (focused == this)
-					{
-						if (Rml::Element* item = GetParentNode(); item != nullptr && item->GetTagName() == "menuitem")
-							item->Focus();
-						else if (before != nullptr && before->GetContext() == GetContext() && before->IsVisible(true) &&
-							!before->HasAttribute("disabled") && !before->HasAttribute("menu") && before->Focus())
-							break;
-						else
-							GetOwnerDocument()->Focus();
-						break;
-					}
+				const FocusPath before = std::exchange(m_before, {});
+				if (GetContext() == nullptr)
+					return;
+				const Rml::Element* focused = GetContext()->GetFocusElement();
+				if (contains(*this, focused))
+				{
+					if (Rml::Element* item = GetParentNode(); item != nullptr && item->GetTagName() == "menuitem")
+						item->Focus();
+					else
+						giveBack(before);
+				}
+				else if (const Rml::Element* button = m_button.get(); button != nullptr && !before.empty() &&
+					!button->IsClassSet("editing") && contains(*button, focused))
+				{
+					giveBack(before);
+				}
+				else if (!before.empty() && (focused == nullptr || focused->GetOwnerDocument() != GetOwnerDocument()))
+				{
+					// Another document has the focus, such as a dialog that the item opened. When that closes, nothing
+					// has the focus, and the menu gives it back then (OnUpdate).
+					m_later = before;
+				}
 			}
 
 			// The mouse is over one of the menu's items: the submenus that keys opened in its other items close.
@@ -344,6 +398,21 @@ namespace gnubase::ui
 			void OnUpdate() override
 			{
 				Rml::Element::OnUpdate();
+				if (m_later && GetContext() != nullptr)
+				{
+					const Rml::Element* focused = GetContext()->GetFocusElement();
+					if (focused == nullptr)
+					{
+						// The dialog that an item opened closed.
+						const FocusPath path = std::move(*m_later);
+						m_later.reset();
+						giveBack(path);
+					}
+					else if (focused->GetOwnerDocument() == GetOwnerDocument())
+					{
+						m_later.reset(); // something else in the menu's document took the focus since
+					}
+				}
 				if (GetContext() != nullptr && IsVisible(true))
 				{
 					if (fitHeight(*this))
@@ -371,6 +440,18 @@ namespace gnubase::ui
 			}
 
 		private:
+			// Gives the focus to the innermost element of the path that is still there and can take it: the one that
+			// had it, or without that what it was in, so that its focus zone keeps the keys; or else to the document.
+			void giveBack(const FocusPath& path)
+			{
+				for (const Rml::ObserverPtr<Rml::Element>& each : path)
+					if (Rml::Element* element = each.get(); element != nullptr &&
+						element->GetContext() == GetContext() && element->IsVisible(true) &&
+						!element->HasAttribute("disabled") && element->Focus())
+						return;
+				GetOwnerDocument()->Focus();
+			}
+
 			// A submenu opens right of its item, its first item level with it, or left of the item where only that
 			// side fits; then it moves inside the window, as far as it must.
 			void placeBeside(Rml::Element& item)
@@ -533,17 +614,18 @@ namespace gnubase::ui
 				return true;
 			}
 
-			// Remembers the element that has the focus as the one to give it back to when the menu closes, unless the
+			// Remembers where the focus is as the place to give it back to when the menu closes, unless the
 			// menu is open already, or the focus is in a menu: another menu closes first and gives it back.
 			void remember()
 			{
 				if (IsClassSet("open") || GetContext() == nullptr)
 					return;
+				m_later.reset();
 				Rml::Element* focus = GetContext()->GetFocusElement();
 				for (const Rml::Element* up = focus; up != nullptr; up = up->GetParentNode())
 					if (dynamic_cast<const Menu*>(up) != nullptr)
 						return;
-				m_before = focus != nullptr ? focus->GetObserverPtr() : Rml::ObserverPtr<Rml::Element>();
+				m_before = focusPath(focus);
 			}
 
 			// Where open() opened the menu and, once it settled, where it is; until it closes.
@@ -552,9 +634,11 @@ namespace gnubase::ui
 			Rml::Vector2f m_window;                  // its window's size when it opened or moved for that last
 			Rml::ObserverPtr<Rml::Element> m_button; // what it opened under
 			std::string m_buttonPath;                // and what that stands for (pathOf)
-			Rml::ObserverPtr<Rml::Element> m_before; // what had the focus before it opened
-			bool m_settling = false;                 // no input came since it opened
-			bool m_resized = false;                  // since the last update
+			FocusPath m_before;                      // what had the focus before it opened
+			// The same, once it closed while another document, such as a dialog, had the focus: for when that closes.
+			std::optional<FocusPath> m_later;
+			bool m_settling = false; // no input came since it opened
+			bool m_resized = false;  // since the last update
 		};
 
 		Menu* menuOf(const Rml::Element& button)
@@ -962,15 +1046,61 @@ namespace gnubase::ui
 					document->AddEventListener(id, &m_listener, true);
 			}
 
-			void OnDocumentUnload(Rml::ElementDocument* document) override { m_tooltips.erase(document); }
+			void OnDocumentUnload(Rml::ElementDocument* document) override
+			{
+				m_tooltips.erase(document);
+				m_pressed = {}; // no observer may outlive RmlUi
+			}
 
 		private:
-			static constexpr std::array<Rml::EventId, 9> g_events = {Rml::EventId::Mousedown, Rml::EventId::Mouseup,
+			static constexpr std::array<Rml::EventId, 10> g_events = {Rml::EventId::Mousedown, Rml::EventId::Mouseup,
 				Rml::EventId::Click, Rml::EventId::Keydown, Rml::EventId::Keyup, Rml::EventId::Mouseover,
-				Rml::EventId::Mousescroll, Rml::EventId::Mouseout, Rml::EventId::Mousemove};
+				Rml::EventId::Mousescroll, Rml::EventId::Mouseout, Rml::EventId::Mousemove, Rml::EventId::Focus};
+
+			// The button with a menu that a press gave the focus, and where the focus was before.
+			struct Pressed
+			{
+				Rml::ObserverPtr<Rml::Element> button;
+				FocusPath from;
+			};
+
+			// The focus goes to an element, before the context has it as its focus: a press on a button with a menu
+			// takes it from what the menu gives it back to (#3048). The button gets the event also when the press
+			// focuses an element in it, such as its icon. A focus that keys gave is visible: then the button is what
+			// had the focus before its menu opens.
+			void focusing(const Rml::Event& event)
+			{
+				Rml::Element* button = event.GetTargetElement();
+				if (button == nullptr || !button->HasAttribute("menu"))
+					return;
+				Pressed pressed;
+				Rml::Context* context = button->GetContext();
+				if (context != nullptr && !event.GetParameter("focus_visible", false))
+				{
+					Rml::Element* focused = context->GetFocusElement();
+					const Rml::Element* other = closestWith(focused, "menu");
+					Menu* menu = nullptr;
+					for (Rml::Element* up = focused; up != nullptr; up = up->GetParentNode())
+						if (auto* outer = dynamic_cast<Menu*>(up))
+							menu = outer;
+					if (menu != nullptr)
+						pressed.from = menu->before(); // still open: the press closes it after this
+					else if (other != nullptr && other == m_pressed.button.get())
+						pressed.from = m_pressed.from; // from a button pressed before, whose menu didn't open
+					else
+						pressed.from = focusPath(focused);
+					pressed.button = button->GetObserverPtr();
+				}
+				m_pressed = std::move(pressed);
+			}
 
 			void handle(Rml::Event& event)
 			{
+				if (event == Rml::EventId::Focus)
+				{
+					focusing(event);
+					return;
+				}
 				Rml::ElementDocument* document = event.GetCurrentElement()->GetOwnerDocument();
 				const Rml::Vector2f mouse(event.GetParameter("mouse_x", 0.0F), event.GetParameter("mouse_y", 0.0F));
 				Tooltip* tooltip = tooltipOf(*document);
@@ -1061,9 +1191,13 @@ namespace gnubase::ui
 							// A click toggles the menu under its button. A text field being edited (.editing) keeps
 							// its clicks: it doesn't open the menu (#1688).
 							if (!menu->openedUnder(*button) && !button->IsClassSet("editing"))
-								menu->openUnder(*button);
+								menu->openUnder(*button,
+									m_pressed.button.get() == button &&
+											contains(*button, document->GetContext()->GetFocusElement())
+										? &m_pressed.from
+										: nullptr);
 							else if (menu->IsClassSet("open"))
-								menu->close();
+								menu->closeFrom(*button);
 						}
 					break;
 				case Rml::EventId::Keydown:
@@ -1221,16 +1355,10 @@ namespace gnubase::ui
 				return menus;
 			}
 
-			static bool contains(const Rml::Element& ancestor, const Rml::Element* element)
-			{
-				while (element != nullptr && element != &ancestor)
-					element = element->GetParentNode();
-				return element != nullptr;
-			}
-
 			Listener m_listener{[this](Rml::Event& event) { handle(event); }};
 			std::unordered_map<const Rml::ElementDocument*, Rml::ObserverPtr<Rml::Element>> m_tooltips;
 			const KeyCommands* m_keys;
+			Pressed m_pressed; // the last one; no menu uses it once the focus left the button
 		};
 	}
 

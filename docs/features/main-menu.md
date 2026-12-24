@@ -15,7 +15,11 @@ project window.
   goes away and leaves the focus to its parent counts too. So Edit > Quantize and the Advanced Quantize items take the
   lower zone editor's selected notes while the lower zone has the focus, not the project window's selected parts
   (reference manual p. 368), and every other Edit item works on that zone too. A context menu's items keep the zone
-  around the menu. Adding an entry is one line in the document; a new feature adds its command (engine or UI) and its
+  around the menu. After the item the focus goes back to the element that had it before the press on the title, or, if
+  that is gone, to the nearest element around it, so the next key or menu command acts in the same zone: Edit >
+  Select > All and then Delete delete the key editor's notes, not the project window's events (#3048;
+  [widgets.md](widgets.md), "Menus and context menus"). An item that opens a dialog or focuses something itself leaves
+  the focus there. Adding an entry is one line in the document; a new feature adds its command (engine or UI) and its
   item, e.g. Import with #92.
 - **Checked when attached** (#446). `MainMenu` checks every item before it changes the document: parameters that
   aren't a JSON object, a command that doesn't exist and parameters the command doesn't take (`KeyCommands::check`, as
@@ -127,7 +131,9 @@ one after the unsaved changes question, and follows saves, opens, new projects a
 File menu's Import item shows its arrow, the mouse moves from File to Edit, Right and Left move to Media and back, and
 Alt opens and closes the File menu (mouse moves and key presses, as MCP's `ui_move` and `ui_key` do). A menu with an
 item whose command doesn't exist or is empty, whose parameters an engine command doesn't take or has of the wrong type,
-that gives a UI command parameters, or whose parameters aren't a JSON object throws and leaves the document as it was; a
+that gives a UI command parameters, or whose parameters aren't a JSON object throws and leaves the document as it was;
+`tests/midieditorkeys_ui_tests.cpp` checks that Delete after Edit > Select > All, chosen with the mouse, and after a mode
+of the Solo Editor Mode menu acts on the key and list editor in the lower zone and in the editor window (#3048); a
 mixer window's and the editor window's menu bars, hidden at first (the editor window's only on Windows, and hidden with
 `window.menuBar` elsewhere, #2092), show, hide and show again from Show Menu Bar in their title bar's context menu (on
 Windows, picked by sending the system menu's `WM_SYSCOMMAND` to the window, which also checks the item's check mark;

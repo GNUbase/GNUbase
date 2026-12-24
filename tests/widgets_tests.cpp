@@ -1144,6 +1144,128 @@ TEST_CASE("a closed menu gives the focus back to the element that had it before 
 	CHECK(app.main().context().GetFocusElement() == &document);
 }
 
+TEST_CASE("a menu opened with the mouse gives the focus back to what had it before the press on its button", "[ui]")
+{
+	// #3048: the press on the button takes the focus before the click opens the menu.
+	test::UiApp app;
+	Rml::ElementDocument& document = app.show("popups.rml");
+	const auto start = [&app]
+	{
+		click(app, "#field");
+		REQUIRE(focused(app, "#field"));
+	};
+	const auto open = [&app](const std::string& button, const std::string& menu)
+	{
+		click(app, button);
+		REQUIRE(visible(app, menu));
+		REQUIRE(!focused(app, "#field"));
+	};
+	const auto closed = [&app](const std::string& menu)
+	{
+		CHECK(!visible(app, menu));
+		CHECK(focused(app, "#field"));
+	};
+
+	// Closed by an item, by Escape and by its button again.
+	start();
+	open("#edit-button", "#edit");
+	click(app, "#undo");
+	closed("#edit");
+	open("#edit-button", "#edit");
+	app.ui().key(std::nullopt, "Escape");
+	closed("#edit");
+	open("#edit-button", "#edit");
+	click(app, "#edit-button");
+	closed("#edit");
+
+	// Closed by a press on another menu's button, whose menu opens instead.
+	open("#edit-button", "#edit");
+	open("#controls-button", "#controls-menu");
+	CHECK(!visible(app, "#edit"));
+	click(app, "#controls-first");
+	closed("#controls-menu");
+
+	// A press on the button that is let go elsewhere, then a click on it.
+	const Json button = element(app, "#edit-button").at("box");
+	app.ui().drag(std::nullopt,
+		point(button.at("x").get<int>() + (button.at("width").get<int>() / 2),
+			button.at("y").get<int>() + (button.at("height").get<int>() / 2)),
+		at("#plain"));
+	CHECK(!visible(app, "#edit"));
+	open("#edit-button", "#edit");
+	click(app, "#cut");
+	closed("#edit");
+
+	// Along the menu bar, with the mouse and with the keys, and from a submenu's item.
+	open("#file-title", "#file");
+	app.ui().move(std::nullopt, at("#view-title"));
+	REQUIRE(visible(app, "#view"));
+	click(app, "#zoom-in");
+	closed("#view");
+	open("#file-title", "#file");
+	moveAway(app);
+	app.ui().key(std::nullopt, "Right");
+	REQUIRE(visible(app, "#view"));
+	app.ui().key(std::nullopt, "Enter");
+	closed("#view");
+	open("#file-title", "#file");
+	app.ui().move(std::nullopt, at("#recent"));
+	REQUIRE(visible(app, "#recent-menu"));
+	click(app, "#first-recent");
+	closed("#file");
+
+	// A right click elsewhere closes it and opens a context menu.
+	open("#edit-button", "#edit");
+	app.ui().click(std::nullopt, at("#track"), ui::MouseButton::Right, 1, {});
+	REQUIRE(visible(app, "#track-menu"));
+	click(app, "#rename");
+	closed("#track-menu");
+
+	// A click elsewhere gives the focus to what it hits, and a press on a button without a menu to the button.
+	open("#edit-button", "#edit");
+	click(app, "#plain");
+	CHECK(!visible(app, "#edit"));
+	CHECK(focused(app, "#plain"));
+	CHECK(!focused(app, "#field"));
+	open("#controls-button", "#controls-menu");
+	click(app, "#nested-control");
+	CHECK(focused(app, "#nested-control"));
+	click(app, "#plain");
+
+	// An item whose click moves the focus keeps it there.
+	Rml::Element* undo = document.GetElementById("undo");
+	REQUIRE(undo != nullptr);
+	{
+		ui::widgets::Listener listener{[&document](Rml::Event&) { document.GetElementById("track")->Focus(); }};
+		undo->AddEventListener(Rml::EventId::Click, &listener);
+		start();
+		open("#edit-button", "#edit");
+		click(app, "#undo");
+		undo->RemoveEventListener(Rml::EventId::Click, &listener);
+		CHECK(!visible(app, "#edit"));
+		CHECK(focused(app, "#track"));
+	}
+
+	// An element that is gone when the menu closes, or can't take the focus, leaves it to what was around it.
+	Rml::Element* plain = document.GetElementById("plain");
+	REQUIRE(plain != nullptr);
+	for (const bool removed : {true, false})
+	{
+		INFO("removed " << removed);
+		plain->SetInnerRML(R"(<div id="box"><input id="inner" type="text"/></div>)");
+		click(app, "#inner");
+		REQUIRE(focused(app, "#inner"));
+		open("#edit-button", "#edit");
+		if (removed)
+			document.GetElementById("box")->SetInnerRML("");
+		else
+			document.GetElementById("inner")->SetAttribute("disabled", "");
+		click(app, "#undo");
+		CHECK(!visible(app, "#edit"));
+		CHECK(app.main().context().GetFocusElement() == document.GetElementById("box"));
+	}
+}
+
 TEST_CASE("in a menu bar the mouse and Left and Right move between the open menus", "[ui]")
 {
 	test::UiApp app;
@@ -1752,15 +1874,22 @@ namespace
 	};
 
 	// Loads the dialog from tests/data/ui and shows it modal over the main window's documents.
-	Rml::ElementDocument& openDialog(test::UiApp& app, Closes& closes)
+	Rml::ElementDocument& showDialog(test::UiApp& app, Closes& closes)
 	{
 		Rml::ElementDocument* dialog =
 			app.main().context().LoadDocument(std::string(GNUBASE_TEST_DATA_DIR) + "/ui/dialog.rml");
 		REQUIRE(dialog != nullptr);
 		dialog->AddEventListener(ui::g_dialogCloseEvent, &closes);
 		dialog->Show(Rml::ModalFlag::Modal);
-		app.shell().step(std::chrono::milliseconds(0));
 		return *dialog;
+	}
+
+	// The same, with the shell's step that follows.
+	Rml::ElementDocument& openDialog(test::UiApp& app, Closes& closes)
+	{
+		Rml::ElementDocument& dialog = showDialog(app, closes);
+		app.shell().step(std::chrono::milliseconds(0));
+		return dialog;
 	}
 
 	bool dialogOpen(test::UiApp& app)
@@ -1837,6 +1966,39 @@ TEST_CASE("the app closes a dialog with a result as its buttons do, and only onc
 	CHECK(!ui::closeDialog(dialog, "cancel"));
 	CHECK(app.waitUntil([&app] { return !dialogOpen(app); }));
 	CHECK(closes.results == std::vector<std::string>{"discard"});
+}
+
+TEST_CASE("a dialog that a menu's item opens keeps the focus, which goes back to what had it when it closes", "[ui]")
+{
+	// #3048: closing the dialog leaves nothing with the focus.
+	Closes closes;
+	test::UiApp app;
+	Rml::ElementDocument& document = app.show("popups.rml");
+	ui::widgets::Listener listener{[&](Rml::Event&) { showDialog(app, closes); }};
+	Rml::Element* undo = document.GetElementById("undo");
+	REQUIRE(undo != nullptr);
+	undo->AddEventListener(Rml::EventId::Click, &listener);
+	for (const bool contextMenu : {false, true})
+	{
+		INFO("context menu " << contextMenu);
+		click(app, "#field");
+		REQUIRE(focused(app, "#field"));
+		if (contextMenu)
+			app.ui().click(std::nullopt, at("#modified"), ui::MouseButton::Right, 1, {"Ctrl"});
+		else
+			click(app, "#edit-button");
+		REQUIRE(visible(app, "#edit"));
+		click(app, "#undo");
+		CHECK(!visible(app, "#edit"));
+		REQUIRE(dialogOpen(app));
+		const Rml::Element* focus = app.main().context().GetFocusElement();
+		REQUIRE(focus != nullptr);
+		CHECK(focus->GetOwnerDocument() != &document);
+		app.ui().key(std::nullopt, "Escape");
+		CHECK(app.waitUntil([&app] { return !dialogOpen(app); }));
+		CHECK(app.waitUntil([&app] { return focused(app, "#field"); }));
+	}
+	undo->RemoveEventListener(Rml::EventId::Click, &listener);
 }
 
 TEST_CASE("Alt leaves a menu bar behind a modal dialog closed", "[ui]")
