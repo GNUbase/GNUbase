@@ -15,6 +15,7 @@
 #include <cstddef>
 #include <ctime>
 #include <exception>
+#include <iterator>
 #include <set>
 #include <string_view>
 #include <system_error>
@@ -109,6 +110,12 @@ namespace gnubase::engine
 			std::strftime(date.data(), date.size(), "%Y-%m-%d", &local);
 			std::strftime(time.data(), time.size(), "%H:%M:%S", &local);
 			return {date.data(), time.data()};
+		}
+
+		// What a sequencer gives the recorder in a block: its input, and what it overdubs (#1515).
+		std::array<const graph::EventBuffer*, 2> inputsOf(MidiSequencer& sequencer) noexcept
+		{
+			return {&sequencer.input(), &sequencer.overdubbed()};
 		}
 	}
 
@@ -255,6 +262,20 @@ namespace gnubase::engine
 		json["position"] = position;
 		json["take"] = m_take;
 		m_controllers.push_back(std::move(json));
+	}
+
+	void MidiTakeBuilder::overdub(time::Samples position, const graph::ProcessEvent& event)
+	{
+		m_last = std::max(m_last, position);
+		Json point = {{"position", position}, {"take", m_take}};
+		if (event.parameter < g_pointExpressionNames.size())
+		{
+			point["type"] = g_pointExpressionNames.at(event.parameter);
+			point["value"] = event.parameterValue;
+			if (event.key != MidiSequencer::g_anyKey)
+				point["pitch"] = event.key;
+		}
+		m_overdubbed.push_back(std::move(point)); // without a type the latch buffer was reset
 	}
 
 	void MidiTakeBuilder::endNotes(time::Samples position)
@@ -418,6 +439,8 @@ namespace gnubase::engine
 		const int64_t preRecordFrames = m_next.preRecordFrames;
 		m_next = std::move(next);
 		m_nextNumber = nextNumber;
+		for (auto latched = m_latched.begin(); latched != m_latched.end();)
+			latched = m_next.latchBuffers.count(latched->first) != 0 ? std::next(latched) : m_latched.erase(latched);
 		if (m_next.preRecordFrames != preRecordFrames || historyPorts() != m_historyPorts)
 			resetHistory();
 	}
@@ -593,8 +616,9 @@ namespace gnubase::engine
 			const auto within = [from, to](const graph::ProcessEvent& event)
 			{ return event.offset >= from && event.offset < to; };
 			for (const auto& entry : sequencers)
-				if (std::any_of(entry.second->input().begin(), entry.second->input().end(), within))
-					return true;
+				for (const graph::EventBuffer* events : inputsOf(*entry.second))
+					if (std::any_of(events->begin(), events->end(), within))
+						return true;
 			return std::any_of(allInputs.begin(), allInputs.end(), within);
 		};
 		uint32_t start = 0;
@@ -635,8 +659,8 @@ namespace gnubase::engine
 		};
 		auto count = static_cast<size_t>(std::count_if(allInputs.begin(), allInputs.end(), input));
 		for (const auto& entry : sequencers)
-			count +=
-				static_cast<size_t>(std::count_if(entry.second->input().begin(), entry.second->input().end(), input));
+			for (const graph::EventBuffer* events : inputsOf(*entry.second))
+				count += static_cast<size_t>(std::count_if(events->begin(), events->end(), input));
 		// What one chunk can't hold goes on in the next ones, with the same frames: the disk thread takes them as one.
 		size_t sent = 0;
 		do
@@ -655,17 +679,20 @@ namespace gnubase::engine
 			chunk->eventCount = 0;
 			chunk->stops = played.stops();
 			size_t index = 0;
-			const auto add = [&](ObjectId channel, const graph::EventBuffer& events)
+			const auto add = [&](ObjectId channel, const graph::EventBuffer& events, bool overdubbed = false)
 			{
 				for (const graph::ProcessEvent& event : events)
 					if (input(event) && index++ >= sent && chunk->eventCount < chunk->events.size())
 						chunk->events[chunk->eventCount++] = {channel, event.offset - offset,
 							played.at(static_cast<int64_t>(block.position + event.offset)), event,
-							played.lapAt(static_cast<int64_t>(block.position + event.offset))};
+							played.lapAt(static_cast<int64_t>(block.position + event.offset)), overdubbed};
 			};
 			add(0, allInputs);
 			for (const auto& [channel, sequencer] : sequencers)
+			{
 				add(channel, sequencer->input());
+				add(channel, sequencer->overdubbed(), true);
+			}
 			sent += chunk->eventCount;
 			m_inFlight.fetch_add(1, std::memory_order_relaxed);
 			m_filled->tryPush(chunk); // there is room for every chunk
@@ -1052,7 +1079,10 @@ namespace gnubase::engine
 				m_midiPunchedOut = true;
 			}
 			for (size_t i = 0; i < chunk.eventCount; ++i)
-				keepRetrospective(chunk.events[i], chunk);
+				if (chunk.events[i].overdubbed)
+					latch(chunk.events[i]);
+				else
+					keepRetrospective(chunk.events[i], chunk);
 			return;
 		}
 		const bool punchedOut = std::exchange(m_midiPunchedOut, false);
@@ -1067,7 +1097,12 @@ namespace gnubase::engine
 			const time::Samples lapEnd = take.position + take.length;
 			for (auto& [channel, builder] : m_midiBuilders)
 				builder.endNotes(lapEnd + latencyShift(channel, take.latency));
-			m_midiCycled = m_midiCycled || startsLap(lapEnd, chunk.position);
+			if (startsLap(lapEnd, chunk.position))
+			{
+				m_midiCycled = true;
+				for (const MidiRecordTrack& track : m_midiCurrent.midiTracks) // as the sequencer does (p. 1308)
+					m_latched.erase(track.channel);
+			}
 			// A take that got no frames is left out of recording.add, and nothing was recorded in it: the next one
 			// takes its place, so the takes' indices stay those recording.add gets.
 			if (take.length == 0)
@@ -1076,6 +1111,7 @@ namespace gnubase::engine
 				m_midiTakes.push_back({chunk.position, frame, 0, chunk.midiLatency});
 			for (auto& [channel, builder] : m_midiBuilders)
 				builder.setTake(m_midiTakes.size() - 1);
+			overdubLatched(chunk);
 			if (punchedOut) // a punch in again takes the catch range as the one that started the recording did
 				catchInput(chunk);
 		}
@@ -1096,9 +1132,20 @@ namespace gnubase::engine
 		{
 			const MidiInput& input = chunk.events[i];
 			const auto builder = m_midiBuilders.find(input.channel);
+			const time::Samples position =
+				chunk.position + input.offset + latencyShift(input.channel, chunk.midiLatency);
+			if (input.overdubbed)
+			{
+				latch(input);
+				if (builder != m_midiBuilders.end() && m_midiCurrent.midiFilter.records(input.event))
+					builder->second.overdub(position, input.event);
+				continue;
+			}
 			// A track that only monitors records only chord events, no part: its input stays retrospective too.
+			// A track that overdubs note expression records nothing else either (reference manual p. 1307).
 			const bool chordsOnly = std::any_of(m_midiCurrent.midiTracks.begin(), m_midiCurrent.midiTracks.end(),
-				[&input](const MidiRecordTrack& track) { return track.channel == input.channel && track.chordsOnly; });
+				[&input](const MidiRecordTrack& track)
+				{ return track.channel == input.channel && (track.chordsOnly || track.overdub); });
 			// A controller whose record destination on conflict is an automation track goes there, not into the part.
 			const auto recorded = std::find_if(m_midiCurrent.midiTracks.begin(), m_midiCurrent.midiTracks.end(),
 				[&input](const MidiRecordTrack& track) { return track.channel == input.channel; });
@@ -1111,8 +1158,7 @@ namespace gnubase::engine
 				if (const auto kept = m_retrospective.find(input.channel); kept != m_retrospective.end())
 					kept->second.recorded = kept->second.events.size();
 			if (builder != m_midiBuilders.end() && !toAutomation && m_midiCurrent.midiFilter.records(input.event))
-				builder->second.add(
-					chunk.position + input.offset + latencyShift(input.channel, chunk.midiLatency), input.event);
+				builder->second.add(position, input.event);
 		}
 	}
 
@@ -1127,6 +1173,25 @@ namespace gnubase::engine
 		for (const MidiRecordTrack& track : m_midiCurrent.midiTracks)
 			m_midiBuilders[track.channel] = MidiTakeBuilder();
 		catchInput(chunk);
+		overdubLatched(chunk);
+	}
+
+	void Recorder::latch(const MidiInput& input)
+	{
+		if (input.event.parameter == MidiSequencer::g_latchReset)
+			m_latched.erase(input.channel);
+		else if (input.event.key == MidiSequencer::g_anyKey && m_next.latchBuffers.count(input.channel) != 0)
+			m_latched[input.channel][input.event.parameter] = input.event;
+	}
+
+	void Recorder::overdubLatched(const Chunk& chunk)
+	{
+		for (const auto& [channel, values] : m_latched)
+			if (const auto builder = m_midiBuilders.find(channel); builder != m_midiBuilders.end())
+				for (const auto& entry : values)
+					if (m_midiCurrent.midiFilter.records(entry.second))
+						builder->second.overdub(
+							chunk.position + latencyShift(channel, chunk.midiLatency), entry.second);
 	}
 
 	void Recorder::catchInput(const Chunk& chunk)
@@ -1164,7 +1229,7 @@ namespace gnubase::engine
 		{
 			MidiTakeBuilder& builder = m_midiBuilders[track.channel];
 			builder.endNotes(last.position + last.length + latencyShift(track.channel, last.latency));
-			if (builder.empty())
+			if (track.overdub ? builder.overdubbed().empty() : builder.empty())
 				continue;
 			Json takes = Json::array();
 			for (const Take& take : m_midiTakes)
@@ -1173,6 +1238,12 @@ namespace gnubase::engine
 						{"length", take.length}});
 			if (takes.empty())
 				continue;
+			if (track.overdub)
+			{
+				tracks.push_back({{"track", track.track}, {"takes", std::move(takes)},
+					{"overdub", builder.overdubbed()}, {"latched", m_next.latchBuffers.count(track.channel) != 0}});
+				continue;
+			}
 			tracks.push_back({{"track", track.track}, {"takes", std::move(takes)}, {"notes", builder.notes()},
 				{"controllers", builder.controllers()}});
 			if (track.chordsOnly)

@@ -1385,6 +1385,8 @@ namespace gnubase::engine
 				points.push_back({{"type", g_pointExpressionNames.at(static_cast<size_t>(point.type))},
 					{"position", point.position}, {"value", point.value}});
 		}
+		if (note.releaseLength > 0)
+			json["releaseLength"] = note.releaseLength;
 		return json;
 	}
 
@@ -2885,7 +2887,8 @@ namespace gnubase::engine
 		Json colors = Json::array();
 		for (const auto& [type, color] : setup.colors)
 			colors.push_back({{"type", g_pointExpressionNames.at(static_cast<size_t>(type))}, {"color", color}});
-		return {{"bypass", setup.bypass}, {"inputs", std::move(inputs)}, {"hidden", std::move(hidden)},
+		return {{"bypass", setup.bypass}, {"recordMidi", setup.recordMidi}, {"overdub", setup.overdub},
+			{"latchBuffer", setup.latchBuffer}, {"inputs", std::move(inputs)}, {"hidden", std::move(hidden)},
 			{"colors", std::move(colors)}};
 	}
 
@@ -2895,6 +2898,9 @@ namespace gnubase::engine
 			throw std::invalid_argument("noteExpression must be an object");
 		NoteExpressionSetup setup = fallback;
 		read(json, "bypass", setup.bypass, "noteExpression");
+		read(json, "recordMidi", setup.recordMidi, "noteExpression");
+		read(json, "overdub", setup.overdub, "noteExpression");
+		read(json, "latchBuffer", setup.latchBuffer, "noteExpression");
 		// An expression by its name; unknown ones are refused, or left out when loading.
 		const auto expression = [loading](const Json& named, const char* where,
 									size_t count) -> std::optional<plugin::NoteExpression>
@@ -3347,6 +3353,7 @@ namespace gnubase::engine
 			note.mutedArticulations = mutedArticulationsFrom(Json::object(), note, noteName);
 			note.expressions = expressionsFromJson(n.value("expressions", Json::array()), noteName + " expressions",
 				std::numeric_limits<time::Ticks>::max(), true);
+			note.releaseLength = std::max<time::Ticks>(n.value("releaseLength", time::Ticks{0}), 0);
 			if (n.contains("lyric")) // projects from before #1860 have none
 				note.lyric = lyricFromJson(n.at("lyric"), noteName + " lyric");
 			return note;

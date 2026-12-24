@@ -240,6 +240,13 @@ namespace gnubase::engine
 		std::array<ExpressionInput, g_pointExpressionNames.size()> expressionInputs;
 		bool expressionBypass = false;
 		bool assignsExpression = false; // filled in by setSequence: an expression has a message
+		// Record MIDI as Note Exp. (#1515): messages no expression has as its input play as their own MIDI expression
+		// kind of the notes held. Overdub Note Exp.: assigned messages play as the expression of the parts' notes that
+		// sound too. Latch Buffer: the assigned expressions' latest values are kept, for the parts' notes that start
+		// while it overdubs.
+		bool expressesMidi = false;
+		bool overdubs = false;
+		bool latches = false;
 		// The track's articulation map (#175): its remote triggers select the sound slot of the notes played into the
 		// track; without slots for none.
 		ArticulationMap articulations;
@@ -444,6 +451,15 @@ namespace gnubase::engine
 		// MIDI input, so nothing records them. The audio engine fills them before the graph processes a block.
 		graph::EventBuffer& direct() noexcept { return m_direct; }
 
+		// Audio thread, after process: what overdubbing and the latch buffer take of the block's input (#1515), for the
+		// recorder: note expression events of an assigned message's values, whose key is g_anyKey, or poly pressure's
+		// key, and of g_latchReset where the latch buffer was reset.
+		const graph::EventBuffer& overdubbed() const noexcept { return m_overdubbed; }
+		static constexpr uint8_t g_anyKey = 255;
+		static constexpr uint32_t g_latchReset = 0xFFFFFFFF;
+		// Any thread: empties the latch buffer in the next block (Reset Latch Buffer, reference manual p. 1308).
+		void resetLatchBuffer() noexcept { m_resetLatch.store(true, std::memory_order_release); }
+
 	protected:
 		void prepare(double sampleRate, uint32_t maxFrames) override;
 
@@ -483,6 +499,8 @@ namespace gnubase::engine
 		// Plays the messages of the input that the track's note expression setup assigns as the expression of the
 		// notes the input holds on their channel, each expression's value over its range, in their place (#1513).
 		void assignExpression(const MidiSequence& sequence) noexcept;
+		// Plays an event of m_overdubbed as the expression of the parts' notes that sound.
+		void playOverdubbed(const graph::ProcessEvent& event, uint32_t offset, graph::EventBuffer& out) noexcept;
 		// Forgets the notes the inserts and the sends to the track's output hold.
 		void forgetEffects() noexcept;
 		void releaseThru() noexcept; // ends what MIDI thru holds (thru)
@@ -572,6 +590,8 @@ namespace gnubase::engine
 		// Extra voices for notes on ports: equal channel and pitch on different outputs must not end one another.
 		std::array<RoutedNote, g_notes> m_routed{};
 		std::array<bool, g_notes> m_routedLive{};
+		// Where the note that sounded last on each channel * 128 + pitch ended, for its release phase (#1515).
+		std::array<int64_t, g_notes> m_ended{};
 		size_t m_soundingCount = 0;
 		TransportJumps m_jumps;      // while stopped, its cursor is the position whose controller events were sent last
 		uint64_t m_pass = 0;         // the current cycle pass, for play probability and velocity variance (#128)
@@ -651,7 +671,12 @@ namespace gnubase::engine
 		graph::EventBuffer m_own;      // the track's own events, for the effects
 		graph::EventBuffer m_assigned; // assignExpression's, there once a sequence assigned a message
 		std::array<std::bitset<128>, 16> m_assignedHeld{}; // the notes the input holds, by channel, for it
-		graph::EventBuffer m_chainA;                       // what the effects play, in turns
+		graph::EventBuffer m_overdubbed;                   // see overdubbed; there once a sequence overdubs or latches
+		// The latch buffer: the latest value of each assigned expression but poly pressure's, which is one key's.
+		std::array<std::optional<double>, g_pointExpressionNames.size()> m_latched{};
+		std::atomic<bool> m_resetLatch{false};
+		bool m_playsLatched = false; // the parts' notes that start get them, in place of their own points
+		graph::EventBuffer m_chainA; // what the effects play, in turns
 		graph::EventBuffer m_chainB;
 		// The block's parameter events for the effects (midi::g_effectEvents), which its automation sends among its
 		// events in, and an effect's events in with its own of them.

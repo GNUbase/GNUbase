@@ -168,6 +168,8 @@ no editor is displayed in the lower zone.
                                    and .expression-name (an asterisk before the used ones),
                                    select[control=noteExpression-input], button[control=noteExpression-learn],
                                    valuefield[control=noteExpression-max] and [control=noteExpression-min],
+                                   button[control=noteExpression-recordMidi], [control=noteExpression-overdub] and
+                                   [control=noteExpression-latchBuffer], button.inspector-latch-reset,
                                    button.inspector-expression-functions, which opens #inspector-expression-menu
                                    (.expression-used, .expression-all-visible, .expression-only-edited)
     [section=quickControls]        tracks with a channel (#195, [quick-controls.md](quick-controls.md)): a row per

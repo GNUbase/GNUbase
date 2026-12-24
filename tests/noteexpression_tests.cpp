@@ -103,6 +103,15 @@ namespace
 		ObjectId channel = 0;
 	};
 
+	// A note expression setup as project.get lists it: the default one with these members.
+	Json expressionSetup(const Json& members)
+	{
+		Json setup = {{"bypass", false}, {"recordMidi", false}, {"overdub", false}, {"latchBuffer", false},
+			{"inputs", Json::array()}, {"hidden", Json::array()}, {"colors", Json::array()}};
+		setup.update(members);
+		return setup;
+	}
+
 	// A note's expression points as [type, position, value * 1000 rounded], sorted.
 	using Points = std::vector<std::tuple<std::string, int64_t, int64_t>>;
 
@@ -1345,11 +1354,17 @@ TEST_CASE("MIDI expression conversion keeps channels, poly pressure keys and unm
 	std::map<std::pair<int, int>, Points> points;
 	for (const Json& note : after.at("notes"))
 		points[{note.at("channel").get<int>(), note.at("pitch").get<int>()}] = pointsOf(note);
-	CHECK(points[{1, 60}] == Points{{type, g_beatTicks / 2, 0}});
+	// The last event comes after every note: into the release phase of those of its channel, or key, that ended last.
+	CHECK(points[{1, 60}] ==
+		(type == "polyPressure"
+				? Points{{type, g_beatTicks / 2, 0}, {type, 3 * g_beatTicks / 2, 0}, {type, 3 * g_beatTicks, 0}}
+				: Points{{type, g_beatTicks / 2, 0}}));
 	CHECK(points[{1, 64}] ==
-		(type == "polyPressure" ? Points{} : Points{{type, g_beatTicks / 2, 0}, {type, 3 * g_beatTicks / 2, 0}}));
+		(type == "polyPressure"
+				? Points{}
+				: Points{{type, g_beatTicks / 2, 0}, {type, 3 * g_beatTicks / 2, 0}, {type, 3 * g_beatTicks, 0}}));
 	CHECK(points[{2, 60}].empty());
-	CHECK(after.at("controllers").size() == (type == "polyPressure" ? 3 : 2));
+	CHECK(after.at("controllers").size() == 1);
 	const Json revision = run(client, "project.revision");
 	CHECK(run(client, "noteExpression.convert", {{"part", part}}).at("notes").empty());
 	CHECK(run(client, "project.revision") == revision);
@@ -1361,16 +1376,14 @@ TEST_CASE("noteExpression.set sets a track's bypass and input assignments, which
 {
 	Setup setup;
 	Client& client = setup.client;
-	CHECK(setupOf(client, setup.channel) ==
-		Json{{"bypass", false}, {"inputs", Json::array()}, {"hidden", Json::array()}, {"colors", Json::array()}});
+	CHECK(setupOf(client, setup.channel) == expressionSetup({{"bypass", false}}));
 
 	events(client);
 	const Json set = run(client, "noteExpression.set",
 		{{"track", setup.track}, {"bypass", true},
 			{"inputs", {input("tuning", "pitchBend", -12.0, 12.0), input("brightness", "cc74", 0.25, 0.75)}}});
-	const Json expected = {{"bypass", true},
-		{"inputs", {input("tuning", "pitchBend", -12.0, 12.0), input("brightness", "cc74", 0.25, 0.75)}},
-		{"hidden", Json::array()}, {"colors", Json::array()}};
+	const Json expected = expressionSetup({{"bypass", true},
+		{"inputs", {input("tuning", "pitchBend", -12.0, 12.0), input("brightness", "cc74", 0.25, 0.75)}}});
 	CHECK(set == Json{{"track", setup.track}, {"noteExpression", expected}});
 	// Clients that follow events, like the inspector, see the new setup.
 	const std::vector<Json> changes = events(client)["channel.changed"];
@@ -1386,9 +1399,8 @@ TEST_CASE("noteExpression.set sets a track's bypass and input assignments, which
 			{"inputs",
 				{{{"type", "brightness"}, {"max", 1.0}}, {{"type", "tuning"}, {"input", "none"}, {"min", -120.0}},
 					{{"type", "tuning"}, {"max", 120.0}}, {{"type", "pressure"}, {"input", "aftertouch"}}}}});
-	const Json changed = {{"bypass", true},
-		{"inputs", {input("brightness", "cc74", 0.25, 1.0), input("pressure", "aftertouch", 0.0, 1.0)}},
-		{"hidden", Json::array()}, {"colors", Json::array()}};
+	const Json changed = expressionSetup({{"bypass", true},
+		{"inputs", {input("brightness", "cc74", 0.25, 1.0), input("pressure", "aftertouch", 0.0, 1.0)}}});
 	CHECK(setupOf(client, setup.channel) == changed);
 
 	// Saved and loaded with the project.
@@ -1398,8 +1410,7 @@ TEST_CASE("noteExpression.set sets a track's bypass and input assignments, which
 	run(client, "history.undo");
 	CHECK(setupOf(client, setup.channel) == expected);
 	run(client, "history.undo");
-	CHECK(setupOf(client, setup.channel) ==
-		Json{{"bypass", false}, {"inputs", Json::array()}, {"hidden", Json::array()}, {"colors", Json::array()}});
+	CHECK(setupOf(client, setup.channel) == expressionSetup({{"bypass", false}}));
 }
 
 TEST_CASE(
@@ -1420,8 +1431,9 @@ TEST_CASE(
 						{{"type", "tuning"}, {"color", "#0000ff"}}}}};
 	const Project loaded = projectFromJson(json);
 	CHECK(toJson(loaded.channels.at(setup.channel)).at("noteExpression") ==
-		Json{{"bypass", true}, {"inputs", {input("volume", "cc7", 0.0, 4.0), input("pan", "none", 0.0, 0.5)}},
-			{"hidden", Json::array({"tuning"})}, {"colors", {{{"type", "tuning"}, {"color", "#0000ff"}}}}});
+		expressionSetup(
+			{{"bypass", true}, {"inputs", {input("volume", "cc7", 0.0, 4.0), input("pan", "none", 0.0, 0.5)}},
+				{"hidden", Json::array({"tuning"})}, {"colors", {{{"type", "tuning"}, {"color", "#0000ff"}}}}}));
 }
 
 TEST_CASE("noteExpression.set hides expressions from the editors, which the project keeps", "[integration]")
@@ -1537,9 +1549,8 @@ TEST_CASE("an input assignment saved as a file loads into another track, replaci
 	run(client, "noteExpression.loadInputs", {{"track", other}, {"path", file}});
 	// Only the inputs: the bypass, visibility and colors stay the track's own.
 	CHECK(setupOf(client, channel) ==
-		Json{{"bypass", false},
-			{"inputs", {input("tuning", "pitchBend", -12.0, 12.0), input("brightness", "cc74", 0.25, 0.75)}},
-			{"hidden", Json::array()}, {"colors", Json::array()}});
+		expressionSetup(
+			{{"inputs", {input("tuning", "pitchBend", -12.0, 12.0), input("brightness", "cc74", 0.25, 0.75)}}}));
 	CHECK(run(client, "history.get").at("steps").back().at("action") == "Load input assignment");
 	run(client, "history.undo");
 	CHECK(setupOf(client, channel).at("inputs") == Json::array({input("volume", "cc7", 0.0, 4.0)}));
@@ -1574,8 +1585,7 @@ TEST_CASE("noteExpression.set refuses what it can't do and changes nothing then"
 	CHECK_THAT(reject(client, "noteExpression.set",
 				   {{"track", setup.track}, {"inputs", {{{"type", "tuning"}, {"min", -121.0}}}}}),
 		ContainsSubstring("min must be -120 to 120"));
-	CHECK(setupOf(client, setup.channel) ==
-		Json{{"bypass", false}, {"inputs", Json::array()}, {"hidden", Json::array()}, {"colors", Json::array()}});
+	CHECK(setupOf(client, setup.channel) == expressionSetup({{"bypass", false}}));
 	CHECK(run(client, "project.revision") == revision);
 }
 
@@ -1726,8 +1736,8 @@ TEST_CASE("noteExpression.convert turns a part's assigned controllers into the e
 				{{{"position", 0}, {"length", g_beatTicks}, {"pitch", 60}, {"velocity", 0.5}, {"channel", 0}},
 					{{"position", 0}, {"length", 2 * g_beatTicks}, {"pitch", 64}, {"velocity", 0.5},
 						{"channel", 1}}}}});
-	// CC 1 on each note's channel; CC 7 isn't assigned, and the last CC 1 has no note sounding. Pitch bend at its
-	// center is a tuning of 0, aftertouch the pressure.
+	// CC 1 on each note's channel; CC 7 isn't assigned, the last CC 1 comes after its channel's note, which gets a
+	// release phase, and channel 2 has no note. Pitch bend at its center is a tuning of 0, aftertouch the pressure.
 	run(client, "controller.add",
 		{{"part", part},
 			{"controllers",
@@ -1735,6 +1745,7 @@ TEST_CASE("noteExpression.convert turns a part's assigned controllers into the e
 					{{"position", 3 * g_beatTicks / 2}, {"number", 1}, {"value", 0.5}, {"channel", 1}},
 					{{"position", g_beatTicks / 2}, {"number", 7}, {"value", 0.5}, {"channel", 0}},
 					{{"position", 3 * g_beatTicks}, {"number", 1}, {"value", 0.5}, {"channel", 0}},
+					{{"position", 3 * g_beatTicks}, {"number", 1}, {"value", 0.5}, {"channel", 2}},
 					{{"position", g_beatTicks / 4}, {"type", "pitchBend"}, {"value", 0.5}, {"channel", 0}},
 					{{"position", g_beatTicks}, {"type", "channelPressure"}, {"value", 0.25}, {"channel", 1}}}}});
 	const Json before = run(client, "project.get").at("midiParts").at(0);
@@ -1743,9 +1754,16 @@ TEST_CASE("noteExpression.convert turns a part's assigned controllers into the e
 	CHECK(converted.at("notes").size() == 2);
 	const Json after = run(client, "project.get").at("midiParts").at(0);
 	std::map<int, Points> points;
+	std::map<int, int64_t> releases;
 	for (const Json& note : after.at("notes"))
+	{
 		points[note.at("pitch").get<int>()] = pointsOf(note);
-	CHECK(points[60] == Points{{"brightness", g_beatTicks / 2, 500}, {"tuning", g_beatTicks / 4, 0}});
+		releases[note.at("pitch").get<int>()] = note.value("releaseLength", int64_t{0});
+	}
+	CHECK(points[60] ==
+		Points{{"brightness", g_beatTicks / 2, 500}, {"brightness", 3 * g_beatTicks, 250},
+			{"tuning", g_beatTicks / 4, 0}});
+	CHECK(releases == std::map<int, int64_t>{{60, (2 * g_beatTicks) + 1}, {64, 0}});
 	CHECK(points[64] == Points{{"brightness", 3 * g_beatTicks / 2, 250}, {"pressure", g_beatTicks, 250}});
 	std::vector<std::pair<int64_t, int>> left;
 	for (const Json& controller : after.at("controllers"))
@@ -1764,4 +1782,358 @@ TEST_CASE("noteExpression.convert turns a part's assigned controllers into the e
 					{{"type", "pressure"}, {"input", "none"}}}}});
 	CHECK(run(client, "noteExpression.convert", {{"part", part}}).at("notes").empty());
 	CHECK(run(client, "project.get").at("midiParts").at(0) == before);
+}
+
+TEST_CASE("a note's release phase plays its expression after its end until its key plays again", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	const ObjectId part = addPart(client, setup.track);
+	const auto brightness = [](int64_t samples, double value)
+	{ return Json{{"type", "brightness"}, {"position", ticksOf(samples)}, {"value", value}}; };
+	// Pitch 60 sounds up to 1000 and again from 3000; its release phase lasts until 5000. Pitch 64's ends at 2500.
+	const Json notes = run(client, "note.add",
+		{{"part", part},
+			{"notes",
+				{{{"position", 0}, {"length", ticksOf(1000)}, {"pitch", 60}, {"velocity", 0.5},
+					 {"releaseLength", ticksOf(4000)},
+					 {"expressions",
+						 {brightness(0, 1.0), brightness(2000, 0.5), brightness(3500, 0.25), brightness(4500, 0.75)}}},
+					{{"position", 0}, {"length", ticksOf(1000)}, {"pitch", 64}, {"velocity", 0.5}, {"channel", 1},
+						{"releaseLength", ticksOf(1500)},
+						{"expressions", {brightness(0, 1.0), brightness(1500, 0.5), brightness(2500, 0.25)}}},
+					{{"position", ticksOf(3000)}, {"length", ticksOf(1000)}, {"pitch", 60}, {"velocity", 0.5}}}}})
+						   .at("notes");
+	CHECK(notes.at(0).at("releaseLength") == ticksOf(4000));
+	CHECK_FALSE(notes.at(2).contains("releaseLength"));
+	const auto played = [&client]
+	{
+		run(client, "midi.capture", {{"start", true}});
+		run(client, "transport.locate", {{"position", 0}});
+		const int64_t start = run(client, "audio.get").at("position").get<int64_t>();
+		run(client, "transport.play");
+		run(client, "audio.render", {{"frames", 6400}});
+		run(client, "transport.stop");
+		run(client, "audio.render", {{"frames", 64}});
+		std::vector<std::vector<int64_t>> controls;
+		for (const std::vector<int64_t>& each : capturedFrom(client, start))
+			if ((each[1] & 0xF0) == 0xB0)
+				controls.push_back({each[0], each[1], each[3]});
+		return controls;
+	};
+	CHECK(played() ==
+		std::vector<std::vector<int64_t>>{{0, 0xB0, 127}, {0, 0xB1, 127}, {1500, 0xB1, 64}, {2000, 0xB0, 64},
+			{3000, 0xB0, 64}}); // MPE's initial value of the second note, and nothing of the first one's any more
+
+	// The bypass leaves it out, and it ends with the part.
+	run(client, "noteExpression.set", {{"track", setup.track}, {"bypass", true}});
+	CHECK(played().empty());
+	run(client, "history.undo");
+	run(client, "midiPart.set", {{"part", part}, {"length", ticksOf(1800)}});
+	CHECK(played() == std::vector<std::vector<int64_t>>{{0, 0xB0, 127}, {0, 0xB1, 127}, {1500, 0xB1, 64}});
+}
+
+TEST_CASE("a release phase goes with its note when it is cut, glued, stretched and saved", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	const ObjectId part = addPart(client, setup.track);
+	const auto notes = [&client] { return run(client, "project.get").at("midiParts").at(0).at("notes"); };
+	const ObjectId note = run(client, "note.add",
+		{{"part", part},
+			{"notes",
+				{{{"position", 0}, {"length", 2 * g_beatTicks}, {"pitch", 60}, {"velocity", 0.5},
+					{"releaseLength", g_beatTicks},
+					{"expressions",
+						{{{"type", "brightness"}, {"position", (5 * g_beatTicks) / 2}, {"value", 0.5}}}}}}}})
+							  .at("notes")
+							  .at(0)
+							  .at("id")
+							  .get<ObjectId>();
+	const Json before = notes();
+	CHECK(toJson(projectFromJson(run(client, "project.get")).midiParts.at(part)).at("notes") == before);
+
+	run(client, "note.split", {{"part", part}, {"notes", {note}}, {"position", g_beatTicks}});
+	Json split = notes();
+	REQUIRE(split.size() == 2);
+	std::sort(split.begin(), split.end(), [](const Json& a, const Json& b) { return a["position"] < b["position"]; });
+	CHECK_FALSE(split.at(0).contains("releaseLength"));
+	CHECK(split.at(0).value("expressions", Json::array()).empty());
+	CHECK(split.at(1).at("releaseLength") == g_beatTicks);
+	CHECK(pointsOf(split.at(1)) == Points{{"brightness", (3 * g_beatTicks) / 2, 500}});
+	run(client, "note.glue", {{"part", part}, {"note", split.at(0).at("id")}, {"next", split.at(1).at("id")}});
+	REQUIRE(notes().size() == 1);
+	CHECK(notes().at(0).at("releaseLength") == g_beatTicks);
+	CHECK(pointsOf(notes().at(0)) == Points{{"brightness", (5 * g_beatTicks) / 2, 500}});
+
+	run(client, "note.set", {{"part", part}, {"notes", {{{"id", note}, {"releaseLength", 0}}}}});
+	CHECK_FALSE(notes().at(0).contains("releaseLength"));
+	CHECK_THAT(reject(client, "note.set", {{"part", part}, {"notes", {{{"id", note}, {"releaseLength", -1}}}}}),
+		ContainsSubstring("releaseLength"));
+	CHECK_THAT(
+		reject(client, "note.add",
+			{{"part", part},
+				{"notes",
+					{{{"position", 0}, {"length", 1}, {"pitch", 60}, {"velocity", 0.5}, {"releaseLength", -1}}}}}),
+		ContainsSubstring("releaseLength"));
+}
+
+TEST_CASE("Record MIDI as Note Expression records unassigned messages as their own kinds while a note is held",
+	"[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "noteExpression.set",
+		{{"track", setup.track}, {"recordMidi", true},
+			{"inputs", {input("brightness", "cc1", 0.0, 1.0), input("cc11", "none", 0.0, 0.5)}}});
+	run(client, "transport.record");
+	run(client, "midi.inject",
+		{{"channel", setup.channel},
+			{"messages",
+				{message(500, {0xB0, 7, 127}), message(1000, {0x90, 60, 100}), message(2000, {0xB0, 7, 0}),
+					message(2000, {0xB0, 1, 127}), message(2000, {0xB0, 11, 127}), message(2000, {0xE0, 0, 64}),
+					message(2000, {0xB0, 64, 127}), message(2000, {0xA0, 62, 127}), message(3000, {0x80, 60, 0})}}});
+	run(client, "audio.render", {{"frames", 5000}});
+	run(client, "transport.stop");
+	run(client, "audio.render", {{"frames", 640}});
+	REQUIRE(waitFor(client, "recording.added").is_object());
+	const Json part = run(client, "project.get").at("midiParts").at(0);
+	REQUIRE(part.at("notes").size() == 1);
+	// CC 1 is assigned, CC 11 goes over its kind's range. What no note is held for, and the pedal, stay messages.
+	CHECK(pointsOf(part.at("notes").at(0)) ==
+		Points{{"brightness", ticksOf(1000), 1000}, {"cc11", ticksOf(1000), 500}, {"cc7", ticksOf(1000), 0},
+			{"pitchBend", ticksOf(1000), 500}});
+	std::vector<std::string> left;
+	for (const Json& controller : part.at("controllers"))
+		left.push_back(controller.at("type").get<std::string>() + std::to_string(controller.at("number").get<int>()));
+	std::sort(left.begin(), left.end());
+	CHECK(left == std::vector<std::string>{"controller64", "controller7", "polyPressure62"});
+
+	// Convert to Note Expression takes the same: CC 7 comes before every note, and the pedal is none.
+	run(client, "noteExpression.set", {{"track", setup.track}, {"recordMidi", false}});
+	CHECK(run(client, "noteExpression.convert", {{"part", part.at("id")}}).at("notes").empty());
+	run(client, "noteExpression.set", {{"track", setup.track}, {"recordMidi", true}});
+	run(client, "controller.add",
+		{{"part", part.at("id")},
+			{"controllers", {{{"position", ticksOf(1500)}, {"number", 7}, {"value", 1.0}, {"channel", 0}}}}});
+	const Json converted = run(client, "noteExpression.convert", {{"part", part.at("id")}}).at("notes");
+	REQUIRE(converted.size() == 1);
+	CHECK(run(client, "project.get").at("midiParts").at(0).at("controllers").size() == 3);
+}
+
+namespace
+{
+	// A track that overdubs brightness from CC 1, with a part whose notes sound at 1000-3000 (pitch 60, with points at
+	// its start and at 2000 and 2500 after it) and at 4000-6000 (pitch 64, on another channel).
+	struct OverdubSetup : Setup
+	{
+		explicit OverdubSetup(bool latch)
+		{
+			part = addPart(client, track);
+			const auto point = [](const char* type, int64_t samples)
+			{ return Json{{"type", type}, {"position", ticksOf(samples)}, {"value", 0.25}}; };
+			run(client, "note.add",
+				{{"part", part},
+					{"notes",
+						{{{"position", ticksOf(1000)}, {"length", ticksOf(2000)}, {"pitch", 60}, {"velocity", 0.5},
+							 {"expressions",
+								 {point("brightness", 0), point("pan", 700), point("brightness", 1000),
+									 point("brightness", 1500)}}},
+							{{"position", ticksOf(4000)}, {"length", ticksOf(2000)}, {"pitch", 64}, {"velocity", 0.5},
+								{"channel", 3}}}}});
+			run(client, "noteExpression.set",
+				{{"track", track}, {"overdub", true}, {"latchBuffer", latch},
+					{"inputs", {input("brightness", "cc1", 0.0, 1.0)}}});
+			run(client, "audio.render", {{"frames", 64}});
+		}
+
+		// Records the messages at these positions of the project from its start on.
+		void record(const Json& messages, int64_t frames = 8000)
+		{
+			run(client, "midi.capture", {{"start", true}});
+			start = run(client, "audio.get").at("position").get<int64_t>();
+			run(client, "transport.record");
+			Json moved = messages;
+			for (Json& each : moved)
+				each["position"] = each.at("position").get<int64_t>() + start;
+			run(client, "midi.inject", {{"channel", channel}, {"messages", moved}});
+			run(client, "audio.render", {{"frames", frames}});
+			run(client, "transport.stop");
+			run(client, "audio.render", {{"frames", 640}});
+		}
+
+		// The only part's notes' points by pitch.
+		std::map<int, Points> points()
+		{
+			const Json parts = run(client, "project.get").at("midiParts");
+			REQUIRE(parts.size() == 1);
+			CHECK(parts.at(0).at("controllers").empty());
+			CHECK(parts.at(0).at("notes").size() == 2);
+			std::map<int, Points> found;
+			for (const Json& note : parts.at(0).at("notes"))
+				found[note.at("pitch").get<int>()] = pointsOf(note);
+			return found;
+		}
+
+		// The CC 74 values that played since the recording started, as [position, channel, value].
+		std::vector<std::vector<int64_t>> controls()
+		{
+			std::vector<std::vector<int64_t>> played;
+			for (const std::vector<int64_t>& each : capturedFrom(client, start))
+				if ((each[1] & 0xF0) == 0xB0 && each[2] == 74)
+					played.push_back({each[0], each[1] & 0x0F, each[3]});
+			return played;
+		}
+
+		ObjectId part = 0;
+		int64_t start = 0;
+	};
+}
+
+TEST_CASE(
+	"Overdub Note Expression records assigned messages into the notes that play, and nothing else", "[integration]")
+{
+	OverdubSetup f(false);
+	const std::map<int, Points> before = f.points();
+	// A key played along and CC 7 record nothing. CC 1 before the notes and between them finds none.
+	f.record({message(500, {0xB0, 1, 127}), message(1200, {0x90, 50, 100}), message(1200, {0xB0, 7, 100}),
+		message(1400, {0xB0, 1, 127}), message(2200, {0xB0, 1, 0}), message(3500, {0xB0, 1, 127}),
+		message(5000, {0xB0, 1, 127}), message(5500, {0x80, 50, 0})});
+	REQUIRE(waitFor(f.client, "recording.added").is_object());
+	const std::map<int, Points> after = f.points();
+	// From the first new point to the last one they replace the old ones; the other expression stays.
+	CHECK(after.at(60) ==
+		Points{{"brightness", 0, 250}, {"brightness", ticksOf(400), 1000}, {"brightness", ticksOf(1200), 0},
+			{"brightness", ticksOf(1500), 250}, {"pan", ticksOf(700), 250}});
+	CHECK(after.at(64) == Points{{"brightness", ticksOf(1000), 1000}});
+	// They played on the notes as they came, the notes' own points beside them.
+	CHECK(f.controls() ==
+		std::vector<std::vector<int64_t>>{{1000, 0, 32}, {1400, 0, 127}, {1400, 0, 127}, {2000, 0, 32}, {2200, 0, 0},
+			{2200, 0, 0}, {2500, 0, 32}, {3500, 0, 127}, {5000, 0, 127}, {5000, 3, 127}});
+	run(f.client, "history.undo");
+	CHECK(f.points() == before);
+
+	// Off, the track records what it did: a new part with the note played.
+	run(f.client, "noteExpression.set", {{"track", f.track}, {"overdub", false}});
+	f.record({message(100, {0x90, 50, 100}), message(200, {0x80, 50, 0})}, 1000);
+	REQUIRE(waitFor(f.client, "recording.added").is_object());
+	CHECK(run(f.client, "project.get").at("midiParts").size() == 2);
+}
+
+TEST_CASE("the latch buffer gives the notes that overdubbing passes the controls' latest values", "[integration]")
+{
+	OverdubSetup f(true);
+	// Set before recording starts, while the transport stands.
+	run(f.client, "midi.inject", {{"channel", f.channel}, {"messages", {message(0, {0xB0, 1, 127})}}});
+	run(f.client, "audio.render", {{"frames", 128}});
+
+	SECTION("they replace the notes' points of the expression")
+	{
+		f.record(Json::array({message(4500, {0xB0, 1, 0})}));
+		REQUIRE(waitFor(f.client, "recording.added").is_object());
+		const std::map<int, Points> after = f.points();
+		CHECK(after.at(60) == Points{{"brightness", 0, 1000}, {"pan", ticksOf(700), 250}});
+		CHECK(after.at(64) == Points{{"brightness", 0, 1000}, {"brightness", ticksOf(500), 0}});
+		// The first note plays the latched value alone, though it had points of its own.
+		CHECK(f.controls() == std::vector<std::vector<int64_t>>{{1000, 0, 127}, {4000, 3, 127}, {4500, 3, 0}});
+	}
+	SECTION("Reset Latch Buffer empties it")
+	{
+		run(f.client, "noteExpression.resetLatchBuffer", {{"track", f.track}});
+		run(f.client, "audio.render", {{"frames", 64}});
+		const std::map<int, Points> before = f.points();
+		const Json revision = run(f.client, "project.revision");
+		f.record(Json::array());
+		CHECK(f.points() == before);
+		CHECK(run(f.client, "project.revision") == revision);
+		CHECK(f.controls().size() == 3);
+		CHECK_THAT(reject(f.client, "noteExpression.resetLatchBuffer", {{"track", 999}}), ContainsSubstring("999"));
+	}
+	SECTION("switched off, it is empty when it is switched on again")
+	{
+		run(f.client, "noteExpression.set", {{"track", f.track}, {"latchBuffer", false}});
+		run(f.client, "audio.render", {{"frames", 64}});
+		run(f.client, "noteExpression.set", {{"track", f.track}, {"latchBuffer", true}});
+		const std::map<int, Points> before = f.points();
+		f.record(Json::array());
+		CHECK(f.points() == before);
+	}
+	SECTION("the end of a recorded cycle resets it")
+	{
+		run(f.client, "transport.set", {{"left", 0}, {"right", 3200}, {"cycle", true}});
+		// The second lap changes nothing: it has no values.
+		f.record(Json::array(), 6400);
+		REQUIRE(waitFor(f.client, "recording.added").is_object());
+		CHECK(f.points().at(60) == Points{{"brightness", 0, 1000}, {"pan", ticksOf(700), 250}});
+		CHECK(f.controls() ==
+			std::vector<std::vector<int64_t>>{{1000, 0, 127}, {4200, 0, 32}, {5200, 0, 32}, {5700, 0, 32}});
+	}
+}
+
+TEST_CASE("recording.add puts overdubbed expression into the notes of the parts that play", "[integration]")
+{
+	OverdubSetup f(true);
+	const std::map<int, Points> before = f.points();
+	const auto add = [&f](const Json& points, bool latched, int64_t length = 8000)
+	{
+		return run(f.client, "recording.add",
+			{{"tracks",
+				{{{"track", f.track}, {"takes", {{{"position", 0}, {"length", length}}}}, {"overdub", points},
+					{"latched", latched}}}}});
+	};
+	const auto point = [](const char* type, int64_t position, double value)
+	{ return Json{{"type", type}, {"position", position}, {"value", value}}; };
+
+	// Poly pressure reaches its key's notes, and a note's release phase takes expression too (p. 1314).
+	const Json notes = run(f.client, "project.get").at("midiParts").at(0).at("notes");
+	run(f.client, "note.set",
+		{{"part", f.part}, {"notes", {{{"id", notes.at(0).at("id")}, {"releaseLength", ticksOf(500)}}}}});
+	Json pressed = point("polyPressure", 5000, 1.0);
+	pressed["pitch"] = 60;
+	add({pressed, point("pressure", 3200, 0.5), point("pressure", 3600, 0.5)}, false);
+	CHECK(f.points().at(64) == before.at(64));
+	Points released = before.at(60);
+	released.emplace_back("pressure", ticksOf(2200), 500);
+	CHECK(f.points().at(60) == released);
+	run(f.client, "history.undo");
+
+	// A latched value ends at a reset of the buffer, after which the note's own points play on.
+	add({point("brightness", 500, 1.0), Json{{"position", 2200}}}, true);
+	CHECK(f.points().at(60) ==
+		Points{{"brightness", 0, 1000}, {"brightness", ticksOf(1500), 250}, {"pan", ticksOf(700), 250}});
+	CHECK(f.points().at(64) == before.at(64));
+	run(f.client, "history.undo");
+	// ... and at the take's end.
+	add(Json::array({point("brightness", 500, 1.0)}), true, 2200);
+	CHECK(f.points().at(60) ==
+		Points{{"brightness", 0, 1000}, {"brightness", ticksOf(1500), 250}, {"pan", ticksOf(700), 250}});
+	run(f.client, "history.undo");
+
+	// Muted and locked parts keep their notes, and a recording that finds none leaves the project as it was.
+	for (const char* flag : {"mute", "lock"})
+	{
+		run(f.client, "event.set", {{"events", {f.part}}, {flag, true}});
+		const Json revision = run(f.client, "project.revision");
+		add(Json::array({point("brightness", 500, 1.0)}), true);
+		CHECK(run(f.client, "project.revision") == revision);
+		run(f.client, "history.undo");
+	}
+	CHECK(f.points() == before);
+}
+
+TEST_CASE("a track keeps its settings for recording note expression, which undo takes back", "[integration]")
+{
+	Setup setup;
+	Client& client = setup.client;
+	run(client, "noteExpression.set",
+		{{"track", setup.track}, {"recordMidi", true}, {"overdub", true}, {"latchBuffer", true}});
+	const Json expected = expressionSetup({{"recordMidi", true}, {"overdub", true}, {"latchBuffer", true}});
+	CHECK(setupOf(client, setup.channel) == expected);
+	run(client, "noteExpression.set", {{"track", setup.track}, {"overdub", false}});
+	CHECK(setupOf(client, setup.channel).at("latchBuffer") == true);
+	run(client, "history.undo");
+	const Project loaded = projectFromJson(run(client, "project.get"));
+	CHECK(toJson(loaded.channels.at(setup.channel)).at("noteExpression") == expected);
+	run(client, "history.undo");
+	CHECK(setupOf(client, setup.channel) == expressionSetup(Json::object()));
 }

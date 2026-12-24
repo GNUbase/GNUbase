@@ -1677,6 +1677,12 @@ namespace gnubase::engine
 		return promise.get_future();
 	}
 
+	void AudioEngine::resetLatchBuffer(ObjectId channel)
+	{
+		if (const auto found = m_sequencers.find(channel); found != m_sequencers.end())
+			found->second->resetLatchBuffer();
+	}
+
 	uint64_t AudioEngine::slotGeneration(ObjectId slot) const
 	{
 		return m_slots ? m_slots->slotGeneration(slot) : 0;
@@ -1917,6 +1923,9 @@ namespace gnubase::engine
 			sequence->inputChannel = channel.inputChannel;
 			sequence->expressionBypass = channel.expressionBypass;
 			sequence->expressionInputs = channel.expressionInputs;
+			sequence->expressesMidi = channel.expressesMidi;
+			sequence->overdubs = channel.overdubsExpression;
+			sequence->latches = channel.latchesExpression;
 			sequence->inserts = channel.midiInserts;
 			sequence->sends = channel.midiSends;
 			sequence->preNotes = channel.preNotes;

@@ -176,6 +176,8 @@ namespace gnubase::engine
 		plugin::NoteExpression type = plugin::NoteExpression::Volume;
 		double value = 0.0;
 		uint32_t output = 0; // the note's output, as RenderNote::output
+		// A point of the note's release phase (#1515): the note's RenderNote::end, after which it plays; else -1.
+		time::Samples releaseOf = -1;
 	};
 
 	// RenderController::part of a sound slot's output events (#175): they are the track's, whichever part's note sent
@@ -367,6 +369,10 @@ namespace gnubase::engine
 		int8_t inputChannel = -1;  // MIDI channels: the one the events played into it go out on, -1 (Any) for theirs
 		midi::Modifiers modifiers; // MIDI and instrument channels: notes has them applied, live notes get them
 		bool expressionBypass = false; // MIDI and instrument channels: the notes play without their expression (#1513)
+		// MIDI and instrument channels: NoteExpressionSetup's recordMidi, overdub and latchBuffer (#1515).
+		bool expressesMidi = false;
+		bool overdubsExpression = false;
+		bool latchesExpression = false;
 		// MIDI and instrument channels: the input assignment of each expression, by plugin::NoteExpression (#1513).
 		std::array<ExpressionInput, g_pointExpressionNames.size()> expressionInputs;
 		midi::EffectRack midiInserts; // MIDI and instrument channels: the effects their sequencer runs

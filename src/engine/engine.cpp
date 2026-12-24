@@ -306,10 +306,12 @@ namespace gnubase::engine
 				if (!track.enabled || channel == project.channels.end())
 					continue;
 				const bool notes = track.type == TrackType::Midi || track.type == TrackType::Instrument;
+				if (notes && channel->second.noteExpression.latchBuffer)
+					setup.latchBuffers.insert(track.channel);
 				if (!channel->second.recordEnable)
 				{
 					if (notes && chords && channel->second.monitor)
-						setup.midiTracks.push_back({id, track.channel, true, {}});
+						setup.midiTracks.push_back({id, track.channel, true, {}, false});
 					continue;
 				}
 				if (track.type == TrackType::Audio && channel->second.input != 0)
@@ -318,7 +320,7 @@ namespace gnubase::engine
 				}
 				else if (notes)
 				{
-					MidiRecordTrack midi{id, track.channel, false, {}};
+					MidiRecordTrack midi{id, track.channel, false, {}, channel->second.noteExpression.overdub};
 					// While the track writes automation too, controllers whose record destination on conflict is an
 					// automation track go there instead of the part (reference manual p. 1184).
 					if (track.writeAutomation && project.automationSettings.suspendWrite.count("others") == 0)
@@ -332,6 +334,26 @@ namespace gnubase::engine
 			return setup;
 		};
 		m_audio->setRecordSetup(recordSetup);
+		registerCommand(
+			{"noteExpression.resetLatchBuffer", 1,
+				"Reset Latch Buffer (reference manual p. 1308): empties the latch buffer of a MIDI or instrument "
+				"track (noteExpression.set latchBuffer), so that the notes that start from now on get no value from "
+				"it until the track receives an assigned message again. Changes nothing in the project. Refuses a "
+				"track that is no MIDI or instrument track.",
+				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["track"],
+					"properties": {"track": {"type": "integer"}}})"),
+				Json::object(), false},
+			[this](CommandContext& context)
+			{
+				const Project& project = m_project->project();
+				const auto id = context.parameters().at("track").get<ObjectId>();
+				const auto track = project.trackById.find(id);
+				if (track == project.trackById.end() ||
+					(track->second.type != TrackType::Midi && track->second.type != TrackType::Instrument))
+					throw CommandError("no MIDI or instrument track " + std::to_string(id));
+				m_audio->resetLatchBuffer(track->second.channel);
+				return Json::object();
+			});
 		registerCommand(
 			{"recording.remainingTime", 1,
 				"The remaining record time (reference manual p. 356): how many seconds the record-enabled "

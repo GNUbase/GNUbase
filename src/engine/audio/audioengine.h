@@ -250,6 +250,8 @@ namespace gnubase::engine
 		plugins::SlotInstances::PendingEditor resizeSlotEditor(ObjectId slot, uint32_t width, uint32_t height);
 		// Command thread: starts taking a picture of the slot's plugin editor on the plugin job thread.
 		std::future<plugins::SlotInstances::EditorCapture> captureSlotEditor(ObjectId slot) const;
+		// Command thread: empties the latch buffer of a MIDI or instrument channel (MidiSequencer::resetLatchBuffer).
+		void resetLatchBuffer(ObjectId channel);
 		// Command thread: identifies the slot's current plugin instance.
 		uint64_t slotGeneration(ObjectId slot) const;
 		// Command thread: the editor changes since the last call, e.g. a plugin that closed, resized, hid or showed its

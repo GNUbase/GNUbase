@@ -4701,6 +4701,9 @@ namespace gnubase::engine
 					note.lyric = lyricFromJson(item.at("lyric"), name + ".lyric");
 				note.expressions = expressionsFromJson(
 					item.value("expressions", Json::array()), name + ".expressions", longestProjectTicks(project));
+				note.releaseLength = item.value("releaseLength", time::Ticks{0});
+				require(note.releaseLength >= 0, name + ".releaseLength must not be negative");
+				withinLongest(project, time::TimeBase::Musical, note.releaseLength, name + ".releaseLength");
 				notes.push_back(note);
 			}
 			Json added = Json::array();
@@ -8631,7 +8634,7 @@ namespace gnubase::engine
 				{"probability", numberSchema}, {"velocityVariance", numberSchema}, {"voice", integerSchema},
 				{"mute", booleanSchema}, {"articulations", arraySchema(stringSchema)},
 				{"mutedArticulations", arraySchema(stringSchema)}, {"lyric", lyricSchema()},
-				{"expressions", expressionsSchema()}},
+				{"expressions", expressionsSchema()}, {"releaseLength", integerSchema}},
 			{"position", "length", "pitch", "velocity"});
 		add(engine,
 			{"note.add", 1,
@@ -8651,7 +8654,9 @@ namespace gnubase::engine
 				"the longest project's end, also past the note's end), type "
 				"volume (a linear gain 0-4), pan (0-1, 0.5 the center), tuning (semitones, -120 to 120), vibrato, "
 				"expression, brightness or pressure (0-1). MIDI kinds cc0-cc127, pitchBend, aftertouch and "
-				"polyPressure take values 0-1, with pitchBend centered at 0.5, and play as MIDI on the note's channel.",
+				"polyPressure take values 0-1, with pitchBend centered at 0.5, and play as MIDI on the note's channel. "
+				"releaseLength (default 0) is its release phase in ticks (reference manual p. 1313): for so long "
+				"after its end, its points still play while it fades.",
 				objectSchema({{"part", idSchema}, {"notes", arraySchema(note)}}, {"part", "notes"}),
 				{{"type", "object"}, {"properties", {{"notes", {{"type", "array"}}}}}, {"required", {"notes"}}}, false},
 			addNotes);
