@@ -151,6 +151,7 @@ namespace
 		std::atomic<bool> unnamed{false};   // fake-1 has no name, as with a driver that reports none
 		std::atomic<bool> silent{false};    // fake-1 plays silence, as a driver whose clock another client holds
 		std::atomic<int> failOpens{0};      // the next opens that fail, as a transient driver error
+		std::atomic<int> opens{0};          // how often a device was opened, or tried to
 		std::atomic<bool> inputHeld{false}; // fake-1 opens without its inputs, as another application holds them
 		std::atomic<bool> second{false};    // fake-2 is connected, and the default device
 		std::atomic<bool> sharedId{false};  // both devices call themselves "default", as one that follows the default
@@ -252,6 +253,7 @@ namespace
 		{
 			const DeviceInfo info = fakeInfo(*m_driver);
 			const std::string id = config.device.empty() ? defaultDevice() : config.device;
+			++m_driver->opens;
 			if (id != info.id && (id != "fake-2" || !m_driver->second))
 				throw DeviceError("no device " + id);
 			if (m_driver->failOpens > 0)
@@ -1458,6 +1460,67 @@ TEST_CASE("a recording on the fallback device ends when its input changes or the
 	const Json transport = run(client, "transport.get");
 	CHECK(transport.at("recording") == driver->sharedMic.load());
 	CHECK(transport.at("playing") == true);
+	run(client, "audio.stop");
+}
+
+TEST_CASE(
+	"tries to open a lost device leave a recording on the fallback alone, and go on after it (#3019)", "[integration]")
+{
+	const auto driver = std::make_shared<FakeDriver>();
+	const bool opens = GENERATE(false, true); // it opens but doesn't start, or doesn't open
+	const std::string records = GENERATE(as<std::string>{}, "recording", "counting in", "waiting");
+	CAPTURE(opens, records);
+	Engine engine(fakeBackends(driver));
+	Client client(engine);
+	run(client, "settings.set", {{"key", "audio.fallbackDevice"}, {"value", "dummy"}});
+	run(client, "audio.setDevice", {{"backend", "fake"}, {"start", true}});
+	if (records == "counting in")
+		run(client, "metronome.set", {{"countIn", {{"enabled", true}, {"bars", 16}}}});
+	else if (records == "waiting") // for a punch in far away
+		run(client, "transport.set",
+			{{"lockPunchToLocators", false}, {"punchIn", true}, {"punchInPosition", 48000 * 3600}});
+	(opens ? driver->failStart : driver->busy) = true; // listed as available all along
+	run(client, "audio.reset");
+	REQUIRE(run(client, "audio.get").at("device").at("backend") == "dummy");
+	run(client, "transport.record");
+	const int tries = driver->opens;
+	const Json before = run(client, "transport.get");
+	REQUIRE(before.at("countingIn") == (records == "counting in"));
+	REQUIRE(before.at("recordWaiting") == (records == "waiting"));
+	REQUIRE((records == "waiting" || before.at("recording") == true));
+
+	// The device's position starts over at 0 whenever the fallback opens again. It gets past the 3 seconds that are
+	// the most between two tries, and a try asked for does nothing either.
+	const int64_t from = run(client, "audio.get").at("position").get<int64_t>();
+	const auto comes = [](const std::function<bool()>& condition)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+		while (!condition())
+		{
+			if (std::chrono::steady_clock::now() > deadline)
+				return false;
+			std::this_thread::sleep_for(std::chrono::milliseconds(20));
+		}
+		return true;
+	};
+	CHECK(comes(
+		[&]
+		{
+			run(client, "audio.reconnect");
+			return run(client, "audio.get").at("position").get<int64_t>() > from + (7 * 48000 / 2);
+		}));
+	CHECK(driver->opens == tries);
+	const Json during = run(client, "transport.get");
+	for (const char* key : {"recording", "countingIn", "recordWaiting", "playing"})
+		CHECK(during.at(key) == before.at(key));
+
+	// Once it ends, tries go on, and a device that works again returns.
+	run(client, "transport.stop");
+	CHECK(comes([&] { return driver->opens > tries; }));
+	CHECK(run(client, "audio.get").at("lost").is_object());
+	driver->busy = driver->failStart = false;
+	CHECK(comes([&] { return run(client, "audio.get").at("lost").is_null(); }));
+	CHECK(run(client, "audio.get").at("device").at("backend") == "fake");
 	run(client, "audio.stop");
 }
 
