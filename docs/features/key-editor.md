@@ -220,9 +220,10 @@ project window's menu bars while the note display has the focus. While a control
 lane's events ([controller-lanes.md](controller-lanes.md), #2866). Shift+M and Shift+U (`edit.mute` and `edit.unmute`,
 pp. 1139, 1243, #2342) mute and unmute the selected notes, the notes of several parts in one undo step, dimmed as with
 the mute tool, and so do the Edit > Mute and Edit > Unmute items of those menu bars, which run a menu bar item in the
-zone of the element that had the focus ([main-menu.md](main-menu.md)). So do Edit > Select, Duplicate, Repeat, Delete,
-the nudges, the zoom and tool keys and J: [key-commands.md](key-commands.md) lists what each does here (#2896, #2897,
-#2898). Duplicate (Mod+D) and Repeat (Mod+K) put copies of the selected notes, with the selected controller events,
+zone of the element that had the focus ([main-menu.md](main-menu.md)). Edit > Delete of those menu bars does what Delete
+does there, never touching the project window's selection, and is disabled with nothing selected in the editor (#3004).
+Edit > Select, Duplicate, Repeat, the nudges, the zoom and tool keys and J act on the editor too:
+[key-commands.md](key-commands.md) lists what each does here (#2896, #2897, #2898). Duplicate (Mod+D) and Repeat (Mod+K) put copies of the selected notes, with the selected controller events,
 behind them as one unit, each with every field of the original but its quantize origin, in one undo step "Duplicate",
 and select the copies (`ui::repeatsOf`, `ui::sendCopies` in `src/ui/midievents.h`). Holding Up or Down goes on
 transposing on the OS's key repeats, each from the pitches the engine has, however fast they come (#2109). With step

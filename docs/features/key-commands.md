@@ -116,7 +116,7 @@ UI commands are added after the key map, so their keys are bound where the app a
 | Shift+H, Shift+G | `zoom.inVertically`, `zoom.outVertically` | Zoom In/Out Vertically |
 | Shift+F | `zoom.full` | Zoom Full |
 | F | `view.autoScroll` | Auto-Scroll On/Off |
-| Delete, Backspace | `edit.delete` | Delete |
+| Delete, Backspace | `edit.delete` | Delete; from the Edit menu with an editor focused what is selected there (#3004) |
 | Shift+M, Shift+U | `edit.mute`, `edit.unmute` | Mute Events, Unmute Events |
 | Mod+Shift+L, Mod+Shift+U | `edit.lock`, `edit.unlock` | Lock, Unlock |
 | Alt+X | `edit.splitAtCursor` | Split At Cursor |
@@ -182,7 +182,7 @@ are bound in the zones `keyEditor` and `listEditor` too, since the editor window
 | Shift+Left, Shift+Right | `keyEditor.extendLeft`, `keyEditor.extendRight`: add it to the selection | The same |
 | `edit.duplicate`, `edit.repeat` | Copies of the selected notes behind them as one unit, once or as often as the Repeat Events dialog says, in one undo step (p. 1141, #2897); the copies are selected | The same with the selected events |
 | `edit.nudgeLeft`, `edit.nudgeRight` | Move the selected notes by a step of the nudge grid | The same, and the four nudges of a note's start and end |
-| `edit.delete` | Deletes the selected notes | Deletes the selected events |
+| `edit.delete` | Deletes the selected notes, or with a controller lane focused that lane's selected events (`MidiEditor::removeSelected`, #3004) | Deletes the selected events |
 | `zoom.in`, `zoom.out`, `zoom.full`, `zoom.undo`, `zoom.redo` | The editor's time axis, with its own zoom history (p. 1133, #2898); an in-place editor's is the project window's, which they zoom | The project window's |
 | 1 to 8, F9, F10 (`tool.*`) | The editor's tool (pp. 1192-1193, #2898); one it doesn't have, such as the play tool, changes nothing | The project window's |
 | `edit.snap` | The key or drum editor's own Snap (p. 1141, #2898); in an in-place editor the project window's, which it follows (p. 1261) | The project's Snap, which the list editor's button shows |
@@ -198,14 +198,14 @@ and Unmute do, and Edit > Paste inserts its lane clipboard at the project cursor
 controller lanes' show their items' keys in `.menu-keys` elements.
 
 The controller lanes' element in it is the focus zone `controllerLanes` ([controller-lanes.md](controller-lanes.md),
-#2866), where Cut, Copy and Paste have their keys too: while a lane of controller events has the keyboard focus, they and
-the Edit menu's items act on that lane. For every other command it counts as the key editor's zone.
+#2866), where Cut, Copy, Paste and Delete have their keys too: while a lane of controller events has the keyboard focus,
+they and the Edit menu's items act on that lane. For every other command it counts as the key editor's zone.
 
 | Keys | Command | Reference |
 |---|---|---|
 | Up, Down | `keyEditor.transposeUp`, `keyEditor.transposeDown` | Transpose by a semitone (p. 1214) |
 | Shift+Up, Shift+Down | `keyEditor.transposeOctaveUp`, `keyEditor.transposeOctaveDown` | Transpose by an octave |
-| Delete, Backspace | `keyEditor.delete` | Delete |
+| Delete, Backspace | `keyEditor.delete` | Delete the selected notes; with a controller lane focused the selected controller events, with the Articulations lane focused its selected directions and attributes (pp. 1214, 1289, [controller-lanes.md](controller-lanes.md), #3004) |
 | Mod+X, Mod+C, Mod+V | `keyEditor.cut`, `keyEditor.copy`, `keyEditor.paste` | Cut, Copy, Paste the selected notes: Cut and Copy put them on the lane clipboard, Paste inserts them at the project cursor; Cut and Paste are one undo step each (pp. 1133, 1156, 1189, [key-editor.md](key-editor.md), #2850). With a controller lane focused the selected controller events, pasted on that lane (pp. 1160, 1180, [controller-lanes.md](controller-lanes.md), #2866) |
 | Right, Left | `keyEditor.stepRight`, `keyEditor.stepLeft` | Step input: the step input cursor a step on or back, or the held chord a step longer or shorter; with step input off the next or previous note (pp. 1137, 1220) |
 | Shift+M, Shift+U | `edit.mute`, `edit.unmute` | Mute, Unmute: the selected notes, dimmed, the notes of several parts in one undo step (pp. 1139, 1243, [key-editor.md](key-editor.md)) |

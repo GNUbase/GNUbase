@@ -156,8 +156,8 @@ doesn't have (#1580).
   user's rule editor presets (midiRules.presets, the ones midiRules.savePreset saved in the settings folder); applying
   one shows only the events its filters find, which the editor asks again with midi.findByRules as the events change,
   and the Focus button then names the preset; a preset removed or renamed while it is applied clears the filter, as
-  No Focus does. Its Setup opens the rule editor (rule-editor.rml) for the editor's parts
-  and its selected notes, as MIDI > Rule Editor does, to create and save those presets (pp. 1250-1251).
+  No Focus does. Its Setup runs MIDI > Rule Editor (`midi.ruleEditor`) for the editor's
+  selected notes, or without any the parts it edits, to create and save those presets (pp. 1250-1251).
 - **Event display** (pp. 1252, 1254-1255). Object Selection: a click selects as in the list, a drag moves the selected
   events by as far as the event dragged went, snapped to the quantize grid; with Alt (Opt) held at the press it copies
   them there instead, each with all its values, in one undo step; a drag at a note's end (its last 6 dp) gives the
@@ -185,7 +185,8 @@ doesn't have (#1580).
   changes nothing; it selects nothing.
 - **Delete and Backspace** (pp. 1255, 1258) delete the selected events, those of several parts in one undo step, while
   anything in the list editor has the keyboard focus, also a button of its toolbar after a click: the list editor takes
-  them before the key commands. While a value is typed they edit its text.
+  them before the key commands. While a value is typed they edit its text. Edit > Delete of the menu bars deletes them
+  too (#3004).
 - **Key commands** (pp. 1137-1138, 1141, #2896, #2897). The list editor's element is the focus zone `listEditor`: Edit >
   Select's commands and Mod+A, Mod+Shift+A and Mod+Alt+I select the events of the editable parts that the list shows,
   Left and Right the previous or next one, scrolled to and with Acoustic Feedback on (the view's `acousticFeedback`)

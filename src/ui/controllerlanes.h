@@ -126,6 +126,12 @@ namespace gnubase::ui
 		// that Paste can put on it. Not the Articulations lane, on which nothing pastes.
 		bool controllerLaneFocused() const { return pasteLane() != nullptr; }
 		bool hasSelection() const { return !m_controllerSelection.empty(); }
+		// Whether a lane has the keyboard focus so, a lane of controller events or the Articulations lane.
+		bool laneFocused() const { return keyLane() != nullptr; }
+		// Delete with a lane focused: removes the selected controller events of every part, or on the Articulations
+		// lane its selected directions and attributes, not the notes (p. 1289), in one undo step.
+		void removeSelected();
+		bool canRemove() const;
 		// The selected controller events, to the lane clipboard.
 		void cutSelected();
 		void copySelected();
@@ -274,9 +280,8 @@ namespace gnubase::ui
 		// Whether a note's attribute shows selected on the lane: its note is selected, and the attribute is one pressed
 		// on the lane, or none of the note's was.
 		bool attributeSelected(uint64_t part, uint64_t note, const std::string& name) const;
-		// Delete or Backspace while the Articulations lane has the keyboard focus: removes its selected directions and
-		// attributes, not the notes (p. 1289).
-		void deleteArticulations();
+		// The commands that remove the Articulations lane's selected directions and attributes, none without any.
+		engine::Json articulationRemovals() const;
 		// The direction whose event pop-up menu opens (p. 1290), none for an element that isn't an editable direction.
 		void directionMenu(const Rml::Element* direction);
 		// The Articulations lane's controls: collapseGroups, expandGroups and soundSlots (pp. 1287-1288).
@@ -313,6 +318,7 @@ namespace gnubase::ui
 		void edit(const std::string& description, engine::Json commands);
 		engine::Json selectedCopies() const; // the selected controller events, as controller.copy takes them
 		void pasteOn(const Lane& lane, bool origin);
+		const Lane* keyLane() const;   // laneFocused's lane, or null
 		const Lane* pasteLane() const; // controllerLaneFocused's lane, or null
 		void setLanes(const std::vector<Lane>& lanes);
 		void setView(engine::Json parameters);

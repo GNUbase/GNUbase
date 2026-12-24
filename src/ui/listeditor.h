@@ -67,11 +67,16 @@ namespace gnubase::ui
 		// read: EngineBinding::handed() when project came, so that an older project doesn't take back the snap and
 		// nudge settings that a later snap.changed or nudge.changed brought; 0 for the project shown already.
 		void show(const engine::Json& project, const engine::Json& view, uint64_t read = 0);
+		// Deletes the selected events: Delete and Backspace anywhere in the editor (pp. 1255, 1258) and the Edit menu's
+		// Delete (#3004).
+		void eraseSelected();
+		// Whether an event that eraseSelected deletes is selected.
+		bool canErase() const;
 
 		// Its element, the focus zone listEditor, where these commands and their keys act on the list's events (#2896,
 		// #2897) instead of the project window's: Edit > Select's, on the editable parts' events that the list shows,
 		// Left and Right Arrow, Duplicate and Repeat, the nudges (startLeft, startRight, left, right, endLeft or
-		// endRight) and Delete, as KeyEditor's.
+		// endRight), as KeyEditor's.
 		const Rml::Element* zone() const { return m_root.get(); }
 		bool hasSelection() const { return !m_selection.empty(); }
 		void selectWhere(const EventFilter& filter);
@@ -79,8 +84,6 @@ namespace gnubase::ui
 		void stopSound();
 		void repeatSelected(int64_t count);
 		void nudge(const std::string& action);
-		// Deletes the selected events: Delete and Backspace (pp. 1255, 1258).
-		void eraseSelected();
 
 	private:
 		// An event of the list: a note or a controller event, with its values in MIDI 1.0's units as the list shows
@@ -210,9 +213,6 @@ namespace gnubase::ui
 		// Asks the engine which events the applied preset's filters find (midi.findByRules, preset): only those
 		// show while a preset is applied.
 		void findPresetEvents();
-		// The Focus menu's Setup: the rule editor for the editor's parts and its selected notes, as MIDI > Rule
-		// Editor opens it (docs/features/midi-rules.md).
-		void openRulesSetup();
 		// The MIDI SysEx Editor (sysex-editor.rml, p. 1258) of a SysEx event, from a click on its Attributes column.
 		void openSysexEditor(const Row& row);
 		// A modal dialog of resources/ui, with its attributes, over the list editor's document; null if it can't load.

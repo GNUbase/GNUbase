@@ -33,6 +33,7 @@
 	<menubar id="menu-bar" strip="menuBar" default="title-bar">
 		<button menu="file-menu" data-i18n="menu.file">File</button>
 		<button menu="edit-menu" data-i18n="menu.edit">Edit</button>
+		<button menu="midi-menu" data-i18n="menu.midi">MIDI</button>
 		<button menu="window-menu" data-i18n="menu.window">Window</button>
 	</menubar>
 	<div class="zones">
@@ -75,6 +76,58 @@
 		</menuitem>
 		<menuseparator/>
 		<menuitem command="edit.quantize" data-i18n="menu.edit.quantize">Quantize</menuitem>
+		<menuitem command="edit.resetQuantize" data-i18n="menu.edit.resetQuantize">Reset Quantize</menuitem>
+		<menuitem command="window.quantizePanel" data-i18n="menu.edit.quantizePanel">Quantize Panel</menuitem>
+	</menu>
+	<!-- The project window's MIDI menu's items for the notes and parts edited here (#2899) -->
+	<menu id="midi-menu">
+		<!-- The MIDI editors in the editor window (docs/features/midi-editors.md) -->
+		<menuitem command="editor.openKey" data-i18n="menu.midi.openKeyEditor">Open Key Editor</menuitem>
+		<menuitem command="editor.openDrum" data-i18n="menu.midi.openDrumEditor">Open Drum Editor</menuitem>
+		<menuitem command="editor.openList" data-i18n="menu.midi.openListEditor">Open List Editor</menuitem>
+		<menuseparator/>
+		<menuitem command="midi.transposeSetup" data-i18n="menu.midi.transposeSetup">Transpose Setup...</menuitem>
+		<menuseparator/>
+		<!-- docs/features/midi-rules.md -->
+		<menuitem command="midi.ruleEditor" data-i18n="menu.midi.ruleEditor">Rule Editor...</menuitem>
+		<!-- docs/features/articulation-maps.md -->
+		<menuitem command="midi.articulationMapSetup" data-i18n="menu.midi.articulationMapSetup">Articulation Map Setup...</menuitem>
+		<!-- docs/features/drum-editor.md -->
+		<menuitem command="drumMap.setup" data-i18n="menu.midi.drumMapSetup">Drum Map Setup...</menuitem>
+		<menuitem command="midi.convertONotes" data-i18n="menu.midi.oNoteConversion">O-Note Conversion</menuitem>
+		<!-- docs/features/note-expression-setup.md -->
+		<menuitem data-i18n-help="help.noteExpression" help-link="note-expression.md" id="midi-note-expression-submenu"><span data-i18n="menu.midi.noteExpression">Note Expression</span>
+			<menu>
+				<menuitem command="midi.convertToNoteExpression" data-i18n="menu.midi.convertToNoteExpression">Convert to Note Expression</menuitem>
+			</menu>
+		</menuitem>
+		<menuseparator/>
+		<menuitem data-i18n-help="help.midiFunctions" help-link="midi-functions.md" id="midi-functions-submenu"><span data-i18n="menu.midi.functions">Functions</span>
+			<menu>
+				<menuitem command="midi.functionsLegato" data-i18n="menu.midi.legato">Legato</menuitem>
+				<menuitem command="midi.functionsFixedLengths" data-i18n="menu.midi.fixedLengths">Fixed Lengths</menuitem>
+				<menuitem command="midi.functionsFixedVelocity" data-i18n="menu.midi.fixedVelocity">Fixed Velocity</menuitem>
+				<menuitem command="midi.functionsVelocity" data-i18n="menu.midi.velocity">Velocity...</menuitem>
+				<menuitem command="midi.functionsPedalsToNoteLength" data-i18n="menu.midi.pedalsToNoteLength">Pedals to Note Length</menuitem>
+				<menuseparator/>
+				<menuitem command="midi.functionsDeleteOverlapsMono" data-i18n="menu.midi.deleteOverlapsMono">Delete Overlaps (mono)</menuitem>
+				<menuitem command="midi.functionsDeleteOverlapsPoly" data-i18n="menu.midi.deleteOverlapsPoly">Delete Overlaps (poly)</menuitem>
+				<menuitem command="midi.functionsDeleteDoubles" data-i18n="menu.midi.deleteDoubles">Delete Doubles</menuitem>
+				<menuitem command="midi.functionsDeleteNotes" data-i18n="menu.midi.deleteNotes">Delete Notes...</menuitem>
+				<menuitem command="midi.functionsDeleteControllers" data-i18n="menu.midi.deleteControllers">Delete Controllers</menuitem>
+				<menuitem command="midi.functionsDeleteContinuousControllers" data-i18n="menu.midi.deleteContinuousControllers">Delete Continuous Controllers</menuitem>
+				<menuitem command="midi.functionsRestrictPolyphony" data-i18n="menu.midi.restrictPolyphony">Restrict Polyphony...</menuitem>
+				<menuitem command="midi.functionsThinOut" data-i18n="menu.midi.thinOutData">Thin Out Data</menuitem>
+				<menuitem command="midi.functionsExtractAutomation" data-i18n="menu.midi.extractMidiAutomation">Extract MIDI Automation</menuitem>
+				<menuseparator/>
+				<menuitem command="midi.functionsReverse" data-i18n="menu.midi.reverse">Reverse</menuitem>
+				<menuitem command="midi.functionsMirror" data-i18n="menu.midi.mirror">Mirror</menuitem>
+				<menuitem command="midi.functionsStrum" data-i18n="menu.midi.strum">Strum</menuitem>
+				<menuitem command="midi.functionsStretch" data-i18n="menu.midi.stretch">Stretch</menuitem>
+				<menuseparator/>
+				<menuitem command="midi.calculateTempo" data-i18n="menu.midi.calculateTempoFromMidiEvents">Calculate Tempo from MIDI Events...</menuitem>
+			</menu>
+		</menuitem>
 	</menu>
 	<menu id="window-menu">
 		<menuitem command="window.windows" data-i18n="windowMenu.windows">Windows...</menuitem>

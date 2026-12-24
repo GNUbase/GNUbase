@@ -74,8 +74,15 @@ namespace gnubase::app
 				m_quantizePanel = panel;
 				return panel;
 			}});
-		m_keys.add({"window.quantizePanel", "Opens the quantize panel.",
-			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("quantize"); }});
+		m_keys.add(
+			{"window.quantizePanel", "Opens the quantize panel.", [this](ui::Window& window, Rml::Element* /*zone*/)
+				{
+					m_docking.open("quantize");
+					// From another window, such as the editor window (#2899), the project window with the panel comes
+					// to the front, as open raises a window of the panel's own.
+					if (m_docking.windowOf("quantize") == nullptr && window.id() != m_main.id())
+						m_shell.raise(m_main.id());
+				}});
 
 		for (const QuantizeCommand& each : g_quantizeCommands)
 		{

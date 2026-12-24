@@ -1283,6 +1283,7 @@
 	"menu.midi.extractMidiAutomation": "Extract MIDI Automation",
 	"menu.midi.fixedLengths": "Fixed Lengths",
 	"menu.midi.fixedVelocity": "Fixed Velocity",
+	"menu.midi.freezeMidiModifiers": "Freeze MIDI Modifiers",
 	"menu.midi.functions": "Functions",
 	"menu.midi.legato": "Legato",
 	"menu.midi.mergeMidiInLoop": "Merge MIDI in Loop...",

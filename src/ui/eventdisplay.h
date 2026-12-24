@@ -501,6 +501,9 @@ namespace gnubase::ui
 		// edit.pasteAtOrigin and edit.pasteRelative need something copied, a rangeClipboard.changed since the project
 		// opened. The others always can.
 		bool canRun(const std::string& action) const;
+		// MIDI > Functions > Calculate Tempo from MIDI Events (reference manual pp. 1459-1460) of these MIDI parts:
+		// opens its dialog in the context, the window it was chosen in.
+		void calculateTempo(std::vector<uint64_t> parts, Rml::Context& context);
 
 		// Automation tracks (#121, automationtracks.cpp, docs/features/automation-tracks.md): lanes of their own below
 		// their track's lane, each showing one of the track's automation lanes (automationLane.*) as a curve with its
@@ -762,7 +765,7 @@ namespace gnubase::ui
 		void readMarkerMagnets(const engine::Json& project); // m_markers, from a project.get answer
 		void click(Rml::Element* target, bool control);      // control: with Ctrl (Cmd on macOS) held
 		void dialogEvent(Rml::Event& event);
-		void openDialog(const char* file);
+		void openDialog(const char* file, Rml::Context* context = nullptr); // null: the event display's
 		void showFormat();
 		void showRuler();
 		void followUserFrames(int framesPerSecond);  // transport.userFramesPerSecond
@@ -1511,6 +1514,7 @@ namespace gnubase::ui
 		int m_formatsSent = 0; // snap.set {format} from the ruler or the grid type menu that isn't answered yet
 		engine::midi::QuantizeSettings m_quantize;
 		Rml::ObserverPtr<Rml::Element> m_dialog; // the dialog document open now
+		std::vector<uint64_t> m_tempoParts;      // what the open Calculate Tempo dialog calculates from
 		bool m_dialogForObjects = false;         // whether it is for objects of the project, which project.reset closes
 		// What the Tempo Detection dialog analyzes, and how its buttons changed the result.
 		struct TempoDetection

@@ -1305,6 +1305,36 @@ TEST_CASE("quantizing in an in-place editor quantizes its notes, not the project
 	CHECK(position(69) == (3 * g_quarter) + 7);
 }
 
+TEST_CASE("Edit > Delete with an in-place editor focused deletes its selected notes, not the selected part", "[ui]")
+{
+	// #3004.
+	Fixture f;
+	f.app.keys().run("editor.openInPlace", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return f.elements(f.editor() + " .key-note").size() == 2; }));
+	f.settle(2);
+	f.display.select({f.part});
+	f.scroll(62);
+	f.click(f.note(f.notes[1]));
+	REQUIRE(f.app.waitUntil([&] { return f.has(f.note(f.notes[1]), "selected"); }));
+	CHECK(f.display.selection() == std::vector<uint64_t>{f.part});
+
+	const std::string item = "#edit-menu menuitem[command=\"edit.delete\"]";
+	const auto disabled = [&] { return f.elements(item).at(0).at("attributes").contains("disabled"); };
+	REQUIRE(f.app.waitUntil([&] { return !disabled(); }));
+	f.click("#menu-bar button[menu=edit-menu]");
+	f.click(item);
+	const auto left = [&] { return f.app.call("project.get").at("midiParts").at(0).at("notes"); };
+	REQUIRE(f.app.waitUntil([&] { return left().size() == 1; }));
+	CHECK(left().at(0).at("id") == f.notes[0]);
+	CHECK(f.app.call("project.get").at("midiParts").size() == 1);
+	CHECK(f.display.selection() == std::vector<uint64_t>{f.part});
+
+	// With nothing selected there, it has nothing to delete, whatever the project window has selected. The menu bar
+	// took the keyboard focus, which a click on the empty grid brings back.
+	f.click(f.at(g_bar + (2 * g_quarter) + (g_sixteenth / 2), 62));
+	CHECK(f.app.waitUntil(disabled));
+}
+
 TEST_CASE("Open In-Place Editor and Edit In-Place wait for a MIDI or instrument track to be selected", "[ui]")
 {
 	Fixture f;

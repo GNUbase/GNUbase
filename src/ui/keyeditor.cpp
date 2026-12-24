@@ -2882,9 +2882,17 @@ namespace gnubase::ui
 		return true;
 	}
 
-	void KeyEditor::removeSelected()
+	bool KeyEditor::canRemove(const Rml::Element* zone) const
 	{
-		removeNotes(selectedNotes());
+		return onLane(zone) ? m_lanes->canRemove() : hasSelection();
+	}
+
+	void KeyEditor::removeSelected(const Rml::Element* zone)
+	{
+		if (onLane(zone))
+			m_lanes->removeSelected();
+		else
+			removeNotes(selectedNotes());
 	}
 
 	void KeyEditor::removeNotes(const std::vector<const Note*>& notes)
@@ -2903,9 +2911,14 @@ namespace gnubase::ui
 		return zone != nullptr && (zone == m_root.get() || (m_lanes && zone == m_lanes->zone()));
 	}
 
+	bool KeyEditor::onLane(const Rml::Element* zone) const
+	{
+		return m_lanes && zone != nullptr && zone == m_lanes->zone() && m_lanes->laneFocused();
+	}
+
 	bool KeyEditor::onControllerLane(const Rml::Element* zone) const
 	{
-		return m_lanes && zone != nullptr && zone == m_lanes->zone() && m_lanes->controllerLaneFocused();
+		return onLane(zone) && m_lanes->controllerLaneFocused();
 	}
 
 	bool KeyEditor::canCopy(const Rml::Element* zone) const
