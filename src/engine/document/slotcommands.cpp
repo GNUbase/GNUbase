@@ -63,6 +63,17 @@ namespace gnubase::engine
 			plugins::SlotInstances::PendingLoad loaded;
 		};
 
+		// Stands for the settings clipboard among the slots that jobs take turns with; no object has this id.
+		constexpr ObjectId g_clipboardTurn = 0;
+
+		// What a job loads into a slot's plugin, chosen when its turn comes.
+		struct SettingsChoice
+		{
+			std::function<bool(plugins::PluginSlot&)> load;
+			std::string failure;  // the job's error if the plugin refuses it
+			std::string identity; // the preset it makes the slot's current one; empty for none
+		};
+
 		// Lets the next job that saves or loads the slots' settings begin, however this one ends.
 		struct TurnEnd
 		{
@@ -641,6 +652,20 @@ namespace gnubase::engine
 			return steps;
 		}
 
+		SettingsChoice pluginPresetChoice(const plugin::PresetInfo& preset)
+		{
+			return {[preset = preset](plugins::PluginSlot& processor) { return processor.loadPreset(preset); },
+				"the plugin cannot load the preset " + preset.name, presetIdentity("plugin", preset)};
+		}
+
+		SettingsChoice userPresetChoice(const std::filesystem::path& file, const std::string& name)
+		{
+			const plugin::PresetInfo preset{name, file.u8string(), {}, {}, plugin::PresetInfo::User};
+			return {[file = file, name = name](plugins::PluginSlot& processor)
+				{ return processor.loadState(readPresetFile(file, name), plugin::StateContext::Preset); },
+				"the plugin cannot load the preset " + name, presetIdentity("user", preset)};
+		}
+
 		struct StepState
 		{
 			std::string plugin;
@@ -1135,19 +1160,27 @@ namespace gnubase::engine
 		const auto pluginClipboard = std::make_shared<std::optional<PluginSettingsClipboard>>();
 		// The jobs that save or load a slot's settings run one after the other (#2973), so that each saves and loads
 		// what the one before it left: begin, which starts the saving and loading, runs at once if the slots have no
-		// such job, or else, on the command thread, when the jobs before it are done. begins has what waits, by a
-		// number of its own, turns each slot's last job.
+		// such job, or else, on the command thread, when the jobs before it are done. So what depends on them, such as
+		// the preset a step loads, is chosen in begin (#3044); what it refuses is the command's error or the job's.
+		// Copies and pastes also take turns with each other, whatever their slots, as they share the clipboard
+		// (g_clipboardTurn). begins has what waits, by a number of its own, turns each slot's last job.
 		const auto begins = std::make_shared<std::map<uint64_t, std::function<void()>>>();
 		const auto turns = std::make_shared<std::map<ObjectId, std::shared_future<void>>>();
 		const auto lastBegin = std::make_shared<uint64_t>(0);
 		const auto startSettingsJob = [this, &engine, begins, turns, lastBegin](const std::string& kind,
-										  const std::vector<PresetSlot>& slots, std::function<void()> begin,
-										  Jobs::Work work) -> Json
+										  const std::vector<PresetSlot>& slots, bool clipboard,
+										  std::function<void()> begin, Jobs::Work work) -> Json
 		{
 			require(m_slotPresets.saveState && m_slotPresets.load, "plugin presets are not available");
-			std::vector<std::shared_future<void>> before;
+			std::vector<ObjectId> shared;
+			shared.reserve(slots.size() + 1);
 			for (const PresetSlot& slot : slots)
-				if (const auto turn = turns->find(slot.id);
+				shared.push_back(slot.id);
+			if (clipboard)
+				shared.push_back(g_clipboardTurn);
+			std::vector<std::shared_future<void>> before;
+			for (const ObjectId id : shared)
+				if (const auto turn = turns->find(id);
 					turn != turns->end() && turn->second.wait_for(std::chrono::seconds(0)) != std::future_status::ready)
 					before.push_back(turn->second);
 			uint64_t number = 0;
@@ -1169,16 +1202,23 @@ namespace gnubase::engine
 			}
 			const auto over = std::make_shared<std::promise<void>>();
 			const std::shared_future<void> turn = over->get_future().share();
-			for (const PresetSlot& slot : slots)
-				(*turns)[slot.id] = turn;
+			for (const ObjectId id : shared)
+				(*turns)[id] = turn;
 			return engine.startJob(kind,
-				[over, number, before = std::move(before), work = std::move(work)](JobContext& job)
+				[over, number, before = std::move(before), work = std::move(work),
+					detail = slots.size() == 1 ? slots.front().plugin : std::string()](JobContext& job)
 				{
 					const TurnEnd end{*over};
 					for (const std::shared_future<void>& each : before)
 						each.wait();
+					job.progress(0.0, detail); // its turn has come
 					if (number != 0)
-						job.command("plugin.beginSettings", {{"start", number}});
+					{
+						const bool cancelled = job.cancelled(); // once it began, it goes on to its end
+						job.command("plugin.beginSettings", {{"start", number}, {"cancelled", cancelled}});
+						if (cancelled)
+							throw JobCancelled();
+					}
 					return work(job);
 				});
 		};
@@ -1186,10 +1226,13 @@ namespace gnubase::engine
 			{"plugin.beginSettings", 1,
 				"Internal first step of a job that saves or loads the settings of slots' plugins (plugin.compare, "
 				"plugin.applyCompare, plugin.loadPreset, plugin.stepPreset, plugin.savePreset, plugin.copySettings, "
-				"plugin.pasteSettings, channel.saveFxChainPreset) and had to wait for an earlier one of the same slot: "
-				"starts the saving and loading. Refuses a slot whose plugin changed since the command. Engine-posted "
-				"work only.",
-				objectSchema({{"start", {{"type", "integer"}}}}, {"start"}), objectSchema(Json::object()), false},
+				"plugin.pasteSettings, channel.saveFxChainPreset) and had to wait for an earlier one of the same slot "
+				"or, for a copy or paste, of the settings clipboard: chooses what to load and starts the saving and "
+				"loading, or only forgets it if the job was cancelled. Refuses a slot whose plugin changed since the "
+				"command, and what the job's own command refuses. Engine-posted work only.",
+				objectSchema(
+					{{"start", {{"type", "integer"}}}, {"cancelled", {{"type", "boolean"}}}}, {"start", "cancelled"}),
+				objectSchema(Json::object()), false},
 			[begins](CommandContext& context)
 			{
 				require(context.internal(), "only a job that saves or loads settings can begin it");
@@ -1197,28 +1240,37 @@ namespace gnubase::engine
 				require(found != begins->end(), "no such settings job");
 				const std::function<void()> begin = std::move(found->second);
 				begins->erase(found);
-				begin();
+				if (!context.parameters().at("cancelled").get<bool>())
+					begin();
 				return Json::object();
 			});
 		const auto startPresetLoad = [this, startSettingsJob](const PresetSlot& slot, const std::string& kind,
-										 std::function<bool(plugins::PluginSlot&)> action, std::string failure,
-										 std::string identity) -> Json
+										 bool clipboard, std::function<SettingsChoice()> choose) -> Json
 		{
-			const auto start = std::make_shared<SettingsStart>();
+			struct LoadStart
+			{
+				SettingsChoice choice;
+				plugins::SlotInstances::PendingLoad loaded;
+			};
+			const auto start = std::make_shared<LoadStart>();
 			return startSettingsJob(
-				kind, {slot}, [this, start, slotId = slot.id, action = std::move(action)]
-				{ start->loaded = m_slotPresets.load(slotId, action); },
-				[start, slotId = slot.id, plugin = slot.plugin, failure = std::move(failure),
-					identity = std::move(identity)](JobContext& job)
+				kind, {slot}, clipboard,
+				[this, start, slotId = slot.id, choose = std::move(choose)]
+				{
+					start->choice = choose();
+					start->loaded = m_slotPresets.load(slotId, start->choice.load);
+				},
+				[start, slotId = slot.id, plugin = slot.plugin](JobContext& job)
 				{
 					const LoadHoldRelease release{start->loaded.hold};
 					const plugins::SlotInstances::PresetResult loaded = start->loaded.result.get();
 					if (!loaded.ok)
-						throw std::runtime_error(failure);
+						throw std::runtime_error(start->choice.failure);
 					return job.command("plugin.finishPresetLoad",
 						{{"slot", slotId}, {"plugin", plugin}, {"generation", start->loaded.generation},
 							{"state", toBase64(loaded.state)}, {"before", toBase64(loaded.before)},
-							{"parameters", pluginParametersJson(loaded.parameters)}, {"preset", identity}});
+							{"parameters", pluginParametersJson(loaded.parameters)},
+							{"preset", start->choice.identity}});
 				});
 		};
 		addControl(engine,
@@ -1283,16 +1335,8 @@ namespace gnubase::engine
 				if (userSource)
 				{
 					const std::filesystem::path file = presetFile(engine, slot.plugin, name);
-					const std::string identity = presetIdentity(
-						"user", plugin::PresetInfo{name, file.u8string(), {}, {}, plugin::PresetInfo::User});
 					return startPresetLoad(
-						slot, "plugin.loadPreset",
-						[file, name](plugins::PluginSlot& processor)
-						{
-							const std::vector<uint8_t> bytes = readPresetFile(file, name);
-							return processor.loadState(bytes, plugin::StateContext::Preset);
-						},
-						"the plugin cannot load the preset " + name, identity);
+						slot, "plugin.loadPreset", false, [choice = userPresetChoice(file, name)] { return choice; });
 				}
 				plugin::PresetInfo chosen;
 				chosen.name = name;
@@ -1311,9 +1355,7 @@ namespace gnubase::engine
 						chosen.key = name;
 				}
 				return startPresetLoad(
-					slot, "plugin.loadPreset",
-					[chosen](plugins::PluginSlot& processor) { return processor.loadPreset(chosen); },
-					"the plugin cannot load the preset " + chosen.name, presetIdentity("plugin", chosen));
+					slot, "plugin.loadPreset", false, [choice = pluginPresetChoice(chosen)] { return choice; });
 			});
 		addControl(engine,
 			{"plugin.stepPreset", 1,
@@ -1325,7 +1367,10 @@ namespace gnubase::engine
 				"plugin.loadPreset: the job loads the preset into the live plugin and updates the slot's state and "
 				"parameters in one undo step named Load plugin preset, announcing plugin.changed or channel.changed; "
 				"job.finished or job.get reports the slot, or the channel for a hosted instrument, or why it failed. "
-				"Refuses a missing or empty slot and a plugin without presets.",
+				"The preset is chosen when the slot's earlier jobs that save or load settings are done, so several "
+				"steps called without waiting move on by one preset each; one that fails or is cancelled before its "
+				"turn leaves the current preset. Refuses a missing or empty slot and a plugin without presets; if it "
+				"has to wait for an earlier job, the job fails for a plugin without presets.",
 				objectSchema({{"slot", idSchema},
 								 {"direction",
 									 {{"type", "integer"}, {"enum", Json::array({1, -1})},
@@ -1340,40 +1385,33 @@ namespace gnubase::engine
 				require(!slot.plugin.empty(), "slot " + std::to_string(slotId) + " is empty");
 				const int64_t direction = parameters.at("direction").get<int64_t>();
 				require(direction == 1 || direction == -1, "direction must be 1 (next) or -1 (previous)");
-				bool pending = false;
-				const std::vector<PresetStep> steps = presetSteps(engine, slot, m_slotPresets, pending);
-				require(!steps.empty(),
-					pending ? "the plugin's presets are still being discovered"
-							: slot.plugin + " has no presets to step through");
-				size_t current = steps.size();
-				const auto state = stepStates->find(slotId);
-				if (state != stepStates->end() && state->second.project == openedRevision() &&
-					state->second.plugin == slot.plugin)
-					for (size_t i = 0; i < steps.size(); ++i)
-						if (steps[i].identity == state->second.identity)
-						{
-							current = i;
-							break;
-						}
-				size_t next = 0;
-				if (current == steps.size())
-					next = direction > 0 ? 0 : steps.size() - 1;
-				else
-					next = (current + steps.size() + (direction > 0 ? 1 : steps.size() - 1)) % steps.size();
-				const PresetStep& chosen = steps[next];
-				if (chosen.user)
-					return startPresetLoad(
-						slot, "plugin.stepPreset",
-						[file = chosen.file, name = chosen.info.name](plugins::PluginSlot& processor)
-						{
-							const std::vector<uint8_t> bytes = readPresetFile(file, name);
-							return processor.loadState(bytes, plugin::StateContext::Preset);
-						},
-						"the plugin cannot load the preset " + chosen.info.name, chosen.identity);
-				return startPresetLoad(
-					slot, "plugin.stepPreset",
-					[preset = chosen.info](plugins::PluginSlot& processor) { return processor.loadPreset(preset); },
-					"the plugin cannot load the preset " + chosen.info.name, chosen.identity);
+				return startPresetLoad(slot, "plugin.stepPreset", false,
+					[this, &engine, stepStates, slot = slot, direction]
+					{
+						bool pending = false;
+						const std::vector<PresetStep> steps = presetSteps(engine, slot, m_slotPresets, pending);
+						require(!steps.empty(),
+							pending ? "the plugin's presets are still being discovered"
+									: slot.plugin + " has no presets to step through");
+						size_t current = steps.size();
+						const auto state = stepStates->find(slot.id);
+						if (state != stepStates->end() && state->second.project == openedRevision() &&
+							state->second.plugin == slot.plugin)
+							for (size_t i = 0; i < steps.size(); ++i)
+								if (steps[i].identity == state->second.identity)
+								{
+									current = i;
+									break;
+								}
+						size_t next = 0;
+						if (current == steps.size())
+							next = direction > 0 ? 0 : steps.size() - 1;
+						else
+							next = (current + steps.size() + (direction > 0 ? 1 : steps.size() - 1)) % steps.size();
+						const PresetStep& chosen = steps[next];
+						return chosen.user ? userPresetChoice(chosen.file, chosen.info.name)
+										   : pluginPresetChoice(chosen.info);
+					});
 			});
 		addControl(engine,
 			{"plugin.savePreset", 1,
@@ -1399,7 +1437,7 @@ namespace gnubase::engine
 				const ObjectId slotId = slot.id;
 				const auto start = std::make_shared<SettingsStart>();
 				return startSettingsJob(
-					"plugin.savePreset", {slot}, [this, start, slotId]
+					"plugin.savePreset", {slot}, false, [this, start, slotId]
 					{ start->saved = m_slotPresets.saveState(slotId, plugin::StateContext::Preset); },
 					[slotId, name, file, attributes, start](JobContext& job)
 					{
@@ -1512,7 +1550,9 @@ namespace gnubase::engine
 				"project or undo. The slot is an insert slot, or a hosted instrument's slot, which has its channel's "
 				"id (#73). Runs as a background job: when the job finishes, the clipboard holds the plugin id and "
 				"state, and the job's result has plugin (the plugin id). The job fails if the slot has no plugin "
-				"instance or the plugin cannot save its state. Refuses a missing or empty slot.",
+				"instance or the plugin cannot save its state; the clipboard then keeps what it had, as when the job "
+				"is cancelled. Copies and pastes run one after the other in the order of their commands, whatever "
+				"their slots. Refuses a missing or empty slot.",
 				objectSchema({{"slot", idSchema}}, {"slot"}), jobResult, false},
 			[this, startSettingsJob](CommandContext& context)
 			{
@@ -1523,13 +1563,14 @@ namespace gnubase::engine
 				const std::string plugin = slot.plugin;
 				const auto start = std::make_shared<SettingsStart>();
 				return startSettingsJob(
-					"plugin.copySettings", {slot}, [this, start, slotId]
+					"plugin.copySettings", {slot}, true, [this, start, slotId]
 					{ start->saved = m_slotPresets.saveState(slotId, plugin::StateContext::Duplicate); },
 					[slotId, plugin, start](JobContext& job)
 					{
 						const plugins::SlotInstances::StateResult saved = start->saved.result.get();
 						if (!saved.ok)
 							throw std::runtime_error("the plugin cannot save its settings");
+						job.checkCancelled();
 						return job.command("plugin.finishCopySettings",
 							{{"slot", slotId}, {"plugin", plugin}, {"generation", start->saved.generation},
 								{"state", toBase64(saved.data)}});
@@ -1568,23 +1609,28 @@ namespace gnubase::engine
 				"into the live plugin with the duplicate state context, then updates the slot's state and parameters "
 				"through plugin.finishPresetLoad's path in one undo step named Load plugin preset, announcing "
 				"plugin.changed or channel.changed; job.finished or job.get reports the slot, or the channel for a "
-				"hosted instrument, or why it failed. Refuses a missing or empty slot, a different plugin and an empty "
-				"clipboard.",
+				"hosted instrument, or why it failed. A paste called while a copy still runs waits for it and pastes "
+				"what it copied; if that copy fails or is cancelled, it pastes the settings copied before. Refuses a "
+				"missing or empty slot, a different plugin and an empty clipboard; if it has to wait for an earlier "
+				"job, the job fails for the last two.",
 				objectSchema({{"slot", idSchema}}, {"slot"}), jobResult, false},
 			[this, pluginClipboard, startPresetLoad](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				const PresetSlot slot = presetSlot(m_project, parameters);
 				require(!slot.plugin.empty(), "slot " + std::to_string(slot.id) + " is empty");
-				require(pluginClipboard->has_value(), "nothing copied: plugin.copySettings copies a plugin's settings");
-				const std::string& copiedPlugin = (*pluginClipboard)->plugin;
-				require(copiedPlugin == slot.plugin,
-					"the copied settings are for " + copiedPlugin + ", not " + slot.plugin);
-				const std::vector<uint8_t> state = (*pluginClipboard)->state;
-				return startPresetLoad(
-					slot, "plugin.pasteSettings", [state](plugins::PluginSlot& processor)
-					{ return processor.loadState(state, plugin::StateContext::Duplicate); },
-					"the plugin cannot load the settings", "");
+				return startPresetLoad(slot, "plugin.pasteSettings", true,
+					[pluginClipboard, plugin = slot.plugin]() -> SettingsChoice
+					{
+						if (!pluginClipboard->has_value())
+							throw CommandError("nothing copied: plugin.copySettings copies a plugin's settings");
+						const PluginSettingsClipboard& copied = **pluginClipboard;
+						require(copied.plugin == plugin,
+							"the copied settings are for " + copied.plugin + ", not " + plugin);
+						return {[state = copied.state](plugins::PluginSlot& processor)
+							{ return processor.loadState(state, plugin::StateContext::Duplicate); },
+							"the plugin cannot load the settings", {}};
+					});
 			});
 		const Json defaultEntry = objectSchema(
 			{{"plugin", {{"type", "string"}}}, {"name", {{"type", "string"}}}, {"file", {{"type", "string"}}}},
@@ -1675,7 +1721,8 @@ namespace gnubase::engine
 				"slot. The job fails if the plugin cannot save or load its state; on success its result has the slot, "
 				"in one undo step named Switch plugin A/B settings that emits plugin.changed. The jobs of a slot that "
 				"save or load its plugin's settings (this command's, plugin.applyCompare's, and those of the preset, "
-				"copy and paste commands) run one after the other, each on what the one before it left.",
+				"copy and paste commands) run one after the other, each on what the one before it left. One that is "
+				"cancelled before its turn does nothing.",
 				objectSchema({{"slot", idSchema}}, {"slot"}), jobResult, false},
 			[this, startSettingsJob](CommandContext& context)
 			{
@@ -1685,7 +1732,7 @@ namespace gnubase::engine
 				require(!plugin.empty(), "slot " + std::to_string(slotId) + " is empty");
 				const auto start = std::make_shared<SettingsStart>();
 				return startSettingsJob(
-					"plugin.compare", {slot},
+					"plugin.compare", {slot}, false,
 					[this, start, slotId]
 					{
 						const Slot& now = m_project.slots.at(slotId);
@@ -1826,7 +1873,7 @@ namespace gnubase::engine
 				require(!plugin.empty(), "slot " + std::to_string(slotId) + " is empty");
 				const auto start = std::make_shared<SettingsStart>();
 				return startSettingsJob(
-					"plugin.applyCompare", {slot}, [this, start, slotId]
+					"plugin.applyCompare", {slot}, false, [this, start, slotId]
 					{ start->saved = m_slotPresets.saveState(slotId, plugin::StateContext::Duplicate); },
 					[slotId, plugin, start](JobContext& job)
 					{
@@ -2006,7 +2053,7 @@ namespace gnubase::engine
 				const auto start = std::make_shared<ChainStart>();
 				const size_t preFaderSlots = channel.preFaderSlots;
 				return startSettingsJob(
-					"channel.saveFxChainPreset", chain,
+					"channel.saveFxChainPreset", chain, false,
 					[this, start, chain]
 					{
 						for (const PresetSlot& slot : chain)

@@ -82,6 +82,7 @@ namespace
 		{
 			engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
 			setStatesDeadline(test::g_waitTimeout);
+			engine.pluginHosts().setLaunchTimeout(test::g_waitTimeout);
 			for (const std::string name : {"patch", "patchsynth"})
 			{
 				plugin::Descriptor descriptor;
@@ -466,6 +467,34 @@ TEST_CASE("exports and duplicated tracks have what a hosted plugin changed in it
 	CHECK(savedIn(file, session.slot).state == Bytes{'P', 1, 2, 25});
 }
 
+TEST_CASE(
+	"the slots that render in place copies have what a hosted plugin changed in its own state (#3023)", "[integration]")
+{
+	const std::string processing = GENERATE(as<std::string>{}, "dry", "channelSettings");
+	CAPTURE(processing);
+	const test::TempDir dir;
+	Session session(false);
+	Client& client = session.client;
+	session.make();
+	const std::filesystem::path file = dir.path() / "song.dawproject";
+	run(client, "project.save", {{"path", file.u8string()}});
+	run(client, "channel.set", {{"channel", session.channel}, {"preFaderSlots", 0}});
+	session.choosePatch(session.slot);
+	const Json started = run(client, "track.renderInPlace",
+		{{"tracks", {session.track}}, {"start", 0}, {"end", 4800}, {"processing", processing}});
+	const Json job = test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	session.settle();
+	run(client, "project.save");
+	const test::TempDir media;
+	const Project project = loadDawProject(file.u8string(), media.path().u8string());
+	const ObjectId track = job.at("result").at("tracks").at(0).get<ObjectId>();
+	const ObjectId slot = project.channels.at(project.trackById.at(track).channel).slots.at(0);
+	REQUIRE(slot != session.slot);
+	CHECK(savedIn(file, slot).state == Bytes{'P', 1, 25});
+}
+
 TEST_CASE("a project whose plugins don't tell their state in time stays modified", "[integration]")
 {
 	const bool instrument = GENERATE(false, true);
@@ -673,17 +702,20 @@ TEST_CASE("copied channel settings, snapshots and saved channels have what a plu
 	CHECK(stateNow(session, dir, session.slot) == two);
 }
 
-TEST_CASE("the inserts on a dry render's new track have what a plugin had when the render began", "[integration]")
+TEST_CASE("the inserts on a render's new track have what a plugin had when the render began", "[integration]")
 {
+	const std::string processing = GENERATE(as<std::string>{}, "dry", "channelSettings");
+	CAPTURE(processing);
 	const test::TempDir dir;
 	Session session(false);
 	Client& client = session.client;
 	session.make();
 	addContent(session, dir);
 	run(client, "project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
+	run(client, "channel.set", {{"channel", session.channel}, {"preFaderSlots", 0}});
 	session.choosePatch(session.slot);
 	const Json job = test::whileHeld(session.engine, client, "track.renderInPlace",
-		{{"tracks", {session.track}}, {"processing", "dry"}},
+		{{"tracks", {session.track}}, {"processing", processing}},
 		[&](uint64_t)
 		{
 			session.choosePatch(session.slot);

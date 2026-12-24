@@ -115,6 +115,19 @@ instrument.
   creates one, and suspending its writing punches its running passes out. The lists are the project's: saved with it, so
   that it renders the same everywhere, and no undo step.
 
+- **The first pass** on a lane without points also gets the value from before its first write, as a step at the
+  project's start: a lane plays its first point's value before that point too (initial values, p. 881), so the change
+  would otherwise play from the start of the project instead of where it was made (p. 872, #2990). It is the lane's
+  previous curve from then on, which touch returns to and cross-over crosses (`writingDeltas` has none in that pass).
+  That goes for every parameter `channel.set`, `parameter.set`, `bus.set` and a plugin's own gestures write; not for
+  controller input, whose value before isn't known, nor with virgin territory, where nothing plays before the first
+  point.
+
+- **What gets no lane**: a write adds only lanes that `automationLane.add` takes, so a VCA fader's mute, which isn't
+  automated, writes nothing. `parameter.set` can name a hosted instrument's parameter as one of the plugin in the slot
+  with the channel's id; it writes the parameter's instrument lane. Files from before #2954 may hold lanes their track
+  lacks: loading leaves them out, each with a warning in `project.load`'s `warnings`, and keeps the rest.
+
 - **The other punch outs** (p. 885): forward and rewind (`transport.locate` by seconds) and a locate while playing (to a
 position or target) punch the running passes out where playback was, not where it went; so does a stop, also with return
 to start. The cursor reaching the right locator in cycle mode punches a pass out at the right locator: the audio thread
@@ -156,12 +169,12 @@ its old sample (#2541).
 - **Write modes** (`automation.set`'s `writeMode`, a setting like `followsEvents`, default latch; reference manual pp.
   885-887) say how a pass ends at a punch out: touch returns the parameter to the previously set value (a point at the
   punch out with the previous curve's value there, or a terminator point where that is a gap, which is the static
-  value); latch and cross-over keep the last value (a step point at the punch out). On/off switches like the mute and
-  the direct routing destination switches always latch, whatever the write mode (p. 887). The point returning to the
-  previous curve has that curve's shape there, so a held step stays a step. With `returnTime` (seconds, p. 894) touch
-  returns over that time: the released value at the
-  punch out ramps to the previous curve's value that much later, where that curve has a value; the previous curve's
-  points in between go. With virgin territory, a pass that ends inside a gap ends with a terminator
+  value); latch and cross-over keep the last value (a step point at the punch out). On/off switches (the mute, a
+  send's On and pre/post, the direct routing destination switches and the on/off parameters of the strip, instruments
+  and plugins) always latch, whatever the write mode (p. 887). The point returning to the previous curve has that
+  curve's shape there, so a held step stays a step. With `returnTime` (seconds, p. 894) touch returns over that time:
+  the released value at the punch out ramps to the previous curve's value that much later, where that curve has a value;
+  the previous curve's points in between go. With virgin territory, a pass that ends inside a gap ends with a terminator
   point, so that automation data is found only where a pass wrote it (p. 881,
   [virgin-territory.md](virgin-territory.md)).
 
@@ -395,7 +408,9 @@ channel's static value. All of this allocates nothing on the audio thread.
   `shown`, the channel's keys as `project.get` has them with those values in them. The values come from the curves of
   the newest render snapshot, so they are what plays: a frozen track lists only the lanes that play after its freeze
   file, such as volume, pan and mute, a MIDI track's instrument lanes show on the instrument's channel, but not those of
-  a silent MIDI track, and a target in a gap isn't listed. Only a fader shows its own curve, without its VCA faders'
+  a silent MIDI track, and a target in a gap isn't listed. `directRouting` in `shown` has each switch as its lane plays
+  it, on its own whatever Summing Mode says, those without a lane static and those of slots without a destination off
+  (#3018). Only a fader shows its own curve, without its VCA faders'
   (`RenderSnapshot::faders`). The event `automation.values` announces the list whenever it changed, after edits, undo,
   transport commands and settings that shape the curves (virgin territory, the controllers' merge modes), and while the
   device plays about 25 times a second: the cue thread posts `automation.syncValues` then, if any lane plays, so the
@@ -421,7 +436,8 @@ Nothing of the CC automation input (#2502, #2542) is left open.
 ## Checks
 
 - `tests/automationvalues_tests.cpp`: `automation.values` and its event after a locate, an edit, an undo, a change of
-  virgin territory or a merge mode, suspended reading, in a gap and for a bus and a channel with a VCA fader, without
+  virgin territory or a merge mode, suspended reading, in a gap, for a bus and a channel with a VCA fader, and the
+  direct routing switches as their lanes play them, which the mixer and the channel settings follow (#3018), without
   changing the project; `automation.release` in touch and latch mode, switches that latch in touch mode, and
   `parameter.set`'s `held`; linked channels counting from `from`; `channel.set` and `bus.set` writing a static value
   where the lane plays another one; and in the app a fader dragged in touch mode punches out on release, faders, wheel
@@ -457,8 +473,12 @@ Nothing of the CC automation input (#2502, #2542) is left open.
   `channel.set`'s eq and strip keys writing only the section parameters they change, into write-enabled lanes or, on a
   write-enabled track, a new lane with a step for a switch, and `released` with the eq key punching out only the eq's
   lanes in touch mode, and the pre, eq and strip keys released on a track without their lanes keeping a held fader's
-  pass; a lane removed while it writes (`automationLane.remove`, `track.remove`) taking its pass with it, and a project
-  reset ending the announced passes.
+  pass; a first pass keeping the value from before it from the project's start, per write mode, with switches latching
+  in touch mode, and none from position 0 or with virgin territory; a VCA track writing no mute lane, and its project
+  loading as it was saved (`tests/dawproject_tests.cpp`: a file that holds such lanes loads without them;
+  `tests/routing_tests.cpp`: a recorded mute, send switch and volume heard from where they were made); a lane removed
+  while it writes (`automationLane.remove`, `track.remove`) taking its pass with it, and a project reset ending the
+  announced passes.
 - `tests/automation_tests.cpp`: write passes through the engine API with the dummy device running: gestures per write
   mode (touch returns to the previously set value at the punch out, as a step where the previous curve holds a step,
   latch keeps the last value, cross-over punches out where a written value crosses the previous curve, though never at

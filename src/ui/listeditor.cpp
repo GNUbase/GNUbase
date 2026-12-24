@@ -15,6 +15,7 @@
 #include "ui/controllerlanes.h"
 #include "ui/cursors.h"
 #include "ui/timeformat.h"
+#include "ui/wheel.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
@@ -29,6 +30,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <filesystem>
+#include <limits>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -46,7 +48,8 @@ namespace gnubase::ui
 		constexpr int64_t g_maxBank = 16383; // MIDI's bank select: 14 bits
 		// A registered or assignable controller's number and data entry: 14 bits (p. 1165).
 		constexpr int64_t g_maxParameter = 16383;
-		constexpr float g_edge = 6.0F; // dp at a note's end where the object selection tool resizes it
+		constexpr int g_feedbackVelocity = 100; // Acoustic Feedback's, as the key editor's
+		constexpr float g_edge = 6.0F;          // dp at a note's end where the object selection tool resizes it
 		// The event display's zoom (#719, reference manual p. 101), as the project window's: it shows at least a
 		// sixteenth note; TimelineZoom has the ruler drag's and the wheel's steps.
 		constexpr int64_t g_minView = time::g_ticksPerQuarter / 4;
@@ -399,7 +402,16 @@ namespace gnubase::ui
 			header += std::string(R"(<span class="list-cell" field=")") + field + R"(">)" + label + "</span>";
 			spacers += std::string(R"(<span class="list-cell" field=")") + field + R"("/>)";
 		}
-		root.SetInnerRML(R"(<div class="toolbar list-editor-toolbar">)" + tools +
+		// Select, Duplicate, the nudges and the arrow keys act on the focused list's events (app::AppUi).
+		root.SetAttribute("focuszone", "listEditor");
+		root.SetInnerRML(
+			R"(<div class="toolbar list-editor-toolbar">)"
+			// Solo Editor and its mode (p. 1191).
+			R"(<button id="list-solo" class="icon-only" title="Solo Editor">)"
+			R"(<svg class="icon" src="../icons/track-solo.svg"/></button>)"
+			R"(<button id="list-solo-mode" class="icon-only" menu="list-solo-menu" title="Solo Editor Mode">)"
+			R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button><span class="separator"/>)" +
+			tools +
 			R"(<span class="separator"/><button id="list-insert-type" menu="list-insert-type-menu" )"
 			R"(title="Insert Event Type"/><button id="list-length-quantize" menu="list-length-menu" )"
 			R"(title="Length Quantize"/><valuefield id="list-insert-velocity" min="1" max="127" default="100" )"
@@ -472,23 +484,27 @@ namespace gnubase::ui
 		for (const auto& [type, label] : g_snapTypes)
 			snapTypes += std::string(R"(<menuitem snap-type=")") + type + R"(">)" + label + "</menuitem>";
 		// The articulations menu stays last (openArticulationMenu).
-		for (const std::string& rml : {R"(<menu id="list-insert-type-menu">)" + types + "</menu>",
-				 R"(<menu id="list-length-menu">)" + lengths + "</menu>",
-				 R"(<menu id="list-focus-menu">)" + focuses +
-					 R"(<menuseparator/><menuitem submenu="presets">User Presets<menu id="list-focus-presets-menu"/>)"
-					 R"(</menuitem><menuitem focus-setup="">Setup...</menuitem></menu>)",
-				 R"(<menu id="list-event-colors-menu">)" + schemes +
-					 R"(<menuitem event-colors-setup="">Setup...</menuitem></menu>)",
-				 std::string(R"(<menu id="list-layout-menu"><menuitem type="toggle" layout="showFilters">Filters)"
-							 R"(</menuitem><menuitem type="toggle" layout="showStatusLine">Status Line</menuitem>)"
-							 R"(<menuitem type="toggle" layout="showValueDisplay">Value Display</menuitem></menu>)"),
-				 std::string(R"(<menu id="list-ruler-format-menu">)" + formats + "</menu>)"),
-				 std::string(R"(<menu id="list-nudge-settings-menu"><menuitem nudge-link="grid">Link to Grid)"
-							 R"(</menuitem><menuitem nudge-link="primaryTimeFormat">Link to Primary Time Format)"
-							 R"(</menuitem><menuseparator/>)" +
-					 nudgeFormats + R"(<menuseparator/></menu>)"),
-				 std::string(R"(<menu id="list-snap-type-menu">)" + snapTypes + "</menu>"),
-				 std::string(R"(<menu id="list-articulations-menu"/>)")})
+		for (const std::string& rml :
+			{R"(<menu id="list-insert-type-menu">)" + types + "</menu>",
+				R"(<menu id="list-length-menu">)" + lengths + "</menu>",
+				R"(<menu id="list-focus-menu">)" + focuses +
+					R"(<menuseparator/><menuitem submenu="presets">User Presets<menu id="list-focus-presets-menu"/>)"
+					R"(</menuitem><menuitem focus-setup="">Setup...</menuitem></menu>)",
+				R"(<menu id="list-event-colors-menu">)" + schemes +
+					R"(<menuitem event-colors-setup="">Setup...</menuitem></menu>)",
+				std::string(R"(<menu id="list-layout-menu"><menuitem type="toggle" layout="showFilters">Filters)"
+							R"(</menuitem><menuitem type="toggle" layout="showStatusLine">Status Line</menuitem>)"
+							R"(<menuitem type="toggle" layout="showValueDisplay">Value Display</menuitem></menu>)"),
+				std::string(R"(<menu id="list-ruler-format-menu">)" + formats + "</menu>)"),
+				std::string(R"(<menu id="list-nudge-settings-menu"><menuitem nudge-link="grid">Link to Grid)"
+							R"(</menuitem><menuitem nudge-link="primaryTimeFormat">Link to Primary Time Format)"
+							R"(</menuitem><menuseparator/>)" +
+					nudgeFormats + R"(<menuseparator/></menu>)"),
+				std::string(R"(<menu id="list-snap-type-menu">)" + snapTypes + "</menu>"),
+				std::string(
+					R"(<menu id="list-solo-menu"><menuitem type="toggle" solo-mode="allParts">Solo All Parts</menuitem>)"
+					R"(<menuitem type="toggle" solo-mode="editingMode">Solo follows 'Part Editing Mode'</menuitem></menu>)"),
+				std::string(R"(<menu id="list-articulations-menu"/>)")})
 		{
 			const Rml::ElementPtr holder = document->CreateElement("div");
 			holder->SetInnerRML(rml);
@@ -649,6 +665,15 @@ namespace gnubase::ui
 
 	ListEditor::~ListEditor()
 	{
+		// As the key editor does; sending may throw, which a destructor must not pass on.
+		try
+		{
+			stopSound();
+		}
+		catch (const std::exception& error)
+		{
+			logging::warning("The list editor cannot end the note it plays: {}", error.what());
+		}
 		listen(false);
 		if (Rml::Element* root = m_root.get())
 		{
@@ -935,6 +960,7 @@ namespace gnubase::ui
 		const bool status = m_view.value("showStatusLine", false);
 		setClass(root, "no-status-line", !status);
 		setClass(root->QuerySelector("#list-value-display"), "checked", values);
+		setClass(root->QuerySelector("#list-solo"), "checked", m_view.value("soloEditor", false));
 		Rml::ElementList buttons;
 		root->QuerySelectorAll(buttons, ".list-tool");
 		for (Rml::Element* button : buttons)
@@ -957,6 +983,7 @@ namespace gnubase::ui
 			for (const auto& [focus, name] : g_focuses)
 				if (m_focus == focus)
 					label(root->QuerySelector("#list-focus"), name);
+		const std::string solo = m_view.value("soloEditorMode", std::string("allParts"));
 		const std::string colors = m_view.value("eventColors", std::string("velocity"));
 		for (const auto& [scheme, name] : g_eventColors)
 			if (colors == scheme)
@@ -989,8 +1016,8 @@ namespace gnubase::ui
 							(m_focusPreset.empty() && attribute(*item, "focus") == m_focus) ||
 							(!m_focusPreset.empty() && attribute(*item, "focus-preset") == m_focusPreset) ||
 							attribute(*item, "event-colors") == colors || attribute(*item, "list-format") == format ||
-							(layout == "showFilters" && filters) || (layout == "showValueDisplay" && values) ||
-							(layout == "showStatusLine" && status));
+							attribute(*item, "solo-mode") == solo || (layout == "showFilters" && filters) ||
+							(layout == "showValueDisplay" && values) || (layout == "showStatusLine" && status));
 				}
 			}
 		setAttribute(root->QuerySelector("#list-insert-velocity"), "value",
@@ -1306,9 +1333,7 @@ namespace gnubase::ui
 		// The plain wheel scrolls the list.
 		if (lane == nullptr || (!control && !shift))
 			return;
-		const auto lines = event.GetParameter("wheel_delta_y", 0.0F);
-		// Some systems turn the wheel with Shift into one across.
-		const float turned = lines != 0.0F || !shift ? lines : event.GetParameter("wheel_delta_x", 0.0F);
+		const float turned = wheelLines(event);
 		const auto length = static_cast<double>(m_zoom.length());
 		if (control)
 		{
@@ -1336,23 +1361,12 @@ namespace gnubase::ui
 
 	engine::SnapGrid ListEditor::snapGridOf(engine::GridFormat format) const
 	{
-		engine::SnapGrid grid;
-		grid.tempo = m_time.tempo;
-		grid.signatures = m_time.signatures;
-		grid.sampleRate = m_time.sampleRate;
-		grid.quantize = engine::midi::quantizeSettingsFromJson(m_project.value("quantize", Json::object()));
-		grid.frameRate = format == engine::GridFormat::UserFrames
-			? time::FrameRate{m_time.userFramesPerSecond, false, false}
-			: m_time.frameRate;
-		grid.startTime = m_time.startTime;
-		return grid;
+		return gridOf(m_project, m_time, format);
 	}
 
 	engine::GridFormat ListEditor::primaryFormat() const
 	{
-		if (const auto format = engine::gridFormatFromName(m_project.value("timeFormat", std::string())))
-			return *format;
-		return m_snap.format;
+		return primaryFormatOf(m_project, m_snap);
 	}
 
 	engine::GridFormat ListEditor::nudgeFormat() const
@@ -1378,10 +1392,7 @@ namespace gnubase::ui
 
 	int64_t ListEditor::nudgeStep(int64_t at) const
 	{
-		const time::Samples position =
-			time::toSamples(time::Position{time::TimeBase::Musical, at}, m_time.tempo, m_time.sampleRate);
-		return time::toTicks(
-			engine::gridStep(nudgeGridType(), snapGridOf(nudgeFormat()), position), m_time.tempo, m_time.sampleRate);
+		return nudgeTicks(m_project, m_time, m_snap, m_nudge, at);
 	}
 
 	int64_t ListEditor::snap(double ticks, std::optional<double> from) const
@@ -1594,18 +1605,10 @@ namespace gnubase::ui
 			});
 	}
 
-	Rml::Element* ListEditor::zoneElement() const
-	{
-		for (Rml::Element* element = m_root.get(); element != nullptr; element = element->GetParentNode())
-			if (element->HasAttribute("focuszone"))
-				return element;
-		return nullptr;
-	}
-
 	void ListEditor::runCommand(const std::string& command)
 	{
 		if (m_runCommand)
-			m_runCommand(command, zoneElement());
+			m_runCommand(command, m_root.get());
 	}
 
 	std::set<std::pair<uint64_t, uint64_t>> ListEditor::viewSelection() const
@@ -1650,6 +1653,78 @@ namespace gnubase::ui
 					render();
 				}
 			});
+	}
+
+	void ListEditor::selectWhere(const EventFilter& filter)
+	{
+		const std::vector<const Row*> selection = selectedRows();
+		const Row* first = selection.empty() ? nullptr : selection.front();
+		std::set<std::pair<uint64_t, uint64_t>> rows;
+		for (const Row& row : m_rows)
+			if (row.editable && shown(row, first) && filter(row.start, row.start + row.length, selected(row)))
+				rows.insert(row.key());
+		select(std::move(rows));
+	}
+
+	void ListEditor::selectNeighbour(bool next, bool extend)
+	{
+		const std::vector<const Row*> selection = selectedRows();
+		const Row* first = selection.empty() ? nullptr : selection.front();
+		std::vector<const Row*> rows;
+		std::vector<bool> chosen;
+		for (const Row& row : m_rows)
+			if (row.editable && shown(row, first))
+			{
+				rows.push_back(&row);
+				chosen.push_back(selected(row));
+			}
+		const std::optional<size_t> found = neighbourOf(chosen, next);
+		if (!found)
+			return;
+		const Row row = *rows.at(*found);
+		std::set<std::pair<uint64_t, uint64_t>> keys;
+		if (extend)
+			keys = m_selection;
+		keys.insert(row.key());
+		select(std::move(keys));
+		if (const Rml::Element* list = m_root ? m_root->QuerySelector(".list-editor-rows") : nullptr)
+			for (int i = 0; i < list->GetNumChildren(); ++i)
+				if (const Row* each = rowOf(list->GetChild(i)); each != nullptr && each->key() == row.key())
+					list->GetChild(i)->ScrollIntoView(
+						{Rml::ScrollAlignment::Nearest, Rml::ScrollAlignment::Nearest, Rml::ScrollBehavior::Instant});
+		if (!row.isNote() || !m_view.value("acousticFeedback", false))
+			return;
+		stopSound();
+		for (const Json& track : m_project.at("tracks"))
+			if (track.at("id") == row.track && track.value("channel", Json()).is_number_unsigned())
+			{
+				m_sounding = std::make_pair(track.at("channel").get<uint64_t>(), row.number);
+				injectNote(m_binding, m_sounding->first, row.number, g_feedbackVelocity, true);
+			}
+	}
+
+	void ListEditor::stopSound()
+	{
+		if (const auto sounding = std::exchange(m_sounding, std::nullopt))
+			injectNote(m_binding, sounding->first, sounding->second, 0, true);
+	}
+
+	void ListEditor::repeatSelected(int64_t count)
+	{
+		std::vector<MidiEvent> events;
+		int64_t from = std::numeric_limits<int64_t>::max();
+		int64_t to = std::numeric_limits<int64_t>::min();
+		for (const Row* row : selectedRows())
+			if (row->editable)
+			{
+				events.push_back({row->part, row->id, row->isNote()});
+				from = std::min(from, row->start);
+				to = std::max(to, row->start + row->length);
+			}
+		if (events.empty())
+			return;
+		// Controller events alone at one time have no length: a step of the quantize grid.
+		sendCopies(m_binding, m_name, "Duplicate", repeatsOf(m_project, events, to > from ? to - from : grid(), count));
 	}
 
 	void ListEditor::setView(Json parameters)
@@ -1907,16 +1982,6 @@ namespace gnubase::ui
 		edit(std::move(changes));
 	}
 
-	Json ListEditor::eventJson(const Row& row) const
-	{
-		for (const Json& part : m_project.at("midiParts"))
-			if (part.at("id") == row.part)
-				for (const Json& event : part.at(row.isNote() ? "notes" : "controllers"))
-					if (event.at("id") == row.id)
-						return event;
-		return Json::object();
-	}
-
 	bool ListEditor::canErase() const
 	{
 		const std::vector<const Row*> rows = selectedRows();
@@ -1983,6 +2048,11 @@ namespace gnubase::ui
 				showNudgeButtons(!m_nudgeButtonsShown);
 				return;
 			}
+			if (button->GetId() == "list-solo")
+			{
+				setView({{"soloEditor", !m_view.value("soloEditor", false)}});
+				return;
+			}
 			// The Snap On/Off (p. 1247): the project's snap setting, which the project window's toolbar shows too.
 			if (button->GetId() == "list-snap")
 			{
@@ -2026,6 +2096,11 @@ namespace gnubase::ui
 			Json grids = Json::object();
 			grids[format] = step;
 			setNudge({{"grids", std::move(grids)}});
+			return;
+		}
+		if (target.HasAttribute("solo-mode"))
+		{
+			setView({{"soloEditorMode", attribute(target, "solo-mode")}});
 			return;
 		}
 		// The Snap Type menu (p. 1247).
@@ -2277,11 +2352,10 @@ namespace gnubase::ui
 		case Rml::EventId::Keydown:
 		{
 			m_ctrl = ctrl;
-			// While the list or the event display has the focus, as a press there gives it, and no value is typed,
-			// Delete and Backspace delete the selected events (pp. 1255, 1258) instead of the key commands.
+			// While anything in the editor has the focus, also a toolbar button, and no value is typed, Delete and
+			// Backspace delete the selected events (pp. 1255, 1258) instead of the key commands.
 			const auto key = static_cast<Rml::Input::KeyIdentifier>(event.GetParameter<int>("key_identifier", 0));
-			if (closest(target, "list-editor-body", m_root.get()) != nullptr && target->GetTagName() != "input" &&
-				!ctrl && event.GetParameter("alt_key", 0) == 0 &&
+			if (target->GetTagName() != "input" && !ctrl && event.GetParameter("alt_key", 0) == 0 &&
 				(key == Rml::Input::KI_DELETE || key == Rml::Input::KI_BACK))
 			{
 				eraseSelected();
@@ -2941,8 +3015,7 @@ namespace gnubase::ui
 		else if (gesture == Gesture::Move && m_pressed)
 		{
 			// Moves the selected events by as far as the pressed one went, snapped, or with Alt (Opt) held at the
-			// press copies them there, each with every field but its id and its quantize origin: that is the original's
-			// timing before a quantize, which a copy at another position doesn't share (p. 1255).
+			// press copies them there (p. 1255).
 			const int64_t delta =
 				snap(static_cast<double>(m_pressed->start) + ticksAt(event, m_laneLeft, m_laneWidth) - m_pressedAt,
 					static_cast<double>(m_pressed->start)) -
@@ -2950,24 +3023,26 @@ namespace gnubase::ui
 			if (delta == 0)
 				return;
 			std::map<std::pair<uint64_t, std::string>, Json> changes;
+			std::vector<MidiEvent> copied;
 			for (const Row* row : selectedRows())
 			{
 				if (!row->editable)
 					continue;
 				if (row->start + delta < row->partStart)
 					return; // nothing moves before its part
-				const int64_t position = row->start + delta - row->partStart;
-				if (!m_copy)
-				{
+				if (m_copy)
+					copied.push_back({row->part, row->id, row->isNote()});
+				else
 					changes[{row->part, row->isNote() ? "note.set" : "controller.set"}].push_back(
-						{{"id", row->id}, {"position", position}});
-					continue;
-				}
-				Json copied = eventJson(*row);
-				copied.erase("id");
-				copied.erase("origin");
-				copied["position"] = position;
-				changes[{row->part, row->isNote() ? "note.add" : "controller.add"}].push_back(std::move(copied));
+						{{"id", row->id}, {"position", row->start + delta - row->partStart}});
+			}
+			for (const Json& command : copiesOf(m_project, copied, [delta](uint64_t& /*part*/, Json& event)
+					 { event["position"] = event.at("position").get<int64_t>() + delta; }))
+			{
+				const std::string name = command.at("command").get<std::string>();
+				const Json& parameters = command.at("parameters");
+				changes[{parameters.at("part").get<uint64_t>(), name}] =
+					parameters.at(name == "note.add" ? "notes" : "controllers");
 			}
 			edit(std::move(changes));
 		}

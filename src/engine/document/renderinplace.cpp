@@ -365,6 +365,13 @@ namespace gnubase::engine
 			return ids;
 		}
 
+		// Where the slots begin that aren't in the file, so that the new track gets copies: dry has none in it, Channel
+		// Settings those before the fader.
+		size_t firstCopiedSlot(const Channel& channel, const std::string& processing)
+		{
+			return processing == "dry" ? 0 : std::min(channel.preFaderSlots, channel.slots.size());
+		}
+
 		// A file name from a track's name.
 		std::string fileNameOf(const Track& track)
 		{
@@ -467,8 +474,8 @@ namespace gnubase::engine
 		// events at its edges (range.set).
 		bool splitSourceEvents = false;
 		uint64_t job = 0;
-		// dry: what the hosted inserts that the new tracks get held at the command. A save while it renders replaces
-		// what the instances saved last.
+		// What the hosted inserts that the new tracks get (firstCopiedSlot) held at the command. A save while it
+		// renders replaces what the instances saved last.
 		plugins::SlotInstances::LiveStates states;
 		std::atomic<bool> ready{false};
 	};
@@ -809,6 +816,7 @@ namespace gnubase::engine
 		try
 		{
 			deleteUnfrozenFiles(true);
+			restoreFileNames();
 		}
 		catch (...) // NOLINT(bugprone-empty-catch): out of memory on shutdown leaves the files, nothing more
 		{
@@ -1054,8 +1062,10 @@ namespace gnubase::engine
 				"output. processing: dry renders what plays on the channel, before its pre section and plugin slots, "
 				"and the new track gets the channel's slots and their pre-/post-fader divider, strip, fader, pan and "
 				"sends; channelSettings (the "
-				"default) renders after the slots and the strip, before the fader, and the new track gets the fader, "
-				"pan and sends; completeSignalPath renders the output bus that the track's output ends in, through "
+				"default) renders after the pre-fader slots and the strip, before the fader, and the new track gets "
+				"copies of the post-fader slots, the fader, pan and sends; completeSignalPath renders the output bus "
+				"that "
+				"the track's output ends in, through "
 				"groups, as it plays the track alone (soloed), with its groups and effect channels, before the bus's "
 				"fader, in the bus's format, and the new track plays into that bus without settings; "
 				"completeSignalPathMasterFx renders it after the bus's fader too. sourceTracks: keep (the default), "
@@ -1083,8 +1093,9 @@ namespace gnubase::engine
 				"of the earliest range to the end of the latest into one file on one new track, named name and "
 				"(Rendered), or Mixdown (Rendered), below the first track; it needs several tracks that play "
 				"through one output, oneEvent and no dry processing. With channelSettings it renders after the "
-				"panners, without the faders and mutes, and the new track gets no settings: centred at 0 dB. The "
-				"tracks' panners must put out one format, the file's.",
+				"panners, without the faders and mutes, and the new track gets no settings: centred at 0 dB. It is "
+				"refused then for a track with an active plugin in a post-fader slot that isn't bypassed, as one new "
+				"track can't take the slots of several. The tracks' panners must put out one format, the file's.",
 				{{"type", "object"}, {"additionalProperties", false},
 					{"properties",
 						{{"tracks", ids}, {"events", {{"type", "array"}, {"items", integer}, {"minItems", 1}}},
@@ -1195,6 +1206,16 @@ namespace gnubase::engine
 					// track.
 					require(mode != "dry" || !track.frozen, track.name + " is frozen: unfreeze it to render it dry");
 					require(!split || !track.frozen, track.name + " is frozen: unfreeze it to render events or parts");
+					// The file ends before the post-fader slots, and one new track can't take those of several.
+					const Channel& channel = project.channels.at(track.channel);
+					for (size_t s = channel.preFaderSlots; mixdown && !complete && s < channel.slots.size(); ++s)
+					{
+						const Slot& slot = project.slots.at(channel.slots[s]);
+						require(slot.bypass || !slot.active,
+							track.name + " has " + slot.name +
+								" in a post-fader slot, which a mixdown with channel settings leaves out: bypass it, "
+								"move it before the fader or render the complete signal path");
+					}
 					// The complete signal path goes through the mute; the render solos the track alone, so another
 					// track's solo doesn't silence it there.
 					const auto render = std::find_if(snapshot.channels.begin(), snapshot.channels.end(),
@@ -1299,13 +1320,16 @@ namespace gnubase::engine
 						render->work.push_back(engine.prepareMixdown(request, complete ? alone : unsoloed.project));
 					}
 				}
-				if (mode == "dry") // the new tracks' plugins are as they are now, not when the render is done
+				// The new tracks' plugins are as they are now, not when the render is done.
+				if (!complete && !mixdown)
 				{
 					std::vector<ObjectId> slots;
 					for (const ObjectId id : tracks)
 					{
 						const Channel& channel = project.channels.at(project.trackById.at(id).channel);
-						slots.insert(slots.end(), channel.slots.begin(), channel.slots.end());
+						const size_t first = firstCopiedSlot(channel, mode);
+						slots.insert(slots.end(), channel.slots.begin() + static_cast<std::ptrdiff_t>(first),
+							channel.slots.end());
 					}
 					render->states = liveStates(slots);
 				}
@@ -1461,11 +1485,16 @@ namespace gnubase::engine
 						channel.panBypass = from.panBypass;
 					}
 					std::vector<ObjectId> slots;
-					if (mode == "dry")
-					{
+					const bool dry = mode == "dry";
+					if (dry)
 						channel.sections = from.sections;
-						channel.preFaderSlots = from.preFaderSlots;
-						for (const ObjectId id : from.slots)
+					const size_t firstSlot = firstCopiedSlot(from, mode);
+					if (!complete && render->mixdown.empty() && (dry || firstSlot < from.slots.size()))
+					{
+						channel.preFaderSlots = dry ? from.preFaderSlots : 0;
+						const std::vector<ObjectId> copied(
+							from.slots.begin() + static_cast<std::ptrdiff_t>(firstSlot), from.slots.end());
+						for (const ObjectId id : copied)
 						{
 							Slot slot = liveSlot(project, render->states, id);
 							slot.id = project.newId();

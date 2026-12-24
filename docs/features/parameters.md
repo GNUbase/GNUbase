@@ -117,8 +117,10 @@ then its defaults.
   rescan a preset load asked for arriving before its finish command not entering the undo step's previous state, and
   overlapping preset loads or a failed A/B switch releasing their hold so a later rescan reaches the document. It also
   covers the gestures a plugin leaves open: ended when its slot is switched off, when it fails or its host process is
-  gone, after a full queue or a late block, at a second begin and before another parameter list replaces the old one, and
-  a slot that is off getting the values set and reporting its plugin's own changes. Undo and redo of `parameter.set`
-  are checked in the document and in the running plugin, for an effect, also while its slot is off, and an instrument:
-  after a value of the plugin's own, a value it turned itself, and with another parameter that it turned meanwhile;
-  and for the plugin of a linked or Q-Link channel, which the value is passed on to.
+  gone, after a full queue or a late block, at a second begin and before another parameter list replaces the old one; the
+  values a plugin sets in late blocks, which all arrive in their order unless a newer value was set before the late
+  answer was read, and of which a reload keeps those the new instance has too; and a slot that is off getting the values
+  set and reporting its plugin's own changes. Undo and redo of `parameter.set` are checked in the document and in the
+  running plugin, for an effect, also while its slot is off, and an instrument: after a value of the plugin's own, a
+  value it turned itself, and with another parameter that it turned meanwhile; and for the plugin of a linked or Q-Link
+  channel, which the value is passed on to.

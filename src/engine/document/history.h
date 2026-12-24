@@ -129,6 +129,14 @@ namespace gnubase::engine
 
 	void apply(Project& project, const ProjectChange& change, Direction direction);
 
+	// A media file that renaming its clip renamed on the disk (#2892), from and to as MediaFile::path has them.
+	struct FileRename
+	{
+		ObjectId media = 0;
+		std::string from;
+		std::string to;
+	};
+
 	struct HistoryStep
 	{
 		std::string action;  // what was done, e.g. "Add track"
@@ -145,6 +153,9 @@ namespace gnubase::engine
 		ObjectId samplerTrack = 0;
 		// NOLINTNEXTLINE(readability-redundant-member-init): aggregate callers may omit this field, also with GCC
 		std::vector<ObjectId> movedTracks{}; // explicit track moves, including moves within one folder
+		// The files it renamed, in order: undo renames them back and redo again.
+		// NOLINTNEXTLINE(readability-redundant-member-init): aggregate callers may omit this field, also with GCC
+		std::vector<FileRename> renamedFiles{};
 	};
 
 	// Whether a change is a mixer parameter change (reference manual p. 450): a change of channels, slots or busses

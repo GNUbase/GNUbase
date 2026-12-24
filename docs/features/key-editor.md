@@ -20,6 +20,7 @@ saved, and a new project closes the editors.
 | `insertVelocity` | The velocity of drawn notes and of input that doesn't record it (0-1, default 100/127) | p. 1195 |
 | `lengthQuantize` | The length of new notes: a note value (`1/16`, `1/8T`, `1/4.`) or `link`, the quantize grid's | p. 1196 |
 | `acousticFeedback` | Acoustic Feedback: the editor plays a note while it is moved, at the pitch it is dragged to, a note while it is drawn, and a note whose velocity the velocity lane edits, at the velocity a value drag sets or the draw tool paints (controller-lanes.md), until the mouse is released, on the active track's instrument as a key of the keyboard does (off by default) | pp. 1192, 1259 |
+| `snap` | Snap: gestures in the note display snap to its grid; the key and drum editor's own, on at first | p. 1141 |
 | `indicateTranspositions`, `transpositions` | Indicate Transpositions: the note display shows each note at the pitch it plays, its part's own transpose, the root key's step and the transpose track's added as playback adds them (transpose.md). While it is on, `transpositions` gives each MIDI part the view shows as `{part, steps}`, each step `{position, semitones}` in project ticks from the part's start and where a transpose event changes it, and nothing while it is off. A note drawn gets the pitch that plays at the row under the mouse, a move changes a note's pitch by the rows dragged, and its preview and Acoustic Feedback show the transposition where it lands; the drum editor shows the notes' own pitches | pp. 419, 1260 |
 | `showExpression`, `expressionDoubleClick`, `expressionType` | Show Note Expression Data, Double-Click Opens Note Expression Editor and the expression the expression editor edits ([note-expression.md](note-expression.md)) | pp. 1303, 1308-1309 |
 
@@ -101,6 +102,11 @@ the edits of several parts go in one `history.transaction`.
     button.key-input[setting]         Step Input, MIDI Input, Move Insert Mode, Record Pitch, Record Note On and
                                       Note Off Velocity, Keep Existing Notes, Auto Select Controllers, Acoustic
                                       Feedback; .checked while on
+    button.key-input[setting=snap]    Snap On/Off; .checked while on (not in the in-place editor)
+    button.key-input[setting=soloEditor], button.key-solo-mode
+                                      Solo Editor (p. 1191, [midi-editors.md](midi-editors.md)) and its menu
+                                      #key-solo-menu (menuitem[solo-mode=allParts|editingMode]) (not in the in-place
+                                      editor); .checked while on
     #key-length-quantize              Length Quantize, menu #key-length-menu (Quantize Link, 1/1 to 1/64, triplets)
     valuefield#key-insert-velocity    Insert Velocity, 1-127
     button.key-input[setting=showExpression|expressionDoubleClick]
@@ -153,15 +159,26 @@ The note display fits the shown parts' range into its width, or the stretch of i
 tool below); each pitch is a row of the height `keyeditor.rcss` gives it, highest at the top, and it first scrolls to
 the middle of the notes, after the first layout that gives the note display its size (`fitLines`, after its window's
 update). Code places the notes, parts, cursor and range in percent of the grid. Positions snap to the project's
-quantize grid; Ctrl (Cmd) turns snapping off.
+quantize grid while the editor's Snap is on, the view's `snap` (the toolbar's Snap On/Off or J, p. 1141, #2898); with
+it off, drawing, moving, resizing and splitting are free, and a note drawn is as long as it was dragged. Ctrl (Cmd)
+switches Snap over for a gesture (p. 1213). The controller lanes follow the same Snap
+([controller-lanes.md](controller-lanes.md)). Each editor has its own, on at first. An in-place editor has none in its
+toolbar (pp. 1259-1260): the project window's Snap ([snap.md](snap.md)), which J switches there too, controls whether it
+snaps, still to the quantize grid (p. 1261).
+
+H and G (`zoom.in`, `zoom.out`) zoom the time axis by 2 around the project cursor, or around the middle of what shows
+while the cursor isn't in it, Shift+F (`zoom.full`) shows everything, and Ctrl (Cmd) with the wheel zooms around the
+mouse, 1.25 per line (pp. 101, 1133, #2898). These and the Zoom tool's clicks are the steps of the editor's own zoom
+history (`zoom.undo`, `zoom.redo`); scrolling is none.
 
 Once zoomed in, the wheel over the note display scrolls the shown stretch horizontally: Shift with the wheel or a
 horizontal wheel scrolls a tenth of the shown stretch per line, and the plain wheel still scrolls the pitches
-vertically. The horizontal scrollbar under the note display shows the stretch as its thumb's width and place, and a drag
-of its thumb or a press on its track moves it, clamped to the parts' range; its `start` and `end` attributes are the
-ticks shown. The shown stretch is the editor's view state like its zoom, no undo step and not saved, independent per
-editor; the in-place editor has no horizontal scrollbar and keeps the project window's timeline (p. 1259). The parts
-row, notes, step input cursor, selection range, expression lines and controller lanes stay on the scrolled axis.
+vertically. A trackpad's swipe sends both directions at once: the larger one counts (`ui/wheel.h`, #2967). The
+horizontal scrollbar under the note display shows the stretch as its thumb's width and place, and a drag of its thumb
+or a press on its track moves it, clamped to the parts' range; its `start` and `end` attributes are the ticks shown.
+The shown stretch is the editor's view state like its zoom, no undo step and not saved, independent per editor; the
+in-place editor has no horizontal scrollbar and keeps the project window's timeline (p. 1259). The parts row, notes,
+step input cursor, selection range, expression lines and controller lanes stay on the scrolled axis.
 
 The keyboard beside the grid is a piano keyboard (p. 1204), as high as the grid's rows. Each black key is exactly its
 pitch's row and narrower than the white keys, drawn over them at the left. The 7 white keys of an octave span the
@@ -205,15 +222,19 @@ pp. 1139, 1243, #2342) mute and unmute the selected notes, the notes of several 
 the mute tool, and so do the Edit > Mute and Edit > Unmute items of those menu bars, which run a menu bar item in the
 zone of the element that had the focus ([main-menu.md](main-menu.md)). Edit > Delete of those menu bars does what Delete
 does there, never touching the project window's selection, and is disabled with nothing selected in the editor (#3004).
-Holding Up or Down goes on transposing on the
-OS's key repeats, each from the pitches the engine has, however fast they come (#2109). With step input on, Right and
-Left (`keyEditor.stepRight`, `keyEditor.stepLeft`) send `editor.step` (p. 1220); with it off they select the next or
-previous event as elsewhere. In the lower zone they come before the project window's keys, so Delete deletes the notes,
-not the project window's selected events.
+Edit > Select, Duplicate, Repeat, the nudges, the zoom and tool keys and J act on the editor too:
+[key-commands.md](key-commands.md) lists what each does here (#2896, #2897, #2898). Duplicate (Mod+D) and Repeat (Mod+K) put copies of the selected notes, with the selected controller events,
+behind them as one unit, each with every field of the original but its quantize origin, in one undo step "Duplicate",
+and select the copies (`ui::repeatsOf`, `ui::sendCopies` in `src/ui/midievents.h`). Holding Up or Down goes on
+transposing on the OS's key repeats, each from the pitches the engine has, however fast they come (#2109). With step
+input on, Right and Left (`keyEditor.stepRight`, `keyEditor.stepLeft`) send `editor.step` (p. 1220); with it off they
+select the next or previous note in time (p. 1137, #2896), from the last or first selected one, scroll to it and with
+Acoustic Feedback play it until the key goes up, and with Shift they add it to the selection. In the lower zone they
+come before the project window's keys, so Delete deletes the notes, not the project window's selected events.
 
 | Tool | Gesture | Reference |
 |---|---|---|
-| Object Selection | A click selects a note, Ctrl (Cmd) or Shift and a click adds or removes it, a click in the empty grid deselects (with step input on, it also moves the step input cursor), and a drag from there draws the selection rectangle, which selects the notes with any part of their box in it, with Shift held at the press adds them to the selection and with Ctrl (Cmd) toggles them within it; a drag on a note moves the selected notes in time and pitch, at a note's ends it resizes them; a double click inserts a note of the length quantize's length, on a note deletes it, or with Double-Click Opens Note Expression Editor opens the expression editor ([note-expression.md](note-expression.md)). With Sizing Applies Time Stretch (#1856) a resize stretches the selected notes as a whole instead: the span from the first selected note's start to the last one's end moves its end (or its start) as far as the pressed note's, and the notes' starts and lengths, their expression points and the selected controller events in the span scale with it, in one undo step (`midi.stretch`), shown while dragging, bent into an accelerando or a ritardando by the Stretch Curve setting (`editing.stretchCurve`, [midi-functions.md](midi-functions.md)); nothing else moves, nothing moves before its part, and each note ends where the stretch puts its end, so notes that touch still do. Only the object selection tool's resizes stretch: the drumstick resizes each note | pp. 266, 1211-1214, 1220, 1308 |
+| Object Selection | A click selects a note, Ctrl (Cmd) or Shift and a click adds or removes it, a click in the empty grid deselects (with step input on, it also moves the step input cursor), and a drag from there draws the selection rectangle, which selects the notes with any part of their box in it, with Shift held at the press adds them to the selection and with Ctrl (Cmd) toggles them within it; a drag on a note moves the selected notes in time and pitch, with Alt (Opt) held at the press it copies them there, with the selected controller events, in one undo step (p. 1141, #2897; also from one in-place editor onto another), the copies shown at the mouse while the notes stay, at a note's ends it resizes them; a double click inserts a note of the length quantize's length, on a note deletes it, or with Double-Click Opens Note Expression Editor opens the expression editor ([note-expression.md](note-expression.md)). With Sizing Applies Time Stretch (#1856) a resize stretches the selected notes as a whole instead: the span from the first selected note's start to the last one's end moves its end (or its start) as far as the pressed note's, and the notes' starts and lengths, their expression points and the selected controller events in the span scale with it, in one undo step (`midi.stretch`), shown while dragging, bent into an accelerando or a ritardando by the Stretch Curve setting (`editing.stretchCurve`, [midi-functions.md](midi-functions.md)); nothing else moves, nothing moves before its part, and each note ends where the stretch puts its end, so notes that touch still do. Only the object selection tool's resizes stretch: the drumstick resizes each note | pp. 266, 1211-1214, 1220, 1308 |
 | Draw | A click draws a note of the length quantize's length, a drag to the right a multiple of it; up or down changes its velocity, from Insert Velocity by one per dp past the drag threshold, shown beside it while dragging, with Alt its pitch instead, and with Shift left or right moves it at its length, snapped (as the drumstick, [drum-editor.md](drum-editor.md)) | p. 1212 |
 | Line | A drag draws a note of the length quantize's length every length quantize step from the snapped press to the mouse (to the left, from the mouse to the press), at the pitches the chosen line mode's shape has between the press's row and the mouse's: Line a straight line, Parabola a curve, Sine, Triangle and Square from the one to the other and back once every quantize grid (as on the controller lanes, `engine::midi::LineShape`, [controller-lanes.md](controller-lanes.md)); with Ctrl (Cmd) at the press's pitch; Paint a note at the row under the mouse at every step it goes over. The notes show while dragged (`.key-note.drawing`) and go into the pressed part at the release in one `note.add`, at Insert Velocity | p. 1213 |
 | Erase | A click deletes the note | p. 1212 |
@@ -300,7 +321,8 @@ not the project window's selected events.
   Sound Slot, Voice or Scale/Chords, and Setup for the schemes with colors of their own but Part and Sound Slot. The
   drum editor and the in-place editor have it too.
 - **Setup panes** (p. 1575, [docking.md](docking.md)): the toolbar's sections are Tool Buttons, Transpose Palette,
-  Step Input (with MIDI Input and the recording options), Auto Select Controllers, Acoustic Feedback, Length Quantize,
+  Step Input (with MIDI Input and the recording options), Auto Select Controllers, Acoustic Feedback, Snap and Solo
+  Editor (not in the in-place editors), Length Quantize,
   Insert Velocity, Event Colors, then Note Expression and Indicate Transpositions in the key editor, and Drum Map,
   Pitch Visibility, Solo Instrument, Names, Show Note Length and Grid Type in the drum editor; the info line's are its
   fields. A right click on the toolbar or the info line opens its setup pane (`#key-toolbar-setup`, `#key-info-setup`,
@@ -325,14 +347,24 @@ not the project window's selected events.
 
 ## Not yet
 
-The nudge buttons, Solo Editor, Record in Editor, pitch visibility, the Scale Assistant, the status line and Set up
-Window Layout; the zoom sliders; drum map names in the key editor and articulation names; Add to Chord Track, Match with
-Chord Track, Create Chord Events and the chord insert tools; quantizing from the toolbar (#132) and the Length section's
-functions (#133); editing selection ranges (moving, resizing and splitting the notes at their edges, pp. 287-288) and
-the info line's Range Start, Range End and Range Length (p. 1199).
+The nudge buttons and the nudges of a note's start and end, Record in Editor, pitch visibility, the Scale Assistant,
+the status line and Set up Window Layout; the zoom sliders; drum map names in the key editor and articulation names;
+Add to Chord Track, Match with Chord Track, Create Chord Events and the chord insert tools; quantizing from the
+toolbar (#132) and the Length section's functions (#133); editing selection ranges (moving, resizing and splitting the
+notes at their edges, pp. 287-288) and the info line's Range Start, Range End and Range Length (p. 1199).
 
 ## Checks
 
+- `tests/midieditorkeys_ui_tests.cpp`: the project window's commands in the key, drum, in-place and list editor, in the
+  editor window and the lower zone, leaving the project window's events, selection, zoom and tool alone (#2896, #2897,
+  #2898): Select All, None, Invert, In Loop, From Start to Cursor and From Cursor to End by key and from both windows'
+  Edit menus, Left and Right with and without Shift, also playing the note with Acoustic Feedback until the key goes up,
+  Duplicate, Repeat with its dialog and the nudges with their undo steps, a drag with Alt copying notes with the copies
+  shown while dragged and a click with Alt copying none, H, G, Shift+F, the zoom history, Ctrl and the wheel, the number
+  keys, F9 and F10, H and G in an in-place editor zooming the project window, and J and the Snap button with notes
+  drawn, moved and resized freely, J in an in-place editor with a note moved there; copies of a quantized controller
+  event and of a step while new controller events are ramps; Delete and Backspace after a click on the list editor's
+  toolbar; the Solo Editor button and mode menu of the three editors (#2901).
 - `tests/keyeditormarkers_ui_tests.cpp`: the marker lines for the active marker track, every track and none by
   `ui.markerLines`, at the cycle markers' two ends, in the note display and on the Velocity lane; following a moved,
   removed and added marker, undo and the setting; alignment with the notes after the Zoom tool, lines outside the time

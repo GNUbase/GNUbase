@@ -378,6 +378,21 @@ TEST_CASE("the insert effect selector offers scanned third-party effects from th
 	app.shell().step(std::chrono::milliseconds(0));
 	CHECK(!has(element(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]"), "hidden"));
 	CHECK(has(element(app, window, "#mixer-effect-menu menuitem[effect=\"builtin:eq\"]"), "hidden"));
+
+	// A change of the plugins while the user searches keeps the search field's focus and text, and filters the new
+	// items.
+	app.call("plugins.setHidden", {{"plugin", "test:gain"}, {"hidden", true}});
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]").empty(); }));
+	CHECK(has(element(app, window, "#mixer-effect-menu menuitem[effect=\"builtin:eq\"]"), "hidden"));
+	app.call("plugins.setHidden", {{"plugin", "test:gain"}, {"hidden", false}});
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]").size() == 1; }));
+	app.ui().text(window, " Test");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!has(element(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]"), "hidden"));
+	CHECK(has(element(app, window, "#mixer-effect-menu menuitem[effect=\"builtin:eq\"]"), "hidden"));
+	CHECK(element(app, window, "#mixer-effect-menu input.insert-search").at("value") == "GNUbase Test");
 	app.ui().key(window, "Mod+A");
 	app.ui().key(window, "Backspace");
 	app.shell().step(std::chrono::milliseconds(0));
