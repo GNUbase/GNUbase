@@ -188,7 +188,8 @@ namespace gnubase::engine::plugins
 		{
 			double set = 0.0;
 			// The value the plugin reports, if its state may lack it: no block ran since a flush handed it over, and a
-			// VST3 plugin's processor, whose state it is, learns values in blocks only.
+			// VST3 plugin's processor, whose state it is, learns values in blocks only. The adapter gives it one before
+			// it saves, which a plugin that can't be activated doesn't get.
 			std::optional<double> reported;
 		};
 		// Those that still wait for a block are left out.
@@ -198,6 +199,9 @@ namespace gnubase::engine::plugins
 		// over with Params::flushParams, and reports what the plugin changed itself, e.g. in its editor. Does nothing
 		// while the plugin is active, as its next block does both.
 		void flushParameters();
+		// [main] While the plugin is inactive: hands it these values, by parameter id, whatever setParameters gave it.
+		// For a built-in plugin, which gets its values with the automation while it is active.
+		void giveParameters(const std::map<uint32_t, double>& values);
 
 		// [any] From the next block on, the slot outputs its input while the plugin keeps processing, crossfading over
 		// that block. The input is delayed by the plugin's latency, which the slot keeps reporting, so bypassing

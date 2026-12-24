@@ -495,6 +495,37 @@ namespace gnubase::engine::plugins
 		} while (!m_eventsIn.empty() && m_seenChanges != m_changes.load(std::memory_order_acquire));
 	}
 
+	void PluginSlot::giveParameters(const std::map<uint32_t, double>& values)
+	{
+		rt::assertNotRealtime("PluginSlot::giveParameters");
+		auto* params = m_plugin && !m_active ? plugin::extension<plugin::Params>(*m_plugin) : nullptr;
+		if (params == nullptr)
+			return;
+		const auto flush = [this, params]
+		{
+			params->flushParams(m_eventsIn, m_eventsOut);
+			m_eventsIn.clear();
+			m_eventsOut.clear();
+		};
+		m_eventsIn.clear();
+		m_eventsOut.clear();
+		for (const auto& [parameter, value] : values)
+		{
+			plugin::Event event;
+			event.type = plugin::EventType::ParamValue;
+			event.port = -1;
+			event.channel = -1;
+			event.key = -1;
+			event.param = parameter;
+			event.value = value;
+			if (m_eventsIn.push(event))
+				continue;
+			flush();
+			m_eventsIn.push(event);
+		}
+		flush();
+	}
+
 	std::map<uint32_t, PluginSlot::Delivered> PluginSlot::deliveredParameters() const
 	{
 		rt::assertNotRealtime("PluginSlot::deliveredParameters");

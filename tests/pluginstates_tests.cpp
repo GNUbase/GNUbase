@@ -368,6 +368,49 @@ TEST_CASE("values set for a hosted VST3 plugin are saved, also without a state o
 		0.75);
 }
 
+TEST_CASE("settings copied from a hosted VST3 plugin whose slot is off have its latest values", "[integration]")
+{
+	using namespace tests::vst3adapter;
+	Session session(false);
+	Client& client = session.client;
+	const std::string id = std::string("vst3:") + g_classId;
+	plugin::Descriptor descriptor;
+	descriptor.id = id;
+	descriptor.format = "vst3";
+	descriptor.formatId = g_classId;
+	descriptor.name = "Adapter Test";
+	descriptor.vendor = "GNUbase";
+	descriptor.features = {"audio-effect"};
+	session.engine.pluginManager().noteLoaded({id, GNUBASE_VST3_ADAPTERTEST, descriptor.vendor}, descriptor);
+	const auto channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+	const auto insert = [&]
+	{
+		const auto slot =
+			run(client, "plugin.insert", {{"channel", channel}, {"plugin", id}}).at("slot").at("id").get<ObjectId>();
+		session.settle();
+		return slot;
+	};
+	const auto gain = [&](ObjectId slot)
+	{ return Json{{"channel", channel}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", int{Gain}}}}}; };
+	const ObjectId source = insert();
+	const ObjectId copy = insert();
+	run(client, "plugin.set", {{"slot", source}, {"active", false}});
+	session.settle();
+	Json set = gain(source);
+	set["value"] = 0.75;
+	run(client, "parameter.set", set);
+	session.settle();
+	for (const auto& [command, slot] : {std::pair{"plugin.copySettings", source}, {"plugin.pasteSettings", copy}})
+	{
+		const Json job =
+			test::waitForJob(client, run(client, command, {{"slot", slot}}).at("job").at("id").get<uint64_t>());
+		INFO(job.dump());
+		REQUIRE(job.at("state") == "done");
+	}
+	CHECK(run(client, "parameter.get", gain(copy)).at("parameter").at("value") == 0.75);
+	CHECK(run(client, "parameter.get", gain(source)).at("parameter").at("value") == 0.75);
+}
+
 TEST_CASE("a hosted plugin whose process is gone is saved with the state it had", "[integration]")
 {
 	const test::TempDir dir;

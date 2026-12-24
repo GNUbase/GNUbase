@@ -1945,3 +1945,73 @@ TEST_CASE("channel FX chain presets save a channel's inserts and load them onto 
 	CHECK_THAT(reject(client, "channel.loadFxChainPreset", {{"channel", target}, {"name", "Vocal"}}),
 		ContainsSubstring("no FX chain preset"));
 }
+
+TEST_CASE("presets and copied settings of a built-in effect whose slot is off have its latest values", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1}});
+	const ObjectId channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+	const auto insert = [&]
+	{
+		const ObjectId slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:gainPan"}})
+								  .at("slot")
+								  .at("id")
+								  .get<ObjectId>();
+		gnubase::test::waitForPlugin(client, slot);
+		return slot;
+	};
+	const ObjectId source = insert();
+	const auto set = [&](double gain)
+	{ run(client, "parameter.set", {{"channel", channel}, {"target", pluginTarget(source, 0)}, {"value", gain}}); };
+	const auto gainOf = [&](ObjectId slot)
+	{
+		return run(client, "parameter.get", {{"channel", channel}, {"target", pluginTarget(slot, 0)}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+	const auto finish = [&](const std::string& command, const Json& parameters)
+	{
+		const Json job =
+			gnubase::test::waitForJob(client, run(client, command, parameters).at("job").at("id").get<uint64_t>());
+		INFO(command << ": " << job.dump());
+		REQUIRE(job.at("state") == "done");
+		return job;
+	};
+	const auto savedBytes = [&](const std::string& name)
+	{
+		const Json job = finish("plugin.savePreset", {{"slot", source}, {"name", name}});
+		std::ifstream input(std::filesystem::u8path(job.at("result").at("file").get<std::string>()), std::ios::binary);
+		return std::string((std::istreambuf_iterator<char>(input)), std::istreambuf_iterator<char>());
+	};
+	set(-3.0);
+	run(client, "audio.render", {{"frames", 64}});
+	const std::string before = savedBytes("On");
+	run(client, "plugin.set", {{"slot", source}, {"active", false}});
+	REQUIRE(until([&] { return run(client, "plugin.get", {{"slot", source}}).at("slot").at("status") == "inactive"; }));
+
+	set(-6.0);
+	REQUIRE(gainOf(source) == -6.0);
+	const std::string off = savedBytes("Off");
+	CHECK(off != before);
+	const ObjectId loaded = insert();
+	finish("plugin.loadPreset", {{"slot", loaded}, {"name", "Off"}, {"source", "user"}});
+	CHECK(gainOf(loaded) == -6.0);
+	finish("plugin.copySettings", {{"slot", source}});
+	const ObjectId pasted = insert();
+	finish("plugin.pasteSettings", {{"slot", pasted}});
+	CHECK(gainOf(pasted) == -6.0);
+
+	// An undone value too, and the slot plays the same once it is on.
+	run(client, "history.undo", {{"steps", 4}}); // the two loads and the two inserts
+	run(client, "history.undo");
+	REQUIRE(gainOf(source) == -3.0);
+	CHECK(savedBytes("Undone") == before);
+	run(client, "history.redo");
+	run(client, "plugin.set", {{"slot", source}, {"active", true}});
+	gnubase::test::waitForPlugin(client, source);
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(savedBytes("On again") == off);
+}

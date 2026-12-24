@@ -309,6 +309,14 @@ namespace gnubase::pluginhost::vst3
 		void mappedChange(vst::Vst::ParamID id, double normalized, vst::int32 offset) noexcept;
 		void addEvent(vst::Vst::Event& event) noexcept;
 		void takeMainThreadChanges() noexcept;
+		// The values from the main thread, without the editor's edits; false if some must wait for the next block.
+		bool takeValues() noexcept;
+		// A process call without audio, as VST3 gives a processor parameter changes, and what it put out.
+		void beginEmptyBlock() noexcept;
+		void runEmptyBlock() noexcept;
+		// [main] Gives the values that wait for the next activation to the processor, which takes them in a process
+		// call only: activates the plugin for an empty block. Does nothing while it is active.
+		void giveWaitingValues();
 		void drainEdits(plugin::EventList* out, bool toProcessor) noexcept;
 		void setContext(
 			const plugin::Process& process, const plugin::TransportSegment& segment, uint32_t start) noexcept;

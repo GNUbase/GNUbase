@@ -13,6 +13,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -2395,4 +2396,43 @@ TEST_CASE("a VST3 plugin's channel context reaches its controller in a plugin ho
 	CHECK(textOf(*remote, ContextNameLength) == "5");
 	CHECK(textOf(*remote, ContextColor) == "FFABCDEF");
 	CHECK(textOf(*remote, ContextCalls) == "2");
+}
+
+TEST_CASE("an inactive VST3 plugin saves the values that no block took to its processor", "[integration]")
+{
+	Vst3Fixture fixture;
+	const std::vector<float> input = ramp(128);
+	const auto playedGain = [&input](plugin::Plugin& plugin)
+	{
+		start(plugin);
+		const std::vector<float> output = Runner(plugin).run(input);
+		stop(plugin);
+		return output[g_defaultLatency + 10] / input[10];
+	};
+	const auto flush = [](plugin::Plugin& plugin, uint32_t param, double value)
+	{
+		plugin::EventList in(4);
+		plugin::EventList out(16);
+		REQUIRE(in.push(paramEvent(0, param, value)));
+		ext<plugin::Params>(plugin).flushParams(in, out);
+	};
+	const bool played = GENERATE(false, true); // whether it was active before
+	const bool editor = GENERATE(false, true); // whether its own editor changes the value, to 0.25
+	CAPTURE(played, editor);
+	const std::unique_ptr<plugin::Plugin> plugin = fixture.create();
+	if (played)
+		static_cast<void>(playedGain(*plugin));
+	flush(*plugin, Gain, 0.75);
+	if (editor)
+		flush(*plugin, EditTrigger, 1.0);
+	const double gain = editor ? 0.25 : 0.75;
+
+	std::vector<uint8_t> state;
+	REQUIRE(ext<plugin::State>(*plugin).saveState(state, plugin::StateContext::Preset));
+	const std::unique_ptr<plugin::Plugin> other = fixture.create();
+	REQUIRE(ext<plugin::State>(*other).loadState(state.data(), state.size(), plugin::StateContext::Preset));
+	CHECK(valueOf(*other, Gain) == Approx(gain));
+	CHECK(playedGain(*other) == Approx(2.0 * gain)); // the processor's, which is twice the value
+	CHECK(valueOf(*plugin, Gain) == Approx(gain));
+	CHECK(playedGain(*plugin) == Approx(2.0 * gain));
 }

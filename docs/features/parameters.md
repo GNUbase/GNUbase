@@ -52,11 +52,12 @@ then its defaults.
   instance unchanged, so the report doesn't become the undo step's previous state or wait forever.
 - **Plugins in slots that are off.** No block takes parameter changes to an inactive plugin, so the engine hands it the
   values set with `parameter.set` with `Params::flushParams`, as a job on the plugin job thread: its editor, its texts
-  and the state it saves for a preset have them. There are two exceptions. A VST3 plugin's processor, and so its state,
-  gets them only with its first block: until then the adapter keeps the latest value of each parameter, and drops them
-  when a state is loaded. When the plugin moves to another host process before that block, the proxy sends the values
-  the state lacks to the new instance. A built-in effect gets its values from its automation lanes' static values,
-  which only a block sends, so its state doesn't have them while its slot is off. A parameter the user changes in such a
+  and the state it saves for a preset have them. Two kinds need more (#3001). A VST3 plugin's processor, whose state it
+  is, takes parameter changes in process calls only: until its first block the adapter keeps the latest value of each
+  parameter, and drops them when a state is loaded. Before it saves the state it activates the plugin and gives the
+  processor the values with a process call without audio (`Vst3Plugin::giveWaitingValues`), at the sample rate and
+  block size the plugin was active for last. A built-in effect gets its values from its automation lanes' static values,
+  which only a block sends, so it gets them all right before its state is saved. A parameter the user changes in such a
   plugin's own editor reaches the document the same way (`HostParams::requestParamFlush`), without writing automation.
 - **Hung or failed plugins.** A slot whose plugin has failed (`PluginSlot::failed()`, e.g. a crashed or hung host)
 - **Undo of a hosted plugin's values** (#3029). Undoing a `parameter.set` gives the plugin the value the parameter had

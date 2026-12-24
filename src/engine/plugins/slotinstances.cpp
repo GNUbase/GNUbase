@@ -73,6 +73,18 @@ namespace gnubase::engine::plugins
 			return values;
 		}
 
+		// The values of a built-in plugin whose slot is off, and which so gets none from the automation; else none.
+		std::map<uint32_t, double> inactiveParameters(const RenderSlot& slot)
+		{
+			std::map<uint32_t, double> values;
+			if (const processors::BuiltinInfo* info =
+					slot.active ? nullptr : processors::findBuiltinPlugin(slot.plugin))
+				for (const processors::ParameterInfo& parameter : info->parameters)
+					values[parameter.id] =
+						processors::BuiltinPlugin::staticValue(parameter, slot.parameters, slot.state.get());
+			return values;
+		}
+
 		// The built-in audio plugins only: the factory also makes the MIDI effects, which have no audio output and
 		// belong in the MIDI slots, so a slot that names one (e.g. from a project file) is unavailable.
 		std::unique_ptr<plugin::Plugin> makeBuiltin(const std::string& plugin, uint32_t channels, plugin::Host& host)
@@ -236,6 +248,7 @@ namespace gnubase::engine::plugins
 		bool lowLatency = false;         // the low-latency mode Action::LowLatency switches to
 		double triedRate = 0.0;          // what it was last activated for: a plugin that failed isn't tried again
 		uint32_t triedFrames = 0;
+		std::map<uint32_t, double> inactive; // inactiveParameters, for the jobs that save its state
 
 		void set(Made made)
 		{
@@ -693,6 +706,7 @@ namespace gnubase::engine::plugins
 				instance->host = std::make_shared<EngineHost>(m_shared, instance->restart, instance);
 				instance->triedRate = sampleRate;
 				instance->triedFrames = maxFrames;
+				instance->inactive = inactiveParameters(slot);
 				start(instance, want);
 				continue;
 			}
@@ -704,6 +718,7 @@ namespace gnubase::engine::plugins
 				processor = instance->processor;
 				status = instance->status;
 			}
+			instance->inactive = inactiveParameters(slot);
 			if (!processor)
 				continue; // a job is on it, or there is no plugin
 			const bool valuesChanged = processor->setParameters(setParameters(slot), ownParameters(slot));
@@ -885,13 +900,15 @@ namespace gnubase::engine::plugins
 		try
 		{
 			static_cast<void>(shared->jobs.run(
-				[shared, instance, promise, action = std::move(action)]
+				[shared, instance, promise, inactive = instance->inactive, action = std::move(action)]
 				{
 					try
 					{
 						PresetResult result;
 						const std::shared_ptr<PluginSlot> processor =
 							shared->closing ? nullptr : instance->currentProcessor();
+						if (processor)
+							processor->giveParameters(inactive);
 						if (processor && !processor->saveState(result.before, plugin::StateContext::Project))
 							result.before.clear();
 						if (processor && action(*processor))
@@ -935,7 +952,7 @@ namespace gnubase::engine::plugins
 		try
 		{
 			static_cast<void>(shared->jobs.run(
-				[shared, instance, promise, context]
+				[shared, instance, promise, context, inactive = instance->inactive]
 				{
 					try
 					{
@@ -943,7 +960,10 @@ namespace gnubase::engine::plugins
 						const std::shared_ptr<PluginSlot> processor =
 							shared->closing ? nullptr : instance->currentProcessor();
 						if (processor)
+						{
+							processor->giveParameters(inactive);
 							result.ok = processor->saveState(result.data, context);
+						}
 						promise->set_value(std::move(result));
 					}
 					catch (...)

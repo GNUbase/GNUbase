@@ -1001,12 +1001,18 @@ namespace gnubase::pluginhost::vst3
 
 	void Vst3Plugin::takeMainThreadChanges() noexcept
 	{
+		if (takeValues())
+			drainEdits(nullptr, true);
+	}
+
+	bool Vst3Plugin::takeValues() noexcept
+	{
 		// Values from the main thread, in order: one that didn't fit into the last block first. What doesn't fit stays
 		// queued for the next block, so nothing is lost.
 		if (m_hasPendingValue)
 		{
 			if (!m_inChanges.add(m_pendingValue.id, 0, m_pendingValue.value))
-				return;
+				return false;
 			m_hasPendingValue = false;
 		}
 		Edit edit;
@@ -1016,10 +1022,10 @@ namespace gnubase::pluginhost::vst3
 			{
 				m_pendingValue = edit;
 				m_hasPendingValue = true;
-				return;
+				return false;
 			}
 		}
-		drainEdits(nullptr, true);
+		return true;
 	}
 
 	void Vst3Plugin::drainEdits(plugin::EventList* out, bool toProcessor) noexcept
@@ -1893,18 +1899,29 @@ namespace gnubase::pluginhost::vst3
 		}
 
 		// Audio thread: a block without audio, as VST3 flushes parameters.
-		m_inChanges.clear();
-		m_outChanges.clear();
-		m_inEvents.clear();
-		m_outEvents.clear();
-		m_outputs.clear();
-		m_subBlockStart = 0;
+		beginEmptyBlock();
 		takeMainThreadChanges();
 		for (const plugin::Event& event : in)
 		{
 			if (event.space == plugin::g_coreEventSpace && event.type == plugin::EventType::ParamValue)
 				inputEvent(event, in, 0);
 		}
+		runEmptyBlock();
+		emitOutputs(out);
+	}
+
+	void Vst3Plugin::beginEmptyBlock() noexcept
+	{
+		m_inChanges.clear();
+		m_outChanges.clear();
+		m_inEvents.clear();
+		m_outEvents.clear();
+		m_outputs.clear();
+		m_subBlockStart = 0;
+	}
+
+	void Vst3Plugin::runEmptyBlock() noexcept
+	{
 		vst::Vst::ProcessData data;
 		data.processMode = vstProcessMode(m_mode);
 		data.symbolicSampleSize = vst::Vst::kSample32;
@@ -1914,7 +1931,42 @@ namespace gnubase::pluginhost::vst3
 		data.outputEvents = &m_outEvents;
 		runProcess(data);
 		collectOutputs(0);
-		emitOutputs(out);
+	}
+
+	void Vst3Plugin::giveWaitingValues()
+	{
+		if (m_active || m_waitingValues.empty())
+			return;
+		constexpr double anyRate = 44100.0; // for a plugin that wasn't active yet
+		constexpr uint32_t anyFrames = 512;
+		if (activate(m_sampleRate > 0.0 ? m_sampleRate : anyRate, 1, m_maxFrames > 0 ? m_maxFrames : anyFrames) &&
+			startProcessing())
+		{
+			bool changed = false;
+			// Usually one block, which has room for a value of every parameter.
+			for (;;)
+			{
+				beginEmptyBlock();
+				takeValues();
+				if (m_inChanges.getParameterCount() == 0)
+					break;
+				runEmptyBlock();
+				for (const Output& output : m_outputs)
+				{
+					const plugin::Event& event = output.event;
+					const Param* param = event.type == plugin::EventType::ParamValue ? findParam(event.param) : nullptr;
+					changed = changed || (param != nullptr && (param->info.flags & plugin::ParamInfo::ReadOnly) == 0);
+				}
+				m_outputs.clear();
+			}
+			// What the values changed with them, such as a program's parameters: this block reports to nobody.
+			if (changed && m_hostParams != nullptr)
+			{
+				updateController();
+				m_hostParams->rescanParams(plugin::HostParams::Values);
+			}
+		}
+		deactivate();
 	}
 
 	// ---- Edits, restarts and other notifications from the controller ----
@@ -2078,7 +2130,8 @@ namespace gnubase::pluginhost::vst3
 	{
 		if (!m_initialized)
 			return false;
-		updateController(); // whose values may be all that is saved
+		giveWaitingValues(); // the state is the processor's
+		updateController();  // whose values may be all that is saved
 		MemoryStream component;
 		const vst::tresult saved = m_component->getState(&component);
 		// The SDK's base class answers so for a plugin without a state of its own, such as a simple meter.
