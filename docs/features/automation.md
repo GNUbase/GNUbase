@@ -394,7 +394,9 @@ channel's static value. All of this allocates nothing on the audio thread.
   `shown`, the channel's keys as `project.get` has them with those values in them. The values come from the curves of
   the newest render snapshot, so they are what plays: a frozen track lists only the lanes that play after its freeze
   file, such as volume, pan and mute, a MIDI track's instrument lanes show on the instrument's channel, but not those of
-  a silent MIDI track, and a target in a gap isn't listed. Only a fader shows its own curve, without its VCA faders'
+  a silent MIDI track, and a target in a gap isn't listed. `directRouting` in `shown` has each switch as its lane plays
+  it, on its own whatever Summing Mode says, those without a lane static and those of slots without a destination off
+  (#3018). Only a fader shows its own curve, without its VCA faders'
   (`RenderSnapshot::faders`). The event `automation.values` announces the list whenever it changed, after edits, undo,
   transport commands and settings that shape the curves (virgin territory, the controllers' merge modes), and while the
   device plays about 25 times a second: the cue thread posts `automation.syncValues` then, if any lane plays, so the
@@ -427,7 +429,7 @@ what automation plays, and `quickControl.set` writes no automation.
   where the lane plays another one; and in the app a fader dragged in touch mode punches out on release, faders, wheel
   turns and mute clicks write again after a cycle lap, the wheel lets go with the mouse still on the fader, a linked
   channel moves as the dragged fader does, a click writes a strip's switch, and faders, panners, send levels, mute
-  buttons and a bus's strip follow their lanes. The sampler's, the drum machine's and the insert slots' panels following
+  buttons, direct routing switches and a bus's strip follow their lanes. The sampler's, the drum machine's and the insert slots' panels following
   theirs are in those panels' UI tests.
 - `tests/ccautomation_tests.cpp`: the CC Automation Setup settings' defaults, changes that are no undo step, the refusal
   of a global Use Global Settings, of a controller number out of range and of a controller listed twice, the refusal of

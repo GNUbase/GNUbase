@@ -79,8 +79,8 @@ and busses that `channel.changed` and `bus.changed` or `bus.volume.changed` brin
 only their strips, the Deactivate All buttons and the channel settings window's Go to Output, so that a drag follows
 the mouse however many tracks the project has (#1881). A
 control's last step answered, its strip shows the engine's value; a refused one reads the project again. Faders,
-panners, mute buttons, send levels and switches and the strip sections' controls show what automation plays at the
-cursor (`automation.values`, [automation.md](automation.md), #2874) in place of the static values.
+panners, mute buttons, send levels and switches, direct routing switches and the strip sections' controls show what
+automation plays at the cursor (`automation.values`, [automation.md](automation.md), #2874) in place of the static values.
 
 ```
 .mixer
