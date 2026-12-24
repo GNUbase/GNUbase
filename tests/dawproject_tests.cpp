@@ -2741,3 +2741,40 @@ TEST_CASE("sixteen sends round trip, and a project from before them loads unchan
 			CHECK(sends[s].at("linkPan") == (s < 8 ? allLinked || s != 3 : allLinked));
 	}
 }
+
+TEST_CASE("a project with automation lanes their tracks lack loads without them and keeps the rest", "[integration]")
+{
+	// What Write Automation wrote before #2954: a VCA track's mute, and a hosted instrument's parameter as a plugin
+	// lane, whose slot is the channel's id.
+	const test::TempDir dir;
+	const std::string file = utf8(dir.path() / "lanes.dawproject");
+	Engine engine;
+	Client client(engine);
+	const Json vca = run(client, "track.add", {{"type", "vca"}});
+	const Json instrument = run(client, "track.add", {{"type", "instrument"}});
+	run(client, "track.set", {{"track", idOf(vca, "track")}, {"writeAutomation", true}}); // only GNUbase's entry has it
+	run(client, "automationLane.add", {{"track", idOf(vca, "track")}, {"target", {{"type", "volume"}}}});
+	const Json expected = run(client, "project.get");
+	run(client, "project.save", {{"path", file}});
+	auto entries = readZip(file);
+	Json extension = Json::parse(entries.at("gnubase.json"));
+	Json& lanes = extension.at("project").at("automation");
+	REQUIRE(lanes.size() == 1);
+	Json mute = lanes.at(0);
+	mute["id"] = 9001;
+	mute["target"] = {{"type", "mute"}};
+	Json plugin = lanes.at(0);
+	plugin["id"] = 9002;
+	plugin["track"] = idOf(instrument, "track");
+	plugin["target"] = {{"type", "plugin"}, {"slot", idOf(instrument, "channel")}, {"parameter", 1}};
+	lanes.push_back(mute);
+	lanes.push_back(plugin);
+	entries["gnubase.json"] = extension.dump();
+	writeZip(file, entries);
+
+	const Json warnings = run(client, "project.load", {{"path", file}}).at("warnings");
+	REQUIRE(warnings.size() == 2);
+	CHECK_THAT(warnings.at(0).get<std::string>(), ContainsSubstring("automation lane 9001 was dropped"));
+	CHECK_THAT(warnings.at(1).get<std::string>(), ContainsSubstring("automation lane 9002 was dropped"));
+	CHECK(run(client, "project.get") == expected);
+}
