@@ -103,6 +103,13 @@ namespace
 	{
 		run(client, "genericRemote.remoteInput", {{"events", events}});
 	}
+
+	// The messages at a time of their own, in ms, so that what counts as one movement doesn't depend on the test's
+	// speed.
+	void inputAt(Client& client, double time, const Json& events)
+	{
+		run(client, "genericRemote.remoteInput", {{"time", time}, {"events", events}});
+	}
 }
 
 TEST_CASE("genericRemote.set saves a setup globally and checks it", "[unit]")
@@ -218,7 +225,7 @@ TEST_CASE("a control change moves a channel parameter over its range, in one und
 
 	// A run of messages is one undo step.
 	const size_t before = run(client, "history.get").at("position").get<size_t>();
-	input(client, Json::array({message(0xB0, 0, 7, 0), message(0xB0, 0, 7, 127), message(0xB0, 0, 7, 0)}));
+	inputAt(client, 0.0, Json::array({message(0xB0, 0, 7, 0), message(0xB0, 0, 7, 127), message(0xB0, 0, 7, 0)}));
 	CHECK(run(client, "history.get").at("position").get<size_t>() == before + 1);
 	CHECK(panOf(client, track) == Approx(-1.0));
 	run(client, "history.undo");
@@ -228,6 +235,50 @@ TEST_CASE("a control change moves a channel parameter over its range, in one und
 	const size_t steps = run(client, "history.get").at("position").get<size_t>();
 	input(client, Json::array({message(0xB0, 0, 5, 0)}));
 	CHECK(run(client, "history.get").at("position").get<size_t>() == steps);
+}
+
+TEST_CASE("one movement of the generic remote's controls is one undo step", "[unit]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	const TestTrack track = addTrack(client);
+	const TestTrack other = addTrack(client);
+	setup(client, Json::array({control("cc", 7), control("cc", 8), control("noteOn", 36)}),
+		Json::array({parameterAssignment(track.position, "pan"), parameterAssignment(other.position, "pan"),
+			commandAssignment("track.add", {{"type", "audio"}})}));
+	// The track quick controls listen to the same controller: their steps come between the generic remote's.
+	run(client, "quickControl.assign", {{"track", track.track}, {"slot", 0}, {"target", {{"type", "volume"}}}});
+	run(client, "quickControl.setRemote",
+		{{"controls",
+			Json::array({Json{{"channel", 0}, {"controller", 7}}, nullptr, nullptr, nullptr, nullptr, nullptr, nullptr,
+				nullptr})}});
+	run(client, "quickControl.remoteFocus", {{"track", track.track}});
+	const auto position = [&] { return run(client, "history.get").at("position").get<size_t>(); };
+	const size_t before = position();
+	const double volume = parameterOf(client, track, "volume").at("value").get<double>();
+
+	for (int step = 0; step < 50; ++step)
+	{
+		const double time = 1000.0 + (step * 5.0);
+		run(client, "quickControl.remoteInput",
+			{{"time", time}, {"events", {{{"channel", 0}, {"controller", 7}, {"value", 70 + step}}}}});
+		inputAt(client, time, Json::array({message(0xB0, 0, 7, 70 + step), message(0xB0, 0, 8, 60 - step)}));
+	}
+	CHECK(panOf(client, track) > 0.5);
+	CHECK(panOf(client, other) < -0.5);
+	CHECK(position() == before + 1);
+	run(client, "history.undo");
+	CHECK(panOf(client, track) == Approx(0.0));
+	CHECK(panOf(client, other) == Approx(0.0));
+	CHECK(parameterOf(client, track, "volume").at("value") == volume);
+
+	// A pause starts a new step, and so does a command that a button runs in between.
+	inputAt(client, 3000.0, Json::array({message(0xB0, 0, 7, 10)}));
+	inputAt(client, 4000.0, Json::array({message(0xB0, 0, 7, 20)}));
+	CHECK(position() == before + 2);
+	inputAt(client, 4005.0, Json::array({message(0x90, 0, 36, 100)}));
+	inputAt(client, 4010.0, Json::array({message(0xB0, 0, 7, 30)}));
+	CHECK(position() == before + 4);
 }
 
 TEST_CASE("a control of the generic remote writes automation again after the cycle jumped", "[unit]")

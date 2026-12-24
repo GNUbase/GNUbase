@@ -22,6 +22,7 @@
 #endif
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
@@ -1377,9 +1378,10 @@ TEST_CASE(
 	// All events of one remoteInput call are one undo step.
 	const size_t before = run(client, "history.get").at("position").get<size_t>();
 	run(client, "quickControl.remoteInput",
-		{{"events",
-			{{{"channel", 0}, {"controller", 7}, {"value", 64}},
-				{{"channel", 0}, {"controller", 7}, {"value", 127}}}}});
+		{{"time", 0.0}, // long before what audio.render gave it: another movement
+			{"events",
+				{{{"channel", 0}, {"controller", 7}, {"value", 64}},
+					{{"channel", 0}, {"controller", 7}, {"value", 127}}}}});
 	CHECK(panOf(first.track) == 1.0);
 	CHECK(run(client, "history.get").at("position").get<size_t>() == before + 1);
 	run(client, "history.undo");
@@ -1409,6 +1411,66 @@ TEST_CASE(
 	CHECK(panOf(first.track) == -0.5);
 	send(0, 7, 32); // where -0.5 lies
 	CHECK_THAT(panOf(first.track), Catch::Matchers::WithinAbs(-1.0 + ((32.0 / 127.0) * 2.0), 1e-9));
+}
+
+TEST_CASE("one movement of the quick controls' remote control is one undo step", "[unit]")
+{
+	const bool global = GENERATE(false, true);
+	INFO((global ? "global quick controls" : "track quick controls"));
+	const std::string input = global ? "quickControl.globalRemoteInput" : "quickControl.remoteInput";
+	Engine engine;
+	Client client(engine);
+	const TestTrack synth = addSynth(client);
+	if (!global)
+		for (const int each : {0, 1})
+			assign(client, synth.track, each, {{"type", "instrument"}, {"parameter", each}});
+	const auto values = [&]
+	{
+		const Json slots = global ? globalList(client, synth.track) : list(client, synth.track);
+		return Json::array({slot(slots, 0).at("value"), slot(slots, 1).at("value")});
+	};
+	run(client, global ? "quickControl.setGlobalRemote" : "quickControl.setRemote",
+		{{"controls",
+			Json::array({Json{{"channel", 0}, {"controller", 7}}, Json{{"channel", 0}, {"controller", 8}}, nullptr,
+				nullptr, nullptr, nullptr, nullptr, nullptr})}});
+	run(client, global ? "quickControl.globalRemoteFocus" : "quickControl.remoteFocus", {{"track", synth.track}});
+	const auto send = [&](double time, int controller, int value)
+	{
+		run(client, input,
+			{{"time", time}, {"events", {{{"channel", 0}, {"controller", controller}, {"value", value}}}}});
+	};
+	const auto position = [&] { return run(client, "history.get").at("position").get<size_t>(); };
+	const size_t before = position();
+	const Json original = values();
+
+	// Two controls that move at once, over many calls: one step, and one undo restores both.
+	for (int step = 0; step <= 60; ++step)
+		send(1000.0 + (step * 5.0), 7 + (step % 2), 40 + step);
+	const Json moved = values();
+	CHECK(moved != original);
+	CHECK(position() == before + 1);
+	run(client, "history.undo");
+	CHECK(values() == original);
+	run(client, "history.redo");
+	CHECK(values() == moved);
+
+	// After a pause the next movement is a step of its own, however long it takes in all.
+	for (int step = 0; step < 10; ++step)
+		send(5000.0 + (step * 400.0), 7, 10 + step);
+	CHECK(position() == before + 2);
+
+	// So is what follows another edit, without a pause.
+	run(client, "track.set", {{"track", synth.track}, {"name", "Lead"}});
+	send(8605.0, 7, 90);
+	send(8610.0, 7, 91);
+	CHECK(position() == before + 4);
+	run(client, "history.undo", {{"steps", 3}});
+	CHECK(values() == moved);
+
+	// A control that no slot has neither changes the project nor keeps a movement going.
+	const Json revision = run(client, "project.revision");
+	send(20000.0, 100, 1);
+	CHECK(run(client, "project.revision") == revision);
 }
 
 TEST_CASE("quickControl.remoteInput ignores events from a port other than the remote control input", "[unit]")
@@ -1685,9 +1747,10 @@ TEST_CASE(
 	send(0, 7, 0);
 	const size_t before = run(client, "history.get").at("position").get<size_t>();
 	run(client, "quickControl.globalRemoteInput",
-		{{"events",
-			{{{"channel", 0}, {"controller", 7}, {"value", 64}},
-				{{"channel", 0}, {"controller", 7}, {"value", 127}}}}});
+		{{"time", 0.0}, // long before what audio.render gave it: another movement
+			{"events",
+				{{{"channel", 0}, {"controller", 7}, {"value", 64}},
+					{{"channel", 0}, {"controller", 7}, {"value", 127}}}}});
 	CHECK(levelOf(synth.track) == 1.0);
 	CHECK(run(client, "history.get").at("position").get<size_t>() == before + 1);
 	run(client, "history.undo");

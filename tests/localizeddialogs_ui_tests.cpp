@@ -567,6 +567,9 @@ TEST_CASE("the project file and pool dialogs have no untranslated text in pseudo
 	click(app, app.main().id(), row + " span.used");
 	app.ui().key(std::nullopt, "Delete");
 	auditAndCancel(app, "remove-clips");
+	app.call("pool.trash", {{"clips", {clip}}, {"withEvents", true}});
+	run(app, "pool.emptyTrash");
+	auditAndCancel(app, "empty-trash");
 
 	// What a project whose GNUbase data is damaged lost.
 	const fs::path damaged = dir.path() / "Damaged.dawproject";

@@ -1187,8 +1187,9 @@ namespace gnubase::engine
 			processes.push_back(toJson(process));
 		return {{"id", clip.id}, {"name", clip.name}, {"media", clip.media}, {"sourceMedia", clip.sourceMedia},
 			{"processes", std::move(processes)}, {"fadeIn", toJson(clip.fadeIn)}, {"fadeOut", toJson(clip.fadeOut)},
-			{"folder", clip.folder}, {"snapPoint", clip.snapPoint ? Json(*clip.snapPoint) : Json(nullptr)},
-			{"regions", std::move(regions)}, {"hitpoints", std::move(hitpoints)},
+			{"folder", clip.folder}, {"trash", clip.trash},
+			{"snapPoint", clip.snapPoint ? Json(*clip.snapPoint) : Json(nullptr)}, {"regions", std::move(regions)},
+			{"hitpoints", std::move(hitpoints)},
 			{"hitpointFilter",
 				{{"threshold", filter.threshold}, {"intensity", filter.intensity},
 					{"minimumLength", filter.minimumLength}, {"beats", hitpointBeatsText(filter.beats)},
@@ -4093,7 +4094,8 @@ namespace gnubase::engine
 			project.clips[id] = {id, item.at("name").get<std::string>(), item.at("media").get<ObjectId>(),
 				fadeFromJson(item.value("fadeIn", Json::object())), fadeFromJson(item.value("fadeOut", Json::object())),
 				item.value("folder", ObjectId{0}), snapPoint, std::move(regions), std::move(hitpoints), hitpointFilter,
-				clipWarpFromJson(item.value("warp", Json::object())), 0, std::vector<OfflineProcess>()};
+				clipWarpFromJson(item.value("warp", Json::object())), 0, std::vector<OfflineProcess>(),
+				item.value("trash", false)};
 			readOfflineProcessing(project, project.clips.at(id), item, length, warnings);
 		}
 		// A sampler or a drum pad whose clip isn't in the pool plays nothing.
