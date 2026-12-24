@@ -245,9 +245,22 @@ namespace gnubase::engine
 					channels[i] = static_cast<int>(result.channels.size());
 					result.channels.push_back(snapshot.channels[i]);
 				}
+			const auto remapSideChain = [&channels](std::vector<RenderSideChainSource>& sources)
+			{
+				for (RenderSideChainSource& source : sources)
+					if (source.channel >= 0)
+						source.channel = channels.at(static_cast<size_t>(source.channel));
+				sources.erase(std::remove_if(sources.begin(), sources.end(),
+								  [](const RenderSideChainSource& source) { return source.channel < 0; }),
+					sources.end());
+			};
 			for (auto& bus : result.busses)
+			{
 				if (bus.parent >= 0)
 					bus.parent = busses.at(static_cast<size_t>(bus.parent));
+				for (RenderSlot& slot : bus.slots)
+					remapSideChain(slot.sideChain);
+			}
 			for (auto& channel : result.channels)
 			{
 				channel.cueSends.clear(); // cue mixes are monitoring outputs, not part of a mixdown
@@ -319,15 +332,6 @@ namespace gnubase::engine
 					}
 					event.media = index;
 				}
-				const auto remapSideChain = [&channels](std::vector<RenderSideChainSource>& sources)
-				{
-					for (RenderSideChainSource& source : sources)
-						if (source.channel >= 0)
-							source.channel = channels.at(static_cast<size_t>(source.channel));
-					sources.erase(std::remove_if(sources.begin(), sources.end(),
-									  [](const RenderSideChainSource& source) { return source.channel < 0; }),
-						sources.end());
-				};
 				for (RenderSlot& slot : channel.slots)
 					remapSideChain(slot.sideChain);
 				std::optional<RenderSlot>& instrumentSlot = channel.instrumentSlot;
@@ -1395,12 +1399,14 @@ namespace gnubase::engine
 	void AudioEngine::requireNoExternalEffects(const RenderSnapshot& snapshot, const Json& project,
 		const std::vector<ObjectId>& objects, const std::string& point) const
 	{
-		std::vector<std::pair<const RenderChannel*, const RenderSlot*>> external;
-		for (const RenderChannel& channel : snapshot.channels)
-			for (const RenderSlot& slot : channel.slots)
+		std::vector<std::pair<ObjectId, const RenderSlot*>> external; // with the channel or bus it is on
+		forEachSlot(snapshot,
+			[&](ObjectId owner, const RenderSlot& slot)
+			{
 				if (m_slots && slot.active && !slot.bypass && externalEffectName(slot.plugin) &&
 					(m_slots->status(slot.id) == "active" || m_slots->status(slot.id) == "loading"))
-					external.emplace_back(&channel, &slot);
+					external.emplace_back(owner, &slot);
+			});
 		if (external.empty())
 			return;
 		// One may only be left out where no render would hold it. For each object that is one on another path, or one
@@ -1408,11 +1414,10 @@ namespace gnubase::engine
 		for (const ObjectId object : objects)
 		{
 			const std::set<ObjectId> upstream = upstreamObjects(snapshot, {object});
-			for (const auto& [channel, slot] : external)
+			for (const auto& [owner, slot] : external)
 			{
-				const bool afterPoint =
-					channel->id == object && point != "output" && (point == "source" || !slot->preFader);
-				require(upstream.count(channel->id) == 0 || afterPoint,
+				const bool afterPoint = owner == object && point != "output" && (point == "source" || !slot->preFader);
+				require(upstream.count(owner) == 0 || afterPoint,
 					slotName(project, slot->id) +
 						" is an external effect, which can't be rendered yet: bypass it, or record what it returns");
 			}
@@ -1534,11 +1539,14 @@ namespace gnubase::engine
 				(m_slots->status(channel.instrumentSlot->id) == "active" ||
 					m_slots->status(channel.instrumentSlot->id) == "loading"))
 				prepared->activeSlots.insert(channel.instrumentSlot->id);
-			for (const auto& slot : channel.slots)
+		}
+		forEachSlot(prepared->snapshot,
+			[&](ObjectId /*owner*/, const RenderSlot& slot)
+			{
 				if (m_slots && slot.active && !externalEffectName(slot.plugin) &&
 					(m_slots->status(slot.id) == "active" || m_slots->status(slot.id) == "loading"))
 					prepared->activeSlots.insert(slot.id);
-		}
+			});
 		requireNoExternalEffects(prepared->snapshot, project, objects, point);
 		// The render's plugins are new instances, which get what the live ones hold now (#2937).
 		std::vector<ObjectId> hosted;

@@ -202,6 +202,10 @@ namespace gnubase::engine
 		HardwareRouting directRouting = {};
 		// Write Automation (W): every section parameter of the bus writes, as a track's does (#2339).
 		bool writeAutomation = false;
+		// Top-level output busses: the insert slots (master effects, reference manual p. 545), as Channel::slots.
+		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
+		std::vector<ObjectId> slots = {};
+		size_t preFaderSlots = g_maxSlots; // as Channel::preFaderSlots
 	};
 
 	inline bool operator==(const CutFilter& a, const CutFilter& b)
@@ -567,17 +571,17 @@ namespace gnubase::engine
 		return std::tie(a.value, a.fromPlugin) == std::tie(b.value, b.fromPlugin);
 	}
 
-	// A plugin in one of a channel's slots (#282). The plugin itself lives in the engine, a built-in one in the
-	// engine's process and any other in a plugin host process; the document keeps what makes it again.
-	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
+	// A plugin in one of a channel's or an output bus's slots (#282, #2911). The plugin itself lives in the engine, a
+	// built-in one in the engine's process and any other in a plugin host process; the document keeps what makes it
+	// again. NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
 	struct Slot
 	{
 		ObjectId id = 0;
-		ObjectId channel = 0;
-		std::string plugin;  // "<format>:<id>", e.g. "builtin:eq"; one this build doesn't know stays and passes audio
-		std::string name;    // the plugin's name when it was inserted, for plugins this build doesn't know
-		bool bypass = false; // the plugin keeps processing, but the audio passes it unchanged
-		bool active = true;  // off: the plugin stays in its slot, deactivated, and the audio passes it unchanged
+		ObjectId channel = 0; // the channel or the output bus it is on
+		std::string plugin;   // "<format>:<id>", e.g. "builtin:eq"; one this build doesn't know stays and passes audio
+		std::string name;     // the plugin's name when it was inserted, for plugins this build doesn't know
+		bool bypass = false;  // the plugin keeps processing, but the audio passes it unchanged
+		bool active = true;   // off: the plugin stays in its slot, deactivated, and the audio passes it unchanged
 		// The values set for its parameters (parameter.set), by parameter id, on top of its state.
 		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
 		std::map<uint32_t, double> parameters = {};
@@ -2178,7 +2182,7 @@ namespace gnubase::engine
 	};
 
 	// A channel's or bus's settings in a mixer snapshot (#542, docs/features/mixer-snapshots.md): its id, fader, pan,
-	// strip sections, sends and inserts. Busses keep no pan, sends or inserts, VCA channels only their fader.
+	// strip sections, sends and inserts. Busses keep no pan or sends, VCA channels only their fader.
 	struct SnapshotChannel
 	{
 		ObjectId id = 0;
@@ -2683,6 +2687,24 @@ namespace gnubase::engine
 		return std::any_of(project.busses.begin(), project.busses.end(), [id](const Bus& bus) { return bus.id == id; });
 	}
 
+	// The insert slots of a channel with audio or of a top-level output bus, which Slot::channel names; no slots
+	// (nullptr) for anything else.
+	template <typename Ids, typename Count> struct InsertChainOf
+	{
+		Ids* slots = nullptr;
+		Count* preFaderSlots = nullptr;
+
+		explicit operator bool() const { return slots != nullptr; }
+		size_t indexOf(ObjectId slot) const
+		{
+			return static_cast<size_t>(std::find(slots->begin(), slots->end(), slot) - slots->begin());
+		}
+	};
+	using InsertChain = InsertChainOf<std::vector<ObjectId>, size_t>;
+	using ConstInsertChain = InsertChainOf<const std::vector<ObjectId>, const size_t>;
+	InsertChain insertChain(Project& project, ObjectId owner);
+	ConstInsertChain insertChain(const Project& project, ObjectId owner);
+
 	// The time base of a lane's points: its track's, and musical on a bus.
 	inline time::TimeBase automationTimeBase(const Project& project, const AutomationLane& lane)
 	{
@@ -2694,7 +2716,8 @@ namespace gnubase::engine
 	bool isSendDestination(const Project& project, ObjectId channel);
 
 	// Whether audio routed to an object reaches a plugin's side-chain input (#74, reference manual pp. 559, 996-997):
-	// an insert slot, or a channel that hosts a plugin instrument, whose slot has the channel's id. ponytail: the
+	// a channel's insert slot, or a channel that hosts a plugin instrument, whose slot has the channel's id. An output
+	// bus's slots take SideChainSource only. ponytail: the
 	// plugin's first side-chain input; the others take SideChainSource only, until a route names its input.
 	bool isSideChainDestination(const Project& project, ObjectId destination);
 
@@ -2772,9 +2795,9 @@ namespace gnubase::engine
 	inline bool operator==(const Bus& a, const Bus& b)
 	{
 		return std::tie(a.id, a.name, a.direction, a.format, a.ports, a.parent, a.parentChannels, a.mainMix, a.volume,
-				   a.sections, a.directRouting, a.writeAutomation) ==
+				   a.sections, a.directRouting, a.writeAutomation, a.slots, a.preFaderSlots) ==
 			std::tie(b.id, b.name, b.direction, b.format, b.ports, b.parent, b.parentChannels, b.mainMix, b.volume,
-				b.sections, b.directRouting, b.writeAutomation);
+				b.sections, b.directRouting, b.writeAutomation, b.slots, b.preFaderSlots);
 	}
 
 	inline bool operator==(const Channel& a, const Channel& b)

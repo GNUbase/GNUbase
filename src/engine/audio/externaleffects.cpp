@@ -317,10 +317,12 @@ namespace gnubase::engine
 	Json AudioEngine::externalEffects() const
 	{
 		std::set<std::string> used;
-		for (const RenderChannel& channel : m_snapshots.latest().channels)
-			for (const RenderSlot& slot : channel.slots)
+		forEachSlot(m_snapshots.latest(),
+			[&used](ObjectId /*owner*/, const RenderSlot& slot)
+			{
 				if (std::optional<std::string> name = externalEffectName(slot.plugin))
 					used.insert(std::move(*name));
+			});
 		const auto missing = [this](const Json& ports, const std::vector<std::string>& device)
 		{
 			Json names = Json::array();

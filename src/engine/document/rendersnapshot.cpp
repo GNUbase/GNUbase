@@ -1573,6 +1573,43 @@ namespace gnubase::engine
 		return midi::applyVelocityChain(roll.velocity, v, playedVelocity);
 	}
 
+	namespace
+	{
+		// An insert slot of a channel or an output bus; what it is routed to is resolved once every channel has its
+		// index.
+		RenderSlot insertSlot(const Project& project, const Slot& slot, bool preFader)
+		{
+			RenderSlot render;
+			render.id = slot.id;
+			render.plugin = slot.plugin;
+			render.bypass = slot.bypass;
+			render.active = slot.active;
+			render.preFader = preFader;
+			render.parameters = slot.parameters;
+			render.state = slot.state;
+			if (const auto reported = project.pluginParameters.find(slot.id);
+				reported != project.pluginParameters.end())
+				for (const PluginParameter& parameter : reported->second)
+					if (parameter.automatable && !parameter.hidden && !parameter.readOnly)
+						render.parameterInfos.push_back(
+							{parameter.id, parameter.minimum, parameter.maximum, parameter.defaultValue,
+								parameter.value, parameter.stepped, parameter.fromPlugin, parameter.interpolates});
+			return render;
+		}
+
+		// Side-chain sources by their channels' indices and levels, without those of channels that are gone.
+		std::vector<RenderSideChainSource> sideChainSources(
+			const std::vector<SideChainSource>& sources, const std::map<ObjectId, int>& channelIndex)
+		{
+			std::vector<RenderSideChainSource> sideChain;
+			for (const SideChainSource& source : sources)
+				if (const auto found = channelIndex.find(source.channel); found != channelIndex.end())
+					sideChain.push_back(
+						{source.input, found->second, static_cast<float>(volumeGain(source.level)), source.preFader});
+			return sideChain;
+		}
+	}
+
 	std::unique_ptr<const RenderSnapshot> compile(const Project& project, uint64_t revision,
 		const RenderSnapshot* previous, uint64_t opened, const std::set<ObjectId>& unsilenced)
 	{
@@ -1618,7 +1655,10 @@ namespace gnubase::engine
 		{
 			busIndex[bus.id] = static_cast<int>(snapshot->busses.size());
 			snapshot->busses.push_back({bus.id, bus.direction, bus.format, bus.ports, -1, bus.parentChannels,
-				bus.mainMix, bus.volume, 0, bus.sections, bus.directRouting, false, {}});
+				bus.mainMix, bus.volume, 0, bus.sections, bus.directRouting, false, {}, {}});
+			for (size_t slot = 0; slot < bus.slots.size(); ++slot)
+				snapshot->busses.back().slots.push_back(
+					insertSlot(project, project.slots.at(bus.slots[slot]), slot < bus.preFaderSlots));
 		}
 		for (size_t i = 0; i < project.busses.size(); ++i)
 			if (project.busses[i].parent != 0)
@@ -1715,22 +1755,7 @@ namespace gnubase::engine
 				const Slot& slot = project.slots.at(channel.slots[slotIndex]);
 				if (track.frozen && track.frozen->inserts && slotIndex < channel.preFaderSlots)
 					continue;
-				RenderSlot renderSlot;
-				renderSlot.id = slot.id;
-				renderSlot.plugin = slot.plugin;
-				renderSlot.bypass = slot.bypass;
-				renderSlot.active = slot.active;
-				renderSlot.preFader = slotIndex < channel.preFaderSlots;
-				renderSlot.parameters = slot.parameters;
-				renderSlot.state = slot.state;
-				if (const auto reported = project.pluginParameters.find(slot.id);
-					reported != project.pluginParameters.end())
-					for (const PluginParameter& parameter : reported->second)
-						if (parameter.automatable && !parameter.hidden && !parameter.readOnly)
-							renderSlot.parameterInfos.push_back(
-								{parameter.id, parameter.minimum, parameter.maximum, parameter.defaultValue,
-									parameter.value, parameter.stepped, parameter.fromPlugin, parameter.interpolates});
-				render.slots.push_back(std::move(renderSlot));
+				render.slots.push_back(insertSlot(project, slot, slotIndex < channel.preFaderSlots));
 			}
 			render.volume = volumeGain(channel.volume);
 			render.pan = channel.pan;
@@ -1966,17 +1991,11 @@ namespace gnubase::engine
 			const auto resolveSideChain =
 				[&](const std::vector<SideChainSource>& sources, std::vector<RenderSideChainSource>& sideChain)
 			{
-				for (const SideChainSource& source : sources)
-				{
-					const auto found = channelIndex.find(source.channel);
-					if (found == channelIndex.end())
-						continue;
-					sideChain.push_back(
-						{source.input, found->second, static_cast<float>(volumeGain(source.level)), source.preFader});
-					// What a side-chain source plays is heard with the channel it plays into, as a send's audio is.
-					feeds[static_cast<size_t>(found->second)].push_back(
+				sideChain = sideChainSources(sources, channelIndex);
+				// What a side-chain source plays is heard with the channel it plays into, as a send's audio is.
+				for (const RenderSideChainSource& source : sideChain)
+					feeds[static_cast<size_t>(source.channel)].push_back(
 						static_cast<size_t>(channelIndex.at(render.id)));
-				}
 			};
 			for (RenderSlot& slot : render.slots)
 			{
@@ -2015,6 +2034,10 @@ namespace gnubase::engine
 						static_cast<size_t>(slot.splitRight));
 				}
 		}
+		// The side-chain sources of the output busses' inserts. A bus is no channel, so solo doesn't link them.
+		for (RenderBus& bus : snapshot->busses)
+			for (RenderSlot& slot : bus.slots)
+				slot.sideChain = sideChainSources(project.slots.at(slot.id).sideChain, channelIndex);
 		// A channel an audio track records from plays into that track: solo keeps the two heard together, as a send's
 		// destination does. An output bus is no channel, so the channels routed to it are heard by their own solo.
 		for (size_t i = 0; i < snapshot->channels.size(); ++i)
