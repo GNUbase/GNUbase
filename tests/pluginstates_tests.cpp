@@ -169,12 +169,14 @@ namespace
 			return -1.0;
 		}
 
-		// The samples of the first channel of the main mix from the project's start.
-		std::vector<float> exported(const std::filesystem::path& folder, const std::string& name)
+		// The samples of the first channel of the main mix, or of what else settings export, from the project's start.
+		std::vector<float> exported(
+			const std::filesystem::path& folder, const std::string& name, const Json& settings = Json::object())
 		{
-			const Json started = run(client, "mixdown.export",
-				{{"folder", folder.u8string()}, {"name", name}, {"start", 0}, {"end", 4800},
-					{"sampleFormat", "float32"}});
+			Json parameters = {{"folder", folder.u8string()}, {"name", name}, {"start", 0}, {"end", 4800},
+				{"sampleFormat", "float32"}};
+			parameters.update(settings);
+			const Json started = run(client, "mixdown.export", parameters);
 			const Json job = test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
 			INFO(job.dump());
 			REQUIRE(job.at("state") == "done");
@@ -438,10 +440,10 @@ TEST_CASE("exports and duplicated tracks have what a hosted plugin changed in it
 	Session session(instrument);
 	Client& client = session.client;
 	session.make();
-	const auto exportedPeak = [&session, &dir](const std::string& name)
+	const auto exportedPeak = [&session, &dir](const std::string& name, const Json& settings = Json::object())
 	{
 		float peak = 0.0f;
-		for (const float sample : session.exported(dir.path(), name))
+		for (const float sample : session.exported(dir.path(), name, settings))
 			peak = std::max(peak, std::abs(sample));
 		return peak;
 	};
@@ -453,6 +455,8 @@ TEST_CASE("exports and duplicated tracks have what a hosted plugin changed in it
 	CHECK(one > 0.1f);
 	session.choosePatch(session.slot);
 	CHECK(exportedPeak("two") == Catch::Approx(2.0f * one));
+	CHECK(exportedPeak("path", {{"channels", {session.channel}}, {"processing", "completeSignalPath"}}) ==
+		Catch::Approx(2.0f * one));
 
 	const Json copy = run(client, "track.duplicate", {{"track", session.track}}).at("track");
 	const ObjectId channel = copy.at("channel").get<ObjectId>();
@@ -509,6 +513,71 @@ TEST_CASE("a copied insert, and an export of one on an output bus, have what a h
 	CHECK(exportedPeak("changed") > both + 0.1f);
 	CHECK(saved(copy) == Bytes{'P', 1, 2, 25});
 	CHECK(saved(session.slot) == Bytes{'P', 1, 25});
+}
+
+TEST_CASE("every file of an export has the plugin states of when it started", "[integration]")
+{
+	const bool instrument = GENERATE(false, true);
+	const bool queued = GENERATE(false, true);
+	CAPTURE(instrument, queued);
+	const test::TempDir dir;
+	Session session(instrument);
+	Client& client = session.client;
+	session.make();
+	session.setLevel(1.0);
+	run(client, "audio.render", {{"frames", 256}});
+	session.choosePatch(session.slot);
+
+	Json settings = {{"folder", dir.path().u8string()}, {"name", "file"}, {"channels", {session.channel}},
+		{"sampleFormat", "float32"}};
+	if (queued)
+	{
+		settings.update({{"start", 0}, {"end", 4800}});
+		for (int i = 0; i < 2; ++i)
+			run(client, "mixdown.queueAdd", {{"settings", settings}});
+	}
+	else
+	{
+		const Json markers = run(client, "track.add", {{"type", "marker"}}).at("track").at("id");
+		for (int i = 0; i < 2; ++i)
+			settings["cycleMarkers"].push_back(run(client, "marker.add",
+				{{"track", markers}, {"type", "cycle"}, {"position", 0}, {"end", time::g_ticksPerQuarter / 5}})
+					.at("marker")
+					.at("id"));
+	}
+	const Json job = test::whileHeld(session.engine, client, queued ? "mixdown.queueExport" : "mixdown.export",
+		queued ? Json::object() : settings,
+		[&](uint64_t /*job*/)
+		{
+			session.choosePatch(session.slot);
+			run(client, "project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
+		});
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	REQUIRE(savedIn(dir.path() / "song.dawproject", session.slot).state == Bytes{'P', 1, 2, 25});
+	const auto peak = [](const std::string& path)
+	{
+		const std::unique_ptr<AudioFileReader> reader = AudioFileReader::open(path);
+		const auto frames = static_cast<size_t>(reader->info().frames);
+		std::vector<float> samples(frames * static_cast<size_t>(reader->info().channels));
+		REQUIRE(reader->read(samples.data(), frames) == frames);
+		float highest = 0.0f;
+		for (const float sample : samples)
+			highest = std::max(highest, std::abs(sample));
+		return highest;
+	};
+	std::vector<Json> files;
+	if (queued)
+		for (const Json& entry : job.at("result").at("entries"))
+			files.push_back(entry.at("files").at(0));
+	else
+		files = job.at("result").at("files").get<std::vector<Json>>();
+	REQUIRE(files.size() == 2);
+	const float first = peak(files[0].at("path").get<std::string>());
+	CHECK(first > 0.1f);
+	CHECK(peak(files[1].at("path").get<std::string>()) == Catch::Approx(first));
+	const std::vector<float> now = session.exported(dir.path(), "now");
+	CHECK(*std::max_element(now.begin(), now.end()) == Catch::Approx(2.0f * first));
 }
 
 TEST_CASE(
