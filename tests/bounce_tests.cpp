@@ -478,6 +478,23 @@ TEST_CASE("an audio part bounces into one event as long as the part", "[integrat
 	}
 }
 
+TEST_CASE("a bounced event or part stays in its group", "[integration]")
+{
+	Session s;
+	const ObjectId clip = s.clip();
+	const ObjectId event = s.event(clip, 0, 0, 2000);
+	const ObjectId adjoining = s.event(clip, 2000, 0, 2000); // bounces into the first one's file, but isn't grouped
+	const ObjectId inPart = s.event(clip, 10000, 0, 2000);
+	const Json part = s.run("event.toPart", {{"events", {inPart}}}).at("events").at(0);
+	const Json group = s.run("event.group", {{"events", {event, part}}}).at("group");
+
+	const Json added = s.bounce({event, adjoining, part}).at("events");
+
+	REQUIRE(added.size() == 2);
+	for (const Json& id : added)
+		CHECK(s.object("audioEvents", id).at("group") == group);
+}
+
 TEST_CASE("a bounced event keeps crossfading with the events that stay", "[integration]")
 {
 	Session s;

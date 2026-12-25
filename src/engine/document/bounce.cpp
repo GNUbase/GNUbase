@@ -338,6 +338,7 @@ namespace gnubase::engine
 				event.name = part.name;
 				event.color = part.color;
 				event.lane = part.lane;
+				event.group = part.group;
 				event.mute = part.mute;
 				result.sources = {group.part};
 			}
@@ -351,6 +352,7 @@ namespace gnubase::engine
 				event.color = lead.color;
 				event.lane = top.lane;
 				event.part = lead.part;
+				event.group = lead.group; // as a glue keeps the first event's (#2908)
 				result.sources = group.events;
 			}
 			event.mute = event.mute || allMuted;
@@ -562,8 +564,9 @@ namespace gnubase::engine
 				"its events, as long as the part, and so do events of one track that overlap or follow each other, "
 				"such as comped takes; other events make a file each. A file is named after the audio part or its "
 				"first event. With replace true a new event that plays the new clip takes the place of each file's "
-				"events or part, at the front one's place in the stack and on its lane; it sounds "
-				"bit-identical to them. Where they crossfade with an event that isn't bounced, by a crossfade or an "
+				"events or part, at the front one's place in the stack and on its lane, in the first one's group "
+				"(event.group); it sounds bit-identical to them. Where they crossfade with an event that isn't "
+				"bounced, by a crossfade or an "
 				"auto crossfade, the fade and the crossfade there stay on the new event instead of in the file, and "
 				"the samples there can differ by rounding. "
 				"Muted events make a muted event with their audio; a muted event among others that play is silent. "

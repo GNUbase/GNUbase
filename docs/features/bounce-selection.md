@@ -20,9 +20,9 @@ the channel out.
   volume curve, phase, warping and transposition, the crossfades between them and their auto fades. The channel's
   plugins, strip, fader, pan and automation still play on the new event. The original files are never written.
 - **Replace.** The new event takes the place of the events or the part: their start, name and color, the lane and the
-  place in the stack of the one in front. A part's event is in no part, one event of a part stays in it. The first snap
-  point set in the group stays where it is (p. 626). Undo brings the events back. Without `replace`, only the clips go
-  into the pool.
+  place in the stack of the one in front, and the part's or the first event's group (`event.group`). A part's event is
+  in no part, one event of a part stays in it. The first snap point set among the events stays where it is (p. 626).
+  Undo brings the events back. Without `replace`, only the clips go into the pool.
 - **Bit-identical**, except where a crossfade stays live (below). The render is `mixdown.export`'s, from the point
   `source`, of a private copy of the project with only these events, so playback of the new event gives the samples that
   the events gave. The new clip remembers that its file has the fades at its ends (`fadedIn`, `fadedOut`), so that no
@@ -61,7 +61,7 @@ editor (p. 294) and regions in the pool (p. 756).
 - `tests/bounce_tests.cpp`: a replaced event, comped takes and a part render bit-identically to what they replaced, with
   mono, stereo and 44.1 kHz clips, own and auto fades, also after loading the saved project; the pieces of a split,
   together and one alone; events that their part cuts; shared copies of a part; sample edits of a bounced clip; undo;
-  the pool without `replace`; crossfades with events that stay; root keys and transpose events; muted parts; what is
-  refused; cancelled and overtaken jobs.
+  the pool without `replace`; the group; crossfades with events that stay; root keys and transpose events; muted
+  parts; what is refused; cancelled and overtaken jobs.
 - `tests/bounce_ui_tests.cpp`: the menu item, the three answers, the selection afterwards and the progress dialog's
   Cancel.
