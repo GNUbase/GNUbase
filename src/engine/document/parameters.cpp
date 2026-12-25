@@ -96,6 +96,13 @@ namespace gnubase::engine
 			ObjectId pluginSlot = 0;        // the slot whose plugin converts the text, or 0 for target.slot
 		};
 
+		// The switch of a direct routing slot (1-8) as a parameter: a new channel's or bus's first one is on.
+		processors::ParameterInfo directRouteInfo(uint8_t number)
+		{
+			return {0, "Direct routing " + std::to_string(number), 0.0, 1.0, number == 1 ? 1.0 : 0.0, "", true, 1,
+				{"Off", "On"}};
+		}
+
 		// A channel that hosts a plugin instrument (#73), whose slot id is the channel's.
 		bool isHostedInstrument(const Channel& channel)
 		{
@@ -171,10 +178,34 @@ namespace gnubase::engine
 			std::set<ObjectId> m_unanswered;
 		};
 
+		// What a parameter command's channel names: a channel, or a top-level output bus (#2911), for which busSlots
+		// becomes a channel without a track that has the bus's id and insert slots. Only its plugins' parameters are
+		// parameters here: bus.set changes a bus's fader and sections.
+		Channel& parameterChannel(Project& project, const Json& parameters, Channel& busSlots)
+		{
+			const auto id = parameters.at("channel").get<ObjectId>();
+			if (!isBus(project, id))
+				return findChannel(project, parameters);
+			const InsertChain chain = insertChain(project, id);
+			require(
+				static_cast<bool>(chain), "bus " + idText(id) + " is no top-level output bus: it has no parameters");
+			busSlots.id = id;
+			busSlots.slots = *chain.slots;
+			return busSlots;
+		}
+
+		void addPluginParameters(
+			const Project& project, const Channel& channel, std::vector<ChannelParameter>& parameters);
+
 		// A channel's parameters, in the order parameter.list returns them.
 		std::vector<ChannelParameter> channelParameters(const Project& project, const Channel& channel)
 		{
 			std::vector<ChannelParameter> parameters;
+			if (channel.track == 0) // an output bus's slots (parameterChannel)
+			{
+				addPluginParameters(project, channel, parameters);
+				return parameters;
+			}
 			const ChannelParameter mute{
 				{AutomationTargetType::Mute, 0, 0, 0, 0}, {0, "Mute", 0.0, 1.0, 0.0, {}, true, 1, {"Off", "On"}}};
 			if (channel.format != ChannelFormat::None)
@@ -237,9 +268,8 @@ namespace gnubase::engine
 							{"Post", "Pre"}}});
 				}
 				for (uint8_t number = 1; number <= g_maxDirectRoutes; ++number)
-					parameters.push_back({{AutomationTargetType::DirectRoute, 0, number, 0, 0},
-						{0, "Direct routing " + std::to_string(number), 0.0, 1.0, number == 1 ? 1.0 : 0.0, "", true, 1,
-							{"Off", "On"}}});
+					parameters.push_back(
+						{{AutomationTargetType::DirectRoute, 0, number, 0, 0}, directRouteInfo(number)});
 			}
 			// The MIDI effects in its MIDI insert and send slots.
 			for (uint8_t number = 0; number < 2 * midi::g_effectSlots; ++number)
@@ -248,8 +278,15 @@ namespace gnubase::engine
 					for (const processors::ParameterInfo& parameter : effect->parameters)
 						parameters.push_back(
 							{{AutomationTargetType::MidiEffect, parameter.id, number, 0, 0}, parameter});
-			// The plugins in its slots, top to bottom: built-in ones, and what the plugins reported when the engine
-			// made them (plugin.parameters, #70), for a plugin that isn't built in or has parameters of its own.
+			addPluginParameters(project, channel, parameters);
+			return parameters;
+		}
+
+		// The parameters of the plugins in its slots, top to bottom: built-in ones, and what the plugins reported when
+		// the engine made them (plugin.parameters, #70), for a plugin that isn't built in or has parameters of its own.
+		void addPluginParameters(
+			const Project& project, const Channel& channel, std::vector<ChannelParameter>& parameters)
+		{
 			for (const ObjectId id : channel.slots)
 			{
 				std::set<uint32_t> listed;
@@ -282,7 +319,6 @@ namespace gnubase::engine
 					parameters.push_back(std::move(each));
 				}
 			}
-			return parameters;
 		}
 
 		void setInstrumentValue(Project& project, Channel& channel, uint32_t id, double value)
@@ -290,13 +326,15 @@ namespace gnubase::engine
 			channel.instrumentParameters[id] = value;
 			if (!isHostedInstrument(channel))
 				return;
-			// The value came from the host, so the automation sends it; the plugin's own reported value stays for
-			// when the value set is undone.
+			// The document's value follows what the plugin has, and it came from the host: the automation sends it.
 			if (const auto reported = project.pluginParameters.find(channel.id);
 				reported != project.pluginParameters.end())
 				for (PluginParameter& each : reported->second)
 					if (each.id == id)
+					{
+						each.value = value;
 						each.fromPlugin = false;
+					}
 		}
 
 		// A hosted effect's default quick controls: the first 8 automatable, non-hidden, writable parameters, in the
@@ -432,6 +470,7 @@ namespace gnubase::engine
 					"channel " + idText(channel.id) + " has no slot " + idText(target.slot));
 				throw CommandError(slot->second.plugin + " has no parameter " + std::to_string(target.parameter));
 			}
+			require(channel.track != 0, "an output bus only has its plugins' parameters: bus.set changes the others");
 			if (target.type == AutomationTargetType::Strip && channel.format != ChannelFormat::None)
 				throw CommandError("the channel strip has no parameter " + std::to_string(target.parameter));
 			if (target.type == AutomationTargetType::MidiEffect)
@@ -721,7 +760,7 @@ namespace gnubase::engine
 			{
 				// The inserts link at the slot level (p. 460): the parameter goes on to the same slot of the linked
 				// channels that have the same plugin in it.
-				const std::vector<ObjectId>& slots = project.channels.at(channel.id).slots;
+				const std::vector<ObjectId>& slots = channel.slots;
 				const auto at = std::find(slots.begin(), slots.end(), parameter.target.slot);
 				if (at == slots.end())
 					return;
@@ -729,19 +768,20 @@ namespace gnubase::engine
 				const std::string& plugin = project.slots.at(parameter.target.slot).plugin;
 				for (const ObjectId other : linkedTo(project, channel.id, "inserts", linked, quick))
 				{
-					const Channel& otherChannel = project.channels.at(other);
+					Channel& otherChannel = project.channels.at(other);
 					if (otherChannel.format == ChannelFormat::None || index >= otherChannel.slots.size())
 						continue;
-					Slot& otherSlot = project.slots.at(otherChannel.slots[index]);
+					const Slot& otherSlot = project.slots.at(otherChannel.slots[index]);
 					if (otherSlot.plugin != plugin)
 						continue;
-					const processors::ParameterInfo& info = parameter.info;
-					const auto current = otherSlot.parameters.find(parameter.target.parameter);
-					const double old = current != otherSlot.parameters.end() ? current->second : info.defaultValue;
-					const double value = follow(old, info);
-					if (value == old)
+					// From what its plugin has, which may have changed the parameter itself.
+					ChannelParameter otherParameter = parameter;
+					otherParameter.target.slot = otherSlot.id;
+					const double old = value(project, otherChannel, otherParameter);
+					const double followed = follow(old, parameter.info);
+					if (followed == old)
 						continue;
-					otherSlot.parameters[parameter.target.parameter] = value;
+					setValue(project, otherChannel, otherParameter, followed);
 					context.emit("plugin.changed", {{"slot", model.describeSlot(project, otherSlot.id)}});
 				}
 				return;
@@ -822,7 +862,8 @@ namespace gnubase::engine
 
 		Json listParameters(const ProjectModel& model, Project& project, CommandContext& context)
 		{
-			const Channel& channel = findChannel(project, context.parameters());
+			Channel busSlots;
+			const Channel& channel = parameterChannel(project, context.parameters(), busSlots);
 			SlotTexts texts(model);
 			Json parameters = Json::array();
 			for (const ChannelParameter& parameter : channelParameters(project, channel))
@@ -830,30 +871,56 @@ namespace gnubase::engine
 			return {{"parameters", std::move(parameters)}};
 		}
 
+		// The parameter set of its group that a target is in, from 1, or 0 for the groups without sets: the equalizer's
+		// bands (the first with the bypass), the gate, the compressor and the limiter, the sends, and the pan before
+		// the combined panner's sides. The automation panel's Show options step through them (reference manual p. 893).
+		// Plugins' depend on the channel: see listAutomationTargets.
+		uint32_t automationSet(const AutomationTarget& target)
+		{
+			if (target.type == AutomationTargetType::Pan)
+				return 1;
+			if (target.type == AutomationTargetType::PanLeft || target.type == AutomationTargetType::PanRight)
+				return 2;
+			if (isSendAutomation(target.type))
+				return target.number;
+			if (target.type != AutomationTargetType::Strip || isPreSection(target.parameter))
+				return 0;
+			const uint32_t first =
+				target.parameter < StripParameter::GateOn ? StripParameter::EqBypass : StripParameter::GateOn;
+			return ((target.parameter - first) / 10) + 1;
+		}
+
 		// What a track's automation tracks can show (reference manual p. 880): its channel's parameters, a MIDI track's
 		// instrument's, and on MIDI and instrument tracks pitch bend, channel pressure, the controllers and each
 		// pitch's poly pressure, each with the lane the track has for it.
 		// What an input or output bus's lanes can automate (#2339): the parameters of its pre, equalizer and strip
-		// sections, each with the lane the bus has for it.
+		// sections and a top-level output bus's direct routing switches, each with the lane the bus has for it.
 		Json listBusAutomationTargets(const Project& project, ObjectId id)
 		{
 			const auto bus = std::find_if(
 				project.busses.begin(), project.busses.end(), [id](const Bus& each) { return each.id == id; });
 			require(bus != project.busses.end(), "no bus " + idText(id));
 			Json targets = Json::array();
-			for (const processors::ParameterInfo& info : stripParameters())
+			const auto add = [&](const AutomationTarget& target, const processors::ParameterInfo& info, double current,
+								 const std::string& group)
 			{
-				const AutomationTarget target{AutomationTargetType::Strip, info.id, 0, 0, 0};
 				ObjectId lane = 0;
 				for (const auto& [laneId, other] : project.automation)
 					if (other.bus == id && other.target == target)
 						lane = laneId;
-				const double current = stripValue(bus->sections, info.id);
 				targets.push_back({{"target", toJson(target)}, {"name", info.name}, {"module", ""},
 					{"minimum", info.minimum}, {"maximum", info.maximum}, {"default", info.defaultValue},
 					{"unit", info.unit}, {"stepped", info.stepped}, {"options", info.options}, {"value", current},
-					{"text", processors::valueToText(info, current)}, {"group", sectionName(info.id)}, {"lane", lane}});
-			}
+					{"text", processors::valueToText(info, current)}, {"group", group}, {"lane", lane},
+					{"parameterGroup", automationGroup(target)}, {"parameterSet", automationSet(target)}});
+			};
+			for (const processors::ParameterInfo& info : stripParameters())
+				add({AutomationTargetType::Strip, info.id, 0, 0, 0}, info, stripValue(bus->sections, info.id),
+					sectionName(info.id));
+			if (hasHardwareRouting(*bus))
+				for (uint8_t number = 1; number <= g_maxDirectRoutes; ++number)
+					add({AutomationTargetType::DirectRoute, 0, number, 0, 0}, directRouteInfo(number),
+						(bus->directRouting.actives >> (number - 1)) & 1, "Direct Routing");
 			return {{"targets", std::move(targets)}};
 		}
 
@@ -871,6 +938,11 @@ namespace gnubase::engine
 			Json targets = Json::array();
 			if (track->second.channel == 0)
 				return {{"targets", std::move(targets)}};
+			const Channel& channel = project.channels.at(track->second.channel);
+			// A plugin's parameters come in sets of eight, numbered so that the slots of all channels line up.
+			constexpr uint32_t setSize = 8;
+			constexpr uint32_t slotSets = 100000;          // the sets a slot has numbers for
+			std::map<ObjectId, uint32_t> pluginParameters; // by slot, how many were added
 			const auto add = [&](const AutomationTarget& target, Json description, const std::string& group)
 			{
 				ObjectId lane = 0;
@@ -879,9 +951,17 @@ namespace gnubase::engine
 						lane = laneId;
 				description["group"] = group;
 				description["lane"] = lane;
+				description["parameterGroup"] = automationGroup(target);
+				uint32_t set = automationSet(target);
+				if (target.type == AutomationTargetType::Plugin)
+				{
+					const auto slot = std::find(channel.slots.begin(), channel.slots.end(), target.slot);
+					set = (static_cast<uint32_t>(slot - channel.slots.begin()) * slotSets) +
+						(pluginParameters[target.slot]++ / setSize) + 1;
+				}
+				description["parameterSet"] = set;
 				targets.push_back(std::move(description));
 			};
-			const Channel& channel = project.channels.at(track->second.channel);
 			SlotTexts texts(model);
 			for (const ChannelParameter& parameter : channelParameters(project, channel))
 			{
@@ -958,7 +1038,8 @@ namespace gnubase::engine
 		Json getParameter(const ProjectModel& model, Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
-			const Channel& channel = findChannel(project, parameters);
+			Channel busSlots;
+			const Channel& channel = parameterChannel(project, parameters, busSlots);
 			SlotTexts texts(model);
 			return {{"parameter",
 				describe(project, channel, findParameter(project, channel, target(parameters.at("target"))), texts)}};
@@ -969,7 +1050,8 @@ namespace gnubase::engine
 		Json setParameter(Project& project, CommandContext& context, const ProjectModel& model)
 		{
 			const Json& parameters = context.parameters();
-			Channel& channel = findChannel(project, parameters);
+			Channel busSlots;
+			Channel& channel = parameterChannel(project, parameters, busSlots);
 			const ChannelParameter parameter = findParameter(project, channel, target(parameters.at("target")));
 			const processors::ParameterInfo& info = parameter.info;
 			SlotTexts texts(model);
@@ -1547,20 +1629,26 @@ namespace gnubase::engine
 				"value and text, the value as it is displayed: for a parameter a plugin reported, the plugin's own "
 				"text (Params::paramValueToText), else generic number text. Automation overrides the static value "
 				"while it plays. MIDI channels have only mute, which silences their notes and controllers, and their "
-				"MIDI effects: their volume and pan are MIDI controllers (channel.set midiVolume and midiPan).",
+				"MIDI effects: their volume and pan are MIDI controllers (channel.set midiVolume and midiPan). With "
+				"the "
+				"id of a top-level output bus as channel, the parameters of the plugins in its slots; they have no "
+				"automation, and bus.set changes the bus's other settings.",
 				objectSchema({{"channel", idSchema}}, {"channel"}),
 				{{"type", "object"}, {"properties", {{"parameters", {{"type", "array"}}}}},
 					{"required", {"parameters"}}},
 				true},
 			[this](Project& project, CommandContext& context) { return listParameters(*this, project, context); });
 		add(engine,
-			{"parameter.get", 1, "One parameter of a channel, named by its target, as parameter.list returns it.",
+			{"parameter.get", 1,
+				"One parameter of a channel, or of a plugin on an output bus, named by its target, as parameter.list "
+				"returns it.",
 				objectSchema({{"channel", idSchema}, {"target", targetSchema}}, {"channel", "target"}), parameterResult,
 				true},
 			[this](Project& project, CommandContext& context) { return getParameter(*this, project, context); });
 		add(engine,
 			{"parameter.set", 1,
-				"Sets the static value of a channel's parameter (see parameter.list), named by its target, from "
+				"Sets the static value of a channel's parameter, or of one of a plugin on an output bus (see "
+				"parameter.list), named by its target, from "
 				"either value or text: the name of one of its options, or a number, optionally followed by its unit, "
 				"in any case (\"-6 dB\"); for a parameter a plugin reported, the plugin's own text conversion "
 				"(Params::paramTextToValue) is tried first, then the generic number and unit text. Values beyond the "
@@ -1602,6 +1690,9 @@ namespace gnubase::engine
 			{
 				const Json& parameters = context.parameters();
 				const bool released = parameters.value("released", false);
+				// An output bus's plugins have no automation lanes (#2911).
+				const auto found = project.channels.find(parameters.at("channel").get<ObjectId>());
+				const ObjectId track = found != project.channels.end() ? found->second.track : 0;
 				Json result;
 				if (parameters.contains("value") || parameters.contains("text"))
 				{
@@ -1613,10 +1704,11 @@ namespace gnubase::engine
 							actives[id] = each.directRouting.actives;
 					AutomationWrite write;
 					write.held = parameters.value("held", true);
-					const bool writes = actives.empty() && writesAutomation(project);
+					const bool writes =
+						actives.empty() && writesAutomation(project) && project.trackById.count(track) != 0;
 					if (writes)
 					{
-						const Channel& changed = findChannel(project, parameters);
+						const Channel& changed = found->second;
 						write.before =
 							value(project, changed, findParameter(project, changed, target(parameters.at("target"))));
 					}
@@ -1625,24 +1717,24 @@ namespace gnubase::engine
 					// A change on a write-enabled lane while playback runs is written as a point of the lane's write
 					// pass, as channel.set's are (reference manual p. 871): instrument, plugin, strip and MIDI effect
 					// parameters too.
-					const Channel& channel = project.channels.at(parameters.at("channel").get<ObjectId>());
 					const double newValue = result.at("parameter").at("value").get<double>();
 					if (!actives.empty())
 					{
 						const auto slot = static_cast<uint8_t>(1u << (target(parameters.at("target")).number - 1u));
 						writeDirectRouteSwitches(project, context, actives, slot, newValue != 0.0 ? slot : uint8_t{0});
 					}
-					else if (writes && project.trackById.count(channel.track) != 0)
+					else if (writes)
 					{
-						writeAutomationPoint(project, context, channel.track,
-							laneTarget(project, channel, target(parameters.at("target"))), newValue,
+						writeAutomationPoint(project, context, track,
+							laneTarget(project, found->second, target(parameters.at("target"))), newValue,
 							context.call("transport.get"), write);
 					}
 				}
 				else
 				{
 					require(released, "give a value or text, or released");
-					const Channel& channel = findChannel(project, parameters);
+					Channel busSlots;
+					const Channel& channel = parameterChannel(project, parameters, busSlots);
 					const ChannelParameter parameter = findParameter(project, channel, target(parameters.at("target")));
 					SlotTexts texts(*this);
 					result = {{"parameter", describe(project, channel, parameter, texts)}};
@@ -1650,12 +1742,9 @@ namespace gnubase::engine
 				// The control released (released: the mouse button up): a lane a jump punched out while its
 				// control was held writes again from the next touch, and in touch mode the release punches a
 				// running pass out (p. 894).
-				if (released)
-				{
-					const Channel& channel = project.channels.at(parameters.at("channel").get<ObjectId>());
+				if (released && track != 0)
 					releaseAutomationLane(
-						project, context, channel.track, laneTarget(project, channel, target(parameters.at("target"))));
-				}
+						project, context, track, laneTarget(project, found->second, target(parameters.at("target"))));
 				return result;
 			});
 		add(engine,
@@ -1758,13 +1847,14 @@ namespace gnubase::engine
 		// and lane.
 		const Json number = {{"type", "number"}};
 		const Json text = {{"type", "string"}};
-		const Json targetItem =
-			objectSchema({{"target", {{"type", "object"}}}, {"name", text}, {"module", text}, {"minimum", number},
-							 {"maximum", number}, {"default", number}, {"unit", text},
-							 {"stepped", {{"type", "boolean"}}}, {"options", {{"type", "array"}, {"items", text}}},
-							 {"value", number}, {"text", text}, {"group", text}, {"lane", idSchema}},
-				{"target", "name", "minimum", "maximum", "default", "unit", "stepped", "options", "value", "text",
-					"group", "lane"});
+		const Json targetItem = objectSchema(
+			{{"target", {{"type", "object"}}}, {"name", text}, {"module", text}, {"minimum", number},
+				{"maximum", number}, {"default", number}, {"unit", text}, {"stepped", {{"type", "boolean"}}},
+				{"options", {{"type", "array"}, {"items", text}}}, {"value", number}, {"text", text}, {"group", text},
+				{"lane", idSchema}, {"parameterGroup", {{"type", "string"}, {"enum", g_automationGroups}}},
+				{"parameterSet", {{"type", "integer"}, {"minimum", 0}}}},
+			{"target", "name", "minimum", "maximum", "default", "unit", "stepped", "options", "value", "text", "group",
+				"lane", "parameterGroup", "parameterSet"});
 		add(engine,
 			{"automationLane.targets", 1,
 				"What a track's automation lanes can automate, in the order automation tracks offer them: its "
@@ -1775,9 +1865,13 @@ namespace gnubase::engine
 				"track whose midiChannel is set, channel.set, plays them on that channel). "
 				"Each also has group (Channel, the instrument's or plugin's name, a plugin parameter's module path "
 				"when it has one, Pre, Equalizer or Strip for the channel strip's sections, or MIDI) and lane, the "
-				"id of the track's automation lane for it, or 0. Tracks without a channel have none. With bus instead "
+				"id of the track's automation lane for it, or 0; parameterGroup, its group of automation.set's "
+				"suspendRead, and parameterSet, which numbers the sets that the automation panel's Show options step "
+				"through in their order: an equalizer band, the gate, the compressor or the limiter, a send, the pan "
+				"or its sides, eight parameters of an insert, 0 for groups without sets. "
+				"Tracks without a channel have none. With bus instead "
 				"of track (an input or output bus, #2339), the parameters of its pre, equalizer and strip "
-				"sections, with the bus's lanes.",
+				"sections and a top-level output bus's direct routing switches, with the bus's lanes.",
 				objectSchema({{"track", idSchema}, {"bus", idSchema}}),
 				objectSchema({{"targets", {{"type", "array"}, {"items", targetItem}}}}, {"targets"}), true},
 			[this](Project& project, CommandContext& context)

@@ -189,6 +189,11 @@ namespace gnubase::engine
 	// part copies of its events, and a copy without others is no longer shared.
 	void syncSharedParts(const SharedParts& before, Project& project, CommandContext& context);
 
+	// Removes audio events and parts, as event.remove does, for a command that puts others in their place
+	// (eventedits.cpp): unlike a nested event.remove, it leaves the shared copies of the part they are in to the sync
+	// after that command.
+	void removeEvents(Project& project, const std::vector<ObjectId>& events, CommandContext& context);
+
 	// After a rewrite of every position, such as a new time base or sample rate, which rounds each one by itself
 	// (eventedits.cpp): the shared audio copies an inactive version of the track holds become alike again, as
 	// syncSharedParts makes those that play, each copy's events where the first copy's are from its start (#2148).
@@ -353,6 +358,13 @@ namespace gnubase::engine
 			m_project.exportQueue = std::move(entries);
 			++m_revision;
 		}
+		void setLastExport(std::string settings)
+		{
+			if (settings == m_project.lastExport)
+				return;
+			m_project.lastExport = std::move(settings);
+			++m_revision;
+		}
 		// The project file it was last saved as or loaded from, absolute; empty for none. Only on the command thread.
 		const std::string& file() const { return m_file; }
 		// The project folder: that of the project's file, or for a project without a file the one project.new made it
@@ -505,19 +517,23 @@ namespace gnubase::engine
 			std::function<plugins::SlotInstances::PendingSave(ObjectId slot, plugin::StateContext context)> saveState;
 			std::function<uint64_t(ObjectId slot)> generation;
 			std::function<void(ObjectId, std::shared_ptr<const std::vector<uint8_t>>)> adoptState;
+			// Gives the slot's plugin the state back that it had before the last load.
+			std::function<void(ObjectId, std::shared_ptr<const std::vector<uint8_t>>)> restoreState;
 			// Of these slots, or of all.
 			std::function<plugins::SlotInstances::PendingStates(const std::optional<std::vector<ObjectId>>& slots)>
 				saveStates;
 		};
 		void setSlotPresets(SlotPresets presets) { m_slotPresets = std::move(presets); }
 		// The audio engine's plugin editor operations, wired here (AudioEngine::openSlotEditor,
-		// closeSlotEditor and resizeSlotEditor). The engine always wires them; each runs on the plugin job thread.
+		// closeSlotEditor, resizeSlotEditor and captureSlotEditor). The engine always wires them; each runs on the
+		// plugin job thread.
 		struct SlotEditors
 		{
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, bool floating, double scale)> open;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot)> close;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, uint32_t width, uint32_t height)> resize;
 			std::function<uint64_t(ObjectId slot)> generation;
+			std::function<std::future<plugins::SlotInstances::EditorCapture>(ObjectId slot)> capture;
 		};
 		void setSlotEditors(SlotEditors editors) { m_slotEditors = std::move(editors); }
 		// Called in track.add, channel.set and instrument.createRack, also inside history.transaction, for each
@@ -561,6 +577,12 @@ namespace gnubase::engine
 		// A slot of the project as the plugin.* commands and their plugin.changed events describe it, with its index
 		// and status; null for no such slot. Only on the command thread.
 		Json describeSlot(const Project& project, ObjectId slot) const;
+		// What the hosted plugins of these slots, a hosted instrument's as its channel's id, or of all hold now, for
+		// what stores or copies them (LiveState::store). Waits for them, but not for good: one that doesn't answer has
+		// what it saved last, if anything, and is among outdated (asSaved). project: the one that has their automation
+		// lanes, if not the project now. Only on the command thread.
+		plugins::SlotInstances::LiveStates liveStates(const std::optional<std::vector<ObjectId>>& slots = std::nullopt,
+			std::vector<ObjectId>* outdated = nullptr, const Project* project = nullptr) const;
 		// The name of a plugin instrument: the plugin manager's, else the project file's, else the id.
 		std::string instrumentName(const std::string& plugin) const;
 		// Announces what changed from before to after with the events that redoing it would send, for an edit that
@@ -581,11 +603,18 @@ namespace gnubase::engine
 	private:
 		// Makes a copy of the project what asSaved returns.
 		void useSaved(Project& project, std::vector<ObjectId>* outdated = nullptr) const;
-		// What the hosted plugins of these slots, or of all, hold now. Waits for them, but not for good: one that
-		// doesn't answer has what it saved last, if anything, and is among outdated (asSaved).
-		plugins::SlotInstances::LiveStates liveStates(const std::optional<std::vector<ObjectId>>& slots = std::nullopt,
-			std::vector<ObjectId>* outdated = nullptr) const;
-
+		// As the public liveStates, with the static values of the parameters that automation lanes play, by slot.
+		using StaticValues = std::map<ObjectId, std::map<uint32_t, double>>;
+		plugins::SlotInstances::LiveStates liveStates(const std::optional<std::vector<ObjectId>>& slots,
+			StaticValues automated, std::vector<ObjectId>* outdated) const;
+		// After an edit that changed the project from before: keeps what the hosted plugins hold that it stops, as
+		// their slot went, their track was frozen or their channel got another format, in the project, for the plugins
+		// that are made anew, and returns it for before, for undo, once nothing refuses the edit any more (#3038).
+		plugins::SlotInstances::LiveStates keepStoppedPlugins(const Project& before, CommandContext& context);
+		// The same for a step that undo or redo applies: a plugin that goes with it comes back as it is now.
+		void applyStep(HistoryStep& step, Direction direction, CommandContext& context);
+		// Announces a slot, or a hosted instrument's channel, whose set values its plugin's state took over.
+		void announceStored(ObjectId id, CommandContext& context) const;
 		// Registers a query, or a command that changes the project. Such a command runs on the project, and if it
 		// fails the project is restored from a copy, so a failed command changes nothing. If it succeeds, what it
 		// changed becomes an undo step, named after the command (see g_actions in the .cpp) or, for a
@@ -909,9 +938,22 @@ namespace gnubase::engine
 		// command, named the slots the command switches, on those of them it switches on.
 		void writeDirectRouteSwitches(Project& project, CommandContext& context,
 			const std::map<ObjectId, uint8_t>& actives, uint8_t named, uint8_t on);
-		// The same for bus.set's pre, eq and strip keys (#2339): sections is the bus's before the command.
-		void writeChangedBusAutomation(
-			Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections);
+		// The switches of one owner, a track or a bus, whose slots are bits: the active ones before and after the
+		// command, those with a destination, and those the command names.
+		struct RouteSwitches
+		{
+			uint8_t before = 0;
+			uint8_t after = 0;
+			uint8_t configured = 0;
+			uint8_t named = 0;
+			bool summing = false;
+		};
+		void writeRouteSwitches(Project& project, CommandContext& context, ObjectId owner,
+			const RouteSwitches& switches, const Json& transport);
+		// The same for bus.set's pre, eq, strip and directRouting keys (#2339, #108): sections and actives are the
+		// bus's before the command.
+		void writeChangedBusAutomation(Project& project, CommandContext& context, const Json& parameters,
+			const ChannelSections& sections, uint8_t actives);
 		// Releases the lanes of the sections bus.set names, as releaseChangedChannelAutomation does.
 		void releaseChangedBusAutomation(Project& project, CommandContext& context, const Json& parameters);
 		// Writes the controller input that waited on the audio thread onto the controllers' automation tracks, at the
@@ -1000,12 +1042,18 @@ namespace gnubase::engine
 		// The settings that the running plugin of a slot, or of a hosted instrument's channel, has right before a
 		// command replaces them, as its saved state: they go into the project and into what undoing the command
 		// restores, so that the plugin's own changes since GNUbase last stored its state aren't lost (#2986). A value
-		// set with parameter.set that the plugin changed itself since becomes the plugin's (#2973).
-		void keepLiveSettings(Project& project, ObjectId id, std::shared_ptr<const std::vector<uint8_t>> state);
+		// set with parameter.set that the plugin changed itself since becomes the plugin's (#2973). loaded: the plugin
+		// has loaded others already.
+		void keepLiveSettings(
+			Project& project, ObjectId id, std::shared_ptr<const std::vector<uint8_t>> state, bool loaded);
 		static void takeLiveSettings(
 			Project& project, ObjectId id, const std::shared_ptr<const std::vector<uint8_t>>& state);
+		// After a command that called keepLiveSettings failed and the project is as before: gives the running plugin
+		// the settings back that it had before it loaded others, without making it again.
+		void giveBackLiveSettings();
 		// What the command running gave keepLiveSettings, for its undo step.
 		std::optional<std::pair<ObjectId, std::shared_ptr<const std::vector<uint8_t>>>> m_liveSettings;
+		bool m_liveSettingsLoaded = false; // the plugin of m_liveSettings has loaded others already
 		std::function<Json(ObjectId slot)> m_slotLatency;
 		SlotPresets m_slotPresets;
 		SlotEditors m_slotEditors;

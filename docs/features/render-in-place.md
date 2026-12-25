@@ -171,22 +171,23 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   range. Selected events and separate/block modes require unfrozen tracks. Render in the Edit menu passes the event
   display's selection (see In the UI).
 - `processing` (p. 1472): `dry` renders at `source`, and the new track gets the channel's plugin slots (copies, with
-  their state and pre-/post-fader divider), strip sections, fader, pan and sends; `channelSettings` (the default)
-  renders at `strip`, and the new track gets the fader, pan and sends, and copies of the post-fader slots behind its
-  fader (#3023): the file ends before them, and in the file they would play before the new track's fader. They are copied
-  as `dry` copies slots, without a split output, side-chain connections and automation (tested, also for a frozen
-  track, whose post-fader slots its freeze file leaves out); `completeSignalPath` renders the output bus that
+  the state their plugins had when the render began and the pre-/post-fader divider), strip sections, fader, pan and
+  sends; `channelSettings` (the default) renders at `strip`, and the new track gets the fader, pan and sends, and
+  copies of the post-fader slots behind its fader (#3023): the file ends before them, and in the file they would play
+  before the new track's fader. They are copied as `dry` copies slots, without a split output, side-chain connections
+  and automation (tested, also for a frozen track, whose post-fader slots its freeze file leaves out);
+  `completeSignalPath` renders the output bus that
   the track's output ends in, through its groups, as the bus plays the track alone: the track's fader and panner, its
   groups, its effect channels and the groups after them, before the bus's fader, in the bus's format, so a mono track
   gives a stereo track on a stereo bus. `completeSignalPathMasterFx` (Complete Signal Path + Master FX, pp. 1473, 1476)
-  also renders the master bus settings: the bus's fader, pre section, EQ and strip. The private render
-  compiles the project with the track soloed alone, without solo defeat, so that the groups and effect channels play
-  only what it plays into them, and for `completeSignalPath` with the busses at 0 dB without their sections and
-  automation; the channels that solo silences are left out of it, and side-chain sources of the track are heard only by
-  the plugins they key ([mixdown.md](mixdown.md)). The new track has no settings of its own and plays into the bus, past
-  the groups and effect channels its file holds already (tested: the files are bit-identical to the main mix with the
-  other tracks muted, at 0 dB and at the bus's fader). The notes that other tracks send into a rendered instrument
-  through MIDI sends stay in it: a MIDI track that sends into a soloed one is heard, and an instrument track's MIDI send
+  also renders the master bus settings: the bus's fader, pre section, EQ, strip and inserts (#2911). The private
+  render compiles the project with the track soloed alone, without solo defeat, so that the groups and effect channels
+  play only what it plays into them, and for `completeSignalPath` with the busses at 0 dB without their sections,
+  inserts and automation; the channels that solo silences are left out of it, and side-chain sources of the track are
+  heard only by the plugins they key ([mixdown.md](mixdown.md)). The new track has no settings of its own and plays into
+  the bus, past the groups and effect channels its file holds already (tested: the files are bit-identical to the main
+  mix with the other tracks muted, at 0 dB and at the bus's fader). The notes that other tracks send into a rendered
+  instrument through MIDI sends stay in it: a MIDI track that sends into a soloed one is heard, and an instrument track's MIDI send
   plays while solo silences its audio (tested, also for a freeze while soloed). So do the notes that a layered
   instrument's source plays into a rendered layer (tested). While it renders, the groups and effect channels on the
   path, the busses, and the tracks that play into the rendered one with their events and parts are locked too (tested).
@@ -196,6 +197,13 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   through other channels or as a side-chain source, are in the file: those of its own parts and of the tracks that play
   it, MIDI tracks too, which solo silences live, also when `events` or `mode` selects the rendered track's events. The
   tracks that play it are locked with their parts (tested).
+- A side-chain source of the track's inserts or instrument (pp. 558, 996-997), also one that plays or sends into the
+  side-chain input (#74), adds to the file what the plugin makes of it, such as the ducking of a bass by a kick, and
+  nothing else (#3008): in a complete signal path render its own outputs and other sends aren't heard, so the kick plays
+  once when the rendered track is in the project. A render of some of the track's events (`events`, `mode`) keeps all
+  events and parts of the tracks that play into the side-chain input, directly or through other channels, whatever
+  `processing` is (tested with each). One exception: a track that also plays the rendered instrument with its notes
+  plays only the selected parts, into the side-chain too.
 - `sourceTracks` (p. 1473): `keep` (the default), `mute`, `disable` or `remove` the tracks it rendered.
   `hideSourceTracks` (p. 1473) hides them in the project window, unless they are removed, with `trackVisibility.set`,
   whose changes are settings, not undo steps: undoing the render leaves them hidden. `sourceEvents: mute` (p. 1476,
@@ -275,8 +283,6 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   snapshot, so its built-in instrument isn't made and lets go of its samples in any case.
 - Locking a frozen track's events, parts and controls (p. 220); edits of them play once the track is unfrozen.
 - Copying the track's automation to the new track.
-- Inserts and strip settings of the output busses, which have only a fader so far: + Master FX renders them once they
-  have them.
 - Freezing external instruments and effects: until then a render whose way has an external effect is refused
   (`external-hardware.md`).
 - A frozen track's pre section and cut filters glide from their old settings over the first block after freezing.

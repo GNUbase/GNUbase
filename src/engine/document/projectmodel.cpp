@@ -9,6 +9,7 @@
 #include "engine/document/audioquantize.h"
 #include "engine/document/automationtrim.h"
 #include "engine/document/automationwrite.h"
+#include "engine/document/bounce.h"
 #include "engine/document/channelsettings.h"
 #include "engine/document/chordpads.h"
 #include "engine/document/chordtrack.h"
@@ -1009,19 +1010,64 @@ namespace gnubase::engine
 			return target;
 		}
 
-		// The target of a lane on a bus (#2339): a parameter of the strip's sections.
-		AutomationTarget busAutomationTarget(const Json& json)
+		const Bus& busWithId(const Project& project, ObjectId id)
 		{
-			require(json.at("type") == "strip", "a bus has lanes of strip parameters only: target.type must be strip");
+			const Bus* bus = busOrNull(project, id);
+			if (bus == nullptr)
+				throw CommandError("no bus " + idText(id));
+			return *bus;
+		}
+
+		// The target of a lane on a bus: a parameter of the strip's sections (#2339) or, on a top-level output bus, a
+		// direct routing switch (#108).
+		AutomationTarget busAutomationTarget(const Bus& bus, const Json& json)
+		{
+			AutomationTarget target;
+			if (json.at("type") == "directRoute")
+			{
+				require(hasHardwareRouting(bus), "only a top-level output bus has direct routing");
+				for (const auto& [key, value] : json.items())
+					require(
+						key == "type" || key == "number", "target." + key + " doesn't belong to a directRoute target");
+				require(json.contains("number"), "target.number is required");
+				requireRange(json.at("number").get<int64_t>(), 1, g_maxDirectRoutes, "target.number");
+				target.type = AutomationTargetType::DirectRoute;
+				target.number = json.at("number").get<uint8_t>();
+				return target;
+			}
+			require(json.at("type") == "strip",
+				"a bus has lanes of strip parameters and direct routing switches only: target.type must be strip or "
+				"directRoute");
 			for (const auto& [key, value] : json.items())
 				require(key == "type" || key == "parameter", "target." + key + " doesn't apply to a bus's lane");
 			require(json.contains("parameter") && isParameterId(json.at("parameter")) &&
 					findStripParameter(json.at("parameter").get<uint32_t>()) != nullptr,
 				"the bus's strip has no parameter " + json.value("parameter", Json()).dump() + " (see parameter.list)");
-			AutomationTarget target;
 			target.type = AutomationTargetType::Strip;
 			target.parameter = json.at("parameter").get<uint32_t>();
 			return target;
+		}
+
+		// The direct routing slots, as bits, that channel.set's or bus.set's directRouting switches, and those of them
+		// that it switches on.
+		struct SwitchedRoutes
+		{
+			uint8_t named = 0;
+			uint8_t on = 0;
+		};
+
+		SwitchedRoutes switchedRoutes(const Json& routing)
+		{
+			SwitchedRoutes switched;
+			for (const Json& route : routing.value("routes", Json::array()))
+				if (route.contains("active"))
+				{
+					const auto slot = static_cast<uint8_t>(1u << (route.at("slot").get<unsigned>() - 1));
+					switched.named |= slot;
+					if (route.at("active").get<bool>())
+						switched.on |= slot;
+				}
+			return switched;
 		}
 
 		// The track whose time base a lane's points have; a bus has none, its lanes are musical (the default track).
@@ -1135,7 +1181,7 @@ namespace gnubase::engine
 				if (const auto track = project.trackById.find(owner); track != project.trackById.end())
 					automationTarget(project, track->second, toJson(target));
 				else
-					busAutomationTarget(toJson(target));
+					busAutomationTarget(busWithId(project, owner), toJson(target));
 				return true;
 			}
 			catch (const CommandError&)
@@ -1364,8 +1410,7 @@ namespace gnubase::engine
 			if (parameters.contains("bus"))
 			{
 				lane.bus = parameters.at("bus").get<ObjectId>();
-				findBus(project, lane.bus);
-				lane.target = busAutomationTarget(parameters.at("target"));
+				lane.target = busAutomationTarget(busWithId(project, lane.bus), parameters.at("target"));
 			}
 			else
 			{
@@ -2042,6 +2087,9 @@ namespace gnubase::engine
 				project.busses.end());
 			for (auto lane = project.automation.begin(); lane != project.automation.end();)
 				lane = isGone(lane->second.bus) ? project.automation.erase(lane) : std::next(lane);
+			// An output bus's plugins go with it, as a track's do with its channel (#2911).
+			for (auto slot = project.slots.begin(); slot != project.slots.end();)
+				slot = isGone(slot->second.channel) ? project.slots.erase(slot) : std::next(slot);
 			for (auto& [id, channel] : project.channels)
 			{
 				const bool input = channel.input != 0 && isGone(channel.input);
@@ -3678,6 +3726,14 @@ namespace gnubase::engine
 				bus.ports = parameters.at("ports").get<std::vector<std::string>>();
 			if (parameters.contains("volume"))
 				bus.volume = std::clamp(parameters.at("volume").get<double>(), g_minChannelVolume, project.maxVolume);
+			if (parameters.contains("preFaderSlots"))
+			{
+				require(
+					static_cast<bool>(insertChain(project, bus.id)), "only a top-level output bus has preFaderSlots");
+				const auto count = parameters.at("preFaderSlots").get<int64_t>();
+				requireRange(count, 0, static_cast<int64_t>(g_maxSlots), "preFaderSlots");
+				bus.preFaderSlots = static_cast<size_t>(count);
+			}
 			if (parameters.contains("writeAutomation"))
 			{
 				bus.writeAutomation = parameters.at("writeAutomation").get<bool>();
@@ -4056,6 +4112,10 @@ namespace gnubase::engine
 			for (auto lane = project.automation.begin(); lane != project.automation.end();)
 				lane = std::find(old.begin(), old.end(), lane->second.bus) != old.end() ? project.automation.erase(lane)
 																						: std::next(lane);
+			// So do their plugins: presets keep no inserts.
+			for (auto slot = project.slots.begin(); slot != project.slots.end();)
+				slot = std::find(old.begin(), old.end(), slot->second.channel) != old.end() ? project.slots.erase(slot)
+																							: std::next(slot);
 			for (const Bus& bus : created)
 			{
 				const std::string problem = busProblem(project, bus);
@@ -4721,6 +4781,9 @@ namespace gnubase::engine
 					note.lyric = lyricFromJson(item.at("lyric"), name + ".lyric");
 				note.expressions = expressionsFromJson(
 					item.value("expressions", Json::array()), name + ".expressions", longestProjectTicks(project));
+				note.releaseLength = item.value("releaseLength", time::Ticks{0});
+				require(note.releaseLength >= 0, name + ".releaseLength must not be negative");
+				withinLongest(project, time::TimeBase::Musical, note.releaseLength, name + ".releaseLength");
 				notes.push_back(note);
 			}
 			Json added = Json::array();
@@ -5098,6 +5161,7 @@ namespace gnubase::engine
 			{"plugin.insert", "Insert plugin"},
 			{"plugin.remove", "Remove plugin"},
 			{"plugin.move", "Move plugin"},
+			{"plugin.copy", "Copy plugin"},
 			{"plugin.set", "Change plugin"},
 			{"plugin.compare", "Switch plugin A/B settings"},
 			{"plugin.finishCompare", "Switch plugin A/B settings"},
@@ -5322,11 +5386,24 @@ namespace gnubase::engine
 			announceObjects(project, change.articulationMaps, direction, "articulationMap", "map", context);
 			announceObjects(project, change.patterns, direction, "pattern", "pattern", context);
 			// Slots as plugin.insert, plugin.remove and the other plugin.* commands announce them. Those of a channel
-			// that came or went are in its events.
-			std::set<ObjectId> channels; // that came or went
+			// or bus that came or went are in its events.
+			std::set<ObjectId> channels; // and busses, that came or went
 			for (const ObjectChange<Channel>& channel : change.channels)
 				if (!channel.before || !channel.after)
 					channels.insert(channel.id);
+			if (change.settingsBefore && change.settingsAfter)
+			{
+				const auto insertThoseNotIn = [&channels](
+												  const std::vector<Bus>& busses, const std::vector<Bus>& others)
+				{
+					for (const Bus& bus : busses)
+						if (std::none_of(
+								others.begin(), others.end(), [&bus](const Bus& other) { return other.id == bus.id; }))
+							channels.insert(bus.id);
+				};
+				insertThoseNotIn(change.settingsBefore->busses, change.settingsAfter->busses);
+				insertThoseNotIn(change.settingsAfter->busses, change.settingsBefore->busses);
+			}
 			for (const ObjectChange<Slot>& slot : change.slots)
 			{
 				const std::optional<Slot>& current = direction == Direction::Redo ? slot.after : slot.before;
@@ -5494,21 +5571,29 @@ namespace gnubase::engine
 				continue; // a channel without the destination of a slot to switch on can't take the switch
 			// The stored slots aren't what plays while the lanes do: without Summing Mode every configured slot is
 			// written, so that no other lane keeps playing beside the chosen one.
-			const uint8_t before = actives.at(id);
-			auto written = static_cast<uint8_t>((before ^ after.directRouting.actives) | (named & configured));
-			if (written != 0 && !after.directRouting.summing)
-				written |= configured;
-			for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
-				if (((written >> slot) & 1) != 0)
-				{
-					AutomationWrite write;
-					write.held = false; // a click holds nothing, so a jump ends the pass instead of blocking it
-					write.before = (before >> slot) & 1;
-					writeAutomationPoint(project, context, after.track,
-						{AutomationTargetType::DirectRoute, 0, static_cast<uint8_t>(slot + 1), 0, 0},
-						(after.directRouting.actives >> slot) & 1, transport, write);
-				}
+			writeRouteSwitches(project, context, after.track,
+				{actives.at(id), after.directRouting.actives, configured, named, after.directRouting.summing},
+				transport);
 		}
+	}
+
+	void ProjectModel::writeRouteSwitches(
+		Project& project, CommandContext& context, ObjectId owner, const RouteSwitches& switches, const Json& transport)
+	{
+		auto written =
+			static_cast<uint8_t>((switches.before ^ switches.after) | (switches.named & switches.configured));
+		if (written != 0 && !switches.summing)
+			written |= switches.configured;
+		for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
+			if (((written >> slot) & 1) != 0)
+			{
+				AutomationWrite write;
+				write.held = false; // a click holds nothing, so a jump ends the pass instead of blocking it
+				write.before = (switches.before >> slot) & 1;
+				writeAutomationPoint(project, context, owner,
+					{AutomationTargetType::DirectRoute, 0, static_cast<uint8_t>(slot + 1), 0, 0},
+					(switches.after >> slot) & 1, transport, write);
+			}
 	}
 
 	bool ProjectModel::writeControllerAutomation(Project& project, CommandContext& context, const Json& transport)
@@ -5565,20 +5650,23 @@ namespace gnubase::engine
 		const Channel* const hosted = slot == project.slots.end() ? hostedInstrumentChannel(project, slotId) : nullptr;
 		if (slot == project.slots.end() && hosted == nullptr)
 			return std::nullopt; // the slot went before the posted changes ran
-		const auto channel = project.channels.find(hosted != nullptr ? hosted->id : slot->second.channel);
-		if (channel == project.channels.end())
+		const ObjectId owner = hosted != nullptr ? hosted->id : slot->second.channel;
+		const auto channel = project.channels.find(owner);
+		if (channel == project.channels.end() && !isBus(project, owner))
 			return std::nullopt;
+		// The lane's target: a hosted instrument's parameters are its track's instrument ones.
 		const AutomationTarget target{
-			AutomationTargetType::Plugin, parameters.at("parameter").get<uint32_t>(), 0, 0, slotId};
+			hosted != nullptr ? AutomationTargetType::Instrument : AutomationTargetType::Plugin,
+			parameters.at("parameter").get<uint32_t>(), 0, 0, hosted != nullptr ? 0 : slotId};
 		// Only a parameter the document lists can be automated: a read-only one such as a meter, a hidden one, or one
 		// the plugin hasn't reported. A plugin may change those itself; the write skips them.
-		const auto listed = [&project, &slot, &target, hosted]()
+		const auto listed = [&project, &slot, &target, slotId, hosted]()
 		{
 			if (hosted == nullptr)
 				if (const processors::BuiltinInfo* info = processors::findBuiltinPlugin(slot->second.plugin))
 					if (processors::findParameter(*info, target.parameter) != nullptr)
 						return true;
-			const auto reported = project.pluginParameters.find(target.slot);
+			const auto reported = project.pluginParameters.find(slotId);
 			if (reported == project.pluginParameters.end())
 				return false;
 			return std::any_of(reported->second.begin(), reported->second.end(), [&target](const PluginParameter& each)
@@ -5610,8 +5698,14 @@ namespace gnubase::engine
 							each.fromPlugin = true; // the plugin's own change: don't send it back
 						}
 				}
-		if (hosted != nullptr)
-			return false; // a hosted instrument's own changes write no automation yet (#3029)
+		// The plugins on an output bus have no automation lanes to write (#2911).
+		if (channel == project.channels.end())
+		{
+			for (const Json& change : parameters.at("changes"))
+				if (change.value("record", true) && change.at("kind") == "begin")
+					touchParameter(project, owner, toJson(target), context);
+			return false;
+		}
 		bool wrote = false;
 		for (const Json& change : parameters.at("changes"))
 		{
@@ -5718,14 +5812,26 @@ namespace gnubase::engine
 					releaseAutomationLane(project, context, track->first, lane.target);
 	}
 
-	void ProjectModel::writeChangedBusAutomation(
-		Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections)
+	void ProjectModel::writeChangedBusAutomation(Project& project, CommandContext& context, const Json& parameters,
+		const ChannelSections& sections, uint8_t actives)
 	{
 		if (!writesAutomation(project))
 			return;
 		const ObjectId id = parameters.at("bus").get<ObjectId>();
-		writeChangedSections(
-			project, context, id, sections, findBus(project, id).sections, context.call("transport.get"));
+		const Json transport = context.call("transport.get");
+		writeChangedSections(project, context, id, sections, findBus(project, id).sections, transport);
+		if (!parameters.contains("directRouting"))
+			return;
+		// Its direct routing switches, as a channel's (writeDirectRouteSwitches).
+		const HardwareRouting& routing = findBus(project, id).directRouting;
+		uint8_t configured = 1; // slot 1 has the bus's own ports
+		for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
+			if (!routing.destinations[slot - 1].ports.empty())
+				configured |= static_cast<uint8_t>(1u << slot);
+		writeRouteSwitches(project, context, id,
+			{actives, routing.actives, configured, switchedRoutes(parameters.at("directRouting")).named,
+				routing.summing},
+			transport);
 	}
 
 	void ProjectModel::releaseChangedBusAutomation(Project& project, CommandContext& context, const Json& parameters)
@@ -6346,8 +6452,14 @@ namespace gnubase::engine
 		}
 	}
 
-	plugins::SlotInstances::LiveStates ProjectModel::liveStates(
-		const std::optional<std::vector<ObjectId>>& slots, std::vector<ObjectId>* outdated) const
+	plugins::SlotInstances::LiveStates ProjectModel::liveStates(const std::optional<std::vector<ObjectId>>& slots,
+		std::vector<ObjectId>* outdated, const Project* project) const
+	{
+		return liveStates(slots, automatedStaticValues(project != nullptr ? *project : m_project), outdated);
+	}
+
+	plugins::SlotInstances::LiveStates ProjectModel::liveStates(const std::optional<std::vector<ObjectId>>& slots,
+		StaticValues automated, std::vector<ObjectId>* outdated) const
 	{
 		if (!m_slotPresets.saveStates)
 			return {};
@@ -6359,10 +6471,207 @@ namespace gnubase::engine
 			logging::warning("{} plugins didn't tell their state in time; what they saved last is used", late.size());
 		if (outdated != nullptr)
 			*outdated = std::move(late);
-		std::map<ObjectId, std::map<uint32_t, double>> automated = automatedStaticValues(m_project);
 		for (auto& [id, live] : states)
 			live.automated = std::move(automated[id]);
 		return states;
+	}
+
+	namespace
+	{
+		// How the engine makes the plugin of a slot, or of a hosted instrument by its channel's id: another way, or
+		// none any more, and it makes a new plugin (SlotInstances::update).
+		struct PluginInstance
+		{
+			std::string plugin;
+			int channels = 0;
+			std::shared_ptr<const std::vector<uint8_t>> state;
+		};
+
+		// The format a channel's post-fader slots run in: its panner's output, which depends on what the channel plays
+		// into first (compile).
+		ChannelFormat postFaderFormat(const Project& project, const Channel& channel)
+		{
+			ObjectId output = channel.output;
+			for (size_t slot = 1; output == 0 && slot < g_maxDirectRoutes; ++slot)
+				if (((channel.directRouting.actives >> slot) & 1) != 0)
+					output = channel.directRouting.destinations[slot - 1];
+			ChannelFormat width = ChannelFormat::None;
+			if (const auto bus = std::find_if(project.busses.begin(), project.busses.end(),
+					[output](const Bus& each) { return each.id == output; });
+				bus != project.busses.end())
+				width = bus->format;
+			else if (const auto played = project.channels.find(routedObject(project, output));
+				played != project.channels.end())
+				width = played->second.format;
+			const ChannelFormat panned =
+				width == ChannelFormat::None ? ChannelFormat::None : pannerOutput(pannerFor(channel.format, width));
+			return panned == ChannelFormat::None ? channel.format : panned;
+		}
+
+		// The hosted plugins that run for a project, without the built-in ones, whose parameters are all they have.
+		// As compile and AudioEngine::attachSlots pick them.
+		std::map<ObjectId, PluginInstance> pluginInstances(const Project& project)
+		{
+			std::map<ObjectId, PluginInstance> instances;
+			for (const auto& [id, track] : project.trackById)
+			{
+				const auto found = project.channels.find(track.channel);
+				if (found == project.channels.end())
+					continue;
+				const Channel& channel = found->second;
+				if (channel.instrumentActive && !track.frozen &&
+					hostedInstrumentChannel(project, channel.id) != nullptr)
+					instances[channel.id] = {channel.instrument, channelCount(channel.format), channel.instrumentState};
+				for (size_t i = 0; i < channel.slots.size(); ++i)
+				{
+					const Slot& slot = project.slots.at(channel.slots[i]);
+					const bool preFader = i < channel.preFaderSlots;
+					if (processors::findBuiltinPlugin(slot.plugin) != nullptr ||
+						(track.frozen && track.frozen->inserts && preFader))
+						continue;
+					ChannelFormat format = preFader ? channel.format : postFaderFormat(project, channel);
+					if (format == ChannelFormat::Mono && slot.splitLeft != 0 && slot.splitRight != 0)
+						format = ChannelFormat::Stereo;
+					instances[slot.id] = {slot.plugin, channelCount(format), slot.state};
+				}
+			}
+			for (const Bus& bus : project.busses)
+				for (const ObjectId id : bus.slots)
+					if (const Slot& slot = project.slots.at(id); processors::findBuiltinPlugin(slot.plugin) == nullptr)
+						instances[id] = {slot.plugin, channelCount(bus.format), slot.state};
+			return instances;
+		}
+
+		// The plugins that stop between the two, also those that come back as new ones.
+		std::vector<ObjectId> stoppedPlugins(
+			const std::map<ObjectId, PluginInstance>& before, const std::map<ObjectId, PluginInstance>& after)
+		{
+			std::vector<ObjectId> stopped;
+			for (const auto& [id, was] : before)
+				if (const auto now = after.find(id); now == after.end() ||
+					std::tie(now->second.plugin, now->second.channels, now->second.state) !=
+						std::tie(was.plugin, was.channels, was.state))
+					stopped.push_back(id);
+			return stopped;
+		}
+
+		// Gives a slot, or the channel of a hosted instrument, its plugin's state (LiveState::store). Returns whether
+		// that changed the values set.
+		bool storeLive(Project& project, ObjectId id, const plugins::SlotInstances::LiveState& live)
+		{
+			const auto store = [&live](const std::string& plugin, plugins::SlotInstances::LiveState::State& state,
+								   std::map<uint32_t, double>& parameters)
+			{
+				const std::map<uint32_t, double> before = parameters;
+				live.store(plugin, state, parameters);
+				return parameters != before;
+			};
+			if (const auto slot = project.slots.find(id); slot != project.slots.end())
+				return store(slot->second.plugin, slot->second.state, slot->second.parameters);
+			if (const auto channel = project.channels.find(id); channel != project.channels.end())
+				return store(
+					channel->second.instrument, channel->second.instrumentState, channel->second.instrumentParameters);
+			return false;
+		}
+	}
+
+	void ProjectModel::announceStored(ObjectId id, CommandContext& context) const
+	{
+		if (m_project.slots.count(id) != 0)
+			context.emit("plugin.changed", {{"slot", describeSlot(m_project, id)}});
+		else
+			context.emit("channel.changed", {{"channel", toJson(m_project.channels.at(id))}});
+	}
+
+	plugins::SlotInstances::LiveStates ProjectModel::keepStoppedPlugins(const Project& before, CommandContext& context)
+	{
+		const auto states = [](const Project& project, ObjectId id)
+		{
+			const auto slot = project.slots.find(id);
+			const auto channel = project.channels.find(id);
+			if (slot != project.slots.end())
+				return slot->second.state;
+			return channel != project.channels.end() ? channel->second.instrumentState : nullptr;
+		};
+		std::vector<ObjectId> stopped = stoppedPlugins(pluginInstances(before), pluginInstances(m_project));
+		if (m_liveSettings) // which has them already
+			stopped.erase(std::remove(stopped.begin(), stopped.end(), m_liveSettings->first), stopped.end());
+		if (stopped.empty())
+			return {};
+		plugins::SlotInstances::LiveStates kept = liveStates(stopped, nullptr, &before);
+		for (const auto& [id, live] : kept)
+			// One that comes back, such as a frozen track's, unless the edit gave it another state.
+			if (states(before, id) == states(m_project, id) && storeLive(m_project, id, live))
+				announceStored(id, context);
+		return kept;
+	}
+
+	void ProjectModel::applyStep(HistoryStep& step, Direction direction, CommandContext& context)
+	{
+		const std::map<ObjectId, PluginInstance> before = pluginInstances(m_project);
+		StaticValues automated = automatedStaticValues(m_project);
+		// What the step can take away.
+		std::map<ObjectId, Slot> slots;
+		std::map<ObjectId, Channel> channels;
+		for (const ObjectChange<Slot>& change : step.change.slots)
+			if (const auto slot = m_project.slots.find(change.id); slot != m_project.slots.end())
+				slots.insert(*slot);
+		for (const ObjectChange<Channel>& change : step.change.channels)
+			if (before.count(change.id) != 0)
+				channels.insert(*m_project.channels.find(change.id));
+
+		apply(m_project, step.change, direction);
+		std::vector<ObjectId> stopped = stoppedPlugins(before, pluginInstances(m_project));
+		// Settings that the step replaces are the step's own: redo gives the ones it stored (#2986).
+		stopped.erase(std::remove_if(stopped.begin(), stopped.end(),
+						  [this, &before](ObjectId id)
+						  {
+							  const auto slot = m_project.slots.find(id);
+							  const auto channel = m_project.channels.find(id);
+							  const PluginInstance& was = before.at(id);
+							  if (slot != m_project.slots.end())
+								  return slot->second.plugin == was.plugin && slot->second.state != was.state;
+							  return channel != m_project.channels.end() && channel->second.instrument == was.plugin &&
+								  channel->second.instrumentState != was.state;
+						  }),
+			stopped.end());
+		if (stopped.empty())
+			return;
+		plugins::SlotInstances::LiveStates states = liveStates(stopped, std::move(automated), nullptr);
+		for (const ObjectId id : stopped)
+		{
+			const auto live = states.find(id);
+			// One that stays, such as an unfrozen track's that is frozen again.
+			const std::string& plugin = before.at(id).plugin;
+			const auto slot = m_project.slots.find(id);
+			const auto channel = m_project.channels.find(id);
+			if ((slot != m_project.slots.end() && slot->second.plugin == plugin) ||
+				(channel != m_project.channels.end() && channel->second.instrument == plugin))
+			{
+				if (live != states.end() && storeLive(m_project, id, live->second))
+					announceStored(id, context);
+				continue;
+			}
+			// One that goes, such as an insert that is undone: the step puts it back as it is now.
+			const auto keep = [&](auto& changes, auto& taken, auto state, auto parameters, auto name)
+			{
+				const auto old = taken.find(id);
+				const auto change =
+					std::find_if(changes.begin(), changes.end(), [id](const auto& each) { return each.id == id; });
+				if (old == taken.end() || change == changes.end())
+					return;
+				auto& gone = direction == Direction::Undo ? change->after : change->before;
+				if (!gone || (*gone).*name != plugin)
+					return;
+				if (live != states.end())
+					live->second.store(plugin, old->second.*state, old->second.*parameters);
+				(*gone).*state = old->second.*state;
+				(*gone).*parameters = old->second.*parameters;
+			};
+			keep(step.change.slots, slots, &Slot::state, &Slot::parameters, &Slot::plugin);
+			keep(step.change.channels, channels, &Channel::instrumentState, &Channel::instrumentParameters,
+				&Channel::instrument);
+		}
 	}
 
 	void ProjectModel::restoreSelectionSolo(CommandContext& context)
@@ -6792,20 +7101,30 @@ namespace gnubase::engine
 					}
 					if (context.ignoresPluginParameters())
 						before.pluginParameters = m_project.pluginParameters;
-					if (m_liveSettings)
-						takeLiveSettings(before, m_liveSettings->first, m_liveSettings->second);
+					const plugins::SlotInstances::LiveStates stopped = keepStoppedPlugins(before, context);
 					syncSharedParts(sharedPartsOf(before), m_project, context);
 					midi::adoptPatterns(m_project, context);
 					followTrackFolders(m_project, context, before);
 					followTrackLayout(m_project, context, before);
 					if (!action.empty()) // a transaction checks after each of its commands, which may lock or unlock
 						requireLockedKept(before, m_project);
-					if (m_liveSettings || !m_trackRenders.empty())
-						change = difference(before, m_project);
-					if (m_liveSettings)
-						markLiveSettings(*change, m_liveSettings->first, before, m_project);
 					if (!m_trackRenders.empty())
+					{
+						change = difference(before, m_project);
 						checkRenderLocks(m_project, {&*change});
+					}
+					// Nothing refuses the edit from here on: before gets the plugins' states only now, as a refused one
+					// puts it back.
+					for (const auto& [id, live] : stopped)
+						storeLive(before, id, live);
+					if (!stopped.empty())
+						change.reset();
+					if (m_liveSettings)
+					{
+						takeLiveSettings(before, m_liveSettings->first, m_liveSettings->second);
+						change = difference(before, m_project);
+						markLiveSettings(*change, m_liveSettings->first, before, m_project);
+					}
 				}
 				catch (...)
 				{
@@ -6814,6 +7133,7 @@ namespace gnubase::engine
 					m_clipboard = clipboard;
 					m_laneClipboard = laneClipboard;
 					tieUnfrozenFiles(0);
+					giveBackLiveSettings();
 					takeBackRenames();
 					throw;
 				}
@@ -7147,7 +7467,7 @@ namespace gnubase::engine
 			for (UnfrozenFile& file : m_unfrozenFiles)
 				if (file.step == step.id)
 					file.done = !undo;
-			apply(m_project, step.change, direction);
+			applyStep(m_history.step(undo ? m_history.position() : m_history.position() - 1), direction, context);
 			announce(*this, m_project, step.change, direction, context);
 		}
 		announceWarpedEvents(before, m_project, context);
@@ -7524,7 +7844,9 @@ namespace gnubase::engine
 			{"graph.get", 1,
 				"The project's audio processing graph: its nodes (busses, then channels in track order, then for each "
 				"channel with plugin slots a channelSource node with what plays on the channel, a pluginSlot node per "
-				"slot before the fader and, after the channel's node, one per slot after the fader, and while channels "
+				"slot before the fader and, after the channel's node, one per slot after the fader; an output bus with "
+				"plugin slots has a busSource node, its pluginSlot nodes with a busFader node before the first after "
+				"the fader, and its own node last; and while channels "
 				"listen a listen node per listening channel, which receives the channel's output and glides it in and "
 				"out, and a listenBus node that receives the listen nodes) with the nodes they receive audio and "
 				"events "
@@ -7839,21 +8161,26 @@ namespace gnubase::engine
 				"(the fader, in dB, clamped from -144 to the project's maximum volume) or makes it the main mix "
 				"(mainMix: true), the output bus new channels are routed to and that is monitored. "
 				"Changes its pre, eq and strip sections as in channel.set; processing precedes the fader. "
-				"writeAutomation is the bus's Write Automation (W): while it is on, every section parameter writes "
-				"while playback runs as the lane's write does, a parameter without a lane gets one, reading, at its "
-				"first write, and turning it on turns reading on for the bus's lanes; the lanes are "
-				"automationLane.add's bus lanes. released says the control was released, as in channel.set. "
+				"writeAutomation is the bus's Write Automation (W): while it is on, every section parameter and "
+				"every switch of directRouting writes while playback runs as the lane's write does, one without a "
+				"lane gets one, reading, at its first write, and turning it on turns reading on for the bus's lanes; "
+				"the lanes are automationLane.add's bus lanes. released says the control was released, as in "
+				"channel.set. "
 				"A top-level output bus also accepts directRouting: summing and partial routes (slot 1-8, format, "
 				"ports, active). Slot 1 mirrors its existing ports and format; other slots map hardware outputs "
 				"after the bus fader, with format conversion. [] clears an extra mapping. Activating a slot switches "
 				"to it unless summing; leaving summing keeps the lowest active slot, or slot 1 if none. "
+				"preFaderSlots says how many of a top-level output bus's insert slots (plugin.insert), from the top, "
+				"are "
+				"before its fader, as in channel.set. "
 				"Input bus processing is printed into recordings while graph capture has room; overflowing inputs "
 				"record their device ports without bus processing. Enabling the limiter adds 1 ms of look-ahead "
 				"latency.",
-				objectSchema({{"bus", idSchema}, {"name", stringSchema}, {"ports", portNames},
-								 {"mainMix", booleanSchema}, {"volume", numberSchema}, {"pre", sections[0]},
-								 {"eq", sections[1]}, {"strip", sections[2]}, {"directRouting", hardwareRouting},
-								 {"writeAutomation", booleanSchema}, {"released", booleanSchema}},
+				objectSchema(
+					{{"bus", idSchema}, {"name", stringSchema}, {"ports", portNames}, {"mainMix", booleanSchema},
+						{"volume", numberSchema}, {"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]},
+						{"directRouting", hardwareRouting}, {"writeAutomation", booleanSchema},
+						{"released", booleanSchema}, {"preFaderSlots", integerSchema}},
 					{"bus"}),
 				resultSchema({"bus"}), false},
 			[this](Project& project, CommandContext& context)
@@ -7862,10 +8189,11 @@ namespace gnubase::engine
 				const ObjectId id = parameters.at("bus").get<ObjectId>();
 				const Bus& before = findBus(project, id);
 				const ChannelSections sections = before.sections;
+				const uint8_t actives = before.directRouting.actives;
 				Json result = setBus(project, context);
 				// A section parameter changed while playback runs is written as a point of its lane's write pass,
 				// as channel.set does, and the control released ends the pass in touch mode (#2339).
-				writeChangedBusAutomation(project, context, parameters, sections);
+				writeChangedBusAutomation(project, context, parameters, sections, actives);
 				if (parameters.value("released", false))
 					releaseChangedBusAutomation(project, context, parameters);
 				// Write turned off punches out the passes it wrote.
@@ -7877,7 +8205,8 @@ namespace gnubase::engine
 			});
 		add(engine,
 			{"bus.remove", 1,
-				"Removes a bus and its child busses; channels connected to them are disconnected. Removing the main "
+				"Removes a bus with its insert slots, and its child busses; channels connected to them are "
+				"disconnected. Removing the main "
 				"mix "
 				"makes the next output bus the main mix.",
 				objectSchema({{"bus", idSchema}}, {"bus"}), noResult, false},
@@ -7921,8 +8250,9 @@ namespace gnubase::engine
 			{"bus.applyPreset", 1,
 				"Replaces the project's busses of a direction with a preset's (see bus.presets). Channels that used "
 				"the old busses move to the new bus at the same place, or to none (inputs) or the main mix "
-				"(outputs). The automation lanes of the old busses are removed. Restores saved Pre, EQ and Strip "
-				"sections; old presets have them off. Returns the new busses.",
+				"(outputs). The automation lanes of the old busses are removed, and so are the insert effects of old "
+				"output busses (plugin.insert): presets keep none. Restores saved Pre, EQ and Strip sections; old "
+				"presets have them off. Returns the new busses.",
 				presetName,
 				{{"type", "object"}, {"properties", {{"busses", {{"type", "array"}}}}}, {"required", {"busses"}}},
 				false},
@@ -7931,7 +8261,8 @@ namespace gnubase::engine
 			{"bus.savePreset", 1,
 				"Saves the project's busses of a direction as a user preset, for every project (the user setting "
 				"audio.busPresets), replacing one of the same name. Includes parent and child Pre, EQ and Strip "
-				"settings. A preset named Default is applied to new projects.",
+				"settings, but not the insert effects of output busses. A preset named Default is applied to new "
+				"projects.",
 				presetName, noResult, false},
 			[this, &engine](CommandContext& context)
 			{
@@ -8534,18 +8865,9 @@ namespace gnubase::engine
 				// lane's write pass (reference manual p. 871).
 				if (before)
 					writeChangedChannelAutomation(project, context, parameters, *before);
-				uint8_t named = 0; // the slots the command switches, and those of them it switches on
-				uint8_t on = 0;
-				if (!actives.empty())
-					for (const Json& route : parameters.at("directRouting").value("routes", Json::array()))
-						if (route.contains("active"))
-						{
-							const auto slot = static_cast<uint8_t>(1u << (route.at("slot").get<unsigned>() - 1));
-							named |= slot;
-							if (route.at("active").get<bool>())
-								on |= slot;
-						}
-				writeDirectRouteSwitches(project, context, actives, named, on);
+				const SwitchedRoutes switched =
+					actives.empty() ? SwitchedRoutes{} : switchedRoutes(parameters.at("directRouting"));
+				writeDirectRouteSwitches(project, context, actives, switched.named, switched.on);
 				// The control released (released: the mouse button up): a lane a jump punched out while its
 				// control was held writes again from the next touch, and in touch mode the release punches a
 				// running pass out (p. 894).
@@ -8796,7 +9118,7 @@ namespace gnubase::engine
 				{"probability", numberSchema}, {"velocityVariance", numberSchema}, {"voice", integerSchema},
 				{"mute", booleanSchema}, {"articulations", arraySchema(stringSchema)},
 				{"mutedArticulations", arraySchema(stringSchema)}, {"lyric", lyricSchema()},
-				{"expressions", expressionsSchema()}},
+				{"expressions", expressionsSchema()}, {"releaseLength", integerSchema}},
 			{"position", "length", "pitch", "velocity"});
 		add(engine,
 			{"note.add", 1,
@@ -8816,7 +9138,9 @@ namespace gnubase::engine
 				"the longest project's end, also past the note's end), type "
 				"volume (a linear gain 0-4), pan (0-1, 0.5 the center), tuning (semitones, -120 to 120), vibrato, "
 				"expression, brightness or pressure (0-1). MIDI kinds cc0-cc127, pitchBend, aftertouch and "
-				"polyPressure take values 0-1, with pitchBend centered at 0.5, and play as MIDI on the note's channel.",
+				"polyPressure take values 0-1, with pitchBend centered at 0.5, and play as MIDI on the note's channel. "
+				"releaseLength (default 0) is its release phase in ticks (reference manual p. 1313): for so long "
+				"after its end, its points still play while it fades.",
 				objectSchema({{"part", idSchema}, {"notes", arraySchema(note)}}, {"part", "notes"}),
 				{{"type", "object"}, {"properties", {{"notes", {{"type", "array"}}}}}, {"required", {"notes"}}}, false},
 			addNotes);
@@ -8921,6 +9245,7 @@ namespace gnubase::engine
 		registerEditorCommands(*this, engine);
 		registerSampleEditorCommands(*this, engine);
 		registerOfflineProcessingCommands(*this, engine);
+		registerBounceCommands(*this, engine);
 		registerHarmonyVoiceCommands(*this, engine);
 		registerSamplerCommands(*this, engine);
 		registerDrumCommands(*this, engine);
@@ -8978,7 +9303,8 @@ namespace gnubase::engine
 				"out of a running write pass. On a track whose channel is in a link group that links the automation "
 				"read/write (linkGroup.add), read also goes on to the linked channels' lanes for the same target, "
 				"unless linked is false. Instead of a track, bus is an input or output bus (#2339), which has lanes "
-				"of strip parameters only: its pre, equalizer and strip sections, as parameter.list names them "
+				"of strip parameters and, on a top-level output bus, of its direct routing switches (directRoute) "
+				"only: its pre, equalizer and strip sections, as parameter.list names them "
 				"(target.type strip and target.parameter); the lane has track 0 and bus set, and plays on the bus "
 				"before its fader. Its points are musical (ticks).",
 				objectSchema({{"track", idSchema}, {"bus", idSchema}, {"target", target}, {"read", booleanSchema},
@@ -9174,7 +9500,8 @@ namespace gnubase::engine
 				"goes on when playback locates (transport.locate to a position or target) instead of punching out and "
 				"waiting for automation.punchOut, the control's release; revealOnWrite (default false), whether the "
 				"automation track of a parameter "
-				"written reveals itself; lastTouchedParameter (default off, also atTop or nextAutomationTrack), how "
+				"written shows as its writing begins; lastTouchedParameter (default off, also atTop or "
+				"nextAutomationTrack), how "
 				"the last touched parameter shows, see automation.touched; returnTime (default 0, seconds, up to 10), "
 				"how fast an automated parameter returns to a previously automated value when the control is "
 				"released in touch mode; reductionLevel (default 50, percent 0 to 100), how much punching out reduces "
@@ -9188,9 +9515,8 @@ namespace gnubase::engine
 				"own, not in a transaction), and for a track when its trimAutomation is switched off while trim is. "
 				"writingLanes: the lanes a write pass of which is running now, which with their write flag is the "
 				"write status a W button shows (off, enabled, writing); the event automation.writing announces the "
-				"list, as writingLanes, whenever it changes. Of the Settings page's options, "
-				"showDataOnTracks and revealOnWrite have no effect yet: they are stored until the behavior "
-				"they belong to exists.",
+				"list, as writingLanes, whenever it changes. "
+				"showDataOnTracks and revealOnWrite act in the project window.",
 				objectSchema({}), settingsResult, true},
 			[this](CommandContext&) { return automationSettingsJson(); });
 		// Only a change of virginTerritory or the Settings page's options changes the project (project.revision): the
@@ -9523,8 +9849,8 @@ namespace gnubase::engine
 				"e.g. a mapped controller or a value its processor reported) updates the document's value without "
 				"writing automation. A change to a parameter the document doesn't list, such as a read-only meter or a "
 				"hidden one, is skipped and the result says so. The document's values of the slot's parameters follow "
-				"the plugin's. A hosted instrument's slot has its channel's id (#73): its values follow too, without "
-				"writing automation.",
+				"the plugin's. A hosted instrument's slot has its channel's id (#73); its changes are written on the "
+				"lanes of its track's instrument parameters.",
 				objectSchema({{"slot", idSchema}, {"parameter", {{"type", "integer"}}},
 								 {"changes", arraySchema(pluginChange)}, {"merge", {{"type", "string"}}}},
 					{"slot", "parameter", "changes"}),

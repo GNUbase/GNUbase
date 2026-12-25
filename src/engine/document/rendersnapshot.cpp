@@ -542,12 +542,14 @@ namespace gnubase::engine
 				}
 				if (pressures)
 					pressed[id] = {pitch, channel.notes.back().channel, channel.notes.back().output};
+				const time::Ticks releaseEnd = std::min(noteEnd + note.releaseLength, end); // the part's
 				for (const ExpressionPoint& point : note.expressions)
 				{
-					if (channel.expressionBypass || start + position + point.position >= noteEnd)
+					if (channel.expressionBypass || start + position + point.position >= releaseEnd)
 						continue;
 					channel.expressions.push_back({toSamples(project, start + position + point.position) - early, pitch,
-						channel.notes.back().channel, point.type, point.value, channel.notes.back().output});
+						channel.notes.back().channel, point.type, point.value, channel.notes.back().output,
+						start + position + point.position >= noteEnd ? channel.notes.back().end : -1});
 					// A point within the note's first sample is one of its initial ones, as it plays at its start.
 					if (channel.expressions.back().position == channel.notes.back().start)
 						channel.notes.back().startsWith |= initialBit(point.type);
@@ -633,6 +635,7 @@ namespace gnubase::engine
 				event.length -= cut;
 				event.cutStart = cut;
 				event.crossfade = Crossfade();
+				event.fadedIn = false;
 			}
 			const time::Samples eventEnd =
 				event.start + static_cast<time::Samples>(std::llround(static_cast<double>(event.length) * ratio));
@@ -640,6 +643,7 @@ namespace gnubase::engine
 			{
 				event.length -= cut;
 				event.cutEnd = cut;
+				event.fadedOut = false;
 			}
 			return event.length > 0;
 		}
@@ -1602,6 +1606,43 @@ namespace gnubase::engine
 		return midi::applyVelocityChain(roll.velocity, v, playedVelocity);
 	}
 
+	namespace
+	{
+		// An insert slot of a channel or an output bus; what it is routed to is resolved once every channel has its
+		// index.
+		RenderSlot insertSlot(const Project& project, const Slot& slot, bool preFader)
+		{
+			RenderSlot render;
+			render.id = slot.id;
+			render.plugin = slot.plugin;
+			render.bypass = slot.bypass;
+			render.active = slot.active;
+			render.preFader = preFader;
+			render.parameters = slot.parameters;
+			render.state = slot.state;
+			if (const auto reported = project.pluginParameters.find(slot.id);
+				reported != project.pluginParameters.end())
+				for (const PluginParameter& parameter : reported->second)
+					if (parameter.automatable && !parameter.hidden && !parameter.readOnly)
+						render.parameterInfos.push_back(
+							{parameter.id, parameter.minimum, parameter.maximum, parameter.defaultValue,
+								parameter.value, parameter.stepped, parameter.fromPlugin, parameter.interpolates});
+			return render;
+		}
+
+		// Side-chain sources by their channels' indices and levels, without those of channels that are gone.
+		std::vector<RenderSideChainSource> sideChainSources(
+			const std::vector<SideChainSource>& sources, const std::map<ObjectId, int>& channelIndex)
+		{
+			std::vector<RenderSideChainSource> sideChain;
+			for (const SideChainSource& source : sources)
+				if (const auto found = channelIndex.find(source.channel); found != channelIndex.end())
+					sideChain.push_back(
+						{source.input, found->second, static_cast<float>(volumeGain(source.level)), source.preFader});
+			return sideChain;
+		}
+	}
+
 	std::unique_ptr<const RenderSnapshot> compile(const Project& project, uint64_t revision,
 		const RenderSnapshot* previous, uint64_t opened, const std::set<ObjectId>& unsilenced)
 	{
@@ -1647,7 +1688,10 @@ namespace gnubase::engine
 		{
 			busIndex[bus.id] = static_cast<int>(snapshot->busses.size());
 			snapshot->busses.push_back({bus.id, bus.direction, bus.format, bus.ports, -1, bus.parentChannels,
-				bus.mainMix, bus.volume, 0, bus.sections, bus.directRouting, false, {}});
+				bus.mainMix, bus.volume, 0, bus.sections, bus.directRouting, false, {}, {}});
+			for (size_t slot = 0; slot < bus.slots.size(); ++slot)
+				snapshot->busses.back().slots.push_back(
+					insertSlot(project, project.slots.at(bus.slots[slot]), slot < bus.preFaderSlots));
 		}
 		for (size_t i = 0; i < project.busses.size(); ++i)
 			if (project.busses[i].parent != 0)
@@ -1744,22 +1788,7 @@ namespace gnubase::engine
 				const Slot& slot = project.slots.at(channel.slots[slotIndex]);
 				if (track.frozen && track.frozen->inserts && slotIndex < channel.preFaderSlots)
 					continue;
-				RenderSlot renderSlot;
-				renderSlot.id = slot.id;
-				renderSlot.plugin = slot.plugin;
-				renderSlot.bypass = slot.bypass;
-				renderSlot.active = slot.active;
-				renderSlot.preFader = slotIndex < channel.preFaderSlots;
-				renderSlot.parameters = slot.parameters;
-				renderSlot.state = slot.state;
-				if (const auto reported = project.pluginParameters.find(slot.id);
-					reported != project.pluginParameters.end())
-					for (const PluginParameter& parameter : reported->second)
-						if (parameter.automatable && !parameter.hidden && !parameter.readOnly)
-							renderSlot.parameterInfos.push_back(
-								{parameter.id, parameter.minimum, parameter.maximum, parameter.defaultValue,
-									parameter.value, parameter.stepped, parameter.fromPlugin, parameter.interpolates});
-				render.slots.push_back(std::move(renderSlot));
+				render.slots.push_back(insertSlot(project, slot, slotIndex < channel.preFaderSlots));
 			}
 			render.volume = volumeGain(channel.volume);
 			render.pan = channel.pan;
@@ -1778,6 +1807,9 @@ namespace gnubase::engine
 			render.inputChannel = static_cast<int8_t>(midi::trackMidiChannel(project, trackId).value_or(-1));
 			render.modifiers = channel.modifiers;
 			render.expressionBypass = channel.noteExpression.bypass;
+			render.expressesMidi = channel.noteExpression.recordMidi;
+			render.overdubsExpression = channel.noteExpression.overdub;
+			render.latchesExpression = channel.noteExpression.latchBuffer;
 			for (const auto& [type, input] : channel.noteExpression.inputs)
 				render.expressionInputs.at(static_cast<size_t>(type)) = input;
 			if (const ArticulationMap* articulations = midi::articulationMapOf(project, track.id))
@@ -1995,17 +2027,11 @@ namespace gnubase::engine
 			const auto resolveSideChain =
 				[&](const std::vector<SideChainSource>& sources, std::vector<RenderSideChainSource>& sideChain)
 			{
-				for (const SideChainSource& source : sources)
-				{
-					const auto found = channelIndex.find(source.channel);
-					if (found == channelIndex.end())
-						continue;
-					sideChain.push_back(
-						{source.input, found->second, static_cast<float>(volumeGain(source.level)), source.preFader});
-					// What a side-chain source plays is heard with the channel it plays into, as a send's audio is.
-					feeds[static_cast<size_t>(found->second)].push_back(
+				sideChain = sideChainSources(sources, channelIndex);
+				// What a side-chain source plays is heard with the channel it plays into, as a send's audio is.
+				for (const RenderSideChainSource& source : sideChain)
+					feeds[static_cast<size_t>(source.channel)].push_back(
 						static_cast<size_t>(channelIndex.at(render.id)));
-				}
 			};
 			for (RenderSlot& slot : render.slots)
 			{
@@ -2044,6 +2070,10 @@ namespace gnubase::engine
 						static_cast<size_t>(slot.splitRight));
 				}
 		}
+		// The side-chain sources of the output busses' inserts. A bus is no channel, so solo doesn't link them.
+		for (RenderBus& bus : snapshot->busses)
+			for (RenderSlot& slot : bus.slots)
+				slot.sideChain = sideChainSources(project.slots.at(slot.id).sideChain, channelIndex);
 		// A channel an audio track records from plays into that track: solo keeps the two heard together, as a send's
 		// destination does. An output bus is no channel, so the channels routed to it are heard by their own solo.
 		for (size_t i = 0; i < snapshot->channels.size(); ++i)
@@ -2079,7 +2109,8 @@ namespace gnubase::engine
 			RenderAudioEvent render{id, toSamples(project, event.position), mediaIndex.at(clip.media), event.offset,
 				event.length, gain, event.mute, event.fadeIn, event.fadeOut, clip.fadeIn, clip.fadeOut,
 				crossfadeApplies(project, event) ? event.crossfade : Crossfade(), gainPoints(event.volumeCurve),
-				frontOf(event), event.rank, 0, 0, 0, 0};
+				frontOf(event), event.rank, 0, 0, 0, 0, clip.fadedIn && event.offset == 0,
+				clip.fadedOut && event.offset + event.length == project.media.at(clip.media).length};
 			if (warped(clip) || mayShift(project, event))
 			{
 				// An event that plays as it is maps its clip's frames from its offset onto its own.
@@ -2189,7 +2220,8 @@ namespace gnubase::engine
 		{
 			if (lane.bus != 0)
 			{
-				// A bus's strip parameters (#2339): playedPoints' gaps are the sections' static values.
+				// A bus's strip parameters (#2339) and direct routing switches (#108): playedPoints' gaps are the
+				// bus's static values.
 				if (readsAutomation(lane, project.automationSettings) && !lane.points.empty())
 					snapshot->busses[static_cast<size_t>(busIndex.at(lane.bus))].automation.push_back(
 						{lane.target, playedPoints(project, lane, 0.0, false)});

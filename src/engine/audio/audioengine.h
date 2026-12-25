@@ -4,6 +4,7 @@
 #include "engine/audio/audition.h"
 #include "engine/audio/automation.h"
 #include "engine/audio/externaleffects.h"
+#include "engine/audio/linksync.h"
 #include "engine/audio/meters.h"
 #include "engine/audio/midiports.h"
 #include "engine/audio/miditap.h"
@@ -117,12 +118,17 @@ namespace gnubase::engine
 		Jobs::Work mixdownWork(const Json& parameters, const Json& project, bool compileProject = false,
 			std::shared_ptr<MixdownFiles> batch = {});
 		// The work of mixdown.export and of an export queue's entry: a render per cycle marker or arranger chain, and
-		// with the complete signal path per channel, one after the other. project is project.get's.
-		Jobs::Work exportWork(
-			const Json& settings, const Json& project, const std::shared_ptr<MixdownFiles>& batch = {});
+		// with the complete signal path per channel, one after the other. project is project.get's, and document the
+		// same parsed, which the first export that needs it makes for those after it.
+		Jobs::Work exportWork(const Json& settings, const Json& project, std::shared_ptr<const Project>& document,
+			const std::shared_ptr<MixdownFiles>& batch = {});
 
 		// Command thread: the user setting audio.stopAfterPunchOut, for the transport.
 		void setStopAfterPunchOut(bool stop);
+		// Command thread: the synchronization setup, for its user setting.
+		SyncOutput& syncSetup() { return m_sync; }
+		// Command thread: Ableton Link, for its user settings and tests.
+		LinkSync& link() { return m_link; }
 		// The user setting meter.resetOnStart.
 		void setMeterResetOnStart(bool reset) { m_meterResetOnStart.store(reset, std::memory_order_relaxed); }
 		// The user settings meter.measureLoudness and meter.holdOnStop.
@@ -264,6 +270,10 @@ namespace gnubase::engine
 		plugins::SlotInstances::PendingEditor openSlotEditor(ObjectId slot, bool floating, double scale);
 		plugins::SlotInstances::PendingEditor closeSlotEditor(ObjectId slot);
 		plugins::SlotInstances::PendingEditor resizeSlotEditor(ObjectId slot, uint32_t width, uint32_t height);
+		// Command thread: starts taking a picture of the slot's plugin editor on the plugin job thread.
+		std::future<plugins::SlotInstances::EditorCapture> captureSlotEditor(ObjectId slot) const;
+		// Command thread: empties the latch buffer of a MIDI or instrument channel (MidiSequencer::resetLatchBuffer).
+		void resetLatchBuffer(ObjectId channel);
 		// Command thread: identifies the slot's current plugin instance.
 		uint64_t slotGeneration(ObjectId slot) const;
 		// Command thread: the editor changes since the last call, e.g. a plugin that closed, resized, hid or showed its
@@ -271,6 +281,8 @@ namespace gnubase::engine
 		std::vector<plugins::SlotInstances::EditorEvent> takeSlotEditorEvents();
 		// Command thread: the slot's plugin has this state now, so it needn't be made again.
 		void adoptSlotState(ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state);
+		// Gives a slot's plugin the state back that it had before the last load. Only on the command thread.
+		void restoreSlotState(ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> before);
 		// Command thread: what the channel.latency command reports for a slot's plugin: its latency in samples and
 		// whether latency constraining turned it off (off) or switched it to its low-latency mode (lowLatency).
 		Json slotLatency(ObjectId slot) const;
@@ -324,6 +336,10 @@ namespace gnubase::engine
 			std::vector<int> ports;          // the device channel each channel of the bus uses, or -1
 			bool mainMix = false;            // all active hardware destinations of the main mix follow Listen dim
 			std::vector<float> monitorGains; // main-mix-format monitoring audio to this hardware slot's format
+			// While lanes play the bus's direct routing switches: how far this slot's is on in the block, frame by
+			// frame, in the control's channel (BusStrip::tapSwitches).
+			std::shared_ptr<PreFaderTap> switches;
+			int control = 0;
 		};
 
 		// A channel of the audio the graph feeds a track's input, which the recorder records (Recorder::g_graphChannels
@@ -407,6 +423,7 @@ namespace gnubase::engine
 			std::vector<BusLink> outputs;
 			std::vector<ExternalEffect*> externalSlots;   // the external effects in the graph's slots, in node order
 			time::TempoMap tempo{120.0};                  // the project's, for the tempo in each transport block
+			time::SignatureMap signatures;                // the project's, for Ableton Link's bars
 			std::shared_ptr<const ArrangerPlan> arranger; // what arranger mode plays
 			double sampleRate = 48000.0;                  // the project's: transport positions are in its samples
 			time::FrameRate frameRate = time::g_fps25;    // the project's, and its start time, for MIDI timecode
@@ -497,7 +514,19 @@ namespace gnubase::engine
 			ObjectId alone = 0;
 			bool masterFx = false;
 		};
-		std::vector<MixdownRender> mixdownRenders(const Json& settings, const Json& project) const;
+		// document is project parsed (parseFor in mixdown.cpp), or null for settings that don't need it.
+		std::vector<MixdownRender> mixdownRenders(
+			const Json& settings, const Json& project, const Project* document) const;
+		struct MixdownStart;
+		// Command thread: checks a render's parameters against the live engine and returns them with the defaults and
+		// what the file's chunks take from the project.
+		Json mixdownRequest(const Json& parameters, const Json& project) const;
+		// Command thread: takes what renders of the channels in snapshot need from the live engine.
+		std::shared_ptr<const MixdownStart> mixdownStart(
+			const RenderSnapshot& snapshot, const Json& request, const Json& project);
+		// The job's thread: renders snapshot with a private engine into the files that request asks for.
+		static Json renderMixdown(const MixdownStart& start, const Json& request, RenderSnapshot snapshot,
+			MixdownFiles* batch, JobContext& job);
 		// The files that exist already where the renders would write theirs.
 		std::vector<std::string> takenFiles(const std::vector<MixdownRender>& renders) const;
 		// What an export with settings does with its files once they are written (After Export): on the job's thread,
@@ -615,8 +644,17 @@ namespace gnubase::engine
 		void locate(const Json& parameters);
 		void sent(bool accepted);                              // after a transport request
 		bool syncTransport(CommandContext* context = nullptr); // Transport::sync; whether anything changed
-		void play(time::Samples from = -1, time::Samples stopAt = -1);
+		// Returns linkStart's time. Renders play with it too, so it leaves the peers alone.
+		HostTime play(time::Samples from = -1, time::Samples stopAt = -1);
+		// As the user or a peer asked: Ableton Link's peers start and stop too.
+		void startPlayback(time::Samples from = -1, time::Samples stopAt = -1);
+		void stop();
 		void record(bool on);
+		// When playback sent now has to start for Ableton Link's peers (LinkSync::startAt), from position, after a
+		// count-in that lasts counted; 0 for at once.
+		HostTime linkStart(time::Samples position, HostTime counted = 0) const;
+		// Records from stop, or starts the count-in again. Returns when playback starts, 0 for at once.
+		HostTime sendRecord(const graph::CountIn& countIn);
 		// Cues where a recording from stop starts playback and returns its count-in (length 0 for none).
 		graph::CountIn cueCountIn();
 		// The count-in of a recording whose playback starts at from (length 0 for none).
@@ -1045,7 +1083,7 @@ namespace gnubase::engine
 		};
 		std::map<PluginPresetKey, PluginPresetEntry> m_pluginPresets;
 		void startPresetDiscovery(const PluginPresetKey& key);
-		std::map<ObjectId, int> m_sourceNodes;  // rebuild: per channel and VCA fader
+		std::map<ObjectId, int> m_sourceNodes;  // rebuild: per channel, VCA fader and bus with slots
 		Transport m_transport;                  // advanced by the audio thread
 		time::TempoMap m_transportTempo{120.0}; // what its positions are in, with the sample rate; command thread
 		double m_transportRate = 0.0;           // 0 before the first sync
@@ -1056,6 +1094,8 @@ namespace gnubase::engine
 		bool m_linear = false;
 		MidiPorts m_midi;
 		SyncOutput m_sync; // MIDI clock and timecode to the ports
+		LinkSync m_link;
+		bool m_offline = false; // render() makes the blocks, which don't follow Link; set only while the device stands
 		// The block's events from all MIDI inputs: MIDI thru (MidiTap::thru), the recorder.
 		graph::EventBuffer m_midiInput;
 		PortInputs m_portInputs;           // and from the single ports that tracks play

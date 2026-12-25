@@ -320,14 +320,15 @@ TEST_CASE("trim mode shifts the previous curve by the change while the pass runs
 
 	SECTION("fill loop with the locators after the punch out keeps the curve between the pass and them as it is")
 	{
-		// A bent segment between the punch out and the left locator.
+		// A bent segment between the punch out and the left locator, seconds after the punch out, so that a
+		// loaded machine that punches out late still does it before the segment.
 		TrimPass pass(Json::array({{{"position", 0}, {"value", -6.0}, {"shape", "linear"}},
-			{{"position", 16000}, {"value", -12.0}, {"shape", "curve"}, {"curve", 0.5}},
-			{{"position", 18000}, {"value", -14.0}, {"shape", "linear"}},
+			{{"position", 480000}, {"value", -12.0}, {"shape", "curve"}, {"curve", 0.5}},
+			{{"position", 482000}, {"value", -14.0}, {"shape", "linear"}},
 			{{"position", 960000}, {"value", -18.0}, {"shape", "linear"}}}));
 		const std::vector<Written> before = pass.points();
 		REQUIRE(before.size() == 4);
-		run(pass.client, "transport.set", {{"left", 20000}, {"right", 30000}});
+		run(pass.client, "transport.set", {{"left", 500000}, {"right", 600000}});
 		run(pass.client, "automation.set", {{"fillLoop", true}});
 		REQUIRE(waitPast(pass.client, 4800));
 		pass.write(-3.0);
@@ -338,14 +339,14 @@ TEST_CASE("trim mode shifts the previous curve by the change while the pass runs
 		const auto bent =
 			std::find_if(points.begin(), points.end(), [&](const Written& point) { return point.id == before[1].id; });
 		REQUIRE(bent != points.end());
-		CHECK(bent->position == 16000);
+		CHECK(bent->position == 480000);
 		CHECK(bent->value == -12.0);
 		CHECK(bent->shape == "curve");
 		CHECK(bent->curve == 0.5);
 		const auto next =
 			std::find_if(points.begin(), points.end(), [&](const Written& point) { return point.id == before[2].id; });
 		REQUIRE(next != points.end());
-		CHECK(next->position == 18000);
+		CHECK(next->position == 482000);
 		CHECK(next->value == -14.0);
 		CHECK(next->shape == "linear");
 	}

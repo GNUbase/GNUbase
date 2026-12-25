@@ -905,6 +905,8 @@ namespace gnubase::engine
 				{
 					for (ExpressionPoint& point : note.expressions)
 						point.position = moved(note.position + point.position) - moved(note.position);
+					const time::Ticks end = note.position + note.length;
+					note.releaseLength = moved(end + note.releaseLength) - moved(end);
 					stretch(note.position, note.length);
 					if (note.origin)
 					{
@@ -1964,7 +1966,7 @@ namespace gnubase::engine
 			return {{"events", idsOf(items)}};
 		}
 
-		Json removeEvents(Project& project, CommandContext& context)
+		Json removeCommand(Project& project, CommandContext& context)
 		{
 			for (const Item& item : itemsFrom(project, context.parameters(), true))
 				removeItem(project, item, 0, context);
@@ -4385,7 +4387,7 @@ namespace gnubase::engine
 					automationWithin(project, *lane, inBase(project, start, base), inBase(project, end, base)), 0, {}};
 				if (!given && !contains(clipboard.tracks, automationOwner(*lane)))
 					clipboard.tracks.push_back(automationOwner(*lane));
-				if (lane->bus != 0) // strip parameters only, of no plugin
+				if (lane->bus != 0) // strip parameters and direct routing switches, of no plugin
 				{
 					clipboard.lanes.push_back(std::move(copied));
 					continue;
@@ -4410,13 +4412,18 @@ namespace gnubase::engine
 
 		// A copied lane's parameter on a track, if the track has it: a plugin's in the slot at the same place, which
 		// must hold the same plugin (reference manual p. 878), an instrument's on a track with the same instrument. A
-		// bus has the strip's (#2761).
+		// bus has the strip's (#2761), and a top-level output bus the direct routing switches (#108).
 		std::optional<AutomationTarget> parameterOn(
 			const Project& project, const AutomationClipboard::Lane& copied, ObjectId id)
 		{
 			AutomationTarget target = copied.lane.target;
-			if (isBus(project, id))
-				return target.type == AutomationTargetType::Strip ? std::optional(target) : std::nullopt;
+			for (const Bus& bus : project.busses)
+				if (bus.id == id)
+				{
+					const bool has = target.type == AutomationTargetType::Strip ||
+						(target.type == AutomationTargetType::DirectRoute && hasHardwareRouting(bus));
+					return has ? std::optional(target) : std::nullopt;
+				}
 			const Track& track = project.trackById.at(id);
 			if (track.channel == 0)
 				return std::nullopt;
@@ -4709,8 +4716,8 @@ namespace gnubase::engine
 
 		// An audio part's events become like source's, at the same places from its start: each changes in place,
 		// keeping its id, its place in the stack and its crossfades with events outside the part, and what source
-		// added or removed is added or removed. Added events come in front, as copyOf adds them, unless they share
-		// the place of an event they pair with, as the pieces of a split do.
+		// added or removed is added or removed. Added events come in front, as copyOf adds them, unless they have
+		// the place of an event that is paired, as the pieces of a split do, or was, as a bounced event does (#2871).
 		void copyContents(const SharedParts& before, Project& project, const AudioPart& source, const AudioPart& part,
 			CommandContext& context)
 		{
@@ -4741,6 +4748,8 @@ namespace gnubase::engine
 					kept.insert(pair->second);
 					places[frontOf(*event)] = frontOf(project.audioEvents.at(pair->second));
 				}
+			for (const auto& [from, to] : pairs) // the places of the events that source removed
+				places.emplace(frontOf(before.audioEvents.at(from)), frontOf(was->at(to)));
 			std::vector<ObjectId> removed;
 			for (const AudioEvent* event : eventsIn(project, part.id))
 				if (kept.count(event->id) == 0)
@@ -4788,6 +4797,12 @@ namespace gnubase::engine
 				project.audioEvents[copy.id] = copy;
 			}
 		}
+	}
+
+	void removeEvents(Project& project, const std::vector<ObjectId>& events, CommandContext& context)
+	{
+		for (const Item& item : itemsFrom(project, {{"events", events}}, true))
+			removeItem(project, item, 0, context);
 	}
 
 	void syncSharedParts(const SharedParts& before, Project& project, CommandContext& context)
@@ -5130,7 +5145,7 @@ namespace gnubase::engine
 		addEdit(engine,
 			{"event.remove", 1, "Removes audio events and MIDI parts. Locked ones can't be removed." + wholeGroups,
 				schema({{"events", events()}, {"wholeGroups", boolean()}}, {"events"}), {{"type", "object"}}, false},
-			"Delete", removeEvents);
+			"Delete", removeCommand);
 
 		addEdit(engine,
 			{"event.get", 1,
@@ -5763,8 +5778,8 @@ namespace gnubase::engine
 					"parameter if there is one, a target adding its lane only then. A track takes the parameters it "
 					"has, adding their lanes: a plugin's needs the same plugin in the slot at the same place, an "
 					"instrument's the same instrument; the others are left out. An input or output bus counts as a "
-					"track below the others, by its id in tracks, and has strip parameters. A shorter range cuts the "
-					"copy at the "
+					"track below the others, by its id in tracks, and has strip parameters, a top-level output bus "
+					"also direct routing switches. A shorter range cuts the copy at the "
 					"curve's value there, in a longer one its last value "
 					"holds up to the end. A lane it lands in gets its trim curve frozen first (automation.freezeTrim), "
 					"also with Trim on, so that it plays what was copied. A copy made at another sample rate than the "
