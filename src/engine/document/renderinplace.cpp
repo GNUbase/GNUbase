@@ -5,6 +5,7 @@
 #include "engine/document/renderinplace.h"
 #include "engine/audiofile/audiofile.h"
 #include "engine/document/channelformat.h"
+#include "engine/document/channelsettings.h"
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/rendersnapshot.h"
@@ -453,6 +454,13 @@ namespace gnubase::engine
 			return ids;
 		}
 
+		// Where the slots begin that aren't in the file, so that the new track gets copies: dry has none in it, Channel
+		// Settings those before the fader.
+		size_t firstCopiedSlot(const Channel& channel, const std::string& processing)
+		{
+			return processing == "dry" ? 0 : std::min(channel.preFaderSlots, channel.slots.size());
+		}
+
 		// A file name from a track's name.
 		std::string fileNameOf(const Track& track)
 		{
@@ -588,6 +596,9 @@ namespace gnubase::engine
 		// events at its edges (range.set).
 		bool splitSourceEvents = false;
 		uint64_t job = 0;
+		// What the hosted inserts that the new tracks get (firstCopiedSlot) held at the command. A save while it
+		// renders replaces what the instances saved last.
+		plugins::SlotInstances::LiveStates states;
 		std::atomic<bool> ready{false};
 	};
 
@@ -1456,6 +1467,19 @@ namespace gnubase::engine
 						render->work.push_back(engine.prepareMixdown(request, complete ? alone : unsoloed.project));
 					}
 				}
+				// The new tracks' plugins are as they are now, not when the render is done.
+				if (!complete && !mixdown)
+				{
+					std::vector<ObjectId> slots;
+					for (const ObjectId id : tracks)
+					{
+						const Channel& channel = project.channels.at(project.trackById.at(id).channel);
+						const size_t first = firstCopiedSlot(channel, mode);
+						slots.insert(slots.end(), channel.slots.begin() + static_cast<std::ptrdiff_t>(first),
+							channel.slots.end());
+					}
+					render->states = liveStates(slots);
+				}
 				return startTrackRender(engine, render, context);
 			});
 
@@ -1611,20 +1635,15 @@ namespace gnubase::engine
 					const bool dry = mode == "dry";
 					if (dry)
 						channel.sections = from.sections;
-					// The slots that aren't in the file: all of them, or with Channel Settings those after the fader.
-					const size_t firstSlot = dry ? 0 : std::min(from.preFaderSlots, from.slots.size());
+					const size_t firstSlot = firstCopiedSlot(from, mode);
 					if (!complete && render->mixdown.empty() && (dry || firstSlot < from.slots.size()))
 					{
 						channel.preFaderSlots = dry ? from.preFaderSlots : 0;
 						const std::vector<ObjectId> copied(
 							from.slots.begin() + static_cast<std::ptrdiff_t>(firstSlot), from.slots.end());
-						// With what a hosted plugin changed by itself, as track.duplicate copies them (#2937).
-						const plugins::SlotInstances::LiveStates states = liveStates(copied);
 						for (const ObjectId id : copied)
 						{
-							Slot slot = project.slots.at(id);
-							if (const auto live = states.find(id); live != states.end())
-								live->second.store(slot.plugin, slot.state, slot.parameters);
+							Slot slot = liveSlot(project, render->states, id);
 							slot.id = project.newId();
 							slot.channel = channel.id;
 							// The copied slot's split output stays off: it was routed to another channel (#638), and

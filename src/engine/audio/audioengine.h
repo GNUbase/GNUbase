@@ -271,6 +271,8 @@ namespace gnubase::engine
 		std::vector<plugins::SlotInstances::EditorEvent> takeSlotEditorEvents();
 		// Command thread: the slot's plugin has this state now, so it needn't be made again.
 		void adoptSlotState(ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state);
+		// Gives a slot's plugin the state back that it had before the last load. Only on the command thread.
+		void restoreSlotState(ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> before);
 		// Command thread: what the channel.latency command reports for a slot's plugin: its latency in samples and
 		// whether latency constraining turned it off (off) or switched it to its low-latency mode (lowLatency).
 		Json slotLatency(ObjectId slot) const;

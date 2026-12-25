@@ -1815,6 +1815,12 @@ namespace gnubase::engine
 			m_slots->adoptState(slot, std::move(state));
 	}
 
+	void AudioEngine::restoreSlotState(ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> before)
+	{
+		if (m_slots)
+			m_slots->restoreState(slot, std::move(before));
+	}
+
 	std::string AudioEngine::slotStatus(ObjectId slot) const
 	{
 		if (!m_device || !m_slots)

@@ -171,11 +171,12 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   range. Selected events and separate/block modes require unfrozen tracks. Render in the Edit menu passes the event
   display's selection (see In the UI).
 - `processing` (p. 1472): `dry` renders at `source`, and the new track gets the channel's plugin slots (copies, with
-  their state and pre-/post-fader divider), strip sections, fader, pan and sends; `channelSettings` (the default)
-  renders at `strip`, and the new track gets the fader, pan and sends, and copies of the post-fader slots behind its
-  fader (#3023): the file ends before them, and in the file they would play before the new track's fader. They are copied
-  as `dry` copies slots, without a split output, side-chain connections and automation (tested, also for a frozen
-  track, whose post-fader slots its freeze file leaves out); `completeSignalPath` renders the output bus that
+  the state their plugins had when the render began and the pre-/post-fader divider), strip sections, fader, pan and
+  sends; `channelSettings` (the default) renders at `strip`, and the new track gets the fader, pan and sends, and
+  copies of the post-fader slots behind its fader (#3023): the file ends before them, and in the file they would play
+  before the new track's fader. They are copied as `dry` copies slots, without a split output, side-chain connections
+  and automation (tested, also for a frozen track, whose post-fader slots its freeze file leaves out);
+  `completeSignalPath` renders the output bus that
   the track's output ends in, through its groups, as the bus plays the track alone: the track's fader and panner, its
   groups, its effect channels and the groups after them, before the bus's fader, in the bus's format, so a mono track
   gives a stereo track on a stereo bus. `completeSignalPathMasterFx` (Complete Signal Path + Master FX, pp. 1473, 1476)
