@@ -39,6 +39,13 @@ using namespace gnubase::engine;
 
 namespace
 {
+	// The engine starts the tests' plugin host, however long a loaded machine takes for it.
+	void useTestHost(Engine& engine)
+	{
+		engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+		engine.pluginHosts().setLaunchTimeout(test::g_waitTimeout);
+	}
+
 	Json run(Client& client, const std::string& command, Json parameters = Json::object())
 	{
 		const Result result = client.call(command, std::move(parameters));
@@ -216,7 +223,7 @@ TEST_CASE("plugins.scan blocklists plugins that crash or hang and finishes the s
 	const std::string gain = scanPath(dir.path(), "gain.test");
 
 	Engine engine;
-	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	useTestHost(engine);
 	Client client(engine);
 
 	const Json scan = scanAndWait(client, {crash, hang, gain}, 1000);
@@ -246,7 +253,7 @@ TEST_CASE("plugins.scan caches a file's plugins by its path, size and modificati
 	const std::string path = file.string();
 
 	Engine engine;
-	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	useTestHost(engine);
 	Client client(engine);
 
 	const Json first = scanAndWait(client, {path}, 1000);
@@ -292,7 +299,7 @@ TEST_CASE("plugins.scan caches a file's plugins by its path, size and modificati
 	REQUIRE(!findBlocked(run(client, "plugins.get"), path).is_null());
 
 	// The file loads again, so the scan takes it off the blocklist and puts the new entry in the cache.
-	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	useTestHost(engine);
 	const Json changed = scanAndWait(client, {path}, 1000);
 	const Json rescanned = findFile(changed, path);
 	REQUIRE(!rescanned.is_null());
@@ -307,7 +314,7 @@ TEST_CASE("plugins.scan caches a file's plugins by its path, size and modificati
 	REQUIRE(!findBlocked(run(client, "plugins.get"), path).is_null());
 
 	// Unchanged again: the cache holds the new entry.
-	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	useTestHost(engine);
 	REQUIRE(findFile(scanAndWait(client, {path}, 1000), path).at("cached") == false);
 	const Json again = scanAndWait(client, {path}, 1000);
 	REQUIRE(findFile(again, path).at("cached") == true);
@@ -321,7 +328,7 @@ TEST_CASE("plugins.reactivate rescans the plugins it takes off the blocklist", "
 	const std::string path = file.string();
 
 	Engine engine;
-	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	useTestHost(engine);
 	Client client(engine);
 
 	// A first scan caches the file.
@@ -351,7 +358,7 @@ TEST_CASE("plugins.scan scans in the background so the engine stays responsive",
 	const std::string hang = scanPath(dir.path(), "hang.test");
 
 	Engine engine;
-	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	useTestHost(engine);
 	Client client(engine);
 
 	// The scan of the hanging plugin keeps waiting on the plugin job thread for its timeout.
@@ -386,7 +393,7 @@ TEST_CASE("a scan's timeout is for its plugin and not for starting its host", "[
 	const std::string hang = scanPath(dir.path(), "hang.test");
 
 	Engine engine;
-	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	useTestHost(engine);
 	Client client(engine);
 
 	// No host process starts in 1 ms, yet it gets the time any host has to start: only the plugin then runs out of
@@ -404,7 +411,7 @@ TEST_CASE("a plugin loads while the startup scan of a hanging file is still runn
 	writeFile(folder / "hang.test", "plugin");
 
 	Engine engine;
-	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	useTestHost(engine);
 	Client client(engine);
 	run(client, "settings.set", {{"key", "plugins.folders"}, {"value", Json::array({folder.string()})}});
 
@@ -619,7 +626,7 @@ TEST_CASE("a scan takes only its own entry for a file off the blocklist", "[inte
 	const std::string path = scanPath(dir.path(), "gain.test");
 
 	Engine engine;
-	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	useTestHost(engine);
 	Client client(engine);
 	// The file failed a scan, and two of its plugins failed while they ran.
 	const Json gain = {{"id", "test:gain"}, {"path", path}, {"reason", "crashed"}};
@@ -654,7 +661,7 @@ TEST_CASE("the startup scan does not load an unchanged file that failed a scan a
 	const std::string broken = brokenFile.u8string();
 
 	Engine engine;
-	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	useTestHost(engine);
 	Client client(engine);
 	run(client, "settings.set", {{"key", "plugins.folders"}, {"value", Json::array({folder.u8string()})}});
 	// Entries from before the scan kept a failed file's modification time and size: each is tried once more.
@@ -713,7 +720,7 @@ TEST_CASE("a cached answer from before a file failed does not take it off the bl
 	const std::string crash = scanPath(dir.path(), "crash.test");
 
 	Engine engine;
-	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	useTestHost(engine);
 	Client client(engine);
 	scanAndWait(client, {gain, crash}, 30000);
 
@@ -746,7 +753,7 @@ TEST_CASE("the startup scan tries files again whose plugin host could not start"
 	CHECK(scanBlocked(startupScanAndWait(engine, client), gain));
 
 	// That was not the file's fault, so the next start finds its plugin.
-	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	useTestHost(engine);
 	CHECK(!findFile(startupScanAndWait(engine, client), gain).is_null());
 	CHECK(run(client, "plugins.get").at("blocklist") == Json::array());
 
@@ -760,7 +767,7 @@ TEST_CASE("the startup scan tries files again whose plugin host could not start"
 	REQUIRE(test::waitForEvent(client, "plugins.scanned").has_value());
 	const Json noHost = findBlocked(run(client, "plugins.get"), broken);
 	REQUIRE(!noHost.is_null());
-	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	useTestHost(engine);
 
 	// It is tried again, and the entry then says why the file fails and no longer that no host could start.
 	engine.pluginManager().startStartupScan();
@@ -782,7 +789,7 @@ TEST_CASE("a project opened before the scan is done gets its plugins once their 
 	uint64_t slot = 0;
 	{
 		Engine engine;
-		engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+		useTestHost(engine);
 		Client client(engine);
 		run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
 		scanAndWait(client, std::vector<std::string>{gain});
@@ -797,7 +804,7 @@ TEST_CASE("a project opened before the scan is done gets its plugins once their 
 	}
 
 	Engine engine;
-	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	useTestHost(engine);
 	Client client(engine);
 	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
 	run(client, "project.load", {{"path", project}});
@@ -830,7 +837,7 @@ TEST_CASE("a slot gets its plugin from a scan whose last file and end are applie
 	test::CommandHolds holds; // declared before the engine: its command thread waits in hold()
 	Engine engine;
 	const test::ReleaseHolds releaseHolds{holds};
-	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	useTestHost(engine);
 	engine.registerCommand(
 		{"test.hold", 1, "Waits for the test to release it.", CommandInfo{}.parameters, Json::object(), false},
 		[&holds](CommandContext&) { return holds.hold(); });
@@ -842,7 +849,7 @@ TEST_CASE("a slot gets its plugin from a scan whose last file and end are applie
 	uint64_t slot = 0;
 	{
 		Engine before;
-		before.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+		useTestHost(before);
 		Client other(before);
 		run(other, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
 		scanAndWait(other, std::vector<std::string>{gain});
@@ -885,7 +892,7 @@ TEST_CASE("a scan that GNUbase's end interrupts keeps the files it was done with
 	const std::filesystem::path settingsDir = dir.path() / "settings";
 	{
 		Engine engine(audio::makeBackends(), settingsDir);
-		engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+		useTestHost(engine);
 		Client client(engine);
 		run(client, "plugins.scan", {{"paths", {gain, hang}}, {"timeout", 600000}});
 		REQUIRE(test::waitForEvent(client, "plugins.changed", [](const Json& data) { return data.contains("added"); }));

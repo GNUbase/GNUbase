@@ -139,6 +139,8 @@ namespace gnubase::engine
 			explicit Instance(plugins::HostManager& manager) : hosts(manager) {}
 			~Instance()
 			{
+				if (!plugin)
+					return; // it couldn't be made
 				try
 				{
 					hosts

@@ -116,11 +116,14 @@ namespace
 		void edit(int64_t clip)
 		{
 			call("extension.openEditor", {{"clip", clip}});
-			const auto done = test::waitForEvent(client, "job.finished",
-				[](const Json& event) { return event.at("job").at("kind") == "extension.edit"; });
-			REQUIRE(done);
-			INFO(done->dump());
-			REQUIRE(done->at("job").at("state") == "done");
+			const Json done = test::waitForEvent(client, "job.finished",
+				[](const Json& event)
+				{
+					return event.at("job").at("kind") == "extension.edit";
+				}).value_or(Json());
+			INFO(done.dump());
+			REQUIRE(!done.is_null());
+			REQUIRE(done.at("job").at("state") == "done");
 		}
 
 		void close(int64_t clip)
@@ -230,6 +233,12 @@ TEST_CASE("only a known plugin with ARA is an extension, and a shared clip asks 
 	CHECK(result.at("clip") != song.clip);
 	CHECK(song.item("audioEvents", other).at("clip") == result.at("clip"));
 	CHECK(song.item("clips", song.clip).at("processes").empty());
+
+	// A plugin that can't be started leaves the clip as it is.
+	song.run("extension.remove", {{"event", other}});
+	song.engine.pluginHosts().setExecutable(song.dir.path() / "no-such-pluginhost");
+	CHECK(song.finished("extension.set", {{"clip", song.clip}, {"plugin", plugin}}).at("state") == "failed");
+	CHECK(same(song.played(song.clip), song.audio));
 }
 
 TEST_CASE("edits in an extension's editor are rendered, undone, saved and made permanent", "[integration]")
