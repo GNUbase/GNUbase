@@ -20,6 +20,9 @@ add_library(gnubase-pluginhost-shared STATIC
 	noteconverter.cpp noteconverter.h)
 target_include_directories(gnubase-pluginhost-shared PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_link_libraries(gnubase-pluginhost-shared PUBLIC gnubase-plugin PRIVATE ${CMAKE_DL_LIBS})
+if(APPLE)
+	target_link_libraries(gnubase-pluginhost-shared PRIVATE "-framework CoreFoundation")
+endif()
 gnubase_target_defaults(gnubase-pluginhost-shared)
 
 # The CLAP adapter (clap/clapformat.h): the only code that talks to CLAP plugins, with the CLAP SDK's headers.

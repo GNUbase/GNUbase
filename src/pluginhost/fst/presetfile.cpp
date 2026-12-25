@@ -13,8 +13,9 @@ namespace gnubase::pluginhost::fst
 		constexpr uint32_t g_chunk = 0x46504368;     // "FPCh"
 		constexpr uint32_t g_bankChunk = 0x46424368; // "FBCh"
 		constexpr uint32_t g_formatVersion = 1;
+		constexpr uint32_t g_bankVersion = 2; // the first that has the selected program
 		constexpr size_t g_nameSize = 28;
-		constexpr size_t g_bankReserved = 128;
+		constexpr size_t g_bankReserved = 124; // after the selected program
 
 		class Writer
 		{
@@ -67,14 +68,26 @@ namespace gnubase::pluginhost::fst
 	std::vector<uint8_t> writePresetFile(const PresetFile& preset)
 	{
 		Writer body; // everything after the file's size
-		body.u32(preset.hasChunk ? g_chunk : g_values);
-		body.u32(g_formatVersion);
+		const bool bank = preset.bank && preset.hasChunk;
+		if (bank)
+			body.u32(g_bankChunk);
+		else
+			body.u32(preset.hasChunk ? g_chunk : g_values);
+		body.u32(bank ? g_bankVersion : g_formatVersion);
 		body.u32(static_cast<uint32_t>(preset.pluginId));
 		body.u32(static_cast<uint32_t>(preset.pluginVersion));
 		body.u32(static_cast<uint32_t>(preset.hasChunk ? preset.count : static_cast<int32_t>(preset.values.size())));
-		std::string name = preset.name.substr(0, g_nameSize - 1);
-		name.resize(g_nameSize);
-		body.bytes.insert(body.bytes.end(), name.begin(), name.end());
+		if (bank)
+		{
+			body.u32(static_cast<uint32_t>(std::max(preset.program, 0)));
+			body.bytes.resize(body.bytes.size() + g_bankReserved);
+		}
+		else
+		{
+			std::string name = preset.name.substr(0, g_nameSize - 1);
+			name.resize(g_nameSize);
+			body.bytes.insert(body.bytes.end(), name.begin(), name.end());
+		}
 		if (preset.hasChunk)
 		{
 			body.u32(static_cast<uint32_t>(preset.chunk.size()));
@@ -105,7 +118,7 @@ namespace gnubase::pluginhost::fst
 		const uint32_t kind = reader.u32();
 		if (kind != g_values && kind != g_chunk && kind != g_bankChunk)
 			return std::nullopt;
-		reader.u32(); // the format's version
+		const uint32_t version = reader.u32();
 		PresetFile preset;
 		preset.bank = kind == g_bankChunk;
 		preset.hasChunk = kind != g_values;
@@ -114,6 +127,9 @@ namespace gnubase::pluginhost::fst
 		preset.count = static_cast<int32_t>(reader.u32());
 		if (preset.bank)
 		{
+			const uint32_t program = reader.u32();
+			if (version >= g_bankVersion)
+				preset.program = static_cast<int32_t>(program);
 			reader.take(g_bankReserved);
 		}
 		else if (const uint8_t* name = reader.take(g_nameSize))

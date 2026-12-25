@@ -2,6 +2,7 @@
 #include "pluginhost/library.h"
 
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <filesystem>
 #include <stdexcept>
@@ -17,18 +18,48 @@
 #else
 #include <dlfcn.h>
 #endif
+#ifdef __APPLE__
+#include <CoreFoundation/CoreFoundation.h>
+#endif
 
 namespace gnubase::pluginhost
 {
 	namespace
 	{
+#ifdef __APPLE__
+		// The name of a bundle's executable in its Info.plist, empty if that has none.
+		std::string executableName(const std::filesystem::path& bundle)
+		{
+			const std::string& path = bundle.native();
+			const CFURLRef url = CFURLCreateFromFileSystemRepresentation(
+				nullptr, reinterpret_cast<const UInt8*>(path.data()), static_cast<CFIndex>(path.size()), true);
+			if (url == nullptr)
+				return {};
+			const CFDictionaryRef info = CFBundleCopyInfoDictionaryInDirectory(url);
+			CFRelease(url);
+			if (info == nullptr)
+				return {};
+			std::array<char, 1024> name{};
+			const void* value = CFDictionaryGetValue(info, kCFBundleExecutableKey);
+			if (value == nullptr || CFGetTypeID(value) != CFStringGetTypeID() ||
+				!CFStringGetFileSystemRepresentation(
+					static_cast<CFStringRef>(value), name.data(), static_cast<CFIndex>(name.size())))
+				name[0] = 0;
+			CFRelease(info);
+			return name.data();
+		}
+#endif
+
 		std::filesystem::path binaryOf(const std::string& path)
 		{
 			std::filesystem::path file = std::filesystem::u8path(path);
 #ifdef __APPLE__
 			std::error_code error;
 			if (std::filesystem::is_directory(file, error))
-				return file / "Contents" / "MacOS" / file.stem();
+			{
+				const std::string name = executableName(file);
+				return file / "Contents" / "MacOS" / (name.empty() ? file.stem() : std::filesystem::path(name));
+			}
 #endif
 			return file;
 		}

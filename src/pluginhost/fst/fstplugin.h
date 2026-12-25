@@ -35,7 +35,7 @@ namespace gnubase::pluginhost::fst
 	// - Its inputs and outputs are ports of two channels each: the main one, then side-chain inputs and further
 	// outputs.
 	// - Notes reach it as MIDI 1.0, or MPE if it says that it takes it.
-	// - The state is an .fxp file.
+	// - The state is an .fxb file with all programs, or an .fxp file with one: a preset, or a plugin without chunks.
 	// - What it asks of its host arrives in host(), on any thread; what the wrapper allows only on the main thread
 	// waits
 	//   for onMainThread().

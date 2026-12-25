@@ -24,6 +24,7 @@
 #include <filesystem>
 #include <functional>
 #include <future>
+#include <limits>
 #include <map>
 #include <memory>
 #include <optional>
@@ -413,9 +414,30 @@ TEST_CASE("an FST plugin that the scan found keeps its state in a saved project"
 		REQUIRE(saved.state.size() > 4);
 		CHECK(std::string(saved.state.begin(), saved.state.begin() + 4) == "CcnK");
 	}
+	{
+		Session loaded(false);
+		scan(loaded.client);
+		run(loaded.client, "project.load", {{"path", file.u8string()}});
+		loaded.settle();
+		CHECK(run(loaded.client, "parameter.get", gain()).at("parameter").at("value") == 0.75);
+	}
+
+	// The state is a bank. From project.xml alone, as another application writes it, the unsigned deviceID finds the
+	// plugin, although its unique id is negative in the interface.
+	std::map<std::string, std::string> entries = test::readZip(file.u8string());
+	CHECK(entries.count("plugins/" + std::to_string(slot) + ".fxb") == 1);
+	REQUIRE(entries.erase("gnubase.json") == 1);
+	const std::string& xml = entries.at("project.xml");
+	const size_t element = xml.find("<Vst2Plugin");
+	REQUIRE(element != std::string::npos);
+	const std::string name = "deviceID=\"";
+	const size_t deviceId = xml.find(name, element) + name.size();
+	CHECK(std::stoll(xml.substr(deviceId)) > std::numeric_limits<int32_t>::max());
+	const std::string foreign = (dir.path() / "foreign.dawproject").u8string();
+	test::writeZip(foreign, entries);
 	Session loaded(false);
 	scan(loaded.client);
-	run(loaded.client, "project.load", {{"path", file.u8string()}});
+	run(loaded.client, "project.load", {{"path", foreign}});
 	loaded.settle();
 	CHECK(run(loaded.client, "parameter.get", gain()).at("parameter").at("value") == 0.75);
 }

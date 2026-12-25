@@ -519,6 +519,15 @@ TEST_CASE("FST plugin folders are the OS standard folders, VST_PATH and plugins.
 		plugins::fstPluginFolders(Os::Linux,
 			environment({{plugins::g_noStandardPluginFoldersVariable, "1"}, {"HOME", "/home/ann"}, {"VST_PATH", "/a"}}),
 			Json::array({"/c"})) == Paths{"/c"});
+
+	// An empty variable is as good as none, for these folders and the others.
+	const files::Environment empty = environment(
+		{{plugins::g_noStandardPluginFoldersVariable, ""}, {"HOME", ""}, {"PROGRAMFILES", ""}, {"VST_PATH", ""}});
+	CHECK(plugins::fstPluginFolders(Os::Windows, empty, Json::array()).empty());
+	CHECK(plugins::fstPluginFolders(Os::MacOs, empty, Json::array()) == Paths{"/Library/Audio/Plug-Ins/VST"});
+	CHECK(plugins::fstPluginFolders(Os::Linux, empty, Json::array()) == Paths{"/usr/lib/vst", "/usr/local/lib/vst"});
+	CHECK(plugins::pluginFolders(Os::Linux, empty, Json::array()) ==
+		Paths{"/usr/lib/clap", "/usr/local/lib/clap", "/usr/lib/vst3", "/usr/local/lib/vst3"});
 }
 
 TEST_CASE("plugins.scan finds FST plugins in their own folders and passes over other libraries", "[integration]")

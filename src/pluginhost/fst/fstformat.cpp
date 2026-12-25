@@ -50,10 +50,11 @@ namespace gnubase::pluginhost
 				if (m_module->entry == nullptr || id.substr(0, g_idPrefix.size()) != g_idPrefix)
 					return nullptr;
 				const std::string_view number = id.substr(g_idPrefix.size());
-				int32_t uniqueId = 0;
-				const auto [end, error] = std::from_chars(number.data(), number.data() + number.size(), uniqueId);
+				uint32_t parsed = 0; // the plugins' interface has it signed, their ids as text don't
+				const auto [end, error] = std::from_chars(number.data(), number.data() + number.size(), parsed);
 				if (error != std::errc() || end != number.data() + number.size())
 					return nullptr;
+				const auto uniqueId = static_cast<int32_t>(parsed);
 				auto plugin = std::make_unique<fst::FstPlugin>(m_module, uniqueId, host);
 				if (!plugin->created() || plugin->uniqueId() != uniqueId)
 					return nullptr;
@@ -88,7 +89,8 @@ namespace gnubase::pluginhost
 					if (member.created() && member.uniqueId() == uniqueId && member.init())
 						result.push_back(member.descriptor());
 					else
-						logging::warning("The plugin fst:{} of a shell failed to initialize", uniqueId);
+						logging::warning(
+							"The plugin fst:{} of a shell failed to initialize", static_cast<uint32_t>(uniqueId));
 				}
 				return result;
 			}

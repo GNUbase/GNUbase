@@ -138,7 +138,8 @@ namespace gnubase::pluginhost::fst
 		m_effect = effect;
 		m_uniqueId = effect->uniqueID;
 		m_descriptor.format = "fst";
-		m_descriptor.formatId = std::to_string(m_uniqueId);
+		// Unsigned, as DAWproject writes it.
+		m_descriptor.formatId = std::to_string(static_cast<uint32_t>(m_uniqueId));
 		m_descriptor.id = "fst:" + m_descriptor.formatId;
 	}
 
@@ -703,14 +704,15 @@ namespace gnubase::pluginhost::fst
 			else if (from->type == kVstSysExType)
 			{
 				const auto* sysex = reinterpret_cast<const t_fstSysexEvent*>(from);
-				if (sysex->sysexDump == nullptr || sysex->dumpBytes <= 0 ||
-					static_cast<size_t>(sysex->dumpBytes) > m_outBytes.size() - m_outByteCount)
+				// Plugins write 32 bits, unlike the header's declaration, and may leave anything in the padding after
+				// them.
+				const uint32_t size = channelCount(static_cast<int32_t>(sysex->dumpBytes));
+				if (sysex->sysexDump == nullptr || size == 0 || size > m_outBytes.size() - m_outByteCount)
 					continue;
-				const auto size = static_cast<size_t>(sysex->dumpBytes);
 				std::memcpy(m_outBytes.data() + m_outByteCount, sysex->sysexDump, size);
 				event.type = plugin::EventType::Sysex;
 				event.data[0] = static_cast<uint32_t>(m_outByteCount);
-				event.data[1] = static_cast<uint32_t>(size);
+				event.data[1] = size;
 				m_outByteCount += size;
 				addOutput(event);
 			}
@@ -853,7 +855,7 @@ namespace gnubase::pluginhost::fst
 
 	// ---- State and presets ----
 
-	bool FstPlugin::saveState(std::vector<uint8_t>& data, plugin::StateContext /*context*/)
+	bool FstPlugin::saveState(std::vector<uint8_t>& data, plugin::StateContext context)
 	{
 		if (!m_initialized)
 			return false;
@@ -864,8 +866,16 @@ namespace gnubase::pluginhost::fst
 		preset.name = text(effGetProgramName);
 		if ((m_effect->flags & effFlagsProgramChunks) != 0)
 		{
+			// A preset is one program; the plugin's whole state is the bank, with the edits of every program.
+			preset.bank = context != plugin::StateContext::Preset;
+			if (preset.bank)
+			{
+				preset.count = m_effect->numPrograms;
+				preset.program = static_cast<int32_t>(dispatch(effGetProgram));
+			}
 			void* chunk = nullptr;
-			const t_fstPtrInt size = dispatch(effGetChunk, g_programChunk, 0, static_cast<void*>(&chunk));
+			const t_fstPtrInt size =
+				dispatch(effGetChunk, preset.bank ? g_bankChunk : g_programChunk, 0, static_cast<void*>(&chunk));
 			if (chunk == nullptr || size <= 0)
 				return false;
 			const auto* bytes = static_cast<const uint8_t*>(chunk);
@@ -893,6 +903,9 @@ namespace gnubase::pluginhost::fst
 			if ((m_effect->flags & effFlagsProgramChunks) == 0 || preset->chunk.empty())
 				return false;
 			const Scoped<const FstPlugin*> setting(g_setting, this);
+			// Before the chunk: choosing a program resets some plugins to its stored settings.
+			if (preset->program >= 0 && preset->program < m_effect->numPrograms)
+				dispatch(effSetProgram, 0, preset->program);
 			dispatch(effSetChunk, preset->bank ? g_bankChunk : g_programChunk,
 				static_cast<t_fstPtrInt>(preset->chunk.size()), preset->chunk.data());
 		}

@@ -7,11 +7,12 @@ made without the original SDK. It adapts them to the GNUbase plugin API ([plugin
 ## Loading
 
 - The format `fst` (`makeFstFormat()`, in `builtinFormats()`) loads a `.dll` on Windows, a `.so` on Linux and a `.vst`
-  bundle on macOS (the executable in `Contents/MacOS`, named as the bundle), and looks for its entry point,
-  `VSTPluginMain`. Other libraries have these extensions too, so one without the entry point is a file without plugins,
-  not an error. The plugin scan therefore looks for FST plugins only in folders of their own
+  bundle on macOS (the executable in `Contents/MacOS` that `Info.plist` names, else the one named as the bundle), and
+  looks for its entry point, `VSTPluginMain`. Other libraries have these extensions too, so one without the entry point
+  is a file without plugins, not an error. The plugin scan therefore looks for FST plugins only in folders of their own
   ([plugin-manager.md](plugin-manager.md#the-plugin-scan)).
-- A plugin's id is `fst:` and its unique id as a signed decimal number, which is also the device id in DAWproject files.
+- A plugin's id is `fst:` and its unique id as an unsigned decimal number, which is also the device id in DAWproject
+  files, as DAWproject requires.
 - Only an instance can tell a plugin's name, vendor and kind, so listing a file's plugins makes one. A **shell**, a file
   with several plugins, lists their ids, and makes the one whose id the host answers when it asks for it
   (`audioMasterCurrentId`).
@@ -38,8 +39,10 @@ made without the original SDK. It adapts them to the GNUbase plugin API ([plugin
   (#1862) have no place in the interface; the key switches of an articulation map reach the plugin as notes.
 - **Reset** sends all notes off and all sound off on every channel before the next block's events. Switching the plugin
   off and on, which would clear its delay lines too, is only allowed on the main thread.
-- **State:** an `.fxp` file with the current program: the plugin's own data (a chunk) if it has such, else the values of
-  its parameters. Loading refuses another plugin's file, and also takes an `.fxb` file whose bank is a chunk.
+- **State:** the plugin's own data (a chunk) if it has such: for projects and copies an `.fxb` file with the bank, all
+  its programs, and which one is selected; for presets an `.fxp` file with the current program. The selected program is
+  set before the bank, so that choosing it can't undo what the bank restores. A plugin without chunks has an `.fxp` file
+  with the values of its parameters. Loading takes all of them in every context and refuses another plugin's file.
 - **Presets:** the plugin's programs, if it has more than one, and `.fxp` and `.fxb` files by their path.
 - **Latency and tail** are read when the plugin is activated. A new latency or new inputs and outputs restart it.
 - **Edits:** the gestures and values of the plugin's editor go to the engine with the next block or parameter flush.
@@ -51,17 +54,20 @@ made without the original SDK. It adapts them to the GNUbase plugin API ([plugin
 
 ## Not yet
 
-Speaker arrangements (surround plugins get stereo ports), keys that the editor doesn't handle, banks of parameter values
-(`FxBk` files), 64-bit processing, and the switch that turns the format off (Enable VST 2 Plug-ins, reference manual
-p. 1002) with the window's list of the folders (p. 1003). 32-bit plugins need the bridge (#151).
+The other programs of a plugin without chunks (its state has only the current one's values, and loading puts them into
+the program that is selected), speaker arrangements (surround plugins get stereo ports), keys that the editor doesn't
+handle, banks of parameter values (`FxBk` files), 64-bit processing, and the switch that turns the format off (Enable
+VST 2 Plug-ins, reference manual p. 1002) with the window's list of the folders (p. 1003). 32-bit plugins need the
+bridge (#151).
 
 ## Tests
 
 `tests/fst_adapter_tests.cpp` loads the FST test plugins ([tests/plugins](../../tests/plugins/README.md)) through the
 adapter: their description, a library that is no plugin, audio with a parameter change, notes at their sample offset,
-gestures, no allocations while processing, and the state blob's round trip through a plugin host process and a preset
-file. A recording plugin shows the lifecycle, names in both encodings, ports, programs, the sub-blocks and their
-transport, notes, MIDI and system exclusive messages in both directions, MPE, a reset, what the plugin asks of its host
-on every thread, the restart for a new latency and new outputs, the editor, and a shell. The preset files are checked
-byte by byte, also cut off at every length. `tests/pluginscan_tests.cpp` checks the folders and the
-scan, and `tests/pluginstates_tests.cpp` that a scanned plugin keeps its state in a saved project.
+gestures, no allocations while processing, a renamed bundle, and the state blob's round trip through a plugin host
+process and a preset file. A recording plugin shows the lifecycle, names in both encodings, ports, programs, a bank with
+edits in several of them, the sub-blocks and their transport, notes, MIDI and system exclusive messages in both
+directions, MPE, a reset, what the plugin asks of its host on every thread, the restart for a new latency and new
+outputs, the editor, and a shell. The preset files are checked byte by byte, also cut off at every length.
+`tests/pluginscan_tests.cpp` checks the folders and the scan, and `tests/pluginstates_tests.cpp` that a scanned plugin
+keeps its state in a saved project, also when only `project.xml` tells which plugin it is.

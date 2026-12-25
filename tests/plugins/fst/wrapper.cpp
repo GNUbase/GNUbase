@@ -17,13 +17,13 @@ namespace gnubase::testplugins
 		constexpr size_t g_maxEvents = 4096;
 		constexpr size_t g_textSize = 64;
 
-		// A positive id from the plugin's own, by FNV-1a.
+		// An id from the plugin's own, by FNV-1a. Its top bit is set, as in some plugins' ids: as text it is unsigned.
 		int uniqueId(std::string_view id)
 		{
 			uint32_t hash = 2166136261U;
 			for (const char c : id)
 				hash = (hash ^ static_cast<unsigned char>(c)) * 16777619U;
-			return static_cast<int>(hash & 0x7fffffffU);
+			return static_cast<int>(hash | 0x80000000U);
 		}
 
 		class FstWrapper final : public Host, public EventInput, public EventOutput

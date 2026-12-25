@@ -407,6 +407,15 @@ namespace gnubase::engine::plugins
 			return {files.begin(), files.end()};
 		}
 
+		// An environment variable's value; an empty one counts as unset.
+		std::optional<std::filesystem::path> nonEmpty(const files::Environment& environment, const char* name)
+		{
+			std::optional<std::filesystem::path> value = environment(name);
+			if (value && value->empty())
+				return std::nullopt;
+			return value;
+		}
+
 		// The folders of a list in an environment variable.
 		void addListed(const std::optional<std::filesystem::path>& variable, files::Os os,
 			std::vector<std::filesystem::path>& folders)
@@ -444,13 +453,7 @@ namespace gnubase::engine::plugins
 		files::Os os, const files::Environment& environment, const Json& configured)
 	{
 		std::vector<std::filesystem::path> folders;
-		const auto variable = [&environment](const char* name) -> std::optional<std::filesystem::path>
-		{
-			std::optional<std::filesystem::path> value = environment(name);
-			if (value && value->empty())
-				return std::nullopt;
-			return value;
-		};
+		const auto variable = [&environment](const char* name) { return nonEmpty(environment, name); };
 		const bool isolated = variable(g_noStandardPluginFoldersVariable).has_value();
 		if (!isolated)
 		{
@@ -503,12 +506,13 @@ namespace gnubase::engine::plugins
 		files::Os os, const files::Environment& environment, const Json& configured)
 	{
 		std::vector<std::filesystem::path> folders;
-		if (!environment(g_noStandardPluginFoldersVariable))
+		const auto variable = [&environment](const char* name) { return nonEmpty(environment, name); };
+		if (!variable(g_noStandardPluginFoldersVariable))
 		{
-			const std::optional<std::filesystem::path> home = environment("HOME");
+			const std::optional<std::filesystem::path> home = variable("HOME");
 			if (os == files::Os::Windows)
 			{
-				if (const std::optional<std::filesystem::path> programs = environment("PROGRAMFILES"))
+				if (const std::optional<std::filesystem::path> programs = variable("PROGRAMFILES"))
 				{
 					folders.push_back(*programs / "VSTPlugins");
 					folders.push_back(*programs / "Common Files" / "VST2");
@@ -527,7 +531,7 @@ namespace gnubase::engine::plugins
 				if (home)
 					folders.push_back(*home / ".vst");
 			}
-			addListed(environment("VST_PATH"), os, folders);
+			addListed(variable("VST_PATH"), os, folders);
 		}
 		addConfigured(configured, folders);
 		return folders;

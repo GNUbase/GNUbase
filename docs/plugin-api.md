@@ -204,8 +204,8 @@ VST3, AU and FST) are processed by the adapter in sub-blocks split at those even
 adjusts the transport and steady time of each sub-block. Their minimum sub-block is 32 frames
 (`plugin::g_minParameterSubBlock`, a constant, not a setting), which bounds the overhead of frequent parameter changes
 and keeps rendering bit-identical for any thread count. CLAP and VST3 keep sample-accurate events untouched. Plugins
-that demand fixed block sizes (LV2's `bufsz:fixedBlockLength`, FST plugins that misbehave) are never split; their
-changes apply at the start of the block.
+that demand fixed block sizes (LV2's `bufsz:fixedBlockLength`) are never split; their changes apply at the start of the
+block. FST plugins can't say so and are always split.
 
 ## Parameters and automation
 
@@ -260,13 +260,14 @@ a hung host stalls a command at most once.
 - `State::saveState` and `loadState` exchange the plugin's whole state as bytes, with a context: project, preset (no project-specific data such as sample paths) or duplicate (copying the plugin to another slot).
 - **The state is the format's own preset file:** a `.vstpreset` for VST3 (it holds both the component and the
   controller state, or the parameter values in place of the component's if it has none), an `.aupreset` property list
-  for AU, the plugin's state stream for CLAP, the Turtle of LV2's state interface, and an `.fxp` for FST (the chunk, or
-  the parameter values). A GNUbase user preset of a plugin is the same file (#72).
+  for AU, the plugin's state stream for CLAP, the Turtle of LV2's state interface, and for FST an `.fxb` with the chunk
+  of all programs, or an `.fxp` for a preset (the current program's chunk) and for a plugin without chunks (the
+  parameter values). A GNUbase user preset of a plugin is a file of the format too (#72).
 - **In a DAWproject file** each slot is a device in `project.xml`: a `BuiltinDevice` for a built-in processor, and a
   `Vst3Plugin`, `ClapPlugin`, `AuPlugin` or `Vst2Plugin` for another format, whose `deviceID` is the plugin's id
   without the format prefix. The device's `State` element refers to the state bytes in the container under
-  `plugins/`, with the format's own extension (`.vstpreset`, `.clap-preset`, `.aupreset`, `.fxp`; `.state` for a
-  built-in processor's blob). DAWproject requires plugin states to be embedded, so `project.save` always writes
+  `plugins/`, with the format's own extension (`.vstpreset`, `.clap-preset`, `.aupreset`, `.fxb` or `.fxp`; `.state`
+  for a built-in processor's blob). DAWproject requires plugin states to be embedded, so `project.save` always writes
   them as they are, and `project.load` reads them back when GNUbase's entry is missing or another application
   changed `project.xml`. A plugin this build doesn't have keeps its slot and its state, so saving the project
   again doesn't lose them (#72).
@@ -450,7 +451,7 @@ The tables name each format's own functions and flags. Where a format has no equ
 
 | API | CLAP | VST3 | AU | LV2 | FST |
 |---|---|---|---|---|---|
-| `State` | `state`, `state-context` | component and controller state as a `.vstpreset` | `ClassInfo` / `fullState` as an `.aupreset` | state interface, as Turtle | `effGetChunk`, `effSetChunk` or parameter values, as an `.fxp` |
+| `State` | `state`, `state-context` | component and controller state as a `.vstpreset` | `ClassInfo` / `fullState` as an `.aupreset` | state interface, as Turtle | `effGetChunk`, `effSetChunk`: the bank as an `.fxb`, for a preset the program as an `.fxp`; or parameter values as an `.fxp` |
 | `markStateDirty` | `state.mark_dirty` | `IComponentHandler2::setDirty` | none | none | none |
 | `Presets` | preset discovery factory, `preset-load` | program lists, `.vstpreset` files | factory presets, `.aupreset` files, user presets (v3) | `pset:Preset`s | programs (`effSetProgram`, `effGetProgramNameIndexed`) |
 | `Latency` | `latency` | `getLatencySamples` | `Latency` (seconds) | latency output port | `initialDelay` |

@@ -45,7 +45,8 @@ namespace
 {
 	constexpr double g_sampleRate = 48000.0;
 	constexpr uint32_t g_maxFrames = 256;
-	constexpr int g_fakeId = -1234; // unique ids are signed
+	constexpr int g_fakeId = -1234; // unique ids are signed, but not as text
+	constexpr const char* g_fakePlugin = "fst:4294966062";
 
 #ifdef _WIN32
 	constexpr const char* g_extension = ".dll";
@@ -242,7 +243,10 @@ namespace
 		int processed = 0;     // frames of the block so far
 		bool automate = false; // in the next block
 		bool play = false;     // send notes and a system exclusive message in the next block
-		uint32_t program = 0;
+		size_t program = 0;
+		// The stored programs; values are the selected one's, edited.
+		std::array<std::array<float, 3>, 3> programs{{{0.0F, 0.5F, 0.75F}, {0.25F, 0.5F, 0.75F}, {0.5F, 0.5F, 0.75F}}};
+		std::vector<float> chunk;
 		t_fstRectangle rect{0, 0, 200, 300};
 		void* window = nullptr;
 		int idles = 0;
@@ -287,11 +291,13 @@ namespace
 		if (std::exchange(fake.play, false))
 		{
 			std::array<char, 3> bytes{'\xf0', 0x11, '\xf7'};
+			// The size has 32 bits, with padding that the plugin didn't initialize.
+			constexpr auto size = static_cast<t_fstPtrInt>(0xdeadbeef00000000U | bytes.size());
 			t_fstMidiEvent on{kVstMidiType, sizeof(on), 20, 0, 0, 0, 0, 0, {0x91, 64, 127, 0}, 0, 0};
 			// Before the note, although it comes after it.
 			t_fstMidiEvent controller{kVstMidiType, sizeof(controller), 4, 0, 0, 0, 0, 0, {0xb0, 64, 127, 0}, 0, 0};
 			// Outside the block.
-			t_fstSysexEvent sysex{kVstSysExType, sizeof(sysex), 1000, 0, bytes.size(), 0, bytes.data(), 0};
+			t_fstSysexEvent sysex{kVstSysExType, sizeof(sysex), 1000, 0, size, 0, bytes.data(), 0};
 			std::array<t_fstPtrInt, 8> list{};
 			auto* events = reinterpret_cast<t_fstEvents*>(list.data());
 			events->numEvents = 3;
@@ -344,8 +350,26 @@ namespace
 		case effGetTailSize:
 			return 480;
 		case effSetProgram:
-			fake.program = static_cast<uint32_t>(value);
-			fake.values[0] = static_cast<float>(value) / 4.0F;
+			fake.programs.at(fake.program) = fake.values;
+			fake.program = static_cast<size_t>(value);
+			fake.values = fake.programs.at(fake.program);
+			return 0;
+		case effGetProgram:
+			return static_cast<t_fstPtrInt>(fake.program);
+		case effGetChunk: // 0 is the bank, which doesn't say which program is selected
+			fake.programs.at(fake.program) = fake.values;
+			fake.chunk.clear();
+			for (size_t i = 0; i < fake.programs.size(); ++i)
+				if (index == 0 || i == fake.program)
+					fake.chunk.insert(fake.chunk.end(), fake.programs.at(i).begin(), fake.programs.at(i).end());
+			*static_cast<void**>(pointer) = fake.chunk.data();
+			return static_cast<t_fstPtrInt>(fake.chunk.size() * sizeof(float));
+		case effSetChunk:
+			if (index == 0 && static_cast<size_t>(value) == sizeof(fake.programs))
+				std::memcpy(fake.programs.data(), pointer, sizeof(fake.programs));
+			else if (index == 1 && static_cast<size_t>(value) == sizeof(fake.values))
+				std::memcpy(fake.programs.at(fake.program).data(), pointer, sizeof(fake.values));
+			fake.values = fake.programs.at(fake.program);
 			return 0;
 		case effGetProgramName:
 			return write("Now");
@@ -430,7 +454,7 @@ namespace
 			fake.blocks.reserve(64);
 			g_fake = &fake;
 			factory = pluginhost::makeFstFactory(&makeFake, "/plugins/fake.so");
-			adapter = factory->create("fst:" + std::to_string(g_fakeId), host);
+			adapter = factory->create(g_fakePlugin, host);
 			REQUIRE(adapter != nullptr);
 			if (init)
 				REQUIRE(adapter->init());
@@ -481,6 +505,21 @@ TEST_CASE("the FST adapter lists the plugin of a file, and none for a library th
 		std::filesystem::copy_options::recursive);
 	CHECK(formats.scan(library.u8string()).plugins.empty());
 	CHECK_THROWS(formats.scan((dir.path() / ("missing" + std::string(g_extension))).u8string()));
+
+	// A plugin file under another name; on macOS the bundle's Info.plist still names the executable.
+	const std::filesystem::path renamed = dir.path() / ("renamed" + std::string(g_extension));
+	std::filesystem::copy(
+		std::filesystem::u8path(testPlugin("gain")), renamed, std::filesystem::copy_options::recursive);
+	CHECK(format->load(renamed.u8string())->count() == 1);
+#ifdef __APPLE__
+	// Without Info.plist, the executable is the one named as the bundle.
+	REQUIRE(std::filesystem::remove(renamed / "Contents" / "Info.plist"));
+	CHECK_THROWS(format->load(renamed.u8string()));
+	const std::filesystem::path plain = dir.path() / "plain" / ("gnubase-test-gain" + std::string(g_extension));
+	std::filesystem::create_directories(plain.parent_path());
+	std::filesystem::rename(renamed, plain);
+	CHECK(format->load(plain.u8string())->count() == 1);
+#endif
 }
 
 TEST_CASE("FST test plugins process audio, notes and automation without allocating", "[integration]")
@@ -574,8 +613,9 @@ TEST_CASE("an FST plugin's state round-trips as a preset file, also through a pl
 	std::vector<uint8_t> state;
 	REQUIRE(ext<plugin::State>(*first).saveState(state, plugin::StateContext::Project));
 	const pluginhost::fst::PresetFile file = presetOf(state);
-	CHECK("fst:" + std::to_string(file.pluginId) == id);
+	CHECK("fst:" + std::to_string(static_cast<uint32_t>(file.pluginId)) == id);
 	CHECK(file.hasChunk);
+	CHECK(file.bank);
 	CHECK(file.chunk.size() > 16000);
 
 	RecordingHost local;
@@ -591,7 +631,7 @@ TEST_CASE("an FST plugin's state round-trips as a preset file, also through a pl
 
 	// From a file, as a preset; one of another plugin or a damaged one is refused.
 	const test::TempDir dir;
-	const std::filesystem::path preset = dir.path() / "blob.fxp";
+	const std::filesystem::path preset = dir.path() / "blob.fxb";
 	std::ofstream(preset, std::ios::binary)
 		.write(reinterpret_cast<const char*>(state.data()), static_cast<std::streamsize>(state.size()));
 	const std::unique_ptr<plugin::Plugin> third = host();
@@ -613,7 +653,7 @@ TEST_CASE("an FST plugin gets its lifecycle, names, parameters and ports through
 	{
 		Adapted adapted(fake);
 		plugin::Plugin& plugin = *adapted.adapter;
-		CHECK(plugin.descriptor().id == "fst:-1234");
+		CHECK(plugin.descriptor().id == g_fakePlugin);
 		CHECK(plugin.descriptor().name == "Fake -1234");
 		CHECK(plugin.descriptor().vendor == "Caf\xc3\xa9");
 		CHECK(plugin.descriptor().version == "12");
@@ -683,6 +723,54 @@ TEST_CASE("an FST plugin gets its lifecycle, names, parameters and ports through
 	}
 	CHECK(fake.opcodes ==
 		std::vector<int>{effOpen, effMainsChanged, effStartProcess, effStopProcess, effMainsChanged, effClose});
+}
+
+TEST_CASE("an FST plugin's state has the edits of all its programs, and a preset those of one", "[integration]")
+{
+	FakePlugin fake;
+	fake.effect.flags = effFlagsProgramChunks;
+	const Adapted adapted(fake);
+	const std::vector<plugin::PresetInfo> programs = ext<plugin::Presets>(*adapted.adapter).presets();
+	REQUIRE(programs.size() == 3);
+	fake.values = {0.1F, 0.2F, 0.3F}; // of program 0
+	REQUIRE(ext<plugin::Presets>(*adapted.adapter).loadPreset(programs[2]));
+	fake.values = {0.7F, 0.8F, 0.9F};
+	auto& state = ext<plugin::State>(*adapted.adapter);
+
+	for (const plugin::StateContext context : {plugin::StateContext::Project, plugin::StateContext::Duplicate})
+	{
+		std::vector<uint8_t> saved;
+		REQUIRE(state.saveState(saved, context));
+		const pluginhost::fst::PresetFile file = presetOf(saved);
+		CHECK(file.bank);
+		CHECK(file.count == 3);
+		CHECK(file.program == 2);
+
+		FakePlugin other;
+		other.effect.flags = effFlagsProgramChunks;
+		const Adapted loaded(other);
+		REQUIRE(ext<plugin::State>(*loaded.adapter).loadState(saved.data(), saved.size(), context));
+		CHECK(other.program == 2);
+		CHECK(other.values == std::array<float, 3>{0.7F, 0.8F, 0.9F});
+		REQUIRE(ext<plugin::Presets>(*loaded.adapter).loadPreset(programs[0]));
+		CHECK(other.values == std::array<float, 3>{0.1F, 0.2F, 0.3F});
+
+		// A selected program that the plugin doesn't have is left alone.
+		saved[31] = 3;
+		REQUIRE(ext<plugin::State>(*loaded.adapter).loadState(saved.data(), saved.size(), context));
+		CHECK(other.program == 0);
+	}
+
+	std::vector<uint8_t> preset;
+	REQUIRE(state.saveState(preset, plugin::StateContext::Preset));
+	CHECK(!presetOf(preset).bank);
+	FakePlugin other;
+	other.effect.flags = effFlagsProgramChunks;
+	const Adapted loaded(other);
+	REQUIRE(ext<plugin::State>(*loaded.adapter).loadState(preset.data(), preset.size(), plugin::StateContext::Preset));
+	CHECK(other.program == 0);
+	CHECK(other.programs[0] == std::array<float, 3>{0.7F, 0.8F, 0.9F});
+	CHECK(other.programs[2] == std::array<float, 3>{0.5F, 0.5F, 0.75F}); // as it was
 }
 
 TEST_CASE("an FST plugin's block is split at parameter and transport changes", "[integration]")
@@ -954,13 +1042,14 @@ TEST_CASE("an FST plugin that can't replace its output is refused", "[integratio
 	g_fake = &fake;
 	RecordingHost host;
 	const std::unique_ptr<plugin::Factory> factory = pluginhost::makeFstFactory(&makeFake, "/plugins/fake.so");
-	CHECK(factory->create("fst:-1234", host) == nullptr);
+	CHECK(factory->create(g_fakePlugin, host) == nullptr);
 	CHECK(fake.opcodes == std::vector<int>{effClose});
 	CHECK_THROWS(factory->count());
 	fake.effect.flags = effFlagsCanReplacing;
 	CHECK(factory->create("fst:77", host) == nullptr); // the file has another plugin
 	CHECK(factory->create("fst:x", host) == nullptr);
-	CHECK(factory->create("fst:-1234", host) != nullptr);
+	CHECK(factory->create("fst:-1234", host) == nullptr);
+	CHECK(factory->create(g_fakePlugin, host) != nullptr);
 	CHECK(pluginhost::makeFstFactory([](audioMasterCallback) -> t_fstEffect* { return nullptr; }, "")
 			  ->create("fst:1", host) == nullptr);
 }
@@ -998,11 +1087,20 @@ TEST_CASE("FST preset files are read and written, and damaged ones refused", "[u
 	chunk[56] = 0xff; // a chunk of almost 4 GB
 	CHECK(!readPresetFile(chunk.data(), chunk.size()).has_value());
 
-	// A bank of another program: the same with 128 reserved bytes instead of the name.
+	// A bank: 128 bytes instead of the name, of which the first four are the selected program since version 2.
+	preset.bank = true;
+	preset.program = 1;
 	std::vector<uint8_t> bank = writePresetFile(preset);
-	bank[9] = 'B'; // FBCh
-	bank.insert(bank.begin() + 28, 100, uint8_t{0});
+	REQUIRE(bank.size() == 163);
+	const std::vector<uint8_t> bankHead{'C', 'c', 'n', 'K', 0, 0, 0, 155, 'F', 'B', 'C', 'h', 0, 0, 0, 2, 1, 2, 3, 4, 0,
+		0, 0, 5, 0, 0, 0, 2, 0, 0, 0, 1, 0};
+	CHECK(std::equal(bankHead.begin(), bankHead.end(), bank.begin()));
 	read = presetOf(bank);
 	CHECK(read.bank);
+	CHECK(read.program == 1);
 	CHECK(read.chunk == preset.chunk);
+	bank[15] = 1;
+	CHECK(presetOf(bank).program == -1);
+	for (size_t size = 0; size < bank.size(); ++size)
+		CHECK(!readPresetFile(bank.data(), size).has_value());
 }

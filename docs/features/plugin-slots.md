@@ -703,14 +703,14 @@ plugin's id without the format prefix and its `deviceName` the slot's name. A bu
 for each parameter set on it, with the unit DAWproject requires: dB `decibel`, Hz `hertz`, s `seconds`, %
 `percent`, and `linear` for the others, such as milliseconds and plain numbers. The device's `State` element refers
 to the plugin's state file in the container, under `plugins/`: the format's own preset file (`.vstpreset` for VST3,
-`.clap-preset` for CLAP, `.aupreset` for AU, `.fxp` for FST), and `.state` for a built-in processor's blob. The
-state is always embedded, as DAWproject requires, and a plugin this build doesn't have keeps its slot and state, so
-saving the project again doesn't lose it (#72). An external state that another application wrote is read only from the
-project's folder, by a relative path without `..`, so that a project can't copy a file from elsewhere into its next
-save. GNUbase user presets are the same format files, in `Plugin Presets` in the settings folder rather than the
-project container. FX chain presets are JSON files in `FX Chain Presets` in the settings folder: `version`,
-`preFaderSlots` and `slots` as the project's GNUbase entry stores a slot without its id, split, side-chain connections
-or A/B banks, each with its live plugin state in base64.
+`.clap-preset` for CLAP, `.aupreset` for AU, for FST `.fxb` with all programs or `.fxp` with one), and `.state` for a
+built-in processor's blob. The state is always embedded, as DAWproject requires, and a plugin this build doesn't have
+keeps its slot and state, so saving the project again doesn't lose it (#72). An external state that another application
+wrote is read only from the project's folder, by a relative path without `..`, so that a project can't copy a file from
+elsewhere into its next save. GNUbase user presets are the same format files, in `Plugin Presets` in the settings
+folder rather than the project container. FX chain presets are JSON files in `FX Chain Presets` in the settings folder:
+`version`, `preFaderSlots` and `slots` as the project's GNUbase entry stores a slot without its id, split, side-chain
+connections or A/B banks, each with its live plugin state in base64.
 
 The pre-/post-fader divider of a channel's inserts is in GNUbase's entry only, as `preFaderSlots` on its channel;
 DAWproject's `project.xml` has no property for it, so a file read from `project.xml` alone has every slot before the

@@ -272,7 +272,7 @@ namespace gnubase::plugin
 	};
 
 	// The state is the format's own preset file: a .vstpreset for VST3, an .aupreset for AU, a state blob for CLAP,
-	// Turtle for LV2, an .fxp for FST. DAWproject stores it as it is (#72).
+	// Turtle for LV2, an .fxb with all programs or an .fxp for FST. DAWproject stores it as it is (#72).
 	class State
 	{
 	public:
