@@ -3,6 +3,7 @@
 
 #include "engine/document/document.h"
 #include "engine/engine.h"
+#include "ui/devicepanels.h"
 #include "ui/enginebinding.h"
 #include "ui/meterpanel.h"
 #include "ui/mixersnapshots.h"
@@ -138,6 +139,8 @@ namespace gnubase::ui
 		// Freeze Channel on a strip (reference manual pp. 220, 991-993): opens the freeze or unfreeze options for the
 		// strip's track, in the window of the element.
 		std::function<void(Rml::Element& from, uint64_t track)> freezeChannel;
+		// Open Device Panels in the Device Panel section (reference manual p. 1116), with the device's name.
+		std::function<void(const std::string& device)> openDevicePanel;
 		// The Functions menu's Open Audio Connections (reference manual p. 462), in the window of the element.
 		std::function<void(const Rml::Element& from)> openAudioConnections;
 		// The Functions menu's Save Selected Channels and Load Selected Channels (reference manual pp. 462-463): the
@@ -578,6 +581,11 @@ namespace gnubase::ui
 		// The toolbar's snapshot buttons and the Snapshots tab (#542), except in the channel settings window.
 		std::unique_ptr<MixerSnapshots> m_snapshots;
 		std::unique_ptr<InsertRack> m_insertRack;
+		DevicePanels m_devicePanels{m_binding, m_strings, [this](const std::string& device)
+			{
+				if (m_actions.openDevicePanel)
+					m_actions.openDevicePanel(device);
+			}};
 	};
 
 	// The linked mixer windows (Link Mixer Windows, reference manual p. 462): they continue one another, so that

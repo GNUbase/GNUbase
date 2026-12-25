@@ -69,6 +69,7 @@ namespace gnubase::app
 				[this] { return m_shell.find(m_scriptConsoleWindow) != nullptr; }, [this] { toggleScriptConsole(); }));
 		// Windows that follow what they show, which a workspace only places while they are open.
 		m_docking.addWindow("channelSettings", [this] { return m_channelSettings.window; });
+		m_docking.addWindow("devicePanel", [this] { return m_devicePanelWindow; });
 		m_docking.addWindow("editor", [this] { return m_editor.window; });
 		m_docking.addWindow("sampleEditor", [this] { return m_sampleEditor.window; });
 

@@ -3242,6 +3242,132 @@ splitter.column .splitter-grip-horizontal
 	width: auto;
 }
 
+/* A MIDI device's panel (docs/features/midi-devices.md) in the Device Panel sections and in its own window: the list
+   of the device's panels with the button that opens the window, and the controls, which wrap. */
+.device-panel-head
+{
+	display: flex;
+	align-items: center;
+	margin-bottom: 2dp;
+}
+
+.device-panel-head select
+{
+	flex: 1 1 0;
+	min-width: 0;
+	width: auto;
+	margin-right: 2dp;
+}
+
+.device-panel-head button
+{
+	flex-shrink: 0;
+}
+
+.device-controls
+{
+	display: flex;
+	flex-wrap: wrap;
+}
+
+.device-control
+{
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	box-sizing: border-box;
+	width: 64dp;
+	padding: 2dp;
+}
+
+.device-control.device-label
+{
+	width: 100%;
+	align-items: flex-start;
+}
+
+.device-control-name
+{
+	width: 100%;
+	text-align: center;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.device-label .device-control-name
+{
+	text-align: left;
+}
+
+.device-control valuefield
+{
+	width: 100%;
+}
+
+/* A MIDI device's panel (docs/features/midi-devices.md) in the Device Panel sections and in its own window: the list
+   of the device's panels with the button that opens the window, and the controls, which wrap. */
+.device-panel-head
+{
+	display: flex;
+	align-items: center;
+	margin-bottom: 2dp;
+}
+
+.device-panel-head select
+{
+	flex: 1 1 0;
+	min-width: 0;
+	width: auto;
+	margin-right: 2dp;
+}
+
+.device-panel-head button
+{
+	flex-shrink: 0;
+}
+
+.device-controls
+{
+	display: flex;
+	flex-wrap: wrap;
+}
+
+.device-control
+{
+	display: flex;
+	flex-direction: column;
+	align-items: center;
+	box-sizing: border-box;
+	width: 64dp;
+	padding: 2dp;
+}
+
+.device-control.device-label
+{
+	width: 100%;
+	align-items: flex-start;
+}
+
+.device-control-name
+{
+	width: 100%;
+	text-align: center;
+	white-space: nowrap;
+	overflow: hidden;
+	text-overflow: ellipsis;
+}
+
+.device-label .device-control-name
+{
+	text-align: left;
+}
+
+.device-control valuefield
+{
+	width: 100%;
+}
+
 .insert
 {
 	padding: 2dp 6dp;

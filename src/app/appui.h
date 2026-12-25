@@ -168,6 +168,10 @@ namespace gnubase::app
 		// and on the inspector's Arranger Track section (reference manual pp. 164, 405).
 		void openArranger();
 		ui::WindowId arrangerWindow() const { return m_arrangerWindow; }
+		// Shows a MIDI device's panels (#877, resources/ui/midi-device-panel.rml) in their window, which it opens or
+		// brings to the front.
+		void openDevicePanel(const std::string& device);
+		ui::WindowId devicePanelWindow() const { return m_devicePanelWindow; }
 		// The tempo curve on the tempo track's lane in the project window, null before showProject.
 		ui::TempoLane* tempoLane() { return m_tempoLane.get(); }
 		// The time signature events on the signature track's lane in the project window, null before showProject.
@@ -626,6 +630,8 @@ namespace gnubase::app
 		std::unique_ptr<ui::TempoEditor> m_tempoEditor;
 		ui::WindowId m_tempoWindow = 0;
 		ui::WindowId m_arrangerWindow = 0;
+		ui::WindowId m_devicePanelWindow = 0;
+		Rml::ObserverPtr<Rml::Element> m_devicePanel; // its document
 		std::vector<uint64_t> m_eventSelection;         // the display's, as the last step saw it
 		std::optional<ui::RangeSelection> m_eventRange; // as well
 		ui::Winding m_winding{m_binding};               // Rewind and Forward held, which the transport controls end

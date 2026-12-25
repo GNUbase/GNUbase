@@ -2082,6 +2082,10 @@ namespace gnubase::engine::settings
 								{"velocity", {{"type", "integer"}, {"minimum", 1}, {"maximum", 127}}},
 								{"display", {{"type", "string"}, {"enum", Json::array({"piano", "computer"})}}}}}},
 					Json{{"octave", 3}, {"velocity", 100}, {"display", "piano"}}},
+				{"ui.devicePanels",
+					"The panel that the Device Panel sections of the inspector and the mixer show for a MIDI device "
+					"(reference manual p. 1116, docs/features/midi-devices.md), by the device's name.",
+					Json{{"type", "object"}, {"additionalProperties", {{"type", "string"}}}}, Json::object()},
 				{"ui.workspaces",
 					"The global workspaces, for every project (workspace.* commands, docs/features/workspaces.md): "
 					"each a name and its layout, a copy of ui.layout.",

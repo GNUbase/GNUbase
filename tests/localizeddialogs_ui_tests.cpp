@@ -2011,7 +2011,7 @@ TEST_CASE(
 		[&]
 		{
 			const Json value = app.ui().dom(panel, ".device-value[control=\"1\"]", 0).at("elements");
-			return !value.empty() && value[0].at("text") == "64";
+			return !value.empty() && value[0].at("text") == "65"; // the panel keeps its values
 		}));
 	click(app, panel, "input[control=\"3\"]");
 	REQUIRE(app.waitUntil(
@@ -2030,8 +2030,7 @@ TEST_CASE(
 			return !choice.empty() && choice[0].value("text", std::string()) == ui::pseudoLocalize("No panels");
 		}));
 	audit(app, "midi-device-panel", "#midi-device-panel");
-	click(app, panel, "#device-panel-close");
-	REQUIRE(app.waitUntil([&app] { return !shown(app, "midi-device-panel"); }));
+	app.shell().close(panel);
 	click(app, manager, "#close");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "midi-devices"); }));
 }

@@ -2506,6 +2506,11 @@ namespace gnubase::ui
 				audio ? R"(<div class="mixer-inserts-header">)" + encode(m_strings.text("inserts.title")) + "</div>" +
 						m_insertRack->rowsRml()
 					  : std::string());
+			// The Device Panel section (reference manual p. 1116): the panels of the MIDI device that the channel
+			// names.
+			if (m_kind != MixerKind::ChannelSettings)
+				rml += R"(<div class="mixer-section mixer-device-panel" section="devicePanel" label=")" +
+					encode(m_strings.text("devicePanel.title")) + R"(" default="hidden"/>)";
 			// The Quick Controls section of a track's channel (reference manual p. 495); busses have none.
 			if (m_kind != MixerKind::ChannelSettings && channel->track != 0)
 				rml += quickControlsRml(m_strings);
@@ -3025,6 +3030,9 @@ namespace gnubase::ui
 			link->SetClass("checked",
 				std::all_of(sends.begin(), sends.end(), [](const Json& send) { return send.value("linkPan", false); }));
 		}
+		if (Rml::Element* panel = strip.QuerySelector("[section=devicePanel]");
+			panel != nullptr && channel.type == "midi")
+			m_devicePanels.show(*panel, json.value("device", std::string()));
 		// The Cue Sends section (reference manual p. 492): a cue send for every cue mix, by its slot.
 		std::map<std::string, const Json*> cues;
 		if (const auto found = m_project.find("cueMixes"); found != m_project.end())

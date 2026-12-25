@@ -3690,6 +3690,8 @@ namespace gnubase::app
 		actions.choosePicture = [this](const Rml::Element& from, uint64_t track) { choosePicture(from, track); };
 		// Later in the step: the click may be in the channel settings window, which opening it would rebuild.
 		actions.editChannel = [this](uint64_t track) { m_shell.post([this, track] { openChannelSettings(track); }); };
+		actions.openDevicePanel = [this](const std::string& device)
+		{ m_shell.post([this, device] { openDevicePanel(device); }); };
 		// Show Automated QC Assignments (reference manual pp. 1012-1013): opens the automation tracks in the project
 		// window, later in the step.
 		actions.showAutomation = [this](uint64_t track, const std::vector<engine::Json>& targets)
@@ -4754,6 +4756,8 @@ namespace gnubase::app
 											{"below", std::to_string(below)}});
 							});
 			});
+		inspector->setOpenDevicePanel([this](const std::string& device)
+			{ m_shell.post([this, device] { openDevicePanel(device); }); });
 		inspector->setInputAssignmentFile([this](uint64_t track, bool save) { chooseInputAssignment(track, save); });
 		// Show Automated QC Assignments (reference manual pp. 1012-1013) opens automation tracks in the project window.
 		inspector->setShowAutomation(

@@ -488,14 +488,14 @@ namespace gnubase::app
 							openDialog(*found, "import-midi-devices.rml", {{"path", result.files.front().u8string()}});
 					});
 			}});
-		// The manager's Open Device (p. 1115): the device's panels over the calling document.
+		// The manager's Open Device (p. 1115): the device's panels in a window of their own.
 		m_lua.addFunction("ui.openDevicePanel",
 			[this](const Json& parameters)
 			{
 				const auto device = parameters.find("device");
 				if (!parameters.is_object() || device == parameters.end() || !device->is_string())
 					throw std::invalid_argument("ui.openDevicePanel needs a table with a device, its name");
-				openDialog(callingWindow(), "midi-device-panel.rml", {{"device", device->get<std::string>()}});
+				m_shell.post([this, name = device->get<std::string>()] { openDevicePanel(name); });
 				return Json::object();
 			});
 		// The device panel's Edit Panel (MIDI Devices pp. 10-12): one panel of the device in the Edit Panel window.
@@ -866,5 +866,35 @@ namespace gnubase::app
 				audio != nullptr && zone != nullptr && audio->zone() == zone)
 				return audio;
 		return nullptr;
+	}
+
+	void AppUi::openDevicePanel(const std::string& device)
+	{
+		auto* document = dynamic_cast<Rml::ElementDocument*>(m_devicePanel.get());
+		if (m_shell.find(m_devicePanelWindow) != nullptr && document != nullptr)
+		{
+			document->SetAttribute("device", device);
+			document->Show(); // its show event loads the device
+			m_shell.raise(m_devicePanelWindow);
+			return;
+		}
+		ui::WindowSpec spec;
+		spec.title = m_strings.text("devicePanel.title");
+		spec.size = {640, 440}; // the Edit Panel window opens in it
+		spec.bounds = m_docking.bounds("devicePanel");
+		spec.hidden = m_hidden;
+		const ui::Window& window = m_shell.open(spec);
+		m_devicePanelWindow = window.id();
+		const std::filesystem::path file = m_resources / "ui" / "midi-device-panel.rml";
+		document = window.context().LoadDocument(file.generic_u8string());
+		if (document == nullptr)
+		{
+			m_shell.close(m_devicePanelWindow);
+			throw std::runtime_error("cannot load the device panel from " + file.u8string());
+		}
+		m_devicePanel = document->GetObserverPtr();
+		document->SetAttribute("device", device);
+		document->Show();
+		m_docking.saveWindows();
 	}
 }

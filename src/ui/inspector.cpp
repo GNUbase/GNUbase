@@ -109,6 +109,8 @@ namespace gnubase::ui
 			R"(<div class="inspector-row" row="inputTransformer"><span class="inspector-label">Transformer</span>)"
 			R"(<select control="inputTransformer" title="Input Transformer"/></div>)"
 			R"(</div></div>)"
+			R"(<div class="inspector-section" section="devicePanel" label="Device Panel">)"
+			R"(<button class="section-header">Device Panel</button><div class="section-body"/></div>)"
 			R"(<div class="inspector-section" section="pre" label="Pre" default="hidden"/>)"
 			R"(<div class="inspector-section" section="eq" label="Equalizer" default="hidden"/>)"
 			R"(<div class="inspector-section" section="strip" label="Strip" default="hidden"/>)"
@@ -1769,6 +1771,12 @@ namespace gnubase::ui
 		available("[section=midiInserts]", noteTrack);
 		available("[section=midiSends]", noteTrack);
 		available("[section=noteExpression]", noteTrack);
+		// Device Panel (pp. 1115-1116): the panels of the MIDI device that a MIDI track names.
+		const std::string panelDevice =
+			type == "midi" && channel != nullptr ? channel->value("device", std::string()) : "";
+		available("[section=devicePanel]", !panelDevice.empty());
+		if (Rml::Element* body = element("[section=devicePanel] .section-body"))
+			m_devicePanels.show(*body, panelDevice);
 		// Quick Controls (pp. 1007-1010, #195): the track types that have a channel.
 		available("[section=quickControls]", channel != nullptr);
 		// Edit In-Place (p. 1259), checked while the track's in-place editor is open.

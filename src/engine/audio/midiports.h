@@ -117,6 +117,10 @@ namespace gnubase::engine
 		// False if the device has no output.
 		bool sendControl(const Json& parameters);
 
+		// Command thread: midiDevice.panelValues, the values of a MIDI device's controls by panel and control: what
+		// sendControl got last, else their defaults.
+		Json panelValues(const std::string& device) const;
+
 		// Command thread: plays one MIDI 1.0 message on the output port with this key (backend/out/id) now, as
 		// sendControl does for a device's panel (drumMap.audition). False if no such port is present.
 		bool playOutput(const std::string& key, const audio::MidiMessage& message);
@@ -339,6 +343,7 @@ namespace gnubase::engine
 		Json list() const;
 
 		const settings::Store& m_settings;
+		Json m_panelValues = Json::object(); // the values sent since the start, by device, panel and control
 		std::vector<std::unique_ptr<gnubase::midi::Backend>> m_backends;
 		std::vector<Port> m_ports;
 		bool m_listed = false;

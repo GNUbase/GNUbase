@@ -231,6 +231,37 @@ namespace gnubase::engine
 			m_sendWake.release();
 	}
 
+	Json MidiPorts::panelValues(const std::string& device) const
+	{
+		const Json devices = m_settings.value("midi.devices");
+		if (!devices.contains(device))
+			throw CommandError("there is no MIDI device " + device);
+		const Json kept = m_panelValues.value(device, Json::object());
+		Json panels = Json::object();
+		for (const Json& panel : devices.at(device).value("panels", Json::array()))
+		{
+			const auto name = panel.at("name").get<std::string>();
+			const Json sent = kept.value(name, Json::object());
+			Json values = Json::object();
+			for (const Json& control : panel.at("controls"))
+			{
+				if (!control.contains("controller"))
+					continue; // a label
+				const auto controlName = control.at("name").get<std::string>();
+				const int min = control.value("min", 0);
+				const int max = control.value("max", 127);
+				const int start = control.value("default", min);
+				const int value = sent.value(controlName, start);
+				// The control may have changed since: a value it can't send any more is its default again.
+				const bool fits = control.value("kind", std::string()) == "switch" ? value == min || value == max
+																				   : value >= min && value <= max;
+				values[controlName] = fits ? value : start;
+			}
+			panels[name] = std::move(values);
+		}
+		return panels;
+	}
+
 	bool MidiPorts::sendControl(const Json& parameters)
 	{
 		const auto name = parameters.at("device").get<std::string>();
@@ -251,6 +282,8 @@ namespace gnubase::engine
 		const Json panels = device.value("panels", Json::array());
 		const Json& panel = named(panels, "panel", name);
 		const Json& control = named(panel.at("controls"), "control", "the panel");
+		if (!control.contains("controller"))
+			throw CommandError("a label sends nothing");
 		const int value = parameters.at("value").get<int>();
 		const int min = control.value("min", 0);
 		const int max = control.value("max", 127);
@@ -258,6 +291,8 @@ namespace gnubase::engine
 		if (value < min || value > max || (isSwitch && value != min && value != max))
 			throw CommandError(
 				isSwitch ? "a switch sends its min or its max" : "the value is outside the control's range");
+		m_panelValues[name][parameters.at("panel").get<std::string>()][parameters.at("control").get<std::string>()] =
+			value;
 		const auto output = device.value("output", std::string());
 		if (output.empty())
 			return false;
@@ -1253,7 +1288,9 @@ namespace gnubase::engine
 				"Moves a control of a MIDI device's panel (reference manual pp. 1115-1117, midiDevice.set panels): "
 				"sends value, within the control's range (a switch's min or max), as the control's MIDI controller "
 				"on the panel's MIDI channel to the device's output port, now. sent is false, and nothing goes out, "
-				"for a device without an output; a port that isn't connected drops it.",
+				"for a device without an output; a port that isn't connected drops it. Either way the panel keeps the "
+				"value (midiDevice.panelValues), and the event midiDevice.controlChanged has the device, the panel, "
+				"the control and its value.",
 				Json::parse(R"({"type": "object", "additionalProperties": false,
 					"required": ["device", "panel", "control", "value"], "properties": {"device": {"type": "string"},
 					"panel": {"type": "string"}, "control": {"type": "string"},
@@ -1261,7 +1298,27 @@ namespace gnubase::engine
 				Json::parse(R"({"type": "object", "properties": {"sent": {"type": "boolean"}},
 					"required": ["sent"]})"),
 				false},
-			[this](CommandContext& context) { return Json{{"sent", sendControl(context.parameters())}}; });
+			[this](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const bool sent = sendControl(parameters);
+				context.emit("midiDevice.controlChanged",
+					{{"device", parameters.at("device")}, {"panel", parameters.at("panel")},
+						{"control", parameters.at("control")}, {"value", parameters.at("value")}});
+				return Json{{"sent", sent}};
+			});
+		engine.registerCommand(
+			{"midiDevice.panelValues", 1,
+				"The values that the controls of a MIDI device's panels have (reference manual pp. 1115-1117), by "
+				"panel and control: the last one midiDevice.sendControl sent since the start, or the control's "
+				"default. Labels have none.",
+				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["device"],
+					"properties": {"device": {"type": "string"}}})"),
+				Json::parse(R"({"type": "object", "required": ["panels"], "properties": {"panels": {"type": "object",
+					"additionalProperties": {"type": "object", "additionalProperties": {"type": "integer"}}}}})"),
+				true},
+			[this](CommandContext& context)
+			{ return Json{{"panels", panelValues(context.parameters().at("device").get<std::string>())}}; });
 		engine.registerCommand(
 			{"midi.refresh", 1,
 				"Lists the MIDI ports again: opens new and returning visible inputs, opens the outputs that something "
