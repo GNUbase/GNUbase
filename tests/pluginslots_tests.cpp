@@ -1353,6 +1353,88 @@ TEST_CASE("resizing a slot's editor updates its tracked size and requires an ope
 	CHECK(made->guiCalls == callsAfterFailure);
 }
 
+TEST_CASE("showing and hiding a slot's editor updates its tracked shown state", "[unit]")
+{
+	plugins::HostManager jobs;
+	EditorPlugin* made = nullptr;
+	plugins::SlotInstances slots(
+		jobs, [] {}, [](uint64_t /*generation*/) { return true; },
+		[&made](const std::string& /*plugin*/, uint32_t /*channels*/,
+			gnubase::plugin::Host& /*host*/) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			auto plugin = std::make_unique<EditorPlugin>();
+			made = plugin.get();
+			return plugin;
+		});
+	RenderSlot slot;
+	slot.id = 1;
+	slot.plugin = "test:editor";
+	slots.update({{&slot, 2}}, 48000.0, 128);
+	jobs.run([] {}).get();
+	slots.update({{&slot, 2}}, 48000.0, 128); // in the graph now
+	REQUIRE(made != nullptr);
+	REQUIRE(slots.status(1) == "active");
+	plugins::SlotInstances::PendingEditor opening = slots.openEditor(1, false, 1.0);
+	jobs.run([] {}).get();
+	REQUIRE(opening.result.get().ok);
+	const uint32_t callsAfterOpen = made->guiCalls;
+
+	plugins::SlotInstances::PendingEditor hiding = slots.setEditorShown(1, false);
+	jobs.run([] {}).get();
+	const plugins::SlotInstances::EditorResult hidden = hiding.result.get();
+	REQUIRE(hidden.ok);
+	CHECK(hidden.changed);
+	CHECK(!hidden.shown);
+	CHECK(made->hides == 1);
+	CHECK(made->guiCalls == callsAfterOpen + 1);
+
+	// Hiding it again changes nothing and calls the plugin not at all.
+	plugins::SlotInstances::PendingEditor hidingAgain = slots.setEditorShown(1, false);
+	jobs.run([] {}).get();
+	const plugins::SlotInstances::EditorResult hiddenAgain = hidingAgain.result.get();
+	REQUIRE(hiddenAgain.ok);
+	CHECK(!hiddenAgain.changed);
+	CHECK(!hiddenAgain.shown);
+	CHECK(made->hides == 1);
+	CHECK(made->guiCalls == callsAfterOpen + 1);
+
+	plugins::SlotInstances::PendingEditor showing = slots.setEditorShown(1, true);
+	jobs.run([] {}).get();
+	const plugins::SlotInstances::EditorResult shown = showing.result.get();
+	REQUIRE(shown.ok);
+	CHECK(shown.changed);
+	CHECK(shown.shown);
+	CHECK(made->guiCalls == callsAfterOpen + 2);
+
+	plugins::SlotInstances::PendingEditor closing = slots.closeEditor(1);
+	jobs.run([] {}).get();
+	REQUIRE(closing.result.get().changed);
+	const uint32_t callsAfterClose = made->guiCalls;
+	plugins::SlotInstances::PendingEditor refused = slots.setEditorShown(1, true);
+	jobs.run([] {}).get();
+	const plugins::SlotInstances::EditorResult rejected = refused.result.get();
+	CHECK(!rejected.ok);
+	CHECK(rejected.error == "the slot's editor isn't open");
+	CHECK(made->guiCalls == callsAfterClose);
+
+	plugins::SlotInstances::PendingEditor reopening = slots.openEditor(1, false, 1.0);
+	jobs.run([] {}).get();
+	REQUIRE(reopening.result.get().ok);
+	made->failProcess = true;
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	const std::shared_ptr<plugins::PluginSlot> processor = slots.processor(1);
+	REQUIRE(processor != nullptr);
+	processBlock(*processor, left, right);
+	const uint32_t callsAfterFailure = made->guiCalls;
+	plugins::SlotInstances::PendingEditor failed = slots.setEditorShown(1, false);
+	jobs.run([] {}).get();
+	const plugins::SlotInstances::EditorResult error = failed.result.get();
+	CHECK(!error.ok);
+	CHECK(error.error == "the plugin failed");
+	CHECK(made->guiCalls == callsAfterFailure);
+}
+
 TEST_CASE("a plugin reporting its editor destroyed still gets the GUI destroyed without a hide", "[unit]")
 {
 	plugins::HostManager jobs;

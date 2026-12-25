@@ -670,7 +670,7 @@ namespace gnubase::app
 			[this](const engine::Json& parameters)
 			{
 				const auto channel = parameters.at("channel").get<uint64_t>();
-				m_shell.post([this, channel] { openInstrumentPanel(channel); });
+				m_shell.post([this, channel] { editInstrument(channel); });
 				return engine::Json::object();
 			});
 		m_docking.add({"instruments", "Instruments", "project", "right", [this, presets](Rml::Element& element)
@@ -688,7 +688,7 @@ namespace gnubase::app
 						ui::Window* window = m_docking.windowOf("instruments");
 						openOnce(window != nullptr ? *window : m_main, "add-rack-instrument.rml", m_addRack);
 					},
-					[this](uint64_t channel) { m_shell.post([this, channel] { openInstrumentPanel(channel); }); },
+					[this](uint64_t channel) { m_shell.post([this, channel] { editInstrument(channel); }); },
 					[this](uint64_t track)
 					{
 						m_shell.post(
@@ -732,17 +732,18 @@ namespace gnubase::app
 							m_docking.open("instruments");
 						});
 				}});
-		// Window > Hide Plug-in Windows and Close All Plug-in Windows (reference manual pp. 983-984): the plug-in
-		// windows are the instrument panels. Hiding minimizes them; the command shows them again while it is checked.
+		// Window > Hide Plug-in Windows and Close All Plug-in Windows (reference manual pp. 566, 983-984): the plug-in
+		// windows are the instrument panels and the open plugin editors. Hiding minimizes the panels and hides the
+		// editors' windows; the command shows them again while it is checked.
 		m_keys.add({"window.hidePluginWindows",
-			"Hides the plug-in windows, the instrument panels, by minimizing them; while they are hidden (the menu "
-			"item is checked), shows them again.",
+			"Hides the plug-in windows, the instrument panels and plugin editors: minimizes the panels and hides the "
+			"editors' windows; while they are hidden (the menu item is checked), shows them again.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
 			{
 				// The menu disables it then, but a key command or a script still runs it: with nothing to hide, the
 				// next panel would open with the item checked.
 				const auto panels = instrumentPanels();
-				if (panels.empty())
+				if (panels.empty() && m_openPluginEditors.empty())
 					return;
 				m_pluginWindowsHidden = !m_pluginWindowsHidden;
 				for (const auto& panel : panels)
@@ -750,21 +751,30 @@ namespace gnubase::app
 						m_shell.minimize(panel.first);
 					else
 						m_shell.restore(panel.first);
+				const std::set<uint64_t> editors = m_openPluginEditors;
+				for (const uint64_t slot : editors)
+					m_binding.send("plugin.setEditorShown", {{"slot", slot}, {"shown", !m_pluginWindowsHidden}},
+						[](const engine::Result&) {});
 			}});
 		m_keys.checkWhen("window.hidePluginWindows", [this](const engine::Json&) { return m_pluginWindowsHidden; });
-		m_keys.add({"window.closePluginWindows", "Closes all plug-in windows, the instrument panels.",
-			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
-			{
-				// Not under the event handler of a panel's own menu.
-				m_shell.post(
-					[this]
-					{
-						for (const auto& panel : instrumentPanels())
-							m_shell.close(panel.first);
-					});
-			}});
+		m_keys.add(
+			{"window.closePluginWindows", "Closes all plug-in windows: the instrument panels and the plugin editors.",
+				[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+				{
+					// Not under the event handler of a panel's own menu.
+					m_shell.post(
+						[this]
+						{
+							for (const auto& panel : instrumentPanels())
+								m_shell.close(panel.first);
+							const std::set<uint64_t> editors = m_openPluginEditors;
+							for (const uint64_t slot : editors)
+								m_binding.send("plugin.closeEditor", {{"slot", slot}}, [](const engine::Result&) {});
+						});
+				}});
 		for (const char* command : {"window.hidePluginWindows", "window.closePluginWindows"})
-			m_keys.enableWhen(command, [this](ui::Window&, Rml::Element*) { return !instrumentPanels().empty(); });
+			m_keys.enableWhen(command, [this](ui::Window&, Rml::Element*)
+				{ return !instrumentPanels().empty() || !m_openPluginEditors.empty(); });
 		m_keys.add({"project.addInstrumentTrack", "Opens the add track dialog on its Instrument page.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{
@@ -823,6 +833,76 @@ namespace gnubase::app
 				});
 	}
 
+	bool AppUi::isHostedInstrument(uint64_t channel) const
+	{
+		if (m_eventDisplay == nullptr || !m_eventDisplay->project().is_object())
+			return false;
+		for (const engine::Json& each : m_eventDisplay->project().value("channels", engine::Json::array()))
+			if (each.value("id", uint64_t{0}) == channel)
+				return engine::isPluginId(each.value("instrument", std::string()));
+		return false;
+	}
+
+	void AppUi::editInstrument(uint64_t channel)
+	{
+		if (!isHostedInstrument(channel))
+		{
+			openInstrumentPanel(channel);
+			return;
+		}
+		m_binding.send("plugin.openEditor", {{"slot", channel}},
+			[this, channel](const engine::Result& result)
+			{
+				if (!result.ok())
+				{
+					openInstrumentPanel(channel);
+					return;
+				}
+				const uint64_t job = result.value.at("job").at("id").get<uint64_t>();
+				m_editInstrumentJobs[job] = channel;
+				// The job may have ended before this came: job.get tells.
+				m_binding.send("job.get", {{"job", job}},
+					[this](const engine::Result& state)
+					{
+						if (state.ok() && state.value.at("job").at("state") != "running")
+							editInstrumentJobEnded(state.value.at("job"));
+					});
+			});
+	}
+
+	void AppUi::editInstrumentJobEnded(const engine::Json& job)
+	{
+		const auto found = m_editInstrumentJobs.find(job.at("id").get<uint64_t>());
+		if (found == m_editInstrumentJobs.end())
+			return;
+		const uint64_t channel = found->second;
+		m_editInstrumentJobs.erase(found);
+		// The hosted instrument's plugin has no editor, or it can't open: the generic control panel has its
+		// parameters.
+		if (job.at("state") != "done")
+			openInstrumentPanel(channel);
+	}
+
+	void AppUi::editorKey(const engine::Json& data)
+	{
+		const uint32_t modifiers = data.at("modifiers").get<uint32_t>();
+		int rmlModifiers = 0;
+		if ((modifiers & 1) != 0)
+			rmlModifiers |= Rml::Input::KM_SHIFT;
+		if ((modifiers & 2) != 0)
+			rmlModifiers |= Rml::Input::KM_CTRL;
+		if ((modifiers & 4) != 0)
+			rmlModifiers |= Rml::Input::KM_ALT;
+		if ((modifiers & 8) != 0)
+			rmlModifiers |= Rml::Input::KM_META;
+		const ui::KeyPress keys = ui::editorKeyPress(data.at("scancode").get<uint32_t>(),
+			data.at("character").get<uint32_t>(), rmlModifiers, data.at("repeat").get<bool>());
+		if (data.at("down").get<bool>())
+			m_keys.press(m_main, keys);
+		else
+			m_keys.released(keys);
+	}
+
 	AppUi::AppUi(engine::Engine& engine, const std::filesystem::path& resources, const ui::WindowSpec& main,
 		std::ostream& output, int msaaSamples, bool pseudoLocalized)
 		: m_scriptOutput(output), m_renderer(m_windows, msaaSamples), m_strings(resources / "strings/en.json"),
@@ -850,6 +930,9 @@ namespace gnubase::app
 				  m_projectDialogs.clear();
 				  ++m_resets;
 				  m_pluginsTried = false;
+				  m_openPluginEditors.clear();
+				  m_editInstrumentJobs.clear();
+				  m_pluginWindowsHidden = false;
 				  showMissingFiles();
 			  })),
 		  m_pluginFailedEvent(
@@ -860,6 +943,14 @@ namespace gnubase::app
 			  "plugin.reloadFailed", [this](const engine::Event& event) { pluginReloaded(event.data, false); })),
 		  m_audioFallbackEvent(m_binding.on("audio.fallback", [this](const engine::Event& event)
 			  { showAudioFallback(event.data.at("failed"), event.data.at("device")); })),
+		  m_pluginEditorOpened(m_binding.on("plugin.editorOpened", [this](const engine::Event& event)
+			  { m_openPluginEditors.insert(event.data.at("slot").get<uint64_t>()); })),
+		  m_pluginEditorClosed(m_binding.on("plugin.editorClosed", [this](const engine::Event& event)
+			  { m_openPluginEditors.erase(event.data.at("slot").get<uint64_t>()); })),
+		  m_pluginEditorKey(
+			  m_binding.on("plugin.editorKey", [this](const engine::Event& event) { editorKey(event.data); })),
+		  m_editInstrumentJobFinished(m_binding.on(
+			  "job.finished", [this](const engine::Event& event) { editInstrumentJobEnded(event.data.at("job")); })),
 		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui"),
 		  m_pluginProblems(m_binding, m_strings, [this] { showPluginProblems(); })
 	{
@@ -921,10 +1012,9 @@ namespace gnubase::app
 				updateMenus();
 				// The panels' lights read the meters once a frame only while a panel is open.
 				if (m_panelLights && instrumentPanels().empty())
-				{
 					m_panelLights.reset();
+				if (m_pluginWindowsHidden && instrumentPanels().empty() && m_openPluginEditors.empty())
 					m_pluginWindowsHidden = false;
-				}
 				if (const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock())
 					pool->update();
 				// The cutting positions show while the quantize panel is open.
@@ -3484,7 +3574,7 @@ namespace gnubase::app
 				});
 			m_trackList->onArrangerEditor([this] { m_shell.post([this] { openArranger(); }); });
 			m_trackList->onEditInstrument(
-				[this](uint64_t channel) { m_shell.post([this, channel] { openInstrumentPanel(channel); }); });
+				[this](uint64_t channel) { m_shell.post([this, channel] { editInstrument(channel); }); });
 			m_trackList->onClickPatternOption(
 				[this](const std::string& option)
 				{
@@ -4925,7 +5015,7 @@ namespace gnubase::app
 							});
 			});
 		inspector->setEditInstrument(
-			[this](uint64_t channel) { m_shell.post([this, channel] { openInstrumentPanel(channel); }); });
+			[this](uint64_t channel) { m_shell.post([this, channel] { editInstrument(channel); }); });
 		inspector->setInputAssignmentFile([this](uint64_t track, bool save) { chooseInputAssignment(track, save); });
 		// Show Automated QC Assignments (reference manual pp. 1012-1013) opens automation tracks in the project window.
 		inspector->setShowAutomation(

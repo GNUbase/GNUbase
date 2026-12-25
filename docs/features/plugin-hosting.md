@@ -208,9 +208,9 @@ unaffected.
 The controller's view (`IPlugView`) is the adapter's `Gui` extension (`src/pluginhost/vst3/editor.h`). VST3 editors are
 embedded, so `guiIsApiSupported` refuses floating ones, and `guiShow` succeeds only once `guiSetParent` has attached the
 view to a window of the host process. That window is the plug-in's frame on Windows
-([plugin-editor-windows.md](plugin-editor-windows.md)), so an embedded VST3 editor opens there, and the frame follows its
-size, resizing, hiding, showing and closing. The host has no frames on macOS and Linux yet (#69), so `plugin.openEditor`
-cannot show an embedded VST3 editor there.
+([plugin-editor-windows.md](plugin-editor-windows.md)), so an embedded VST3 editor opens there, and the frame follows
+its size, resizing, hiding, showing and closing. The host has no frames on macOS and Linux yet (#69), so
+`plugin.openEditor` cannot show an embedded VST3 editor there.
 
 - **Window kinds:** `HWND`, `NSView` and `X11EmbedWindowID`, as far as the view supports them. Wayland is refused: its
   editors need a connection to the host's own compositor (`IWaylandHost`).

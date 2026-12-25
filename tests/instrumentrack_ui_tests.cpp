@@ -1935,6 +1935,70 @@ TEST_CASE("the rack's preset browser lists loads saves and removes a hosted inst
 	REQUIRE(app.waitUntil([&] { return options().size() == 2; }));
 	CHECK(disabled("#instrument-preset-remove"));
 }
+
+TEST_CASE("the instrument rack and inspector edit buttons open a hosted instrument's own editor", "[ui]")
+{
+	test::UiApp app({1080, 684});
+	useTestInstrument(app, "synth");
+	const Json added = app.call("track.add", {{"type", "instrument"}, {"instrument", "test:synth"}});
+	const uint64_t track = added.at("track").at("id").get<uint64_t>();
+	const uint64_t channel = added.at("channel").at("id").get<uint64_t>();
+	app.call("audio.updatePlugins");
+	app.engine().pluginHosts().run([] {}).get();
+	app.call("audio.updatePlugins");
+	open(app);
+	app.appUi().docking().open("inspector");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			app.appUi().trackList()->select({track});
+			return app.appUi().trackList()->selection() == std::vector<uint64_t>{track};
+		}));
+	REQUIRE(app.waitUntil([&] { return elements(app, row(added) + " .instrument-edit").size() == 1; }));
+	engine::Client client(app.engine());
+	const auto opened = [&]
+	{
+		return app.waitUntil(
+			[&]
+			{
+				while (const std::optional<engine::Message> message = client.wait(std::chrono::milliseconds(0)))
+					if (const auto* event = std::get_if<engine::Event>(&*message); event != nullptr &&
+						event->name == "plugin.editorOpened" && event->data.value("slot", uint64_t{0}) == channel)
+						return true;
+				return false;
+			},
+			std::chrono::seconds(30));
+	};
+
+	// The rack's Edit opens the hosted instrument's editor, not the generic control panel.
+	click(app, row(added) + " .instrument-edit");
+	REQUIRE(opened());
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK_FALSE(panel(app, added.at("channel").at("id")).has_value());
+
+	// Close it; the inspector's Edit opens it again.
+	app.call("plugin.closeEditor", {{"slot", channel}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			while (const std::optional<engine::Message> message = client.wait(std::chrono::milliseconds(0)))
+				if (const auto* event = std::get_if<engine::Event>(&*message); event != nullptr &&
+					event->name == "plugin.editorClosed" && event->data.value("slot", uint64_t{0}) == channel)
+					return true;
+			return false;
+		},
+		std::chrono::seconds(30)));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json button = elements(app, ".inspector .inspector-edit-instrument");
+			return button.size() == 1 && !button[0].at("attributes").contains("disabled");
+		}));
+	click(app, ".inspector .inspector-edit-instrument");
+	REQUIRE(opened());
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK_FALSE(panel(app, added.at("channel").at("id")).has_value());
+}
 #endif
 
 TEST_CASE("rack input options and the panel's event received indicator light while an instrument receives MIDI", "[ui]")

@@ -259,9 +259,11 @@ namespace gnubase::engine::plugins
 		};
 		// [command thread] Starts taking it on the plugin job thread.
 		std::future<EditorCapture> captureEditor(uint64_t slot) const;
-		// [command thread] Starts opening, closing or resizing the slot's plugin editor on the plugin job thread.
+		// [command thread] Starts opening, closing, showing, hiding or resizing the slot's plugin editor on the plugin
+		// job thread.
 		PendingEditor openEditor(uint64_t slot, bool floating, double scale);
 		PendingEditor closeEditor(uint64_t slot);
+		PendingEditor setEditorShown(uint64_t slot, bool shown);
 		PendingEditor resizeEditor(uint64_t slot, uint32_t width, uint32_t height);
 
 		// An editor change the plugin asked its host for (HostGui) or that the engine found (removal, failure,

@@ -1,11 +1,14 @@
 # Plug-in editor windows (#69)
 
 A plug-in's editor is a window of its plug-in host process, never of GNUbase
-([plugin-api.md](../plugin-api.md#editors-across-processes) has the reasons). `plugin.openEditor`, `plugin.resizeEditor`
-and `plugin.closeEditor` drive it ([plugin-slots.md](plugin-slots.md#editors-69)). In the Inserts rack the edit button of
-a slot opens and closes it; if the plug-in has no editor or can't open it, the button opens the rack's control panel
-with the parameters instead, which the slot's name always does. In the reference a click on the slot itself opens the
-plug-in's control panel (reference manual p. 563).
+([plugin-api.md](../plugin-api.md#editors-across-processes) has the reasons). `plugin.openEditor`,
+`plugin.resizeEditor`, `plugin.setEditorShown` and `plugin.closeEditor` drive it
+([plugin-slots.md](plugin-slots.md#editors-69)). In the Inserts rack the edit button of a slot opens and closes it, and
+adding an effect opens it too; if the plug-in has no editor or can't open it, the rack's control panel opens with the
+parameters instead, which the slot's name always does. Edit Instrument in the instrument rack and the inspector opens a
+hosted instrument's own editor the same way, falling back to the generic panel when it has none. Window > Hide Plug-in
+Windows and Close All Plug-in Windows cover the open editors along with the instrument panels (reference manual pp.
+566, 983). In the reference a click on the slot itself opens the plug-in's control panel (reference manual p. 563).
 
 ## Frame windows
 
@@ -84,16 +87,19 @@ Dispatching AppKit's events to windows comes with the frames.
 - `tests/clap_adapter_tests.cpp` checks the adapter's embedded editors.
 - `tests/vst3_editor_tests.cpp` (Windows) opens a VST3 editor in its host process's frame: the frame's size, the view's
   resize request that resizes it, hiding and showing, and closing that destroys the frame.
-- `tests/inserts_ui_tests.cpp` checks the edit button.
-- `tests/pluginhost_tests.cpp` checks that work a plug-in posts to its main thread runs without an editor, on Windows
-  and macOS. On Windows the test format refuses to load a plug-in file before COM is initialized, in scan hosts too.
+- `tests/inserts_ui_tests.cpp` checks the edit button, opening an effect's editor when it is added, Hide and Close All
+  Plug-in Windows for hosted editors, and the key commands for `plugin.editorKey` events.
+- `tests/instrumentrack_ui_tests.cpp` checks the instrument rack's and inspector's Edit Instrument opening a hosted
+  instrument's own editor.
+- `tests/pluginhost_tests.cpp` checks `plugin.setEditorShown`, and that work a plug-in posts to its main thread runs
+  without an editor, on Windows and macOS. On Windows the test format refuses to load a plug-in file before COM is
+  initialized, in scan hosts too.
 
 ## Not yet
 
 - A click on the slot name of a hosted plug-in opens its own editor (reference manual p. 563); today it opens the rack's
   control panel with the parameters.
 - Frames on macOS, X11 and Wayland.
-- Running key commands for the keys an editor didn't handle ([plugin-editor-keys.md](plugin-editor-keys.md)).
-- The editor header, sharp scaling on HiDPI monitors and the UI scale, minimizing with GNUbase, and hiding, showing and
-  closing all plug-in windows (reference manual p. 566).
-- Opening the editor when a plug-in is added; today the rack's control panel opens.
+- The host process's event loop finding the keys an editor didn't handle and forwarding them
+  ([plugin-editor-keys.md](plugin-editor-keys.md)).
+- The editor header, sharp scaling on HiDPI monitors and the UI scale, and minimizing with GNUbase.

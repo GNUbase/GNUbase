@@ -1822,6 +1822,20 @@ namespace gnubase::engine
 		return m_slots->closeEditor(slot);
 	}
 
+	plugins::SlotInstances::PendingEditor AudioEngine::setSlotEditorShown(ObjectId slot, bool shown)
+	{
+		if (!m_slots)
+		{
+			std::promise<plugins::SlotInstances::EditorResult> promise;
+			std::future<plugins::SlotInstances::EditorResult> result = promise.get_future();
+			plugins::SlotInstances::EditorResult failed;
+			failed.error = "the audio engine is not ready";
+			promise.set_value(std::move(failed));
+			return {0, std::move(result)};
+		}
+		return m_slots->setEditorShown(slot, shown);
+	}
+
 	plugins::SlotInstances::PendingEditor AudioEngine::resizeSlotEditor(ObjectId slot, uint32_t width, uint32_t height)
 	{
 		if (!m_slots)

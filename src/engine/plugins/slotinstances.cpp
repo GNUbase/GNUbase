@@ -1307,6 +1307,118 @@ namespace gnubase::engine::plugins
 		return {generation, std::move(future)};
 	}
 
+	SlotInstances::PendingEditor SlotInstances::setEditorShown(uint64_t slot, bool shown)
+	{
+		auto promise = std::make_shared<std::promise<EditorResult>>();
+		std::future<EditorResult> future = promise->get_future();
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end())
+		{
+			EditorResult failed;
+			failed.error = "the slot has no plugin";
+			promise->set_value(std::move(failed));
+			return {0, std::move(future)};
+		}
+		const std::shared_ptr<Instance> instance = found->second;
+		const uint64_t generation = instance->generation;
+		const std::shared_ptr<Shared> shared = m_shared;
+		try
+		{
+			static_cast<void>(shared->jobs.run(
+				[shared, instance, promise, shown]() mutable
+				{
+					try
+					{
+						EditorResult result;
+						const std::shared_ptr<PluginSlot> processor =
+							shared->closing ? nullptr : instance->currentProcessor();
+						auto* gui = processor ? plugin::extension<plugin::Gui>(processor->plugin()) : nullptr;
+						if (!processor)
+						{
+							result.error = "the slot has no plugin";
+						}
+						else if (processor->failed())
+						{
+							result.error = "the plugin failed";
+						}
+						else if (gui == nullptr)
+						{
+							result.error = "the plugin has no editor";
+						}
+						else
+						{
+							bool open = false;
+							bool currentShown = false;
+							{
+								const std::scoped_lock lock(instance->mutex);
+								if (instance->editor && instance->guiOpen)
+								{
+									open = true;
+									currentShown = instance->editor->shown;
+								}
+							}
+							if (!open)
+							{
+								result.error = "the slot's editor isn't open";
+							}
+							else if (currentShown == shown)
+							{
+								const std::scoped_lock lock(instance->mutex);
+								if (!instance->editor)
+								{
+									result.error = "the slot's editor isn't open";
+								}
+								else
+								{
+									result.ok = true;
+									result.changed = false;
+									result.floating = instance->editor->floating;
+									result.width = instance->editor->width;
+									result.height = instance->editor->height;
+									result.canResize = instance->editor->canResize;
+									result.shown = instance->editor->shown;
+								}
+							}
+							else if (!(shown ? gui->guiShow() : gui->guiHide()))
+							{
+								result.error =
+									shown ? "the plugin cannot show its editor" : "the plugin cannot hide its editor";
+							}
+							else
+							{
+								const std::scoped_lock lock(instance->mutex);
+								if (!instance->editor)
+								{
+									result.error = "the slot's editor isn't open";
+								}
+								else
+								{
+									instance->editor->shown = shown;
+									result.ok = true;
+									result.changed = true;
+									result.floating = instance->editor->floating;
+									result.width = instance->editor->width;
+									result.height = instance->editor->height;
+									result.canResize = instance->editor->canResize;
+									result.shown = shown;
+								}
+							}
+						}
+						promise->set_value(std::move(result));
+					}
+					catch (...)
+					{
+						promise->set_exception(std::current_exception());
+					}
+				}));
+		}
+		catch (...)
+		{
+			promise->set_exception(std::current_exception());
+		}
+		return {generation, std::move(future)};
+	}
+
 	std::future<SlotInstances::EditorCapture> SlotInstances::captureEditor(uint64_t slot) const
 	{
 		const auto found = m_instances.find(slot);

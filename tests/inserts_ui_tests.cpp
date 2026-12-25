@@ -603,6 +603,8 @@ TEST_CASE("the insert effect selector offers scanned third-party effects from th
 	CHECK(!elements(app, window, "#mixer-effect-menu menuitem[effect=\"builtin:eq\"]").empty());
 
 	// The search matches the third-party effect's name.
+	engine::Client client(app.engine());
+	bool editorOpened = false;
 	click(app, window, "#mixer-effect-menu input.insert-search");
 	app.ui().text(window, "GNUbase");
 	app.shell().step(std::chrono::milliseconds(0));
@@ -637,13 +639,24 @@ TEST_CASE("the insert effect selector offers scanned third-party effects from th
 	REQUIRE(app.waitUntil([&] { return !elements(app, window, "#mixer-effect-menu .effect-header").empty(); }));
 	CHECK(has(element(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]"), "favorite"));
 
-	// Choosing it inserts the plugin into the slot and opens its control panel.
+	// Choosing it inserts the plugin into the slot and opens the plug-in's own editor.
 	click(app, window, "#mixer-effect-menu menuitem[effect=\"test:gain\"]");
 	REQUIRE(app.waitUntil([&] { return slotsOf(app, guitar.channel).size() == 1; }));
 	CHECK(slotsOf(app, guitar.channel)[0].at("plugin") == "test:gain");
 	REQUIRE(app.waitUntil([&] { return !has(element(app, window, first), "empty"); }));
 	CHECK(element(app, window, first + " .insert-name").at("text") == "GNUbase Test Gain");
-	REQUIRE(app.waitUntil([&] { return has(element(app, window, first), "open"); }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			while (const std::optional<engine::Message> message = client.wait(std::chrono::milliseconds(0)))
+				if (const auto* event = std::get_if<engine::Event>(&*message);
+					event != nullptr && event->name == "plugin.editorOpened")
+					editorOpened = true;
+			return editorOpened;
+		},
+		std::chrono::seconds(30)));
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK_FALSE(has(element(app, window, first), "open"));
 
 	// Hidden through the plugin manager, it leaves the open selector; the loaded slot keeps its name.
 	const std::string second = rack + " .insert[slot=1]";
@@ -677,15 +690,20 @@ TEST_CASE("the insert effect selector offers scanned third-party effects from th
 namespace
 {
 	// plugins.scan returns at once: the plugin is known only once its scan is done.
-	void waitForGainPlugin(test::UiApp& app)
+	void waitForTestPlugin(test::UiApp& app, const std::string& id)
 	{
 		REQUIRE(app.waitUntil(
 			[&]
 			{
 				const Json plugins = app.call("plugins.get").at("plugins");
 				return std::any_of(
-					plugins.begin(), plugins.end(), [](const Json& plugin) { return plugin.at("id") == "test:gain"; });
+					plugins.begin(), plugins.end(), [&id](const Json& plugin) { return plugin.at("id") == id; });
 			}));
+	}
+
+	void waitForGainPlugin(test::UiApp& app)
+	{
+		waitForTestPlugin(app, "test:gain");
 	}
 }
 #endif
@@ -768,6 +786,137 @@ TEST_CASE("the insert rack's edit button opens and closes a hosted effect's own 
 	app.shell().step(std::chrono::milliseconds(0));
 	click(app, window, edit);
 	CHECK(app.waitUntil([&] { return has(element(app, window, first), "open"); }, std::chrono::seconds(30)));
+}
+#endif
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("Window > Hide, Show and Close All Plug-in Windows covers hosted plugin editors", "[ui]")
+{
+	// Reference manual pp. 566, 983-984: Hide Plug-in Windows, Show Plug-in Windows and Close All Plug-in Windows.
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const std::filesystem::path pluginFile = dir.path() / "editor.test";
+	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
+	app.call("plugins.scan", {{"paths", Json::array({pluginFile.u8string()})}, {"timeout", 30000}});
+	waitForTestPlugin(app, "test:editor");
+
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const uint64_t slotId = app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "test:editor"}})
+								.at("slot")
+								.at("id")
+								.get<uint64_t>();
+	REQUIRE(
+		app.waitUntil([&] { return app.call("plugin.get", {{"slot", slotId}}).at("slot").at("status") == "active"; },
+			std::chrono::seconds(30)));
+	engine::Client client(app.engine());
+	const auto heard = [&](const std::string& name)
+	{
+		return app.waitUntil(
+			[&]
+			{
+				while (const std::optional<engine::Message> message = client.wait(std::chrono::milliseconds(0)))
+				{
+					const auto* event = std::get_if<engine::Event>(&*message);
+					if (event != nullptr && event->name == name && event->data.value("slot", uint64_t{0}) == slotId)
+						return true;
+				}
+				return false;
+			},
+			std::chrono::seconds(30));
+	};
+	app.call("plugin.openEditor", {{"slot", slotId}});
+	REQUIRE(heard("plugin.editorOpened"));
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// With only a plugin editor open, both commands are enabled.
+	const std::string hide = "#window-menu menuitem[command=window.hidePluginWindows]";
+	const std::string close = "#window-menu menuitem[command=window.closePluginWindows]";
+	const auto has = [&](const std::string& selector, const char* attribute)
+	{ return elements(app, std::nullopt, selector).at(0).at("attributes").contains(attribute); };
+	REQUIRE(app.waitUntil([&] { return !has(hide, "disabled") && !has(close, "disabled"); }));
+
+	app.keys().run("window.hidePluginWindows", Json::object(), app.main(), nullptr);
+	REQUIRE(heard("plugin.editorHidden"));
+	REQUIRE(app.waitUntil([&] { return has(hide, "checked"); }));
+	app.keys().run("window.hidePluginWindows", Json::object(), app.main(), nullptr);
+	REQUIRE(heard("plugin.editorShown"));
+	REQUIRE(app.waitUntil([&] { return !has(hide, "checked"); }));
+	app.keys().run("window.hidePluginWindows", Json::object(), app.main(), nullptr);
+	REQUIRE(heard("plugin.editorHidden"));
+	REQUIRE(app.waitUntil([&] { return has(hide, "checked"); }));
+
+	app.keys().run("window.closePluginWindows", Json::object(), app.main(), nullptr);
+	REQUIRE(heard("plugin.editorClosed"));
+	REQUIRE(app.waitUntil([&] { return has(hide, "disabled") && has(close, "disabled") && !has(hide, "checked"); }));
+}
+
+TEST_CASE("key commands run for the keys a plugin editor didn't handle", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const test::TempDir dir;
+	const std::filesystem::path pluginFile = dir.path() / "editor.test";
+	std::ofstream(pluginFile, std::ios::binary | std::ios::trunc) << "plugin";
+	app.call("plugins.scan", {{"paths", Json::array({pluginFile.u8string()})}, {"timeout", 30000}});
+	waitForTestPlugin(app, "test:editor");
+
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const uint64_t slotId = app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "test:editor"}})
+								.at("slot")
+								.at("id")
+								.get<uint64_t>();
+	REQUIRE(
+		app.waitUntil([&] { return app.call("plugin.get", {{"slot", slotId}}).at("slot").at("status") == "active"; },
+			std::chrono::seconds(30)));
+	engine::Client client(app.engine());
+	app.call("plugin.openEditor", {{"slot", slotId}});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			while (const std::optional<engine::Message> message = client.wait(std::chrono::milliseconds(0)))
+				if (const auto* event = std::get_if<engine::Event>(&*message); event != nullptr &&
+					event->name == "plugin.editorOpened" && event->data.value("slot", uint64_t{0}) == slotId)
+					return true;
+			return false;
+		},
+		std::chrono::seconds(30)));
+
+	// test:editor's parameters (pluginhost/testformat.cpp): Request 5 sends a key through HostGui; Scancode is the USB
+	// HID usage, Character its Unicode value, Modifiers Shift 1, Control 2, Alt 4, Command 8, and Key flags 1 a
+	// release and 2 a repeat.
+	const auto set = [&](uint32_t parameter, double value)
+	{
+		app.call("parameter.set",
+			{{"channel", guitar.channel}, {"target", {{"type", "plugin"}, {"slot", slotId}, {"parameter", parameter}}},
+				{"value", value}});
+	};
+	const auto render = [&] { app.call("audio.render", {{"frames", 64}}); };
+	const auto sendKey = [&](double scancode, double character, double modifiers, double flags)
+	{
+		set(1, 0.0);
+		render();
+		set(5, scancode);
+		set(6, character);
+		set(7, modifiers);
+		set(8, flags);
+		render();
+		set(1, 5.0);
+		render();
+		set(1, 0.0);
+		render();
+	};
+	// Scancode 44 is Space (character 32): Start/Stop.
+	sendKey(44.0, 32.0, 0.0, 0.0);
+	REQUIRE(
+		app.waitUntil([&] { return app.call("transport.get").at("playing").get<bool>(); }, std::chrono::seconds(30)));
+	sendKey(44.0, 32.0, 0.0, 0.0);
+	REQUIRE(
+		app.waitUntil([&] { return !app.call("transport.get").at("playing").get<bool>(); }, std::chrono::seconds(30)));
 }
 #endif
 

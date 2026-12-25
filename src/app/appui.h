@@ -342,6 +342,13 @@ namespace gnubase::app
 		void addMixers();
 		void addInstruments(); // the instrument rack, its window and track creation commands (#118)
 		void openInstrumentPanel(uint64_t channel);
+		// Edit Instrument on a channel: opens the instrument's own editor for a hosted plug-in, falling back to the
+		// generic control panel when it has none, and the generic panel for a built-in instrument.
+		void editInstrument(uint64_t channel);
+		bool isHostedInstrument(uint64_t channel) const;
+		void editInstrumentJobEnded(const engine::Json& job);
+		// A key of a plugin's editor that the editor didn't handle: runs the key command bound to it or ends it.
+		void editorKey(const engine::Json& data);
 		// The open instrument panels, the plug-in windows of Window > Hide Plug-in Windows and Close All Plug-in
 		// Windows (reference manual pp. 983-984), with their windows.
 		std::vector<std::pair<ui::WindowId, Rml::ElementDocument*>> instrumentPanels();
@@ -693,11 +700,15 @@ namespace gnubase::app
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_projectDialogs;
 		uint64_t m_resets = 0;
 		ui::Subscription m_projectReset;
-		ui::Subscription m_pluginFailedEvent;       // plugin.failed
-		ui::Subscription m_pluginRecoveredEvent;    // plugin.recovered
-		ui::Subscription m_pluginReloadFailedEvent; // plugin.reloadFailed
-		ui::Subscription m_audioFallbackEvent;      // audio.fallback
-		ui::ProjectFiles m_files;                   // the File menu's project commands
+		ui::Subscription m_pluginFailedEvent;         // plugin.failed
+		ui::Subscription m_pluginRecoveredEvent;      // plugin.recovered
+		ui::Subscription m_pluginReloadFailedEvent;   // plugin.reloadFailed
+		ui::Subscription m_audioFallbackEvent;        // audio.fallback
+		ui::Subscription m_pluginEditorOpened;        // plugin.editorOpened
+		ui::Subscription m_pluginEditorClosed;        // plugin.editorClosed
+		ui::Subscription m_pluginEditorKey;           // plugin.editorKey
+		ui::Subscription m_editInstrumentJobFinished; // job.finished of the edits editInstrument started
+		ui::ProjectFiles m_files;                     // the File menu's project commands
 		ui::PluginProblems m_pluginProblems;
 		bool m_pluginsTried = false;          // the engine has tried to load all plugins of the project since it opened
 		std::unique_ptr<ui::MainMenu> m_menu; // the project window's
@@ -884,9 +895,11 @@ namespace gnubase::app
 		std::set<uint64_t> m_quickExports;                // the running quick exports it started, by job
 		std::vector<ui::Subscription> m_quickExportEnded; // job.finished, for them
 		// The instrument panels' Event Received Indicators (#118), while any panel is open, and whether Window > Hide
-		// Plug-in Windows hid the panels.
+		// Plug-in Windows hid the panels and plugin editors.
 		std::optional<ui::MidiActivityLights> m_panelLights;
 		bool m_pluginWindowsHidden = false;
+		std::set<uint64_t> m_openPluginEditors;            // slots whose plugin's own editor is open
+		std::map<uint64_t, uint64_t> m_editInstrumentJobs; // plugin.openEditor jobs editInstrument started, by job
 		// What fills the project window again when live reload loads its document again: the app lets go of what
 		// filled the old document and makes the transport bar's sections and the track visibility in the new one
 		// before the docking system attaches it, and the rest after.

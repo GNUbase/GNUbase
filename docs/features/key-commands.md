@@ -65,6 +65,9 @@ it up in `app::AppUi`.
   in the zones around it, then among the bindings for everywhere: the arrow keys can select events in the project
   window and move notes in an editor (the reference's Navigate commands). A UI command gets the zone element its
   binding was found in, or for a binding for everywhere the innermost zone, so it knows which editor to zoom.
+- **Plugin editors.** A plug-in editor's keys go to the plug-in host process while its window has the focus. Keys the
+  editor didn't handle reach the app as `plugin.editorKey` events and run the key commands they are bound to as if the
+  project window had the focus ([plugin-editor-keys.md](plugin-editor-keys.md)).
 - **What doesn't run.** Nothing runs while a modal document has the focus, so typing into a dialog never edits the
   project. Lock keys (Caps Lock, Num Lock, Scroll Lock) don't change what a key does. A key held down runs its command
   once; the OS's key repeats (`KeyPress::repeat`) don't run it again, so holding Space doesn't start and stop playback

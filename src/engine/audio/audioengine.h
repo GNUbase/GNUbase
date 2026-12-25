@@ -269,9 +269,11 @@ namespace gnubase::engine
 		plugins::SlotInstances::PendingStates saveSlotStates(const std::optional<std::vector<ObjectId>>& slots) const;
 		// Called on the command thread when a slot's plugin marked its state as changed.
 		void setPluginStateChanged(std::function<void()> changed) { m_pluginStateChanged = std::move(changed); }
-		// Command thread: starts opening, closing or resizing the slot's plugin editor on the plugin job thread.
+		// Command thread: starts opening, closing, showing, hiding or resizing the slot's plugin editor on the plugin
+		// job thread.
 		plugins::SlotInstances::PendingEditor openSlotEditor(ObjectId slot, bool floating, double scale);
 		plugins::SlotInstances::PendingEditor closeSlotEditor(ObjectId slot);
+		plugins::SlotInstances::PendingEditor setSlotEditorShown(ObjectId slot, bool shown);
 		plugins::SlotInstances::PendingEditor resizeSlotEditor(ObjectId slot, uint32_t width, uint32_t height);
 		// Command thread: starts taking a picture of the slot's plugin editor on the plugin job thread.
 		std::future<plugins::SlotInstances::EditorCapture> captureSlotEditor(ObjectId slot) const;

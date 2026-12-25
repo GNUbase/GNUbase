@@ -117,6 +117,35 @@ TEST_CASE("keys are written the same way on every platform, Mod being Cmd on mac
 	}
 }
 
+TEST_CASE("a plugin editor's key event maps to a key press for the key commands", "[unit]")
+{
+	using namespace Rml::Input;
+	// Space: scancode 44, character ' '.
+	ui::KeyPress keys = ui::editorKeyPress(44, 32, 0, false);
+	CHECK(keys.key == KI_SPACE);
+	CHECK(keys.position == KI_SPACE);
+	CHECK(keys.modifiers == 0);
+	CHECK(!keys.repeat);
+	// A letter follows the character, with the modifiers and a repeat.
+	keys = ui::editorKeyPress(16, 'm', KM_CTRL, true);
+	CHECK(keys.key == KI_M);
+	CHECK(keys.position == KI_M);
+	CHECK(keys.modifiers == KM_CTRL);
+	CHECK(keys.repeat);
+	// A key that types no character follows the physical key.
+	keys = ui::editorKeyPress(41, 0, KM_SHIFT, false);
+	CHECK(keys.key == KI_ESCAPE);
+	CHECK(keys.position == KI_ESCAPE);
+	CHECK(keys.modifiers == KM_SHIFT);
+	// A character that has no key identifier of its own uses the physical key too, and an unknown scancode stays
+	// unknown.
+	keys = ui::editorKeyPress(30, '!', 0, false);
+	CHECK(keys.key == KI_1);
+	CHECK(keys.position == KI_1);
+	keys = ui::editorKeyPress(0, 0, 0, false);
+	CHECK(keys.key == KI_UNKNOWN);
+}
+
 TEST_CASE("the default key map binds the engine's commands as the reference does, per platform", "[unit]")
 {
 	engine::Engine engine;
