@@ -716,6 +716,7 @@ namespace gnubase::engine
 			copyLayered(from, to, copyIn(copier.copies()));
 			if (options.settings)
 				copyModulators(from, to, copyIn(copier.copies()), copyIn(copier.slots()));
+			to.instrumentNames.insert(from.instrumentNames.begin(), from.instrumentNames.end());
 			if (to.activeMarkerTrack == 0) // as a new marker track is
 				for (const ObjectId copy : copies)
 					if (to.trackById.at(copy).type == TrackType::Marker)

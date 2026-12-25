@@ -268,6 +268,8 @@ add_library(gnubase-engine STATIC
 	audio/miditap.cpp audio/miditap.h
 	audio/mixdown.cpp
 	audio/mixdown.h
+	audio/mixdownchunks.cpp
+	audio/mixdownchunks.h
 	audio/mixdownfiles.h
 	audio/modulation.cpp audio/modulation.h
 	audio/performance.cpp audio/performance.h
@@ -322,6 +324,7 @@ add_library(gnubase-engine STATIC
 	document/markers.cpp
 	document/midiedits.cpp
 	document/midifilecommands.cpp
+	document/mixdownresult.cpp document/mixdownresult.h
 	document/mixerfunctions.cpp document/mixerfunctions.h
 	document/mixersnapshots.cpp document/mixersnapshots.h
 	document/modulators.cpp document/modulators.h

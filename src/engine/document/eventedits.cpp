@@ -68,7 +68,8 @@ namespace gnubase::engine
 			std::string& name() const { return pick(&AudioEvent::name, &AudioPart::name, &MidiPart::name); }
 			int& lane() const { return pick(&AudioEvent::lane, &AudioPart::lane, &MidiPart::lane); }
 			ObjectId& group() const { return pick(&AudioEvent::group, &AudioPart::group, &MidiPart::group); }
-			bool locked() const { return lock(); }
+			// By its own Lock or its track's.
+			bool locked(const Project& project) const { return lock() || trackLocked(project, track()); }
 			time::Position& position() const
 			{
 				return pick(&AudioEvent::position, &AudioPart::position, &MidiPart::position);
@@ -216,7 +217,7 @@ namespace gnubase::engine
 				items.insert(items.end(), mates.begin(), mates.end());
 			}
 			for (const Item& item : items)
-				require(!editing || !item.locked(), "event " + std::to_string(item.id()) + " is locked");
+				require(!editing || !item.locked(project), "event " + std::to_string(item.id()) + " is locked");
 			return items;
 		}
 
@@ -1602,13 +1603,13 @@ namespace gnubase::engine
 			{
 				// An audio part's events split with it.
 				for (auto& [id, event] : project.audioEvents)
-					if (!event.lock && event.part == 0)
+					if (!isLocked(project, event) && event.part == 0)
 						items.push_back(audioItem(event));
 				for (auto& [id, part] : project.audioParts)
-					if (!part.lock)
+					if (!isLocked(project, part))
 						items.push_back(audioPartItem(part));
 				for (auto& [id, part] : project.midiParts)
-					if (!part.lock)
+					if (!isLocked(project, part))
 						items.push_back({nullptr, &part});
 			}
 			std::vector<Item> added;
@@ -1942,7 +1943,7 @@ namespace gnubase::engine
 			// the same call locks aren't locked yet.
 			if (const auto lane = parameters.find("lane"); lane != parameters.end())
 				for (const Item& item : items)
-					require(item.lane() == lane->get<int>() || !item.locked() || !parameters.value("lock", true),
+					require(item.lane() == lane->get<int>() || !item.locked(project) || !parameters.value("lock", true),
 						"event " + std::to_string(item.id()) + " is locked");
 			for (const Item& item : items)
 			{
@@ -2134,7 +2135,7 @@ namespace gnubase::engine
 				Json info = {{"id", item.id()}, {"kind", kind}, {"track", item.track()}, {"name", name},
 					{"start", start}, {"end", samples(project, end)}, {"length", samples(project, end) - start},
 					{"startTicks", ticks(project, item.position())}, {"endTicks", ticks(project, end)},
-					{"mute", item.mute()}, {"lock", item.locked()}, {"lane", item.lane()}, {"shared", shared},
+					{"mute", item.mute()}, {"lock", item.lock()}, {"lane", item.lane()}, {"shared", shared},
 					{"group", item.group()}, {"invertPhase", item.audio != nullptr && item.audio->invertPhase},
 					{"color", item.color().empty() ? Json() : Json(item.color())}};
 				result.push_back(std::move(info));
@@ -2200,7 +2201,7 @@ namespace gnubase::engine
 				}
 			const auto adjoin = [&project](const Item& before, const Item& after)
 			{
-				return !before.locked() && !after.locked() &&
+				return !before.locked(project) && !after.locked(project) &&
 					std::abs(samples(project, endOf(project, before)) - samples(project, after.position())) <= 1;
 			};
 			for (size_t i = first; i < last; ++i)
@@ -2341,15 +2342,38 @@ namespace gnubase::engine
 		{
 			std::vector<Item> items;
 			for (auto& [id, event] : project.audioEvents)
-				if (contains(tracks, event.track) && (locked || !event.lock) && event.part == 0)
+				if (contains(tracks, event.track) && (locked || !isLocked(project, event)) && event.part == 0)
 					items.push_back(audioItem(event));
 			for (auto& [id, part] : project.audioParts)
-				if (contains(tracks, part.track) && (locked || !part.lock))
+				if (contains(tracks, part.track) && (locked || !isLocked(project, part)))
 					items.push_back(audioPartItem(part));
 			for (auto& [id, part] : project.midiParts)
-				if (contains(tracks, part.track) && (locked || !part.lock))
+				if (contains(tracks, part.track) && (locked || !isLocked(project, part)))
 					items.push_back({nullptr, &part});
 			return items;
+		}
+
+		// event.locateNext and event.locatePrevious.
+		Json locateEvent(Project& project, CommandContext& context, bool next)
+		{
+			const auto tracks = context.parameters().at("tracks").get<std::vector<ObjectId>>();
+			for (const ObjectId track : tracks)
+				require(project.trackById.count(track) != 0, "no track " + std::to_string(track));
+			const auto cursor = context.call("transport.get").at("position").get<time::Samples>();
+			std::optional<std::pair<time::Samples, ObjectId>> target;
+			for (const Item& item : itemsOn(project, tracks, true))
+				for (const time::Position& edge : {item.position(), endOf(project, item)})
+				{
+					// An event may end past the largest position, where the cursor can't go.
+					const time::Samples at = std::min(samples(project, edge), time::g_maxPosition);
+					if (next ? at > cursor && (!target || at < target->first)
+							 : at < cursor && (!target || at > target->first))
+						target = std::make_pair(at, item.id());
+				}
+			if (!target)
+				return {{"event", nullptr}, {"position", cursor}};
+			context.call("transport.locate", {{"position", target->first}});
+			return {{"event", target->second}, {"position", target->first}};
 		}
 
 		// A position in project samples in a time base, to compare with positions there.
@@ -2883,13 +2907,13 @@ namespace gnubase::engine
 			return lanes;
 		}
 
-		// Cuts the automation on a range's tracks out of it; with close (Delete Time) it closes the gap by that, as the
-		// events after the range move back.
-		void cutAutomationIn(
-			Project& project, const Range& range, const std::optional<Gap>& close, CommandContext& context)
+		// Cuts the automation on a range's tracks out of it, with lanes only of those; with close (Delete Time) it
+		// closes the gap by that, as the events after the range move back.
+		void cutAutomationIn(Project& project, const Range& range, const std::optional<Gap>& close,
+			CommandContext& context, const std::optional<std::set<ObjectId>>& lanes = std::nullopt)
 		{
 			for (auto& [id, lane] : project.automation)
-				if (inRange(range, lane))
+				if (inRange(range, lane) && (!lanes || lanes->count(id) != 0))
 				{
 					const time::TimeBase base = automationTimeBase(project, lane);
 					freezeTrimBeforeEdit(project, lane, context); // the trim curve is automation of the range too
@@ -2902,18 +2926,26 @@ namespace gnubase::engine
 		// automation.delete (the automation panel's Automation Functions menu, reference manual p. 889): with a
 		// range, the automation in it is cut out as range.delete cuts it, the curve outside keeping its values at
 		// the range's edges, and with virgin territory the range becoming a gap; without a range, the lanes of the
-		// tracks go whole.
+		// tracks go whole. With lanes, of those lanes only, as a range selected on an automation track (p. 881).
 		Json deleteAutomation(Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
+			std::optional<std::set<ObjectId>> lanes;
+			if (parameters.contains("lanes"))
+			{
+				require(!parameters.contains("tracks"), "give tracks or lanes, not both");
+				lanes = parameters.at("lanes").get<std::set<ObjectId>>();
+				for (const ObjectId id : *lanes)
+					require(project.automation.count(id) != 0, "no automation lane " + std::to_string(id));
+			}
 			if (parameters.contains("start") || parameters.contains("end"))
 			{
-				cutAutomationIn(project, rangeFrom(project, context, false), std::nullopt, context);
+				cutAutomationIn(project, rangeFrom(project, context, false), std::nullopt, context, lanes);
 				return Json::object();
 			}
 			for (const ObjectId owner : automationOwners(project, parameters))
 				for (auto lane = project.automation.begin(); lane != project.automation.end();)
-					if (automationOwner(lane->second) == owner)
+					if (automationOwner(lane->second) == owner && (!lanes || lanes->count(lane->first) != 0))
 					{
 						context.emit("automationLane.removed", {{"lane", lane->first}});
 						lane = project.automation.erase(lane);
@@ -3517,7 +3549,7 @@ namespace gnubase::engine
 			std::vector<Item> taken;
 			for (const Item& item : within(project, {track}, start, end, true))
 				if (item.lane() == lane &&
-					(!item.locked() ||
+					(!item.locked(project) ||
 						(samples(project, item.position()) >= start && samples(project, endOf(project, item)) <= end)))
 					taken.push_back(item);
 			require(!taken.empty(), "lane " + std::to_string(lane) + " has nothing from start to end");
@@ -3633,7 +3665,7 @@ namespace gnubase::engine
 			for (const Item& item : items)
 			{
 				const ObjectId id = item.id();
-				if (item.locked())
+				if (item.locked(project))
 				{
 					left.push_back(item);
 					continue;
@@ -5159,6 +5191,22 @@ namespace gnubase::engine
 				schema({{"events", events()}}, {"events"}), eventsResult(), false},
 			"Convert to Real Copy", toRealCopy);
 
+		// Locate Next and Previous Event (reference manual p. 302).
+		for (const bool next : {true, false})
+			addControl(engine,
+				{next ? "event.locateNext" : "event.locatePrevious", 1,
+					next ? "Moves the project cursor to the next start or end after it of an audio event or part or a "
+						   "MIDI part on tracks (ids, at least one), such as the selected ones (N, reference manual "
+						   "p. 302). Without one the cursor stays and event is null. Returns the event and the cursor "
+						   "in samples."
+						 : "Moves the project cursor to the previous start or end before it of an audio event or part "
+						   "or a MIDI part on tracks (B, reference manual p. 302), like event.locateNext.",
+					schema({{"tracks", {{"type", "array"}, {"items", integer()}, {"minItems", 1}}}}, {"tracks"}),
+					schema(
+						{{"event", {{"type", {"integer", "null"}}}}, {"position", integer()}}, {"event", "position"}),
+					false},
+				[this, next](CommandContext& context) { return locateEvent(m_project, context, next); });
+
 		registerRangeEditCommands(engine);
 	}
 
@@ -5228,7 +5276,8 @@ namespace gnubase::engine
 					"Selected Events do (reference manual pp. 276-277, 293, 1595). Locked events stay whole and are "
 					"set only when they lie wholly in the range. whole true splits nothing and sets every event and "
 					"part the range reaches into, whole, as Mute Source Events of a range does with that preference "
-					"off (p. 1476). Returns the events it set.",
+					"off (p. 1476). Those on locked tracks (track.set lock) stay as they are; a range that reaches "
+					"only such ones is refused. Returns the events it set.",
 				schema(withSet, {}), eventsResult(), false},
 			"Change events",
 			[this](Project& project, CommandContext& context)
@@ -5241,15 +5290,24 @@ namespace gnubase::engine
 				if (!whole)
 					splitRange(project, context);
 				Json set = Json::array();
+				std::string locked; // the name of a locked track the range reaches
 				for (const Item& item : itemsOn(project, range.tracks, true))
 				{
 					const time::Samples start = samples(project, item.position());
 					const time::Samples end = samples(project, endOf(project, item));
-					if (whole ? start < range.end && end > range.start
+					const bool reached = start < range.end && end > range.start;
+					if (trackLocked(project, item.track()))
+					{
+						if (reached)
+							locked = project.trackById.at(item.track()).name;
+						continue;
+					}
+					if (whole ? reached
 							  : after(project, item, range.start) && !after(project, item, range.end) &&
-								(!item.locked() || (start >= range.start && end <= range.end)))
+								(!item.lock() || (start >= range.start && end <= range.end)))
 						set.push_back(item.id());
 				}
+				require(!set.empty() || locked.empty(), locked + " is locked");
 				if (set.empty())
 					return Json{{"events", set}};
 				Json changes = {{"events", set}};
@@ -5291,16 +5349,17 @@ namespace gnubase::engine
 			{"automation.delete", 1,
 				"Deletes automation (the automation panel's Automation Functions menu, reference manual p. 889), one "
 				"undo step. With start and end (project samples, default the locators), the automation in the range "
-				"of the lanes of tracks (ids of tracks and of input and output busses, default every one) is cut out "
-				"as range.delete cuts it: its points, "
+				"of the lanes of tracks (ids of tracks and of input and output busses, default every one) or of lanes "
+				"(ids of automation lanes, instead of tracks) is cut out as range.delete cuts it: its points, "
 				"and the curve between two points that goes across it, the automation outside keeping its curve, "
 				"the value it arrives at the start with holding up to the end; with virgin territory (automation.set) "
 				"the range becomes a gap instead, the point at its start a terminator. Without start and end, the "
-				"lanes themselves of those tracks go with their points (Delete All Automation in Project, Delete "
+				"lanes themselves go with their points (Delete All Automation in Project, Delete "
 				"Automation of Selected Tracks, Delete Automation in Range). A range that deletes nothing changes "
 				"nothing and leaves no undo step.",
 				schema(
-					{{"tracks", {{"type", "array"}, {"items", integer()}}}, {"start", integer()}, {"end", integer()}},
+					{{"tracks", {{"type", "array"}, {"items", integer()}}},
+						{"lanes", {{"type", "array"}, {"items", integer()}}}, {"start", integer()}, {"end", integer()}},
 					{}),
 				Json::object(), false},
 			deleteAutomation);
