@@ -1013,7 +1013,9 @@ namespace gnubase::engine
 						device.append_attribute("id") = xmlId("di", channel.id).c_str();
 						device.append_attribute("name") = channel.instrument.c_str();
 						device.append_attribute("deviceID") = deviceId.c_str();
-						device.append_attribute("deviceName") = channel.instrument.c_str();
+						const auto name = m_project.instrumentNames.find(channel.instrument);
+						device.append_attribute("deviceName") =
+							(name != m_project.instrumentNames.end() ? name->second : channel.instrument).c_str();
 						device.append_attribute("deviceRole") = "instrument";
 						device.append_attribute("loaded") = channel.instrumentActive;
 						pugi::xml_node enabled = device.append_child("Enabled");
@@ -1824,6 +1826,8 @@ namespace gnubase::engine
 					if (prefix == nullptr)
 						continue;
 					channel.instrument = std::string(prefix) + deviceId;
+					if (const std::string name = device.attribute("deviceName").as_string(""); !name.empty())
+						m_project.instrumentNames[channel.instrument] = name;
 					if (const std::shared_ptr<const std::vector<uint8_t>> state = readState(device))
 						channel.instrumentState = state;
 				}
@@ -2683,6 +2687,8 @@ namespace gnubase::engine
 		document["nextId"] = project.nextId;
 		document["snap"] = toJson(project.snap, true); // with a newer build's grid types
 		document["nudge"] = toJson(project.nudge);
+		if (!project.instrumentNames.empty())
+			document["instrumentNames"] = project.instrumentNames;
 		Json media = Json::object();
 		for (const auto& [id, mediaPath] : exporter.mediaPaths())
 			media[std::to_string(id)] = mediaPath;

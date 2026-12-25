@@ -1551,6 +1551,60 @@ namespace gnubase::engine
 			});
 		m_slotStatuses = std::move(statuses);
 		m_slotsHadDevice = m_device != nullptr;
+		announceProblems(context);
+	}
+
+	Json AudioEngine::pluginProblems()
+	{
+		bool settled = true;
+		Json plugins = Json::array();
+		if (m_slots && m_engine != nullptr)
+		{
+			const bool safeMode = m_engine->pluginHosts().deactivated();
+			const auto check = [&](const RenderSlot& slot)
+			{
+				const std::string status = slotStatus(slot.id);
+				settled = settled && status != "loading" && status != "noDevice";
+				if (status != "failed" && status != "unavailable")
+					return;
+				const plugins::SlotInstances::Problem problem = m_slots->problem(slot.id);
+				std::string reason = "failed";
+				if (externalEffectName(slot.plugin))
+					reason = "externalEffect";
+				else if (safeMode && slot.plugin.rfind("builtin:", 0) != 0)
+					reason = "safeMode";
+				else if (problem.unknown || status == "unavailable")
+					reason = "missing";
+				plugins.push_back({{"slot", slot.id}, {"plugin", slot.plugin}, {"status", status}, {"reason", reason},
+					{"error", reason == "failed" ? problem.error : std::string()}});
+			};
+			for (const RenderChannel& channel : m_snapshots.latest().channels)
+			{
+				if (channel.instrumentSlot)
+					check(*channel.instrumentSlot);
+				for (const RenderSlot& slot : channel.slots)
+					check(slot);
+			}
+			for (const RenderBus& bus : m_snapshots.latest().busses)
+				for (const RenderSlot& slot : bus.slots)
+					check(slot);
+		}
+		m_problemsSettled = m_problemsSettled && settled;
+		return {{"settled", settled}, {"plugins", std::move(plugins)}};
+	}
+
+	void AudioEngine::announceProblems(CommandContext* context)
+	{
+		Json problems = pluginProblems();
+		const bool settled = problems.at("settled").get<bool>();
+		if (settled == m_problemsSettled && problems.at("plugins") == m_problems)
+			return;
+		m_problemsSettled = settled;
+		m_problems = std::move(problems.at("plugins"));
+		if (context != nullptr)
+			context->emit("plugin.problemsChanged", {{"settled", settled}});
+		else if (m_engine != nullptr)
+			m_engine->broadcast("plugin.problemsChanged", {{"settled", settled}});
 	}
 
 	AudioEngine::PluginPresetList AudioEngine::pluginPresets(const std::string& plugin)
@@ -1690,6 +1744,13 @@ namespace gnubase::engine
 		if (!m_device || !m_slots)
 			return "noDevice";
 		const std::string status = m_slots->status(slot);
+		if (status == "failed" && m_engine != nullptr)
+		{
+			// A scan found the plugin, and audio.updatePlugins makes it, or a scan that runs may still find it.
+			const plugins::SlotInstances::Problem problem = m_slots->problem(slot);
+			if (problem.found || (problem.unknown && m_engine->pluginManager().scanning()))
+				return "loading";
+		}
 		return status.empty() ? "loading" : status; // the graph is built again after the command
 	}
 
@@ -1749,7 +1810,11 @@ namespace gnubase::engine
 
 	void AudioEngine::pluginsFound()
 	{
-		if (m_slots && m_slots->anyFound())
+		if (!m_slots)
+			return;
+		const bool scanning = m_engine->pluginManager().scanning();
+		const bool turned = std::exchange(m_scanningPlugins, scanning) != scanning; // slotStatus has another answer
+		if (m_slots->anyFound() || (turned && m_slots->anyUnknown()))
 			m_engine->post("audio.updatePlugins");
 	}
 
@@ -1778,6 +1843,7 @@ namespace gnubase::engine
 					{&slot, static_cast<uint32_t>(channelCount(bus.format)), false, externalSetup(slot.plugin)});
 		const audio::DeviceFormat& format = m_device->format();
 		m_slots->update(wanted, format.sampleRate, format.blockSize);
+		static_cast<void>(pluginProblems()); // not settled any more if it made new ones
 		// Latency constraining (the user settings audio.constrainLatency and audio.constrainLatencyThreshold,
 		// reference manual p. 994, #119) applies to the slots of channels on a live path: instrument channels,
 		// record-enabled audio tracks, group and output channels. Plugins on effect channels are disregarded.
@@ -4915,11 +4981,14 @@ namespace gnubase::engine
 				"Builds the processing graph again with the plugins of the slots as they are now. The engine runs it "
 				"on "
 				"its own when a plugin is ready after it was loaded or activated, failed, asked to be restarted or "
-				"asked for a parameter rescan, when a scan found a plugin that a slot couldn't get before, or when a "
-				"preset or state load changed the keys an instrument names; a "
+				"asked for a parameter rescan, when a scan found a plugin that a slot couldn't get before, when a "
+				"scan starts or ends while a slot waits for a plugin the engine doesn't know, or when "
+				"the keys an instrument names changed; a "
 				"slot's audio passes its plugin unchanged until then. Also when a plugin marked its state as changed, "
 				"which counts as a change of the project (project.revision's modified). Emits "
-				"plugin.changed for the slots whose plugin's status changed. Each list plugin.parameters then "
+				"plugin.changed for the slots whose plugin's status changed, and plugin.problemsChanged when other "
+				"plugins couldn't be loaded than before or all plugins have been tried. Each list plugin.parameters "
+				"then "
 				"gets carries the generation of the slot's plugin instance it came from. Left out of "
 				"engine.commandLog.",
 				noParameters(), {{"type", "object"}}, false},
@@ -4964,7 +5033,9 @@ namespace gnubase::engine
 					Json noteNames = Json::array();
 					for (const plugin::NoteName& each : m_slots->noteNames(slot))
 						noteNames.push_back({{"key", each.key}, {"name", each.name}});
-					if (parameters.empty() && !rescanned && noteNames.empty())
+					// A plugin that runs may have neither, also as it took its names back.
+					const std::string made = m_slots->status(slot);
+					if (parameters.empty() && !rescanned && noteNames.empty() && made != "active" && made != "inactive")
 						continue;
 					Json entry = {{"slot", slot}, {"generation", m_slots->slotGeneration(slot)},
 						{"parameters", reportedParametersJson(parameters)}, {"noteNames", std::move(noteNames)}};

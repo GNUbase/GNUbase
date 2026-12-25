@@ -1377,20 +1377,16 @@ TEST_CASE("the project window's menu bar, toolbar and layout menus have no untra
 	audited("#track-list .track-list-footer");
 	audited("#status-line");
 	audited("#transport-bar");
-	// The toolbar's Quantize section is filled by ui::QuantizePanel, which still uses English.
 	const Json sections = app.ui().dom(std::nullopt, "#toolbar .toolbar-section", 32).at("elements");
 	REQUIRE(sections.size() >= 8);
 	size_t checked = 0;
 	for (const Json& section : sections)
 	{
-		const std::string id = section.at("attributes").value("section", std::string());
-		if (id == "quantize")
-			continue;
 		INFO(section.dump());
 		CHECK(test::translatedTree(section));
 		++checked;
 	}
-	CHECK(checked >= 9);
+	CHECK(checked >= 10);
 
 	// A zone's tab menu: the item that docking.cpp adds. The panels' titles under it are still English.
 	app.appUi().docking().setVisible("project", "lower", true);
