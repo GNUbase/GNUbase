@@ -533,12 +533,12 @@ namespace gnubase::engine::plugins
 		// Scans every file and hands each to done. It touches neither the settings, the known plugins nor a command
 		// context: the command thread applies what it finds. It leaves out the files that failed before (failures)
 		// and did not change since. With stop, it ends early while *stop is true.
-		static void scan(const std::string& executable, const std::vector<std::string>& paths,
+		static void scan(const std::filesystem::path& executable, const std::vector<std::string>& paths,
 			const std::vector<std::filesystem::path>& folders, std::chrono::milliseconds timeout, bool useCache,
 			const Json& cache, const Json& failures, const std::atomic<bool>* stop,
 			const std::function<void(File)>& done)
 		{
-			const PluginScanner scanner(std::filesystem::u8path(executable));
+			const PluginScanner scanner(executable);
 			const std::vector<std::string> files = paths.empty() ? collectPluginFiles(folders) : paths;
 			for (const std::string& path : files)
 			{
@@ -953,7 +953,7 @@ namespace gnubase::engine::plugins
 	void PluginManager::startScan(std::vector<std::string> paths, std::vector<std::filesystem::path> folders,
 		std::chrono::milliseconds timeout, bool useCache, bool startup)
 	{
-		const std::string executable = m_hosts.executable().string();
+		const std::filesystem::path executable = m_hosts.executable();
 		const Json cache = m_store.value(g_scanCacheKey);
 		// Only a file that is still on the blocklist is left out: without its entry nothing would say why.
 		Json failures = Json::array();

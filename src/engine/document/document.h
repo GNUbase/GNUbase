@@ -204,6 +204,12 @@ namespace gnubase::engine
 		bool writeAutomation = false;
 	};
 
+	// Whether the bus has direct routing slots to hardware ports (changeHardwareRouting): a top-level output bus.
+	inline bool hasHardwareRouting(const Bus& bus)
+	{
+		return bus.parent == 0 && bus.direction == BusDirection::Output;
+	}
+
 	inline bool operator==(const CutFilter& a, const CutFilter& b)
 	{
 		return std::tie(a.on, a.frequency, a.slope) == std::tie(b.on, b.frequency, b.slope);
@@ -1863,8 +1869,8 @@ namespace gnubase::engine
 	{
 		ObjectId id = 0;
 		ObjectId track = 0;
-		// Input and output busses have no track: their lanes (the strip's sections only) are on the bus, with track
-		// 0 (#2339). Exactly one of them is not 0.
+		// Input and output busses have no track: their lanes (the strip's sections and an output bus's direct
+		// routing switches) are on the bus, with track 0 (#2339, #108). Exactly one of them is not 0.
 		ObjectId bus = 0;
 		AutomationTarget target;
 		bool read = true;
@@ -2450,6 +2456,25 @@ namespace gnubase::engine
 		}
 	};
 
+	// What a project file keeps of the transport (#2881, reference manual pp. 313-319): the project cursor, the
+	// locators and the punch points as musical positions, which a tempo change doesn't move.
+	struct TransportState
+	{
+		time::Ticks cursor = 0;
+		time::Ticks left = 0;
+		time::Ticks right = 0;
+		bool cycle = false;
+		bool lockPunchToLocators = true;
+		time::Ticks punchInPosition = 0;
+		time::Ticks punchOutPosition = 0;
+		bool punchIn = false;
+		bool punchOut = false;
+		bool preRoll = false;
+		double preRollSeconds = 0.0;
+		bool postRoll = false;
+		double postRollSeconds = 0.0;
+	};
+
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
 	struct Project
 	{
@@ -2566,9 +2591,16 @@ namespace gnubase::engine
 		// Export queue definitions in order, as JSON text (settings and the range's projectSampleRate). Saved with
 		// the project, not part of musical undo. At most 20; no rendering progress is stored here.
 		std::vector<std::string> exportQueue;
+		// The settings of the last export as JSON text, without its range, or empty. Saved with the project, not part
+		// of undo.
+		std::string lastExport;
 
 		// The metronome and count-in (#101). Settings, not part of undo.
 		metronome::MetronomeSettings metronome;
+
+		// The transport's state (#2881), only while the project is written to a file or was just read from one: the
+		// audio engine's transport has it otherwise. None in a file without it.
+		std::optional<TransportState> transport;
 
 		// Where the project's preview starts (reference manual p. 132), in samples; none to start from a middle section
 		// of the project. A setting saved with the project, not part of undo.

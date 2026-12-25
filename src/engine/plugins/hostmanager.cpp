@@ -713,8 +713,6 @@ namespace gnubase::engine::plugins
 				return "no plugin instance " + std::to_string(instance);
 			if (found->second.plugin->failure() == Failure::None)
 				return "the plugin instance " + std::to_string(instance) + " didn't fail";
-			if (found->second.busy)
-				return "the plugin instance " + std::to_string(instance) + " is busy";
 		}
 		post(*m_shared,
 			[this, instance]
@@ -727,7 +725,8 @@ namespace gnubase::engine::plugins
 				{
 					const std::scoped_lock lock(m_shared->mutex);
 					const auto found = m_shared->instances.find(instance);
-					if (found == m_shared->instances.end())
+					// A reload queued before this one may have brought it back already.
+					if (found == m_shared->instances.end() || found->second.plugin->failure() == Failure::None)
 						return;
 					// A job uses the plugin: destroying it waits.
 					found->second.busy = true;

@@ -8,6 +8,7 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <string>
 #include <system_error>
 #include <thread>
@@ -18,6 +19,8 @@
 #define NOMINMAX
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
+// shellapi.h needs windows.h first.
+#include <shellapi.h>
 #else
 #include <csignal>
 #include <fcntl.h>
@@ -314,6 +317,27 @@ namespace gnubase::platform
 #else
 		return std::filesystem::read_symlink("/proc/self/exe");
 #endif
+	}
+
+	std::vector<std::string> commandLineArguments(int argc, char** argv)
+	{
+#ifdef _WIN32
+		struct LocalFreer
+		{
+			void operator()(LPWSTR* arguments) const { LocalFree(static_cast<void*>(arguments)); }
+		};
+		int count = 0;
+		const std::unique_ptr<LPWSTR, LocalFreer> wide(CommandLineToArgvW(GetCommandLineW(), &count));
+		if (wide && count == argc)
+		{
+			std::vector<std::string> args;
+			args.reserve(static_cast<size_t>(count));
+			for (int i = 1; i < count; ++i)
+				args.push_back(std::filesystem::path(wide.get()[i]).u8string());
+			return args;
+		}
+#endif
+		return {argv + std::min(argc, 1), argv + argc};
 	}
 
 	void endWithParent([[maybe_unused]] uint32_t parentId) noexcept

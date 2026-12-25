@@ -90,7 +90,7 @@ namespace gnubase::lv2test
 			float positions = 0.0f;
 			float rate = 0.0f;
 			int32_t asked = 0;
-			int32_t loaded = 0; // the sample whose data is here
+			std::atomic<int32_t> loaded{0}; // the sample whose data is here; save() may come during run()
 
 			float& control(size_t port) const { return *static_cast<float*>(ports[port]); }
 		};
@@ -194,7 +194,7 @@ namespace gnubase::lv2test
 				synth.asked = wanted;
 				synth.worker->schedule_work(synth.worker->handle, sizeof(wanted), &wanted);
 			}
-			synth.control(4) = static_cast<float>(synth.loaded);
+			synth.control(4) = static_cast<float>(synth.loaded.load());
 			synth.control(5) = synth.tempo;
 			synth.control(6) = synth.positions;
 			synth.control(7) = synth.rate;
@@ -219,7 +219,9 @@ namespace gnubase::lv2test
 
 		LV2_Worker_Status workDone(LV2_Handle instance, uint32_t /*size*/, const void* data)
 		{
-			std::memcpy(&static_cast<Synth*>(instance)->loaded, data, sizeof(int32_t));
+			int32_t sample = 0;
+			std::memcpy(&sample, data, sizeof(sample));
+			static_cast<Synth*>(instance)->loaded = sample;
 			return LV2_WORKER_SUCCESS;
 		}
 
@@ -227,7 +229,8 @@ namespace gnubase::lv2test
 			uint32_t /*flags*/, const LV2_Feature* const* /*features*/)
 		{
 			const auto& synth = *static_cast<Synth*>(instance);
-			return store(handle, synth.loadedKey, &synth.loaded, sizeof(synth.loaded), synth.forge.Int,
+			const int32_t loaded = synth.loaded;
+			return store(handle, synth.loadedKey, &loaded, sizeof(loaded), synth.forge.Int,
 				LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE);
 		}
 

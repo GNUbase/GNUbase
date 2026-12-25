@@ -529,6 +529,51 @@ TEST_CASE("a plugin folder that is a link to another one is not scanned again", 
 	CHECK(folders == std::vector<std::filesystem::path>{folder / "lv2", dir.path() / "other", dir.path() / "missing"});
 }
 
+TEST_CASE("plugins.scan finds a plugin file whose path has letters beyond ASCII", "[integration]")
+{
+	const test::TempDir dir;
+	// "Gerät 音": the last letter is in no Western code page.
+	const std::string gain = copyGain(dir.path() / std::filesystem::u8path("Ger\xC3\xA4t \xE9\x9F\xB3"));
+	Engine engine;
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	Client client(engine);
+
+	const Json scan = scanAndWait(client, std::vector<std::string>{gain});
+	INFO(scan.dump());
+	const Json file = findFile(scan, gain);
+	REQUIRE(!file.is_null());
+	CHECK(file.at("plugins") == Json::array({g_clapGain}));
+}
+
+TEST_CASE("plugins.scan works when GNUbase's folder has letters beyond ASCII", "[integration]")
+{
+	const test::TempDir dir;
+	std::filesystem::path folder;
+	SECTION("letters of a Western code page")
+	{
+		folder = dir.path() / std::filesystem::u8path("Ger\xC3\xA4t");
+	}
+	SECTION("a letter in no Western code page")
+	{
+		folder = dir.path() / std::filesystem::u8path("Ger\xC3\xA4t \xE9\x9F\xB3");
+	}
+	std::filesystem::create_directories(folder);
+	const std::filesystem::path original = std::filesystem::u8path(GNUBASE_PLUGINHOST);
+	const std::filesystem::path host = folder / original.filename();
+	std::filesystem::copy_file(original, host);
+	const std::string gain = scanPath(dir.path(), "gain.test");
+
+	Engine engine;
+	engine.pluginHosts().setExecutable(host);
+	Client client(engine);
+	const Json scan = scanAndWait(client, std::vector<std::string>{gain});
+	INFO(scan.dump());
+	const Json file = findFile(scan, gain);
+	REQUIRE(!file.is_null());
+	CHECK(file.at("plugins").size() == 1);
+	CHECK(scan.at("blocklisted") == Json::array());
+}
+
 TEST_CASE("plugins.scan without paths scans the folders of the plugins.folders setting", "[integration]")
 {
 	const test::TempDir dir;

@@ -140,3 +140,16 @@
 {
 	flex: 1;
 }
+
+/* In the settings window (docs/features/settings-window.md) the list takes the room there is. */
+.embedded-dialog #audio-connections
+{
+	width: 100%;
+}
+
+.embedded-dialog #audio-connections #connection-busses
+{
+	flex: 1 1 0;
+	height: auto;
+	min-height: 0;
+}
