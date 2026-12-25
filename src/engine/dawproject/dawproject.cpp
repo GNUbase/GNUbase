@@ -396,6 +396,19 @@ namespace gnubase::engine
 				return text;
 			}
 
+			// Whether an entry is in the folder.
+			bool containsFolder(const std::string& folder)
+			{
+				for (mz_uint i = 0; i < mz_zip_reader_get_num_files(&m_zip); ++i)
+				{
+					mz_zip_archive_file_stat stat{};
+					if (mz_zip_reader_file_stat(&m_zip, i, &stat) != MZ_FALSE &&
+						std::string_view(std::data(stat.m_filename)).substr(0, folder.size() + 1) == folder + "/")
+						return true;
+				}
+				return false;
+			}
+
 			// Whether target has the entry's content already: its size and CRC-32. Extracting over such a file would
 			// fail or cut it short under a reader that plays it, as when the same track preset loads again (#1503).
 			bool holds(const std::string& name, const std::string& target)
@@ -1016,7 +1029,9 @@ namespace gnubase::engine
 						device.append_attribute("id") = xmlId("di", channel.id).c_str();
 						device.append_attribute("name") = channel.instrument.c_str();
 						device.append_attribute("deviceID") = deviceId.c_str();
-						device.append_attribute("deviceName") = channel.instrument.c_str();
+						const auto name = m_project.instrumentNames.find(channel.instrument);
+						device.append_attribute("deviceName") =
+							(name != m_project.instrumentNames.end() ? name->second : channel.instrument).c_str();
 						device.append_attribute("deviceRole") = "instrument";
 						device.append_attribute("loaded") = channel.instrumentActive;
 						pugi::xml_node enabled = device.append_child("Enabled");
@@ -1831,6 +1846,9 @@ namespace gnubase::engine
 							if (prefix != nullptr && channel.instrument.empty())
 							{
 								channel.instrument = std::string(prefix) + deviceId;
+								if (const std::string name = device.attribute("deviceName").as_string("");
+									!name.empty())
+									m_project.instrumentNames[channel.instrument] = name;
 								if (const std::shared_ptr<const std::vector<uint8_t>> state = readState(device))
 									channel.instrumentState = state;
 							}
@@ -2675,6 +2693,10 @@ namespace gnubase::engine
 		document["nextId"] = project.nextId;
 		document["snap"] = toJson(project.snap, true); // with a newer build's grid types
 		document["nudge"] = toJson(project.nudge);
+		if (project.transport)
+			document["transport"] = toJson(*project.transport);
+		if (!project.instrumentNames.empty())
+			document["instrumentNames"] = project.instrumentNames;
 		Json media = Json::object();
 		for (const auto& [id, mediaPath] : exporter.mediaPaths())
 			media[std::to_string(id)] = mediaPath;
@@ -2849,6 +2871,12 @@ namespace gnubase::engine
 	{
 		ZipReader zip(path);
 		return zip.contains(g_previewEntry);
+	}
+
+	bool dawProjectEmbedsMedia(const std::string& path)
+	{
+		ZipReader zip(path);
+		return zip.containsFolder("audio") || zip.containsFolder("freeze") || zip.containsFolder("pictures");
 	}
 
 	Project loadDawProject(const std::string& path, const std::string& mediaFolder, bool extractMedia,

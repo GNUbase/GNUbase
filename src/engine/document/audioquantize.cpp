@@ -354,7 +354,8 @@ namespace gnubase::engine
 						{
 							const AudioEvent& event = project.audioEvents.at(id);
 							const EventSpan span = eventSpan(project, event);
-							return !event.lock && position - offset > span.start && position - offset < span.end;
+							return !isLocked(project, event) && position - offset > span.start &&
+								position - offset < span.end;
 						}))
 					cuts.push_back(position - offset);
 			return {{"positions", std::move(cuts)}};
@@ -372,7 +373,7 @@ namespace gnubase::engine
 			{
 				AudioEvent& event = project.audioEvents.at(id);
 				Json pieces = Json::array({id});
-				if (event.lock)
+				if (isLocked(project, event))
 				{
 					made.push_back(id);
 					continue;
@@ -484,7 +485,7 @@ namespace gnubase::engine
 					AudioEvent& b = project.audioEvents.at(ids[i]);
 					const EventSpan first = eventSpan(project, a);
 					const EventSpan second = eventSpan(project, b);
-					if (a.lock || b.lock || second.start <= first.start)
+					if (isLocked(project, a) || isLocked(project, b) || second.start <= first.start)
 						continue;
 					if (first.end > second.start)
 					{
@@ -554,8 +555,8 @@ namespace gnubase::engine
 			{
 				AudioEvent& b = project.audioEvents.at(id);
 				const auto from = project.audioEvents.find(b.crossfade.from);
-				if (samples == 0 || from == project.audioEvents.end() || !crossfadeApplies(project, b) || b.lock ||
-					from->second.lock)
+				if (samples == 0 || from == project.audioEvents.end() || !crossfadeApplies(project, b) ||
+					isLocked(project, b) || isLocked(project, from->second))
 					continue;
 				AudioEvent& a = from->second;
 				const AudioEvent oldA = a;
@@ -615,7 +616,7 @@ namespace gnubase::engine
 				// Its slices on its track; one moved to another track since, or a copy of one elsewhere, is the
 				// user's own now.
 				std::vector<ObjectId> slices;
-				bool locked = event.lock;
+				bool locked = isLocked(project, event);
 				for (const auto& [other, each] : project.audioEvents)
 					if (each.slicedFrom == id && each.track == event.track && each.clip == event.clip)
 					{
@@ -683,7 +684,7 @@ namespace gnubase::engine
 			{
 				const AudioEvent& event = project.audioEvents.at(id);
 				ClipWarp& warp = project.clips.at(event.clip).warp;
-				if (event.lock || warp.created.empty())
+				if (isLocked(project, event) || warp.created.empty())
 					continue;
 				const std::vector<time::Samples> created = warp.created;
 				const auto remove = [&created](std::vector<WarpMarker>& markers)
@@ -729,7 +730,7 @@ namespace gnubase::engine
 
 	bool quantizeEventStart(const Project& project, AudioEvent& event, const midi::QuantizeGrid& grid)
 	{
-		if (event.lock)
+		if (isLocked(project, event))
 			return false;
 		const EventTiming original = originalOf(event, timingOf(event));
 		// Unless soft, from the original with its offset and length, so that the snap point is where it was before
@@ -771,10 +772,11 @@ namespace gnubase::engine
 		return event.position != before;
 	}
 
-	bool resetEventQuantize(AudioEvent& event)
+	bool resetEventQuantize(const Project& project, AudioEvent& event)
 	{
 		// A locked event is protected from being moved and edited (p. 276), as quantizing leaves it alone.
-		if (event.lock || !event.quantizeOrigin || event.quantizeOrigin->quantized.position != event.position)
+		if (isLocked(project, event) || !event.quantizeOrigin ||
+			event.quantizeOrigin->quantized.position != event.position)
 			return false;
 		// Only what still is where quantizing and the panel's length changes left it goes back: an offset, length or
 		// crossfade changed by other means since stays, as a note's length or velocity changed by other means does.
@@ -797,7 +799,7 @@ namespace gnubase::engine
 		for (const ObjectId id : events)
 		{
 			const AudioEvent& event = project.audioEvents.at(id);
-			if (event.lock || before.count(event.clip) != 0)
+			if (isLocked(project, event) || before.count(event.clip) != 0)
 				continue;
 			ClipWarp& warp = project.clips.at(event.clip).warp;
 			before[event.clip] = warp;
@@ -809,7 +811,7 @@ namespace gnubase::engine
 		for (const ObjectId id : events)
 		{
 			const AudioEvent& event = project.audioEvents.at(id);
-			if (!event.lock)
+			if (!isLocked(project, event))
 				quantizeMarkers(project, event, grid, range);
 		}
 		std::vector<ObjectId> changed;

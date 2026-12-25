@@ -102,8 +102,10 @@ sample a 24-bit file doesn't hold as silence, or at the range's end.
   another edit, the step keeps its files, also when that edit is an unfreeze with Keep Freeze Files. A file that a track
   of the project (a duplicate of the track, say) or of the history is still frozen with stays, and so does one that
   the project opened next is frozen with: a revert, or loading the same file again, reuses the freeze file extracted
-  from it (tested). A project file saved while the track was frozen keeps the file embedded, unless it was saved
-  without `embedMedia`.
+  from it (tested). A project file saved while the track was frozen keeps the file embedded, or saved without
+  `embedMedia` refers to it: then the file stays while the project's file does, or another project file or auto save in
+  the project folder or in the folder that the file's `Freeze` is in, as the original's after Save As into another
+  folder (#2882).
 - **Freeze files move with the project.** The project file refers to them as to its media files: `project.save` copies
   them into the file (into `freeze/`, extracted into the media folder when it loads) unless `embedMedia` is false, and
   then refers to them relative to itself if they are in its folder, so the project's folder can move. Each file goes in
@@ -169,18 +171,20 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   range. Selected events and separate/block modes require unfrozen tracks. Render in the Edit menu passes the event
   display's selection (see In the UI).
 - `processing` (p. 1472): `dry` renders at `source`, and the new track gets the channel's plugin slots (copies, with
-  their state and pre-/post-fader divider), strip sections, fader, pan and sends; `channelSettings` (the default)
-  renders at `strip`, and the new track gets the fader, pan and sends, and copies of the post-fader slots behind its
-  fader (#3023): the file ends before them, and in the file they would play before the new track's fader. They are copied
-  as `dry` copies slots, without a split output, side-chain connections and automation (tested, also for a frozen
-  track, whose post-fader slots its freeze file leaves out); `completeSignalPath` renders the output bus that
+  the state their plugins had when the render began and the pre-/post-fader divider), strip sections, fader, pan and
+  sends; `channelSettings` (the default) renders at `strip`, and the new track gets the fader, pan and sends, and
+  copies of the post-fader slots behind its fader (#3023): the file ends before them, and in the file they would play
+  before the new track's fader. They are copied as `dry` copies slots, without a split output, side-chain connections
+  and automation (tested, also for a frozen track, whose post-fader slots its freeze file leaves out);
+  `completeSignalPath` renders the output bus that
   the track's output ends in, through its groups, as the bus plays the track alone: the track's fader and panner, its
   groups, its effect channels and the groups after them, before the bus's fader, in the bus's format, so a mono track
   gives a stereo track on a stereo bus. `completeSignalPathMasterFx` (Complete Signal Path + Master FX, pp. 1473, 1476)
-  also renders the master bus settings: the bus's fader, the only one an output bus has so far. The private render
+  also renders the master bus settings: the bus's fader, pre section, EQ and strip. The private render
   compiles the project with the track soloed alone, without solo defeat, so that the groups and effect channels play
-  only what it plays into them, and for `completeSignalPath` with the busses at 0 dB; the channels that solo silences
-  are left out of it ([mixdown.md](mixdown.md)). The new track has no settings of its own and plays into the bus, past
+  only what it plays into them, and for `completeSignalPath` with the busses at 0 dB without their sections and
+  automation; the channels that solo silences are left out of it, and side-chain sources of the track are heard only by
+  the plugins they key ([mixdown.md](mixdown.md)). The new track has no settings of its own and plays into the bus, past
   the groups and effect channels its file holds already (tested: the files are bit-identical to the main mix with the
   other tracks muted, at 0 dB and at the bus's fader). The notes that other tracks send into a rendered instrument
   through MIDI sends stay in it: a MIDI track that sends into a soloed one is heard, and an instrument track's MIDI send

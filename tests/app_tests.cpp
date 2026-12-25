@@ -124,6 +124,17 @@ TEST_CASE("the command line selects headless mode, the MCP transport, the audio 
 	CHECK(parseOptions({"--help"}).help);
 	CHECK(parseOptions({"--version"}).version);
 
+	// A file without an option, as a file manager gives it, is the project to open; there is only one.
+	CHECK(parseOptions({"song.dawproject"}).project == "song.dawproject");
+	const Options file = parseOptions({"--audio", "dummy", "My Song.dawproject", "--block-size", "512"});
+	CHECK(file.project == "My Song.dawproject");
+	CHECK(file.audio == "dummy");
+	CHECK(file.blockSize == std::optional<int64_t>(512));
+	CHECK_THROWS_WITH(parseOptions({"a.dawproject", "b.dawproject"}),
+		"GNUbase opens one project: a.dawproject or b.dawproject, not both");
+	CHECK_THROWS_AS(parseOptions({"--project", "a.dawproject", "b.dawproject"}), UsageError);
+	CHECK_THROWS_AS(parseOptions({""}), UsageError);
+
 	CHECK_THROWS_AS(parseOptions({"--nothing"}), UsageError);
 	CHECK_THROWS_AS(parseOptions({"--project"}), UsageError);
 	CHECK_THROWS_AS(parseOptions({"--sample-rate", "fast"}), UsageError);

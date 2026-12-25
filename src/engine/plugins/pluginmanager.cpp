@@ -557,6 +557,7 @@ namespace gnubase::engine::plugins
 		{
 			uint64_t scan = 0;
 			std::optional<File> file;
+			bool quiet = false; // a startup scan that is done and had no file to look at isn't reported
 		};
 
 		// Scans every file and hands each to done. It touches neither the settings, the known plugins nor a command
@@ -994,19 +995,31 @@ namespace gnubase::engine::plugins
 										scan = ++m_scans]
 		{
 			bool any = false;
-			PendingScans::scan(executable, paths, folders, timeout, useCache, cache, failures, stop,
-				[&any, &pending, engine, scan](PendingScans::File file)
-				{
-					any = true;
-					pending->add(*engine, {scan, std::move(file)});
-				});
-			if (!stop->load(std::memory_order_acquire) && (any || !startup))
-				pending->add(*engine, {scan, std::nullopt});
+			try
+			{
+				PendingScans::scan(executable, paths, folders, timeout, useCache, cache, failures, stop,
+					[&any, &pending, engine, scan](PendingScans::File file)
+					{
+						any = true;
+						pending->add(*engine, {scan, std::move(file), false});
+					});
+			}
+			catch (const std::exception& error)
+			{
+				logging::error("A plugin scan failed: {}", std::string_view(error.what())); // it is done all the same
+			}
+			if (!stop->load(std::memory_order_acquire))
+				pending->add(*engine, {scan, std::nullopt, startup && !any});
 		};
+		if (m_scanStopping.load(std::memory_order_acquire))
+			return;
+		// Before the job is queued: the command thread may apply its result right after, also while a startup scan's
+		// caller is still in here.
+		++m_unfinishedScans;
+		if (m_onFound)
+			m_onFound();
 		{
 			const std::scoped_lock lock(m_scanMutex);
-			if (m_scanStopping.load(std::memory_order_acquire))
-				return;
 			m_scanJobs.push_back(std::move(job));
 		}
 		m_scanWake.notify_one();
@@ -1027,6 +1040,7 @@ namespace gnubase::engine::plugins
 		Json added = Json::array();
 		Json removed = Json::array();
 		bool found = false; // plugins that were not known: keep empties added at the end of each scan
+		bool done = false;  // a scan is
 		// Keeps and announces what the files so far brought.
 		const auto keep = [&]
 		{
@@ -1044,11 +1058,19 @@ namespace gnubase::engine::plugins
 		};
 		for (const PendingScans::Item& item : items)
 		{
+			if (item.quiet)
+			{
+				--m_unfinishedScans;
+				done = true;
+				continue;
+			}
 			Json& report =
 				m_scanReports.try_emplace(item.scan, Json{{"plugins", Json::array()}, {"blocklisted", Json::array()}})
 					.first->second;
 			if (!item.file)
 			{
+				--m_unfinishedScans;
+				done = true;
 				keep();
 				context.emit("plugins.scanned", report);
 				scans.push_back(std::move(report));
@@ -1111,7 +1133,7 @@ namespace gnubase::engine::plugins
 			}
 		}
 		keep();
-		if (found && m_onFound)
+		if ((found || done) && m_onFound)
 			m_onFound();
 		return {{"scans", std::move(scans)}};
 	}

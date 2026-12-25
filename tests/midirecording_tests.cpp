@@ -511,6 +511,10 @@ TEST_CASE("retrospective recording inserts what a track's input played while it 
 	run(client, "audio.render", {{"frames", 1000 + (3 * g_beat)}});
 	run(client, "transport.locate", {{"position", 2 * g_beat}});
 	run(client, "audio.render", {{"frames", 64}});
+	// A locked track takes nothing (#2929), and the buffer keeps it.
+	run(client, "track.set", {{"track", setup.track}, {"lock", true}});
+	CHECK_THAT(reject(client, "midi.insertRetrospective", {{"track", setup.track}}), ContainsSubstring("locked"));
+	run(client, "track.set", {{"track", setup.track}, {"lock", false}});
 	const Json added = run(client, "midi.insertRetrospective", {{"track", setup.track}});
 	CHECK(added.at("parts").size() == 1);
 	std::vector<Json> parts = setup.parts();

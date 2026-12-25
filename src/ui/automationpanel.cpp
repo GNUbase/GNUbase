@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/automationpanel.h"
 
+#include "ui/localization.h"
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/ElementDocument.h>
@@ -9,6 +10,7 @@
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Input.h>
+#include <RmlUi/Core/StringUtilities.h>
 #include <RmlUi/Core/Traits.h>
 
 #include <algorithm>
@@ -27,10 +29,11 @@ namespace gnubase::ui
 		constexpr const char* g_panelStateKey = "ui.automationPanel";
 
 		// The parameter groups of Suspend Read and Suspend Write (reference manual pp. 892-893), as automation.set
-		// names them, with their buttons' labels.
-		constexpr std::array<std::pair<const char*, const char*>, 8> g_groups = {
-			{{"volume", "Volume"}, {"pan", "Pan"}, {"eq", "EQ"}, {"dynamics", "Dynamics"}, {"sends", "Sends"},
-				{"inserts", "Inserts"}, {"mute", "Mute"}, {"others", "Others"}}};
+		// names them, with the ids of their buttons' labels.
+		constexpr std::array<std::pair<const char*, const char*>, 8> g_groups = {{{"volume", "automationPanel.volume"},
+			{"pan", "automationPanel.pan"}, {"eq", "automationPanel.eq"}, {"dynamics", "automationPanel.dynamics"},
+			{"sends", "automationPanel.sends"}, {"inserts", "automationPanel.inserts"},
+			{"mute", "automationPanel.mute"}, {"others", "automationPanel.others"}}};
 
 		Json allGroups()
 		{
@@ -40,10 +43,12 @@ namespace gnubase::ui
 			return groups;
 		}
 
+		// A button as the panel's pages have them; it is on while it has the attribute checked. title is the tooltip's
+		// plain text, label the contents' RML.
 		std::string toggleButton(const std::string& attributes, const std::string& title, const std::string& label)
 		{
-			return R"(<button class="toggle text" )" + attributes + R"( title=")" + title + R"(">)" + label +
-				"</button>";
+			return R"(<button class="toggle text" )" + attributes + R"( title=")" +
+				Rml::StringUtilities::EncodeRml(title) + R"(">)" + label + "</button>";
 		}
 
 		void setClass(Rml::Element& element, const char* name, bool set)
@@ -62,81 +67,127 @@ namespace gnubase::ui
 
 		// The Operations page's columns: Fill (pp. 890-892), a lock on an option that stays on, and Suspend Read and
 		// Suspend Write (pp. 892-893).
-		std::string columnsRml()
+		std::string columnsRml(const StringTable& strings)
 		{
+			const auto encoded = [&strings](const char* id)
+			{ return Rml::StringUtilities::EncodeRml(strings.text(id)); };
 			std::string rml = R"(<div class="automation-columns"><div class="automation-column fill">)"
-							  R"(<span class="automation-heading">Fill</span>)";
-			const std::array<std::pair<const char*, const char*>, 5> fills = {{{"fillToPunch", "To Punch"},
-				{"fillToStart", "To Start"}, {"fillToEnd", "To End"}, {"fillLoop", "Loop"}, {"fillGaps", "Gaps"}}};
+							  R"(<span class="automation-heading" data-i18n="automationPanel.fill"/>)";
+			const std::array<std::pair<const char*, const char*>, 5> fills = {
+				{{"fillToPunch", "automationPanel.toPunch"}, {"fillToStart", "automationPanel.toStart"},
+					{"fillToEnd", "automationPanel.toEnd"}, {"fillLoop", "automationPanel.loop"},
+					{"fillGaps", "automationPanel.gaps"}}};
 			for (const auto& [setting, label] : fills)
-				rml += toggleButton(std::string("setting=\"") + setting + "\"", std::string("Fill ") + label,
-					std::string(label) + R"(<svg class="icon automation-lock" src="../icons/general-lock.svg"/>)");
+				rml += toggleButton(std::string("setting=\"") + setting + "\"",
+					strings.text("automationPanel.fillTip", {{"option", strings.text(label)}}),
+					encoded(label) + R"(<svg class="icon automation-lock" src="../icons/general-lock.svg"/>)");
 			rml += "</div>";
-			const std::array<std::pair<const char*, const char*>, 2> suspends = {
-				{{"suspendRead", "Suspend Read"}, {"suspendWrite", "Suspend Write"}}};
-			for (const auto& [setting, heading] : suspends)
+			struct Column
 			{
-				const std::string attribute = std::string("suspend=\"") + setting + "\" group=\"";
-				rml += std::string(R"(<div class="automation-column"><span class="automation-heading">)") + heading +
+				const char* setting;
+				const char* heading;
+				const char* tip;
+			};
+			const std::array<Column, 2> suspends = {
+				{{"suspendRead", "automationPanel.suspendRead", "automationPanel.suspendReadTip"},
+					{"suspendWrite", "automationPanel.suspendWrite", "automationPanel.suspendWriteTip"}}};
+			for (const Column& column : suspends)
+			{
+				rml += R"(<div class="automation-column"><span class="automation-heading">)" + encoded(column.heading) +
 					"</span>";
+				const auto button = [&](const char* group, const char* label)
+				{
+					return toggleButton(std::string("suspend=\"") + column.setting + "\" group=\"" + group + "\"",
+						strings.text(column.tip, {{"group", strings.text(label)}}), encoded(label));
+				};
 				for (const auto& [group, label] : g_groups)
-					rml += toggleButton(attribute + group + "\"", std::string(heading) + " " + label, label);
-				rml += toggleButton(attribute + "all\"", std::string(heading) + " Set All", "Set All") + "</div>";
+					rml += button(group, label);
+				rml += button("all", "automationPanel.setAll") + "</div>";
 			}
-			return rml + "</div>";
+			// The Show options (p. 893), UI commands of the project window but for Used Only, a setting of the panel.
+			rml +=
+				R"(<div class="automation-column show"><span class="automation-heading" data-i18n="automationPanel.show"/>)";
+			const std::array<std::pair<const char*, const char*>, 6> shows = {
+				{{"automation.showVolume", "automationPanel.volume"}, {"automation.showPan", "automationPanel.pan"},
+					{"automation.showEq", "automationPanel.eq"},
+					{"automation.showDynamics", "automationPanel.dynamics"},
+					{"automation.showSends", "automationPanel.sends"},
+					{"automation.showInserts", "automationPanel.inserts"}}};
+			for (const auto& [command, label] : shows)
+				rml += toggleButton(std::string("run=\"") + command + "\"",
+					strings.text("automationPanel.showTip", {{"group", strings.text(label)}}), encoded(label));
+			rml += toggleButton("option=\"usedOnly\"", strings.text("automationPanel.usedOnlyTip"),
+					   encoded("automationPanel.usedOnly")) +
+				toggleButton("run=\"track.showUsedAutomation\"", strings.text("automationPanel.showUsed"),
+					encoded("automationPanel.showUsed")) +
+				toggleButton("run=\"track.hideAllAutomation\"", strings.text("automationPanel.hideAll"),
+					encoded("automationPanel.hideAll"));
+			return rml + "</div></div>";
 		}
 
 		// The panel's own markup: the Operations and Settings pages (reference manual pp. 882-883), the view switch,
 		// the Read, Write and Suspend buttons for all tracks (p. 885), the write mode and Trim buttons (pp. 885-888),
-		// the Automation Functions menu button and the Operations page's columns.
-		std::string panelRml()
+		// the Automation Functions menu button and the Operations page's columns. localize fills in the data-i18n
+		// texts.
+		std::string panelRml(const StringTable& strings)
 		{
 			return std::string(
 					   R"(<div class="automation-panel">)"
 					   R"(<div class="automation-tabs">)"
-					   R"(<button class="automation-tab" page="operations" title="Operations">Operations</button>)"
-					   R"(<button class="automation-tab" page="settings" title="Settings">Settings</button>)"
-					   R"(<button class="automation-view icon-only" title="Switch Between Horizontal and Vertical View">)"
+					   R"(<button class="automation-tab" page="operations" )"
+					   R"(data-i18n-title="automationPanel.operations" data-i18n="automationPanel.operations"/>)"
+					   R"(<button class="automation-tab" page="settings" )"
+					   R"(data-i18n-title="automationPanel.settings" data-i18n="automationPanel.settings"/>)"
+					   R"(<button class="automation-view icon-only" data-i18n-title="automationPanel.switchView">)"
 					   R"(<svg class="icon" src="../icons/general-more.svg"/></button>)"
 					   R"(</div>)"
 					   R"(<div class="automation-page operations">)"
 					   R"(<button class="automation-functions" menu="automation-functions-menu" )"
-					   R"(title="Automation Functions">Automation Functions</button>)"
-					   R"(<button class="toggle text" all="read" title="Activate/Deactivate Read for All Tracks">R</button>)"
-					   R"(<button class="toggle text" all="write" title="Activate/Deactivate Write for All Tracks">W</button>)"
-					   R"(<button class="toggle text" all="suspend" title="Suspend All Read/Write Automation">A</button>)"
-					   R"(<button class="toggle text" mode="touch" title="Touch">Touch</button>)"
-					   R"(<button class="toggle text" mode="latch" title="Auto-Latch">Auto-Latch</button>)"
-					   R"(<button class="toggle text" mode="crossover" title="Cross-Over">Cross-Over</button>)"
-					   R"(<button class="toggle text" setting="trim" title="Trim">Trim</button>)") +
-				columnsRml() +
+					   R"(data-i18n-title="automationPanel.functions" data-i18n="automationPanel.functions"/>)"
+					   R"(<button class="toggle text" all="read" data-i18n-title="automationPanel.readAllTip" )"
+					   R"(data-i18n="automationPanel.readAllShort"/>)"
+					   R"(<button class="toggle text" all="write" data-i18n-title="automationPanel.writeAllTip" )"
+					   R"(data-i18n="automationPanel.writeAllShort"/>)"
+					   R"(<button class="toggle text" all="suspend" data-i18n-title="automationPanel.suspendAllTip" )"
+					   R"(data-i18n="automationPanel.suspendAllShort"/>)"
+					   R"(<button class="toggle text" mode="touch" data-i18n-title="automationMode.touch" )"
+					   R"(data-i18n="automationMode.touch"/>)"
+					   R"(<button class="toggle text" mode="latch" data-i18n-title="automationMode.latch" )"
+					   R"(data-i18n="automationMode.latch"/>)"
+					   R"(<button class="toggle text" mode="crossover" data-i18n-title="automationMode.crossover" )"
+					   R"(data-i18n="automationMode.crossover"/>)"
+					   R"(<button class="toggle text" setting="trim" data-i18n-title="automationPanel.trim" )"
+					   R"(data-i18n="automationPanel.trim"/>)") +
+				columnsRml(strings) +
 				R"(</div>)"
 				R"(<div class="automation-page settings">)"
 				R"(<label class="automation-option"><input type="checkbox" setting="showDataOnTracks"/>)"
-				R"(<span>Show Data on Tracks</span></label>)"
+				R"(<span data-i18n="automationPanel.showDataOnTracks"/></label>)"
 				R"(<label class="automation-option"><input type="checkbox" setting="virginTerritory"/>)"
-				R"(<span>Use Virgin Territory</span></label>)"
+				R"(<span data-i18n="automationPanel.virginTerritory"/></label>)"
 				R"(<label class="automation-option"><input type="checkbox" setting="continueOnTransportJump"/>)"
-				R"(<span>Continue Writing on Transport Jump</span></label>)"
+				R"(<span data-i18n="automationPanel.continueOnTransportJump"/></label>)"
 				R"(<label class="automation-option"><input type="checkbox" setting="revealOnWrite"/>)"
-				R"(<span>Reveal Parameter on Write</span></label>)"
-				R"(<label class="automation-option"><span>Last Touched Parameter</span>)"
-				R"(<select setting="lastTouchedParameter" title="Last Touched Parameter">)"
-				R"(<option value="off">Off</option>)"
-				R"(<option value="atTop">Show at Top</option>)"
-				R"(<option value="nextAutomationTrack">Show on Next Automation Track</option>)"
+				R"(<span data-i18n="automationPanel.revealOnWrite"/></label>)"
+				R"(<label class="automation-option"><span data-i18n="automationPanel.lastTouchedParameter"/>)"
+				R"(<select setting="lastTouchedParameter" data-i18n-title="automationPanel.lastTouchedParameter">)"
+				R"(<option value="off" data-i18n="common.off"/>)"
+				R"(<option value="atTop" data-i18n="automationPanel.atTop"/>)"
+				R"(<option value="nextAutomationTrack" data-i18n="automationPanel.nextAutomationTrack"/>)"
 				R"(</select></label>)"
-				R"(<label class="automation-option"><span>Return Time (s)</span>)"
-				R"(<input type="text" setting="returnTime" title="Return Time"/></label>)"
-				R"(<label class="automation-option"><span>Reduction Level (%)</span>)"
-				R"(<input type="text" setting="reductionLevel" title="Reduction Level"/></label>)"
-				R"(<label class="automation-option"><span>Spike Detection Range (ms)</span>)"
-				R"(<input type="text" setting="spikeDetectionRange" title="Spike Detection Range"/></label>)"
-				R"(<label class="automation-option"><span>Freeze Trim</span>)"
-				R"(<select setting="freezeTrim" title="Freeze Trim">)"
-				R"(<option value="manually">Manually</option>)"
-				R"(<option value="onPassEnd">On Pass End</option>)"
-				R"(<option value="onLeavingTrimMode">On Leaving Trim Mode</option>)"
+				R"(<label class="automation-option"><span data-i18n="automationPanel.returnTime"/>)"
+				R"(<input type="text" setting="returnTime" data-i18n-title="automationPanel.returnTimeTip"/></label>)"
+				R"(<label class="automation-option"><span data-i18n="automationPanel.reductionLevel"/>)"
+				R"(<input type="text" setting="reductionLevel" )"
+				R"(data-i18n-title="automationPanel.reductionLevelTip"/></label>)"
+				R"(<label class="automation-option"><span data-i18n="automationPanel.spikeDetectionRange"/>)"
+				R"(<input type="text" setting="spikeDetectionRange" )"
+				R"(data-i18n-title="automationPanel.spikeDetectionRangeTip"/></label>)"
+				R"(<label class="automation-option"><span data-i18n="automationPanel.freezeTrim"/>)"
+				R"(<select setting="freezeTrim" data-i18n-title="automationPanel.freezeTrim">)"
+				R"(<option value="manually" data-i18n="automationPanel.manually"/>)"
+				R"(<option value="onPassEnd" data-i18n="automationPanel.onPassEnd"/>)"
+				R"(<option value="onLeavingTrimMode" data-i18n="automationPanel.onLeavingTrimMode"/>)"
 				R"(</select></label>)"
 				R"(</div>)"
 				R"(</div>)";
@@ -174,11 +225,12 @@ namespace gnubase::ui
 		}
 	}
 
-	AutomationPanel::AutomationPanel(EngineBinding& binding, ProjectReads& reads, Rml::Element& element,
-		std::function<void(const std::string& command)> runCommand)
+	AutomationPanel::AutomationPanel(EngineBinding& binding, ProjectReads& reads, const StringTable& strings,
+		Rml::Element& element, std::function<void(const std::string& command)> runCommand)
 		: m_binding(binding), m_reads(reads), m_runCommand(std::move(runCommand))
 	{
-		element.SetInnerRML(panelRml());
+		element.SetInnerRML(panelRml(strings));
+		localize(element, strings);
 		m_root = element.GetFirstChild()->GetObserverPtr();
 		if (Rml::ElementDocument* document = element.GetOwnerDocument())
 			if (Rml::Element* menu = document->GetElementById("automation-functions-menu"))
@@ -280,6 +332,17 @@ namespace gnubase::ui
 				if (const auto page = up->GetAttribute<Rml::String>("page", ""); !page.empty())
 				{
 					setPage(page);
+					return;
+				}
+				if (const auto command = up->GetAttribute<Rml::String>("run", ""); !command.empty())
+				{
+					m_runCommand(command);
+					return;
+				}
+				if (up->GetAttribute<Rml::String>("option", "") == "usedOnly")
+				{
+					m_usedOnly = !m_usedOnly;
+					savePanelState();
 					return;
 				}
 				if (up->IsClassSet("automation-view"))
@@ -527,10 +590,13 @@ namespace gnubase::ui
 	{
 		m_view = state.value("view", "horizontal");
 		m_page = state.value("page", "operations");
+		m_usedOnly = state.value("usedOnly", false);
 		if (!m_root)
 			return;
 		Rml::Element& root = *m_root.get();
 		setClass(root, "vertical", m_view == "vertical");
+		if (Rml::Element* button = root.QuerySelector("button[option=\"usedOnly\"]"))
+			setChecked(*button, m_usedOnly);
 		for (const char* each : {"operations", "settings"})
 		{
 			if (Rml::Element* tab = root.QuerySelector(std::string(".automation-tab[page=\"") + each + "\"]"))
@@ -540,14 +606,19 @@ namespace gnubase::ui
 		}
 	}
 
+	void AutomationPanel::savePanelState()
+	{
+		const Json state = {{"view", m_view}, {"page", m_page}, {"usedOnly", m_usedOnly}};
+		showPanelState(state);
+		m_binding.send("settings.set", {{"key", g_panelStateKey}, {"value", state}});
+	}
+
 	void AutomationPanel::setPage(const std::string& page)
 	{
 		if (page == m_page || (page != "operations" && page != "settings"))
 			return;
 		m_page = page;
-		if (m_root)
-			showPanelState(Json{{"view", m_view}, {"page", m_page}});
-		m_binding.send("settings.set", {{"key", g_panelStateKey}, {"value", {{"view", m_view}, {"page", m_page}}}});
+		savePanelState();
 	}
 
 	void AutomationPanel::setView(const std::string& view)
@@ -555,9 +626,7 @@ namespace gnubase::ui
 		if (view == m_view || (view != "horizontal" && view != "vertical"))
 			return;
 		m_view = view;
-		if (m_root)
-			showPanelState(Json{{"view", m_view}, {"page", m_page}});
-		m_binding.send("settings.set", {{"key", g_panelStateKey}, {"value", {{"view", m_view}, {"page", m_page}}}});
+		savePanelState();
 	}
 
 	void AutomationPanel::changeSetting(const std::string& name, const Json& value)

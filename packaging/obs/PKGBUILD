@@ -41,5 +41,6 @@ package() {
 	install -d "$pkgdir/usr/bin"
 	ln -s "/usr/lib/$pkgname/gnubase" "$pkgdir/usr/bin/$pkgname"
 	install -Dm644 "$srcdir/kuhbeat.desktop" "$pkgdir/usr/share/applications/$pkgname.desktop"
+	install -Dm644 packaging/obs/kuhbeat-mime.xml "$pkgdir/usr/share/mime/packages/$pkgname.xml"
 	install -Dm644 art/icon/programicon.png "$pkgdir/usr/share/pixmaps/$pkgname.png"
 }

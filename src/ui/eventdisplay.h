@@ -132,6 +132,15 @@ namespace gnubase::ui
 		std::vector<uint64_t> tracks;
 	};
 
+	// A range the range selection tool selected on an automation track (reference manual pp. 876-877, 881): from start
+	// to end in project samples, on its automation lane.
+	struct AutomationRange
+	{
+		uint64_t lane = 0;
+		int64_t start = 0;
+		int64_t end = 0;
+	};
+
 	// The project window's selection for the transport (transport.setSelection): its range's start and end in project
 	// samples, or the selected events' earliest start and latest end, and the tracks it is on.
 	struct SelectionBounds
@@ -180,6 +189,9 @@ namespace gnubase::ui
 		void zoomOutVertically();
 		void zoomFull();
 		void zoomTo(double from, double to); // seconds, e.g. a cycle marker's range
+		// The selection range or the selected events fill the view across, but for a small margin, and with
+		// vertically their lanes fill it down as far as track heights zoom; nothing without a selection.
+		void zoomToSelection(bool vertically);
 		bool undoZoom();
 		bool redoZoom();
 
@@ -201,6 +213,10 @@ namespace gnubase::ui
 		double ownHeight(uint64_t track) const;
 		void setTrackHeight(uint64_t track, double height);
 		void setTrackHeights(const std::vector<uint64_t>& tracks, double height); // those tracks' (clamped)
+		// The height of a lane's automation track before vertical zoom, within a track's limits: view state, as which
+		// automation tracks show (#2878).
+		double automationHeight(uint64_t lane) const;
+		void setAutomationHeight(uint64_t lane, double height);
 		// The heights tracks have of their own, by track, and replacing them all (the project's, trackLayout.get).
 		const std::map<uint64_t, double>& ownTrackHeights() const { return m_heights; }
 		void setOwnTrackHeights(std::map<uint64_t, double> heights);
@@ -347,8 +363,12 @@ namespace gnubase::ui
 		// without either (Tap Tempo's tempo event, reference manual p. 1458).
 		std::optional<int64_t> selectionStart() const;
 		// The selection's bounds for the transport, in project samples, with the tracks of the range or selected
-		// events; none without a range or selected events.
+		// events; none without a range or selected events. A range of no length, as a click with the range selection
+		// tool makes, gives way to selected events.
 		std::optional<SelectionBounds> selectionBounds() const;
+		// Whether there is a selection range with a length or, without one, selected events: what the commands on the
+		// selection, such as Play Selection and Zoom to Selection, need.
+		bool hasSelection() const { return rangeHasLength() || !m_selection.empty(); }
 		// Selects the first event on the track's lane, by start; with none there or the track not shown, the
 		// selection stays (Up and Down while an event is selected, reference manual p. 218, ui/tracklist.h).
 		void selectFirstOn(uint64_t track);
@@ -471,7 +491,8 @@ namespace gnubase::ui
 		void importMidi(const std::vector<std::string>& files, bool newProject = false);
 
 		// The commands that key commands bind to, by id: zoom.in, zoom.out, zoom.inVertically, zoom.outVertically,
-		// zoom.full, zoom.undo, zoom.redo and view.autoScroll (on or off); locate.nudgeCursorLeft and
+		// zoom.full, zoom.toSelection, zoom.toSelectionHorizontally, zoom.undo, zoom.redo and view.autoScroll (on or
+		// off); locate.nudgeCursorLeft and
 		// locate.nudgeCursorRight move the project cursor by a grid step; and the edits of parts and events:
 		// edit.delete, edit.mute, edit.unmute, edit.lock, edit.unlock, edit.splitAtCursor, edit.splitLoop, edit.glue,
 		// edit.duplicate, edit.repeat (opens the Repeat Events dialog), edit.fillLoop, edit.toRealCopy, edit.group,
@@ -482,11 +503,11 @@ namespace gnubase::ui
 		// edit.invertSelection, edit.selectInLoop, edit.selectFromStartToCursor, edit.selectFromCursorToEnd,
 		// edit.selectUnderCursor and edit.selectOnSelectedTracks (both on useTrackSelection's tracks), and
 		// Left and Right's edit.selectPrevious and edit.selectNext; and edit.locatorsToSelection sets the locators
-		// around the selected events. The Fades menu (#138, docs/features/fades.md): audio.fadeInToRange,
-		// audio.fadeOutFromRange and audio.adjustFadesToRange on the selection range, audio.crossfade (crossfades the
-		// selected audio events, or opens the crossfade editor for a crossfade they have), audio.removeFadeIn,
-		// audio.removeFadeOut, audio.removeFades, audio.fadeEditor (the fade dialog), and audio.applyStandardFadeIn
-		// and audio.applyStandardFadeOut (the default fades) on the selected audio events.
+		// around the selection range or the selected events. The Fades menu (#138, docs/features/fades.md):
+		// audio.fadeInToRange, audio.fadeOutFromRange and audio.adjustFadesToRange on the selection range,
+		// audio.crossfade (crossfades the selected audio events, or opens the crossfade editor for a crossfade they
+		// have), audio.removeFadeIn, audio.removeFadeOut, audio.removeFades, audio.fadeEditor (the fade dialog), and
+		// audio.applyStandardFadeIn and audio.applyStandardFadeOut (the default fades) on the selected audio events.
 		// audio.detectSilence, audio.spectrumAnalyzer and audio.statistics (#147, docs/features/audio-functions.md)
 		// open the Detect Silence dialog, the Spectrum Analyzer and the Statistics window for them.
 		// audio.removeVolumeCurve (#139, docs/features/volume-curves.md) resets the volume curves in the selection
@@ -523,7 +544,8 @@ namespace gnubase::ui
 		// last three one with a length, edit.fillRange also something copied; edit.cut and
 		// edit.copy a range with a length or, without a range, selected events; edit.paste, edit.pasteTime,
 		// edit.pasteAtOrigin and edit.pasteRelative need something copied, a rangeClipboard.changed since the project
-		// opened. The others always can.
+		// opened. Zoom to Selection needs a selection (hasSelection), and Undo and Redo Zoom a step in the zoom
+		// history. The others always can.
 		bool canRun(const std::string& action) const;
 		// MIDI > Functions > Calculate Tempo from MIDI Events (reference manual pp. 1459-1460) of these MIDI parts:
 		// opens its dialog in the context, the window it was chosen in.
@@ -551,6 +573,10 @@ namespace gnubase::ui
 		// Shows the automation tracks of the targets on the track, with their lanes or unadded, below those that show.
 		void showAutomationTargets(uint64_t track, const std::vector<engine::Json>& targets);
 		void hideAllAutomation();
+		// The automation panel's Show options (reference manual p. 893): the tracks show the automation tracks of a
+		// parameter group (automationLane.targets' parameterGroup) and no others, with usedOnly only those with points.
+		// Of a group with parameter sets they show one, the next each time.
+		void showAutomationGroup(const std::string& group, bool usedOnly);
 		// Shows one more automation track below the track's last one: the next parameter in automationLane.targets'
 		// order that none shows, with its lane, or unadded if the track has none for it.
 		void appendAutomation(uint64_t track);
@@ -572,6 +598,14 @@ namespace gnubase::ui
 		// The selected automation points, by lane, also in the root's attribute automation-selection ("lane:point"
 		// pairs). Selecting events deselects them, and the other way round.
 		const std::map<uint64_t, std::set<uint64_t>>& selectedPoints() const { return m_selectedPoints; }
+		// The range selected on an automation track, also in the root's attribute automation-range ("lane start end");
+		// Delete makes a gap there (automation.delete) and the automation event editor edits the curve in it. Events,
+		// points or a selection range selected end it, and the other way round.
+		const std::optional<AutomationRange>& automationRange() const { return m_automationRange; }
+		void setAutomationRange(std::optional<AutomationRange> range);
+		// Whether points or a range of an automation track are selected, and deselecting them.
+		bool automationSelected() const { return m_automationRange || !m_selectedPoints.empty(); }
+		void deselectAutomation();
 		void selectPoints(std::map<uint64_t, std::set<uint64_t>> points);
 		// Whether the lane's automation track edits its trim curve, as volume lanes' do while Trim is on for their
 		// track (reference manual p. 888): the points selected on it are the trim curve's.
@@ -618,6 +652,10 @@ namespace gnubase::ui
 			Repeat,        // repeats the selection to the right, m_repeatCount times (#2009)
 			PunchIn,       // the ruler's punch in handle
 			PunchOut,      // its punch out handle
+			LocatorLeft,   // the ruler's left locator handle
+			LocatorRight,  // its right locator handle
+			LocatorRange,  // draws a new locator range in the ruler's upper half
+			LocatorMove,   // moves the locator range; without a move, a click that switches cycle mode
 		};
 
 		// An automation lane of the project as the display shows it: points in seconds, values from 0 (bottom) to 1.
@@ -652,6 +690,8 @@ namespace gnubase::ui
 			Editor, // a smart control of the automation event editor
 			Bend,   // drags a segment's Bézier handle
 			Trim,   // drags the trim curve itself: all of it moves up or down; a click adds a point
+			Range,  // the range selection tool's range
+			Scale,  // scales a segment vertically with the handle above it (reference manual p. 877)
 			None,
 		};
 		enum class EditorControl : uint8_t
@@ -665,6 +705,35 @@ namespace gnubase::ui
 			CompressRight,       // with Alt on the upper right corner
 			ScaleRelativeCenter, // with Alt on the center of the right border: around the selection's own center
 			ScaleAbsoluteCenter, // on the center of the right border: around 0 dB for a volume curve
+		};
+		// What a drag of a smart control does with points from first to last in time and low to high in value: the drag
+		// goes dt in time and dv in value, and center is the absolute center.
+		struct Reshape
+		{
+			EditorControl control = EditorControl::MoveVertically;
+			double first = 0.0;
+			double last = 0.0;
+			double low = 0.0;
+			double high = 0.0;
+			double dt = 0.0;
+			double dv = 0.0;
+			double center = 0.0;
+		};
+		// The time and value it gives one of the points.
+		static std::pair<double, double> reshaped(const Reshape& reshape, double time, double value);
+		// The part of an automation lane's curve in m_automationRange, with a point at each edge that has a curve
+		// (reference manual p. 877), and what goes around it so that the curve outside keeps its values.
+		struct RangePoints
+		{
+			double start = 0.0; // the edges in seconds, at a point in an edge's sample
+			double end = 0.0;
+			std::vector<CurvePoint> before; // at start: the curve arrives there with them
+			std::vector<CurvePoint> points; // what the event editor edits
+			std::vector<CurvePoint> after;  // at end: the curve goes on from them
+			bool newBefore = false;         // whether before is only needed once the first point's value changes
+			bool newAfter = false;
+			// The curve of the bent point before the range up to a new edge, with that point's index in the lane.
+			std::optional<std::pair<size_t, double>> bend;
 		};
 
 		// An audio event or a MIDI part as the display shows it.
@@ -692,7 +761,14 @@ namespace gnubase::ui
 		void ProcessEvent(Rml::Event& event) override;
 		void mouseDown(Rml::Event& event, Rml::Element& target);
 		void dragEndedOutside(Rml::Event& event);
+		bool rangeHasLength() const { return m_range && m_range->end > m_range->start; }
 		void mouseMove(Rml::Event& event);
+		// The locators in the ruler's upper half (reference manual pp. 313-315): a press there, a drag dx dp from it,
+		// its release, and the range and the handles where the locators are.
+		void locatorDown(Rml::Event& event, const Rml::Element& target);
+		void locatorMove(double dx);
+		void locatorUp();
+		void placeLocators();
 		void wheel(Rml::Event& event);
 
 		// Elements live while the root does.
@@ -811,6 +887,9 @@ namespace gnubase::ui
 		// The automation settings the display uses, from automation.get or automation.changed: Automation Follows
 		// Events and the Global Automation Mode show followsEvents and writeMode.
 		void showAutomationSettings(const engine::Json& settings);
+		void openAutomationGroup(const std::string& group, bool usedOnly); // with every track's targets in m_targets
+		// Shows the automation tracks of the lanes in m_toReveal that the project has by now; whether there were any.
+		bool revealWritten();
 		void showAutomationMode();
 		void showStates(const engine::Json& project);
 		void setSnap(const engine::Json& settings); // sends snap.set; one with a format counts in m_formatsSent
@@ -1254,13 +1333,29 @@ namespace gnubase::ui
 		// The point of the lane within reach of x and y dp in the event lanes, as an index into its points.
 		std::optional<size_t> pointAt(const AutomationView& lane, size_t index, double x, double y) const;
 		bool automationDown(double x, double y);
-		void automationMove(double x, double y);
+		void automationMove(double x, double y, bool shift); // with whether Shift is held now
 		void automationUp(double x, double y);
 		std::optional<EditorBox> editorBox() const;
-		// The smart control of the automation event editor at x and y dp, if it shows there.
-		std::optional<EditorControl> editorControlAt(double x, double y) const;
-		// The selected points of the pressed lane as a drag to x and y dp moves them or the editor changes them, by id.
+		// The smart control of the automation event editor at x and y dp, if it shows there; with alt the compressing
+		// and the relative center ones.
+		std::optional<EditorControl> editorControlAt(double x, double y, bool alt) const;
+		// The points of the pressed lane that a drag edits, by id: the scaled segment's, the selection range's, whose
+		// ids are 0, or the selected ones.
+		std::vector<std::pair<uint64_t, CurvePoint>> editedPoints(const AutomationView& lane) const;
+		// The same as a drag to x and y dp moves them or the editor changes them.
 		std::vector<std::pair<uint64_t, CurvePoint>> transformed(double x, double y) const;
+		// Whether no unselected point lies between the selected ones.
+		static bool continuous(const AutomationView& lane, const std::set<uint64_t>& selected);
+		// The value of the lane's curve between its points, as a display value; none in a gap.
+		std::optional<double> valueBetween(const AutomationView& lane, double seconds) const;
+		RangePoints rangePoints(const AutomationView& lane) const; // of m_automationRange
+		// What replaces the curve in the range when its points become these.
+		static std::vector<CurvePoint> withEdges(
+			const RangePoints& range, const std::vector<std::pair<uint64_t, CurvePoint>>& points);
+		// The segment whose vertical scaling handle, at the top of the lane, shows with the mouse at x and y dp, as the
+		// index of its first point (reference manual p. 877); with onHandle only where the handle is.
+		std::optional<size_t> scaleAt(
+			const AutomationView& lane, size_t index, double x, double y, bool onHandle) const;
 		// The other points of the lane that moved points replace: those where a continuous selection lands
 		// (reference manual pp. 877-878).
 		std::set<uint64_t> covered(
@@ -1274,7 +1369,7 @@ namespace gnubase::ui
 		// The start point of the pressed handle's segment as a drag to y dp bends it, its index and itself.
 		std::optional<std::pair<size_t, CurvePoint>> bent(const AutomationView& lane, double y) const;
 		void sendBend(const AutomationView& lane, const CurvePoint& point, uint64_t id);
-		void showAutomationHandle();                    // the Bézier handle under the mouse, or the dragged one
+		void showAutomationHandle(); // the Bézier or the scaling handle at the mouse, or the dragged one
 		bool automationDoubleClick(double x, double y); // whether it took the double click
 		// The lane's points with those from start to end, seconds, replaced by these.
 		static std::vector<CurvePoint> replaced(
@@ -1303,8 +1398,12 @@ namespace gnubase::ui
 		std::vector<CurvePoint> movedTrim(const AutomationView& lane, double y) const;
 		// Sends the commands as one undo step; read turns on reading the lane first, as tools do on a click.
 		void automationEdit(const std::string& description, const AutomationView& lane, engine::Json commands);
-		// Replaces the lane's points from start to end, seconds, with these (seconds and display values).
-		void replacePoints(const AutomationView& lane, double start, double end, const std::vector<CurvePoint>& points);
+		// Replaces the lane's points from start to end, seconds, with these (seconds and display values), after the
+		// commands, in their undo step.
+		void replacePoints(const AutomationView& lane, double start, double end, const std::vector<CurvePoint>& points,
+			const std::string& description = "Draw Automation", engine::Json commands = engine::Json::array());
+		// The automation track that showed a lane shows another one: with the same height, also when it is the default.
+		void keepAutomationHeight(uint64_t from, uint64_t to);
 		void showPointSelection();
 		std::vector<uint64_t> openLanes(uint64_t track) const; // the lanes a track shows, that still exist
 		// Show at Top (reference manual p. 894): the last touched parameter's automation track goes to the top of
@@ -1456,6 +1555,12 @@ namespace gnubase::ui
 		std::string m_folderMode = "always"; // ui.folderData
 		int64_t m_left = 0;                  // the locators, in samples
 		int64_t m_right = 0;
+		bool m_cycle = false;
+		std::array<int64_t, 2> m_pressLocators{};        // the locators when a drag of them started
+		std::array<int64_t, 2> m_wantedLocators{};       // where that drag has them now
+		Rml::Element* m_locatorRange = nullptr;          // the range in the ruler
+		Rml::Element* m_locatorArea = nullptr;           // and behind the events
+		std::array<Rml::Element*, 2> m_locatorHandles{}; // the left and the right locator's
 		// The punch points and their handles in the ruler, in and out, which show while the points are unlocked from
 		// the locators (reference manual p. 319).
 		std::array<int64_t, 2> m_punch{};
@@ -1610,6 +1715,11 @@ namespace gnubase::ui
 		std::map<uint64_t, engine::Json> m_combined;    // automationLane.combined's points, by track
 		engine::Json m_touched = engine::Json::array(); // automation.touched: the last touched parameters, newest first
 		std::set<uint64_t> m_writingLanes;              // automation.writing: the lanes a write pass runs on
+		std::string m_shownGroup;                       // the group showAutomationGroup shows, and its set
+		uint64_t m_shownSet = 0;
+		bool m_revealOnWrite = false; // automation.set's revealOnWrite and showDataOnTracks (p. 893)
+		bool m_dataOnTracks = true;
+		std::set<uint64_t> m_toReveal;              // lanes whose writing began, until their automation tracks show
 		std::string m_lastTouchedParameter = "off"; // automation.set's lastTouchedParameter, from automation.changed
 		bool m_followsEvents = false;               // automation.set's followsEvents, from automation.changed
 		bool m_trimAll = false;                     // and its trim: every track in trim mode
@@ -1618,9 +1728,13 @@ namespace gnubase::ui
 		std::vector<int> m_laneTakes;               // each display lane's track lane, or -1
 		std::set<uint64_t> m_lanesShown;            // the tracks whose lanes show
 		std::map<uint64_t, std::set<uint64_t>> m_selectedPoints;
-		Rml::Element* m_automationArea = nullptr; // the curves, a .automation-lane each
-		Rml::Element* m_editor = nullptr;         // .automation-editor around the selected points
-		Rml::Element* m_curveEditor = nullptr;    // .volume-curve-editor around the selected curve points (p. 400)
+		std::optional<AutomationRange> m_automationRange;
+		std::map<uint64_t, double> m_automationHeights; // automation tracks' own, by lane, before vertical zoom
+		int64_t m_linePeriods = 1;                      // the line tool's period, in grid steps (Shift, p. 874)
+		Rml::Element* m_automationArea = nullptr;       // the curves, a .automation-lane each
+		Rml::Element* m_editor = nullptr;               // .automation-editor around the selected points
+		Rml::Element* m_scaleHandle = nullptr;          // .automation-scale, a segment's vertical scaling handle
+		Rml::Element* m_curveEditor = nullptr; // .volume-curve-editor around the selected curve points (p. 400)
 		AutomationGesture m_gesture = AutomationGesture::None;
 		size_t m_gestureLane = 0; // the display lane pressed
 		EditorControl m_control = EditorControl::MoveVertically;

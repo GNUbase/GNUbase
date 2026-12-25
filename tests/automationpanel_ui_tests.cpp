@@ -3,12 +3,17 @@
 // window, driven with ui::Automation as MCP's UI tools drive it: opening it with F6, Project > Automation and the
 // toolbar's Open Automation Panel button in the right zone, the horizontal and vertical views and the Operations and
 // Settings pages, the Operations page's Read, Write, Suspend, write mode, Trim and Fill buttons, the Settings page's
-// options, the Automation Functions menu, and the last touched parameters in the parameter selector.
+// options with Show Data on Tracks and Reveal Parameter on Write, the Show options, the Automation Functions menu, and
+// the last touched parameters in the parameter selector.
 #include "uiapp.h"
 
 #include "engine/engine.h"
+#include "engine/time/tempomap.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
+#include "ui/canvas.h"
 #include "ui/docking.h"
+#include "ui/eventdisplay.h"
 #include "ui/tracklist.h"
 
 #include <RmlUi/Core/Element.h>
@@ -70,7 +75,7 @@ namespace
 	// right zone.
 	struct Panel
 	{
-		Panel()
+		explicit Panel(bool pseudoLocalized = false) : app({1200, 700}, pseudoLocalized)
 		{
 			app.appUi().showProject();
 			app.setDpRatio(1.0F);
@@ -92,7 +97,7 @@ namespace
 			throw std::runtime_error("no track " + std::to_string(track));
 		}
 
-		test::UiApp app{ui::Size{1200, 700}};
+		test::UiApp app;
 		uint64_t track = 0;
 	};
 }
@@ -728,4 +733,204 @@ TEST_CASE("the automation panel's R, W and Suspend buttons act on all tracks (pp
 	// Another client's change shows.
 	f.app.call("automation.set", {{"suspendWrite", {"eq"}}});
 	REQUIRE(f.app.waitUntil([&] { return isChecked(suspend("suspendWrite", "eq")); }));
+}
+
+TEST_CASE("the automation panel's Show options open a parameter group's automation tracks on all tracks", "[ui]")
+{
+	// Reference manual p. 893.
+	Panel f;
+	const uint64_t other = f.app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, row(other) + " .automation-toggle").size() == 1; }));
+	const auto shows = [&](uint64_t track, const std::vector<std::string>& names)
+	{
+		std::vector<std::string> shown;
+		for (const Json& parameter : elements(f.app, row(track) + " .automation-parameter"))
+			shown.push_back(parameter.value("text", ""));
+		return shown == names;
+	};
+	const auto bothShow = [&](const std::vector<std::string>& names)
+	{ return f.app.waitUntil([&] { return shows(f.track, names) && shows(other, names); }); };
+	const auto show = [&](const std::string& command)
+	{ click(f.app, ".automation-column.show button[run=\"" + command + "\"]"); };
+	const Json history = f.app.call("history.get");
+
+	// Volume on both tracks, without automation and without changing the project.
+	show("automation.showVolume");
+	REQUIRE(bothShow({"Volume"}));
+	CHECK(f.app.call("automationLane.list").at("lanes").empty());
+	CHECK(f.app.call("history.get") == history);
+
+	// Another group instead of it; repeated clicks step through its parameter sets and start again.
+	show("automation.showPan");
+	REQUIRE(bothShow({"Pan"}));
+	show("automation.showPan");
+	REQUIRE(bothShow({"Pan left", "Pan right"}));
+	show("automation.showPan");
+	REQUIRE(bothShow({"Pan"}));
+	show("automation.showSends");
+	REQUIRE(bothShow({"Send 1 level", "Send 1 on", "Send 1 pre/post"}));
+	show("automation.showSends");
+	REQUIRE(bothShow({"Send 2 level", "Send 2 on", "Send 2 pre/post"}));
+
+	// No inserts: nothing to show.
+	show("automation.showInserts");
+	REQUIRE(bothShow({}));
+
+	// Used Only, kept in ui.automationPanel, leaves out the tracks without automation and the sets without any.
+	const Json lane =
+		f.app.call("automationLane.add", {{"track", other}, {"target", {{"type", "sendLevel"}, {"number", 5}}}})
+			.at("lane")
+			.at("id");
+	f.app.call("automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", -6.0}}}}});
+	click(f.app, "button[option=\"usedOnly\"]");
+	REQUIRE(f.app.waitUntil([&]
+		{ return f.app.call("settings.get", {{"key", "ui.automationPanel"}}).at("value").value("usedOnly", false); }));
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json found = elements(f.app, "button[option=\"usedOnly\"]");
+			return hasClass(found.at(0), "checked");
+		}));
+	show("automation.showSends");
+	REQUIRE(f.app.waitUntil([&] { return shows(other, {"Send 5 level"}); }));
+	CHECK(shows(f.track, {}));
+
+	// Hide All closes them, and Show Used opens every automation track with automation.
+	show("track.hideAllAutomation");
+	REQUIRE(bothShow({}));
+	show("track.showUsedAutomation");
+	REQUIRE(f.app.waitUntil([&] { return shows(other, {"Send 5 level"}); }));
+	CHECK(shows(f.track, {}));
+
+	// A group with nothing to show starts over: it doesn't go on after the set of the group before.
+	const auto usedOnly = [&](bool on)
+	{
+		click(f.app, "button[option=\"usedOnly\"]");
+		REQUIRE(f.app.waitUntil(
+			[&] { return hasClass(elements(f.app, "button[option=\"usedOnly\"]").at(0), "checked") == on; }));
+	};
+	f.app.call("automationLane.remove", {{"lane", lane}});
+	usedOnly(false);
+	show("automation.showEq");
+	REQUIRE(f.app.waitUntil([&] { return !shows(f.track, {}); }));
+	usedOnly(true);
+	show("automation.showSends");
+	REQUIRE(bothShow({}));
+	usedOnly(false);
+	show("automation.showSends");
+	REQUIRE(bothShow({"Send 1 level", "Send 1 on", "Send 1 pre/post"}));
+
+	// A new project starts with a group's first set, also when the old one showed that.
+	show("automation.showPan");
+	REQUIRE(bothShow({"Pan"}));
+	f.app.call("project.new");
+	const uint64_t fresh = f.app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, row(fresh) + " .automation-toggle").size() == 1; }));
+	show("automation.showPan");
+	REQUIRE(f.app.waitUntil([&] { return !shows(fresh, {}); }));
+	CHECK(shows(fresh, {"Pan"}));
+}
+
+TEST_CASE("Show Data on Tracks shows a track's events on its automation tracks", "[ui]")
+{
+	// Reference manual pp. 893-894.
+	Panel f;
+	ui::EventDisplay& display = f.app.appUi().showProject();
+	const uint64_t midi = f.app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	const Json part =
+		f.app.call("midiPart.add", {{"track", midi}, {"position", 0}, {"length", 8 * time::g_ticksPerQuarter}})
+			.at("part")
+			.at("id");
+	Json notes = Json::array();
+	for (int i = 0; i < 8; ++i)
+		notes.push_back({{"position", i * time::g_ticksPerQuarter}, {"length", time::g_ticksPerQuarter / 2},
+			{"pitch", 60 + i}, {"velocity", 0.8}});
+	f.app.call("note.add", {{"part", part}, {"notes", notes}});
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, row(midi) + " .automation-toggle").size() == 1; }));
+	click(f.app, row(midi) + " .automation-toggle");
+	REQUIRE(f.app.waitUntil([&] { return display.laneAutomation().size() == 3; }));
+	const auto parts = [&](size_t lane) -> size_t
+	{
+		const auto* contents =
+			dynamic_cast<const ui::PartContents*>(display.eventArea().QuerySelector("part-contents"));
+		return contents != nullptr && lane < contents->lanes().size() ? contents->lanes()[lane].parts.size() : 0;
+	};
+
+	// On by default: the automation track's lane has the part's notes, as the track's own has.
+	REQUIRE(f.app.waitUntil([&] { return parts(1) == 1; }));
+	CHECK(parts(2) == 1);
+	CHECK(parts(0) == 0);
+	f.app.call("automation.set", {{"showDataOnTracks", false}});
+	REQUIRE(f.app.waitUntil([&] { return parts(2) == 0; }));
+	CHECK(parts(1) == 1);
+	f.app.call("automation.set", {{"showDataOnTracks", true}});
+	REQUIRE(f.app.waitUntil([&] { return parts(2) == 1; }));
+
+	// An audio event's waveform shows on its track's automation tracks too.
+	const Json media =
+		f.app.call("media.add", {{"path", "take.wav"}, {"sampleRate", 48000}, {"channels", 1}, {"length", 480000}})
+			.at("media");
+	const Json clip = f.app.call("clip.add", {{"media", media.at("id")}}).at("clip").at("id");
+	f.app.call(
+		"audioEvent.add", {{"track", f.track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 480000}});
+	const auto waveforms = [&] { return elements(f.app, ".waveforms waveform").size(); };
+	REQUIRE(f.app.waitUntil([&] { return waveforms() == 1; }));
+	click(f.app, row(f.track) + " .automation-toggle");
+	REQUIRE(f.app.waitUntil([&] { return waveforms() == 2; }));
+	f.app.call("automation.set", {{"showDataOnTracks", false}});
+	REQUIRE(f.app.waitUntil([&] { return waveforms() == 1; }));
+}
+
+TEST_CASE("Reveal Parameter on Write opens the automation track of a parameter that is written", "[ui]")
+{
+	// Reference manual p. 894.
+	Panel f;
+	const uint64_t channel = f.channel();
+	f.app.call("track.set", {{"track", f.track}, {"writeAutomation", true}});
+	const auto writing = [&] { return !f.app.call("automation.get").at("writingLanes").empty(); };
+	const auto rows = [&] { return elements(f.app, row(f.track) + " .automation-parameter"); };
+
+	// Off by default: the volume's writing shows nothing.
+	f.app.call("transport.play");
+	f.app.call("channel.set", {{"channel", channel}, {"volume", -6.0}});
+	REQUIRE(f.app.waitUntil(writing));
+	f.app.call("transport.stop");
+	REQUIRE(f.app.waitUntil([&] { return !writing(); }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(rows().empty());
+
+	// On, the pan's shows, and only it.
+	f.app.call("automation.set", {{"revealOnWrite", true}});
+	f.app.call("transport.play");
+	f.app.call("channel.set", {{"channel", channel}, {"pan", 0.5}});
+	REQUIRE(f.app.waitUntil([&] { return rows().size() == 1 && rows().at(0).value("text", "") == "Pan"; }));
+
+	// Hidden while it is written, it stays hidden.
+	REQUIRE(writing());
+	f.app.keys().run("track.hideAllAutomation", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return rows().empty(); }));
+	f.app.call("channel.set", {{"channel", channel}, {"pan", 0.25}});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(rows().empty());
+	f.app.call("transport.stop");
+}
+
+TEST_CASE("the automation panel's pages are translated in pseudo mode", "[ui]")
+{
+	Panel f(true);
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = f.app.ui().dom(std::nullopt, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found.dump());
+		CHECK(found.at(0).at("visible") == true);
+		CHECK(test::translatedTree(found.at(0)));
+	};
+	audit(".automation-tabs");
+	audit(".automation-page.operations");
+	click(f.app, ".automation-tab[page=\"settings\"]");
+	REQUIRE(f.app.waitUntil([&] { return visible(f.app, ".automation-page.settings"); }));
+	audit(".automation-page.settings");
+	for (const char* setting : {"lastTouchedParameter", "freezeTrim"})
+		CHECK(test::selectOptions(f.app, std::string(".automation-panel select[setting=") + setting + "]").size() == 3);
 }
