@@ -599,18 +599,23 @@ namespace gnubase::engine::processors
 			{"midiEffect.list", 1,
 				"Every built-in MIDI effect for the MIDI insert and send slots of MIDI and instrument tracks "
 				"(channel.set midiInserts and midiSends): its id, name, description and parameters, as processor.list "
-				"has them, each with the key it goes by in a slot's parameters.",
+				"has them, each with the key it goes by in a slot's parameters, and active, whether the selectors "
+				"offer "
+				"it (system.setComponentActive).",
 				CommandInfo{}.parameters,
 				Json::parse(R"({"type": "object", "properties": {"effects": {"type": "array"}},
 					"required": ["effects"]})"),
 				true},
-			[](CommandContext&)
+			[](CommandContext& context)
 			{
+				const Json inactive =
+					context.call("settings.get", {{"key", "plugins.inactiveMidiEffects"}}).at("value");
 				Json list = Json::array();
 				for (const BuiltinInfo& info : midiEffects())
 				{
 					Json effect = toJson(info);
 					effect.erase("instrument");
+					effect["active"] = std::find(inactive.begin(), inactive.end(), info.id) == inactive.end();
 					for (size_t i = 0; i < info.parameters.size(); ++i)
 						effect["parameters"][i]["key"] = parameterKey(info.parameters[i]);
 					list.push_back(std::move(effect));

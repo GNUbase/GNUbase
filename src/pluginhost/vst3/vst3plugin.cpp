@@ -411,6 +411,7 @@ namespace gnubase::pluginhost::vst3
 			return false;
 		}
 		// Asked once between initialize and activation, as VST3 requires; a component without the interface wants
+		m_descriptor.doublePrecision = m_processor->canProcessSampleSize(vst::Vst::kSample64) == kResultOk;
 		// all the context the host has.
 		m_hasContextRequirements = false;
 		m_contextRequirements = 0;

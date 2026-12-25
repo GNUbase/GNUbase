@@ -141,6 +141,18 @@
 	{
 		decorator: svg-ninepatch(list-item-selected.svg, 6 6 6 6);
 	}
+	listitem.drop-before
+	{
+		border-top-color: #ffff00;
+	}
+	listitem.drop-after
+	{
+		border-bottom-color: #ffff00;
+	}
+	listitem.drop-into
+	{
+		background-color: #666600;
+	}
 	.arranger-row.current
 	{
 		decorator: svg-ninepatch(list-item-selected.svg, 6 6 6 6);

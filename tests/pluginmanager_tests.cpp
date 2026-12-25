@@ -14,6 +14,9 @@
 #include <algorithm>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <map>
 #include <memory>
 #include <optional>
@@ -153,7 +156,7 @@ TEST_CASE("plugins.get lists the built-in plugins per format, with a Default col
 	CHECK(eq.at("name") == "Parametric EQ");
 	CHECK(eq.at("vendor") == "GNUbase");
 	CHECK(eq.at("kind") == "effect");
-	CHECK(eq.at("features") == Json::array({"audio-effect"}));
+	CHECK(eq.at("features") == Json::array({"audio-effect", "equalizer"}));
 	CHECK(eq.at("hidden") == false);
 	CHECK(eq.at("blocklisted") == false);
 	CHECK(eq.at("collections") == Json::array({"Default"}));
@@ -482,4 +485,163 @@ TEST_CASE("the Default collection takes plugins found after its entries were set
 	CHECK(after.front() == "builtin:eq");
 	CHECK(hasId(after, "test:gain"));
 	CHECK(after.size() == ids.size() + 1);
+}
+
+TEST_CASE("Sort By Category and By Vendor put the Default collection's plugins into folders", "[unit]")
+{
+	Engine engine;
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	Client client(engine);
+	const std::unique_ptr<plugin::remote::RemotePlugin> gain =
+		engine.pluginHosts().load({"test:gain", "", "Somebody"}).get();
+
+	const auto folders = [](const Json& collection)
+	{
+		std::map<std::string, Json> found;
+		for (const Json& entry : collection.at("entries"))
+		{
+			REQUIRE(entry.at("type") == "folder");
+			found[entry.at("name").get<std::string>()] = entry.at("plugins");
+		}
+		return found;
+	};
+
+	std::vector<std::string> all = entryIds(findCollection(run(client, "plugins.get"), "effect", "Default"));
+	std::sort(all.begin(), all.end());
+	REQUIRE(hasId(all, "test:gain"));
+
+	// A folder per category, in order, each plugin in the one its features name; "Other" for those without one.
+	Json state = run(client, "plugins.collectionSort", {{"kind", "effect"}, {"by", "category"}});
+	Json sorted = findCollection(state, "effect", "Default");
+	auto byName = folders(sorted);
+	CHECK(byName.at("Equalizer") == Json::array({"builtin:eq"}));
+	CHECK(byName.at("Reverb") == Json::array({"builtin:reverb"}));
+	CHECK(byName.at("Other").size() > 1);
+	CHECK(hasId(byName.at("Other").get<std::vector<std::string>>(), "test:gain"));
+	std::vector<std::string> names;
+	for (const Json& entry : sorted.at("entries"))
+		names.push_back(entry.at("name").get<std::string>());
+	CHECK(std::is_sorted(names.begin(), names.end()));
+	std::vector<std::string> ids = entryIds(sorted);
+	std::sort(ids.begin(), ids.end());
+	CHECK(ids == all); // every plugin once
+
+	// By vendor, all of these are GNUbase's, in the order of their names.
+	state = run(client, "plugins.collectionSort", {{"kind", "effect"}, {"by", "vendor"}});
+	sorted = findCollection(state, "effect", "Default");
+	byName = folders(sorted);
+	REQUIRE(byName.size() == 1);
+	CHECK(byName.count("GNUbase") == 1);
+	const Json plugins = run(client, "plugins.get");
+	names.clear();
+	for (const std::string& id : entryIds(sorted))
+		names.push_back(findPlugin(plugins, id).at("name").get<std::string>());
+	CHECK(std::is_sorted(names.begin(), names.end()));
+
+	// It is what the setting holds, and the other kinds stay as they were.
+	const Json stored = run(client, "settings.get", {{"key", "plugins.collections"}}).at("value");
+	CHECK(stored.at("effect").at("collections").at("Default") == sorted.at("entries"));
+	CHECK(stored.at("instrument").at("collections").empty());
+}
+
+TEST_CASE("Remove Unavailable Plug-ins cleans every collection but the Default ones", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	for (const char* kind : {"effect", "instrument"})
+	{
+		run(client, "plugins.collectionAdd", {{"kind", kind}, {"name", "Mine"}});
+		run(client, "plugins.collectionSetEntries",
+			{{"kind", kind}, {"name", "Mine"},
+				{"entries",
+					Json::array({{{"type", "plugin"}, {"id", "clap:gone"}}, {{"type", "separator"}},
+						{{"type", "folder"}, {"name", "F"},
+							{"plugins", Json::array({"builtin:eq", "vst3:gone", "builtin:gate"})}},
+						{{"type", "plugin"}, {"id", "builtin:limiter"}}})}});
+	}
+	run(client, "settings.set",
+		{{"key", "plugins.blocklist"},
+			{"value", Json::array({{{"id", "builtin:gate"}, {"path", ""}, {"reason", "crashed"}}})}});
+	events(client);
+
+	// The unknown and the blocklisted ones go, also from folders; a hidden plugin is still available.
+	run(client, "plugins.setHidden", {{"plugin", "builtin:limiter"}, {"hidden", true}});
+	events(client);
+	CHECK(run(client, "plugins.removeUnavailable").at("removed") ==
+		Json::array({"builtin:gate", "clap:gone", "vst3:gone"}));
+	const Json left = Json::array(
+		{{{"type", "separator"}}, {{"type", "folder"}, {"name", "F"}, {"plugins", Json::array({"builtin:eq"})}},
+			{{"type", "plugin"}, {"id", "builtin:limiter"}}});
+	const Json state = run(client, "plugins.get");
+	CHECK(findCollection(state, "effect", "Mine").at("entries") == left);
+	CHECK(findCollection(state, "instrument", "Mine").at("entries") == left);
+	const auto announced = events(client);
+	REQUIRE(announced.count("plugins.changed") == 1);
+	CHECK(announced.at("plugins.changed").at(0).at("collections") == state.at("collections"));
+
+	// Nothing left to remove: no change.
+	CHECK(run(client, "plugins.removeUnavailable").at("removed").empty());
+	CHECK(events(client).count("plugins.changed") == 0);
+}
+
+TEST_CASE("Remove Unavailable Plug-ins is refused while plugins are only missing for now", "[unit]")
+{
+	Engine engine(gnubase::audio::makeBackends(), {}, gnubase::midi::makeBackends(), false,
+		true); // third-party plugins deactivated
+	Client client(engine);
+	CHECK_THAT(reject(client, "plugins.removeUnavailable", Json::object()), ContainsSubstring("deactivated"));
+}
+
+TEST_CASE("plugins.get says which plugins the project uses and which support 64-bit float processing", "[unit]")
+{
+	Engine engine;
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	Client client(engine);
+	const auto used = [&client](const char* id)
+	{ return findPlugin(run(client, "plugins.get"), id).at("inProject").get<bool>(); };
+	CHECK(!used("builtin:eq"));
+	CHECK(!used("builtin:testSynth"));
+
+	const ObjectId channel = addAudioTrack(client);
+	run(client, "plugin.insert", {{"channel", channel}, {"plugin", "builtin:eq"}});
+	run(client, "track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	CHECK(used("builtin:eq"));
+	CHECK(used("builtin:testSynth"));
+	CHECK(!used("builtin:gate"));
+	run(client, "history.undo");
+	CHECK(!used("builtin:testSynth"));
+
+	const std::unique_ptr<plugin::remote::RemotePlugin> gain =
+		engine.pluginHosts().load({"test:gain", "", "GNUbase"}).get();
+	const std::unique_ptr<plugin::remote::RemotePlugin> latency =
+		engine.pluginHosts().load({"test:latency", "", "GNUbase"}).get();
+	const Json state = run(client, "plugins.get");
+	CHECK(findPlugin(state, "test:gain").at("doublePrecision") == true);
+	CHECK(findPlugin(state, "test:latency").at("doublePrecision") == false);
+	CHECK(findPlugin(state, "builtin:eq").at("doublePrecision") == false);
+}
+
+TEST_CASE("plugins.report describes the system, the plugins and the blocklist, and writes it into a file", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "settings.set",
+		{{"key", "plugins.blocklist"},
+			{"value", Json::array({{{"id", "clap:bad"}, {"path", "bad.clap"}, {"reason", "hung"}}})}});
+	run(client, "plugins.setHidden", {{"plugin", "builtin:eq"}, {"hidden", true}});
+
+	const std::string text = run(client, "plugins.report").at("text").get<std::string>();
+	CHECK_THAT(text, ContainsSubstring(std::string("GNUbase ") + version()));
+	CHECK_THAT(text, ContainsSubstring("logical processors"));
+	CHECK_THAT(text, ContainsSubstring("\nLimiter\n  Id: builtin:limiter\n  Vendor: GNUbase\n"));
+	CHECK_THAT(text, ContainsSubstring("Hidden: yes"));
+	CHECK_THAT(text, ContainsSubstring("\nclap:bad\n  File: bad.clap\n  Reason: hung\n"));
+
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "report.txt";
+	run(client, "plugins.report", {{"path", file.u8string()}});
+	std::ifstream in(file, std::ios::binary);
+	CHECK(std::string(std::istreambuf_iterator<char>(in), {}) == text);
+	const std::filesystem::path nowhere = file / "report.txt"; // below a file
+	CHECK_THAT(reject(client, "plugins.report", {{"path", nowhere.u8string()}}), ContainsSubstring("report.txt"));
 }

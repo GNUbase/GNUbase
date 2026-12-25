@@ -105,6 +105,8 @@ namespace gnubase::pluginhost::clap
 		// AudioPorts
 		uint32_t audioPortCount(bool input) const override;
 		bool audioPortInfo(bool input, uint32_t index, plugin::AudioPortInfo& info) const override;
+		// Whether every audio port takes 64-bit samples.
+		bool supportsDoublePrecision() const;
 		// ConfigurableAudioPorts
 		bool applyAudioPortRequests(const std::vector<plugin::AudioPortRequest>& requests) override;
 		// AudioPortsActivation

@@ -71,7 +71,7 @@ namespace gnubase::pluginhost
 			std::unique_ptr<plugin::Plugin> plugin = factory->create(descriptor.id, host);
 			if (!plugin || !plugin->init())
 				throw std::runtime_error("the plugin " + descriptor.id + " in " + path + " failed to initialize");
-			result.plugins.push_back(descriptor);
+			result.plugins.push_back(plugin->descriptor()); // which now says what only an instance knows
 		}
 		return result;
 	}

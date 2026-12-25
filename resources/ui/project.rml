@@ -893,6 +893,7 @@
 		</menuitem>
 		<menuitem command="window.pluginManager" data-i18n="menu.studio.pluginManager">Plug-in Manager</menuitem>
 		<menuitem command="window.studioSetup" data-i18n="menu.studio.studioSetup">Studio Setup...</menuitem>
+				<menuitem command="window.systemComponents" data-i18n="menu.studio.systemComponents">System Component Information</menuitem>
 	</menu>
 
 	<!-- docs/features/workspaces.md: ui::WorkspacesMenu adds No Workspace and the workspaces after these -->

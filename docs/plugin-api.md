@@ -45,7 +45,7 @@ The API is the header-only module `src/plugin` (CMake target `gnubase-plugin`), 
 
 | Type | Role |
 |---|---|
-| `Descriptor` | id (`<format>:<format id>`), format, the format's own id, name, vendor, version, CLAP's feature names (`instrument`, `audio-effect`, `note-effect`, `analyzer`, ...). DAWproject's plugin elements need the format and its id separately. |
+| `Descriptor` | id (`<format>:<format id>`), format, the format's own id, name, vendor, version, CLAP's feature names (`instrument`, `audio-effect`, `note-effect`, `analyzer`, ...). DAWproject's plugin elements need the format and its id separately. After `init`, an instance's descriptor also says whether the plugin supports 64-bit float processing (`doublePrecision`: `canProcessSampleSize(kSample64)`, or CLAP's `CLAP_AUDIO_PORT_SUPPORTS_64BITS` on every audio port), for information. |
 | `Factory` | lists the descriptors of one plugin file (or of the built-ins) and creates instances. The scanner (#66) uses it. |
 | `Plugin` | an instance: `init`, `setProcessMode`, `activate(sampleRate, minFrames, maxFrames)`, `deactivate`, `startProcessing`, `stopProcessing`, `reset`, `process`, `extension(id)`, `onMainThread`. |
 | `Host` | what the plugin may ask: `requestRestart`, `requestProcess`, `requestCallback`, `extension(id)`. |

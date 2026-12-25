@@ -750,6 +750,7 @@ namespace gnubase::pluginhost::clap
 		m_fdSupport = static_cast<const clap_plugin_posix_fd_support_t*>(find(CLAP_EXT_POSIX_FD_SUPPORT));
 #endif
 		readParamCookies();
+		m_descriptor.doublePrecision = supportsDoublePrecision();
 		m_initialized = true;
 		return true;
 	}
@@ -1257,6 +1258,22 @@ namespace gnubase::pluginhost::clap
 	uint32_t ClapPlugin::audioPortCount(bool input) const
 	{
 		return m_audioPorts != nullptr ? m_audioPorts->count(m_plugin, input) : 0;
+	}
+
+	bool ClapPlugin::supportsDoublePrecision() const
+	{
+		if (m_audioPorts == nullptr)
+			return false;
+		uint32_t ports = 0;
+		for (const bool input : {true, false})
+			for (uint32_t index = 0; index < m_audioPorts->count(m_plugin, input); ++index, ++ports)
+			{
+				clap_audio_port_info_t port{};
+				if (!m_audioPorts->get(m_plugin, index, input, &port) ||
+					(port.flags & CLAP_AUDIO_PORT_SUPPORTS_64BITS) == 0)
+					return false;
+			}
+		return ports != 0;
 	}
 
 	bool ClapPlugin::audioPortInfo(bool input, uint32_t index, plugin::AudioPortInfo& info) const

@@ -14,6 +14,10 @@
 #include <cctype>
 #include <chrono>
 #include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -110,6 +114,57 @@ namespace
 		return !collection.is_null() &&
 			std::any_of(collection.at("entries").begin(), collection.at("entries").end(),
 				[&](const Json& entry) { return entry.value("id", std::string()) == id; });
+	}
+
+	// The entries of the active effect collection, short: "eq" for builtin:eq, "-" for a separator, and a folder with
+	// its plugins in parentheses, "F(gate limiter)".
+	std::string entriesOf(test::UiApp& app, const std::string& name)
+	{
+		const auto brief = [](const Json& id)
+		{
+			const auto text = id.get<std::string>();
+			return text.substr(text.find(':') + 1);
+		};
+		std::string text;
+		const Json found = collection(app, "effect", name);
+		for (const Json& entry : found.at("entries"))
+		{
+			text += text.empty() ? "" : " ";
+			if (entry.at("type") == "separator")
+			{
+				text += "-";
+			}
+			else if (entry.at("type") == "plugin")
+			{
+				text += brief(entry.at("id"));
+			}
+			else
+			{
+				text += entry.at("name").get<std::string>() + "(";
+				for (const Json& id : entry.at("plugins"))
+					text += (text.back() == '(' ? "" : " ") + brief(id);
+				text += ")";
+			}
+		}
+		return text;
+	}
+
+	// Where in an element: 0 at its top, 1 at its bottom.
+	ui::Point inside(test::UiApp& app, const std::string& selector, double height)
+	{
+		const Json found = elements(app, selector);
+		REQUIRE(found.size() == 1);
+		const Json box = found[0].at("box");
+		return {static_cast<int>(box.at("x").get<double>() + (box.at("width").get<double>() / 2.0)),
+			static_cast<int>(box.at("y").get<double>() + (box.at("height").get<double>() * height))};
+	}
+
+	// Drags a row onto a height of another element.
+	void dragTo(test::UiApp& app, const std::string& from, const std::string& to, double height)
+	{
+		INFO(from << " to " << to << " at " << height);
+		app.ui().drag(std::nullopt, {"", 0, inside(app, from, 0.5)}, {"", 0, inside(app, to, height)});
+		app.shell().step(std::chrono::milliseconds(0));
 	}
 
 	void type(test::UiApp& app, const std::string& selector, const std::string& value)
@@ -288,6 +343,123 @@ TEST_CASE("the Plug-in Manager's collections pane makes, fills and removes a col
 	CHECK(app.call("plugins.get").at("collections").at("effect").at("activeCollection") == "Default");
 }
 
+TEST_CASE("the Plug-in Manager's collections take plugins, folders and separators by drag and drop", "[ui]")
+{
+	test::UiApp app{{1280, 1000}};
+	app.call("plugins.collectionAdd", {{"kind", "effect"}, {"name", "Mine"}});
+	app.call("plugins.collectionSetEntries",
+		{{"kind", "effect"}, {"name", "Mine"},
+			{"entries",
+				Json::array({{{"type", "plugin"}, {"id", "builtin:eq"}},
+					{{"type", "folder"}, {"name", "F"}, {"plugins", Json::array({"builtin:gate"})}},
+					{{"type", "separator"}}})}});
+	open(app);
+	const auto row = [](const std::string& value) { return "#pm-entries listitem[value=\"" + value + "\"]"; };
+	const auto becomes = [&app](const std::string& entries)
+	{
+		const bool stored = app.waitUntil([&] { return entriesOf(app, "Mine") == entries; });
+		INFO(entriesOf(app, "Mine"));
+		CHECK(stored);
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto listRow = [&app](const std::string& id)
+	{ return "#pm-rows-effect tr[value=\"" + rowOf(app, known(app, id).at("name").get<std::string>()) + "\"]"; };
+
+	// The Default collection takes nothing.
+	const Json before = collection(app, "effect", "Default");
+	dragTo(app, listRow("builtin:limiter"), row("1"), 0.9);
+	CHECK(collection(app, "effect", "Default") == before);
+
+	app.call("plugins.collectionActivate", {{"kind", "effect"}, {"name", "Mine"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, "#pm-entries listitem").size() == 4; }));
+	app.shell().step(std::chrono::milliseconds(0));
+
+	// A plugin of the list, into the folder, and selected ones together before the first entry; the row under the
+	// mouse shows meanwhile where the drop goes.
+	const ui::Point from = inside(app, listRow("builtin:limiter"), 0.5);
+	app.ui().press(std::nullopt, {"", 0, from}, ui::MouseButton::Left);
+	app.ui().move(std::nullopt, {"", 0, ui::Point{from.x + 20, from.y}});
+	app.ui().move(std::nullopt, {"", 0, inside(app, row("2"), 0.1)});
+	CHECK(elements(app, row("2") + ".drop-before").size() == 1);
+	app.ui().move(std::nullopt, {"", 0, inside(app, row("1"), 0.9)});
+	CHECK(elements(app, row("1") + ".drop-after").size() == 1);
+	CHECK(elements(app, row("2") + ".drop-before").empty());
+	app.ui().move(std::nullopt, {"", 0, inside(app, row("2"), 0.7)});
+	CHECK(elements(app, row("2") + ".drop-into").size() == 1);
+	app.ui().release(std::nullopt, {"", 0, inside(app, row("2"), 0.7)}, ui::MouseButton::Left);
+	becomes("eq F(gate limiter) -");
+	click(app, listRow("builtin:compressor"));
+	click(app, listRow("builtin:reverb"), {"ctrl"});
+	dragTo(app, listRow("builtin:reverb"), row("1"), 0.2);
+	becomes("compressor reverb eq F(gate limiter) -");
+
+	// Entries: below the last row they go to the end, a plugin out of the folder and into it before another, and one
+	// that the collection has already moves.
+	dragTo(app, row("1"), "#pm-entries", 0.95);
+	becomes("reverb eq F(gate limiter) - compressor");
+	dragTo(app, row("3.2"), row("2"), 0.8);
+	becomes("reverb eq limiter F(gate) - compressor");
+	dragTo(app, row("1"), row("4.1"), 0.2);
+	becomes("eq limiter F(reverb gate) - compressor");
+	dragTo(app, listRow("builtin:eq"), row("3.1"), 0.8);
+	becomes("limiter F(reverb eq gate) - compressor");
+
+	// A folder and a separator move, but never into a folder, and a folder takes its plugins with it.
+	dragTo(app, row("3"), row("2"), 0.7);
+	becomes("limiter F(reverb eq gate) - compressor");
+	dragTo(app, row("3"), row("1"), 0.2);
+	becomes("- limiter F(reverb eq gate) compressor");
+	click(app, row("3"));
+	click(app, row("3.1"), {"ctrl"});
+	dragTo(app, row("3"), row("2"), 0.2);
+	becomes("- F(reverb eq gate) limiter compressor");
+	dragTo(app, row("2"), row("2.2"), 0.8); // onto itself
+	becomes("- F(reverb eq gate) limiter compressor");
+}
+
+TEST_CASE("the Plug-in Manager sorts the Default collection and removes unavailable plug-ins", "[ui]")
+{
+	test::UiApp app{{1280, 1000}};
+	app.call("plugins.collectionAdd", {{"kind", "effect"}, {"name", "Mine"}});
+	app.call("plugins.collectionSetEntries",
+		{{"kind", "effect"}, {"name", "Mine"},
+			{"entries",
+				Json::array({{{"type", "plugin"}, {"id", "clap:gone"}}, {{"type", "plugin"}, {"id", "builtin:eq"}}})}});
+	open(app);
+	REQUIRE(app.waitUntil([&] { return !elements(app, "#pm-entries listitem").empty(); }));
+
+	const auto firstRow = [&app] { return text(app, "#pm-entries listitem[value=\"1\"]"); };
+	click(app, "#pm-sort-vendor");
+	REQUIRE(app.waitUntil([&] { return firstRow() == "GNUbase"; }));
+	click(app, "#pm-sort-category");
+	REQUIRE(app.waitUntil([&] { return firstRow() == "Compressor"; }));
+	CHECK(text(app, "#pm-entries listitem[value=\"1.1\"]") == "Compressor");
+
+	click(app, "#pm-cleanup");
+	REQUIRE(app.waitUntil([&] { return entriesOf(app, "Mine") == "eq"; }));
+	CHECK(app.waitUntil([&] { return text(app, "#pm-message") == "Unavailable plug-ins removed: 1"; }));
+
+	// Only the Default collection is sorted.
+	app.call("plugins.collectionActivate", {{"kind", "effect"}, {"name", "Mine"}});
+	REQUIRE(app.waitUntil([&] { return disabled(app, "#pm-sort-vendor"); }));
+	CHECK(disabled(app, "#pm-sort-category"));
+}
+
+TEST_CASE("the Plug-in Manager saves the plug-in report into the file chosen", "[ui]")
+{
+	test::UiApp app{{1280, 1000}};
+	const test::TempDir dir;
+	open(app);
+	click(app, "#pm-report");
+	REQUIRE(app.waitUntil([&] { return app.shell().fileDialogs().size() == 1; }));
+	CHECK(app.shell().fileDialogs().begin()->second.kind == ui::FileDialogKind::Save);
+	app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {dir.path() / "report"});
+	const std::filesystem::path file = dir.path() / "report.txt";
+	REQUIRE(app.waitUntil([&] { return std::filesystem::exists(file); }));
+	std::ifstream in(file, std::ios::binary);
+	CHECK(std::string(std::istreambuf_iterator<char>(in), {}) == app.call("plugins.report").at("text"));
+}
+
 TEST_CASE("the Plug-in Manager's Blocklist tab reactivates a blocklisted plugin", "[ui]")
 {
 	test::UiApp app{{1280, 900}};
@@ -311,6 +483,51 @@ TEST_CASE("the Plug-in Manager's Blocklist tab reactivates a blocklisted plugin"
 }
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("the Plug-in Manager's display options choose the plugins listed", "[ui]")
+{
+	test::UiApp app{{1280, 1000}};
+	app.engine().pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	open(app);
+	const Loaded loaded = loadTestPlugins(app);
+	const auto names = [&app]
+	{
+		std::vector<std::string> found;
+		for (const Json& cell : elements(app, "#pm-rows-effect tr td:first-child"))
+			found.push_back(cell.value("text", std::string()));
+		return found;
+	};
+	const auto name = [&app](const std::string& id) { return known(app, id).at("name").get<std::string>(); };
+	const std::vector<std::string> all = names();
+	REQUIRE(all.size() > 2);
+
+	// Those that support 64-bit float processing: of these, only the test gain; the information says so too.
+	choose(app, "#pm-display", "doublePrecision");
+	CHECK(app.waitUntil([&] { return names() == std::vector<std::string>{name("test:gain")}; }));
+	click(app, "#pm-rows-effect tr");
+	CHECK(app.waitUntil([&] { return text(app, "#pm-info-precision") == "Supported"; }));
+
+	// Those used in the project, also as it changes.
+	choose(app, "#pm-display", "inProject");
+	CHECK(app.waitUntil([&] { return names().empty(); }));
+	const uint64_t channel = app.call("track.add", {{"type", "audio"}}).at("track").at("channel").get<uint64_t>();
+	app.call("plugin.insert", {{"channel", channel}, {"plugin", "builtin:eq"}});
+	CHECK(app.waitUntil([&] { return names() == std::vector<std::string>{name("builtin:eq")}; }));
+
+	// Those not in the active collection: none while that is the Default one, which has them all.
+	choose(app, "#pm-display", "notActive");
+	CHECK(app.waitUntil([&] { return names().empty(); }));
+	app.call("plugins.collectionAdd", {{"kind", "effect"}, {"name", "Mine"}});
+	app.call("plugins.collectionSetEntries",
+		{{"kind", "effect"}, {"name", "Mine"}, {"entries", Json::array({{{"type", "plugin"}, {"id", "builtin:eq"}}})}});
+	app.call("plugins.collectionActivate", {{"kind", "effect"}, {"name", "Mine"}});
+	std::vector<std::string> others = all;
+	others.erase(std::remove(others.begin(), others.end(), name("builtin:eq")), others.end());
+	CHECK(app.waitUntil([&] { return names() == others; }));
+
+	choose(app, "#pm-display", "all");
+	CHECK(app.waitUntil([&] { return names() == all; }));
+}
+
 TEST_CASE("the Plug-in Manager lists the test plugins with their vendor, format and version", "[ui]")
 {
 	test::UiApp app{{1280, 900}};

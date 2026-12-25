@@ -313,6 +313,39 @@ TEST_CASE("plugins.scan caches a file's plugins by its path, size and modificati
 	REQUIRE(findFile(again, path).at("cached") == true);
 }
 
+TEST_CASE(
+	"a scan asks whether plugins support 64-bit float processing, also of files cached before it did", "[integration]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "gain.test";
+	writeFile(file, "gain");
+	const std::string path = file.string();
+	Engine engine;
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	Client client(engine);
+	const auto cachedPrecision = [&client]
+	{
+		return run(client, "settings.get", {{"key", "plugins.scanCache"}})
+			.at("value")
+			.at(0)
+			.at("plugins")
+			.at(0)
+			.at("doublePrecision");
+	};
+
+	scanAndWait(client, {path}, 30000);
+	CHECK(findPlugin(run(client, "plugins.get"), "test:gain").at("doublePrecision") == true);
+	CHECK(cachedPrecision() == true);
+
+	// An entry that doesn't say it, as an older GNUbase wrote them, doesn't answer: the file is scanned once more.
+	Json cache = run(client, "settings.get", {{"key", "plugins.scanCache"}}).at("value");
+	cache.at(0).at("plugins").at(0).erase("doublePrecision");
+	run(client, "settings.set", {{"key", "plugins.scanCache"}, {"value", cache}});
+	CHECK(findFile(scanAndWait(client, {path}, 30000), path).at("cached") == false);
+	CHECK(cachedPrecision() == true);
+	CHECK(findFile(scanAndWait(client, {path}, 30000), path).at("cached") == true);
+}
+
 TEST_CASE("plugins.reactivate rescans the plugins it takes off the blocklist", "[integration]")
 {
 	const test::TempDir dir;

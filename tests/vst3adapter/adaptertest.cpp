@@ -221,7 +221,7 @@ namespace
 		{
 			if (state != 0)
 			{
-				m_latency = latencyOf(m_state.values[Latency]);
+				m_latency = getLatencySamples();
 				for (std::vector<float>& line : m_delay)
 					line.assign(g_maxLatency + 1, 0.0f);
 				m_position = 0;
@@ -279,8 +279,9 @@ namespace
 		}
 
 		tresult PLUGIN_API canProcessSampleSize(vst::int32 size) override
+		// The MIDI 2 class says that it takes 64-bit samples too, which the host only reports.
 		{
-			return size == sv::kSample32 ? kResultTrue : kResultFalse;
+			return size == sv::kSample32 || (m_midi2 && size == sv::kSample64) ? kResultTrue : kResultFalse;
 		}
 
 		vst::uint32 PLUGIN_API getLatencySamples() override { return latencyOf(m_state.values[Latency]); }

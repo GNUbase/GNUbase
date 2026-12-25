@@ -415,6 +415,7 @@ add_library(gnubase-engine STATIC
 	plugins/pluginscanner.cpp plugins/pluginscanner.h
 	plugins/pluginslot.cpp plugins/pluginslot.h
 	plugins/slotinstances.cpp plugins/slotinstances.h
+	plugins/systemcomponents.cpp plugins/systemcomponents.h
 	processors/builtin.cpp processors/builtin.h
 	processors/builtinplugin.cpp processors/builtinplugin.h
 	processors/drummachine.cpp processors/drummachine.h

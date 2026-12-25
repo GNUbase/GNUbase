@@ -779,6 +779,8 @@ namespace gnubase::ui
 			  {
 				  const Json& values = event.data.at("values");
 				  readColorSettings(values);
+				  if (values.contains("plugins.inactiveMidiEffects"))
+					  requestMidiEffects();
 				  if (const auto level = values.find("audio.defaultSendLevel"); level != values.end())
 				  {
 					  m_defaultSendLevel = level->get<double>();
@@ -1017,14 +1019,7 @@ namespace gnubase::ui
 					hideControllers(result.value.at("value"));
 			});
 		// The MIDI effects the slots offer, with their parameters (midiEffect.list).
-		m_binding.send("midiEffect.list", Json::object(),
-			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
-			{
-				if (alive.expired() || !result.ok())
-					return;
-				m_midiEffects = result.value.at("effects");
-				m_stale = true;
-			});
+		requestMidiEffects();
 		for (const char* key : {"ui.colorizeTracks", "ui.colorizeFolderTracks", "ui.colorStrength"})
 			m_binding.send("settings.get", {{"key", key}},
 				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
@@ -2801,9 +2796,15 @@ namespace gnubase::ui
 				std::to_string(divider));
 		if (!sends && m_dividerTo < 0)
 			showDivider(divider);
-		Options effects = {{"", "No Effect"}};
-		for (const Json& effect : m_midiEffects)
-			effects.emplace_back(effect.at("id").get<std::string>(), effect.at("name").get<std::string>());
+		// The active effects (reference manual p. 574), and in a slot that has a deactivated one that one too.
+		const auto effectsFor = [this](const std::string& loaded)
+		{
+			Options effects = {{"", "No Effect"}};
+			for (const Json& effect : m_midiEffects)
+				if (effect.at("active") == true || effect.at("id") == loaded)
+					effects.emplace_back(effect.at("id").get<std::string>(), effect.at("name").get<std::string>());
+			return effects;
+		};
 		// A send plays to the track's own output or to another instrument track (p. 1106).
 		Options outputs = {{"0", "Track Output"}};
 		for (const Json& track : m_project->at("tracks"))
@@ -2823,7 +2824,7 @@ namespace gnubase::ui
 			setClass(*box, "off", !slot.at("on").get<bool>());
 			setClass(*box, "recorded", !sends && static_cast<int>(index) < divider);
 			if (Rml::Element* select = box->QuerySelector("select[control=" + name + "-effect]"))
-				widgets::fill(*select, effects, id);
+				widgets::fill(*select, effectsFor(id), id);
 			if (Rml::Element* on = box->QuerySelector("button[control=" + name + "-on]"))
 				checked(*on, slot.at("on").get<bool>());
 			if (Rml::Element* output = box->QuerySelector("select[control=" + name + "-output]"))
@@ -2975,6 +2976,18 @@ namespace gnubase::ui
 			return;
 		}
 		sendChannel({{section, std::move(rack)}});
+	}
+
+	void Inspector::requestMidiEffects()
+	{
+		m_binding.send("midiEffect.list", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok())
+					return;
+				m_midiEffects = result.value.at("effects");
+				m_stale = true;
+			});
 	}
 
 	void Inspector::setMidiParameterMenu(const Rml::Element& target)

@@ -1228,6 +1228,8 @@ namespace gnubase::testformat
 				descriptor.features = {"analyzer"};
 			else
 				descriptor.features = {"audio-effect"};
+			// The gain says that it supports 64-bit float processing, which hosts ask of an instance (#117).
+			descriptor.doublePrecision = std::string_view(entry.name) == "gain";
 			return descriptor;
 		}
 
