@@ -4,6 +4,7 @@
 #include "platform/log.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace gnubase::engine
 {
@@ -211,6 +212,48 @@ namespace gnubase::engine
 		if (!send({Request::Type::Set, 0, clamped, 0}))
 			return false;
 		m_requested = clamped;
+		return true;
+	}
+
+	time::Samples Retiming::operator()(time::Samples position) const
+	{
+		return std::min(to.toSamples(time::gridTicks(position, from, fromRate), toRate), g_maxPosition);
+	}
+
+	void Retiming::retime(TransportSettings& settings) const
+	{
+		for (time::Samples* position :
+			{&settings.left, &settings.right, &settings.punchInPosition, &settings.punchOutPosition})
+			*position = (*this)(*position);
+		if (toRate == fromRate)
+			return;
+		for (time::Samples* amount : {&settings.preRollAmount, &settings.postRollAmount})
+			*amount = std::llround(static_cast<double>(*amount) * toRate / fromRate);
+	}
+
+	bool Transport::retime(std::shared_ptr<const Retiming> retiming)
+	{
+		const uint64_t applied = appliedRequests();
+		m_retimings.erase(std::remove_if(m_retimings.begin(), m_retimings.end(),
+							  [applied](const auto& sent) { return sent.first <= applied; }),
+			m_retimings.end());
+		// The cursor shows at its new place at once, as after a locate.
+		const time::Samples cursor = position();
+		const time::Samples moved = recordingNow() ? cursor : (*retiming)(cursor);
+		Request request;
+		request.type = Request::Type::Retime;
+		request.retiming = retiming.get();
+		request.locate = moved != cursor ? m_locates + 1 : m_locates;
+		if (!send(request))
+			return false;
+		if (moved != cursor)
+		{
+			++m_locates;
+			m_sent.store(m_locates, moved);
+		}
+		retiming->retime(m_requested);
+		m_playbackStart = (*retiming)(m_playbackStart);
+		m_retimings.emplace_back(m_sentRequests, std::move(retiming));
 		return true;
 	}
 
@@ -436,6 +479,26 @@ namespace gnubase::engine
 			if (m_recordAt >= 0) // waiting for the record start: it follows the punch in (#588)
 				m_recordAt = recordStart(m_settings, std::max(m_start, m_position), m_position);
 			return;
+		case Request::Type::Retime:
+		{
+			const Retiming& retimed = *request.retiming;
+			if (!m_recording)
+			{
+				if (m_lapAt >= 0)
+					m_lapAt = retimed(m_lapAt);
+				if (m_lapFrom >= 0)
+					m_lapFrom = retimed(m_lapFrom);
+				m_position = retimed(m_position);
+			}
+			m_locate = request.locate;
+			m_start = retimed(m_start);
+			if (m_recordAt >= 0)
+				m_recordAt = retimed(m_recordAt);
+			if (m_stopAt >= 0)
+				m_stopAt = retimed(m_stopAt);
+			retimed.retime(m_settings);
+			return;
+		}
 		case Request::Type::Arrange:
 			if (request.record)
 			{
@@ -568,13 +631,15 @@ namespace gnubase::engine
 		return (point >= m_position && point < right) || (point >= left && (point < right || right < left));
 	}
 
-	void Transport::update(const ArrangerPlan* plan) noexcept
+	void Transport::update(const ArrangerPlan* plan, uint64_t program) noexcept
 	{
-		Request request;
 		uint64_t applied = 0;
-		while (m_requests.tryPop(request))
+		while (m_waits || m_requests.tryPop(m_waiting))
 		{
-			apply(request);
+			m_waits = m_waiting.type == Request::Type::Retime && m_waiting.retiming->program > program;
+			if (m_waits)
+				break;
+			apply(m_waiting);
 			++applied;
 		}
 		m_applied.store(m_locate, m_position);
@@ -593,9 +658,10 @@ namespace gnubase::engine
 		publish(true);
 	}
 
-	const graph::TransportBlock& Transport::advance(uint32_t frames, const ArrangerPlan* plan) noexcept
+	const graph::TransportBlock& Transport::advance(
+		uint32_t frames, const ArrangerPlan* plan, uint64_t program) noexcept
 	{
-		update(plan);
+		update(plan, program);
 		const bool arranged = plan != nullptr && plan->plays();
 		// Playback enters the chain where it starts without the pre-roll, so that the pre-roll plays into the step. A
 		// new plan (a chain edit, another active chain) has other step indices: the state finds its step and a step

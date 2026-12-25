@@ -94,10 +94,10 @@ namespace gnubase::engine
 
 		// The audio thread, before the transport plays the block: holds a start until its time and moves playback that
 		// is out of the peers' phase, unless it records or externalSync moves it. latency is the output latency in
-		// frames.
+		// frames, program the generation of the program that the block plays (Transport::update).
 		void process(const audio::DeviceBlock& block, double deviceRate, uint32_t latency, Transport& transport,
 			const time::TempoMap& tempo, const time::SignatureMap& signatures, double sampleRate,
-			const ArrangerPlan* plan, bool externalSync) noexcept;
+			const ArrangerPlan* plan, uint64_t program, bool externalSync) noexcept;
 
 		// The move that waits for its cue (#2318).
 		CuedChase& chase() { return m_follower.chase(); }

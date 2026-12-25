@@ -93,8 +93,8 @@ namespace
 			for (int i = 0; i < blocks; ++i)
 			{
 				const gnubase::audio::DeviceBlock block{nullptr, nullptr, g_block, frame, now, midiIn, midiOut};
-				link.process(block, g_rate, latency, transport, tempo, signatures, g_rate, nullptr, false);
-				played = transport.advance(g_block);
+				link.process(block, g_rate, latency, transport, tempo, signatures, g_rate, nullptr, program, false);
+				played = transport.advance(g_block, nullptr, program);
 				if (played.playing && started < 0)
 					started = now + std::llround(played.segments[0].offset * 1e9 / g_rate) + heardAfter();
 				for (size_t s = 0; s < played.segmentCount && recordedFrom < 0; ++s)
@@ -122,6 +122,7 @@ namespace
 		TempoMap tempo;
 		SignatureMap signatures;
 		uint32_t latency = 960;
+		uint64_t program = 1; // the generation of the program that the blocks play
 		uint64_t frame = 0;
 		HostTime now = 100 * g_second;
 		HostTime started = -1; // when the first frame that played was heard
@@ -243,6 +244,7 @@ TEST_CASE("playback out of the peers' phase moves to it and stays there while th
 
 TEST_CASE("a locate and a tempo change while playing keep the peers' phase", "[unit]")
 {
+	const bool retimed = GENERATE(false, true); // the transport keeps its bar, as it does in the engine
 	FakeLinkNetwork network;
 	const std::unique_ptr<LinkSession> peer = network.join(120.0);
 	Player player(network);
@@ -258,12 +260,32 @@ TEST_CASE("a locate and a tempo change while playing keep the peers' phase", "[u
 	const double beat = player.tempo.toTicksExact(static_cast<double>(player.transport.position()) / g_rate) /
 		gnubase::time::g_ticksPerQuarter;
 	peer->setTempo(90.0, player.now + player.heardAfter());
+	if (retimed)
+		REQUIRE(player.transport.retime(std::make_shared<const Retiming>(
+			Retiming{player.tempo, g_rate, TempoMap(90.0), g_rate, ++player.program})));
 	player.tempo = TempoMap(90.0);
 	player.play(100);
 	CHECK(std::abs(player.off(*peer)) < g_tolerance);
 	const double after = player.tempo.toTicksExact(static_cast<double>(player.transport.position()) / g_rate) /
 		gnubase::time::g_ticksPerQuarter;
 	CHECK(after - beat == Catch::Approx(1.5).margin(0.02)); // a second at 90 BPM
+}
+
+TEST_CASE("a new tempo waits for the program that brings it, also with Link", "[unit]")
+{
+	FakeLinkNetwork network;
+	Player player(network);
+	player.link.apply(GENERATE(false, true), false);
+	REQUIRE(player.transport.play(48000));
+	player.play(4);
+	REQUIRE(player.transport.retime(
+		std::make_shared<const Retiming>(Retiming{TempoMap(120.0), g_rate, TempoMap(60.0), g_rate, 2})));
+	player.play(1);
+	CHECK(player.played.segments[0].position == 48000 + (4 * g_block));
+	player.program = 2;
+	player.tempo = TempoMap(60.0);
+	player.play(1);
+	CHECK(player.played.segments[0].position == 2 * (48000 + (5 * g_block)));
 }
 
 TEST_CASE("a recording isn't moved, and alone playback gives the session its beats", "[unit]")

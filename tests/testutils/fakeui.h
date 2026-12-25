@@ -91,6 +91,10 @@ namespace gnubase::test
 		}
 		ui::WindowId createWindow(const ui::WindowSpec& spec) override;
 		void destroyWindow(ui::WindowId window) override;
+		void setTitle(ui::WindowId window, const std::string& title) override
+		{
+			m_windows.at(window).spec.title = title;
+		}
 		ui::Rect bounds(ui::WindowId window) const override { return m_windows.at(window).bounds; }
 		void setBounds(ui::WindowId window, const ui::Rect& bounds) override;
 		bool windowPositionsKnown() const override { return m_windowPositionsKnown; }

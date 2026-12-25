@@ -335,9 +335,9 @@ namespace gnubase::engine
 
 	void LinkSync::process(const audio::DeviceBlock& block, double deviceRate, uint32_t latency, Transport& transport,
 		const time::TempoMap& tempo, const time::SignatureMap& signatures, double sampleRate, const ArrangerPlan* plan,
-		bool externalSync) noexcept
+		uint64_t program, bool externalSync) noexcept
 	{
-		transport.update(plan);
+		transport.update(plan, program);
 		const HostTime startAt = transport.takeStartAt();
 		if (!m_enabled.load(std::memory_order_acquire))
 		{

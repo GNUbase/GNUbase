@@ -2,6 +2,7 @@
 #include "ui/eventdisplay.h"
 
 #include "engine/document/folderparts.h"
+#include "engine/midi/drumscore.h"
 #include "engine/midi/patterns.h"
 #include "platform/log.h"
 #include "ui/cursors.h"
@@ -106,6 +107,39 @@ namespace gnubase::ui
 		{
 			return {static_cast<float>(value), Rml::Unit::DP};
 		}
+
+		// A name's place in the engine's list of a score setting's choices, the first for one it doesn't have.
+		template <size_t Size> size_t choiceIndex(const std::array<const char*, Size>& names, const Json& name)
+		{
+			for (size_t i = 0; i < names.size(); ++i)
+				if (name == names.at(i))
+					return i;
+			return 0;
+		}
+
+		// How notation shows a drum map's sounds, by pitch (reference manual p. 1237, #1838).
+		std::shared_ptr<const std::vector<PartContents::DrumNotation>> drumNotation(const Json& sounds)
+		{
+			using Mark = PartContents::TechniqueMark;
+			std::vector<PartContents::DrumNotation> notation(engine::g_drumSounds);
+			for (const Json& sound : sounds)
+			{
+				PartContents::DrumNotation& shown = notation.at(sound.at("pitch").get<size_t>());
+				shown.shown = sound.at("instrumentType") != "none";
+				shown.displayNote = sound.at("displayNote").get<int>();
+				shown.notehead = static_cast<PartContents::Notehead>(
+					choiceIndex(engine::midi::g_drumNoteheads, sound.at("notehead")));
+				shown.voice = choiceIndex(engine::midi::g_drumVoices, sound.at("voice"));
+				const auto technique = sound.at("technique").get<std::string>();
+				if (technique == "open")
+					shown.mark = Mark::Open;
+				else if (technique == "halfOpen")
+					shown.mark = Mark::HalfOpen;
+				else if (technique == "closed" || technique == "mute")
+					shown.mark = Mark::Closed;
+			}
+			return std::make_shared<const std::vector<PartContents::DrumNotation>>(std::move(notation));
+		}
 	}
 
 	EventDisplay::EventDisplay(engine::Engine& engine, EngineBinding& binding, ProjectReads& reads,
@@ -148,6 +182,7 @@ namespace gnubase::ui
 			add(*m_dragInfo, "div", row);
 		m_automationArea = &add(*m_area, "div", "automation-lanes");
 		m_editor = &add(*m_area, "div", "automation-editor");
+		m_scaleHandle = &add(*m_area, "div", "automation-scale");
 		m_curveEditor = &add(*m_area, "div", "volume-curve-editor");
 		m_rangeElement = &add(*m_area, "div", "range-selection");
 		m_rangeVolume = &add(*m_rangeElement, "div", "range-volume");
@@ -266,6 +301,7 @@ namespace gnubase::ui
 				// Nothing of the old project stays selected: Delete would remove what has those ids in the new one
 				// (#2960).
 				select({});
+				m_automationRange.reset();
 				setRange(std::nullopt);
 				if (auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_dialog.get());
 					dialog != nullptr && m_dialogForObjects)
@@ -273,6 +309,7 @@ namespace gnubase::ui
 				// The old project's open automation tracks and selected points go too: the new one's get their ids
 				// again.
 				m_openAutomation.clear();
+				m_automationHeights.clear();
 				m_selectedPoints.clear();
 				m_targets.clear();
 				m_targetsKeys.clear();
@@ -677,6 +714,8 @@ namespace gnubase::ui
 		// The rows of each drum map's sounds by pitch, in its order from the top (the drum editor's), and the tracks
 		// with a drum map.
 		std::map<uint64_t, std::vector<int>> drumRows;
+		// How notation shows each drum map's sounds, by pitch.
+		std::map<uint64_t, std::shared_ptr<const std::vector<PartContents::DrumNotation>>> notations;
 		for (const Json& map : project.value("drumMaps", Json::array()))
 		{
 			std::vector<int>& rows = drumRows[map.at("id").get<uint64_t>()];
@@ -684,6 +723,7 @@ namespace gnubase::ui
 			int row = 0;
 			for (const Json& pitch : map.at("order"))
 				rows.at(pitch.get<size_t>()) = row++;
+			notations[map.at("id").get<uint64_t>()] = drumNotation(map.at("sounds"));
 		}
 		std::map<uint64_t, uint64_t> drumTracks;
 		std::map<uint64_t, uint64_t> parents;
@@ -766,7 +806,7 @@ namespace gnubase::ui
 				}
 			for (const uint64_t lane : openLanes(id))
 			{
-				m_tracks.push_back({static_cast<float>(g_trackHeight), {}});
+				m_tracks.push_back({static_cast<float>(automationHeight(lane)), {}});
 				m_laneTracks.push_back(id);
 				m_laneTypes.emplace_back("automation");
 				m_laneLinear.push_back(linear[id]);
@@ -1144,7 +1184,10 @@ namespace gnubase::ui
 			contents.id = part.at("id").get<uint64_t>();
 			contents.muted = part.value("mute", false);
 			if (const auto map = drumTracks.find(track); map != drumTracks.end())
+			{
 				contents.drumRows = drumRows[map->second];
+				contents.percussion = notations[map->second];
+			}
 			const auto from = m_time.tempo.toTicks(start);
 			const std::string partRootKey = part.value("rootKey", std::string());
 			contents.keySignature = keySignatureForRoot(partRootKey.empty() ? projectRootKey : partRootKey);
@@ -1241,7 +1284,8 @@ namespace gnubase::ui
 		for (size_t i = 0; i < lanes.size(); ++i)
 		{
 			// Only the track's own lane holds its in-place editor (#131), not its lanes (#99).
-			double height = m_laneAutomation[i] != 0 ? g_trackHeight : trackHeight(m_laneTracks[i]);
+			double height =
+				m_laneAutomation[i] != 0 ? automationHeight(m_laneAutomation[i]) : trackHeight(m_laneTracks[i]);
 			if (m_laneTakes[i] >= 0)
 				height = ownHeight(m_laneTracks[i]);
 			lanes[i].height = static_cast<float>(height * m_view.trackZoom);
@@ -2375,7 +2419,7 @@ namespace gnubase::ui
 		m_mutedLanes = m_selectedLanes = m_folderLanes = nullptr;
 		m_fadeLines = nullptr;
 		m_partMarks = m_cuts = m_hitpoints = m_volumeReadout = m_dragInfo = nullptr;
-		m_automationArea = m_editor = m_curveEditor = nullptr;
+		m_automationArea = m_editor = m_scaleHandle = m_curveEditor = nullptr;
 		m_crossVertical = m_crossHorizontal = m_cursorLine = m_stepCursor = nullptr;
 		m_punchHandles = {};
 		m_locatorRange = m_locatorArea = nullptr;
