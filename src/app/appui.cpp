@@ -1662,8 +1662,8 @@ namespace gnubase::app
 					});
 				return engine::Json::object();
 			});
-		for (const char* command : {"file.importAudio", "file.importVideoAudio", "file.importMidi", "file.exportMidi",
-				 "pool.import", "pool.extractAudio"})
+		for (const char* command : {"file.importAudio", "file.importAudioCd", "file.importVideoAudio",
+				 "file.importMidi", "file.exportMidi", "pool.import", "pool.extractAudio"})
 			m_keys.enableWhen(command, [this](ui::Window&, Rml::Element*) { return m_eventDisplay != nullptr; });
 		// File > Export (docs/features/mixdown.md): the Export Audio Mixdown dialog, and Quick Audio Export into a WAV
 		// file chosen in the OS's file dialog.

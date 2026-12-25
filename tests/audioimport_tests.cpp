@@ -1964,6 +1964,41 @@ TEST_CASE("audition.start plays a section of a CD track", "[integration]")
 	run(client, "audition.stop");
 }
 
+TEST_CASE("audition.start plays a section of a CD track at the project's sample rate", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	insertFakeDrive(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000}, {"blockSize", 100}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	run(client, "project.set", {{"sampleRate", 48000}});
+	// position and end are frames of the CD: 14700 of them last 16000 at 48 kHz, from frame 1600 on.
+	run(client, "audition.start",
+		{{"cd", {{"drive", "fake"}, {"track", 2}}}, {"position", 1470}, {"end", 1470 + 14700}});
+	run(client, "audio.render", {{"frames", 17000}});
+	CHECK(run(client, "audition.stop").at("mode") == "off");
+	for (const int channel : {0, 1})
+	{
+		const auto output = run(client, "audio.capture", {{"channel", channel}, {"start", 0}, {"frames", 17000}})
+								.at("samples")
+								.get<std::vector<float>>();
+		size_t wrong = 0;
+		for (int64_t i = 0; i < 17000; ++i)
+		{
+			// The fake CD's samples rise by 7 a frame until they wrap, so the frames between them lie on the line. The
+			// resampler rings where they wrap and next to the ends.
+			const double frame = 5880.0 + (static_cast<double>(1600 + i) * 44100.0 / 48000.0);
+			const double place = std::fmod((frame * 7.0) + (channel * 1000.0), 65536.0);
+			if (i < 16000 && (place < 2000.0 || place > 63536.0))
+				continue;
+			const auto expected = i < 16000 ? static_cast<float>((place - 32768.0) / 32768.0) : 0.0f;
+			if (std::abs(output[static_cast<size_t>(i)] - expected) > 0.002f)
+				++wrong;
+		}
+		CHECK(wrong == 0);
+	}
+}
+
 TEST_CASE("audioCd.eject opens the drive, and audioCd.import can only copy, at a speed", "[integration]")
 {
 	SavedProject song;
@@ -1975,13 +2010,25 @@ TEST_CASE("audioCd.eject opens the drive, and audioCd.import can only copy, at a
 	REQUIRE(job.at("state") == "done");
 	CHECK(job.at("result") == Json{{"files", {utf8(song.library / "Copy.wav")}}});
 	CHECK(holdsCd(song.library / "Copy.wav", 5880, 17640));
-	CHECK(drive->speeds == std::vector<int>{8});
+	CHECK(drive->speeds == std::vector<int>{8, 0}); // as fast as it can again once it is done
 	CHECK(run(song.client, "project.get") == before);
 
 	CHECK(!drive->ejected);
 	run(song.client, "audioCd.eject", {{"drive", "fake"}});
 	CHECK(drive->ejected);
 	CHECK_THAT(reject(song.client, "audioCd.eject", {{"drive", "E:"}}), ContainsSubstring("no CD drive E:"));
+
+	// Also when the job is cancelled or fails.
+	drive->speeds.clear();
+	const Json copy = {{"drive", "fake"}, {"tracks", {{{"number", 2}}}}, {"copyOnly", true}, {"speed", 4}};
+	const Json cancelled = test::whileHeld(song.engine, song.client, "audioCd.import", copy,
+		[&song](uint64_t id) { run(song.client, "job.cancel", {{"job", id}}); });
+	CHECK(cancelled.at("state") == "cancelled");
+	CHECK(drive->speeds == std::vector<int>{4, 0});
+	drive->speeds.clear();
+	drive->failing = true;
+	CHECK(importCd(song.client, copy).at("state") == "failed");
+	CHECK(drive->speeds == std::vector<int>{4, 0});
 }
 
 TEST_CASE("audioCd.import copies CD tracks into WAV files and imports them onto new tracks", "[integration]")

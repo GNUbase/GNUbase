@@ -49,16 +49,17 @@ as it does. None of these three has been tried with a real drive yet.
 - `audioCd.tracks` lists the audio tracks of the disc in a drive, by number with their length in sample frames at
   44.1 kHz: the dialog's #, Length and, at 4 bytes a frame, Size columns; `name` is the CD-Text title as a file name.
 - `audioCd.import` takes the tracks to copy (the Copy column), each with `start` and `end` in sample frames from the
-  track's start (Copy Start and Copy End, default the whole track) and a `name` (the CD Track column, default the
-  title, else `Track` and its two-digit number), and `folder` (Destination Folder, default the project's media folder, or for a project
-  without a file the folder its recordings go to, as for imported MP3 files, [file-import.md](file-import.md)). A
-  job reads them into 16-bit stereo WAV files at 44.1 kHz, the CD's own format, named after them or a free name
-  after it, then imports the files with `audioFile.import` at `position`, each on a new track named after it, or with
-  `clipsOnly` into the pool only: one undo step, "Import audio files". The command returns the job at once; its
-  result is `audioFile.import`'s with the files written. A read that fails, `job.cancel` or a failed import removes
-  the files the job wrote. Reading is slow I/O, so it runs on the job's thread, as copying media does.
-- `copyOnly` only writes the files, as the dialog's Copy does, and `speed` is the most the drive reads at, as a
-  multiple of the disc's playback speed (0, the default: as fast as it can).
+  track's start (Copy Start and Copy End, default the whole track) and a `name` (the CD Track column, default the title,
+  else `Track` and its two-digit number), and `folder` (Destination Folder, default the project's media folder, or for a
+  project without a file the folder its recordings go to, as for imported MP3 files, [file-import.md](file-import.md)).
+  A job reads them into 16-bit stereo WAV files at 44.1 kHz, the CD's own format, named after them or a free name after
+  it, then imports the files with `audioFile.import` at `position`, each on a new track named after it, or with
+  `clipsOnly` into the pool only: one undo step, "Import audio files". The command returns the job at once; its result
+  is `audioFile.import`'s with the files written. A read that fails, `job.cancel` or a failed import removes the files
+  the job wrote. Reading is slow I/O, so it runs on the job's thread, as copying media does.
+- `copyOnly` only writes the files, as the dialog's Copy does, and `speed` is the most the drive reads at, as a multiple
+  of the disc's playback speed (0, the default: as fast as it can). When the job ends, however it does, the drive goes
+  back to as fast as it can.
 - `audition.start` with `cd` (a `drive` and a `track`) plays a track from the disc ([audition.md](audition.md)): its
   disk stream reads the drive through an `AudioFileReader` of the track, and sectors that can't be read are silent.
 - `secure` (Secure Mode) reads each chunk of 25 sectors again until two reads in a row agree, 8 reads at most, and
@@ -93,8 +94,10 @@ media folder bit for bit, imports them onto new tracks at the position as one un
 its recordings folder and the pool only. The fake drive can cache the sectors it read last and answer reads of them from
 there: secure mode reads a disc whose first read of each sector is wrong correctly where a plain read doesn't, a whole
 track and a section at the disc's start shorter than the cache, and fails, leaving nothing behind, where reads never
-agree; it copies without importing, at a speed; CD-Text packs give the titles; `audioCd.eject`; and `audition.start`
-plays a section of a track bit for bit; a read that fails removes the file; unknown drives and tracks, empty or too long sections and bad names are
-refused.
+agree; a read that fails removes the file; unknown drives and tracks, empty or too long sections and bad names are
+refused. It also copies without importing, at a speed that the drive leaves again when the job is done, cancelled or
+failed, finds the titles in CD-Text packs, opens the drive with `audioCd.eject`, and plays a section of a track with
+`audition.start`, bit for bit at 44.1 kHz and in the right place in a project at 48 kHz.
 `tests/audiocd_ui_tests.cpp` drives the dialog with a fake drive: names, markers, the four playback buttons, Default
-Name, Copy and OK at the project cursor, a read that fails, Eject CD and Read Disc, and its text in pseudo mode.
+Name and the tracks it leaves alone, the one read of the disc when it opens, Copy and OK at the project cursor, the
+folder dialog, Speed and Secure Mode, a read that fails, Eject CD and Read Disc, and its text in pseudo mode.

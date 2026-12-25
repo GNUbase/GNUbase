@@ -7,7 +7,9 @@
 //          -c:a pcm_s16le movie-sowt.mov
 // with pcm_s24le for movie-in24.mov, pcm_s16be for movie-twos.mov, pcm_s32le for movie-lpcm.mov (whose sound
 // description has version 2), pcm_s16le for movie-pcm.avi, libmp3lame at 64 kbit/s for movie-mp3.avi and .mp4 and aac
-// for movie-aac.mov.
+// for movie-aac.mov. With 0.04 s, for the other kinds of PCM: pcm_s32le for movie-ipcm.mp4 and pcm_f32le for
+// movie-fpcm.mp4 (both from FFmpeg 6.1 on), pcm_f64be for movie-fl64.mov, pcm_f32le for movie-float.avi, and pcm_u8 for
+// movie-raw.mov and movie-u8.avi, which keep the upper 8 bits of each sample.
 #include "engine/audiofile/audiofile.h"
 #include "engine/engine.h"
 #include "testutils/heldjob.h"
@@ -38,17 +40,19 @@ namespace
 		return (fs::path(GNUBASE_TEST_DATA_DIR) / name).u8string();
 	}
 
-	float sampleAt(int64_t frame, int channel)
+	// step is 256 for the fixtures with 8 bits.
+	float sampleAt(int64_t frame, int channel, int64_t step)
 	{
-		return static_cast<float>((((frame * 7) + (int64_t{channel} * 1000)) % 65536) - 32768) / 32768.0F;
+		const int64_t value = ((frame * 7) + (int64_t{channel} * 1000)) % 65536;
+		return static_cast<float>(value - (value % step) - 32768) / 32768.0F;
 	}
 
 	// How many of the samples from frame on aren't the fixtures' signal.
-	int64_t wrongSamples(const std::vector<float>& samples, int64_t frame)
+	int64_t wrongSamples(const std::vector<float>& samples, int64_t frame, int64_t step = 1)
 	{
 		int64_t wrong = 0;
 		for (size_t i = 0; i < samples.size(); ++i)
-			if (samples[i] != sampleAt(frame + static_cast<int64_t>(i / 2), static_cast<int>(i % 2)))
+			if (samples[i] != sampleAt(frame + static_cast<int64_t>(i / 2), static_cast<int>(i % 2), step))
 				++wrong;
 		return wrong;
 	}
@@ -66,7 +70,7 @@ namespace
 	}
 }
 
-TEST_CASE("AudioFileReader reads the PCM audio of MOV and AVI files bit for bit", "[unit]")
+TEST_CASE("AudioFileReader reads the PCM audio of MOV, MP4 and AVI files bit for bit", "[unit]")
 {
 	struct Fixture
 	{
@@ -74,12 +78,19 @@ TEST_CASE("AudioFileReader reads the PCM audio of MOV and AVI files bit for bit"
 		double sampleRate;
 		int64_t frames;
 		SampleFormat format;
+		int64_t step = 1;
 	};
 	const auto fixture = GENERATE(Fixture{"movie-sowt.mov", 48000.0, 4800, SampleFormat::Int16},
 		Fixture{"movie-twos.mov", 48000.0, 4800, SampleFormat::Int16},
 		Fixture{"movie-in24.mov", 48000.0, 4800, SampleFormat::Int24},
 		Fixture{"movie-lpcm.mov", 96000.0, 1920, SampleFormat::Int32},
-		Fixture{"movie-pcm.avi", 48000.0, 4800, SampleFormat::Int16});
+		Fixture{"movie-pcm.avi", 48000.0, 4800, SampleFormat::Int16},
+		Fixture{"movie-ipcm.mp4", 48000.0, 1920, SampleFormat::Int32},
+		Fixture{"movie-fpcm.mp4", 48000.0, 1920, SampleFormat::Float32},
+		Fixture{"movie-fl64.mov", 48000.0, 1920, SampleFormat::Float64},
+		Fixture{"movie-float.avi", 48000.0, 1920, SampleFormat::Float32},
+		Fixture{"movie-raw.mov", 48000.0, 1920, SampleFormat::Int16, 256},
+		Fixture{"movie-u8.avi", 48000.0, 1920, SampleFormat::Int16, 256});
 	INFO(fixture.name);
 	const auto reader = AudioFileReader::open(dataFile(fixture.name));
 	CHECK(reader->info().movie);
@@ -92,7 +103,7 @@ TEST_CASE("AudioFileReader reads the PCM audio of MOV and AVI files bit for bit"
 	REQUIRE(
 		reader->read(samples.data(), static_cast<size_t>(fixture.frames + 10)) == static_cast<size_t>(fixture.frames));
 	samples.resize(static_cast<size_t>(fixture.frames) * 2);
-	CHECK(wrongSamples(samples, 0) == 0);
+	CHECK(wrongSamples(samples, 0, fixture.step) == 0);
 
 	// A seek lands in the middle of a piece, and the read goes on into the next ones.
 	const int64_t middle = fixture.frames / 3;
@@ -100,7 +111,7 @@ TEST_CASE("AudioFileReader reads the PCM audio of MOV and AVI files bit for bit"
 	samples.resize(static_cast<size_t>(fixture.frames / 2) * 2);
 	REQUIRE(reader->read(samples.data(), static_cast<size_t>(fixture.frames / 2)) ==
 		static_cast<size_t>(fixture.frames / 2));
-	CHECK(wrongSamples(samples, middle) == 0);
+	CHECK(wrongSamples(samples, middle, fixture.step) == 0);
 }
 
 TEST_CASE("AudioFileReader reads the MP3 and AAC audio of video files", "[unit]")
@@ -111,7 +122,10 @@ TEST_CASE("AudioFileReader reads the MP3 and AAC audio of video files", "[unit]"
 	CHECK(reader->info().format == (std::string(name) == "movie-aac.mov" ? AudioFormat::Aac : AudioFormat::Mp3));
 	CHECK(reader->info().sampleRate == 48000.0);
 	CHECK(reader->info().channels == 2);
-	CHECK(reader->info().frames >= 4800);
+	if (std::string(name) == "movie-mp3.avi")
+		CHECK(reader->info().frames > 4800); // AVI has no edit list: all of the blocks
+	else
+		CHECK(reader->info().frames == 4800);
 	std::vector<float> samples(static_cast<size_t>(reader->info().frames) * 2);
 	REQUIRE(reader->read(samples.data(), samples.size() / 2) == samples.size() / 2);
 	const auto loudest =
@@ -123,6 +137,32 @@ TEST_CASE("AudioFileReader reads the MP3 and AAC audio of video files", "[unit]"
 	const auto diff = test::compareAudio(
 		{again, 2, 48000}, {std::vector<float>(samples.begin() + 4000, samples.begin() + 5000), 2, 48000}, 1e-4F);
 	CHECK(diff.report.empty());
+}
+
+TEST_CASE("The MP3 audio of an MP4 file starts and ends where its edit list says", "[unit]")
+{
+	// The same blocks without an edit list and with one, which leaves out the encoder's 1105 frames of priming.
+	constexpr int64_t priming = 1105 * int64_t{2}; // samples
+	constexpr int64_t length = 4800 * int64_t{2};
+	const auto read = [](const char* name)
+	{
+		const auto reader = AudioFileReader::open(dataFile(name));
+		std::vector<float> samples(static_cast<size_t>(reader->info().frames + 10) * 2);
+		samples.resize(reader->read(samples.data(), samples.size() / 2) * 2);
+		CHECK(reader->read(samples.data(), 1) == 0);
+		return samples;
+	};
+	const std::vector<float> all = read("movie-mp3.avi");
+	const std::vector<float> trimmed = read("movie-mp3.mp4");
+	REQUIRE(static_cast<int64_t>(trimmed.size()) == length);
+	REQUIRE(static_cast<int64_t>(all.size()) >= priming + length);
+	const auto start = all.begin() + priming;
+	const auto diff =
+		test::compareAudio({trimmed, 2, 48000}, {std::vector<float>(start, start + length), 2, 48000}, 1e-4F);
+	CHECK(diff.report.empty());
+	// The signal jumps from silence to -1 at its first frame.
+	CHECK(std::abs(trimmed[0]) > 0.3F);
+	CHECK(std::all_of(all.begin(), start - 200, [](float sample) { return std::abs(sample) < 0.3F; }));
 }
 
 TEST_CASE("AudioFileReader says why it can't read the audio of a video file", "[unit]")

@@ -86,9 +86,13 @@ namespace gnubase::engine
 			left.assign(static_cast<size_t>(frames), 0.0F);
 			right.assign(static_cast<size_t>(frames), 0.0F);
 			check(vl_decode_slice(rex.get(), i, left.data(), right.data(), 0, frames, nullptr), path);
+			// REX2 files mark the slices that the user muted as selected and say that the selection is silent. A
+			// slice that the library makes up for the audio before the first one counts as selected too.
+			const bool silenced = info.silence_selected != 0 && (slice.flags & VL_SLICE_FLAG_SELECTED) != 0 &&
+				(slice.flags & VL_SLICE_FLAG_SYNTHETIC) == 0;
 			loop.slices.push_back(
 				{slice.ppq_pos * g_ticksPerRexTick, static_cast<time::Samples>(loop.samples.size() / channels), frames,
-					(slice.flags & VL_SLICE_FLAG_MUTED) != 0});
+					silenced || (slice.flags & VL_SLICE_FLAG_MUTED) != 0});
 			for (size_t frame = 0; frame < left.size(); ++frame)
 			{
 				loop.samples.push_back(left[frame]);

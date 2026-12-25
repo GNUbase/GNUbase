@@ -8,7 +8,6 @@
 #include <algorithm>
 #include <array>
 #include <charconv>
-#include <cmath>
 #include <cstdint>
 #include <cstring>
 #include <optional>
@@ -144,15 +143,6 @@ namespace gnubase::engine::detail
 		{
 			uint64_t offset = 0;
 			uint32_t size = 0;
-		};
-
-		// A length in the units of the file: ticks of the media's time scale (an edit list's start), frames (a
-		// tag's), or, with a scale of 0, output frames.
-		struct Span
-		{
-			uint64_t ticks = 0;
-			uint32_t scale = 0; // ticks per second; 0 for output frames
-			bool known = false;
 		};
 
 		struct Stream
@@ -901,16 +891,6 @@ namespace gnubase::engine::detail
 			}
 		}
 
-		int64_t framesOf(const Span& span, double sampleRate, int64_t limit)
-		{
-			if (span.scale == 0)
-				return span.ticks >= static_cast<uint64_t>(limit) ? limit : static_cast<int64_t>(span.ticks);
-			const double frames = static_cast<double>(span.ticks) * sampleRate / static_cast<double>(span.scale);
-			if (!(frames < static_cast<double>(limit)))
-				return limit;
-			return std::min<int64_t>(static_cast<int64_t>(std::llround(frames)), limit);
-		}
-
 		// Whether the file starts with one of the boxes that MP4 and MOV files do: older MOV files have no file type
 		// box.
 		bool isContainer(std::FILE* file)
@@ -1138,13 +1118,8 @@ namespace gnubase::engine::detail
 				MovieAudio audio = std::move(*stream.movie);
 				for (const Unit& unit : stream.units)
 					audio.pieces.push_back({unit.offset, unit.size});
-				const auto frames = [&audio](const Span& span)
-				{
-					constexpr int64_t most = int64_t{1} << 48U;
-					return static_cast<uint64_t>(span.known ? framesOf(span, audio.sampleRate, most) : 0);
-				};
-				audio.skip = frames(stream.skip);
-				audio.length = frames(stream.length);
+				audio.skip = stream.skip;
+				audio.length = stream.length;
 				return openMovieAudio(std::move(file), path, audio);
 			}
 			return std::make_unique<AacReader>(std::move(file), path, std::move(stream));

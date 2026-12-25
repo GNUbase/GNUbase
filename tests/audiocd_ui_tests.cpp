@@ -37,10 +37,12 @@ namespace
 	public:
 		std::atomic<bool> failing{false};
 		std::atomic<bool> ejected{false};
+		std::atomic<int> discReads{0}; // of the table of contents and the CD-Text
 
 		std::string id() const override { return "fake"; }
 		std::vector<cd::Track> tracks() override
 		{
+			++discReads;
 			if (ejected)
 				throw std::runtime_error("there is no disc");
 			return {{1, 0, 75, "Intro"}, {2, 75, 225, ""}};
@@ -177,6 +179,70 @@ TEST_CASE("File > Import > Audio CD copies sections of tracks and imports them a
 	const Json project = f.app.call("project.get");
 	CHECK(project.at("tracks").at(0).at("name") == "Live 02");
 	CHECK(f.lastRun("audioFile.import").at("position") == 48000);
+}
+
+TEST_CASE("the Import from Audio CD dialog reads the disc once and names the tracks the user hasn't named", "[ui]")
+{
+	Fixture f;
+	f.openDialog();
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.drive->discReads == 1);
+
+	// Going through the list with keys names nothing; typing another name does.
+	f.click("#cd-name-2");
+	for (const char* key : {"Right", "Shift+Left", "Tab"})
+		f.app.ui().key(std::nullopt, key);
+	f.type("#cd-default-name", "Live", 1);
+	CHECK(f.element("#cd-name-2").at("value") == "Live 02");
+	f.type("#cd-name-2", "Encore", 1);
+	f.type("#cd-default-name", "Studio", 1);
+	CHECK(f.element("#cd-name-1").at("value") == "Intro");
+	CHECK(f.element("#cd-name-2").at("value") == "Encore");
+}
+
+TEST_CASE("the Import from Audio CD dialog copies into the chosen folder at the chosen speed in secure mode", "[ui]")
+{
+	Fixture f;
+	f.openDialog();
+	const auto choose = [&f](std::vector<fs::path> folders, const std::string& error)
+	{
+		f.click("#cd-browse");
+		REQUIRE(f.app.shell().fileDialogs().size() == 1);
+		CHECK(f.app.shell().fileDialogs().begin()->second.kind == ui::FileDialogKind::Folder);
+		const bool answered =
+			f.app.shell().answerFileDialog(f.app.shell().fileDialogs().begin()->first, std::move(folders), error);
+		CHECK(answered);
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+	const std::string before = f.element("#cd-folder").at("value").get<std::string>();
+	choose({}, "no dialog today");
+	CHECK(f.text("#cd-message") == "no dialog today");
+	CHECK(f.element("#cd-folder").at("value") == before);
+	const fs::path folder = f.dir.path() / "Ripped";
+	choose({folder}, "");
+	CHECK(f.element("#cd-folder").at("value") == folder.u8string());
+
+	f.click("#cd-speed");
+	for (int i = 0; i < 4; ++i) // Maximum, 1x, 2x, 4x, 8x
+		f.app.ui().key(std::nullopt, "Down");
+	f.click("#cd-speed");
+	f.click("#cd-secure");
+	f.click("#cd-copy-1");
+	f.click("#cd-copy");
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#cd-files div").size() == 1; }));
+	CHECK(fs::is_regular_file(folder / "Intro.wav"));
+	const Json import = f.lastRun("audioCd.import");
+	CHECK(import.at("folder") == folder.u8string());
+	CHECK(import.at("speed") == 8);
+	CHECK(import.at("secure") == true);
+}
+
+TEST_CASE("File > Import > Audio CD needs a project window", "[ui]")
+{
+	test::UiApp app({900, 640});
+	CHECK(!app.keys().canRun("file.importAudioCd", app.main(), nullptr));
+	app.appUi().showProject();
+	CHECK(app.keys().canRun("file.importAudioCd", app.main(), nullptr));
 }
 
 TEST_CASE("the Import from Audio CD dialog shows what fails and opens the drive", "[ui]")

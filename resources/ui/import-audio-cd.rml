@@ -211,16 +211,11 @@
 		-- Tracks without a title in the disc's CD-Text, and that the user hasn't named, are named after Default Name.
 		function dialog.nameTracks()
 			for _, track in ipairs(dialog.tracks) do
-				if track.name == "" and not track.named then
-					element("cd-name-" .. track.number):SetAttribute("value",
-						string.format("%s %02d", value("cd-default-name"), track.number))
+				local id = "cd-name-" .. track.number
+				if track.name == "" and value(id) == (track.given or "") then
+					track.given = string.format("%s %02d", value("cd-default-name"), track.number)
+					element(id):SetAttribute("value", track.given)
 				end
-			end
-		end
-
-		function dialog.named(number)
-			for _, track in ipairs(dialog.tracks) do
-				track.named = track.named or track.number == number
 			end
 		end
 
@@ -237,7 +232,7 @@
 				rows[#rows + 1] = '<listitem value="' .. n .. '"><span class="cd-check"><input type="checkbox" id="cd-copy-' ..
 					n .. '" onchange="ImportAudioCd.update()"/></span><span class="cd-number">' .. n ..
 					'</span><input type="text" class="cd-name" id="cd-name-' .. n .. '" value="' .. escape(track.name) ..
-					'" onkeydown="ImportAudioCd.named(' .. n .. ')" data-i18n-user=""/><span class="cd-time">' ..
+					'" data-i18n-user=""/><span class="cd-time">' ..
 					clock(track.length) .. '</span><span class="cd-time">' ..
 					escape(gnubase.ui.translate{id="importAudioCd.megabytes",
 						arguments={size = string.format("%.1f", track.length * 4 / 1048576)}}) ..
@@ -249,6 +244,12 @@
 			list:SetAttribute("value", dialog.tracks[1] and tostring(dialog.tracks[1].number) or "")
 			dialog.nameTracks()
 			dialog.select()
+		end
+
+		function dialog.folderChosen(event)
+			if event.parameters.error then
+				show(event.parameters.error)
+			end
 		end
 
 		function dialog.eject()
@@ -354,16 +355,17 @@
 					escape(drive.id) .. "</option>"
 			end
 			element("cd-folder"):SetAttribute("value", listed.folder)
+			-- The select chooses its first option, and its change event reads that drive's disc.
 			element("cd-drive").inner_rml = table.concat(options)
-			element("cd-drive"):SetAttribute("value", listed.drives[1] and listed.drives[1].id or "")
-			dialog.readDisc()
+			dialog.update()
 			if #listed.drives == 0 then
 				show(gnubase.ui.translate{id="importAudioCd.noDrive"})
 			end
 		end
 	</script>
 </head>
-<body data-i18n-help="help.dialog.importAudioCd" data-i18n-document-title="importAudioCd.title" onshow="ImportAudioCd.load(document)">
+<body data-i18n-help="help.dialog.importAudioCd" data-i18n-document-title="importAudioCd.title" onshow="ImportAudioCd.load(document)"
+	onfolderchosen="ImportAudioCd.folderChosen(event)">
 	<dialog id="import-audio-cd-dialog">
 		<div class="dialog-titlebar" data-i18n="importAudioCd.title"/>
 		<div class="row">

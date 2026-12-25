@@ -94,6 +94,10 @@ TEST_CASE("readRexFile gives a loop's slices with their places in the bar", "[un
 	const RexLoop old = readRexFile(loopFile("120RexTest.rex"));
 	CHECK(old.channels == 1);
 	CHECK(old.slices.size() == 10);
+	CHECK(isRexFile(loopFile("120RcyTest.rcy")));
+	const RexLoop older = readRexFile(loopFile("120RcyTest.rcy"));
+	CHECK(older.length == 4 * musictime::g_ticksPerQuarter);
+	CHECK(older.slices.size() > 1);
 	CHECK_THROWS_AS(readRexFile(loopFile("ErrorCorrupt.rx2")), AudioFileError);
 	CHECK_THROWS_AS(readRexFile(loopFile("there is no such file.rx2")), AudioFileError);
 }
@@ -150,6 +154,60 @@ TEST_CASE("audioFile.import puts a REX loop into an audio part at the project's 
 	run(client, "history.undo");
 	CHECK(run(client, "project.get").at("audioParts") == before.at("audioParts"));
 	CHECK(run(client, "project.get").at("media") == before.at("media"));
+}
+
+TEST_CASE("audioFile.import mutes the events of a REX loop's muted slices", "[integration]")
+{
+	struct Loop
+	{
+		const char* name;
+		std::vector<size_t> muted; // by the audio that the loop's maker rendered from it, which is silent there
+	};
+	const auto fixture = GENERATE(Loop{"120GatedMuted.rx2", {0, 4, 6, 9}}, Loop{"120Gated.rx2", {}});
+	const test::TempDir dir;
+	Engine engine;
+	Client client{engine};
+	run(client, "project.save", {{"path", (dir.path() / "Song.dawproject").u8string()}, {"embedMedia", false}});
+	const Json result = importLoop(client, {{"files", {loopFile(fixture.name)}}});
+	const std::vector<Json> events = eventsIn(run(client, "project.get"), result.at("events").at(0));
+	std::vector<size_t> muted;
+	for (size_t i = 0; i < events.size(); ++i)
+		if (events[i].value("mute", false))
+			muted.push_back(i);
+	CHECK(muted == fixture.muted);
+
+	const RexLoop all = readRexFile(loopFile("120AllMuted.rx2"));
+	CHECK(std::all_of(all.slices.begin(), all.slices.end(), [](const RexSlice& slice) { return slice.muted; }));
+}
+
+TEST_CASE("audioFile.import leaves a REX loop as it is with convert and splitChannels, and out of the tracks with "
+		  "clipsOnly",
+	"[integration]")
+{
+	const test::TempDir dir;
+	Engine engine;
+	Client client{engine};
+	run(client, "project.save", {{"path", (dir.path() / "Song.dawproject").u8string()}, {"embedMedia", false}});
+	const RexLoop loop = readRexFile(loopFile("120Stereo.rx2")); // at 44.1 kHz, the project at 48
+	const bool clipsOnly = GENERATE(false, true);
+	const Json result = importLoop(client,
+		{{"files", {loopFile("120Stereo.rx2")}}, {"convert", true}, {"splitChannels", true}, {"clipsOnly", clipsOnly}});
+
+	const auto reader = AudioFileReader::open((dir.path() / "Audio" / "120Stereo.wav").u8string());
+	CHECK(reader->info().sampleRate == 44100.0);
+	CHECK(reader->info().channels == 2);
+	std::vector<float> samples(loop.samples.size());
+	REQUIRE(reader->info().frames == static_cast<musictime::Samples>(samples.size() / 2));
+	REQUIRE(reader->read(samples.data(), samples.size() / 2) == samples.size() / 2);
+	CHECK(samples == loop.samples);
+
+	const Json project = run(client, "project.get");
+	CHECK(project.at("media").size() == 1);
+	CHECK(project.at("clips").size() == 1);
+	CHECK(project.at("tracks").size() == (clipsOnly ? 0 : 1));
+	CHECK(project.at("audioParts").size() == (clipsOnly ? 0 : 1));
+	CHECK(project.at("audioEvents").size() == (clipsOnly ? 0 : loop.slices.size()));
+	CHECK(result.at("events").size() == (clipsOnly ? 0 : 1));
 }
 
 TEST_CASE("audioEvent.add puts an event into an audio part of its track only", "[integration]")

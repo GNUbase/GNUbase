@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <cstring>
 #include <utility>
 
@@ -64,6 +65,20 @@ namespace gnubase::engine::detail
 			uint64_t m_position = 0;
 		};
 
+		// The part of a track's frames, from first on, that its edit list or gapless tag says is the audio.
+		struct Section
+		{
+			int64_t first = 0;
+			int64_t frames = 0;
+		};
+
+		Section sectionOf(const MovieAudio& audio, double sampleRate, int64_t frames)
+		{
+			const int64_t first = audio.skip.known ? framesOf(audio.skip, sampleRate, frames) : 0;
+			const int64_t left = frames - first;
+			return {first, audio.length.known ? framesOf(audio.length, sampleRate, left) : left};
+		}
+
 		class PcmPieces final : public AudioFileReader
 		{
 		public:
@@ -77,8 +92,9 @@ namespace gnubase::engine::detail
 					: audio.bits == 8 || audio.bits == 16 || audio.bits == 24 || audio.bits == 32;
 				if (!known || audio.channels < 1 || audio.channels > 64 || !(audio.sampleRate > 0.0))
 					throw AudioFileError("can't read " + path + ": not a kind of PCM audio that is supported");
-				const uint64_t frames = m_stream.size() / m_frameBytes;
-				m_skip = std::min(audio.skip, frames);
+				const Section section =
+					sectionOf(audio, audio.sampleRate, static_cast<int64_t>(m_stream.size() / m_frameBytes));
+				m_first = section.first;
 				m_info.format = AudioFormat::Wav;
 				m_info.movie = true;
 				if (audio.floating)
@@ -90,8 +106,7 @@ namespace gnubase::engine::detail
 				m_info.sampleRate = audio.sampleRate;
 				m_info.channels = audio.channels;
 				m_info.channelMask = audio.channelMask;
-				m_info.frames = static_cast<time::Samples>(
-					audio.length == 0 ? frames - m_skip : std::min(audio.length, frames - m_skip));
+				m_info.frames = section.frames;
 				if (m_info.frames == 0)
 					throw AudioFileError("can't read " + path + ": no audio");
 				seekTo(0);
@@ -113,7 +128,7 @@ namespace gnubase::engine::detail
 			bool seekTo(time::Samples frame) override
 			{
 				m_position = frame;
-				m_stream.seek((m_skip + static_cast<uint64_t>(frame)) * m_frameBytes);
+				m_stream.seek(static_cast<uint64_t>(m_first + frame) * m_frameBytes);
 				return true;
 			}
 
@@ -146,7 +161,7 @@ namespace gnubase::engine::detail
 			MovieAudio m_audio;
 			size_t m_sampleBytes;
 			size_t m_frameBytes;
-			uint64_t m_skip = 0;
+			time::Samples m_first = 0; // of the track's frames, the audio's first
 			time::Samples m_position = 0;
 			std::vector<uint8_t> m_bytes;
 		};
@@ -154,8 +169,8 @@ namespace gnubase::engine::detail
 		class Mp3Pieces final : public AudioFileReader
 		{
 		public:
-			Mp3Pieces(File file, const std::string& path, const std::vector<Piece>& pieces)
-				: m_stream(std::move(file), pieces)
+			Mp3Pieces(File file, const std::string& path, const MovieAudio& audio)
+				: m_stream(std::move(file), audio.pieces)
 			{
 				const auto read = [](void* self, void* buffer, size_t bytes)
 				{ return static_cast<PieceStream*>(self)->read(buffer, bytes); };
@@ -184,8 +199,12 @@ namespace gnubase::engine::detail
 				m_info.movie = true;
 				m_info.sampleRate = m_mp3.sampleRate;
 				m_info.channels = static_cast<int>(m_mp3.channels);
-				m_info.frames = static_cast<time::Samples>(drmp3_get_pcm_frame_count(&m_mp3));
-				if (m_info.frames == 0 || drmp3_seek_to_pcm_frame(&m_mp3, 0) == DRMP3_FALSE)
+				// The blocks start with the encoder's priming, which the edit list leaves out.
+				const Section section =
+					sectionOf(audio, m_info.sampleRate, static_cast<int64_t>(drmp3_get_pcm_frame_count(&m_mp3)));
+				m_first = section.first;
+				m_info.frames = section.frames;
+				if (m_info.frames == 0 || !seekTo(0))
 				{
 					drmp3_uninit(&m_mp3);
 					throw AudioFileError("can't read " + path + ": not valid MP3 audio");
@@ -198,18 +217,25 @@ namespace gnubase::engine::detail
 
 			size_t read(float* buffer, size_t frames) override
 			{
-				return static_cast<size_t>(drmp3_read_pcm_frames_f32(&m_mp3, frames, buffer));
+				frames = std::min(frames, static_cast<size_t>(m_info.frames - m_position));
+				const auto got = static_cast<size_t>(drmp3_read_pcm_frames_f32(&m_mp3, frames, buffer));
+				m_position += static_cast<time::Samples>(got);
+				return got;
 			}
 
 		protected:
 			bool seekTo(time::Samples frame) override
 			{
-				return drmp3_seek_to_pcm_frame(&m_mp3, static_cast<drmp3_uint64>(frame)) == DRMP3_TRUE;
+				m_position = frame;
+				const time::Samples inBlocks = m_first + frame;
+				return drmp3_seek_to_pcm_frame(&m_mp3, static_cast<drmp3_uint64>(inBlocks)) == DRMP3_TRUE;
 			}
 
 		private:
 			PieceStream m_stream;
 			drmp3 m_mp3{};
+			time::Samples m_first = 0; // of the blocks' frames, the audio's first
+			time::Samples m_position = 0;
 		};
 
 		uint32_t little(const uint8_t* bytes, int count)
@@ -310,12 +336,22 @@ namespace gnubase::engine::detail
 		};
 	}
 
+	int64_t framesOf(const Span& span, double sampleRate, int64_t limit)
+	{
+		if (span.scale == 0)
+			return span.ticks >= static_cast<uint64_t>(limit) ? limit : static_cast<int64_t>(span.ticks);
+		const double frames = static_cast<double>(span.ticks) * sampleRate / static_cast<double>(span.scale);
+		if (!(frames < static_cast<double>(limit)))
+			return limit;
+		return std::min<int64_t>(static_cast<int64_t>(std::llround(frames)), limit);
+	}
+
 	std::unique_ptr<AudioFileReader> openMovieAudio(File file, const std::string& path, const MovieAudio& audio)
 	{
 		if (audio.pieces.empty())
 			throw AudioFileError("can't read " + path + ": no audio");
 		if (audio.mp3)
-			return std::make_unique<Mp3Pieces>(std::move(file), path, audio.pieces);
+			return std::make_unique<Mp3Pieces>(std::move(file), path, audio);
 		return std::make_unique<PcmPieces>(std::move(file), path, audio);
 	}
 

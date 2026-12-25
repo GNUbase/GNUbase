@@ -212,6 +212,18 @@ namespace gnubase::engine
 					"sector " + std::to_string(unsettled.front()) + " reads differently every time");
 		}
 
+		// Lets the drive read as fast as it can again, for the preview and other programs.
+		void resetSpeed(cd::Drive& drive)
+		{
+			try
+			{
+				drive.setSpeed(0);
+			}
+			catch (const std::runtime_error&) // NOLINT(bugprone-empty-catch): the drive is gone, and its speed with it
+			{
+			}
+		}
+
 		// Writes the sections into WAV files in folder, adding each file to written as it is made.
 		void copyTracks(cd::Drive& drive, const Audio& audio, const std::vector<Copy>& copies, const fs::path& folder,
 			bool secure, JobContext& job, std::vector<std::string>& written)
@@ -433,6 +445,7 @@ namespace gnubase::engine
 							{
 								drive->setSpeed(speed);
 								copyTracks(*drive, audio, copies, folder, secure, job, written);
+								resetSpeed(*drive);
 								if (copyOnly)
 									return Json{{"files", written}};
 								if (!projectStillOpen(job, revision))
@@ -449,6 +462,7 @@ namespace gnubase::engine
 							}
 							catch (...)
 							{
+								resetSpeed(*drive);
 								removeFiles(written);
 								throw;
 							}

@@ -7,13 +7,13 @@ by dropping them from the OS's file manager onto the event display.
 
 `audioFile.import` (`src/engine/document/audiofilecommands.cpp`) imports audio files in every format the engine reads:
 WAV (also RF64 and Wave64), AIFF, FLAC, Ogg Vorbis, MP3 and AAC in M4A, MP4 and ADTS files
-([aac-import.md](aac-import.md), #1872). The audio of video files and REX loops are below. Each file becomes a media file, a clip named after it and an audio event at
-`position` (sample frames from the project start, rebased to the track's time base), each on an audio track of its own:
-the first on `track` if given, the others on new audio tracks named after them with their channel format (stereo beyond
-8 channels), all at `position`. With `oneTrack` the files go one after another on one track: `track`, or a new one.
-Files that are split (below) aren't placed by either: `track` takes the first file that isn't. Before #480, `track`
-alone put every file on that track; `oneTrack` with `track` does that now. The command's result is the job (version 3,
-since #611), whose result has the tracks, media files and events.
+([aac-import.md](aac-import.md), #1872). The audio of video files and REX loops are below. Each file becomes a media
+file, a clip named after it and an audio event at `position` (sample frames from the project start, rebased to the
+track's time base), each on an audio track of its own: the first on `track` if given, the others on new audio tracks
+named after them with their channel format (stereo beyond 8 channels), all at `position`. With `oneTrack` the files go
+one after another on one track: `track`, or a new one. Files that are split (below) aren't placed by either: `track`
+takes the first file that isn't. Before #480, `track` alone put every file on that track; `oneTrack` with `track` does
+that now. The command's result is the job (version 3, since #611), whose result has the tracks, media files and events.
 
 MP3, Ogg Vorbis and AAC files are always converted, whatever the options say (reference manual p. 360): each is written
 as a 32-bit float WAV file at its own sample rate into the media folder, and the media file, clip and event use the WAV
@@ -57,10 +57,11 @@ cancelled or failed job changes nothing and removes the files it wrote. Undo lea
 
 `AudioFileReader` also reads the audio of video files (#479, reference manual pp. 363, 1541-1542), in the reference's
 containers: MOV, MP4 and AVI. It finds the first audio track and reads AAC ([aac-import.md](aac-import.md)), PCM (8 to
-32 bits, 32 and 64-bit float, both byte orders) and MP3. `aacreader.cpp` parses MOV and MP4 files, old MOV files
-without a file type box too, and `moviereader.cpp` AVI files, also longer ones of several RIFF lists and recordings
-that were cut off. Both give the places of the audio between the pictures, which `moviereader.cpp` reads. Other codecs
-are refused by name.
+32 bits, 32 and 64-bit float, both byte orders) and MP3. `aacreader.cpp` parses MOV and MP4 files, old MOV files without
+a file type box too, and `moviereader.cpp` AVI files, also longer ones of several RIFF lists and recordings that were
+cut off. Both give the places of the audio between the pictures, which `moviereader.cpp` reads. The audio of MOV and MP4
+files starts and ends where their edit list says, so it stays in time with the picture and has none of an MP3 encoder's
+priming. Other codecs are refused by name.
 
 `AudioFileInfo::movie` marks PCM and MP3 from a video file, so that an import always writes the audio into a WAV file in
 the media folder, as it does AAC. The video itself is not imported (#198).
@@ -259,10 +260,11 @@ file in one pass, which leaves only its two mono files in the media folder, name
 copies with one job, puts the first file on a given track and the others on new tracks (one undo step), places only the
 files that aren't split with `track`, and rejects what it can't do, removing converted files when a later file fails.
 `tests/movieaudio_tests.cpp` reads small MOV, MP4 and AVI files with PCM in several formats bit for bit, also after a
-seek, and with MP3 and AAC, refuses damaged files and other codecs, and imports them into the media folder;
-`tests/audiocd_ui_tests.cpp` runs the two menu items for them. `tests/rexfile_tests.cpp` reads the sample files of the
-REX library and imports two loops one after another on a linear and a musical track at another tempo than theirs: the
-parts' places and lengths and each slice's event, undone in one step.
+seek, and with MP3 and AAC, also trimmed by an edit list, refuses damaged files and other codecs, and imports them into
+the media folder; `tests/audiocd_ui_tests.cpp` runs the two menu items for them. `tests/rexfile_tests.cpp` reads the
+sample files of the REX library and imports two loops one after another on a linear and a musical track at another tempo
+than theirs: the parts' places and lengths and each slice's event, undone in one step; muted slices, a loop into the
+pool only, and one that `convert` and `splitChannels` leave as it is.
 `tests/fileimport_tests.cpp` drives the app's UI through the automation API: the File > Import items, the Import Options
 dialog with its disabled options, Cancel and Import Files on One Track at the project cursor; File > Import > Audio File
 with the file dialog answered as the user would, onto the selected musical audio track (the first file, all of them with
