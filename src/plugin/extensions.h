@@ -603,6 +603,28 @@ namespace gnubase::plugin
 		~HostGui() = default;
 	};
 
+	// The pixels of a plugin's editor: rows from the top, 4 bytes per pixel (red, green, blue, an alpha of 255).
+	struct EditorImage
+	{
+		uint32_t width = 0;
+		uint32_t height = 0;
+		std::vector<uint8_t> pixels;
+	};
+
+	// A picture of the plugin's editor in its frame window. Plugin processes provide it, as the frame is theirs; a
+	// plugin itself doesn't.
+	class GuiCapture
+	{
+	public:
+		static constexpr std::string_view extensionId() { return "gnubase.gui-capture"; }
+
+		// [main] False with the reason: no editor is open, it has no frame window (a floating one) or is hidden.
+		virtual bool guiCapture(EditorImage& image, std::string& error) const = 0;
+
+	protected:
+		~GuiCapture() = default;
+	};
+
 	// ---- Timers and file descriptors ----
 
 	// A periodic timer or a file descriptor watch the plugin asks its host for: CLAP's timer-support and

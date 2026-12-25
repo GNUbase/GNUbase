@@ -80,7 +80,7 @@ namespace gnubase::engine::graph
 	}
 
 	// Whether a controller is a pedal that holds notes: sustain (64), sostenuto (66) or hold 2 (69).
-	inline bool holdsNotes(uint8_t controller)
+	constexpr bool holdsNotes(uint8_t controller)
 	{
 		return controller == 64 || controller == 66 || controller == 69;
 	}
