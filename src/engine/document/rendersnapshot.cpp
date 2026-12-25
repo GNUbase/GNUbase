@@ -670,6 +670,7 @@ namespace gnubase::engine
 				event.length -= cut;
 				event.cutStart = cut;
 				event.crossfade = Crossfade();
+				event.fadedIn = false;
 			}
 			const time::Samples eventEnd =
 				event.start + static_cast<time::Samples>(std::llround(static_cast<double>(event.length) * ratio));
@@ -677,6 +678,7 @@ namespace gnubase::engine
 			{
 				event.length -= cut;
 				event.cutEnd = cut;
+				event.fadedOut = false;
 			}
 			return event.length > 0;
 		}
@@ -2153,7 +2155,8 @@ namespace gnubase::engine
 			RenderAudioEvent render{id, toSamples(project, event.position), mediaIndex.at(clip.media), event.offset,
 				event.length, gain, event.mute, event.fadeIn, event.fadeOut, clip.fadeIn, clip.fadeOut,
 				crossfadeApplies(project, event) ? event.crossfade : Crossfade(), gainPoints(event.volumeCurve),
-				frontOf(event), event.rank, 0, 0, 0, 0};
+				frontOf(event), event.rank, 0, 0, 0, 0, clip.fadedIn && event.offset == 0,
+				clip.fadedOut && event.offset + event.length == project.media.at(clip.media).length};
 			if (warped(clip) || mayShift(project, event))
 			{
 				// An event that plays as it is maps its clip's frames from its offset onto its own.

@@ -46,29 +46,6 @@ namespace gnubase::engine
 				throw CommandError(message);
 		}
 
-		class RenderProgress final : public JobContext
-		{
-		public:
-			RenderProgress(JobContext& job, size_t index, size_t count)
-				: m_job(job), m_index(static_cast<double>(index)), m_count(static_cast<double>(count))
-			{
-			}
-			bool cancelled() const override { return m_job.cancelled(); }
-			void progress(double fraction, const std::string& detail) override
-			{
-				m_job.progress((m_index + fraction) / m_count, detail);
-			}
-			Json command(std::string name, Json parameters) override
-			{
-				return m_job.command(std::move(name), std::move(parameters));
-			}
-
-		private:
-			JobContext& m_job;
-			double m_index;
-			double m_count;
-		};
-
 		// Where what plays on a channel starts and ends, in the project's samples: its events and notes, and on an
 		// instrument channel the notes of the MIDI channels that play it.
 		struct Span
@@ -962,7 +939,7 @@ namespace gnubase::engine
 						for (size_t i = 0; i < work.size(); ++i)
 						{
 							job.checkCancelled();
-							RenderProgress progress(job, i, work.size());
+							StepProgress progress(job, i, work.size());
 							Json file = work[i](progress).at("files").at(0);
 							written.push_back(file.at("path").get<std::string>());
 							render->files.push_back(std::move(file));
