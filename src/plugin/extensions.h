@@ -436,6 +436,42 @@ namespace gnubase::plugin
 		~KeySwitches() = default;
 	};
 
+	// One per-note expression a plugin plays, a common one or its own (#1516).
+	struct NoteExpressionInfo
+	{
+		enum Flags : uint8_t
+		{
+			Bipolar = 1,  // centered, such as a pan
+			OneShot = 2,  // taken once for a note, at its start
+			Absolute = 4, // replaces the sound's own value; otherwise it is an offset to it
+		};
+
+		uint32_t id = 0;       // Event::expression: expressionId() or from g_firstPluginExpression on
+		std::string name;      // e.g. "Brightness"
+		std::string shortName; // e.g. "Bright"; empty for none
+		std::string unit;      // of the values as the plugin shows them, e.g. "dB"; empty for none
+		double minValue = 0.0; // the range and default of Event::value
+		double maxValue = 1.0;
+		double defaultValue = 0.0;
+		uint32_t stepCount = 0; // stepCount + 1 values from minimum to maximum; 0: continuous
+		uint32_t flags = 0;
+	};
+
+	// The per-note expressions a plugin plays, with their names and ranges. A plugin without the extension doesn't
+	// say: it gets the common ones and ignores what it doesn't know.
+	class NoteExpressions
+	{
+	public:
+		static constexpr std::string_view extensionId() { return "gnubase.note-expressions"; }
+
+		// [main] The expressions of a channel (0-15) of a note input port, in the plugin's order. They may change with
+		// the preset.
+		virtual std::vector<NoteExpressionInfo> noteExpressions(uint32_t port, uint32_t channel) = 0;
+
+	protected:
+		~NoteExpressions() = default;
+	};
+
 	// ---- Voices ----
 
 	struct VoiceInfo

@@ -95,6 +95,8 @@ namespace gnubase::engine
 	void changeHardwareRouting(Bus& bus, const Json& json);
 	Json toJson(const Track& track);
 	Json toJson(const Channel& channel);
+	// A channel's directRouting object, with these switches on (bit 0 for slot 1).
+	Json directRoutingJson(const Channel& channel, uint8_t actives);
 	Json toJson(const Send& send);
 	void readSendPanning(Send& send, const Json& json);
 	Json toJson(const CueMix& cue);

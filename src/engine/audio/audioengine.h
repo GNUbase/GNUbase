@@ -502,8 +502,9 @@ namespace gnubase::engine
 		// audio.reconnect: while a fallback plays, only once the lost device is listed as available again, so that
 		// tries don't interrupt the fallback, or every g_uncertainReconnectInterval while it is listed as unavailable
 		// by a backend that doesn't know whether it is there. A listed device that still fails is tried less often,
-		// up to every g_uncertainReconnectInterval, until the backend's list changes (#467). True if the status
-		// changed.
+		// up to every g_uncertainReconnectInterval, until the backend's list changes (#467). None while the fallback
+		// records, waits to, counts in or will punch in, or while recorded input is still on its way (#3019). True if
+		// the status changed.
 		bool reconnect();
 		// Whether the lost device is available again, as far as its backend's device list says: Maybe if it is listed
 		// as unavailable by a backend whose list doesn't say whether it is there (Backend::listsPresence).
@@ -901,13 +902,16 @@ namespace gnubase::engine
 		std::map<int, std::shared_ptr<ControlReset>> m_portControls; // by output slot, kept: slots never change
 		graph::EventBuffer m_portEvents{graph::g_maxEventsPerBlock}; // audio thread: for sendToPorts
 		std::vector<PendingPortRelease> m_portReleases;
-		struct PortSend
+		// The MIDI sends that pass a strip of their own: those to MIDI output ports, and MIDI tracks' to other
+		// instrument tracks.
+		struct StripSend
 		{
 			int node = -1;
-			std::string port;
+			std::string port;                    // empty: to an instrument track
 			std::shared_ptr<ChannelState> state; // the send's MIDI mute, independent of the track's main output
 		};
-		std::map<std::pair<ObjectId, size_t>, PortSend> m_portSends;
+		std::map<std::pair<ObjectId, size_t>, StripSend> m_stripSends;
+		uint32_t m_sendSerial = 0; // the last MidiSendTap::id given
 		// The newest program's MIDI and instrument tracks whose drum sounds play on outputs of their own, by channel.
 		std::map<ObjectId, std::shared_ptr<SoundPortEvents>> m_soundPorts;
 		// The stable event output indices of the drum sound outputs that name an instrument, by their text: a MIDI

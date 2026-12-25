@@ -153,7 +153,7 @@ namespace gnubase::engine::settings
 			Json properties = Json::object();
 			for (const char* action : {"dragDrop.constraintDirection", "dragDrop.copy", "dragDrop.sharedCopy",
 					 "erase.deleteLaterEvents", "glue.glueAllFollowing", "range.audioSegmentEditing",
-					 "range.selectFullVertical", "select.setCursorPosition", "select.splitEvent",
+					 "range.selectFullVertical", "select.setCursorPosition", "select.slipContent", "select.splitEvent",
 					 "sizeObjects.disableSnapping", "split.splitRepeated"})
 				properties[action] = keys;
 			return {{"type", "object"}, {"properties", properties}, {"additionalProperties", false}};
@@ -1896,7 +1896,8 @@ namespace gnubase::engine::settings
 					"(Cmd on macOS), alt and shift joined with +, or empty for none: dragDrop.constraintDirection "
 					"(default ctrl), dragDrop.copy (alt), dragDrop.sharedCopy (alt+shift), erase.deleteLaterEvents "
 					"(alt), glue.glueAllFollowing (alt), range.audioSegmentEditing (ctrl+shift), "
-					"range.selectFullVertical (alt+shift), select.setCursorPosition (alt+shift), select.splitEvent "
+					"range.selectFullVertical (alt+shift), select.setCursorPosition (alt+shift), select.slipContent "
+					"(ctrl+alt), select.splitEvent "
 					"(alt), sizeObjects.disableSnapping (ctrl) and split.splitRepeated (alt). What it leaves out has "
 					"its default.",
 					toolModifiersSchema(), Json::object(), true},

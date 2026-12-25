@@ -584,9 +584,6 @@ TEST_CASE("a plugin blocklisted for crashing twice stays on the blocklist after 
 	Engine engine(audio::makeBackends(), settingsDir);
 	Client client(engine);
 	const Json restarted = waitUntilKnown(client, id);
-	while (client.poll())
-	{
-	} // what the startup scan reported, so that the scans below are told apart from it
 	CHECK(findPlugin(restarted, id).at("blocklisted") == true);
 	CHECK(findPlugin(restarted, id).at("collections") == Json::array());
 	const Json entry = findBlocked(restarted, path);
@@ -595,7 +592,12 @@ TEST_CASE("a plugin blocklisted for crashing twice stays on the blocklist after 
 	CHECK(entry.at("reason") == "crashed");
 
 	// Neither does a scan the user asks for take it off; plugins.reactivate does, and the rescan it starts finds it.
-	REQUIRE(!findFile(scanAndWait(client, {path}, 30000), path).is_null());
+	// The startup scan may still run, as the cache's plugins are known before it. Scans run one after the other, so
+	// once the one with the other file, which the startup scan doesn't look at, is done, the next is the rescan.
+	const std::string other = copyGain(dir.path() / "other");
+	const Json scanned = scanAndWait(client, {{"paths", {path, other}}, {"timeout", 30000}},
+		[&other](const Json& data) { return !findFile(data, other).is_null(); });
+	REQUIRE(!findFile(scanned, path).is_null());
 	CHECK(findPlugin(run(client, "plugins.get"), id).at("blocklisted") == true);
 	run(client, "plugins.reactivate", {{"plugins", Json::array({id})}});
 	const std::optional<Json> rescanned = test::waitForEvent(client, "plugins.scanned");

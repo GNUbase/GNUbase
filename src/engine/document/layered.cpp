@@ -165,6 +165,7 @@ namespace gnubase::engine
 			copy.id = project.newId();
 			copy.track = layer.track;
 			copy.shared = 0;
+			copy.group = 0;
 			copy.pattern = 0;
 			copy.notes.clear();
 			copy.controllers.clear();
