@@ -8,7 +8,6 @@
 #include <functional>
 #include <map>
 #include <string>
-#include <utility>
 
 namespace
 {
@@ -82,8 +81,7 @@ namespace
 {
 @public
 	SystemMenuBar bar;
-	std::function<bool()> windowFocused;
-	BOOL windowHasKey; // the key equivalent being looked up went to a window too
+	BOOL windowHasKey; // the key equivalent being looked up is a window's
 }
 @property(strong) NSMenuItem* preferences; // the application menu's
 @property(strong) NSMenuItem* quit;
@@ -174,14 +172,14 @@ namespace
 	GnubaseMenus* menus = static_cast<GnubaseMenus*>(application.delegate);
 	if (menus == nil)
 		return NO;
-	if (!menus->windowFocused())
+	if (NSApp.keyWindow == nil)
 	{
 		// AppKit looks the key up in the menus as they are.
 		for (NSMenuItem* title in self.itemArray)
 			[menus menuNeedsUpdate:title.submenu];
 		return [super performKeyEquivalent:event];
 	}
-	// The window has the key already. Hide and Hide Others are the OS's, though.
+	// The key is the window's, SDL's or not (a file dialog, the About panel). Hide and Hide Others are the OS's, though.
 	menus->windowHasKey = YES;
 	const BOOL used = [application performKeyEquivalent:event];
 	menus->windowHasKey = NO;
@@ -192,13 +190,12 @@ namespace
 
 namespace gnubase::ui
 {
-	std::shared_ptr<void> showMacMenuBar(const SystemMenuBar& menuBar, std::function<bool()> windowFocused)
+	std::shared_ptr<void> showMacMenuBar(const SystemMenuBar& menuBar)
 	{
 		@autoreleasepool
 		{
 			GnubaseMenus* menus = [[GnubaseMenus alloc] init];
 			menus->bar = menuBar;
-			menus->windowFocused = std::move(windowFocused);
 			NSMenu* before = NSApp.mainMenu;
 			NSMenu* servicesBefore = NSApp.servicesMenu;
 			NSMenu* shown = [[GnubaseMenuBar alloc] initWithTitle:@""];

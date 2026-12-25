@@ -162,7 +162,8 @@ attributes, through a data model or directly.
   manager's shortcut used: the window system calls `ui::cancelMenuBarAlt` when the window moves, resizes or changes
   its state while Alt is held, as for Alt and a mouse drag that moves it. A shortcut that leaves the window as it is,
   such as xmonad's Alt+Space (X11 reports its focus grab, which SDL ignores) or any on Wayland (the compositor sends
-  no key), still opens the menu (#574). On macOS Alt does nothing, since the menus are in the system menu bar there ([main-menu.md](main-menu.md)).
+  no key), still opens the menu (#574). On macOS Alt does nothing, since the menus are in the system menu
+  bar there ([main-menu.md](main-menu.md)).
 
 ## Tooltips
 

@@ -144,7 +144,7 @@ TEST_CASE("the macOS menu bar has the project window's menus and runs their item
 	CHECK(NSApp.mainMenu == before); // SDL's again
 }
 
-TEST_CASE("the macOS menu bar leaves the keys to the window that has the keyboard focus", "[ui]")
+TEST_CASE("the macOS menu bar leaves the keys to the key window, also to one that isn't SDL's", "[ui]")
 {
 	const ui::SdlWindowSystem windows; // starts AppKit
 	if (!windows.hasSystemMenuBar())
@@ -152,26 +152,42 @@ TEST_CASE("the macOS menu bar leaves the keys to the window that has the keyboar
 	std::vector<std::string> chosen;
 	const auto item = [&chosen](const char* text, const char* keys)
 	{ return ui::SystemMenuItem{text, ui::parseKeys(keys), true, false, {}, [&chosen, text] { chosen.push_back(text); }}; };
-	bool windowFocused = true;
 	const std::shared_ptr<void> shown = ui::showMacMenuBar(
 		{{{"application", "GNUbase"}, {"edit", "Edit"}},
 			[&item](const std::string& menu)
 			{
 				return menu == "edit" ? std::vector<ui::SystemMenuItem>{item("Undo", "Mod+Shift+F5")}
 									  : std::vector<ui::SystemMenuItem>{item("Preferences", "Mod+,"), item("Quit", "Mod+Q")};
-			}},
-		[&windowFocused] { return windowFocused; });
+			}});
 	const unichar f5 = NSF5FunctionKey;
 	NSEvent* undo = keyDown([NSString stringWithCharacters:&f5 length:1],
 		NSEventModifierFlagCommand | NSEventModifierFlagShift | NSEventModifierFlagFunction);
 	NSEvent* quit = keyDown(@"q", NSEventModifierFlagCommand);
-	[NSApp.mainMenu performKeyEquivalent:undo];
-	[NSApp.mainMenu performKeyEquivalent:quit];
-	CHECK(chosen.empty());
-	choose(menuOf("Edit"), "Undo"); // with the mouse
-	CHECK(chosen == std::vector<std::string>{"Undo"});
-	windowFocused = false;
+	REQUIRE(NSApp.keyWindow == nil);
 	CHECK([NSApp.mainMenu performKeyEquivalent:undo] == YES);
 	CHECK([NSApp.mainMenu performKeyEquivalent:quit] == YES);
-	CHECK(chosen == std::vector<std::string>{"Undo", "Undo", "Quit"});
+	CHECK(chosen == std::vector<std::string>{"Undo", "Quit"});
+	chosen.clear();
+
+	// As a file dialog or the About panel. A panel that doesn't activate the application can be its key window while
+	// another application is active, as during a test run.
+	NSPanel* panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100)
+												styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskNonactivatingPanel
+												  backing:NSBackingStoreBuffered
+													defer:NO];
+	panel.releasedWhenClosed = NO;
+	[panel makeKeyAndOrderFront:nil];
+	const bool panelIsKey = NSApp.keyWindow == panel;
+	if (panelIsKey)
+	{
+		REQUIRE(windows.focusedWindow() == 0); // SDL doesn't know the panel
+		[NSApp.mainMenu performKeyEquivalent:undo];
+		[NSApp.mainMenu performKeyEquivalent:quit];
+		CHECK(chosen.empty());
+		choose(menuOf("Edit"), "Undo"); // with the mouse
+		CHECK(chosen == std::vector<std::string>{"Undo"});
+	}
+	[panel close];
+	if (!panelIsKey)
+		SKIP("the panel can't become the key window here");
 }

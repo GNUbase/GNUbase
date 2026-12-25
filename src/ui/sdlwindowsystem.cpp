@@ -559,7 +559,7 @@ namespace gnubase::ui
 #ifdef __APPLE__
 		m_systemMenuBar.reset(); // before the next takes over
 		if (hasSystemMenuBar())
-			m_systemMenuBar = showMacMenuBar(menuBar, [] { return SDL_GetKeyboardFocus() != nullptr; });
+			m_systemMenuBar = showMacMenuBar(menuBar);
 #endif
 	}
 

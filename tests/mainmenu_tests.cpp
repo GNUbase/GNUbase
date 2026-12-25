@@ -818,6 +818,21 @@ TEST_CASE("the OS's menu bar takes over the project window's menus and hides the
 	click(app, "#cancel");
 	REQUIRE(app.waitUntil([&app] { return elements(app, "#studio-setup").empty(); }));
 
+	// Nor does an item run on the project behind a file dialog, until it is answered.
+	app.call("track.add", {{"type", "audio"}});
+	REQUIRE(app.waitUntil([&] { return item(2, "Undo").at("enabled") == true; }));
+	CHECK(item(1, "Save").at("enabled") == true);
+	app.shell().showOsFileDialogs(false);
+	app.ui().menuBar({"File", "Open..."});
+	REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().size() == 1; }));
+	CHECK(item(1, "Save").at("enabled") == false);
+	CHECK(item(1, "Import").at("items").at(0).at("enabled") == false);
+	CHECK(item(2, "Undo").at("enabled") == false);
+	CHECK(item(0, "Quit").at("enabled") == false);
+	REQUIRE(app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {}));
+	CHECK(item(1, "Save").at("enabled") == true);
+	CHECK(item(2, "Undo").at("enabled") == true);
+
 	// A mixer window has no menu bar either, nor the button that shows one.
 	app.ui().menuBar({"Studio", "Mixer"});
 	REQUIRE(app.waitUntil([&app] { return app.shell().windows().size() == 2; }));

@@ -73,20 +73,22 @@ project window.
 - **The system menu bar on macOS** (#443). There all menus are in the menu bar at the top of the screen (p. 55). The
   windowed app calls `AppUi::useSystemMenuBar` where the window system has such a menu bar
   (`WindowSystem::hasSystemMenuBar`: SDL's Cocoa driver). The menu bar mirrors the project window's menus: as a menu
-  opens, `MainMenu::systemItems` updates them and reads their items, with their text, first key, check mark, submenus and
-  whether they are disabled, so an idle frame costs nothing more. Choosing an item clicks it in the document in the
-  shell's next step, so it does what it does in a window. Every window shares the menus, so their items run in the window
-  with the keyboard focus, in its focus zone, as keys do, or in the project window without one, and are disabled while a
-  modal dialog has the focus. `showMacMenuBar` (`src/ui/macmenubar.mm`) shows them in AppKit: GNUbase's key commands
-  run the keys, so the menu bar takes a key only while no GNUbase window has the keyboard focus, e.g. with all of them
-  minimized. The application menu is SDL's (About, Services, Hide, Hide Others, Show All) with GNUbase's Preferences and
-  Quit, which are not in the Edit and File menus then; Quit, Cmd+Q, runs `file.quit`. SDL's own Window menu goes, whose
-  Cmd+W and Cmd+M closed and minimized the window besides running GNUbase's commands. The windows' menu bars are hidden,
-  the reduced ones too (`Docking::hideMenuBars`), with Menu Bar in the layout menus, and there is no `window.menuBar`.
-  While a menu is open AppKit has the main thread, so the windows don't draw until it closes; the engine plays on.
-  MCP's `ui_menu_bar` and Lua's `gnubase.ui.menu_bar` list the menus and choose an item
-  ([ui-automation.md](ui-automation.md)). The UI tests' windows keep their menu bars on macOS, unless a test calls
-  `useSystemMenuBar`, so that they click the same menus everywhere.
+  opens, `MainMenu::systemItems` updates them and reads their items, with their text, first key, check mark, submenus
+  and whether they are disabled, so an idle frame costs nothing more. Choosing an item clicks it in the document in the
+  shell's next step, so it does what it does in a window. Every window shares the menus, so their items run in the
+  window with the keyboard focus, in its focus zone, as keys do, or in the project window without one, and are disabled
+  while a modal dialog has the focus or a file dialog waits (`Shell::fileDialogs`). `showMacMenuBar`
+  (`src/ui/macmenubar.mm`) shows them in AppKit: GNUbase's key commands run the keys, so the menu bar takes a key only
+  while the application has no key window (`NSApp.keyWindow`), e.g. with all windows minimized. A key pressed in a file
+  dialog or the About panel is that window's and doesn't reach the project behind it. The application menu is SDL's
+  (About, Services, Hide, Hide Others, Show All) with GNUbase's Preferences and Quit, which are not in the Edit and File
+  menus then; Quit, Cmd+Q, runs `file.quit`. SDL's own Window menu goes, whose Cmd+W and Cmd+M closed and minimized the
+  window besides running GNUbase's commands. The windows' menu bars are hidden, the reduced ones too
+  (`Docking::hideMenuBars`), with Menu Bar in the layout menus, and there is no `window.menuBar`. While a menu is open
+  AppKit has the main thread, so the windows don't draw until it closes; the engine plays on. MCP's `ui_menu_bar` and
+  Lua's `gnubase.ui.menu_bar` list the menus and choose an item ([ui-automation.md](ui-automation.md)). The UI tests'
+  windows keep their menu bars on macOS, unless a test calls `useSystemMenuBar`, so that they click the same menus
+  everywhere.
 - **Other windows' reduced menus** (#444). Windows other than the project window have their own menu bars with fewer
   menus, in their documents, each a `strip="menuBar"` that `ui.layout` keeps per window, and `app::AppUi` attaches a
   `ui::MainMenu` to each when it opens the window. They are hidden until the user shows them, so that they take no
@@ -122,7 +124,8 @@ features they run. Quitting waits for the shell's next step, since it closes eve
 
 ## Not yet
 
-A reduced menu for the sample editor's window, which isn't a docking window yet. A Window menu item for minimizing on macOS, where the title bar's button does it.
+A reduced menu for the sample editor's window, which isn't a docking window yet. On macOS, Window menu items for
+Minimize, Zoom and Toggle Full Screen (Ctrl+Cmd+F), which SDL's Window menu had; the title bar's buttons do these.
 
 ## Checks
 
@@ -152,7 +155,8 @@ Windows, picked by sending the system menu's `WM_SYSCOMMAND` to the window, whic
 pane hides its menu bar while the project window's stays; the project window, the transport panel and the time display
 window open, and every `command` in the documents and fragments of `resources/ui` passes `KeyCommands::check`, as does
 every command their buttons run from Lua with `gnubase.ui.command`.
-For the OS's menu bar (#443): its items run in the window with the focus and in its focus zone, and `AppUi::useSystemMenuBar`
-hides the menu bars and Menu Bar in the layout menus and gives the menus, on every platform;
-`tests/macmenubar_tests.mm` checks AppKit's menu bar on macOS: it has the project window's menus, choosing Studio >
-Studio Setup opens the dialog, Cmd+Q quits through `file.quit`, and a key that went to a window doesn't run twice.
+For the OS's menu bar (#443): its items run in the window with the focus and in its focus zone, and
+`AppUi::useSystemMenuBar` hides the menu bars and Menu Bar in the layout menus and gives the menus, whose items are
+disabled while a modal dialog or a file dialog waits, on every platform; `tests/macmenubar_tests.mm` checks AppKit's
+menu bar on macOS: it has the project window's menus, choosing Studio > Studio Setup opens the dialog, Cmd+Q quits
+through `file.quit`, and with a panel as the key window, which isn't SDL's, the keys choose nothing.

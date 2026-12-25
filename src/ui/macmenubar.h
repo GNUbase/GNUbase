@@ -3,7 +3,6 @@
 
 #include "ui/windowsystem.h"
 
-#include <functional>
 #include <memory>
 
 namespace gnubase::ui
@@ -13,9 +12,10 @@ namespace gnubase::ui
 	// read as a menu opens. The application menu is SDL's (About, Services, Hide, ...), with GNUbase's Preferences and
 	// Quit.
 	//
-	// The menus show the items' keys. A key pressed while one of GNUbase's windows has the keyboard focus goes to that
-	// window through SDL, which runs its key command, so the menu bar leaves it alone, except for the application
-	// menu's own keys (Hide, Hide Others). Without such a window, e.g. with all of them minimized, the menu bar runs
-	// it. windowFocused says whether there is one.
-	std::shared_ptr<void> showMacMenuBar(const SystemMenuBar& menuBar, std::function<bool()> windowFocused);
+	// The menus show the items' keys. A key pressed while the application has a key window (NSApp.keyWindow) is that
+	// window's, so the menu bar leaves it alone, except for the application menu's own keys (Hide, Hide Others): one of
+	// GNUbase's windows gets it through SDL, which runs its key command, and in a window of the OS's, such as a file
+	// dialog or the About panel, it must not reach the project behind. Without a key window, e.g. with all of them
+	// minimized, the menu bar runs it.
+	std::shared_ptr<void> showMacMenuBar(const SystemMenuBar& menuBar);
 }

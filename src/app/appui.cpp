@@ -643,6 +643,15 @@ namespace gnubase::app
 				"Selects the tracks with a version of the ID of the first selected track's active version.", nullptr},
 			{"trackVersions.assignCommonId", "Gives the active versions of the selected tracks a common ID.", nullptr},
 		}};
+
+		void disable(std::vector<ui::SystemMenuItem>& items)
+		{
+			for (ui::SystemMenuItem& item : items)
+			{
+				item.enabled = false;
+				disable(item.items);
+			}
+		}
 	}
 
 	void AppUi::addInstruments()
@@ -3815,9 +3824,14 @@ namespace gnubase::app
 		applyKeySettings(); // makes the main menu again, with m_barWindow
 		m_shell.setSystemMenuBar({m_menu->systemMenus(), [this](const std::string& menu)
 			{
-				return m_menu ? m_menu->systemItems(
-									menu, [this](std::function<void()> chosen) { m_shell.post(std::move(chosen)); })
-							  : std::vector<ui::SystemMenuItem>();
+				std::vector<ui::SystemMenuItem> items;
+				if (m_menu)
+					items = m_menu->systemItems(
+						menu, [this](std::function<void()> chosen) { m_shell.post(std::move(chosen)); });
+				// The OS's file dialogs leave its menu bar to the mouse: nothing may run on the project behind them.
+				if (!m_shell.fileDialogs().empty())
+					disable(items);
+				return items;
 			}});
 	}
 
