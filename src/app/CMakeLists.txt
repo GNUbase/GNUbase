@@ -20,6 +20,7 @@ add_library(gnubase-app-ui STATIC
 	appextensions.cpp
 	applocalization.cpp
 	appmidifunctions.cpp
+	appomf.cpp
 	appquantize.cpp
 	appscripts.cpp
 	appsettings.cpp

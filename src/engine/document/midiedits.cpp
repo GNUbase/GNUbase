@@ -11,6 +11,7 @@
 #include "engine/engine.h"
 #include "engine/midi/chords.h"
 #include "engine/midi/controllerlanes.h"
+#include "engine/midi/expressionevent.h"
 #include "engine/midi/mpeinput.h"
 #include "plugin/events.h"
 
@@ -124,6 +125,9 @@ namespace gnubase::engine
 					note.lyric = lyricFromJson(item.at("lyric"), name + ".lyric");
 				if (item.contains("expressions"))
 					note.expressions = expressionsFromJson(item.at("expressions"), name + ".expressions", longest);
+				note.releaseLength = item.value("releaseLength", note.releaseLength);
+				require(note.releaseLength >= 0 && note.releaseLength <= longest,
+					name + ".releaseLength must be 0 to " + std::to_string(longest) + ", the longest project");
 				notes.push_back(note);
 			}
 			// Changed only once every item is valid. ProjectModel::add would restore the project anyway.
@@ -207,7 +211,9 @@ namespace gnubase::engine
 
 		// Convert to Note Expression (#1515, reference manual p. 1316): the part's controller events whose message the
 		// track's setup assigns to an expression become points of it in the notes that sound there on their channel,
-		// each the event's value over the expression's range, and leave the part. Those that no note sounds at stay.
+		// each the event's value over the expression's range, and leave the part. The notes that ended last before an
+		// event that no note sounds at get a release phase up to it (p. 1313), so that nothing is lost; one before
+		// every note stays.
 		Json convertToExpression(Project& project, CommandContext& context)
 		{
 			MidiPart& part = findPart(project, context.parameters());
@@ -227,22 +233,50 @@ namespace gnubase::engine
 					message = midi::MpeSetup::g_aftertouch;
 				else if (event.type == ControllerType::PolyPressure)
 					message = ExpressionInput::g_polyPressure;
-				bool taken = false;
-				for (const auto& [type, input] : setup.inputs)
+				std::vector<std::pair<plugin::NoteExpression, ExpressionInput>> assigned;
+				if (message)
+					for (const auto& [type, input] : setup.inputs)
+						if (input.message == message)
+							assigned.emplace_back(type, input);
+				// Record MIDI as Note Exp. takes the others as their own kind, as recording does.
+				if (message && assigned.empty() && setup.recordMidi && midi::isExpressive(*message))
 				{
-					if (!message || input.message != message)
-						continue;
-					const double value = input.min + ((input.max - input.min) * (event.value / g_maxControllerValue));
-					for (const auto& [id, note] : part.notes)
-						if (note.channel == event.channel &&
-							(event.type != ControllerType::PolyPressure || note.pitch == event.number) &&
-							event.position >= note.position && event.position < note.position + note.length)
-						{
-							taken = true;
-							notes.try_emplace(id, note).first->second.expressions.push_back(
-								{type, event.position - note.position, value});
-						}
+					const plugin::NoteExpression own = midi::expressionOf(*message);
+					const auto found = setup.inputs.find(own);
+					assigned.emplace_back(
+						own, found != setup.inputs.end() ? found->second : ExpressionInput::none(own));
 				}
+				// The notes that sound at it, or those that ended last before it.
+				std::vector<ObjectId> takers;
+				time::Ticks ended = -1;
+				bool sounding = false;
+				for (const auto& [id, note] : part.notes)
+				{
+					const time::Ticks end = note.position + note.length;
+					if (note.channel != event.channel || event.position < note.position ||
+						(event.type == ControllerType::PolyPressure && note.pitch != event.number))
+						continue;
+					const bool sounds = event.position < end;
+					if ((sounding && !sounds) || (!sounding && !sounds && end < ended))
+						continue;
+					if ((sounds && !sounding) || (!sounds && end > ended))
+						takers.clear();
+					sounding = sounds;
+					ended = end;
+					takers.push_back(id);
+				}
+				const bool taken = !assigned.empty() && !takers.empty();
+				if (taken)
+					for (const ObjectId id : takers)
+					{
+						Note& note = notes.try_emplace(id, part.notes.at(id)).first->second;
+						const time::Ticks at = event.position - note.position;
+						for (const auto& [type, input] : assigned)
+							note.expressions.push_back({type, at,
+								input.min + ((input.max - input.min) * (event.value / g_maxControllerValue))});
+						if (!sounding)
+							note.releaseLength = std::max(note.releaseLength, at - note.length + 1);
+					}
 				if (!taken)
 				{
 					++controller;
@@ -425,7 +459,8 @@ namespace gnubase::engine
 			const time::Ticks nextEnd = offset + next.length;
 			std::vector<ExpressionPoint> played;
 			std::copy_if(next.expressions.begin(), next.expressions.end(), std::back_inserter(played),
-				[&next](const ExpressionPoint& point) { return point.position < next.length; });
+				[limit = next.length + (nextEnd >= note.length ? next.releaseLength : 0)](const ExpressionPoint& point)
+				{ return point.position < limit; });
 			// A point within the next note's first sample is one it starts with, as playback has it
 			// (RenderNote::startsWith).
 			const time::Ticks start = time::toTicks(part.position, project.tempo, project.sampleRate) + next.position;
@@ -438,6 +473,8 @@ namespace gnubase::engine
 				points = joined(points, nextEnd, expressionsFrom(note.expressions, nextEnd), nextEnd,
 					[](time::Ticks position) { return position == 0; });
 			note.expressions = std::move(points);
+			if (nextEnd >= note.length) // the one that ends last has the release phase
+				note.releaseLength = next.releaseLength;
 			note.length = std::max(next.position + next.length, note.position + note.length) - note.position;
 			const ObjectId removed = next.id;
 			part.notes.erase(removed); // next dangles from here on
@@ -884,8 +921,8 @@ namespace gnubase::engine
 				"voice -1 (none) to 3 (bass), mute "
 				"(a muted note doesn't play), articulations, the attributes it has, mutedArticulations, those of them "
 				"that are muted (an attribute that goes is no longer muted), lyric, which replaces its syllable (see "
-				"note.add; lyrics.set types it), or expressions, which replace its "
-				"expression points (see note.add). "
+				"note.add; lyrics.set types it), releaseLength, its release phase in ticks, or expressions, which "
+				"replace its expression points (see note.add). "
 				"The points move with the note's start, but for a start that moves while the end stays: then they stay "
 				"where they are, and the values at the new start become its initial ones. Returns the changed notes.",
 				changesSchema("notes",
@@ -894,7 +931,7 @@ namespace gnubase::engine
 						{"velocityVariance", number}, {"voice", integer}, {"mute", {{"type", "boolean"}}},
 						{"articulations", {{"type", "array"}, {"items", {{"type", "string"}}}}},
 						{"mutedArticulations", {{"type", "array"}, {"items", {{"type", "string"}}}}},
-						{"lyric", lyricSchema()}, {"expressions", expressionsSchema()}}),
+						{"lyric", lyricSchema()}, {"expressions", expressionsSchema()}, {"releaseLength", integer}}),
 				resultSchema("notes"), false},
 			setNotes);
 		const Json span = {{"type", "object"}, {"additionalProperties", false},
@@ -962,8 +999,15 @@ namespace gnubase::engine
 				"inspector's visibility hides from the key editor's note expression editor and its notes (all of "
 				"them visible by default). colors gives expressions their Parameter Colors (p. 1301), #rrggbb, "
 				"which "
-				"the key editor draws their points in, or an empty color for the theme's. What a call leaves out "
-				"stays as it was. "
+				"the key editor draws their points in, or an empty color for the theme's. recordMidi is Record MIDI as "
+				"Note Exp. (p. 1302): MIDI messages that no expression is assigned to are taken as the expression of "
+				"their own MIDI kind while a note is held, but for controllers 0, 6, 32, 38, 64, 66, 69, 96 to 101 and "
+				"120 to "
+				"127, which are none of a note. overdub is Overdub Note Exp. (p. 1307): recording on the track records "
+				"only the assigned messages, into the notes of its parts that play, which they play in too. "
+				"latchBuffer is the Latch Buffer, which keeps the latest value of each assigned expression (not poly "
+				"pressure's) for the notes that start while the track overdubs; noteExpression.resetLatchBuffer "
+				"empties it, and so does the end of a recorded cycle. What a call leaves out stays as it was. "
 				"The setup belongs to the track and is saved with the project; project.get lists it as the "
 				"channel's noteExpression, whose inputs are the expressions that have a message or a range other "
 				"than the whole one. Refuses, changing nothing, a track that is no MIDI or instrument track, unknown "
@@ -972,7 +1016,8 @@ namespace gnubase::engine
 				"setup.",
 				{{"type", "object"}, {"additionalProperties", false}, {"required", {"track"}},
 					{"properties",
-						{{"track", integer}, {"bypass", {{"type", "boolean"}}},
+						{{"track", integer}, {"bypass", {{"type", "boolean"}}}, {"recordMidi", {{"type", "boolean"}}},
+							{"overdub", {{"type", "boolean"}}}, {"latchBuffer", {{"type", "boolean"}}},
 							{"inputs", {{"type", "array"}, {"items", expressionInput}}},
 							{"hidden",
 								{{"type", "array"}, {"items", {{"type", "string"}, {"enum", g_pointExpressionNames}}}}},
@@ -1007,7 +1052,10 @@ namespace gnubase::engine
 				"their position on their MIDI channel, every such note getting the same one, the event's value over "
 				"the expression's range, and are removed from the part. Poly pressure addresses only its key's notes. "
 				"MIDI expression kinds use the same assignments as common expressions (see noteExpression.set). "
-				"Events that no note sounds at stay. Refuses a "
+				"An event that no note sounds at goes to the notes there that ended last before it, which get a "
+				"release phase up to it (releaseLength, see note.add), so that nothing is lost; one before every note "
+				"stays. With the setup's recordMidi, the messages that no expression is assigned to become points of "
+				"their own MIDI kind, but for the controllers it leaves out (noteExpression.set). Refuses a "
 				"part that doesn't exist. Emits note.changed and controller.removed; with nothing to convert it "
 				"changes nothing. Returns the notes that got points.",
 				{{"type", "object"}, {"additionalProperties", false}, {"required", {"part"}},

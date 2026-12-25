@@ -14,6 +14,7 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <filesystem>
 #include <fstream>
 #include <memory>
@@ -102,6 +103,19 @@ TEST_CASE("plugins that aren't installed are listed once a project is open, and 
 	REQUIRE(after.automation.size() == 1);
 	CHECK(toJson(after.automation.begin()->second) == toJson(before.automation.at(after.automation.begin()->first)));
 	CHECK(after.instrumentNames.at(missing.instrument) == "Lost Synth");
+
+	// On an output bus (#2911) it is listed with the bus, which has no track.
+	const Json busses = run(client, "project.get").at("busses");
+	const auto main =
+		std::find_if(busses.begin(), busses.end(), [](const Json& bus) { return bus.value("mainMix", false); });
+	REQUIRE(main != busses.end());
+	run(client, "plugin.move", {{"slot", missing.slot}, {"channel", main->at("id")}, {"index", 0}});
+	Json onBus = effect;
+	onBus.update({{"channel", main->at("id")}, {"track", 0}, {"trackName", main->at("name")}});
+	const Json moved = settledProblems(client);
+	REQUIRE(moved.size() == 2);
+	CHECK(moved.at(0) == instrument);
+	CHECK(moved.at(1) == onBus);
 
 	// The slot goes, and with it its entry; a project without missing plugins has none.
 	run(client, "plugin.remove", {{"slot", missing.slot}});

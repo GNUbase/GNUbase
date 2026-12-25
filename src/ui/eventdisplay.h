@@ -313,6 +313,12 @@ namespace gnubase::ui
 		}
 		// Whether events are being dragged, not one of their edges.
 		bool draggingEvents() const { return m_drag == Drag::Events; }
+		// Runs listener with the tracks that the imports of one drop or one Import command added so far, each time one
+		// of them is done.
+		void onTracksImported(std::function<void(const std::vector<uint64_t>&)> listener)
+		{
+			m_tracksImported = std::move(listener);
+		}
 		// Called with the error when the engine refuses an import of audio or MIDI files (audioFile.import,
 		// midiFile.import), e.g. by the app, which shows it in a dialog (#1976); otherwise it is only logged.
 		void onImportFailed(std::function<void(const std::string&)> listener) { m_importFailed = std::move(listener); }
@@ -355,7 +361,12 @@ namespace gnubase::ui
 		// splits there, and a double click on an empty MIDI or instrument lane adds a one-bar part, or one between
 		// the locators when the click is between them; one below the tracks adds a MIDI track (see onAddTrack).
 		const std::vector<uint64_t>& selection() const { return m_selection; }
+		// The tracks of the selected events and parts; none until the display's project has them all, as events just
+		// made are selected before it is read.
+		std::vector<uint64_t> tracksOfSelection() const;
 		void select(std::vector<uint64_t> events);
+		// Goes up whenever events are selected, also the same ones again, as by a click on a selected event.
+		uint64_t selectionsMade() const { return m_selectionsMade; }
 		// The project's audio events that play one of the clips, also those inside audio parts, by where they start:
 		// objects of project(), valid until its next update. Not those that inactive track versions hold.
 		std::vector<const engine::Json*> eventsPlaying(const std::vector<uint64_t>& clips) const;
@@ -510,6 +521,8 @@ namespace gnubase::ui
 		// audio.applyStandardFadeIn and audio.applyStandardFadeOut (the default fades) on the selected audio events.
 		// audio.detectSilence, audio.spectrumAnalyzer and audio.statistics (#147, docs/features/audio-functions.md)
 		// open the Detect Silence dialog, the Spectrum Analyzer and the Statistics window for them.
+		// audio.bounceSelection (#2871, docs/features/bounce-selection.md) asks whether to replace the selected audio
+		// events and parts, then renders them into new files.
 		// audio.removeVolumeCurve (#139, docs/features/volume-curves.md) resets the volume curves in the selection
 		// range, else removes the selected audio events'.
 		// audio.invertPhase (Audio > Invert Phase On/Off, reference manual pp. 276-277) inverts the phase of the
@@ -905,6 +918,8 @@ namespace gnubase::ui
 			int lane = 0;                      // the lane of track the files go on
 			bool dropped = false;              // on the display, at sample
 			std::optional<uint64_t> midiTrack; // the MIDI or instrument track they were dropped on
+			// The tracks the import's commands added so far, for onTracksImported.
+			std::shared_ptr<std::vector<uint64_t>> added = std::make_shared<std::vector<uint64_t>>();
 		};
 		// The import options (#477): the Import Options dialog's, and the user settings editing.importAudio* that it
 		// starts from and keeps its choices in.
@@ -918,8 +933,10 @@ namespace gnubase::ui
 		};
 		void startImport(const std::vector<std::string>& files, Import import);
 		void sendMidiImport(const std::vector<std::string>& files, const Import& import, bool newProject);
-		// The done of an import's command: tells onImportFailed's listener why it failed, or logs it without one.
-		std::function<void(const engine::Result&)> importDone();
+		// The done of an import's command: tells onImportFailed's listener why it failed, or logs it without one, or
+		// onTracksImported's which tracks it and the import's other commands added.
+		std::function<void(const engine::Result&)> importDone(const Import& import);
+		void tracksImported(const engine::Json& result, std::vector<uint64_t>& added);
 		// An import job ended: tells onImportFailed's listener why it failed, or logs it without one.
 		void importJobEnded(const engine::Json& job);
 		void reportImportFailure(const std::string& error);
@@ -1009,7 +1026,8 @@ namespace gnubase::ui
 		void showSelection();
 		// Sends an event.* command for the selection; with selectResult, the events it returns become the selection.
 		void edit(const std::string& command, engine::Json parameters, bool selectResult = false);
-		void finishSliceJob(const engine::Json& job); // reports a Close Gaps job's failure once
+		// Reports the failure of a Close Gaps or Bounce Selection job once, and selects the events a bounce made.
+		void finishSliceJob(const engine::Json& job);
 
 		// Adds range.paste's selectedTrack, the first of useTrackSelection's tracks, and with snap its snap.
 		void pasteOntoSelectedTrack(engine::Json& parameters, bool snap) const;
@@ -1124,6 +1142,7 @@ namespace gnubase::ui
 		bool openSelectedCrossfade();
 		// The selected audio events, by id.
 		std::vector<uint64_t> selectedAudio() const;
+		std::vector<uint64_t> selectedAudioParts() const;
 		// The audio events whose fades change together: the selected ones by id, then the others of the selection's
 		// groups (#2908), which are on hidden tracks.
 		std::vector<uint64_t> fadedAudio() const;
@@ -1500,12 +1519,14 @@ namespace gnubase::ui
 		std::function<void(const std::vector<uint64_t>&)> m_openEditor; // onOpenEditor
 		std::function<void(uint64_t)> m_openSampleEditor;               // onOpenSampleEditor
 		std::function<void(const std::string&)> m_importFailed;         // onImportFailed
-		std::set<uint64_t> m_importJobs;                 // imports whose job runs, until they finish or fail
-		std::function<void()> m_toolColorListener;       // onToolColor
-		std::function<void(float, float)> m_chooseColor; // onChooseColor
-		std::string m_toolColor;                         // empty: the color set's first
-		std::vector<std::string> m_laneTypes;            // and its type
-		std::vector<bool> m_laneLinear;                  // and whether its time base is linear
+		// The imports whose job runs, until they finish or fail, with the tracks their import added (Import::added).
+		std::map<uint64_t, std::shared_ptr<std::vector<uint64_t>>> m_importJobs;
+		std::function<void(const std::vector<uint64_t>&)> m_tracksImported; // onTracksImported
+		std::function<void()> m_toolColorListener;                          // onToolColor
+		std::function<void(float, float)> m_chooseColor;                    // onChooseColor
+		std::string m_toolColor;                                            // empty: the color set's first
+		std::vector<std::string> m_laneTypes;                               // and its type
+		std::vector<bool> m_laneLinear;                                     // and whether its time base is linear
 		// Audio events and audio parts in the order they are stacked, the one in front last, then MIDI parts.
 		std::vector<Shown> m_events;
 		std::vector<std::pair<size_t, TimeSpan>> m_mutedPieces; // by lane: what shows of covered muted events
@@ -1666,7 +1687,7 @@ namespace gnubase::ui
 		Rml::Element* m_contextMenu = nullptr;
 		Rml::Element* m_notification = nullptr;
 		Rml::Element* m_refusal = nullptr;  // #edit-refused
-		std::set<uint64_t> m_sliceJobs;     // Close Gaps jobs started by this display
+		std::set<uint64_t> m_sliceJobs;     // Close Gaps and Bounce Selection jobs started by this display
 		bool m_toolboxOnRightClick = false; // ui.toolboxOnRightClick
 		bool m_toolboxKnown = false;        // changed since it was asked for
 		bool m_notifies = true;             // ui.toolSwitchNotification
@@ -1749,6 +1770,7 @@ namespace gnubase::ui
 		bool m_copied = false;                      // whether the range clipboard has something to paste (canRun)
 		std::vector<std::function<void()>> m_viewListeners;
 		std::vector<std::function<void()>> m_selectionListeners; // onSelectionShown
+		uint64_t m_selectionsMade = 0;
 		std::vector<Subscription> m_subscriptions;
 		std::optional<Subscription> m_position; // while playing
 	};

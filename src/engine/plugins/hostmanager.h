@@ -223,7 +223,9 @@ namespace gnubase::engine::plugins
 		std::vector<std::vector<std::string>> takeMoves();
 
 		// [command thread] Queues reloading a failed plugin instance in a new host process, with the state the engine
-		// kept of it. Returns why it can't, or an empty string; the recovery follows as a PluginRecovery.
+		// kept of it. Returns why it can't, or an empty string; the recovery follows as a PluginRecovery. A job that
+		// still uses the plugin, such as fetching what a notification said changed, finishes first. Of several queued
+		// reloads, those after the one that brought the plugin back do nothing.
 		std::string reloadInstance(uint64_t instance);
 
 		// Called on the monitor or the job thread when there are failures, recoveries or moves to take. Must not

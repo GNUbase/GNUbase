@@ -80,3 +80,6 @@
 [submodule "ext/ara/ARA_Library"]
 	path = ext/ara/ARA_Library
 	url = https://github.com/Celemony/ARA_Library.git
+[submodule "ext/link"]
+	path = ext/link
+	url = https://github.com/Ableton/link.git

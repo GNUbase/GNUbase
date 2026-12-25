@@ -225,6 +225,8 @@ namespace gnubase::engine
 			}});
 		m_project->setSlotOutputs([this](ObjectId slot) { return m_audio->slotOutputs(slot); });
 		m_project->setSlotRemoteControls([this](ObjectId slot) { return m_audio->slotRemoteControls(slot); });
+		m_project->setSlotKeySwitches(
+			[this](ObjectId slot, const std::string& plugin) { return m_audio->slotKeySwitches(slot, plugin); });
 		m_project->setSlotPresets({[this](const std::string& plugin)
 			{
 				const AudioEngine::PluginPresetList listed = m_audio->pluginPresets(plugin);
@@ -244,7 +246,8 @@ namespace gnubase::engine
 			{ return m_audio->openSlotEditor(slot, floating, scale); }, [this](ObjectId slot)
 			{ return m_audio->closeSlotEditor(slot); }, [this](ObjectId slot, uint32_t width, uint32_t height)
 			{ return m_audio->resizeSlotEditor(slot, width, height); },
-			[this](ObjectId slot) { return m_audio->slotGeneration(slot); }});
+			[this](ObjectId slot) { return m_audio->slotGeneration(slot); },
+			[this](ObjectId slot) { return m_audio->captureSlotEditor(slot); }});
 		// The project's previews (reference manual pp. 132-133): rendered offline through the audio engine, and played
 		// from the hub without opening the project.
 		m_project->setPreviewRenderer([this](double seconds, std::optional<time::Samples> start)
@@ -310,13 +313,15 @@ namespace gnubase::engine
 				if (!track.enabled || channel == project.channels.end())
 					continue;
 				const bool notes = track.type == TrackType::Midi || track.type == TrackType::Instrument;
+				if (notes && channel->second.noteExpression.latchBuffer)
+					setup.latchBuffers.insert(track.channel);
 				const bool locked = channel->second.recordEnable && track.lock; // nothing is added to it (#2929)
 				if (locked)
 					setup.locked.push_back(track.name);
 				if (!channel->second.recordEnable || locked)
 				{
 					if (notes && chords && (locked || channel->second.monitor))
-						setup.midiTracks.push_back({id, track.channel, true, {}});
+						setup.midiTracks.push_back({id, track.channel, true, {}, false});
 					continue;
 				}
 				if (track.type == TrackType::Audio && channel->second.input != 0)
@@ -325,7 +330,7 @@ namespace gnubase::engine
 				}
 				else if (notes)
 				{
-					MidiRecordTrack midi{id, track.channel, false, {}};
+					MidiRecordTrack midi{id, track.channel, false, {}, channel->second.noteExpression.overdub};
 					// While the track writes automation too, controllers whose record destination on conflict is an
 					// automation track go there instead of the part (reference manual p. 1184).
 					if (track.writeAutomation && project.automationSettings.suspendWrite.count("others") == 0)
@@ -339,6 +344,26 @@ namespace gnubase::engine
 			return setup;
 		};
 		m_audio->setRecordSetup(recordSetup);
+		registerCommand(
+			{"noteExpression.resetLatchBuffer", 1,
+				"Reset Latch Buffer (reference manual p. 1308): empties the latch buffer of a MIDI or instrument "
+				"track (noteExpression.set latchBuffer), so that the notes that start from now on get no value from "
+				"it until the track receives an assigned message again. Changes nothing in the project. Refuses a "
+				"track that is no MIDI or instrument track.",
+				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["track"],
+					"properties": {"track": {"type": "integer"}}})"),
+				Json::object(), false},
+			[this](CommandContext& context)
+			{
+				const Project& project = m_project->project();
+				const auto id = context.parameters().at("track").get<ObjectId>();
+				const auto track = project.trackById.find(id);
+				if (track == project.trackById.end() ||
+					(track->second.type != TrackType::Midi && track->second.type != TrackType::Instrument))
+					throw CommandError("no MIDI or instrument track " + std::to_string(id));
+				m_audio->resetLatchBuffer(track->second.channel);
+				return Json::object();
+			});
 		registerCommand(
 			{"recording.remainingTime", 1,
 				"The remaining record time (reference manual p. 356): how many seconds the record-enabled "
@@ -465,6 +490,8 @@ namespace gnubase::engine
 		m_audio->setChase(chase);
 		m_audio->setMidiResetOnStop(m_settings->get(settings::g_midiResetOnStop));
 		m_audio->setStopAfterPunchOut(m_settings->get(settings::g_audioStopAfterPunchOut));
+		m_audio->syncSetup().apply(m_settings->value("sync.setup"), context);
+		m_audio->link().apply(m_settings->get(settings::g_linkEnabled), m_settings->get(settings::g_linkStartStopSync));
 		m_audio->applyTransportModes();
 		m_audio->setMeterResetOnStart(m_settings->get(settings::g_meterResetOnStart));
 		m_audio->setMeterLoudness(
@@ -601,6 +628,11 @@ namespace gnubase::engine
 	void Engine::setRenderPluginFactory(plugins::SlotInstances::Factory factory)
 	{
 		m_audio->setRenderPluginFactory(std::move(factory));
+	}
+
+	void Engine::setLinkFactory(LinkFactory factory)
+	{
+		m_audio->link().setFactory(std::move(factory));
 	}
 
 	void Engine::setOfflineSampleWait(std::chrono::milliseconds wait)

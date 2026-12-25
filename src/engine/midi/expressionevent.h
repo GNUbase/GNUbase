@@ -9,6 +9,26 @@
 
 namespace gnubase::engine::midi
 {
+	// The MIDI expression kind of a message as the input assignments name it: a controller (0-127), pitch bend,
+	// aftertouch (MpeSetup's) or poly pressure (ExpressionInput::g_polyPressure).
+	constexpr plugin::NoteExpression expressionOf(uint8_t message) noexcept
+	{
+		using Expression = plugin::NoteExpression;
+		const uint32_t first =
+			plugin::expressionId(message < 128 ? Expression::MidiControlFirst : Expression::MidiPitchBend);
+		return static_cast<Expression>(first + (message < 128 ? message : message - 128U));
+	}
+
+	// Whether Record MIDI as Note Exp. takes the message (#1515): not the controllers that are no expression of a
+	// note, the pedals that hold notes, bank select, data entry with its parameter numbers and the channel mode
+	// messages.
+	constexpr bool isExpressive(uint8_t message) noexcept
+	{
+		return message >= 128 ||
+			(!graph::holdsNotes(message) && message != 0 && message != 6 && message != 32 && message != 38 &&
+				(message < 96 || message > 101) && message < 120);
+	}
+
 	// A stored expression as playback and offline MIDI effects receive it: common expressions as plugin
 	// expressions, MIDI kinds as ordinary messages on the note's played channel and, for poly pressure, key.
 	inline graph::ProcessEvent expressionEvent(

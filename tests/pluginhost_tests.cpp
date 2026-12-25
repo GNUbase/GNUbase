@@ -30,9 +30,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <iterator>
 #include <limits>
@@ -161,7 +163,12 @@ namespace
 				++valueRescans;
 		}
 		void requestParamFlush() override { ++flushRequests; }
-		void rescanNotePorts(uint32_t what) override { notePortRescans.fetch_or(what); }
+		void rescanNotePorts(uint32_t what) override
+		{
+			notePortRescans.fetch_or(what);
+			if (onNotePortRescan)
+				onNotePortRescan();
+		}
 		void rescanAudioPorts() override { ++audioPortRescans; }
 		void voiceInfoChanged() override { ++voiceChanges; }
 		bool trackInfo(plugin::TrackInfo& info) const override
@@ -178,6 +185,7 @@ namespace
 		std::atomic<int> flushRequests{0};
 		std::atomic<uint32_t> paramRescans{0};
 		std::atomic<uint32_t> notePortRescans{0};
+		std::function<void()> onNotePortRescan; // [job thread]
 		std::atomic<int> audioPortRescans{0};
 		std::atomic<int> voiceChanges{0};
 		plugin::TrackInfo track;
@@ -3028,6 +3036,37 @@ TEST_CASE("a reloaded crash or hang plugin comes back with its last saved state"
 	}
 }
 
+TEST_CASE("a plugin that failed while a job fetched its changes is reloaded once the job is done", "[integration]")
+{
+	plugins::HostManager manager(patientOptions());
+	EngineHost engineHost;
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		manager.load({"test:stall", "", "GNUbase"}, &engineHost).get();
+	REQUIRE(remote);
+	const uint64_t instance = manager.instanceOf(*remote);
+
+	// The job that passes the plugin's rescan on to the engine lasts until the test releases it. If the test ends
+	// early, the promise goes before the plugin, which releases the job too.
+	std::promise<void> release;
+	manager
+		.run([&engineHost, released = release.get_future().share()]
+			{ engineHost.onNotePortRescan = [released] { released.wait(); }; })
+		.get();
+	flush(*remote, {paramEvent(g_notePorts, plugin::HostNotePorts::Names)});
+	REQUIRE(eventually([&] { return engineHost.notePortRescans.load() != 0; }));
+
+	REQUIRE(manager.kill(remote->host()->processId()));
+	REQUIRE(eventually([&] { return remote->failure() != plugin::remote::Failure::None; }));
+	CHECK(manager.reloadInstance(instance).empty());
+	CHECK(manager.reloadInstance(instance).empty()); // the first one brings it back, so this one does nothing
+	release.set_value();
+	manager.run([] {}).get();
+	const std::vector<plugins::PluginRecovery> recoveries = manager.takeRecoveries();
+	REQUIRE(recoveries.size() == 1);
+	CHECK(recoveries[0].recovered);
+	CHECK(remote->failure() == plugin::remote::Failure::None);
+}
+
 TEST_CASE("a plugin that fails twice is put on the blocklist", "[integration]")
 {
 	Engine engine;
@@ -3815,6 +3854,26 @@ TEST_CASE("a host process exits when the engine dies, even while a plugin blocks
 	engine.kill();
 	CHECK(eventually([&] { return !platform::processExists(host); }));
 }
+
+#ifdef _WIN32
+TEST_CASE("a plugin host reports an argument that is no valid text", "[integration]")
+{
+	// Half of a surrogate pair, which a Windows file name may have but UTF-8 can't. The outer quotes are cmd's.
+	const std::wstring command = L"\"\"" + std::filesystem::u8path(GNUBASE_PLUGINHOST).make_preferred().wstring() +
+		L"\" --connect none --scan \xD800.clap 2>&1\"";
+	std::FILE* output = _wpopen(command.c_str(), L"r");
+	REQUIRE(output != nullptr);
+	std::string text;
+	std::array<char, 256> buffer{};
+	while (std::fgets(buffer.data(), static_cast<int>(buffer.size()), output) != nullptr)
+		text += buffer.data();
+	const int code = _pclose(output);
+	INFO(text);
+	CHECK(code == 1);
+	// Not the message of the tests' host, which catches what runPluginHost lets through.
+	CHECK(text.rfind("GNUbase plugin host: ", 0) == 0);
+}
+#endif
 
 TEST_CASE("the hosting mode and overrides are user settings restored at startup", "[integration]")
 {
