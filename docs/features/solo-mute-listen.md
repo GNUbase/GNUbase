@@ -71,7 +71,8 @@ modes, solo defeat, the Deactivate All buttons and listen.
   folder's own mute and solo too.
 
 ## Not yet
- PFL (#191), listen on input and output channels; the toolbar's Activate/Deactivate Read for All Tracks (p. 58); solo on
+
+PFL (#191), listen on input and output channels; the toolbar's Activate/Deactivate Read for All Tracks (p. 58); solo on
 directly monitored inputs with dimming.
 
 ## Checks

@@ -1343,12 +1343,19 @@ namespace gnubase::engine
 		program->controlRoom =
 			m_controlRoom.routing(snapshot, desc.centerGain, m_inputPorts, m_outputPorts, format.blockSize);
 		if (program->controlRoom)
+		{
+			program->metersMix = program->controlRoom->monitoring;
 			for (size_t b = 0; b < snapshot.busses.size(); ++b)
 				for (BusLink& link : hardware[b])
 					for (int& port : link.ports)
 						if (port >= 0 &&
 							(snapshot.busses[b].cue || program->controlRoom->taken[static_cast<size_t>(port)]))
+						{
 							port = -1;
+							if (snapshot.busses[b].mainMix && &link == hardware[b].data()) // mainPorts below
+								program->metersMix = true;
+						}
+		}
 		// Bus nodes come first, in bus order (graph::describe); child busses reach the device through their parent.
 		for (size_t b = 0; b < snapshot.busses.size(); ++b)
 			if (snapshot.busses[b].mainMix)
@@ -3442,11 +3449,11 @@ namespace gnubase::engine
 		m_meterPlaying = playing;
 		std::array<const float*, g_maxMeterChannels> channels{};
 		int count = 0;
-		if (m_renderJob != nullptr || (program.controlRoom != nullptr && program.controlRoom->monitoring))
+		if (m_renderJob != nullptr || program.metersMix)
 		{
-			// With the control room's monitors, the main mix itself, whatever they play and at which level.
-			// An export's private engine: what the bus's file gets. Its device lacks the ports the bus may be connected
-			// to, and has the listen bus in its outputs.
+			// With the control room's monitors, or its phones on the main mix's ports, the main mix itself, whatever
+			// they play and at which level. An export's private engine: what the bus's file gets. Its device lacks the
+			// ports the bus may be connected to, and has the listen bus in its outputs.
 			if (program.mainNode >= 0)
 				for (; count < std::min(program.graph.outputChannels(program.mainNode), g_maxMeterChannels); ++count)
 					channels[static_cast<size_t>(count)] = program.graph.audio(program.mainNode)[count];

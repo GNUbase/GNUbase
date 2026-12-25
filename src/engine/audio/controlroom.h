@@ -61,6 +61,7 @@ namespace gnubase::engine
 			std::vector<float> gains; // from the main mix's format to the monitor's
 		};
 
+		uint64_t number = 0;     // which channels, formats and ports it was built from (ControlRoom::m_number)
 		bool monitoring = false; // a monitor channel takes the monitoring over from the main mix's ports
 		std::array<Source, g_sources> sources;
 		std::vector<int> talkback; // its input port
@@ -130,6 +131,7 @@ namespace gnubase::engine
 		// The values that change without a new graph, which the audio thread glides to over a block.
 		struct Levels
 		{
+			uint64_t number = 0; // of the routing they belong to; until one as new plays, the last levels stay
 			Play channel;
 			Play phones;
 			std::array<Play, g_maxCueMixes> cues;
@@ -164,11 +166,14 @@ namespace gnubase::engine
 		const settings::Store& m_settings;
 		Json m_state;           // audio.controlRoom with every member, ahead of the setting during a drag
 		Json m_saved;           // the setting as it was seen last
-		Json m_routed;          // what the last routing() was built from
+		Json m_routed;          // the channels, formats and ports a routing is built from
+		uint64_t m_number = 0;  // counts the changes of m_routed
+		uint64_t m_synced = 0;  // m_number at the last sync()
 		bool m_talking = false; // for this session only
 		rt::TripleBuffer<Levels> m_levels;
 
-		Playing m_channel; // audio thread, as all below
+		Levels m_current; // audio thread, as all below: the newest levels whose routing plays
+		Playing m_channel;
 		Playing m_phones;
 		std::array<Playing, g_maxCueMixes> m_cues;
 		std::array<float, ControlRoomRouting::g_monitors> m_monitors{};

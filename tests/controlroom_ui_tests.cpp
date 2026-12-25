@@ -4,6 +4,7 @@
 #include "uiapp.h"
 
 #include "engine/engine.h"
+#include "testutils/testutils.h"
 #include "ui/automation.h"
 
 #include <catch2/catch_test_macros.hpp>
@@ -165,6 +166,30 @@ TEST_CASE("the Control Room window sets what the control room, the phones and th
 	REQUIRE(app.waitUntil([&] { return room(app).at("level") == -20.0; }));
 	CHECK(app.waitUntil([&] { return shows(field("room", 0, "level"), -20.0); }));
 
+	// Ctrl-click sets the reference level there and the defaults of the other levels.
+	const auto reset = [&](const std::string& selector)
+	{
+		app.ui().click(window, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {"ctrl"});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	app.call("controlRoom.addChannel", {{"type", "phones"}});
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "[room=phones]").size() == 1; }));
+	app.call("controlRoom.set", {{"level", -1}, {"dimLevel", -1}, {"talkDim", -1}});
+	REQUIRE(app.waitUntil([&] { return shows(field("room", 0, "talkDim"), -1.0); }));
+	reset(field("room", 0, "level"));
+	CHECK(app.waitUntil([&] { return saved("level") == -20.0; }));
+	reset(field("phones", 1, "level"));
+	CHECK(app.waitUntil([&] { return saved("phones")[0].at("level") == -20.0; }));
+	reset(field("room", 0, "dimLevel"));
+	CHECK(app.waitUntil([&] { return saved("dimLevel") == -30.0; }));
+	reset(field("room", 0, "talkDim"));
+	CHECK(app.waitUntil([&] { return saved("talkDim") == -20.0; }));
+	const auto listenDim = [&] { return app.call("settings.get", {{"key", "audio.listenDim"}}).at("value"); };
+	app.call("settings.set", {{"key", "audio.listenDim"}, {"value", -10}});
+	REQUIRE(app.waitUntil([&] { return shows(field("setting", 0, "audio.listenDim"), -10.0); }));
+	reset(field("setting", 0, "audio.listenDim"));
+	CHECK(app.waitUntil([&] { return listenDim() == -144.0; }));
+
 	enter(app, window, field("cue", 1, "talkbackLevel"), "-3");
 	REQUIRE(app.waitUntil([&] { return room(app).at("cues").at("1").at("talkbackLevel") == -3.0; }));
 	click(app, window, field("cue", 1, "talkback"));
@@ -178,4 +203,58 @@ TEST_CASE("the Control Room window sets what the control room, the phones and th
 
 	app.keys().run("window.controlRoom", Json::object(), app.main(), nullptr);
 	CHECK(app.waitUntil([&] { return app.shell().find(window) == nullptr; }));
+}
+
+TEST_CASE("the Control Room window keeps a source that isn't there and changes nothing by itself", "[ui]")
+{
+	test::UiApp app({1000, 680});
+	app.appUi().showProject();
+	app.call("cue.add", {{"name", "Singer"}});
+	app.call("controlRoom.addChannel", {{"type", "phones"}});
+	app.call("controlRoom.setChannel", {{"type", "phones"}, {"source", "cue1"}});
+	app.call("controlRoom.set", {{"enabled", true}, {"source", "cue2"}});
+	const auto settle = [&]
+	{
+		for (int i = 0; i < 10; ++i)
+		{
+			app.shell().step(std::chrono::milliseconds(0));
+			app.call("engine.version"); // after the commands that the step sent
+		}
+	};
+	settle();
+	engine::Client watch(app.engine());
+	app.keys().run("window.controlRoom", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().controlRoomWindow()) != nullptr; }));
+	const ui::WindowId window = app.appUi().controlRoomWindow();
+	const auto shown = [&](const std::string& selector)
+	{
+		for (const Json& option : test::selectOptions(app, selector, window))
+			if (option.at("selected") == true)
+				return option.at("text").get<std::string>();
+		return std::string();
+	};
+	const std::string source = field("room", 0, "source");
+	const std::string phones = field("phones", 1, "source");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "[room=cue1]").size() == 1; }));
+	settle();
+	CHECK(room(app).at("source") == "cue2");
+	CHECK(shown(source) == "Cue Mix 2 (Missing)");
+	CHECK(shown(phones) == "Singer");
+
+	app.call("cue.remove", {{"slot", 1}});
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "[room=cue1]").empty(); }));
+	settle();
+	CHECK(room(app).at("source") == "cue2");
+	CHECK(room(app).at("phones")[0].at("source") == "cue1");
+	CHECK(shown(phones) == "Cue Mix 1 (Missing)");
+	CHECK(!test::waitForEvent(watch, "controlRoom.changed", nullptr, std::chrono::milliseconds(0)));
+
+	// The user's choice still goes through, and the missing one leaves the list with it.
+	click(app, window, source);
+	app.ui().key(window, "Up");
+	click(app, window, source);
+	REQUIRE(app.waitUntil([&] { return room(app).at("source") == "mix"; }));
+	settle();
+	CHECK(test::selectOptions(app, source, window).size() == 1);
+	CHECK(room(app).at("phones")[0].at("source") == "cue1");
 }

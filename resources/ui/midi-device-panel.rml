@@ -129,7 +129,7 @@
 						'" step="1" decimals="0" value="' .. value .. '" default="' .. (control.default or min) ..
 						'" onchange="DevicePanel.change(document, event)"/>'
 				end
-				items[i] = '<div class="device-control"><span class="device-control-name" data-i18n-user="">' ..
+				items[i] = '<div class="device-control' .. (widget == nil and " device-label" or "") .. '"><span class="device-control-name" data-i18n-user="">' ..
 					escape(control.name) .. "</span>" .. (widget == nil and "" or widget ..
 					'<span class="device-value" control="' .. i .. '">' .. value .. "</span>") .. "</div>"
 			end

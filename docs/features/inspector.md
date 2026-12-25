@@ -138,6 +138,8 @@ no editor is displayed in the lower zone.
     [section=routing]              select[control=input] (audio tracks), select[control=output]; MIDI tracks:
                                    select[control=device], textdisplay[control=bank], select[control=program];
                                    MIDI and instrument tracks: select[control=inputTransformer]
+    [section=devicePanel]          MIDI tracks with a device: a panel of it (select[device-panel=choose]),
+                                   button[device-panel=open] and .device-controls ([midi-devices.md](midi-devices.md))
     [section=pre]                  audio channels, hidden by default: .strip-row of valuefield[param="pre.gain"],
                                    button[param="pre.phase"], button[param="pre.lowCut.on"],
                                    select[param="pre.lowCut.slope"], valuefield[param="pre.lowCut.frequency"] and the

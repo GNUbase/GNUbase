@@ -228,6 +228,15 @@ namespace gnubase::engine
 	{
 		m_state = std::move(next);
 		m_talking = m_talking && !m_state.at("talkbacks").empty();
+		Json routed = {{"enabled", m_state.at("enabled")}};
+		for (const ChannelType& type : g_types)
+			for (const Json& channel : m_state.at(type.list))
+				routed[type.list].push_back({channel.at("format"), channel.at("ports")});
+		if (routed != m_routed)
+		{
+			m_routed = std::move(routed);
+			++m_number;
+		}
 		const auto play = [](const Json& from)
 		{
 			Play result;
@@ -237,11 +246,15 @@ namespace gnubase::engine
 			return result;
 		};
 		Levels levels;
+		levels.number = m_number;
 		levels.channel = play(m_state);
 		if (m_state.at("dim").get<bool>())
 			levels.channel.gain *= gainOf(m_state.at("dimLevel"));
 		if (const Json& phones = m_state.at("phones"); !phones.empty())
+		{
 			levels.phones = play(phones[0]);
+			levels.phones.gain *= inputGain(phones[0]);
+		}
 		for (size_t slot = 0; slot < g_maxCueMixes; ++slot)
 		{
 			const Json& cue = m_state.at("cues").at(std::to_string(slot + 1));
@@ -275,14 +288,7 @@ namespace gnubase::engine
 			if (engine != nullptr)
 				engine->broadcast("controlRoom.changed", state());
 		}
-		Json routed = {{"enabled", m_state.at("enabled")}};
-		for (const ChannelType& type : g_types)
-			for (const Json& channel : m_state.at(type.list))
-				routed[type.list].push_back({channel.at("format"), channel.at("ports")});
-		if (routed == m_routed)
-			return false;
-		m_routed = std::move(routed);
-		return true;
+		return std::exchange(m_synced, m_number) != m_number;
 	}
 
 	Json ControlRoom::users(const std::string& port, bool input) const
@@ -303,6 +309,7 @@ namespace gnubase::engine
 		if (!m_state.at("enabled").get<bool>())
 			return nullptr;
 		auto routing = std::make_unique<ControlRoomRouting>();
+		routing->number = m_number;
 		// Device channels by port name, -1 for none; a channel without ports is silent.
 		const auto ports = [](const Json& channel, const std::vector<std::string>& names)
 		{
@@ -413,7 +420,7 @@ namespace gnubase::engine
 			if (s == 0 && play.listen)
 				next *= block.listenDim;
 			if (s > g_maxCueMixes)
-				next *= m_levels.readBuffer().externals[s - g_maxCueMixes - 1];
+				next *= m_current.externals[s - g_maxCueMixes - 1];
 			const auto audio = [&](size_t i) -> const float*
 			{
 				if (source.node >= 0)
@@ -437,7 +444,9 @@ namespace gnubase::engine
 		const audio::DeviceBlock& device, const ControlRoomRouting& routing, const Block& block) noexcept
 	{
 		m_levels.update();
-		const Levels& levels = m_levels.readBuffer();
+		if (m_levels.readBuffer().number <= routing.number)
+			m_current = m_levels.readBuffer();
+		const Levels& levels = m_current;
 		const bool disabled = (levels.autoDisable != AutoDisable::Off && block.recording) ||
 			(levels.autoDisable == AutoDisable::Playback && block.playing);
 		const float talking = disabled ? 0.0f : levels.talkback;
@@ -634,8 +643,10 @@ namespace gnubase::engine
 			const Json cue = cueSchema();
 			const Json channel = channelSchema();
 			for (const auto& given : channel.items())
-				if (parameters.contains(given.key()) && !cue.contains(given.key()))
-					throw CommandError("a cue channel's " + given.key() + " is its cue mix's (cue.set)");
+				if (const std::string& key = given.key(); parameters.contains(key) && !cue.contains(key))
+					throw CommandError(key == "name" || key == "format" || key == "ports"
+							? "a cue channel's " + key + " is its cue mix's (cue.set)"
+							: "a cue channel has no " + key);
 			take(next["cues"][std::to_string(number)], parameters, cue);
 			return;
 		}

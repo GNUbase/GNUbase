@@ -91,21 +91,29 @@
 				text(tip or label) .. '" onchange="ControlRoom.change(document, event)">' .. text(label) .. "</button>"
 		end
 
-		local function level(type, number, field, label, min, max)
+		-- default is what Ctrl-click sets: 0 dB without it. The levels in atReference go to the reference level instead
+		-- (refresh sets it, as a new default here would replace the controls during its drag).
+		local function level(type, number, field, label, min, max, default)
 			return '<div class="room-row"><span>' .. text(label) .. "</span><valuefield" .. target(type, number, field) ..
-				' min="' .. min .. '" max="' .. max .. '" default="0" step="0.5" decimals="1" unit="' ..
+				' min="' .. min .. '" max="' .. max .. '" default="' .. (default or 0) .. '" step="0.5" decimals="1" unit="' ..
 				text("decibels") .. '" title="' ..
 				text(label) .. '" onchange="ControlRoom.change(document, event)" ongestureend="ControlRoom.save(document)"/></div>'
 		end
 
-		local function choice(type, number, field, label, options)
-			return '<div class="room-row"><span>' .. text(label) .. "</span><select" .. target(type, number, field) ..
-				' title="' .. text(label) .. '" onchange="ControlRoom.change(document, event)">' .. table.concat(options) ..
-				"</select></div>"
-		end
-
 		local function option(value, label, user)
 			return '<option value="' .. value .. '"' .. (user and ' data-i18n-user=""' or "") .. ">" .. label .. "</option>"
+		end
+
+		-- value is what the control room has. If there is no such cue mix, input or monitor, it is listed as missing.
+		local function choice(type, number, field, label, options, value)
+			options = table.concat(options)
+			if not options:find('<option value="' .. value .. '"', 1, true) then
+				local kind, slot = tostring(value):match("^(%a*)(%d+)$")
+				local id = "controlRoom.missing." .. (kind == "" and field or kind)
+				options = options .. option(value, escape(gnubase.ui.translate{id = id, arguments = {number = slot}}))
+			end
+			return '<div class="room-row"><span>' .. text(label) .. "</span><select" .. target(type, number, field) ..
+				' title="' .. text(label) .. '" onchange="ControlRoom.change(document, event)">' .. options .. "</select></div>"
 		end
 
 		local function section(id, title, user, body)
@@ -132,29 +140,30 @@
 				toggle("room", 0, "on", "on") .. toggle("room", 0, "listen", "listen", "listenTip") ..
 				toggle("room", 0, "dim", "dim", "dimTip") .. '<button id="reference-level" title="' ..
 				text("referenceTip") .. '" onclick="ControlRoom.reference(document)">' .. text("reference") ..
-				"</button></div>" .. choice("room", 0, "source", "source", sources) ..
-				(#monitors > 0 and choice("room", 0, "monitor", "monitor", monitors) or "") ..
+				"</button></div>" .. choice("room", 0, "source", "source", sources, room.source) ..
+				(#monitors > 0 and choice("room", 0, "monitor", "monitor", monitors, room.monitor) or "") ..
 				level("room", 0, "level", "level", -144, 6) ..
-				level("room", 0, "dimLevel", "dimLevel", -144, 0) ..
+				level("room", 0, "dimLevel", "dimLevel", -144, 0, -30) ..
 				level("room", 0, "referenceLevel", "referenceLevel", -144, 6) ..
 				level("setting", 0, "audio.listenLevel", "listenLevel", -144, 12) ..
-				level("setting", 0, "audio.listenDim", "listenDim", -144, 0))}
+				level("setting", 0, "audio.listenDim", "listenDim", -144, 0, -144))}
 			if #room.phones > 0 then
 				rows[#rows + 1] = section("phones", escape(room.phones[1].name), true, '<div class="room-row">' ..
 					toggle("phones", 1, "on", "on") .. toggle("phones", 1, "listen", "listen", "listenTip") .. "</div>" ..
-					choice("phones", 1, "source", "source", sources) .. level("phones", 1, "level", "level", -144, 6))
+					choice("phones", 1, "source", "source", sources, room.phones[1].source) ..
+					level("phones", 1, "level", "level", -144, 6))
 			end
 			if #room.talkbacks > 0 then
 				rows[#rows + 1] = section("talkback", escape(room.talkbacks[1].name), true, '<div class="room-row">' ..
 					toggle("room", 0, "talk", "talk", "talkTip") .. toggle("room", 0, "dimCues", "dimCues") .. "</div>" ..
-					level("room", 0, "talkDim", "talkDim", -144, 0) ..
-					choice("room", 0, "autoDisableTalkback", "autoDisable", disable))
+					level("room", 0, "talkDim", "talkDim", -144, 0, -20) ..
+					choice("room", 0, "autoDisableTalkback", "autoDisable", disable, room.autoDisableTalkback))
 			end
 			for _, cue in ipairs(cues) do
 				rows[#rows + 1] = section("cue" .. cue.slot, escape(cue.name), true, '<div class="room-row">' ..
 					toggle("cue", cue.slot, "on", "on") ..
 					toggle("cue", cue.slot, "talkback", "talkback", "talkbackTip") .. "</div>" ..
-					choice("cue", cue.slot, "source", "source", sources) ..
+					choice("cue", cue.slot, "source", "source", sources, room.cues[tostring(cue.slot)].source) ..
 					level("cue", cue.slot, "level", "level", -144, 6) ..
 					level("cue", cue.slot, "talkbackLevel", "talkbackLevel", -144, 6))
 			end
@@ -169,6 +178,8 @@
 			return table.concat(rows)
 		end
 
+		-- The levels that Ctrl-click sets to the reference level (pp. 526-527).
+		local atReference = {room = true, phones = true}
 		local lists = {monitor = "monitors", phones = "phones", external = "externals", talkback = "talkbacks"}
 
 		function ControlRoom.refresh(document)
@@ -193,6 +204,10 @@
 					value = (type == "room" and room or room[lists[type]][number])[field]
 				end
 				if control.tag_name ~= "button" then
+					control:SetAttribute("given", tostring(value))
+					if field == "level" and atReference[type] then
+						control:SetAttribute("default", tostring(room.referenceLevel))
+					end
 					control:SetAttribute("value", tostring(value))
 				elseif value then
 					control:SetAttribute("checked", "")
@@ -207,6 +222,7 @@
 			local ok, result = pcall(command, parameters)
 			document:GetElementById("control-room-message").inner_rml = ok and "" or
 				'<span data-i18n-user="">' .. escape(result) .. "</span>"
+			return ok
 		end
 
 		function ControlRoom.change(document, event)
@@ -221,6 +237,8 @@
 				value = control:HasAttribute("checked")
 			elseif control.tag_name == "valuefield" then
 				value = tonumber(value)
+			elseif tostring(value) == control:GetAttribute("given") then
+				return -- a new select tells its value once more in the next update, which nobody chose
 			elseif field == "monitor" then
 				value = math.floor(tonumber(value))
 			end
@@ -234,7 +252,12 @@
 				parameters.type = type
 				parameters.number = math.floor(tonumber(control:GetAttribute("room-number")))
 			end
-			send(document, type == "room" and gnubase.controlRoom.set or gnubase.controlRoom.setChannel, parameters)
+			local command = type == "room" and gnubase.controlRoom.set or gnubase.controlRoom.setChannel
+			local given = control:GetAttribute("given")
+			control:SetAttribute("given", tostring(value))
+			if not send(document, command, parameters) then
+				control:SetAttribute("given", given)
+			end
 		end
 
 		function ControlRoom.save(document)

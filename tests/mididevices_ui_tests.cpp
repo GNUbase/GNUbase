@@ -817,6 +817,7 @@ TEST_CASE("Open Device shows a MIDI device's panels, whose controls send to the 
 	CHECK(elements(app, "#device-controls knob", panel).size() == 1);
 	CHECK(elements(app, "#device-controls fader", panel).size() == 1);
 	CHECK(elements(app, "#device-controls input.checkbox", panel).size() == 1);
+	CHECK(elements(app, "#device-controls .device-label", panel).size() == 1); // takes a row
 	CHECK(attribute(app, "knob[control=\"1\"]", "value", panel) == "64");
 	CHECK(!elements(app, "#edit-panel", panel)[0].at("attributes").contains("disabled"));
 	CHECK(!elements(app, "#remove-panel", panel)[0].at("attributes").contains("disabled"));

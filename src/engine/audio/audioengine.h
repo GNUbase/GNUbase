@@ -442,6 +442,7 @@ namespace gnubase::engine
 			bool listening = false;        // a channel listens; the listen bus may also have channels gliding out
 			ListenGains listen;
 			std::unique_ptr<const ControlRoomRouting> controlRoom; // while the control room is enabled
+			bool metersMix = false; // the control room plays the main mix or its ports: meter its node, not mainPorts
 			// The audio the graph feeds the tracks that record a channel or an output bus, per slot of the recorder's
 			// graph channels (Recorder::g_graphChannels), which the audio thread hands it every block.
 			std::vector<GraphFeed> recordSources;

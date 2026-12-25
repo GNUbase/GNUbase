@@ -180,11 +180,54 @@ TEST_CASE("the control room, the phones and the cue channels choose what they pl
 	studio.setChannel({{"type", "phones"}, {"on", false}});
 	studio.plays({{1, mix}, {3, external}, {5, 0.0}, {7, 0.0}});
 
+	// The phones have an input gain and phase of their own.
+	studio.setChannel({{"type", "phones"}, {"on", true}, {"source", "mix"}, {"gain", -2.0}, {"phase", true}});
+	studio.plays({{7, -mix * gain(-8.0)}, {8, -mix * gain(-8.0)}});
+
 	// What played a removed input plays the main mix, and a cue mix that isn't there is silent.
 	run(studio.client, "controlRoom.removeChannel", {{"type", "external"}});
 	studio.plays({{3, mix}});
 	studio.set({{"source", "cue2"}});
 	studio.plays({{3, 0.0}});
+}
+
+TEST_CASE("the control room's levels wait for the graph with the channels they belong to", "[integration]")
+{
+	// Removing a channel moves the ones after it up; a block of the graph from before still has it in its place.
+	Studio studio;
+	const double mix = gain(-6.0);
+	const auto across = [&](const std::string& type)
+	{
+		studio.engine.renderAcrossNextGraph(static_cast<uint64_t>(g_block));
+		run(studio.client, "controlRoom.removeChannel", {{"type", type}, {"number", 1}});
+		studio.end += g_block;
+	};
+	const auto same = [&](int output, int as, double factor)
+	{
+		const std::vector<float> samples = studio.capture(output);
+		const std::vector<float> expected = studio.capture(as);
+		size_t wrong = 0;
+		for (size_t i = 0; i < samples.size(); ++i)
+			wrong += std::abs(samples[i] - (expected[i] * factor)) > 1e-5 ? 1 : 0;
+		INFO("output " << output);
+		CHECK(wrong == 0);
+	};
+	run(studio.client, "controlRoom.addChannel", {{"type", "monitor"}, {"ports", {"Output 5", "Output 6"}}});
+	studio.set({{"monitor", 2}});
+	studio.plays({{1, mix}, {3, 0.0}, {5, mix}});
+	across("monitor");
+	same(3, 1, 0.0);
+	same(5, 1, 1.0);
+	studio.plays({{3, 0.0}, {5, mix}});
+
+	// The first external input is silent, without ports.
+	run(studio.client, "controlRoom.addChannel", {{"type", "external"}});
+	run(studio.client, "controlRoom.addChannel", {{"type", "external"}, {"ports", {"Input 1", "Input 2"}}});
+	studio.set({{"source", "external2"}});
+	studio.plays({{1, mix}, {5, 1.0}});
+	across("external");
+	same(5, 1, 1.0 / mix);
+	studio.plays({{5, 1.0}});
 }
 
 TEST_CASE("the talkback plays on the cue channels and turns the control room down", "[integration]")
@@ -231,14 +274,25 @@ TEST_CASE("listening channels play in the control room and in the phones that li
 	studio.plays({{1, mix}, {3, mix}, {7, mix * gain(-3.0)}});
 
 	// The main mix's meter shows the mix, not what the monitors play.
+	const auto metersMix = [&]
+	{
+		run(studio.client, "meter.reset");
+		run(studio.client, "audio.render", {{"frames", 9600}});
+		studio.end += 9600;
+		const Json peak = run(studio.client, "meter.get").at("main").at("peak");
+		REQUIRE(peak.size() == 2);
+		REQUIRE(peak[0].is_number());
+		CHECK(std::abs(peak[0].get<double>() - (20.0 * std::log10(0.5 * mix))) < 0.1);
+	};
 	studio.set({{"on", false}});
 	studio.plays({{3, 0.0}});
-	run(studio.client, "meter.reset");
-	run(studio.client, "audio.render", {{"frames", 9600}});
-	const Json peak = run(studio.client, "meter.get").at("main").at("peak");
-	REQUIRE(peak.size() == 2);
-	REQUIRE(peak[0].is_number());
-	CHECK(std::abs(peak[0].get<double>() - (20.0 * std::log10(0.5 * mix))) < 0.1);
+	metersMix();
+
+	// Also without a monitor, with the phones on the main mix's ports.
+	run(studio.client, "controlRoom.removeChannel", {{"type", "monitor"}});
+	studio.setChannel({{"type", "phones"}, {"listen", false}, {"level", -10.0}, {"ports", {"Output 1", "Output 2"}}});
+	studio.plays({{1, mix * gain(-10.0)}, {2, mix * gain(-10.0)}, {3, 0.0}});
+	metersMix();
 }
 
 TEST_CASE("the control room's channels and settings belong to the user and survive a restart", "[integration]")
@@ -280,6 +334,10 @@ TEST_CASE("the control room's channels and settings belong to the user and survi
 			ContainsSubstring("has no level"));
 		CHECK_THAT(reject(client, "controlRoom.setChannel", {{"type", "cue"}, {"name", "Vocals"}}),
 			ContainsSubstring("cue.set"));
+		const Json missing = {{"gain", 1}, {"phase", true}, {"listen", true}};
+		for (const auto& [name, value] : missing.items())
+			CHECK(reject(client, "controlRoom.setChannel", {{"type", "cue"}, {name, value}}) ==
+				"a cue channel has no " + name);
 
 		// Removing a channel moves the ones after it up, with what names them.
 		run(client, "controlRoom.set", {{"monitor", 4}, {"source", "external2"}});
