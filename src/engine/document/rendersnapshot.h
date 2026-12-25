@@ -48,24 +48,6 @@ namespace gnubase::engine
 		std::vector<RenderAutomationPoint> points; // sorted by position; points at one position in the order added
 	};
 
-	struct RenderBus
-	{
-		ObjectId id = 0;
-		BusDirection direction = BusDirection::Output;
-		ChannelFormat format = ChannelFormat::Stereo;
-		std::vector<std::string> ports; // as in Bus
-		int parent = -1;                // child busses: an index into RenderSnapshot::busses
-		std::vector<int> parentChannels;
-		bool mainMix = false;       // the default output
-		double volume = 0.0;        // the fader, in dB
-		ObjectId parentChannel = 0; // a group/effect parent's id; stays an id when a mixdown drops downstream channels
-		ChannelSections sections = {};
-		HardwareRouting directRouting = {};
-		bool cue = false; // a cue mix: output to its ports only, without the automatic ports and bus controls
-		// The strip parameters and direct routing switches its lanes play: read-enabled and with points (#2339).
-		std::vector<RenderAutomationLane> automation;
-	};
-
 	// Whether the lanes switch direct routing destinations.
 	inline bool automatesDirectRoutes(const std::vector<RenderAutomationLane>& automation)
 	{
@@ -183,6 +165,8 @@ namespace gnubase::engine
 		plugin::NoteExpression type = plugin::NoteExpression::Volume;
 		double value = 0.0;
 		uint32_t output = 0; // the note's output, as RenderNote::output
+		// A point of the note's release phase (#1515): the note's RenderNote::end, after which it plays; else -1.
+		time::Samples releaseOf = -1;
 	};
 
 	// RenderController::part of a sound slot's output events (#175): they are the track's, whichever part's note sent
@@ -245,7 +229,7 @@ namespace gnubase::engine
 		std::string plugin; // "<format>:<id>"
 		bool bypass = false;
 		bool active = true;
-		bool preFader = true; // before the channel's fader; false: after the fader and the channel's output
+		bool preFader = true; // before the fader; false: after the fader and the channel's or bus's output
 		std::map<uint32_t, double> parameters;             // the values set on top of its state
 		std::shared_ptr<const std::vector<uint8_t>> state; // its state from a file, or none
 		// The parameters the plugin reported when it was made, for plugins that aren't built in; a built-in plugin's
@@ -272,6 +256,25 @@ namespace gnubase::engine
 	{
 		return splitOutput(slot) && channel == ChannelFormat::Mono ? ChannelFormat::Stereo : channel;
 	}
+
+	struct RenderBus
+	{
+		ObjectId id = 0;
+		BusDirection direction = BusDirection::Output;
+		ChannelFormat format = ChannelFormat::Stereo;
+		std::vector<std::string> ports; // as in Bus
+		int parent = -1;                // child busses: an index into RenderSnapshot::busses
+		std::vector<int> parentChannels;
+		bool mainMix = false;       // the default output
+		double volume = 0.0;        // the fader, in dB
+		ObjectId parentChannel = 0; // a group/effect parent's id; stays an id when a mixdown drops downstream channels
+		ChannelSections sections = {};
+		HardwareRouting directRouting = {};
+		bool cue = false; // a cue mix: output to its ports only, without the automatic ports and bus controls
+		// The strip parameters and direct routing switches its lanes play: read-enabled and with points (#2339).
+		std::vector<RenderAutomationLane> automation;
+		std::vector<RenderSlot> slots; // top-level output busses: the inserts (#2911), as RenderChannel::slots
+	};
 
 	// A send with a destination (graph::NodeKind::Send).
 	struct RenderSend
@@ -374,6 +377,10 @@ namespace gnubase::engine
 		int8_t inputChannel = -1;  // MIDI channels: the one the events played into it go out on, -1 (Any) for theirs
 		midi::Modifiers modifiers; // MIDI and instrument channels: notes has them applied, live notes get them
 		bool expressionBypass = false; // MIDI and instrument channels: the notes play without their expression (#1513)
+		// MIDI and instrument channels: NoteExpressionSetup's recordMidi, overdub and latchBuffer (#1515).
+		bool expressesMidi = false;
+		bool overdubsExpression = false;
+		bool latchesExpression = false;
 		// MIDI and instrument channels: the input assignment of each expression, by plugin::NoteExpression (#1513).
 		std::array<ExpressionInput, g_pointExpressionNames.size()> expressionInputs;
 		midi::EffectRack midiInserts; // MIDI and instrument channels: the effects their sequencer runs
@@ -569,6 +576,18 @@ namespace gnubase::engine
 		std::shared_ptr<const ArrangerPlan> arranger = std::make_shared<const ArrangerPlan>();
 		ChordPadKeys chordPadKeys;
 	};
+
+	// Calls visit(owner, slot) for every insert slot, the channels' and then the output busses': owner is the id of
+	// the channel or bus the slot is on.
+	template <typename Visit> void forEachSlot(const RenderSnapshot& snapshot, const Visit& visit)
+	{
+		for (const RenderChannel& channel : snapshot.channels)
+			for (const RenderSlot& slot : channel.slots)
+				visit(channel.id, slot);
+		for (const RenderBus& bus : snapshot.busses)
+			for (const RenderSlot& slot : bus.slots)
+				visit(bus.id, slot);
+	}
 
 	// previous is the snapshot published before: its arranger plan stays if the new one plays the same, since the
 	// transport finds its place again in every new plan. opened identifies the project (RenderSnapshot::opened). The
