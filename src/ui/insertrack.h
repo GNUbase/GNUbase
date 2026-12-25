@@ -24,13 +24,13 @@ namespace Rml
 }
 
 // The Inserts rack shared by the inspector, the mixer strips and the channel settings window (#113,
-// docs/features/plugin-slots.md): one row per plugin slot with its bypass and activate switches, its name, which opens
-// the effect selector for an empty slot or the control panel for a loaded one, its edit button, which opens and closes
-// a hosted plugin's own editor window (#69), the split row, and the slot's context menu; a loaded slot's control panel
-// has the preset browser field, the Preset Management pop-up, the previous and next program buttons and the A/B
-// settings switch and apply buttons at its top. A loaded slot's name dragged onto another slot, of any rack in the
-// document, moves the effect there, or with Alt copies it. The Inserts header in the rack's container gets the FX chain
-// preset menu. The effect selector
+// docs/features/plugin-slots.md), for channels with audio and top-level output busses (#2913): one row per plugin slot
+// with its bypass and activate switches, its name, which opens the effect selector for an empty slot or the control
+// panel for a loaded one, its edit button, which opens and closes a hosted plugin's own editor window (#69), the split
+// row, and the slot's context menu; a loaded slot's control panel has the preset browser field, the Preset Management
+// pop-up, the previous and next program buttons and the A/B settings switch and apply buttons at its top. A loaded
+// slot's name is dragged to another slot under the same root to move the effect there, with Alt to copy it (#2914). The
+// Inserts header in the rack's container gets the FX chain preset menu. The effect selector
 // #<prefix>-effect-menu, preset menu #<prefix>-preset-menu, slot context menu #<prefix>-insert-menu and FX chain menu
 // #<prefix>-chain-menu are in the document's body. Use it on the UI thread; the binding, the strings and the root must
 // outlive it.
@@ -55,7 +55,8 @@ namespace gnubase::ui
 		std::string rowsRml() const;
 		// An inspector-style section: the Inserts header and the rows.
 		std::string sectionRml() const;
-		// Shows channel's slots in the rack inside container, with read the project read count of the host's view.
+		// Shows the slots of channel, a channel or a top-level output bus, in the rack inside container, with read the
+		// project read count of the host's view.
 		void show(const engine::Json& project, const engine::Json& channel, Rml::Element& container, uint64_t read);
 		// Closes the open control panels.
 		void closePanels() { m_openPanels.clear(); }
@@ -99,7 +100,6 @@ namespace gnubase::ui
 		// Asks for the preset the slot loaded last, for the field of its control panel, if that is open and it isn't
 		// known.
 		void wantPresetName(uint64_t slot);
-		void dragInsert(Rml::Element& target, const Rml::Event& event);
 		// The slot of the rack row that element is in, or null.
 		const engine::Json* slotOf(const Rml::Element& element) const;
 		void closedPresetDialog(Rml::Event& event);
@@ -109,10 +109,23 @@ namespace gnubase::ui
 		void assignQuickControl(int slot);
 		void setMenuLabels(bool select, bool remove, bool lastPre);
 		static void showDivider(Rml::Element& container, int gap);
+		void setPreFaderSlots(uint64_t channel, int count);
 		void dragDivider(Rml::Element& target, const Rml::Event& event);
+		// Where a dragged effect goes: the slot a command puts it at, and the gap between the rows it lands in.
+		struct Drop
+		{
+			uint64_t channel = 0;
+			int index = 0;
+			int gap = 0;
+			bool copy = false;
+			Rml::Element* rack = nullptr; // the element with the rows
+		};
+		std::optional<Drop> dropAt(const Rml::Event& event) const;
+		void showDrop(const std::optional<Drop>& drop);
+		void dragInsert(const Rml::Element& target, const Rml::Event& event);
 		void showAgain();
 		std::function<void(const engine::Result&)> whenRefused();
-		const engine::Json* projectChannel(uint64_t id) const;
+		const engine::Json* projectChannel(uint64_t id) const; // or an output bus
 		const engine::Json* slotAt(const engine::Json& channel, int index) const;
 		uint64_t trackOfChannel(uint64_t channel) const;
 		std::string stepKey(uint64_t channel, const std::string& name) const;
@@ -169,6 +182,7 @@ namespace gnubase::ui
 		int m_dragDivider = -1;
 		uint64_t m_dragChannel = 0;
 		Rml::ObserverPtr<Rml::Element> m_dragContainer;
+		uint64_t m_dragSlot = 0; // the effect being dragged to another slot
 		engine::Json m_menuParameter;
 		std::string m_menuName;
 		std::set<uint64_t> m_openPanels;

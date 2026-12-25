@@ -71,11 +71,13 @@ namespace gnubase::engine
 		// While the track writes automation too: the controllers whose input goes to an automation track instead of
 		// the MIDI part (CC Automation Setup's Record Destination on conflict, reference manual p. 1184).
 		std::bitset<128> controllersToAutomation;
+		// Overdub Note Exp. (#1515, reference manual p. 1307): only the expression of the parts' notes is recorded.
+		bool overdub = false;
 
 		bool operator==(const MidiRecordTrack& other) const
 		{
 			return track == other.track && channel == other.channel && chordsOnly == other.chordsOnly &&
-				controllersToAutomation == other.controllersToAutomation;
+				controllersToAutomation == other.controllersToAutomation && overdub == other.overdub;
 		}
 	};
 
@@ -105,11 +107,13 @@ namespace gnubase::engine
 	// note and controller event says which take it was recorded in ("take"), for the MIDI cycle record modes.
 	//
 	// Note expression events, what MPE input makes of its notes' messages (midi::MpeInput,
-	// docs/features/note-expression.md), are points of the note they belong to, in project samples.
+	// docs/features/note-expression.md), are points of the note they belong to, in project samples. What a track
+	// overdubs (MidiSequencer::overdubbed) belongs to no note here: recording.add finds those of the parts.
 	class MidiTakeBuilder
 	{
 	public:
 		void add(time::Samples position, const graph::ProcessEvent& event);
+		void overdub(time::Samples position, const graph::ProcessEvent& event);
 		// What comes from now on belongs to the take with this index; end the notes that sound first.
 		void setTake(size_t take) { m_take = take; }
 		// Ends the notes that sound at position.
@@ -119,6 +123,7 @@ namespace gnubase::engine
 		time::Samples last() const { return m_last; }
 		const Json& notes() const { return m_notes; }
 		const Json& controllers() const { return m_controllers; }
+		const Json& overdubbed() const { return m_overdubbed; }
 
 	private:
 		struct Sounding
@@ -133,6 +138,7 @@ namespace gnubase::engine
 		std::array<Sounding, size_t{16} * 128> m_sounding{};
 		Json m_notes = Json::array();
 		Json m_controllers = Json::array();
+		Json m_overdubbed = Json::array();
 		time::Samples m_last = -1;
 		size_t m_take = 0;
 	};
@@ -157,6 +163,8 @@ namespace gnubase::engine
 		std::vector<RecordTrack> tracks;
 		// MIDI recording (docs/features/midi-recording.md).
 		std::vector<MidiRecordTrack> midiTracks;
+		// The channels, record-enabled or not, whose note expression setup has the latch buffer on (#1515).
+		std::set<ObjectId> latchBuffers;
 		// The names of the record-enabled tracks that don't record as they are locked (track.set lock): recording
 		// doesn't start by a command while there are any (AudioEngine::record).
 		std::vector<std::string> locked;
@@ -192,8 +200,8 @@ namespace gnubase::engine
 				format.sampleFormat == other.format.sampleFormat && format.sampleRate == other.format.sampleRate &&
 				strings(format) == strings(other.format) && mode == other.mode &&
 				preRecordFrames == other.preRecordFrames && tracks == other.tracks && midiTracks == other.midiTracks &&
-				midiLatencyCompensation == other.midiLatencyCompensation && midiMode == other.midiMode &&
-				midiCycleMode == other.midiCycleMode && midiFilter == other.midiFilter &&
+				latchBuffers == other.latchBuffers && midiLatencyCompensation == other.midiLatencyCompensation &&
+				midiMode == other.midiMode && midiCycleMode == other.midiCycleMode && midiFilter == other.midiFilter &&
 				snapToBars == other.snapToBars && catchFrames == other.catchFrames &&
 				retrospective == other.retrospective && pauseFrames == other.pauseFrames &&
 				cycleLeft == other.cycleLeft && cycleRight == other.cycleRight && punchIn == other.punchIn &&
@@ -305,7 +313,8 @@ namespace gnubase::engine
 			uint32_t offset = 0;       // frames from the chunk's device frame
 			time::Samples played = -1; // where the transport played it, or -1
 			graph::ProcessEvent event;
-			PlayedLap lap; // PlayedPositions::lapAt
+			PlayedLap lap;           // PlayedPositions::lapAt
+			bool overdubbed = false; // from MidiSequencer::overdubbed
 		};
 
 		// Consecutive device frames, recorded at consecutive positions from position, or not recorded: -1, or
@@ -395,6 +404,10 @@ namespace gnubase::engine
 		void beginMidi(const Chunk& chunk);
 		// Adds the catch range's input before the chunk to its take.
 		void catchInput(const Chunk& chunk);
+		// Keeps what an overdubbed event sets in its channel's latch buffer (#1515), and gives the take that starts at
+		// the chunk what the buffers hold.
+		void latch(const MidiInput& input);
+		void overdubLatched(const Chunk& chunk);
 		void endMidi();
 		Json recordingJson() const;                 // holding m_mutex
 		void announceRecording(bool force = false); // holding m_mutex
@@ -501,6 +514,8 @@ namespace gnubase::engine
 		bool m_midiCycled = false;     // a take began a cycle lap
 		bool m_midiPunchedOut = false; // the last take ended at such a punch out
 		std::map<ObjectId, MidiTakeBuilder> m_midiBuilders;
+		// The latch buffers (RecordSetup::latchBuffers): by channel, the latest event of each expression by its id.
+		std::map<ObjectId, std::map<uint32_t, graph::ProcessEvent>> m_latched;
 		// MIDI recordings that ended while an audio recording still runs (its input comes later by the record
 		// offset): recording.add gets them with it, as one undo step.
 		Json m_pendingMidi = Json::array();

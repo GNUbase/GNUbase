@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/audio/linksession.h"
 #include "engine/clock.h"
 #include "engine/jobs/jobs.h"
 #include "engine/media/audiocd.h"
@@ -347,6 +348,8 @@ namespace gnubase::engine
 		// Substitute the plugin factory for tests: for private renders and for the live slots' plugins made from now
 		// on, instrument slots included (#73). Set before issuing render commands.
 		void setRenderPluginFactory(plugins::SlotInstances::Factory factory);
+		// For tests: makes the Ableton Link session, instead of the network's; set it before Link is switched on.
+		void setLinkFactory(LinkFactory factory);
 		// For tests: how long an offline render waits for the samplers' samples before it logs a warning and waits
 		// again, 30 s unless set, 20 rounds at most before it fails (AudioEngine::setOfflineSampleWait). Any thread.
 		void setOfflineSampleWait(std::chrono::milliseconds wait);

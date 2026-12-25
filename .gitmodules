@@ -77,3 +77,6 @@
 [submodule "ext/velociloops"]
 	path = ext/velociloops
 	url = https://github.com/kunitoki/VelociLoops.git
+[submodule "ext/link"]
+	path = ext/link
+	url = https://github.com/Ableton/link.git

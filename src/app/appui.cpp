@@ -244,7 +244,7 @@ namespace gnubase::app
 			const char* keys;
 		};
 
-		constexpr std::array<ProjectCommand, 122> g_projectCommands{{
+		constexpr std::array<ProjectCommand, 123> g_projectCommands{{
 			{"zoom.in", "Zooms the project window, or the focused key, drum, audio part or sample editor, in.", "H"},
 			{"zoom.out", "Zooms the project window, or the focused key, drum, audio part or sample editor, out.", "G"},
 			{"zoom.inVertically", "Makes the project window's tracks taller.", "Shift+H"},
@@ -338,6 +338,10 @@ namespace gnubase::app
 			// Audio parts (docs/features/audio-parts.md).
 			{"audio.eventsToPart", "Puts the selected audio events into an audio part.", nullptr},
 			{"audio.dissolvePart", "Makes the events of the selected audio parts events of their own.", nullptr},
+			// Bounce Selection (docs/features/bounce-selection.md).
+			{"audio.bounceSelection",
+				"Asks whether to replace the selected audio events and parts, and renders them into new files.",
+				nullptr},
 			{"edit.slipContentLeft",
 				"Moves the content of the selected events left under their borders by a grid step.", nullptr},
 			{"edit.slipContentRight",
@@ -2181,6 +2185,43 @@ namespace gnubase::app
 					m_transport.is_object() && m_transport.value(setting, false);
 			});
 
+		// The project synchronization setup (#197, reference manual pp. 1507-1513).
+		m_syncChanged.emplace(m_binding.on("sync.changed", [this](const engine::Event& event)
+			{ m_externalSync = event.data.at("sources").at("externalSync").get<bool>(); }));
+		m_binding.send("sync.get", engine::Json::object(),
+			[this](const engine::Result& result)
+			{
+				if (result.ok())
+					m_externalSync = result.value.at("sources").at("externalSync").get<bool>();
+			});
+		m_keys.add({"sync.toggleExternal", "Switches external synchronization on or off (Activate External Sync).",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{ m_binding.send("sync.set", {{"sources", {{"externalSync", !m_externalSync}}}}); }});
+		m_keys.checkWhen("sync.toggleExternal", [this](const engine::Json&) { return m_externalSync; });
+		m_keys.add({"window.syncSetup", "Opens the project synchronization setup: what the project follows and sends.",
+			[this](ui::Window& window, Rml::Element* /*zone*/) { openOnce(window, "sync-setup.rml", m_syncSetup); }});
+
+		// Ableton Link (#1853): the Transport menu's switches show what is on.
+		m_linkChanged.emplace(
+			m_binding.on("link.changed", [this](const engine::Event& event) { m_link = event.data; }));
+		m_binding.send("link.get", engine::Json::object(),
+			[this](const engine::Result& result)
+			{
+				if (result.ok())
+					m_link = result.value;
+			});
+		for (const auto& [command, description, setting] :
+			{std::tuple{"link.toggle", "Switches Ableton Link on or off.", "enabled"},
+				std::tuple{
+					"link.toggleStartStopSync", "Switches Ableton Link's start/stop sync on or off.", "startStopSync"}})
+		{
+			m_keys.add({command, description,
+				[this, key = std::string(setting)](ui::Window& /*window*/, Rml::Element* /*zone*/)
+				{ m_binding.send("link.set", {{key, !m_link.value(key, false)}}); }});
+			m_keys.checkWhen(
+				command, [this, key = std::string(setting)](const engine::Json&) { return m_link.value(key, false); });
+		}
+
 		// Undo and Redo in the menus while the history has a step to undo or redo.
 		m_keys.enableWhen("history.undo", [this](ui::Window&, Rml::Element*) { return m_canUndo; });
 		m_keys.enableWhen("history.redo", [this](ui::Window&, Rml::Element*) { return m_canRedo; });
@@ -2826,17 +2867,17 @@ namespace gnubase::app
 		m_pluginsTried = true;
 		if (m_pluginProblems.plugins().empty())
 			return;
-		// A line for each plugin and reason, with the tracks that use it, each once.
+		// A line for each plugin and reason, with the tracks and output busses that use it, each once.
 		struct Line
 		{
 			const engine::Json* problem = nullptr;
-			std::set<uint64_t> tracks;
+			std::set<uint64_t> channels;
 			std::string names;
 		};
 		std::vector<Line> lines;
 		for (const engine::Json& problem : m_pluginProblems.plugins())
 		{
-			const auto track = problem.at("track").get<uint64_t>();
+			const auto channel = problem.at("channel").get<uint64_t>();
 			const auto name = problem.at("trackName").get<std::string>();
 			const auto same = std::find_if(lines.begin(), lines.end(),
 				[&problem](const auto& line)
@@ -2846,8 +2887,8 @@ namespace gnubase::app
 						line.problem->at("error") == problem.at("error");
 				});
 			if (same == lines.end())
-				lines.push_back({&problem, {track}, name});
-			else if (same->tracks.insert(track).second)
+				lines.push_back({&problem, {channel}, name});
+			else if (same->channels.insert(channel).second)
 				same->names += ", " + name;
 		}
 		std::string message = m_strings.text("plugin.notLoaded.intro");
