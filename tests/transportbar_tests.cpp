@@ -579,10 +579,10 @@ TEST_CASE(
 	REQUIRE(bar != nullptr);
 	const float right = bar->GetAbsoluteLeft() + bar->GetOffsetWidth();
 	const std::vector<std::string> order = app.appUi().docking().sections("project", "transport");
-	REQUIRE(order.size() == 12);
+	REQUIRE(order.size() == 14);
 	CHECK(order.front() == "midiAutoQuantize"); // before the left divider, as in the reference manual, p. 306
 	CHECK(order.at(1) == "leftDivider");
-	CHECK(order.at(order.size() - 3) == "rightDivider");
+	CHECK(order.at(order.size() - 5) == "rightDivider");
 	const auto shown = [&app] { return app.shownSections("transport-bar"); };
 	const auto has = [](const std::vector<std::string>& list, const std::string& id)
 	{ return std::find(list.begin(), list.end(), id) != list.end(); };
@@ -1664,8 +1664,8 @@ TEST_CASE("transport time format choices and exchange do not add undo steps", "[
 {
 	test::UiApp app({1024, 700});
 	showBar(app);
+	app.call("project.set", {{"tempo", 130.0}}); // first, as the cursor keeps its bar with a new tempo (#2881)
 	app.call("transport.locate", {{"position", 72000}});
-	app.call("project.set", {{"tempo", 130.0}});
 	const size_t before = app.call("history.get").at("steps").size();
 
 	click(app, "#primary-format");

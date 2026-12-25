@@ -132,10 +132,12 @@ TEST_CASE("the transport bar switches external sync and shows when playback lock
 	midi::DummyBackend* backend = nullptr;
 	test::UiApp app({1920, 700}, loopbacks(backend));
 	app.call("sync.set", {{"sources", {{"timecode", "mtc"}, {"mtcInput", "dummy/in/Tape"}, {"dropOutFrames", 100}}}});
-	app.setDpRatio(0.75F); // so that the section has room in a small window too
+	app.setDpRatio(0.75F);
 	app.appUi().showProject();
 	app.appUi().docking().setVisible("project", "transportBar", true);
 	app.appUi().docking().setSectionHidden("project", "transport", "externalSync", false);
+	// It keeps the sections after it, such as this one, shown also in a small window.
+	app.appUi().docking().setSectionHidden("project", "transport", "rightDivider", false);
 	app.shell().step(std::chrono::milliseconds(0));
 	const auto status = [&app](const std::string& text)
 	{

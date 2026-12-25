@@ -686,8 +686,12 @@ TEST_CASE("playback alone in its session gives a peer that joins its beats", "[i
 	run(client, "transport.locate", {{"position", 13000}});
 	run(client, "transport.play");
 	const auto deadline = std::chrono::steady_clock::now() + g_callTimeout;
+	// Playback that is in the session's phase by chance has nothing to give it: after a locate it no longer is.
 	while (network.phasesSet() == 0 && std::chrono::steady_clock::now() < deadline)
+	{
 		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		run(client, "transport.locate", {{"position", 13000}});
+	}
 	CHECK(network.phasesSet() > 0);
 }
 
