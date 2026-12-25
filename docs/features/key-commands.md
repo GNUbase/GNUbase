@@ -251,8 +251,8 @@ Shift+Delete removes the selected tracks in the project window, in the mixer, al
 window but those below. It asks first for tracks that aren't empty; the question is in the project window, which comes to
 the front when the key was pressed in another one. The default key doesn't run the command where something else is
 selected and deleted (`KeyCommands::keepDefaultKeysOut`): anywhere in the editor window, the sample editor, the tempo
-track editor and the arranger editor, in the lower zone's editor, the pool, the chord pads and the sampler, also in
-windows of their own, and in the in-place editor. It does nothing there, except that text fields, the list editor, the
+track editor, the arranger editor and the settings window ([settings-window.md](settings-window.md)), in the lower
+zone's editor, the pool, the chord pads and the sampler, also in windows of their own, and in the in-place editor. It does nothing there, except that text fields, the list editor, the
 pattern editor with a step selected, the tempo track editor and the sampler's envelopes take it as Delete. A Shift+Delete
 that the user gave a command, this one too, isn't kept out anywhere.
 
@@ -267,7 +267,7 @@ rest of the reference's tables.
 `tests/keycommands_tests.cpp`: the keys of #2934 bound to their commands and to no other in the app, running them in the
 project window and not in a text field; the user's own Shift+Delete on another command, and an own key for Remove
 Selected Tracks in the mixer window; Shift+Delete in the mixer window raising the project window with its question, and
-in the chord pads, the pool and the arranger editor (in the key, drum and in-place editor:
+in the chord pads, the pool, the arranger editor and the settings window (in the key, drum and in-place editor:
 `tests/midieditorkeys_ui_tests.cpp`) removing no track unless the user bound it; keys read and written per platform
 (`Mod` as Cmd on macOS, Ctrl elsewhere; every key name reads back as written); the default key map passes the engine's
 schemas on every platform and binds no keys twice in a zone; UI commands, replacing bindings and refusing unknown
@@ -332,7 +332,9 @@ user settings ([settings.md](settings.md)), so MCP and Lua change them with `set
 
 ## The dialog
 
-The UI command `window.keyCommands` opens `resources/ui/key-commands.rml`, modal (Edit > Key Commands...). Its Lua gets
+Edit > Key Commands... (`window.keyCommands`) shows `resources/ui/key-commands.rml` in the settings window
+([settings-window.md](settings-window.md)), where changes apply at once; `dialog.keyCommands` opens it as a modal
+dialog. Its Lua gets
 the commands with their default keys from `gnubase.ui.keyCommands()` (`KeyCommands::commands`: the UI's commands, the
 engine's that change something and run without parameters, the default bindings' commands with their parameters, and
 Trigger Arranger Event 1 to 9, `arranger.trigger` with `number`, without default keys ([arranger.md](arranger.md)),

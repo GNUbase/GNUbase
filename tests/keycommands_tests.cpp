@@ -517,7 +517,7 @@ TEST_CASE(
 		press(app, keys);
 	app.shell().step(std::chrono::milliseconds(0));
 	CHECK(!exists("#add-track-dialog"));
-	CHECK(!exists("#project-setup"));
+	CHECK(app.shell().find(app.appUi().settingsWindow()) == nullptr);
 	CHECK(!exists("#workspace-name"));
 	CHECK(showing("chordPads") == pads);
 	CHECK(!showing("instruments"));
@@ -537,9 +537,15 @@ TEST_CASE(
 	press(app, "Alt+U");
 	REQUIRE(app.waitUntil(updatesWorkspace));
 	press(app, "Shift+S");
-	REQUIRE(app.waitUntil([&] { return exists("#project-setup"); }));
-	click(app, "#setup-cancel");
-	REQUIRE(app.waitUntil([&] { return !exists("#project-setup"); }));
+	const auto settings = [&app] { return app.appUi().settingsWindow(); };
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return app.shell().find(settings()) != nullptr &&
+				!app.ui().dom(settings(), "#project-setup", 0).at("elements").empty();
+		}));
+	app.shell().requestClose(settings());
+	REQUIRE(app.waitUntil([&] { return app.shell().find(settings()) == nullptr; }));
 	press(app, "T");
 	REQUIRE(app.waitUntil([&] { return exists("#add-track-dialog"); }));
 	click(app, "#add-track-cancel");
@@ -604,8 +610,8 @@ TEST_CASE("Shift+Delete in the mixer window brings the project window with its q
 	CHECK(tracks() == before);
 }
 
-TEST_CASE("Shift+Delete in the chord pads, the pool and the arranger editor leaves the project's tracks alone, unless "
-		  "the user bound it (#2934)",
+TEST_CASE("Shift+Delete in the chord pads, the pool, the arranger editor and the settings window leaves the project's "
+		  "tracks alone, unless the user bound it (#2934)",
 	"[ui]")
 {
 	test::UiApp app({1000, 700});
@@ -615,7 +621,7 @@ TEST_CASE("Shift+Delete in the chord pads, the pool and the arranger editor leav
 	const size_t before = tracks();
 	REQUIRE(app.waitUntil([&app] { return app.appUi().trackList() != nullptr; }));
 	ui::WindowId window = app.main().id();
-	const std::string place = GENERATE("chordPads", "pool", "arranger");
+	const std::string place = GENERATE("chordPads", "pool", "arranger", "settings");
 	INFO(place);
 	if (place == "arranger")
 	{
@@ -623,12 +629,20 @@ TEST_CASE("Shift+Delete in the chord pads, the pool and the arranger editor leav
 		REQUIRE(app.waitUntil([&app] { return app.shell().find(app.appUi().arrangerWindow()) != nullptr; }));
 		window = app.appUi().arrangerWindow();
 	}
+	else if (place == "settings")
+	{
+		app.keys().run("window.audioConnections", Json::object(), app.main(), nullptr);
+		REQUIRE(app.waitUntil([&app] { return app.shell().find(app.appUi().settingsWindow()) != nullptr; }));
+		window = app.appUi().settingsWindow();
+		// The window opens with the focus in its search field, which would take the key.
+		app.ui().click(window, at("#settings-audioConnections"), ui::MouseButton::Left, 1, {});
+	}
 	else
 	{
 		app.appUi().docking().open(place);
 	}
 	app.shell().step(std::chrono::milliseconds(0));
-	if (place != "arranger")
+	if (place == "chordPads" || place == "pool")
 	{
 		app.ui().click(
 			window, {place == "pool" ? "#pool" : ".chord-pad", 0, std::nullopt}, ui::MouseButton::Left, 1, {});

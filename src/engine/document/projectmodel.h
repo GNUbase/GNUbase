@@ -357,6 +357,13 @@ namespace gnubase::engine
 			m_project.exportQueue = std::move(entries);
 			++m_revision;
 		}
+		void setLastExport(std::string settings)
+		{
+			if (settings == m_project.lastExport)
+				return;
+			m_project.lastExport = std::move(settings);
+			++m_revision;
+		}
 		// The project file it was last saved as or loaded from, absolute; empty for none. Only on the command thread.
 		const std::string& file() const { return m_file; }
 		// The project folder: that of the project's file, or for a project without a file the one project.new made it

@@ -10,6 +10,8 @@
 #include <algorithm>
 #include <cstddef>
 #include <stdexcept>
+#include <system_error>
+#include <utility>
 #include <vector>
 
 namespace gnubase::ui
@@ -87,35 +89,98 @@ namespace gnubase::ui
 				throw std::runtime_error("expected a nonempty object of messages");
 			for (const auto& item : catalog.items())
 			{
-				const std::string& id = item.key();
-				const Json& value = item.value();
-				if (id.empty())
+				if (item.key().empty())
 					throw std::runtime_error("message ids must not be empty");
-				Entry& entry = m_entries[id];
-				if (value.is_string())
-				{
-					entry.one = value.get<std::string>();
-				}
-				else if (value.is_object() && value.size() == 2 && value.contains("one") &&
-					value.at("one").is_string() && value.contains("other") && value.at("other").is_string())
-				{
-					entry.one = value.at("one").get<std::string>();
-					entry.other = value.at("other").get<std::string>();
-					entry.plural = true;
-				}
-				else
-				{
-					throw messageError(id, "expected a string or exactly the string forms 'one' and 'other'");
-				}
-				entry.parameters = parameters(id, entry.one);
-				if (entry.plural && entry.parameters != parameters(id, entry.other))
-					throw messageError(id, "plural forms must have the same arguments");
+				m_entries[item.key()] = parse(item.key(), item.value());
 			}
 		}
 		catch (const std::exception& error)
 		{
 			throw std::runtime_error("cannot load string table " + file.u8string() + ": " + error.what());
 		}
+	}
+
+	StringTable::Entry StringTable::parse(const std::string& id, const Json& value)
+	{
+		Entry entry;
+		if (value.is_string())
+		{
+			entry.one = value.get<std::string>();
+		}
+		else if (value.is_object() && value.size() == 2 && value.contains("one") && value.at("one").is_string() &&
+			value.contains("other") && value.at("other").is_string())
+		{
+			entry.one = value.at("one").get<std::string>();
+			entry.other = value.at("other").get<std::string>();
+			entry.plural = true;
+		}
+		else
+		{
+			throw messageError(id, "expected a string or exactly the string forms 'one' and 'other'");
+		}
+		entry.parameters = parameters(id, entry.one);
+		if (entry.plural && entry.parameters != parameters(id, entry.other))
+			throw messageError(id, "plural forms must have the same arguments");
+		return entry;
+	}
+
+	std::vector<std::string> StringTable::translate(const std::filesystem::path& file)
+	{
+		Json catalog;
+		try
+		{
+			catalog = readCatalog(file);
+			if (!catalog.is_object())
+				throw std::runtime_error("expected an object of messages");
+		}
+		catch (const std::exception& error)
+		{
+			throw std::runtime_error("cannot load the translation " + file.u8string() + ": " + error.what());
+		}
+		std::vector<std::string> problems;
+		for (const auto& item : catalog.items())
+		{
+			const auto english = m_entries.find(item.key());
+			try
+			{
+				if (english == m_entries.end())
+					throw messageError(item.key(), "English has no such message");
+				Entry entry = parse(item.key(), item.value());
+				if (entry.plural != english->second.plural || entry.parameters != english->second.parameters)
+					throw messageError(item.key(), "needs the plural forms and arguments that English has");
+				english->second = std::move(entry);
+			}
+			catch (const std::invalid_argument& error)
+			{
+				problems.emplace_back(error.what());
+			}
+		}
+		return problems;
+	}
+
+	std::vector<Language> languages(const std::filesystem::path& strings)
+	{
+		std::vector<Language> found;
+		std::error_code error;
+		for (std::filesystem::directory_iterator file(strings, error), end; !error && file != end;
+			file.increment(error))
+		{
+			if (file->path().extension() != ".json")
+				continue;
+			const std::string id = file->path().stem().u8string();
+			try
+			{
+				const Json catalog = readCatalog(file->path());
+				found.push_back({id, catalog.at("language.name").get<std::string>()});
+			}
+			catch (const std::exception& problem)
+			{
+				logging::warning("The language {} is left out: {}", id, problem.what());
+			}
+		}
+		std::sort(found.begin(), found.end(), [](const Language& a, const Language& b)
+			{ return std::pair(a.id != "en", a.name) < std::pair(b.id != "en", b.name); });
+		return found;
 	}
 
 	const StringTable::Entry* StringTable::entry(std::string_view id, bool counted) const

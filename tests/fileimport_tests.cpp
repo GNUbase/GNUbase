@@ -1049,7 +1049,7 @@ TEST_CASE("The preferences' Editing > Audio page sets On Import Audio Files and 
 	};
 	const auto openPreferences = [&app]
 	{
-		app.keys().run("window.preferences", Json::object(), app.main(), nullptr);
+		app.keys().run("dialog.preferences", Json::object(), app.main(), nullptr);
 		REQUIRE(app.waitUntil([&app] { return elements(app, "#preferences").size() == 1; }));
 		app.shell().step(std::chrono::milliseconds(0));
 		click(app, "#pages-editing-audio");

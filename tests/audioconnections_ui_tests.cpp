@@ -54,7 +54,7 @@ namespace
 	void open(test::UiApp& app)
 	{
 		app.appUi().showProject();
-		app.ui().key(std::nullopt, "F4");
+		app.keys().run("dialog.audioConnections", Json::object(), app.main(), nullptr);
 		REQUIRE(app.waitUntil([&app] { return elements(app, "#audio-connections").size() == 1; }));
 		app.shell().step(std::chrono::milliseconds(0));
 	}
@@ -126,7 +126,7 @@ TEST_CASE("Audio Connections adds, renames and removes busses and sets the Main 
 	click(app, "#connections-close");
 	REQUIRE(app.waitUntil([&app] { return elements(app, "#audio-connections").empty(); }));
 	// Reopening subscribes once and keeps showing changes from another client.
-	app.ui().key(std::nullopt, "F4");
+	app.keys().run("dialog.audioConnections", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&app] { return elements(app, "#audio-connections").size() == 1; }));
 	app.call("bus.add", {{"direction", "input"}});
 	REQUIRE(app.waitUntil([&app] { return elements(app, ".connection-bus").size() == 2; }));
@@ -289,8 +289,7 @@ TEST_CASE("Audio Connections expands busses, reports errors and follows external
 				command.at("command") == "ui.refreshConnections";
 		}));
 	app.appUi().showProject();
-	click(app, "#menu-bar button[menu=studio-menu]");
-	click(app, "menuitem[command='window.audioConnections']");
+	app.keys().run("dialog.audioConnections", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&app] { return elements(app, "#audio-connections").size() == 1; }));
 	click(app, "#connections-collapse");
 	CHECK(elements(app, ".bus-port[speaker='1']")[0].at("visible") == true);
@@ -315,7 +314,7 @@ TEST_CASE("Audio Connections expands busses, reports errors and follows external
 		}));
 	// Bringing the existing dialog forward leaves a partially typed preset name alone.
 	type(app, "#bus-preset-name", "Unfinished");
-	app.keys().run("window.audioConnections", Json::object(), app.main(), nullptr);
+	app.keys().run("dialog.audioConnections", Json::object(), app.main(), nullptr);
 	CHECK(elements(app, "#audio-connections").size() == 1);
 	CHECK(elements(app, "#bus-preset-name")[0].at("value") == "Unfinished");
 }
