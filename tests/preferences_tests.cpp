@@ -141,7 +141,7 @@ namespace
 	// Opens the dialog through its UI command, as Edit > Preferences does.
 	void openDialog(test::UiApp& app)
 	{
-		app.keys().run("window.preferences", Json::object(), app.main(), nullptr);
+		app.keys().run("dialog.preferences", Json::object(), app.main(), nullptr);
 		REQUIRE(app.waitUntil([&app] { return open(app); }));
 		app.shell().step(std::chrono::milliseconds(0));
 	}

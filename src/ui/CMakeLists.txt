@@ -46,6 +46,8 @@ add_library(gnubase-ui STATIC
 	docking.h
 	drummachinepanel.cpp
 	drummachinepanel.h
+	elementinfo.cpp
+	elementinfo.h
 	enginebinding.cpp
 	enginebinding.h
 	eventdisplay.cpp
@@ -146,6 +148,8 @@ add_library(gnubase-ui STATIC
 	stringtable.h
 	tempotrack.cpp
 	tempotrack.h
+	textcase.cpp
+	textcase.h
 	themes.cpp
 	themes.h
 	timeformat.cpp

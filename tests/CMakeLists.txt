@@ -246,6 +246,7 @@ add_executable(gnubase-tests
 	scripts_ui_tests.cpp
 	sequencing_tests.cpp
 	settings_tests.cpp
+	settingswindow_ui_tests.cpp
 	shell_tests.cpp
 	sidechainroutes_tests.cpp
 	signature_tests.cpp

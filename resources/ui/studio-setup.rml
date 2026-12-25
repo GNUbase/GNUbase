@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The studio setup dialog (#79, docs/features/studio-setup.md): the audio system, the audio device with its ports,
      the MIDI ports and the MIDI inputs' MPE setup, each a page that the devices list on the left selects, and a page
-     for each detected MPE input device (#1674). app::AppUi opens it (the UI command
-     window.studioSetup). Its Lua reads everything from the engine when the dialog loads and after Apply, and changes
+     for each detected MPE input device (#1674). app::AppUi shows it in the settings window
+     (window.studioSetup) or opens it as a dialog (dialog.studioSetup, docs/features/settings-window.md). Its Lua reads everything from the engine when the dialog loads and after Apply, and changes
      it only through engine commands: Apply and OK send what the pages changed, Cancel drops it. -->
 <rml>
 <head>
@@ -1114,11 +1114,12 @@
 	</script>
 </head>
 <body data-i18n-help="help.dialog.studioSetup" onload="StudioSetup.load(document)" onunload="StudioSetup.close()"
+	oncategoryshown="StudioSetup.load(document)"
 	data-i18n-document-title="studioSetup.title">
 	<dialog id="studio-setup">
 		<div class="dialog-titlebar" data-i18n="studioSetup.title">Studio Setup</div>
 		<div class="content">
-			<listview id="studio-devices" value="system" onchange="StudioSetup.show(document, element:GetAttribute('value'))">
+			<listview id="studio-devices" data-i18n-label="studioSetup.pages" value="system" onchange="StudioSetup.show(document, element:GetAttribute('value'))">
 				<listitem id="devices-system" value="system" class="selected" data-i18n="studioSetup.pageSystem">Audio System</listitem>
 				<listitem id="devices-device" value="device" data-i18n="studioSetup.pageDevice">Audio Device</listitem>
 				<listitem id="devices-midi" value="midi" data-i18n="studioSetup.pageMidi">MIDI Port Setup</listitem>
@@ -1138,8 +1139,8 @@
 			<button id="reset-device" title="Opens the audio device again" data-i18n-title="studioSetup.resetTip"
 				onclick="StudioSetup.reset(document)" data-i18n="studioSetup.reset">Reset</button>
 			<button id="apply" onclick="StudioSetup.applyAndLoad(document)" data-i18n="studioSetup.apply">Apply</button>
-			<button id="cancel" result="cancel" data-i18n="common.cancel">Cancel</button>
-			<button id="ok" class="primary" onclick="StudioSetup.ok(document)" data-i18n="common.ok">OK</button>
+			<button id="cancel" class="dialog-only" result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button id="ok" class="primary dialog-only" onclick="StudioSetup.ok(document)" data-i18n="common.ok">OK</button>
 		</div>
 	</dialog>
 </body>

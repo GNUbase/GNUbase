@@ -112,7 +112,7 @@ namespace
 	// Opens the dialog through its UI command, as the main menu does.
 	void openDialog(test::UiApp& app)
 	{
-		app.keys().run("window.projectSetup", Json::object(), app.main(), nullptr);
+		app.keys().run("dialog.projectSetup", Json::object(), app.main(), nullptr);
 		REQUIRE(app.waitUntil([&app] { return open(app); }));
 		app.shell().step(std::chrono::milliseconds(0));
 	}
@@ -316,13 +316,12 @@ TEST_CASE("the project setup dialog shows the project's settings and changes the
 	CHECK_THAT(text(app, "#project-setup-message"), ContainsSubstring("Length"));
 }
 
-TEST_CASE("Project > Project Setup... opens the dialog, and Escape closes it as Cancel does", "[ui]")
+TEST_CASE("Escape closes the project setup dialog as Cancel does", "[ui]")
 {
 	test::UiApp app({1000, 700});
 	app.appUi().showProject();
 	app.shell().step(std::chrono::milliseconds(0));
-	click(app, "#menu-bar button[menu=project-menu]");
-	click(app, "#project-menu menuitem[command=window.projectSetup]");
+	app.keys().run("dialog.projectSetup", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&app] { return open(app); }));
 	app.shell().step(std::chrono::milliseconds(0));
 	type(app, "#setup-bar-offset", "7");
@@ -460,9 +459,15 @@ TEST_CASE("the status line's record format shows the project's record bit depth"
 	app.call("history.undo");
 	CHECK(app.waitUntil([&] { return text(app, "#record-format") == "Record: 48 kHz - 24 bit"; }));
 
-	// A click on it opens the project setup dialog (reference manual p. 71).
+	// A click on it opens the project setup (reference manual p. 71), in the settings window (#1868).
 	app.appUi().docking().setVisible("project", "statusLine", true);
 	app.shell().step(std::chrono::milliseconds(0));
 	click(app, "#record-format");
-	CHECK(app.waitUntil([&app] { return open(app); }));
+	CHECK(app.waitUntil(
+		[&app]
+		{
+			const ui::WindowId settings = app.appUi().settingsWindow();
+			return app.shell().find(settings) != nullptr &&
+				!app.ui().dom(settings, "#project-setup", 0).at("elements").empty();
+		}));
 }

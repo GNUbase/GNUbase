@@ -738,6 +738,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".list-item:hover, listitem:hover, listview tbody tr:hover", {"decorator": skin("list-item-hover")}),
         (".list-item.selected, listitem.selected, listview tr.selected, select selectbox option:checked",
          {"decorator": skin("list-item-selected")}),
+        # What the settings window's search found (docs/features/settings-window.md), and where, in its results
+        (".search-match", {"background-color": mix(c["surface"], c["accent"], .35)}),
+        ("#settings-results .result-place", {"color": c["textMuted"], "font-size": f"{sizes['small']}dp"}),
         # The row of the arranger chain step or event that is playing (docs/features/arranger.md)
         (".arranger-row.current", {"decorator": skin("list-item-selected")}),
         # The chain steps selected, for Remove Selected
