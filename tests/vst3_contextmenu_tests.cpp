@@ -62,6 +62,14 @@ namespace
 			items.clear();
 			if (failPopulate)
 				return false;
+			for (const std::string& label : longLabels)
+			{
+				items.push_back({plugin::MenuItem::Kind::Entry, 1, label, true, false});
+				items.push_back({plugin::MenuItem::Kind::BeginSubmenu, 0, label, true, false});
+				items.push_back({plugin::MenuItem::Kind::EndSubmenu, 0, "", true, false});
+			}
+			if (!longLabels.empty())
+				return true;
 			if (param != 7 && param != plugin::g_noParam)
 				return false;
 			items.push_back({plugin::MenuItem::Kind::Entry, 10, "Auto", true, true});
@@ -92,6 +100,7 @@ namespace
 			return popupResult;
 		}
 
+		std::vector<std::string> longLabels; // the menu's only entries and submenus, if there are any
 		uint32_t populated = 0xfffffffeu;
 		bool failPopulate = false;
 		bool canPopup = true;
@@ -490,6 +499,54 @@ TEST_CASE("a VST3 component handler offers the host's context menu through IComp
 	CHECK(hostMenu.popups == 2);
 }
 
+TEST_CASE("a VST3 context menu cuts the host's long labels after a whole character", "[unit]")
+{
+	struct Case
+	{
+		std::string label; // UTF-8
+		std::u16string expected;
+	};
+	const auto x = [](size_t count) { return std::string(count, 'x'); };
+	const auto x16 = [](size_t count) { return std::u16string(count, u'x'); };
+	const std::string face = "\xf0\x9f\x98\x80"; // two UTF-16 units
+	const std::u16string face16 = u"\U0001f600";
+	const Case cases[] = {
+		{"\xc3\xbc\xe2\x82\xac" + face, u"\u00fc\u20ac" + face16},          // 2, 3 and 4 bytes
+		{x(127), x16(127)},                                                 // just fits
+		{x(100) + "\xc3\xbc" + x(100), x16(100) + u"\u00fc" + x16(26)},     // cut behind the character
+		{x(126) + "\xc3\xbc" + x(10), x16(126) + u"\u00fc"},                // the character is the last one
+		{x(125) + face, x16(125) + face16},                                 // a pair that just fits
+		{x(126) + face + x(10), x16(126)},                                  // the cut would split the pair
+		{"a\xff\xc3z\xe2\x82", u"a??z??"},                                  // invalid and incomplete bytes
+		{"\xc0\x80\xed\xa0\x80", u"?????"},                                 // overlong, and a surrogate
+		{"\xff" + x(125) + "\xc3\xbc" + face, u"?" + x16(125) + u"\u00fc"}, // both, in a long label
+		{x(126) + "\xff\xff", x16(126) + u"?"},
+		{"", u""},
+	};
+
+	TestListener listener;
+	TestHostMenu hostMenu;
+	pluginhost::vst3::ComponentHandler handler(listener);
+	handler.setHostContextMenu(&hostMenu);
+	for (const Case& test : cases)
+		hostMenu.longLabels.push_back(test.label);
+	const vst::Vst::ParamID param = 7;
+	const auto menu = vst::IPtr<vst::Vst::IContextMenu>::adopt(handler.createContextMenu(nullptr, &param));
+	REQUIRE(menu.get() != nullptr);
+	// Each label is an entry's and a submenu's.
+	REQUIRE(menu->getItemCount() == static_cast<vst::int32>(3 * std::size(cases)));
+	for (size_t i = 0; i < 3 * std::size(cases); ++i)
+	{
+		CAPTURE(i);
+		vst::Vst::IContextMenuItem item{};
+		REQUIRE(menu->getItem(static_cast<vst::int32>(i), item, nullptr) == vst::kResultOk);
+		std::u16string text;
+		for (size_t unit = 0; unit < std::size(item.name) && item.name[unit] != 0; ++unit)
+			text += static_cast<char16_t>(item.name[unit]);
+		CHECK((text == (i % 3 == 2 ? std::u16string() : cases[i / 3].expected)));
+	}
+}
+
 TEST_CASE("a VST3 context menu refuses popup while it holds plugin items", "[unit]")
 {
 	TestListener listener;
@@ -875,6 +932,55 @@ TEST_CASE("a hosted plugin's menu request that is too late, or whose host proces
 	CHECK(arrived);
 	CHECK(exited);
 	CHECK(engine.populated == 0);
+}
+
+TEST_CASE("closing a VST3 editor drops the open popup's targets before the view goes", "[integration]")
+{
+	const std::unique_ptr<pluginhost::Format> format = pluginhost::makeVst3Format();
+	const std::unique_ptr<plugin::Factory> factory = format->load(GNUBASE_VST3_ADAPTERTEST);
+	REQUIRE(factory->count() > 0);
+	MenuHost host;
+	host.offerPopup = true;
+	const std::unique_ptr<plugin::Plugin> plugin = factory->create(factory->descriptor(0).id, host);
+	REQUIRE(plugin != nullptr);
+	REQUIRE(plugin->init());
+	auto* menu = plugin::extension<plugin::MenuPopup>(*plugin);
+	auto* gui = plugin::extension<plugin::Gui>(*plugin);
+	REQUIRE(menu != nullptr);
+	REQUIRE(gui != nullptr);
+	// The test plugin's view opens no window, so any handle does.
+	REQUIRE(gui->guiCreate(plugin::WindowApi::Win32, false));
+	REQUIRE(gui->guiSetParent({plugin::WindowApi::Win32, 1234, {}}));
+
+	// While the editor is open, the choice reaches the plugin's target.
+	const std::string shown = std::string(g_hostMenuResult) + ";own=1";
+	triggerMenu(*plugin);
+	REQUIRE(host.ownPopups == 1);
+	menu->hostMenuClosed(1, true, 0);
+	CHECK(menuResult(*plugin) == shown + ";mine=9");
+
+	std::string log;
+	SECTION("the editor closes")
+	{
+		triggerMenu(*plugin);
+		REQUIRE(host.ownPopups == 2);
+		gui->guiDestroy();
+		REQUIRE(plugin::extension<plugin::Params>(*plugin)->paramValueToText(ViewLog, 0.0, log));
+		CHECK(log.find("removed;no frame;gone;") != std::string::npos);
+	}
+	SECTION("the view moves to another window")
+	{
+		triggerMenu(*plugin);
+		REQUIRE(host.ownPopups == 2);
+		REQUIRE(gui->guiSetParent({plugin::WindowApi::Win32, 5678, {}}));
+		REQUIRE(plugin::extension<plugin::Params>(*plugin)->paramValueToText(ViewLog, 0.0, log));
+		CHECK(log.find("removed;attach=HWND:5678;") != std::string::npos);
+	}
+	CHECK(log.find("removed with menu targets") == std::string::npos);
+
+	// The choice the user makes after that reaches no target.
+	menu->hostMenuClosed(2, true, 0);
+	CHECK(menuResult(*plugin) == shown);
 }
 
 TEST_CASE(

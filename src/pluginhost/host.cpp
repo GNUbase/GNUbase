@@ -358,6 +358,9 @@ namespace gnubase::pluginhost
 
 	int runPluginHost(int argc, char** argv, Formats formats)
 	{
+		// This thread loads the plugins. A broken plugin file must fail to load, not wait for somebody to press OK.
+		platform::disableErrorDialogs();
+
 		std::string connection;
 		std::string logFile = "gnubase-pluginhost.log";
 		std::string scanPath;

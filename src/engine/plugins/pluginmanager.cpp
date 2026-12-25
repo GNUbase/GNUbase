@@ -1229,7 +1229,9 @@ namespace gnubase::engine::plugins
 				"rescan of their files at once on the plugin scan thread, as the scan for new and blocked plug-ins "
 				"does, so the command returns at once and plugins.scanned reports the outcome: a file that still "
 				"crashes, hangs or cannot be loaded goes back on the blocklist by its path, and one that loads comes "
-				"off it. Emits plugins.changed.",
+				"off it. Failures counted before no longer matter: a reactivated plugin goes back on the blocklist "
+				"after "
+				"failing twice again. Emits plugins.changed.",
 				Json{{"type", "object"}, {"additionalProperties", false}, {"required", Json::array({"plugins"})},
 					{"properties", {{"plugins", {{"type", "array"}, {"minItems", 1}, {"items", pluginIdSchema()}}}}}},
 				Json{{"type", "object"},
@@ -1276,6 +1278,16 @@ namespace gnubase::engine::plugins
 									   }),
 							list.end());
 						return list;
+					});
+				// The plugins start again with no failures: those that came off the list, and with a file's entry,
+				// which stands for its plugins, those of the file that aren't on the list themselves.
+				const std::vector<std::string> left = blocklisted(m_store.value(g_blocklistKey));
+				m_hosts.resetFailures(
+					[&ids, &left](const std::string& id, const std::string& path)
+					{
+						const auto contains = [](const std::vector<std::string>& list, const std::string& value)
+						{ return std::find(list.begin(), list.end(), value) != list.end(); };
+						return contains(ids, id) || (contains(ids, path) && !contains(left, id));
 					});
 				// What the scan kept of a file that failed goes with its entry, whose id is the file's path.
 				Json failures = m_store.value(g_scanFailuresKey);

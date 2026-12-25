@@ -16,9 +16,9 @@ crashed host (the process is gone) from a hung one (it still runs) and reports e
 
 `plugin.failed` carries the `instance` the host manager created, the plugin `id`, its `name` and `path`, the host
 `process`, the `reason` (`crashed`, `hung` or `protocol`), how often the plugin itself has failed and been counted since
-GNUbase started (`repeat`, from 1, or 0 when only its host failed) and whether that put it on the blocklist
-(`blocklisted`). A slot's plugin is silent for every block while it is failed; the audio of its channel passes the slot
-unchanged.
+GNUbase started or the plugin was reactivated (`repeat`, from 1, or 0 when only its host failed) and whether that put
+it on the blocklist (`blocklisted`). A slot's plugin is silent for every block while it is failed; the audio of its
+channel passes the slot unchanged.
 
 ## Reloading with the last saved state
 
@@ -72,7 +72,10 @@ blocklist. A plugin blocklisted for failing while it ran stays so through restar
 The count is per plugin id for as long as GNUbase runs. Reloading a plugin does not reset it: a plugin that fails
 again after a reload reaches the limit. A reload that fails itself, because the plugin crashes while it is created,
 loads its state or is activated, is reported with `plugin.reloadFailed` and not counted. The count starts again when
-GNUbase restarts.
+GNUbase restarts, and when `plugins.reactivate` takes the plugin off the blocklist (`HostManager::resetFailures`): only
+two more failures put it back. Reactivating a file that failed a scan resets the counts of that file's plugins too,
+except those still on the list with an entry of their own. A failure that was counted before but not announced yet is
+still reported, but no longer puts the plugin on the list.
 
 ## The notice in the project window
 
@@ -90,9 +93,12 @@ UI's only part in the recovery: it does everything through engine commands and e
   and the hang test plugins in a host process, saves a state while their trigger is off, lets them crash or hang, and
   shows that the engine keeps running, that `pluginhost.reload` brings the plugin back with the saved state and that
   it processes again. "a plugin that fails twice is put on the blocklist" kills a host, reloads the plugin, kills the
-  new host, and checks the repeat count, the `blocklisted` flag and the entry in `plugins.get`. "a crash of a host that
-  runs several plugins is counted against none of them" and "a hang counts against the plugin that caused it, not the
-  others of its host" put two plugins in one processor and check that only the culprit, if any, is counted.
+  new host, and checks the repeat count, the `blocklisted` flag and the entry in `plugins.get`. "a reactivated plugin is
+  blocklisted again only after two more failures" does so again after `plugins.reactivate`, for the plugin's entry and
+  its file's, and "resetting a plugin's failure count covers failures nobody took yet" resets it while failures wait to
+  be announced. "a crash of a host that runs several plugins is counted against none of them" and "a hang counts
+  against the plugin that caused it, not the others of its host" put two plugins in one processor and check that only
+  the culprit, if any, is counted.
 - `tests/pluginslots_tests.cpp`: a plugin that crashes again or refuses in the reload's activation is reported as not
   reloaded and leaves no instance behind. At a sample rate it takes, it processes after the reload, the slot goes on with
   it without another activation, and with its slot off it stays off. Outputs switched on while it has failed play after
