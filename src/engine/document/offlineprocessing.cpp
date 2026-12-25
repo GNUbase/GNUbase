@@ -579,7 +579,7 @@ namespace gnubase::engine
 				{
 					if (!affected(event))
 						return;
-					require(!event.lock, "an audio event that plays the clip is locked");
+					require(!isLocked(project, event), "an audio event that plays the clip is locked");
 					require(!project.trackById.at(event.track).frozen, "a track that plays the clip is frozen");
 				});
 			forEveryEventAndPart(

@@ -1637,6 +1637,15 @@ TEST_CASE("render in place mutes the source events and hides the source tracks i
 	Session project;
 	const Session::Track source = project.addTrack("Ramp");
 	const Json event = run(project.client, "project.get").at("audioEvents").at(0).at("id");
+	// A locked track's events can't be muted (#2929), which it says before it renders.
+	run(project.client, "track.set", {{"track", source.track}, {"lock", true}});
+	for (const Json& options : {Json{{"events", {event}}, {"sourceEvents", "mute"}}, Json{{"sourceTracks", "remove"}}})
+	{
+		Json parameters = options;
+		parameters["tracks"] = {source.track};
+		CHECK_THAT(reject(project.client, "track.renderInPlace", parameters), ContainsSubstring("locked"));
+	}
+	run(project.client, "track.set", {{"track", source.track}, {"lock", false}});
 	CHECK_THAT(reject(project.client, "track.renderInPlace", {{"tracks", {source.track}}, {"sourceEvents", "mute"}}),
 		ContainsSubstring("events or a range"));
 	const Json rendered = run(project.client, "track.renderInPlace",
@@ -2146,7 +2155,8 @@ TEST_CASE("the complete signal path renders the groups and effect returns, + Mas
 	"[integration]")
 {
 	// Reference manual pp. 1472-1473, 1475-1476: the complete signal path holds the track's group and effect channels,
-	// as the main bus hears them from the track alone; + Master FX also the main bus's settings, its fader.
+	// as the main bus hears them from the track alone; + Master FX also the main bus's settings, its
+	// fader and pre gain here.
 	Session project;
 	const Session::Track mono = project.addTrack("Mono", 1);
 	const Session::Track other = project.addTrack("Other");
@@ -2166,15 +2176,15 @@ TEST_CASE("the complete signal path renders the groups and effect returns, + Mas
 		if (each.at("mainMix") == true)
 			bus = each.at("id").get<ObjectId>();
 	REQUIRE(bus != 0);
-	run(project.client, "bus.set", {{"bus", bus}, {"volume", -4.0}});
+	run(project.client, "bus.set", {{"bus", bus}, {"volume", -4.0}, {"pre", {{"gain", 3.0}}}});
 
 	// What the main bus plays of Mono alone, after its fader and before it.
 	run(project.client, "channel.set", {{"channel", other.channel}, {"mute", true}});
 	run(project.client, "audio.render", {{"frames", 4096}}); // the mute glides there
 	const std::vector<float> master = project.mainMix();
-	run(project.client, "bus.set", {{"bus", bus}, {"volume", 0.0}});
+	run(project.client, "bus.set", {{"bus", bus}, {"volume", 0.0}, {"pre", {{"gain", 0.0}}}});
 	const std::vector<float> unity = project.mainMix();
-	run(project.client, "bus.set", {{"bus", bus}, {"volume", -4.0}});
+	run(project.client, "bus.set", {{"bus", bus}, {"volume", -4.0}, {"pre", {{"gain", 3.0}}}});
 	run(project.client, "channel.set", {{"channel", other.channel}, {"mute", false}});
 	REQUIRE(firstDifference(master, unity) >= 0);
 	// The render solos Mono: Other, which the solo silences, is left out of it, and its plugin isn't made.
