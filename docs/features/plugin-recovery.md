@@ -28,12 +28,14 @@ keeps playing. `plugin.recovered` follows with the `instance` and plugin id when
 `plugin.reloadFailed` with the `error` when it can't be reloaded or activated; the plugin stays failed then.
 
 `RemotePlugin` keeps the bytes of the last state the engine knew of every remote plugin: the state a plugin was loaded
-with, the state a move between host processes saved, and every state that `State::saveState` returned. Reloading loads
-those bytes, so the plugin comes back where it was when the state was saved, not at its defaults. Parameter changes
-made after that state was saved are dropped. If the engine never saved a state, the reloaded plugin gets all the
-parameter values the engine's mirror last knew. They are flushed into the new instance before its first block; what its
-host doesn't take then goes with the first blocks, as many per block as have room beside the block's own events. A
-reloaded plugin gets a reset with its first block, so no note hangs.
+with, the state a move between host processes saved, and every state that `State::saveState` returned for a project or a
+copy (`StateContext::Project` and `Duplicate`). A state saved for a preset isn't kept, as it may leave data out: an FST
+plugin's holds only the current program. Reloading loads those bytes, so the plugin comes back where it was when the
+state was saved, not at its defaults. Parameter changes made after that state was saved are dropped, also those that
+only a preset has. If the engine never kept a state, the reloaded plugin gets all the parameter values the engine's
+mirror last knew. They are flushed into the new instance before its first block; what its host doesn't take then goes
+with the first blocks, as many per block as have room beside the block's own events. A reloaded plugin gets a reset with
+its first block, so no note hangs.
 
 A saved state can lack values that waited in the engine, were in a block not answered in time, or were flushed while
 the plugin didn't process: a plugin may take flushed values over only with its next block, as VST3 processors do. The
@@ -91,14 +93,15 @@ UI's only part in the recovery: it does everything through engine commands and e
 
 - `tests/pluginhost_tests.cpp`: "a reloaded crash or hang plugin comes back with its last saved state" runs the crash
   and the hang test plugins in a host process, saves a state while their trigger is off, lets them crash or hang, and
-  shows that the engine keeps running, that `pluginhost.reload` brings the plugin back with the saved state and that
-  it processes again. "a plugin that fails twice is put on the blocklist" kills a host, reloads the plugin, kills the
-  new host, and checks the repeat count, the `blocklisted` flag and the entry in `plugins.get`. "a reactivated plugin is
-  blocklisted again only after two more failures" does so again after `plugins.reactivate`, for the plugin's entry and
-  its file's, and "resetting a plugin's failure count covers failures nobody took yet" resets it while failures wait to
-  be announced. "a crash of a host that runs several plugins is counted against none of them" and "a hang counts
-  against the plugin that caused it, not the others of its host" put two plugins in one processor and check that only
-  the culprit, if any, is counted.
+  shows that the engine keeps running, that `pluginhost.reload` brings the plugin back with the saved state and that it
+  processes again. "a state saved for a preset is not what a plugin is reloaded with" changes a value between saving for
+  the project and for a preset, and gets the project's value back after a crash. "a plugin that fails twice is put on
+  the blocklist" kills a host, reloads the plugin, kills the new host, and checks the repeat count, the `blocklisted`
+  flag and the entry in `plugins.get`. "a reactivated plugin is blocklisted again only after two more failures" does so
+  again after `plugins.reactivate`, for the plugin's entry and its file's, and "resetting a plugin's failure count
+  covers failures nobody took yet" resets it while failures wait to be announced. "a crash of a host that runs several
+  plugins is counted against none of them" and "a hang counts against the plugin that caused it, not the others of its
+  host" put two plugins in one processor and check that only the culprit, if any, is counted.
 - `tests/pluginslots_tests.cpp`: a plugin that crashes again or refuses in the reload's activation is reported as not
   reloaded and leaves no instance behind. At a sample rate it takes, it processes after the reload, the slot goes on with
   it without another activation, and with its slot off it stays off. Outputs switched on while it has failed play after
