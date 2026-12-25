@@ -169,12 +169,14 @@ namespace
 			return -1.0;
 		}
 
-		// The samples of the first channel of the main mix from the project's start.
-		std::vector<float> exported(const std::filesystem::path& folder, const std::string& name)
+		// The samples of the first channel of the main mix, or of what else settings export, from the project's start.
+		std::vector<float> exported(
+			const std::filesystem::path& folder, const std::string& name, const Json& settings = Json::object())
 		{
-			const Json started = run(client, "mixdown.export",
-				{{"folder", folder.u8string()}, {"name", name}, {"start", 0}, {"end", 4800},
-					{"sampleFormat", "float32"}});
+			Json parameters = {{"folder", folder.u8string()}, {"name", name}, {"start", 0}, {"end", 4800},
+				{"sampleFormat", "float32"}};
+			parameters.update(settings);
+			const Json started = run(client, "mixdown.export", parameters);
 			const Json job = test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
 			INFO(job.dump());
 			REQUIRE(job.at("state") == "done");
@@ -354,7 +356,8 @@ TEST_CASE("values set for a hosted VST3 plugin are saved, also without a state o
 		CHECK(run(client, "project.save", {{"path", file.u8string()}}).at("outdatedPlugins") == Json::array());
 		CHECK(!session.modified());
 		CHECK(!savedIn(file, slot).state.empty());
-		// The processor of a plugin that is off, whose state it is, doesn't have the value yet.
+		// Saving gave the processor of a plugin that is off the value, but the value is saved beside the state too, as
+		// the state of a plugin that can't be activated for that lacks it.
 		CHECK(savedIn(file, slot).parameters ==
 			(active ? std::map<uint32_t, double>{} : std::map<uint32_t, double>{{Gain, 0.75}}));
 		CHECK(run(client, "project.autoSave").at("file").is_null());
@@ -367,6 +370,49 @@ TEST_CASE("values set for a hosted VST3 plugin are saved, also without a state o
 	CHECK(
 		run(loaded.client, "parameter.get", {{"channel", channel}, {"target", target()}}).at("parameter").at("value") ==
 		0.75);
+}
+
+TEST_CASE("settings copied from a hosted VST3 plugin whose slot is off have its latest values", "[integration]")
+{
+	using namespace tests::vst3adapter;
+	Session session(false);
+	Client& client = session.client;
+	const std::string id = std::string("vst3:") + g_classId;
+	plugin::Descriptor descriptor;
+	descriptor.id = id;
+	descriptor.format = "vst3";
+	descriptor.formatId = g_classId;
+	descriptor.name = "Adapter Test";
+	descriptor.vendor = "GNUbase";
+	descriptor.features = {"audio-effect"};
+	session.engine.pluginManager().noteLoaded({id, GNUBASE_VST3_ADAPTERTEST, descriptor.vendor}, descriptor);
+	const auto channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+	const auto insert = [&]
+	{
+		const auto slot =
+			run(client, "plugin.insert", {{"channel", channel}, {"plugin", id}}).at("slot").at("id").get<ObjectId>();
+		session.settle();
+		return slot;
+	};
+	const auto gain = [&](ObjectId slot)
+	{ return Json{{"channel", channel}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", int{Gain}}}}}; };
+	const ObjectId source = insert();
+	const ObjectId copy = insert();
+	run(client, "plugin.set", {{"slot", source}, {"active", false}});
+	session.settle();
+	Json set = gain(source);
+	set["value"] = 0.75;
+	run(client, "parameter.set", set);
+	session.settle();
+	for (const auto& [command, slot] : {std::pair{"plugin.copySettings", source}, {"plugin.pasteSettings", copy}})
+	{
+		const Json job =
+			test::waitForJob(client, run(client, command, {{"slot", slot}}).at("job").at("id").get<uint64_t>());
+		INFO(job.dump());
+		REQUIRE(job.at("state") == "done");
+	}
+	CHECK(run(client, "parameter.get", gain(copy)).at("parameter").at("value") == 0.75);
+	CHECK(run(client, "parameter.get", gain(source)).at("parameter").at("value") == 0.75);
 }
 
 TEST_CASE("a hosted plugin whose process is gone is saved with the state it had", "[integration]")
@@ -394,10 +440,10 @@ TEST_CASE("exports and duplicated tracks have what a hosted plugin changed in it
 	Session session(instrument);
 	Client& client = session.client;
 	session.make();
-	const auto exportedPeak = [&session, &dir](const std::string& name)
+	const auto exportedPeak = [&session, &dir](const std::string& name, const Json& settings = Json::object())
 	{
 		float peak = 0.0f;
-		for (const float sample : session.exported(dir.path(), name))
+		for (const float sample : session.exported(dir.path(), name, settings))
 			peak = std::max(peak, std::abs(sample));
 		return peak;
 	};
@@ -409,6 +455,8 @@ TEST_CASE("exports and duplicated tracks have what a hosted plugin changed in it
 	CHECK(one > 0.1f);
 	session.choosePatch(session.slot);
 	CHECK(exportedPeak("two") == Catch::Approx(2.0f * one));
+	CHECK(exportedPeak("path", {{"channels", {session.channel}}, {"processing", "completeSignalPath"}}) ==
+		Catch::Approx(2.0f * one));
 
 	const Json copy = run(client, "track.duplicate", {{"track", session.track}}).at("track");
 	const ObjectId channel = copy.at("channel").get<ObjectId>();
@@ -421,6 +469,71 @@ TEST_CASE("exports and duplicated tracks have what a hosted plugin changed in it
 	REQUIRE(slot != session.slot);
 	CHECK(savedIn(file, slot).state == Bytes{'P', 1, 2, 25});
 	CHECK(savedIn(file, session.slot).state == Bytes{'P', 1, 2, 25});
+}
+
+TEST_CASE("every file of an export has the plugin states of when it started", "[integration]")
+{
+	const bool instrument = GENERATE(false, true);
+	const bool queued = GENERATE(false, true);
+	CAPTURE(instrument, queued);
+	const test::TempDir dir;
+	Session session(instrument);
+	Client& client = session.client;
+	session.make();
+	session.setLevel(1.0);
+	run(client, "audio.render", {{"frames", 256}});
+	session.choosePatch(session.slot);
+
+	Json settings = {{"folder", dir.path().u8string()}, {"name", "file"}, {"channels", {session.channel}},
+		{"sampleFormat", "float32"}};
+	if (queued)
+	{
+		settings.update({{"start", 0}, {"end", 4800}});
+		for (int i = 0; i < 2; ++i)
+			run(client, "mixdown.queueAdd", {{"settings", settings}});
+	}
+	else
+	{
+		const Json markers = run(client, "track.add", {{"type", "marker"}}).at("track").at("id");
+		for (int i = 0; i < 2; ++i)
+			settings["cycleMarkers"].push_back(run(client, "marker.add",
+				{{"track", markers}, {"type", "cycle"}, {"position", 0}, {"end", time::g_ticksPerQuarter / 5}})
+					.at("marker")
+					.at("id"));
+	}
+	const Json job = test::whileHeld(session.engine, client, queued ? "mixdown.queueExport" : "mixdown.export",
+		queued ? Json::object() : settings,
+		[&](uint64_t /*job*/)
+		{
+			session.choosePatch(session.slot);
+			run(client, "project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
+		});
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	REQUIRE(savedIn(dir.path() / "song.dawproject", session.slot).state == Bytes{'P', 1, 2, 25});
+	const auto peak = [](const std::string& path)
+	{
+		const std::unique_ptr<AudioFileReader> reader = AudioFileReader::open(path);
+		const auto frames = static_cast<size_t>(reader->info().frames);
+		std::vector<float> samples(frames * static_cast<size_t>(reader->info().channels));
+		REQUIRE(reader->read(samples.data(), frames) == frames);
+		float highest = 0.0f;
+		for (const float sample : samples)
+			highest = std::max(highest, std::abs(sample));
+		return highest;
+	};
+	std::vector<Json> files;
+	if (queued)
+		for (const Json& entry : job.at("result").at("entries"))
+			files.push_back(entry.at("files").at(0));
+	else
+		files = job.at("result").at("files").get<std::vector<Json>>();
+	REQUIRE(files.size() == 2);
+	const float first = peak(files[0].at("path").get<std::string>());
+	CHECK(first > 0.1f);
+	CHECK(peak(files[1].at("path").get<std::string>()) == Catch::Approx(first));
+	const std::vector<float> now = session.exported(dir.path(), "now");
+	CHECK(*std::max_element(now.begin(), now.end()) == Catch::Approx(2.0f * first));
 }
 
 TEST_CASE(
@@ -547,4 +660,308 @@ TEST_CASE("a hosted plugin's automated parameter keeps its static value", "[inte
 	run(loaded.client, "project.load", {{"path", file.u8string()}});
 	loaded.settle();
 	CHECK(loaded.staticLevel(session.track) == value);
+}
+
+namespace
+{
+	// What the session's project has of a slot now, with what its plugin holds, as a saved file does.
+	Bytes stateNow(Session& session, const test::TempDir& dir, ObjectId slot)
+	{
+		session.settle();
+		run(session.client, "audio.render", {{"frames", 256}}); // which brings the plugin the values set
+		const std::filesystem::path file = dir.path() / "now.dawproject";
+		run(session.client, "project.save", {{"path", file.u8string()}});
+		return savedIn(file, slot).state;
+	}
+
+	// Gives an audio track an audio event, or an instrument track a note, so that it can be rendered.
+	void addContent(Session& session, const test::TempDir& dir)
+	{
+		Client& client = session.client;
+		if (session.instrument)
+		{
+			const Json part = run(client, "midiPart.add",
+				{{"track", session.track}, {"position", 0}, {"length", time::g_ticksPerQuarter}});
+			run(client, "note.add",
+				{{"part", part.at("part").at("id")},
+					{"notes",
+						{{{"position", 0}, {"length", time::g_ticksPerQuarter}, {"pitch", 60}, {"velocity", 0.8}}}}});
+			return;
+		}
+		test::Audio audio;
+		audio.channels = 2;
+		audio.samples.assign(size_t{2} * 4800, 0.25f);
+		const std::filesystem::path file = dir.path() / "event.wav";
+		test::writeWav(file, audio);
+		const Json media = run(client, "media.add", {{"path", file.u8string()}}).at("media");
+		const Json clip = run(client, "clip.add", {{"media", media.at("id")}}).at("clip");
+		run(client, "audioEvent.add", {{"track", session.track}, {"clip", clip.at("id")}, {"position", 0}});
+	}
+
+	Json finished(Client& client, const std::string& command, const Json& parameters)
+	{
+		const Json job = test::waitForJob(client, run(client, command, parameters).at("job").at("id").get<uint64_t>());
+		INFO(command << ": " << job.dump());
+		REQUIRE(job.at("state") == "done");
+		return job.at("result");
+	}
+}
+
+TEST_CASE("copied channel settings, snapshots and saved channels have what a plugin changed itself", "[integration]")
+{
+	const test::TempDir dir;
+	Session session(false);
+	Client& client = session.client;
+	session.make();
+	const auto lane = run(client, "automationLane.add", {{"track", session.track}, {"target", session.ownLevel()}})
+						  .at("lane")
+						  .at("id")
+						  .get<ObjectId>();
+	session.choosePatch(session.slot);
+	const Bytes one{'P', 1, 25};
+	const Bytes two{'P', 1, 2, 25};
+
+	run(client, "channel.copySettings", {{"channel", session.channel}});
+	run(client, "mixer.saveSnapshot");
+	const std::filesystem::path channels = dir.path() / "channels.json";
+	run(client, "mixer.saveChannels", {{"channels", {session.channel}}, {"path", channels.u8string()}});
+	session.choosePatch(session.slot);
+
+	const auto other = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+	const auto insertOf = [&client](ObjectId channel)
+	{ return run(client, "plugin.list", {{"channel", channel}}).at("slots").at(0).at("id").get<ObjectId>(); };
+	run(client, "channel.pasteSettings", {{"channels", {other}}});
+	CHECK(stateNow(session, dir, insertOf(other)) == one);
+	run(client, "mixer.loadChannels", {{"channels", {other}}, {"path", channels.u8string()}});
+	CHECK(stateNow(session, dir, insertOf(other)) == one);
+
+	// The recall gives the plugin its settings back; its slot and its automation stay.
+	CHECK(stateNow(session, dir, session.slot) == two);
+	run(client, "mixer.recallSnapshot", {{"snapshot", 1}});
+	CHECK(insertOf(session.channel) == session.slot);
+	CHECK(run(client, "automationLane.list", {{"track", session.track}}).at("lanes").at(0).at("id") == lane);
+	CHECK(stateNow(session, dir, session.slot) == one);
+	run(client, "history.undo");
+	CHECK(stateNow(session, dir, session.slot) == two);
+	run(client, "history.redo");
+	CHECK(stateNow(session, dir, session.slot) == one);
+
+	session.choosePatch(session.slot); // since it was made with the saved state
+	run(client, "mixer.recallSnapshot", {{"snapshot", 1}});
+	CHECK(stateNow(session, dir, session.slot) == one);
+
+	// One that the plugin has already doesn't make it again.
+	const auto instances = [&session]
+	{
+		std::vector<uint64_t> ids;
+		for (const plugins::HostManager::HostStatus& host : session.engine.pluginHosts().hosts())
+			for (const auto& each : host.instances)
+				ids.push_back(each.instance);
+		return ids;
+	};
+	const std::vector<uint64_t> before = instances();
+	run(client, "mixer.recallSnapshot", {{"snapshot", 1}});
+	session.settle();
+	CHECK(instances() == before);
+
+	session.choosePatch(session.slot);
+	run(client, "mixer.updateSnapshot", {{"snapshot", 1}});
+	session.choosePatch(session.slot);
+	run(client, "mixer.recallSnapshot", {{"snapshot", 1}});
+	CHECK(stateNow(session, dir, session.slot) == two);
+}
+
+TEST_CASE("the inserts on a render's new track have what a plugin had when the render began", "[integration]")
+{
+	const std::string processing = GENERATE(as<std::string>{}, "dry", "channelSettings");
+	CAPTURE(processing);
+	const test::TempDir dir;
+	Session session(false);
+	Client& client = session.client;
+	session.make();
+	addContent(session, dir);
+	run(client, "project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
+	run(client, "channel.set", {{"channel", session.channel}, {"preFaderSlots", 0}});
+	session.choosePatch(session.slot);
+	const Json job = test::whileHeld(session.engine, client, "track.renderInPlace",
+		{{"tracks", {session.track}}, {"processing", processing}},
+		[&](uint64_t)
+		{
+			session.choosePatch(session.slot);
+			run(client, "project.save"); // which asks the plugin for its state
+		});
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	const Json& rendered = job.at("result");
+	const auto track = rendered.at("tracks").at(0).get<ObjectId>();
+	ObjectId channel = 0;
+	const Json project = run(client, "project.get");
+	for (const Json& each : project.at("channels"))
+		if (each.at("track") == track)
+			channel = each.at("id").get<ObjectId>();
+	const Json slots = run(client, "plugin.list", {{"channel", channel}}).at("slots");
+	REQUIRE(slots.size() == 1);
+	CHECK(stateNow(session, dir, slots.at(0).at("id").get<ObjectId>()) == Bytes{'P', 1, 25});
+	CHECK(stateNow(session, dir, session.slot) == Bytes{'P', 1, 2, 25});
+}
+
+TEST_CASE("an edit that a running render refuses leaves a hosted plugin as it is", "[integration]")
+{
+	const bool instrument = GENERATE(false, true);
+	CAPTURE(instrument);
+	const test::TempDir dir;
+	Session session(instrument);
+	Client& client = session.client;
+	session.make();
+	addContent(session, dir);
+	run(client, "project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
+	finished(client, "plugin.copySettings", {{"slot", session.slot}});
+	session.setLevel(1.0);
+	run(client, "audio.render", {{"frames", 256}});
+	const auto instance = session.instance();
+	const Json job = test::whileHeld(session.engine, client, "track.renderInPlace", {{"tracks", {session.track}}},
+		[&](uint64_t)
+		{
+			session.choosePatch(session.slot);
+			const Json project = run(client, "project.get");
+			const Json history = run(client, "history.get");
+			const auto refused = [](const std::string& error)
+			{ CHECK(error.find("being rendered") != std::string::npos); };
+			const auto unchanged = [&]
+			{
+				CHECK(run(client, "project.get") == project);
+				CHECK(run(client, "history.get") == history);
+			};
+
+			refused(instrument ? client.call("channel.set", {{"channel", session.channel}, {"instrument", ""}}).error
+							   : client.call("plugin.remove", {{"slot", session.slot}}).error);
+			unchanged();
+			refused(client.call("track.remove", {{"track", session.track}}).error);
+			unchanged();
+			// The plugin has the copied settings already when they are refused.
+			const Json loading = run(client, "plugin.pasteSettings", {{"slot", session.slot}});
+			const Json load = test::waitForJob(client, loading.at("job").at("id").get<uint64_t>());
+			CHECK(load.at("state") == "failed");
+			refused(load.at("error").get<std::string>());
+			unchanged();
+
+			// The plugin gets its own settings back, which the document follows.
+			CHECK(eventually(
+				[&]
+				{
+					return run(client, "parameter.get", {{"channel", session.channel}, {"target", session.ownLevel()}})
+							   .at("parameter")
+							   .at("value") == 0.25;
+				}));
+
+			// What the render doesn't hear can still change.
+			run(client, "channel.set", {{"channel", session.channel}, {"volume", -6.0}});
+		});
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	CHECK(stateNow(session, dir, session.slot) == Bytes{'P', 1, 25});
+	CHECK(session.instance() == instance);
+}
+
+TEST_CASE("a plugin that is removed or undone comes back as it was", "[integration]")
+{
+	const bool instrument = GENERATE(false, true);
+	CAPTURE(instrument);
+	const test::TempDir dir;
+	Session session(instrument);
+	Client& client = session.client;
+	session.make();
+	session.setLevel(1.0);
+	run(client, "audio.render", {{"frames", 256}});
+	session.choosePatch(session.slot);
+	const Bytes one{'P', 1, 25};
+	const Bytes two{'P', 1, 2, 25};
+	const Bytes three{'P', 1, 2, 3, 25};
+
+	run(client, "track.remove", {{"track", session.track}});
+	session.settle();
+	run(client, "history.undo");
+	CHECK(stateNow(session, dir, session.slot) == one);
+	session.choosePatch(session.slot);
+	run(client, "history.redo");
+	session.settle();
+	run(client, "history.undo");
+	CHECK(stateNow(session, dir, session.slot) == two);
+
+	// Undoing the insert, or loading the instrument, and redoing it.
+	run(client, "history.undo"); // the level, which the plugin gets as a value set for it
+	run(client, "history.undo");
+	session.settle();
+	run(client, "history.redo");
+	CHECK(stateNow(session, dir, session.slot) == Bytes{'P', 1, 2, 50});
+	session.choosePatch(session.slot);
+
+	// A slot of its own, or another instrument.
+	if (instrument)
+		run(client, "channel.set", {{"channel", session.channel}, {"instrument", ""}});
+	else
+		run(client, "plugin.remove", {{"slot", session.slot}});
+	session.settle();
+	run(client, "history.undo");
+	CHECK(stateNow(session, dir, session.slot) == three);
+}
+
+TEST_CASE("a frozen track's plugins keep what they changed themselves", "[integration]")
+{
+	const bool instrument = GENERATE(false, true);
+	CAPTURE(instrument);
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "song.dawproject";
+	Session session(instrument);
+	Client& client = session.client;
+	session.make();
+	addContent(session, dir);
+	run(client, "project.save", {{"path", file.u8string()}});
+	session.setLevel(1.0);
+	run(client, "audio.render", {{"frames", 256}});
+	session.choosePatch(session.slot);
+	const Bytes one{'P', 1, 25};
+	const Bytes two{'P', 1, 2, 25};
+
+	finished(client, "track.freeze", {{"tracks", {session.track}}, {"tail", 0}});
+	session.settle();
+	run(client, "project.save");
+	CHECK(savedIn(file, session.slot).state == one);
+	CHECK(savedIn(file, session.slot).parameters.empty());
+	run(client, "track.unfreeze", {{"tracks", {session.track}}});
+	CHECK(stateNow(session, dir, session.slot) == one);
+
+	// Undo freezes it again, and redo unfreezes it.
+	session.choosePatch(session.slot);
+	run(client, "history.undo");
+	session.settle();
+	CHECK(stateNow(session, dir, session.slot) == two);
+	run(client, "history.redo");
+	CHECK(stateNow(session, dir, session.slot) == two);
+}
+
+TEST_CASE("a channel that changes its format keeps what its plugins changed themselves", "[integration]")
+{
+	const bool instrument = GENERATE(false, true);
+	CAPTURE(instrument);
+	const test::TempDir dir;
+	Session session(instrument);
+	Client& client = session.client;
+	session.make();
+	session.setLevel(1.0);
+	run(client, "audio.render", {{"frames", 256}});
+	session.choosePatch(session.slot);
+	const auto instance = session.instance();
+	run(client, "channel.set", {{"channel", session.channel}, {"format", "mono"}});
+	CHECK(stateNow(session, dir, session.slot) == Bytes{'P', 1, 25});
+	CHECK(session.instance() != instance);
+
+	// Undo changes it back; the value that is undone with it is the plugin's.
+	session.choosePatch(session.slot);
+	run(client, "history.undo");
+	CHECK(stateNow(session, dir, session.slot) == Bytes{'P', 1, 2, 25});
+	run(client, "history.redo");
+	run(client, "history.undo", {{"steps", 2}});
+	run(client, "audio.render", {{"frames", 256}});
+	CHECK(stateNow(session, dir, session.slot) == Bytes{'P', 1, 2, 50});
 }

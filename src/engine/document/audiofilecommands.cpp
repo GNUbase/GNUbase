@@ -173,14 +173,11 @@ namespace gnubase::engine
 				}
 				const auto position = parameters.value("position", time::Samples{0});
 				require(position >= 0, "position must not be negative");
-				const fs::path mediaFolder = m_file.empty() ? fs::path() : mediaFolderFor(fs::u8path(m_file));
-				require(!mediaFolder.empty() || (!copy && !convert && !split),
-					"save the project first: imported files are copied and converted into the folder of its project "
-					"file");
-				// Where files are converted and split: the media folder, or for a project without a file (which only
+				require(!mediaFolder().empty() || (!copy && !convert && !split),
+					"save the project first: imported files are copied and converted into its project folder");
+				// Where files are converted and split: the media folder, or for a project without one (which only
 				// converts MP3, Ogg Vorbis and AAC files) the folder its recordings go to.
-				const fs::path writeFolder =
-					mediaFolder.empty() ? unsavedMediaFolder(m_settingsDirectory) : mediaFolder;
+				const fs::path writeFolder = this->writeFolder();
 				const double sampleRate = project.sampleRate;
 				const uint64_t opened = m_openedRevision;
 				Json finishParameters = parameters;
@@ -246,8 +243,7 @@ namespace gnubase::engine
 				return importAudioFiles(project, context, jobs);
 			});
 		// OMF files write their embedded media files where audioFile.import writes the files it converts.
-		registerOmfCommands(*this, engine, [this]
-			{ return m_file.empty() ? unsavedMediaFolder(m_settingsDirectory) : mediaFolderFor(fs::u8path(m_file)); });
+		registerOmfCommands(*this, engine, [this] { return writeFolder(); });
 		// Splitting tracks into mono files and merging them, as splitChannels splits imported files (#169).
 		registerMultiChannelCommands(*this, engine);
 	}
@@ -278,9 +274,9 @@ namespace gnubase::engine
 		}
 		const auto position = parameters.value("position", time::Samples{0});
 		require(position >= 0, "position must not be negative");
-		const fs::path mediaFolder = m_file.empty() ? fs::path() : mediaFolderFor(fs::u8path(m_file));
+		const fs::path mediaFolder = this->mediaFolder();
 		require(!mediaFolder.empty() || (!copy && !convert && !split),
-			"save the project first: imported files are copied and converted into the folder of its project file");
+			"save the project first: imported files are copied and converted into its project folder");
 
 		const auto run = [this, &project, &context](const char* command, const Json& commandParameters)
 		{ return runEdit(command, project, commandParameters, context); };

@@ -228,6 +228,9 @@
 					parameters.track = dialog.tracks[1]
 				end
 				ok, problem = pcall(gnubase.track.addFromPreset, parameters)
+				if ok then
+					gnubase.ui.selectAddedTracks{tracks = problem.tracks}
+				end
 			end
 			if ok and dialog.mode == "save" and #(problem.missing or {}) > 0 then
 				-- The preset refers to the media files that are missing where they were (#1736): the dialog says
