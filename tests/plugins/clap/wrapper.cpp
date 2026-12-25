@@ -3,6 +3,7 @@
 // audio-ports, configurable-audio-ports, audio-ports-activation, note-ports, note-name, remote-controls, context-menu,
 // params, state, latency, tail, render, voice-info and gui extensions. Linked into every .clap test plugin.
 #include "../common/testplugin.h"
+#include "plugin/clap/lowlatency.h"
 
 #include <clap/clap.h>
 
@@ -578,6 +579,14 @@ namespace gnubase::testplugins
 
 			static uint32_t latency(const clap_plugin_t* plugin) { return self(plugin)->m_core->latency(); }
 
+			static bool setLowLatency(const clap_plugin_t* plugin, bool enabled)
+			{
+				self(plugin)->m_core->setLowLatency(enabled);
+				return true;
+			}
+
+			static bool lowLatency(const clap_plugin_t* plugin) { return self(plugin)->m_core->lowLatency(); }
+
 			// The longest tail at the sample rate of the activation: the synth's longest release.
 			static uint32_t tail(const clap_plugin_t* plugin)
 			{
@@ -784,6 +793,7 @@ namespace gnubase::testplugins
 		const clap_plugin_state_t g_state = {ClapPlugin::saveState, ClapPlugin::loadState};
 		const clap_plugin_preset_load_t g_presetLoad = {ClapPlugin::fromLocation};
 		const clap_plugin_latency_t g_latency = {ClapPlugin::latency};
+		const clap_plugin_gnubase_low_latency_t g_lowLatency = {ClapPlugin::setLowLatency, ClapPlugin::lowLatency};
 		const clap_plugin_tail_t g_tail = {ClapPlugin::tail};
 		const clap_plugin_voice_info_t g_voiceInfo = {ClapPlugin::voiceInfo};
 		const clap_plugin_render_t g_render = {ClapPlugin::hasHardRealtimeRequirement, ClapPlugin::setRenderMode};
@@ -827,6 +837,8 @@ namespace gnubase::testplugins
 				return &g_voiceInfo;
 			if (std::strcmp(id, CLAP_EXT_GUI) == 0)
 				return &g_gui;
+			if (std::strcmp(id, CLAP_EXT_GNUBASE_LOW_LATENCY) == 0 && pluginDescriptor().lowLatency)
+				return &g_lowLatency;
 			return nullptr;
 		}
 

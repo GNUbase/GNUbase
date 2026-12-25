@@ -1891,16 +1891,16 @@ namespace gnubase::testformat
 					info(own - 1, "Unassigned", 0.0, 1.0, 0.0), info(own, "Own", -2.0, 2.0, 2.0)};
 			}
 
-			// LowLatency: records the mode and, on the stall plugin, shows it in a parameter for tests.
+			// LowLatency: passes the mode on and, on the stall plugin, shows it in a parameter for tests.
 			bool setLowLatency(bool enabled) override
 			{
-				m_lowLatency = enabled;
+				m_core->setLowLatency(enabled);
 				if (m_entry.lowLatencyParam != 0)
 					m_core->setParam(m_entry.lowLatencyParam, enabled ? 1.0 : 0.0);
 				return true;
 			}
 
-			bool lowLatency() const override { return m_lowLatency; }
+			bool lowLatency() const override { return m_core->lowLatency(); }
 
 			void onMainThread() override
 			{
@@ -2021,7 +2021,6 @@ namespace gnubase::testformat
 			Entry m_entry;
 			bool m_instrument = false;
 			bool m_hardRealtime = false;
-			bool m_lowLatency = false;
 			bool m_brushKit = false; // the Soft preset was loaded
 			bool m_triggerOnScan = false;
 			plugin::Host& m_host;

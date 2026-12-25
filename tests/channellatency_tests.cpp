@@ -19,6 +19,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
 #include <memory>
 #include <string>
 #include <thread>
@@ -320,3 +321,49 @@ TEST_CASE("the low-latency switch leaves the graph, switches the plugin and swit
 	CHECK(constrainDecision(100, 0, true, slots.lowLatency(1)) == Constrained::LowLatency); // would switch again
 	CHECK(slots.hasLowLatency(1)); // the plugin still has the mode
 }
+
+#ifndef GNUBASE_NO_TEST_PLUGINS
+TEST_CASE("latency constraining switches a scanned CLAP plugin to the low-latency mode it opted in to", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	const std::string path =
+		(std::filesystem::path(GNUBASE_TEST_PLUGINS_DIR) / "clap" / "gnubase-test-latency.clap").u8string();
+	CHECK(run(client, "plugins.scan", {{"paths", Json::array({path})}, {"timeout", 30000}}).at("started") == true);
+	REQUIRE(gnubase::test::waitForEvent(client, "plugins.scanned").has_value());
+
+	const ObjectId channel = audioTrack(client);
+	const ObjectId slot = insert(client, channel, "clap:org.gnubase.test.latency");
+	waitForPlugin(client, slot, "active");
+	Json source = sourceOf(latencyOf(client, channel), "insert");
+	CHECK(source.at("latency") == 64);
+	CHECK(source.at("hasLowLatency") == true);
+	CHECK(source.at("lowLatency") == false);
+
+	// The slot leaves the graph while the plugin host switches the plugin, so its new latency comes a little later.
+	const auto settled = [&](bool lowLatency, int latency)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+		do
+		{
+			source = sourceOf(latencyOf(client, channel), "insert");
+			if (source.at("lowLatency") == lowLatency && source.at("latency") == latency)
+				return true;
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		} while (std::chrono::steady_clock::now() < deadline);
+		return false;
+	};
+	run(client, "settings.set", {{"key", "audio.constrainLatency"}, {"value", true}});
+	run(client, "channel.set", {{"channel", channel}, {"recordEnable", true}});
+	const bool constrained = settled(true, 16);
+	INFO(source.dump());
+	CHECK(constrained);
+	CHECK(source.at("off") == false); // it keeps playing, though it still reports more than the threshold of 0 ms
+
+	run(client, "settings.set", {{"key", "audio.constrainLatency"}, {"value", false}});
+	const bool released = settled(false, 64);
+	INFO(source.dump());
+	CHECK(released);
+}
+#endif

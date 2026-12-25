@@ -477,15 +477,16 @@ The tables name each format's own functions and flags. Where a format has no equ
 
 ## GNUbase extensions
 
-Features beyond any single format go into extensions under the same mechanism. Built-in plugins implement them; third-party plugins opt in through their format, for example a CLAP extension or a VST3 interface defined by GNUbase, which the adapter offers as the wrapper extension (#154 decides how). Proposed, with the first in the draft:
+Features beyond any single format go into extensions under the same mechanism. Built-in plugins implement them; third-party plugins opt in through their format, for example a CLAP extension or a VST3 interface defined by GNUbase, which the adapter offers as the wrapper extension. [plugin-extensions.md](plugin-extensions.md) (#154) has the rules, the first such CLAP extension and the proposals for the next ones:
 
 - **`gnubase.low-latency`** (`LowLatency`): a mode for playing live without look-ahead, so the plugin's latency drops.
   While latency is constrained for live playing (p. 994), the engine turns it on for plugins on live paths and reads
   their latency again; plugins without it are bypassed on those paths, as in the reference. Effects on send channels
-  are left alone. The proxy and stub carry it to plugins in host processes, including across moves and reloads.
+  are left alone. The proxy and stub carry it to plugins in host processes, including across moves and reloads. CLAP
+  plugins opt in with `org.gnubase.low-latency/1` ([plugin-extensions.md](plugin-extensions.md)).
 - **`gnubase.key-switches`** (`KeySwitches`, #1114): the key switches of an instrument's loaded preset, each a name and a key, which Import Key Switches makes the sound slots of a new articulation map (reference manual p. 1284, [articulation-maps.md](features/articulation-maps.md)). Of the built-in instruments only the test synth reports some, for tests. The VST3 adapter offers it for a controller with `IKeyswitchController` and an event input, and the proxy and stub carry it to plugins in host processes (#1988), asking the instance each time, so the key switches are those of the preset it has now. Import Key Switches still asks a new instance of the track's built-in instrument: a plugin instrument's key switches are not imported yet (#73).
-- **Inline display** (#154): a small display that the mixer draws in the plugin's slot, such as a compressor's curve (the LV2 inline-display extension maps to it).
-- **Controller hints** (#154): which parameters a plugin suggests for hardware controllers and the remote controls, beyond pages of eight.
+- **Inline display** (proposed): a small display that the mixer draws in the plugin's slot, such as a compressor's curve (the LV2 inline-display extension maps to it).
+- **Controller hints** (proposed): which parameters a plugin suggests for hardware controllers and the remote controls, beyond pages of eight.
 - **`gnubase.builtin.tempo-map`** (`processors::HostTempoMap`, built-in plugins only): the engine's tempo map for the block, so the built-in MIDI effects find the tempo at any frame, also under ramps (#1380). A plugin in a host process can't share the engine's map; third-party MIDI effects need the map in the transport or an extension that carries it.
 - **Deterministic rendering**: a seed for a plugin's random generators, set by the engine for offline rendering, so renders and tests with that plugin are bit-identical (rule 6). Built-in plugins never use unseeded randomness anyway.
 
