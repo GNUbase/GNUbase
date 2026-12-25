@@ -7,12 +7,12 @@
 #include <vector>
 
 // Which plugin host a plugin file needs: its library may be for another processor architecture than GNUbase's, as
-// 32-bit plugins and Windows ARM64's x64 plugins are (docs/features/plugin-bridges.md).
+// 32-bit plugins and the x64 plugins of Windows ARM64 and Apple Silicon are (docs/features/plugin-bridges.md).
 namespace gnubase::engine::plugins
 {
 	// The architectures of a plugin file's libraries, sorted: "x86", "x64" or "arm64". Read from the headers of a
-	// Windows or Linux library, or of all of them in a bundle folder. Empty for a file that is neither or can't be
-	// read.
+	// Windows, Linux or macOS library, or of all of them in a bundle folder; on macOS only of the bundle's own library
+	// for macOS, if it has one. Empty for a file that is none of these or can't be read.
 	std::vector<std::string> pluginArchitectures(const std::filesystem::path& plugin);
 
 	// The architecture whose bridge, a plugin host for that architecture, runs the plugin file. Empty if GNUbase's own
