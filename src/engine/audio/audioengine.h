@@ -199,7 +199,7 @@ namespace gnubase::engine
 		// Command thread, after a command changed the user settings audio.portSettings (audioPorts) or
 		// midi.portSettings (midiPorts): emits the audio ports as audio.portsChanged, and the MIDI ports follow their
 		// settings (MidiPorts::applySettings).
-		void portSettingsChanged(CommandContext& context, bool audioPorts, bool midiPorts);
+		void portSettingsChanged(CommandContext& context, bool audioPorts, bool midiPorts, bool midiBackends);
 
 		// Any thread but the audio thread, without waiting: the project cursor (Transport::position).
 		time::Samples position() const { return m_transport.position(); }

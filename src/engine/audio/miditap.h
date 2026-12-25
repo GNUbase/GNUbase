@@ -73,11 +73,18 @@ namespace gnubase::engine
 		static void thru(const graph::EventBuffer& input, const PortInputs& ports, const Sequencers& sequencers,
 			const std::vector<uint8_t>& thru) noexcept;
 
-		// A MIDI 1.0 channel message as an event; a note-on of velocity 0 is a note-off of velocity 64.
+		// A MIDI channel message with bytes as an event, a MIDI 2.0 one at its full resolution; a MIDI 1.0 note-on of
+		// velocity 0 is a note-off of velocity 64.
 		static graph::ProcessEvent toEvent(const audio::MidiMessage& message, uint32_t offset) noexcept;
+		// A MIDI 2.0 message without bytes, a per-note controller or pitch bend, as its note's expression
+		// (plugin::perNoteExpression). False for a controller that no note expression has.
+		static bool toExpression(const audio::MidiMessage& message, graph::ProcessEvent& event) noexcept;
 		// An event as MIDI 1.0 messages, how many there are: none for SysEx and parameter changes, three for a
 		// program change with a bank (bank select MSB and LSB, then the program change), one for the others.
 		static size_t toMidi1(const graph::ProcessEvent& event, std::array<audio::MidiMessage, 3>& out) noexcept;
+		// An event that is one MIDI 1.0 message as the MIDI 2.0 packet for MidiMessage::packet, a note's tuning,
+		// pressure and brightness per note instead of for its channel; zeros for a program change.
+		static std::array<uint32_t, 2> toPacket(const graph::ProcessEvent& event) noexcept;
 
 		// Audio thread, after the graph processed the block at position: keeps what each instrument got.
 		void capture(uint64_t position, const Instruments& instruments) noexcept;

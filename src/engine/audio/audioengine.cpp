@@ -5586,11 +5586,13 @@ namespace gnubase::engine
 			});
 	}
 
-	void AudioEngine::portSettingsChanged(CommandContext& context, bool audioPorts, bool midiPorts)
+	void AudioEngine::portSettingsChanged(CommandContext& context, bool audioPorts, bool midiPorts, bool midiBackends)
 	{
 		if (audioPorts)
 			context.emit("audio.portsChanged", ports());
-		if (midiPorts)
+		if (midiBackends)
+			m_midi.backendsChanged(context);
+		else if (midiPorts)
 			m_midi.applySettings(context);
 	}
 

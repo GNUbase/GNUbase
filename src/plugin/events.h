@@ -120,6 +120,50 @@ namespace gnubase::plugin
 		return static_cast<uint16_t>(event.data[0] & 0xFFFFU);
 	}
 
+	// Semitones of MIDI 2.0's per-note pitch bend each way: MPE's default for member channels.
+	inline constexpr uint32_t g_perNoteBendRange = 48;
+
+	// What a MIDI 2.0 channel voice packet (UMP type 4) sets of its note's expression: a per-note pitch bend the
+	// tuning, over g_perNoteBendRange, a registered per-note controller 7, 10, 11, 74 or 77 the common expression of
+	// that MIDI controller. False for every other packet, also poly pressure, which is a message of its own in every
+	// format. Real-time safe.
+	inline bool perNoteExpression(uint32_t word0, uint32_t word1, NoteExpression& kind, double& value) noexcept
+	{
+		if ((word0 >> 28U) != 0x4U)
+			return false;
+		const uint32_t status = (word0 >> 16U) & 0xF0U;
+		value = word1 / 4294967295.0;
+		if (status == 0x60U) // centered at 0x80000000
+		{
+			kind = NoteExpression::Tuning;
+			value = ((word1 / 2147483648.0) - 1.0) * g_perNoteBendRange;
+			return true;
+		}
+		if (status != 0x00U)
+			return false;
+		switch (word0 & 0xFFU)
+		{
+		case 7: // MIDI's volume is the square root of a gain
+			kind = NoteExpression::Volume;
+			value *= value;
+			return true;
+		case 10:
+			kind = NoteExpression::Pan;
+			return true;
+		case 11:
+			kind = NoteExpression::Expression;
+			return true;
+		case 74:
+			kind = NoteExpression::Brightness;
+			return true;
+		case 77:
+			kind = NoteExpression::Vibrato;
+			return true;
+		default:
+			return false;
+		}
+	}
+
 	// Events that end something: a note, or the user's drag of a parameter. Losing one leaves a note hanging or touch
 	// automation recording, so event lists keep room for them.
 	constexpr bool endsSomething(const Event& event)

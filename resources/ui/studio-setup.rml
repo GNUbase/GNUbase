@@ -337,7 +337,22 @@
 				portRows(ports.outputs, false) .. "</tbody></table>"
 		end
 
-		local function midiPage(ports)
+		-- services is midi.ports' windowsMidiServices: off, used or unavailable, or nil on systems without the choice.
+		local function midiPage(ports, services)
+			local choice = ""
+			if services ~= nil then
+				local inUse
+				if services == "used" then
+					inUse = gnubase.ui.translate{id="studioSetup.windowsMidiServicesUsed"}
+				elseif services == "unavailable" then
+					inUse = gnubase.ui.translate{id="studioSetup.windowsMidiServicesUnavailable"}
+				else
+					inUse = gnubase.ui.translate{id="studioSetup.windowsMidiServicesOff"}
+				end
+				choice = field(gnubase.ui.translate{id="studioSetup.windowsMidiServices"},
+					checkbox('id="windows-midi-services"', services ~= "off") ..
+					'<span id="midi-services-status">' .. escape(inUse) .. "</span>")
+			end
 			local rows = {}
 			for index, port in ipairs(ports) do
 				local state
@@ -357,7 +372,7 @@
 					state .. "</td><td>" .. (port.input and checkbox('class="all-inputs"', port.inAllInputs) or "") ..
 					"</td></tr>"
 			end
-			return portsTitle("midi-ports") ..
+			return choice .. portsTitle("midi-ports") ..
 				'<table class="ports"><thead><tr><td>' .. gnubase.ui.translate{id="studioSetup.io"} .. "</td><td>" ..
 				gnubase.ui.translate{id="studioSetup.portSystemName"} .. "</td><td>" ..
 				gnubase.ui.translate{id="studioSetup.showAs"} .. "</td><td>" ..
@@ -666,7 +681,9 @@
 			local devices = gnubase.audio.devices()
 			setup.status = gnubase.audio.get()
 			setup.audioPorts = gnubase.audio.ports()
-			setup.midiPorts = gnubase.midi.ports().ports
+			local midi = gnubase.midi.ports()
+			setup.midiPorts = midi.ports
+			setup.midiServices = midi.windowsMidiServices
 			setup.remote = gnubase.quickControl.remote()
 			setup.globalRemote = gnubase.quickControl.globalRemote()
 			setup.learnOn = setup.remote.learn ~= nil
@@ -682,7 +699,7 @@
 			end
 			document:GetElementById("page-system").inner_rml = audioSystemPage(devices, setup.status)
 			document:GetElementById("page-device").inner_rml = audioDevicePage(setup.status, setup.audioPorts)
-			document:GetElementById("page-midi").inner_rml = midiPage(setup.midiPorts)
+			document:GetElementById("page-midi").inner_rml = midiPage(setup.midiPorts, setup.midiServices)
 			document:GetElementById("page-mpe").inner_rml = mpePage(setup.midiPorts)
 			document:GetElementById("page-remote").inner_rml = remotePage(setup.remote, setup.midiPorts, false)
 			document:GetElementById("page-global-remote").inner_rml =
@@ -1069,6 +1086,11 @@
 				(globalRemoteInput ~= setup.globalRemote.input or globalRemotePickup ~= setup.globalRemote.pickup) then
 				call(errors, gnubase.quickControl.setGlobalRemote,
 					{input = globalRemoteInput, pickup = globalRemotePickup})
+			end
+			-- Last, as it replaces the ports that the pages show.
+			local services = document:GetElementById("windows-midi-services")
+			if services ~= nil and checked(services) ~= (setup.midiServices ~= "off") then
+				call(errors, gnubase.settings.set, {key = "midi.windowsMidiServices", value = checked(services)})
 			end
 			return errors
 		end

@@ -32,6 +32,8 @@ GNUbase is licensed under the GPL-3.0-or-later, so everything that goes into it 
 | [ASIO SDK](https://github.com/GNUbase/asio) 2.3.4 | `ext/asio` (GNUbase mirror, [dependencies.md](dependencies.md)) | the ASIO audio backend | Windows only: its headers | GPL-3.0-only, the open option of its dual license (the other is proprietary) | `ext/asio/LICENSE.txt` |
 | [Catch2](https://github.com/catchorg/Catch2) | `ext/Catch2` | tests | no, only test programs | BSL-1.0 | `ext/Catch2/LICENSE.txt` |
 
+The Windows MIDI Services API is a part of Windows that GNUbase loads at run time where it is there ([features/windows-midi-services.md](features/windows-midi-services.md)); GNUbase ships nothing of it. `src/platform/midi/wmsabi.h` declares the interfaces it calls after the API's definitions in [microsoft/MIDI](https://github.com/microsoft/MIDI) (tag `inbox-preview-15`), which are under the MIT license, copyright (c) Microsoft Corporation.
+
 The ASIO SDK is licensed under the GPL version 3 only, without "or later", so Windows builds of GNUbase, which include it, can be distributed under the GPLv3 only. The rest of GNUbase stays GPL-3.0-or-later.
 
 Some of these bundle code from other projects under its own license:
