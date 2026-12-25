@@ -2063,6 +2063,10 @@
 	{
 		color: #566273;
 	}
+	.insert.not-loaded .insert-name, .instrument-entry.not-loaded .instrument-type
+	{
+		color: #9a6500;
+	}
 	.insert-divider.at .insert-divider-line
 	{
 		background-color: #0969da;

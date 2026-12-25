@@ -820,6 +820,7 @@ namespace gnubase::app
 						  document->Close();
 				  m_projectDialogs.clear();
 				  ++m_resets;
+				  m_pluginsTried = false;
 				  showMissingFiles();
 			  })),
 		  m_pluginFailedEvent(
@@ -830,7 +831,8 @@ namespace gnubase::app
 			  "plugin.reloadFailed", [this](const engine::Event& event) { pluginReloaded(event.data, false); })),
 		  m_audioFallbackEvent(m_binding.on("audio.fallback", [this](const engine::Event& event)
 			  { showAudioFallback(event.data.at("failed"), event.data.at("device")); })),
-		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui")
+		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui"),
+		  m_pluginProblems(m_binding, m_strings, [this] { showPluginProblems(); })
 	{
 		m_strings.setPseudoLocalized(pseudoLocalized);
 		m_files.setProjectSetupOpener([this](ui::Window& window) { openProjectSetup(window); });
@@ -2409,7 +2411,7 @@ namespace gnubase::app
 		// configurations of its menu, in the toolbar's own window's document.
 		if (!floating->quantize)
 			if (Rml::Element* quantize = document->GetElementById("toolbar-quantize"))
-				floating->quantize = std::make_unique<ui::QuantizePanel>(m_binding, *quantize,
+				floating->quantize = std::make_unique<ui::QuantizePanel>(m_binding, m_strings, *quantize,
 					ui::QuantizePanel::Layout::Toolbar, [this](const std::string& command)
 					{ m_keys.run(command, engine::Json::object(), m_main, nullptr); });
 		if (!floating->colorMenu)
@@ -2709,6 +2711,46 @@ namespace gnubase::app
 			else
 				reload->SetAttribute("disabled", "");
 		}
+	}
+
+	void AppUi::showPluginProblems()
+	{
+		if (m_pluginsTried || !m_pluginProblems.settled())
+			return;
+		m_pluginsTried = true;
+		if (m_pluginProblems.plugins().empty())
+			return;
+		// A line for each plugin and reason, with the tracks that use it, each once.
+		struct Line
+		{
+			const engine::Json* problem = nullptr;
+			std::set<uint64_t> tracks;
+			std::string names;
+		};
+		std::vector<Line> lines;
+		for (const engine::Json& problem : m_pluginProblems.plugins())
+		{
+			const auto track = problem.at("track").get<uint64_t>();
+			const auto name = problem.at("trackName").get<std::string>();
+			const auto same = std::find_if(lines.begin(), lines.end(),
+				[&problem](const auto& line)
+				{
+					return line.problem->at("plugin") == problem.at("plugin") &&
+						line.problem->at("reason") == problem.at("reason") &&
+						line.problem->at("error") == problem.at("error");
+				});
+			if (same == lines.end())
+				lines.push_back({&problem, {track}, name});
+			else if (same->tracks.insert(track).second)
+				same->names += ", " + name;
+		}
+		std::string message = m_strings.text("plugin.notLoaded.intro");
+		for (const Line& line : lines)
+			message += "\n" +
+				m_strings.text("plugin.notLoaded.line",
+					{{"name", line.problem->at("name").get<std::string>()}, {"tracks", line.names},
+						{"reason", m_pluginProblems.reason(*line.problem)}});
+		m_files.showNotice(m_main.id(), "notices.pluginsNotLoaded", message);
 	}
 
 	void AppUi::reloadFailedPlugins()
@@ -3159,7 +3201,7 @@ namespace gnubase::app
 					floating->quantize->showHitpointTracks(hitpointTracks());
 			});
 		if (Rml::Element* quantize = document.GetElementById("toolbar-quantize"))
-			m_toolbarQuantize = std::make_unique<ui::QuantizePanel>(m_binding, *quantize,
+			m_toolbarQuantize = std::make_unique<ui::QuantizePanel>(m_binding, m_strings, *quantize,
 				ui::QuantizePanel::Layout::Toolbar,
 				[this](const std::string& command) { m_keys.run(command, engine::Json::object(), m_main, nullptr); });
 		m_statusLine = std::make_unique<ui::StatusLine>(m_binding, m_strings, document);
@@ -4157,7 +4199,7 @@ namespace gnubase::app
 		// The quantize functions of the sample editor's toolbar (p. 367), on the event it edits (quantizeTarget).
 		if (Rml::Element* quantize = document->GetElementById("toolbar-quantize"))
 			m_sampleEditor.quantize =
-				std::make_unique<ui::QuantizePanel>(m_binding, *quantize, ui::QuantizePanel::Layout::Toolbar,
+				std::make_unique<ui::QuantizePanel>(m_binding, m_strings, *quantize, ui::QuantizePanel::Layout::Toolbar,
 					[this](const std::string& command)
 					{
 						if (ui::Window* window = m_shell.find(m_sampleEditor.window))
@@ -4669,7 +4711,7 @@ namespace gnubase::app
 
 	std::shared_ptr<void> AppUi::createAutomationPanel(Rml::Element& element)
 	{
-		return std::make_shared<ui::AutomationPanel>(m_binding, m_projectReads, element,
+		return std::make_shared<ui::AutomationPanel>(m_binding, m_projectReads, m_strings, element,
 			[this](const std::string& command) { m_keys.run(command, engine::Json::object(), m_main, nullptr); });
 	}
 
