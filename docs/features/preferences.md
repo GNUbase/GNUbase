@@ -23,9 +23,11 @@ presets to preferences and clients can tell them from the settings that have a p
 
 ## The dialog
 
-- **Opening it.** The UI command `window.preferences` opens `resources/ui/preferences.rml`, modal, in the window it
-  runs in (`app::AppUi::openPreferences`): Edit > Preferences... runs it. The manual names no key for it, so it has
-  none. Running it while the dialog is open brings it and the window it is in to the front (`AppUi::openOnce`, #2962).
+- **Opening it.** Edit > Preferences... (`window.preferences`) shows `resources/ui/preferences.rml` in the settings
+  window ([settings-window.md](settings-window.md)), where changes apply at once; the UI command `dialog.preferences`
+  opens it as the reference's dialog, modal, in the window it runs in. The manual names no key for it, so neither has
+  one. Running the command while the dialog is open brings it and the window it is in to the front (`AppUi::openOnce`,
+  #2962).
 - **Pages.** A tree on the left, in the reference's order, with the pages that have preferences in GNUbase; a page whose
   own preferences GNUbase doesn't have yet would only hold the pages under it. Each preference is a check box, a
   drop-down list or a number field, from its setting's schema, labelled as in the manual:
@@ -65,7 +67,9 @@ presets to preferences and clients can tell them from the settings that have a p
     Steps (`editing.maxUndoSteps`, [edit-history.md](edit-history.md), p. 112), Copy Audio into Project Files
     (`project.embedMedia`, [project-files.md](project-files.md)), Run Setup on Create New Project
     (`project.runSetupOnCreateNewProject`, [project-setup.md](project-setup.md), p. 128), Open Last Project on Startup
-    (`project.openLastProjectOnStartup`, [project-files.md](project-files.md), p. 1609).
+    (`project.openLastProjectOnStartup`, [project-files.md](project-files.md), p. 1609), Language (`ui.language`,
+    [localization.md](localization.md), p. 1608), which lists the translations there are and takes effect after a
+    restart.
   - MIDI: Chase Events for notes, controllers, program changes and pitch bend, and Chase not limited to Part Boundaries
     (`midi.chase*`); Reset on Stop (`midi.resetOnStop`, [midi-output.md](midi-output.md), p. 1610), which resets
     instruments and open MIDI ports when playback stops; Never Reset Chased Controllers
