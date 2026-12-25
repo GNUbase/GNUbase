@@ -179,9 +179,9 @@ migrated. The rest of the UI follows in later slices of #52.
   keeping workspace names as user data in a span of their own. The Audio Device Lost and Audio Device Silent messages
   come from the table with the device name as a `data-i18n-user` argument (`ui::localizedRml`). The zoom presets, ruler
   format and nudge settings menus take their fixed items from it too (`zoomPresets.*`, `timeFormat.*` and `nudge.*`);
-  the project window's document title is `project.window`. The quantize section's C++ text, the automation panel's own
-  tabs and Settings page, the Track Versions pop-up menu at a track's name and most panel and strip titles (their tabs,
-  their items in the zones' tab menus and their windows) still use English and migrate in later slices.
+  the project window's document title is `project.window`. The Track Versions pop-up menu at a track's name and most
+  panel and strip titles (their tabs, their items in the zones' tab menus and their windows) still use English and
+  migrate in later slices.
 - **Preferences, key commands and channel settings.** The preferences dialog takes its title, page names, labels,
 choices, units, tool modifiers and their question, MIDI filter, meter appearance labels, preset controls, messages and
 preset list from the table (`preferences.*`, `common.*`); theme and preset names and meter scale names are user data,
@@ -218,6 +218,9 @@ mode, and checks the channel settings window's title.
 - **Resolve Missing Files.** The dialog takes its title, buttons, messages and the titles of the OS's file and folder
   dialogs from the table (`missingFiles.*`, `common.stop` and `common.close`); file names and paths are user data marked
   `data-i18n-user`. `tests/missingfiles_ui_tests.cpp` audits the dialog in pseudo mode with a missing file.
+- **Plugins that weren't loaded.** The notice after a project opened and the tooltips of the slots and instruments it is
+  about ([plugin-slots.md](plugin-slots.md)) come from `plugin.notLoaded.*` and `notices.pluginsNotLoaded`; the plugins'
+  and tracks' names and an engine error are arguments. `tests/pluginproblems_ui_tests.cpp` checks them in pseudo mode.
 - **Windows dialog.** Window > Windows takes its title, buttons and drop-down options from the table
   (`windowsDialog.*`); the windows' names come from their documents' titles and are listed as user data. The project
   window, the transport panel and the time display give their documents a translated title
@@ -331,6 +334,20 @@ mode, and checks the channel settings window's title.
   dialogs take their titles from it too. User location paths in the list stay user data, marked `data-i18n-user` on
   their rows, so the fixed Recent Projects and Project Templates rows remain audited. `tests/projectfiles_tests.cpp`
   audits the dialog in pseudo mode with a recent project, a template and a user location, and opens both folder dialogs.
+- **Quantize panel.** `ui::QuantizePanel` takes the text of the toolbar's Quantize section and of the quantize panel
+  from the table (`quantize.*`): labels, tooltips, buttons, units, and the grid type, tuplet, Pre-Q and Max. Move menus.
+  Its markup has the ids in `data-i18n` attributes, which `ui::localize` reads. The presets' names, the engine's own
+  included, and the hitpoint tracks' names are marked `data-i18n-user`. `tests/quantize_ui_tests.cpp` audits the panel
+  and its menus, and `tests/localizeddialogs_ui_tests.cpp` the toolbar's section, in pseudo mode.
+- **Instrument rack.** `ui::InstrumentRack` takes its toolbar, sections, buttons, tooltips, lists and menus from the
+  table (`instrumentRack.*`, with the entries it shares with the instrument panel in `instrumentPanel.*`). The names of
+  tracks, instruments, factory programs, plugin categories and collections are user data: `widgets::markUserOptions`
+  marks a drop-down list's options that have a value, so that its fixed first entry, such as No Program, stays audited.
+  `tests/instrumentrack_ui_tests.cpp` audits the empty rack, one with a loaded and an empty entry, and its menus in
+  pseudo mode.
+- **Automation panel.** `ui::AutomationPanel` takes both of its pages from the table (`automationPanel.*` and
+  `automationMode.*`); the tooltips of the Fill and Suspend buttons name their option or parameter group as an argument.
+  `tests/automationpanel_ui_tests.cpp` audits the pages in pseudo mode.
 - **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments,
   Unicode and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count,
   pseudo-localized plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and
@@ -365,20 +382,20 @@ mode, and checks the channel settings window's title.
   reference difference. The start screen test opens it with a template, a recent project, a user location and the
   Project Location fields, and opens each list's context menu; the transport test opens the panel, the time format and
   Tap Tempo menus, the setup pane and the time display window; the project window test audits the menu bar, the migrated
-  toolbar sections (all but Quantize), the status line, the transport bar and the Workspaces, Window, window layout and
-  toolbar setup menus, and the File, Edit, Media, Project, Audio and MIDI menu tests open each menu and all 24 of its
-  submenus in turn through the id of the item that holds each submenu, checking the count, with a user macro, the
-  example scripts and two track versions so that user data sits beside fixed items, skipping `.menu-keys` spans because
-  they show key bindings; the Transport and Studio menu tests open all 9 of their submenus, and the remaining menus test
-  opens the track list and event display context menus, the toolbar's pop-up menus and the Automation Functions menu,
-  and opens the Add and Rename Configuration dialogs with a configuration name and a name-taken message in pseudo mode;
-  the Windows dialog is audited with the script console open. `tests/instrumentrack_ui_tests.cpp` audits the instrument
-  panel, its Functions menu and the sound preset browser in pseudo mode, including the empty library, saving, the
-  default preset messages, renaming, a refused name and removing. `tests/color_tests.cpp` opens the project colors setup
-  dialog at 1024 by 640, audits its three tabs with an inserted color, and opens the event colors setup dialog for all
-  six schemes at 1024 by 640 and a dp ratio of 0.7, checking the document titles, rows, headings and color picker
-  labels. Existing font tests remain in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp`
-  and `tests/lua/ui/scripts.lua`. `tests/controllernames_ui_tests.cpp` audits the MIDI Controller Setup dialog in pseudo
+  toolbar sections, the status line, the transport bar and the Workspaces, Window, window layout and toolbar setup
+  menus, and the File, Edit, Media, Project, Audio and MIDI menu tests open each menu and all 24 of its submenus in turn
+  through the id of the item that holds each submenu, checking the count, with a user macro, the example scripts and two
+  track versions so that user data sits beside fixed items, skipping `.menu-keys` spans because they show key bindings;
+  the Transport and Studio menu tests open all 9 of their submenus, and the remaining menus test opens the track list
+  and event display context menus, the toolbar's pop-up menus and the Automation Functions menu, and opens the Add and
+  Rename Configuration dialogs with a configuration name and a name-taken message in pseudo mode; the Windows dialog is
+  audited with the script console open. `tests/instrumentrack_ui_tests.cpp` audits the instrument panel, its Functions
+  menu and the sound preset browser in pseudo mode, including the empty library, saving, the default preset messages,
+  renaming, a refused name and removing. `tests/color_tests.cpp` opens the project colors setup dialog at 1024 by 640,
+  audits its three tabs with an inserted color, and opens the event colors setup dialog for all six schemes at 1024 by
+  640 and a dp ratio of 0.7, checking the document titles, rows, headings and color picker labels. Existing font tests
+  remain in `tests/fonts_tests.cpp`, and console behavior in `tests/scripts_ui_tests.cpp` and
+  `tests/lua/ui/scripts.lua`. `tests/controllernames_ui_tests.cpp` audits the MIDI Controller Setup dialog in pseudo
   mode with hidden and visible controllers, a named controller and an opened bank. `tests/profiles_ui_tests.cpp` audits
   the Profile Manager in pseudo mode with an added profile, a taken name's error, the Activate Profile message, the
   unfinished-switch message and both file dialogs. The MIDI function pseudo audit is in
