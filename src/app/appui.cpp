@@ -2169,6 +2169,43 @@ namespace gnubase::app
 					m_transport.is_object() && m_transport.value(setting, false);
 			});
 
+		// The project synchronization setup (#197, reference manual pp. 1507-1513).
+		m_syncChanged.emplace(m_binding.on("sync.changed", [this](const engine::Event& event)
+			{ m_externalSync = event.data.at("sources").at("externalSync").get<bool>(); }));
+		m_binding.send("sync.get", engine::Json::object(),
+			[this](const engine::Result& result)
+			{
+				if (result.ok())
+					m_externalSync = result.value.at("sources").at("externalSync").get<bool>();
+			});
+		m_keys.add({"sync.toggleExternal", "Switches external synchronization on or off (Activate External Sync).",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{ m_binding.send("sync.set", {{"sources", {{"externalSync", !m_externalSync}}}}); }});
+		m_keys.checkWhen("sync.toggleExternal", [this](const engine::Json&) { return m_externalSync; });
+		m_keys.add({"window.syncSetup", "Opens the project synchronization setup: what the project follows and sends.",
+			[this](ui::Window& window, Rml::Element* /*zone*/) { openOnce(window, "sync-setup.rml", m_syncSetup); }});
+
+		// Ableton Link (#1853): the Transport menu's switches show what is on.
+		m_linkChanged.emplace(
+			m_binding.on("link.changed", [this](const engine::Event& event) { m_link = event.data; }));
+		m_binding.send("link.get", engine::Json::object(),
+			[this](const engine::Result& result)
+			{
+				if (result.ok())
+					m_link = result.value;
+			});
+		for (const auto& [command, description, setting] :
+			{std::tuple{"link.toggle", "Switches Ableton Link on or off.", "enabled"},
+				std::tuple{
+					"link.toggleStartStopSync", "Switches Ableton Link's start/stop sync on or off.", "startStopSync"}})
+		{
+			m_keys.add({command, description,
+				[this, key = std::string(setting)](ui::Window& /*window*/, Rml::Element* /*zone*/)
+				{ m_binding.send("link.set", {{key, !m_link.value(key, false)}}); }});
+			m_keys.checkWhen(
+				command, [this, key = std::string(setting)](const engine::Json&) { return m_link.value(key, false); });
+		}
+
 		// Undo and Redo in the menus while the history has a step to undo or redo.
 		m_keys.enableWhen("history.undo", [this](ui::Window&, Rml::Element*) { return m_canUndo; });
 		m_keys.enableWhen("history.redo", [this](ui::Window&, Rml::Element*) { return m_canRedo; });
