@@ -732,13 +732,9 @@ namespace gnubase::engine
 			const std::string& projectFile, const fs::path& settingsDirectory)
 		{
 			std::set<files::FileIdentity> used;
-			// The project's paths may be relative to the working folder, as media.add and loads take them; a project
-			// file read without extracting keeps its entries' names inside it as relative paths, which aren't files.
-			bool fromFile = false;
-			const auto use = [&used, &fromFile](const std::string& path)
+			// The project's paths may be relative to the working folder, as media.add and loads take them.
+			const auto use = [&used](const std::string& path)
 			{
-				if (fromFile && fs::u8path(path).is_relative())
-					return;
 				if (const auto identity = files::fileIdentity(fs::u8path(path)))
 					used.insert(*identity);
 			};
@@ -749,14 +745,10 @@ namespace gnubase::engine
 				if (!track.picture.empty())
 					use(track.picture);
 			};
-			const auto useProject = [&](const Project& uses)
-			{
-				for (const auto& [id, media] : uses.media)
-					use(media.path);
-				for (const auto& [id, track] : uses.trackById)
-					useTrack(track);
-			};
-			useProject(project);
+			for (const auto& [id, media] : project.media)
+				use(media.path);
+			for (const auto& [id, track] : project.trackById)
+				useTrack(track);
 			for (const HistoryStep& step : history.steps())
 			{
 				for (const ObjectChange<MediaFile>& change : step.change.media)
@@ -768,20 +760,9 @@ namespace gnubase::engine
 						if (track->has_value())
 							useTrack(**track);
 			}
-			// The project file and the templates may refer to files they don't embed (project.saveTemplate never
-			// embeds). One that can't be read keeps every file.
-			fromFile = true;
-			const auto useFile = [&useProject](const fs::path& file)
-			{
-				try
-				{
-					useProject(loadDawProject(file.u8string(), {}, false));
-				}
-				catch (const std::exception& failure)
-				{
-					throw CommandError("can't tell which files " + file.u8string() + " uses: " + failure.what());
-				}
-			};
+			// The project file, its other versions and the templates may refer to files they don't embed
+			// (project.saveTemplate never embeds). One that can't be read keeps every file.
+			std::vector<fs::path> projectFiles;
 			const auto endsWith = [](const std::string& name, const std::string& end)
 			{ return name.size() > end.size() && name.compare(name.size() - end.size(), end.size(), end) == 0; };
 			std::vector<fs::path> folders;
@@ -790,8 +771,9 @@ namespace gnubase::engine
 			{
 				const fs::path file = fs::u8path(projectFile);
 				folders.push_back(extractedMediaFolderFor(file));
+				projectFiles = projectFilesIn(file.parent_path());
 				if (fs::exists(file, error) || error)
-					useFile(file);
+					projectFiles.push_back(file); // whatever its extension is
 			}
 			if (!settingsDirectory.empty())
 			{
@@ -799,7 +781,7 @@ namespace gnubase::engine
 					fs::directory_iterator(settingsDirectory / "Project Templates", error))
 				{
 					if (entry.path().extension() == ".dawproject" && entry.is_regular_file(error))
-						useFile(entry.path());
+						projectFiles.push_back(entry.path());
 				}
 				for (const fs::directory_entry& entry :
 					fs::directory_iterator(settingsDirectory / "Track Presets", error))
@@ -808,6 +790,8 @@ namespace gnubase::engine
 						folders.push_back(entry.path());
 				}
 			}
+			for (const files::FileIdentity& file : filesReferredBy(projectFiles))
+				used.insert(file);
 			std::vector<std::pair<fs::path, fs::path>> unused;
 			for (const fs::path& folder : folders)
 				for (const fs::directory_entry& entry : fs::recursive_directory_iterator(folder, error))
@@ -827,6 +811,51 @@ namespace gnubase::engine
 			std::sort(unused.begin(), unused.end());
 			return unused;
 		}
+	}
+
+	std::set<files::FileIdentity> filesReferredBy(const std::vector<fs::path>& projectFiles)
+	{
+		std::set<files::FileIdentity> referred;
+		const auto use = [&referred](const std::string& path)
+		{
+			// Read without extracting, an embedded file is its entry's name inside the project file, a relative path.
+			const fs::path file = fs::u8path(path);
+			if (file.empty() || file.is_relative())
+				return;
+			if (const auto identity = files::fileIdentity(file))
+				referred.insert(*identity);
+		};
+		for (const fs::path& file : projectFiles)
+		{
+			try
+			{
+				const Project project = loadDawProject(file.u8string(), {}, false);
+				for (const auto& [id, media] : project.media)
+					use(media.path);
+				for (const auto& [id, track] : project.trackById)
+				{
+					if (track.frozen)
+						use(track.frozen->path);
+					use(track.picture);
+				}
+			}
+			catch (const std::exception& failure)
+			{
+				throw CommandError("can't tell which files " + file.u8string() + " uses: " + failure.what());
+			}
+		}
+		return referred;
+	}
+
+	std::vector<fs::path> projectFilesIn(const fs::path& folder)
+	{
+		std::vector<fs::path> projectFiles;
+		std::error_code error;
+		for (const auto& [in, extension] : {std::pair{folder, ".dawproject"}, std::pair{folder / "Auto Saves", ".bak"}})
+			for (const fs::directory_entry& entry : fs::directory_iterator(in, error))
+				if (foldedName(entry.path().extension()) == extension && entry.is_regular_file(error))
+					projectFiles.push_back(entry.path());
+		return projectFiles;
 	}
 
 	void trimUsesToMedia(Project& project, CommandContext& context, const std::set<ObjectId>& media)
@@ -1008,7 +1037,7 @@ namespace gnubase::engine
 				"The pool (reference manual pp. 739-744): its folders, and every clip with the folder it is in, the "
 				"number of audio events and sampler tracks that use it (used), its media file's path, sample rate, "
 				"channel count and length in sample frames, whether the file is missing and whether it is external, "
-				"outside the project folder (every file of a project that has no file yet), and whether it is in the "
+				"outside the project folder (every file of a project that has none yet), and whether it is in the "
 				"pool's Trash folder (trash, see pool.trash). The totals of the info "
 				"line: audioFiles, usedFiles (media files that an event plays), missingFiles, externalFiles and "
 				"totalSize, the bytes of the files on disk; and missingExternalFiles, how many of the external files "
@@ -1028,7 +1057,7 @@ namespace gnubase::engine
 				true},
 			[this](Project& project, CommandContext&)
 			{
-				const fs::path projectFolder = m_file.empty() ? fs::path() : fs::u8path(m_file).parent_path();
+				const fs::path projectFolder = this->projectFolder();
 				const auto external = [&projectFolder](const MediaFile& media)
 				{ return projectFolder.empty() || !isInside(media.path, projectFolder); };
 				// Each media file is looked at on disk once, for whether it is there and its size, not once per clip
@@ -1315,13 +1344,15 @@ namespace gnubase::engine
 				"Lists the files that loads extracted and nothing uses: the files in the project's media folder "
 				"(<name> media next to its project file) and in the track presets' (Track Presets/<name> media in the "
 				"settings folder) that neither the project, nor a step of its undo history, nor its project file, nor "
+				"another project file or an auto save in its folder, nor "
 				"a project template has as a media or freeze file or a track picture, such as the numbered ones "
 				"(2-kick.wav) that a load "
 				"puts beside a file with other content. A peak file goes with its audio file. With files, removes "
 				"those of them that are among these from the disk, which undo can't bring back. A project or track "
-				"preset that loads again extracts what it needs. A file that another project refers to without "
-				"embedding it, which project.save with embedMedia false, auto saves and track.export with copyMedia "
-				"false write, counts as unused. Returns files, the files unused or, with files, removed; sizes, the "
+				"preset that loads again extracts what it needs. A file that a project elsewhere, or an auto save "
+				"of one, refers to without embedding it, which project.save with embedMedia false and track.export "
+				"with copyMedia false write, counts as unused. Returns files, the files unused or, with files, "
+				"removed; sizes, the "
 				"bytes of each of them; size, their sum; and failed, the files that couldn't be removed.",
 				objectSchema({{"files", strings}}),
 				objectSchema({{"files", strings}, {"sizes", {{"type", "array"}, {"items", integer}}}, {"size", integer},
@@ -1592,9 +1623,9 @@ namespace gnubase::engine
 				ConformTarget target;
 				if (!files.empty())
 				{
-					require(!m_file.empty(),
-						"save the project first: files are conformed into the folder of its project file");
-					target.folder = mediaFolderFor(fs::u8path(m_file));
+					target.folder = mediaFolder();
+					require(
+						!target.folder.empty(), "save the project first: files are conformed into its project folder");
 				}
 				target.sampleRate = m_project.sampleRate;
 				target.project = m_openedRevision;

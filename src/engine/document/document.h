@@ -2450,6 +2450,25 @@ namespace gnubase::engine
 		}
 	};
 
+	// What a project file keeps of the transport (#2881, reference manual pp. 313-319): the project cursor, the
+	// locators and the punch points as musical positions, which a tempo change doesn't move.
+	struct TransportState
+	{
+		time::Ticks cursor = 0;
+		time::Ticks left = 0;
+		time::Ticks right = 0;
+		bool cycle = false;
+		bool lockPunchToLocators = true;
+		time::Ticks punchInPosition = 0;
+		time::Ticks punchOutPosition = 0;
+		bool punchIn = false;
+		bool punchOut = false;
+		bool preRoll = false;
+		double preRollSeconds = 0.0;
+		bool postRoll = false;
+		double postRollSeconds = 0.0;
+	};
+
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
 	struct Project
 	{
@@ -2569,6 +2588,10 @@ namespace gnubase::engine
 
 		// The metronome and count-in (#101). Settings, not part of undo.
 		metronome::MetronomeSettings metronome;
+
+		// The transport's state (#2881), only while the project is written to a file or was just read from one: the
+		// audio engine's transport has it otherwise. None in a file without it.
+		std::optional<TransportState> transport;
 
 		// Where the project's preview starts (reference manual p. 132), in samples; none to start from a middle section
 		// of the project. A setting saved with the project, not part of undo.
