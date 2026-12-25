@@ -3379,6 +3379,12 @@ menuitem svg.effect-favorite
 	margin-left: 6dp;
 }
 
+/* The Layered Instrument section (docs/features/layered-instruments.md): a block of rows per layer. */
+.inspector-layer
+{
+	margin-bottom: 6dp;
+}
+
 /* The Arranger Track section (docs/features/arranger.md): Open Arranger Editor beside its header, and its lists' rows,
    a step's arrow, name and repeats, an event's arrow and name. The row playing (.arranger-row.current) is the theme's. */
 .inspector-section-title

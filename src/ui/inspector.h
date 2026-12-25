@@ -189,6 +189,12 @@ namespace gnubase::ui
 		// The selected tracks that have versions: a version command lists only those, since the engine refuses one
 		// that names a track without any.
 		std::vector<uint64_t> versioned() const;
+		// The Layered Instrument section (#1854, docs/features/layered-instruments.md) of a layered instrument's
+		// folder, source and layers: a block per layer with its key and velocity range and its transposition; and for
+		// instrument tracks the button that makes one of the selected tracks.
+		void showLayers();
+		void createLayered();
+		void changeLayer(const std::string& control, const Rml::Event& event);
 		// A version command on every selected track that has versions, one undo step.
 		void versionCommand(const char* command);
 		// Shows the MIDI inserts' divider at a place, 0 above the first slot to 4 below the last.

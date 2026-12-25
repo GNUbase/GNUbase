@@ -203,6 +203,13 @@ namespace gnubase::ui
 			R"(<button class="inspector-version-remove" title="Delete active Track Version">Delete</button>)"
 			R"(</div>)"
 			R"(</div></div>)"
+			R"(<div class="inspector-section" section="layers" label="Layered Instrument">)"
+			R"(<button class="section-header">Layered Instrument</button><div class="section-body">)"
+			R"(<div class="inspector-layers"/><div class="inspector-buttons">)"
+			R"(<button class="inspector-layer-add" title="Add a Layer without an Instrument">Add Layer</button>)"
+			R"(<button class="inspector-layers-create")"
+			R"( title="Play the Selected Instrument Tracks from one MIDI Track">Create</button>)"
+			R"(</div></div></div>)"
 			// The signature track's (reference manual pp. 183, 321, docs/features/signature-track.md): a row per time
 			// signature event with its click pattern, which a double click opens the Click Pattern Editor on.
 			R"(<div class="inspector-section" section="signature" label="Signature Track">)"
@@ -564,6 +571,35 @@ namespace gnubase::ui
 					return &object;
 			return nullptr;
 		}
+
+		// The project's layered instrument that a track is the folder, the source or a layer of, or null.
+		const Json* layeredOf(const Json* project, uint64_t track)
+		{
+			if (project == nullptr || !project->is_object() || !project->contains("layered"))
+				return nullptr;
+			for (const Json& layered : project->at("layered"))
+			{
+				const Json& layers = layered.at("layers");
+				if (layered.at("folder") == track || layered.at("source") == track ||
+					std::any_of(layers.begin(), layers.end(),
+						[track](const Json& layer) { return layer.at("track") == track; }))
+					return &layered;
+			}
+			return nullptr;
+		}
+
+		// The filter's fields of a layer in the Layered Instrument section, by layered.setLayer's parameters.
+		struct LayerField
+		{
+			const char* key;
+			const char* title;
+			int minimum;
+			int maximum;
+			int standard;
+		};
+		constexpr std::array<LayerField, 5> g_layerFields = {{{"keyLow", "Lowest Key", 0, 127, 0},
+			{"keyHigh", "Highest Key", 0, 127, 127}, {"velocityLow", "Lowest Velocity", 1, 127, 1},
+			{"velocityHigh", "Highest Velocity", 1, 127, 127}, {"transpose", "Transpose", -127, 127, 0}}};
 
 		// Whether tracks of a type have versions (docs/features/track-versions.md).
 		bool hasVersions(const std::string& type)
@@ -1921,6 +1957,7 @@ namespace gnubase::ui
 		available("[section=trackVersions]", versioned);
 		if (versioned)
 			showVersions(*track);
+		showLayers();
 		if (channel != nullptr)
 		{
 			for (const auto& [control, key] : {std::pair{"record", "recordEnable"}, std::pair{"monitor", "monitor"},
@@ -2107,6 +2144,124 @@ namespace gnubase::ui
 		// Delete needs a version to delete.
 		if (Rml::Element* button = element(".inspector-version-remove"))
 			setClass(*button, "unavailable", versions.size() < 2);
+	}
+
+	void Inspector::showLayers()
+	{
+		const auto element = [this](const std::string& selector) { return m_root->QuerySelector(selector); };
+		const Json* layered = layeredOf(m_project, m_track);
+		const bool instruments = std::any_of(m_selected.begin(), m_selected.end(),
+			[this](uint64_t id)
+			{
+				const Json* track = findIn(m_project, "tracks", id);
+				return track != nullptr && track->at("type") == "instrument";
+			});
+		if (Rml::Element* section = element("[section=layers]"))
+			setClass(*section, "unavailable", layered == nullptr && !instruments);
+		if (Rml::Element* button = element(".inspector-layers-create"))
+			setClass(*button, "unavailable", layered != nullptr);
+		if (Rml::Element* button = element(".inspector-layer-add"))
+			setClass(*button, "unavailable", layered == nullptr);
+		Rml::Element* list = element(".inspector-layers");
+		if (list == nullptr)
+			return;
+		std::string rml;
+		const Json layers = layered != nullptr ? layered->at("layers") : Json::array();
+		for (const Json& layer : layers)
+		{
+			const std::string id = layer.at("track").dump();
+			const auto field = [&id](const LayerField& each)
+			{
+				std::string field = R"(<valuefield control="layer-)";
+				field.append(id).append("-").append(each.key).append(R"(" title=")").append(each.title);
+				field.append(R"(" min=")").append(std::to_string(each.minimum));
+				field.append(R"(" max=")").append(std::to_string(each.maximum));
+				field.append(R"(" default=")").append(std::to_string(each.standard));
+				return field.append(R"(" step="1" decimals="0"/>)");
+			};
+			const auto row = [&rml](const std::string& label, const std::string& content)
+			{
+				rml.append(R"(<div class="inspector-row"><span class="inspector-label">)").append(label);
+				rml.append("</span>").append(content).append("</div>");
+			};
+			const Json* track = findIn(m_project, "tracks", layer.at("track"));
+			rml.append(R"(<div class="inspector-layer" layer=")").append(id).append(R"(">)");
+			row(Rml::StringUtilities::EncodeRml(track != nullptr ? track->at("name").get<std::string>() : ""),
+				R"(<button class="inspector-layer-remove" title="Remove the Layer and its Track">Delete</button>)");
+			row("Keys", field(g_layerFields[0]) + field(g_layerFields[1]));
+			row("Velocity", field(g_layerFields[2]) + field(g_layerFields[3]));
+			row("Transpose", field(g_layerFields[4]));
+			rml += "</div>";
+		}
+		// The fields stay while only their values change, so that a gesture on one goes on.
+		if (list->GetAttribute<Rml::String>("layers", "") != rml)
+		{
+			list->SetInnerRML(rml);
+			list->SetAttribute("layers", rml);
+		}
+		for (const Json& layer : layers)
+			for (const LayerField& each : g_layerFields)
+			{
+				const std::string control = "layer-" + layer.at("track").dump() + "-" + each.key;
+				if (Rml::Element* field = element("valuefield[control=" + control + "]"))
+					field->SetAttribute(
+						"value", fieldValue(m_stepOwner + control, widgets::format(layer.at(each.key).get<float>())));
+			}
+	}
+
+	void Inspector::createLayered()
+	{
+		Json layers = Json::array();
+		Json parameters = Json::object();
+		for (const uint64_t id : m_selected)
+		{
+			const Json* track = findIn(m_project, "tracks", id);
+			if (track == nullptr || layeredOf(m_project, id) != nullptr)
+				continue;
+			if (track->at("type") == "instrument")
+				layers.push_back(id);
+			else if (track->at("type") == "midi" && !parameters.contains("source"))
+				parameters["source"] = id;
+		}
+		if (layers.empty())
+			return;
+		parameters["layers"] = std::move(layers);
+		m_binding.send("layered.create", std::move(parameters), whenRefused());
+	}
+
+	void Inspector::changeLayer(const std::string& control, const Rml::Event& event)
+	{
+		const Json* layered = layeredOf(m_project, m_track);
+		const size_t dash = control.rfind('-');
+		if (layered == nullptr || dash == std::string::npos)
+			return;
+		const std::string key = control.substr(dash + 1);
+		const Json& layers = layered->at("layers");
+		const auto layer = std::find_if(layers.begin(), layers.end(), [&control, dash](const Json& each)
+			{ return "layer-" + each.at("track").dump() == control.substr(0, dash); });
+		if (layer == layers.end())
+			return;
+		const auto value = std::llround(event.GetParameter<float>("value", 0.0F));
+		const int gesture = event.GetParameter<int>("gesture", 0);
+		if (gesture == 0 && layer->at(key) == value)
+			return;
+		Json parameters = {{"folder", layered->at("folder")}, {"track", layer->at("track")}, {key, value}};
+		// A range's end that passes the other one takes it along: the one its field shows, as the project shown may not
+		// have the last change yet.
+		for (const auto& [low, high] : {std::pair{"keyLow", "keyHigh"}, std::pair{"velocityLow", "velocityHigh"}})
+		{
+			if (key != low && key != high)
+				continue;
+			const std::string other = key == low ? high : low;
+			const Rml::Element* field =
+				m_root->QuerySelector("valuefield[control=" + control.substr(0, dash + 1) + other + "]");
+			const std::optional<float> shown =
+				field != nullptr ? widgets::parse(field->GetAttribute<Rml::String>("value", "")) : std::nullopt;
+			if (shown && (key == low ? value > std::llround(*shown) : value < std::llround(*shown)))
+				parameters[other] = value;
+		}
+		sendFieldStep(gesture, m_stepOwner + control, static_cast<float>(value), "Change Layer Filter",
+			Json::array({{{"command", "layered.setLayer"}, {"parameters", std::move(parameters)}}}));
 	}
 
 	std::vector<uint64_t> Inspector::versioned() const
@@ -3255,6 +3410,20 @@ namespace gnubase::ui
 							{{"tracks", tracks}, {"version", up->GetAttribute<int>("version", 1)}}, whenRefused());
 					break;
 				}
+			if (target->IsClassSet("inspector-layers-create"))
+				createLayered();
+			if (const Json* layered = layeredOf(m_project, m_track))
+			{
+				if (target->IsClassSet("inspector-layer-add"))
+					m_binding.send(
+						"layered.addLayer", {{"folder", layered->at("folder")}, {"instrument", ""}}, whenRefused());
+				const Rml::Element* block =
+					target->IsClassSet("inspector-layer-remove") ? target->Closest(".inspector-layer") : nullptr;
+				if (block != nullptr)
+					m_binding.send("layered.removeLayer",
+						{{"folder", layered->at("folder")}, {"track", block->GetAttribute<uint64_t>("layer", 0)}},
+						whenRefused());
+			}
 			// Show Additional Functions (p. 1302, #2120) opens its pop-up menu: Show only used Expressions shows only
 			// the rows of the expressions the track's notes have points of, the others set the visibility.
 			if (target->IsClassSet("inspector-expression-functions") && m_expressionMenu)
@@ -3523,6 +3692,11 @@ namespace gnubase::ui
 		if (name == "name")
 		{
 			m_binding.send("track.set", {{"track", m_track}, {"name", event.GetParameter<Rml::String>("value", "")}});
+			return;
+		}
+		if (name.rfind("layer-", 0) == 0)
+		{
+			changeLayer(name, event);
 			return;
 		}
 		if (name == "versionName")

@@ -137,6 +137,7 @@ add_executable(gnubase-tests
 	keyeditormarkers_ui_tests.cpp
 	latency_tests.cpp
 	layered_tests.cpp
+	layered_ui_tests.cpp
 	linkgroups_tests.cpp
 	listeditor_tests.cpp
 	listeditor_ui_tests.cpp

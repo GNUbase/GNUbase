@@ -1720,9 +1720,26 @@ TEST_CASE(
 	run("transport.set", {{"left", 1000}, {"right", 9000}, {"cycle", true}});
 	run("transport.play", Json::object());
 
+	Json sourceChannel;
+	const Json tracks = run("project.get", Json::object()).at("tracks");
+	for (const Json& track : tracks)
+		if (track.at("id") == source)
+			sourceChannel = track.at("channel");
+	const auto inject = [&](int key, int velocity)
+	{
+		run("midi.inject",
+			{{"channel", sourceChannel},
+				{"messages",
+					{{{"position", 0}, {"bytes", {0x90, key, velocity}}},
+						{{"position", 0}, {"bytes", {0xB0, 64, velocity}}}}}});
+	};
+
 	const RecordViolations record;
+	inject(50, 100);
+	inject(60, 100);
 	run("audio.render", {{"frames", 4800}});
 	run("layered.setLayer", {{"folder", folder}, {"track", layers[0]}, {"keyHigh", 52}, {"transpose", 7}});
+	inject(50, 0);
 	run("audio.render", {{"frames", 4800}});
 	const auto added = run("layered.addLayer", {{"folder", folder}, {"instrument", "testSynth"}, {"index", 0}});
 	run("audio.render", {{"frames", 4800}});
