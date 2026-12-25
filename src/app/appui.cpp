@@ -1337,7 +1337,8 @@ namespace gnubase::app
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{
 				chooseImport(window, "Import Medium",
-					{{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3;m4a;aac;mp4"}, {"All files", "*"}},
+					{{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3;m4a;aac;mp4;rx2;rex;rcy"},
+						{"All files", "*"}},
 					true, true);
 			}});
 		const auto insertPoolClips = [this](bool oneTrack)
@@ -1576,9 +1577,23 @@ namespace gnubase::app
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{
 				chooseImport(window, "Import Audio Files",
-					{{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3;m4a;aac;mp4"}, {"All files", "*"}},
+					{{"Audio files", "wav;w64;rf64;bwf;aif;aiff;aifc;flac;ogg;mp3;m4a;aac;mp4;rx2;rex;rcy"},
+						{"All files", "*"}},
 					true, false);
 			}});
+		// File > Import > Audio from Video File, and Media > Extract Audio from Video File into the pool only
+		// (reference manual pp. 363, 1541, #479).
+		for (const bool clipsOnly : {false, true})
+			m_keys.add({clipsOnly ? "pool.extractAudio" : "file.importVideoAudio",
+				clipsOnly ? "Extracts the audio of video files into the pool, without events."
+						  : "Imports the audio of video files into the project window at the project cursor.",
+				[this, clipsOnly](ui::Window& window, Rml::Element* /*zone*/)
+				{
+					chooseImport(window, "Import Audio from Video File",
+						{{"Video files", "mp4;m4v;mov;avi"}, {"All files", "*"}}, true, clipsOnly);
+				}});
+		m_keys.add({"file.importAudioCd", "Opens the Import from Audio CD dialog, which imports tracks of an audio CD.",
+			[this](ui::Window& window, Rml::Element* /*zone*/) { openDialog(window, "import-audio-cd.rml"); }});
 		// File > Import > MIDI File asks first whether to create a new project (reference manual p. 365, #478).
 		m_keys.add({"file.importMidi",
 			"Imports a standard MIDI file, into a new project or the open one, as the user chooses, with the options "
@@ -1647,7 +1662,8 @@ namespace gnubase::app
 					});
 				return engine::Json::object();
 			});
-		for (const char* command : {"file.importAudio", "file.importMidi", "file.exportMidi", "pool.import"})
+		for (const char* command : {"file.importAudio", "file.importVideoAudio", "file.importMidi", "file.exportMidi",
+				 "pool.import", "pool.extractAudio"})
 			m_keys.enableWhen(command, [this](ui::Window&, Rml::Element*) { return m_eventDisplay != nullptr; });
 		// File > Export (docs/features/mixdown.md): the Export Audio Mixdown dialog, and Quick Audio Export into a WAV
 		// file chosen in the OS's file dialog.

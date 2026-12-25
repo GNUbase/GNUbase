@@ -258,6 +258,8 @@
 		<menuitem data-i18n-help="help.import" id="import-submenu"><span data-i18n="menu.file.import">Import</span>
 			<menu>
 				<menuitem command="file.importAudio" data-i18n="menu.file.audioFile">Audio File...</menuitem>
+				<menuitem command="file.importAudioCd" data-i18n="menu.file.audioCd">Audio CD...</menuitem>
+				<menuitem command="file.importVideoAudio" data-i18n="menu.file.audioFromVideo">Audio from Video File...</menuitem>
 				<menuitem command="file.importMidi" data-i18n="menu.file.midiFile">MIDI File...</menuitem>
 				<menuitem command="file.importTempo" data-i18n="menu.file.tempoTrack">Tempo Track...</menuitem>
 				<menuitem command="file.importMarkers" data-i18n="menu.file.markers">Markers...</menuitem>
@@ -290,6 +292,7 @@
 		<menuitem command="pool.selectInProject" data-i18n="menu.media.selectInProject">Select in Project</menuitem>
 		<menuseparator/>
 		<menuitem command="pool.import" data-i18n="menu.media.importMedium">Import Medium...</menuitem>
+		<menuitem command="pool.extractAudio" data-i18n="menu.media.extractAudio">Extract Audio from Video File...</menuitem>
 		<menuitem command="poolFolder.add" data-i18n="menu.media.createFolder">Create Folder</menuitem>
 		<menuseparator/>
 		<menuitem command="pool.removeUnusedMedia" data-i18n="menu.media.removeUnusedMedia">Remove Unused Media...</menuitem>
