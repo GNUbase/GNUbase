@@ -875,13 +875,11 @@ namespace gnubase::engine::graph
 				state->frames = frames;
 				state->channels = channels;
 				delaySamples += size_t{frames} * static_cast<size_t>(channels);
-				if (source != nullptr)
-				{
-					// The line it held, or held before it changed length, is taken over at the swap.
-					state->previous = std::move(source);
-					state->pending.store(true, std::memory_order_relaxed);
-					m_carryPending = true;
-				}
+				// The line it held, or held before it changed length, is taken over at the swap. Without one it is
+				// pending too, which tells a graph after this one whether this line ever played.
+				state->previous = std::move(source);
+				state->pending.store(true, std::memory_order_relaxed);
+				m_carryPending = true;
 				delay.state = std::move(state);
 			};
 			node.delays.resize(node.audioInputs.size());
@@ -1057,6 +1055,8 @@ namespace gnubase::engine::graph
 		// one of the graph before it that did play. Follow that chain to it.
 		while (previous->pending.load(std::memory_order_acquire) && previous->previous != nullptr)
 			previous = previous->previous.get();
+		if (previous->pending.load(std::memory_order_acquire))
+			return; // no graph with this line has played: the input was playing without a delay
 
 		// The line that is playing: the last length samples that arrived, in a ring of size samples per channel, the
 		// oldest at read. A line that fades out is one until its fade is over: then the ring gets no input anymore,

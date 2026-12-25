@@ -949,6 +949,22 @@ TEST_CASE("a delay line that comes back after its fade starts empty and replays 
 	}
 }
 
+TEST_CASE("a delay line of a graph that never played isn't faded out", "[unit]")
+{
+	uint32_t position = 0;
+	const CompiledGraph before(besideLatency(0), g_sampleRate, g_maxFrames);
+	playCounted(before, position, 16);
+	const CompiledGraph skipped(besideLatency(8), g_sampleRate, g_maxFrames, &before);
+	const CompiledGraph after(besideLatency(0), g_sampleRate, g_maxFrames, &skipped);
+	const uint32_t start = position;
+	const std::vector<float> out = playCounted(after, position, 16);
+	for (uint32_t i = 0; i < 16; ++i)
+	{
+		CAPTURE(i);
+		CHECK(out[i] == countedInput(start + i));
+	}
+}
+
 TEST_CASE("a delay line that comes back or changes its length during a take-over plays no wrong audio", "[unit]")
 {
 	// Three graphs replace each other so quickly that the second is still holding or fading when the third comes.
