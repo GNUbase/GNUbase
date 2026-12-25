@@ -70,8 +70,8 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
   the wrapper's `WindowHandle`; a Wayland handle of another process is an xdg-foreign string that `clap_window_t` has no
   field for, so it returns false.
 - **The host (`clap_host_t`):** thread check, params, latency, tail, voice info, state, preset load, audio ports,
-  surround and ambisonic changes (both ask for an audio port rescan), note ports, context menus, gui, timers, POSIX file
-  descriptor watches and track info.
+  surround and ambisonic changes (both ask for an audio port rescan), note ports, key names (`note-name`), context
+  menus, gui, timers, POSIX file descriptor watches and track info.
   - `clap_host_track_info` reads the host's `HostTrackInfo` and fills the track name, an opaque RGB color, the audio
     channel count and the bus flag (`IS_FOR_BUS`); `audio_port_type` is unspecified and `get` returns false when the
     host has no track info. `clap_plugin_track_info` (also its draft id) is the wrapper's `TrackInfoListener`:
@@ -88,9 +88,10 @@ The plugin host's CLAP adapter (#67, `src/pluginhost/clap`) is the only code tha
     active.
   - `request_restart`, `request_process`, `request_callback` and the params' `request_flush` go to the `plugin::Host`
     at once.
-  - Calls that CLAP allows only on the main thread (parameter, audio port and note port rescans, latency, tail and voice info
-    changes, a dirty state) wait for the next `onMainThread` when the plugin makes them on another thread; the adapter
-    asks the host for that callback. The plugin's `on_main_thread` runs only after it asked for a callback itself.
+  - Calls that CLAP allows only on the main thread (parameter, audio port and note port rescans, latency, tail, voice
+    info and key name changes, a dirty state) wait for the next `onMainThread` when the plugin makes them on another
+    thread; the adapter asks the host for that callback. The plugin's `on_main_thread` runs only after it asked for a
+    callback itself.
   - `clap_host_context_menu` maps the host's `HostContextMenu`: `populate` adds the host's entries to the plugin's
     builder (a checked entry as CLAP's check entry), `perform` and `popup` pass on the action and the position (the
     screen index is ignored), and `can_popup` asks the host. If the plugin has entries of its own for the target and

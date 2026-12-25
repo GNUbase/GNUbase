@@ -36,15 +36,16 @@ namespace gnubase::plugin::remote
 	// requests come from the host process's control loop (handle); blocks arrive on the instance's audio connection
 	// and are processed on a real-time thread of the stub's own while the plugin is active.
 	//
-	// It is also the plugin's plugin::Host with the host extensions HostAudioPorts, HostNotePorts, HostParams,
-	// HostState, HostLatency, HostTail, HostVoices, HostTrackInfo, HostGui, HostTimers and HostFileDescriptors, and
-	// passes what the plugin asks of the engine on: as notifications (idle) or as flags of the next block's result.
-	// HostContextMenu and HostMenuPopup, offered if the engine has them, ask the engine and wait for its answer.
-	// Nothing from the engine is trusted: requests and blocks are checked against what the plugin was activated with
-	// before the plugin sees them.
+	// It is also the plugin's plugin::Host with the host extensions HostAudioPorts, HostNotePorts, HostNoteNames,
+	// HostParams, HostState, HostLatency, HostTail, HostVoices, HostTrackInfo, HostGui, HostTimers and
+	// HostFileDescriptors, and passes what the plugin asks of the engine on: as notifications (idle) or as flags of the
+	// next block's result. HostContextMenu and HostMenuPopup, offered if the engine has them, ask the engine and wait
+	// for its answer. Nothing from the engine is trusted: requests and blocks are checked against what the plugin was
+	// activated with before the plugin sees them.
 	class PluginStub final : public Host,
 							 public HostAudioPorts,
 							 public HostNotePorts,
+							 public HostNoteNames,
 							 public HostParams,
 							 public HostState,
 							 public HostLatency,
@@ -107,13 +108,14 @@ namespace gnubase::plugin::remote
 				return nullptr;
 			if (id == HostMenuPopup::extensionId() && (m_hostMenus & OffersMenuPopup) == 0)
 				return nullptr;
-			return provide<HostTimers, HostAudioPorts, HostNotePorts, HostParams, HostState, HostLatency, HostTail,
-				HostVoices, HostTrackInfo, HostGui, HostContextMenu, HostMenuPopup>(this, id);
+			return provide<HostTimers, HostAudioPorts, HostNotePorts, HostNoteNames, HostParams, HostState, HostLatency,
+				HostTail, HostVoices, HostTrackInfo, HostGui, HostContextMenu, HostMenuPopup>(this, id);
 		}
 
 		// Host extensions
 		void rescanAudioPorts() override { notify(Notification::RescanAudioPorts); }
 		void rescanNotePorts(uint32_t what) override { notify(Notification::RescanNotePorts, what); }
+		void noteNamesChanged() override { notify(Notification::NoteNamesChanged); }
 		void rescanParams(uint32_t what) override { notify(Notification::RescanParams, what); }
 		void requestParamFlush() override
 		{

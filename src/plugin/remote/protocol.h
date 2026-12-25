@@ -112,22 +112,23 @@ namespace gnubase::plugin::remote
 	enum class Notification : uint8_t
 	{
 		RequestRestart = 1,
-		StateDirty = 2,       // HostState::markStateDirty
-		RescanParams = 3,     // HostParams::rescanParams; detail: HostParams::Rescan flags
-		LatencyChanged = 4,   // HostLatency::latencyChanged
-		TailChanged = 5,      // HostTail::tailChanged
-		RescanAudioPorts = 6, // HostAudioPorts::rescanAudioPorts
-		RescanNotePorts = 7,  // HostNotePorts::rescanNotePorts; detail: HostNotePorts::Rescan flags
-		VoicesChanged = 8,    // HostVoices::voiceInfoChanged
-		GuiRequestResize = 9, // HostGui::guiRequestResize; detail: width, extra: height
-		GuiRequestShow = 10,  // HostGui::guiRequestShow
-		GuiRequestHide = 11,  // HostGui::guiRequestHide
-		GuiClosed = 12,       // HostGui::guiClosed; detail: 1 if the editor was destroyed
-		GuiKeyUnhandled = 13, // HostGui::guiKeyUnhandled; detail: the scancode, extra: packKey's character and flags
-		ParamFlush = 14,      // HostParams::requestParamFlush while the plugin doesn't process
+		StateDirty = 2,        // HostState::markStateDirty
+		RescanParams = 3,      // HostParams::rescanParams; detail: HostParams::Rescan flags
+		LatencyChanged = 4,    // HostLatency::latencyChanged
+		TailChanged = 5,       // HostTail::tailChanged
+		RescanAudioPorts = 6,  // HostAudioPorts::rescanAudioPorts
+		RescanNotePorts = 7,   // HostNotePorts::rescanNotePorts; detail: HostNotePorts::Rescan flags
+		VoicesChanged = 8,     // HostVoices::voiceInfoChanged
+		GuiRequestResize = 9,  // HostGui::guiRequestResize; detail: width, extra: height
+		GuiRequestShow = 10,   // HostGui::guiRequestShow
+		GuiRequestHide = 11,   // HostGui::guiRequestHide
+		GuiClosed = 12,        // HostGui::guiClosed; detail: 1 if the editor was destroyed
+		GuiKeyUnhandled = 13,  // HostGui::guiKeyUnhandled; detail: the scancode, extra: packKey's character and flags
+		ParamFlush = 14,       // HostParams::requestParamFlush while the plugin doesn't process
+		NoteNamesChanged = 15, // HostNoteNames::noteNamesChanged
 	};
 
-	inline constexpr uint32_t g_lastNotification = static_cast<uint32_t>(Notification::ParamFlush);
+	inline constexpr uint32_t g_lastNotification = static_cast<uint32_t>(Notification::NoteNamesChanged);
 
 	// A KeyEvent's character and flags in one value: the character in the low 21 bits (Unicode ends at 0x10FFFF), then
 	// the modifiers (4 bits), down and repeat. The scancode travels as the notification's detail.

@@ -1377,20 +1377,16 @@ TEST_CASE("the project window's menu bar, toolbar and layout menus have no untra
 	audited("#track-list .track-list-footer");
 	audited("#status-line");
 	audited("#transport-bar");
-	// The toolbar's Quantize section is filled by ui::QuantizePanel, which still uses English.
 	const Json sections = app.ui().dom(std::nullopt, "#toolbar .toolbar-section", 32).at("elements");
 	REQUIRE(sections.size() >= 8);
 	size_t checked = 0;
 	for (const Json& section : sections)
 	{
-		const std::string id = section.at("attributes").value("section", std::string());
-		if (id == "quantize")
-			continue;
 		INFO(section.dump());
 		CHECK(test::translatedTree(section));
 		++checked;
 	}
-	CHECK(checked >= 9);
+	CHECK(checked >= 10);
 
 	// A zone's tab menu: the item that docking.cpp adds. The panels' titles under it are still English.
 	app.appUi().docking().setVisible("project", "lower", true);
@@ -2055,6 +2051,12 @@ TEST_CASE("the Drum Map Setup has no untranslated text in pseudo mode", "[ui]")
 	REQUIRE(elements.size() == 1);
 	INFO(elements.dump());
 	CHECK(test::translatedTree(elements[0]));
+	click(app, window, "#drum-map-score-tab");
+	waitForElement(app, window, "#drum-map-score .sound-row select");
+	click(app, window, "#drum-map-score .sound-row select");
+	const Json score = app.ui().dom(window, "#drum-maps-dialog", 32).at("elements");
+	REQUIRE(score.size() == 1);
+	CHECK(test::translatedTree(score[0]));
 	click(app, window, "#drum-maps-close");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "drum-maps"); }));
 }
@@ -2158,7 +2160,7 @@ TEST_CASE("the Edit menu has no untranslated text in pseudo mode", "[ui]")
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
 	addMacroAndScripts(app);
-	CHECK(auditMenu(app, "edit-menu") == 9);
+	CHECK(auditMenu(app, "edit-menu") == 10);
 }
 
 TEST_CASE("the Media menu has no untranslated text in pseudo mode", "[ui]")
