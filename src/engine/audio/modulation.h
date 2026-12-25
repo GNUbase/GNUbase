@@ -49,8 +49,8 @@ namespace gnubase::engine
 		double minimum = 0.0;
 		double maximum = 1.0;
 		bool glides = false;       // PlayedLane::glides
-		bool reported = false;     // PlayedLane::reported: without points no event has its value, but the player
-		bool automated = false;    // its lane has points
+		bool reported = false;     // PlayedLane::reported: value is the plugin's own, which no event of the lane has
+		bool automated = false;    // the lane has points, whose events say what to move instead of value
 		bool interpolates = false; // PlayedLane::interpolates: its events are breakpoints
 	};
 

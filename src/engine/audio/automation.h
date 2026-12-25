@@ -621,8 +621,8 @@ namespace gnubase::engine
 		// lookAhead: the strip's limiter is on or its automation plays, so its look-ahead counts in the latency (see
 		// StripSections). slots: the processors of the channel's slot nodes, top to bottom, none while a plugin isn't
 		// ready, so that new plugins get every automation value and modulators follow what a plugin changes itself
-		// (graph::Processor::settingsSerial). slotIds: the slots' ids in the same
-		// order, those of this strip's program, whose SlotStrips have their index in it.
+		// (graph::Processor::settingsSerial). slotIds: the slots' ids in the same order, those of this strip's
+		// program, whose SlotStrips have their index in it.
 		ChannelStrip(std::shared_ptr<ChannelState> state, std::shared_ptr<graph::Processor> source,
 			Panning panning = {}, std::optional<Monitoring> monitoring = std::nullopt, bool silent = false,
 			StripPart part = StripPart::Whole, bool lookAhead = false, std::vector<const graph::Processor*> slots = {},
