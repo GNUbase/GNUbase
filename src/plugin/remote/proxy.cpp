@@ -751,6 +751,8 @@ namespace gnubase::plugin::remote
 			return static_cast<TrackInfoListener*>(this);
 		if (id == ParamTextQuery::extensionId())
 			return static_cast<ParamTextQuery*>(this);
+		if (id == GuiCapture::extensionId())
+			return has(Gui::extensionId()) ? static_cast<GuiCapture*>(this) : nullptr;
 		if (!has(id))
 			return nullptr;
 		return provide<AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
@@ -1734,6 +1736,25 @@ namespace gnubase::plugin::remote
 		const HostConnection::Reply reply = call(*binding(), Message::GuiHide, {}, m_deadlines.query);
 		Reader reader(reply.body);
 		return reply.ok && reader.u8() != 0 && reader.ok();
+	}
+
+	bool RemotePlugin::guiCapture(EditorImage& image, std::string& error) const
+	{
+		rt::assertNotRealtime("RemotePlugin::guiCapture");
+		// A job, as the editor paints itself.
+		const HostConnection::Reply reply = call(*binding(), Message::GuiCapture, {}, m_deadlines.job);
+		error = reply.error;
+		if (!reply.ok)
+			return false;
+		Reader reader(reply.body);
+		image.width = reader.u32();
+		image.height = reader.u32();
+		image.pixels = reader.bytes();
+		if (reader.ok() && !image.pixels.empty() &&
+			image.pixels.size() == static_cast<uint64_t>(image.width) * image.height * 4)
+			return true;
+		error = "the plugin host sent an invalid picture of the editor";
+		return false;
 	}
 
 	void RemotePlugin::trackInfoChanged()

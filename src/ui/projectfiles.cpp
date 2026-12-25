@@ -609,6 +609,12 @@ namespace gnubase::ui
 					  if (const Window* main = mainWindow())
 						  backupStarted(main->id(), result);
 			  })),
+		  m_bounceStarted(binding.onResult("event.bounce",
+			  [this](const engine::Result& result)
+			  {
+				  if (const Window* main = mainWindow(); main != nullptr && result.ok())
+					  backupStarted(main->id(), result);
+			  })),
 		  m_jobProgress(binding.on("job.progress",
 			  [this](const engine::Event& event)
 			  {
@@ -1829,8 +1835,8 @@ namespace gnubase::ui
 		const Json& state = job.at("state");
 		if (state == "failed")
 		{
-			// The event display reports Close Gaps failures in its edit-refused notification.
-			if (job.at("kind") != "event.closeGaps")
+			// The event display reports Close Gaps and Bounce Selection failures in its edit-refused notification.
+			if (job.at("kind") != "event.closeGaps" && job.at("kind") != "event.bounce")
 				showError(window, job.at("error").get<std::string>());
 			return;
 		}

@@ -131,8 +131,8 @@ it.
 - **Splitting**: where a position cuts several events of a group (`event.split`, `range.split`), the pieces after it
   form a group of their own, so that either side can be edited alone; events it doesn't cut stay with the pieces before
   it. Where it cuts one, both pieces stay in the group. The other range commands leave what they cut in its group.
-- **Gluing** keeps the first event's group. An audio part made of events takes the first one's, and Dissolve Part gives
-  its events the part's.
+- **Gluing** keeps the first event's group, and so does Bounce Selection ([bounce-selection.md](bounce-selection.md)).
+  An audio part made of events takes the first one's, and Dissolve Part gives its events the part's.
 - **Group Editing** on a folder ([folder-tracks.md](folder-tracks.md)) overrides the groups of the events in it
   (p. 275): they aren't edited with the others of their group, nor those with them.
 
