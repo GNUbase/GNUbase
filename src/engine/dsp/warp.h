@@ -85,12 +85,12 @@ namespace gnubase::engine::dsp
 		std::vector<float> m_interleaved;
 		std::vector<std::vector<float>> m_planar;
 		std::vector<float*> m_pointers;
-		time::Samples m_input = 0;     // the next source frame to feed; before 0, silence
+		time::Samples m_input = 0;     // the next source frame to feed; before 0 and after the end, silence
 		time::Samples m_sourceAt = -1; // where the source reader is
 		time::Samples m_position = 0;  // the next frame read() returns
 		size_t m_drop = 0;             // output frames of latency still to drop
 		time::Samples m_restartAt = 0; // the next pitch point or end of a segment beyond the real-time range
-		bool m_final = false;          // the source's end was fed
+		bool m_final = false;          // the source's end and the silence after it were fed
 		std::vector<float> m_tail;     // the ended run's frames after its restart, interleaved: as many as the fade
 		std::vector<float> m_nextTail; // the next restart's tail, faded in over m_tail before they swap
 		size_t m_fade = 0;             // frames of the crossfade

@@ -268,6 +268,38 @@ TEST_CASE("a warp reader plays to the end of the file with the spectral presets"
 	CHECK(over(71520, 72000) > middle * 0.4); // and the last 10, where half of each window is past the end
 }
 
+TEST_CASE("a warp reader follows a map point near the end of the file with a long spectral window", "[unit]")
+{
+	// The point is nearer to the end than the start pad, 0.5 s here: twice as fast up to it, then half as fast.
+	const auto preset = GENERATE(engine::dsp::StretchPreset::Spectral, engine::dsp::StretchPreset::Smear);
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "tone.wav").u8string();
+	test::Audio tone = sine(48000);
+	std::fill_n(tone.samples.begin(), 36000, 0.0F);
+	test::writeWav(file, tone);
+	engine::dsp::StretchAlgorithm algorithm;
+	algorithm.preset = preset;
+	algorithm.spectral.window = 500.0;
+	const std::vector<engine::dsp::WarpPoint> map{{0.0, 0.0}, {36000.0, 18000.0}, {48000.0, 42000.0}};
+	engine::dsp::WarpReader reader(engine::AudioFileReader::open(file), map, algorithm);
+	REQUIRE(reader.info().frames == 42000);
+	// From the start, and after a seek behind the point: the tone sounds from the point to the end. The window
+	// blurs its start, so the first 50 ms don't count.
+	for (const int64_t from : {0, 30000})
+	{
+		reader.seek(from);
+		std::vector<float> output(static_cast<size_t>(42000 - from));
+		REQUIRE(reader.read(output.data(), output.size()) == output.size());
+		std::vector<double> levels;
+		for (int64_t at = std::max<int64_t>(from, 20400); at < 42000; at += 1200)
+			levels.push_back(level(output, at - from));
+		const double loudest = *std::max_element(levels.begin(), levels.end());
+		CAPTURE(from, levels);
+		CHECK(loudest > 0.1);
+		CHECK(*std::min_element(levels.begin(), levels.end()) > loudest * 0.2);
+	}
+}
+
 TEST_CASE("a warp reader shifts the pitch where its pitch map says", "[unit]")
 {
 	const test::TempDir dir;

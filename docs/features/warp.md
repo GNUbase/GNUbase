@@ -132,7 +132,9 @@ and crossfades them linearly, so sustained audio doesn't step there (#1564, test
 ratio is the slope of the map, fed and read by the disk thread that fills the voice's disk stream, so the audio thread
 reads finished frames as before and the real-time rules hold. A ratio change takes effect on the input that leaves the
 stretcher next, a start pad behind what it takes, so each segment's ratio is set that much early; clicks land within a
-few milliseconds of where the map puts them (tested). A seek resets the stretcher, feeds the start pad from before the
+few milliseconds of where the map puts them (tested). After the file's end the reader feeds a start pad of silence, so
+that a marker nearer to the end than that, up to a second with the spectral presets' longest window, still sets its
+ratio (tested). A seek resets the stretcher, feeds the start pad from before the
 position and drops the latency. A segment of the map that plays more than 4 times or less than a quarter as long as
 its audio (100 times or a tenth with the spectral presets), as musical mode does far from the clip's tempo or across
 beats edited that far, is beyond the stretcher's range: its clamped ratio plays the segment's audio too short or too long, so the reader starts over at the segment's
