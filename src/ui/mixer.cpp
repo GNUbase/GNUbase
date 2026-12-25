@@ -1777,6 +1777,14 @@ namespace gnubase::ui
 				{
 					m_project = result.value;
 					m_channels = mixerChannels(m_project);
+					// A channel that went leaves the locks. Only here, not in show(): the view's answer, with its
+					// locks, can come before the project's, with no channels or those of the project before.
+					for (std::set<uint64_t>* locks : {&m_lockedLeft, &m_lockedRight})
+						for (auto i = locks->begin(); i != locks->end();)
+							i = std::any_of(m_channels.begin(), m_channels.end(),
+									[id = *i](const MixerChannel& c) { return c.id == id; })
+								? std::next(i)
+								: locks->erase(i);
 					m_projectRead = m_binding.handed();
 					show();
 				}
@@ -1997,28 +2005,12 @@ namespace gnubase::ui
 		settleClicks();
 		for (const MixerChannel* channel : shown)
 			updateStrip(*m_stripOf.at(channel->id), *channel);
-		// A channel that went leaves the selection and the locks; the strips show which are selected.
+		// A channel that went leaves the selection; the strips show which are selected.
 		for (auto i = m_selected.begin(); i != m_selected.end();)
 		{
 			if (std::none_of(
 					m_channels.begin(), m_channels.end(), [id = *i](const MixerChannel& c) { return c.id == id; }))
 				i = m_selected.erase(i);
-			else
-				++i;
-		}
-		for (auto i = m_lockedLeft.begin(); i != m_lockedLeft.end();)
-		{
-			if (std::none_of(
-					m_channels.begin(), m_channels.end(), [id = *i](const MixerChannel& c) { return c.id == id; }))
-				i = m_lockedLeft.erase(i);
-			else
-				++i;
-		}
-		for (auto i = m_lockedRight.begin(); i != m_lockedRight.end();)
-		{
-			if (std::none_of(
-					m_channels.begin(), m_channels.end(), [id = *i](const MixerChannel& c) { return c.id == id; }))
-				i = m_lockedRight.erase(i);
 			else
 				++i;
 		}

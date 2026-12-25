@@ -134,7 +134,7 @@ namespace gnubase::ui
 
 	void InPlaceEditors::reconcile()
 	{
-		m_binding.send("editor.inPlace", Json::object(),
+		m_binding.sendState("editor.inPlace", Json::object(),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired() || !result.ok())

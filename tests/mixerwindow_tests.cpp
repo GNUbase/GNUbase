@@ -1238,6 +1238,38 @@ TEST_CASE("a mixer window's Zones tab locks channels to the sides of its fader s
 	REQUIRE(app.waitUntil([&] { return strips(app, window) == all; }));
 }
 
+TEST_CASE("a mixer window opened again still has its locked channels (#1880)", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Added piano = addTrack(app, "audio", "Piano");
+	const uint64_t input = bus(app, "input");
+	const Window first = openMixer(app, 1);
+	app.call("mixer.set", {{"mixer", "window1"}, {"lockedLeft", {input}}, {"lockedRight", {piano.channel}}});
+	const auto locked = [&](Window window)
+	{
+		return strips(app, window, ".mixer-locked-zone[side=left]") == std::vector<uint64_t>{input} &&
+			strips(app, window, ".mixer-locked-zone[side=right]") == std::vector<uint64_t>{piano.channel};
+	};
+	REQUIRE(app.waitUntil([&] { return locked(first); }));
+
+	app.shell().close(*first);
+	REQUIRE(app.waitUntil([&] { return app.appUi().mixer(1) == nullptr; }));
+	const Window second = openMixer(app, 1);
+	CHECK(app.waitUntil([&] { return locked(second); }));
+
+	// A channel that goes leaves the locks.
+	app.call("track.remove", {{"track", piano.track}});
+	CHECK(app.waitUntil(
+		[&]
+		{
+			return strips(app, second, ".mixer-locked-zone[side=left]") == std::vector<uint64_t>{input} &&
+				strips(app, second, ".mixer-locked-zone[side=right]").empty();
+		}));
+	CHECK(strips(app, second, ".mixer-channels") == std::vector<uint64_t>{guitar.channel, bus(app, "output")});
+}
+
 TEST_CASE("a mixer window's History tab lists the mixer parameter changes and undoes and redoes them", "[ui]")
 {
 	test::UiApp app({1200, 700});
@@ -4205,15 +4237,16 @@ namespace
 		const auto start = std::chrono::steady_clock::now();
 		app.ui().click(std::nullopt, {button, 0, std::nullopt}, ui::MouseButton::Left, 1, {});
 		REQUIRE(binding.waiting() != 0);
-		REQUIRE(app.waitUntil(
-			[&]
-			{
-				const auto step = std::chrono::steady_clock::now();
-				app.shell().step(std::chrono::milliseconds(0));
-				result.longestStep =
-					std::max(result.longestStep, Milliseconds(std::chrono::steady_clock::now() - step).count());
-				return binding.waiting() == 0;
-			}));
+		// Every step is timed, also the one that waits for the answer and rebuilds the views: waitUntil would run
+		// steps of its own between two looks.
+		while (binding.waiting() != 0)
+		{
+			const auto step = std::chrono::steady_clock::now();
+			REQUIRE(step - start < test::g_waitTimeout);
+			app.shell().step(std::chrono::milliseconds(0));
+			result.longestStep =
+				std::max(result.longestStep, Milliseconds(std::chrono::steady_clock::now() - step).count());
+		}
 		result.milliseconds = Milliseconds(std::chrono::steady_clock::now() - start).count();
 		return result;
 	}
