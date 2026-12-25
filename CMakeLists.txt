@@ -154,7 +154,8 @@ target_compile_definitions(ableton-link INTERFACE
 	$<$<PLATFORM_ID:Darwin>:LINK_PLATFORM_MACOSX=1>
 	$<$<PLATFORM_ID:Linux>:LINK_PLATFORM_LINUX=1>
 	"$<$<PLATFORM_ID:Windows>:LINK_PLATFORM_WINDOWS=1;INCL_EXTRA_HTON_FUNCTIONS=1;_WIN32_WINNT=0x0A00>")
-target_link_libraries(ableton-link INTERFACE Threads::Threads "$<$<PLATFORM_ID:Windows>:iphlpapi;ws2_32>")
+target_link_libraries(ableton-link INTERFACE Threads::Threads $<$<PLATFORM_ID:Linux>:atomic>
+	"$<$<PLATFORM_ID:Windows>:iphlpapi;ws2_32>")
 # The VST3 SDK's interfaces, header-only: GNUbase implements and calls the interfaces itself. The SDK's C++ namespace
 # is read from its header and passed as GNUBASE_VST3_NS, so GNUbase code refers to it only through the alias in
 # src/pluginhost/vst3/vst3ns.h (docs/dependencies.md). The plugin host's VST3 adapter needs it in every build.
