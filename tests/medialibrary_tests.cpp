@@ -187,6 +187,52 @@ TEST_CASE("scanning a folder puts its media files into the library and keeps the
 	CHECK(run(client, "mediaLibrary.search", {{"text", "drums"}}).at("total") == 2);
 }
 
+#ifdef _WIN32
+TEST_CASE("a folder spelled in another case brings no file into the library twice", "[integration]")
+{
+	Library library;
+	const fs::path other = library.dir.path() / "LOOPS";
+	const auto scan = [&library](const Json& given) { return library.scanned(given).at("added"); };
+	CHECK(library.scan(library.loops / "deep").at("added") == 2);
+	library.tag({library.path(fs::path("deep") / "Bass.wav")}, {{"category", "Bass"}});
+	// It takes the place of the one inside it.
+	CHECK(library.scan(other).at("added") == 2);
+	CHECK(library.scan(library.loops).at("added") == 0);
+	CHECK(scan(run(library.client, "mediaLibrary.addFavorite", {{"folder", library.loops.u8string()}})) == 0);
+	CHECK(library.scan(library.loops / "DEEP").at("added") == 0);
+	CHECK(library.names({{"filters", {{{"attribute", "category"}, {"values", {"Bass"}}}}}}) == Names{"Bass.wav"});
+	CHECK(run(library.client, "mediaLibrary.get").at("files") == 4);
+
+	const Json browsed = run(library.client, "mediaLibrary.browse", {{"folder", (other / "Deep").u8string()}});
+	CHECK(browsed.at("files").at(0).at("attributes") == Json{{"category", "Bass"}});
+	library.tag({(other / "DEEP" / "bass.wav").u8string()}, {{"category", nullptr}});
+	CHECK(library.names({{"text", "bass"}}) == Names{"Bass.wav"});
+	CHECK(library.names({{"filters", {{{"attribute", "category"}, {"values", {"Bass"}}}}}}).empty());
+}
+#endif
+
+#if defined(_WIN32) || defined(__linux__) // macOS takes no such names
+TEST_CASE("a file or folder whose name isn't valid text is left out of a scan and of browsing", "[integration]")
+{
+	Library library;
+#ifdef _WIN32
+	const fs::path file(L"Caf\xD800.wav"); // half a surrogate pair
+	const fs::path folder(L"Caf\xD800");
+#else
+	const fs::path file("Caf\xE9.wav"); // Latin-1
+	const fs::path folder("Caf\xE9");
+#endif
+	fs::copy_file(library.loops / "Drums 01.wav", library.loops / file);
+	fs::create_directory(library.loops / folder);
+	fs::copy_file(library.loops / "Drums 01.wav", library.loops / folder / "Inside.wav");
+	CHECK(library.scan(library.loops) == Json{{"added", 4}, {"changed", 0}, {"removed", 0}, {"unreadable", 3}});
+	CHECK(library.names() == Names{"Bass.wav", "Drums 01.wav", "Groove.mid", "Snare-Rim.wav"});
+	const Json browsed = run(library.client, "mediaLibrary.browse", {{"folder", library.loops.u8string()}});
+	CHECK(browsed.at("folders").size() == 1);
+	CHECK(browsed.at("total") == 3);
+}
+#endif
+
 TEST_CASE("the files of a folder that isn't there now stay in the library", "[integration]")
 {
 	Library library;
@@ -302,8 +348,8 @@ TEST_CASE("favorites are scanned folders with a name, and browsing shows the dis
 	Json browsed = run(library.client, "mediaLibrary.browse", {{"folder", loops}});
 	CHECK(browsed.at("folder") == loops);
 	CHECK(browsed.at("parent") == library.dir.path().lexically_normal().u8string());
-	CHECK(
-		browsed.at("folders") == Json::array({{{"name", "deep"}, {"path", library.path("deep")}, {"scanned", false}}}));
+	CHECK(browsed.at("folders") ==
+		Json::array({{{"name", "deep"}, {"path", library.path("deep")}, {"scanned", false}, {"within", false}}}));
 	REQUIRE(browsed.at("files").size() == 3); // broken.wav too: browsing doesn't open the files
 	CHECK(browsed.at("files").at(1).at("name") == "Drums 01.wav");
 	CHECK(browsed.at("files").at(1).at("inLibrary") == false);
@@ -313,16 +359,30 @@ TEST_CASE("favorites are scanned folders with a name, and browsing shows the dis
 	library.scanned(added);
 	browsed = run(library.client, "mediaLibrary.browse", {{"folder", loops}});
 	CHECK(browsed.at("scanned") == true);
+	CHECK(browsed.at("within") == false);
 	CHECK(browsed.at("folders").at(0).at("scanned") == true);
+	CHECK(browsed.at("folders").at(0).at("within") == true);
 	CHECK(browsed.at("files").at(1).at("inLibrary") == true);
 	CHECK(browsed.at("files").at(1).at("length") == 1.0);
+	CHECK(run(library.client, "mediaLibrary.browse", {{"folder", library.path("deep")}}).at("within") == true);
+
+	// A text search comes before the limit.
+	browsed = run(library.client, "mediaLibrary.browse", {{"folder", loops}, {"text", "rim or broken"}, {"limit", 1}});
+	CHECK(browsed.at("total") == 2);
+	REQUIRE(browsed.at("files").size() == 1);
+	CHECK(browsed.at("files").at(0).at("name") == "broken.wav");
+	CHECK(browsed.at("folders").empty());
+	browsed = run(library.client, "mediaLibrary.browse", {{"folder", loops}, {"text", "DEEP"}});
+	CHECK(browsed.at("folders").size() == 1);
+	CHECK(browsed.at("total") == 0);
 
 	library.scanned(run(library.client, "mediaLibrary.addFavorite", {{"folder", loops}, {"name", "My Loops"}}));
 	CHECK(run(library.client, "mediaLibrary.get").at("favorites") ==
 		Json::array({{{"name", "My Loops"}, {"folder", loops}}}));
 	Json start = run(library.client, "mediaLibrary.browse");
 	CHECK(start.at("folder").is_null());
-	CHECK(start.at("folders").at(0) == Json{{"name", "My Loops"}, {"path", loops}, {"scanned", true}});
+	CHECK(
+		start.at("folders").at(0) == Json{{"name", "My Loops"}, {"path", loops}, {"scanned", true}, {"within", false}});
 	run(library.client, "mediaLibrary.removeFavorite", {{"folder", loops}});
 	CHECK(run(library.client, "mediaLibrary.get").at("favorites").empty());
 	CHECK(library.names().size() == 4);

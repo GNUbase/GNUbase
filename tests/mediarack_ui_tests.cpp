@@ -4,6 +4,7 @@
 // command. tests/medialibrary_tests.cpp checks the engine's media library.
 #include "engine/audiofile/audiofile.h"
 #include "engine/midifile/smf.h"
+#include "testutils/heldjob.h"
 #include "testutils/pseudoaudit.h"
 #include "testutils/testutils.h"
 #include "ui/automation.h"
@@ -17,6 +18,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <fstream>
 #include <optional>
 #include <string>
 #include <vector>
@@ -136,6 +138,23 @@ namespace
 			REQUIRE(shows({"Bass.wav", "Drums.wav", "Groove.mid", "Snare.wav"}));
 		}
 
+		// The parameters of the audition.start commands so far.
+		Json previews()
+		{
+			Json started = Json::array();
+			const Json log = app.call("engine.commandLog");
+			for (const Json& entry : log.at("commands"))
+				if (entry.at("command") == "audition.start")
+					started.push_back(entry.at("parameters"));
+			return started;
+		}
+
+		std::string message()
+		{
+			const Json shown = elements("#media-message");
+			return shown.empty() ? std::string() : shown[0].value("text", "");
+		}
+
 		Json project() { return app.call("project.get"); }
 
 		std::string trackType(size_t index)
@@ -228,6 +247,10 @@ TEST_CASE("the media rack edits the attributes of the selected files", "[ui]")
 	f.addFavorite();
 	f.app.call("mediaLibrary.setAttributes",
 		{{"files", {f.path("Bass.wav")}}, {"attributes", {{"category", "Bass"}, {"comment", "old"}}}});
+	// A style is a name of the dialog's own attributes too, where this one would hide it.
+	const std::string style = "display: none";
+	f.app.call("mediaLibrary.setAttributes",
+		{{"files", {f.path("Bass.wav"), f.path("Drums.wav")}}, {"attributes", {{"style", style}}}});
 	f.app.call("mediaLibrary.setAttributes",
 		{{"files", {f.path("Drums.wav")}}, {"attributes", {{"category", "Drums"}, {"comment", "old"}}}});
 	f.openFavorite();
@@ -239,6 +262,7 @@ TEST_CASE("the media rack edits the attributes of the selected files", "[ui]")
 	const auto value = [&f](const std::string& name)
 	{ return f.elements("#media-attribute-" + name).at(0).at("attributes").value("value", ""); };
 	CHECK(value("comment") == "old");
+	CHECK(value("style") == style);
 	CHECK(value("category").empty()); // the files' differ
 	f.click("#media-attribute-tempo");
 	f.app.ui().text(std::nullopt, "fast");
@@ -250,8 +274,10 @@ TEST_CASE("the media rack edits the attributes of the selected files", "[ui]")
 	REQUIRE(f.app.waitUntil([&f] { return f.elements("#media-attributes-dialog").empty(); }));
 	const Json files = f.app.call("mediaLibrary.search", {{"text", "old"}}).at("files");
 	REQUIRE(files.size() == 2);
-	CHECK(files[0].at("attributes") == Json{{"category", "Bass"}, {"comment", "old"}, {"tempo", 120.5}});
-	CHECK(files[1].at("attributes") == Json{{"category", "Drums"}, {"comment", "old"}, {"tempo", 120.5}});
+	CHECK(files[0].at("attributes") ==
+		Json{{"category", "Bass"}, {"comment", "old"}, {"style", style}, {"tempo", 120.5}});
+	CHECK(files[1].at("attributes") ==
+		Json{{"category", "Drums"}, {"comment", "old"}, {"style", style}, {"tempo", 120.5}});
 	CHECK(f.app.waitUntil(
 		[&f] { return f.elements("#media-list listitem span.detail")[1].at("text") == "2 s, 120.5 BPM"; }));
 }
@@ -272,9 +298,14 @@ TEST_CASE("the media rack's file browser shows the disk and scans folders", "[ui
 	CHECK(f.app.waitUntil([&f] { return f.app.call("mediaLibrary.get").at("files") == 4; }));
 	CHECK(f.wait("#media-scan.checked"));
 	CHECK(f.wait("#media-list listitem.scanned"));
+	CHECK(f.elements("#media-scan:disabled").empty());
 
-	f.click(f.row("deep"), 2);
+	// A folder inside a scanned one is scanned with it and can't be taken out alone.
+	f.click(f.row("deep"));
+	CHECK_FALSE(f.elements("#media-scan.checked:disabled").empty());
+	f.app.ui().key(std::nullopt, "Enter");
 	REQUIRE(f.shows({"Snare.wav"}));
+	CHECK_FALSE(f.elements("#media-scan.checked:disabled").empty());
 	f.click("#media-up");
 	REQUIRE(f.shows({"deep", "Bass.wav", "Drums.wav", "Groove.mid"}));
 	f.click("#media-scan");
@@ -282,6 +313,38 @@ TEST_CASE("the media rack's file browser shows the disk and scans folders", "[ui
 	f.click(f.row("deep"));
 	f.click("#media-add-favorite"); // the folder selected
 	CHECK(f.app.waitUntil([&f] { return f.app.call("mediaLibrary.get").at("favorites").size() == 2; }));
+}
+
+TEST_CASE("the media rack's file browser finds files past those it shows", "[ui]")
+{
+	Fixture f;
+	const fs::path many = f.dir.path() / "many";
+	fs::create_directories(many);
+	for (int i = 1000; i <= 1500; ++i)
+		std::ofstream(many / (std::to_string(i) + ".wav")).close();
+	f.app.call("mediaLibrary.addFavorite", {{"folder", many.u8string()}});
+	f.page("browser");
+	REQUIRE(f.app.waitUntil([&f] { return !f.rows().empty(); }));
+	f.click(f.row("many"), 2);
+	REQUIRE(f.app.waitUntil([&f] { return f.message() == "500 of 501 files. Search or filter to see the others."; }));
+	f.click("#media-search");
+	f.app.ui().text(std::nullopt, "1500");
+	CHECK(f.shows({"1500.wav"}));
+}
+
+TEST_CASE("the media rack says that it scans until the scan is over, also when it is cancelled", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.openFavorite();
+	REQUIRE(f.app.waitUntil([&f] { return f.message() == "4 files"; }));
+	test::HeldJob held(f.app.engine(), "mediaLibrary.scan");
+	const Json started = f.app.call("mediaLibrary.scan");
+	REQUIRE(held.waitUntilHeld());
+	REQUIRE(f.app.waitUntil([&f] { return f.message() == "Scanning for media files..."; }));
+	f.app.call("job.cancel", {{"job", started.at("job").at("id")}});
+	CHECK(held.release());
+	CHECK(f.app.waitUntil([&f] { return f.message() == "4 files"; }));
 }
 
 TEST_CASE("the media rack previews audio files, by hand and once they are selected", "[ui]")
@@ -297,10 +360,9 @@ TEST_CASE("the media rack previews audio files, by hand and once they are select
 	const auto started = [&f]
 	{
 		Names files;
-		const Json log = f.app.call("engine.commandLog");
-		for (const Json& entry : log.at("commands"))
-			if (entry.at("command") == "audition.start")
-				files.push_back(entry.at("parameters").at("file").get<std::string>());
+		const Json previews = f.previews();
+		for (const Json& preview : previews)
+			files.push_back(preview.at("file").get<std::string>());
 		return files;
 	};
 	CHECK(started().empty());
@@ -313,11 +375,37 @@ TEST_CASE("the media rack previews audio files, by hand and once they are select
 	f.app.ui().key(std::nullopt, "Space");
 	CHECK(f.wait("#media-play.checked"));
 
+	// Loop is for the file that plays, whatever is selected meanwhile.
+	f.click(f.row("Groove.mid"));
+	const size_t before = started().size();
+	f.click("#media-loop");
+	REQUIRE(f.app.waitUntil([&] { return started().size() == before + 1; }));
+	CHECK(started().back() == f.path("Drums.wav"));
+	CHECK(f.previews().back().at("loop") == false);
+	f.click("#media-loop");
+	REQUIRE(f.app.waitUntil([&] { return started().size() == before + 2; }));
+	CHECK(f.previews().back().at("loop") == true);
+
 	f.click("#media-auto-play");
 	f.click(f.row("Bass.wav"));
 	CHECK(f.app.waitUntil([&] { return started().back() == f.path("Bass.wav"); }));
 	CHECK(f.app.call("settings.get", {{"key", "ui.mediaPreview"}}).at("value") ==
 		Json{{"loop", true}, {"autoPlay", true}, {"level", 1.0}});
+
+	// The level slider sets the level of the next preview.
+	CHECK(f.previews().back().at("level") == 1.0);
+	const Json slider = f.elements("#media-level").at(0).at("box");
+	const auto x = static_cast<int>(slider.at("x").get<double>() + (slider.at("width").get<double>() / 4.0));
+	const auto y = static_cast<int>(slider.at("y").get<double>() + (slider.at("height").get<double>() / 2.0));
+	f.app.ui().drag(std::nullopt, {"#media-level", 0, std::nullopt}, {"", 0, ui::Point{x, y}});
+	const auto level = [&f]
+	{ return f.app.call("settings.get", {{"key", "ui.mediaPreview"}}).at("value").at("level").get<double>(); };
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().binding().waiting() == 0; }));
+	CHECK(level() < 1.0);
+	CHECK(level() > 0.0);
+	f.click(f.row("Drums.wav"));
+	REQUIRE(f.app.waitUntil([&] { return started().back() == f.path("Drums.wav"); }));
+	CHECK(f.previews().back().at("level") == level());
 	CHECK(f.project().at("media").empty());
 }
 
@@ -331,10 +419,15 @@ TEST_CASE("media files go into the project with a double click and by drag and d
 	f.click(f.row("Bass.wav"), 2); // a new track at the project cursor
 	REQUIRE(f.app.waitUntil([&f] { return f.project().at("audioEvents").size() == 1; }));
 	CHECK(f.project().at("tracks").size() == 2);
-	f.click(f.row("Groove.mid"));
+	// A right click on a row that isn't selected selects it alone, for the menu.
+	REQUIRE(f.elements("#media-list listitem.selected span.name")[0].at("text") == "Bass.wav");
 	f.click(f.row("Groove.mid"), 1, ui::MouseButton::Right);
+	const Json chosen = f.elements("#media-list listitem.selected span.name");
+	REQUIRE(chosen.size() == 1);
+	CHECK(chosen[0].at("text") == "Groove.mid");
 	f.click("#media-insert");
 	REQUIRE(f.app.waitUntil([&f] { return f.project().at("midiParts").size() == 1; }));
+	CHECK(f.project().at("audioEvents").size() == 1);
 
 	f.drag("Drums.wav", f.lanes(80, 10));
 	REQUIRE(f.app.waitUntil([&f] { return f.project().at("audioEvents").size() == 2; }));
@@ -348,6 +441,12 @@ TEST_CASE("media files go into the project with a double click and by drag and d
 	f.drag("Drums.wav", {f.row("Bass.wav"), 0, std::nullopt});
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(f.app.call("history.get").at("steps").size() == steps);
+
+	// Enter inserts all the files selected.
+	f.click(f.row("Bass.wav"));
+	f.click(f.row("Snare.wav"), 1, ui::MouseButton::Left, {"ctrl"});
+	f.app.ui().key(std::nullopt, "Enter");
+	CHECK(f.app.waitUntil([&f] { return f.project().at("audioEvents").size() == 4; }));
 }
 
 TEST_CASE("instruments and effects go into the project from the media rack", "[ui]")

@@ -12,16 +12,19 @@ project window. What it shows of files comes from the [media library](media-libr
   [plugin manager](plugin-manager.md)'s active collections offer), Loops & Samples (the library's files), Track Presets,
   Favorites and File Browser. Back goes to the page before, Home to the tiles, and the line beside them says where the
   rack is.
-- **Search.** The search field looks through the page's names; on Loops & Samples it is the library's text search, with
-  its operators, and on the Home and Favorites pages it searches the whole library, as Show All Results shows it.
+- **Search.** The search field looks through the page's names; on Loops & Samples and in the File Browser it is the
+  library's text search, with its operators, and on the Home and Favorites pages it searches the whole library, as Show
+  All Results shows it.
 - **Results.** Files show their length and tempo. Media Types and the lists Category, Style and Key filter them; each
   list has the values that the files have, with how many have them, and Reset Filter clears them. At most 500 rows show,
   and the message line says of how many. The rack follows what other clients change in the library.
 - **Favorites and folders.** Add Favorite takes a folder from the system's dialog, or in the File Browser the selected
-  folder or else the one shown; a favorite is a tile that opens its files, and Remove Favorite is in its context menu. In
-  the File Browser a double click opens a folder, Up the one around it, and Scan Folder turns the scan of the selected
-  folder, or of the one shown, on or off; folders that are scanned have the state class `.scanned`. Rescan, on the
-  Favorites page, scans all folders again.
+  folder or else the one shown; a favorite is a tile that opens its files, and Remove Favorite is in its context menu.
+  In the File Browser a double click opens a folder, Up the one around it, and Scan Folder turns the scan of the
+  selected folder, or of the one shown, on or off; it is disabled for a folder inside a scanned one, which is scanned
+  with it. Folders that are scanned have the state class `.scanned`. Rescan, on the Favorites page, scans all folders
+  again.
+- **Context menu.** It works on the selected rows; a right click on a row that isn't selected selects it alone.
 - **Attributes.** Edit Attributes in the rows' context menu opens `resources/ui/media-attributes.rml` for the selected
   files that the library knows, with the values they share. OK sets those that the user changed.
 - **Previewer** (pp. 783-785). Preview plays the selected audio file from its start with `audition.start` and its `file`
@@ -38,17 +41,18 @@ project window. What it shows of files comes from the [media library](media-libr
 
 ## Not yet
 
-In #196: the previewer's waveform with selection ranges, Wait for Project Play, Link to Project Tempo, transposing,
-half and double speed (pp. 784-785); previews of MIDI files and presets (pp. 785-790); instrument, effect, FX chain and
-strip presets and user presets as pages; dropping onto the inspector's and the mixer's insert slots and onto an
-instrument track's inspector to exchange its instrument (pp. 769-770); pictures of plugins (pp. 771-772); sorting by
-collection folder, category or vendor (p. 766); result columns, shuffling, showing a file in the system's file manager,
-moving and deleting files (pp. 778-780); the browser window's own layout with the logical filter, the rating filter and
-the attribute inspector (pp. 772-800).
+In #196: the previewer's waveform with selection ranges, Wait for Project Play, Link to Project Tempo, transposing, half
+and double speed (pp. 784-785); previews of MIDI files and presets (pp. 785-790); instrument, effect, FX chain and strip
+presets and user presets as pages; dropping onto the inspector's and the mixer's insert slots and onto an instrument
+track's inspector to exchange its instrument (pp. 769-770); pictures of plugins (pp. 771-772); sorting by collection
+folder, category or vendor (p. 766); result columns, shuffling, showing a file in the system's file manager, moving and
+deleting files (pp. 778-780); Forward (p. 765); naming a favorite when it is added, and Add Favorite in a folder's
+context menu (p. 771); taking single subfolders out of a scan (p. 776); the browser window's own layout with the logical
+filter, the rating filter and the attribute inspector (pp. 772-800).
 
 ## Checks
 
 `tests/mediarack_ui_tests.cpp` drives the rack in the app's UI: the pages, search and filters, favorites, the attributes
-dialog, the file browser and its scans, previews by hand, with Space and on selection, inserting and dropping files,
-instruments, effects and track presets with their undo steps, the window that F5 opens and a drag from it into the
-project, and the pseudo-localization of the rack and its dialog.
+dialog, the context menu's selection, the file browser, its search and its scans, previews by hand, with Space and on
+selection, inserting and dropping files, instruments, effects and track presets with their undo steps, the window that
+F5 opens and a drag from it into the project, and the pseudo-localization of the rack and its dialog.

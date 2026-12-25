@@ -467,10 +467,10 @@ namespace gnubase::engine
 			context.emit("audition.changed", result);
 			return result;
 		};
-		// The audio track, media file or clip, its playlist and the main mix's channels for a command's parameters,
-		// with position and end in the playlist's samples. A media file plays on its own from the project's sample
-		// 0, so that its frames, at its own sample rate, are converted to the project's; a clip's plays with the
-		// clip's fades at its start and end.
+		// The audio track, media file, clip or file outside the project, its playlist and the main mix's channels for a
+		// command's parameters, with position and end in the playlist's samples. A media file or a file plays on its
+		// own from the project's sample 0, so that its frames, at its own sample rate, are converted to the project's;
+		// a clip's plays with the clip's fades at its start and end.
 		struct Source
 		{
 			Audition::Subject subject;
@@ -488,7 +488,7 @@ namespace gnubase::engine
 			require(given.count("track") + given.count("tracks") + given.count("media") + given.count("clip") +
 						given.count("file") ==
 					1,
-				"give either a track, a media file or a clip");
+				"give either track, tracks, media, clip or file");
 			Source result;
 			result.mediaPaths = m_mediaPaths;
 			const RenderSnapshot& snapshot = m_snapshots.latest();

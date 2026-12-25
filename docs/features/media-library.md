@@ -12,11 +12,14 @@ commands are all of it, so MCP and Lua can scan, search and tag files as the rac
   Without `folder` it scans all of them again (Refresh Views, p. 777). It returns a job
   ([architecture.md](../architecture.md)): a second scan of the same folders returns the one that runs. The job finds
   the media files by their extensions, reads the length, sample rate and channels of audio files and the length and
-  first tempo of MIDI files, and leaves out hidden files and folders (names that begin with a dot, among them the
-  `._` files that macOS writes on foreign drives) and files that can't be read, which its result counts as
-  `unreadable`. Files whose size and modification time are the library's aren't opened again.
+  first tempo of MIDI files, and leaves out hidden files and folders (names that begin with a dot, among them the `._`
+  files that macOS writes on foreign drives) and files that can't be read or whose names aren't valid text (Linux allows
+  any bytes, Windows invalid UTF-16), which its result counts as `unreadable`. Files whose size and modification time
+  are the library's aren't opened again.
 - The library changes once the scan is done, in one step, through the engine-internal command `mediaLibrary.finishScan`,
   which emits `mediaLibrary.changed`. A cancelled scan changes nothing, and a folder taken out meanwhile brings no files.
+- On Windows, where the case of letters doesn't tell files apart, a file keeps the path it was first found under, however
+  the folder is spelled in a later scan (`Paths`, which folds ASCII letters).
 - A file leaves the library only when a scan of its folder finds it gone. The files of a folder or drive that isn't
   there now stay, with their attributes. A changed file keeps the attributes the user gave it.
 - `mediaLibrary.removeFolder` takes one of the library's folders out with its files and their attributes; the disk stays
@@ -24,7 +27,9 @@ commands are all of it, so MCP and Lua can scan, search and tag files as the rac
 - `mediaLibrary.addFavorite` (pp. 770-771) keeps a folder under a name and scans it, `mediaLibrary.removeFavorite`
   forgets the favorite but keeps the folder scanned. `mediaLibrary.get` lists the folders and favorites.
 - `mediaLibrary.browse` shows what a folder on the disk holds, scanned or not, and without `folder` where to start: the
-  favorites, the user's own folder and the drives (Windows) or the root folder and where drives are mounted.
+  favorites, the user's own folder and the drives (Windows) or the root folder and where drives are mounted. Its `text`
+  searches the folders' names and the files as `mediaLibrary.search` does, before `limit` cuts them. `within` tells the
+  folders that are scanned with one around them, which `mediaLibrary.removeFolder` doesn't take, from the library's own.
 
 ## Attributes
 
@@ -62,6 +67,7 @@ types (p. 781).
 ## Checks
 
 `tests/medialibrary_tests.cpp`: text searches with every operator, half typed ones too; scans of new, changed, removed,
-hidden and unreadable files, the library read again by another engine; a folder that isn't there; folders inside each
-other, taken out, also while they are scanned, and a cancelled scan (`test::HeldJob`); searches by text, folder, type and
-attributes with their counts and limit; attributes set and taken away, all or none; favorites and browsing.
+hidden and unreadable files and names that aren't valid text, the library read again by another engine; a folder spelled
+in another case; a folder that isn't there; folders inside each other, taken out, also while they are scanned, and a
+cancelled scan (`test::HeldJob`); searches by text, folder, type and attributes with their counts and limit; attributes
+set and taken away, all or none; favorites and browsing.

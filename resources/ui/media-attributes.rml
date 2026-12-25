@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The media rack's Edit Attributes (docs/features/media-rack.md, reference manual pp. 796-798): the attributes of the
-     media files in the body's attribute files, a path per line. The body also has the values that all of them share,
-     and those that they don't in the attribute different, separated by commas. Only fields that the user changed go to
+     media files in the body's attribute files, a path per line. The body also has the values that all of them share
+     as value-category and so on, and those that they don't in the attribute different, separated by commas. Only fields that the user changed go to
      mediaLibrary.setAttributes. -->
 <rml>
 <head>
@@ -58,7 +58,7 @@
 		function MediaAttributes.open(document)
 			MediaAttributes.before = {}
 			for _, name in ipairs(MediaAttributes.names) do
-				local value = document:GetAttribute(name)
+				local value = document:GetAttribute("value-" .. name)
 				value = value and tostring(value) or ""
 				field(document, name):SetAttribute("value", value)
 				MediaAttributes.before[name] = value

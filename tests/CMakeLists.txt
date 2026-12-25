@@ -160,11 +160,11 @@ add_executable(gnubase-tests
 	mcp_tests.cpp
 	mcpevents_tests.cpp
 	mcptools_tests.cpp
+	medialibrary_tests.cpp
+	mediarack_ui_tests.cpp
 	menubaralt_tests.cpp
 	meter_tests.cpp
 	meterpanel_tests.cpp
-	medialibrary_tests.cpp
-	mediarack_ui_tests.cpp
 	metronome_tests.cpp
 	metronome_ui_tests.cpp
 	midi_tests.cpp

@@ -208,7 +208,8 @@ namespace gnubase::app
 			for (const auto& attribute : item.attributes.items())
 				names.insert(attribute.key());
 		}
-		// The values that all the files share, and the names of those that differ.
+		// The values that all the files share, and the names of those that differ. The prefix keeps them apart from the
+		// dialog's own attributes: a style would change how it looks.
 		std::vector<std::pair<std::string, std::string>> attributes{{"files", files}};
 		std::string different;
 		for (const std::string& name : names)
@@ -218,8 +219,8 @@ namespace gnubase::app
 					[&](const ui::MediaItem& item) { return item.attributes.value(name, Json()) != first; }))
 				different += (different.empty() ? "" : ",") + name;
 			else
-				attributes.emplace_back(
-					name, first.is_string() ? first.get<std::string>() : ui::widgets::format(first.get<float>()));
+				attributes.emplace_back("value-" + name,
+					first.is_string() ? first.get<std::string>() : ui::widgets::format(first.get<float>()));
 		}
 		attributes.emplace_back("different", different);
 		if (auto* open = dynamic_cast<Rml::ElementDocument*>(m_mediaAttributes.get());

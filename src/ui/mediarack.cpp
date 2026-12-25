@@ -238,6 +238,8 @@ namespace gnubase::ui
 					showMessage(job.at("error").get<std::string>(), true);
 				else if (m_place.page != Page::Library)
 					showMessage("", false);
+				if (job.at("state") == "cancelled")
+					refresh(); // no mediaLibrary.changed comes to replace the message
 			}));
 		m_subscriptions.push_back(binding.on("job.started",
 			[this](const engine::Event& event)
@@ -338,7 +340,11 @@ namespace gnubase::ui
 			else if (key == Rml::Input::KI_RETURN)
 			{
 				event.StopPropagation();
-				open(items.front());
+				if (std::all_of(items.begin(), items.end(),
+						[](const MediaItem& item) { return item.kind == MediaItem::Kind::Folder; }))
+					open(items.front());
+				else
+					m_actions.insert(items);
 			}
 		}
 		else if (event == Rml::EventId::Mousedown)
@@ -355,9 +361,21 @@ namespace gnubase::ui
 			const MediaItem& pressed = m_items[*row];
 			if (std::any_of(
 					chosen.begin(), chosen.end(), [&pressed](const MediaItem& item) { return item.id == pressed.id; }))
+			{
 				m_dragged = chosen;
+			}
 			else
+			{
 				m_dragged = {pressed};
+				// The context menu works on the selection, and the list selects on a left click only: a right click
+				// on a row that isn't selected selects it alone.
+				if (event.GetParameter<int>("button", 0) == 1)
+				{
+					if (Rml::Element* list = m_root->GetElementById("media-list"))
+						list->SetAttribute("value", std::to_string(*row));
+					showPreview();
+				}
+			}
 			m_dragged.erase(std::remove_if(m_dragged.begin(), m_dragged.end(),
 								[](const MediaItem& item) { return item.kind == MediaItem::Kind::Folder; }),
 				m_dragged.end());
@@ -424,7 +442,7 @@ namespace gnubase::ui
 		}
 		else if (id == "media-add-favorite")
 		{
-			const std::string folder = m_place.page == Page::Browser ? browsedFolder() : std::string();
+			const std::string folder = browsedFolder().id;
 			if (!folder.empty())
 				send("mediaLibrary.addFavorite", {{"folder", folder}});
 			else
@@ -503,7 +521,7 @@ namespace gnubase::ui
 		}
 		else if (id == "media-scan")
 		{
-			if (const std::string folder = browsedFolder(); !folder.empty())
+			if (const std::string folder = browsedFolder().id; !folder.empty())
 				send(event.GetParameter("value", false) ? "mediaLibrary.scan" : "mediaLibrary.removeFolder",
 					{{"folder", folder}});
 		}
@@ -512,7 +530,7 @@ namespace gnubase::ui
 			m_loop = event.GetParameter("value", false);
 			savePreview();
 			if (!m_previewing.empty())
-				preview();
+				play(m_previewing);
 		}
 		else if (id == "media-auto-play")
 		{
@@ -612,7 +630,7 @@ namespace gnubase::ui
 			break;
 		case Page::Browser:
 		{
-			Json parameters = {{"limit", g_shownFiles}};
+			Json parameters = {{"text", m_search}, {"limit", g_shownFiles}};
 			if (!m_place.folder.empty())
 				parameters["folder"] = m_place.folder;
 			ask("mediaLibrary.browse", parameters, [this](const Json& folder) { showFolder(folder); });
@@ -682,14 +700,14 @@ namespace gnubase::ui
 			item.id = each.at("path").get<std::string>();
 			item.name = each.at("name").get<std::string>();
 			item.scanned = each.at("scanned").get<bool>();
+			item.within = each.at("within").get<bool>();
 			items.push_back(std::move(item));
 		}
 		for (const Json& file : folder.at("files"))
 			items.push_back(fileItem(file));
-		const size_t cut = folder.at("total").get<size_t>() - folder.at("files").size();
-		m_folderScanned = folder.at("scanned").get<bool>();
-		items = named(std::move(items));
-		const size_t total = items.size() + cut;
+		m_shownFolder.scanned = folder.at("scanned").get<bool>();
+		m_shownFolder.within = folder.at("within").get<bool>();
+		const size_t total = folder.at("folders").size() + folder.at("total").get<size_t>();
 		showItems(std::move(items), total);
 	}
 
@@ -834,9 +852,10 @@ namespace gnubase::ui
 			level != nullptr && std::abs(level->GetAttribute<double>("value", 1.0) - m_level) > 1e-6)
 			level->SetAttribute("value", m_level);
 		// The File Browser's buttons are for the folder selected, or the one shown.
-		const std::string folder = browsedFolder();
-		setAttribute(m_root->GetElementById("media-scan"), "disabled", folder.empty());
-		setAttribute(m_root->GetElementById("media-scan"), "checked", !folder.empty() && scans(folder));
+		// One that is scanned with a folder around it can't be taken out alone.
+		const MediaItem folder = browsedFolder();
+		setAttribute(m_root->GetElementById("media-scan"), "disabled", folder.id.empty() || folder.within);
+		setAttribute(m_root->GetElementById("media-scan"), "checked", !folder.id.empty() && folder.scanned);
 	}
 
 	void MediaRack::showMessage(const std::string& text, bool error)
@@ -883,29 +902,28 @@ namespace gnubase::ui
 		return items;
 	}
 
-	std::string MediaRack::browsedFolder() const
+	MediaItem MediaRack::browsedFolder() const
 	{
 		if (m_place.page != Page::Browser)
 			return {};
-		const std::vector<MediaItem> items = selected();
-		return !items.empty() && items.front().kind == MediaItem::Kind::Folder ? items.front().id : m_place.folder;
-	}
-
-	bool MediaRack::scans(const std::string& folder) const
-	{
-		for (const MediaItem& item : m_items)
-			if (item.kind == MediaItem::Kind::Folder && item.id == folder)
-				return item.scanned;
-		return folder == m_place.folder && m_folderScanned;
+		if (const std::vector<MediaItem> items = selected();
+			!items.empty() && items.front().kind == MediaItem::Kind::Folder)
+			return items.front();
+		MediaItem shown = m_shownFolder;
+		shown.id = m_place.folder;
+		return shown;
 	}
 
 	void MediaRack::preview()
 	{
-		const std::vector<MediaItem> items = selected();
-		if (items.empty() || items.front().type != "audio")
-			return;
+		if (const std::vector<MediaItem> items = selected(); !items.empty() && items.front().type == "audio")
+			play(items.front().id);
+	}
+
+	void MediaRack::play(const std::string& file)
+	{
 		send("audition.start",
-			{{"file", items.front().id}, {"position", 0}, {"end", g_wholeFile}, {"loop", m_loop}, {"level", m_level}});
+			{{"file", file}, {"position", 0}, {"end", g_wholeFile}, {"loop", m_loop}, {"level", m_level}});
 	}
 
 	void MediaRack::stopPreview()

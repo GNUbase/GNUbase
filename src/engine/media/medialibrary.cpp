@@ -22,6 +22,7 @@
 #include <set>
 #include <string>
 #include <system_error>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -75,10 +76,26 @@ namespace gnubase::engine
 			return object(std::move(properties));
 		}
 
+		// A path as the library and JSON have it, or none if it can't be written in UTF-8: Linux allows any bytes in
+		// names, Windows invalid UTF-16.
+		std::optional<std::string> utf8(const fs::path& path)
+		{
+			try
+			{
+				if (std::string text = path.u8string(); text::isUtf8(text))
+					return text;
+			}
+			catch (const std::system_error&) // invalid UTF-16
+			{
+				return std::nullopt;
+			}
+			return std::nullopt;
+		}
+
 		// A media type by a file's extension: "audio", "midi", or null for other files.
 		const char* typeOf(const fs::path& file)
 		{
-			const std::string extension = text::asciiLower(file.extension().u8string());
+			const std::string extension = text::asciiLower(utf8(file.extension()).value_or(std::string()));
 			if (std::find(g_audioExtensions.begin(), g_audioExtensions.end(), extension) != g_audioExtensions.end())
 				return "audio";
 			if (std::find(g_midiExtensions.begin(), g_midiExtensions.end(), extension) != g_midiExtensions.end())
@@ -89,8 +106,8 @@ namespace gnubase::engine
 		// Hidden files, among them the ones macOS keeps beside others on foreign drives ("._Kick.wav").
 		bool hidden(const fs::path& path)
 		{
-			const std::string name = path.filename().u8string();
-			return !name.empty() && name.front() == '.';
+			const fs::path name = path.filename();
+			return !name.empty() && name.native().front() == '.';
 		}
 
 		// A folder as the library names it: absolute, with the system's separators and none at the end.
@@ -121,6 +138,28 @@ namespace gnubase::engine
 			return path;
 #endif
 		}
+
+		// The library's files by their comparable paths. A file has one path there, the one it was first found under,
+		// however the folder is spelled that a scan or a client names.
+		class Paths
+		{
+		public:
+			explicit Paths(const Json& files)
+			{
+				for (const auto& item : files.items())
+					m_paths.emplace(comparable(item.key()), item.key());
+			}
+
+			// The library's path of the file, or the one given if the library doesn't have it.
+			std::string find(const std::string& path) const
+			{
+				const auto found = m_paths.find(comparable(path));
+				return found == m_paths.end() ? path : found->second;
+			}
+
+		private:
+			std::unordered_map<std::string, std::string> m_paths;
+		};
 
 		// Tells which paths are in a folder, or in one of its folders.
 		class Inside
@@ -236,17 +275,19 @@ namespace gnubase::engine
 		}
 
 		// Looks through the folders for media files, on a job's thread: "files" has those that are new or changed
-		// since known was made, "removed" those of known that are gone.
+		// since known was made, "removed" those of known that are gone. unreadable counts those that can't be read or
+		// whose paths aren't valid text.
 		Json scan(const std::vector<std::string>& folders, const Json& known, JobContext& job, int& unreadable)
 		{
 			Json files = Json::object();
 			Json removed = Json::array();
+			const Paths paths(known);
 			size_t done = 0;
 			for (const std::string& folder : folders)
 			{
 				const fs::path root = fs::u8path(folder);
 				std::error_code error;
-				std::vector<fs::path> found;
+				std::vector<std::pair<fs::path, std::string>> found; // with the library's paths
 				auto entry =
 					fs::recursive_directory_iterator(root, fs::directory_options::skip_permission_denied, error);
 				for (; !error && entry != fs::recursive_directory_iterator(); entry.increment(error))
@@ -255,24 +296,28 @@ namespace gnubase::engine
 					std::error_code ignored;
 					if (hidden(entry->path()))
 						entry.disable_recursion_pending();
-					else if (typeOf(entry->path()) != nullptr && entry->is_regular_file(ignored))
-						found.push_back(entry->path());
+					else if (typeOf(entry->path()) == nullptr || !entry->is_regular_file(ignored))
+						continue;
+					else if (const std::optional<std::string> path = utf8(entry->path()))
+						found.emplace_back(entry->path(), paths.find(*path));
+					else
+						++unreadable;
 				}
 				for (size_t i = 0; i < found.size(); ++i)
 				{
+					const auto& [file, path] = found[i];
 					job.checkCancelled();
 					job.progress(
 						(static_cast<double>(done) + (static_cast<double>(i) / static_cast<double>(found.size()))) /
 							static_cast<double>(folders.size()),
-						found[i].filename().u8string());
-					const auto now = stamp(found[i]);
+						file.filename().u8string());
+					const auto now = stamp(file);
 					if (!now)
 						continue;
-					const std::string path = found[i].u8string();
 					if (const auto before = known.find(path); before != known.end() &&
 						before->at("size") == now->first && before->at("modified") == now->second)
 						continue;
-					if (std::optional<Json> described = describe(found[i], typeOf(found[i]), now->first, now->second))
+					if (std::optional<Json> described = describe(file, typeOf(file), now->first, now->second))
 						files[path] = std::move(*described);
 					else
 						++unreadable;
@@ -280,11 +325,13 @@ namespace gnubase::engine
 				// A file goes from the library only when it is known to be gone, so that a drive that isn't there now,
 				// or a folder that couldn't be read, doesn't cost the attributes of its files.
 				const Inside inside(folder);
-				const std::set<fs::path> there(found.begin(), found.end());
+				std::set<std::string> there;
+				for (const auto& each : found)
+					there.insert(each.second);
 				std::vector<std::string> gone;
 				for (const auto& item : known.items())
-					if (const fs::path file = fs::u8path(item.key());
-						inside(item.key()) && there.count(file) == 0 && !fs::exists(file, error) && !error)
+					if (inside(item.key()) && there.count(item.key()) == 0 &&
+						!fs::exists(fs::u8path(item.key()), error) && !error)
 						gone.push_back(item.key());
 				if (fs::is_directory(root, error))
 					for (std::string& file : gone)
@@ -360,9 +407,9 @@ namespace gnubase::engine
 
 		Json folderSchema()
 		{
-			return object(
-				{{"name", {{"type", "string"}}}, {"path", {{"type", "string"}}}, {"scanned", {{"type", "boolean"}}}},
-				{"name", "path", "scanned"});
+			return object({{"name", {{"type", "string"}}}, {"path", {{"type", "string"}}},
+							  {"scanned", {{"type", "boolean"}}}, {"within", {{"type", "boolean"}}}},
+				{"name", "path", "scanned", "within"});
 		}
 
 		Json mediaSchema()
@@ -428,6 +475,9 @@ namespace gnubase::engine
 					{"file", m_store.file().empty() ? Json(nullptr) : Json(m_store.file().u8string())},
 					{"readOnly", m_store.loadReport().readOnly}, {"problems", m_store.loadReport().problems}};
 			}
+
+			// Whether a folder is in one of the library's, and so scanned with it.
+			bool within(const std::string& folder) const { return insideAny(folders(), folder); }
 
 			// Adds a folder to those scanned, unless it is in one of them; it takes the place of those inside it.
 			void addFolder(const std::string& folder)
@@ -534,12 +584,21 @@ namespace gnubase::engine
 
 		Json browse(const Library& library, const Json& parameters)
 		{
+			const TextSearch text(parameters.value("text", std::string()));
 			Json folders = Json::array();
 			Json files = Json::array();
-			const auto addFolder = [&](const fs::path& path, const std::string& name)
+			// Adds a folder, by its own name unless another is given, if it fits the text.
+			const auto addFolder = [&](const fs::path& folder, const std::string& given = {})
 			{
-				const std::string text = path.u8string();
-				folders.push_back({{"name", name}, {"path", text}, {"scanned", library.scans(text)}});
+				const std::optional<std::string> path = utf8(folder);
+				if (!path)
+					return;
+				std::string name = given;
+				if (name.empty())
+					name = folder.has_filename() ? folder.filename().u8string() : *path;
+				if (text.matches(text::asciiLower(name)))
+					folders.push_back({{"name", std::move(name)}, {"path", *path}, {"scanned", library.scans(*path)},
+						{"within", library.within(*path)}});
 			};
 			const auto given = parameters.find("folder");
 			if (given == parameters.end())
@@ -548,12 +607,13 @@ namespace gnubase::engine
 					addFolder(
 						fs::u8path(favorite.at("folder").get<std::string>()), favorite.at("name").get<std::string>());
 				for (const fs::path& root : rootFolders())
-					addFolder(root, root.has_filename() ? root.filename().u8string() : root.u8string());
-				return {{"folder", nullptr}, {"parent", nullptr}, {"scanned", false}, {"folders", std::move(folders)},
-					{"files", std::move(files)}, {"total", 0}};
+					addFolder(root);
+				return {{"folder", nullptr}, {"parent", nullptr}, {"scanned", false}, {"within", false},
+					{"folders", std::move(folders)}, {"files", std::move(files)}, {"total", 0}};
 			}
 			const std::string folder = existingFolder(given->get<std::string>());
 			const fs::path path = fs::u8path(folder);
+			const Paths paths(library.files());
 			std::error_code error;
 			auto entry = fs::directory_iterator(path, fs::directory_options::skip_permission_denied, error);
 			require(!error, "can't read the folder " + folder + ": " + error.message());
@@ -564,20 +624,24 @@ namespace gnubase::engine
 					continue;
 				if (entry->is_directory(ignored))
 				{
-					addFolder(entry->path(), entry->path().filename().u8string());
+					addFolder(entry->path());
+					continue;
 				}
-				else if (const char* type = typeOf(entry->path()))
-				{
-					const std::string file = entry->path().u8string();
-					const auto known = library.files().find(file);
-					files.push_back(media(file, type, known == library.files().end() ? nullptr : &*known));
-				}
+				const char* type = typeOf(entry->path());
+				const std::optional<std::string> name = utf8(entry->path());
+				if (type == nullptr || !name)
+					continue;
+				const std::string file = paths.find(*name);
+				const auto known = library.files().find(file);
+				Json found = media(file, type, known == library.files().end() ? nullptr : &*known);
+				if (text.matches(searchable(found)))
+					files.push_back(std::move(found));
 			}
 			std::sort(folders.begin(), folders.end(), byName);
 			const size_t total = files.size();
 			return {{"folder", folder},
 				{"parent", path.has_relative_path() ? Json(path.parent_path().u8string()) : Json()},
-				{"scanned", library.scans(folder)}, {"folders", std::move(folders)},
+				{"scanned", library.scans(folder)}, {"within", library.within(folder)}, {"folders", std::move(folders)},
 				{"files", limited(std::move(files), parameters)}, {"total", total}};
 		}
 
@@ -593,12 +657,15 @@ namespace gnubase::engine
 				{
 					added = changed = removed = 0;
 					Json after = before;
+					// Again, not only in the scan: another one may have found the files meanwhile.
+					const Paths paths(before);
 					for (const auto& item : parameters.at("files").items())
 					{
 						if (!insideAny(folders, item.key()))
 							continue; // the folder was taken out while the scan ran
 						Json entry = item.value();
-						if (const auto old = before.find(item.key()); old == before.end())
+						const std::string path = paths.find(item.key());
+						if (const auto old = before.find(path); old == before.end())
 						{
 							++added;
 						}
@@ -608,7 +675,7 @@ namespace gnubase::engine
 							if (old->contains("attributes"))
 								entry["attributes"] = old->at("attributes");
 						}
-						after[item.key()] = std::move(entry);
+						after[path] = std::move(entry);
 					}
 					for (const Json& path : parameters.at("removed"))
 						removed += static_cast<int>(after.erase(path.get<std::string>()));
@@ -623,9 +690,10 @@ namespace gnubase::engine
 				[&parameters](const Json& before)
 				{
 					Json after = before;
+					const Paths paths(before);
 					for (const Json& path : parameters.at("files"))
 					{
-						const auto name = path.get<std::string>();
+						const std::string name = paths.find(path.get<std::string>());
 						const auto entry = after.find(name);
 						require(entry != after.end(), name + " isn't in the media library: scan its folder first");
 						Json attributes = entry->value("attributes", Json::object());
@@ -809,8 +877,9 @@ namespace gnubase::engine
 				"Scans a folder with its subfolders for media files (audio and MIDI files) and keeps it among the "
 				"library's folders, or without folder scans all of them again: new and changed files are read, files "
 				"that are gone are taken out, and the attributes the user gave stay. The files of a folder or drive "
-				"that isn't there now stay too. Hidden files and files that can't be read are left out. Returns the "
-				"job, whose result counts the files added, changed, removed and unreadable; the library changes, with "
+				"that isn't there now stay too. Hidden files, files that can't be read and those whose names aren't "
+				"valid text are left out. Returns the job, whose result counts the files added, changed, removed and "
+				"unreadable; the library changes, with "
 				"mediaLibrary.changed, once it is done.",
 				object({{"folder", path}}), jobResult, false},
 			[library, &jobs](CommandContext& context)
@@ -936,17 +1005,18 @@ namespace gnubase::engine
 
 		engine.registerCommand(
 			{"mediaLibrary.browse", 1,
-				"What a folder on the disk holds (File Browser, reference manual p. 764), and whether the library "
-				"scans it: its folders, each with whether the library scans it, and its media files, at most limit "
-				"(default 1000) of total, sorted by "
-				"name, with what the library knows of them if they are inLibrary. Without folder, the folders to "
-				"start from: the favorites, the user's own one and the drives, or the root folder. Hidden ones are "
-				"left out.",
-				object({{"folder", path}, {"limit", limit}}),
+				"What a folder on the disk holds (File Browser, reference manual p. 764): its folders and its media "
+				"files, at most limit (default 1000) of total, sorted by name, with what the library knows of them if "
+				"they are inLibrary. text leaves only the folders whose names, and the files whose names or "
+				"attributes, have it, as in mediaLibrary.search. scanned says of the folder and those in it whether "
+				"the library scans them, within whether it does so because one around them is scanned. Without folder, "
+				"the folders to start from: the favorites, the user's own one and the drives, or the root folder. "
+				"Hidden ones and those whose names aren't valid text are left out.",
+				object({{"folder", path}, {"text", {{"type", "string"}, {"maxLength", 1000}}}, {"limit", limit}}),
 				object({{"folder", {{"type", {"string", "null"}}}}, {"parent", {{"type", {"string", "null"}}}},
-						   {"scanned", {{"type", "boolean"}}}, {"folders", listOf(folderSchema())},
-						   {"files", listOf(mediaSchema())}, {"total", integer}},
-					{"folder", "parent", "scanned", "folders", "files", "total"}),
+						   {"scanned", {{"type", "boolean"}}}, {"within", {{"type", "boolean"}}},
+						   {"folders", listOf(folderSchema())}, {"files", listOf(mediaSchema())}, {"total", integer}},
+					{"folder", "parent", "scanned", "within", "folders", "files", "total"}),
 				true},
 			[library](CommandContext& context) { return browse(*library, context.parameters()); });
 

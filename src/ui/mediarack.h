@@ -36,6 +36,7 @@ namespace gnubase::ui
 		std::string type;                                 // a file's: "audio" or "midi"
 		bool inLibrary = false;                           // a file the media library knows, whose attributes can be set
 		bool scanned = false;                             // a folder the media library scans
+		bool within = false;                              // a folder scanned with one around it
 		engine::Json attributes = engine::Json::object(); // a file's
 	};
 
@@ -114,10 +115,12 @@ namespace gnubase::ui
 		void send(const std::string& command, const engine::Json& parameters);
 		void open(const MediaItem& item);
 		std::vector<MediaItem> selected() const;
-		// The folder the File Browser's buttons work on: the one selected, or else the one it shows.
-		std::string browsedFolder() const;
-		bool scans(const std::string& folder) const;
+		// The folder the File Browser's buttons work on: the one selected, or else the one it shows. Its id is empty
+		// where there is none.
+		MediaItem browsedFolder() const;
+		// Previews the selected file, or the one given.
 		void preview();
+		void play(const std::string& file);
 		void stopPreview();
 		void savePreview();
 
@@ -134,7 +137,7 @@ namespace gnubase::ui
 		std::map<std::string, std::string> m_filters; // the attribute filter: values by attribute
 		std::vector<MediaItem> m_items;               // the rows
 		std::vector<MediaItem> m_favorites;           // the tiles of the Favorites page
-		bool m_folderScanned = false;                 // the folder that the File Browser shows is scanned
+		MediaItem m_shownFolder;                      // whether the folder that the File Browser shows is scanned
 		std::string m_menuFolder;                     // the favorite whose menu is open
 		uint64_t m_asked = 0;                         // counts the queries, so that only the last one's answer shows
 		std::string m_previewing;                     // the file that plays
