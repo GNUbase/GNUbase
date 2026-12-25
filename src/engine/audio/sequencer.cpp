@@ -2229,8 +2229,11 @@ namespace gnubase::engine
 	graph::ProcessEvent MidiSequencer::overdubbedOn(
 		const graph::ProcessEvent& note, const graph::ProcessEvent& event, uint32_t offset) noexcept
 	{
-		graph::ProcessEvent expression = midi::expressionEvent(
-			static_cast<plugin::NoteExpression>(event.parameter), event.parameterValue, note.channel, note.key, offset);
+		// Any controller is a kind, but the enumeration names the first and the last one only.
+		// NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
+		const auto type = static_cast<plugin::NoteExpression>(event.parameter);
+		graph::ProcessEvent expression =
+			midi::expressionEvent(type, event.parameterValue, note.channel, note.key, offset);
 		expression.output = note.output;
 		return expression;
 	}
