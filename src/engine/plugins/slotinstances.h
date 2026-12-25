@@ -305,6 +305,9 @@ namespace gnubase::engine::plugins
 		// [command thread] A state the slot's plugin was just loaded with, which the slot's instance keeps so that the
 		// next graph build doesn't make the plugin again.
 		void adoptState(uint64_t slot, std::shared_ptr<const std::vector<uint8_t>> state);
+		// [command thread] Gives the slot's plugin the state back that it had before the last load, on the plugin job
+		// thread, and reports its values as a rescan does: the document takes them as the plugin's own.
+		void restoreState(uint64_t slot, std::shared_ptr<const std::vector<uint8_t>> before);
 		// [any thread] Lists a plugin's presets on the plugin job thread, making a temporary instance for it. Cached
 		// per plugin by the caller, so it runs once per plugin, not per slot instance.
 		std::future<std::vector<plugin::PresetInfo>> discoverPresets(const std::string& plugin);

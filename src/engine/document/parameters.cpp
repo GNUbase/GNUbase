@@ -290,13 +290,15 @@ namespace gnubase::engine
 			channel.instrumentParameters[id] = value;
 			if (!isHostedInstrument(channel))
 				return;
-			// The value came from the host, so the automation sends it; the plugin's own reported value stays for
-			// when the value set is undone.
+			// The document's value follows what the plugin has, and it came from the host: the automation sends it.
 			if (const auto reported = project.pluginParameters.find(channel.id);
 				reported != project.pluginParameters.end())
 				for (PluginParameter& each : reported->second)
 					if (each.id == id)
+					{
+						each.value = value;
 						each.fromPlugin = false;
+					}
 		}
 
 		// A hosted effect's default quick controls: the first 8 automatable, non-hidden, writable parameters, in the
@@ -729,19 +731,20 @@ namespace gnubase::engine
 				const std::string& plugin = project.slots.at(parameter.target.slot).plugin;
 				for (const ObjectId other : linkedTo(project, channel.id, "inserts", linked, quick))
 				{
-					const Channel& otherChannel = project.channels.at(other);
+					Channel& otherChannel = project.channels.at(other);
 					if (otherChannel.format == ChannelFormat::None || index >= otherChannel.slots.size())
 						continue;
-					Slot& otherSlot = project.slots.at(otherChannel.slots[index]);
+					const Slot& otherSlot = project.slots.at(otherChannel.slots[index]);
 					if (otherSlot.plugin != plugin)
 						continue;
-					const processors::ParameterInfo& info = parameter.info;
-					const auto current = otherSlot.parameters.find(parameter.target.parameter);
-					const double old = current != otherSlot.parameters.end() ? current->second : info.defaultValue;
-					const double value = follow(old, info);
-					if (value == old)
+					// From what its plugin has, which may have changed the parameter itself.
+					ChannelParameter otherParameter = parameter;
+					otherParameter.target.slot = otherSlot.id;
+					const double old = value(project, otherChannel, otherParameter);
+					const double followed = follow(old, parameter.info);
+					if (followed == old)
 						continue;
-					otherSlot.parameters[parameter.target.parameter] = value;
+					setValue(project, otherChannel, otherParameter, followed);
 					context.emit("plugin.changed", {{"slot", model.describeSlot(project, otherSlot.id)}});
 				}
 				return;

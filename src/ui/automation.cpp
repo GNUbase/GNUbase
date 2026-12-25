@@ -374,9 +374,9 @@ namespace gnubase::ui
 			Json held = Json::array();
 			for (const int index : open->heldButtons())
 				held.push_back(buttonName(index));
-			list.push_back({{"id", open->id()}, {"main", open->main()}, {"width", open->pixelSize().width},
-				{"height", open->pixelSize().height}, {"dpRatio", open->dpRatio()}, {"documents", std::move(documents)},
-				{"heldButtons", std::move(held)}});
+			list.push_back({{"id", open->id()}, {"main", open->main()}, {"title", open->title()},
+				{"width", open->pixelSize().width}, {"height", open->pixelSize().height}, {"dpRatio", open->dpRatio()},
+				{"documents", std::move(documents)}, {"heldButtons", std::move(held)}});
 		}
 		const auto* system = dynamic_cast<SystemInterface*>(Rml::GetSystemInterface());
 		return {{"windows", std::move(list)}, {"cursor", system != nullptr ? system->cursor() : std::string()}};

@@ -632,9 +632,7 @@ namespace gnubase::engine
 					if (context.parameters().value("mode", std::string("crossfade")) == "timeStretch")
 					{
 						require(!context.nested(), "timeStretch cannot be part of a transaction");
-						const auto folder = model.file().empty()
-							? unsavedMediaFolder(engine.settingsDirectory())
-							: mediaFolderFor(std::filesystem::u8path(model.file()));
+						const std::filesystem::path folder = model.writeFolder();
 						require(!folder.empty(), "there is no folder to render into: save the project first");
 						const auto revision = context.call("project.revision").at("revision").get<uint64_t>();
 						context.markUnchanged();

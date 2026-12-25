@@ -16,6 +16,7 @@
 #include "engine/metronome/metronomesettings.h"
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/drummaps.h"
+#include "engine/midi/drumscore.h"
 #include "engine/midi/mpeinput.h"
 #include "engine/midi/patterns.h"
 #include "engine/processors/builtin.h"
@@ -1608,7 +1609,10 @@ namespace gnubase::engine
 			const DrumSound& sound = map.sounds[pitch];
 			sounds.push_back({{"pitch", pitch}, {"name", sound.name}, {"snap", midi::toString(sound.snap)},
 				{"mute", sound.mute}, {"iNote", sound.iNote}, {"oNote", sound.oNote},
-				{"channel", sound.channel < 0 ? Json(nullptr) : Json(sound.channel)}, {"output", sound.output}});
+				{"channel", sound.channel < 0 ? Json(nullptr) : Json(sound.channel)}, {"output", sound.output},
+				{"displayNote", sound.score.displayNote}, {"notehead", sound.score.notehead},
+				{"voice", sound.score.voice}, {"instrumentType", sound.score.instrumentType},
+				{"technique", sound.score.technique}});
 		}
 		return {{"id", map.id}, {"name", map.name}, {"sounds", sounds}, {"order", map.order}};
 	}
@@ -1628,8 +1632,8 @@ namespace gnubase::engine
 			sound.snap = snap.value_or(sound.snap);
 		}
 		sound.mute = json.value("mute", sound.mute);
-		for (const auto& [key, note] :
-			{std::pair<const char*, uint8_t*>{"iNote", &sound.iNote}, {"oNote", &sound.oNote}})
+		for (const auto& [key, note] : {std::pair<const char*, uint8_t*>{"iNote", &sound.iNote},
+				 {"oNote", &sound.oNote}, {"displayNote", &sound.score.displayNote}})
 			if (json.contains(key))
 			{
 				const auto value = json.at(key).get<int64_t>();
@@ -1643,6 +1647,17 @@ namespace gnubase::engine
 			check(sound.channel >= -1 && sound.channel <= 15, "channel must be 0 to 15, or null or -1 for Any");
 		}
 		sound.output = json.value("output", sound.output);
+		const auto choose = [&json, &check](const char* key, const auto& names, std::string& value)
+		{
+			if (!json.contains(key))
+				return;
+			value = json.at(key).get<std::string>();
+			check(std::find(names.begin(), names.end(), value) != names.end(), std::string(key) + " can't be " + value);
+		};
+		choose("notehead", midi::g_drumNoteheads, sound.score.notehead);
+		choose("voice", midi::g_drumVoices, sound.score.voice);
+		choose("instrumentType", midi::g_drumInstrumentTypes, sound.score.instrumentType);
+		choose("technique", midi::g_drumTechniques, sound.score.technique);
 		return sound;
 	}
 
@@ -1975,6 +1990,35 @@ namespace gnubase::engine
 			tempo.push_back(
 				{point.at("position").get<time::Ticks>(), point.at("bpm").get<double>(), point.at("ramp").get<bool>()});
 		return time::TempoMap(tempo);
+	}
+
+	Json toJson(const TransportState& state)
+	{
+		return {{"cursor", state.cursor}, {"left", state.left}, {"right", state.right}, {"cycle", state.cycle},
+			{"lockPunchToLocators", state.lockPunchToLocators}, {"punchInPosition", state.punchInPosition},
+			{"punchOutPosition", state.punchOutPosition}, {"punchIn", state.punchIn}, {"punchOut", state.punchOut},
+			{"preRoll", state.preRoll}, {"preRollSeconds", state.preRollSeconds}, {"postRoll", state.postRoll},
+			{"postRollSeconds", state.postRollSeconds}};
+	}
+
+	TransportState transportStateFrom(const Json& json)
+	{
+		// The transport clamps the positions and amounts to what it takes.
+		TransportState state;
+		state.cursor = json.value("cursor", state.cursor);
+		state.left = json.value("left", state.left);
+		state.right = json.value("right", state.right);
+		state.cycle = json.value("cycle", state.cycle);
+		state.lockPunchToLocators = json.value("lockPunchToLocators", state.lockPunchToLocators);
+		state.punchInPosition = json.value("punchInPosition", state.punchInPosition);
+		state.punchOutPosition = json.value("punchOutPosition", state.punchOutPosition);
+		state.punchIn = json.value("punchIn", state.punchIn);
+		state.punchOut = json.value("punchOut", state.punchOut);
+		state.preRoll = json.value("preRoll", state.preRoll);
+		state.preRollSeconds = json.value("preRollSeconds", state.preRollSeconds);
+		state.postRoll = json.value("postRoll", state.postRoll);
+		state.postRollSeconds = json.value("postRollSeconds", state.postRollSeconds);
+		return state;
 	}
 
 	Json toJson(const Project& project)
@@ -4385,7 +4429,11 @@ namespace gnubase::engine
 		dropLinkGroupLoops(project);
 		for (const Json& item : json.value("drumMaps", Json::array()))
 		{
-			const DrumMap map = drumMapFromJson(item, midi::emptyDrumMap());
+			DrumMap map = drumMapFromJson(item, midi::emptyDrumMap());
+			// Files from before the score settings (#1838): the settings their sounds' names say.
+			for (const Json& sound : item.value("sounds", Json::array()))
+				if (!sound.contains("instrumentType"))
+					midi::setDrumScore(map, sound.at("pitch").get<int>());
 			project.drumMaps[map.id] = map;
 		}
 		for (auto& [id, track] : project.trackById)
@@ -4447,6 +4495,8 @@ namespace gnubase::engine
 		project.nudge =
 			nudgeSettingsFrom(json.value("nudge", Json::object()), NudgeSettings(), true); // before #2206: none
 		// Files from before project previews' start have none, and start from a middle section.
+		if (const auto transport = json.find("transport"); transport != json.end())
+			project.transport = transportStateFrom(*transport);
 		if (const auto start = json.find("previewStart"); start != json.end() && start->is_number_integer())
 			project.previewStart = std::clamp(start->get<time::Samples>(), time::Samples{0}, time::g_maxPosition);
 		const Json mixers = json.value("mixers", Json::object()); // files from before #106 have none
