@@ -905,6 +905,8 @@ namespace gnubase::engine
 				{
 					for (ExpressionPoint& point : note.expressions)
 						point.position = moved(note.position + point.position) - moved(note.position);
+					const time::Ticks end = note.position + note.length;
+					note.releaseLength = moved(end + note.releaseLength) - moved(end);
 					stretch(note.position, note.length);
 					if (note.origin)
 					{
@@ -1964,7 +1966,7 @@ namespace gnubase::engine
 			return {{"events", idsOf(items)}};
 		}
 
-		Json removeEvents(Project& project, CommandContext& context)
+		Json removeCommand(Project& project, CommandContext& context)
 		{
 			for (const Item& item : itemsFrom(project, context.parameters(), true))
 				removeItem(project, item, 0, context);
@@ -4714,8 +4716,8 @@ namespace gnubase::engine
 
 		// An audio part's events become like source's, at the same places from its start: each changes in place,
 		// keeping its id, its place in the stack and its crossfades with events outside the part, and what source
-		// added or removed is added or removed. Added events come in front, as copyOf adds them, unless they share
-		// the place of an event they pair with, as the pieces of a split do.
+		// added or removed is added or removed. Added events come in front, as copyOf adds them, unless they have
+		// the place of an event that is paired, as the pieces of a split do, or was, as a bounced event does (#2871).
 		void copyContents(const SharedParts& before, Project& project, const AudioPart& source, const AudioPart& part,
 			CommandContext& context)
 		{
@@ -4746,6 +4748,8 @@ namespace gnubase::engine
 					kept.insert(pair->second);
 					places[frontOf(*event)] = frontOf(project.audioEvents.at(pair->second));
 				}
+			for (const auto& [from, to] : pairs) // the places of the events that source removed
+				places.emplace(frontOf(before.audioEvents.at(from)), frontOf(was->at(to)));
 			std::vector<ObjectId> removed;
 			for (const AudioEvent* event : eventsIn(project, part.id))
 				if (kept.count(event->id) == 0)
@@ -4793,6 +4797,12 @@ namespace gnubase::engine
 				project.audioEvents[copy.id] = copy;
 			}
 		}
+	}
+
+	void removeEvents(Project& project, const std::vector<ObjectId>& events, CommandContext& context)
+	{
+		for (const Item& item : itemsFrom(project, {{"events", events}}, true))
+			removeItem(project, item, 0, context);
 	}
 
 	void syncSharedParts(const SharedParts& before, Project& project, CommandContext& context)
@@ -5135,7 +5145,7 @@ namespace gnubase::engine
 		addEdit(engine,
 			{"event.remove", 1, "Removes audio events and MIDI parts. Locked ones can't be removed." + wholeGroups,
 				schema({{"events", events()}, {"wholeGroups", boolean()}}, {"events"}), {{"type", "object"}}, false},
-			"Delete", removeEvents);
+			"Delete", removeCommand);
 
 		addEdit(engine,
 			{"event.get", 1,

@@ -23,7 +23,9 @@
 #include <limits>
 #include <map>
 #include <optional>
+#include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -414,6 +416,121 @@ namespace gnubase::engine
 		}
 	}
 
+	namespace
+	{
+		// Overdub Note Exp. (#1515, reference manual p. 1307): what a track's takes recorded of its assigned messages
+		// becomes the expression of the notes of its unlocked parts that play there, their release phases included,
+		// take after take. In each note an expression's new points replace the old ones from the first to the last
+		// new one; with the latch buffer (latched) a value holds, for the notes that start later too, until the take
+		// ends or the buffer is reset (p. 1308), but not poly pressure's, which the buffer leaves out. Returns whether
+		// it changed a note.
+		bool overdubExpression(const Project& project, const Run& run, const Track& track, const Json& entry)
+		{
+			struct Point
+			{
+				time::Ticks position = 0;
+				std::string type; // empty: the latch buffer was reset
+				double value = 0.0;
+				int pitch = -1; // poly pressure's key, or -1 for every note
+			};
+			const auto ticks = [&project](time::Samples samples)
+			{ return project.tempo.toTicks(samples, project.sampleRate); };
+			const bool latched = entry.value("latched", false);
+			const Json& takes = entry.at("takes");
+			std::vector<std::vector<Point>> points(takes.size());
+			for (const Json& item : entry.at("overdub"))
+				if (const auto take = item.value("take", size_t{0}); take < points.size())
+					points[take].push_back({ticks(item.at("position").get<time::Samples>()),
+						item.value("type", std::string()), item.value("value", 0.0), item.value("pitch", -1)});
+			bool changed = false;
+			for (size_t i = 0; i < takes.size(); ++i)
+			{
+				const auto takeStart = takes[i].at("position").get<time::Samples>();
+				const time::Ticks from = ticks(takeStart);
+				const time::Ticks to = ticks(takeStart + takes[i].at("length").get<time::Samples>());
+				std::stable_sort(points[i].begin(), points[i].end(),
+					[](const Point& a, const Point& b) { return a.position < b.position; });
+				std::set<std::string> types;
+				for (const Point& point : points[i])
+					if (!point.type.empty())
+						types.insert(point.type);
+				std::vector<std::tuple<ObjectId, std::string, Json>> edits; // per part and expression
+				for (const auto& [partId, part] : project.midiParts)
+				{
+					if (part.track != track.id || part.mute || part.lock)
+						continue;
+					const time::Ticks partStart = time::toTicks(part.position, project.tempo, project.sampleRate);
+					const time::Ticks partEnd = time::toTicks(
+						{part.position.base, part.position.value + part.length}, project.tempo, project.sampleRate);
+					for (const std::string& type : types)
+					{
+						Json notes = Json::array();
+						for (const auto& each : part.notes)
+						{
+							const Note& note = each.second;
+							const time::Ticks noteStart = partStart + note.position;
+							const time::Ticks first = std::max(noteStart, from);
+							// Up to its last tick: what comes with its end, or with the take's, is no longer its.
+							const time::Ticks last =
+								std::min({noteStart + note.length + note.releaseLength, partEnd, to}) - 1;
+							if (note.mute || last < first)
+								continue;
+							// A span of new points: from its first one, or where the note or the take starts, on.
+							std::optional<time::Ticks> open;
+							bool holds = false; // a latched value goes on
+							Json added = Json::array();
+							time::Ticks end = 0;
+							const auto close = [&](time::Ticks at)
+							{
+								if (open)
+									notes.push_back({{"id", note.id}, {"from", *open - noteStart},
+										{"to", at - noteStart}, {"points", std::exchange(added, Json::array())}});
+								open.reset();
+							};
+							for (const Point& point : points[i])
+							{
+								if (point.position > last)
+									break;
+								const bool resets = point.type.empty();
+								if (!resets && (point.type != type || (point.pitch >= 0 && point.pitch != note.pitch)))
+									continue;
+								const bool latches = latched && !resets && point.pitch < 0;
+								if (point.position < first)
+								{
+									if (!latches && !resets)
+										continue;
+									open.reset(); // the latest value before it is what it starts with
+									added = Json::array();
+								}
+								const time::Ticks at = std::max(point.position, first);
+								if (resets)
+								{
+									if (std::exchange(holds, false))
+										close(std::max(at - 1, open.value_or(at)));
+									continue;
+								}
+								holds = holds || latches;
+								if (!open)
+									open = at;
+								added.push_back({{"position", at - noteStart}, {"value", point.value}});
+								end = at;
+							}
+							close(holds ? last : end);
+						}
+						if (!notes.empty())
+							edits.emplace_back(partId, type, std::move(notes));
+					}
+				}
+				for (const auto& [part, type, notes] : edits)
+					changed = !run("note.replaceExpression", {{"part", part}, {"type", type}, {"notes", notes}})
+								   .at("notes")
+								   .empty() ||
+						changed;
+			}
+			return changed;
+		}
+	}
+
 	void ProjectModel::registerRecordingCommands(Engine& engine, Jobs& jobs)
 	{
 		const Json integer = {{"type", "integer"}};
@@ -437,12 +554,17 @@ namespace gnubase::engine
 					{"expressions", expressionsSchema()}}},
 			{"required", {"position", "length", "pitch", "velocity"}}};
 		const Json controller = {{"type", "object"}, {"properties", {{"take", takeIndex}}}, {"required", {"position"}}};
+		const Json overdubbed = {{"type", "object"}, {"additionalProperties", false}, {"required", {"position"}},
+			{"properties",
+				{{"position", integer}, {"take", takeIndex},
+					{"type", {{"type", "string"}, {"enum", g_pointExpressionNames}}}, {"value", number},
+					{"pitch", {{"type", "integer"}, {"minimum", 0}, {"maximum", 127}}}}}};
 		const Json track = {{"type", "object"}, {"additionalProperties", false},
 			{"properties",
 				{{"track", integer}, {"path", {{"type", "string"}}}, {"takes", {{"type", "array"}, {"items", take}}},
 					{"notes", {{"type", "array"}, {"items", note}}},
-					{"controllers", {{"type", "array"}, {"items", controller}}},
-					{"chordsOnly", {{"type", "boolean"}}}}},
+					{"controllers", {{"type", "array"}, {"items", controller}}}, {"chordsOnly", {{"type", "boolean"}}},
+					{"overdub", {{"type", "array"}, {"items", overdubbed}}}, {"latched", {{"type", "boolean"}}}}},
 			{"required", {"track", "takes"}}};
 
 		add(engine,
@@ -493,7 +615,15 @@ namespace gnubase::engine
 				"With the chord track record-enabled (chord.setTrack recordEnable, reference manual p. 1345), the "
 				"chords that each take's notes make replace the chord events over that take, take after take; a MIDI "
 				"or instrument track with chordsOnly only monitored while the chord track recorded: its notes make "
-				"chord events and no part. chordEvents false (midi.insertRetrospective) makes none. "
+				"chord events and no part. A MIDI or instrument track with overdub, which it has with Overdub Note "
+				"Exp. "
+				"on (noteExpression.set overdub, reference manual p. 1307), gets no part: overdub's points, each a "
+				"value of an expression of note.add's at position, become the expression of the notes of its unmuted, "
+				"unlocked parts that play there, up to the end of their release phases, or with pitch of those of that "
+				"pitch, and replace the expression's points from the first to the last new one in each note. With "
+				"latched, the latch buffer's, a value without a pitch holds for the notes that start after it too, and "
+				"replaces their points up to the take's end or a point without a type, a reset of the buffer. "
+				"chordEvents false (midi.insertRetrospective) makes none. "
 				"One undo step. "
 				"Announces recording.added with the result: the media files, clips and events added and the MIDI "
 				"parts recorded into. project, as project.revision reports it, is the project the recording was made "
@@ -596,8 +726,13 @@ namespace gnubase::engine
 							entry.value("path", std::string("of MIDI")) + " isn't added"}});
 				continue;
 			}
-			changed = true;
 			const TrackType type = found->second.type;
+			if ((type == TrackType::Midi || type == TrackType::Instrument) && entry.contains("overdub"))
+			{
+				changed = overdubExpression(project, run, found->second, entry) || changed;
+				continue;
+			}
+			changed = true;
 			if (type == TrackType::Midi || type == TrackType::Instrument)
 			{
 				require(!entry.contains("path"),

@@ -477,6 +477,50 @@ TEST_CASE("exports and duplicated tracks have what a hosted plugin changed in it
 	CHECK(savedIn(file, session.slot).state == Bytes{'P', 1, 2, 25});
 }
 
+TEST_CASE("a copied insert, and an export of one on an output bus, have what a hosted plugin changed in its own state",
+	"[integration]")
+{
+	const test::TempDir dir;
+	Session session(false);
+	Client& client = session.client;
+	session.make();
+	session.setLevel(1.0);
+	run(client, "audio.render", {{"frames", 256}});
+	session.choosePatch(session.slot);
+	ObjectId main = 0;
+	const Json project = run(client, "project.get");
+	for (const Json& bus : project.at("busses"))
+		if (bus.at("mainMix") == true)
+			main = bus.at("id").get<ObjectId>();
+	const auto copy = run(client, "plugin.copy", {{"slot", session.slot}, {"channel", main}, {"index", 0}})
+						  .at("slot")
+						  .at("id")
+						  .get<ObjectId>();
+	session.settle();
+	const auto saved = [&](ObjectId slot)
+	{
+		const std::filesystem::path file = dir.path() / "song.dawproject";
+		run(client, "project.save", {{"path", file.u8string()}});
+		return savedIn(file, slot).state;
+	};
+	CHECK(saved(copy) == Bytes{'P', 1, 25});
+	const auto exportedPeak = [&session, &dir](const std::string& name)
+	{
+		float peak = 0.0f;
+		for (const float sample : session.exported(dir.path(), name))
+			peak = std::max(peak, std::abs(sample));
+		return peak;
+	};
+	const float both = exportedPeak("both");
+	CHECK(both > 0.1f);
+
+	// The copy goes on by itself, also in an export.
+	session.choosePatch(copy);
+	CHECK(exportedPeak("changed") > both + 0.1f);
+	CHECK(saved(copy) == Bytes{'P', 1, 2, 25});
+	CHECK(saved(session.slot) == Bytes{'P', 1, 25});
+}
+
 TEST_CASE("every file of an export has the plugin states of when it started", "[integration]")
 {
 	const bool instrument = GENERATE(false, true);
@@ -1166,4 +1210,42 @@ TEST_CASE("a channel that changes its format keeps what its plugins changed them
 	run(client, "history.undo", {{"steps", 2}});
 	run(client, "audio.render", {{"frames", 256}});
 	CHECK(stateNow(session, dir, session.slot) == Bytes{'P', 1, 2, 50});
+}
+
+TEST_CASE("snapshots, removal and moves keep what an output bus's plugin changed itself", "[integration]")
+{
+	const test::TempDir dir;
+	Session session(false);
+	Client& client = session.client;
+	session.make();
+	ObjectId main = 0;
+	const Json project = run(client, "project.get");
+	for (const Json& bus : project.at("busses"))
+		if (bus.at("mainMix") == true)
+			main = bus.at("id").get<ObjectId>();
+	const auto instance = session.instance();
+	session.choosePatch(session.slot);
+	const Bytes one = stateNow(session, dir, session.slot);
+
+	// The plugin goes on when its slot moves between a channel and a bus.
+	run(client, "plugin.move", {{"slot", session.slot}, {"channel", main}, {"index", 0}});
+	CHECK(stateNow(session, dir, session.slot) == one);
+	CHECK(session.instance() == instance);
+
+	run(client, "mixer.saveSnapshot");
+	session.choosePatch(session.slot);
+	const Bytes two = stateNow(session, dir, session.slot);
+	REQUIRE(two != one);
+	run(client, "mixer.recallSnapshot", {{"snapshot", 1}});
+	const Json slots = run(client, "plugin.list", {{"channel", main}}).at("slots");
+	REQUIRE(slots.size() == 1);
+	CHECK(slots.at(0).at("id") == session.slot);
+	CHECK(stateNow(session, dir, session.slot) == one);
+	run(client, "history.undo");
+	CHECK(stateNow(session, dir, session.slot) == two);
+
+	run(client, "plugin.remove", {{"slot", session.slot}});
+	session.settle();
+	run(client, "history.undo");
+	CHECK(stateNow(session, dir, session.slot) == two);
 }

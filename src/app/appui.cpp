@@ -244,7 +244,7 @@ namespace gnubase::app
 			const char* keys;
 		};
 
-		constexpr std::array<ProjectCommand, 122> g_projectCommands{{
+		constexpr std::array<ProjectCommand, 123> g_projectCommands{{
 			{"zoom.in", "Zooms the project window, or the focused key, drum, audio part or sample editor, in.", "H"},
 			{"zoom.out", "Zooms the project window, or the focused key, drum, audio part or sample editor, out.", "G"},
 			{"zoom.inVertically", "Makes the project window's tracks taller.", "Shift+H"},
@@ -338,6 +338,10 @@ namespace gnubase::app
 			// Audio parts (docs/features/audio-parts.md).
 			{"audio.eventsToPart", "Puts the selected audio events into an audio part.", nullptr},
 			{"audio.dissolvePart", "Makes the events of the selected audio parts events of their own.", nullptr},
+			// Bounce Selection (docs/features/bounce-selection.md).
+			{"audio.bounceSelection",
+				"Asks whether to replace the selected audio events and parts, and renders them into new files.",
+				nullptr},
 			{"edit.slipContentLeft",
 				"Moves the content of the selected events left under their borders by a grid step.", nullptr},
 			{"edit.slipContentRight",
@@ -946,6 +950,16 @@ namespace gnubase::app
 							m_signatureLane->row().setSelection({});
 					}
 				}
+				// Track Selection Follows Event Selection (reference manual p. 1596): events just made wait for the
+				// project that has them, unless tracks are selected meanwhile (onSelected).
+				if (m_eventDisplay && m_eventDisplay->selectionsMade() != m_eventSelectionsMade)
+				{
+					m_eventSelectionsMade = m_eventDisplay->selectionsMade();
+					m_followEvents = m_trackSelectionFollowsEvents;
+				}
+				if (m_followEvents && m_eventDisplay && m_trackList)
+					if (const std::vector<uint64_t> tracks = m_eventDisplay->tracksOfSelection(); !tracks.empty())
+						m_trackList->select(tracks);
 				// So do automation points (#2011). Whatever selects markers or time signature events deselects the
 				// points (onSelect, Sync Selection), so points selected beside them were selected later.
 				if (m_eventDisplay && m_markerLines && m_eventDisplay->automationSelected())
@@ -984,6 +998,7 @@ namespace gnubase::app
 				if (m_inPlace)
 					m_inPlace->update();
 				followSelection();
+				syncMixers();
 				if (const std::shared_ptr<ui::InstrumentRack> rack = m_instrumentRack.lock())
 					rack->selectionChanged(m_trackList ? m_trackList->selection() : std::vector<uint64_t>());
 				tellMixdownSelection();
@@ -1924,6 +1939,13 @@ namespace gnubase::app
 					{"markers", m_markerLines ? m_markerLines->selection() : std::vector<uint64_t>{}},
 					{"channels", mixerSelection()}};
 			});
+		m_lua.addFunction("ui.selectAddedTracks",
+			[this](const engine::Json& parameters)
+			{
+				if (m_trackList)
+					m_trackList->selectAdded(parameters.at("tracks").get<std::vector<uint64_t>>());
+				return engine::Json::object();
+			});
 		m_lua.addFunction("ui.selectInProject",
 			[this](const engine::Json& parameters)
 			{
@@ -2146,6 +2168,43 @@ namespace gnubase::app
 				return (setting == "preRoll" || setting == "postRoll" || setting == "returnToStart") &&
 					m_transport.is_object() && m_transport.value(setting, false);
 			});
+
+		// The project synchronization setup (#197, reference manual pp. 1507-1513).
+		m_syncChanged.emplace(m_binding.on("sync.changed", [this](const engine::Event& event)
+			{ m_externalSync = event.data.at("sources").at("externalSync").get<bool>(); }));
+		m_binding.send("sync.get", engine::Json::object(),
+			[this](const engine::Result& result)
+			{
+				if (result.ok())
+					m_externalSync = result.value.at("sources").at("externalSync").get<bool>();
+			});
+		m_keys.add({"sync.toggleExternal", "Switches external synchronization on or off (Activate External Sync).",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{ m_binding.send("sync.set", {{"sources", {{"externalSync", !m_externalSync}}}}); }});
+		m_keys.checkWhen("sync.toggleExternal", [this](const engine::Json&) { return m_externalSync; });
+		m_keys.add({"window.syncSetup", "Opens the project synchronization setup: what the project follows and sends.",
+			[this](ui::Window& window, Rml::Element* /*zone*/) { openOnce(window, "sync-setup.rml", m_syncSetup); }});
+
+		// Ableton Link (#1853): the Transport menu's switches show what is on.
+		m_linkChanged.emplace(
+			m_binding.on("link.changed", [this](const engine::Event& event) { m_link = event.data; }));
+		m_binding.send("link.get", engine::Json::object(),
+			[this](const engine::Result& result)
+			{
+				if (result.ok())
+					m_link = result.value;
+			});
+		for (const auto& [command, description, setting] :
+			{std::tuple{"link.toggle", "Switches Ableton Link on or off.", "enabled"},
+				std::tuple{
+					"link.toggleStartStopSync", "Switches Ableton Link's start/stop sync on or off.", "startStopSync"}})
+		{
+			m_keys.add({command, description,
+				[this, key = std::string(setting)](ui::Window& /*window*/, Rml::Element* /*zone*/)
+				{ m_binding.send("link.set", {{key, !m_link.value(key, false)}}); }});
+			m_keys.checkWhen(
+				command, [this, key = std::string(setting)](const engine::Json&) { return m_link.value(key, false); });
+		}
 
 		// Undo and Redo in the menus while the history has a step to undo or redo.
 		m_keys.enableWhen("history.undo", [this](ui::Window&, Rml::Element*) { return m_canUndo; });
@@ -2628,6 +2687,23 @@ namespace gnubase::app
 				engine::Client(m_engine).call("settings.get", {{"key", "mixer.snapshotRecall"}});
 			recallSettings.ok())
 			*m_snapshotRecall = recallSettings.value.at("value");
+		// Sync Selection in Project Window and Mixer and Track Selection Follows Event Selection (reference manual
+		// pp. 1596, 1600), now and when they change.
+		const auto selectionSettings = [this](const engine::Json& values)
+		{
+			if (const auto value = values.find("ui.syncSelection"); value != values.end() && value->is_boolean())
+			{
+				m_syncSelection = value->get<bool>();
+				m_syncedTracks.reset(); // turned on, the mixers take the track selection at once
+			}
+			if (const auto value = values.find("ui.trackSelectionFollowsEvents");
+				value != values.end() && value->is_boolean())
+				m_trackSelectionFollowsEvents = value->get<bool>();
+		};
+		selectionSettings({{"ui.syncSelection", setting("ui.syncSelection")},
+			{"ui.trackSelectionFollowsEvents", setting("ui.trackSelectionFollowsEvents")}});
+		m_selectionSettingsChanged.push_back(m_binding.on("settings.changed",
+			[selectionSettings](const engine::Event& event) { selectionSettings(event.data.at("values")); }));
 		m_snapshotRecallChanged.push_back(m_binding.on("settings.changed",
 			[this](const engine::Event& event)
 			{
@@ -2775,17 +2851,17 @@ namespace gnubase::app
 		m_pluginsTried = true;
 		if (m_pluginProblems.plugins().empty())
 			return;
-		// A line for each plugin and reason, with the tracks that use it, each once.
+		// A line for each plugin and reason, with the tracks and output busses that use it, each once.
 		struct Line
 		{
 			const engine::Json* problem = nullptr;
-			std::set<uint64_t> tracks;
+			std::set<uint64_t> channels;
 			std::string names;
 		};
 		std::vector<Line> lines;
 		for (const engine::Json& problem : m_pluginProblems.plugins())
 		{
-			const auto track = problem.at("track").get<uint64_t>();
+			const auto channel = problem.at("channel").get<uint64_t>();
 			const auto name = problem.at("trackName").get<std::string>();
 			const auto same = std::find_if(lines.begin(), lines.end(),
 				[&problem](const auto& line)
@@ -2795,8 +2871,8 @@ namespace gnubase::app
 						line.problem->at("error") == problem.at("error");
 				});
 			if (same == lines.end())
-				lines.push_back({&problem, {track}, name});
-			else if (same->tracks.insert(track).second)
+				lines.push_back({&problem, {channel}, name});
+			else if (same->channels.insert(channel).second)
 				same->names += ", " + name;
 		}
 		std::string message = m_strings.text("plugin.notLoaded.intro");
@@ -3398,7 +3474,16 @@ namespace gnubase::app
 			});
 		if (m_trackList)
 		{
+			m_trackList->onSelected(
+				[this]
+				{
+					m_syncedTracks.reset();
+					m_followEvents = false;
+					m_eventSelectionsMade = m_eventDisplay->selectionsMade();
+				});
 			m_trackList->onArrangerEditor([this] { m_shell.post([this] { openArranger(); }); });
+			m_trackList->onEditInstrument(
+				[this](uint64_t channel) { m_shell.post([this, channel] { openInstrumentPanel(channel); }); });
 			m_trackList->onClickPatternOption(
 				[this](const std::string& option)
 				{
@@ -3658,6 +3743,7 @@ namespace gnubase::app
 				auto mixer = std::make_shared<ui::Mixer>(m_binding, m_strings, m_meters, m_docking, element, "lower",
 					ui::MixerKind::LowerZone, mixerActions());
 				m_lowerMixer = mixer;
+				syncNewMixer(*mixer);
 				return mixer;
 			}});
 		m_keys.add({"window.lowerZoneMixer",
@@ -3803,6 +3889,20 @@ namespace gnubase::app
 					window = each;
 			recallSnapshot(*window, std::move(parameters));
 		};
+		// Sync Selection in Project Window and Mixer (reference manual p. 1600): the tracks of the selected channels,
+		// without those the track list hides, are selected in the project window and the other mixers.
+		actions.selected = [this](const ui::Mixer& from, const std::vector<uint64_t>& tracks)
+		{
+			if (!m_syncSelection || !m_trackList)
+				return;
+			std::vector<uint64_t> shown;
+			std::copy_if(tracks.begin(), tracks.end(), std::back_inserter(shown),
+				[this](uint64_t track) { return m_trackList->shows(track); });
+			if (shown.empty() && !tracks.empty())
+				return;
+			m_trackList->select(shown);
+			syncMixers(&from);
+		};
 		actions.wentTo = [this](uint64_t track)
 		{
 			if (m_trackList)
@@ -3820,6 +3920,29 @@ namespace gnubase::app
 				});
 		};
 		return actions;
+	}
+
+	void AppUi::syncMixers(const ui::Mixer* except)
+	{
+		if (!m_syncSelection || !m_trackList)
+			return;
+		const std::vector<uint64_t> tracks = m_trackList->selection();
+		if (m_syncedTracks == tracks)
+			return;
+		m_syncedTracks = tracks;
+		if (tracks.empty() && !m_trackList->selectedRows().empty())
+			return; // only a bus's row
+		if (ui::Mixer* lower = lowerZoneMixer(); lower != nullptr && lower != except)
+			lower->selectTracks(tracks);
+		for (const MixerWindow& window : m_mixers)
+			if (window.mixer && window.mixer.get() != except)
+				window.mixer->selectTracks(tracks);
+	}
+
+	void AppUi::syncNewMixer(ui::Mixer& mixer)
+	{
+		if (m_syncSelection && m_trackList)
+			mixer.selectTracks(m_trackList->selection());
 	}
 
 	void AppUi::updateMenus()
@@ -4489,6 +4612,7 @@ namespace gnubase::app
 				throw std::runtime_error("the mixer window has no #mixer");
 			shown.mixer = std::make_unique<ui::Mixer>(m_binding, m_strings, m_meters, m_docking, *sections,
 				"window" + std::to_string(number), ui::MixerKind::Window, mixerActions());
+			syncNewMixer(*shown.mixer);
 		};
 		fill(*document);
 		// Live reload loads the document again: the mixer and the menu are made again in the new one.
@@ -4799,6 +4923,8 @@ namespace gnubase::app
 											{"below", std::to_string(below)}});
 							});
 			});
+		inspector->setEditInstrument(
+			[this](uint64_t channel) { m_shell.post([this, channel] { openInstrumentPanel(channel); }); });
 		inspector->setInputAssignmentFile([this](uint64_t track, bool save) { chooseInputAssignment(track, save); });
 		// Show Automated QC Assignments (reference manual pp. 1012-1013) opens automation tracks in the project window.
 		inspector->setShowAutomation(

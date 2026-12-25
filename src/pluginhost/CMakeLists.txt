@@ -36,6 +36,8 @@ target_link_libraries(gnubase-pluginhost-core PUBLIC gnubase-plugin-remote gnuba
 	gnubase-pluginhost-vst3)
 if(APPLE)
 	target_link_libraries(gnubase-pluginhost-core PRIVATE "-framework CoreFoundation")
+elseif(WIN32)
+	target_link_libraries(gnubase-pluginhost-core PRIVATE dwmapi)
 endif()
 gnubase_target_defaults(gnubase-pluginhost-core)
 

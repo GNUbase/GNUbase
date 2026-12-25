@@ -117,15 +117,15 @@ namespace gnubase::engine
 
 	void replaceSlots(Project& project, CommandContext& context, ObjectId id, const std::vector<Slot>& slots)
 	{
-		Channel& channel = project.channels.at(id);
-		for (const ObjectId slot : channel.slots)
+		const InsertChain chain = insertChain(project, id);
+		for (const ObjectId slot : *chain.slots)
 		{
 			project.slots.erase(slot);
 			removePluginAutomation(project, context, slot);
 			disconnectSideChain(project, context, slot);
 			context.emit("plugin.removed", {{"slot", slot}});
 		}
-		channel.slots.clear();
+		chain.slots->clear();
 		for (Slot slot : slots)
 		{
 			slot.id = project.newId();
@@ -135,9 +135,27 @@ namespace gnubase::engine
 			slot.splitLeft = 0;
 			slot.splitRight = 0;
 			slot.sideChain.clear();
-			channel.slots.push_back(slot.id);
+			chain.slots->push_back(slot.id);
 			project.slots[slot.id] = std::move(slot);
 		}
+	}
+
+	Json announceSlotOwner(const Project& project, CommandContext& context, ObjectId id)
+	{
+		const auto channel = project.channels.find(id);
+		if (channel != project.channels.end())
+		{
+			Json described = toJson(channel->second);
+			context.emit("channel.changed", {{"channel", described}});
+			return described;
+		}
+		const auto bus =
+			std::find_if(project.busses.begin(), project.busses.end(), [id](const Bus& each) { return each.id == id; });
+		if (bus == project.busses.end())
+			return {};
+		Json described = toJson(*bus);
+		context.emit("bus.changed", {{"bus", described}});
+		return described;
 	}
 
 	void removeMidiEffectLanes(Project& project, CommandContext& context, const Channel& before, const Channel& after)

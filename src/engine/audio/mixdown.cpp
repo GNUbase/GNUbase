@@ -183,9 +183,11 @@ namespace gnubase::engine
 
 		void useLiveStates(RenderSnapshot& snapshot, plugins::SlotInstances::LiveStates states)
 		{
-			for (RenderChannel& channel : snapshot.channels)
+			const auto useIn = [&states](std::optional<RenderSlot>* instrument, std::vector<RenderSlot>& slots,
+								   const std::vector<RenderAutomationLane>& automation,
+								   const std::vector<RenderModulator>& modulators)
 			{
-				const auto use = [&states, &channel](RenderSlot& slot, AutomationTargetType type)
+				const auto use = [&](RenderSlot& slot, AutomationTargetType type)
 				{
 					const auto live = states.find(slot.id);
 					if (live == states.end())
@@ -197,18 +199,22 @@ namespace gnubase::engine
 							if (const auto set = slot.parameters.find(target.parameter); set != slot.parameters.end())
 								live->second.automated.insert(*set);
 					};
-					for (const RenderAutomationLane& lane : channel.automation)
+					for (const RenderAutomationLane& lane : automation)
 						keep(lane.target);
-					for (const RenderModulator& render : channel.modulators)
+					for (const RenderModulator& render : modulators)
 						for (const ModulatorConnection& connection : render.modulator.connections)
 							keep(connection.target);
 					live->second.store(slot.plugin, slot.state, slot.parameters);
 				};
-				if (channel.instrumentSlot)
-					use(*channel.instrumentSlot, AutomationTargetType::Instrument);
-				for (RenderSlot& slot : channel.slots)
+				if (instrument != nullptr && instrument->has_value())
+					use(**instrument, AutomationTargetType::Instrument);
+				for (RenderSlot& slot : slots)
 					use(slot, AutomationTargetType::Plugin);
-			}
+			};
+			for (RenderChannel& channel : snapshot.channels)
+				useIn(&channel.instrumentSlot, channel.slots, channel.automation, channel.modulators);
+			for (RenderBus& bus : snapshot.busses)
+				useIn(nullptr, bus.slots, bus.automation, {});
 		}
 
 		// The upstream closure of the selected outputs, including sends, MIDI routes and child busses. A channel that
@@ -287,9 +293,22 @@ namespace gnubase::engine
 					channels[i] = static_cast<int>(result.channels.size());
 					result.channels.push_back(std::move(all[i]));
 				}
+			const auto remapSideChain = [&channels](std::vector<RenderSideChainSource>& sources)
+			{
+				for (RenderSideChainSource& source : sources)
+					if (source.channel >= 0)
+						source.channel = channels.at(static_cast<size_t>(source.channel));
+				sources.erase(std::remove_if(sources.begin(), sources.end(),
+								  [](const RenderSideChainSource& source) { return source.channel < 0; }),
+					sources.end());
+			};
 			for (auto& bus : result.busses)
+			{
 				if (bus.parent >= 0)
 					bus.parent = busses.at(static_cast<size_t>(bus.parent));
+				for (RenderSlot& slot : bus.slots)
+					remapSideChain(slot.sideChain);
+			}
 			for (auto& channel : result.channels)
 			{
 				channel.cueSends.clear(); // cue mixes are monitoring outputs, not part of a mixdown
@@ -361,15 +380,6 @@ namespace gnubase::engine
 					}
 					event.media = index;
 				}
-				const auto remapSideChain = [&channels](std::vector<RenderSideChainSource>& sources)
-				{
-					for (RenderSideChainSource& source : sources)
-						if (source.channel >= 0)
-							source.channel = channels.at(static_cast<size_t>(source.channel));
-					sources.erase(std::remove_if(sources.begin(), sources.end(),
-									  [](const RenderSideChainSource& source) { return source.channel < 0; }),
-						sources.end());
-				};
 				for (RenderSlot& slot : channel.slots)
 				{
 					remapSideChain(slot.sideChain);
@@ -988,6 +998,22 @@ namespace gnubase::engine
 			for (RenderChannel& channel : result.channels)
 				if (silent.count(channel.track) != 0)
 					channel.audioEvents.clear(); // also a freeze file's
+			// event.bounce's events play where they do among the events that stay, and leave the auto fades out at the
+			// range's start or end where the bounced event has them.
+			const Json places = request.value("places", Json::object());
+			for (RenderChannel& channel : result.channels)
+				for (RenderAudioEvent& event : channel.audioEvents)
+				{
+					const auto found = places.find(std::to_string(event.id));
+					if (found == places.end())
+						continue;
+					const auto [start, end, frame] = found->get<std::array<time::Samples, 3>>();
+					event.place = RenderPlace{start, end, frame};
+					if (request.value("liveStart", false) && start == request.at("start"))
+						event.fadedIn = true;
+					if (request.value("liveEnd", false) && end == request.at("end"))
+						event.fadedOut = true;
+				}
 			return result;
 		}
 
@@ -1487,8 +1513,9 @@ namespace gnubase::engine
 						for (const auto& [id, state] : m_channelStates)
 						{
 							int node = graph.find(id);
-							if (node < 0)
-								node = sourceNode(id); // a VCA fader's meter
+							// A VCA fader's meter, and what an output bus's inserts come after (#2911).
+							if (const int source = sourceNode(id); node < 0 || (input && source >= 0))
+								node = source;
 							if (node >= 0)
 								state->meter.startAfter(
 									lead + (input ? graph.inputLatency(node) : graph.pathLatency(node)));
@@ -1769,12 +1796,14 @@ namespace gnubase::engine
 	void AudioEngine::requireNoExternalEffects(const RenderSnapshot& snapshot, const Json& project,
 		const std::vector<ObjectId>& objects, const std::string& point) const
 	{
-		std::vector<std::pair<const RenderChannel*, const RenderSlot*>> external;
-		for (const RenderChannel& channel : snapshot.channels)
-			for (const RenderSlot& slot : channel.slots)
+		std::vector<std::pair<ObjectId, const RenderSlot*>> external; // with the channel or bus it is on
+		forEachSlot(snapshot,
+			[&](ObjectId owner, const RenderSlot& slot)
+			{
 				if (m_slots && slot.active && !slot.bypass && externalEffectName(slot.plugin) &&
 					(m_slots->status(slot.id) == "active" || m_slots->status(slot.id) == "loading"))
-					external.emplace_back(&channel, &slot);
+					external.emplace_back(owner, &slot);
+			});
 		if (external.empty())
 			return;
 		// One may only be left out where no render would hold it. For each object that is one on another path, or one
@@ -1782,11 +1811,10 @@ namespace gnubase::engine
 		for (const ObjectId object : objects)
 		{
 			const std::set<ObjectId> upstream = upstreamObjects(snapshot, {object});
-			for (const auto& [channel, slot] : external)
+			for (const auto& [owner, slot] : external)
 			{
-				const bool afterPoint =
-					channel->id == object && point != "output" && (point == "source" || !slot->preFader);
-				require(upstream.count(channel->id) == 0 || afterPoint,
+				const bool afterPoint = owner == object && point != "output" && (point == "source" || !slot->preFader);
+				require(upstream.count(owner) == 0 || afterPoint,
 					slotName(project, slot->id) +
 						" is an external effect, which can't be rendered yet: bypass it, or record what it returns");
 			}
@@ -1916,12 +1944,10 @@ namespace gnubase::engine
 				if (!path.empty())
 					paths.insert(path);
 		for (const RenderChannel& channel : snapshot.channels)
-		{
 			if (channel.instrumentSlot)
 				add(channel.instrumentSlot->id, true);
-			for (const RenderSlot& slot : channel.slots)
-				add(slot.id, slot.active && !externalEffectName(slot.plugin));
-		}
+		forEachSlot(snapshot, [&add](ObjectId /*owner*/, const RenderSlot& slot)
+			{ add(slot.id, slot.active && !externalEffectName(slot.plugin)); });
 		start->states = saveSlotStates(hosted);
 		start->hosts = &m_engine->pluginHosts();
 		start->samples = &m_sampleLoader;
@@ -1948,12 +1974,9 @@ namespace gnubase::engine
 		useLiveStates(snapshot, start.states.get());
 		std::set<ObjectId> needed;
 		for (const RenderChannel& channel : snapshot.channels)
-		{
 			if (channel.instrumentSlot)
 				needed.insert(channel.instrumentSlot->id);
-			for (const RenderSlot& slot : channel.slots)
-				needed.insert(slot.id);
-		}
+		forEachSlot(snapshot, [&needed](ObjectId /*owner*/, const RenderSlot& slot) { needed.insert(slot.id); });
 		const double sampleRate = snapshot.sampleRate;
 		const bool main = std::any_of(
 			snapshot.busses.begin(), snapshot.busses.end(), [](const RenderBus& bus) { return bus.mainMix; });
@@ -2145,6 +2168,9 @@ namespace gnubase::engine
 		const RenderSnapshot& live = m_snapshots.latest();
 		for (MixdownRender& render : renders)
 			render.request = mixdownRequest(render.request, project);
+		bool external = false;
+		forEachSlot(live, [&external](ObjectId /*owner*/, const RenderSlot& slot)
+			{ external = external || externalEffectName(slot.plugin).has_value(); });
 		std::shared_ptr<const RenderSnapshot> played; // by the renders without a complete signal path, of any range
 		if (renders.front().alone == 0)
 		{
@@ -2153,12 +2179,7 @@ namespace gnubase::engine
 			played = std::make_shared<const RenderSnapshot>(renderSnapshot(live, channels));
 			requireNoExternalEffects(*played, project, channels, request.value("point", std::string("output")));
 		}
-		else if (std::any_of(live.channels.begin(), live.channels.end(),
-					 [](const RenderChannel& channel)
-					 {
-						 return std::any_of(channel.slots.begin(), channel.slots.end(),
-							 [](const RenderSlot& slot) { return externalEffectName(slot.plugin).has_value(); });
-					 }))
+		else if (external)
 		{
 			// ponytail: compiles each channel's signal path here, once whatever the ranges, but only for projects with
 			// external effects; a walk of the routing alone could tell which of them the paths have.

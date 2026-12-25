@@ -528,7 +528,7 @@ namespace gnubase::engine
 		  m_sequence(std::make_unique<const MidiSequence>()), m_input(graph::g_maxEventsPerBlock),
 		  m_direct(graph::g_maxEventsPerBlock), m_playedInput(graph::g_maxEventsPerBlock),
 		  m_stripChase(std::make_shared<graph::EventBuffer>(graph::g_maxEventsPerBlock)),
-		  m_live(std::make_shared<LiveControls>())
+		  m_live(std::make_shared<LiveControls>()), m_overdubbed(graph::g_maxEventsPerBlock)
 	{
 		m_inputTo.fill(static_cast<uint16_t>(g_notes));
 		for (graph::EventBuffer& held : m_routedEffectHeld)
@@ -684,7 +684,7 @@ namespace gnubase::engine
 		sequence->sendBuffers = m_sendOut[0].capacity() != 0;
 		sequence->assignsExpression = std::any_of(sequence->expressionInputs.begin(), sequence->expressionInputs.end(),
 			[](const ExpressionInput& input) { return input.message.has_value(); });
-		if (sequence->assignsExpression && m_assigned.capacity() == 0)
+		if ((sequence->assignsExpression || sequence->expressesMidi) && m_assigned.capacity() == 0)
 			m_assigned = graph::EventBuffer(graph::g_maxEventsPerBlock);
 
 		// Sends before modifiers that change notes play what a sequencer without them plays (p. 1106).
@@ -902,7 +902,7 @@ namespace gnubase::engine
 		if (sequenceChanged)
 			takeEffects(sequence, context.eventsOut);
 		remember(sequence, context.eventsIn);
-		assignExpression(sequence);
+		assignExpression(sequence, context.transport);
 		if (sequence.effects.empty())
 		{
 			playOwn(sequence, context, context.eventsOut, sequenceChanged);
@@ -931,11 +931,42 @@ namespace gnubase::engine
 		runEffects(sequence, context, context.eventsOut);
 	}
 
-	void MidiSequencer::assignExpression(const MidiSequence& sequence) noexcept
+	namespace
+	{
+		// The latch buffer is reset at the end of each lap of a recorded cycle (p. 1308), also between a punch out and
+		// the next punch in.
+		bool resetsLatch(const graph::TransportSegment& segment) noexcept
+		{
+			return segment.lap && (segment.recording || segment.punchedOut);
+		}
+	}
+
+	void MidiSequencer::assignExpression(const MidiSequence& sequence, const graph::TransportBlock& transport) noexcept
 	{
 		using Type = graph::ProcessEvent::Type;
-		if (!sequence.assignsExpression)
+		m_overdubbed.clear();
+		m_playsLatched = sequence.overdubs && sequence.latches && !sequence.expressionBypass;
+		const bool reset = m_resetLatch.exchange(false, std::memory_order_acquire);
+		if (reset || !sequence.latches)
+			m_latched.fill(std::nullopt);
+		const auto addReset = [this](uint32_t offset)
+		{
+			graph::ProcessEvent event;
+			event.type = Type::NoteExpression;
+			event.offset = offset;
+			event.parameter = g_latchReset;
+			m_overdubbed.add(event);
+		};
+		if (reset && sequence.latches)
+			addReset(0);
+		for (size_t s = 0; sequence.latches && s < transport.segmentCount; ++s)
+			if (resetsLatch(transport.segments[s])) // before the input that comes at it
+				addReset(transport.segments[s].offset);
+		if (!sequence.assignsExpression && !sequence.expressesMidi)
+		{
+			m_assignedHeld.fill({}); // not followed meanwhile
 			return;
+		}
 		m_assigned.clear();
 		bool assigned = false;
 		for (const graph::ProcessEvent& event : m_input)
@@ -954,11 +985,8 @@ namespace gnubase::engine
 			else if (event.type == Type::PolyPressure)
 				message = ExpressionInput::g_polyPressure;
 			bool consumed = false;
-			for (size_t type = 0; message >= 0 && type < sequence.expressionInputs.size(); ++type)
+			const auto express = [&](size_t type, const ExpressionInput& input)
 			{
-				const ExpressionInput& input = sequence.expressionInputs.at(type);
-				if (input.message != static_cast<uint8_t>(message))
-					continue;
 				consumed = true;
 				graph::ProcessEvent expression = event;
 				expression.type = Type::NoteExpression;
@@ -972,6 +1000,27 @@ namespace gnubase::engine
 						expression.key = static_cast<uint8_t>(key);
 						m_assigned.add(expression);
 					}
+				if (sequence.overdubs || sequence.latches)
+				{
+					expression.key =
+						event.type == Type::PolyPressure ? static_cast<uint8_t>(event.key % 128U) : g_anyKey;
+					m_overdubbed.add(expression);
+				}
+				if (sequence.latches && event.type != Type::PolyPressure)
+					m_latched.at(type) = expression;
+			};
+			for (size_t type = 0; message >= 0 && type < sequence.expressionInputs.size(); ++type)
+				if (const ExpressionInput& input = sequence.expressionInputs.at(type);
+					input.message == static_cast<uint8_t>(message))
+					express(type, input);
+			// Record MIDI as Note Exp.: as the message's own kind. With no note to take it, it stays a message, so that
+			// nothing is lost.
+			if (message >= 0 && !consumed && sequence.expressesMidi &&
+				midi::isExpressive(static_cast<uint8_t>(message)) &&
+				(sequence.overdubs || (event.type == Type::PolyPressure ? held.test(event.key % 128U) : held.any())))
+			{
+				const auto type = static_cast<size_t>(midi::expressionOf(static_cast<uint8_t>(message)));
+				express(type, sequence.expressionInputs.at(type));
 			}
 			// A full block drops expression rather than what ends notes, which held has already let go of.
 			if (!consumed && graph::endsNotes(event))
@@ -1449,9 +1498,17 @@ namespace gnubase::engine
 		for (size_t s = 0; s < transport.segmentCount; ++s)
 		{
 			const graph::TransportSegment& segment = transport.segments[s];
+			if (resetsLatch(segment))
+			{
+				m_latched.fill(std::nullopt);
+				for (const graph::ProcessEvent& event : m_overdubbed) // what came since stays
+					if (event.offset >= segment.offset && event.key == g_anyKey && event.parameter < m_latched.size())
+						m_latched.at(event.parameter) = event;
+			}
 			if (m_jumps.plays(segment)) // a start, a locate or a cycle jump
 			{
 				endAll(segment.offset, out);
+				m_ended.fill(-1); // no release phase plays without its note
 				m_pass = segment.lap ? m_pass + 1 : 0;
 				findChased(sequence, segment.position, chase, false);
 				m_chaseNotes = (chase & g_chaseNotes) != 0;
@@ -1483,6 +1540,14 @@ namespace gnubase::engine
 			[](const RenderController& c, int64_t at) { return c.position < at; });
 		auto expression = std::lower_bound(sequence.expressions.begin(), sequence.expressions.end(), begin,
 			[](const RenderExpression& e, int64_t at) { return e.position < at; });
+		// What the input overdubs, last of all at a sample. Several sources may give it out of order.
+		const auto within = [&segment](const graph::ProcessEvent& event)
+		{ return event.offset >= segment.offset && event.offset - segment.offset < segment.frames; };
+		const auto* const overdubEnd = m_overdubbed.end();
+		const auto* overdub = sequence.overdubs && !sequence.expressionBypass
+			? std::find_if(m_overdubbed.begin(), overdubEnd, within)
+			: overdubEnd;
+		int64_t last = begin;
 
 		// Event by event in time order; at one sample note-offs, then controller events, then note-ons, then the
 		// expression of the notes that sound (#176), which needs their note-ons. A chase
@@ -1499,9 +1564,12 @@ namespace gnubase::engine
 			const bool chased =
 				sequence.chaseScratch.sent < sequence.chaseScratch.count && !sequence.chaseIntoStrip; // still to send
 			const int64_t chasing = chased || m_chaseNotes ? begin : g_never;
-			const int64_t at = std::min({ending, starting, changing, expressing, chasing});
+			const int64_t overdubbing =
+				overdub != overdubEnd ? std::max(begin + (overdub->offset - segment.offset), last) : g_never;
+			const int64_t at = std::min({ending, starting, changing, expressing, chasing, overdubbing});
 			if (at >= end)
 				return;
+			last = at;
 			const auto offset = segment.offset + static_cast<uint32_t>(at - begin);
 			if (ending == at)
 			{
@@ -1543,11 +1611,21 @@ namespace gnubase::engine
 				}
 				++note;
 			}
+			else if (expressing != at)
+			{
+				playOverdubbed(*overdub, offset, out);
+				overdub = std::find_if(overdub + 1, overdubEnd, within);
+			}
 			else
 			{
 				const auto key = static_cast<uint16_t>(((expression->channel % 16) * 128) + (expression->pitch % 128));
 				const uint16_t index = expression->output == 0 ? key : routedIndex(key, expression->output);
-				if (index < 2 * g_notes && sounds(index))
+				// A release phase plays while its note was the last one there. ponytail: not on a drum map's other
+				// outputs, whose voices are given away as notes end.
+				const bool plays = expression->releaseOf < 0
+					? index < 2 * g_notes && sounds(index)
+					: expression->output == 0 && !sounds(key) && m_ended[key] == expression->releaseOf;
+				if (plays && !(m_playsLatched && m_latched.at(static_cast<size_t>(expression->type)).has_value()))
 				{
 					graph::ProcessEvent event = midi::expressionEvent(
 						expression->type, expression->value, expression->channel, expression->pitch, offset);
@@ -2173,7 +2251,39 @@ namespace gnubase::engine
 		*position = index;
 		++m_soundingCount;
 		m_ends[index] = note.end;
+		if (m_playsLatched && !live && !note.keySwitch)
+			for (const std::optional<graph::ProcessEvent>& latched : m_latched)
+				if (latched)
+					out.add(overdubbedOn(event, *latched, offset));
 		return true;
+	}
+
+	graph::ProcessEvent MidiSequencer::overdubbedOn(
+		const graph::ProcessEvent& note, const graph::ProcessEvent& event, uint32_t offset) noexcept
+	{
+		// Any controller is a kind, but the enumeration names the first and the last one only.
+		// NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
+		const auto type = static_cast<plugin::NoteExpression>(event.parameter);
+		graph::ProcessEvent expression =
+			midi::expressionEvent(type, event.parameterValue, note.channel, note.key, offset);
+		expression.output = note.output;
+		return expression;
+	}
+
+	void MidiSequencer::playOverdubbed(
+		const graph::ProcessEvent& event, uint32_t offset, graph::EventBuffer& out) noexcept
+	{
+		if (event.parameter == g_latchReset)
+			return;
+		for (size_t i = 0; i < m_soundingCount; ++i)
+		{
+			const uint16_t index = m_sounding[i];
+			if (index >= g_notes && m_routedLive[index - g_notes])
+				continue;
+			const graph::ProcessEvent note = soundingEvent(graph::ProcessEvent::Type::NoteOn, index, offset);
+			if (event.key == g_anyKey || event.key == note.key)
+				out.add(overdubbedOn(note, event, offset));
+		}
 	}
 
 	bool MidiSequencer::noteOff(uint16_t index, uint32_t offset, graph::EventBuffer& out) noexcept
@@ -2189,6 +2299,8 @@ namespace gnubase::engine
 		--m_soundingCount;
 		if (index >= g_notes)
 			m_routedLive[index - g_notes] = false;
+		else
+			m_ended[index] = m_ends[index];
 		return true;
 	}
 

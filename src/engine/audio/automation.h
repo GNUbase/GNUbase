@@ -156,7 +156,8 @@ namespace gnubase::engine
 	std::unique_ptr<ChannelAutomation> channelAutomation(const RenderChannel& channel, double maxVolume);
 
 	// What an input or output bus's automation plays (#2339): a lane for each parameter of its strip's sections and for
-	// each direct routing switch (#108), with the bus's settings as static values and the points of its lanes.
+	// each direct routing switch (#108), with the bus's settings as static values and the points of its lanes, and one
+	// for each parameter of the plugins in its slots (#2911), which have static values only.
 	std::unique_ptr<ChannelAutomation> busAutomation(const RenderBus& bus);
 
 	// The instrument parameters that a channel's automation lanes and modulators target. A drum machine's pads (#182)
@@ -916,22 +917,27 @@ namespace gnubase::engine
 	// sections' settings and lanes (busAutomation, #2339) stay in ChannelState, so another graph doesn't restart them.
 	// The meter measures after the pre section with MeterPosition::Input, else after the fader: a bus has no panner.
 	// lookAhead: the limiter's look-ahead counts in the bus's latency, while it is on or a lane could turn it on.
+	// An output bus with plugin slots (#2911) has two of them, as a channel has two ChannelStrips: StripPart::Source,
+	// with the slots, plays the automation and runs the pre section; StripPart::Fader the rest.
 	class BusStrip : public graph::Processor
 	{
 	public:
 		BusStrip(std::shared_ptr<ChannelState> state, double volume, bool lookAhead = false,
-			MeterPosition meterPosition = MeterPosition::PostPanner);
+			MeterPosition meterPosition = MeterPosition::PostPanner, StripPart part = StripPart::Whole,
+			std::vector<const void*> plugins = {}, std::vector<ObjectId> slots = {});
 		void process(const graph::ProcessContext& context) noexcept override;
-		uint32_t latency() const override { return m_state->sections.latency(m_lookAhead); }
-		// Command thread, once the graph compiled and before it plays: how late the bus's inputs are, by which its
-		// sections' automation follows the transport (AutomationDelays); its direct routing switches come after them.
-		void delayAutomation(uint32_t delay)
+		uint32_t latency() const override
 		{
-			m_delays.pre = m_delays.strip = delay;
-			m_delays.fader = delay + latency();
+			return m_part == StripPart::Source ? 0 : m_state->sections.latency(m_lookAhead);
 		}
+		// Command thread, once the graph compiled and before it plays: how late the audio reaches the bus's
+		// sections, slots and direct routing switches, by which their automation follows the transport.
+		void delayAutomation(const AutomationDelays& delays) { m_delays = delays; }
+		// The bus's node measures after the post-fader slots instead (MeterStrip).
+		void leaveMeter() { m_metered = false; }
 		// Command thread, before the graph compiles: where the bus writes its direct routing switches in every block,
-		// for the gates of its destinations (DirectRouteSwitch), which run after it.
+		// for the gates of its destinations (DirectRouteSwitch), which run after it. Not for StripPart::Fader, which
+		// plays no automation.
 		const std::shared_ptr<PreFaderTap>& tapSwitches()
 		{
 			if (!m_switches)
@@ -948,14 +954,11 @@ namespace gnubase::engine
 		bool m_lookAhead = false;
 		AutomationDelays m_delays; // see delayAutomation
 		MeterPosition m_meterPosition = MeterPosition::PostPanner;
-		// The automation's events of a block: the sections' parameters go to the fader's, the others (none for a
-		// bus) to the source's and the plugins'.
-		graph::EventBuffer m_faderEvents;
-		graph::EventBuffer m_sourceEvents;
-		graph::EventBuffer m_pluginEvents;
-		// No source and no slots; members, as MSVC's debug vectors allocate when they are made.
-		std::vector<const void*> m_noProcessors;
-		std::vector<ObjectId> m_noSlots;
+		StripPart m_part = StripPart::Whole;
+		bool m_metered = true;
+		graph::EventBuffer m_sourceEvents;     // the automation's events for a source, which a bus has none of
+		std::vector<const void*> m_processors; // no source, then the slots' plugins, for the automation (ChannelStrip)
+		std::vector<ObjectId> m_slots;
 		double m_sampleRate = 48000.0;
 		uint32_t m_smoothing = 0;
 		bool m_set = false;
@@ -979,8 +982,8 @@ namespace gnubase::engine
 		bool m_listens = false;
 	};
 
-	// The processor of a plugin slot node on a channel (graph::NodeKind::PluginSlot): the slot's plugin, with the
-	// automation events that the channel's source node played for it in this block added to its events.
+	// The processor of a plugin slot node (graph::NodeKind::PluginSlot): the slot's plugin, with the
+	// automation events that the channel's or bus's source node played for it in this block added to its events.
 	class SlotStrip : public graph::Processor
 	{
 	public:

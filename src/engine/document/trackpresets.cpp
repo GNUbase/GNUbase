@@ -783,6 +783,12 @@ namespace gnubase::engine
 			file.busses.erase(std::remove_if(file.busses.begin(), file.busses.end(),
 								  [&project](const Bus& bus) { return project.channels.count(bus.parent) != 0; }),
 				file.busses.end());
+			// The inserts on the output busses (#2911) are no part of the tracks, as the busses' automation isn't.
+			for (Bus& bus : file.busses)
+			{
+				bus.slots.clear();
+				bus.preFaderSlots = g_maxSlots;
+			}
 			file.nextId = project.nextId;
 			const Copied copied = copyTracks(project, file, tracks, options, 0, 0);
 			if (skipped != nullptr)
