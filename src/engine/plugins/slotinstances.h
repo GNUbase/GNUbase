@@ -111,6 +111,9 @@ namespace gnubase::engine::plugins
 		// preset or a state, asked for a parameter rescan or said they changed (HostNoteNames); empty for no slot, an
 		// insert effect or a plugin that names none. Never asks the plugin.
 		std::vector<plugin::NoteName> noteNames(uint64_t slot) const;
+		// [command thread] The key switches of the preset the slot's plugin has loaded, asked now; none for no slot,
+		// while it runs another plugin than this or none, or for a plugin without the KeySwitches extension.
+		std::vector<plugin::KeySwitch> keySwitches(uint64_t slot, const std::string& plugin) const;
 		// [command thread] The slots whose plugin asked for a parameter rescan since the last call, with the
 		// HostParams::Rescan flags, and clears them.
 		std::map<uint64_t, uint32_t> takeRescans();
