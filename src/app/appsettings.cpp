@@ -12,6 +12,7 @@
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/EventListener.h>
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <filesystem>
@@ -81,6 +82,24 @@ namespace gnubase::app
 				if (parent->IsClassSet("page"))
 					return parent->GetId().substr(std::string_view("page-").size());
 			return {};
+		}
+
+		// Chooses a row of a list as the user does.
+		void choose(Rml::Element& list, const std::string& value)
+		{
+			list.SetAttribute("value", value);
+			Rml::Dictionary parameters;
+			parameters["value"] = value;
+			list.DispatchEvent(Rml::EventId::Change, parameters);
+		}
+
+		// What the window's entry in ui.layout has as its page: the category's id, and after a slash the value of the
+		// row chosen in its page list, if it has one.
+		std::string layoutPage(size_t category, Rml::Element& document)
+		{
+			const Category& shown = g_categories.at(category);
+			const Rml::Element* list = *shown.pages != '\0' ? document.QuerySelector(shown.pages) : nullptr;
+			return list != nullptr ? shown.id + ("/" + list->GetAttribute<Rml::String>("value", "")) : shown.id;
 		}
 
 		// Tells when what a category's document shows may have changed: a control was changed, clicked or left. Text
@@ -223,7 +242,9 @@ namespace gnubase::app
 		m_shell.post(
 			[this, category]
 			{
-				const size_t index = categoryIndex(category.empty() ? m_docking.windowPage(g_windowName) : category);
+				const std::string last = m_docking.windowPage(g_windowName);
+				const size_t slash = std::min(last.find('/'), last.size());
+				const size_t index = categoryIndex(category.empty() ? last.substr(0, slash) : category);
 				const ui::Window* window = m_shell.find(m_settingsWindow);
 				// Open as a dialog, it comes to the front instead: there is one of each.
 				if (const Rml::Element* open = settingsDocument(index).get(); open != nullptr &&
@@ -257,6 +278,19 @@ namespace gnubase::app
 					m_settingsFound.clear();
 					m_settingsSearch.clear();
 					document->Show();
+				}
+				// On the page that ui.layout has, which the window showed last or a workspace brought.
+				const Category& opened = g_categories.at(index);
+				Rml::ElementDocument* document = loadSettings(index);
+				Rml::Element* pages = document != nullptr && *opened.pages != '\0' && slash < last.size() &&
+						last.substr(0, slash) == opened.id
+					? document->QuerySelector(opened.pages)
+					: nullptr;
+				if (pages != nullptr)
+				{
+					const std::string page = last.substr(slash + 1);
+					if (pages->QuerySelector("listitem[value='" + page + "']") != nullptr)
+						choose(*pages, page);
 				}
 				showSettings(index);
 				m_docking.saveWindows();
@@ -295,13 +329,16 @@ namespace gnubase::app
 		m_settingsChanges.at(category) = std::make_unique<Changes>(
 			*document,
 			// Later in the step: sending a change can make the document build its controls again.
-			[this](const Rml::ObserverPtr<Rml::Element>& changed)
+			[this, category](const Rml::ObserverPtr<Rml::Element>& changed)
 			{
 				m_shell.post(
-					[changed]
+					[this, category, changed]
 					{
 						if (Rml::Element* shown = changed.get(); shown != nullptr && shown->GetParentNode() != nullptr)
+						{
 							applyChanges(*shown);
+							keepSettingsPage(category);
+						}
 					});
 			},
 			[this]
@@ -326,6 +363,7 @@ namespace gnubase::app
 					shown->IsVisible())
 				{
 					applyChanges(*shown);
+					shown->DispatchEvent("categoryleft", Rml::Dictionary());
 					shown->Hide();
 				}
 			document->DispatchEvent("categoryshown", Rml::Dictionary());
@@ -334,9 +372,20 @@ namespace gnubase::app
 		if (Rml::Element* list =
 				m_settingsDocument ? m_settingsDocument->QuerySelector("#settings-categories") : nullptr)
 			list->SetAttribute("value", g_categories.at(category).id);
-		m_docking.setWindowPage(g_windowName, g_categories.at(category).id);
-		m_docking.saveWindows();
+		keepSettingsPage(category);
 		return document;
+	}
+
+	void AppUi::keepSettingsPage(size_t category)
+	{
+		auto* document = dynamic_cast<Rml::ElementDocument*>(settingsDocument(category).get());
+		if (document == nullptr || !document->IsVisible())
+			return;
+		const std::string page = layoutPage(category, *document);
+		if (m_docking.windowPage(g_windowName) == page)
+			return;
+		m_docking.setWindowPage(g_windowName, page);
+		m_docking.saveWindows();
 	}
 
 	void AppUi::findSettings()
@@ -390,13 +439,6 @@ namespace gnubase::app
 			return;
 		const size_t category = m_settingsFound[index].category;
 		Rml::Element* element = m_settingsFound[index].element.get();
-		const auto choose = [](Rml::Element& list, const std::string& value)
-		{
-			list.SetAttribute("value", value);
-			Rml::Dictionary parameters;
-			parameters["value"] = value;
-			list.DispatchEvent(Rml::EventId::Change, parameters);
-		};
 		Rml::Element* row = element->GetTagName() == "listitem" ? element : element->Closest("listitem");
 		if (element->GetTagName() == "button") // one that shows a page
 		{

@@ -17,15 +17,21 @@ categories, and the dialogs' own documents beside it; the code is `src/app/appse
 - **Changes apply at once**, through the same engine commands as the dialogs' Apply. `app::AppUi` hears of what the user
   does in a category's document (a control changed, a click, a key, a text field left) and sends the document the event
   `applychanges` in the shell's next step; its Lua (`Preferences.applyChanges` and so on) sends what differs from what
-  the engine has, if anything does. Text applies with Return, or when its field loses the focus, its category is
+  the engine has, if anything does. What a question asks about first (`gnubase.ui.confirm`), such as Remove Key Command
+  or modifier keys that another action has, applies once it is confirmed. Text applies with Return, or when its field loses the focus, its category is
   left or the window closes, not while it is typed. What the engine refuses, or a number that isn't one, shows in the
   message line and nothing changes. Each change of the project setup is an undo step of its own.
 - **Studio Setup keeps Apply.** Choosing another audio driver, sample rate or buffer size opens the audio device again,
   which interrupts playback and recording, and settings that belong together would each do so. It reads the devices again
-  whenever its category shows.
+  whenever its category shows. Learn on its remote pages ends when another category shows (the event `categoryleft`).
 - **Changes from elsewhere** show in the window: the preferences and key commands follow `settings.changed`, the project
-  setup `project.changed` and `project.reset`, and the audio connections the bus, track, channel and cue events. Only
-  controls whose setting changed change, so text being typed in another field stays.
+  setup `project.changed`, and the audio connections the bus, track, channel and cue events. Only controls whose setting
+  changed change, so text being typed in another field stays; the preferences' pages that show one setting as a whole
+  (tool modifiers, MIDI filter, meter colors) are built again. Another project (`project.reset`) fills the project setup
+  anew, without what was typed or refused for the old one. The studio setup follows `audio.changed`,
+  `audio.portsChanged` and `midi.changed` while it shows: it builds the pages that changed again and puts back what the
+  user changed on them and hasn't applied, though a field being typed into loses the focus. When another device plays,
+  the changes to the old one's settings go.
 - **Not modal.** Key commands run while the window has the focus, except the keys its controls use, and the project can
   be edited while it is open.
 - **Search.** Typing into the search field lists the settings of every category whose text contains it, whatever its
@@ -36,8 +42,9 @@ categories, and the dialogs' own documents beside it; the code is `src/app/appse
   It looks at the documents' elements (`Category::found`), so a setting added to a dialog is found without further code.
 - **Keyboard.** The window opens with the focus in the search field; Tab goes on to the categories or results, Return
   there into the category shown, and Escape there back to the search field. Escape doesn't close the window.
-- **Workspaces.** `ui.layout` keeps under `windows`, `settings`, whether the window is open, its bounds, and its category
-  as `page` (`Docking::windowPage`), so workspaces bring them back ([workspaces.md](workspaces.md)).
+- **Workspaces.** `ui.layout` keeps under `windows`, `settings`, whether the window is open, its bounds, and as `page`
+  (`Docking::windowPage`) its category with the page chosen in it, such as `preferences/midi-filter`, so workspaces and
+  the next opening bring them back ([workspaces.md](workspaces.md)).
 - **As dialogs.** `dialog.preferences`, `dialog.keyCommands`, `dialog.projectSetup`, `dialog.audioConnections` and
   `dialog.studioSetup` open a category as a modal dialog, as the reference does, whose changes wait for Apply or OK. They
   have no default keys. The project setup that opens after creating a project
@@ -48,7 +55,8 @@ Everything the window changes goes through engine commands (`settings.set`, `pro
 so MCP clients and scripts change the same settings without it; the commands above open it through `ui_command` and
 `gnubase.ui.command`.
 
-`tests/settingswindow_ui_tests.cpp`: the commands and the categories, changes that apply at once and refused ones, text
-typed last kept when the window closes, changes from another client and undo, the project playing and edited while it is
-open, the search on every page, every preference, key command and project setting in the window, the keyboard, the
+`tests/settingswindow_ui_tests.cpp`: the commands and the categories, changes that apply at once and refused ones, the
+meter color handles, questions confirmed, cancelled and left open, preset messages, text typed last kept when the window
+closes, changes from another client and undo, another project, devices and ports changed elsewhere, Learn that ends with
+its category, the project playing and edited while it is open, the search on every page, every preference, key command and project setting in the window, the keyboard, the
 dialogs, `ui.layout` and a workspace, and the string table in pseudo mode.

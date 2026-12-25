@@ -284,7 +284,7 @@
 			setup.document = document
 			setup.load(document)
 			gnubase.on("project.changed", setup.follow)
-			gnubase.on("project.reset", setup.follow)
+			gnubase.on("project.reset", setup.reset)
 		end
 
 		-- What changed, as project.set's parameters, and the errors of fields that can't be read.
@@ -390,9 +390,17 @@
 			report(document, apply(document))
 		end
 
+		-- Another project: nothing chosen or typed for the old one, such as a value it refused, goes into it.
+		function setup.reset()
+			if setup.document ~= nil and setup.document:IsClassSet("embedded-dialog") then
+				setup.load(setup.document)
+				report(setup.document, {})
+			end
+		end
+
 		function setup.close(document)
 			gnubase.off("project.changed", setup.follow)
-			gnubase.off("project.reset", setup.follow)
+			gnubase.off("project.reset", setup.reset)
 			setup.document = nil
 			if document:IsClassSet("embedded-dialog") then
 				apply(document) -- text typed last

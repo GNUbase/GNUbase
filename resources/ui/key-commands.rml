@@ -506,10 +506,6 @@
 			end
 		end
 
-		function kc.closed()
-			kc.document = nil
-		end
-
 		function kc.expand(document, expanded)
 			showList(document, expanded)
 		end
@@ -638,7 +634,7 @@
 			-- The reference asks before it removes (p. 1558); Cancel undoes it, as it drops the dialog's changes.
 			ConfirmDialog = {title = gnubase.ui.translate{id="keyCommands.removeKeyCommand"},
 				message = gnubase.ui.translate{id="keyCommands.removeKeyQuestion"},
-				ok = gnubase.ui.translate{id="common.remove"},
+				ok = gnubase.ui.translate{id="common.remove"}, document = document,
 				onOk = function()
 					local keys = copy(keysOf(entry))
 					table.remove(keys, index)
@@ -670,7 +666,7 @@
 			-- The reference asks before it resets (p. 1560); Cancel undoes it, as it drops the dialog's changes.
 			ConfirmDialog = {title = gnubase.ui.translate{id="keyCommands.resetAllTitle"},
 				message = gnubase.ui.translate{id="keyCommands.resetAllQuestion"},
-				ok = gnubase.ui.translate{id="keyCommands.resetAll"},
+				ok = gnubase.ui.translate{id="keyCommands.resetAll"}, document = document,
 				onOk = function()
 					for _, entry in ipairs(kc.entries) do
 						entry.keys = nil
@@ -780,6 +776,13 @@
 			end
 		end
 		kc.follow = follow
+
+		function kc.closed(document)
+			kc.document = nil
+			if document:IsClassSet("embedded-dialog") then
+				send() -- what changed last
+			end
+		end
 
 		function kc.apply(document)
 			report(document, apply(document))
@@ -1008,7 +1011,7 @@
 		end
 	</script>
 </head>
-<body data-i18n-help="help.dialog.keyCommands" onload="KeyCommands.open(document)" onunload="KeyCommands.closed()"
+<body data-i18n-help="help.dialog.keyCommands" onload="KeyCommands.open(document)" onunload="KeyCommands.closed(document)"
 	onapplychanges="KeyCommands.applyChanges(document)"
 	data-i18n-document-title="keyCommands.title">
 	<dialog id="key-commands">

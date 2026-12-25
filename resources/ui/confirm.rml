@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- A confirmation the UI's Lua asks for with gnubase.ui.confirm (docs/features/key-commands.md): the caller sets the
-     global ConfirmDialog to {title, message, ok, onOk, onCancel} and calls gnubase.ui.confirm{}, which opens this
-     dialog over its own. OK runs onOk and closes; Cancel and Escape run onCancel and close, so the caller goes on only
-     for a confirmed choice, and can undo what it did optimistically when the choice is cancelled. -->
+     global ConfirmDialog to {title, message, ok, onOk, onCancel, document} and calls gnubase.ui.confirm{}, which opens
+     this dialog over its own. OK runs onOk and closes; Cancel and Escape run onCancel and close, so the caller goes on
+     only for a confirmed choice, and can undo what it did optimistically when the choice is cancelled. document is the
+     caller's: in the settings window, where changes apply at once, it applies what onOk changed. -->
 <rml>
 <head>
 	<title>Confirm</title>
@@ -49,6 +50,9 @@
 			document:Close()
 			if request and request.onOk then
 				request.onOk()
+			end
+			if request and request.document and request.document:IsClassSet("embedded-dialog") then
+				request.document:DispatchEvent("applychanges", {})
 			end
 		end
 

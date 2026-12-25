@@ -731,7 +731,7 @@
 			ConfirmDialog = {title = gnubase.ui.translate{id="preferences.pageToolModifiers"},
 				message = gnubase.ui.translate{id="preferences.replaceModifiers", count=#others,
 					arguments={action=toolOf(action) .. ": " .. table.concat(names, ", "), keys=keysText(keys)}},
-				ok = gnubase.ui.translate{id="common.replace"},
+				ok = gnubase.ui.translate{id="common.replace"}, document = document,
 				onOk = function()
 					-- The action gets the keys, and the actions of its tool that had them are left without any.
 					local controls = modifierControls(document)
@@ -1165,6 +1165,7 @@
 		-- Reads the settings from the engine and fills the pages.
 		function prefs.load(document)
 			prefs.saved, prefs.defaults, prefs.schemas = {}, {}, {}
+			prefs.failed = "" -- what applyChanges reported last
 			prefs.colors = nil -- Metering - Appearance reads the handles again
 			for _, entry in ipairs(gnubase.settings.list().settings) do
 				prefs.saved[entry.key] = entry.value
@@ -1226,9 +1227,8 @@
 				for action, keys in pairs(prefs.values["ui.toolModifiers"] or {}) do
 					set[action] = keys
 				end
-				for _, control in ipairs(document:QuerySelectorAll("#page-" .. page.id .. " select.preference")) do
-					local action = tostring(control:GetAttribute("action"))
-					local keys = value(control)
+				-- What the actions have, not what a list shows while the question about its keys is open (p. 1602).
+				for action, keys in pairs(prefs.shown) do
 					if keys == (prefs.toolDefaults[action] or "") then
 						set[action] = nil
 					else
@@ -1252,16 +1252,21 @@
 				-- Empty lists stay out: an empty table would reach the engine as an object.
 				filter.types = #types > 0 and types or nil
 				filter.channels = #channels > 0 and channels or nil
-				filter.controllers = #prefs.filterControllers > 0 and prefs.filterControllers or nil
+				filter.controllers = #prefs.filterControllers > 0 and sorted(prefs.filterControllers) or nil
 				values["midi.recordFilter"] = filter
 			elseif page.custom == "meterColors" then
 				-- Each scale's handles in their levels' order; a scale whose handles all went draws the theme's meter
-				-- fill again, so its entry goes.
+				-- fill again, so its entry goes. They are copies: the page keeps its own order, which the selected
+				-- handle is a place in.
 				local scales = {}
 				for name, handles in pairs(colors(prefs.values)) do
 					if #handles > 0 then
-						table.sort(handles, function(left, right) return left.level > right.level end)
-						scales[name] = handles
+						local copied = {}
+						for _, handle in ipairs(handles) do
+							copied[#copied + 1] = {level = handle.level, lower = handle.lower, upper = handle.upper}
+						end
+						table.sort(copied, function(left, right) return left.level > right.level end)
+						scales[name] = copied
 					end
 				end
 				values["meter.colorHandles"] = scales
@@ -1321,7 +1326,11 @@
 			end
 			if next(changed) ~= nil then
 				local ok, problem = pcall(gnubase.settings.set, {values = changed})
-				if not ok then
+				if ok then
+					for key, sent in pairs(changed) do
+						prefs.saved[key], prefs.values[key] = sent, sent -- so follow knows this change as the page's own
+					end
+				else
 					errors[#errors + 1] = tostring(problem)
 				end
 			end
@@ -1337,9 +1346,15 @@
 			report(document, errors)
 		end
 
-		-- In the settings window: a change is sent at once. What the engine has comes back with settings.changed.
+		-- In the settings window: a change is sent at once. The message line changes only when a failure begins, changes
+		-- or is over, as the click that applies may have reported something there itself, such as a preset's error.
 		function prefs.applyChanges(document)
-			report(document, apply(document))
+			local errors = apply(document)
+			local failed = table.concat(errors, "; ")
+			if failed ~= prefs.failed then
+				report(document, errors)
+				prefs.failed = failed
+			end
 		end
 
 		-- OK: sends the changes and closes, unless that failed.
@@ -1442,6 +1457,7 @@
 			if ok then
 				showPresets(document, chosen)
 				report(document, {})
+				prefs.failed = "" -- the next applyChanges says it again if it still fails
 			else
 				report(document, {tostring(problem)})
 			end
@@ -1488,8 +1504,24 @@
 			end
 		end
 
+		-- Shows the changed settings on a page. Only their controls are built again, so that text being typed into
+		-- another one stays, with the focus; the custom pages show a setting as a whole.
+		local function showChanged(document, page, changed)
+			if page.custom then
+				renderPage(document, page)
+				return
+			end
+			for _, item in ipairs(page.items) do
+				if item.key and prefs.schemas[item.key] and changed[item.key] ~= nil then
+					document:GetElementById(controlId(item.key)).parent_node.inner_rml =
+						itemRml(item, changed[item.key]):match('^<div class="field">(.*)</div>$')
+				end
+			end
+		end
+
 		-- A script or an MCP client changed settings while the dialog was open: the pages show what the engine has
-		-- now, and what the user changed in them and hasn't applied stays.
+		-- now, and what the user changed in them and hasn't applied stays. The page's own changes come here too: they
+		-- are what it has sent already.
 		function prefs.follow(event)
 			local document = prefs.document
 			if document == nil then
@@ -1497,7 +1529,7 @@
 			end
 			local changed = {}
 			for key, now in pairs((event.data or {}).values or {}) do
-				if prefs.schemas[key] then
+				if prefs.schemas[key] and differs(key, now, prefs.saved[key]) then
 					changed[key] = now
 				end
 			end
@@ -1512,18 +1544,21 @@
 				prefs.saved[key] = now
 				prefs.values[key] = now
 			end
-			if changed["meter.colorHandles"] ~= nil then
+			local handles = "meter.colorHandles"
+			if changed[handles] ~= nil and differs(handles, shown[handles], changed[handles]) then
 				prefs.colors = nil -- another client changed the handles: the page shows them, not what it had
 				prefs.colorSelected = nil
 			end
-			-- A page that shows the new values already, as one whose own change this is, keeps its controls and the focus.
+			-- A page that shows the new values already keeps its controls and the focus.
 			for _, page in ipairs(pages) do
-				local stale = false
+				local stale = {}
 				for _, key in ipairs(keysOf(page)) do
-					stale = stale or (changed[key] ~= nil and differs(key, shown[key], changed[key]))
+					if changed[key] ~= nil and differs(key, shown[key], changed[key]) then
+						stale[key] = changed[key]
+					end
 				end
-				if stale then
-					renderPage(document, page)
+				if next(stale) ~= nil then
+					showChanged(document, page, stale)
 				end
 			end
 			if changed["preferences.presets"] ~= nil then
@@ -1583,6 +1618,7 @@
 			if event.parameters.button ~= 0 then
 				return
 			end
+			prefs.colorPressed = true
 			local area = document:GetElementById("meter-colors-meter")
 			if area == nil then
 				return
@@ -1627,9 +1663,13 @@
 			prefs.colorRender(document)
 		end
 
-		-- The drag is over.
-		function prefs.colorRelease()
+		-- The drag is over. Let go outside the meter, it is no click, which the settings window would hear of.
+		function prefs.colorRelease(document)
 			prefs.colorDrag = nil
+			if prefs.colorPressed and document:IsClassSet("embedded-dialog") then
+				prefs.applyChanges(document)
+			end
+			prefs.colorPressed = false
 		end
 
 		-- Up and Down move the selected handle, Shift five decibels at a time (p. 467).
@@ -1715,7 +1755,7 @@
 </head>
 <body data-i18n-help="help.dialog.preferences" onload="Preferences.open(document)" onunload="Preferences.closed(document)"
 	onapplychanges="Preferences.applyChanges(document)"
-	onmousemove="Preferences.colorMove(document, event)" onmouseup="Preferences.colorRelease()"
+	onmousemove="Preferences.colorMove(document, event)" onmouseup="Preferences.colorRelease(document)"
 	data-i18n-document-title="preferences.title">
 	<dialog id="preferences">
 		<div class="dialog-titlebar" data-i18n="preferences.title"/>

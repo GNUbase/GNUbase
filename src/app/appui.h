@@ -818,6 +818,8 @@ namespace gnubase::app
 		// it or without the window.
 		Rml::ElementDocument* loadSettings(size_t category);
 		Rml::ElementDocument* showSettings(size_t category); // instead of the one shown; null as loadSettings
+		// Keeps the category and its page in ui.layout, if it shows.
+		void keepSettingsPage(size_t category);
 		struct FoundSetting
 		{
 			Rml::ObserverPtr<Rml::Element> element;

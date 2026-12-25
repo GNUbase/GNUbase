@@ -3,7 +3,9 @@
 // over all of them, the project edited while it is open, and what ui.layout keeps of it, in the app's UI driven with
 // ui::Automation as MCP's UI tools drive it.
 #include "engine/engine.h"
+#include "platform/midi/dummyport.h"
 #include "testutils/pseudoaudit.h"
+#include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/keycommands.h"
 #include "uiapp.h"
@@ -13,6 +15,9 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
+#include <filesystem>
+#include <memory>
 #include <optional>
 #include <set>
 #include <string>
@@ -27,6 +32,14 @@ namespace
 	struct Fixture
 	{
 		explicit Fixture(bool pseudoLocalized = false) : app({1000, 700}, pseudoLocalized)
+		{
+			app.appUi().showProject();
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		// With these MIDI ports.
+		explicit Fixture(std::vector<std::unique_ptr<midi::Backend>> midiBackends)
+			: app({1000, 700}, std::move(midiBackends))
 		{
 			app.appUi().showProject();
 			app.shell().step(std::chrono::milliseconds(0));
@@ -90,6 +103,32 @@ namespace
 			app.ui().text(window(), text);
 			app.shell().step(std::chrono::milliseconds(0));
 			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		// Opens a drop-down list and picks the option that many below the selected one, above it if negative.
+		void choose(const std::string& select, int down)
+		{
+			click(select);
+			for (int step = 0; step < std::abs(down); ++step)
+				key(down > 0 ? "Down" : "Up");
+			click(select);
+		}
+
+		// Answers the question that is open with one of its buttons.
+		void answer(const std::string& button)
+		{
+			REQUIRE(app.waitUntil([&] { return visible("#confirm-dialog"); }));
+			click(button);
+			REQUIRE(app.waitUntil([&] { return elements("#confirm-dialog").empty(); }));
+		}
+
+		std::string message(const std::string& selector) { return element(selector).value("text", std::string()); }
+
+		// A few steps, for something that must not happen.
+		void settle()
+		{
+			for (int step = 0; step < 5; ++step)
+				app.shell().step(std::chrono::milliseconds(5));
 		}
 
 		Json setting(const std::string& key) { return app.call("settings.get", {{"key", key}}).at("value"); }
@@ -382,6 +421,281 @@ TEST_CASE("ui.layout keeps the settings window, its place and its category, as w
 	// The workspace brings its category back, in the open window and in a closed one.
 	f.app.call("workspace.activate", {{"type", "global"}, {"name", "Setup"}});
 	REQUIRE(f.app.waitUntil([&] { return f.visible("#audio-connections"); }));
+}
+
+TEST_CASE("ui.layout and workspaces keep the page of the settings window's category (#1868)", "[ui]")
+{
+	Fixture f;
+	const auto kept = [&f]
+	{ return f.setting("ui.layout").at("windows").value("settings", Json::object()).value("page", std::string()); };
+	const auto close = [&f]
+	{
+		f.app.shell().requestClose(f.window());
+		REQUIRE(f.app.waitUntil([&] { return f.app.shell().find(f.window()) == nullptr; }));
+	};
+	f.open("window.preferences", "#preferences");
+	f.click("#pages-midi-filter");
+	REQUIRE(f.app.waitUntil([&] { return kept() == "preferences/midi-filter"; }));
+	f.app.call("workspace.add", {{"type", "global"}, {"name", "Filter"}});
+	close();
+	f.open("window.preferences", "#page-midi-filter");
+	CHECK(!f.visible("#page-editing"));
+
+	f.click("#settings-studioSetup");
+	f.click("#devices-midi");
+	REQUIRE(f.app.waitUntil([&] { return kept() == "studioSetup/midi"; }));
+	close();
+	f.open("window.settings", "#page-midi");
+
+	// The workspace brings its page back in the open window.
+	f.app.call("workspace.activate", {{"type", "global"}, {"name", "Filter"}});
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#page-midi-filter"); }));
+}
+
+TEST_CASE("the meters' color handles are edited in the settings window (#1868)", "[ui]")
+{
+	Fixture f;
+	f.open("window.preferences", "#preferences");
+	f.click("#pages-metering-appearance");
+	// The levels of the setting's handles, and after each step only them: nothing else sends a change.
+	const auto handles = [&f] { return f.setting("meter.colorHandles").value("digital3", Json::array()); };
+	f.click("#meter-colors-add");
+	REQUIRE(handles().size() == 1);
+	CHECK(handles()[0].at("level") == 3.0);
+	f.type("#meter-colors-level", "-6");
+	f.key("Enter");
+	CHECK(handles()[0].at("level") == -6.0);
+	for (const auto& [row, value] : {std::pair{4, "32"}, std::pair{5, "96"}, std::pair{6, "64"}})
+	{
+		const std::string field = "#meter-colors-upper .color-value:nth-child(" + std::to_string(row) + ") valuefield";
+		f.app.ui().click(f.window(), {field, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+		f.app.ui().key(f.window(), "Mod+A");
+		f.app.ui().text(f.window(), value);
+		f.key("Enter");
+	}
+	CHECK(handles()[0].at("upper") == "#206040");
+	const std::string marker = "#meter-colors-meter .meter-handle:not(.off)";
+	f.click(marker);
+	f.key("Up");
+	CHECK(handles()[0].at("level") == -5.0);
+
+	// A second one below the first: it stays the selected one, though the setting has them by level.
+	f.click("#meter-colors-add");
+	f.type("#meter-colors-level", "-20");
+	f.key("Enter");
+	f.click(marker + ".selected");
+	f.key("Up");
+	REQUIRE(handles().size() == 2);
+	CHECK(handles()[0].at("level") == -5.0);
+	CHECK(handles()[1].at("level") == -19.0);
+
+	// Dragged and let go beside the meter, over a text field.
+	const Json from = f.element(marker + ".selected").at("box");
+	const Json to = f.element("#meter-colors-level").at("box");
+	const auto point = [](const Json& box)
+	{ return ui::Target{"", 0, ui::Point{box.at("x").get<int>() + 5, box.at("y").get<int>() + 1}}; };
+	f.app.ui().drag(f.window(), point(from), point(to));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const double dragged = std::stod(f.value("#meter-colors-level"));
+	CHECK(dragged > -19.0);
+	CHECK((handles()[0].at("level") == dragged || handles()[1].at("level") == dragged)); // above or below the first
+
+	// Another client's handles show, with none selected.
+	f.app.call("settings.set",
+		{{"key", "meter.colorHandles"},
+			{"value", {{"digital3", Json::array({{{"level", -9}, {"lower", "#102030"}, {"upper", "#102030"}}})}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.elements(marker).size() == 1; }));
+	CHECK(f.elements(marker + ".selected").empty());
+}
+
+TEST_CASE("a confirmed Remove Key Command or Defaults applies at once in the settings window (#1868)", "[ui]")
+{
+	Fixture f;
+	f.open("window.keyCommands", "#key-commands");
+	f.type("#settings-search", "transport.stop");
+	REQUIRE(f.app.waitUntil([&] { return !f.results().empty(); }));
+	f.click("#settings-results listitem", f.resultIndex("transport.stop"));
+	f.click("#keycommands-keys listitem:first-child");
+	f.click("#keycommands-remove");
+	f.answer("#confirm-cancel");
+	CHECK(f.setting("ui.keyCommands").empty());
+	f.click("#keycommands-remove");
+	f.answer("#confirm-ok");
+	const Json custom = f.setting("ui.keyCommands");
+	REQUIRE(custom.size() == 1);
+	CHECK(custom[0].at("command") == "transport.stop");
+
+	f.click("#keycommands-defaults");
+	f.answer("#confirm-ok");
+	CHECK(f.setting("ui.keyCommands").empty());
+}
+
+TEST_CASE("tool modifiers wait in the settings window for the question about them (#1868)", "[ui]")
+{
+	Fixture f;
+	f.open("window.preferences", "#preferences");
+	f.click("#pages-editing-tool-modifiers");
+	const std::string copy = "#pref-tool-dragDrop-copy";             // alt
+	const std::string sharedCopy = "#pref-tool-dragDrop-sharedCopy"; // alt+shift
+	const auto modifiers = [&f] { return f.setting("ui.toolModifiers"); };
+	// Shift+Alt is four options below Alt; the ones between are free.
+	const auto ask = [&]
+	{
+		f.click(sharedCopy);
+		for (int step = 0; step < 4; ++step)
+			f.key("Up");
+		REQUIRE(f.app.waitUntil([&] { return f.visible("#confirm-dialog"); }));
+	};
+	ask();
+	const Json before = modifiers();
+	CHECK(before.value("dragDrop.sharedCopy", std::string()) != "alt");
+	f.settle();
+	CHECK(modifiers() == before);
+	f.answer("#confirm-cancel");
+	f.settle();
+	CHECK(modifiers() == before);
+
+	f.app.call("settings.reset", {{"key", "ui.toolModifiers"}});
+	REQUIRE(f.app.waitUntil([&] { return f.value(sharedCopy) == "alt+shift"; }));
+	ask();
+	f.answer("#confirm-ok");
+	CHECK(modifiers() == Json({{"dragDrop.copy", ""}, {"dragDrop.sharedCopy", "alt"}}));
+
+	// Closing the window with the question open refuses it too.
+	f.app.call("settings.reset", {{"key", "ui.toolModifiers"}});
+	REQUIRE(f.app.waitUntil([&] { return f.value(copy) == "alt"; }));
+	ask();
+	f.app.shell().requestClose(f.window());
+	REQUIRE(f.app.waitUntil([&] { return f.app.shell().find(f.window()) == nullptr; }));
+	CHECK(modifiers().value("dragDrop.sharedCopy", std::string()) != "alt");
+	CHECK(!modifiers().contains("dragDrop.copy"));
+}
+
+TEST_CASE("preset messages stay in the settings window until something else is said (#1868)", "[ui]")
+{
+	Fixture f;
+	f.open("window.preferences", "#preferences");
+	f.click("#preferences-save-preset");
+	f.settle();
+	const std::string noName = f.message("#preferences-message");
+	CHECK(!noName.empty());
+	f.type("#preferences-preset-name", "Mine");
+	f.click("#preferences-save-preset");
+	CHECK(f.message("#preferences-message").empty());
+	CHECK(f.setting("preferences.presets").contains("Mine"));
+	// One that the engine refuses.
+	f.type("#preferences-preset-name", "");
+	f.click("#preferences-rename-preset");
+	f.settle();
+	CHECK(!f.message("#preferences-message").empty());
+}
+
+TEST_CASE("text being typed in the settings window stays when another setting of its page changes (#1868)", "[ui]")
+{
+	Fixture f;
+	f.open("window.preferences", "#preferences");
+	f.type("#pref-editing-dragDelay", "3");
+	f.app.call("settings.set", {{"values", {{"ui.selectOnSolo", true}, {"ui.removeTracksWarning", false}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.element("#pref-ui-selectOnSolo").at("attributes").contains("checked"); }));
+	f.settle();
+	CHECK(f.setting("editing.dragDelay") == 200); // not sent while it is typed
+	f.app.ui().text(f.window(), "20");
+	CHECK(f.value("#pref-editing-dragDelay") == "320");
+	f.key("Enter");
+	CHECK(f.setting("editing.dragDelay") == 320);
+}
+
+TEST_CASE("what an old project refused doesn't go into the next one (#1868)", "[ui]")
+{
+	Fixture f;
+	const test::TempDir dir;
+	const std::filesystem::path wav = dir.path() / "tone.wav";
+	test::writeWav(wav, {std::vector<float>(4800, 0.25F), 1, 48000});
+	f.app.call("media.add", {{"path", wav.u8string()}});
+	f.open("window.projectSetup", "#project-setup");
+	const std::string shown = f.value("#setup-sample-rate");
+	f.choose("#setup-sample-rate", 1);
+	CHECK(f.value("#setup-sample-rate") != shown);
+	CHECK(!f.message("#project-setup-message").empty()); // save the project first
+	f.type("#setup-bar-offset", "7");
+
+	f.app.call("project.new");
+	REQUIRE(f.app.waitUntil([&] { return f.value("#setup-sample-rate") == shown; }));
+	CHECK(f.value("#setup-bar-offset") == "0");
+	CHECK(f.message("#project-setup-message").empty());
+	f.click("#setup-pan-law");
+	f.click("#settings-preferences");
+	const Json project = f.app.call("project.get");
+	CHECK(project.at("sampleRate") == std::stod(shown));
+	CHECK(project.at("barOffset") == 0);
+}
+
+TEST_CASE("the studio setup follows the devices and ports in the settings window (#1868)", "[ui]")
+{
+	auto backend = std::make_unique<midi::DummyBackend>();
+	backend->addLoopback("Keys");
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(backend));
+	Fixture f(std::move(backends));
+	f.app.call("audio.setDevice", {{"backend", "dummy"}, {"sampleRate", 48000}, {"blockSize", 512}});
+	f.open("window.studioSetup", "#studio-setup");
+	f.click("#devices-device");
+	REQUIRE(f.value("#sample-rate") == "48000");
+	// Changed and not applied yet.
+	f.type("#audio-ports input.show-as", "Mic");
+	f.click("#direct-monitoring");
+	const bool monitoring = f.element("#direct-monitoring").at("attributes").contains("checked");
+
+	f.app.call("audio.set", {{"sampleRate", 96000}, {"blockSize", 256}});
+	REQUIRE(f.app.waitUntil([&] { return f.value("#sample-rate") == "96000"; }));
+	CHECK(f.value("#block-size") == "256");
+	CHECK(f.elements("#audio-ports input.show-as")[0].value("value", std::string()) == "Mic");
+	CHECK(f.element("#direct-monitoring").at("attributes").contains("checked") == monitoring);
+	CHECK(f.app.call("audio.ports").at("inputs")[0].at("showAs") != "Mic");
+	f.click("#apply");
+	CHECK(f.app.call("audio.ports").at("inputs")[0].at("showAs") == "Mic");
+	CHECK(f.app.call("audio.get").at("device").at("sampleRate") == 96000);
+
+	// A list the user changed keeps the choice, while another one follows.
+	f.choose("#block-size", 1);
+	CHECK(f.value("#block-size") == "512");
+	f.app.call("audio.set", {{"sampleRate", 44100}});
+	REQUIRE(f.app.waitUntil([&] { return f.value("#sample-rate") == "44100"; }));
+	CHECK(f.value("#block-size") == "512");
+
+	// The ports, audio and MIDI.
+	f.app.call("audio.setPort",
+		{{"input", false}, {"name", f.app.call("audio.ports").at("outputs")[0].at("name")}, {"showAs", "Speakers"}});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return f.elements("#audio-ports tr[input=false] input.show-as")[0].value("value", std::string()) ==
+				"Speakers";
+		}));
+	const Json port = f.app.call("midi.ports").at("ports")[0];
+	f.app.call("midi.setPort",
+		{{"backend", port.at("backend")}, {"id", port.at("id")}, {"input", port.at("input")}, {"showAs", "Piano"}});
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.elements("#midi-ports input.show-as")[0].value("value", std::string()) == "Piano"; }));
+
+	// A device that can't be used: the message line says so, so that no notice comes.
+	f.app.call("audio.setDevice", {{"backend", "none"}, {"device", "gone"}, {"fallBackToDummy", true}});
+	REQUIRE(f.app.waitUntil([&] { return !f.message("#studio-setup-message").empty(); }));
+	CHECK(f.app.ui().dom(std::nullopt, "#project-error-dialog", 0).at("elements").empty());
+}
+
+TEST_CASE("Learn ends when the settings window shows another category than the studio setup (#1868)", "[ui]")
+{
+	Fixture f;
+	f.open("window.studioSetup", "#studio-setup");
+	f.click("#devices-remote");
+	f.click("#remote-learn");
+	f.click("#remote-controls tr[slot='2']");
+	REQUIRE(f.app.call("quickControl.remote").at("learn") == 2);
+	f.click("#settings-preferences");
+	CHECK(f.app.call("quickControl.remote").at("learn").is_null());
+	f.click("#settings-studioSetup");
+	CHECK(!f.element("#remote-learn").at("attributes").contains("checked"));
 }
 
 TEST_CASE("the settings window comes from the string table (#1868)", "[ui]")
