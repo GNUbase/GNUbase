@@ -137,6 +137,8 @@ transport's record state and the record mode setting.
   cuts them out where each take overlaps them, before adding any take, and keeps every lap; `replace` cuts out what each take overlaps,
   also of the takes before it, so of a cycle recording the last lap stays wherever laps overlap. Cutting out splits an
   event at the take's edges and removes what lies inside, as `event.split` and `event.remove` do. Locked events stay.
+- **Locked tracks** ([track-lock.md](track-lock.md)) record nothing: `transport.record` is refused while one of them is
+  record-enabled.
 - **Audio pre-record** (p. 346). The user setting `audio.preRecordSeconds` (0 to 60, 0 by default) keeps that much of
   the armed tracks' input from before recording starts, while stopped or playing, on the disk thread, and puts it at the
   start of the file. It keeps only the input channels that the armed tracks record, so its memory grows with them, not

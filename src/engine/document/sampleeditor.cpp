@@ -354,7 +354,7 @@ namespace gnubase::engine
 				{
 					if (affected(each))
 					{
-						require(!each.lock, "an affected audio event is locked");
+						require(!isLocked(project, each), "an affected audio event is locked");
 						require(!project.trackById.at(each.track).frozen, "an affected track is frozen");
 					}
 				});

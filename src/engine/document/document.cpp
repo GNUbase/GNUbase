@@ -305,6 +305,12 @@ namespace gnubase::engine
 			[type](const auto& entry) { return entry.second.type == type && entry.second.lock; });
 	}
 
+	bool trackLocked(const Project& project, ObjectId track)
+	{
+		const auto found = project.trackById.find(track);
+		return found != project.trackById.end() && found->second.lock;
+	}
+
 	int64_t longestPosition(const Project& project, time::TimeBase base)
 	{
 		return base == time::TimeBase::Linear ? time::g_maxPosition : longestProjectTicks(project);

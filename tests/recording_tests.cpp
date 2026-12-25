@@ -1297,6 +1297,55 @@ TEST_CASE("a recording isn't added to a project opened while it was recorded", "
 	CHECK(run(client, "history.get").at("steps").back().at("action") != "Record");
 }
 
+TEST_CASE("a locked track records nothing, and its Lock refuses a recording's start", "[integration]")
+{
+	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});
+	Client& client = setup.client;
+	const Json other = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}});
+	run(client, "channel.set", {{"channel", other.at("channel").at("id")}, {"recordEnable", true}});
+	run(client, "track.set", {{"track", setup.track}, {"name", "Vox"}, {"lock", true}});
+	for (const Json& parameters : {Json::object(), Json{{"setting", "record"}}})
+	{
+		CHECK_THAT(reject(client, parameters.empty() ? "transport.record" : "transport.toggle", parameters),
+			ContainsSubstring("Vox is locked"));
+		CHECK(run(client, "transport.get").at("playing") == false);
+	}
+
+	// Without record enable it doesn't hold up the others.
+	run(client, "channel.set", {{"channel", setup.channel}, {"recordEnable", false}});
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 640}});
+	CHECK(setup.stop().at("events").size() == 1);
+	CHECK(eventsOn(client, idOf(other, "track")).size() == 1);
+
+	// Automatic punch in records on the others only.
+	run(client, "channel.set", {{"channel", setup.channel}, {"recordEnable", true}});
+	run(client, "transport.locate", {{"position", 0}});
+	run(client, "transport.set",
+		{{"lockPunchToLocators", false}, {"punchInPosition", 640}, {"punchOutPosition", 6400}, {"punchIn", true}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 1280}});
+	CHECK(setup.stop().at("events").size() == 1);
+	CHECK(eventsOn(client, setup.track).empty());
+	run(client, "transport.set", {{"punchIn", false}});
+
+	// Locked while it records: its take isn't added, which is announced, and the other's is.
+	run(client, "track.set", {{"track", setup.track}, {"lock", false}});
+	run(client, "transport.locate", {{"position", 48000}});
+	run(client, "transport.record");
+	run(client, "audio.render", {{"frames", 640}});
+	run(client, "track.set", {{"track", setup.track}, {"lock", true}});
+	run(client, "transport.stop");
+	run(client, "audio.render", {{"frames", 640}});
+	std::vector<std::string> failures;
+	const Json added = waitFor(client, "recording.added", &failures);
+	REQUIRE(added.is_object());
+	CHECK(added.at("events").size() == 1);
+	REQUIRE(failures.size() == 1);
+	CHECK_THAT(failures[0], ContainsSubstring("Vox is locked"));
+	CHECK(eventsOn(client, setup.track).empty());
+}
+
 TEST_CASE("the takes of a track removed while recording are skipped, the others still land", "[integration]")
 {
 	Setup setup({{"blockSize", 64}, {"captureSeconds", 1}, {"input", sineInput()}});
