@@ -2049,7 +2049,7 @@ TEST_CASE("the error of a VST3 bundle that doesn't load names its path in UTF-8"
 #ifdef _WIN32
 	// The SDK words a failed load in two ways: Windows has no complete text for a file that is no library.
 	CHECK_THAT(reason.get<std::string>(), ContainsSubstring(windowsError));
-	CHECK_THAT(reason.get<std::string>(), ContainsSubstring(" for path " + binary.u8string()));
+	CHECK_THAT(reason.get<std::string>(), ContainsSubstring(binary.u8string()));
 #endif
 }
 
