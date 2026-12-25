@@ -23,12 +23,12 @@ reference manual p. 1294), each in its unit:
 MIDI expression points play as ordinary MIDI messages on the note's played channel while it sounds, after its note-on at
 the same sample; poly pressure uses its played pitch too, including transposition. The points follow a drum note's sound
 output too, even when another sound shares its played key and channel. Like the common expressions, points at or after
-the note's end stay saved but do not play, and a track's expression bypass silences them. They use the engine's full
-controller resolution and the usual MIDI 1.0 min-center-max scaling at MIDI destinations. They do not send the common
-expressions' MPE initial values or reset controllers when a note starts or ends: channel-wide messages affect all notes
-sounding on that channel, as MIDI does. The common expressions keep their plugin and MPE playback. The engine converts
-MIDI expression kinds before sending to plugins, so a plugin receives MIDI messages rather than plugin note expression
-events for them.
+the note's end stay saved but do not play, except in its release phase (below), and a track's expression bypass silences
+them. They use the engine's full controller resolution and the usual MIDI 1.0 min-center-max scaling at MIDI
+destinations. They do not send the common expressions' MPE initial values or reset controllers when a note starts or
+ends: channel-wide messages affect all notes sounding on that channel, as MIDI does. The common expressions keep their
+plugin and MPE playback. The engine converts MIDI expression kinds before sending to plugins, so a plugin receives MIDI
+messages rather than plugin note expression events for them.
 
 `note.add` and `note.set` take them (`note.set` replaces a note's points), `project.get` lists them with each note
 that has any, and they are saved in the project's GNUbase entry. `note.replaceExpression` replaces only the points of
@@ -41,6 +41,14 @@ change). The commands refuse a point more than the longest project's end after i
 can't overflow together (#1906); past the note's end is fine, as a note shortened by the trim tool keeps its points
 there. A project whose file has points out of range loads with them clamped, as the notes' other values, their positions
 cut at the longest project's end, and without points of expressions it doesn't know.
+
+**Release phase** (#1515, p. 1313). A note's `releaseLength` (`note.add`, `note.set`, in ticks, 0 by default) is how
+long after its end its points still play, while the instrument lets it fade: up to the part's end, and until another
+note starts on its key. The instrument gets them after the note-off, as it gets what an MPE device sends for a released
+note. Cutting a note leaves the release phase with the rest, gluing keeps that of the note that ends last, and
+stretching stretches it. A jump of playback into a release phase, and a cycle lap whose play probability left the note
+out, play nothing of it. Not played yet: the release phases of drum sounds that go to an output of their own. Merge MIDI
+in Loop drops the release phase of the notes that go through MIDI effects and keeps that of the others.
 
 **Cutting and resizing.** Splitting a part with `splitNotes` (`event.split`) leaves the first piece of a cut note its
 points before the cut, and the rest gets the points from the cut on, moved back by the cut, with each expression's
@@ -331,7 +339,7 @@ builder keeps all 131 MIDI kinds and ignores unknown kinds and points for keys w
   compress, scale, move, stretch), the Line tool, selecting points with a rectangle, deleting, moving, copying, pasting
   (also to other notes and to another expression) and repeating them, choosing the expression by a click on its curve,
   which needs the other expressions' curves in the editor and a hit test by position (p. 1311), the Left and Right
-  Arrow and Tab keys to step through the notes, the release phase (Change Release Length) and a key command for
+  Arrow and Tab keys to step through the notes, setting the release phase (Change Release Length) and a key command for
   Double-Click Opens Note Expression Editor (p. 1308); the overlay's display size slider and Acoustic Feedback (p.
   1303), and Trim Note Expression to Note Length and Remove Note Expression in the MIDI menu (p. 1314).
 - What the inspector's Note Expression section doesn't have yet: [note-expression-setup.md](note-expression-setup.md).
@@ -340,16 +348,14 @@ builder keeps all 131 MIDI kinds and ignores unknown kinds and points for keys w
   #1829): they choose among a plugin's own expressions and need to know which expressions an instrument has, which need
   #1516; with the seven common ones and MIDI PolyPressure the assignment is what the page sets. More known MPE
   devices, which are detected by their port's name only.
-- Overdubbing note expression and the release phases of Convert to Note Expression (pp. 1316-1318, #1515; recording
-  the assigned controllers, `noteExpression.convert` and its MIDI menu item are in
-  [note-expression-setup.md](note-expression-setup.md)), with the toolbar switch that records expression for a selected
-  note from MIDI input (pp. 1303, 1308) and the dialog that sets which MIDI messages record as expression (pp.
-  1314-1315).
+- The toolbar switch that records expression for a selected note from MIDI input (pp. 1303, 1308), the dialog that sets
+  which MIDI messages record as expression (pp. 1314-1315), and a release phase for the notes recorded while the sustain
+  pedal is held (p. 1305).
 - A plugin's own expressions in the engine and the UI: the wrapper lists them with their names and ranges
   (`plugin::NoteExpressions`, [plugin-api.md](../plugin-api.md)), but no engine command reports them and a note's
   `expressions` can't hold them. Per-note MIDI 2.0 packets from the engine to hosted plugins, and expressions that
-  hosted plugins send, which their slot drops. MPE output that allocates channels for notes that share one and a pitch range other
-  than 48, and per-note expression in DAWproject's own note content (#1516).
+  hosted plugins send, which their slot drops. MPE output that allocates channels for notes that share one and a pitch
+  range other than 48, and per-note expression in DAWproject's own note content (#1516).
 - After a jump, the control changes and pitch bends that the points of notes that have ended left on their channel, and
   a MIDI expression of a note against a later event of the same message on another track that plays to its
   instrument, or in an automation lane of its track: the chased value comes after the lane's and wins until the lane's

@@ -48,7 +48,7 @@ namespace
 		{
 			part.notes[id] =
 				Note{id, position, length, static_cast<uint8_t>(pitch), velocity, static_cast<uint8_t>(channel),
-					g_defaultReleaseVelocity, std::nullopt, 1.0, 0.0, -1, false, {}, {}, {}, {}};
+					g_defaultReleaseVelocity, std::nullopt, 1.0, 0.0, -1, false, {}, {}, {}, 0, {}};
 			return *this;
 		}
 

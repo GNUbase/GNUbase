@@ -4,6 +4,7 @@
 #include "app/windowed.h"
 #include "engine/engine.h"
 #include "platform/log.h"
+#include "platform/process.h"
 #include "ui/ui.h"
 
 #include <csignal>
@@ -25,7 +26,7 @@ namespace
 	{
 		try
 		{
-			app::Options options = app::parseOptions(app::commandLineArguments(argc, argv));
+			app::Options options = app::parseOptions(gnubase::platform::commandLineArguments(argc, argv));
 			if (options.help)
 			{
 				std::cout << app::usage();

@@ -65,6 +65,7 @@ add_executable(gnubase-tests
 	backup_tests.cpp
 	bus_tests.cpp
 	busautomation_tests.cpp
+	businserts_tests.cpp
 	canvas_tests.cpp
 	ccautomation_tests.cpp
 	ccautomation_ui_tests.cpp
@@ -285,6 +286,7 @@ add_executable(gnubase-tests
 	tracklist_tests.cpp
 	tracklock_tests.cpp
 	trackpresets_tests.cpp
+	trackselection_ui_tests.cpp
 	trackversions_tests.cpp
 	trackversions_ui_tests.cpp
 	trackvisibility_tests.cpp
