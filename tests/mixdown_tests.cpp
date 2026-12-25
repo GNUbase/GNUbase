@@ -2307,6 +2307,90 @@ TEST_CASE("an editor's solo is in every export, whatever its range and effects (
 	}
 }
 
+TEST_CASE("a MIDI editor's solo silences the other tracks' MIDI in every export (#3073)", "[integration]")
+{
+	// Two instrument tracks, a key editor's Solo Editor on the second one's part: the first one's files are silent,
+	// also those with its complete signal path, which the second one's part doesn't play into, and also of its freeze
+	// file.
+	const bool frozen = GENERATE(false, true);
+	CAPTURE(frozen);
+	Session project;
+	Client& client = project.client;
+	std::vector<ObjectId> channels;
+	Json tracks = Json::array();
+	Json part; // the second track's
+	for (const char* name : {"First", "Second"})
+	{
+		const Json added = run(client, "track.add",
+			{{"type", "instrument"}, {"timeBase", "linear"}, {"instrument", "testSynth"}, {"name", name}});
+		channels.push_back(added.at("channel").at("id").get<ObjectId>());
+		tracks.push_back(added.at("track").at("id"));
+		part = run(client, "midiPart.add", {{"track", tracks.back()}, {"position", 0}, {"length", 4000}})
+				   .at("part")
+				   .at("id");
+		const int64_t length = 2000 * 2 * gnubase::time::g_ticksPerQuarter / 48000; // 2000 samples at 120 bpm
+		run(client, "note.add",
+			{{"part", part}, {"notes", {{{"position", 0}, {"length", length}, {"pitch", 60}, {"velocity", 0.9}}}}});
+	}
+	if (frozen)
+		run(client, "track.freeze", {{"tracks", {tracks.at(0)}}, {"tail", 0}});
+
+	const Json markers = run(client, "track.add", {{"type", "marker"}, {"timeBase", "linear"}}).at("track").at("id");
+	const Json marker =
+		run(client, "marker.add", {{"track", markers}, {"type", "cycle"}, {"position", 0}, {"end", 4000}})
+			.at("marker")
+			.at("id");
+	run(client, "track.add", {{"type", "arranger"}, {"timeBase", "linear"}});
+	const Json section = run(client, "arranger.add", {{"position", 0}, {"end", 4000}}).at("event").at("id");
+	const Json chain = run(client, "arranger.addChain", {{"name", "Once"}}).at("chain").at("id");
+	run(client, "arranger.setChain", {{"chain", chain}, {"steps", {{{"event", section}}}}});
+	const auto peaks = [&](Json settings)
+	{
+		settings.update({{"channels", channels}, {"sampleFormat", "float32"}});
+		std::map<ObjectId, float> result;
+		const Json exported = project.exportMixdown(std::move(settings));
+		for (const Json& file : exported.at("files"))
+			result[file.at("channel").get<ObjectId>()] = peakOf(readFile(file.at("path").get<std::string>()).samples);
+		REQUIRE(result.size() == 2);
+		return result;
+	};
+
+	run(client, "editor.open", {{"editor", "window"}, {"parts", Json::array({part})}, {"content", "key"}});
+	for (const Json& range : {Json{{"start", 0}, {"end", 4000}}, Json{{"cycleMarkers", Json::array({marker})}},
+			 Json{{"arrangerChains", Json::array({chain})}}})
+		for (const char* processing : {"insertsAndStrip", "dry", "completeSignalPath", "completeSignalPathMasterFx"})
+		{
+			Json settings = range;
+			settings["processing"] = processing;
+			INFO(settings.dump());
+			run(client, "editor.set", {{"editor", "window"}, {"soloEditor", false}});
+			std::map<ObjectId, float> all = peaks(settings);
+			CHECK(all[channels[0]] > 0.01F);
+			CHECK(all[channels[1]] > 0.01F);
+			run(client, "editor.set", {{"editor", "window"}, {"soloEditor", true}});
+			std::map<ObjectId, float> soloed = peaks(settings);
+			CHECK(soloed[channels[0]] == 0.0F);
+			CHECK(soloed[channels[1]] == all[channels[1]]);
+		}
+}
+
+TEST_CASE("a quick export with an editor's solo goes over what the solo plays (#3073)", "[integration]")
+{
+	Session project;
+	Client& client = project.client;
+	project.addTrack("Soloed", 2500, 1500);
+	const Json event = run(client, "project.get").at("audioEvents").at(0).at("id");
+	const Json part = run(client, "event.toPart", {{"events", {event}}}).at("events").at(0);
+	const std::vector<float> expected = readFile(project.exportedFile({{"start", 2500}, {"end", 4000}})).samples;
+	REQUIRE(peakOf(expected) > 0.01F);
+	project.addTrack("Other", 1000, 5000);
+	run(client, "editor.open", {{"editor", "window"}, {"parts", Json::array({part})}, {"content", "audioPart"}});
+	run(client, "editor.set", {{"editor", "window"}, {"soloEditor", true}});
+	const fs::path path = project.folder.path() / "quick.wav";
+	run(client, "mixdown.quickExport", {{"path", path.u8string()}});
+	CHECK(firstDifference(readFile(path.u8string()).samples, expected) == -1);
+}
+
 TEST_CASE("a mixdown keeps the split outputs of a slot when it leaves out a track above", "[integration]")
 {
 	Session project;

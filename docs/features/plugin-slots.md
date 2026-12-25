@@ -386,7 +386,10 @@ and FX chain presets and copied plugin settings (see above).
   renders of one export or export queue all get what the plugins held when it started, and the files of one render in
   place or freeze what they held at the command, whatever is saved while they run (#3055): `PendingStates` keeps the
   states that its own job saved, and for a plugin that didn't save then what it had saved last. A state with the same
-  bytes as the plugin's last one stays the same buffer, so many renders don't each hold a copy.
+  bytes as the plugin's last one stays the same buffer, so many renders don't each hold a copy. Limit: each file of a
+  render in place asks for the states itself, one right after the other, so a patch changed in a plugin's editor in that
+  moment can fall between two of them. The renders of one export share one request, but each entry of an export queue
+  makes its own, one right after the other too.
 - They put it into their copy of the slot (`LiveState::store`), never into the project itself: the plugin isn't made
   again, there is no undo step, and undo doesn't put an older state into a plugin that went on.
 - The values set with `parameter.set` that the plugin has are part of its state, so they are left out of the copy: the

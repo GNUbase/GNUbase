@@ -958,7 +958,9 @@ namespace gnubase::engine
 
 		// The same of a project that isn't compiled yet, on any thread: with renderEvents the selected material alone,
 		// isolated before compiling overlaps, MIDI and tails, with all that the tracks in keyTracks play, and nothing
-		// that the tracks in silentTracks play themselves, but the MIDI parts of those also in noteTracks.
+		// that the tracks in silentTracks play themselves, but the MIDI parts of those also in noteTracks. The other
+		// parts of silentTracks are muted, not erased: compile looks up there whether Solo Editor soloes MIDI, which
+		// silences the tracks that do play, also when every soloed part is on one that doesn't (#3073).
 		RenderSnapshot requestedSnapshot(Project project, const Json& request, uint64_t revision)
 		{
 			const auto listed = [&request](const char* key)
@@ -976,11 +978,16 @@ namespace gnubase::engine
 				else
 					++it;
 			for (auto it = project.midiParts.begin(); it != project.midiParts.end();)
-				if (silent.count(it->second.track) != 0 ? notes.count(it->second.track) == 0
-														: !selects(it->first, it->second.track))
+				if (silent.count(it->second.track) == 0 && !selects(it->first, it->second.track))
+				{
 					it = project.midiParts.erase(it);
+				}
 				else
+				{
+					if (silent.count(it->second.track) != 0 && notes.count(it->second.track) == 0)
+						it->second.mute = true;
 					++it;
+				}
 			RenderSnapshot result = requestedSnapshot(*compile(project, revision, nullptr, 0, notes), request);
 			for (RenderChannel& channel : result.channels)
 				if (silent.count(channel.track) != 0)

@@ -234,7 +234,8 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   keeps the existing destination files.
 - **`mixdown.quickExport`** (pp. 1478–1479) writes the main mix of the whole project into a WAV file at `path`, with
   24-bit samples at the project's rate, replacing an existing file. Its range is from the start of the first audio event
-  or note to the end of the last (`transport.locate`'s `projectEnd`), and it renders up to 30 seconds more for the tail
+  or note to the end of the last (`transport.locate`'s `projectEnd`), of those that an editor's solo plays while one is
+  on (#3073), and it renders up to 30 seconds more for the tail
   of the effects, which ends after the last sample that a 24-bit file doesn't hold as 0 (half a step). It runs
   `mixdown.export`'s private render as a job of its own (command version 2): it returns `{job}` at once, and the job's
   `result` is the file's absolute `path` and `frames`. The live graph, plugins and transport, playing or not, are left
@@ -476,7 +477,9 @@ and another answers Always Ask each way.
 
 The solo case (#3073) exports a track with Solo Editor and with Solo Instrument on, as a locator range, a cycle marker
 and an arranger chain with every `processing`, also from the queue with the editor closed while it renders, and compares
-each file with the same export with the silenced events or notes muted instead.
+each file with the same export with the silenced events or notes muted instead. A second case has two instrument tracks
+with Solo Editor on the second one's part: the first one's files are silent in all of these exports, also when it is
+frozen. A third checks the range of a quick export with Solo Editor on.
 
 The metadata cases in `tests/mixdown_tests.cpp` parse the written cue, list and iXML chunks: markers at another sample
 rate, cut to the file, in cycle marker and arranger chain files, and the iXML fields in WAV and AIFF files. The After
