@@ -72,7 +72,7 @@ TEST_CASE("the Control Room page enables the control room and adds, connects and
 	test::UiApp app({1000, 680});
 	app.call("audio.setDevice", {{"inputChannels", 2}, {"outputChannels", 4}});
 	app.appUi().showProject();
-	app.keys().run("window.audioConnections", Json::object(), app.main(), nullptr);
+	app.keys().run("dialog.audioConnections", Json::object(), app.main(), nullptr);
 	const auto main = std::nullopt;
 	REQUIRE(app.waitUntil([&] { return !elements(app, main, "#connections-cues").empty(); }));
 	click(app, main, "#connections-cues");

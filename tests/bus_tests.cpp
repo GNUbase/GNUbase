@@ -588,7 +588,7 @@ TEST_CASE(
 				for (const Json& name : event->data.at("events"))
 					step.push_back(name.get<std::string>());
 		}
-	CHECK(names == std::vector<std::string>{"bus.volume.changed", "history.changed"});
+	CHECK(names == std::vector<std::string>{"bus.volume.changed", "history.changed", "project.titleChanged"});
 	CHECK(step == std::vector<std::string>{"bus.volume.changed"});
 
 	// Anything else about the bus — its name or its ports — stays a bus.changed, which they read for.

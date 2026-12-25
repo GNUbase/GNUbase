@@ -293,6 +293,30 @@ TEST_CASE("listening channels play in the control room and in the phones that li
 	studio.setChannel({{"type", "phones"}, {"listen", false}, {"level", -10.0}, {"ports", {"Output 1", "Output 2"}}});
 	studio.plays({{1, mix * gain(-10.0)}, {2, mix * gain(-10.0)}, {3, 0.0}});
 	metersMix();
+
+	// And on ports that a direct routing switch lane of the main mix turns on.
+	studio.setChannel({{"type", "phones"}, {"ports", {"Output 5", "Output 6"}}});
+	ObjectId bus = 0;
+	const Json project = run(studio.client, "project.get");
+	for (const Json& each : project.at("busses"))
+		if (each.at("mainMix") == true)
+			bus = each.at("id").get<ObjectId>();
+	run(studio.client, "bus.set",
+		{{"bus", bus},
+			{"directRouting",
+				{{"routes",
+					{{{"slot", 2}, {"format", "stereo"}, {"ports", {"Output 5", "Output 6"}}, {"active", true}}}}}}});
+	const ObjectId lane =
+		run(studio.client, "automationLane.add", {{"bus", bus}, {"target", {{"type", "directRoute"}, {"number", 1}}}})
+			.at("lane")
+			.at("id")
+			.get<ObjectId>();
+	run(studio.client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", 0.0}, {"shape", "step"}}}}});
+	run(studio.client, "transport.play");
+	metersMix();
+	studio.plays({{1, 0.0}, {5, mix * gain(-10.0)}});
+	run(studio.client, "transport.stop");
 }
 
 TEST_CASE("the control room's channels and settings belong to the user and survive a restart", "[integration]")

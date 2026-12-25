@@ -1197,8 +1197,8 @@ TEST_CASE("a tapped tempo sets the project tempo or adds a tempo event, by the t
 	CHECK(tapped.at("position") == 2 * g_ticksPerQuarter);
 	tapped = run(client, "tempo.tap", {{"bpm", 110.0}});
 	CHECK(tapped.at("applied") == "event");
-	// Four quarters at 120 BPM are two seconds: two quarters at 120, then one second at 100 BPM, 5/3 quarters.
-	CHECK(tapped.at("position") == (2 * g_ticksPerQuarter) + (5 * g_ticksPerQuarter / 3));
+	// The cursor stayed at the fourth quarter when the event before it slowed the tempo down (#2881).
+	CHECK(tapped.at("position") == 4 * g_ticksPerQuarter);
 	CHECK(run(client, "tempo.tap", {{"bpm", 110.0}, {"mode", "cursor"}}).at("position") == tapped.at("position"));
 
 	// Last playback start position: where playback started.

@@ -34,6 +34,7 @@ namespace gnubase::ui
 		std::vector<Display> displays() const override;
 		WindowId createWindow(const WindowSpec& spec) override;
 		void destroyWindow(WindowId window) override;
+		void setTitle(WindowId window, const std::string& title) override;
 		Rect bounds(WindowId window) const override;
 		void setBounds(WindowId window, const Rect& bounds) override;
 		bool windowPositionsKnown() const override;

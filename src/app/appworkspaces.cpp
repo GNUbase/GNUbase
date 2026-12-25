@@ -70,6 +70,10 @@ namespace gnubase::app
 			"scriptConsole", [this] { return m_scriptConsoleWindow; },
 			opener(
 				[this] { return m_shell.find(m_scriptConsoleWindow) != nullptr; }, [this] { toggleScriptConsole(); }));
+		m_docking.addWindow(
+			"settings", [this] { return m_settingsWindow; },
+			opener([this] { return m_shell.find(m_settingsWindow) != nullptr; }, [this] { toggleSettings(); }),
+			[this] { openSettings(); }); // on the category of the ui.layout that placed it
 		// Windows that follow what they show, which a workspace only places while they are open.
 		m_docking.addWindow("channelSettings", [this] { return m_channelSettings.window; });
 		m_docking.addWindow("devicePanel", [this] { return m_devicePanelWindow; });

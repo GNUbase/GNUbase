@@ -80,11 +80,14 @@ namespace gnubase::ui
 			// instrument tracks have it.
 			R"(<button type="toggle" class="toggle freeze" control="freeze" title="Freeze Channel">F</button>)"
 			R"(<button type="toggle" class="toggle timeBase" control="timeBase" title="Switch Time Base">L</button>)"
+			// Lock (reference manual pp. 171-180): protects the track's events from editing.
+			R"(<button type="toggle" class="toggle lock" control="lock" title="Lock">)"
+			R"(<svg class="icon" src="../icons/general-lock.svg"/></button>)"
 			R"(<button type="toggle" class="toggle editInPlace" control="editInPlace" title="Edit In-Place">)"
 			R"(<svg class="icon" src="../icons/tool-draw.svg"/></button>)"
 			R"(<button type="toggle" class="toggle latencyCompensation" control="latencyCompensation" )"
 			R"(title="ASIO Latency Compensation">C</button>)"
-			R"(<button class="inspector-retrospective" title="Retrospective Recording">)"
+			R"(<button class="toggle inspector-retrospective" title="Retrospective Recording">)"
 			R"(<svg class="icon" src="../icons/general-undo.svg"/></button>)"
 			R"(</div>)"
 			R"(<div class="inspector-row" row="volume"><span class="inspector-label">Volume</span>)"
@@ -1904,6 +1907,14 @@ namespace gnubase::ui
 			checked(*button, !track->value("frozen", Json()).is_null());
 		// Switch Time Base (reference manual pp. 179-181, 229), checked when linear.
 		available("button[control=timeBase]", records || type == "group" || type == "effect");
+		available("button[control=lock]", (records && !vca) || type == "group" || type == "effect");
+		if (Rml::Element* button = element("button[control=lock]"))
+		{
+			if (track->value("lock", false))
+				button->SetAttribute("checked", "");
+			else
+				button->RemoveAttribute("checked");
+		}
 		if (Rml::Element* button = element("button[control=timeBase]"))
 		{
 			if (track->at("timeBase") == "linear")
@@ -3583,6 +3594,14 @@ namespace gnubase::ui
 			if (track != nullptr && (track->at("timeBase") == "linear") != linear)
 				m_binding.send(
 					"track.set", {{"track", m_track}, {"timeBase", linear ? "linear" : "musical"}}, whenRefused());
+			return;
+		}
+		if (name == "lock")
+		{
+			const bool lock = event.GetParameter<bool>("value", false);
+			const Json* track = findIn(m_project, "tracks", m_track);
+			if (track != nullptr && track->value("lock", false) != lock)
+				m_binding.send("track.set", {{"track", m_track}, {"lock", lock}}, whenRefused());
 			return;
 		}
 		if (name == "freeze")

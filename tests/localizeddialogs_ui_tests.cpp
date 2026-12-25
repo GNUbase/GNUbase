@@ -651,7 +651,7 @@ TEST_CASE("the Audio Connections dialog has no untranslated text in pseudo mode"
 	app.call("track.add", {{"type", "effect"}, {"name", "Room"}});
 	app.call("bus.add", {{"parent", group.at("channel").at("id")}, {"format", "mono"}, {"parentChannels", {0}}});
 
-	run(app, "window.audioConnections");
+	run(app, "dialog.audioConnections");
 	const ui::WindowId window = audit(app, "audio-connections", "#audio-connections");
 	// The list's context menu.
 	app.ui().click(window, {".connection-bus .bus-format", 0, std::nullopt}, ui::MouseButton::Right, 1, {});
@@ -1172,7 +1172,7 @@ TEST_CASE("the preferences dialog has no untranslated text in pseudo mode", "[ui
 	test::UiApp app({1024, 700}, true);
 	app.appUi().showProject();
 	app.call("preferences.savePreset", {{"name", "Mine"}, {"values", {{"project.autoSave", false}}}});
-	run(app, "window.preferences");
+	run(app, "dialog.preferences");
 	const ui::WindowId window = audit(app, "preferences", "#preferences");
 
 	// Every page, including the ones Lua builds: their headings, labels, choices and sections.
@@ -1238,7 +1238,7 @@ TEST_CASE("the key commands dialog has no untranslated text in pseudo mode", "[u
 	test::UiApp app({1024, 700}, true);
 	app.appUi().showProject();
 	app.call("keyCommands.savePreset", {{"name", "Mine"}});
-	run(app, "window.keyCommands");
+	run(app, "dialog.keyCommands");
 	const ui::WindowId window = audit(app, "key-commands", "#key-commands");
 
 	// A command selected shows its keys and description; the command rows, keys and descriptions are user data.
@@ -1854,7 +1854,7 @@ TEST_CASE("the Project Setup dialog has no untranslated text in pseudo mode", "[
 {
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
-	run(app, "window.projectSetup");
+	run(app, "dialog.projectSetup");
 	const ui::WindowId window = audit(app, "project-setup", "#project-setup");
 	typeText(app, window, "#setup-start", "soon");
 	click(app, window, "#setup-ok");
@@ -1876,7 +1876,7 @@ TEST_CASE("the Studio Setup dialog has no untranslated text in pseudo mode", "[u
 {
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
-	run(app, "window.studioSetup");
+	run(app, "dialog.studioSetup");
 	const ui::WindowId window = audit(app, "studio-setup", "#studio-setup");
 	const auto auditDialog = [&app, window]
 	{
@@ -2052,6 +2052,12 @@ TEST_CASE("the Drum Map Setup has no untranslated text in pseudo mode", "[ui]")
 	REQUIRE(elements.size() == 1);
 	INFO(elements.dump());
 	CHECK(test::translatedTree(elements[0]));
+	click(app, window, "#drum-map-score-tab");
+	waitForElement(app, window, "#drum-map-score .sound-row select");
+	click(app, window, "#drum-map-score .sound-row select");
+	const Json score = app.ui().dom(window, "#drum-maps-dialog", 32).at("elements");
+	REQUIRE(score.size() == 1);
+	CHECK(test::translatedTree(score[0]));
 	click(app, window, "#drum-maps-close");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "drum-maps"); }));
 }

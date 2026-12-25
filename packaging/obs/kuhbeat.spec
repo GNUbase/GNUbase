@@ -75,6 +75,7 @@ cp -r resources %{buildroot}%{_libdir}/%{name}/
 mkdir -p %{buildroot}%{_bindir}
 ln -s %{_libdir}/%{name}/gnubase %{buildroot}%{_bindir}/%{name}
 install -Dm644 %{SOURCE1} %{buildroot}%{_datadir}/applications/%{name}.desktop
+install -Dm644 packaging/obs/kuhbeat-mime.xml %{buildroot}%{_datadir}/mime/packages/%{name}.xml
 install -Dm644 art/icon/programicon.png %{buildroot}%{_datadir}/pixmaps/%{name}.png
 
 %check
@@ -87,6 +88,7 @@ desktop-file-validate %{buildroot}%{_datadir}/applications/%{name}.desktop
 %{_bindir}/%{name}
 %{_libdir}/%{name}
 %{_datadir}/applications/%{name}.desktop
+%{_datadir}/mime/packages/%{name}.xml
 %{_datadir}/pixmaps/%{name}.png
 
 %changelog

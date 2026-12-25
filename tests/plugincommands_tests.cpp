@@ -217,6 +217,52 @@ TEST_CASE("plugin.move and plugin.remove rearrange slots within and between chan
 	CHECK(run(client, "project.get").at("slots") == before.at("slots"));
 }
 
+TEST_CASE("plugin.copy copies a slot's effect with its settings to a slot of any channel", "[unit]")
+{
+	// Reference manual pp. 546, 558.
+	Engine engine;
+	Client client(engine);
+	const TestTrack audio = addTrack(client, "audio");
+	const TestTrack group = addTrack(client, "group");
+	const ObjectId a = insert(client, audio.channel, "builtin:gainPan");
+	const ObjectId b = insert(client, audio.channel, "builtin:gate");
+	run(client, "parameter.set", {{"channel", audio.channel}, {"target", pluginTarget(a, 0)}, {"value", -6.0}});
+	run(client, "plugin.set",
+		{{"slot", a}, {"bypass", true}, {"sideChain", {{{"channel", group.channel}, {"level", -3.0}}}}});
+	run(client, "automationLane.add", {{"track", audio.track}, {"target", pluginTarget(a, 0)}});
+	const Json source = run(client, "plugin.get", {{"slot", a}}).at("slot");
+
+	// Onto a slot that has an effect: that one moves down.
+	const Json copy = run(client, "plugin.copy", {{"slot", a}, {"index", 1}}).at("slot");
+	const ObjectId copied = copy.at("id").get<ObjectId>();
+	CHECK(copied != a);
+	CHECK(slotIds(client, audio.channel) == std::vector<ObjectId>{a, copied, b});
+	CHECK(copy.at("plugin") == "builtin:gainPan");
+	CHECK(copy.at("bypass") == true);
+	CHECK(copy.at("parameters") == source.at("parameters"));
+	CHECK(source.contains("sideChain"));
+	CHECK(!copy.contains("sideChain"));
+	CHECK(run(client, "automationLane.list", {{"track", audio.track}}).at("lanes").size() == 1);
+	CHECK(run(client, "plugin.get", {{"slot", a}}).at("slot") == source);
+	CHECK(run(client, "history.get").at("steps").back().at("action") == "Copy plugin");
+
+	// To another channel, and back in one undo step.
+	run(client, "plugin.copy", {{"slot", b}, {"channel", group.channel}, {"index", 0}});
+	REQUIRE(slotIds(client, group.channel).size() == 1);
+	CHECK(slotIds(client, audio.channel).size() == 3);
+	run(client, "history.undo");
+	CHECK(slotIds(client, group.channel).empty());
+
+	const TestTrack midi = addTrack(client, "midi");
+	CHECK_THAT(reject(client, "plugin.copy", {{"slot", a}, {"channel", midi.channel}, {"index", 0}}),
+		ContainsSubstring("MIDI"));
+	CHECK_THAT(reject(client, "plugin.copy", {{"slot", a}, {"index", 4}}), ContainsSubstring("index"));
+	CHECK_THAT(reject(client, "plugin.copy", {{"slot", 9999}, {"index", 0}}), ContainsSubstring("9999"));
+	while (slotIds(client, audio.channel).size() < 16)
+		run(client, "plugin.copy", {{"slot", b}, {"index", 0}});
+	CHECK_THAT(reject(client, "plugin.copy", {{"slot", b}, {"index", 0}}), ContainsSubstring("16"));
+}
+
 TEST_CASE("plugin.set bypasses or deactivates a slot's plugin as one undo step", "[unit]")
 {
 	Engine engine;

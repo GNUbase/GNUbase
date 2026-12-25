@@ -118,9 +118,10 @@ namespace gnubase::engine
 		Jobs::Work mixdownWork(const Json& parameters, const Json& project, bool compileProject = false,
 			std::shared_ptr<MixdownFiles> batch = {});
 		// The work of mixdown.export and of an export queue's entry: a render per cycle marker or arranger chain, and
-		// with the complete signal path per channel, one after the other. project is project.get's.
-		Jobs::Work exportWork(
-			const Json& settings, const Json& project, const std::shared_ptr<MixdownFiles>& batch = {});
+		// with the complete signal path per channel, one after the other. project is project.get's, and document the
+		// same parsed, which the first export that needs it makes for those after it.
+		Jobs::Work exportWork(const Json& settings, const Json& project, std::shared_ptr<const Project>& document,
+			const std::shared_ptr<MixdownFiles>& batch = {});
 
 		// Command thread: the user setting audio.stopAfterPunchOut, for the transport.
 		void setStopAfterPunchOut(bool stop);
@@ -202,6 +203,18 @@ namespace gnubase::engine
 		// settings (MidiPorts::applySettings).
 		void portSettingsChanged(CommandContext& context, bool audioPorts, bool midiPorts);
 
+		// Command thread: the transport's state that a project file keeps (#2881), and the state of a project that was
+		// opened, which sync() gives the transport.
+		TransportState transportState() const;
+		void restoreTransport(const TransportState& state) { m_restoredTransport = state; }
+		// Command thread: the transport's status if sync() moved it since the last call, for another project, tempo or
+		// sample rate, or its modes changed with the user settings, for the caller to announce with transport.changed;
+		// else null.
+		Json takeTransportMove();
+		// Command thread: the start mode, return to start and the record modes follow the user settings transport.*,
+		// which transport.set and transport.toggle change, so that they outlive a restart (#2881).
+		void applyTransportModes();
+
 		// Any thread but the audio thread, without waiting: the project cursor (Transport::position).
 		time::Samples position() const { return m_transport.position(); }
 
@@ -260,6 +273,8 @@ namespace gnubase::engine
 		std::vector<plugins::SlotInstances::EditorEvent> takeSlotEditorEvents();
 		// Command thread: the slot's plugin has this state now, so it needn't be made again.
 		void adoptSlotState(ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state);
+		// Gives a slot's plugin the state back that it had before the last load. Only on the command thread.
+		void restoreSlotState(ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> before);
 		// Command thread: what the channel.latency command reports for a slot's plugin: its latency in samples and
 		// whether latency constraining turned it off (off) or switched it to its low-latency mode (lowLatency).
 		Json slotLatency(ObjectId slot) const;
@@ -313,6 +328,10 @@ namespace gnubase::engine
 			std::vector<int> ports;          // the device channel each channel of the bus uses, or -1
 			bool mainMix = false;            // all active hardware destinations of the main mix follow Listen dim
 			std::vector<float> monitorGains; // main-mix-format monitoring audio to this hardware slot's format
+			// While lanes play the bus's direct routing switches: how far this slot's is on in the block, frame by
+			// frame, in the control's channel (BusStrip::tapSwitches).
+			std::shared_ptr<PreFaderTap> switches;
+			int control = 0;
 		};
 
 		// A channel of the audio the graph feeds a track's input, which the recorder records (Recorder::g_graphChannels
@@ -488,7 +507,19 @@ namespace gnubase::engine
 			ObjectId alone = 0;
 			bool masterFx = false;
 		};
-		std::vector<MixdownRender> mixdownRenders(const Json& settings, const Json& project) const;
+		// document is project parsed (parseFor in mixdown.cpp), or null for settings that don't need it.
+		std::vector<MixdownRender> mixdownRenders(
+			const Json& settings, const Json& project, const Project* document) const;
+		struct MixdownStart;
+		// Command thread: checks a render's parameters against the live engine and returns them with the defaults and
+		// what the file's chunks take from the project.
+		Json mixdownRequest(const Json& parameters, const Json& project) const;
+		// Command thread: takes what renders of the channels in snapshot need from the live engine.
+		std::shared_ptr<const MixdownStart> mixdownStart(
+			const RenderSnapshot& snapshot, const Json& request, const Json& project);
+		// The job's thread: renders snapshot with a private engine into the files that request asks for.
+		static Json renderMixdown(const MixdownStart& start, const Json& request, RenderSnapshot snapshot,
+			MixdownFiles* batch, JobContext& job);
 		// The files that exist already where the renders would write theirs.
 		std::vector<std::string> takenFiles(const std::vector<MixdownRender>& renders) const;
 		// What an export with settings does with its files once they are written (After Export): on the job's thread,
@@ -620,6 +651,13 @@ namespace gnubase::engine
 		// where playback starts (start, the pre-roll's start), in the signature and tempo where recording starts.
 		graph::CountIn countInFrom(time::Samples start, time::Samples recordStart) const;
 		Json transportStatus() const;
+		// Keeps the transport's positions at their musical places in a new tempo map or sample rate (Transport::retime)
+		// that the program of that generation brings to the audio thread, or none for 0.
+		void retimeTransport(uint64_t program);
+		// Gives the transport the state of a project that was opened (restoreTransport).
+		void placeTransport(const TransportState& state);
+		// Keeps the modes that transport.set or transport.toggle changed in the user settings.
+		void rememberTransportModes(CommandContext& context);
 		Json arrangerStatus() const; // transport.get's arranger: step, repeat and the event playing
 		time::Samples projectEnd() const;
 		// Command thread, while the device stands: processes frames frames offline, as fast as possible, calling
@@ -1029,8 +1067,12 @@ namespace gnubase::engine
 		};
 		std::map<PluginPresetKey, PluginPresetEntry> m_pluginPresets;
 		void startPresetDiscovery(const PluginPresetKey& key);
-		std::map<ObjectId, int> m_sourceNodes; // rebuild: per channel and VCA fader
-		Transport m_transport;                 // advanced by the audio thread
+		std::map<ObjectId, int> m_sourceNodes;  // rebuild: per channel and VCA fader
+		Transport m_transport;                  // advanced by the audio thread
+		time::TempoMap m_transportTempo{120.0}; // what its positions are in, with the sample rate; command thread
+		double m_transportRate = 0.0;           // 0 before the first sync
+		std::optional<TransportState> m_restoredTransport;
+		bool m_transportMoved = false; // takeTransportMove
 		// While the project's preview renders: playback is linear, also in arranger mode (#2948). Set on the command
 		// thread only while the device is stopped, so that no block runs meanwhile.
 		bool m_linear = false;

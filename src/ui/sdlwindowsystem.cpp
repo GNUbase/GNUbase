@@ -560,6 +560,12 @@ namespace gnubase::ui
 		return SDL_GetWindowFromID(window);
 	}
 
+	void SdlWindowSystem::setTitle(WindowId window, const std::string& title)
+	{
+		if (SDL_Window* sdl = sdlWindow(window); sdl != nullptr && !SDL_SetWindowTitle(sdl, title.c_str()))
+			logging::warning("SDL cannot set a window's title: {}", SDL_GetError());
+	}
+
 	Rect SdlWindowSystem::bounds(WindowId window) const
 	{
 		Rect result;
