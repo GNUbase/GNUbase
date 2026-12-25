@@ -28,6 +28,7 @@
 	"addTrack.timeOffset": "Time Offset",
 	"addTrack.timeOffsetInvalid": "The time offset isn't a position in the time format.",
 	"addTrack.title": "Add Track",
+	"addTrack.type": "Track Type",
 	"addTrack.typeArranger": "Arranger",
 	"addTrack.typeAudio": "Audio",
 	"addTrack.typeChord": "Chord",

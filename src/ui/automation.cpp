@@ -21,6 +21,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <map>
 #include <sstream>
 
 namespace gnubase::ui
@@ -527,6 +528,28 @@ namespace gnubase::ui
 		m_shell.inputHandled();
 		shown.requestRender();
 		return {{"focus", nodeOrNull(context.GetFocusElement())}};
+	}
+
+	Json Automation::accessibility(std::optional<WindowId> window)
+	{
+		Window& shown = resolve(window);
+		return {{"window", toJson(m_accessibility.tree(updated(shown)))}};
+	}
+
+	Json Automation::act(std::optional<WindowId> window, uint64_t node, const std::string& action)
+	{
+		static const std::map<std::string, AccessibleAction> actions = {{"press", AccessibleAction::Press},
+			{"focus", AccessibleAction::Focus}, {"increment", AccessibleAction::Increment},
+			{"decrement", AccessibleAction::Decrement}};
+		const auto found = actions.find(action);
+		if (found == actions.end())
+			throw std::invalid_argument("action is press, focus, increment or decrement, not " + action);
+		Window& shown = resolve(window);
+		if (!m_accessibility.perform(updated(shown), node, found->second))
+			throw std::invalid_argument(
+				"there is no node " + std::to_string(node) + " in the window that can " + action + " now");
+		m_shell.inputHandled();
+		return Json::object();
 	}
 
 	Json Automation::arrange(std::optional<WindowId> window, const std::string& action)
