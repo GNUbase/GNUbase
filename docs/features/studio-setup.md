@@ -22,7 +22,7 @@ MCP and Lua scripts can do all it does.
     lists clock sources but flags none as current, as some ASIO drivers do, the Clock Source list shows an empty
     entry, which Apply and OK don't send, so they don't reopen the device with a source the user didn't pick (#398).
   - *MIDI Port Setup*: the ports of every MIDI backend (`midi.ports`) with Show As, Visible, State (active, inactive or
-    not present) and, for inputs, In 'All MIDI Inputs'. On Windows, Use Windows MIDI Services above them changes the
+    not present) and, for inputs, In 'All MIDI Inputs'. On Windows, Windows MIDI Services above them changes the
     backend, and the text beside it tells which one is in use ([windows-midi-services.md](windows-midi-services.md),
     #1871).
   - *Note Expression Input* (#1514, reference manual pp. 1295-1298): the MIDI Input list picks an input, and below it

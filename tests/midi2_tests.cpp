@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <memory>
@@ -86,18 +87,18 @@ namespace
 	class Replacement : public midi::DummyBackend
 	{
 	public:
-		explicit Replacement(bool& available) : m_available(available) {}
+		explicit Replacement(std::shared_ptr<std::atomic<bool>> available) : m_available(std::move(available)) {}
 		std::string name() const override { return "better"; }
 		std::string replaces() const override { return "dummy"; }
 		std::vector<midi::PortInfo> ports() override
 		{
-			if (!m_available)
+			if (!*m_available)
 				throw std::runtime_error("not on this system");
 			return DummyBackend::ports();
 		}
 
 	private:
-		bool& m_available;
+		std::shared_ptr<std::atomic<bool>> m_available;
 	};
 }
 
@@ -244,7 +245,7 @@ TEST_CASE("a track plays to a MIDI 2.0 output port at its full resolution", "[in
 
 TEST_CASE("a MIDI backend that replaces another one is used where the user chose it and it works", "[integration]")
 {
-	bool available = false;
+	const auto available = std::make_shared<std::atomic<bool>>(false);
 	auto replacement = std::make_unique<Replacement>(available);
 	replacement->addLoopback("Keys", true);
 	auto dummy = std::make_unique<midi::DummyBackend>();
@@ -271,7 +272,7 @@ TEST_CASE("a MIDI backend that replaces another one is used where the user chose
 	choose(true);
 	CHECK(run(client, "midi.ports").at("windowsMidiServices") == "unavailable");
 	CHECK(open() == std::vector<std::string>{"dummy"});
-	available = true;
+	*available = true;
 	CHECK(run(client, "midi.refresh").at("windowsMidiServices") == "used");
 	CHECK(open() == std::vector<std::string>{"better"});
 	choose(false);

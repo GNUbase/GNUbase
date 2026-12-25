@@ -50,6 +50,11 @@
 			width: 160dp;
 		}
 
+		#midi-services-status
+		{
+			margin-left: 8dp;
+		}
+
 		.ports
 		{
 			margin-top: 8dp;

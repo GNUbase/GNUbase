@@ -10,7 +10,7 @@ run against a stand-in for the API. It hasn't run against the API itself yet, so
 
 ## Choosing it
 
-- The user setting `midi.windowsMidiServices`, "Use Windows MIDI Services" on the studio setup's MIDI Port Setup page,
+- The user setting `midi.windowsMidiServices`, Windows MIDI Services on the studio setup's MIDI Port Setup page,
   makes GNUbase list the `wms` ports instead of the `winmm` ones. Both see the same devices, so only one of them is
   used (`Backend::replaces`).
 - Where Windows doesn't have the API, where the user of this Windows chose its older MIDI interfaces, or where the

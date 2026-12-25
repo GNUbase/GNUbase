@@ -2524,7 +2524,7 @@
 	"studioSetup.useForTuning": "Use for Tuning",
 	"studioSetup.usedChannels": "Used Channels",
 	"studioSetup.visible": "Visible",
-	"studioSetup.windowsMidiServices": "Use Windows MIDI Services",
+	"studioSetup.windowsMidiServices": "Windows MIDI Services",
 	"studioSetup.windowsMidiServicesOff": "WinMM is in use",
 	"studioSetup.windowsMidiServicesUnavailable": "Not available on this Windows: WinMM is in use",
 	"studioSetup.windowsMidiServicesUsed": "Windows MIDI Services is in use",
