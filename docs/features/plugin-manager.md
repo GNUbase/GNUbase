@@ -27,13 +27,14 @@ process creates a plugin and when a scan found it, and `removed` with the ids of
 `plugins.scan` takes `timeout`, how many milliseconds each file's plugins get to load once its host process has started
 (30000 by default; starting the host has the time any plugin host has), and optionally `paths`, the plugin files to
 scan. With `paths` it scans those files; without them it scans the standard CLAP and VST3 folders of the operating
-system, the folders in the `CLAP_PATH` environment variable and the folders in the `plugins.folders` user setting,
+system, those of 32-bit plugins included, the folders in the `CLAP_PATH` environment variable and the folders in the `plugins.folders` user setting,
 recursively, taking every `.clap` and `.vst3` file and bundle as one plugin file. A scan of those folders also runs when
 GNUbase starts, unless third-party plugins are deactivated (the safe start mode's `--no-third-party-plugins`, reference
 manual p. 1586), and stays quiet when it finds no files. `plugins.scan` starts the scan on the plugin scan thread and
 returns at once with `started: true`, so the command thread never waits for a host process, and plugin loads on the
 plugin job thread never wait for a scan while it runs. Each file loads in a short-lived plugin host process of its own,
-created by `PluginScanner` from `gnubase-pluginhost --scan` (docs/architecture.md), and the host creates and initializes
+created by `PluginScanner` from `gnubase-pluginhost --scan` (docs/architecture.md), or from the bridge of the file's
+architecture ([plugin-bridges.md](plugin-bridges.md)), and the host creates and initializes
 every plugin in the file in turn. A file whose plugins crash or hang while they load goes on the blocklist by its path,
 with `crashed` or `hung` as the reason, and the scan goes on with the next file. A file that times out or cannot be
 loaded for another reason goes on it with the host's error. The plugins a scan finds become known.

@@ -458,10 +458,13 @@ TEST_CASE("plugin folders include the OS standard folders, CLAP_PATH and plugins
 
 	const std::vector<std::filesystem::path> windows = plugins::pluginFolders(Os::Windows,
 		environment({{"COMMONPROGRAMFILES", R"(C:\Program Files\Common Files)"},
+			{"COMMONPROGRAMFILES(X86)", R"(C:\Program Files (x86)\Common Files)"},
 			{"LOCALAPPDATA", R"(C:\Users\ann\AppData\Local)"}, {"CLAP_PATH", R"(C:\Clap\One;C:\Clap\Two)"}}),
 		Json::array({R"(D:\My Plugins)"}));
 	CHECK(has(windows, std::filesystem::path(R"(C:\Program Files\Common Files)") / "CLAP"));
 	CHECK(has(windows, std::filesystem::path(R"(C:\Program Files\Common Files)") / "VST3"));
+	CHECK(has(windows, std::filesystem::path(R"(C:\Program Files (x86)\Common Files)") / "CLAP"));
+	CHECK(has(windows, std::filesystem::path(R"(C:\Program Files (x86)\Common Files)") / "VST3"));
 	CHECK(has(windows, std::filesystem::path(R"(C:\Users\ann\AppData\Local)") / "Programs" / "Common" / "CLAP"));
 	CHECK(has(windows, std::filesystem::path(R"(C:\Users\ann\AppData\Local)") / "Programs" / "Common" / "VST3"));
 	CHECK(has(windows, std::filesystem::path(R"(C:\Clap\One)")));
@@ -482,6 +485,7 @@ TEST_CASE("plugin folders include the OS standard folders, CLAP_PATH and plugins
 	CHECK(has(linux, std::filesystem::path("/home/ann/.vst3")));
 	CHECK(has(linux, std::filesystem::path("/usr/lib/clap")));
 	CHECK(has(linux, std::filesystem::path("/usr/lib/vst3")));
+	CHECK(has(linux, std::filesystem::path("/usr/lib32/vst3")));
 	CHECK(has(linux, std::filesystem::path("/opt/clap")));
 	CHECK(has(linux, std::filesystem::path("/opt/mine")));
 

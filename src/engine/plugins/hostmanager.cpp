@@ -2,6 +2,7 @@
 #include "engine/plugins/hostmanager.h"
 
 #include "engine/engine.h"
+#include "engine/plugins/pluginbinary.h"
 #include "platform/log.h"
 #include "platform/process.h"
 #include "platform/rt/realtime.h"
@@ -207,21 +208,24 @@ namespace gnubase::engine::plugins
 		return result;
 	}
 
-	std::string HostManager::groupOf(const Shared& shared, uint64_t instance, const PluginRef& plugin)
+	std::string HostManager::groupOf(
+		const Shared& shared, uint64_t instance, const PluginRef& plugin, const std::string& bridge)
 	{
+		// A process has one architecture, so the plugins of a bridge never share one with the others.
+		const std::string suffix = bridge.empty() ? std::string() : " (" + bridge + ")";
 		const auto found = shared.overrides.find(plugin.id);
 		switch (found != shared.overrides.end() ? found->second : shared.mode)
 		{
 		case HostingMode::Shared:
-			return "shared";
+			break;
 		case HostingMode::PerVendor:
-			return "vendor:" + (plugin.vendor.empty() ? std::string("unknown") : plugin.vendor);
+			return "vendor:" + (plugin.vendor.empty() ? std::string("unknown") : plugin.vendor) + suffix;
 		case HostingMode::PerPlugin:
-			return "plugin:" + plugin.id;
+			return "plugin:" + plugin.id + suffix;
 		case HostingMode::PerInstance:
-			return "instance:" + std::to_string(instance);
+			return "instance:" + std::to_string(instance) + suffix;
 		}
-		return "shared";
+		return "shared" + suffix;
 	}
 
 	bool HostManager::answers(const HostConnection& host) const
@@ -246,7 +250,8 @@ namespace gnubase::engine::plugins
 		return false;
 	}
 
-	std::shared_ptr<HostConnection> HostManager::hostFor(const std::string& group, HostConnection* exclude)
+	std::shared_ptr<HostConnection> HostManager::hostFor(
+		const std::string& group, const std::string& bridge, HostConnection* exclude)
 	{
 		// [job thread] Only this thread starts processes, so none of a group starts meanwhile.
 		int log = 1;
@@ -288,6 +293,7 @@ namespace gnubase::engine::plugins
 			while (used.count(logName(log)) != 0)
 				++log;
 		}
+		options.executable = hostExecutable(options.executable, bridge);
 		options.logFile = logName(log);
 		// What a plugin writes to standard error, e.g. a crash message, goes next to the log, from this launch on.
 		std::error_code error;
@@ -336,17 +342,18 @@ namespace gnubase::engine::plugins
 		// [job thread]
 		uint64_t id = 0;
 		std::string group;
+		const std::string bridge = bridgeFor(std::filesystem::u8path(plugin.path));
 		{
 			const std::scoped_lock lock(m_shared->mutex);
 			id = m_shared->nextInstance++;
-			group = groupOf(*m_shared, id, plugin);
+			group = groupOf(*m_shared, id, plugin, bridge);
 		}
-		const std::shared_ptr<HostConnection> host = hostFor(group);
+		const std::shared_ptr<HostConnection> host = hostFor(group, bridge);
 		auto remote = std::make_unique<RemotePlugin>(
 			plugin.id, plugin.path, host, patient ? m_options.deadlines.patient() : m_options.deadlines, engineHost);
 		{
 			const std::scoped_lock lock(m_shared->mutex);
-			m_shared->instances[id] = Instance{remote.get(), plugin, group, host, false, false};
+			m_shared->instances[id] = Instance{remote.get(), plugin, group, bridge, host, false, false};
 		}
 		const std::weak_ptr<Shared> weak = m_shared;
 		remote->onDestroy(
@@ -567,12 +574,14 @@ namespace gnubase::engine::plugins
 		{
 			RemotePlugin* plugin = nullptr;
 			std::string group;
+			std::string bridge;
 			{
 				const std::scoped_lock lock(m_shared->mutex);
 				const auto found = m_shared->instances.find(id);
 				if (found == m_shared->instances.end() || found->second.plugin->failure() != Failure::None)
 					continue;
-				group = groupOf(*m_shared, id, found->second.ref);
+				bridge = found->second.bridge;
+				group = groupOf(*m_shared, id, found->second.ref, bridge);
 				if (group == found->second.group && !awayFromGroup(found->second))
 					continue;
 				// The plugin stays while it moves: its destruction waits.
@@ -584,7 +593,7 @@ namespace gnubase::engine::plugins
 			bool moved = false;
 			try
 			{
-				host = hostFor(group);
+				host = hostFor(group, bridge);
 				moved = plugin->moveTo(host, error);
 			}
 			catch (const std::exception& exception)
@@ -713,6 +722,7 @@ namespace gnubase::engine::plugins
 				RemotePlugin* plugin = nullptr;
 				PluginRef ref;
 				std::string group;
+				std::string bridge;
 				std::shared_ptr<HostConnection> old;
 				{
 					const std::scoped_lock lock(m_shared->mutex);
@@ -723,7 +733,8 @@ namespace gnubase::engine::plugins
 					found->second.busy = true;
 					plugin = found->second.plugin;
 					ref = found->second.ref;
-					group = groupOf(*m_shared, instance, ref);
+					bridge = found->second.bridge;
+					group = groupOf(*m_shared, instance, ref, bridge);
 					old = found->second.host;
 				}
 				std::shared_ptr<HostConnection> host;
@@ -731,7 +742,7 @@ namespace gnubase::engine::plugins
 				bool recovered = false;
 				try
 				{
-					host = hostFor(group, old.get());
+					host = hostFor(group, bridge, old.get());
 					recovered = plugin->reload(host, error);
 				}
 				catch (const std::exception& exception)
@@ -918,7 +929,8 @@ namespace gnubase::engine::plugins
 				"\"shared\" (one process for every plugin), \"perVendor\", \"perPlugin\" or \"perInstance\", from the "
 				"user setting plugins.hostingMode; defaultMode: the built-in default; overrides: plugin ids with a "
 				"mode of their own, from plugins.hostingOverrides. hosts: each process with its id (process), its "
-				"group (\"shared\", \"vendor:<vendor>\", \"plugin:<id>\" or \"instance:<instance>\"), its state "
+				"group (\"shared\", \"vendor:<vendor>\", \"plugin:<id>\" or \"instance:<instance>\", followed by "
+				"\" (x86)\" or \" (x64)\" for a process that runs plugins of that other architecture), its state "
 				"(\"running\", \"hung\" or \"exited\"), its log file's name in the log folder (log) and its plugin "
 				"instances, whether they failed. deactivated: whether third-party plugins are deactivated, as GNUbase "
 				"started in safe mode (--no-third-party-plugins): none loads.",

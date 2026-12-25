@@ -7,6 +7,7 @@
 
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginbinary.h"
 #include "engine/plugins/pluginscanner.h"
 #include "engine/processors/builtin.h"
 #include "engine/settings/store.h"
@@ -412,11 +413,13 @@ namespace gnubase::engine::plugins
 				if (!common)
 					if (const std::optional<std::filesystem::path> programs = variable("PROGRAMFILES"))
 						common = *programs / "Common Files";
-				if (common)
-				{
-					folders.push_back(*common / "CLAP");
-					folders.push_back(*common / "VST3");
-				}
+				// 32-bit plugins have theirs in the 32-bit programs' folder.
+				for (const std::optional<std::filesystem::path>& files : {common, variable("COMMONPROGRAMFILES(X86)")})
+					if (files)
+					{
+						folders.push_back(*files / "CLAP");
+						folders.push_back(*files / "VST3");
+					}
 				if (const std::optional<std::filesystem::path> local = variable("LOCALAPPDATA"))
 				{
 					folders.push_back(*local / "Programs" / "Common" / "CLAP");
@@ -438,6 +441,8 @@ namespace gnubase::engine::plugins
 				folders.emplace_back("/usr/lib/clap");
 				folders.emplace_back("/usr/local/lib/clap");
 				folders.emplace_back("/usr/lib/vst3");
+				folders.emplace_back("/usr/lib32/clap");
+				folders.emplace_back("/usr/lib32/vst3");
 				folders.emplace_back("/usr/local/lib/vst3");
 				if (const std::optional<std::filesystem::path> home = variable("HOME"))
 				{
@@ -620,8 +625,13 @@ namespace gnubase::engine::plugins
 	{
 		const std::scoped_lock lock(m_mutex);
 		const auto [it, inserted] = m_known.try_emplace(ref.id, Known{descriptor, ref.path, {}, false});
-		if (!inserted && it->second.path.empty() && !ref.path.empty())
-			it->second.path = ref.path; // the scan's entry had no file yet
+		Known& known = it->second;
+		// The scan's entry had no file yet; or it is of the plugin's file for another architecture, which needs a
+		// bridge (bridgeFor), and this one doesn't.
+		const auto bridged = [](const std::string& path) { return !bridgeFor(std::filesystem::u8path(path)).empty(); };
+		if (!inserted && !ref.path.empty() && known.path != ref.path &&
+			(known.path.empty() || (bridged(known.path) && !bridged(ref.path))))
+			known.path = ref.path;
 		return inserted;
 	}
 
@@ -1005,7 +1015,8 @@ namespace gnubase::engine::plugins
 					if (file.hasStamp)
 					{
 						const std::scoped_lock lock(m_mutex);
-						if (const auto known = m_known.find(descriptor.id); known != m_known.end())
+						if (const auto known = m_known.find(descriptor.id);
+							known != m_known.end() && known->second.path == file.path)
 							known->second.stamp = file.stamp;
 					}
 					ids.push_back(descriptor.id);

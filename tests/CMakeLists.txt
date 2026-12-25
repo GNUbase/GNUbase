@@ -359,6 +359,16 @@ if(GNUBASE_TEST_PLUGINS)
 	gnubase_target_defaults(gnubase-testpluginhost)
 	target_sources(gnubase-tests PRIVATE pluginhost_tests.cpp)
 	target_sources(gnubase-tests PRIVATE pluginhostcounts_tests.cpp)
+	# The bridges (cmake/bridges.cmake), with the shipped plugin host, next to which they are, and their test plugins.
+	target_sources(gnubase-tests PRIVATE pluginbridge_tests.cpp)
+	list(JOIN GNUBASE_BRIDGES "," bridges)
+	target_compile_definitions(gnubase-tests PRIVATE
+		GNUBASE_BRIDGES="${bridges}"
+		GNUBASE_BRIDGE_PLUGINS_DIR="${CMAKE_BINARY_DIR}/bridge-?/plugins/$<CONFIG>"
+		GNUBASE_SHIPPED_PLUGINHOST="$<TARGET_FILE:gnubase-pluginhost>")
+	foreach(bridge IN LISTS GNUBASE_BRIDGES)
+		add_dependencies(gnubase-tests gnubase-bridge-${bridge})
+	endforeach()
 	if(WIN32)
 		target_sources(gnubase-tests PRIVATE pluginhostdialogs_tests.cpp)
 	endif()

@@ -26,7 +26,7 @@ namespace gnubase::engine::plugins
 			bool ok() const { return found.has_value(); }
 		};
 
-		// 'executable' is gnubase-pluginhost.
+		// 'executable' is gnubase-pluginhost. A file for another architecture is scanned in its bridge (bridgeFor).
 		explicit PluginScanner(std::filesystem::path executable);
 
 		// [not real-time] Scans one file, waiting 'timeout' for the plugins to load. The host first gets the time any

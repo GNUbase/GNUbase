@@ -67,7 +67,9 @@ jobs:
         include:
           # Ninja instead of the Visual Studio generator, which ignores compiler launchers, so sccache can cache.
           - { name: windows-x64, runner: windows-2025, preset: windows-x64-ninja, arch: x64, cache: 800M }
-          - { name: linux-x64-gcc, runner: ubuntu-24.04, preset: linux-gcc, cache: 1500M }
+          # With the 32-bit plugin host (docs/features/plugin-bridges.md), which needs the 32-bit C++ libraries. Windows
+          # builds its own by default.
+          - { name: linux-x64-gcc, runner: ubuntu-24.04, preset: linux-gcc, cache: 1500M, packages: g++-multilib, options: -DGNUBASE_BRIDGES=x86 }
           # ponytail: paused while many pull requests are open at once, so each run takes fewer of GitHub's 20 concurrent
           # jobs; Clang still builds in the sanitizer and no-test-plugins jobs. macOS builds only in ui-macos.yml, after a
           # merge, and only the arm64 slice of gnubase-tests without the test plugins, running only the ui tests. A
@@ -102,7 +104,7 @@ jobs:
       - name: Install packages (Linux)
         timeout-minutes: 15
         if: runner.os == 'Linux'
-        run: tools/ci-apt-install.sh $LINUX_PACKAGES
+        run: tools/ci-apt-install.sh $LINUX_PACKAGES ${{ matrix.packages }}
 
       - name: Install packages (macOS)
         timeout-minutes: 15
@@ -134,7 +136,7 @@ jobs:
       - name: Configure
         shell: bash
         run: >-
-          cmake --preset ${{ matrix.preset }} -DGNUBASE_LTO=OFF
+          cmake --preset ${{ matrix.preset }} -DGNUBASE_LTO=OFF ${{ matrix.options }}
           ${{ runner.os == 'Windows' && env.SCCACHE_LAUNCHER || env.CCACHE_LAUNCHER }}
 
       # ccache keeps its statistics in the cache folder, so without this they would add up over every build since the

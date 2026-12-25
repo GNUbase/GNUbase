@@ -248,7 +248,7 @@ flowchart LR
 
 - **Audio path:** audio, notes and parameter changes for a block go through shared memory, and a wake-up tells the other side. No allocations or locks on this path (#62).
 - **Control path:** loading, state, presets, editor windows and scans use a separate, versioned message channel that is not real-time.
-- The binary layout is fixed (no pointers, explicit sizes and alignment), so 32-bit and emulated host processes use the same protocol.
+- The binary layout is fixed (no pointers, explicit sizes and alignment), so 32-bit and emulated host processes use the same protocol. A plugin file for another architecture runs in a bridge, `gnubase-pluginhost` built for that architecture ([features/plugin-bridges.md](features/plugin-bridges.md)).
 
 The **IPC transport** (`src/ipc`, #62) is a `Connection` between the engine and a host process: one segment of named shared memory (`platform::SharedMemory`: a file mapping on Windows, `shm_open` elsewhere) that the engine creates under a unique name and passes to the host on its command line. A host process has one control connection and one audio connection per active plugin instance (#64), so parallel audio workers never share a ring.
 

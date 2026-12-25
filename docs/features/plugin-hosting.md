@@ -9,7 +9,8 @@ How plugins are grouped into host processes is a user setting, `plugins.hostingM
 one process, `perVendor` gives each vendor a process, `perPlugin` gives each plugin id a process shared by its
 instances, and `perInstance` gives every instance its own. The default hosting mode is `perVendor`. A plugin can have a
 mode of its own in `plugins.hostingOverrides`, an object by plugin id, e.g. `perInstance` to isolate an unstable plugin.
-Both settings are restored when GNUbase starts, before any plugin loads.
+Both settings are restored when GNUbase starts, before any plugin loads. Plugins of another architecture, such as 32-bit
+ones, run in processes of a plugin host for that architecture: [plugin-bridges.md](plugin-bridges.md).
 
 `pluginhost.get` returns `mode`, `defaultMode`, `overrides`, `hosts` and `deactivated`. `pluginhost.setMode` changes
 the mode, and `pluginhost.setOverride` sets or removes (with `null`) one plugin's override; both save the user setting
