@@ -281,7 +281,7 @@ TEST_CASE("a chased note that doesn't fit with its expression comes with it in t
 
 TEST_CASE("a jump into many notes sends their channel's messages once, all in one block", "[unit]")
 {
-	// 50 notes, one after another and all sounding, and 20 control changes: a message per note would fill a block.
+	// 50 notes that all sound, then 20 control changes that count for each: a message per note would fill a block.
 	std::vector<RenderNote> notes;
 	std::vector<RenderExpression> points;
 	notes.reserve(50);
@@ -289,8 +289,8 @@ TEST_CASE("a jump into many notes sends their channel's messages once, all in on
 	for (int i = 0; i < 50; ++i)
 		notes.push_back(note(i, 1000, 30 + i));
 	for (int i = 0; i < 20; ++i)
-		points.push_back(point(10, 40, control(40 + i), 1.0));
-	points.push_back(point(20, 40, NoteExpression::Tuning, 1.0));
+		points.push_back(point(60, 40, control(40 + i), 1.0));
+	points.push_back(point(70, 40, NoteExpression::Tuning, 1.0));
 	Blocks blocks(sequencer(notes, points), 64);
 	const Lines lines = blocks.play(500, 128);
 	REQUIRE(lines.size() == 50 + 20 + 1);

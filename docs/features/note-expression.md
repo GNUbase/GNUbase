@@ -185,7 +185,8 @@ channel, it comes once, with the first of them that it counts for. Control chang
 their own chase settings too (`midi.chaseControllers`, `midi.chasePitchBend`), and data entry and the parameter numbers
 aren't chased, as with controller events. Where the track's parts changed the same message after the point, the point
 isn't sent. A note whose expression doesn't fit into the sequencer's events of a block any more starts with it in the
-next block. The command thread indexes the points by note pitch or channel and expression
+next block, where the channel's messages come again.
+The command thread indexes the points by note pitch or channel and expression
 (`MidiSequence::chasedExpressions`), so the audio thread finds each value by binary search.
 
 **Through the MIDI effects** (#1516). The arpeggiator and the chord generator play a note's common expressions and poly
