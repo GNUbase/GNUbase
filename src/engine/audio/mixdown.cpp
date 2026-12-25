@@ -206,15 +206,6 @@ namespace gnubase::engine
 			}
 		}
 
-		struct PreparedMixdown
-		{
-			RenderSnapshot snapshot;
-			Json project;
-			Json settings;
-			Json parameters;
-			std::set<ObjectId> activeSlots;
-		};
-
 		// The upstream closure of the selected outputs, including sends, MIDI routes and child busses. A channel that
 		// isn't heard (another one's solo, a disabled track) plays silence into it: it is left out, and its plugins
 		// aren't made, unless it sends notes into it (a MIDI send, which plays while it is quiet).
@@ -930,13 +921,81 @@ namespace gnubase::engine
 			return result;
 		}
 
-		// project playing the arranger chain.
-		void playChain(Json& project, ObjectId chain)
+		bool completePath(const Json& settings)
 		{
-			Json& arranger = project.at("arranger");
-			arranger["mode"] = true;
-			arranger["chain"] = chain;
-			arranger["jumpMode"] = g_arrangerJumpModes.front();
+			return settings.value("processing", std::string()).rfind("completeSignalPath", 0) == 0;
+		}
+
+		// Parses project, project.get's, for an export with these settings if its renders play something else than the
+		// live project: an arranger chain or a channel's complete signal path.
+		void parseFor(const Json& settings, const Json& project, std::shared_ptr<const Project>& document)
+		{
+			if (!document && (completePath(settings) || settings.contains("arrangerChains")))
+				document = std::make_shared<const Project>(projectFromJson(project));
+		}
+
+		// What a render with request's parameters plays of a compiled project.
+		RenderSnapshot requestedSnapshot(const RenderSnapshot& compiled, const Json& request)
+		{
+			RenderSnapshot result = renderSnapshot(compiled, request.at("channels").get<std::vector<ObjectId>>());
+			if (request.value("arrangerChain", false))
+			{
+				// Quick export's and an arranger chain's render: the range follows the chain. Its repeats count, its
+				// repeat modes don't (reference manual p. 1481), so nothing pauses or loops for good.
+				auto chain = std::make_shared<ArrangerPlan>(*compiled.arranger);
+				for (ArrangerPlanStep& step : chain->steps)
+					step.mode = ArrangerRepeat::Normal;
+				result.arranger = std::move(chain);
+			}
+			return result;
+		}
+
+		// The same of a project that isn't compiled yet, on any thread: with renderEvents the selected material alone,
+		// isolated before compiling overlaps, MIDI and tails, with all that the tracks in keyTracks play, and nothing
+		// that the tracks in silentTracks play themselves, but the MIDI parts of those also in noteTracks.
+		RenderSnapshot requestedSnapshot(Project project, const Json& request, uint64_t revision)
+		{
+			const auto listed = [&request](const char* key)
+			{ return request.contains(key) ? request.at(key).get<std::set<ObjectId>>() : std::set<ObjectId>(); };
+			const bool select = request.contains("renderEvents");
+			const std::set<ObjectId> selected = listed("renderEvents");
+			const std::set<ObjectId> silent = listed("silentTracks");
+			const std::set<ObjectId> notes = listed("noteTracks");
+			const std::set<ObjectId> keys = listed("keyTracks");
+			const auto selects = [&](ObjectId object, ObjectId track)
+			{ return !select || selected.count(object) != 0 || keys.count(track) != 0; };
+			for (auto it = project.audioEvents.begin(); it != project.audioEvents.end();)
+				if (!selects(it->first, it->second.track) && selected.count(it->second.part) == 0)
+					it = project.audioEvents.erase(it);
+				else
+					++it;
+			for (auto it = project.midiParts.begin(); it != project.midiParts.end();)
+				if (silent.count(it->second.track) != 0 ? notes.count(it->second.track) == 0
+														: !selects(it->first, it->second.track))
+					it = project.midiParts.erase(it);
+				else
+					++it;
+			RenderSnapshot result = requestedSnapshot(*compile(project, revision, nullptr, 0, notes), request);
+			for (RenderChannel& channel : result.channels)
+				if (silent.count(channel.track) != 0)
+					channel.audioEvents.clear(); // also a freeze file's
+			// event.bounce's events play where they do among the events that stay, and leave the auto fades out at the
+			// range's start or end where the bounced event has them.
+			const Json places = request.value("places", Json::object());
+			for (RenderChannel& channel : result.channels)
+				for (RenderAudioEvent& event : channel.audioEvents)
+				{
+					const auto found = places.find(std::to_string(event.id));
+					if (found == places.end())
+						continue;
+					const auto [start, end, frame] = found->get<std::array<time::Samples, 3>>();
+					event.place = RenderPlace{start, end, frame};
+					if (request.value("liveStart", false) && start == request.at("start"))
+						event.fadedIn = true;
+					if (request.value("liveEnd", false) && end == request.at("end"))
+						event.fadedOut = true;
+				}
+			return result;
 		}
 
 		// The file name, without extension, that a naming scheme gives a bus or channel: its number counts the busses
@@ -1741,8 +1800,32 @@ namespace gnubase::engine
 		}
 	}
 
-	Jobs::Work AudioEngine::mixdownWork(
-		const Json& parameters, const Json& project, bool compileProject, std::shared_ptr<MixdownFiles> batch)
+	// What an export's renders take from the live engine, once, when it starts: they play the project as it is then,
+	// whatever is edited while they run.
+	struct AudioEngine::MixdownStart
+	{
+		Json project; // of project.get's, what nameOf and slotName read
+		Json settings;
+		// The slots of the plugins that play live, and of those still loading, which will (#725): the renders need
+		// them.
+		std::set<ObjectId> activeSlots;
+		// The renders' plugins are new instances, which get what the live ones hold now (#2937).
+		plugins::SlotInstances::PendingStates states;
+		plugins::HostManager* hosts = nullptr;
+		SampleLoader* samples = nullptr;
+		std::unique_ptr<SampleLoader::Lease> lease; // keeps the snapshot's sample reads alive through completion
+		std::chrono::milliseconds sampleWait{0};
+		WarpLoader::Stretch warpStretch;
+		plugins::SlotInstances::Factory factory;
+		// A real-time export runs the plugins in real-time mode but never writes a late block as silence.
+		plugins::SlotInstances::RemoteFactory remote;
+		MidiChase chase;
+		uint32_t blockSize = 0;
+		AudioEngine* live = nullptr; // whose meters show the render, if any
+		uint64_t opened = 0;
+	};
+
+	Json AudioEngine::mixdownRequest(const Json& parameters, const Json& project) const
 	{
 		require(m_device != nullptr && m_programs, "there is no audio device; set one with audio.setDevice");
 		require(!m_transport.recording() && !m_transport.countingIn(), "stop recording first");
@@ -1817,166 +1900,125 @@ namespace gnubase::engine
 					" has more than two channels, the most an MP3 file has; choose another channelMode");
 		}
 		request["channels"] = objects;
-		const auto prepared = std::make_shared<PreparedMixdown>();
-		std::shared_ptr<const ArrangerPlan> arranger = snapshot.arranger;
-		const bool select = request.contains("renderEvents");
-		if (select || compileProject)
-		{
-			// Private render-in-place input: the project as given, and the selected material alone, isolated before
-			// compiling overlaps, MIDI and tails, and nothing that the tracks in silentTracks play themselves, but the
-			// MIDI parts of those also in noteTracks.
-			const auto listed = [&request](const char* key)
-			{ return request.contains(key) ? request.at(key).get<std::set<ObjectId>>() : std::set<ObjectId>(); };
-			const std::set<ObjectId> selected = listed("renderEvents");
-			const std::set<ObjectId> silent = listed("silentTracks");
-			const std::set<ObjectId> notes = listed("noteTracks");
-			Project input = projectFromJson(project);
-			for (auto it = input.audioEvents.begin(); it != input.audioEvents.end();)
-				if (select && selected.count(it->first) == 0 && selected.count(it->second.part) == 0)
-					it = input.audioEvents.erase(it);
-				else
-					++it;
-			for (auto it = input.midiParts.begin(); it != input.midiParts.end();)
-				if (silent.count(it->second.track) != 0 ? notes.count(it->second.track) == 0
-														: select && selected.count(it->first) == 0)
-					it = input.midiParts.erase(it);
-				else
-					++it;
-			const auto compiled = compile(input, snapshot.revision, nullptr, 0, notes);
-			arranger = compiled->arranger;
-			prepared->snapshot = renderSnapshot(*compiled, objects);
-			for (RenderChannel& channel : prepared->snapshot.channels)
-				if (silent.count(channel.track) != 0)
-					channel.audioEvents.clear(); // also a freeze file's
-			// event.bounce's events play where they do among the events that stay, and leave the auto fades out at the
-			// range's start or end where the bounced event has them.
-			const Json places = request.value("places", Json::object());
-			for (RenderChannel& channel : prepared->snapshot.channels)
-				for (RenderAudioEvent& event : channel.audioEvents)
-				{
-					const auto found = places.find(std::to_string(event.id));
-					if (found == places.end())
-						continue;
-					const auto [start, end, frame] = found->get<std::array<time::Samples, 3>>();
-					event.place = RenderPlace{start, end, frame};
-					if (request.value("liveStart", false) && start == request.at("start"))
-						event.fadedIn = true;
-					if (request.value("liveEnd", false) && end == request.at("end"))
-						event.fadedOut = true;
-				}
-		}
-		else
-		{
-			prepared->snapshot = renderSnapshot(snapshot, objects);
-		}
-		if (request.value("arrangerChain", false))
-		{
-			// Quick export's and an arranger chain's render: the range follows the chain. Its repeats count, its repeat
-			// modes don't (reference manual p. 1481), so nothing pauses or loops for good.
-			auto chain = std::make_shared<ArrangerPlan>(*arranger);
-			for (ArrangerPlanStep& step : chain->steps)
-				step.mode = ArrangerRepeat::Normal;
-			prepared->snapshot.arranger = std::move(chain);
-		}
-		for (const char* key : {"busses", "tracks", "channels", "slots"}) // what nameOf and slotName read
-			prepared->project[key] = project.at(key);
-		prepared->settings = m_settings.values();
-		prepared->parameters = request;
-		std::set<std::string> paths;
-		for (const auto& channel : prepared->snapshot.channels)
-			for (const auto& path : channel.samples)
-				if (!path.empty())
-					paths.insert(path);
-		// The render needs the plugins that play live, and those still loading, which will (#725).
-		for (const auto& channel : prepared->snapshot.channels)
-		{
-			if (channel.instrumentSlot && m_slots &&
-				(m_slots->status(channel.instrumentSlot->id) == "active" ||
-					m_slots->status(channel.instrumentSlot->id) == "loading"))
-				prepared->activeSlots.insert(channel.instrumentSlot->id);
-			for (const auto& slot : channel.slots)
-				if (m_slots && slot.active && !externalEffectName(slot.plugin) &&
-					(m_slots->status(slot.id) == "active" || m_slots->status(slot.id) == "loading"))
-					prepared->activeSlots.insert(slot.id);
-		}
-		requireNoExternalEffects(prepared->snapshot, project, objects, point);
-		// The render's plugins are new instances, which get what the live ones hold now (#2937).
-		std::vector<ObjectId> hosted;
-		for (const RenderChannel& channel : prepared->snapshot.channels)
-		{
-			if (channel.instrumentSlot)
-				hosted.push_back(channel.instrumentSlot->id);
-			for (const RenderSlot& slot : channel.slots)
-				hosted.push_back(slot.id);
-		}
-		const plugins::SlotInstances::PendingStates states = saveSlotStates(hosted);
-		SampleLoader* samples = &m_sampleLoader;
-		const auto lease = std::make_shared<SampleLoader::Lease>(*samples, std::move(paths));
-		const auto sampleWait = m_offlineSampleWait.load();
-		const auto warpStretch = m_warps.stretch();
-		const auto factory = m_renderPluginFactory;
-		// A real-time export runs the plugins in real-time mode but never writes a late block as silence.
-		const auto remote = remoteFactory(request.value("realTime", false));
-		const MidiChase chase = m_chase;
-		const uint32_t blockSize = m_device->format().blockSize;
-		plugins::HostManager* hosts = &m_engine->pluginHosts();
-		// Real Time Export always updates the meters (p. 1486).
-		AudioEngine* live = request.value("updateDisplay", false) || request.value("realTime", false) ? this : nullptr;
-		return [prepared, states, blockSize, hosts, samples, lease, sampleWait, warpStretch, chase, factory, remote,
-				   live, opened = m_opened, batch = std::move(batch)](JobContext& job)
-		{
-			(void)lease; // keeps this snapshot's sample reads alive through completion
-			do
-				job.checkCancelled();
-			while (!states.wait(std::chrono::milliseconds(50)));
-			useLiveStates(prepared->snapshot, states.get());
-			rt::SnapshotPublisher<RenderSnapshot> snapshots(std::make_unique<RenderSnapshot>(prepared->snapshot));
-			settings::Store settings(settings::userFormat());
-			settings.set(prepared->settings);
-			std::vector<std::unique_ptr<audio::Backend>> backends;
-			backends.push_back(std::make_unique<audio::DummyBackend>());
-			AudioEngine renderer(snapshots, settings, std::move(backends), {});
-			renderer.m_renderSamples = samples;
-			renderer.m_renderJob = &job;
-			renderer.setOfflineSampleWait(sampleWait);
-			renderer.setWarpStretcher(warpStretch);
-			renderer.setChase(chase);
-			renderer.m_multiProcessing = false;
-			renderer.m_threads = 1;
-			renderer.m_slots =
-				std::make_unique<plugins::SlotInstances>(*hosts, [] {}, [](uint64_t) { return true; }, factory, remote);
-			// Before they are made and activated; a real-time export keeps them real-time.
-			renderer.m_slots->setProcessMode(prepared->parameters.value("realTime", false)
-					? plugin::ProcessMode::Realtime
-					: plugin::ProcessMode::Offline);
-			renderer.setDevice({{"blockSize", blockSize}, {"sampleRate", prepared->snapshot.sampleRate},
-				{"captureSeconds", 0}, {"inputChannels", 0}});
-			// Wait on the plugin job queue, then publish their ready processors in this render's graph.
-			hosts->run([] {}).get();
-			job.checkCancelled();
-			// The graph from before the plugins were ready never played: its delay lines have nothing to take over, and
-			// growing one would crossfade into the render's first frames.
-			renderer.rebuild(false);
-			for (const ObjectId slot : prepared->activeSlots)
-				require(renderer.m_slots->status(slot) == "active",
-					"the plugin " + slotName(prepared->project, slot) + " couldn't be made for the render");
-			if (live == nullptr)
-				return renderer.mixdown(prepared->parameters, prepared->project, &job, batch.get());
-			renderer.setMeterRms(static_cast<int>(settings.get(settings::g_meterRmsResolution)),
-				settings.get(settings::g_meterRmsAes17));
-			std::optional<ShownExport> shown;
-			return renderer.mixdown(prepared->parameters, prepared->project, &job, batch.get(),
-				[&]
-				{
-					const std::vector<RenderBus>& busses = prepared->snapshot.busses;
-					shown.emplace(*live, renderer,
-						std::any_of(busses.begin(), busses.end(), [](const RenderBus& bus) { return bus.mainMix; }),
-						opened);
-				});
-		};
+		return request;
 	}
 
-	std::vector<AudioEngine::MixdownRender> AudioEngine::mixdownRenders(const Json& settings, const Json& project) const
+	std::shared_ptr<const AudioEngine::MixdownStart> AudioEngine::mixdownStart(
+		const RenderSnapshot& snapshot, const Json& request, const Json& project)
+	{
+		auto start = std::make_shared<MixdownStart>();
+		for (const char* key : {"busses", "tracks", "channels", "slots"})
+			start->project[key] = project.at(key);
+		start->settings = m_settings.values();
+		std::set<std::string> paths;
+		std::vector<ObjectId> hosted;
+		const auto add = [&](ObjectId slot, bool plays)
+		{
+			hosted.push_back(slot);
+			if (plays && m_slots && (m_slots->status(slot) == "active" || m_slots->status(slot) == "loading"))
+				start->activeSlots.insert(slot);
+		};
+		for (const RenderChannel& channel : snapshot.channels)
+			for (const std::string& path : channel.samples)
+				if (!path.empty())
+					paths.insert(path);
+		for (const RenderChannel& channel : snapshot.channels)
+		{
+			if (channel.instrumentSlot)
+				add(channel.instrumentSlot->id, true);
+			for (const RenderSlot& slot : channel.slots)
+				add(slot.id, slot.active && !externalEffectName(slot.plugin));
+		}
+		start->states = saveSlotStates(hosted);
+		start->hosts = &m_engine->pluginHosts();
+		start->samples = &m_sampleLoader;
+		start->lease = std::make_unique<SampleLoader::Lease>(m_sampleLoader, std::move(paths));
+		start->sampleWait = m_offlineSampleWait.load();
+		start->warpStretch = m_warps.stretch();
+		start->factory = m_renderPluginFactory;
+		start->remote = remoteFactory(request.value("realTime", false));
+		start->chase = m_chase;
+		start->blockSize = m_device->format().blockSize;
+		// Real Time Export always updates the meters (p. 1486).
+		if (request.value("updateDisplay", false) || request.value("realTime", false))
+			start->live = this;
+		start->opened = m_opened;
+		return start;
+	}
+
+	Json AudioEngine::renderMixdown(
+		const MixdownStart& start, const Json& request, RenderSnapshot snapshot, MixdownFiles* batch, JobContext& job)
+	{
+		do
+			job.checkCancelled();
+		while (!start.states.wait(std::chrono::milliseconds(50)));
+		useLiveStates(snapshot, start.states.get());
+		std::set<ObjectId> needed;
+		for (const RenderChannel& channel : snapshot.channels)
+		{
+			if (channel.instrumentSlot)
+				needed.insert(channel.instrumentSlot->id);
+			for (const RenderSlot& slot : channel.slots)
+				needed.insert(slot.id);
+		}
+		const double sampleRate = snapshot.sampleRate;
+		const bool main = std::any_of(
+			snapshot.busses.begin(), snapshot.busses.end(), [](const RenderBus& bus) { return bus.mainMix; });
+		rt::SnapshotPublisher<RenderSnapshot> snapshots(std::make_unique<RenderSnapshot>(std::move(snapshot)));
+		settings::Store settings(settings::userFormat());
+		settings.set(start.settings);
+		std::vector<std::unique_ptr<audio::Backend>> backends;
+		backends.push_back(std::make_unique<audio::DummyBackend>());
+		AudioEngine renderer(snapshots, settings, std::move(backends), {});
+		renderer.m_renderSamples = start.samples;
+		renderer.m_renderJob = &job;
+		renderer.setOfflineSampleWait(start.sampleWait);
+		renderer.setWarpStretcher(start.warpStretch);
+		renderer.setChase(start.chase);
+		renderer.m_multiProcessing = false;
+		renderer.m_threads = 1;
+		renderer.m_slots = std::make_unique<plugins::SlotInstances>(
+			*start.hosts, [] {}, [](uint64_t) { return true; }, start.factory, start.remote);
+		// Before they are made and activated; a real-time export keeps them real-time.
+		renderer.m_slots->setProcessMode(
+			request.value("realTime", false) ? plugin::ProcessMode::Realtime : plugin::ProcessMode::Offline);
+		renderer.setDevice(
+			{{"blockSize", start.blockSize}, {"sampleRate", sampleRate}, {"captureSeconds", 0}, {"inputChannels", 0}});
+		// Wait on the plugin job queue, then publish their ready processors in this render's graph.
+		start.hosts->run([] {}).get();
+		job.checkCancelled();
+		// The graph from before the plugins were ready never played: its delay lines have nothing to take over, and
+		// growing one would crossfade into the render's first frames.
+		renderer.rebuild(false);
+		for (const ObjectId slot : start.activeSlots)
+			require(needed.count(slot) == 0 || renderer.m_slots->status(slot) == "active",
+				"the plugin " + slotName(start.project, slot) + " couldn't be made for the render");
+		if (start.live == nullptr)
+			return renderer.mixdown(request, start.project, &job, batch);
+		renderer.setMeterRms(
+			static_cast<int>(settings.get(settings::g_meterRmsResolution)), settings.get(settings::g_meterRmsAes17));
+		std::optional<ShownExport> shown;
+		return renderer.mixdown(
+			request, start.project, &job, batch, [&] { shown.emplace(*start.live, renderer, main, start.opened); });
+	}
+
+	Jobs::Work AudioEngine::mixdownWork(
+		const Json& parameters, const Json& project, bool compileProject, std::shared_ptr<MixdownFiles> batch)
+	{
+		const Json request = mixdownRequest(parameters, project);
+		const RenderSnapshot& live = m_snapshots.latest();
+		auto snapshot = std::make_shared<const RenderSnapshot>(compileProject || request.contains("renderEvents")
+				? requestedSnapshot(projectFromJson(project), request, live.revision)
+				: requestedSnapshot(live, request));
+		requireNoExternalEffects(*snapshot, project, request.at("channels").get<std::vector<ObjectId>>(),
+			request.value("point", std::string("output")));
+		const auto start = mixdownStart(*snapshot, request, project);
+		return [start, request, snapshot = std::move(snapshot), batch = std::move(batch)](JobContext& job)
+		{ return renderMixdown(*start, request, *snapshot, batch.get(), job); };
+	}
+
+	std::vector<AudioEngine::MixdownRender> AudioEngine::mixdownRenders(
+		const Json& settings, const Json& project, const Project* document) const
 	{
 		const RenderSnapshot& snapshot = m_snapshots.latest();
 		const FileFormat format = formatFrom(settings, snapshot.sampleRate);
@@ -1996,8 +2038,7 @@ namespace gnubase::engine
 		for (const char* resolved :
 			{"processing", "cycleMarkers", "arrangerChains", "markerChunk", "afterExport", "poolFolder"})
 			request.erase(resolved);
-		const bool masterFx = processing == "completeSignalPathMasterFx";
-		const bool complete = masterFx || processing == "completeSignalPath";
+		const bool complete = completePath(settings);
 		std::vector<ExportRange> ranges = exportRanges(settings, project);
 		if (ranges.front().kind == ExportRange::Kind::Positions)
 		{
@@ -2018,7 +2059,6 @@ namespace gnubase::engine
 					stem = first + " (" + std::to_string(number) + ")";
 			}
 		}
-		const Project document = complete ? projectFromJson(project) : Project();
 		std::vector<MixdownRender> renders;
 		auto stem = stems.cbegin();
 		for (const ExportRange& range : ranges)
@@ -2045,11 +2085,11 @@ namespace gnubase::engine
 					continue;
 				// The output bus, with the channel alone playing into it: a render of its own for each channel.
 				require(mixdownFormat(snapshot, channel, "output") != ChannelFormat::None, "channel has no audio");
-				const ObjectId bus = signalPathBus(document, channel);
+				const ObjectId bus = signalPathBus(*document, channel);
 				require(bus != 0, nameOf(project, channel).value_or("") + " plays into no output bus");
 				MixdownRender alone = render;
 				alone.alone = channel;
-				alone.masterFx = masterFx;
+				alone.masterFx = processing == "completeSignalPathMasterFx";
 				alone.request["channels"] = Json::array({bus});
 				alone.request["exports"] = Json::array({exports.back()});
 				renders.push_back(std::move(alone));
@@ -2093,10 +2133,11 @@ namespace gnubase::engine
 		return files;
 	}
 
-	Jobs::Work AudioEngine::exportWork(
-		const Json& settings, const Json& project, const std::shared_ptr<MixdownFiles>& batch)
+	Jobs::Work AudioEngine::exportWork(const Json& settings, const Json& project,
+		std::shared_ptr<const Project>& document, const std::shared_ptr<MixdownFiles>& batch)
 	{
-		const std::vector<MixdownRender> renders = mixdownRenders(settings, project);
+		parseFor(settings, project, document);
+		std::vector<MixdownRender> renders = mixdownRenders(settings, project, document.get());
 		if (settings.value("conflicts", std::string("unique")) == "ask")
 			if (const std::vector<std::string> taken = takenFiles(renders); !taken.empty())
 				throw CommandError("the file " + taken.front() + " exists already" +
@@ -2105,49 +2146,75 @@ namespace gnubase::engine
 		// Several renders publish their files together, once the last one is done.
 		const std::shared_ptr<MixdownFiles> files =
 			batch || renders.size() == 1 ? batch : std::make_shared<MixdownFiles>();
-		std::vector<std::pair<Jobs::Work, Json>> work;
-		work.reserve(renders.size());
-		// Each render's project is made here, one at a time: mixdownWork keeps only what it compiles of it.
-		// ponytail: on the command thread before the job starts, which many channels times many ranges make slow.
-		std::optional<Json> chained; // the project playing the chain
-		std::optional<Project> document;
-		ObjectId chain = 0;
-		for (const MixdownRender& render : renders)
+		// Here only what needs the command thread: the checks and the live engine's state. What each render plays is
+		// made in the job when its turn comes, as many channels times many ranges would hold up every client and fill
+		// the memory (#3007).
+		const RenderSnapshot& live = m_snapshots.latest();
+		for (MixdownRender& render : renders)
+			render.request = mixdownRequest(render.request, project);
+		std::shared_ptr<const RenderSnapshot> played; // by the renders without a complete signal path, of any range
+		if (renders.front().alone == 0)
 		{
-			if (render.chain != chain)
-			{
-				chain = render.chain;
-				playChain(chained.emplace(project), chain);
-				document.reset();
-			}
-			const Json& played = chained ? *chained : project;
-			if (render.alone == 0)
-			{
-				work.emplace_back(mixdownWork(render.request, played, chained.has_value(), files), render.range);
-				continue;
-			}
-			if (!document)
-				document = projectFromJson(played);
-			const Json alone = toJson(completeSignalPath(*document, render.alone, render.masterFx));
-			Json request = render.request;
-			request.update(leftOutTracks(*document, render.alone));
-			work.emplace_back(mixdownWork(request, alone, true, files), render.range);
+			const Json& request = renders.front().request;
+			const auto channels = request.at("channels").get<std::vector<ObjectId>>();
+			played = std::make_shared<const RenderSnapshot>(renderSnapshot(live, channels));
+			requireNoExternalEffects(*played, project, channels, request.value("point", std::string("output")));
 		}
-		return [work = std::move(work), files, own = files != batch](JobContext& job)
+		else if (std::any_of(live.channels.begin(), live.channels.end(),
+					 [](const RenderChannel& channel)
+					 {
+						 return std::any_of(channel.slots.begin(), channel.slots.end(),
+							 [](const RenderSlot& slot) { return externalEffectName(slot.plugin).has_value(); });
+					 }))
+		{
+			// ponytail: compiles each channel's signal path here, once whatever the ranges, but only for projects with
+			// external effects; a walk of the routing alone could tell which of them the paths have.
+			std::set<ObjectId> checked;
+			for (const MixdownRender& render : renders)
+				if (checked.insert(render.alone).second)
+					requireNoExternalEffects(
+						requestedSnapshot(completeSignalPath(*document, render.alone, render.masterFx), render.request,
+							live.revision),
+						project, render.request.at("channels").get<std::vector<ObjectId>>(), "output");
+		}
+		const auto start = mixdownStart(played ? *played : live, renders.front().request, project);
+		return [renders = std::move(renders), document, played, start, revision = live.revision, files,
+				   own = files != batch](JobContext& job)
 		{
 			try
 			{
 				Json result = {{"files", Json::array()}};
-				for (size_t i = 0; i < work.size(); ++i)
+				for (size_t i = 0; i < renders.size(); ++i)
 				{
-					SerialProgress progress(job, i, work.size(),
-						work.size() == 1
+					SerialProgress progress(job, i, renders.size(),
+						renders.size() == 1
 							? ""
-							: "Render " + std::to_string(i + 1) + "/" + std::to_string(work.size()) + ": ");
-					const Json rendered = work[i].first(progress);
+							: "Render " + std::to_string(i + 1) + "/" + std::to_string(renders.size()) + ": ");
+					progress.checkCancelled();
+					const MixdownRender& render = renders[i];
+					Json request = render.request;
+					const auto snapshot = [&]
+					{
+						if (render.chain == 0 && render.alone == 0)
+							return *played;
+						Project project = *document;
+						if (render.chain != 0)
+						{
+							project.arrangerMode = true;
+							project.arrangerChain = render.chain;
+							project.arrangerJump = ArrangerJump::None;
+						}
+						if (render.alone != 0)
+						{
+							request.update(leftOutTracks(project, render.alone));
+							project = completeSignalPath(std::move(project), render.alone, render.masterFx);
+						}
+						return requestedSnapshot(std::move(project), request, revision);
+					};
+					const Json rendered = renderMixdown(*start, request, snapshot(), files.get(), progress);
 					for (Json file : rendered.at("files"))
 					{
-						file.update(work[i].second);
+						file.update(render.range);
 						result["files"].push_back(std::move(file));
 					}
 				}
@@ -2274,8 +2341,9 @@ namespace gnubase::engine
 				"project samples (default: the left to the right locator), offline as transport.locate, "
 				"transport.play and audio.render would, without cycle, pre-roll, click and arranger mode (the timeline "
 				"plays, not the chain, unless arrangerChains names some), and writes what each of "
-				"channels (output busses and audio, instrument, group and effect channels, after their fader and "
-				"panner; default: the main mix) puts out into a file of its own in folder, which is created if "
+				"channels (output busses and audio, instrument, rack instrument, group, folder group and effect "
+				"channels, after their fader and panner; default: the main mix) puts out into a file of its own in "
+				"folder, which is created if "
 				"needed. The file is called name, or name - <channel name> for several channels, with the format's "
 				"extension. WAV-only waveExtensible (default true) allows extensible headers for multichannel files; "
 				"false uses a plain PCM/float header. WAV-only rf64 (default true) allows files larger than 4 GB; "
@@ -2364,8 +2432,9 @@ namespace gnubase::engine
 			[this, &engine](CommandContext& context)
 			{
 				const Json project = context.call("project.get");
+				std::shared_ptr<const Project> document;
 				return engine.startJob("mixdown.export",
-					[work = exportWork(context.parameters(), project),
+					[work = exportWork(context.parameters(), project, document),
 						after = afterExport(context.parameters(), project, context)](JobContext& job)
 					{
 						Json result = work(job);
@@ -2401,10 +2470,12 @@ namespace gnubase::engine
 							exports.push_back(entry.at("settings"));
 				}
 				Json files = Json::array();
+				std::shared_ptr<const Project> document;
 				for (Json& settings : exports)
 				{
 					settings["conflicts"] = "overwrite"; // the names that overwriting would write
-					for (std::string& file : takenFiles(mixdownRenders(settings, project)))
+					parseFor(settings, project, document);
+					for (std::string& file : takenFiles(mixdownRenders(settings, project, document.get())))
 						if (std::find(files.begin(), files.end(), file) == files.end()) // several jobs' file
 							files.push_back(std::move(file));
 				}
