@@ -338,6 +338,11 @@ namespace gnubase::engine::plugins
 				return current->failed();
 			}
 		}
+		std::optional<LiveState> savedLast() const
+		{
+			const std::scoped_lock lock(mutex);
+			return live;
+		}
 		bool clearEditor()
 		{
 			const std::scoped_lock lock(mutex);
@@ -1057,18 +1062,16 @@ namespace gnubase::engine::plugins
 
 	SlotInstances::LiveStates SlotInstances::PendingStates::get(std::vector<uint64_t>* outdated) const
 	{
+		const std::scoped_lock lock(m_saves->mutex);
 		if (outdated != nullptr)
-		{
-			// Before the states, so that a plugin that saves in between is outdated rather than missed.
-			const std::scoped_lock lock(m_waiting->mutex);
-			outdated->assign(m_waiting->slots.begin(), m_waiting->slots.end());
-		}
+			outdated->assign(m_saves->waiting.begin(), m_saves->waiting.end());
 		LiveStates states;
 		for (const std::shared_ptr<Instance>& instance : m_instances)
 		{
-			const std::scoped_lock lock(instance->mutex);
-			if (instance->live)
-				states.emplace(instance->slot, *instance->live);
+			const auto saved = m_saves->states.find(instance->slot);
+			if (const std::optional<LiveState> live =
+					saved != m_saves->states.end() ? saved->second : instance->savedLast())
+				states.emplace(instance->slot, *live);
 		}
 		return states;
 	}
@@ -1088,21 +1091,28 @@ namespace gnubase::engine::plugins
 				processor && !processor->failed())
 			{
 				running.emplace_back(instance, instance->state);
-				pending.m_waiting->slots.insert(slot);
+				pending.m_saves->waiting.insert(slot);
+			}
+			else
+			{
+				pending.m_saves->states.emplace(slot, instance->savedLast());
 			}
 		}
 		pending.m_patience = m_shared->jobs.statesDeadline();
 		if (!running.empty())
 			pending.m_saved = m_shared->jobs
 								  .run(
-									  [shared = m_shared, running = std::move(running), waiting = pending.m_waiting]
+									  [shared = m_shared, running = std::move(running), saves = pending.m_saves]
 									  {
 										  for (const auto& [instance, base] : running)
-											  if (!shared->closing && instance->saveLive(base))
-											  {
-												  const std::scoped_lock lock(waiting->mutex);
-												  waiting->slots.erase(instance->slot);
-											  }
+										  {
+											  const bool saved = !shared->closing && instance->saveLive(base);
+											  std::optional<LiveState> live = instance->savedLast();
+											  const std::scoped_lock lock(saves->mutex);
+											  saves->states.emplace(instance->slot, std::move(live));
+											  if (saved)
+												  saves->waiting.erase(instance->slot);
+										  }
 									  })
 								  .share();
 		return pending;
