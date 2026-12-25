@@ -5,6 +5,7 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/dawproject/dawproject.h"
 #include "engine/document/projectmodel.h"
+#include "engine/jobs/jobs.h"
 #include "engine/media/backup.h"
 #include "engine/settings/store.h"
 #include "platform/files.h"
@@ -16,6 +17,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <iterator>
+#include <map>
 #include <memory>
 #include <optional>
 #include <regex>
@@ -34,6 +37,7 @@ namespace gnubase::engine
 		constexpr const char* g_extension = ".dawproject";
 		constexpr const char* g_autoSaves = "Auto Saves";        // in the project folder, or the settings folder
 		constexpr const char* g_templates = "Project Templates"; // in the settings folder
+		constexpr const char* g_trackPresets = "Track Presets";  // in the settings folder, with their samples
 		constexpr const char* g_recentKey = "project.recent";
 		constexpr size_t g_recentCount = 10;
 
@@ -245,6 +249,34 @@ namespace gnubase::engine
 			return files;
 		}
 
+		std::vector<std::string> missingFiles(std::vector<std::string> files)
+		{
+			files.erase(std::remove_if(files.begin(), files.end(),
+							[](const std::string& path)
+							{
+								std::error_code error;
+								return fs::is_regular_file(fs::u8path(path), error);
+							}),
+				files.end());
+			return files;
+		}
+
+		// Whether file is there and a project file with copies of its media in it.
+		bool embedsMedia(const fs::path& file)
+		{
+			std::error_code error;
+			if (!fs::is_regular_file(file, error))
+				return false;
+			try
+			{
+				return dawProjectEmbedsMedia(file.u8string());
+			}
+			catch (const DawProjectError&)
+			{
+				return false;
+			}
+		}
+
 		// Whether a media file, freeze file or track picture that project uses is missing: saving the project then
 		// leaves out what its file has embedded of it.
 		bool missesFiles(const Project& project)
@@ -253,12 +285,7 @@ namespace gnubase::engine
 			for (const auto& [id, track] : project.trackById)
 				if (!track.picture.empty())
 					files.push_back(track.picture);
-			return std::any_of(files.begin(), files.end(),
-				[](const std::string& path)
-				{
-					std::error_code error;
-					return !fs::is_regular_file(fs::u8path(path), error);
-				});
+			return !missingFiles(std::move(files)).empty();
 		}
 
 		// The files that exist among paths, by what tells whether two paths are the same file.
@@ -275,9 +302,9 @@ namespace gnubase::engine
 	std::vector<std::string> ProjectModel::newFiles() const
 	{
 		std::vector<std::string> created;
-		if (m_file.empty())
+		const fs::path audio = mediaFolder();
+		if (audio.empty())
 			return created;
-		const fs::path audio = mediaFolderFor(fs::u8path(m_file));
 		const fs::path freeze = audio.parent_path() / "Freeze";
 		for (const std::string& path : m_newFiles)
 		{
@@ -288,6 +315,67 @@ namespace gnubase::engine
 				created.push_back(path);
 		}
 		return created;
+	}
+
+	std::vector<std::string> ProjectModel::chosenNewFiles(const Json& parameters) const
+	{
+		std::vector<std::string> chosen;
+		if (!parameters.value("deleteNewFiles", false))
+			return chosen;
+		chosen = newFiles();
+		if (parameters.contains("files"))
+		{
+			std::set<std::string> shown;
+			for (const Json& file : parameters.at("files"))
+				shown.insert(fileKey(fs::u8path(file.get<std::string>())));
+			chosen.erase(std::remove_if(chosen.begin(), chosen.end(),
+							 [&shown](const std::string& path) { return shown.count(fileKey(fs::u8path(path))) == 0; }),
+				chosen.end());
+		}
+		return chosen;
+	}
+
+	Json ProjectModel::deleteNewFiles(const std::vector<std::string>& files) const
+	{
+		Json deleted = Json::array();
+		Json failed = Json::array();
+		// Never one that the project now open uses, whatever wrote its file since this run saved it.
+		const std::set<files::FileIdentity> used = identities(usedFiles(m_project));
+		for (const std::string& name : files)
+		{
+			// One that had the saved name of a renamed file made way for it.
+			const auto moved = m_movedAside.find(name);
+			const std::string& path = moved != m_movedAside.end() ? moved->second : name;
+			const fs::path file = fs::u8path(path);
+			if (const auto identity = files::fileIdentity(file); !identity || used.count(*identity) != 0)
+				continue;
+			std::error_code error;
+			if (!fs::remove(file, error))
+			{
+				failed.push_back(path);
+				continue;
+			}
+			deleted.push_back(path);
+			fs::remove(fs::u8path(path + ".gbpeaks"), error); // its peak file goes with it
+		}
+		return Json{{"deleted", std::move(deleted)}, {"failed", std::move(failed)}};
+	}
+
+	fs::path ProjectModel::projectFolder() const
+	{
+		return m_file.empty() ? m_newFolder : fs::u8path(m_file).parent_path();
+	}
+
+	fs::path ProjectModel::mediaFolder() const
+	{
+		const fs::path folder = projectFolder();
+		return folder.empty() ? folder : folder / "Audio";
+	}
+
+	fs::path ProjectModel::writeFolder() const
+	{
+		const fs::path folder = mediaFolder();
+		return folder.empty() ? unsavedMediaFolder(m_settingsDirectory) : folder;
 	}
 
 	void ProjectModel::noteNewFiles(const ProjectChange& change, bool internal)
@@ -315,10 +403,159 @@ namespace gnubase::engine
 		keepUsedFiles(); // also the missing ones, whose names a new file could take
 	}
 
-	void ProjectModel::keepUsedFiles()
+	void ProjectModel::keepUsedFiles(const Project& project)
 	{
-		for (const std::string& path : usedFiles(m_project))
+		for (const std::string& path : usedFiles(project))
 			m_keptFiles.insert(fileKey(fs::u8path(path)));
+	}
+
+	std::vector<MediaCopy> ProjectModel::mediaIn(const fs::path& folder) const
+	{
+		std::vector<MediaCopy> found;
+		if (folder.empty())
+			return found;
+		const std::set<ObjectId> superseded = m_project.supersededMedia();
+		for (const auto& [id, media] : m_project.media)
+			if (superseded.count(id) == 0 && isInside(media.path, folder))
+				found.push_back({id, media.path, {}, {}});
+		addFreezeCopies(m_project, folder, true, found);
+		addPictureCopies(m_project, folder, true, found);
+		return found;
+	}
+
+	std::vector<MediaCopy> ProjectModel::mediaInNewFolder(const std::string& file) const
+	{
+		const fs::path folder = fs::u8path(file).parent_path();
+		std::error_code error;
+		if (m_newFolder.empty() || fs::equivalent(folder, m_newFolder, error))
+			return {};
+		std::vector<MediaCopy> found = mediaIn(m_newFolder);
+		// The file's folder may be inside the one the project was made in.
+		found.erase(std::remove_if(found.begin(), found.end(),
+						[&folder](const MediaCopy& media) { return isInside(media.from, folder); }),
+			found.end());
+		return found;
+	}
+
+	std::vector<MediaCopy> ProjectModel::mediaToGather(const std::string& file, bool embedMedia) const
+	{
+		std::vector<MediaCopy> gathered = mediaInNewFolder(file);
+		const auto gather = [&](const fs::path& from)
+		{
+			if (isInside(file, from)) // not from a project folder inside that folder
+				return;
+			std::vector<MediaCopy> found = mediaIn(from);
+			std::move(found.begin(), found.end(), std::back_inserter(gathered));
+		};
+		gather(unsavedMediaFolder(m_settingsDirectory));
+		if (!embedMedia && !m_settingsDirectory.empty())
+			gather(m_settingsDirectory / g_trackPresets);
+		return gathered;
+	}
+
+	Json ProjectModel::startGathering(Jobs& jobs, bool embedMedia)
+	{
+		// As media.prepareArchive copies them, once: a save while the copies run starts none (the next one copies
+		// what is left).
+		if (jobs.runs("project.save"))
+			return nullptr;
+		std::vector<MediaCopy> gathered = mediaToGather(m_file, embedMedia);
+		if (gathered.empty())
+			return nullptr;
+		return startMediaCopy(jobs, "project.save", std::move(gathered), mediaFolder(),
+			"Copy recordings into the project", m_openedRevision, !embedMedia);
+	}
+
+	std::vector<std::string> ProjectModel::writeProject(const std::string& path, bool embedMedia,
+		std::vector<ObjectId>& outdated, std::string& original, CommandContext& context)
+	{
+		DawProjectSaveOptions options;
+		options.embedMedia = embedMedia;
+		options.preview = m_preview;
+		const std::string file = fs::absolute(fs::u8path(path)).u8string();
+		const bool gathers = !embedMedia && !mediaToGather(file, embedMedia).empty();
+		const bool dropsCopies = !embedMedia && embedsMedia(fs::u8path(file));
+		std::vector<std::string> missing;
+		std::optional<Project> written;
+		try
+		{
+			original = keepUnreadFile(fs::u8path(file));
+			Project project = asSaved(&outdated);
+			missing = saveDawProject(project, path, options);
+			if (gathers)
+				written = std::move(project);
+		}
+		catch (const std::exception& error)
+		{
+			// The file is as it was, so its copy goes again.
+			std::error_code ignored;
+			if (!original.empty())
+				fs::remove(fs::u8path(original), ignored);
+			throw CommandError(error.what());
+		}
+		// The copies in the file that this replaces may have been the last ones of missing files (#1567).
+		if (dropsCopies)
+			missing = missingFiles(usedFiles(m_project));
+		saved(file, outdated, context);
+		// Once a save leaves nothing in the folder that the project was made in, later saves elsewhere refer to the
+		// media there, as those of a project that was opened do.
+		if (mediaInNewFolder(file).empty())
+			m_newFolder.clear();
+		m_ungathered.reset();
+		if (written)
+		{
+			std::error_code error;
+			const fs::file_time_type time = fs::last_write_time(fs::u8path(m_file), error);
+			if (!error)
+				m_ungathered = UngatheredSave{
+					std::move(*written), std::move(options), m_file, time, m_openedRevision, m_savedRevision};
+		}
+		return missing;
+	}
+
+	bool ProjectModel::saveCopies(const Json& files, uint64_t project, CommandContext& context)
+	{
+		std::error_code error;
+		if (!m_ungathered || m_ungathered->opened != project ||
+			fs::last_write_time(fs::u8path(m_ungathered->file), error) != m_ungathered->written || error)
+			return false;
+		UngatheredSave save = std::move(*m_ungathered);
+		m_ungathered.reset();
+		std::map<std::string, std::string> copies;
+		for (const Json& file : files)
+			copies[file.at("from").get<std::string>()] = file.at("to").get<std::string>();
+		const auto point = [&copies](std::string& path)
+		{
+			if (const auto copy = copies.find(path); copy != copies.end())
+				path = copy->second;
+		};
+		for (auto& [id, media] : save.project.media)
+			point(media.path);
+		for (auto& [id, track] : save.project.trackById)
+		{
+			if (track.frozen)
+				point(track.frozen->path);
+			point(track.picture);
+		}
+		try
+		{
+			saveDawProject(save.project, save.file, save.options);
+		}
+		catch (const std::exception& problem)
+		{
+			throw CommandError(problem.what());
+		}
+		if (m_openedRevision != project || m_file != save.file)
+			return true; // another project is open
+		keepUsedFiles(save.project);
+		for (const auto& [from, to] : copies)
+			m_newFiles.erase(to); // the file has it under this name, so a rename notes it for closing without saving
+		// Without an edit since the save, only the step that points the project at the copies came, which the file has.
+		// With outdated plugins, or one that changed its state since, the project stays modified.
+		if (m_savedRevision == save.revision && m_revision == save.revision + 1)
+			m_savedRevision = m_autoSavedRevision = m_revision;
+		context.emit("project.saved", {{"file", m_file}});
+		return true;
 	}
 
 	std::string ProjectModel::keepUnreadFile(const fs::path& target) const
@@ -339,7 +576,7 @@ namespace gnubase::engine
 		return copy.u8string();
 	}
 
-	void ProjectModel::opened(Project project, const std::string& file, CommandContext& context,
+	void ProjectModel::opened(Project project, const std::string& file, CommandContext& context, const fs::path& folder,
 		const std::vector<std::string>& warnings, bool unread)
 	{
 		if (!m_trackRenders.empty())
@@ -354,6 +591,7 @@ namespace gnubase::engine
 		project.lastAppliedColor = std::move(m_project.lastAppliedColor);
 		m_project = std::move(project);
 		m_file = autoSave ? std::string() : file;
+		m_newFolder = folder;
 		m_autoSaveOf = autoSave ? projectFileOf(fs::u8path(file), m_settingsDirectory) : std::string();
 		m_fileUnread = unread && !m_file.empty();
 		m_loadWarnings = warnings;
@@ -375,7 +613,11 @@ namespace gnubase::engine
 		// With where the project is now, as project.location has it, so that a listener knows it with the reset.
 		context.emit("project.reset",
 			{{"file", m_file.empty() ? Json() : Json(m_file)},
+				{"folder", projectFolder().empty() ? Json() : Json(projectFolder().u8string())},
 				{"autoSaveOf", m_autoSaveOf.empty() ? Json() : Json(m_autoSaveOf)}, {"warnings", m_loadWarnings}});
+		if (m_restoreTransport)
+			m_restoreTransport(m_project.transport.value_or(TransportState()));
+		m_project.transport.reset();
 		if (m_chordPadsOpened)
 			m_chordPadsOpened(context);
 		announceHistory(context);
@@ -391,6 +633,15 @@ namespace gnubase::engine
 		resetNewFiles();
 		if (!m_file.empty() && remember(m_file))
 			context.emit("project.recentChanged");
+	}
+
+	void ProjectModel::announceTitle(CommandContext& context)
+	{
+		std::pair<std::string, bool> title{backupName(), m_revision != m_savedRevision};
+		if (title == m_announcedTitle)
+			return;
+		m_announcedTitle = std::move(title);
+		context.emit("project.titleChanged", {{"name", m_announcedTitle.first}, {"modified", m_announcedTitle.second}});
 	}
 
 	void ProjectModel::saved(const std::string& file, const std::vector<ObjectId>& outdated, CommandContext& context)
@@ -456,7 +707,7 @@ namespace gnubase::engine
 		}
 	}
 
-	void ProjectModel::registerProjectFileCommands(Engine& engine)
+	void ProjectModel::registerProjectFileCommands(Engine& engine, Jobs& jobs)
 	{
 		m_settingsDirectory = engine.settingsDirectory();
 		m_clock = &engine.clock();
@@ -469,6 +720,8 @@ namespace gnubase::engine
 		const Json categorySchema = {
 			{"type", "string"}, {"enum", {"", "recording", "production", "scoring", "mastering", "more"}}};
 		const Json fileResult = objectSchema({{"file", stringSchema}}, {"file"});
+		Json saveJob = Jobs::schema();
+		saveJob["type"] = {"object", "null"};
 		const Json outdatedPlugins = {{"type", "array"}, {"items", {{"type", "integer"}}}};
 		const Json embedMedia = {{"type", "boolean"},
 			{"description", "Copy the media files into the file (the default), as project.save does."}};
@@ -478,36 +731,51 @@ namespace gnubase::engine
 				"Saves the project as a new version of its file and goes on with that: in the same folder, with the "
 				"same name and the next number after the highest one there, \"Song-01.dawproject\" after "
 				"\"Song.dawproject\", \"Song-03.dawproject\" after \"Song-02.dawproject\". The earlier versions stay "
-				"as they are. Returns the new file and, as project.save, the media files that are missing and the "
-				"outdatedPlugins, with which the project stays modified. Fails for a project without a file: save it "
-				"first.",
+				"as they are. Returns the new file and, as project.save, the media files that are missing, the "
+				"outdatedPlugins, with which the project stays modified, and the job that copies media into the "
+				"project folder. Fails for a project without a file: save it first.",
 				objectSchema({{"embedMedia", embedMedia}}),
 				objectSchema({{"file", stringSchema}, {"missing", {{"type", "array"}, {"items", stringSchema}}},
-								 {"outdatedPlugins", outdatedPlugins}},
-					{"file", "missing", "outdatedPlugins"}),
+								 {"outdatedPlugins", outdatedPlugins}, {"job", saveJob}},
+					{"file", "missing", "outdatedPlugins", "job"}),
 				false},
-			[this](CommandContext& context)
+			[this, &jobs](CommandContext& context)
 			{
 				require(!m_file.empty(), "the project has no file yet: save it with a path first");
 				const fs::path file = nextVersion(fs::u8path(m_file));
-				DawProjectSaveOptions options;
-				options.embedMedia = context.parameters().value("embedMedia", true);
-				options.preview = m_preview;
-				std::vector<std::string> missing;
+				const bool embedMedia = context.parameters().value("embedMedia", true);
 				std::vector<ObjectId> outdated;
-				try
-				{
-					missing = saveDawProject(asSaved(&outdated), file.u8string(), options);
-				}
-				catch (const std::exception& error)
-				{
-					throw CommandError(error.what());
-				}
-				saved(file.u8string(), outdated, context);
-				return Json{{"file", m_file}, {"missing", missing}, {"outdatedPlugins", outdated}};
+				std::string original; // stays empty, as the version is a new file
+				const std::vector<std::string> missing =
+					writeProject(file.u8string(), embedMedia, outdated, original, context);
+				return Json{{"file", m_file}, {"missing", missing}, {"outdatedPlugins", outdated},
+					{"job", startGathering(jobs, embedMedia)}};
 			});
 
 		const Json fileList = {{"type", "array"}, {"items", stringSchema}};
+		addControl(engine,
+			{"project.saveCopies", 1,
+				"Points the project file that the last project.save without embedMedia wrote at the copies that its "
+				"job made in the project folder (files, each from and to), so that the file refers to them without "
+				"another save; it stays as it was saved otherwise. Does nothing if the file was saved again or changed "
+				"since "
+				"(saved false). project is the project that was saved (project.revision's project). Posted by that job "
+				"only.",
+				objectSchema(
+					{{"files",
+						 {{"type", "array"},
+							 {"items", objectSchema({{"from", stringSchema}, {"to", stringSchema}}, {"from", "to"})}}},
+						{"project", {{"type", "integer"}}}},
+					{"files", "project"}),
+				objectSchema({{"saved", booleanSchema}}, {"saved"}), false},
+			[this](CommandContext& context)
+			{
+				require(context.internal(), "only the job of a save can point its file at the copies");
+				const Json& parameters = context.parameters();
+				return Json{
+					{"saved", saveCopies(parameters.at("files"), parameters.at("project").get<uint64_t>(), context)}};
+			});
+
 		addControl(engine,
 			{"project.newFiles", 1,
 				"The audio files recorded or created since the project was last saved or opened, which project.revert "
@@ -516,7 +784,8 @@ namespace gnubase::engine
 				"came into the project since, also if they were removed or undone again, as an export made since and "
 				"imported from where it is does. Not a file that something else made or that was there before the "
 				"save, one that the saved project uses or one that a template saved since refers to. None for a "
-				"project without a file.",
+				"project without a file or a project folder that project.new made it in, whose files project.close can "
+				"delete.",
 				objectSchema({}), objectSchema({{"files", fileList}}, {"files"}), true},
 			[this](CommandContext&) { return Json{{"files", newFiles()}}; });
 
@@ -534,40 +803,9 @@ namespace gnubase::engine
 			[this](CommandContext& context)
 			{
 				require(!m_file.empty(), "the project has no file to revert to");
-				std::vector<std::string> created =
-					context.parameters().value("deleteNewFiles", false) ? newFiles() : std::vector<std::string>();
-				if (context.parameters().contains("files"))
-				{
-					std::set<std::string> shown;
-					for (const Json& file : context.parameters().at("files"))
-						shown.insert(fileKey(fs::u8path(file.get<std::string>())));
-					created.erase(std::remove_if(created.begin(), created.end(), [&shown](const std::string& path)
-									  { return shown.count(fileKey(fs::u8path(path))) == 0; }),
-						created.end());
-				}
+				const std::vector<std::string> created = chosenNewFiles(context.parameters());
 				context.call("project.load", {{"path", m_file}});
-				Json deleted = Json::array();
-				Json failed = Json::array();
-				// Never one that the reverted project uses, whatever wrote its file since this run saved it.
-				const std::set<files::FileIdentity> used = identities(usedFiles(m_project));
-				for (const std::string& name : created)
-				{
-					// One that had the saved name of a renamed file made way for it.
-					const auto moved = m_movedAside.find(name);
-					const std::string& path = moved != m_movedAside.end() ? moved->second : name;
-					const fs::path file = fs::u8path(path);
-					if (const auto identity = files::fileIdentity(file); !identity || used.count(*identity) != 0)
-						continue;
-					std::error_code error;
-					if (!fs::remove(file, error))
-					{
-						failed.push_back(path);
-						continue;
-					}
-					deleted.push_back(path);
-					fs::remove(fs::u8path(path + ".gbpeaks"), error); // its peak file goes with it
-				}
-				return Json{{"deleted", std::move(deleted)}, {"failed", std::move(failed)}};
+				return deleteNewFiles(created);
 			});
 
 		addControl(engine,
@@ -580,8 +818,12 @@ namespace gnubase::engine
 				"media file, freeze file or track picture it uses, so that its file keeps what it embeds of them, or "
 				"one whose file has GNUbase data that couldn't be read (see project.load). A preview that can't be "
 				"made or saved doesn't keep the project open. previewSaved says whether one was "
-				"saved.",
-				objectSchema({}), objectSchema({{"previewSaved", booleanSchema}}, {"previewSaved"}), false},
+				"saved. deleteNewFiles and files delete the new files (project.newFiles), as project.revert does; "
+				"without them they stay. Returns those deleted and those that couldn't be removed (failed).",
+				objectSchema({{"deleteNewFiles", booleanSchema}, {"files", fileList}}),
+				objectSchema({{"previewSaved", booleanSchema}, {"deleted", fileList}, {"failed", fileList}},
+					{"previewSaved", "deleted", "failed"}),
+				false},
 			[this](CommandContext& context)
 			{
 				bool previewSaved = false;
@@ -590,19 +832,23 @@ namespace gnubase::engine
 				{
 					try
 					{
+						const bool embedded = embedsMedia(fs::u8path(m_file)); // as the file has them
 						context.call("project.createPreview");
-						context.call("project.save");
+						context.call("project.save", {{"embedMedia", embedded}});
 						previewSaved = true;
 					}
-					catch (const CommandError& error)
+					catch (const std::exception& error)
 					{
 						logging::warning("The closing project gets no preview: {}", error.what());
 					}
 				}
 				context.call("project.stopPreview");
 				context.call("audio.testSignal", {{"enabled", false}});
+				const std::vector<std::string> created = chosenNewFiles(context.parameters());
 				context.call("project.new");
-				return Json{{"previewSaved", previewSaved}};
+				Json result = deleteNewFiles(created);
+				result["previewSaved"] = previewSaved;
+				return result;
 			});
 
 		addControl(engine,

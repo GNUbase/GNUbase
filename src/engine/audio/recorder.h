@@ -157,6 +157,9 @@ namespace gnubase::engine
 		std::vector<RecordTrack> tracks;
 		// MIDI recording (docs/features/midi-recording.md).
 		std::vector<MidiRecordTrack> midiTracks;
+		// The names of the record-enabled tracks that don't record as they are locked (track.set lock): recording
+		// doesn't start by a command while there are any (AudioEngine::record).
+		std::vector<std::string> locked;
 		// Whether each MIDI or instrument track moves recorded timestamps later by the current latency.
 		std::map<ObjectId, bool> midiLatencyCompensation;
 		MidiRecordMode midiMode = MidiRecordMode::NewParts;
@@ -266,6 +269,11 @@ namespace gnubase::engine
 		// half the pool, waits until the disk thread has handled all of them, so that no block finds the pool empty.
 		// False if that took longer than timeout.
 		bool waitForChunks(std::chrono::milliseconds timeout);
+
+		// Any thread, while the audio thread calls process: whether input that a track records is still to come in,
+		// as of the last block: the recording runs, or the transport's has ended but input it played is on its way.
+		// False once the audio thread has sent the end, which prepare handles before it closes the files.
+		bool receiving() const { return m_receiving.load(std::memory_order_acquire); }
 
 		// Command thread: the recording in progress, as recording.get and recording.changed report it.
 		Json state() const;
@@ -449,7 +457,8 @@ namespace gnubase::engine
 		// Rings of m_graphStride frames, one after the other: the device's m_channels inputs, then the
 		// g_graphChannels.
 		std::vector<float> m_graph;
-		int64_t m_inputDelay = 0; // how far back the device's inputs are read
+		int64_t m_inputDelay = 0;             // how far back the device's inputs are read
+		std::atomic<bool> m_receiving{false}; // receiving()
 		std::atomic<bool> m_armed{false};
 		std::atomic<bool> m_midiArmed{false};
 		std::atomic<uint64_t> m_dropped{0};

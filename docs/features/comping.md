@@ -24,6 +24,16 @@ own, and works the same on takes and overlapping events put on lanes by hand (`e
   of every other, an audio part's events too, in the order they are stacked in. MIDI parts all play where they
   overlap (p. 226), so a MIDI take comes to the front unmuted, and the MIDI parts on its track's other lanes that it
   overlaps are muted, as a stacked recording leaves all but the last lap muted.
+- **`event.toBack`** (p. 260, #2906) sends audio events, and an audio part's, behind every other event on their track,
+  one undo step "To Back", in the order they are stacked in: they get the place (`front`) of the event furthest back
+  and a `rank` below its own. MIDI parts all play where they overlap, so they stay as they are.
+- **In the project window** Edit > Move and the context menu have Events to Front (`edit.toFront`, U) and Events to Back
+  (`edit.toBack`) for the selected events (pp. 259-260). On events that overlap, the context menu also has a To Front
+  submenu (pp. 225-226) that lists those at the mouse on the track by name, the one in front first; the one chosen
+  comes to the front and is selected, in an edit group ([folder-tracks.md](folder-tracks.md)) with the corresponding
+  takes of its other tracks (p. 275). A selected event shows as selected only where the track's lane shows it, so that
+  one behind another doesn't look like the one that plays. Audio parts are drawn, picked and listed at the place of
+  their event in front, muted ones behind the others, as they play nothing.
 - **`event.comp`** is the comp tool's drag on a lane (p. 228): it splits every unlocked audio event, audio part and
   MIDI part on the track at the range's start and end (project samples), as `range.split` does, then brings what
   lies on the lane between them to the front, as `event.toFront` does; one undo step "Comp". A lane with nothing in
@@ -39,7 +49,8 @@ own, and works the same on takes and overlapping events put on lanes by hand (`e
   fades on, makes a new event end that would get one. Events that play through the time stretcher are only removed, not
   cut, as the stretcher starts anew at a cut. On instrument and MIDI tracks unmuted parts play together, so only muted
   parts go, where unmuted ones on other lanes cover them. Locked events and parts stay. Then the lanes with something on
-  them close up, in their order; locked events move up with their lane.
+  them close up, in their order; locked events move up with their lane. Locked tracks stay as they are, and the command
+  is refused when all of `tracks` are locked ([track-lock.md](track-lock.md)).
 - **Tracks from lanes** (p. 227, #2894). `track.fromLanes` makes a track of each lane with something on it: a copy of
   the track (`track.duplicate`: channel, inserts, settings, automation and versions) right below it, in the lanes'
   order, named "Bass Lane 1" for the track Bass. The lane's events and parts move onto it with their ids, pattern
@@ -59,7 +70,8 @@ own, and works the same on takes and overlapping events put on lanes by hand (`e
 The acceptance test records nothing: it puts two takes of a ramp file on lanes 0 and 1, comps lane 0 from 300 to
 600 samples, renders through the dummy device and finds every sample of the first take in the range and of the
 second around it; undo brings back the second take everywhere, redo the comp (`tests/comping_tests.cpp`, which also
-checks `event.toFront` on audio and MIDI takes, splits, the project file and undo, the stack order of takes copied,
+checks `event.toFront` and `event.toBack` on audio and MIDI takes, splits, the project file and undo, the stack order of
+takes copied,
 pasted or brought to the front together, `lane` on the commands that add events and parts, and that a muted take in
 front silences the take behind it only with `editing.treatMutedAudioLikeDeleted` off, also where the take behind
 crossfades into it). It also renders the overlap of a split's pieces before and after a second split, after undo, redo

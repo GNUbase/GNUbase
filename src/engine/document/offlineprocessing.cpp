@@ -579,7 +579,7 @@ namespace gnubase::engine
 				{
 					if (!affected(event))
 						return;
-					require(!event.lock, "an audio event that plays the clip is locked");
+					require(!isLocked(project, event), "an audio event that plays the clip is locked");
 					require(!project.trackById.at(event.track).frozen, "a track that plays the clip is frozen");
 				});
 			forEveryEventAndPart(
@@ -628,8 +628,7 @@ namespace gnubase::engine
 			std::filesystem::path folder;
 			if (render)
 			{
-				folder = model.file().empty() ? unsavedMediaFolder(engine.settingsDirectory())
-											  : mediaFolderFor(std::filesystem::u8path(model.file()));
+				folder = model.writeFolder();
 				require(!folder.empty(), "there is no folder for the processed audio: save the project first");
 			}
 			Json processes = Json::array();

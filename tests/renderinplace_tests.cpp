@@ -1469,6 +1469,95 @@ TEST_CASE("render in place puts what a track plays on a new audio track", "[inte
 	}
 }
 
+TEST_CASE("render in place with channel settings keeps the post-fader slots on the new track (#3023)", "[integration]")
+{
+	Session project;
+	const Session::Track mono = project.addTrack("Mono", 1);
+	project.insertGain(mono.channel, -6.0);
+	run(project.client, "channel.set",
+		{{"channel", mono.channel}, {"preFaderSlots", 1}, {"volume", 6.0}, {"pan", -0.5}});
+	// A limiter behind the fader: before it, or without the fader's gain, it would play something else.
+	const ObjectId post =
+		run(project.client, "plugin.insert", {{"channel", mono.channel}, {"plugin", "builtin:limiter"}})
+			.at("slot")
+			.at("id")
+			.get<ObjectId>();
+	project.activate({mono.channel});
+	run(project.client, "parameter.set",
+		{{"channel", mono.channel}, {"target", {{"type", "plugin"}, {"slot", post}, {"parameter", 1}}},
+			{"value", -12.0}});
+	run(project.client, "audio.render", {{"frames", 4096}});
+	const std::vector<float> live = project.mainMix();
+	const auto channelOf = [&project](const Json& track)
+	{
+		const Json state = run(project.client, "project.get");
+		for (const Json& channel : state.at("channels"))
+			if (channel.at("track") == track)
+				return channel;
+		return Json();
+	};
+	const bool frozen = GENERATE(false, true);
+	CAPTURE(frozen);
+	if (frozen)
+		run(project.client, "track.freeze", {{"tracks", {mono.track}}, {"tail", 0}});
+
+	const Json rendered =
+		run(project.client, "track.renderInPlace", {{"tracks", {mono.track}}, {"sourceTracks", "mute"}})
+			.at("tracks")
+			.at(0);
+	const Json channel = channelOf(rendered);
+	REQUIRE(channel.is_object());
+	CHECK(channel.at("volume") == 6.0);
+	CHECK(channel.at("preFaderSlots") == 0);
+	REQUIRE(channel.at("slots").size() == 1);
+	CHECK(channel.at("slots").at(0) != post);
+	const Json copy = run(project.client, "plugin.get", {{"slot", channel.at("slots").at(0)}}).at("slot");
+	CHECK(copy.at("plugin") == "builtin:limiter");
+	CHECK(copy.at("preFader") == false);
+	project.activate({channel.at("id").get<ObjectId>()});
+	run(project.client, "audio.render", {{"frames", 4096}}); // the mute glides there
+	CHECK(nullTest(project.mainMix(), live) < 1e-6f);
+
+	// The copy is a plugin of its own, and undo takes it away.
+	run(project.client, "plugin.remove", {{"slot", channel.at("slots").at(0)}});
+	run(project.client, "audio.render", {{"frames", 4096}});
+	CHECK(nullTest(project.mainMix(), live) > 0.01f);
+	run(project.client, "history.undo");
+	run(project.client, "history.undo");
+	CHECK(run(project.client, "project.get").at("slots").size() == 2);
+}
+
+TEST_CASE("a mixdown with channel settings refuses post-fader slots that play (#3023)", "[integration]")
+{
+	Session project;
+	const Session::Track one = project.addTrack("One");
+	const Session::Track two = project.addTrack("Two");
+	run(project.client, "channel.set", {{"channel", two.channel}, {"preFaderSlots", 0}});
+	const ObjectId post = project.insertGain(two.channel, -6.0);
+	Json request = {{"tracks", {one.track, two.track}}, {"mixdown", true}};
+	CHECK_THAT(reject(project.client, "track.renderInPlace", request),
+		ContainsSubstring("Two has ") && ContainsSubstring("post-fader slot"));
+	CHECK(project.leavesNoFile("track.renderInPlace"));
+
+	SECTION("a bypassed one plays nothing")
+	{
+		run(project.client, "plugin.set", {{"slot", post}, {"bypass", true}});
+	}
+	SECTION("nor does a deactivated one")
+	{
+		run(project.client, "plugin.set", {{"slot", post}, {"active", false}});
+	}
+	SECTION("before the fader it is in the file")
+	{
+		run(project.client, "channel.set", {{"channel", two.channel}, {"preFaderSlots", 1}});
+	}
+	SECTION("the complete signal path has it")
+	{
+		request["processing"] = "completeSignalPath";
+	}
+	CHECK(run(project.client, "track.renderInPlace", request).at("tracks").size() == 1);
+}
+
 TEST_CASE("render in place separates events or combines adjacent blocks on one destination track", "[integration]")
 {
 	Session project;
@@ -1548,6 +1637,15 @@ TEST_CASE("render in place mutes the source events and hides the source tracks i
 	Session project;
 	const Session::Track source = project.addTrack("Ramp");
 	const Json event = run(project.client, "project.get").at("audioEvents").at(0).at("id");
+	// A locked track's events can't be muted (#2929), which it says before it renders.
+	run(project.client, "track.set", {{"track", source.track}, {"lock", true}});
+	for (const Json& options : {Json{{"events", {event}}, {"sourceEvents", "mute"}}, Json{{"sourceTracks", "remove"}}})
+	{
+		Json parameters = options;
+		parameters["tracks"] = {source.track};
+		CHECK_THAT(reject(project.client, "track.renderInPlace", parameters), ContainsSubstring("locked"));
+	}
+	run(project.client, "track.set", {{"track", source.track}, {"lock", false}});
 	CHECK_THAT(reject(project.client, "track.renderInPlace", {{"tracks", {source.track}}, {"sourceEvents", "mute"}}),
 		ContainsSubstring("events or a range"));
 	const Json rendered = run(project.client, "track.renderInPlace",
@@ -2057,7 +2155,8 @@ TEST_CASE("the complete signal path renders the groups and effect returns, + Mas
 	"[integration]")
 {
 	// Reference manual pp. 1472-1473, 1475-1476: the complete signal path holds the track's group and effect channels,
-	// as the main bus hears them from the track alone; + Master FX also the main bus's settings, its fader.
+	// as the main bus hears them from the track alone; + Master FX also the main bus's settings, its
+	// fader and pre gain here.
 	Session project;
 	const Session::Track mono = project.addTrack("Mono", 1);
 	const Session::Track other = project.addTrack("Other");
@@ -2077,15 +2176,15 @@ TEST_CASE("the complete signal path renders the groups and effect returns, + Mas
 		if (each.at("mainMix") == true)
 			bus = each.at("id").get<ObjectId>();
 	REQUIRE(bus != 0);
-	run(project.client, "bus.set", {{"bus", bus}, {"volume", -4.0}});
+	run(project.client, "bus.set", {{"bus", bus}, {"volume", -4.0}, {"pre", {{"gain", 3.0}}}});
 
 	// What the main bus plays of Mono alone, after its fader and before it.
 	run(project.client, "channel.set", {{"channel", other.channel}, {"mute", true}});
 	run(project.client, "audio.render", {{"frames", 4096}}); // the mute glides there
 	const std::vector<float> master = project.mainMix();
-	run(project.client, "bus.set", {{"bus", bus}, {"volume", 0.0}});
+	run(project.client, "bus.set", {{"bus", bus}, {"volume", 0.0}, {"pre", {{"gain", 0.0}}}});
 	const std::vector<float> unity = project.mainMix();
-	run(project.client, "bus.set", {{"bus", bus}, {"volume", -4.0}});
+	run(project.client, "bus.set", {{"bus", bus}, {"volume", -4.0}, {"pre", {{"gain", 3.0}}}});
 	run(project.client, "channel.set", {{"channel", other.channel}, {"mute", false}});
 	REQUIRE(firstDifference(master, unity) >= 0);
 	// The render solos Mono: Other, which the solo silences, is left out of it, and its plugin isn't made.

@@ -355,7 +355,7 @@
 			local changed, errors = changes(document)
 			local conform = changed.sampleRate ~= nil and
 				document:GetElementById("setup-conform"):HasAttribute("checked") and otherRates(changed.sampleRate)
-			if conform and gnubase.project.location().file == nil then
+			if conform and gnubase.project.location().mediaFolder == nil then
 				errors[#errors + 1] = gnubase.ui.translate{id="projectSetup.saveFirst"}
 			end
 			if #errors == 0 and next(changed) ~= nil then

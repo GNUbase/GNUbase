@@ -64,7 +64,8 @@ presets to preferences and clients can tell them from the settings that have a p
     (`ui.noteBrightness`), Controller Brightness (`ui.controllerBrightness`). Markers: Show Marker Lines
     (`ui.markerLines`).
   - General: Auto Save, Auto Save Interval, Maximum Number of Auto Save Files (`project.autoSave*`), Maximum Undo
-    Steps (`editing.maxUndoSteps`, [edit-history.md](edit-history.md), p. 112), Run Setup on Create New Project
+    Steps (`editing.maxUndoSteps`, [edit-history.md](edit-history.md), p. 112), Copy Audio into Project Files
+    (`project.embedMedia`, [project-files.md](project-files.md)), Run Setup on Create New Project
     (`project.runSetupOnCreateNewProject`, [project-setup.md](project-setup.md), p. 128), Open Last Project on Startup
     (`project.openLastProjectOnStartup`, [project-files.md](project-files.md), p. 1609), Language (`ui.language`,
     [localization.md](localization.md), p. 1608), which lists the translations there are and takes effect after a

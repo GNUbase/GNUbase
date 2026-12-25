@@ -132,6 +132,15 @@ namespace gnubase::ui
 		std::vector<uint64_t> tracks;
 	};
 
+	// A range the range selection tool selected on an automation track (reference manual pp. 876-877, 881): from start
+	// to end in project samples, on its automation lane.
+	struct AutomationRange
+	{
+		uint64_t lane = 0;
+		int64_t start = 0;
+		int64_t end = 0;
+	};
+
 	// The project window's selection for the transport (transport.setSelection): its range's start and end in project
 	// samples, or the selected events' earliest start and latest end, and the tracks it is on.
 	struct SelectionBounds
@@ -180,6 +189,9 @@ namespace gnubase::ui
 		void zoomOutVertically();
 		void zoomFull();
 		void zoomTo(double from, double to); // seconds, e.g. a cycle marker's range
+		// The selection range or the selected events fill the view across, but for a small margin, and with
+		// vertically their lanes fill it down as far as track heights zoom; nothing without a selection.
+		void zoomToSelection(bool vertically);
 		bool undoZoom();
 		bool redoZoom();
 
@@ -201,6 +213,10 @@ namespace gnubase::ui
 		double ownHeight(uint64_t track) const;
 		void setTrackHeight(uint64_t track, double height);
 		void setTrackHeights(const std::vector<uint64_t>& tracks, double height); // those tracks' (clamped)
+		// The height of a lane's automation track before vertical zoom, within a track's limits: view state, as which
+		// automation tracks show (#2878).
+		double automationHeight(uint64_t lane) const;
+		void setAutomationHeight(uint64_t lane, double height);
 		// The heights tracks have of their own, by track, and replacing them all (the project's, trackLayout.get).
 		const std::map<uint64_t, double>& ownTrackHeights() const { return m_heights; }
 		void setOwnTrackHeights(std::map<uint64_t, double> heights);
@@ -347,8 +363,12 @@ namespace gnubase::ui
 		// without either (Tap Tempo's tempo event, reference manual p. 1458).
 		std::optional<int64_t> selectionStart() const;
 		// The selection's bounds for the transport, in project samples, with the tracks of the range or selected
-		// events; none without a range or selected events.
+		// events; none without a range or selected events. A range of no length, as a click with the range selection
+		// tool makes, gives way to selected events.
 		std::optional<SelectionBounds> selectionBounds() const;
+		// Whether there is a selection range with a length or, without one, selected events: what the commands on the
+		// selection, such as Play Selection and Zoom to Selection, need.
+		bool hasSelection() const { return rangeHasLength() || !m_selection.empty(); }
 		// Selects the first event on the track's lane, by start; with none there or the track not shown, the
 		// selection stays (Up and Down while an event is selected, reference manual p. 218, ui/tracklist.h).
 		void selectFirstOn(uint64_t track);
@@ -471,21 +491,23 @@ namespace gnubase::ui
 		void importMidi(const std::vector<std::string>& files, bool newProject = false);
 
 		// The commands that key commands bind to, by id: zoom.in, zoom.out, zoom.inVertically, zoom.outVertically,
-		// zoom.full, zoom.undo, zoom.redo and view.autoScroll (on or off); locate.nudgeCursorLeft and
+		// zoom.full, zoom.toSelection, zoom.toSelectionHorizontally, zoom.undo, zoom.redo and view.autoScroll (on or
+		// off); locate.nudgeCursorLeft and
 		// locate.nudgeCursorRight move the project cursor by a grid step; and the edits of parts and events:
 		// edit.delete, edit.mute, edit.unmute, edit.lock, edit.unlock, edit.splitAtCursor, edit.splitLoop, edit.glue,
-		// edit.duplicate, edit.repeat (opens the Repeat Events dialog), edit.fillLoop, edit.toRealCopy, edit.nudgeLeft,
+		// edit.duplicate, edit.repeat (opens the Repeat Events dialog), edit.fillLoop, edit.toRealCopy, edit.group,
+		// edit.ungroup, edit.slipContentLeft, edit.slipContentRight, edit.nudgeLeft,
 		// edit.nudgeRight, edit.nudgeStartLeft, edit.nudgeStartRight, edit.nudgeEndLeft, edit.nudgeEndRight,
 		// edit.nudgeTopUp, edit.nudgeTopDown, edit.nudgeBottomUp, edit.nudgeBottomDown,
-		// edit.moveStartToCursor, edit.moveEndToCursor, edit.selectAll, edit.selectNone, edit.invertSelection,
-		// edit.selectInLoop, edit.selectFromStartToCursor, edit.selectFromCursorToEnd, edit.selectUnderCursor and
-		// edit.selectOnSelectedTracks (both on useTrackSelection's tracks), and
+		// edit.moveStartToCursor, edit.moveEndToCursor, edit.toFront, edit.toBack, edit.selectAll, edit.selectNone,
+		// edit.invertSelection, edit.selectInLoop, edit.selectFromStartToCursor, edit.selectFromCursorToEnd,
+		// edit.selectUnderCursor and edit.selectOnSelectedTracks (both on useTrackSelection's tracks), and
 		// Left and Right's edit.selectPrevious and edit.selectNext; and edit.locatorsToSelection sets the locators
-		// around the selected events. The Fades menu (#138, docs/features/fades.md): audio.fadeInToRange,
-		// audio.fadeOutFromRange and audio.adjustFadesToRange on the selection range, audio.crossfade (crossfades the
-		// selected audio events, or opens the crossfade editor for a crossfade they have), audio.removeFadeIn,
-		// audio.removeFadeOut, audio.removeFades, audio.fadeEditor (the fade dialog), and audio.applyStandardFadeIn
-		// and audio.applyStandardFadeOut (the default fades) on the selected audio events.
+		// around the selection range or the selected events. The Fades menu (#138, docs/features/fades.md):
+		// audio.fadeInToRange, audio.fadeOutFromRange and audio.adjustFadesToRange on the selection range,
+		// audio.crossfade (crossfades the selected audio events, or opens the crossfade editor for a crossfade they
+		// have), audio.removeFadeIn, audio.removeFadeOut, audio.removeFades, audio.fadeEditor (the fade dialog), and
+		// audio.applyStandardFadeIn and audio.applyStandardFadeOut (the default fades) on the selected audio events.
 		// audio.detectSilence, audio.spectrumAnalyzer and audio.statistics (#147, docs/features/audio-functions.md)
 		// open the Detect Silence dialog, the Spectrum Analyzer and the Statistics window for them.
 		// audio.removeVolumeCurve (#139, docs/features/volume-curves.md) resets the volume curves in the selection
@@ -522,7 +544,8 @@ namespace gnubase::ui
 		// last three one with a length, edit.fillRange also something copied; edit.cut and
 		// edit.copy a range with a length or, without a range, selected events; edit.paste, edit.pasteTime,
 		// edit.pasteAtOrigin and edit.pasteRelative need something copied, a rangeClipboard.changed since the project
-		// opened. The others always can.
+		// opened. Zoom to Selection needs a selection (hasSelection), and Undo and Redo Zoom a step in the zoom
+		// history. The others always can.
 		bool canRun(const std::string& action) const;
 		// MIDI > Functions > Calculate Tempo from MIDI Events (reference manual pp. 1459-1460) of these MIDI parts:
 		// opens its dialog in the context, the window it was chosen in.
@@ -571,6 +594,14 @@ namespace gnubase::ui
 		// The selected automation points, by lane, also in the root's attribute automation-selection ("lane:point"
 		// pairs). Selecting events deselects them, and the other way round.
 		const std::map<uint64_t, std::set<uint64_t>>& selectedPoints() const { return m_selectedPoints; }
+		// The range selected on an automation track, also in the root's attribute automation-range ("lane start end");
+		// Delete makes a gap there (automation.delete) and the automation event editor edits the curve in it. Events,
+		// points or a selection range selected end it, and the other way round.
+		const std::optional<AutomationRange>& automationRange() const { return m_automationRange; }
+		void setAutomationRange(std::optional<AutomationRange> range);
+		// Whether points or a range of an automation track are selected, and deselecting them.
+		bool automationSelected() const { return m_automationRange || !m_selectedPoints.empty(); }
+		void deselectAutomation();
 		void selectPoints(std::map<uint64_t, std::set<uint64_t>> points);
 		// Whether the lane's automation track edits its trim curve, as volume lanes' do while Trim is on for their
 		// track (reference manual p. 888): the points selected on it are the trim curve's.
@@ -596,6 +627,7 @@ namespace gnubase::ui
 			Events,        // moves or copies the selection
 			ResizeStart,   // the start of the selection
 			ResizeEnd,     // its end
+			Slip,          // the content of the selection, under its borders (#2905)
 			Rectangle,     // a rectangle that selects, mutes or zooms
 			Range,         // a selection range
 			RangeMove,     // the selection range's contents, or a copy of them, from m_dragRange
@@ -616,6 +648,10 @@ namespace gnubase::ui
 			Repeat,        // repeats the selection to the right, m_repeatCount times (#2009)
 			PunchIn,       // the ruler's punch in handle
 			PunchOut,      // its punch out handle
+			LocatorLeft,   // the ruler's left locator handle
+			LocatorRight,  // its right locator handle
+			LocatorRange,  // draws a new locator range in the ruler's upper half
+			LocatorMove,   // moves the locator range; without a move, a click that switches cycle mode
 		};
 
 		// An automation lane of the project as the display shows it: points in seconds, values from 0 (bottom) to 1.
@@ -650,6 +686,8 @@ namespace gnubase::ui
 			Editor, // a smart control of the automation event editor
 			Bend,   // drags a segment's Bézier handle
 			Trim,   // drags the trim curve itself: all of it moves up or down; a click adds a point
+			Range,  // the range selection tool's range
+			Scale,  // scales a segment vertically with the handle above it (reference manual p. 877)
 			None,
 		};
 		enum class EditorControl : uint8_t
@@ -664,6 +702,35 @@ namespace gnubase::ui
 			ScaleRelativeCenter, // with Alt on the center of the right border: around the selection's own center
 			ScaleAbsoluteCenter, // on the center of the right border: around 0 dB for a volume curve
 		};
+		// What a drag of a smart control does with points from first to last in time and low to high in value: the drag
+		// goes dt in time and dv in value, and center is the absolute center.
+		struct Reshape
+		{
+			EditorControl control = EditorControl::MoveVertically;
+			double first = 0.0;
+			double last = 0.0;
+			double low = 0.0;
+			double high = 0.0;
+			double dt = 0.0;
+			double dv = 0.0;
+			double center = 0.0;
+		};
+		// The time and value it gives one of the points.
+		static std::pair<double, double> reshaped(const Reshape& reshape, double time, double value);
+		// The part of an automation lane's curve in m_automationRange, with a point at each edge that has a curve
+		// (reference manual p. 877), and what goes around it so that the curve outside keeps its values.
+		struct RangePoints
+		{
+			double start = 0.0; // the edges in seconds, at a point in an edge's sample
+			double end = 0.0;
+			std::vector<CurvePoint> before; // at start: the curve arrives there with them
+			std::vector<CurvePoint> points; // what the event editor edits
+			std::vector<CurvePoint> after;  // at end: the curve goes on from them
+			bool newBefore = false;         // whether before is only needed once the first point's value changes
+			bool newAfter = false;
+			// The curve of the bent point before the range up to a new edge, with that point's index in the lane.
+			std::optional<std::pair<size_t, double>> bend;
+		};
 
 		// An audio event or a MIDI part as the display shows it.
 		struct Shown
@@ -674,13 +741,14 @@ namespace gnubase::ui
 			double end = 0.0;
 			bool mute = false;
 			std::optional<double> snapPoint; // audio events, inside them, in seconds
-			// An audio event's entry on its track's lane, which shows it only where none in front covers it (#99): if
-			// it is muted, m_mutedPieces has what shows.
+			// An audio event's or audio part's entry on its track's lane, which shows it only where none in front
+			// covers it (#99): if it is muted, m_mutedPieces has what shows.
 			bool onTrackLane = false;
 			bool audio = false; // audio events keep their length in samples when moved by ticks
 			// An audio event's hitpoints that count, inside it, where they play, in seconds (reference manual
 			// p. 636): the project window shows them for the selected event.
 			std::vector<double> hitpoints;
+			std::string name;
 			uint64_t track = 0;
 			bool linear = false; // its track's time base
 			bool midi = false;   // a MIDI part
@@ -689,7 +757,14 @@ namespace gnubase::ui
 		void ProcessEvent(Rml::Event& event) override;
 		void mouseDown(Rml::Event& event, Rml::Element& target);
 		void dragEndedOutside(Rml::Event& event);
+		bool rangeHasLength() const { return m_range && m_range->end > m_range->start; }
 		void mouseMove(Rml::Event& event);
+		// The locators in the ruler's upper half (reference manual pp. 313-315): a press there, a drag dx dp from it,
+		// its release, and the range and the handles where the locators are.
+		void locatorDown(Rml::Event& event, const Rml::Element& target);
+		void locatorMove(double dx);
+		void locatorUp();
+		void placeLocators();
 		void wheel(Rml::Event& event);
 
 		// Elements live while the root does.
@@ -879,6 +954,9 @@ namespace gnubase::ui
 		void areaDown(Rml::Event& event, double x, double y);
 		// A right click that opens the context menu selects the event there, unless it's selected already.
 		void areaRightDown(Rml::Event& event, double x, double y);
+		// Fills the context menu's To Front submenu (reference manual p. 226) with the events that overlap at x and y
+		// on their track, by name, the one in front first; it is hidden where fewer than two do.
+		void showToFrontMenu(double x, double y);
 		void areaMove(Rml::Event& event, double dx, double dy);
 		// A Ctrl/Shift press left for a click: drags the pressed event once the drag starts.
 		void narrowToPressed();
@@ -900,6 +978,9 @@ namespace gnubase::ui
 		// the preview of them that the display shows while the edge is dragged; the release, which sends them; and
 		// Escape, which cancels the drag if it is one of edges.
 		engine::Json resizeParameters(double dx, Drag drag) const;
+		// event.slip's for a drag of the content dx dp across: with a snap type that has the grid, the distance snaps
+		// to whole grid steps.
+		engine::Json slipParameters(double dx) const;
 		void previewResize(engine::Json parameters);
 		void askResizePreview();
 		void endResize(); // drops the preview and the answers still on their way
@@ -916,7 +997,7 @@ namespace gnubase::ui
 		// Sends the move or copy of the selection: the shift's parameters (event.move's delta or ticks), lanes down.
 		void moveSelection(engine::Json shift, int lanes, bool copy, bool shared);
 		// Sends the move or copy of events onto other tracks, by the track each goes onto, in one undo step.
-		void moveOnto(engine::Json shift, std::map<uint64_t, std::vector<uint64_t>> byTrack, bool copy);
+		void moveOnto(engine::Json shift, const std::map<uint64_t, std::vector<uint64_t>>& byTrack, bool copy);
 		void doubleClick(Rml::Event& event);
 		void showSelection();
 		// Sends an event.* command for the selection; with selectResult, the events it returns become the selection.
@@ -930,8 +1011,8 @@ namespace gnubase::ui
 		void selectWhere(const std::function<bool(const Shown&)>& selected);
 		// Group Editing of folder tracks (#1579, reference manual p. 274): each track's outermost folder with Group
 		// Editing on, for the tracks that have one; the events and parts with those of their folder's other tracks
-		// that have the same start, end and lane; and a range's tracks with the other tracks of their folders, in the
-		// project's order.
+		// that have the same start, end and lane, or on other tracks the others of their group (#2908), each once by
+		// id; and a range's tracks with the other tracks of their folders, in the project's order.
 		std::map<uint64_t, uint64_t> editGroups() const;
 		std::vector<uint64_t> withEditGroups(std::vector<uint64_t> events) const;
 		std::vector<uint64_t> withEditGroupTracks(const std::vector<uint64_t>& tracks) const;
@@ -1026,7 +1107,7 @@ namespace gnubase::ui
 		bool crossfadeDown(const Shown& shown, double x);
 		// The release of a Drag::Crossfade at y dp: dragged out of the event's lane, the crossfade is removed.
 		void crossfadeUp(double y);
-		// The fade length in seconds that a drag of a handle gives an event's fade in or fade out.
+		// The fade length in seconds that a drag of a handle gives the fade in or fade out of one of fadedAudio.
 		double draggedFade(uint64_t event, bool in) const;
 		void showFades(); // the fade lines and the selected audio events' handles
 		// A double click on an event at seconds: in a crossfade's zone, opens the crossfade editor.
@@ -1036,6 +1117,9 @@ namespace gnubase::ui
 		bool openSelectedCrossfade();
 		// The selected audio events, by id.
 		std::vector<uint64_t> selectedAudio() const;
+		// The audio events whose fades change together: the selected ones by id, then the others of the selection's
+		// groups (#2908), which are on hidden tracks.
+		std::vector<uint64_t> fadedAudio() const;
 		// The selected MIDI parts, by id.
 		std::vector<uint64_t> selectedMidi() const;
 		// A click on one of the Tempo Detection dialog's buttons: tempo.detect with what they say.
@@ -1242,13 +1326,29 @@ namespace gnubase::ui
 		// The point of the lane within reach of x and y dp in the event lanes, as an index into its points.
 		std::optional<size_t> pointAt(const AutomationView& lane, size_t index, double x, double y) const;
 		bool automationDown(double x, double y);
-		void automationMove(double x, double y);
+		void automationMove(double x, double y, bool shift); // with whether Shift is held now
 		void automationUp(double x, double y);
 		std::optional<EditorBox> editorBox() const;
-		// The smart control of the automation event editor at x and y dp, if it shows there.
-		std::optional<EditorControl> editorControlAt(double x, double y) const;
-		// The selected points of the pressed lane as a drag to x and y dp moves them or the editor changes them, by id.
+		// The smart control of the automation event editor at x and y dp, if it shows there; with alt the compressing
+		// and the relative center ones.
+		std::optional<EditorControl> editorControlAt(double x, double y, bool alt) const;
+		// The points of the pressed lane that a drag edits, by id: the scaled segment's, the selection range's, whose
+		// ids are 0, or the selected ones.
+		std::vector<std::pair<uint64_t, CurvePoint>> editedPoints(const AutomationView& lane) const;
+		// The same as a drag to x and y dp moves them or the editor changes them.
 		std::vector<std::pair<uint64_t, CurvePoint>> transformed(double x, double y) const;
+		// Whether no unselected point lies between the selected ones.
+		static bool continuous(const AutomationView& lane, const std::set<uint64_t>& selected);
+		// The value of the lane's curve between its points, as a display value; none in a gap.
+		std::optional<double> valueBetween(const AutomationView& lane, double seconds) const;
+		RangePoints rangePoints(const AutomationView& lane) const; // of m_automationRange
+		// What replaces the curve in the range when its points become these.
+		static std::vector<CurvePoint> withEdges(
+			const RangePoints& range, const std::vector<std::pair<uint64_t, CurvePoint>>& points);
+		// The segment whose vertical scaling handle, at the top of the lane, shows with the mouse at x and y dp, as the
+		// index of its first point (reference manual p. 877); with onHandle only where the handle is.
+		std::optional<size_t> scaleAt(
+			const AutomationView& lane, size_t index, double x, double y, bool onHandle) const;
 		// The other points of the lane that moved points replace: those where a continuous selection lands
 		// (reference manual pp. 877-878).
 		std::set<uint64_t> covered(
@@ -1262,7 +1362,7 @@ namespace gnubase::ui
 		// The start point of the pressed handle's segment as a drag to y dp bends it, its index and itself.
 		std::optional<std::pair<size_t, CurvePoint>> bent(const AutomationView& lane, double y) const;
 		void sendBend(const AutomationView& lane, const CurvePoint& point, uint64_t id);
-		void showAutomationHandle();                    // the Bézier handle under the mouse, or the dragged one
+		void showAutomationHandle(); // the Bézier or the scaling handle at the mouse, or the dragged one
 		bool automationDoubleClick(double x, double y); // whether it took the double click
 		// The lane's points with those from start to end, seconds, replaced by these.
 		static std::vector<CurvePoint> replaced(
@@ -1291,8 +1391,12 @@ namespace gnubase::ui
 		std::vector<CurvePoint> movedTrim(const AutomationView& lane, double y) const;
 		// Sends the commands as one undo step; read turns on reading the lane first, as tools do on a click.
 		void automationEdit(const std::string& description, const AutomationView& lane, engine::Json commands);
-		// Replaces the lane's points from start to end, seconds, with these (seconds and display values).
-		void replacePoints(const AutomationView& lane, double start, double end, const std::vector<CurvePoint>& points);
+		// Replaces the lane's points from start to end, seconds, with these (seconds and display values), after the
+		// commands, in their undo step.
+		void replacePoints(const AutomationView& lane, double start, double end, const std::vector<CurvePoint>& points,
+			const std::string& description = "Draw Automation", engine::Json commands = engine::Json::array());
+		// The automation track that showed a lane shows another one: with the same height, also when it is the default.
+		void keepAutomationHeight(uint64_t from, uint64_t to);
 		void showPointSelection();
 		std::vector<uint64_t> openLanes(uint64_t track) const; // the lanes a track shows, that still exist
 		// Show at Top (reference manual p. 894): the last touched parameter's automation track goes to the top of
@@ -1395,8 +1499,12 @@ namespace gnubase::ui
 		std::string m_toolColor;                         // empty: the color set's first
 		std::vector<std::string> m_laneTypes;            // and its type
 		std::vector<bool> m_laneLinear;                  // and whether its time base is linear
+		// Audio events and audio parts in the order they are stacked, the one in front last, then MIDI parts.
 		std::vector<Shown> m_events;
 		std::vector<std::pair<size_t, TimeSpan>> m_mutedPieces; // by lane: what shows of covered muted events
+		// By audio event and audio part: what its track's lane shows of it, where none in front covers it. A selected
+		// event shows there too, so that one behind another doesn't look like the one that plays (#2906).
+		std::map<uint64_t, std::vector<TimeSpan>> m_pieces;
 		std::vector<uint64_t> m_selection;
 		int64_t m_sentSelectionStart = -1;
 		int64_t m_sentSelectionEnd = -1;
@@ -1407,11 +1515,16 @@ namespace gnubase::ui
 		FadeLines* m_fadeLines = nullptr;      // over the waveforms
 		// The .part-mark icons (attribute part, its id) in a .part-marks-of at the upper right corner of each MIDI part
 		// and audio event shown: .independent if it is excluded from global transpose (#168, #1368, reference manual
-		// p. 421), .locked if it is locked (#384, p. 276), .shared if it is a shared copy (p. 272).
+		// p. 421), .locked if it is locked (#384, p. 276), .shared if it is a shared copy (p. 272), .stretched if it
+		// plays time-stretched (#2904, p. 266), and for an audio part if one of its events does, .grouped if it is
+		// grouped with others (#2908, p. 274).
 		Rml::Element* m_partMarks = nullptr;
 		std::set<uint64_t> m_independent;
 		std::set<uint64_t> m_locked;
 		std::set<uint64_t> m_shared;
+		std::set<uint64_t> m_stretched;
+		std::set<uint64_t> m_grouped;               // events whose group (#2908) has others
+		std::map<uint64_t, uint64_t> m_eventGroups; // the group of each event that has one, on hidden tracks too
 		std::map<uint64_t, AudioEventSpan> m_audioSpans;
 		// The recording in progress (recording.changed / recording.get), shown as events until recording.added or
 		// recording.failed: its temporary media ids and stable display event ids for each file and take.
@@ -1435,6 +1548,12 @@ namespace gnubase::ui
 		std::string m_folderMode = "always"; // ui.folderData
 		int64_t m_left = 0;                  // the locators, in samples
 		int64_t m_right = 0;
+		bool m_cycle = false;
+		std::array<int64_t, 2> m_pressLocators{};        // the locators when a drag of them started
+		std::array<int64_t, 2> m_wantedLocators{};       // where that drag has them now
+		Rml::Element* m_locatorRange = nullptr;          // the range in the ruler
+		Rml::Element* m_locatorArea = nullptr;           // and behind the events
+		std::array<Rml::Element*, 2> m_locatorHandles{}; // the left and the right locator's
 		// The punch points and their handles in the ruler, in and out, which show while the points are unlocked from
 		// the locators (reference manual p. 319).
 		std::array<int64_t, 2> m_punch{};
@@ -1597,9 +1716,13 @@ namespace gnubase::ui
 		std::vector<int> m_laneTakes;               // each display lane's track lane, or -1
 		std::set<uint64_t> m_lanesShown;            // the tracks whose lanes show
 		std::map<uint64_t, std::set<uint64_t>> m_selectedPoints;
-		Rml::Element* m_automationArea = nullptr; // the curves, a .automation-lane each
-		Rml::Element* m_editor = nullptr;         // .automation-editor around the selected points
-		Rml::Element* m_curveEditor = nullptr;    // .volume-curve-editor around the selected curve points (p. 400)
+		std::optional<AutomationRange> m_automationRange;
+		std::map<uint64_t, double> m_automationHeights; // automation tracks' own, by lane, before vertical zoom
+		int64_t m_linePeriods = 1;                      // the line tool's period, in grid steps (Shift, p. 874)
+		Rml::Element* m_automationArea = nullptr;       // the curves, a .automation-lane each
+		Rml::Element* m_editor = nullptr;               // .automation-editor around the selected points
+		Rml::Element* m_scaleHandle = nullptr;          // .automation-scale, a segment's vertical scaling handle
+		Rml::Element* m_curveEditor = nullptr; // .volume-curve-editor around the selected curve points (p. 400)
 		AutomationGesture m_gesture = AutomationGesture::None;
 		size_t m_gestureLane = 0; // the display lane pressed
 		EditorControl m_control = EditorControl::MoveVertically;
