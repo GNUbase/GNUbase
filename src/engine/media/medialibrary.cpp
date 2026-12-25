@@ -630,7 +630,8 @@ namespace gnubase::engine
 						require(entry != after.end(), name + " isn't in the media library: scan its folder first");
 						Json attributes = entry->value("attributes", Json::object());
 						for (const auto& item : parameters.at("attributes").items())
-							if (item.value().is_null() || item.value() == "")
+							if (item.value().is_null() ||
+								(item.value().is_string() && item.value().get<std::string>().empty()))
 								attributes.erase(item.key());
 							else
 								attributes[item.key()] = item.value();

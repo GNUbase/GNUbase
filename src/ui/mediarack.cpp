@@ -155,15 +155,16 @@ namespace gnubase::ui
 	{
 		const auto text = [this](const char* id) { return encode(m_strings.text(id)); };
 		const auto button = [&text](const char* id, const char* label, const char* attributes = "")
-		{ return std::string("<button id=\"") + id + "\" " + attributes + ">" + text(label) + "</button>"; };
+		{ return std::string(R"(<button id=")") + id + R"(" )" + attributes + ">" + text(label) + "</button>"; };
 		const auto icon = [&text](const char* id, const char* title, const char* file, const char* attributes)
 		{
-			return std::string("<button id=\"") + id + "\" class=\"icon-only\" " + attributes + " title=\"" +
-				text(title) + "\"><svg class=\"icon\" src=\"../icons/" + file + "\"/></button>";
+			return std::string(R"(<button id=")") + id + R"(" class="icon-only" )" + attributes + R"( title=")" +
+				text(title) + R"("><svg class="icon" src="../icons/)" + file + R"("/></button>)";
 		};
-		std::string rml = R"(<div id="media-rack" class="media-rack" focuszone="media"><div class="toolbar">)" +
-			button("media-back", "mediaRack.back") + button("media-up", "mediaRack.up") +
-			button("media-home", "mediaRack.home") +
+		std::string rml =
+			R"(<div id="media-rack" class="media-rack" focuszone="media" help-link="media-rack.md" help=")" +
+			text("mediaRack.help") + R"("><div class="toolbar">)" + button("media-back", "mediaRack.back") +
+			button("media-up", "mediaRack.up") + button("media-home", "mediaRack.home") +
 			R"(<span id="media-place" class="media-place" data-i18n-user=""/></div>)"
 			R"(<div class="toolbar"><input type="text" id="media-search" placeholder=")" +
 			text("mediaRack.search") + R"(" title=")" + text("mediaRack.searchTip") + R"("/>)" +
@@ -173,18 +174,18 @@ namespace gnubase::ui
 			R"(<select id="media-type" title=")" +
 			text("mediaRack.types") + R"("/>)";
 		for (const char* attribute : g_filterAttributes)
-			rml += std::string("<select class=\"media-filter\" id=\"media-filter-") + attribute + "\" attribute=\"" +
-				attribute + "\" title=\"" + text((std::string("mediaRack.") + attribute).c_str()) + "\"/>";
+			rml += std::string(R"(<select class="media-filter" id="media-filter-)") + attribute + R"(" attribute=")" +
+				attribute + R"(" title=")" + text((std::string("mediaRack.") + attribute).c_str()) + R"("/>)";
 		rml += button("media-filter-reset", "mediaRack.resetFilter") + R"(</div><div class="toolbar media-folders">)" +
 			button("media-add-favorite", "mediaRack.addFavorite") +
-			button("media-scan", "mediaRack.scan", "type=\"toggle\"") + button("media-rescan", "mediaRack.rescan") +
+			button("media-scan", "mediaRack.scan", R"(type="toggle")") + button("media-rescan", "mediaRack.rescan") +
 			R"(</div><div id="media-message" class="media-message"/><div id="media-tiles" class="media-tiles"/>)"
 			R"(<listview id="media-list" class="media-list" multiple contextmenu="media-list-menu"/>)"
 			R"(<div class="toolbar media-previewer">)" +
 			icon("media-play", "mediaRack.preview", "transport-play.svg", "") +
-			icon("media-loop", "mediaRack.loop", "transport-loop.svg", "type=\"toggle\"") +
+			icon("media-loop", "mediaRack.loop", "transport-loop.svg", R"(type="toggle")") +
 			R"(<slider id="media-level" min="0" max="1" default="1" value="1" title=")" + text("mediaRack.level") +
-			R"("/>)" + button("media-auto-play", "mediaRack.autoPlay", "type=\"toggle\"") + "</div></div>";
+			R"("/>)" + button("media-auto-play", "mediaRack.autoPlay", R"(type="toggle")") + "</div></div>";
 		element.SetInnerRML(rml);
 		Rml::Element* root = element.GetFirstChild();
 		m_root = root->GetObserverPtr();
@@ -295,7 +296,7 @@ namespace gnubase::ui
 
 	void MediaRack::ProcessEvent(Rml::Event& event)
 	{
-		Rml::Element* target = event.GetTargetElement();
+		const Rml::Element* target = event.GetTargetElement();
 		if (target == nullptr || !m_root)
 			return;
 		const std::optional<size_t> row = rowOf(target);
@@ -469,7 +470,7 @@ namespace gnubase::ui
 
 	void MediaRack::changed(Rml::Event& event, const Rml::Element& target)
 	{
-		const std::string id = target.GetId();
+		const std::string& id = target.GetId();
 		if (id == "media-search")
 		{
 			m_search = event.GetParameter<Rml::String>("value", "");
@@ -754,8 +755,8 @@ namespace gnubase::ui
 		std::string rml;
 		if (m_place.page == Page::Home)
 			for (size_t i = 0; i < g_tiles.size(); ++i)
-				rml += "<button class=\"media-tile\" id=\"media-tile-" + std::string(g_tiles.at(i).id) + "\" page=\"" +
-					std::to_string(i + 1) + "\" help=\"" + encode(m_strings.text(g_tiles.at(i).help)) + "\">" +
+				rml += R"(<button class="media-tile" id="media-tile-)" + std::string(g_tiles.at(i).id) + R"(" page=")" +
+					std::to_string(i + 1) + R"(" help=")" + encode(m_strings.text(g_tiles.at(i).help)) + R"(">)" +
 					encode(m_strings.text(g_tiles.at(i).text)) + "</button>";
 		else if (m_place.page == Page::Favorites)
 			for (const MediaItem& favorite : m_favorites)

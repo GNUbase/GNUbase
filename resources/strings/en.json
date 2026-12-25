@@ -1318,6 +1318,7 @@
 	"mediaRack.effectsHelp": "Shows the effects. Double-click one, or drag it onto the track list, to add an effect track with it, or drag it onto a track to add it to the track's inserts.",
 	"mediaRack.favorites": "Favorites",
 	"mediaRack.favoritesHelp": "Shows your favorite folders.",
+	"mediaRack.help": "Finds media files, instruments, effects and track presets, which you double-click or drag into the project.",
 	"mediaRack.home": "Home",
 	"mediaRack.insert": "Insert into Project",
 	"mediaRack.instruments": "Instruments",
