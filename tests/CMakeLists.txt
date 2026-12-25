@@ -34,6 +34,7 @@ set(settingsEnvironment "GNUBASE_SETTINGS_DIR=${CMAKE_CURRENT_BINARY_DIR}/output
 add_executable(gnubase-tests
 	aacreader_tests.cpp
 	accessibility_tests.cpp
+	accessibilitytree_ui_tests.cpp
 	addtrack_tests.cpp
 	analysis_tests.cpp
 	app_tests.cpp
@@ -252,6 +253,7 @@ add_executable(gnubase-tests
 	scripts_ui_tests.cpp
 	sequencing_tests.cpp
 	settings_tests.cpp
+	settingswindow_ui_tests.cpp
 	shell_tests.cpp
 	sidechainroutes_tests.cpp
 	signature_tests.cpp
@@ -282,6 +284,7 @@ add_executable(gnubase-tests
 	tracklist_tests.cpp
 	tracklock_tests.cpp
 	trackpresets_tests.cpp
+	trackselection_ui_tests.cpp
 	trackversions_tests.cpp
 	trackversions_ui_tests.cpp
 	trackvisibility_tests.cpp
@@ -534,6 +537,7 @@ endfunction()
 gnubase_add_shell_test("the clang-tidy cache reruns clang-tidy only when an input changed" clang_tidy_cache_tests.sh)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux") # where CI runs them
 	gnubase_add_shell_test("CI installs its packages from the next mirror when the first is slow" ci_apt_install_tests.sh)
+	gnubase_add_shell_test("the translation tool sorts a language and prints what it lacks" translations_tests.sh)
 	gnubase_add_shell_test("clang-tidy shards check every file of GNUbase's own once" clang_tidy_shard_tests.sh)
 endif()
 gnubase_add_shell_test("the plugin hosts' IPC budget report marks and warns of measurements over the budget" ipc_budget_tests.sh)

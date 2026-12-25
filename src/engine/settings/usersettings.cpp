@@ -133,7 +133,7 @@ namespace gnubase::engine::settings
 						{"sections", {{"type", "object"}, {"additionalProperties", sections}}},
 						{"sizes", {{"type", "object"}, {"additionalProperties", {{"type", "number"}, {"minimum", 0}}}}},
 						{"open", {{"type", "boolean"}}}, {"maximized", {{"type", "boolean"}}}, {"bounds", bounds},
-						{"monitor", text}, {"fittedWidth", size},
+						{"monitor", text}, {"fittedWidth", size}, {"page", text},
 						{"uiScale", {{"type", "number"}, {"exclusiveMinimum", 0}}}}}};
 			const Json panel = {{"type", "object"},
 				{"properties",
@@ -1835,6 +1835,15 @@ namespace gnubase::engine::settings
 					"track's "
 					"Solo button selects that channel in the mixer or that track in the track list. Off by default.",
 					Json{{"type", "boolean"}}, false, true},
+				{"ui.syncSelection",
+					"Sync Selection in Project Window and Mixer (reference manual p. 1600): whether selecting tracks "
+					"in the project window selects their channels in the lower zone's mixer and the mixer windows, "
+					"and selecting channels there selects their tracks. On by default.",
+					Json{{"type", "boolean"}}, true, true},
+				{"ui.trackSelectionFollowsEvents",
+					"Track Selection Follows Event Selection (reference manual p. 1596): whether selecting events or "
+					"parts in the project window selects their tracks. Off by default.",
+					Json{{"type", "boolean"}}, false, true},
 				{"ui.mixdownRecentPaths",
 					"Recently browsed mixdown folders, most recent first; excludes the default Mixdown folder.",
 					Json{{"type", "array"}, {"items", {{"type", "string"}, {"minLength", 1}}}}, Json::array()},
@@ -1881,6 +1890,10 @@ namespace gnubase::engine::settings
 					"one version: Show Version Name in Track List in the Track Versions pop-up menu (reference manual "
 					"p. 231).",
 					Json{{"type", "boolean"}}, true},
+				{"ui.language",
+					"The language of the UI: a file name in resources/strings without .json, such as en or de. A "
+					"change takes effect the next time GNUbase starts.",
+					Json{{"type", "string"}}, "en", true},
 				{"ui.theme", "The theme's folder name in resources/themes.", Json{{"type", "string"}}, "gnubase", true},
 				{"ui.timeDisplay",
 					"The time display window's options: beatCountOnly shows only the beat in its bar, size is the "
@@ -1932,6 +1945,8 @@ namespace gnubase::engine::settings
 					"1 to 16), output (MIDI tracks: Output Routing to an instrument, output port or installed device), "
 					"program (Programs: on MIDI tracks their channel.set program and bank, by their device's "
 					"patches with one; on instrument tracks their instrument's programs, instrument.loadProgram), "
+					"editInstrument and instrument (instrument tracks: Edit Instrument, which opens the instrument's "
+					"panel, and Instrument, which chooses the channel's instrument), "
 					"editInPlace (MIDI and instrument tracks: Edit In-Place, which opens and closes "
 					"the track's in-place editor), latencyCompensation (MIDI and instrument tracks: ASIO Latency "
 					"Compensation, which moves recorded notes and controllers by the current latency), "
@@ -1970,10 +1985,12 @@ namespace gnubase::engine::settings
 												"activateMarkerTrack", "markerLocate", "markerCycle", "markerZoom",
 												"groupEditing", "signatureLock", "signatureOptions", "arrangerChain",
 												"arrangerItem", "arrangerRepeat", "arrangerMode", "arrangerEditor",
-												"editInPlace", "latencyCompensation", "program",
-												"channelConfiguration"}}}}}}},
+												"editInPlace", "latencyCompensation", "program", "channelConfiguration",
+												"editInstrument", "instrument"}}}}}}},
 					Json{{"audio", {"mute", "solo", "record", "monitor", "read", "write", "channelConfiguration"}},
-						{"instrument", {"mute", "solo", "record", "monitor", "read", "write", "latencyCompensation"}},
+						{"instrument",
+							{"mute", "solo", "record", "monitor", "read", "write", "editInstrument",
+								"latencyCompensation"}},
 						{"midi", {"mute", "solo", "record", "monitor", "read", "write", "latencyCompensation"}},
 						{"group", {"mute", "solo", "read", "write", "channelConfiguration"}},
 						{"effect", {"mute", "solo", "read", "write", "channelConfiguration"}},

@@ -597,7 +597,7 @@
 		<listview id="connection-busses" multiple onkeydown="AudioConnections.key(event)"/>
 		<div class="connections-row">
 			<div id="connections-message" class="spacer" data-i18n-user=""/>
-			<button id="connections-close" result="close" data-i18n="common.close"/>
+			<button id="connections-close" class="dialog-only" result="close" data-i18n="common.close"/>
 		</div>
 		<menu id="connections-bus-menu">
 			<menuitem id="connections-remove-menu"
