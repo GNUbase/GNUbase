@@ -198,9 +198,11 @@ The time axis has its furniture in `src/ui/keyeditortimeline.cpp`:
   project's primary one too. A click in its lower half sets the project cursor and a drag from there down or up zooms in
   or out around the press. Its upper half shows the locator range with a handle for each locator: a drag beside the range
   defines it, a drag of a handle moves that locator, also past the other one, a drag inside the range moves it, and a
-  click inside it switches cycle mode; Ctrl (Cmd) and a click sets the left locator, Alt (Opt) and a click the right one.
-  A drag sends its `transport.set` when it is released. While the project's Snap is on (`snap.set`), the cursor and the
-  locators snap to the editor's grid. The locator range also shows across the note display while Show Part Borders is off
+  click inside it switches cycle mode; Ctrl (Cmd) and a click sets the left locator, Alt (Opt) and a click the right one,
+  and both keys and a click both. As in the project window's ruler, a press there is a drag once it moved 3 dp, and one
+  with both ends at the same position defines no range. A drag sends its `transport.set` when it is released. While the
+  project's Snap is on (`snap.set`), the cursor and the locators snap to the editor's grid. The locator range also shows
+  across the note display while Show Part Borders is off
   (p. 313).
   An editor too low for the ruler, a row of notes and the lanes' footer, such as the lower zone's at a dp ratio of 2 in
   a window 720 pixels high, hides the ruler, so that the footer stays inside it (`KeyEditor::fitRuler`).
@@ -406,11 +408,12 @@ notes at their edges, pp. 287-288) and the info line's Range Start, Range End an
   the lines at the notes on bars, beats and grid steps in the note display and on the Velocity lane, zoomed, scrolled,
   with another grid and signature, and per sound in the drum editor; the drumstick and the draw tool on the lanes in 7/8
   with a grid of quarters; the ruler on the notes' and the lanes' axis, its click, zoom drag, also as one step of the
-  zoom history, bar numbers and time format menu in both editors; each gesture on the locators, cycle mode, a reversed
-  range and following the transport; the project cursor in both editors, after a tempo change, zoomed, scrolled and
-  during playback, Auto-Scroll off, in both modes, suspended by a press in the note display and on a lane, with F and
-  after a restart; the part borders dragged and undone, a note drawn in the added stretch, a locked part, the other
-  parts' notes grayed out, a flag at the left edge, and the list editor's; a golden image of all of it.
+  zoom history, bar numbers and time format menu in both editors; each gesture on the locators, a click that slips by
+  less than a drag, cycle mode, a reversed range and following the transport; the project cursor in both editors, after
+  a tempo change, zoomed, scrolled and during playback, Auto-Scroll off, in both modes, suspended by a press in the note
+  display and on a lane, with F and after a restart; the part borders dragged and undone, a note drawn in the added
+  stretch, a locked part, the other parts' notes grayed out, a flag at the left edge, and the list editor's; a golden
+  image of all of it.
   `tests/inplaceeditor_ui_tests.cpp` has the in-place editor's lines across a tempo change.
 - `tests/midieditorkeys_ui_tests.cpp`: the project window's commands in the key, drum, in-place and list editor, in the
   editor window and the lower zone, leaving the project window's events, selection, zoom and tool alone (#2896, #2897,

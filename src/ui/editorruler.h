@@ -27,9 +27,9 @@ namespace gnubase::ui
 	// A <ruler> on a time axis linear in project ticks, with the locators over its upper half. In its lower half a
 	// click sets the project cursor and a drag down or up zooms. In its upper half a drag defines the locator range,
 	// one on a locator's handle moves that locator and one inside the range moves the range; a click inside the range
-	// switches cycle mode, one with Ctrl (Cmd) sets the left locator and one with Alt (Opt) the right one. A drag
-	// changes the transport when it is released. The locators follow transport.changed. Use it on the UI thread; the
-	// binding must outlive it.
+	// switches cycle mode, one with Ctrl (Cmd) sets the left locator, one with Alt (Opt) the right one and one with
+	// both keys both. A drag there starts once the mouse moved 3 dp, and changes the transport when it is released. The
+	// locators follow transport.changed. Use it on the UI thread; the binding must outlive it.
 	class EditorRuler final : private Rml::EventListener
 	{
 	public:
@@ -99,6 +99,7 @@ namespace gnubase::ui
 		bool m_dragging = false;
 		std::pair<int64_t, int64_t> m_dragged; // where the drag has the locators
 		double m_pressedAt = 0.0;              // project ticks
+		float m_pressedX = 0.0F;
 		float m_pressedY = 0.0F;
 		int64_t m_pressedFrom = 0; // the stretch shown at the press
 		int64_t m_pressedLength = 0;

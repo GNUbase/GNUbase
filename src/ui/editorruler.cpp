@@ -17,6 +17,8 @@ namespace gnubase::ui
 {
 	namespace
 	{
+		constexpr float g_locatorDragStart = 3.0F; // dp a press in the upper half moves to be a drag
+
 		constexpr std::array<Rml::EventId, 4> g_rowEvents = {
 			Rml::EventId::Mousedown, Rml::EventId::Drag, Rml::EventId::Dragend, Rml::EventId::Click};
 
@@ -197,24 +199,28 @@ namespace gnubase::ui
 		if (!onRange && !onLocator && target->GetTagName() != "ruler")
 			return; // the button or a part border
 		m_pressedAt = ticksAt(event);
+		m_pressedX = event.GetParameter("mouse_x", 0.0F);
 		m_pressedY = event.GetParameter("mouse_y", 0.0F);
 		m_pressedFrom = m_from;
 		m_pressedLength = m_to - m_from;
 		const time::Samples position = samples(std::max<int64_t>(m_handlers.snap(m_pressedAt), 0));
 		const float middle =
 			m_row->GetAbsoluteOffset(Rml::BoxArea::Border).y + (m_row->GetBox().GetSize(Rml::BoxArea::Border).y / 2.0F);
+		const bool setsLeft = event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0;
+		const bool setsRight = event.GetParameter("alt_key", 0) != 0;
 		if (!onRange && !onLocator && m_pressedY >= middle)
 		{
 			m_gesture = Gesture::Zoom;
 			m_binding.send("transport.locate", {{"position", position}});
 		}
-		else if (event.GetParameter("ctrl_key", 0) != 0 || event.GetParameter("meta_key", 0) != 0)
+		else if (setsLeft || setsRight)
 		{
-			setTransport({{"left", position}});
-		}
-		else if (event.GetParameter("alt_key", 0) != 0)
-		{
-			setTransport({{"right", position}});
+			engine::Json changes = engine::Json::object();
+			if (setsLeft)
+				changes["left"] = position;
+			if (setsRight)
+				changes["right"] = position;
+			setTransport(std::move(changes));
 		}
 		else if (onLocator)
 		{
@@ -230,15 +236,17 @@ namespace gnubase::ui
 	{
 		if (m_gesture == Gesture::None)
 			return;
+		const Rml::Context* context = m_row->GetContext();
+		const float ratio = context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0F;
 		if (m_gesture == Gesture::Zoom)
 		{
-			const Rml::Context* context = m_row->GetContext();
-			const float ratio = context != nullptr ? context->GetDensityIndependentPixelRatio() : 1.0F;
 			const double down = (event.GetParameter("mouse_y", 0.0F) - m_pressedY) / ratio;
 			m_handlers.zoom(m_pressedAt, fractionAt(event),
 				static_cast<double>(m_pressedLength) * std::pow(2.0, -down / TimelineZoom<int64_t>::g_zoomDrag));
 			return;
 		}
+		if (!m_dragging && std::abs(event.GetParameter("mouse_x", 0.0F) - m_pressedX) < g_locatorDragStart * ratio)
+			return;
 		const auto [left, right] = m_locators;
 		const double ticks = ticksAt(event);
 		const auto snapped = [this](double to) { return std::max<int64_t>(m_handlers.snap(to), 0); };
@@ -246,6 +254,8 @@ namespace gnubase::ui
 		{
 			const int64_t from = snapped(m_pressedAt);
 			const int64_t to = snapped(ticks);
+			if (from == to) // no range yet
+				return;
 			m_dragged = {std::min(from, to), std::max(from, to)};
 		}
 		else if (m_gesture == Gesture::Move)

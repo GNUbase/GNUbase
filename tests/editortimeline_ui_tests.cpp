@@ -589,11 +589,13 @@ TEST_CASE("the ruler's upper half shows and sets the locators and cycle mode", "
 	REQUIRE(f.locatorsAt(7, 6));
 	CHECK(f.has(".ruler-locator-range", "reversed"));
 
-	// Ctrl (Cmd) and a click sets the left locator, Alt (Opt) the right one, also inside the range.
+	// Ctrl (Cmd) and a click sets the left locator, Alt (Opt) the right one, also inside the range, and both keys both.
 	f.click(f.ruler(2 * g_quarter, 0.25), {"ctrl"});
 	REQUIRE(f.locatorsAt(2, 6));
 	f.click(f.ruler(4 * g_quarter, 0.25), {"alt"});
 	REQUIRE(f.locatorsAt(2, 4));
+	f.click(f.ruler(5 * g_quarter, 0.25), {"ctrl", "alt"});
+	REQUIRE(f.locatorsAt(5, 5));
 	CHECK_FALSE(f.transport().at("cycle").get<bool>());
 
 	// They follow the transport, zoom and scroll; the note display shows the range only without the part borders.
@@ -606,6 +608,41 @@ TEST_CASE("the ruler's upper half shows and sets the locators and cycle mode", "
 	f.locators(0, g_beatSamples);
 	REQUIRE(f.app.waitUntil([&] { return !off(".ruler-locator-range"); }));
 	CHECK(off(".key-editor-locators"));
+}
+
+TEST_CASE("a press in the ruler's upper half that moves less than 3 dp is a click", "[ui]")
+{
+	Fixture f;
+	const auto slip = [&](double ticks)
+	{
+		const ui::Target from = f.ruler(ticks, 0.25);
+		ui::Point to = from.point.value_or(ui::Point{});
+		to.x += 2;
+		f.drag(from, {"", 0, to});
+	};
+	const auto cycles = [&](bool on)
+	{ return f.app.waitUntil([&] { return f.has(".ruler-locator-range", "cycle") == on; }); };
+
+	// Without snap: inside the range it switches cycle mode, beside the range and on a handle it does nothing.
+	f.locators(2 * g_beatSamples, 4 * g_beatSamples);
+	REQUIRE(f.locatorsAt(2, 4));
+	slip(3 * g_quarter);
+	CHECK(cycles(true));
+	CHECK(f.locatorsAt(2, 4));
+	slip(6 * g_quarter);
+	slip((2 * g_quarter) + (g_quarter / 50.0));
+	CHECK(f.locatorsAt(2, 4));
+	CHECK(f.transport().at("cycle").get<bool>());
+
+	// With snap too, and a longer drag with both ends at one grid line defines no range.
+	f.snapOn();
+	slip(6 * g_quarter);
+	CHECK(f.locatorsAt(2, 4));
+	f.drag(f.ruler(5.92 * g_quarter, 0.25), f.ruler(6.08 * g_quarter, 0.25));
+	CHECK(f.locatorsAt(2, 4));
+	slip(3 * g_quarter);
+	CHECK(cycles(false));
+	CHECK(f.locatorsAt(2, 4));
 }
 
 TEST_CASE("the project cursor lies over the notes and the lanes, and Auto-Scroll keeps it in view", "[ui]")
