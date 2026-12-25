@@ -3,6 +3,7 @@
 // them as one undo step when it finishes; copies are made by a second job, like media.add's.
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/resampler.h"
+#include "engine/audiofile/rexfile.h"
 #include "engine/document/channelformat.h"
 #include "engine/document/document.h"
 #include "engine/document/hitpoints.h"
@@ -93,6 +94,39 @@ namespace gnubase::engine
 			}
 			return outputs;
 		}
+
+		// Writes the slices of the REX loop at path one after another into a 32-bit float WAV file in folder, adding it
+		// to written, and returns the loop as finishImport takes it: its length and slices in ticks.
+		Json writeLoop(const fs::path& folder, const std::string& path, std::vector<std::string>& written)
+		{
+			require(!folder.empty(), "there is no folder to convert " + path + " into: save the project first");
+			try
+			{
+				const RexLoop loop = readRexFile(path);
+				std::error_code error;
+				fs::create_directories(folder, error);
+				require(!error, "can't create " + folder.u8string() + ": " + error.message());
+				std::set<std::string> taken = takenNames(folder);
+				const std::string name = fs::u8path(path).stem().u8string() + ".wav";
+				written.push_back(createFreeFile(folder, fs::u8path(name), taken).u8string());
+				WriteOptions options;
+				options.sampleFormat = SampleFormat::Float32;
+				options.sampleRate = loop.sampleRate;
+				options.channels = loop.channels;
+				const auto writer = AudioFileWriter::create(written.back(), options);
+				writer->write(loop.samples.data(), loop.samples.size() / static_cast<size_t>(loop.channels));
+				writer->close();
+				Json slices = Json::array();
+				for (const RexSlice& slice : loop.slices)
+					slices.push_back({{"position", slice.position}, {"offset", slice.offset}, {"length", slice.frames},
+						{"mute", slice.muted}});
+				return {{"length", loop.length}, {"slices", std::move(slices)}};
+			}
+			catch (const AudioFileError& problem)
+			{
+				throw CommandError(problem.what());
+			}
+		}
 	}
 
 	void ProjectModel::registerAudioFileCommands(Engine& engine, Jobs& jobs)
@@ -114,6 +148,8 @@ namespace gnubase::engine
 		Json finishProperties = importProperties;
 		finishProperties["properties"]["outputs"] = {{"type", "array"}, {"items", strings}};
 		finishProperties["properties"]["written"] = boolean;
+		finishProperties["properties"]["loops"] = {
+			{"type", "array"}, {"items", {{"type", Json::array({"object", "null"})}}}};
 		finishProperties["required"] = {"files", "outputs"};
 		const Json importResult = {{"type", "object"},
 			{"properties", {{"tracks", ids}, {"media", ids}, {"events", ids}, {"job", job}}},
@@ -121,8 +157,10 @@ namespace gnubase::engine
 
 		addControl(engine,
 			{"audioFile.import", 3,
-				"Imports audio files (WAV, RF64, Wave64, AIFF, FLAC, Ogg Vorbis, MP3 or AAC in M4A, MP4 or ADTS files) "
-				"as audio events at position, in sample frames from the project start (default 0). Each file goes on "
+				"Imports audio files (WAV, RF64, Wave64, AIFF, FLAC, Ogg Vorbis, MP3, AAC in M4A, MP4 or ADTS files, "
+				"the "
+				"audio of MOV, MP4 and AVI video files if it is AAC, PCM or MP3, and REX loops) as audio events at "
+				"position, in sample frames from the project start (default 0). Each file goes on "
 				"an audio track of its own: "
 				"the first on track if given (such as the selected track), the others on new audio tracks named "
 				"after them, with their channels. With oneTrack they go one after another on one track: track, or a "
@@ -130,8 +168,11 @@ namespace gnubase::engine
 				"copy copies files from outside the project folder into its media folder (see "
 				"project.location) as a job, returned in the result as job (null without one) with the result "
 				"media.add's copy job has; the media are pointed at the copies as an undo step of its own. MP3, "
-				"Ogg Vorbis and AAC files are always written into the media folder as 32-bit float WAV files (FLAC "
-				"files stay as they are); in a project without a file, into the folder its recordings go to. convert "
+				"Ogg Vorbis and AAC files and the audio of video files are always written into the media folder as "
+				"32-bit float WAV files (FLAC files stay as they are); in a project without a file, into the folder "
+				"its recordings go to. A REX loop (.rx2, .rex, .rcy) becomes a WAV file of its slices there and, "
+				"instead of an event, an audio part at the project's tempo with an event for each slice, in events; "
+				"on a musical track it follows the tempo. convert and splitChannels leave it as it is. convert "
 				"writes files at another sample rate than the project's into the media folder as 32-bit float WAV "
 				"files at the project's sample rate, MP3, Ogg Vorbis and AAC files included. splitChannels writes each "
 				"channel of a file with several into the media folder as a mono WAV file, named after the file and "
@@ -194,6 +235,7 @@ namespace gnubase::engine
 							try
 							{
 								Json outputs = Json::array();
+								Json loops = Json::array(); // per file, null for one that isn't a REX loop
 								const double share = 1.0 / static_cast<double>(files.size());
 								for (size_t i = 0; i < files.size(); ++i)
 								{
@@ -203,13 +245,20 @@ namespace gnubase::engine
 									job.checkCancelled();
 									job.progress(base, detail);
 									job.checkCancelled();
+									loops.push_back(nullptr);
+									if (isRexFile(path))
+									{
+										loops.back() = writeLoop(writeFolder, path, written);
+										outputs.push_back(Json::array({written.back()}));
+										continue;
+									}
 									const AudioFileInfo info = readInfo(path); // reads the file on the job's thread
 									job.checkCancelled();
 									const bool converts = convert && info.sampleRate != sampleRate;
 									const bool splits = split && info.channels > 1;
-									// Compressed files other than FLAC always become WAV files, whatever the options
-									// say.
-									const bool compressed = info.format == AudioFormat::Mp3 ||
+									// Compressed files other than FLAC and video files always become WAV files,
+									// whatever the options say.
+									const bool compressed = info.movie || info.format == AudioFormat::Mp3 ||
 										info.format == AudioFormat::OggVorbis || info.format == AudioFormat::Aac;
 									std::vector<std::string> paths{path};
 									if (converts || splits || compressed)
@@ -222,6 +271,7 @@ namespace gnubase::engine
 								if (!projectStillOpen(job, opened))
 									throw std::runtime_error("another project was opened meanwhile");
 								finishParameters["outputs"] = std::move(outputs);
+								finishParameters["loops"] = std::move(loops);
 								return job.command("audioFile.finishImport", finishParameters);
 							}
 							catch (...)
@@ -236,7 +286,8 @@ namespace gnubase::engine
 			{"audioFile.finishImport", 1,
 				"Internal import job edit: adds the files an audioFile.import job prepared as one undo step named "
 				"Import audio files. outputs has one array of paths per file in files: the file's converted or split "
-				"files, or the file itself. written says that the job wrote the files themselves, as audioCd.import "
+				"files, or the file itself. loops has the slices of the REX loops among them. written says that the "
+				"job wrote the files themselves, as audioCd.import "
 				"does. Engine-posted work only; clients use audioFile.import.",
 				finishProperties, importResult, false},
 			"Import audio files",
@@ -343,6 +394,37 @@ namespace gnubase::engine
 				}
 				const time::Position at = time::rebase({time::TimeBase::Linear, splits ? position : next},
 					project.trackById.at(track).timeBase, project.tempo, project.sampleRate);
+				if (parameters.contains("loops") && !parameters.at("loops").at(i).is_null())
+				{
+					// A REX loop: a part with an event for each slice, at the project's tempo (reference manual p.
+					// 364).
+					const Json& loop = parameters.at("loops").at(i);
+					const time::Ticks start =
+						time::rebase(at, time::TimeBase::Musical, project.tempo, project.sampleRate).value;
+					const auto place = [&project, &at, start](time::Ticks ticks)
+					{
+						return time::rebase(
+							{time::TimeBase::Musical, start + ticks}, at.base, project.tempo, project.sampleRate)
+							.value;
+					};
+					const int64_t end = place(loop.at("length").get<time::Ticks>());
+					const Json part = run("audioPart.add",
+						{{"track", track}, {"position", at.value}, {"length", end - at.value},
+							{"name", clip.at("name")}, {"lane", track == given ? lane : 0}})
+										  .at("part")
+										  .at("id");
+					for (const Json& slice : loop.at("slices"))
+						run("audioEvent.add",
+							{{"track", track}, {"clip", clip.at("id")}, {"part", part},
+								{"position", place(slice.at("position").get<time::Ticks>())},
+								{"offset", slice.at("offset")}, {"length", slice.at("length")},
+								{"mute", slice.at("mute")}});
+					events.push_back(part);
+					length =
+						time::rebase({at.base, end}, time::TimeBase::Linear, project.tempo, project.sampleRate).value -
+						next;
+					continue;
+				}
 				Json eventParameters = {{"track", track}, {"clip", clip.at("id")}, {"position", at.value}};
 				if (track == given)
 					eventParameters["lane"] = lane;

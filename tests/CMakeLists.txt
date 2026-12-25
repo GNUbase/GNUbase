@@ -188,6 +188,7 @@ add_executable(gnubase-tests
 	mixerviews_tests.cpp
 	mixerwindow_tests.cpp
 	monitoring_tests.cpp
+	movieaudio_tests.cpp
 	mpeinput_tests.cpp
 	multicore_tests.cpp
 	noteconverter_tests.cpp
@@ -237,6 +238,7 @@ add_executable(gnubase-tests
 	rangeinfoline_ui_tests.cpp
 	recording_tests.cpp
 	renderinplace_tests.cpp
+	rexfile_tests.cpp
 	rmlui_tests.cpp
 	routing_tests.cpp
 	rt_tests.cpp

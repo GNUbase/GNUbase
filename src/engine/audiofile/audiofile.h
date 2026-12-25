@@ -104,6 +104,7 @@ namespace gnubase::engine
 		uint32_t channelMask = 0; // WAVEFORMATEXTENSIBLE speaker bits, in ascending bit order; 0 when unspecified
 		// Speaker bits in source order, e.g. Vorbis; a zero entry is unassigned. Absent when no layout is known.
 		std::optional<std::array<uint32_t, 8>> channelSpeakers;
+		bool movie = false; // PCM or MP3 audio of a video file: an import writes it into a file of its own (#479)
 	};
 
 	class AudioFileError : public std::runtime_error
@@ -147,7 +148,7 @@ namespace gnubase::engine
 	{
 	public:
 		// Recognizes WAV, RF64, Wave64, AIFF, FLAC, Ogg Vorbis, MP3 and AAC (M4A, MP4 and ADTS) by their content,
-		// whatever the file is called. Throws AudioFileError.
+		// whatever the file is called, and AAC, PCM and MP3 audio in MOV, MP4 and AVI files. Throws AudioFileError.
 		static std::unique_ptr<AudioFileReader> open(const std::string& path);
 
 		virtual ~AudioFileReader() = default;

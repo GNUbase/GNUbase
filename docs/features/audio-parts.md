@@ -11,6 +11,7 @@ they play.
 | Command | What it does |
 |---|---|
 | `audioPart.add` | An empty part on an audio track, at `position` and `length` in the track's time base |
+| `audioEvent.add` with `part` | An audio event in that part of its track |
 | `event.toPart` | Events to Part: puts audio events into a new part on their track, from the first start to the last end; one part per track |
 | `event.dissolvePart` | Dissolve Part: removes parts and makes their events events of their own, cut at the part's edges so that they play as they did, and muted if the part was; events the part hid entirely go |
 

@@ -74,3 +74,6 @@
 	path = ext/lame
 	url = https://github.com/lameproject/lame.git
 	shallow = true
+[submodule "ext/velociloops"]
+	path = ext/velociloops
+	url = https://github.com/kunitoki/VelociLoops.git
