@@ -1541,6 +1541,10 @@ namespace gnubase::engine::settings
 					"Show Project Location on Projects' Page: the start screen shows hub.useDefaultLocation, "
 					"hub.defaultLocation and hub.projectFolderName.",
 					Json{{"type", "boolean"}}, false},
+				{"hub.openWhenClosingProjects",
+					"Open Hub When Closing Projects (reference manual p. 125): Close Project opens the start screen. "
+					"Without it, it leaves the empty project that stands for no project open.",
+					Json{{"type", "boolean"}}, true},
 				{"hub.userLocations",
 					"The user locations: folders where the user keeps projects, whose projects the start screen lists "
 					"in a list of their own each (project.inLocations).",
