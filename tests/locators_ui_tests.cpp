@@ -332,17 +332,17 @@ TEST_CASE("the locator range follows the engine, zoom, scrolling and the tempo",
 	CHECK(shown(g_bar, 2 * g_bar));
 	window.display.scrollTo(1.5);
 	CHECK(shown(g_bar, 2 * g_bar));
-	// Locators are positions in samples: at another tempo they stay at their times.
+	// At another tempo the locators stay at their bars (#2881).
 	window.app.call("project.set", {{"tempo", 90.0}});
-	window.app.shell().step(std::chrono::milliseconds(0));
-	CHECK(shown(g_bar, 2 * g_bar));
+	constexpr int64_t slowBar = g_bar * 120 / 90;
+	CHECK(shown(slowBar, 2 * slowBar));
 
 	// The right locator before the left one: the range shows from it, marked as skipped.
 	CHECK_FALSE(window.hasClass(".locator-range", "reversed"));
 	window.app.call("transport.exchangeLocators");
 	REQUIRE(window.app.waitUntil([&] { return window.hasClass(".locator-range", "reversed"); }));
 	CHECK(window.hasClass(".locator-area", "reversed"));
-	CHECK(shown(2 * g_bar, g_bar));
+	CHECK(shown(2 * slowBar, slowBar));
 }
 
 TEST_CASE("the locator range looks different with cycle mode on and with the locators reversed", "[ui]")

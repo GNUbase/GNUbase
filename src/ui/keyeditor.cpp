@@ -129,15 +129,6 @@ namespace gnubase::ui
 			return length == "drumMap" ? "Drum-Map Link" : nullptr;
 		}
 
-		// A setup pane of the sections of the set (docs/features/docking.md), as the project window's toolbar has.
-		std::string setupPane(const std::string& id, const std::string& set)
-		{
-			return R"(<menu id=")" + id + R"(" class="setup-pane"><div setup-presets=")" + set +
-				R"("/><button setup-preset-save=")" + set + R"(">Save Preset</button><button setup-all=")" + set +
-				R"(">Show All</button><button setup-reset=")" + set + R"(">Reset All</button><div setup=")" + set +
-				R"("/></menu>)";
-		}
-
 		// The drum editor's tools (p. 1224): no trim, split or glue; the draw tool is the drumstick. The mute tool
 		// mutes notes (p. 1243) and on the Articulations lane, as the key editor's (#679, #1684).
 		bool drumTool(KeyTool tool)
@@ -728,8 +719,8 @@ namespace gnubase::ui
 			R"(<menuitem type="toggle" event-colors="scaleChords">Scale/Chords</menuitem>)"
 			R"(<menuitem event-colors-setup="">Setup...</menuitem></menu>)" +
 			// The toolbar's and the info line's setup panes.
-			setupPane("key-toolbar-setup" + m_menuSuffix, kind + "Toolbar") +
-			setupPane("key-info-setup" + m_menuSuffix, kind + "InfoLine") +
+			setupPaneRml("key-toolbar-setup" + m_menuSuffix, kind + "Toolbar") +
+			setupPaneRml("key-info-setup" + m_menuSuffix, kind + "InfoLine") +
 			// The object selection tool's sizing modes (pp. 266, 1214, #1856).
 			R"(<menu id="key-select-menu)" + m_menuSuffix +
 			R"("><menuitem type="toggle" sizing="normal">Normal Sizing</menuitem>)"

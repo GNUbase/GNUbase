@@ -741,6 +741,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".list-item:hover, listitem:hover, listview tbody tr:hover", {"decorator": skin("list-item-hover")}),
         (".list-item.selected, listitem.selected, listview tr.selected, select selectbox option:checked",
          {"decorator": skin("list-item-selected")}),
+        # What the settings window's search found (docs/features/settings-window.md), and where, in its results
+        (".search-match", {"background-color": mix(c["surface"], c["accent"], .35)}),
+        ("#settings-results .result-place", {"color": c["textMuted"], "font-size": f"{sizes['small']}dp"}),
         # The row of the arranger chain step or event that is playing (docs/features/arranger.md)
         (".arranger-row.current", {"decorator": skin("list-item-selected")}),
         # The chain steps selected, for Remove Selected
@@ -1122,6 +1125,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".event-display .automation-editor", {"border-width": f"{widths['hairline']}dp",
                                                "border-color": c["accent2"],
                                                "background-color": c["accent2"] + "1a"}),
+        (".event-display .automation-scale", {"background-color": c["accent2"]}),
         (".event-display .volume-curve-editor", {"border-width": f"{widths['hairline']}dp",
                                                   "border-color": c["accent2"],
                                                   "background-color": c["accent2"] + "1a"}),
@@ -1474,6 +1478,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # A plugin that couldn't be loaded (#2933), in a slot and as an instrument
         (".insert.not-loaded .insert-name, .instrument-entry.not-loaded .instrument-type", {"color": c["warning"]}),
         (".insert-divider.at .insert-divider-line", {"background-color": c["accent"]}),
+        (".insert.drop-target .insert-name", {"color": c["accent"]}),
         # The insert slots' effect selector (#113): a favorite's star in the accent color, the others' dimmed
         ("menuitem svg.effect-favorite", {"color": c["textMuted"]}),
         ("menuitem.favorite svg.effect-favorite", {"color": c["accent"]}),

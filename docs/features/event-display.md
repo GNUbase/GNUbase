@@ -114,7 +114,11 @@ folders' data blocks too. With Part Data Mode Scores, `<part-contents>` draws th
 staff in the theme's muted color, with ledger lines past the staff and the noteheads inside each part's box: the clef
 is chosen from the part's range, whole and half notes have hollow noteheads, shorter notes have flags or beams grouped
 by the time signature at the part's start, and notes are spelled by the key of the part's root key or else the
-project's, with sharps, flats and double accidentals before the noteheads. The ticks the display gives the notes keep
+project's, with sharps, flats and double accidentals before the noteheads. Parts on a track with a drum map (while Use
+Drum Editor when Drum Map is assigned is off) show percussion notation by the map's score settings
+([drum-editor.md](drum-editor.md), #1838): a percussion clef, each note at its sound's display note with its notehead
+and without accidentals, stems and beams by voice, a ring for the technique Open, a ring with a line for Half Open and a
+plus for Closed and Mute, and nothing for sounds without an instrument type. The ticks the display gives the notes keep
 their lengths through the tempo map. A display that opens starts with the preferences stored then.
 
 ## Ruler and time formats
@@ -244,7 +248,7 @@ ends where the button goes up, also outside the window: the locators stay where 
   the user settings; the cross-hair cursor; the time format; the command ids; the names of events and parts and MIDI
   parts' notes and controllers in seconds, as each event display preference and the lanes' heights say, the waveforms'
   brightness and smallest height, an audio event's own name with and without its clip's, drum symbols on a track with a
-  drum map in the map's order, the Scores part data mode, and the project and part root keys and the time signature
+  drum map in the map's order, the Scores part data mode, also with the drum map's score settings, and the project and part root keys and the time signature
   reaching notation; names and notes following a drag, muted ones in the theme's muted layer, pattern events' pattern
   notes, names and contents on a track's lanes while shown, the name at the start of each piece of an audio event partly
   behind another, and a preference changed before the display's settings.get answers (#1313, #1830); a take being
@@ -260,13 +264,15 @@ ends where the button goes up, also outside the window: the locators stay where 
 - `tests/canvas_tests.cpp`: `<event-names>` at their events' top left, cut to fit, also cutting multi-byte UTF-8 between
   characters, hidden when truncated and only near the view; `<part-contents>` over the part's pitch range, clipped to
   the part, with controllers as bars; a drum part's notes as diamonds, inside its box and part at a monitor scale of 2
-  too; a scores part's noteheads, stems, staff and ledger lines; brightness, controller brightness and body opacity;
+  too; a scores part's noteheads, stems, staff and ledger lines, and with a drum map its noteheads, voices, techniques
+  and display notes; brightness, controller brightness and body opacity;
   the default theme's Highlight Borders outline of selected events; `event-inset` on `<fade-lines>`' lines, handles
   and volume controls (#1830, #1332).
 - `tests/preferences_tests.cpp`, `tests/lua/settings.lua`: the preferences' defaults and limits, on their pages.
 - `tests/uiapp_tests.cpp` shows the project window in the app's own window through SDL_GPU: the cursor's box 150 dp from
   the lanes as MCP's `ui_dom` reports it, a golden image (`tests/golden/ui/event-display.png`), drum symbols on tracks
-  with the GM map (`event-drum-symbols.png`), parts' notes as notation in Scores mode (`event-scores.png`), and zooming
+  with the GM map (`event-drum-symbols.png`), parts' notes as notation in Scores mode (`event-scores.png`), a drum beat's
+  as percussion notation (`event-drum-scores.png`), and zooming
   with Ctrl and the wheel through the UI tools. It drives the
   menus with clicks, keys and text as MCP's UI tools do: the time format menu from its arrow and a right click in the
   ruler, every format, the checked one; zoom presets added through the dialog (and cancelled with Escape), listed and

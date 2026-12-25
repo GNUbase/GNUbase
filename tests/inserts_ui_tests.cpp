@@ -165,6 +165,227 @@ TEST_CASE("the mixer's insert rack selects, bypasses and removes effects in a ch
 	REQUIRE(app.waitUntil([&] { return has(element(app, window, first), "empty"); }));
 }
 
+TEST_CASE("an insert dragged onto another slot moves there, with Alt it is copied, and Alt-click on Bypass deactivates",
+	"[ui]")
+{
+	// Reference manual pp. 546-547.
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	const Added vox = addTrack(app, "audio", "Vox");
+	const Added keys = addTrack(app, "audio", "Keys");
+	const auto insert = [&](const char* plugin)
+	{
+		return app.call("plugin.insert", {{"channel", vox.channel}, {"plugin", plugin}})
+			.at("slot")
+			.at("id")
+			.get<uint64_t>();
+	};
+	const uint64_t gain = insert("builtin:gainPan");
+	const uint64_t eq = insert("builtin:eq");
+	const uint64_t gate = insert("builtin:gate");
+	const auto ids = [&](uint64_t channel)
+	{
+		std::vector<uint64_t> list;
+		for (const Json& slot : slotsOf(app, channel))
+			list.push_back(slot.at("id").get<uint64_t>());
+		return list;
+	};
+	app.keys().run("window.mixer", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.appUi().mixer(1) != nullptr; }));
+	const Window window = app.appUi().mixerWindow(1);
+	const auto rack = [](uint64_t channel) { return strip(channel) + " [section=inserts]"; };
+	REQUIRE(app.waitUntil([&] { return elements(app, window, rack(vox.channel)).size() == 1; }));
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=inserts]");
+	app.ui().key(window, "Escape");
+	const auto name = [&](uint64_t channel, int slot)
+	{ return rack(channel) + " .insert[slot=" + std::to_string(slot) + "] .insert-name"; };
+	REQUIRE(app.waitUntil([&] { return element(app, window, name(vox.channel, 2)).at("text") != "3"; }));
+	const auto drag = [&](const std::string& from, const std::string& to, const std::vector<std::string>& modifiers)
+	{
+		app.ui().drag(window, {from, 0, std::nullopt}, {to, 0, std::nullopt}, modifiers);
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// Within the channel: the effect takes the slot it is dropped on, or below the last one, the last.
+	drag(name(vox.channel, 0), name(vox.channel, 1), {});
+	REQUIRE(app.waitUntil([&] { return ids(vox.channel) == std::vector<uint64_t>{eq, gain, gate}; }));
+	REQUIRE(app.waitUntil([&] { return element(app, window, name(vox.channel, 0)).at("text") == "Parametric EQ"; }));
+	CHECK(elements(app, window, ".insert.drop-target").empty());
+	drag(name(vox.channel, 0), name(vox.channel, 8), {});
+	REQUIRE(app.waitUntil([&] { return ids(vox.channel) == std::vector<uint64_t>{gain, gate, eq}; }));
+	REQUIRE(app.waitUntil([&] { return element(app, window, name(vox.channel, 2)).at("text") == "Parametric EQ"; }));
+
+	// Onto another channel, in one undo step.
+	drag(name(vox.channel, 1), name(keys.channel, 0), {});
+	REQUIRE(app.waitUntil([&] { return ids(keys.channel) == std::vector<uint64_t>{gate}; }));
+	CHECK(ids(vox.channel) == std::vector<uint64_t>{gain, eq});
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return element(app, window, name(vox.channel, 2)).at("text") == "Parametric EQ"; }));
+
+	// With Alt a copy: the effect in the slot moves down.
+	drag(name(vox.channel, 0), name(vox.channel, 1), {"alt"});
+	REQUIRE(app.waitUntil([&] { return ids(vox.channel).size() == 4; }));
+	const std::vector<uint64_t> copied = ids(vox.channel);
+	CHECK(copied[0] == gain);
+	CHECK(copied[2] == gate);
+	CHECK(slotsOf(app, vox.channel)[1].at("plugin") == "builtin:gainPan");
+	drag(name(vox.channel, 0), name(keys.channel, 3), {"alt"});
+	REQUIRE(app.waitUntil([&] { return ids(keys.channel).size() == 1; }));
+	CHECK(ids(vox.channel) == copied);
+
+	// An empty slot has nothing to drag.
+	drag(name(keys.channel, 5), name(vox.channel, 0), {});
+	CHECK(ids(vox.channel) == copied);
+
+	// Alt-click on Bypass deactivates the effect, and activates it again; it doesn't bypass it.
+	const std::string bypass = rack(vox.channel) + " button[control=inserts-0-bypass]";
+	const auto altClick = [&]
+	{
+		app.ui().click(window, {bypass, 0, std::nullopt}, ui::MouseButton::Left, 1, {"alt"});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	altClick();
+	REQUIRE(app.waitUntil([&] { return slotsOf(app, vox.channel)[0].at("active") == false; }));
+	CHECK(slotsOf(app, vox.channel)[0].at("bypass") == false);
+	CHECK(!has(element(app, window, bypass), "checked"));
+	const std::string slot = rack(vox.channel) + " .insert[slot=0]";
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, slot), "inactive"); }));
+	altClick();
+	REQUIRE(app.waitUntil([&] { return slotsOf(app, vox.channel)[0].at("active") == true; }));
+	click(app, window, bypass);
+	REQUIRE(app.waitUntil([&] { return slotsOf(app, vox.channel)[0].at("bypass") == true; }));
+}
+
+TEST_CASE("the insert rack's preset browser loads, renames and sets the default of an effect's presets", "[ui]")
+{
+	// Reference manual pp. 564, 567-570.
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const auto insert = [&]
+	{
+		return app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "builtin:gainPan"}})
+			.at("slot")
+			.at("id")
+			.get<uint64_t>();
+	};
+	const uint64_t slotId = insert();
+	const auto value = [&](uint64_t slot)
+	{
+		return app
+			.call("parameter.get",
+				{{"channel", guitar.channel}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}}}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+	const auto setValue = [&](double setting)
+	{
+		app.call("parameter.set",
+			{{"channel", guitar.channel}, {"target", {{"type", "plugin"}, {"slot", slotId}, {"parameter", 0}}},
+				{"value", setting}});
+		app.call("audio.render", {{"frames", 64}});
+	};
+	REQUIRE(app.appUi().openChannelSettings(guitar.track) != nullptr);
+	const Window window = app.appUi().channelSettingsWindow();
+	const std::string first = strip(guitar.channel) + " [section=inserts] .insert[slot=0]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, first + " .insert-name").size() == 1; }));
+	click(app, window, first + " .insert-name");
+	const std::string field = first + " .insert-preset-field";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, field).size() == 1; }));
+	CHECK(element(app, window, field).at("text") == "No Preset");
+
+	// Saved in the browser, loaded from it: the field then shows its name.
+	const std::string dialog = "#instrument-presets-dialog";
+	const auto open = [&]
+	{
+		click(app, window, field);
+		REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).size() == 1; }));
+	};
+	const auto closed = [&] { return elements(app, window, dialog).empty(); };
+	setValue(-6.0);
+	open();
+	CHECK(element(app, window, dialog + " .dialog-titlebar").at("text") == "Effect Presets");
+	click(app, window, "#instrument-preset-name");
+	app.ui().text(window, "Quiet & soft");
+	click(app, window, "#instrument-preset-save");
+	const auto presets = [&] { return app.call("plugin.presets", {{"slot", slotId}}).at("presets"); };
+	REQUIRE(app.waitUntil([&] { return presets().size() == 1; }));
+	REQUIRE(
+		app.waitUntil([&] { return element(app, window, "#instrument-preset-message").value("text", "") == "Saved"; }));
+	setValue(3.0);
+	click(app, window, "#instrument-preset-load");
+	REQUIRE(app.waitUntil(closed));
+	CHECK(value(slotId) == -6.0);
+	REQUIRE(app.waitUntil([&] { return element(app, window, field).at("text") == "Quiet & soft"; }));
+
+	// Renamed.
+	open();
+	click(app, window, "#instrument-preset-name");
+	app.ui().text(window, "Softer");
+	click(app, window, "#instrument-preset-rename");
+	REQUIRE(app.waitUntil([&] { return presets().at(0).at("name") == "Softer"; }));
+	CHECK(presets().size() == 1);
+	click(app, window, dialog + " button[result=cancel]");
+	REQUIRE(app.waitUntil(closed));
+	// It is still the preset the slot loaded last.
+	REQUIRE(app.waitUntil([&] { return element(app, window, field).at("text") == "Softer"; }));
+
+	// Save as Default Preset in the Preset Management pop-up: new slots of the effect start with it.
+	setValue(-9.0);
+	click(app, window, first + " .insert-presets");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-preset-menu.open").size() == 1; }));
+	click(app, window, "#mixer-preset-menu .insert-preset-default");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#insert-preset-dialog").size() == 1; }));
+	CHECK(element(app, window, "#insert-preset-dialog .dialog-titlebar").at("text") == "Save as Default Preset");
+	click(app, window, "#insert-preset-ok");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			return app.call("settings.get", {{"key", "plugins.defaultPresets"}}).at("value") ==
+				Json{{"builtin:gainPan", "Default"}};
+		}));
+	CHECK(value(insert()) == -9.0);
+
+	// The browser closes with its slot, and stays when another track goes.
+	open();
+	const Added other = addTrack(app, "audio", "Bass");
+	app.call("track.remove", {{"track", other.track}});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!closed());
+	app.call("plugin.remove", {{"slot", slotId}});
+	REQUIRE(app.waitUntil(closed));
+}
+
+TEST_CASE("the insert rack's preset browser closes when another client removes the slot's track", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "builtin:gainPan"}});
+	app.keys().run("window.mixer", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.appUi().mixer(1) != nullptr; }));
+	const Window window = app.appUi().mixerWindow(1);
+	const std::string rack = strip(guitar.channel) + " [section=inserts]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, rack).size() == 1; }));
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=inserts]");
+	app.ui().key(window, "Escape");
+	const std::string first = rack + " .insert[slot=0]";
+	REQUIRE(app.waitUntil([&] { return element(app, window, first + " .insert-name").at("text") != "1"; }));
+	click(app, window, first + " .insert-name");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, first + " .insert-preset-field").size() == 1; }));
+	click(app, window, first + " .insert-preset-field");
+	const std::string dialog = "#instrument-presets-dialog";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).size() == 1; }));
+	app.call("track.remove", {{"track", guitar.track}});
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).empty(); }));
+}
+
 TEST_CASE("the insert effect selector offers the external effects that are set up", "[ui]")
 {
 	test::UiApp app({1280, 800});
@@ -1105,4 +1326,7 @@ TEST_CASE("the insert rack in the mixer and channel settings window has no untra
 	audit("#insert-preset-dialog");
 	click(app, window, "#insert-preset-dialog button[result=cancel]");
 	REQUIRE(app.waitUntil([&] { return elements(app, window, "#insert-preset-dialog").empty(); }));
+	click(app, window, first + " .insert-preset-field");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#instrument-presets-dialog").size() == 1; }));
+	audit("#instrument-presets-dialog");
 }

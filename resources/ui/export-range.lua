@@ -12,6 +12,59 @@ local processingLabels = {insertsAndStrip = "mixdown.insertsAndStrip", dry = "mi
 local missingLabels = {cycleMarkers = "mixdown.missingRange", arrangerChains = "mixdown.missingRange",
 	markerChunk = "mixdown.missingMarkerTrack"}
 
+-- Start and End show positions in the project's primary time format. The dialog keeps the samples of each beside its
+-- text, which may round them, so that only a typed position is read from the text.
+local timeKeys = {"sampleRate", "timeFormat", "frameRate", "startTime", "barOffset", "tempo", "signatures",
+	"userFramesPerSecond"}
+
+local function positionText(document, samples)
+	return gnubase.ui.formatPosition{samples = samples, project = mixdown.queueState(document).time}.text
+end
+
+local function showPosition(document, key, samples)
+	local text = positionText(document, samples)
+	mixdown.queueState(document).shown[key] = {samples = samples, text = text}
+	document:GetElementById("mixdown-" .. key):SetAttribute("value", text)
+end
+
+-- The samples of Start or End, or nil for text that is no position.
+local function position(document, key)
+	local st, text = mixdown.queueState(document), valueOf(document, "mixdown-" .. key)
+	if text == st.shown[key].text then return st.shown[key].samples end
+	return gnubase.ui.parsePosition{text = text, project = st.time}.samples
+end
+
+-- Shows the range from start to finish, in samples at rate, the project's by default.
+function mixdown.showRange(document, start, finish, rate)
+	local scale = mixdown.queueState(document).time.sampleRate / (rate or mixdown.queueState(document).time.sampleRate)
+	showPosition(document, "start", math.floor(start * scale + 0.5))
+	showPosition(document, "end", math.floor(finish * scale + 0.5))
+end
+
+-- A saved job's range as text, whose samples count at rate.
+function mixdown.rangeText(document, settings, rate)
+	local scale = mixdown.queueState(document).time.sampleRate / rate
+	return positionText(document, math.floor(settings.start * scale + 0.5)),
+		positionText(document, math.floor(settings["end"] * scale + 0.5))
+end
+
+-- Takes what converts the project's time from changes, a project or an event's data, and shows the range with it: the
+-- same time in another format, tempo or sample rate. Returns whether it changed something.
+function mixdown.timeChanged(document, changes)
+	local st = mixdown.queueState(document)
+	local changed, time = false, {}
+	for _, key in ipairs(timeKeys) do
+		time[key] = st.time[key]
+		if changes[key] ~= nil then time[key] = changes[key]; changed = true end
+	end
+	if not changed then return false end
+	local scale, samples = time.sampleRate / st.time.sampleRate, {}
+	for _, key in ipairs({"start", "end"}) do samples[key] = position(document, key) end
+	st.time = time
+	for key, value in pairs(samples) do showPosition(document, key, math.floor(value * scale + 0.5)) end
+	return true
+end
+
 -- Lists the project's objects of a kind, cycle markers, arranger chains or marker tracks, with the chosen ones checked.
 -- One that is gone stays listed and checked, so that Update Job cannot silently discard it.
 local function showList(document, kind, chosen)
@@ -93,10 +146,10 @@ function mixdown.rangeParameters(document, parameters)
 		ranges = ranges or parameters[kind]
 	end
 	if ranges then return #ranges == 0 and gnubase.ui.translate{id="mixdown.errorRanges"} or nil end
-	local start, finish = tonumber(valueOf(document, "mixdown-start")), tonumber(valueOf(document, "mixdown-end"))
-	parameters.start, parameters["end"] = start and math.tointeger(start), finish and math.tointeger(finish)
-	if not parameters.start or not parameters["end"] or parameters.start < 0 or
-		parameters["end"] <= parameters.start then return gnubase.ui.translate{id="mixdown.errorRange"} end
+	parameters.start, parameters["end"] = position(document, "start"), position(document, "end")
+	if not parameters.start or not parameters["end"] or parameters["end"] <= parameters.start then
+		return gnubase.ui.translate{id="mixdown.errorRange"}
+	end
 end
 
 -- Shows a saved job's range and effects.
@@ -138,8 +191,11 @@ function mixdown.loadRanges(document, project)
 		end
 	end
 	for _, chain in ipairs(project.arranger.chains) do chains[#chains + 1] = {id = chain.id, name = chain.name} end
-	mixdown.queueState(document).ranges = {cycleMarkers = markers, arrangerChains = chains,
-		markerChunk = markerTracks}
+	local st = mixdown.queueState(document)
+	st.ranges = {cycleMarkers = markers, arrangerChains = chains, markerChunk = markerTracks}
+	st.shown = {}
+	st.time = {userFramesPerSecond = gnubase.settings.get{key = "transport.userFramesPerSecond"}.value}
+	for _, key in ipairs(timeKeys) do st.time[key] = st.time[key] or project[key] end
 	showRanges(document, {})
 	-- Only now: the select dispatches change while the document is parsed.
 	document:GetElementById("mixdown-range"):SetAttribute("onchange", "ExportMixdown.rangeChanged(document)")
