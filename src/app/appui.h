@@ -597,9 +597,8 @@ namespace gnubase::app
 		ui::Shell m_shell;
 		ui::UiSettings m_settings;
 		ui::EngineBinding m_binding;
-		// The views that read the whole project after a change share one project.get (ui::ProjectReads, #625, #378):
-		// the MIDI editors, the event display, the marker lines and the markers window, which go before it.
-		ui::ProjectReads m_projectReads{m_binding};
+		// The views that read the whole project after a change share one project.get (ui::ProjectReads, #625, #378).
+		ui::ProjectReads& m_projectReads = m_binding.projectReads();
 		ui::KeyCommands m_keys;
 		ui::ContextHelp m_contextHelp; // follows the mouse in every window for the help panel (#1869)
 		ui::MeterReader m_meters;      // before the docking system, whose panels show meters, and the mixers

@@ -93,11 +93,11 @@ namespace gnubase::ui
 		std::map<uint64_t, engine::Json> m_channels; // as the last channel.changed of each brought it
 	};
 
-	// The project reads of the views that read the whole project (project.get) after a change (#625, #378): the MIDI
-	// editors, the event display, the marker lines, the markers window and the automation panel ask after a change, and
+	// The project reads of the views that read the whole project (project.get) after a change (#625, #378, #1880):
 	// those that ask while the binding hands on the same answer or event share one project.get. One asked later, while
 	// that read is out, gets the next one, sent once it is answered, as what it asked for may have changed after the
-	// read went out. Use it on the UI thread; the binding must outlive it.
+	// read went out. Use it on the UI thread. The binding has the one that its views share
+	// (EngineBinding::projectReads); it must outlive any other.
 	class ProjectReads
 	{
 	public:
@@ -290,6 +290,9 @@ namespace gnubase::ui
 		// if they are still out after the timeout.
 		bool settle(std::chrono::milliseconds timeout);
 
+		// The project reads that this binding's views share.
+		ProjectReads& projectReads() { return m_projectReads; }
+
 		// Calls handler in update() with every event of that name while the subscription exists.
 		[[nodiscard]] Subscription on(std::string event, std::function<void(const engine::Event&)> handler);
 
@@ -409,6 +412,7 @@ namespace gnubase::ui
 
 		std::atomic<bool> m_woken{false}; // woken was called and update() hasn't run since
 		engine::Client m_client;
+		ProjectReads m_projectReads{*this};
 		std::function<void()> m_handled;
 		std::map<engine::RequestId, Waiting> m_waiting; // commands sent, until their results arrive
 		std::map<uint64_t, Handler> m_handlers;
