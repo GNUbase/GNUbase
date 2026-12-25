@@ -493,6 +493,22 @@ TEST_CASE("plugin folders include the OS standard folders, CLAP_PATH and plugins
 	CHECK(isolated == std::vector<std::filesystem::path>{std::filesystem::path("/opt/mine")});
 }
 
+TEST_CASE("plugins.scan finds a plugin file whose path has letters beyond ASCII", "[integration]")
+{
+	const test::TempDir dir;
+	// "Gerät 音": the last letter is in no Western code page.
+	const std::string gain = copyGain(dir.path() / std::filesystem::u8path("Ger\xC3\xA4t \xE9\x9F\xB3"));
+	Engine engine;
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	Client client(engine);
+
+	const Json scan = scanAndWait(client, std::vector<std::string>{gain});
+	INFO(scan.dump());
+	const Json file = findFile(scan, gain);
+	REQUIRE(!file.is_null());
+	CHECK(file.at("plugins") == Json::array({g_clapGain}));
+}
+
 TEST_CASE("plugins.scan without paths scans the folders of the plugins.folders setting", "[integration]")
 {
 	const test::TempDir dir;

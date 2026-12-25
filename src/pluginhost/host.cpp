@@ -8,8 +8,10 @@
 #include <cstdio>
 #include <cstdlib>
 #include <exception>
+#include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 
 namespace gnubase::pluginhost
 {
@@ -316,17 +318,20 @@ namespace gnubase::pluginhost
 		std::string logFile = "gnubase-pluginhost.log";
 		std::string scanPath;
 		bool visibleEditors = false;
-		for (int i = 1; i + 1 < argc; i += 2)
+		// As UTF-8: a scan takes only a request for the file that --scan names, and the engine sends its path in UTF-8.
+		const std::vector<std::string> arguments = platform::commandLineArguments(argc, argv);
+		for (size_t i = 0; i + 1 < arguments.size(); i += 2)
 		{
-			const std::string_view option = argv[i];
+			const std::string& option = arguments[i];
+			const std::string& value = arguments[i + 1];
 			if (option == "--connect")
-				connection = argv[i + 1];
+				connection = value;
 			else if (option == "--log")
-				logFile = argv[i + 1];
+				logFile = value;
 			else if (option == "--scan")
-				scanPath = argv[i + 1];
+				scanPath = value;
 			else if (option == "--editors")
-				visibleEditors = std::string_view(argv[i + 1]) == "visible";
+				visibleEditors = value == "visible";
 		}
 		if (connection.empty())
 		{
