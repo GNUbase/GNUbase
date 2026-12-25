@@ -218,6 +218,26 @@ namespace
 		const Channel& channel = project.channels.at(slot);
 		return {channel.instrumentState ? *channel.instrumentState : Bytes(), channel.instrumentParameters};
 	}
+
+	// The id of the VST3 adapter's test plugin (tests/vst3adapter), or of its class without a component state.
+	std::string adapterTest(bool stateless)
+	{
+		return std::string("vst3:") +
+			(stateless ? tests::vst3adapter::g_statelessClassId : tests::vst3adapter::g_classId);
+	}
+
+	// As if a scan had found it.
+	void knowAdapterTest(Session& session, const std::string& id)
+	{
+		plugin::Descriptor descriptor;
+		descriptor.id = id;
+		descriptor.format = "vst3";
+		descriptor.formatId = id.substr(id.find(':') + 1);
+		descriptor.name = "Adapter Test";
+		descriptor.vendor = "GNUbase";
+		descriptor.features = {"audio-effect"};
+		session.engine.pluginManager().noteLoaded({id, GNUBASE_VST3_ADAPTERTEST, descriptor.vendor}, descriptor);
+	}
 }
 
 TEST_CASE("saving a project keeps what a hosted plugin changed in its own state", "[integration]")
@@ -321,27 +341,16 @@ TEST_CASE("values set for a hosted VST3 plugin are saved, also without a state o
 	const bool stateless = GENERATE(false, true);
 	const bool active = GENERATE(false, true);
 	CAPTURE(stateless, active);
-	const std::string id = std::string("vst3:") + (stateless ? g_statelessClassId : g_classId);
+	const std::string id = adapterTest(stateless);
 	const test::TempDir dir;
 	const std::filesystem::path file = dir.path() / "song.dawproject";
 	ObjectId channel = 0;
 	ObjectId slot = 0;
 	const auto target = [&] { return Json{{"type", "plugin"}, {"slot", slot}, {"parameter", int{Gain}}}; };
-	const auto know = [&id, stateless](Session& session)
-	{
-		plugin::Descriptor descriptor;
-		descriptor.id = id;
-		descriptor.format = "vst3";
-		descriptor.formatId = stateless ? g_statelessClassId : g_classId;
-		descriptor.name = "Adapter Test";
-		descriptor.vendor = "GNUbase";
-		descriptor.features = {"audio-effect"};
-		session.engine.pluginManager().noteLoaded({id, GNUBASE_VST3_ADAPTERTEST, descriptor.vendor}, descriptor);
-	};
 	{
 		Session session(false);
 		Client& client = session.client;
-		know(session);
+		knowAdapterTest(session, id);
 		channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
 		slot = run(client, "plugin.insert", {{"channel", channel}, {"plugin", id}}).at("slot").at("id").get<ObjectId>();
 		session.settle();
@@ -361,12 +370,52 @@ TEST_CASE("values set for a hosted VST3 plugin are saved, also without a state o
 	}
 
 	Session loaded(false);
-	know(loaded);
+	knowAdapterTest(loaded, id);
 	run(loaded.client, "project.load", {{"path", file.u8string()}});
 	loaded.settle();
 	CHECK(
 		run(loaded.client, "parameter.get", {{"channel", channel}, {"target", target()}}).at("parameter").at("value") ==
 		0.75);
+}
+
+TEST_CASE(
+	"a project saved while latency is constrained opens with its plugins' own low-latency setting", "[integration]")
+{
+	const std::string id = adapterTest(GENERATE(false, true));
+	CAPTURE(id);
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "song.dawproject";
+	ObjectId channel = 0;
+	const auto latency = [&channel](Session& session)
+	{
+		const Json all = run(session.client, "channel.latency", {{"channels", {channel}}});
+		for (const Json& source : all.at("channels").at(0).at("sources"))
+			if (source.at("type") == "insert")
+				return std::pair{source.at("latency").get<int>(), source.at("lowLatency").get<bool>()};
+		return std::pair{-1, false};
+	};
+	const std::pair normal{64, false};
+	{
+		Session session(false);
+		Client& client = session.client;
+		knowAdapterTest(session, id);
+		channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+		run(client, "plugin.insert", {{"channel", channel}, {"plugin", id}});
+		run(client, "channel.set", {{"channel", channel}, {"recordEnable", true}}); // on a live path
+		CHECK(eventually([&] { return session.settle(), latency(session) == normal; }));
+		run(client, "settings.set", {{"key", "audio.constrainLatency"}, {"value", true}});
+		CHECK(eventually([&] { return session.settle(), latency(session) == std::pair{0, true}; }));
+		run(client, "project.save", {{"path", file.u8string()}});
+		run(client, "settings.set", {{"key", "audio.constrainLatency"}, {"value", false}});
+		CHECK(eventually([&] { return session.settle(), latency(session) == normal; }));
+	}
+
+	// The setting is off in the other session, so nothing switches the mode off there.
+	Session loaded(false);
+	knowAdapterTest(loaded, id);
+	run(loaded.client, "project.load", {{"path", file.u8string()}});
+	CHECK(eventually([&] { return loaded.settle(), latency(loaded).first > 0; }));
+	CHECK(latency(loaded) == normal);
 }
 
 TEST_CASE("a hosted plugin whose process is gone is saved with the state it had", "[integration]")

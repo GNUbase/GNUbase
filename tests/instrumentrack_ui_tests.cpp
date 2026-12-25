@@ -1165,7 +1165,7 @@ TEST_CASE("the instrument selector searches the offered instruments and chooses 
 	REQUIRE(app.waitUntil([&] { return shown("noteProbe") && !shown("testSynth"); }));
 	for (int i = 0; i < 5; ++i)
 		app.ui().key(std::nullopt, "Backspace");
-	app.ui().text(std::nullopt, "instrument"); // every built-in instrument's category
+	app.ui().text(std::nullopt, "instrument"); // a feature of every built-in instrument
 	REQUIRE(app.waitUntil([&] { return shown("noteProbe") && shown("testSynth"); }));
 	const int position = app.call("history.get").at("position").get<int>();
 	click(app, item("noteProbe"));
@@ -1186,7 +1186,11 @@ TEST_CASE("the instrument selector searches the offered instruments and chooses 
 	option(".instrument-sort-category");
 	click(app, row(rack) + " .instrument-selector");
 	REQUIRE(app.waitUntil([&] { return !elements(app, menu + " .instrument-group").empty(); }));
-	CHECK(elements(app, menu + " .instrument-group")[0].at("text") == "instrument"); // the plugins' features
+	// The categories of the plug-in manager's Sort By Category: Other has the probe.
+	std::vector<std::string> categories;
+	for (const Json& header : elements(app, menu + " .instrument-group"))
+		categories.push_back(header.at("text").get<std::string>());
+	CHECK(categories == std::vector<std::string>{"Drum Machine", "Other", "Sampler", "Synthesizer"});
 	CHECK(elements(app, menu + " .instrument-sort-category")[0].at("attributes").contains("checked"));
 	app.ui().key(std::nullopt, "Escape");
 	option(".instrument-sort-vendor");

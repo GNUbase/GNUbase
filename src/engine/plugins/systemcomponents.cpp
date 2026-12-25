@@ -34,7 +34,8 @@ namespace gnubase::engine
 		};
 
 		constexpr std::array g_formats = {
-			Format{"codec:wav", "codec", "WAV, RF64 and Wave64", "readWrite"},
+			Format{"codec:wav", "codec", "WAV and RF64", "readWrite"},
+			Format{"codec:w64", "codec", "Wave64", "read"},
 			Format{"codec:aiff", "codec", "AIFF", "readWrite"},
 			Format{"codec:flac", "codec", "FLAC", "readWrite"},
 			Format{"codec:mp3", "codec", "MP3", "readWrite"},

@@ -483,7 +483,10 @@ Features beyond any single format go into extensions under the same mechanism. B
 - **`gnubase.low-latency`** (`LowLatency`): a mode for playing live without look-ahead, so the plugin's latency drops.
   While latency is constrained for live playing (p. 994), the engine turns it on for plugins on live paths and reads
   their latency again; plugins without it are bypassed on those paths, as in the reference. Effects on send channels
-  are left alone. The proxy and stub carry it to plugins in host processes, including across moves and reloads.
+  are left alone. The proxy and stub carry it to plugins in host processes, including across moves and reloads. It is
+  the host's switch on top of the plugin's own setting: turned off, the plugin is as the user had it, and so is an
+  instance that loads a state saved while it was on. The VST3 adapter keeps the parameter's own value for that, in the
+  `.vstpreset` in a chunk of its own (`GNUl`).
 - **`gnubase.key-switches`** (`KeySwitches`, #1114): the key switches of an instrument's loaded preset, each a name and a key, which Import Key Switches makes the sound slots of a new articulation map (reference manual p. 1284, [articulation-maps.md](features/articulation-maps.md)). Of the built-in instruments only the test synth reports some, for tests. The VST3 adapter offers it for a controller with `IKeyswitchController` and an event input, and the proxy and stub carry it to plugins in host processes (#1988), asking the instance each time, so the key switches are those of the preset it has now. Import Key Switches still asks a new instance of the track's built-in instrument: a plugin instrument's key switches are not imported yet (#73).
 - **Inline display** (#154): a small display that the mixer draws in the plugin's slot, such as a compressor's curve (the LV2 inline-display extension maps to it).
 - **Controller hints** (#154): which parameters a plugin suggests for hardware controllers and the remote controls, beyond pages of eight.

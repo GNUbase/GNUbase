@@ -13,6 +13,7 @@
 #include "platform/files.h"
 #include "platform/log.h"
 #include "platform/systeminfo.h"
+#include "platform/text.h"
 
 #include <algorithm>
 #include <array>
@@ -63,8 +64,9 @@ namespace gnubase::engine::plugins
 						{"name", {{"type", "string"}}}, {"vendor", {{"type", "string"}}},
 						{"version", {{"type", "string"}}}, {"path", {{"type", "string"}}}, {"kind", kindSchema()},
 						{"features", {{"type", "array"}, {"items", {{"type", "string"}}}}},
-						{"hidden", {{"type", "boolean"}}}, {"blocklisted", {{"type", "boolean"}}},
-						{"doublePrecision", {{"type", "boolean"}}}, {"inProject", {{"type", "boolean"}}},
+						{"category", {{"type", "string"}}}, {"hidden", {{"type", "boolean"}}},
+						{"blocklisted", {{"type", "boolean"}}}, {"doublePrecision", {{"type", "boolean"}}},
+						{"inProject", {{"type", "boolean"}}},
 						{"collections", {{"type", "array"}, {"items", {{"type", "string"}}}}},
 						{"instances", {{"type", "integer"}, {"minimum", 0}}}}},
 				{"required", Json::array({"id", "format", "name", "kind", "hidden", "blocklisted", "collections"})},
@@ -799,7 +801,8 @@ namespace gnubase::engine::plugins
 		return {{"id", id}, {"format", known.descriptor.format}, {"formatId", known.descriptor.formatId},
 			{"name", known.descriptor.name}, {"vendor", known.descriptor.vendor}, {"version", known.descriptor.version},
 			{"path", known.path}, {"kind", kind}, {"features", known.descriptor.features},
-			{"hidden", contains(hidden, id)}, {"blocklisted", contains(Json(blocklisted(blocklist)), id)},
+			{"category", categoryOf(known.descriptor)}, {"hidden", contains(hidden, id)},
+			{"blocklisted", contains(Json(blocklisted(blocklist)), id)},
 			{"doublePrecision", known.descriptor.doublePrecision},
 			{"inProject", contains(settingsValue.at("inProject"), id)}, {"collections", std::move(names)}};
 	}
@@ -1175,8 +1178,8 @@ namespace gnubase::engine::plugins
 
 	Json PluginManager::sortedEntries(const std::string& kind, bool byVendor) const
 	{
-		// By folder, then by name; the id keeps plugins of the same name apart.
-		std::set<std::tuple<std::string, std::string, std::string>> plugins;
+		// By folder, then by name, both without regard to case; the id keeps plugins of the same name apart.
+		std::set<std::tuple<std::string, std::string, std::string, std::string>> plugins;
 		const std::vector<std::string> blocked = blocklisted(m_store.value(g_blocklistKey));
 		{
 			const std::scoped_lock lock(m_mutex);
@@ -1187,11 +1190,12 @@ namespace gnubase::engine::plugins
 				std::string folder = byVendor ? known.descriptor.vendor : categoryOf(known.descriptor);
 				if (folder.empty())
 					folder = "Other";
-				plugins.emplace(std::move(folder), known.descriptor.name, id);
+				std::string sortKey = text::asciiLower(folder);
+				plugins.emplace(std::move(sortKey), std::move(folder), text::asciiLower(known.descriptor.name), id);
 			}
 		}
 		Json entries = Json::array();
-		for (const auto& [folder, name, id] : plugins)
+		for (const auto& [folderKey, folder, nameKey, id] : plugins)
 		{
 			if (entries.empty() || entries.back().at("name") != folder)
 				entries.push_back({{"type", "folder"}, {"name", folder}, {"plugins", Json::array()}});
@@ -1304,7 +1308,8 @@ namespace gnubase::engine::plugins
 				"The plugin manager window's data (reference manual pp. 999-1006): formats, the plugins the engine "
 				"knows per format with their hidden and blocklisted flags and the collections of their kind they are "
 				"in, the blocklist, and the collections with the active one, per kind (effect, instrument, "
-				"note-effect, other). doublePrecision says whether a plugin supports 64-bit float processing, and "
+				"note-effect, other). category is what Sort By Category goes by (plugins.collectionSort). "
+				"doublePrecision says whether a plugin supports 64-bit float processing, and "
 				"inProject whether the project uses it, in a slot or as an instrument. The built-in plugins are always "
 				"known; third-party ones are the plugin scan's (#66) and, until then, the ones a host process created.",
 				CommandInfo{}.parameters,
@@ -1546,7 +1551,8 @@ namespace gnubase::engine::plugins
 		engine.registerCommand(
 			{"plugins.collectionSort", 1,
 				"Sort By Category and Sort By Vendor (reference manual p. 1003), for the Default collection of a kind "
-				"only: its plugins go into a folder per category or vendor, folders and plugins by name. A plugin's "
+				"only: its plugins go into a folder per category or vendor, folders and plugins by name in any case. A "
+				"plugin's "
 				"category is the first of its features that says more than its kind, \"Other\" without one. Plugins "
 				"found later follow at the end until it is sorted again. Emits plugins.changed.",
 				Json{{"type", "object"}, {"additionalProperties", false}, {"required", Json::array({"kind", "by"})},

@@ -1893,7 +1893,8 @@ namespace gnubase::testformat
 					info(own - 1, "Unassigned", 0.0, 1.0, 0.0), info(own, "Own", -2.0, 2.0, 2.0)};
 			}
 
-			// LowLatency: records the mode and, on the stall plugin, shows it in a parameter for tests.
+			// LowLatency: records the mode and, on the stall plugin, shows it in a parameter and so in its state, for
+			// tests.
 			bool setLowLatency(bool enabled) override
 			{
 				m_lowLatency = enabled;

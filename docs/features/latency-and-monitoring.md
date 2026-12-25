@@ -61,7 +61,10 @@ How recorded input lines up with what played, and how input is heard while it is
   sections of their own that are hidden by default, and an item of the mixer's Functions menu (p. 462); all of them
   follow the setting. A VST3 plugin has the low-latency mode if its controller names a parameter for it
   (`IParameterFunctionName` with `kLowLatencyMode`): the adapter sets that parameter while the plugin is inactive and
-  gives it a block without audio, so that it reports the mode's latency when it is activated again.
+  gives it a block without audio, so that it reports the mode's latency when it is activated again. Switched back, the
+  parameter has the value from before, so a mode that the user turned on stays on. The plugin's state is saved with that
+  value too: a project saved while latency is constrained opens with the mode as the user had it
+  (`tests/pluginstates_tests.cpp`).
   `tests/channellatency_tests.cpp` shows the latency test plugin's latency in its host process, also after it changed.
 - **Delay compensation across the graph** (#71, reference manual p. 994). When the graph compiles, each node's path
   latency is the longest of its audio inputs' path latencies plus its own processor's. Every audio input whose path is

@@ -69,8 +69,8 @@ The instrument selector (reference manual p. 984) lists No Instrument, then the 
 manager's active instrument collection ([plugin-manager.md](plugin-manager.md)) that `processor.list` and `plugins.get`
 name, in the collection's order, with its folders as headers and its separators; the loaded one is checked. Built-in
 instruments come from `processor.list`; third-party instruments come from `plugins.get` and must be instruments that
-are not hidden or blocklisted. The search field keeps the instruments whose name or category (the plugin's features
-from `plugins.get`) has the text, in any case, and the headers with a kept instrument under them; the collection's
+are not hidden or blocklisted. The search field keeps the instruments whose name, category or features (from
+`plugins.get`) have the text, in any case, and the headers with a kept instrument under them; the collection's
 separators show only without a search. Plug-in Collections and Options lists the instrument collections and activates
 the one chosen (`plugins.collectionActivate`); for the Default collection, Sort By Category and Sort By Vendor group
 its instruments under a header per category or vendor, and choosing the checked one again turns sorting off. Sorting

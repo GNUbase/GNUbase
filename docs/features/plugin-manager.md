@@ -12,10 +12,10 @@ plugin fails twice in its host process (#65, [plugin-recovery.md](plugin-recover
 
 `plugins.get` returns the window's whole state: `formats`, the formats of the known plugins, and `plugins`, each with
 its `id` (`<format>:<format id>`), `format`, `formatId`, `name`, `vendor`, `version`, `path` (empty for a built-in),
-`kind` (`effect`, `instrument`, `note-effect` or `other`; `analyzer` counts as an effect), `features`, `hidden`,
-`blocklisted`, `doublePrecision`, `inProject` and the `collections` of its kind it is in, sorted by format, then name. `plugins.info` takes one
-`plugin` id and returns the same, plus `instances`, how many of it run in plugin host processes. An unknown id fails
-with `no plugin <id>`.
+`kind` (`effect`, `instrument`, `note-effect` or `other`; `analyzer` counts as an effect), `features`, `category` (what
+Sort By Category goes by, below), `hidden`, `blocklisted`, `doublePrecision`, `inProject` and the `collections` of its
+kind it is in, sorted by format, then name. `plugins.info` takes one `plugin` id and returns the same, plus `instances`,
+how many of it run in plugin host processes. An unknown id fails with `no plugin <id>`.
 
 `doublePrecision` says whether the plugin supports 64-bit float processing: a VST3 plugin whose processor takes 64-bit
 samples, or a CLAP plugin all of whose audio ports do. Only an instance knows, so the adapters set it in the plugin's
@@ -131,9 +131,10 @@ stay (the window shows them as unavailable).
   it.
 
 - `plugins.collectionSort` `kind` `by`, Sort By Category or Sort By Vendor (p. 1003), for the Default collection only:
-  its plugins go into a folder per `category` or `vendor`, folders and plugins by name. A plugin's category is the first
-  of its features that says more than its kind or its channels (`pitch-shifter` is Pitch Shifter), and Other without
-  one; the built-in effects have features for it. Plugins found later follow at the end until it is sorted again.
+  its plugins go into a folder per `category` or `vendor`, folders and plugins by name in any case. A plugin's category
+  is the first of its features that says more than its kind or its channels (`pitch-shifter` is Pitch Shifter), and Other
+  without one; the built-in plugins have features for it. Plugins found later follow at the end until it is sorted
+  again.
 - `plugins.removeUnavailable`, Remove Unavailable Plug-ins from All Collections (p. 1003): takes the plugins that the
   engine doesn't know or that are blocklisted out of every collection of every kind but the Default ones, and returns
   their ids (`removed`). It is refused while a scan runs and when third-party plugins are deactivated: the plugins may
@@ -184,8 +185,10 @@ Studio > Plug-in Manager (`window.pluginManager`, `resources/ui/plugin-manager.r
 - **Scan.** Scan for New and Blocked Plug-ins runs `plugins.scan`, which the window follows through `plugins.scanned`.
 - **Report.** Plug-in Report (the UI command `pluginManager.report`) asks for a file and has `plugins.report` write it.
 
-Not yet: Enable VST 2 Plug-ins and the VST 2 path settings (pp. 1002-1004), which wait for the FST adapter (#150). The AU, LV2 and FST adapters do not exist yet, so only CLAP
-and VST3 files can be scanned. The plugin selectors list the active collection's plugins without its folders.
+Not yet: Enable VST 2 Plug-ins and the VST 2 path settings (pp. 1002-1004), which wait for the FST adapter (#150). The
+AU, LV2 and FST adapters do not exist yet, so only CLAP and VST3 files can be scanned. The insert effect selector lists
+the active collection's plugins without its order, folders and separators (#3089); the instrument selector shows them
+([instrument-rack.md](instrument-rack.md)).
 
 ## System Component Information
 
@@ -217,9 +220,11 @@ show, and there is nothing to scan again. The engine side is `src/engine/plugins
   a plugin found after the Default's entries were set joining it.
 - `tests/pluginscan_tests.cpp`: the scan of a crashed, a hung and a normal plugin file in test host processes, reported
   through `plugins.scanned` — the first two go on the blocklist with their reasons and the scan reports all three —,
-  that the command returns while the scan still waits and another command runs meanwhile, the cache by path,
-  modification time and size, which answers for an unchanged file without a host, rescans a file whose size or
-  modification time changed or whose entry doesn't tell 64-bit float processing, `plugins.reactivate` rescanning a reactivated plugin's file past the cache, the folders
+  that the command returns while the scan still waits and another command runs meanwhile, that
+  `plugins.removeUnavailable` is refused until the scan is done, the cache by path, modification time and size, which
+  answers for an unchanged file without a host, rescans a file whose size or modification time changed or whose entry
+  doesn't tell 64-bit float processing, `plugins.reactivate` rescanning a reactivated plugin's file past the cache, the
+  folders
   that a scan without paths uses — the standard folders per OS including the per-user Windows folders, `CLAP_PATH` and
   `plugins.folders` —, the isolation switch that leaves out the standard folders and `CLAP_PATH`, a scan without paths
   finding the plugins in a temporary `plugins.folders` folder, a startup scan finding them the same way when the engine

@@ -81,6 +81,8 @@ TEST_CASE("system.components lists MIDI effects with their instances, codecs and
 	CHECK(arpeggiator.at("instances") == 0);
 	CHECK(component(list, "codec:flac").at("category") == "readWrite");
 	CHECK(component(list, "codec:aac").at("category") == "read");
+	CHECK(component(list, "codec:wav").at("name") == "WAV and RF64");
+	CHECK(component(list, "codec:w64").at("category") == "read"); // only read
 	CHECK(component(list, "project:dawproject").at("type") == "project");
 
 	const Json channel = run(client, "track.add", {{"type", "midi"}, {"name", "Keys"}}).at("channel").at("id");

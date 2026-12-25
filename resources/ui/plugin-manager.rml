@@ -514,6 +514,14 @@
 			end
 		end
 
+		-- Another display option: what the project uses may have changed since the state was read, as followProject
+		-- follows the project only while the lists show that.
+		function dialog.display(document)
+			if not filling and dialog.document ~= nil then
+				reload(document)
+			end
+		end
+
 		function dialog.select(document)
 			if not filling then
 				showInfo(document)
@@ -930,7 +938,7 @@
 			<input type="text" id="pm-search" class="text" onchange="PluginManager.search(document)"
 				data-i18n-title="pluginManager.search"/>
 			<button id="pm-scan" onclick="PluginManager.scan(document)" data-i18n="pluginManager.scan"/>
-			<select id="pm-display" onchange="PluginManager.search(document)" data-i18n-title="pluginManager.display">
+			<select id="pm-display" onchange="PluginManager.display(document)" data-i18n-title="pluginManager.display">
 				<option value="all" selected data-i18n="pluginManager.displayAll"/>
 				<option value="notActive" data-i18n="pluginManager.displayNotActive"/>
 				<option value="doublePrecision" data-i18n="pluginManager.displayDoublePrecision"/>

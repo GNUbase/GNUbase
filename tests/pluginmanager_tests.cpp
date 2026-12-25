@@ -5,6 +5,8 @@
 // hidden plugins and the active collection.
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginmanager.h"
+#include "platform/text.h"
 #include "plugin/remote/proxy.h"
 #include "testutils/testutils.h"
 
@@ -528,7 +530,7 @@ TEST_CASE("Sort By Category and By Vendor put the Default collection's plugins i
 	CHECK(hasId(byName.at("Other").get<std::vector<std::string>>(), "test:gain"));
 	std::vector<std::string> names;
 	for (const Json& entry : sorted.at("entries"))
-		names.push_back(entry.at("name").get<std::string>());
+		names.push_back(text::asciiLower(entry.at("name").get<std::string>()));
 	CHECK(std::is_sorted(names.begin(), names.end()));
 	std::vector<std::string> ids = entryIds(sorted);
 	std::sort(ids.begin(), ids.end());
@@ -543,13 +545,45 @@ TEST_CASE("Sort By Category and By Vendor put the Default collection's plugins i
 	const Json plugins = run(client, "plugins.get");
 	names.clear();
 	for (const std::string& id : entryIds(sorted))
-		names.push_back(findPlugin(plugins, id).at("name").get<std::string>());
+		names.push_back(text::asciiLower(findPlugin(plugins, id).at("name").get<std::string>()));
 	CHECK(std::is_sorted(names.begin(), names.end()));
 
 	// It is what the setting holds, and the other kinds stay as they were.
 	const Json stored = run(client, "settings.get", {{"key", "plugins.collections"}}).at("value");
 	CHECK(stored.at("effect").at("collections").at("Default") == sorted.at("entries"));
 	CHECK(stored.at("instrument").at("collections").empty());
+}
+
+TEST_CASE("Sort By Vendor doesn't regard case, and the category is in plugins.get", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const auto know = [&engine](const std::string& id, const std::string& name, const std::string& vendor)
+	{
+		plugin::Descriptor descriptor;
+		descriptor.id = id;
+		descriptor.format = "test";
+		descriptor.name = name;
+		descriptor.vendor = vendor;
+		descriptor.features = {"audio-effect", "stereo", "pitch-shifter"};
+		engine.pluginManager().noteLoaded({id, "", vendor}, descriptor);
+	};
+	know("test:a", "alpha", "acme");
+	know("test:b", "Beta", "acme");
+	know("test:c", "Gamma", "Acme");
+	know("test:d", "delta", "zeta");
+	const Json state = run(client, "plugins.collectionSort", {{"kind", "effect"}, {"by", "vendor"}});
+	const Json sorted = findCollection(state, "effect", "Default").at("entries");
+	std::vector<std::string> vendors;
+	for (const Json& entry : sorted)
+		vendors.push_back(entry.at("name").get<std::string>());
+	CHECK(vendors == std::vector<std::string>{"Acme", "acme", "GNUbase", "zeta"});
+	CHECK(sorted.at(1).at("plugins") == Json::array({"test:a", "test:b"}));
+
+	const Json plugins = run(client, "plugins.get");
+	CHECK(findPlugin(plugins, "test:a").at("category") == "Pitch Shifter");
+	CHECK(findPlugin(plugins, "builtin:eq").at("category") == "Equalizer");
+	CHECK(findPlugin(plugins, "builtin:noteProbe").at("category") == "Other");
 }
 
 TEST_CASE("Remove Unavailable Plug-ins cleans every collection but the Default ones", "[unit]")

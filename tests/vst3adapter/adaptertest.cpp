@@ -114,16 +114,18 @@ namespace
 		sv::IComponentHandler* handler = nullptr;
 	};
 
-	// The component state: the magic number and the normalized values of Gain to Program.
+	// The component state: the magic number and the normalized values of Gain to Program and of the low-latency mode.
 	struct ComponentState
 	{
 		std::array<double, Program + 1> values{0.5, 0.0, 0.0, 0.064, 0.0};
+		double lowLatency = 0.0;
 
 		bool write(vst::IBStream* stream)
 		{
 			int32_t magic = g_componentMagic;
 			return stream->write(&magic, sizeof(magic)) == kResultOk &&
-				stream->write(values.data(), static_cast<vst::int32>(sizeof(values))) == kResultOk;
+				stream->write(values.data(), static_cast<vst::int32>(sizeof(values))) == kResultOk &&
+				stream->write(&lowLatency, sizeof(lowLatency)) == kResultOk;
 		}
 
 		bool read(vst::IBStream* stream)
@@ -137,7 +139,11 @@ namespace
 			if (stream->read(read.data(), static_cast<vst::int32>(sizeof(read)), &count) != kResultOk ||
 				count != static_cast<vst::int32>(sizeof(read)))
 				return false;
+			double low = 0.0;
+			if (stream->read(&low, sizeof(low), &count) != kResultOk || count != sizeof(low))
+				return false;
 			values = read;
+			lowLatency = low;
 			return true;
 		}
 	};
@@ -287,7 +293,7 @@ namespace
 
 		vst::uint32 PLUGIN_API getLatencySamples() override
 		{
-			return m_lowLatency ? 0 : latencyOf(m_state.values[Latency]);
+			return m_state.lowLatency >= 0.5 ? 0 : latencyOf(m_state.values[Latency]);
 		}
 		tresult PLUGIN_API setupProcessing(sv::ProcessSetup& setup) override
 		{
@@ -413,7 +419,7 @@ namespace
 				if (change.id == Program)
 					m_state.values[Gain] = g_programGains[static_cast<size_t>(programIndex(change.value))];
 				if (change.id == LowLatency)
-					m_lowLatency = change.value >= 0.5;
+					m_state.lowLatency = change.value;
 				if (change.id == Layout)
 					m_wantMono = change.value >= 0.5;
 				if (change.id == AudioEdit && change.value >= 0.5 && m_handler != nullptr)
@@ -550,7 +556,6 @@ namespace
 		const bool m_stateless;
 		vst::int32 m_setupMode = -1;
 		bool m_wantMono = false;
-		bool m_lowLatency = false;
 		ComponentState m_state;
 		std::array<sv::SpeakerArrangement, 2> m_inputs{sv::SpeakerArr::kStereo, sv::SpeakerArr::kStereo};
 		sv::SpeakerArrangement m_output = sv::SpeakerArr::kStereo;
@@ -891,6 +896,7 @@ namespace
 			if (!component.read(state))
 				return kResultFalse;
 			std::copy(component.values.begin(), component.values.end(), m_values.begin());
+			m_values[LowLatency] = component.lowLatency;
 			return kResultOk;
 		}
 

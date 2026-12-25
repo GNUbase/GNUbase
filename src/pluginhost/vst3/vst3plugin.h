@@ -131,7 +131,9 @@ namespace gnubase::pluginhost::vst3
 		bool loadPreset(const plugin::PresetInfo& preset) override;
 		// Latency, Tail
 		uint32_t latency() const override;
-		// LowLatency: the parameter that the controller names for it (IParameterFunctionName), if it does.
+		// LowLatency: the parameter that the controller names for it (IParameterFunctionName), if it does. Turned off,
+		// the parameter gets back the value it had, unless it was switched off meanwhile; a saved state has that value
+		// too.
 		bool setLowLatency(bool enabled) override;
 		bool lowLatency() const override;
 		uint32_t tail() const noexcept override;
@@ -277,6 +279,11 @@ namespace gnubase::pluginhost::vst3
 		void stopComponent() noexcept;
 		// [main] Has the processor learn the value with its next block.
 		void tellProcessor(vst::Vst::ParamID id, double normalized);
+		bool lowLatencyParamOn() const;
+		void setLowLatencyParam(double normalized);
+		// After a state was loaded: the low-latency mode is as the user had it (own, or what the state set), or on
+		// while the host has it on.
+		void loadedLowLatency(std::optional<double> own);
 		// [main] The controller learns the values that the processor got or reported.
 		void updateController();
 		void readBuses();
@@ -356,6 +363,8 @@ namespace gnubase::pluginhost::vst3
 		vst::IPtr<vst::Vst::INoteExpressionController> m_noteExpressions;
 		vst::IPtr<vst::Vst::ChannelContext::IInfoListener> m_infoListener;
 		std::optional<vst::Vst::ParamID> m_lowLatencyParam;
+		bool m_lowLatency = false;             // the host turned the mode on
+		std::optional<double> m_ownLowLatency; // what the parameter had, if the host switched it on
 		bool m_separateController = false;
 		bool m_initialized = false;
 		bool m_hasContextRequirements = false;

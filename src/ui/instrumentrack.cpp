@@ -284,24 +284,18 @@ namespace gnubase::ui
 		std::map<std::string, const Json*> plugins;
 		for (const Json& plugin : m_plugins.at("plugins"))
 			plugins[plugin.at("id").get<std::string>()] = &plugin;
-		const auto category = [](const Json& plugin)
-		{
-			std::string text;
-			for (const Json& feature : plugin.at("features"))
-				text += (text.empty() ? "" : "|") + feature.get<std::string>();
-			return text;
-		};
+		const auto category = [](const Json& plugin) { return plugin.at("category").get<std::string>(); };
 		// An offered instrument's item, which channel.set can load: a built-in instrument processor.list lists as an
 		// instrument, or a third-party instrument plugins.get lists as an instrument, that plugins.get lists as not
 		// hidden or blocklisted. The entries come from the active collection, so all are in it; plugins.get's snapshot
-		// is the one source for what it does not hide. Empty for any other plugin. The search matches its name and
-		// category, as text rather than RML, where & < > are entities.
+		// is the one source for what it does not hide. Empty for any other plugin. The search matches its name,
+		// category and features, as text rather than RML, where & < > are entities.
 		const auto item = [this, &plugins, &category, &loaded](const std::string& id)
 		{
 			const std::string prefix = "builtin:";
 			std::string value;
 			std::string name;
-			std::string categoryText;
+			const Json* found = nullptr;
 			if (id.rfind(prefix, 0) == 0)
 			{
 				const auto plugin = plugins.find(id);
@@ -313,7 +307,7 @@ namespace gnubase::ui
 					return std::string();
 				value = info->first;
 				name = info->second.at("name").get<std::string>();
-				categoryText = category(*plugin->second);
+				found = plugin->second;
 			}
 			else
 			{
@@ -324,9 +318,11 @@ namespace gnubase::ui
 					return std::string();
 				value = id;
 				name = plugin->second->at("name").get<std::string>();
-				categoryText = category(*plugin->second);
+				found = plugin->second;
 			}
-			const std::string match = name + "\n" + categoryText;
+			std::string match = name + "\n" + category(*found);
+			for (const Json& feature : found->at("features"))
+				match += "\n" + feature.get<std::string>();
 			return R"(<menuitem class="instrument-choice" instrument=")" + Rml::StringUtilities::EncodeRml(value) +
 				R"(" match=")" + Rml::StringUtilities::EncodeRml(text::asciiLower(match)) + R"(")" +
 				(value == loaded ? " checked" : "") + R"( data-i18n-user="">)" + Rml::StringUtilities::EncodeRml(name) +

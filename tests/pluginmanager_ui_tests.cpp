@@ -514,6 +514,20 @@ TEST_CASE("the Plug-in Manager's display options choose the plugins listed", "[u
 	app.call("plugin.insert", {{"channel", channel}, {"plugin", "builtin:eq"}});
 	CHECK(app.waitUntil([&] { return names() == std::vector<std::string>{name("builtin:eq")}; }));
 
+	// Also what changed while another option was chosen.
+	choose(app, "#pm-display", "all");
+	CHECK(app.waitUntil([&] { return names() == all; }));
+	const Json gate = app.call("plugin.insert", {{"channel", channel}, {"plugin", "builtin:gate"}}).at("slot").at("id");
+	choose(app, "#pm-display", "inProject");
+	std::vector<std::string> used = {name("builtin:eq"), name("builtin:gate")};
+	std::sort(used.begin(), used.end());
+	CHECK(app.waitUntil([&] { return names() == used; }));
+	choose(app, "#pm-display", "all");
+	CHECK(app.waitUntil([&] { return names() == all; }));
+	app.call("plugin.remove", {{"slot", gate}});
+	choose(app, "#pm-display", "inProject");
+	CHECK(app.waitUntil([&] { return names() == std::vector<std::string>{name("builtin:eq")}; }));
+
 	// Those not in the active collection: none while that is the Default one, which has them all.
 	choose(app, "#pm-display", "notActive");
 	CHECK(app.waitUntil([&] { return names().empty(); }));
