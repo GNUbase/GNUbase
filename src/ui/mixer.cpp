@@ -112,6 +112,22 @@ namespace gnubase::ui
 			return nullptr;
 		}
 
+		// The channel name's text display, a strip's or the channel settings window's, that the element is or is in, up
+		// to stop.
+		Rml::Element* nameOf(Rml::Element* element, const Rml::Element* stop)
+		{
+			Rml::Element* name = closest(element, "mixer-channel-name", stop);
+			return name != nullptr ? name : closest(element, "settings-name", stop);
+		}
+
+		bool hasTrack(const Json& project, uint64_t track)
+		{
+			const auto tracks = project.find("tracks");
+			return tracks != project.end() &&
+				std::any_of(
+					tracks->begin(), tracks->end(), [track](const Json& each) { return each.at("id") == track; });
+		}
+
 		// The element itself when it has a control attribute, or the button around it that has one (a click on its
 		// icon), up to stop. Non-button controls, such as a quick control's value field, keep their own events.
 		Rml::Element* controlOf(Rml::Element* element, const Rml::Element* stop)
@@ -160,6 +176,12 @@ namespace gnubase::ui
 			const std::string rml = encode(text);
 			if (element.GetInnerRML() != rml)
 				element.SetInnerRML(rml);
+		}
+
+		void setValue(Rml::Element& display, const std::string& text)
+		{
+			if (attribute(display, "value") != text)
+				display.SetAttribute("value", text);
 		}
 
 		// The dB text under a fader: what the fader shows, which is the drag's during a drag.
@@ -350,6 +372,12 @@ namespace gnubase::ui
 				value = Json({{keys[i], std::move(value)}});
 			}
 			return value;
+		}
+
+		// Whether a strip's bus, or null, has insert slots: a top-level output bus (#2913, reference manual p. 545).
+		bool hasInserts(const Json* bus)
+		{
+			return bus != nullptr && bus->contains("slots");
 		}
 
 		// The pre section, the equalizer and the strip's dynamics (reference manual pp. 473-489), and the sends
@@ -915,7 +943,7 @@ namespace gnubase::ui
 			? R"(<div class="mixer channel-settings"><div class="toolbar mixer-toolbar">)"
 			  R"(<button id="settings-previous" title="Go to Previous Mixer Channel">&lt;</button>)"
 			  R"(<button id="settings-next" title="Go to Next Mixer Channel">&gt;</button>)"
-			  R"(<div class="settings-name" title="Channel Name"/>)"
+			  R"(<textdisplay class="settings-name" title="Channel Name"/>)"
 			  R"(<button id="settings-output" title="Go to Output"/>)"
 			: R"(<div class="mixer"><div class="toolbar mixer-toolbar">)"
 			  R"(<button id="mixer-filter" menu="mixer-filter-menu" title="Set Channel Type Filter">)"
@@ -1140,6 +1168,7 @@ namespace gnubase::ui
 						m_quickSource.reset();
 						m_pannerSource.reset();
 						m_selected.clear();
+						m_awaited.clear();
 						m_anchor = 0;
 						m_lockedLeft.clear(); // until requestView's answer brings the new project's
 						m_lockedRight.clear();
@@ -1158,7 +1187,8 @@ namespace gnubase::ui
 							changed, {"channel.changed", "bus.changed", "bus.volume.changed", "bus.sections.changed"}))
 					{
 						// New routing changes which destinations the other strips' sends can take, and a new routing
-						// or format which strips routed into a channel have a panner.
+						// or format which strips routed into a channel have a panner; a renamed bus what they are
+						// called.
 						bool rerouted = false;
 						std::set<uint64_t> channels;
 						for (const engine::Event& each : steps)
@@ -1185,6 +1215,10 @@ namespace gnubase::ui
 									[id](const MixerChannel& c) { return c.id == id; });
 								if (shown != m_channels.end())
 								{
+									// A new name changes the lists of the strips that can play into the bus too.
+									const auto name = bus->value("name", std::string());
+									rerouted = rerouted || shown->name != name;
+									shown->name = name;
 									shown->volume = bus->value("volume", 0.0);
 									shown->writeAutomation = bus->value("writeAutomation", false);
 								}
@@ -2037,6 +2071,8 @@ namespace gnubase::ui
 				++i;
 		}
 		showSelection();
+		if (!m_awaited.empty())
+			selectTracks(std::vector<uint64_t>(m_awaited));
 		if (settings)
 			showSettingsToolbar();
 
@@ -2512,7 +2548,7 @@ namespace gnubase::ui
 			// The display line opens its menu, and a double click types its group's name (p. 459). The strip's top row
 			// has the name and, on an audio or instrument track, Freeze Channel (reference manual pp. 220, 991-993),
 			// lit while the track is frozen.
-			std::string rml = R"(<div class="mixer-top"><div class="mixer-channel-name"/>)" +
+			std::string rml = R"(<div class="mixer-top"><textdisplay class="mixer-channel-name"/>)" +
 				std::string(channel->channel != nullptr && (channel->type == "audio" || channel->type == "instrument")
 						? R"(<button class="toggle freeze" control="freeze" title="Freeze Channel">F</button>)"
 						: "") +
@@ -2533,9 +2569,9 @@ namespace gnubase::ui
 					"</div>";
 			rml += sectionsRml(audio || channel->bus != nullptr, m_kind == MixerKind::ChannelSettings, audio,
 				m_kind != MixerKind::LowerZone, m_strings.text("inserts.title"),
-				audio ? R"(<div class="mixer-inserts-header">)" + encode(m_strings.text("inserts.title")) + "</div>" +
-						m_insertRack->rowsRml()
-					  : std::string());
+				audio || hasInserts(channel->bus) ? R"(<div class="mixer-inserts-header">)" +
+						encode(m_strings.text("inserts.title")) + "</div>" + m_insertRack->rowsRml()
+												  : std::string());
 			// The Quick Controls section of a track's channel (reference manual p. 495); busses have none.
 			if (m_kind != MixerKind::ChannelSettings && channel->track != 0)
 				rml += quickControlsRml(m_strings);
@@ -2949,7 +2985,7 @@ namespace gnubase::ui
 			showHardwareRouting(strip, *channel.bus);
 		if (Rml::Element* name = strip.QuerySelector(".mixer-channel-name"))
 		{
-			setText(*name, channel.name);
+			setValue(*name, channel.name);
 			// The track's color (reference manual p. 1621) is user data, which the style sheets don't know; they
 			// style the text over it by the classes.
 			if (name->GetAttribute<Rml::String>("color", "") != channel.color)
@@ -2986,9 +3022,9 @@ namespace gnubase::ui
 		const Json* values = channel.channel != nullptr ? channel.channel : channel.bus;
 		if (values == nullptr)
 			return;
-		if (channel.channel != nullptr)
+		if (channel.channel != nullptr || hasInserts(channel.bus))
 			if (Rml::Element* section = strip.QuerySelector("[section=inserts]"))
-				m_insertRack->show(m_project, *channel.channel, *section, m_binding.handed());
+				m_insertRack->show(m_project, *values, *section, m_binding.handed());
 		const Json& json = *values;
 		// The display line (reference manual p. 458): the number and the name of the channel's link group.
 		if (Rml::Element* link = strip.QuerySelector(".mixer-link"); link != nullptr && !link->IsClassSet("editing"))
@@ -3216,6 +3252,7 @@ namespace gnubase::ui
 
 	void Mixer::showTrack(uint64_t track)
 	{
+		leaveNotes(); // a name being typed is the track's shown until now
 		m_track = track;
 		show();
 	}
@@ -3253,7 +3290,7 @@ namespace gnubase::ui
 		point(root->QuerySelector("#settings-next"),
 			shown != nullptr && std::next(at) != tracks.end() ? *std::next(at) : nullptr);
 		if (Rml::Element* name = root->QuerySelector(".settings-name"))
-			setText(*name, shown != nullptr ? shown->name : std::string());
+			setValue(*name, shown != nullptr ? shown->name : std::string());
 		// Go to Output: the bus or the channel it plays into, which it goes to if that is a track's.
 		const MixerChannel* output = nullptr;
 		if (shown != nullptr && shown->channel != nullptr)
@@ -3316,8 +3353,9 @@ namespace gnubase::ui
 	void Mixer::leaveNotes()
 	{
 		Rml::Context* context = m_root ? m_root->GetContext() : nullptr;
-		if (Rml::Element* focus = context != nullptr ? context->GetFocusElement() : nullptr;
-			focus != nullptr && focus->IsClassSet("mixer-notes-field") && m_root->Contains(focus))
+		if (Rml::Element* focus = context != nullptr ? context->GetFocusElement() : nullptr; focus != nullptr &&
+			m_root->Contains(focus) &&
+			(focus->IsClassSet("mixer-notes-field") || nameOf(focus, m_root.get()) != nullptr))
 			focus->Blur();
 	}
 
@@ -3473,6 +3511,50 @@ namespace gnubase::ui
 		if (m_scrollToSelected) // Scroll to Selected Channel (reference manual p. 461)
 		{
 			m_revealing = id;
+			scrollToRevealed();
+		}
+		reportSelection();
+	}
+
+	void Mixer::reportSelection()
+	{
+		m_awaited.clear();
+		if (m_kind == MixerKind::ChannelSettings || !m_actions.selected)
+			return;
+		std::vector<uint64_t> tracks;
+		for (const MixerChannel& channel : m_channels)
+			if (channel.track != 0 && m_selected.count(channel.id) != 0)
+				tracks.push_back(channel.track);
+		if (!tracks.empty() || m_selected.empty()) // only busses selected, which have no track
+			m_actions.selected(*this, tracks);
+	}
+
+	void Mixer::selectTracks(const std::vector<uint64_t>& tracks)
+	{
+		m_awaited.clear();
+		std::set<uint64_t> channels;
+		uint64_t first = 0;
+		for (const uint64_t track : tracks)
+		{
+			const MixerChannel* channel = channelOfTrack(track);
+			if (channel != nullptr && m_stripOf.count(channel->id) != 0)
+			{
+				channels.insert(channel->id);
+				first = first != 0 ? first : channel->id;
+			}
+			else if (channel == nullptr && !hasTrack(m_project, track))
+			{
+				m_awaited = tracks; // just added: the next project read brings it (show)
+			}
+		}
+		if ((channels.empty() && !tracks.empty()) || channels == m_selected)
+			return;
+		m_selected = std::move(channels);
+		m_anchor = first;
+		showSelection();
+		if (m_scrollToSelected && first != 0)
+		{
+			m_revealing = first;
 			scrollToRevealed();
 		}
 	}
@@ -4574,6 +4656,21 @@ namespace gnubase::ui
 				if (group != nullptr && !name.empty() && name != group->at("name"))
 					m_binding.send("linkGroup.set", {{"group", group->at("id")}, {"name", name}});
 			}
+			else if (nameOf(target, m_root.get()) == target)
+			{
+				// The channel's name typed (docs/features/mixer-window.md): the track's, as the track list renames it,
+				// or the bus's.
+				const MixerChannel* channel =
+					target->IsClassSet("settings-name") ? channelOfTrack(m_track) : channelOf(target);
+				const auto name = event.GetParameter<Rml::String>("value", "");
+				if (channel != nullptr && !name.empty() && name != channel->name && !m_dropping)
+				{
+					if (channel->bus != nullptr)
+						m_binding.send("bus.set", {{"bus", channel->id}, {"name", name}});
+					else
+						m_binding.send("track.set", {{"track", channel->track}, {"name", name}});
+				}
+			}
 			else if (target->IsClassSet("mixer-vca-group") && !m_updating)
 			{
 				// Assigns the VCA fader to a link group, or with None takes it from its group (reference manual p.
@@ -5085,10 +5182,12 @@ namespace gnubase::ui
 				m_pressed = 0;
 				m_selected.clear(); // a click in the fader section outside the strips
 				showSelection();
+				reportSelection();
 			}
-			const MixerChannel* channel =
-				closest(target, "mixer-channel-name", m_root.get()) != nullptr ? channelOf(target) : nullptr;
-			m_dragged = channel != nullptr ? channel->id : 0;
+			const Rml::Element* name = closest(target, "mixer-channel-name", m_root.get());
+			const MixerChannel* channel = name != nullptr ? channelOf(target) : nullptr;
+			// A drag in a name being typed selects its text.
+			m_dragged = channel != nullptr && !name->IsClassSet("editing") ? channel->id : 0;
 			// Dragging a channel that isn't selected moves it alone; a Ctrl/Cmd-click that took it out of the
 			// selection leaves it out.
 			if (channel != nullptr && button == 0 && m_selected.count(channel->id) == 0 && !held(event, "ctrl_key") &&
