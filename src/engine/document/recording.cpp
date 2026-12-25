@@ -502,7 +502,9 @@ namespace gnubase::engine
 				"Announces recording.added with the result: the media files, clips and events added and the MIDI "
 				"parts recorded into. project, as project.revision reports it, is the project the recording was made "
 				"in: if another project is open by now, nothing is added and recording.failed is announced. A track "
-				"that is gone is skipped and announced with recording.failed; the others are added. A recording that "
+				"that is gone is skipped and announced with recording.failed; the others are added. So is one that was "
+				"locked (track.set lock) meanwhile, with project; without it, a locked track refuses the command. A "
+				"recording that "
 				"adds nothing leaves the project as it was, not modified, and records no undo step.",
 				{{"type", "object"}, {"additionalProperties", false},
 					{"properties",
@@ -670,6 +672,16 @@ namespace gnubase::engine
 				context.emit("recording.failed",
 					{{"reason",
 						"track " + std::to_string(trackId) + " was removed, so its recording " +
+							entry.value("path", std::string("of MIDI")) + " isn't added"}});
+				continue;
+			}
+			// Locked while it recorded: the other tracks' recordings are added. Any other command that adds to a
+			// locked track is refused (requireLockedKept).
+			if (found->second.lock && parameters.contains("project") && !entry.value("chordsOnly", false))
+			{
+				context.emit("recording.failed",
+					{{"reason",
+						found->second.name + " is locked, so its recording " +
 							entry.value("path", std::string("of MIDI")) + " isn't added"}});
 				continue;
 			}

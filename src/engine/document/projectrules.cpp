@@ -436,7 +436,7 @@ namespace gnubase::engine
 				element.position = logicalTicks(project, item.position);
 				element.length =
 					logicalTicks(project, {item.position.base, item.position.value + item.length}) - element.position;
-				element.locked = item.lock;
+				element.locked = isLocked(project, item);
 				if (item.mute)
 					element.properties.insert("isMuted");
 				if (empty)
@@ -469,7 +469,8 @@ namespace gnubase::engine
 					element.position;
 				// A locked audio part keeps its events as they are, as a locked event keeps its part (holdingLocked).
 				const auto holder = project.audioParts.find(event.part);
-				element.locked = event.lock || (holder != project.audioParts.end() && holder->second.lock);
+				element.locked =
+					isLocked(project, event) || (holder != project.audioParts.end() && holder->second.lock);
 				if (event.mute)
 					element.properties.insert("isMuted");
 				onTrack(std::move(element), event.track, event.color);

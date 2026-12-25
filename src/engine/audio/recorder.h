@@ -161,6 +161,9 @@ namespace gnubase::engine
 		std::vector<RecordTrack> tracks;
 		// MIDI recording (docs/features/midi-recording.md).
 		std::vector<MidiRecordTrack> midiTracks;
+		// The names of the record-enabled tracks that don't record as they are locked (track.set lock): recording
+		// doesn't start by a command while there are any (AudioEngine::record).
+		std::vector<std::string> locked;
 		// Whether each MIDI or instrument track moves recorded timestamps later by the current latency.
 		std::map<ObjectId, bool> midiLatencyCompensation;
 		MidiRecordMode midiMode = MidiRecordMode::NewParts;

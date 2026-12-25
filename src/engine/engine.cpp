@@ -307,9 +307,12 @@ namespace gnubase::engine
 				if (!track.enabled || channel == project.channels.end())
 					continue;
 				const bool notes = track.type == TrackType::Midi || track.type == TrackType::Instrument;
-				if (!channel->second.armed())
+				const bool locked = channel->second.armed() && track.lock; // nothing is added to it (#2929)
+				if (locked)
+					setup.locked.push_back(track.name);
+				if (!channel->second.armed() || locked)
 				{
-					if (notes && chords && channel->second.monitor)
+					if (notes && chords && (locked || channel->second.monitor))
 						setup.midiTracks.push_back({id, track.channel, true, {}});
 					continue;
 				}

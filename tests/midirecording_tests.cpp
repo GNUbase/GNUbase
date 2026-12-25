@@ -617,6 +617,10 @@ TEST_CASE("retrospective recording inserts what a track's input played while it 
 	run(client, "audio.render", {{"frames", 1000 + (3 * g_beat)}});
 	run(client, "transport.locate", {{"position", 2 * g_beat}});
 	run(client, "audio.render", {{"frames", 64}});
+	// A locked track takes nothing (#2929), and the buffer keeps it.
+	run(client, "track.set", {{"track", setup.track}, {"lock", true}});
+	CHECK_THAT(reject(client, "midi.insertRetrospective", {{"track", setup.track}}), ContainsSubstring("locked"));
+	run(client, "track.set", {{"track", setup.track}, {"lock", false}});
 	const Json added = run(client, "midi.insertRetrospective", {{"track", setup.track}});
 	CHECK(added.at("parts").size() == 1);
 	std::vector<Json> parts = setup.parts();
@@ -981,6 +985,11 @@ TEST_CASE("record enable follows the track selection without an undo step (#2887
 	CHECK(setup.parts().size() == 1);
 	CHECK(!armed(instrument));
 	CHECK(armed(midi.at("channel")));
+
+	// A locked track that follows the selection refuses the recording like one enabled with its button (#2929).
+	run(client, "track.set", {{"track", midi.at("id")}, {"lock", true}});
+	CHECK_THAT(reject(client, "transport.record", Json::object()), ContainsSubstring("is locked"));
+	run(client, "track.set", {{"track", midi.at("id")}, {"lock", false}});
 
 	// The settings: off, nothing follows; the audio one takes audio tracks along.
 	run(client, "settings.set",

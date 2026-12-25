@@ -5477,6 +5477,10 @@ namespace gnubase::engine
 	{
 		if (on && m_transport.countingIn())
 			return; // already on its way
+		if (on && m_describeRecording)
+			if (const std::vector<std::string> locked = m_describeRecording().locked; !locked.empty())
+				throw CommandError(
+					locked.front() + " is locked: unlock it, or turn its record enable off, to start recording");
 		time::Samples from = -1;
 		if (on && !m_transport.playing())
 		{
@@ -6214,7 +6218,8 @@ namespace gnubase::engine
 				sent(m_transport.stop());
 			});
 		command("transport.record",
-			"Starts recording (record true, the default): playback starts as with transport.play if it stood, and "
+			"Starts recording (record true, the default), refused while a record-enabled track is locked (track.set "
+			"lock): playback starts as with transport.play if it stood, and "
 			"recording where playback would start without the pre-roll, or where recordStart (transport.set) says; or "
 			"recording punches in where it plays. While a recording runs it does nothing, or with recordMode reRecord "
 			"throws that recording away and starts it again from where it started, with the pre-roll and the count-in; "
