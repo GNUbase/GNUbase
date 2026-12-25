@@ -201,7 +201,7 @@ namespace
 	// Opens the dialog through its UI command, as the main menu does.
 	void openDialog(test::UiApp& app)
 	{
-		app.keys().run("window.studioSetup", Json::object(), app.main(), nullptr);
+		app.keys().run("dialog.studioSetup", Json::object(), app.main(), nullptr);
 		REQUIRE(app.waitUntil([&app] { return open(app); }));
 		app.shell().step(std::chrono::milliseconds(0));
 	}
@@ -718,7 +718,7 @@ TEST_CASE("the studio setup command brings the open dialog to the front instead 
 	type(app, "#audio-ports input.show-as", 0, "Mic");
 
 	// MCP and Lua can run it while the dialog is open; the dialog keeps what the user changed in it.
-	app.keys().run("window.studioSetup", Json::object(), app.main(), nullptr);
+	app.keys().run("dialog.studioSetup", Json::object(), app.main(), nullptr);
 	app.shell().step(std::chrono::milliseconds(0));
 	CHECK(elements(app, "#studio-setup").size() == 1);
 	CHECK(elements(app, "#audio-ports input.show-as")[0].at("value") == "Mic");
@@ -1070,7 +1070,7 @@ TEST_CASE("the generic remote runs commands of the user interface and selects th
 						Json::array(
 							{Json{{"target", {{"type", "parameter"}, {"channel", 1}, {"target", {{"type", "pan"}}}}},
 								 {"pushButton", false}, {"toggle", false}},
-								Json{{"target", {{"type", "uiCommand"}, {"command", "window.studioSetup"}}},
+								Json{{"target", {{"type", "uiCommand"}, {"command", "dialog.studioSetup"}}},
 									{"pushButton", true}, {"toggle", false}}})}}})}});
 	const auto move = [&](int address)
 	{

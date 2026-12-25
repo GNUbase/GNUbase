@@ -2699,7 +2699,8 @@ TEST_CASE("the project window's info line and status line float in windows of th
 	CHECK(docking.stripPlace("project", "infoLine") == "top");
 
 	// The status line has no context menu: float it through ui.layout, as MCP and Lua do. Its window shows the record
-	// format, and a click on it opens the project setup in the project window, not in the strip's small window.
+	// format, and a click on it opens the project setup in the settings window (#1868), not in the strip's small
+	// window.
 	Json layout = savedLayout(app);
 	layout["windows"]["project"]["strips"]["statusLine"] = {{"visible", true}, {"place", "floating"}};
 	app.call("settings.set", {{"key", "ui.layout"}, {"value", layout}});
@@ -2714,9 +2715,13 @@ TEST_CASE("the project window's info line and status line float in windows of th
 			return format.size() == 1 && !format[0].value("text", std::string()).empty();
 		}));
 	app.ui().click(statusWindow, at("#strip #record-format"), ui::MouseButton::Left, 1, {});
-	REQUIRE(app.waitUntil([&app] { return !elements(app, "#project-setup").empty(); }));
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const ui::WindowId settings = app.appUi().settingsWindow();
+			return app.shell().find(settings) != nullptr && !elements(app, "#project-setup", settings).empty();
+		}));
 	CHECK(elements(app, "#project-setup", statusWindow).empty());
-	app.ui().key(std::nullopt, "Escape");
 	// Docked back through ui.layout, its window closes and the docked one shows again.
 	layout = savedLayout(app);
 	layout["windows"]["project"]["strips"]["statusLine"] = {{"visible", true}, {"place", "bottom"}};

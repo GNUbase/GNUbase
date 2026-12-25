@@ -2734,6 +2734,46 @@ dialog .dialog-titlebar
 	drag: drag;
 }
 
+/* A dialog's document in the settings window (docs/features/settings-window.md) fills the window beside the list of
+   categories, without its title and the buttons that close it. */
+body.embedded-dialog
+{
+	position: absolute;
+	left: 240dp;
+	top: 0;
+	right: 0;
+	bottom: 0;
+}
+
+.embedded-dialog dialog
+{
+	display: flex;
+	flex-direction: column;
+	box-sizing: border-box;
+	left: 0;
+	top: 0;
+	width: 100%;
+	height: 100%;
+	max-height: none;
+}
+
+.embedded-dialog .dialog-titlebar, .embedded-dialog .dialog-only
+{
+	display: none;
+}
+
+.embedded-dialog dialog .row, .embedded-dialog dialog .connections-row
+{
+	flex-wrap: wrap; /* a narrow window */
+}
+
+.embedded-dialog dialog > .content
+{
+	flex: 1 1 0;
+	height: auto;
+	min-height: 0;
+}
+
 /* List, tree and table views (ui/widgets.h). Rows inside a collapsed tree row are hidden; a tree row starts with its
    indent, which code sizes from its level, and its toggle, turned to point right while the row is collapsed. */
 listview

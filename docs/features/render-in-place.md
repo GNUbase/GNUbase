@@ -197,6 +197,13 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   through other channels or as a side-chain source, are in the file: those of its own parts and of the tracks that play
   it, MIDI tracks too, which solo silences live, also when `events` or `mode` selects the rendered track's events. The
   tracks that play it are locked with their parts (tested).
+- A side-chain source of the track's inserts or instrument (pp. 558, 996-997), also one that plays or sends into the
+  side-chain input (#74), adds to the file what the plugin makes of it, such as the ducking of a bass by a kick, and
+  nothing else (#3008): in a complete signal path render its own outputs and other sends aren't heard, so the kick plays
+  once when the rendered track is in the project. A render of some of the track's events (`events`, `mode`) keeps all
+  events and parts of the tracks that play into the side-chain input, directly or through other channels, whatever
+  `processing` is (tested with each). One exception: a track that also plays the rendered instrument with its notes
+  plays only the selected parts, into the side-chain too.
 - `sourceTracks` (p. 1473): `keep` (the default), `mute`, `disable` or `remove` the tracks it rendered.
   `hideSourceTracks` (p. 1473) hides them in the project window, unless they are removed, with `trackVisibility.set`,
   whose changes are settings, not undo steps: undoing the render leaves them hidden. `sourceEvents: mute` (p. 1476,

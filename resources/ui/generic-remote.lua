@@ -378,6 +378,23 @@ local function button(id, action, text)
 		"</button>"
 end
 
+-- The MIDI Input and MIDI Output lists.
+local function portFields()
+	local change = ' onchange="StudioSetup.generic.optionChanged(document)"'
+	return field(gnubase.ui.translate{id="studioSetup.midiInput"},
+		widgets.portSelect("generic-input", setup.midiPorts, remote.state.input, true, change)) ..
+		field(gnubase.ui.translate{id="studioSetup.midiOutput"},
+			widgets.portSelect("generic-output", setup.midiPorts, remote.state.output, false, change))
+end
+
+-- The MIDI ports changed: their lists show them, with what the page has chosen, and the rest of the page stays.
+function remote.showPorts(document)
+	local fields = portFields()
+	remote.building = true
+	document:GetElementById("generic-ports").inner_rml = fields
+	remote.building = false
+end
+
 -- Builds the page from its copy of the setup.
 local function showPage(document)
 	local state = remote.state
@@ -389,11 +406,8 @@ local function showPage(document)
 	end
 	local change = ' onchange="StudioSetup.generic.optionChanged(document)"'
 	remote.building = true
-	document:GetElementById("page-generic-remote").inner_rml = field(gnubase.ui.translate{id="studioSetup.midiInput"},
-		widgets.portSelect("generic-input", state.input, true, change)) ..
-		field(gnubase.ui.translate{id="studioSetup.midiOutput"},
-			widgets.portSelect("generic-output", state.output, false, change)) ..
-		'<div class="remote-row"><span class="label">' ..
+	document:GetElementById("page-generic-remote").inner_rml =
+		'<div id="generic-ports">' .. portFields() .. '</div><div class="remote-row"><span class="label">' ..
 		escape(gnubase.ui.translate{id="studioSetup.smartSwitchDelay"}) ..
 		'</span><input type="text" id="generic-smart-switch" value="' .. escape(state.smartSwitchDelay) .. '"' ..
 		change .. "/>" .. checkbox('id="generic-auto-select"' .. change, state.autoSelect) .. '<span class="flag">' ..

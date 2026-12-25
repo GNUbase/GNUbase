@@ -151,14 +151,14 @@ TEST_CASE("asking again for a dialog that is open brings the window it is in to 
 	const auto run = [&app](const char* command, ui::WindowId window)
 	{ app.keys().run(command, Json::object(), *app.shell().find(window), nullptr); };
 
-	run("window.preferences", app.main().id());
+	run("dialog.preferences", app.main().id());
 	CHECK(raised.empty()); // it opened where the user is
-	run("window.preferences", mixer);
+	run("dialog.preferences", mixer);
 	CHECK(raised == std::vector<ui::WindowId>{app.main().id()});
 
 	raised.clear();
-	run("window.projectSetup", mixer);
+	run("dialog.projectSetup", mixer);
 	CHECK(raised.empty());
-	run("window.projectSetup", app.main().id());
+	run("dialog.projectSetup", app.main().id());
 	CHECK(raised == std::vector<ui::WindowId>{mixer});
 }

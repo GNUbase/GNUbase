@@ -6,10 +6,11 @@ and the driver's control panel. It is `resources/ui/studio-setup.rml`, a `<dialo
 ([widgets.md](widgets.md)) whose Lua ([ui-lua.md](ui-lua.md)) reads and changes everything through engine commands, so
 MCP and Lua scripts can do all it does.
 
-- **Opening it.** The UI command `window.studioSetup` opens it, modal, in the window it runs in
-  (`app::AppUi::openStudioSetup`). As in the reference, Studio > Studio Setup in the main menu runs it
-  ([main-menu.md](main-menu.md)), and it has no key. There is one dialog: running the command while it is open, as
-  MCP and Lua can, brings it to the front with what the user changed in it (#394).
+- **Opening it.** Studio > Studio Setup in the main menu (`window.studioSetup`, [main-menu.md](main-menu.md)) shows it
+  in the settings window ([settings-window.md](settings-window.md)), where it keeps its Apply button; the UI command
+  `dialog.studioSetup` opens it as a dialog, modal, in the window it runs in. Neither has a key. There is one dialog:
+  running the command while it is open, as MCP and Lua can, brings it to the front with what the user changed in it
+  (#394).
 - **Pages.** The devices list on the left selects a page, as in the reference:
   - *Audio System*: the audio driver, a device of any backend in `audio.devices` (unavailable devices say so), the
     device's input and output latency in ms, its sample rate, Adjust for Record Latency (`adjustRecordLatency`,
