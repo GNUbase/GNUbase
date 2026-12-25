@@ -839,9 +839,11 @@
 			end
 		end
 
-		-- In the settings window, while the category shows: the devices or ports changed, here or elsewhere.
+		-- In the settings window, while the category shows: the devices or ports changed, here or elsewhere. Not while
+		-- Apply sends its changes: their events arrive before it is done, and it still reads the rows.
 		local function follows()
-			return setup.showing and setup.document ~= nil and setup.document:IsClassSet("embedded-dialog")
+			return setup.showing and not setup.applying and setup.document ~= nil and
+				setup.document:IsClassSet("embedded-dialog")
 		end
 
 		function setup.audioChanged()
@@ -1257,7 +1259,9 @@
 
 		-- Apply: sends the changes and shows what the engine made of them.
 		function setup.applyAndLoad(document)
+			setup.applying = true
 			local errors = setup.apply(document)
+			setup.applying = false
 			setup.load(document)
 			report(document, errors)
 		end

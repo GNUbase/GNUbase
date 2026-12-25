@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstddef>
 #include <cstdlib>
 #include <filesystem>
 #include <memory>
@@ -682,6 +683,56 @@ TEST_CASE("the studio setup follows the devices and ports in the settings window
 	f.app.call("audio.setDevice", {{"backend", "none"}, {"device", "gone"}, {"fallBackToDummy", true}});
 	REQUIRE(f.app.waitUntil([&] { return !f.message("#studio-setup-message").empty(); }));
 	CHECK(f.app.ui().dom(std::nullopt, "#project-error-dialog", 0).at("elements").empty());
+}
+
+TEST_CASE("Apply in the settings window sends the changes to several ports of each page (#1868)", "[ui]")
+{
+	auto backend = std::make_unique<midi::DummyBackend>();
+	backend->addLoopback("Keys");
+	backend->addLoopback("Pads");
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(backend));
+	Fixture f(std::move(backends));
+	f.app.call("audio.setDevice", {{"backend", "dummy"}, {"sampleRate", 48000}, {"blockSize", 512}});
+	f.open("window.studioSetup", "#studio-setup");
+	f.click("#devices-device");
+	f.type("#audio-ports tr:nth-child(1) input.show-as", "Mic");
+	f.type("#audio-ports tr:nth-child(2) input.show-as", "Guitar");
+
+	// The rows and the MPE inputs carry their port's place in midi.ports, from 1.
+	std::vector<std::size_t> inputs;
+	const Json before = f.app.call("midi.ports").at("ports");
+	for (std::size_t index = 0; index < before.size(); ++index)
+		if (before[index].at("input") == true)
+			inputs.push_back(index);
+	REQUIRE(inputs.size() == 2);
+	f.click("#devices-midi");
+	for (const std::size_t index : inputs)
+		f.type("#midi-ports tr[index=" + std::to_string(index + 1) + "] input.show-as",
+			"My " + before[index].at("name").get<std::string>());
+	f.click("#devices-mpe");
+	f.type(".mpe-port.shown input.mpe-pitch-range", "24");
+	f.choose("#mpe-input", 1);
+	REQUIRE(f.value("#mpe-input") == std::to_string(inputs[1] + 1));
+	f.type(".mpe-port.shown input.mpe-pitch-range", "36");
+
+	f.click("#apply");
+	CHECK(f.message("#studio-setup-message").empty());
+	const Json audioInputs = f.app.call("audio.ports").at("inputs");
+	CHECK(audioInputs[0].at("showAs") == "Mic");
+	CHECK(audioInputs[1].at("showAs") == "Guitar");
+	const Json after = f.app.call("midi.ports").at("ports");
+	CHECK(after[inputs[0]].at("showAs") == "My Keys");
+	CHECK(after[inputs[1]].at("showAs") == "My Pads");
+	CHECK(after[inputs[0]].at("mpe").at("pitchRange") == 24);
+	CHECK(after[inputs[1]].at("mpe").at("pitchRange") == 36);
+
+	// It follows the ports again afterwards.
+	f.app.call("midi.setPort",
+		{{"backend", after[inputs[0]].at("backend")}, {"id", after[inputs[0]].at("id")}, {"input", true},
+			{"showAs", "Piano"}});
+	const std::string row = "#midi-ports tr[index=" + std::to_string(inputs[0] + 1) + "] input.show-as";
+	REQUIRE(f.app.waitUntil([&] { return f.value(row) == "Piano"; }));
 }
 
 TEST_CASE("Learn ends when the settings window shows another category than the studio setup (#1868)", "[ui]")
