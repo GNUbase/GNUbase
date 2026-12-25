@@ -57,6 +57,11 @@
 	<textdisplay id="signature" class="display" field="signature" data-i18n-title="transport.signature"/>
 </div>
 <div class="transport-section transport-divider" section="rightDivider" data-i18n-label="transport.section.rightDivider" data-i18n-title="transport.section.rightDivider" divider="right" default="hidden"/>
+<div class="transport-section" section="externalSync" data-i18n-help="help.transportExternalSync" help-link="sync.md" data-i18n-label="transport.section.externalSync" data-i18n-title="transport.section.externalSync" default="hidden">
+	<button id="external-sync" field="externalSync" data-i18n-title="transport.externalSyncTip" data-i18n="transport.externalSync"/>
+	<span id="sync-status" class="sync-status" field="syncStatus" data-i18n-title="transport.syncStatus"/>
+	<button id="sync-setup-button" class="icon-only" command="window.syncSetup" data-i18n-title="transport.syncSetup"><svg class="icon" src="../icons/general-settings.svg"/></button>
+</div>
 <div class="transport-section" section="link" data-i18n-help="help.transportLink" help-link="link.md" data-i18n-label="transport.section.link" data-i18n-title="transport.section.link" default="hidden">
 	<button id="link" field="link" data-i18n-title="transport.linkTip"/>
 </div>

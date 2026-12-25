@@ -48,5 +48,5 @@ namespace gnubase::engine
 	using LinkFactory = std::function<std::unique_ptr<LinkSession>(double bpm, std::function<void()> changed)>;
 
 	// The LinkFactory of the network.
-	std::unique_ptr<LinkSession> makeLinkSession(double bpm, std::function<void()> changed);
+	std::unique_ptr<LinkSession> makeLinkSession(double bpm, const std::function<void()>& changed);
 }

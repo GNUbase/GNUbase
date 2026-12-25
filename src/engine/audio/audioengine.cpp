@@ -459,6 +459,7 @@ namespace gnubase::engine
 						m_engine->post("automation.syncValues");
 					}
 					m_link.poll();
+					m_sync.poll();
 					Playback::Cue cue;
 					cue.window = static_cast<time::Samples>(g_cueSeconds * m_device->format().sampleRate);
 					std::pair<uint64_t, time::Samples> chaseAnswer{
@@ -911,6 +912,7 @@ namespace gnubase::engine
 			rebuild();
 		updateRecorder();
 		m_link.sync(m_snapshots.latest(), m_transport.position());
+		m_sync.setProjectRate(m_snapshots.latest().frameRate);
 	}
 
 	void AudioEngine::updateRecorder()

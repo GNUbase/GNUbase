@@ -43,8 +43,9 @@ namespace gnubase::engine
 
 	double readableLinkTempo(double bpm) noexcept
 	{
-		for (double scale = 1.0; scale < 1e6; scale *= 10.0)
-			if (const double rounded = std::round(bpm * scale) / scale; sameLinkTempo(rounded, bpm))
+		for (int64_t scale = 1; scale < 1000000; scale *= 10)
+			if (const double rounded = std::round(bpm * static_cast<double>(scale)) / static_cast<double>(scale);
+				sameLinkTempo(rounded, bpm))
 				return std::clamp(rounded, time::g_minBpm, time::g_maxBpm);
 		return std::clamp(bpm, time::g_minBpm, time::g_maxBpm);
 	}

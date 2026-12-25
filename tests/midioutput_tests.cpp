@@ -1953,6 +1953,27 @@ TEST_CASE("sync.set sends MIDI clock and timecode to MIDI output ports", "[integ
 	CHECK(frames[8].time - frames[0].time == 80000000); // 8 quarter frames at 25 fps
 }
 
+TEST_CASE("the synchronization setup stays after a restart, without values that don't fit", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Json set;
+	{
+		Engine engine(gnubase::audio::makeBackends(), dir.path(), {});
+		Client client(engine);
+		run(client, "sync.set",
+			{{"midiClock", {{"ports", {"dummy/out/Synth"}}, {"sendInStop", true}}},
+				{"sources", {{"timecode", "mtc"}, {"lockFrames", 7}}}});
+		set = run(client, "sync.set", {{"mtc", {{"ports", {"dummy/out/Drums"}}}}});
+	}
+	Engine engine(gnubase::audio::makeBackends(), dir.path(), {});
+	Client client(engine);
+	CHECK(run(client, "sync.get") == set);
+	run(client, "settings.set", {{"key", "sync.setup"}, {"value", {{"sources", {{"lockFrames", "many"}}}}}});
+	CHECK(run(client, "sync.get") == set);
+	run(client, "settings.reset", {{"key", "sync.setup"}});
+	CHECK(run(client, "sync.get").at("sources").at("lockFrames") == 2);
+}
+
 TEST_CASE("sync.set while playing stops the clock at the ports it leaves and starts it with the song position at new "
 		  "ones",
 	"[integration]")

@@ -39,7 +39,7 @@ namespace gnubase::engine
 
 	time::Samples CuedChase::move(time::Samples to, uint32_t frames, double sampleRate) noexcept
 	{
-		const auto wholeBlocks = [frames](double samples)
+		const auto wholeBlocks = [frames](double samples) -> time::Samples
 		{ return ((std::llround(samples) + frames - 1) / frames) * static_cast<time::Samples>(frames); };
 		if (!m_pending)
 		{

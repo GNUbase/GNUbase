@@ -33,11 +33,17 @@ namespace
 	constexpr uint32_t g_block = 480; // 10 ms
 	constexpr double g_rate = 48000.0;
 	constexpr HostTime g_second = 1000000000;
+
+	// A tempo as a peer sends it, in whole microseconds per beat.
+	double sentTempo(double bpm)
+	{
+		return 60e6 / static_cast<double>(std::llround(60e6 / bpm));
+	}
 	constexpr double g_tolerance = LinkFollower::g_tolerance + 0.0005; // seconds; and the audio blocks' rounding
 
 	Json run(Client& client, const std::string& command, Json parameters = Json::object())
 	{
-		Result result = client.call(command, std::move(parameters));
+		const Result result = client.call(command, std::move(parameters));
 		INFO(command << ": " << result.error);
 		REQUIRE(result.ok());
 		return result.value;
@@ -133,11 +139,11 @@ TEST_CASE("a Link tempo gets the fewest decimals that mean the same to Link", "[
 {
 	for (const double bpm : {120.0, 120.5, 128.123, 33.3, 999.0})
 	{
-		const double sent = 60e6 / std::llround(60e6 / bpm); // as a peer sends it, in microseconds per beat
+		const double sent = sentTempo(bpm);
 		CHECK(sameLinkTempo(sent, bpm));
 		CHECK(readableLinkTempo(sent) == Catch::Approx(bpm).margin(0.001));
 	}
-	CHECK(readableLinkTempo(60e6 / std::llround(60e6 / 120.5)) == 120.5);
+	CHECK(readableLinkTempo(sentTempo(120.5)) == 120.5);
 	CHECK_FALSE(sameLinkTempo(120.0, 120.01));
 }
 
@@ -313,7 +319,7 @@ TEST_CASE("Link shares the project's tempo with its peers", "[integration]")
 	eventually(client, "link.get", [](const Json& link) { return link.at("peers") == 1; });
 	const size_t steps = run(client, "history.get").at("steps").size();
 	for (const double tempo : {99.0, 111.25, 87.3})
-		peer->setTempo(60e6 / std::llround(60e6 / tempo), gnubase::hostTime());
+		peer->setTempo(sentTempo(tempo), gnubase::hostTime());
 	eventually(client, "project.get", tempoIs(87.3));
 	CHECK(run(client, "history.get").at("steps").size() == steps);
 

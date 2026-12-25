@@ -120,6 +120,8 @@ namespace gnubase::engine
 
 		// Command thread: the user setting audio.stopAfterPunchOut, for the transport.
 		void setStopAfterPunchOut(bool stop);
+		// Command thread: the synchronization setup, for its user setting.
+		SyncOutput& syncSetup() { return m_sync; }
 		// Command thread: Ableton Link, for its user settings and tests.
 		LinkSync& link() { return m_link; }
 		// The user setting meter.resetOnStart.

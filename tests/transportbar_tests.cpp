@@ -662,7 +662,7 @@ TEST_CASE(
 	const ui::WindowId panel = app.appUi().transportPanel()->id();
 	CHECK(app.ui().dom(panel, "[divider]", 0).at("elements").empty());
 	CHECK(app.ui().dom(panel, "[setup-section=leftDivider]", 0).at("elements").empty());
-	CHECK(app.appUi().docking().sections("transportPanel", "transport").size() == 11);
+	CHECK(app.appUi().docking().sections("transportPanel", "transport").size() == 12);
 }
 
 TEST_CASE("a transport set saved before the dividers keeps them hidden in their places, and the bar still hides its "
@@ -686,8 +686,8 @@ TEST_CASE("a transport set saved before the dividers keeps them hidden in their 
 		app.shell().step(std::chrono::milliseconds(0));
 		CHECK(app.appUi().docking().sections("project", "transport") ==
 			std::vector<std::string>{"midiAutoQuantize", "leftDivider", "locators", "locatorRange", "punchPoints",
-				"transportControls", "timeDisplays", "prePostRoll", "tempoSignature", "rightDivider", "link", "click",
-				"clickPattern"});
+				"transportControls", "timeDisplays", "prePostRoll", "tempoSignature", "rightDivider", "externalSync",
+				"link", "click", "clickPattern"});
 		const std::vector<std::string> shown = app.shownSections("transport-bar");
 		const auto has = [&shown](const std::string& id)
 		{ return std::find(shown.begin(), shown.end(), id) != shown.end(); };
@@ -2703,7 +2703,7 @@ TEST_CASE("setup panes show and hide the transport bar's and the transport panel
 	const Json layout = app.call("settings.get", {{"key", "ui.layout"}}).at("value");
 	CHECK(layout.at("windows").at("project").at("sections").at("transport").at("hidden") ==
 		Json::array({"midiAutoQuantize", "leftDivider", "locators", "punchPoints", "prePostRoll", "rightDivider",
-			"link", "clickPattern"}));
+			"externalSync", "link", "clickPattern"}));
 
 	// The transport panel has sections of its own.
 	app.ui().key(std::nullopt, "F2");
@@ -2787,8 +2787,8 @@ TEST_CASE("setup panes save and recall presets and reset their sections to the d
 	REQUIRE(saved.size() == 1);
 	CHECK(saved.at(0).at("name") == "Compact");
 	CHECK(saved.at(0).at("hidden") ==
-		Json::array(
-			{"midiAutoQuantize", "leftDivider", "locators", "prePostRoll", "rightDivider", "link", "clickPattern"}));
+		Json::array({"midiAutoQuantize", "leftDivider", "locators", "prePostRoll", "rightDivider", "externalSync",
+			"link", "clickPattern"}));
 	CHECK(saved.at(0).at("order").at(2) == "locators");
 	REQUIRE(app.waitUntil([&exists] { return exists("#transport-setup [setup-preset=Compact]"); }));
 

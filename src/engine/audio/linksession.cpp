@@ -5,7 +5,6 @@
 
 #include <chrono>
 #include <cmath>
-#include <utility>
 
 namespace gnubase::engine
 {
@@ -90,7 +89,7 @@ namespace gnubase::engine
 		};
 	}
 
-	std::unique_ptr<LinkSession> makeLinkSession(double bpm, std::function<void()> changed)
+	std::unique_ptr<LinkSession> makeLinkSession(double bpm, const std::function<void()>& changed)
 	{
 		return std::make_unique<NetworkSession>(bpm, changed);
 	}

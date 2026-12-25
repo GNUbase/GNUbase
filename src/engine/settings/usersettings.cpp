@@ -1627,6 +1627,11 @@ namespace gnubase::engine::settings
 								{"folder", {{"type", "string"}, {"minLength", 1}}},
 								{"mixdown", {{"type", "boolean"}}}}}},
 					Json::object()},
+				{"sync.setup",
+					"The project synchronization setup (reference manual pp. 1507-1511): the values changed with "
+					"sync.set, as "
+					"sync.get returns them without the status.",
+					Json{{"type", "object"}}, Json::object()},
 				{"transport.cycleFollowsMarkers",
 					"Locating to a marker sets the left and right locators to it (marker.locate, marker.locateNext, "
 					"marker.locatePrevious): a cycle marker's range, or from a position marker to the next marker.",

@@ -1000,8 +1000,8 @@ TEST_CASE("reading an Ableton Link session and following it passes the RT checke
 			const gnubase::HostTime at = position * 1000000000 / 48000;
 			const double read = session->phaseAt(at, bar.quantum);
 			phases += read;
-			const int64_t to = follower.follow(
-				position, position, 480, std::fmod(at * 2e-9 + 2.0, bar.quantum), tempo, signatures, 48000.0);
+			const int64_t to = follower.follow(position, position, 480,
+				std::fmod((static_cast<double>(at) * 2e-9) + 2.0, bar.quantum), tempo, signatures, 48000.0);
 			if (to != CuedChase::g_keep)
 			{
 				moved = true;

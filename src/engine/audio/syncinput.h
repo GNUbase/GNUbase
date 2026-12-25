@@ -45,6 +45,10 @@ namespace gnubase::engine
 		void reset() noexcept;
 
 		bool locked() const { return m_locked; }
+		// The frame count of the timecode it is locked to, as MIDI timecode numbers them (0 24, 1 25, 2 30 drop,
+		// 3 30), -1 while unlocked; and its frame rate, pulled down if the project's is.
+		int lockedCode() const { return m_locked ? m_code : -1; }
+		static time::FrameRate rateOf(int code, time::FrameRate project) noexcept;
 
 		// The start or move that waits for its cue: any thread but the audio thread reads its target and answers it.
 		CuedChase& chase() { return m_chase; }

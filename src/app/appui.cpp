@@ -2092,6 +2092,22 @@ namespace gnubase::app
 					m_transport.value(setting, false);
 			});
 
+		// The project synchronization setup (#197, reference manual pp. 1507-1513).
+		m_syncChanged.emplace(m_binding.on("sync.changed", [this](const engine::Event& event)
+			{ m_externalSync = event.data.at("sources").at("externalSync").get<bool>(); }));
+		m_binding.send("sync.get", engine::Json::object(),
+			[this](const engine::Result& result)
+			{
+				if (result.ok())
+					m_externalSync = result.value.at("sources").at("externalSync").get<bool>();
+			});
+		m_keys.add({"sync.toggleExternal", "Switches external synchronization on or off (Activate External Sync).",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{ m_binding.send("sync.set", {{"sources", {{"externalSync", !m_externalSync}}}}); }});
+		m_keys.checkWhen("sync.toggleExternal", [this](const engine::Json&) { return m_externalSync; });
+		m_keys.add({"window.syncSetup", "Opens the project synchronization setup: what the project follows and sends.",
+			[this](ui::Window& window, Rml::Element* /*zone*/) { openOnce(window, "sync-setup.rml", m_syncSetup); }});
+
 		// Ableton Link (#1853): the Transport menu's switches show what is on.
 		m_linkChanged.emplace(
 			m_binding.on("link.changed", [this](const engine::Event& event) { m_link = event.data; }));

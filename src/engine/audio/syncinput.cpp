@@ -8,23 +8,22 @@ namespace gnubase::engine
 {
 	namespace
 	{
-		// The frame rate of an MTC frame count (0 24, 1 25, 2 30 drop, 3 30): pulled down if the project's is.
-		time::FrameRate rateOf(int code, time::FrameRate project) noexcept
-		{
-			int fps = 30;
-			if (code == 0)
-				fps = 24;
-			else if (code == 1)
-				fps = 25;
-			const bool drop = code == 2;
-			const int counted = project.framesPerSecond > 30 ? project.framesPerSecond / 2 : project.framesPerSecond;
-			return {fps, project.pullDown && counted == fps && project.dropFrame == drop, drop};
-		}
-
 		double quartersPerSecond(time::FrameRate rate) noexcept
 		{
 			return rate.framesPerSecond * 4.0 * 1000.0 / (rate.pullDown ? 1001.0 : 1000.0);
 		}
+	}
+
+	time::FrameRate SyncFollower::rateOf(int code, time::FrameRate project) noexcept
+	{
+		int fps = 30;
+		if (code == 0)
+			fps = 24;
+		else if (code == 1)
+			fps = 25;
+		const bool drop = code == 2;
+		const int counted = project.framesPerSecond > 30 ? project.framesPerSecond / 2 : project.framesPerSecond;
+		return {fps, project.pullDown && counted == fps && project.dropFrame == drop, drop};
 	}
 
 	void SyncFollower::reset() noexcept

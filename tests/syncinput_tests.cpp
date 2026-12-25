@@ -354,7 +354,9 @@ TEST_CASE("sync.set follows MIDI timecode that comes in at a MIDI input and stop
 	CHECK(transport.at("playing") == true);
 	// The last quarter frame was 10.08 s, a block before the block that started there, which played.
 	CHECK(transport.at("position") == 483840 + (8 * g_block));
+	CHECK(run(client, "sync.get").at("status") == Json{{"locked", true}, {"frameRate", "25"}});
 	run(client, "audio.render", {{"frames", g_block}}); // the timecode dropped out: playback stops
+	CHECK(run(client, "sync.get").at("status") == Json{{"locked", false}, {"frameRate", nullptr}});
 	transport = run(client, "transport.get");
 	CHECK(transport.at("playing") == false);
 	CHECK(transport.at("position") == 483840 + (8 * g_block)); // it stopped where the lock had played to
