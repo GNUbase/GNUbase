@@ -114,7 +114,7 @@ namespace gnubase::engine
 		}
 
 		// The project without what the renders don't play: no events and parts yet, no solo, no automation, and no
-		// plugins on the channels bounced.
+		// plugins and delay on the channels bounced: the new events play with the delay (#2930).
 		Project withoutEvents(const Project& project, const std::set<ObjectId>& tracks)
 		{
 			Project input = project;
@@ -135,6 +135,7 @@ namespace gnubase::engine
 					input.slots.erase(slot);
 				channel.slots.clear();
 				channel.preFaderSlots = 0;
+				channel.delay = 0.0;
 			}
 			return input;
 		}
