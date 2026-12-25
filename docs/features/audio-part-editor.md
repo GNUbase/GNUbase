@@ -192,9 +192,9 @@ it, which may be older than it, leaves that selection as it is.
   and `soloEditorMode` (`editor.set`, `editor.get`, `editor.changed`): Solo All Parts (`allParts`) or Solo follows
   'Part Editing Mode' (`editingMode`). While an audio part editor is open with it on, of the audio tracks only the
   events of its parts (all it shows, or the editable ones) play, in the project's playback and in the renders that
-  take what plays (`mixdown.export`): the render snapshot's playlists leave out the others (`Project::soloParts`, as
-  Solo Instrument does for notes, [drum-editor.md](drum-editor.md)), also those of the same track that aren't in the
-  editor. Freezes and renders in place (`track.freeze`, `track.renderInPlace`) don't follow it, as they don't follow
+  take what plays (mixdowns of every range and with every Effects choice, [mixdown.md](mixdown.md), #3073): the render
+  snapshot's playlists leave out the others (`Project::soloParts`, as Solo Instrument does for notes,
+  [drum-editor.md](drum-editor.md)), also those of the same track that aren't in the editor. Freezes and renders in place (`track.freeze`, `track.renderInPlace`) don't follow it, as they don't follow
   channel solo: they compile the project without it ([render-in-place.md](render-in-place.md)). Several editors solo
   their parts together. It changes what plays, not the project: no undo step, and the project stays as saved.
   MIDI tracks and instruments play as before, unless a MIDI editor soloes its parts too, and that editor's solo alone

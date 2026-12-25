@@ -107,6 +107,14 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   (#73) are channels of their own: the file of the instrument's channel leaves them out, and each has its own file when
   it is exported too, so the files add up to the mix. An output bus among the channels is its own path.
   `processing` and `point` exclude each other.
+- **The editors' solos** (#3073). Every export follows Solo Editor ([midi-editors.md](midi-editors.md),
+  [audio-part-editor.md](audio-part-editor.md)) and Solo Instrument ([drum-editor.md](drum-editor.md)) as playback
+  does, whatever its range and `processing`: of the tracks they affect, the files have only the soloed parts and
+  sounds. The solos are those of the live render snapshot when `mixdown.export`, `mixdown.quickExport` or
+  `mixdown.queueExport` starts, the moment of the rest of the export's state, not when an entry was added to the queue;
+  closing the editor later doesn't change them. The renders that compile a project of their own (arranger chains and
+  the complete signal path) get them from `RenderSnapshot::soloNotes` and `soloParts`, as `project.get` doesn't have
+  them. Render in place and freeze ignore them ([render-in-place.md](render-in-place.md)).
 - **Formats** (pp. 1495–1500): `format` `wav`, `aiff` or `flac`, written by `AudioFileWriter`; `sampleFormat`
   `int16`, `int24` (the default), `int32`, `float32` or `float64`, the names `project.set` uses for the record bit
   depth. AIFF takes the integer ones, FLAC 16 and 24 bits. `sampleRate` converts from the project's rate with the
@@ -465,6 +473,10 @@ bus's settings and automation, also for an effect channel with a sender and for 
 keys; the conflict cases check `mixdown.conflicts`, `ask` and the queue's answer. In
 `tests/mixdown_ui_tests.cpp` a small-window case exports cycle markers with Effects and restores both from the queue,
 and another answers Always Ask each way.
+
+The solo case (#3073) exports a track with Solo Editor and with Solo Instrument on, as a locator range, a cycle marker
+and an arranger chain with every `processing`, also from the queue with the editor closed while it renders, and compares
+each file with the same export with the silenced events or notes muted instead.
 
 The metadata cases in `tests/mixdown_tests.cpp` parse the written cue, list and iXML chunks: markers at another sample
 rate, cut to the file, in cycle marker and arranger chain files, and the iXML fields in WAV and AIFF files. The After

@@ -2186,6 +2186,127 @@ TEST_CASE("an export prepares its later renders from the project that it started
 	}
 }
 
+TEST_CASE("an editor's solo is in every export, whatever its range and effects (#3073)", "[integration]")
+{
+	// Two parts (Solo Editor) or two drum sounds (Solo Instrument) on one track, another track beside it. With the
+	// solo, each export has what it has without it once all else is muted.
+	const bool instrument = GENERATE(false, true);
+	const bool queued = GENERATE(false, true);
+	CAPTURE(instrument, queued);
+	Session project;
+	Client& client = project.client;
+	Json solo = {{"editor", "window"}, {instrument ? "soloInstrument" : "soloEditor", true}};
+	Json unsoloed; // the parts and events, or the notes, that the solo silences
+	Json part;
+	ObjectId channel = 0;
+	if (instrument)
+	{
+		const Json added = run(client, "track.add",
+			{{"type", "instrument"}, {"timeBase", "linear"}, {"instrument", "testSynth"}, {"name", "Drums"}});
+		channel = added.at("channel").at("id").get<ObjectId>();
+		const Json track = added.at("track").at("id");
+		run(client, "track.set",
+			{{"track", track}, {"drumMap", run(client, "project.get").at("drumMaps").at(0).at("id")}});
+		part = run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 6000}}).at("part").at("id");
+		const auto ticks = [](int64_t samples)
+		{ return samples * 2 * gnubase::time::g_ticksPerQuarter / 48000; }; // 120 bpm
+		const Json notes = run(client, "note.add",
+			{{"part", part},
+				{"notes",
+					{{{"position", 0}, {"length", ticks(2000)}, {"pitch", 36}, {"velocity", 0.9}},
+						{{"position", ticks(2500)}, {"length", ticks(2000)}, {"pitch", 48}, {"velocity", 0.9}}}}})
+							   .at("notes");
+		solo["selection"] = Json::array({{{"part", part}, {"note", notes.at(0).at("id")}}});
+		unsoloed = notes.at(1).at("id");
+	}
+	else
+	{
+		channel = project.addTrack("Two parts", 0, 2000);
+		const Json first = run(client, "project.get").at("audioEvents").at(0);
+		part = run(client, "event.toPart", {{"events", {first.at("id")}}}).at("events").at(0);
+		const Json second = run(client, "audioEvent.add",
+			{{"track", first.at("track")}, {"clip", project.clip}, {"position", 2500}, {"offset", 0}, {"length", 2000}})
+								.at("event")
+								.at("id");
+		unsoloed = Json::array({second});
+		project.addTrack("Other", 1000, 3000);
+		const Json events = run(client, "project.get").at("audioEvents");
+		for (const Json& event : events)
+			if (event.at("track") != first.at("track"))
+				unsoloed.push_back(event.at("id"));
+	}
+	const auto mute = [&](bool on)
+	{
+		if (instrument)
+			run(client, "note.set", {{"part", part}, {"notes", {{{"id", unsoloed}, {"mute", on}}}}});
+		else
+			run(client, "event.set", {{"events", unsoloed}, {"mute", on}});
+	};
+
+	// The same 5000 samples as the locators' range, a cycle marker and an arranger chain, with each processing.
+	const Json markers = run(client, "track.add", {{"type", "marker"}, {"timeBase", "linear"}}).at("track").at("id");
+	const Json marker =
+		run(client, "marker.add", {{"track", markers}, {"type", "cycle"}, {"position", 0}, {"end", 5000}})
+			.at("marker")
+			.at("id");
+	run(client, "track.add", {{"type", "arranger"}, {"timeBase", "linear"}});
+	const Json section = run(client, "arranger.add", {{"position", 0}, {"end", 5000}}).at("event").at("id");
+	const Json chain = run(client, "arranger.addChain", {{"name", "Once"}}).at("chain").at("id");
+	run(client, "arranger.setChain", {{"chain", chain}, {"steps", {{{"event", section}}}}});
+	std::vector<Json> exports;
+	for (const Json& range : {Json{{"start", 0}, {"end", 5000}}, Json{{"cycleMarkers", Json::array({marker})}},
+			 Json{{"arrangerChains", Json::array({chain})}}})
+		for (const char* processing : {"insertsAndStrip", "dry", "completeSignalPath", "completeSignalPathMasterFx"})
+		{
+			Json settings = {{"folder", project.folder.path().u8string()}, {"name", "x"}, {"channels", {channel}},
+				{"sampleFormat", "float32"}, {"processing", processing}};
+			settings.update(range);
+			exports.push_back(std::move(settings));
+			if (queued)
+				run(client, "mixdown.queueAdd", {{"settings", exports.back()}});
+		}
+	const auto audio = [](const Json& result)
+	{ return readFile(result.at("files").at(0).at("path").get<std::string>()).samples; };
+	// During the queue's job, once its first render runs: what the entries play is from when the command started.
+	const auto exported = [&](const std::function<void()>& during = [] {})
+	{
+		std::vector<std::vector<float>> files;
+		if (queued)
+		{
+			const Json job = gnubase::test::whileHeld(project.engine, client, "mixdown.queueExport", Json::object(),
+				[&during](uint64_t /*job*/) { during(); });
+			INFO(job.dump());
+			REQUIRE(job.at("state") == "done");
+			for (const Json& entry : job.at("result").at("entries"))
+				files.push_back(audio(entry));
+		}
+		else
+		{
+			for (const Json& settings : exports)
+				files.push_back(audio(run(client, "mixdown.export", settings)));
+		}
+		REQUIRE(files.size() == exports.size());
+		return files;
+	};
+
+	const std::vector<std::vector<float>> everything = exported();
+	mute(true);
+	const std::vector<std::vector<float>> expected = exported();
+	mute(false);
+	run(client, "editor.open",
+		{{"editor", "window"}, {"parts", Json::array({part})}, {"content", instrument ? "drum" : "audioPart"}});
+	run(client, "editor.set", solo);
+	const std::vector<std::vector<float>> soloed =
+		exported([&] { run(client, "editor.close", {{"editor", "window"}}); });
+	for (size_t i = 0; i < exports.size(); ++i)
+	{
+		INFO(exports[i].dump());
+		CHECK(peakOf(expected[i]) > 0.01F);
+		CHECK(firstDifference(everything[i], expected[i]) != -1);
+		CHECK(firstDifference(soloed[i], expected[i]) == -1);
+	}
+}
+
 TEST_CASE("a mixdown keeps the split outputs of a slot when it leaves out a track above", "[integration]")
 {
 	Session project;

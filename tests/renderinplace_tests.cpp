@@ -2382,7 +2382,7 @@ TEST_CASE("freezes and renders keep the events outside the parts an audio part e
 	REQUIRE(events.size() == 2);
 	const ObjectId part =
 		run(project.client, "event.toPart", {{"events", {events.at(0).at("id")}}}).at("events").at(0).get<ObjectId>();
-	const std::string render = GENERATE("freeze", "channelSettings", "dry", "separateEvents");
+	const std::string render = GENERATE("freeze", "channelSettings", "dry", "completeSignalPath", "separateEvents");
 	CAPTURE(render);
 	const auto rendered = [&]
 	{

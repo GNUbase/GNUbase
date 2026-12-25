@@ -927,11 +927,17 @@ namespace gnubase::engine
 		}
 
 		// Parses project, project.get's, for an export with these settings if its renders play something else than the
-		// live project: an arranger chain or a channel's complete signal path.
-		void parseFor(const Json& settings, const Json& project, std::shared_ptr<const Project>& document)
+		// live project: an arranger chain or a channel's complete signal path. The editors' solos aren't in
+		// project.get; they come from the live snapshot, which the other exports play, so that all follow them (#3073).
+		void parseFor(const Json& settings, const Json& project, const RenderSnapshot& live,
+			std::shared_ptr<const Project>& document)
 		{
-			if (!document && (completePath(settings) || settings.contains("arrangerChains")))
-				document = std::make_shared<const Project>(projectFromJson(project));
+			if (document || (!completePath(settings) && !settings.contains("arrangerChains")))
+				return;
+			Project parsed = projectFromJson(project);
+			parsed.soloNotes = live.soloNotes;
+			parsed.soloParts = live.soloParts;
+			document = std::make_shared<const Project>(std::move(parsed));
 		}
 
 		// What a render with request's parameters plays of a compiled project.
@@ -2120,7 +2126,7 @@ namespace gnubase::engine
 	Jobs::Work AudioEngine::exportWork(const Json& settings, const Json& project,
 		std::shared_ptr<const Project>& document, const std::shared_ptr<MixdownFiles>& batch)
 	{
-		parseFor(settings, project, document);
+		parseFor(settings, project, m_snapshots.latest(), document);
 		std::vector<MixdownRender> renders = mixdownRenders(settings, project, document.get());
 		if (settings.value("conflicts", std::string("unique")) == "ask")
 			if (const std::vector<std::string> taken = takenFiles(renders); !taken.empty())
@@ -2364,6 +2370,8 @@ namespace gnubase::engine
 				"each channel puts out; dry is source of point, before the plugin slots, EQ and panner, for channels "
 				"only; completeSignalPath is what the channel plays alone into its output bus, through its groups and "
 				"effect channels, before the bus's own settings, and completeSignalPathMasterFx after them. "
+				"Whatever the range and processing, the files follow the open editors' soloEditor and soloInstrument "
+				"(editor.set) as they are when the export starts. "
 				"broadcastWave gives WAV files a Broadcast Wave chunk: its description, author and reference default "
 				"to the preferences audio.broadcastDescription, "
 				"audio.broadcastAuthor and audio.broadcastReference and are cut to 256, 32 and 32 bytes; it has the "
@@ -2458,7 +2466,7 @@ namespace gnubase::engine
 				for (Json& settings : exports)
 				{
 					settings["conflicts"] = "overwrite"; // the names that overwriting would write
-					parseFor(settings, project, document);
+					parseFor(settings, project, m_snapshots.latest(), document);
 					for (std::string& file : takenFiles(mixdownRenders(settings, project, document.get())))
 						if (std::find(files.begin(), files.end(), file) == files.end()) // several jobs' file
 							files.push_back(std::move(file));

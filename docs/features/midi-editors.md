@@ -53,7 +53,7 @@ orders them anew (`track.move`, a part move), or a new or loaded project (#625),
   editors solo their parts together. The views give `Project::soloParts`, which every render snapshot takes, so notes
   held as it goes on play to their own ends, as those of a part that is removed do. The tracks' solo states stay as
   they are, it is no undo step and the project stays as saved; renders in place and freezes don't follow it, mixdowns
-  do. Closing the editor ends the solo.
+  of every range and with every Effects choice do ([mixdown.md](mixdown.md), #3073). Closing the editor ends the solo.
 
 ## In the UI
 
