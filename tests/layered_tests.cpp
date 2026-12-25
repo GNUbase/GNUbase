@@ -843,3 +843,48 @@ TEST_CASE(
 	CHECK(render(2) == one);
 	CHECK(render(8) == one);
 }
+
+TEST_CASE("a layered instrument's channels export and freeze whatever tracks are above it", "[integration]")
+{
+	Stack stack({{60}, {60}}, 0);
+	const gnubase::test::TempDir dir;
+	run(stack.client, "project.save", {{"path", (dir.path() / "layers.dawproject").u8string()}});
+	const ObjectId layer =
+		run(stack.client, "layered.addLayer", {{"folder", stack.folder}, {"instrument", "testSynth"}})
+			.at("track")
+			.at("id")
+			.get<ObjectId>();
+	const auto finished = [&stack](const std::string& command, const Json& parameters)
+	{
+		const Json started = run(stack.client, command, parameters);
+		const Json job = gnubase::test::waitForJob(stack.client, started.at("job").at("id").get<uint64_t>());
+		INFO(command << ": " << job.dump());
+		REQUIRE(job.at("state") == "done");
+		return job.at("result");
+	};
+	const auto exported = [&](const Json& parameters)
+	{
+		Json request = {{"folder", dir.path().u8string()}, {"name", "layers"}, {"start", 0}, {"end", 2 * g_beat},
+			{"sampleFormat", "float32"}, {"conflicts", "overwrite"}};
+		request.update(parameters);
+		const Json result = finished("mixdown.export", request);
+		const std::unique_ptr<AudioFileReader> reader =
+			AudioFileReader::open(result.at("files").at(0).at("path").get<std::string>());
+		std::vector<float> samples(static_cast<size_t>(reader->info().frames * reader->info().channels));
+		REQUIRE(reader->read(samples.data(), static_cast<size_t>(reader->info().frames)) > 0);
+		return samples;
+	};
+	const Json folder = {{"channels", {stack.channelOf(stack.folder)}}};
+	const std::vector<float> alone = exported(folder);
+	CHECK(std::any_of(alone.begin(), alone.end(), [](float sample) { return std::abs(sample) > 0.01F; }));
+	const std::vector<float> mix = exported(Json::object());
+
+	const Json above = run(stack.client, "track.add", {{"type", "audio"}, {"index", 0}}).at("track").at("id");
+	run(stack.client, "track.add", {{"type", "audio"}, {"index", 0}});
+	CHECK(exported(folder) == alone);
+	CHECK(exported({{"channels", {stack.channelOf(layer)}}}).size() == alone.size());
+	run(stack.client, "track.set", {{"track", above}, {"enabled", false}});
+	CHECK(exported(Json::object()) == mix);
+	finished("track.freeze", {{"tracks", {layer}}});
+	run(stack.client, "audio.render", {{"frames", 256}});
+}

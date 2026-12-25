@@ -159,8 +159,8 @@ namespace gnubase::engine
 	// the bus's settings as static values and the points of its lanes.
 	std::unique_ptr<ChannelAutomation> busAutomation(const RenderBus& bus);
 
-	// The instrument parameters that a channel's automation lanes target. A drum machine's pads (#182) have lanes for
-	// these alone; their other values come with its samples (processors::DrumMachine::setPadValues).
+	// The instrument parameters that a channel's automation lanes and modulators target. A drum machine's pads (#182)
+	// have lanes for these alone; their other values come with its samples (processors::DrumMachine::setPadValues).
 	std::set<uint32_t> automatedInstrumentParameters(const RenderChannel& channel);
 
 	// The value of a curve at a project position (see AutomationLane): before the first point its value, after the

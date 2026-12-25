@@ -19,6 +19,8 @@ namespace gnubase::engine
 {
 	inline constexpr uint32_t g_modulationInterval = 64;
 
+	struct AutomationDelays;
+
 	// Which of the automation's event buffers a parameter's events are in (AutomationPlayer::play).
 	enum class ModulationRoute : uint8_t
 	{
@@ -45,8 +47,9 @@ namespace gnubase::engine
 		double value = 0.0;     // the static value
 		double minimum = 0.0;
 		double maximum = 1.0;
-		bool glides = false;   // PlayedLane::glides
-		bool reported = false; // PlayedLane::reported: no event has its static value, so the player sends it back
+		bool glides = false;       // PlayedLane::glides
+		bool reported = false;     // PlayedLane::reported: no event has its static value, so the player sends it back
+		bool interpolates = false; // PlayedLane::interpolates: its events are breakpoints
 	};
 
 	// A connection from a modulator to a target, or to a parameter of a modulator (modulated, parameter).
@@ -81,11 +84,12 @@ namespace gnubase::engine
 
 		// Changes a block's automation events (AutomationPlayer::play): the ones of the plan's targets are the values
 		// that the modulation moves, and events with the moved values replace them, every g_modulationInterval frames.
-		// revision tells a new plan. slots: as for AutomationPlayer::play. fresh: the channel's first block, in which
-		// nothing glides, as the fader has no value yet.
+		// revision tells a new plan. slots and delays: as for AutomationPlayer::play; a target whose audio arrives late
+		// gets the signal of that many frames ago. fresh: the channel's first block, in which nothing glides, as the
+		// fader has no value yet.
 		void process(const ModulationPlan& plan, uint64_t revision, bool fresh, const graph::TransportBlock& transport,
-			uint32_t frames, double sampleRate, const std::vector<ObjectId>& slots, graph::EventBuffer& source,
-			graph::EventBuffer& fader, graph::EventBuffer& plugins) noexcept;
+			uint32_t frames, double sampleRate, const std::vector<ObjectId>& slots, const AutomationDelays& delays,
+			graph::EventBuffer& source, graph::EventBuffer& fader, graph::EventBuffer& plugins) noexcept;
 
 	private:
 		// A modulator's state from step to step.
@@ -101,6 +105,15 @@ namespace gnubase::engine
 			double from = 0.5;              // Random's drift
 			double to = 0.5;
 			double output = 0.0; // 0 to 1
+			int64_t since = 0;   // the frame it started at (Step::begin), and its output there, which it has before
+			double first = 0.0;
+		};
+		// The outputs of a step, each at its modulator's index in m_states.
+		struct Step
+		{
+			int64_t begin = 0; // counted in the frames processed
+			uint32_t frames = 0;
+			std::array<double, g_maxModulators> outputs{};
 		};
 		struct Moved
 		{
@@ -115,15 +128,39 @@ namespace gnubase::engine
 			graph::ProcessEvent event;
 		};
 
-		void take(const ModulationPlan& plan, const std::vector<ObjectId>& slots,
-			const std::array<graph::EventBuffer*, 3>& buffers) noexcept;
+		using Buffers = std::array<graph::EventBuffer*, 3>; // by ModulationRoute
+
+		void take(const ModulationPlan& plan, const std::vector<ObjectId>& slots, const Buffers& buffers) noexcept;
 		static double play(const PlayedModulator& modulator, const std::array<double, g_modulatorParameters>& values,
-			State& state, const graph::TransportBlock& transport, int64_t position, uint32_t frames,
+			State& state, const graph::TransportBlock& transport, uint32_t at, int64_t position, uint32_t frames,
 			double sampleRate) noexcept;
+		// Runs the modulators over the block, step by step.
+		void run(const ModulationPlan& plan, const graph::TransportBlock& transport, uint32_t frames,
+			double sampleRate) noexcept;
+		// Follows a target's events over a block of frames frames, delay frames after the steps, and puts out the moved
+		// values.
+		void move(const ModulationPlan& plan, size_t index, int key, const graph::EventBuffer& events, uint32_t frames,
+			uint32_t delay) noexcept;
+		void moveBreakpoints(const ModulationPlan& plan, size_t index, int key, const graph::EventBuffer& events,
+			uint32_t frames, uint32_t delay) noexcept;
+		void put(size_t index, int key, uint32_t offset, double value, uint32_t ramp) noexcept;
+		// How far a step moves a target.
+		double amount(const ModulationPlan& plan, size_t index, const Step& step) const noexcept;
+		// The step so many before the last one, and how many before it the one with a frame is: the oldest for an
+		// earlier frame.
+		const Step& step(size_t back) const noexcept;
+		size_t stepAt(int64_t frame) const noexcept;
 
 		uint64_t m_revision = 0;
-		int64_t m_idle = 0; // frames since playback stopped, for modulators in sync with the project
+		bool m_fresh = false; // process's fresh, until a block with frames
+		int64_t m_idle = 0;   // frames since playback stopped, for modulators in sync with the project
 		std::array<State, g_maxModulators> m_states{};
+		std::array<size_t, g_maxModulators> m_running{}; // the index in m_states of each of the plan's modulators
+		// ponytail: the last 4096 steps, 5 s at 48 kHz or half of that with blocks of 32 frames, for later audio the
+		// oldest one; sized by the delays if a path is ever later than that.
+		std::vector<Step> m_steps;
+		uint64_t m_stepCount = 0; // all there were
+		int64_t m_end = 0;        // the frames processed
 		std::array<Moved, g_maxModulatorConnections> m_moved{};
 		size_t m_movedCount = 0;
 		std::vector<Out> m_out; // never grows on the audio thread

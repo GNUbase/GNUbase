@@ -2127,22 +2127,24 @@ namespace gnubase::engine
 		std::map<ObjectId, ChordFollower> followers;
 		const auto follower = [&](ObjectId track) -> const ChordFollower&
 		{ return followers.try_emplace(track, project, track).first->second; };
+		// A part as it plays: a pattern event (#181), made in pattern, its pattern's notes instead of its own.
+		// ponytail: pattern events that overlap on a track all play, not only the topmost (p. 935).
+		const auto notesOf = [&project](const MidiPart& part, MidiPart& pattern) -> const MidiPart&
+		{
+			if (project.patterns.count(part.pattern) == 0)
+				return part;
+			pattern = part;
+			pattern.notes = midi::playedNotes(project, part);
+			return pattern;
+		};
 		std::map<ObjectId, std::vector<SlotNote>> slotNotes; // by track
 		for (const auto& [id, part] : project.midiParts)
 		{
 			RenderChannel& channel = snapshot->channels[static_cast<size_t>(trackChannel.at(part.track))];
 			if (part.mute || !plays(part.track) || (midiSoloed && !soloed(project, id)))
 				continue;
-			const bool isPattern = project.patterns.count(part.pattern) != 0;
-			MidiPart played;
-			if (isPattern)
-			{
-				// A pattern event (#181) plays its pattern's notes instead of its own.
-				// ponytail: pattern events that overlap on a track all play, not only the topmost (p. 935).
-				played = part;
-				played.notes = midi::playedNotes(project, part);
-			}
-			const MidiPart& compiled = isPattern ? played : part;
+			MidiPart pattern;
+			const MidiPart& compiled = notesOf(part, pattern);
 			// The layers of a layered instrument whose source holds the part play it too (#1854), unless the source's
 			// own mute button mutes it: a layer's own mute and solo are its channel's.
 			if (!channel.muted)
@@ -2334,23 +2336,59 @@ namespace gnubase::engine
 						controller.part = moved[static_cast<size_t>(controller.part)];
 			mergeControllerAutomation(project, channel);
 		}
+		// Where the notes of a track's parts start, sorted. A frozen track's, and those of a MIDI track that solo
+		// silences, aren't on its channel, but modulators follow them all the same.
+		const auto noteStarts = [&](ObjectId id)
+		{
+			const RenderChannel& channel = snapshot->channels[static_cast<size_t>(trackChannel.at(id))];
+			const Track& track = project.trackById.at(id);
+			const bool absent = track.enabled && (track.frozen || (channel.quiet && channel.type == TrackType::Midi));
+			RenderChannel played;
+			played.modifiers = channel.modifiers;
+			for (const auto& [partId, part] : project.midiParts)
+			{
+				if (!absent || part.mute || (midiSoloed && !soloed(project, partId)))
+					continue;
+				MidiPart pattern;
+				if (part.track == id)
+					compilePart(project, partId, notesOf(part, pattern), follower(id), played, nullptr);
+				const RenderChannel& from = snapshot->channels[static_cast<size_t>(trackChannel.at(part.track))];
+				for (const LayeredInstrument& layered : project.layered)
+					if (layered.source == part.track && plays(part.track) && !from.muted)
+						for (const InstrumentLayer& layer : layered.layers)
+							if (layer.track == id)
+								compilePart(project, partId, notesOf(part, pattern), follower(part.track), played,
+									nullptr, &layer, &from.modifiers);
+			}
+			std::vector<int64_t> starts;
+			for (const RenderNote& note : absent ? played.notes : channel.notes)
+				if (!note.keySwitch)
+					starts.push_back(note.start);
+			std::sort(starts.begin(), starts.end());
+			return starts;
+		};
 		for (const Modulator& modulator : project.modulators)
 		{
 			if (modulator.bypass)
 				continue;
+			const Track& track = project.trackById.at(modulator.track);
 			RenderModulator render{modulator, {}};
 			std::vector<ModulatorConnection>& connections = render.modulator.connections;
-			connections.erase(std::remove_if(connections.begin(), connections.end(),
-								  [](const ModulatorConnection& connection) { return connection.bypass; }),
-				connections.end());
-			const auto mode = modulator.parameters.find(ModulatorParameter::Retriggering);
-			if (mode != modulator.parameters.end() && mode->second == static_cast<double>(RetriggerMode::Midi))
+			// A freeze file has what its modulators did, too.
+			const auto left = [&](const ModulatorConnection& connection)
 			{
-				const ObjectId trigger = modulator.trigger != 0 ? modulator.trigger : modulator.track;
-				for (const RenderNote& note : snapshot->channels[static_cast<size_t>(trackChannel.at(trigger))].notes)
-					if (!note.keySwitch)
-						render.triggers.push_back(note.start);
-			}
+				return connection.bypass ||
+					(track.frozen && connection.modulator == 0 &&
+						!afterFreeze(connection.target, *track.frozen, project.channels.at(track.channel)));
+			};
+			connections.erase(std::remove_if(connections.begin(), connections.end(), left), connections.end());
+			// Another track's notes don't play while its mute button mutes it; the own track's still play its
+			// instrument, which its pre-fader sends have.
+			const ObjectId trigger = modulator.trigger != 0 ? modulator.trigger : modulator.track;
+			if (retriggeredByNotes(modulator) &&
+				(trigger == modulator.track ||
+					!snapshot->channels[static_cast<size_t>(trackChannel.at(trigger))].muted))
+				render.triggers = noteStarts(trigger);
 			snapshot->channels[static_cast<size_t>(trackChannel.at(modulator.track))].modulators.push_back(
 				std::move(render));
 		}

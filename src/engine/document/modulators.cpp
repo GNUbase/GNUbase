@@ -6,6 +6,7 @@
 
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
+#include "engine/document/stripparameters.h"
 
 #include <algorithm>
 #include <cctype>
@@ -286,7 +287,9 @@ namespace gnubase::engine
 			}
 			const Channel& channel = project.channels.at(project.trackById.at(modulator.track).channel);
 			const AutomationTarget target = channelTarget(project, channel, json);
-			require(modulates(target.type),
+			require(target.type != AutomationTargetType::Strip || modulates(target),
+				"the strip's switches, slopes and band types aren't modulated");
+			require(modulates(target),
 				"target.type must be volume, pan, panLeft, panRight, sendLevel, strip, instrument, plugin or "
 				"modulator");
 			connection.modulator = 0;
@@ -350,22 +353,33 @@ namespace gnubase::engine
 		return static_cast<ModulatorType>(found - types.begin());
 	}
 
-	bool modulates(AutomationTargetType type)
+	bool modulates(const AutomationTarget& target)
 	{
-		switch (type)
+		switch (target.type)
 		{
+		case AutomationTargetType::Strip:
+		{
+			const processors::ParameterInfo* parameter = findStripParameter(target.parameter);
+			return parameter != nullptr && !parameter->stepped;
+		}
 		case AutomationTargetType::Volume:
 		case AutomationTargetType::Pan:
 		case AutomationTargetType::PanLeft:
 		case AutomationTargetType::PanRight:
 		case AutomationTargetType::SendLevel:
-		case AutomationTargetType::Strip:
 		case AutomationTargetType::Instrument:
 		case AutomationTargetType::Plugin:
 			return true;
 		default:
 			return false;
 		}
+	}
+
+	bool retriggeredByNotes(const Modulator& modulator)
+	{
+		const auto mode = modulator.parameters.find(ModulatorParameter::Retriggering);
+		return !modulator.bypass && mode != modulator.parameters.end() &&
+			mode->second == static_cast<double>(RetriggerMode::Midi);
 	}
 
 	Json modulatorsJson(const Project& project)
@@ -419,12 +433,14 @@ namespace gnubase::engine
 					{
 						// A hosted plugin reports its parameters once it runs, so they aren't checked here.
 						const auto type = automationTargetTypeFromName(target.at("type").get<std::string>());
-						if (!type || !modulates(*type))
+						if (!type)
 							continue;
 						connection.target.type = *type;
 						connection.target.parameter = target.value("parameter", uint32_t{0});
 						connection.target.number = target.value("number", uint8_t{0});
 						connection.target.slot = target.value("slot", ObjectId{0});
+						if (!modulates(connection.target))
+							continue;
 					}
 					modulator.connections.push_back(connection);
 				}
@@ -483,7 +499,9 @@ namespace gnubase::engine
 				Modulator copy = modulator;
 				copy.id = to.newId();
 				copy.track = track;
-				copy.trigger = modulator.trigger == 0 ? 0 : trackCopy(modulator.trigger);
+				const ObjectId trigger = modulator.trigger == 0 ? 0 : trackCopy(modulator.trigger);
+				if (trigger != 0 || &from != &to)
+					copy.trigger = trigger;
 				ids[modulator.id] = copy.id;
 				copies.push_back(std::move(copy));
 			}
@@ -527,10 +545,10 @@ namespace gnubase::engine
 		const Json depth = {{"type", "number"}, {"minimum", -1}, {"maximum", 1}};
 		const std::string targets =
 			"target is a parameter of the modulator's track, as parameter.list has it, of the types volume, pan, "
-			"panLeft, panRight, sendLevel, strip, instrument and plugin, or {type: modulator, modulator, parameter} a "
-			"parameter of another modulator of the track by its key. depth (-1 to 1) is how far the signal moves it, "
-			"as "
-			"a part of the parameter's range: up from its value by up to depth, or with bipolar (default false) up and "
+			"panLeft, panRight, sendLevel, strip (but its switches, slopes and band types), instrument and plugin, or "
+			"{type: modulator, modulator, parameter} a parameter of another modulator of the track by its key. depth "
+			"(-1 to 1) is how far the signal moves it, as a part of the parameter's range: up from its value by up to "
+			"depth, or with bipolar (default false) up and "
 			"down. The value it moves around is the parameter's own, set or automated, and it stays in its range. "
 			"bypass switches the connection off. ";
 

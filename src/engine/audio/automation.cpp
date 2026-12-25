@@ -657,6 +657,7 @@ namespace gnubase::engine
 					target.maximum = lane->maximum;
 					target.glides = lane->glides();
 					target.reported = lane->reported;
+					target.interpolates = playsBreakpoints(*lane);
 					const auto same = std::find_if(plan.targets.begin(), plan.targets.end(),
 						[&target](const ModulationTarget& each)
 						{
@@ -678,6 +679,10 @@ namespace gnubase::engine
 		for (const RenderAutomationLane& lane : channel.automation)
 			if (lane.target.type == AutomationTargetType::Instrument)
 				ids.insert(lane.target.parameter);
+		for (const RenderModulator& render : channel.modulators)
+			for (const ModulatorConnection& connection : render.modulator.connections)
+				if (connection.modulator == 0 && connection.target.type == AutomationTargetType::Instrument)
+					ids.insert(connection.target.parameter);
 		return ids;
 	}
 
@@ -901,6 +906,10 @@ namespace gnubase::engine
 			}
 		}
 		automation->modulation = modulationPlan(channel, lanes);
+		for (const ModulationTarget& target : automation->modulation.targets)
+			if (target.route == ModulationRoute::Fader && target.parameter >= g_sendEvents &&
+				target.parameter < g_sendEvents + g_maxSends)
+				automation->readingSends[target.parameter - g_sendEvents] = true;
 		// The program first, so the instrument has the patch before the controllers. No automation lane targets it.
 		if (channel.program)
 			lanes.insert(lanes.begin(),
@@ -1071,7 +1080,7 @@ namespace gnubase::engine
 		const ChannelAutomation& automation = m_automation.acquire(transport.generation);
 		if (automation.modulator)
 			automation.modulator->process(automation.modulation, automation.content, m_fresh, transport, frames,
-				sampleRate, slots, source, fader, plugins);
+				sampleRate, slots, m_delays, source, fader, plugins);
 	}
 
 	void AutomationPlayer::play(const graph::TransportBlock& transport, const std::vector<const void*>& processors,

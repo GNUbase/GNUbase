@@ -324,7 +324,6 @@ namespace gnubase::engine
 		bool on = false;
 	};
 
-	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
 	// A modulator that plays (#187), with its connections that aren't bypassed.
 	struct RenderModulator
 	{
@@ -332,6 +331,7 @@ namespace gnubase::engine
 		std::vector<int64_t> triggers; // the starts of the notes that retrigger it, sorted; empty unless they do
 	};
 
+	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
 	struct RenderChannel
 	{
 		ObjectId id = 0;

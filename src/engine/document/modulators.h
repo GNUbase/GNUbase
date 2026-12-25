@@ -122,8 +122,10 @@ namespace gnubase::engine
 	// The type with this id, or none.
 	std::optional<ModulatorType> modulatorType(const std::string& id);
 
-	// Whether modulators can move parameters of a type: the continuous ones of a channel's audio.
-	bool modulates(AutomationTargetType type);
+	// Whether modulators can move a parameter: the continuous ones of a channel's audio.
+	bool modulates(const AutomationTarget& target);
+	// Whether the notes of its trigger track restart it.
+	bool retriggeredByNotes(const Modulator& modulator);
 
 	// modulator.types, modulator.list, modulator.add, modulator.set, modulator.remove, modulator.connect,
 	// modulator.setConnection and modulator.disconnect.
@@ -134,13 +136,14 @@ namespace gnubase::engine
 	// Reads modulatorsJson's array into project.modulators, after the tracks: what doesn't fit them is left out.
 	void modulatorsFromJson(Project& project, const Json& json);
 
-	// A track left the project: its modulators go, and those that its notes trigger are triggered by none. Whether
-	// anything changed.
+	// A track, or a folder's channel, left the project: its modulators go, and those that its notes trigger are
+	// triggered by none. Whether anything changed.
 	bool modulatorTrackRemoved(Project& project, ObjectId track);
 	// A plugin slot left the project: the connections to its parameters go. Whether there were any.
 	bool modulatorSlotRemoved(Project& project, ObjectId slot);
 	// After tracks of from were copied into to (which may be the same project): their copies get copies of their
-	// modulators. trackCopy and slotCopy return a track's and a plugin slot's copy, or 0. Whether there were any.
+	// modulators. trackCopy and slotCopy return a track's and a plugin slot's copy, or 0. A trigger track without a
+	// copy stays the copies' within one project. Whether there were any.
 	bool copyModulators(const Project& from, Project& to, const std::function<ObjectId(ObjectId)>& trackCopy,
 		const std::function<ObjectId(ObjectId)>& slotCopy);
 }

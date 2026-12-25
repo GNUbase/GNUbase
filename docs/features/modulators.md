@@ -19,12 +19,13 @@ another modulator of the track. A track with an audio channel has up to 8 (p. 10
 Each change is one undo step and emits `modulators.changed` with the whole list, as undo and redo do. `project.get` and
 GNUbase's entry of the project file have the list as `modulators`; files from before it have none. The modulators are
 copied with their track (`track.duplicate`, `track.export`, `track.import`, `track.savePreset` with
-`track.addFromPreset`), connected to the copies' plugins. A plugin that goes takes the connections to its parameters
-along, and a track its modulators.
+`track.addFromPreset`), connected to the copies' plugins; a duplicate keeps a trigger track that wasn't duplicated with
+it. A plugin that goes takes the connections to its parameters along, and a track, or a folder's group channel, its
+modulators.
 
 A target is what `parameter.list` returns, of the types `volume`, `pan`, `panLeft`, `panRight`, `sendLevel`, `strip`,
-`instrument` and `plugin`, or `{"type": "modulator", "modulator": id, "parameter": key}`. Switches such as mute aren't
-modulated.
+`instrument` and `plugin`, or `{"type": "modulator", "modulator": id, "parameter": key}`. Switches such as mute, and the
+strip's switches, slopes and band types, aren't modulated.
 
 ## Types
 
@@ -45,7 +46,11 @@ modulated.
 to Project Start, where the phase is the project position's in note values, so that playback from anywhere plays the
 same, or MIDI for the LFO, the Step Modulator and the Shaper (p. 1077): the start of each note that `trigger`'s parts
 play, a MIDI or instrument track, or the own instrument track's, restarts it at Phase, or at a random one. `retrigger`
-restarts it when it is switched on, and `hold` freezes its output while its cycle goes on.
+restarts it when it is switched on, and `hold` freezes its output while its cycle goes on, also where a note restarts
+it.
+
+The trigger track's notes restart it also while the track is frozen or another track's solo silences it, and in renders
+of the modulated track alone; not while the trigger track is disabled or its mute button mutes it.
 
 ## How it plays
 
@@ -54,15 +59,24 @@ The snapshot's compiler gives each channel its modulators that aren't bypassed (
 After `AutomationPlayer::play` made the block's parameter events, the channel's `ModulationPlayer`
 (`src/engine/audio/modulation.h`) takes out the events of the parameters that are modulated, follows the values they
 set, and puts events with the moved values in their place, every 64 frames: an unmodulated parameter costs nothing, and
-static values, automation curves and their jumps all are what the signal moves. A value is
+static values, automation curves and their jumps all are what the signal moves. What a modulated parameter has without
+its modulators is what is saved, also for a hosted plugin, whose state holds where the signal moved it last. A value is
 
     value + depth * signal * (maximum - minimum)
 
 kept in the parameter's range, with a signal of 0 to 1, or -1 to 1 with `bipolar`; connections to one parameter add up.
-The fader's parameters, the sends' levels and the pre gain glide from step to step, the others jump, as with automation.
+The fader's parameters, the sends' levels and the pre gain glide from step to step, the others jump, as with automation:
+a plugin that interpolates between parameter changes (`PlayedLane::interpolates`) gets a hold point before each jump.
 The volume's and the pre gain's range is that of the linear gain. The modulators run in their order; a connection to an
 earlier one takes effect a step later, so loops between them are harmless. Random values come from the modulator's id
 and its cycle, and nothing depends on another thread, so renders are bit-identical for any number of processing threads.
+
+The player keeps the signals of the last steps. Where a parameter's audio arrives late, behind a plugin with latency or
+on a channel fed through one, the parameter gets the signal from that many frames ago (`AutomationDelays`), so that it
+moves the same audio as without the latency.
+
+A track frozen with its inserts has the modulated pre section and pre-fader slots in its freeze file: their parameters
+aren't modulated again.
 
 When the last connection to a parameter goes, the new automation sends the parameter's own value again; one that only the
 plugin knew (`PlayedLane::reported`) gets back the value it had.
@@ -80,7 +94,9 @@ As in the reference (p. 1049), modulation isn't written as automation.
 ## Checks
 
 `tests/modulators_tests.cpp`: the wave of every type and its parameters step by step, the project sync from any position,
-hold, retrigger and notes, modulators of modulators, depth, polarity and ranges around an automated value; renders of a
-modulated fader, which match for 1, 2 and 8 processing threads, plugin parameter and pan; every command with undo and
-redo; saving, loading, duplicating and importing. `tests/rtcheck_tests.cpp` adds, connects and removes them while they
-play.
+hold, retrigger and notes, also around a cycle jump, modulators of modulators, depth, polarity and ranges around an
+automated value, plugins that interpolate; renders of a modulated fader, which match for 1, 2 and 8 processing threads,
+send, drum pad, plugin parameter and pan, and behind latency; trigger tracks that are frozen, soloed out and muted, and
+freezes; every command with undo and redo; saving, loading, duplicating and importing. `tests/pluginstates_tests.cpp`
+saves and loads a hosted plugin while a modulator moves it. `tests/rtcheck_tests.cpp` adds, connects and removes
+modulators while they play.

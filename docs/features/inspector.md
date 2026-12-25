@@ -183,6 +183,12 @@ no editor is displayed in the lower zone.
                                    .inspector-version-id, .inspector-version-indicator (.multiple on the section),
                                    .inspector-version[version] per version (.selected on the active one), and
                                    button.inspector-version-add, -duplicate and -remove
+    [section=layers]               instrument tracks and the tracks of a layered instrument (#1854,
+                                   [layered-instruments.md](layered-instruments.md)): .inspector-layers with an
+                                   .inspector-layer[layer=<track>] per layer: its name, button.inspector-layer-remove,
+                                   valuefield[control=layer-<track>-keyLow], -keyHigh, -velocityLow, -velocityHigh and
+                                   -transpose; button.inspector-layer-add, or button.inspector-layers-create for tracks
+                                   that aren't part of one
     [section=inserts]              audio tracks: .insert[slot=0..15] (.pre-fader, .post-fader, .empty, .bypassed,
                                    .inactive, .open with its control panel, .split with its split output on),
                                    .insert-divider[gap=0..16] (.at at the divider's place), with
@@ -322,6 +328,10 @@ no editor is displayed in the lower zone.
   on those tracks (`trackVersion.activate`), and New, Duplicate and Delete (`trackVersion.add`, `.duplicate` and
   `.remove`), which work on them too; the engine refuses a command that names a track without versions, so the others
   in the selection are left out. Delete only while there is a version to delete.
+- **Layered Instrument** (#1854, [layered-instruments.md](layered-instruments.md)): on a layered instrument's folder,
+  source and layers, a block per layer with its key and velocity range and its transposition (`layered.setLayer`),
+  Delete (`layered.removeLayer`) and Add Layer (`layered.addLayer`); on other instrument tracks Create, which makes one of
+  the selected tracks (`layered.create`).
 - **Inserts** (pp. 541–548, 563–564, #113, [plugin-slots.md](plugin-slots.md)): audio tracks' plugin slots, one row per
   slot, top to bottom, in the `ui::InsertRack` rack shared with the mixer strips and the channel settings window. A
   click on an empty slot's name opens the effect selector `#inspector-effect-menu`: its search field narrows the list to

@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Modulators (#187, docs/features/modulators.md): what each type plays, how it moves the parameters it is connected to,
 // and the commands.
+#include "engine/audio/automation.h"
 #include "engine/audio/modulation.h"
+#include "engine/audiofile/audiofile.h"
 #include "engine/document/modulators.h"
+#include "engine/document/rendersnapshot.h"
+#include "engine/document/stripparameters.h"
 #include "engine/engine.h"
 #include "engine/graph/graph.h"
+#include "engine/processors/drummachine.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_approx.hpp>
@@ -17,6 +23,7 @@
 #include <cmath>
 #include <cstdint>
 #include <initializer_list>
+#include <memory>
 #include <set>
 #include <string>
 #include <utility>
@@ -80,7 +87,7 @@ namespace
 				for (const graph::ProcessEvent& event : automation)
 					plugins.add(event);
 				automation.clear();
-				player.process(plan, revision, false, transport, frames, g_rate, {5, 7}, source, fader, plugins);
+				process(transport, frames);
 				for (uint32_t at = 0; at < frames; at += g_modulationInterval)
 				{
 					for (const graph::ProcessEvent& event : plugins)
@@ -97,8 +104,58 @@ namespace
 			return result;
 		}
 
+		void process(const graph::TransportBlock& transport, uint32_t frames, bool fresh = false)
+		{
+			player.process(plan, revision, fresh, transport, frames, g_rate, {5, 7}, delays, source, fader, plugins);
+		}
+
+		// The parameter's value at each frame of blocks as the fader or the plugin plays the events, the first block
+		// with automation's.
+		std::vector<double> heard(size_t blocks, uint32_t frames = 128)
+		{
+			std::vector<double> result;
+			graph::EventBuffer& events = plan.targets[0].route == ModulationRoute::Fader ? fader : plugins;
+			for (size_t block = 0; block < blocks; ++block)
+			{
+				events.clear();
+				for (const graph::ProcessEvent& event : automation)
+					events.add(event);
+				automation.clear();
+				process(graph::TransportBlock{}, frames);
+				double from = -1.0; // where the last event was
+				const graph::ProcessEvent* next = events.begin();
+				for (uint32_t frame = 0; frame < frames; ++frame)
+				{
+					for (; next != events.end() && next->offset == frame; ++next)
+					{
+						ramp.set(next->parameterValue, next->ramp);
+						from = frame;
+					}
+					double value = ramp.next();
+					if (plan.targets[0].interpolates && next != events.end())
+						value += (next->parameterValue - value) * (frame - from) / (next->offset - from);
+					result.push_back(value);
+				}
+			}
+			return result;
+		}
+
+		void automate(uint32_t offset, double value, uint32_t glide = 0)
+		{
+			graph::ProcessEvent event;
+			event.type = graph::ProcessEvent::Type::Parameter;
+			event.parameter = 3;
+			event.key = plan.targets[0].route == ModulationRoute::Fader ? 0 : 1;
+			event.offset = offset;
+			event.parameterValue = value;
+			event.ramp = glide;
+			automation.add(event);
+		}
+
 		ModulationPlan plan;
 		ModulationPlayer player;
+		AutomationDelays delays;
+		ParameterRamp ramp;
 		uint64_t revision = 1;
 		double last = -1.0;
 		graph::EventBuffer automation{64};
@@ -294,6 +351,13 @@ TEST_CASE("Hold freezes a modulator, Retrigger and the trigger track's notes res
 	checkValues(rig.run(1), {0.875});
 	set(P::Retrigger, 1.0);
 	checkValues(rig.run(3), {0.5, 0.625, 0.75});
+	// A note restarts the cycle of one that is held, not its output.
+	set(P::Hold, 1.0);
+	rig.plan.modulators[0].triggers = {64};
+	set(P::Retriggering, mode(RetriggerMode::Midi));
+	checkValues(rig.run(4, 0), {0.75, 0.75, 0.75, 0.75});
+	set(P::Hold, 0.0);
+	checkValues(rig.run(1, 256), {0.875});
 
 	Rig notes(ModulatorType::Shaper,
 		{{P::Frequency, g_perStep / 4}, {P::Retriggering, mode(RetriggerMode::Midi)}, {P::ShaperLoop, 0.0}});
@@ -301,6 +365,118 @@ TEST_CASE("Hold freezes a modulator, Retrigger and the trigger track's notes res
 	notes.plan.modulators[0].triggers = {130, 700};
 	// Once per note, at its end before the first one.
 	checkValues(notes.run(16, 0), {0, 0, 0, .5, 1, .5, 0, 0, 0, 0, 0, .5, 1, .5, 0, 0});
+}
+
+TEST_CASE("the notes that play around a cycle jump within a step restart a modulator", "[unit]")
+{
+	const auto play = [](int64_t note)
+	{
+		Rig rig(ModulatorType::Lfo,
+			{{P::Frequency, g_perStep / 8}, {P::LfoWave, lfo(LfoWaveform::Ramp)},
+				{P::Retriggering, mode(RetriggerMode::Midi)}});
+		rig.plan.modulators[0].triggers = {note};
+		// The cycle from 1000 to 1160 jumps in the third step.
+		const std::array<graph::TransportSegment, 2> segments = {
+			graph::TransportSegment{0, 160, 1000}, graph::TransportSegment{160, 96, 1000}};
+		graph::TransportBlock transport;
+		transport.playing = true;
+		transport.position = 1000;
+		transport.segments = segments.data();
+		transport.segmentCount = segments.size();
+		rig.process(transport, 256);
+		std::vector<double> values;
+		for (const graph::ProcessEvent& event : rig.plugins)
+			values.push_back(event.parameterValue);
+		return values;
+	};
+	checkValues(play(1000), {0.0, 0.125, 0.0, 0.125});  // at the left locator
+	checkValues(play(1159), {0.0, 0.125, 0.0, 0.125});  // the last frame that plays
+	checkValues(play(1160), {0.0, 0.125, 0.25, 0.375}); // at the right locator: it doesn't
+	checkValues(play(1170), {0.0, 0.125, 0.25, 0.375});
+}
+
+TEST_CASE("a parameter whose audio arrives late gets the signal of that many frames ago", "[unit]")
+{
+	const auto play = [](const LfoWaveform waveform, uint32_t delay, uint32_t block, ModulationRoute route)
+	{
+		Rig rig(ModulatorType::Lfo, {{P::Frequency, g_perStep / 7}, {P::LfoWave, lfo(waveform)}, {P::LfoShape, 0.5}});
+		rig.plan.targets[0].route = route;
+		rig.plan.targets[0].glides = route == ModulationRoute::Fader;
+		rig.delays.fader = delay;
+		rig.delays.slots[1] = delay;
+		return rig.heard(3072 / block, block);
+	};
+	for (const uint32_t block : {64U, 96U, 512U})
+		for (const uint32_t delay : {64U, 100U, 1000U})
+		{
+			CAPTURE(block, delay);
+			const std::vector<double> jumps = play(LfoWaveform::Pulse, 0, block, ModulationRoute::Plugin);
+			const std::vector<double> lateJumps = play(LfoWaveform::Pulse, delay, block, ModulationRoute::Plugin);
+			const std::vector<double> glides = play(LfoWaveform::Sine, 0, block, ModulationRoute::Fader);
+			const std::vector<double> lateGlides = play(LfoWaveform::Sine, delay, block, ModulationRoute::Fader);
+			bool same = true;
+			for (size_t i = delay; i < jumps.size(); ++i)
+				same = same && lateJumps[i] == jumps[i - delay];
+			CHECK(same);
+			double difference = 0.0;
+			for (size_t i = delay + 64; i < glides.size(); ++i)
+				difference = std::max(difference, std::abs(lateGlides[i] - glides[i - delay]));
+			CHECK(difference < 1e-9);
+		}
+}
+
+TEST_CASE("a plugin that interpolates between changes gets what the signal and the automation play", "[unit]")
+{
+	// High for 128 frames, low for 128.
+	Rig rig(
+		ModulatorType::Lfo, {{P::Frequency, g_perStep / 4}, {P::LfoWave, lfo(LfoWaveform::Pulse)}, {P::LfoShape, 0.5}});
+	rig.plan.targets[0].interpolates = true;
+	rig.plan.links[0].amount = 0.25;
+	const auto check = [&rig](const std::vector<double>& base)
+	{
+		const std::vector<double> values = rig.heard(1, 512);
+		REQUIRE(values.size() == base.size());
+		for (size_t i = 0; i < values.size(); ++i)
+			if (std::abs(values[i] - (base[i] + (i / 128 % 2 == 0 ? 0.25 : 0.0))) > 1e-9)
+			{
+				INFO("frame " << i << " is " << values[i] << " around " << base[i]);
+				FAIL_CHECK("the plugin ramps where the signal jumps, or doesn't where the automation ramps");
+				break;
+			}
+	};
+	std::vector<double> base(512, 0.0);
+	check(base);
+	CHECK(rig.plugins.size() == 7); // three jumps, each with a hold point
+
+	// A ramp from the first to the last frame, as AutomationPlayer sends it.
+	for (size_t i = 0; i < base.size(); ++i)
+		base[i] = static_cast<double>(i) / 1022.0;
+	rig.automate(0, 0.0);
+	rig.automate(511, 0.5);
+	check(base);
+
+	// A step within a step of the signal, with its hold point.
+	std::fill(base.begin(), base.begin() + 300, 0.5);
+	std::fill(base.begin() + 300, base.end(), 0.1);
+	rig.automate(299, 0.5);
+	rig.automate(300, 0.1);
+	check(base);
+	std::fill(base.begin(), base.end(), 0.1);
+	check(base);
+}
+
+TEST_CASE("the values set in a block without frames are what the next one's move around", "[unit]")
+{
+	Rig rig(ModulatorType::Macro, {{P::MacroValue, 0.5}});
+	rig.plan.links[0].amount = 0.2;
+	checkValues(rig.run(1), {0.1});
+	rig.plugins.clear();
+	rig.automate(0, 0.7);
+	rig.plugins.add(rig.automation[0]);
+	rig.automation.clear();
+	rig.process(graph::TransportBlock{}, 0);
+	CHECK(rig.plugins.empty());
+	checkValues(rig.run(2), {0.8, 0.8});
 }
 
 TEST_CASE("modulators move the parameters of other modulators", "[unit]")
@@ -425,6 +601,16 @@ namespace
 		}
 
 		Json list() { return run(client, "modulator.list").at("modulators"); }
+
+		// What the modulator plays: its render modulator.
+		RenderModulator rendered()
+		{
+			for (const RenderChannel& render : engine.renderSnapshots().acquire().channels)
+				for (const RenderModulator& each : render.modulators)
+					if (each.modulator.id == modulator)
+						return each;
+			return {};
+		}
 
 		Engine engine;
 		Client client{engine};
@@ -635,6 +821,9 @@ TEST_CASE("modulator commands refuse what doesn't fit", "[unit]")
 	const auto connect = [&](const Json& target, const std::string& why)
 	{ refused("modulator.connect", {{"modulator", track.modulator}, {"target", target}}, why); };
 	connect({{"type", "mute"}}, "target.type");
+	for (const uint32_t parameter : {uint32_t{StripParameter::LimiterOn}, uint32_t{StripParameter::Phase},
+			 uint32_t{StripParameter::LowCutSlope}, StripParameter::band(1, StripParameter::BandType)})
+		connect({{"type", "strip"}, {"parameter", parameter}}, "switches");
 	connect({{"type", "instrument"}, {"parameter", 0}}, "");
 	connect({{"type", "modulator"}, {"modulator", track.modulator}, {"parameter", "phase"}}, "itself");
 	connect({{"type", "modulator"}, {"modulator", elsewhere}, {"parameter", "phase"}}, "same track");
@@ -663,6 +852,9 @@ TEST_CASE("modulators are saved, loaded and copied with their tracks", "[integra
 	const std::string file = (dir.path() / "modulators.dawproject").u8string();
 	run(track.client, "project.save", {{"path", file}});
 
+	// A trigger track that isn't duplicated along triggers the copy too.
+	const Json midi = run(track.client, "track.add", {{"type", "midi"}}).at("track").at("id");
+	run(track.client, "modulator.set", {{"modulator", macro}, {"trigger", midi}});
 	const Json copy = run(track.client, "track.duplicate", {{"track", track.track}}).at("track");
 	const Json copied = run(track.client, "modulator.list", {{"track", copy.at("id")}}).at("modulators");
 	REQUIRE(copied.size() == 3);
@@ -673,6 +865,8 @@ TEST_CASE("modulators are saved, loaded and copied with their tracks", "[integra
 	const Json slots = run(track.client, "plugin.list", {{"channel", copy.at("channel")}}).at("slots");
 	CHECK(target.at("slot") == slots.at(0).at("id"));
 	CHECK(copied.at(1).at("connections").at(0).at("target").at("modulator") == copied.at(0).at("id"));
+	CHECK(copied.at(1).at("trigger") == midi);
+	CHECK(copied.at(0).at("trigger") == 0);
 
 	run(track.client, "project.new");
 	CHECK(track.list().empty());
@@ -685,4 +879,212 @@ TEST_CASE("modulators are saved, loaded and copied with their tracks", "[integra
 	CHECK(track.list().empty());
 	run(track.client, "history.undo");
 	CHECK(track.list() == before);
+}
+
+TEST_CASE("a folder's modulators go with its group channel", "[integration]")
+{
+	Modulated track("lfo");
+	const Json folder =
+		run(track.client, "track.add", {{"type", "folder"}, {"groupChannel", true}}).at("track").at("id");
+	const Json macro =
+		run(track.client, "modulator.add", {{"track", folder}, {"type", "macro"}}).at("modulator").at("id");
+	run(track.client, "modulator.connect", {{"modulator", macro}, {"target", {{"type", "volume"}}}, {"depth", 0.5}});
+	const Json before = track.list();
+	REQUIRE(before.size() == 2);
+	int announced = 0;
+	const Listener listener(
+		track.engine, [&announced](const Event& event) { announced += event.name == "modulators.changed" ? 1 : 0; });
+	run(track.client, "track.set", {{"track", folder}, {"groupChannel", false}});
+	CHECK(track.list().size() == 1);
+	CHECK(announced == 1);
+	run(track.client, "track.add", {{"type", "audio"}}); // the project still plays
+	run(track.client, "history.undo");
+	run(track.client, "history.undo");
+	CHECK(track.list() == before);
+	run(track.client, "history.redo");
+	CHECK(track.list().size() == 1);
+	CHECK(announced == 3);
+}
+
+TEST_CASE("a modulator opens a send that has no automation lane", "[integration]")
+{
+	Modulated track("lfo", {{"retriggerMode", 1}, {"waveform", 3}, {"shape", 0.5}});
+	const ObjectId effect = run(track.client, "track.add", {{"type", "effect"}}).at("channel").at("id").get<ObjectId>();
+	run(track.client, "channel.set",
+		{{"channel", track.channel}, {"volume", -144.0},
+			{"sends", {{{"send", 1}, {"destination", effect}, {"on", true}, {"level", -144.0}, {"preFader", true}}}}});
+	const ObjectId connection = track.connect({{"type", "sendLevel"}, {"number", 1}}, 1.0 / std::pow(10.0, 6.0 / 20.0));
+	run(track.client, "transport.play");
+	const std::vector<float> samples = track.render(48000);
+	CHECK(loudest(samples, 1000, 11000) == Approx(0.5F).margin(0.01));
+	CHECK(loudest(samples, 12200, 23900) < 1e-4F);
+	CHECK(loudest(samples, 25000, 35000) == Approx(0.5F).margin(0.01));
+	run(track.client, "modulator.disconnect", {{"connection", connection}});
+	run(track.client, "audio.render", {{"frames", 9600}});
+	const std::vector<float> after =
+		run(track.client, "audio.capture", {{"channel", 0}, {"start", 50000}, {"frames", 7000}})
+			.at("samples")
+			.get<std::vector<float>>();
+	CHECK(loudest(after, 0, after.size()) < 1e-4F);
+}
+
+TEST_CASE("a modulator moves a drum machine pad's parameter", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 128}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	const Json drums = run(client, "drum.create");
+	const Json track = drums.at("track").at("id");
+	constexpr int64_t beat = 1720320;
+	const Json part =
+		run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * beat}}).at("part").at("id");
+	run(client, "note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", beat / 4}, {"pitch", 36}, {"velocity", 1.0}}}}});
+	const auto peak = [&client]
+	{
+		run(client, "transport.locate", {{"position", 0}});
+		run(client, "transport.play");
+		run(client, "audio.render", {{"frames", 9600}});
+		run(client, "transport.stop");
+		const int64_t end = run(client, "audio.get").at("capturedFrames").get<int64_t>();
+		const std::vector<float> samples =
+			run(client, "audio.capture", {{"channel", 0}, {"start", end - 9600}, {"frames", 9600}})
+				.at("samples")
+				.get<std::vector<float>>();
+		return loudest(samples, 0, samples.size());
+	};
+	const float full = peak();
+	REQUIRE(full > 0.05F);
+	const Json macro =
+		run(client, "modulator.add", {{"track", track}, {"type", "macro"}, {"parameters", {{"value", 1.0}}}})
+			.at("modulator")
+			.at("id");
+	run(client, "modulator.connect",
+		{{"modulator", macro}, {"depth", -1.0},
+			{"target",
+				{{"type", "instrument"},
+					{"parameter", processors::DrumMachine::padParameter(36, processors::DrumMachine::Level)}}}});
+	CHECK(peak() < 0.1F * full);
+}
+
+namespace
+{
+	constexpr int64_t g_beatTicks = 1720320; // a quarter note, 24000 samples at 120 BPM
+
+	void addNote(Client& client, const Json& track, int64_t position, int64_t length)
+	{
+		const Json part =
+			run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * g_beatTicks}}).at("part");
+		run(client, "note.add",
+			{{"part", part.at("id")},
+				{"notes", {{{"position", position}, {"length", length}, {"pitch", 60}, {"velocity", 0.8}}}}});
+	}
+
+	Json finished(Client& client, const Json& started)
+	{
+		const Json job = gnubase::test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
+		INFO(job.dump());
+		REQUIRE(job.at("state") == "done");
+		return job.at("result");
+	}
+}
+
+TEST_CASE("a trigger track's notes restart a modulator while solo silences or a freeze replaces them", "[integration]")
+{
+	Modulated track("lfo", {{"retriggerMode", 2}});
+	const Json added = run(track.client, "track.add", {{"type", "midi"}});
+	const Json notes = added.at("track").at("id");
+	addNote(track.client, notes, g_beatTicks, g_beatTicks / 4);
+	const std::vector<int64_t> expected = {24000};
+	run(track.client, "modulator.set", {{"modulator", track.modulator}, {"trigger", notes}});
+	CHECK(track.rendered().triggers == expected);
+	run(track.client, "channel.set", {{"channel", track.channel}, {"solo", true}});
+	CHECK(track.rendered().triggers == expected);
+	run(track.client, "channel.set", {{"channel", track.channel}, {"solo", false}});
+	// Its mute button or its disabled track silences the notes themselves.
+	run(track.client, "channel.set", {{"channel", added.at("channel").at("id")}, {"mute", true}});
+	CHECK(track.rendered().triggers.empty());
+	run(track.client, "channel.set", {{"channel", added.at("channel").at("id")}, {"mute", false}});
+	run(track.client, "track.set", {{"track", notes}, {"enabled", false}});
+	CHECK(track.rendered().triggers.empty());
+	run(track.client, "track.set", {{"track", notes}, {"enabled", true}});
+	CHECK(track.rendered().triggers == expected);
+}
+
+TEST_CASE(
+	"freezing an instrument track keeps what restarts its modulators and leaves out what its file has", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Modulated track("lfo", {{"retriggerMode", 2}});
+	run(track.client, "project.save", {{"path", (dir.path() / "freeze.dawproject").u8string()}});
+	const Json synth = run(track.client, "track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const Json id = synth.at("track").at("id");
+	addNote(track.client, id, g_beatTicks, g_beatTicks / 4);
+	track.track = id.get<ObjectId>();
+	track.modulator = track.add("lfo", {{"retriggerMode", 2}});
+	const Json fader = {{"type", "volume"}};
+	track.connect(fader, -0.5);
+	track.connect({{"type", "strip"}, {"parameter", uint32_t{StripParameter::PreGain}}}, -0.5);
+	track.connect({{"type", "strip"}, {"parameter", uint32_t{StripParameter::GateThreshold}}}, -0.5);
+	const RenderModulator before = track.rendered();
+	REQUIRE(before.triggers == std::vector<int64_t>{24000});
+	REQUIRE(before.modulator.connections.size() == 3);
+	finished(track.client, run(track.client, "track.freeze", {{"tracks", {id}}}));
+	const RenderModulator frozen = track.rendered();
+	CHECK(frozen.triggers == before.triggers);
+	REQUIRE(frozen.modulator.connections.size() == 2); // the pre gain is in the file
+	CHECK(frozen.modulator.connections[0].target == before.modulator.connections[0].target);
+	CHECK(frozen.modulator.connections[1].target == before.modulator.connections[2].target);
+	run(track.client, "track.unfreeze", {{"tracks", {id}}});
+	CHECK(track.rendered().modulator.connections.size() == 3);
+}
+
+TEST_CASE("renders in place of a modulated track have the notes that restart its modulators", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	// A shaper that opens the track for 0.1 s from each note of another track.
+	Modulated track("lfo");
+	run(track.client, "project.save", {{"path", (dir.path() / "render.dawproject").u8string()}});
+	const Json synth = run(track.client, "track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const Json id = synth.at("track").at("id");
+	addNote(track.client, id, 0, 2 * g_beatTicks);
+	track.track = id.get<ObjectId>();
+	track.modulator = track.add("shaper", {{"loop", 0}, {"retriggerMode", 2}, {"frequency", 10.0}});
+	const Json notes = run(track.client, "track.add", {{"type", "midi"}}).at("track").at("id");
+	addNote(track.client, notes, g_beatTicks, g_beatTicks / 4);
+	run(track.client, "modulator.set",
+		{{"modulator", track.modulator}, {"trigger", notes},
+			{"nodes",
+				{{{"position", 0.0}, {"value", 0.0}}, {{"position", 0.01}, {"value", 1.0}},
+					{{"position", 0.99}, {"value", 1.0}}, {{"position", 1.0}, {"value", 0.0}}}}});
+	Json request = {{"tracks", {id}}, {"folder", dir.path().u8string()}, {"sampleFormat", "float32"}};
+	SECTION("the complete signal path")
+	{
+		run(track.client, "channel.set", {{"channel", synth.at("channel").at("id")}, {"volume", -144.0}});
+		track.connect({{"type", "volume"}}, 0.5);
+		request["processing"] = "completeSignalPath";
+	}
+	SECTION("the track's own part alone")
+	{
+		run(track.client, "channel.set", {{"channel", synth.at("channel").at("id")}, {"pre", {{"gain", -24.0}}}});
+		track.connect({{"type", "strip"}, {"parameter", uint32_t{StripParameter::PreGain}}}, 0.5);
+		request["mode"] = "separateEvents";
+	}
+	const Json result = finished(track.client, run(track.client, "track.renderInPlace", request));
+	std::vector<float> samples;
+	const Json project = run(track.client, "project.get");
+	for (const Json& media : project.at("media"))
+		if (media.at("id") == result.at("media").at(0))
+		{
+			const std::unique_ptr<AudioFileReader> reader = AudioFileReader::open(media.at("path").get<std::string>());
+			std::vector<float> read(static_cast<size_t>(reader->info().frames * reader->info().channels));
+			reader->read(read.data(), static_cast<size_t>(reader->info().frames));
+			for (size_t i = 0; i < read.size(); i += static_cast<size_t>(reader->info().channels))
+				samples.push_back(read[i]);
+		}
+	REQUIRE(samples.size() >= 47000);
+	const float open = loudest(samples, 24300, 28500);
+	CHECK(open > 0.05F);
+	CHECK(loudest(samples, 1000, 23900) < 0.1F * open);
+	CHECK(loudest(samples, 29000, 47000) < 0.1F * open);
 }

@@ -2,6 +2,7 @@
 #include "engine/audio/modulation.h"
 
 #include "engine/audio/automation.h"
+#include "engine/document/stripparameters.h"
 #include "engine/graph/graph.h"
 #include "engine/time/tempomap.h"
 
@@ -170,6 +171,26 @@ namespace gnubase::engine
 			return slot == slots.end() ? -1 : static_cast<int>(slot - slots.begin());
 		}
 
+		// AutomationDelays::of for a target, a plugin's by its key.
+		uint32_t delayOf(const AutomationDelays& delays, const ModulationTarget& target, int key) noexcept
+		{
+			switch (target.route)
+			{
+			case ModulationRoute::Fader:
+				if (target.parameter < g_stripEvents)
+					return delays.fader;
+				return isPreSection(target.parameter - g_stripEvents) ? delays.pre : delays.strip;
+			case ModulationRoute::Plugin:
+			{
+				const auto slot = static_cast<size_t>(key);
+				return slot < delays.slots.size() ? delays.slots[slot] : 0;
+			}
+			case ModulationRoute::Source:
+				return 0;
+			}
+			return 0;
+		}
+
 		bool isFor(const graph::ProcessEvent& event, const ModulationTarget& target, int key) noexcept
 		{
 			return event.type == graph::ProcessEvent::Type::Parameter && event.parameter == target.parameter &&
@@ -189,6 +210,23 @@ namespace gnubase::engine
 			return event;
 		}
 
+		// A breakpoint lane's value at a frame of the block: straight from one of its events to the next.
+		double breakpointValue(const graph::EventBuffer& events, const ModulationTarget& target, int key, double before,
+			uint32_t frame) noexcept
+		{
+			double from = -1.0;
+			for (const graph::ProcessEvent& event : events)
+			{
+				if (!isFor(event, target, key))
+					continue;
+				if (event.offset > frame)
+					return lerp(before, event.parameterValue, (frame - from) / (event.offset - from));
+				from = event.offset;
+				before = event.parameterValue;
+			}
+			return before;
+		}
+
 		bool sameParameter(const ModulationTarget& a, const ModulationTarget& b) noexcept
 		{
 			return std::tie(a.route, a.parameter, a.slot) == std::tie(b.route, b.parameter, b.slot);
@@ -201,8 +239,8 @@ namespace gnubase::engine
 		// Not a reported value, which changes by itself (PlayedLane::operator==).
 		auto fields(const ModulationTarget& t)
 		{
-			return std::tuple(
-				t.route, t.parameter, t.slot, t.reported ? 0.0 : t.value, t.minimum, t.maximum, t.glides, t.reported);
+			return std::tuple(t.route, t.parameter, t.slot, t.reported ? 0.0 : t.value, t.minimum, t.maximum, t.glides,
+				t.reported, t.interpolates);
 		}
 		auto fields(const ModulationLink& l)
 		{
@@ -227,24 +265,42 @@ namespace gnubase::engine
 		return same(modulators, other.modulators) && same(targets, other.targets) && same(links, other.links);
 	}
 
-	ModulationPlayer::ModulationPlayer()
+	ModulationPlayer::ModulationPlayer() : m_steps(4096)
 	{
 		m_out.reserve(3 * graph::g_maxEventsPerBlock);
 	}
 
-	void ModulationPlayer::take(const ModulationPlan& plan, const std::vector<ObjectId>& slots,
-		const std::array<graph::EventBuffer*, 3>& buffers) noexcept
+	void ModulationPlayer::take(
+		const ModulationPlan& plan, const std::vector<ObjectId>& slots, const Buffers& buffers) noexcept
 	{
-		std::array<State, g_maxModulators> states{};
-		for (size_t i = 0; i < plan.modulators.size() && i < states.size(); ++i)
+		// A modulator that stays keeps its place in m_states, where the steps have its outputs.
+		std::array<bool, g_maxModulators> taken{};
+		std::array<bool, g_maxModulators> kept{};
+		const size_t modulators = std::min(plan.modulators.size(), m_states.size());
+		for (size_t i = 0; i < modulators; ++i)
+			for (size_t s = 0; s < m_states.size(); ++s)
+				if (m_states.at(s).id == plan.modulators[i].id)
+				{
+					m_running.at(i) = s;
+					taken.at(s) = true;
+					kept.at(i) = true;
+				}
+		for (size_t i = 0, s = 0; i < modulators; ++i)
 		{
-			const ObjectId id = plan.modulators[i].id;
-			for (const State& old : m_states)
-				if (old.id == id)
-					states.at(i) = old;
-			states.at(i).id = id;
+			if (kept.at(i))
+				continue;
+			while (taken.at(s))
+				++s;
+			m_running.at(i) = s;
+			taken.at(s) = true;
+			State& state = m_states.at(s);
+			state = {};
+			state.id = plan.modulators[i].id;
+			state.since = m_end;
 		}
-		m_states = states;
+		for (size_t s = 0; s < m_states.size(); ++s)
+			if (!taken.at(s))
+				m_states.at(s) = {};
 
 		const std::array<Moved, g_maxModulatorConnections> before = m_moved;
 		const size_t count = m_movedCount;
@@ -275,25 +331,33 @@ namespace gnubase::engine
 
 	double ModulationPlayer::play(const PlayedModulator& modulator,
 		const std::array<double, g_modulatorParameters>& values, State& state, const graph::TransportBlock& transport,
-		int64_t position, uint32_t frames, double sampleRate) noexcept
+		uint32_t at, int64_t position, uint32_t frames, double sampleRate) noexcept
 	{
 		using P = ModulatorParameter;
 		const auto mode = static_cast<RetriggerMode>(std::lround(values[P::Retriggering]));
 		const bool synced = mode == RetriggerMode::Sync;
 		const bool oneShot = modulator.type == ModulatorType::Shaper && values[P::ShaperLoop] < 0.5;
 		const bool retrigger = values[P::Retrigger] >= 0.5;
-		bool starts = !state.started || (retrigger && !state.triggering && !synced);
+		const bool first = !state.started;
+		bool starts = first || (retrigger && !state.triggering && !synced);
 		state.triggering = retrigger;
 		bool triggered = false;
-		if (mode == RetriggerMode::Midi && transport.segmentCount > 0)
+		for (size_t s = 0; s < transport.segmentCount && mode == RetriggerMode::Midi; ++s)
 		{
-			const auto next = std::lower_bound(modulator.triggers.begin(), modulator.triggers.end(), position);
-			triggered = next != modulator.triggers.end() && *next < position + static_cast<int64_t>(frames);
+			// The notes that play in the step, also where the cycle jumps in it.
+			const graph::TransportSegment& segment = transport.segments[s];
+			const uint32_t begin = std::max(segment.offset, at);
+			const uint32_t end = std::min(segment.offset + segment.frames, at + frames);
+			if (begin >= end)
+				continue;
+			const int64_t from = segment.position + (begin - segment.offset);
+			const auto next = std::lower_bound(modulator.triggers.begin(), modulator.triggers.end(), from);
+			triggered = triggered || (next != modulator.triggers.end() && *next < from + (end - begin));
 		}
 		if (starts || triggered)
 		{
 			// An envelope that notes trigger waits for the first one at its end.
-			const bool waits = !state.started && !triggered && oneShot && mode == RetriggerMode::Midi;
+			const bool waits = first && !triggered && oneShot && mode == RetriggerMode::Midi;
 			state.started = true;
 			++state.starts;
 			state.cycles.fill(waits ? 1.0 : 0.0);
@@ -319,7 +383,7 @@ namespace gnubase::engine
 		const bool byNote = values[P::SyncMode] >= 0.5;
 		state.cycles[0] += seconds * (byNote ? transport.tempo / 60.0 / length : values[P::Frequency]);
 		state.cycles[1] += seconds * (byNote ? transport.tempo / 60.0 / secondLength : values[P::Frequency]);
-		if (values[P::Hold] >= 0.5 && !starts)
+		if (values[P::Hold] >= 0.5 && !first)
 			return state.output;
 
 		const double total = cycles[0] + offset;
@@ -377,82 +441,230 @@ namespace gnubase::engine
 		return 0.0;
 	}
 
-	void ModulationPlayer::process(const ModulationPlan& plan, uint64_t revision, bool fresh,
-		const graph::TransportBlock& transport, uint32_t frames, double sampleRate, const std::vector<ObjectId>& slots,
-		graph::EventBuffer& source, graph::EventBuffer& fader, graph::EventBuffer& plugins) noexcept
+	const ModulationPlayer::Step& ModulationPlayer::step(size_t back) const noexcept
 	{
-		const std::array<graph::EventBuffer*, 3> buffers = {&fader, &source, &plugins};
-		if (revision != m_revision)
+		return m_steps[(m_stepCount - 1 - back) % m_steps.size()];
+	}
+
+	size_t ModulationPlayer::stepAt(int64_t frame) const noexcept
+	{
+		size_t newest = 0;
+		size_t oldest = static_cast<size_t>(std::min<uint64_t>(m_stepCount, m_steps.size())) - 1;
+		while (newest < oldest)
 		{
-			m_revision = revision;
-			take(plan, slots, buffers);
+			const size_t middle = (newest + oldest) / 2;
+			if (step(middle).begin <= frame)
+				oldest = middle;
+			else
+				newest = middle + 1;
 		}
-		if (plan.modulators.empty())
-			return;
-		m_out.clear();
+		return newest;
+	}
+
+	double ModulationPlayer::amount(const ModulationPlan& plan, size_t index, const Step& step) const noexcept
+	{
+		double sum = 0.0;
+		for (const ModulationLink& link : plan.links)
+			if (link.target == static_cast<int>(index))
+			{
+				const size_t running = m_running.at(link.modulator);
+				const State& state = m_states.at(running);
+				sum += link.amount *
+					signal(step.begin < state.since ? state.first : step.outputs.at(running), link.bipolar);
+			}
+		const ModulationTarget& target = m_moved.at(index).target;
+		return sum * (target.maximum - target.minimum);
+	}
+
+	void ModulationPlayer::run(
+		const ModulationPlan& plan, const graph::TransportBlock& transport, uint32_t frames, double sampleRate) noexcept
+	{
 		const size_t count = std::min(plan.modulators.size(), m_states.size());
-		std::array<int, g_maxModulatorConnections> keys{};
-		for (size_t t = 0; t < m_movedCount; ++t)
-			keys.at(t) = slotKey(m_moved.at(t).target, slots);
 		for (uint32_t at = 0; at < frames; at += g_modulationInterval)
 		{
 			const uint32_t length = std::min(g_modulationInterval, frames - at);
 			const int64_t position = positionAt(transport, at, m_idle);
 			m_idle = transport.segmentCount > 0 ? 0 : m_idle + length;
+			Step& step = m_steps[m_stepCount++ % m_steps.size()];
+			step.begin = m_end;
+			step.frames = length;
 			for (size_t i = 0; i < count; ++i)
 			{
 				std::array<double, g_modulatorParameters> values = plan.modulators[i].values;
 				for (const ModulationLink& link : plan.links)
 					if (link.target < 0 && link.modulated == i) // a later modulator's output is the last step's
 					{
+						const double output = m_states.at(m_running.at(link.modulator)).output;
 						double& value = values.at(link.parameter);
-						value = std::clamp(value +
-								(link.amount * signal(m_states.at(link.modulator).output, link.bipolar) *
-									(link.maximum - link.minimum)),
+						value = std::clamp(
+							value + (link.amount * signal(output, link.bipolar) * (link.maximum - link.minimum)),
 							link.minimum, link.maximum);
 					}
-				State& state = m_states.at(i);
+				State& state = m_states.at(m_running.at(i));
 				state.output = std::clamp(
-					play(plan.modulators[i], values, state, transport, position, length, sampleRate), 0.0, 1.0);
+					play(plan.modulators[i], values, state, transport, at, position, length, sampleRate), 0.0, 1.0);
+				if (step.begin == state.since)
+					state.first = state.output;
+				step.outputs.at(m_running.at(i)) = state.output;
 			}
-			for (size_t t = 0; t < m_movedCount; ++t)
-			{
-				Moved& moved = m_moved.at(t);
-				const ModulationTarget& target = moved.target;
-				if (keys.at(t) < 0)
-					continue; // the graph that plays doesn't have the plugin (yet, or any more)
-				uint32_t offset = at;
-				bool glides = target.glides && (!fresh || at != 0);
-				for (const graph::ProcessEvent& event : *buffers.at(static_cast<size_t>(target.route)))
-					if (event.offset >= at && event.offset < at + length && isFor(event, target, keys.at(t)))
+			m_end += length;
+		}
+	}
+
+	void ModulationPlayer::put(size_t index, int key, uint32_t offset, double value, uint32_t ramp) noexcept
+	{
+		Moved& moved = m_moved.at(index);
+		moved.send = m_out.size() == m_out.capacity(); // then in the next block
+		if (moved.send)
+			return;
+		moved.sent = value;
+		m_out.push_back({index, parameterEvent(moved.target, key, offset, value, ramp)});
+	}
+
+	void ModulationPlayer::move(const ModulationPlan& plan, size_t index, int key, const graph::EventBuffer& events,
+		uint32_t frames, uint32_t delay) noexcept
+	{
+		Moved& moved = m_moved.at(index);
+		const ModulationTarget& target = moved.target;
+		const int64_t begin = m_end - frames - delay; // where the block is in the steps
+		size_t back = stepAt(begin);
+		for (uint32_t at = 0; at < frames;)
+		{
+			const Step& current = step(back);
+			const int64_t end = current.begin + current.frames - begin;
+			const auto until = static_cast<uint32_t>(std::min<int64_t>(end, frames));
+			uint32_t offset = at;
+			bool glides = target.glides && (!m_fresh || at != 0);
+			for (const graph::ProcessEvent& event : events)
+				if (event.offset >= at && event.offset < until && isFor(event, target, key))
+				{
+					// The automation jumps: so does the moved value, there.
+					if (event.ramp == 0 && event.parameterValue != moved.base.value)
 					{
-						// The automation jumps: so does the moved value, there.
-						if (event.ramp == 0 && event.parameterValue != moved.base.value)
-						{
-							offset = event.offset;
-							glides = false;
-						}
-						moved.base.set(event.parameterValue, event.ramp);
-						moved.send = true; // a new processor may need it
+						offset = event.offset;
+						glides = false;
 					}
-				double base = moved.base.value;
-				for (uint32_t i = 0; i < length && moved.base.length != 0; ++i)
-					moved.base.next();
-				if (target.glides) // it arrives there at the end of the step
-					base = moved.base.value;
-				double amount = 0.0;
-				for (const ModulationLink& link : plan.links)
-					if (link.target == static_cast<int>(t))
-						amount += link.amount * signal(m_states.at(link.modulator).output, link.bipolar);
-				const double value =
-					std::clamp(base + (amount * (target.maximum - target.minimum)), target.minimum, target.maximum);
-				if ((!moved.send && value == moved.sent) || m_out.size() == m_out.capacity())
-					continue;
-				moved.send = false;
-				moved.sent = value;
-				m_out.push_back({t, parameterEvent(target, keys.at(t), offset, value, glides ? length : 0)});
+					moved.base.set(event.parameterValue, event.ramp);
+					moved.send = true; // a new processor may need it
+				}
+			double base = moved.base.value;
+			for (uint32_t i = at; i < until && moved.base.length != 0; ++i)
+				moved.base.next();
+			double moves = amount(plan, index, current);
+			if (target.glides)
+			{
+				// It arrives there at the end of the step, of which a late one may have only a part in the block.
+				base = moved.base.value;
+				if (end > until)
+					moves = lerp(amount(plan, index, step(stepAt(current.begin - 1))), moves,
+						1.0 - (static_cast<double>(end - until) / current.frames));
+			}
+			const double value = std::clamp(base + moves, target.minimum, target.maximum);
+			if (moved.send || value != moved.sent)
+				put(index, key, offset, value, glides ? until - at : 0);
+			at = until;
+			back = back > 0 ? back - 1 : 0;
+		}
+	}
+
+	// The plugin goes straight from one event to the next, so a jump gets one at the frame before it, and what moves
+	// between them one at the last frame of the step. After its last event a value stays.
+	void ModulationPlayer::moveBreakpoints(const ModulationPlan& plan, size_t index, int key,
+		const graph::EventBuffer& events, uint32_t frames, uint32_t delay) noexcept
+	{
+		Moved& moved = m_moved.at(index);
+		const ModulationTarget& target = moved.target;
+		const int64_t begin = m_end - frames - delay;
+		size_t back = stepAt(begin);
+		int64_t last = -1; // the frame of the last event put
+		for (uint32_t at = 0; at < frames;)
+		{
+			const Step& current = step(back);
+			const auto until = static_cast<uint32_t>(std::min<int64_t>(current.begin + current.frames - begin, frames));
+			const double moves = amount(plan, index, current);
+			const auto valueAt = [&](uint32_t frame) noexcept
+			{
+				return std::clamp(breakpointValue(events, target, key, moved.base.value, frame) + moves, target.minimum,
+					target.maximum);
+			};
+			const auto inStep = [&](const graph::ProcessEvent& event) noexcept
+			{ return event.offset >= at && event.offset < until && isFor(event, target, key); };
+			const double from = valueAt(at);
+			const double to = valueAt(until - 1);
+			const bool plays = from != to || std::any_of(events.begin(), events.end(), inStep);
+			if (plays || moved.send || from != moved.sent)
+			{
+				if (last + 1 < at && from != moved.sent && !moved.send)
+					put(index, key, at - 1, moved.sent, 0);
+				put(index, key, at, from, 0);
+				last = at;
+			}
+			for (const graph::ProcessEvent& event : events)
+				if (event.offset > last && inStep(event))
+				{
+					put(index, key, event.offset, valueAt(event.offset), 0);
+					last = event.offset;
+				}
+			if (plays && last + 1 < until)
+			{
+				put(index, key, until - 1, to, 0);
+				last = until - 1;
+			}
+			at = until;
+			back = back > 0 ? back - 1 : 0;
+		}
+		moved.base.set(breakpointValue(events, target, key, moved.base.value, frames), 0);
+	}
+
+	void ModulationPlayer::process(const ModulationPlan& plan, uint64_t revision, bool fresh,
+		const graph::TransportBlock& transport, uint32_t frames, double sampleRate, const std::vector<ObjectId>& slots,
+		const AutomationDelays& delays, graph::EventBuffer& source, graph::EventBuffer& fader,
+		graph::EventBuffer& plugins) noexcept
+	{
+		const Buffers buffers = {&fader, &source, &plugins};
+		if (revision != m_revision)
+		{
+			m_revision = revision;
+			take(plan, slots, buffers);
+		}
+		m_fresh = (m_fresh || fresh) && !plan.modulators.empty();
+		if (plan.modulators.empty())
+			return;
+		m_out.clear();
+		run(plan, transport, frames, sampleRate);
+		std::array<int, g_maxModulatorConnections> keys{};
+		for (size_t t = 0; t < m_movedCount; ++t)
+		{
+			Moved& moved = m_moved.at(t);
+			const int key = slotKey(moved.target, slots);
+			keys.at(t) = key;
+			if (key < 0)
+				continue; // the graph that plays doesn't have the plugin (yet, or any more)
+			const graph::EventBuffer& events = *buffers.at(static_cast<size_t>(moved.target.route));
+			const uint32_t delay = delayOf(delays, moved.target, key);
+			if (frames == 0)
+			{
+				// Nothing plays yet, but these values are what the next block's move around.
+				for (const graph::ProcessEvent& event : events)
+					if (isFor(event, moved.target, key))
+					{
+						moved.base.set(event.parameterValue, event.ramp);
+						moved.send = true;
+					}
+			}
+			else if (moved.target.interpolates)
+			{
+				moveBreakpoints(plan, t, key, events, frames, delay);
+			}
+			else
+			{
+				move(plan, t, key, events, frames, delay);
 			}
 		}
+		m_fresh = m_fresh && frames == 0;
+		// By time, so that where they don't all fit no target loses all of its own.
+		std::sort(m_out.begin(), m_out.end(), [](const Out& a, const Out& b) noexcept
+			{ return std::tie(a.event.offset, a.target) < std::tie(b.event.offset, b.target); });
 		for (size_t route = 0; route < buffers.size(); ++route)
 		{
 			graph::EventBuffer& buffer = *buffers.at(route);

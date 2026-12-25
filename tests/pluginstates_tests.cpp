@@ -548,3 +548,46 @@ TEST_CASE("a hosted plugin's automated parameter keeps its static value", "[inte
 	loaded.settle();
 	CHECK(loaded.staticLevel(session.track) == value);
 }
+
+TEST_CASE("a hosted plugin's modulated parameter keeps the value it is moved around", "[integration]")
+{
+	const bool instrument = GENERATE(false, true);
+	const bool set = GENERATE(true, false); // otherwise it is what the plugin reported
+	CAPTURE(instrument, set);
+	const double value = set ? 0.8 : 0.5;
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "song.dawproject";
+	Session session(instrument);
+	Client& client = session.client;
+	session.make();
+	session.choosePatch(session.slot);
+	if (set)
+		session.setLevel(value);
+	run(client, "audio.render", {{"frames", 256}});
+	const std::vector<float> plain = session.exported(dir.path(), "plain");
+	const double level = set ? value : 0.25; // the patch chosen sets it without telling the host
+	REQUIRE(plain[1000] > 0.01f);
+	const Json macro =
+		run(client, "modulator.add", {{"track", session.track}, {"type", "macro"}, {"parameters", {{"value", 1.0}}}})
+			.at("modulator")
+			.at("id");
+	// A hosted instrument's parameter may also be named as one of the plugin with the channel's id.
+	Json target = session.ownLevel();
+	if (instrument)
+		target = {{"type", "plugin"}, {"slot", session.slot}, {"parameter", 1}};
+	run(client, "modulator.connect", {{"modulator", macro}, {"target", target}, {"depth", -0.3}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 256}});
+
+	// The export's plugin gets the state of the live one, whose level the modulator moved already.
+	CHECK(session.exported(dir.path(), "moved")[1000] / plain[1000] == Catch::Approx((value - 0.3) / level));
+
+	const Json copy = run(client, "track.duplicate", {{"track", session.track}}).at("track");
+	session.settle();
+	run(client, "project.save", {{"path", file.u8string()}});
+	CHECK(savedIn(file, session.slot).parameters == std::map<uint32_t, double>{{1, value}});
+	ObjectId copied = copy.at("channel").get<ObjectId>();
+	if (!instrument)
+		copied = run(client, "plugin.list", {{"channel", copied}}).at("slots").at(0).at("id").get<ObjectId>();
+	CHECK(savedIn(file, copied).parameters == std::map<uint32_t, double>{{1, value}});
+}

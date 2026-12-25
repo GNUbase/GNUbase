@@ -1663,7 +1663,8 @@ namespace gnubase::engine
 				"strip, fader, pan and inserts, their MIDI modifiers, inserts, sends, volume, pan, program, bank and "
 				"device, the MIDI channel (channel.set midiChannel), the instrument with its parameters "
 				"and a drum machine's pads, the color, and the quick control assignments (quickControl.list, p. 243; "
-				"not those of other tracks' parameters). The folder of a layered instrument (layered.list) saves the "
+				"not those of other tracks' parameters) and the modulators (modulator.list), which track.addFromPreset "
+				"adds. The folder of a layered instrument (layered.list) saves the "
 				"whole instrument: its folder, source and layers with their filters. Presets are DAWproject files in "
 				"the folder Track "
 				"Presets in the user settings' folder, with the media files of a sampler's and drum pads' samples in "
@@ -1826,7 +1827,8 @@ namespace gnubase::engine
 		model.addEdit(engine,
 			{"track.loadPreset", 1,
 				"Gives tracks the sound of a track preset (Load Track Preset, reference manual pp. 239-243), in one "
-				"undo step: what track.savePreset keeps, not their names, routing, sends or buttons. Their inserts are "
+				"undo step: what track.savePreset keeps, not their names, routing, sends or buttons, nor modulators: "
+				"theirs stay, but for the connections to the inserts they had. Their inserts are "
 				"replaced by copies of the preset's, the automation of the plugins they had goes with them. The "
 				"tracks must be as many as the preset's, and of the same types in the same order: the first of tracks "
 				"gets the sound of the preset's top track, and so on. A preset with an instrument is refused for a "

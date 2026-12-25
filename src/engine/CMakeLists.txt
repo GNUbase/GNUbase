@@ -327,8 +327,8 @@ add_library(gnubase-engine STATIC
 	document/mixdownresult.cpp document/mixdownresult.h
 	document/mixerfunctions.cpp document/mixerfunctions.h
 	document/mixersnapshots.cpp document/mixersnapshots.h
-	document/modulators.cpp document/modulators.h
 	document/mixerviews.cpp document/mixerviews.h
+	document/modulators.cpp document/modulators.h
 	document/multichannel.cpp document/multichannel.h
 	document/nudge.cpp document/nudge.h
 	document/offlineprocessing.cpp document/offlineprocessing.h

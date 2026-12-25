@@ -2092,8 +2092,8 @@ namespace gnubase::engine
 		}
 
 		// Turns a folder's group channel on or off (reference manual pp. 222, 224): a new one plays through the
-		// folder's own folder output; the tracks inside follow it. Without it, the folder's automation goes and the
-		// channels routed to it from outside are disconnected.
+		// folder's own folder output; the tracks inside follow it. Without it, the folder's automation and modulators
+		// go and the channels routed to it from outside are disconnected.
 		void setGroupChannel(Project& project, Track& folder, bool on, CommandContext& context)
 		{
 			require(folder.type == TrackType::Folder, "only folder tracks have an optional group channel");
@@ -2130,6 +2130,8 @@ namespace gnubase::engine
 				context.emit("automationLane.removed", {{"lane", lane->first}});
 				lane = project.automation.erase(lane);
 			}
+			if (modulatorTrackRemoved(project, folder.id))
+				context.emit("modulators.changed", Json{{"modulators", modulatorsJson(project)}});
 			reroute(project, outputs, context);
 			disconnect(project, {gone}, context);
 		}
@@ -2482,35 +2484,42 @@ namespace gnubase::engine
 			return copyId;
 		}
 
-		// The static values of the hosted plugins' parameters that automation lanes with points play, by slot, a hosted
-		// instrument's by its channel's id: what the lanes' gaps play and what the parameters have without the lanes.
+		// The static values of the hosted plugins' parameters that automation lanes with points play or modulators
+		// move, by slot, a hosted instrument's by its channel's id: what the lanes' gaps play and what the parameters
+		// have without the lanes and the modulators.
 		std::map<ObjectId, std::map<uint32_t, double>> automatedStaticValues(const Project& project)
 		{
 			std::map<ObjectId, std::map<uint32_t, double>> values;
+			std::vector<std::pair<ObjectId, AutomationTarget>> moved; // by track
 			for (const auto& [id, lane] : project.automation)
+				if (!lane.points.empty())
+					moved.emplace_back(lane.track, lane.target);
+			for (const Modulator& modulator : project.modulators)
+				for (const ModulatorConnection& connection : modulator.connections)
+					if (!modulator.bypass && !connection.bypass && connection.modulator == 0)
+						moved.emplace_back(modulator.track, connection.target);
+			for (const auto& [track, target] : moved)
 			{
-				if (lane.points.empty())
-					continue;
 				ObjectId slot = 0;
-				if (lane.target.type == AutomationTargetType::Plugin)
-					slot = lane.target.slot;
-				else if (lane.target.type == AutomationTargetType::Instrument)
-					if (const Channel* played = instrumentChannelOf(project, project.trackById.at(lane.track)))
+				if (target.type == AutomationTargetType::Plugin)
+					slot = target.slot;
+				else if (target.type == AutomationTargetType::Instrument)
+					if (const Channel* played = instrumentChannelOf(project, project.trackById.at(track)))
 						slot = played->id;
-				if (slot == 0)
-					continue;
 				// The value set, unless there is none or the plugin reported another one since (channelAutomation).
 				const auto effect = project.slots.find(slot);
+				if (effect == project.slots.end() && project.channels.count(slot) == 0)
+					continue;
 				const std::map<uint32_t, double>& parameters = effect != project.slots.end()
 					? effect->second.parameters
 					: project.channels.at(slot).instrumentParameters;
-				const auto set = parameters.find(lane.target.parameter);
+				const auto set = parameters.find(target.parameter);
 				if (set != parameters.end())
 					values[slot][set->first] = set->second;
 				if (const auto reported = project.pluginParameters.find(slot);
 					reported != project.pluginParameters.end())
 					for (const PluginParameter& each : reported->second)
-						if (each.id == lane.target.parameter && (each.fromPlugin || set == parameters.end()))
+						if (each.id == target.parameter && (each.fromPlugin || set == parameters.end()))
 							values[slot][each.id] = each.value;
 			}
 			return values;
