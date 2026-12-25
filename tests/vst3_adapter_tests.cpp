@@ -1293,6 +1293,50 @@ TEST_CASE("a VST3 plugin's latency change asks for a restart", "[integration]")
 	plugin->deactivate();
 }
 
+TEST_CASE("the parameter a VST3 plugin names as its low-latency mode is the LowLatency extension", "[integration]")
+{
+	Vst3Fixture fixture;
+	const std::unique_ptr<plugin::Plugin> plugin = fixture.create();
+	auto& low = ext<plugin::LowLatency>(*plugin);
+	const auto& latency = ext<plugin::Latency>(*plugin);
+	CHECK(!low.lowLatency());
+	REQUIRE(plugin->activate(g_sampleRate, 1, g_maxFrames));
+	CHECK(latency.latency() == 64);
+	CHECK(!low.setLowLatency(true)); // only while inactive
+	plugin->deactivate();
+
+	// The plugin has the mode's latency as soon as it is activated again.
+	REQUIRE(low.setLowLatency(true));
+	CHECK(low.lowLatency());
+	double value = 0.0;
+	REQUIRE(ext<plugin::Params>(*plugin).paramValue(LowLatency, value));
+	CHECK(value == 1.0);
+	start(*plugin);
+	CHECK(latency.latency() == 0);
+	Runner runner(*plugin);
+	const std::vector<float> input = ramp(64);
+	CHECK(runner.run(input) == input); // not delayed
+	stop(*plugin);
+
+	REQUIRE(low.setLowLatency(false));
+	CHECK(!low.lowLatency());
+	REQUIRE(plugin->activate(g_sampleRate, 1, g_maxFrames));
+	CHECK(latency.latency() == 64);
+	plugin->deactivate();
+}
+
+TEST_CASE("a VST3 plugin's descriptor says after init whether it takes 64-bit samples", "[integration]")
+{
+	Vst3Fixture fixture;
+	CHECK(!fixture.create()->descriptor().doublePrecision);
+	const std::unique_ptr<plugin::Plugin> both =
+		fixture.factory().create(std::string("vst3:") + g_midi2ClassId, fixture.host);
+	REQUIRE(both != nullptr);
+	CHECK(!both->descriptor().doublePrecision);
+	REQUIRE(both->init());
+	CHECK(both->descriptor().doublePrecision);
+}
+
 TEST_CASE("a VST3 plugin's program list gives presets and note names", "[integration]")
 {
 	Vst3Fixture fixture;

@@ -430,6 +430,7 @@ The tables name each format's own functions and flags. Where a format has no equ
 | `HostNoteNames` | `note-name.changed` | `IUnitHandler::notifyProgramListChange`, passed on as a parameter rescan, after which the engine reads the names again | none | midnam extension's host feature `update`, called from `run()` | none |
 | `KeySwitches` | none | `IKeyswitchController`: each key switch's title and `keyswitchMin` | none | none | none |
 | `NoteExpressions` | none | `INoteExpressionController`: predefined types as the common expressions in the wrapper's units, others as the plugin's own with normalized values, no text types and no MIDI 2.0 note-on or note-off attributes | none | none | none |
+| `LowLatency` | none | the parameter that `IParameterFunctionName` names for `kLowLatencyMode` | none | none | none |
 
 ### Parameters
 

@@ -578,9 +578,10 @@ TEST_CASE(
 	REQUIRE(bar != nullptr);
 	const float right = bar->GetAbsoluteLeft() + bar->GetOffsetWidth();
 	const std::vector<std::string> order = app.appUi().docking().sections("project", "transport");
-	REQUIRE(order.size() == 12);
-	CHECK(order.front() == "midiAutoQuantize"); // before the left divider, as in the reference manual, p. 306
-	CHECK(order.at(1) == "leftDivider");
+	REQUIRE(order.size() == 13);
+	CHECK(order.front() == "constrainLatency"); // before the left divider, as in the reference manual, p. 306
+	CHECK(order.at(1) == "midiAutoQuantize");
+	CHECK(order.at(2) == "leftDivider");
 	CHECK(order.at(order.size() - 3) == "rightDivider");
 	const auto shown = [&app] { return app.shownSections("transport-bar"); };
 	const auto has = [](const std::vector<std::string>& list, const std::string& id)
@@ -621,7 +622,8 @@ TEST_CASE(
 	};
 	checkShown();
 	std::vector<std::string> now = shown();
-	CHECK(!has(now, "midiAutoQuantize")); // hidden by default
+	CHECK(!has(now, "constrainLatency")); // hidden by default
+	CHECK(!has(now, "midiAutoQuantize"));
 	CHECK(!has(now, "leftDivider"));
 	CHECK(!has(now, "click"));
 	CHECK(has(now, "transportControls"));
@@ -640,7 +642,7 @@ TEST_CASE(
 	// displays and the tempo, between the dividers, go first, also in a window too narrow for those outside.
 	app.appUi().docking().moveSection("project", "transport", "leftDivider", "transportControls"); // after them
 	app.appUi().docking().setSectionHidden("project", "transport", "leftDivider", false);
-	REQUIRE(app.appUi().docking().sections("project", "transport").at(5) == "leftDivider");
+	REQUIRE(app.appUi().docking().sections("project", "transport").at(6) == "leftDivider");
 	app.setDpRatio(2.0F);
 	app.shell().step(std::chrono::milliseconds(0));
 	now = app.shownSections("transport-bar");
@@ -684,12 +686,13 @@ TEST_CASE("a transport set saved before the dividers keeps them hidden in their 
 		REQUIRE(app.waitUntil([&app, &layout] { return app.appUi().docking().layout() == layout; }));
 		app.shell().step(std::chrono::milliseconds(0));
 		CHECK(app.appUi().docking().sections("project", "transport") ==
-			std::vector<std::string>{"midiAutoQuantize", "leftDivider", "locators", "locatorRange", "punchPoints",
-				"transportControls", "timeDisplays", "prePostRoll", "tempoSignature", "rightDivider", "click",
-				"clickPattern"});
+			std::vector<std::string>{"constrainLatency", "midiAutoQuantize", "leftDivider", "locators", "locatorRange",
+				"punchPoints", "transportControls", "timeDisplays", "prePostRoll", "tempoSignature", "rightDivider",
+				"click", "clickPattern"});
 		const std::vector<std::string> shown = app.shownSections("transport-bar");
 		const auto has = [&shown](const std::string& id)
 		{ return std::find(shown.begin(), shown.end(), id) != shown.end(); };
+		CHECK(!has("constrainLatency"));
 		CHECK(!has("midiAutoQuantize"));
 		CHECK(!has("leftDivider"));
 		CHECK(!has("rightDivider"));
@@ -2701,8 +2704,8 @@ TEST_CASE("setup panes show and hide the transport bar's and the transport panel
 	CHECK(visible(app, "#transport-bar [section=transportControls]"));
 	const Json layout = app.call("settings.get", {{"key", "ui.layout"}}).at("value");
 	CHECK(layout.at("windows").at("project").at("sections").at("transport").at("hidden") ==
-		Json::array({"midiAutoQuantize", "leftDivider", "locators", "punchPoints", "prePostRoll", "rightDivider",
-			"clickPattern"}));
+		Json::array({"constrainLatency", "midiAutoQuantize", "leftDivider", "locators", "punchPoints", "prePostRoll",
+			"rightDivider", "clickPattern"}));
 
 	// The transport panel has sections of its own.
 	app.ui().key(std::nullopt, "F2");
@@ -2786,8 +2789,9 @@ TEST_CASE("setup panes save and recall presets and reset their sections to the d
 	REQUIRE(saved.size() == 1);
 	CHECK(saved.at(0).at("name") == "Compact");
 	CHECK(saved.at(0).at("hidden") ==
-		Json::array({"midiAutoQuantize", "leftDivider", "locators", "prePostRoll", "rightDivider", "clickPattern"}));
-	CHECK(saved.at(0).at("order").at(2) == "locators");
+		Json::array({"constrainLatency", "midiAutoQuantize", "leftDivider", "locators", "prePostRoll", "rightDivider",
+			"clickPattern"}));
+	CHECK(saved.at(0).at("order").at(3) == "locators");
 	REQUIRE(app.waitUntil([&exists] { return exists("#transport-setup [setup-preset=Compact]"); }));
 
 	// Reset All: the default order and sections, also after the sections were reordered.
@@ -3358,4 +3362,32 @@ TEST_CASE(
 	REQUIRE(waitFor(app, [](const Json& playing) { return playing.at("playing") == true; }));
 	CHECK(transport(app).at("position") == start);
 	app.call("transport.stop");
+}
+
+TEST_CASE("Constrain Delay Compensation on the toolbar and the transport bar switches the setting", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	showBar(app, 0.5F);
+	app.appUi().docking().setSectionHidden("project", "toolbar", "constrainLatency", false);
+	app.appUi().docking().setSectionHidden("project", "transport", "constrainLatency", false);
+	const std::string toolbar = "#constrain-latency";
+	const std::string transport = "#transport-constrain-latency";
+	REQUIRE(app.waitUntil([&] { return visible(app, toolbar) && visible(app, transport); }));
+	app.shell().step(std::chrono::milliseconds(0));
+	const auto constrained = [&app]
+	{ return app.call("settings.get", {{"key", "audio.constrainLatency"}}).at("value").get<bool>(); };
+	const auto shows = [&](bool on)
+	{ return app.waitUntil([&] { return checked(app, toolbar) == on && checked(app, transport) == on; }); };
+	CHECK(!constrained());
+	CHECK(shows(false));
+
+	// Each switches the user setting, and both show it, also when another client changes it.
+	click(app, toolbar);
+	REQUIRE(app.waitUntil(constrained));
+	CHECK(shows(true));
+	click(app, transport);
+	REQUIRE(app.waitUntil([&] { return !constrained(); }));
+	CHECK(shows(false));
+	app.call("settings.set", {{"key", "audio.constrainLatency"}, {"value", true}});
+	CHECK(shows(true));
 }

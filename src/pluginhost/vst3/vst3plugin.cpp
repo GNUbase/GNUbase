@@ -6,6 +6,7 @@
 
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
 #include "pluginterfaces/vst/ivstnoteexpression.h"
+#include "pluginterfaces/vst/ivstparameterfunctionname.h"
 #include "pluginterfaces/vst/vstspeaker.h"
 #include "public.sdk/source/vst/utility/stringconvert.h"
 
@@ -410,8 +411,8 @@ namespace gnubase::pluginhost::vst3
 			terminate();
 			return false;
 		}
-		// Asked once between initialize and activation, as VST3 requires; a component without the interface wants
 		m_descriptor.doublePrecision = m_processor->canProcessSampleSize(vst::Vst::kSample64) == kResultOk;
+		// Asked once between initialize and activation, as VST3 requires; a component without the interface wants
 		// all the context the host has.
 		m_hasContextRequirements = false;
 		m_contextRequirements = 0;
@@ -447,6 +448,13 @@ namespace gnubase::pluginhost::vst3
 			m_keySwitches = vst::U::cast<vst::Vst::IKeyswitchController>(m_controller);
 			m_noteExpressions = vst::U::cast<vst::Vst::INoteExpressionController>(m_controller);
 			m_infoListener = vst::U::cast<vst::Vst::ChannelContext::IInfoListener>(m_controller);
+			// The parameter that switches the plugin's low-latency mode, if it names one.
+			vst::Vst::ParamID lowLatency = 0;
+			if (const auto functions = vst::U::cast<vst::Vst::IParameterFunctionName>(m_controller);
+				functions != nullptr &&
+				succeeded(functions->getParameterIDFromFunctionName(
+					vst::Vst::kRootUnitId, vst::Vst::FunctionNameType::kLowLatencyMode, lowLatency)))
+				m_lowLatencyParam = lowLatency;
 			sendTrackInfo();
 		}
 		readBuses();
@@ -820,6 +828,9 @@ namespace gnubase::pluginhost::vst3
 			return nullptr;
 		if (id == plugin::TrackInfoListener::extensionId() && m_infoListener == nullptr)
 			return nullptr;
+		if (id == plugin::LowLatency::extensionId() &&
+			(!m_lowLatencyParam.has_value() || findParam(*m_lowLatencyParam) == nullptr))
+			return nullptr;
 		if (id == plugin::MenuPopup::extensionId() && !m_handler.canPopUpMenu())
 			return nullptr;
 		// Whether the controller has a view shows when the host asks for its window kinds: creating one here to find
@@ -834,7 +845,7 @@ namespace gnubase::pluginhost::vst3
 		return plugin::provide<plugin::AudioPorts, plugin::ConfigurableAudioPorts, plugin::AudioPortsActivation,
 			plugin::NotePorts, plugin::Params, plugin::State, plugin::Presets, plugin::Latency, plugin::Tail,
 			plugin::NoteNames, plugin::KeySwitches, plugin::NoteExpressions, plugin::TrackInfoListener,
-			plugin::MenuPopup>(this, id);
+			plugin::MenuPopup, plugin::LowLatency>(this, id);
 	}
 
 	void Vst3Plugin::sendTrackInfo()
@@ -2386,6 +2397,35 @@ namespace gnubase::pluginhost::vst3
 	}
 
 	// ---- Latency and tail ----
+
+	bool Vst3Plugin::setLowLatency(bool enabled)
+	{
+		if (m_active || !m_lowLatencyParam.has_value() || m_controller == nullptr)
+			return false;
+		const double normalized = enabled ? 1.0 : 0.0;
+		m_controller->setParamNormalized(*m_lowLatencyParam, normalized);
+		tellProcessor(*m_lowLatencyParam, normalized);
+		// The processor only learns values with a block: it gets one without audio now, so that it has the mode's
+		// latency when the host activates it next.
+		if (activate(m_sampleRate > 0.0 ? m_sampleRate : 48000.0, 1, std::max(m_maxFrames, 1U)))
+		{
+			if (startProcessing())
+			{
+				const plugin::EventList none;
+				plugin::EventList out;
+				flushParams(none, out);
+				stopProcessing();
+			}
+			deactivate();
+		}
+		return true;
+	}
+
+	bool Vst3Plugin::lowLatency() const
+	{
+		return m_lowLatencyParam.has_value() && m_controller != nullptr &&
+			m_controller->getParamNormalized(*m_lowLatencyParam) >= 0.5;
+	}
 
 	uint32_t Vst3Plugin::latency() const
 	{

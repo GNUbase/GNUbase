@@ -26,6 +26,7 @@
 #include "pluginterfaces/vst/ivstmidimapping2.h"
 #include "pluginterfaces/vst/ivstnoteexpression.h"
 #include "pluginterfaces/vst/ivstparameterchanges.h"
+#include "pluginterfaces/vst/ivstparameterfunctionname.h"
 #include "pluginterfaces/vst/ivstpluginterfacesupport.h"
 #include "pluginterfaces/vst/ivstprocesscontext.h"
 #include "pluginterfaces/vst/ivstunits.h"
@@ -278,13 +279,16 @@ namespace
 			return kResultOk;
 		}
 
-		tresult PLUGIN_API canProcessSampleSize(vst::int32 size) override
 		// The MIDI 2 class says that it takes 64-bit samples too, which the host only reports.
+		tresult PLUGIN_API canProcessSampleSize(vst::int32 size) override
 		{
 			return size == sv::kSample32 || (m_midi2 && size == sv::kSample64) ? kResultTrue : kResultFalse;
 		}
 
-		vst::uint32 PLUGIN_API getLatencySamples() override { return latencyOf(m_state.values[Latency]); }
+		vst::uint32 PLUGIN_API getLatencySamples() override
+		{
+			return m_lowLatency ? 0 : latencyOf(m_state.values[Latency]);
+		}
 		tresult PLUGIN_API setupProcessing(sv::ProcessSetup& setup) override
 		{
 			m_setupMode = setup.processMode;
@@ -408,6 +412,8 @@ namespace
 					m_state.values[change.id] = change.value;
 				if (change.id == Program)
 					m_state.values[Gain] = g_programGains[static_cast<size_t>(programIndex(change.value))];
+				if (change.id == LowLatency)
+					m_lowLatency = change.value >= 0.5;
 				if (change.id == Layout)
 					m_wantMono = change.value >= 0.5;
 				if (change.id == AudioEdit && change.value >= 0.5 && m_handler != nullptr)
@@ -544,6 +550,7 @@ namespace
 		const bool m_stateless;
 		vst::int32 m_setupMode = -1;
 		bool m_wantMono = false;
+		bool m_lowLatency = false;
 		ComponentState m_state;
 		std::array<sv::SpeakerArrangement, 2> m_inputs{sv::SpeakerArr::kStereo, sv::SpeakerArr::kStereo};
 		sv::SpeakerArrangement m_output = sv::SpeakerArr::kStereo;
@@ -718,9 +725,10 @@ namespace
 	// ---- The controller: parameters, units, programs, key switches, MIDI mapping, edits ----
 
 	class Controller final
-		: public vst::U::Implements<vst::U::Directly<sv::IEditController, sv::IUnitInfo, sv::IMidiMapping,
-										sv::IMidiMapping2, sv::IConnectionPoint, sv::IKeyswitchController,
-										sv::INoteExpressionController, sv::ChannelContext::IInfoListener>,
+		: public vst::U::Implements<
+			  vst::U::Directly<sv::IEditController, sv::IUnitInfo, sv::IMidiMapping, sv::IMidiMapping2,
+				  sv::IConnectionPoint, sv::IKeyswitchController, sv::INoteExpressionController,
+				  sv::ChannelContext::IInfoListener, sv::IParameterFunctionName>,
 			  vst::U::Indirectly<vst::IPluginBase>>
 	{
 	public:
@@ -737,7 +745,7 @@ namespace
 					"Host unsupported", "Menu", "Menu result", "Context state", "Context music", "Context bar",
 					"Context continuous", "Context time signature", "Host context requirements", "Last attribute type",
 					"Last attribute data", "View log", "View resize", "Registered", "Assignable", "View asks",
-					"View delay"};
+					"View delay", "Low latency"};
 				copy(info.title, titles[static_cast<size_t>(i)]);
 				switch (i)
 				{
@@ -806,7 +814,7 @@ namespace
 				case ViewDelay: // continuous
 					info.flags = sv::ParameterInfo::kIsHidden;
 					break;
-				default: // EditTrigger, Layout, AudioEdit, Menu
+				default: // EditTrigger, Layout, AudioEdit, Menu, LowLatency
 					info.stepCount = 1;
 					info.flags = sv::ParameterInfo::kIsHidden;
 					break;
@@ -863,6 +871,16 @@ namespace
 				std::abort(); // the host must close the editor before
 			m_handler = nullptr;
 			m_host = nullptr;
+			return kResultOk;
+		}
+
+		// IParameterFunctionName
+		tresult PLUGIN_API getParameterIDFromFunctionName(
+			sv::UnitID unit, vst::FIDString function, sv::ParamID& id) override
+		{
+			if (unit != sv::kRootUnitId || std::strcmp(function, sv::FunctionNameType::kLowLatencyMode) != 0)
+				return kResultFalse;
+			id = LowLatency;
 			return kResultOk;
 		}
 

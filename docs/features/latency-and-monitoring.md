@@ -57,7 +57,12 @@ How recorded input lines up with what played, and how input is heard while it is
   off or the channel leaving the live path switches the plugins back, from the instances' own state. `channel.latency`
   reports the affected slots with `off` or `lowLatency`, and their latency as it now is. Constrain Delay Compensation
   limits what the graph's delay compensation does on the live path; turning it off again restores full compensation
-  (p. 994).
+  (p. 994). It is a toggle on the project window's toolbar (p. 57) and in the transport bar and panel (p. 306), in
+  sections of their own that are hidden by default, and an item of the mixer's Functions menu (p. 462); all of them
+  follow the setting. A VST3 plugin has the low-latency mode if its controller names a parameter for it
+  (`IParameterFunctionName` with `kLowLatencyMode`): the adapter sets that parameter while the plugin is inactive and
+  gives it a block without audio, so that it reports the mode's latency when it is activated again.
+  `tests/channellatency_tests.cpp` shows the latency test plugin's latency in its host process, also after it changed.
 - **Delay compensation across the graph** (#71, reference manual p. 994). When the graph compiles, each node's path
   latency is the longest of its audio inputs' path latencies plus its own processor's. Every audio input whose path is
   shorter gets a delay line of the difference, sized then on the command thread, so all paths into the node line up and

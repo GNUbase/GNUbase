@@ -69,7 +69,9 @@ namespace gnubase::tests::vst3adapter
 		Assignable = 32,              // IMidiMapping2: the assignable controller 3/9 of the first channel
 		ViewAsks = 33,                // hidden list: how the view asks for a size, a ViewAsk
 		ViewDelay = 34,               // hidden: how long, in seconds, the next view takes to create and to attach
-		ParamCount = 35,
+		LowLatency = 35,              // hidden: the low-latency mode, named by IParameterFunctionName: no latency from
+									  // the next activation on
+		ParamCount = 36,
 	};
 
 	// A note on for this key makes the component send expressions out of their ranges and without numbers.

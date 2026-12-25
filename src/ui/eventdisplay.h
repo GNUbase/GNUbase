@@ -777,6 +777,7 @@ namespace gnubase::ui
 			Rml::Element* gridTypeButton = nullptr;
 			Rml::Element* gridTypeMenu = nullptr;
 			Rml::Element* zeroCrossingButton = nullptr;
+			Rml::Element* constrainLatencyButton = nullptr; // Constrain Delay Compensation (#119)
 			Rml::Element* nudgeMenu = nullptr;
 			Rml::Element* nudgeButtonsToggle = nullptr; // the points beside the Nudge Settings
 			Rml::Element* nudgeButtonsRow = nullptr;
@@ -833,6 +834,7 @@ namespace gnubase::ui
 		void showAutomationSettings(const engine::Json& settings);
 		void showAutomationMode();
 		void showStates(const engine::Json& project);
+		void showConstrainLatency();
 		void setSnap(const engine::Json& settings); // sends snap.set; one with a format counts in m_formatsSent
 
 		// Importing files (fileimport.cpp).
@@ -1590,6 +1592,8 @@ namespace gnubase::ui
 		bool m_toolboxKnown = false;        // changed since it was asked for
 		bool m_notifies = true;             // ui.toolSwitchNotification
 		bool m_notifiesKnown = false;
+		bool m_constrainLatency = false; // audio.constrainLatency
+		bool m_constrainLatencyKnown = false;
 		bool m_zoomHorizontalOnly = true; // ui.zoomToolHorizontalOnly
 		bool m_zoomHorizontalOnlyKnown = false;
 		bool m_treatMutedAudioLikeDeleted = true; // editing.treatMutedAudioLikeDeleted

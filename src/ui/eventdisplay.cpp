@@ -365,6 +365,12 @@ namespace gnubase::ui
 					m_notifies = notifies->get<bool>();
 					m_notifiesKnown = true;
 				}
+				if (const auto constrain = values.find("audio.constrainLatency"); constrain != values.end())
+				{
+					m_constrainLatency = constrain->get<bool>();
+					m_constrainLatencyKnown = true;
+					showConstrainLatency();
+				}
 				if (const auto zoom = values.find("ui.zoomToolHorizontalOnly"); zoom != values.end())
 				{
 					m_zoomHorizontalOnly = zoom->get<bool>();
@@ -476,6 +482,14 @@ namespace gnubase::ui
 			{
 				if (!alive.expired() && result.ok() && !m_notifiesKnown)
 					m_notifies = result.value.at("value").get<bool>();
+			});
+		m_binding.send("settings.get", {{"key", "audio.constrainLatency"}},
+			[this, alive](const engine::Result& result)
+			{
+				if (alive.expired() || !result.ok() || m_constrainLatencyKnown)
+					return;
+				m_constrainLatency = result.value.at("value").get<bool>();
+				showConstrainLatency();
 			});
 		m_binding.send("settings.get", {{"key", "ui.zoomToolHorizontalOnly"}},
 			[this, alive](const engine::Result& result)
