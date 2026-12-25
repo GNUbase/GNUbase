@@ -361,6 +361,19 @@ TEST_CASE("automation points paste onto a bus, a target without a lane, and back
 	REQUIRE(again.size() == 1);
 	CHECK(f.points(again.at(0).at("id").get<ObjectId>()) == Points{{0, -6.0}, {ticks(24000), -12.0}});
 
+	// And from one of its direct routing switches (#108) onto another's, which had no lane.
+	const auto route = [](int number) { return Json{{"type", "directRoute"}, {"number", number}}; };
+	const auto first =
+		f.run("automationLane.add", {{"bus", bus}, {"target", route(1)}}).at("lane").at("id").get<ObjectId>();
+	f.run("automationPoint.add",
+		{{"lane", first}, {"points", {point(0, 1.0, "step"), point(ticks(24000), 0.0, "step")}}});
+	f.copy(first);
+	const Json switched =
+		f.run("automationPoint.paste", {{"target", {{"bus", bus}, {"target", route(2)}}}, {"position", 24000}});
+	const auto second = switched.at("lanes").at(0).at("lane").get<ObjectId>();
+	CHECK(f.lane(second).at("target") == route(2));
+	CHECK(f.points(second) == Points{{ticks(24000), 1.0}, {ticks(48000), 0.0}});
+
 	// Not onto a track that is gone.
 	f.copy(source);
 	f.run("track.remove", {{"track", track}});
