@@ -85,6 +85,22 @@ namespace
 		return ".mixer-channel[channel=" + std::to_string(channel) + "]";
 	}
 
+	// Adds an audio track and opens the effect selector of its first insert slot in its channel settings window.
+	Window openEffectSelector(test::UiApp& app)
+	{
+		app.setDpRatio(1.0F);
+		app.appUi().showProject();
+		const Added track = addTrack(app, "audio", "Vox");
+		REQUIRE(app.appUi().openChannelSettings(track.track) != nullptr);
+		const Window window = app.appUi().channelSettingsWindow();
+		const std::string name = strip(track.channel) + " [section=inserts] .insert[slot=0] .insert-name";
+		REQUIRE(app.waitUntil([&] { return elements(app, window, name).size() == 1; }));
+		click(app, window, name);
+		REQUIRE(
+			app.waitUntil([&] { return !elements(app, window, "#mixer-effect-menu.open menuitem[effect]").empty(); }));
+		return window;
+	}
+
 	void type(test::UiApp& app, Window window, const std::string& selector, const std::string& text)
 	{
 		app.ui().click(window, {selector, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
@@ -424,6 +440,21 @@ TEST_CASE("the insert effect selector offers the external effects that are set u
 	REQUIRE(app.waitUntil([&] { return slotsOf(app, vox.channel).size() == 1; }));
 	CHECK(slotsOf(app, vox.channel)[0].at("plugin") == "external:Spring Tank");
 	REQUIRE(app.waitUntil([&] { return element(app, window, first + " .insert-name").at("text") == "Spring Tank"; }));
+}
+
+TEST_CASE("a click on a star in the insert effect selector gives the focus back to its search field", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	const Window window = openEffectSelector(app);
+	const std::string search = "#mixer-effect-menu input.insert-search";
+	const std::string eq = "#mixer-effect-menu menuitem[effect=\"builtin:eq\"]";
+	click(app, window, search);
+	app.ui().text(window, "para");
+	click(app, window, eq + " .effect-favorite");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, eq + ".favorite").size() == 1; }));
+	app.ui().text(window, "m");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(element(app, window, search).at("value") == "param");
 }
 
 TEST_CASE("the channel settings window shows the insert rack and edits the channel's slots", "[ui]")

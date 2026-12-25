@@ -519,6 +519,8 @@ control panel if the plugin can't open one. Bypass and Activate per slot send
 text come from the string table (`inserts.*`), with plugin, parameter and track names as user data
 ([localization.md](localization.md)).
 
+A click on an effect's star gives the focus back to the selector's search field.
+
 A loaded slot's control panel has the Preset Management pop-up (`.insert-presets`) at its top; it opens
 `#<prefix>-preset-menu`, which lists the slot's plugin presets with `plugin.presets` and refreshes itself on
 `plugin.presetsChanged`: choosing a preset loads it with `plugin.loadPreset`, Save Preset... asks for a name in

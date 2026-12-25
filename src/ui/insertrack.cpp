@@ -1084,6 +1084,9 @@ namespace gnubase::ui
 					if (m_effectMenu && m_effectMenu->IsClassSet("open"))
 						fillEffectMenu();
 				});
+			// The press on the star took the focus from the search field: typing goes on there.
+			if (Rml::Element* field = m_effectMenu->GetFirstChild(); field != nullptr)
+				field->Focus();
 			event.StopPropagation();
 			return;
 		}
