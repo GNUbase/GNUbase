@@ -168,6 +168,7 @@
 		-- The dialog's state, in the UI's Lua: what the engine said when the dialog loaded, to send only what changed.
 		StudioSetup = {}
 		local setup = StudioSetup
+		setup.missed = {}
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
@@ -818,11 +819,16 @@
 			for _, page in ipairs{"midi", "mpe", "remote", "global-remote"} do
 				kept[page] = keep and edits(document, page) or nil
 			end
+			-- setup.midiPorts changes along with the rows that point into it: MIDI Activity may arrive while the texts are
+			-- translated.
+			local midi, mpe = midiPage(ports), mpePage(ports)
+			local remote = remotePage(setup.remote, ports, false)
+			local globalRemote = remotePage(setup.globalRemote, ports, true)
 			setup.midiPorts = ports
-			fill(document, "midi", midiPage(ports), kept.midi)
-			fill(document, "mpe", mpePage(ports), kept.mpe)
-			fill(document, "remote", remotePage(setup.remote, ports, false), kept.remote)
-			fill(document, "global-remote", remotePage(setup.globalRemote, ports, true), kept["global-remote"])
+			fill(document, "midi", midi, kept.midi)
+			fill(document, "mpe", mpe, kept.mpe)
+			fill(document, "remote", remote, kept.remote)
+			fill(document, "global-remote", globalRemote, kept["global-remote"])
 			-- A page for each detected MPE input device, named after it, after the Note Expression Input page.
 			local list = document:GetElementById("studio-devices")
 			for _, item in ipairs(document:QuerySelectorAll(".devices-mpe-device")) do
@@ -839,47 +845,82 @@
 			end
 		end
 
-		-- In the settings window, while the category shows: the devices or ports changed, here or elsewhere. Not while
-		-- Apply sends its changes: their events arrive before it is done, and it still reads the rows.
+		-- Whether the pages follow the devices and ports: in the settings window, while the category shows.
 		local function follows()
-			return setup.showing and not setup.applying and setup.document ~= nil and
-				setup.document:IsClassSet("embedded-dialog")
+			return setup.showing and setup.document ~= nil and setup.document:IsClassSet("embedded-dialog")
+		end
+
+		-- Runs work that reads the pages or builds them. Every call of the engine or gnubase.ui.translate hands out the
+		-- events that have arrived, so meanwhile the handlers only note in setup.missed what changed, and it is read once
+		-- the work is done, until nothing more has changed.
+		local function undisturbed(work)
+			if setup.busy then
+				return work()
+			end
+			setup.busy = true
+			local ok, problem = pcall(work)
+			while ok and next(setup.missed) ~= nil and follows() do
+				local missed = setup.missed
+				setup.missed = {}
+				ok, problem = pcall(function()
+					if missed.audio then
+						showAudio(setup.document, true)
+						report(setup.document, setup.errors)
+					end
+					if missed.midi then
+						local ports = gnubase.midi.ports().ports
+						if not same(ports, setup.midiPorts) then
+							showMidi(setup.document, ports, true)
+						end
+					end
+				end)
+			end
+			setup.missed = {}
+			setup.busy = false
+			if not ok then
+				error(problem, 0)
+			end
+		end
+
+		-- The devices or ports changed, here or elsewhere: what is "audio" or "midi".
+		local function follow(what)
+			if follows() then
+				setup.missed[what] = true
+				undisturbed(function() end)
+			end
 		end
 
 		function setup.audioChanged()
-			if follows() then
-				showAudio(setup.document, true)
-				report(setup.document, setup.errors)
-			end
+			follow("audio")
 		end
 
-		function setup.midiChanged(event)
-			if follows() and not same(event.data.ports, setup.midiPorts) then
-				showMidi(setup.document, event.data.ports, true)
-			end
+		function setup.midiChanged()
+			follow("midi")
 		end
 
 		-- Reads everything from the engine and fills the pages.
 		function setup.load(document)
-			setup.built = {}
-			showAudio(document, false)
-			setup.remote = gnubase.quickControl.remote()
-			setup.globalRemote = gnubase.quickControl.globalRemote()
-			setup.learnOn = setup.remote.learn ~= nil
-			setup.globalLearnOn = setup.globalRemote.learn ~= nil
-			showMidi(document, gnubase.midi.ports().ports, false)
-			setup.document = document
-			if not setup.subscribed then
-				setup.subscribed = true
-				gnubase.on("midi.activity", setup.activityArrived)
-				gnubase.midi.activityListen({on = true, listener = "studioSetup"})
-				gnubase.on("quickControl.remoteChanged", setup.remoteChanged)
-				gnubase.on("quickControl.globalRemoteChanged", setup.globalRemoteChanged)
-				gnubase.on("audio.changed", setup.audioChanged)
-				gnubase.on("audio.portsChanged", setup.audioChanged)
-				gnubase.on("midi.changed", setup.midiChanged)
-			end
-			report(document, {})
+			undisturbed(function()
+				setup.built = {}
+				showAudio(document, false)
+				setup.remote = gnubase.quickControl.remote()
+				setup.globalRemote = gnubase.quickControl.globalRemote()
+				setup.learnOn = setup.remote.learn ~= nil
+				setup.globalLearnOn = setup.globalRemote.learn ~= nil
+				showMidi(document, gnubase.midi.ports().ports, false)
+				setup.document = document
+				if not setup.subscribed then
+					setup.subscribed = true
+					gnubase.on("midi.activity", setup.activityArrived)
+					gnubase.midi.activityListen({on = true, listener = "studioSetup"})
+					gnubase.on("quickControl.remoteChanged", setup.remoteChanged)
+					gnubase.on("quickControl.globalRemoteChanged", setup.globalRemoteChanged)
+					gnubase.on("audio.changed", setup.audioChanged)
+					gnubase.on("audio.portsChanged", setup.audioChanged)
+					gnubase.on("midi.changed", setup.midiChanged)
+				end
+				report(document, {})
+			end)
 		end
 
 		-- A remote setup changed, e.g. a control was learned or another client changed it: the rows and Learn follow
@@ -1259,11 +1300,11 @@
 
 		-- Apply: sends the changes and shows what the engine made of them.
 		function setup.applyAndLoad(document)
-			setup.applying = true
-			local errors = setup.apply(document)
-			setup.applying = false
-			setup.load(document)
-			report(document, errors)
+			undisturbed(function()
+				local errors = setup.apply(document)
+				setup.load(document)
+				report(document, errors)
+			end)
 		end
 
 		-- OK: sends the changes and closes, unless a command failed.
@@ -1278,10 +1319,12 @@
 		end
 
 		function setup.reset(document)
-			local errors = {}
-			call(errors, gnubase.audio.reset)
-			setup.load(document)
-			report(document, errors)
+			undisturbed(function()
+				local errors = {}
+				call(errors, gnubase.audio.reset)
+				setup.load(document)
+				report(document, errors)
+			end)
 		end
 
 		function setup.controlPanel(document)

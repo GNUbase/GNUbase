@@ -735,6 +735,48 @@ TEST_CASE("Apply in the settings window sends the changes to several ports of ea
 	REQUIRE(f.app.waitUntil([&] { return f.value(row) == "Piano"; }));
 }
 
+TEST_CASE("the studio setup follows changes that arrive while Apply reads the devices again (#1868)", "[ui]")
+{
+	auto backend = std::make_unique<midi::DummyBackend>();
+	backend->addLoopback("Keys");
+	std::vector<std::unique_ptr<midi::Backend>> backends;
+	backends.push_back(std::move(backend));
+	Fixture f(std::move(backends));
+	f.app.call("audio.setDevice", {{"backend", "dummy"}, {"sampleRate", 48000}, {"blockSize", 512}});
+	f.open("window.studioSetup", "#studio-setup");
+	f.click("#devices-device");
+	REQUIRE(f.value("#sample-rate") == "48000");
+	f.settle();
+	const Json port = f.app.call("midi.ports").at("ports")[0];
+	const auto rename = [&](const std::string& name)
+	{
+		f.app.call("midi.setPort",
+			{{"backend", port.at("backend")}, {"id", port.at("id")}, {"input", port.at("input")}, {"showAs", name}});
+	};
+	const auto midiName = [&] { return f.elements("#midi-ports input.show-as")[0].value("value", std::string()); };
+
+	// No step before the click, so the events wait for the first command that Apply runs.
+	f.app.call("audio.set", {{"sampleRate", 96000}});
+	SECTION("audio")
+	{
+	}
+	SECTION("audio and MIDI")
+	{
+		rename("Piano");
+	}
+	const std::string name = f.app.call("midi.ports").at("ports")[0].at("showAs").get<std::string>();
+	f.click("#apply");
+	CHECK(f.value("#sample-rate") == "96000");
+	CHECK(midiName() == name);
+	CHECK(f.message("#studio-setup-message").empty());
+
+	// It goes on following.
+	f.app.call("audio.set", {{"sampleRate", 44100}});
+	CHECK(f.app.waitUntil([&] { return f.value("#sample-rate") == "44100"; }));
+	rename("Organ");
+	CHECK(f.app.waitUntil([&] { return midiName() == "Organ"; }));
+}
+
 TEST_CASE("Learn ends when the settings window shows another category than the studio setup (#1868)", "[ui]")
 {
 	Fixture f;
