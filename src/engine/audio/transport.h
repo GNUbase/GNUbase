@@ -4,6 +4,7 @@
 #include "engine/audio/arranger.h"
 #include "engine/graph/processor.h"
 #include "engine/time/tempomap.h"
+#include "platform/hosttime.h"
 #include "platform/rt/seqlockpair.h"
 #include "platform/rt/spscqueue.h"
 
@@ -12,6 +13,8 @@
 #include <atomic>
 #include <cstdint>
 #include <limits>
+#include <memory>
+#include <utility>
 #include <vector>
 
 namespace gnubase::engine
@@ -26,6 +29,10 @@ namespace gnubase::engine
 		Selection,             // the current selection's start
 		SelectionOrCycleStart, // the current selection's start, or the left locator without a selection
 	};
+
+	// The modes' names, by StartMode.
+	inline constexpr std::array<const char*, 4> g_startModes = {
+		"cursor", "cycleStart", "selection", "selectionOrCycleStart"};
 
 	// What a recording does to the events of its track that it overlaps (reference manual p. 345), as recording.add
 	// takes it. MIDI recording has its own modes, MidiRecordMode.
@@ -98,6 +105,20 @@ namespace gnubase::engine
 		bool lockRecord = false;
 	};
 
+	// A new tempo map or sample rate of the project (Transport::retime): takes a position to the same musical one.
+	struct Retiming
+	{
+		time::TempoMap from;
+		double fromRate = 48000.0;
+		time::TempoMap to;
+		double toRate = 48000.0;
+		// The generation of the program (AudioEngine) that brings the new tempo to the audio thread; 0 for none.
+		uint64_t program = 0;
+
+		time::Samples operator()(time::Samples position) const;
+		void retime(TransportSettings& settings) const; // the locators, punch points and roll amounts
+	};
+
 	// The project cursor, play and stop, recording, and cycle playback. The command thread sends requests; the audio
 	// thread applies them at the start of its next block and computes where each frame of the block plays.
 	//
@@ -125,8 +146,10 @@ namespace gnubase::engine
 		// From startPosition: the cursor, or the left locator in StartMode::CycleStart, the selection start in
 		// StartMode::Selection, or the left locator without one in StartMode::SelectionOrCycleStart, less the pre-roll;
 		// with from at or after 0, from there less the pre-roll instead: where the arranger puts playback (#880).
-		// With stopAt at or after 0, playback stops at that position, at its exact sample.
-		bool play(time::Samples from = -1, time::Samples stopAt = -1);
+		// With stopAt at or after 0, playback stops at that position, at its exact sample. With startAt, a host time,
+		// playback stands at its start until then (Ableton Link, #1853): the audio thread says when that is with
+		// hold().
+		bool play(time::Samples from = -1, time::Samples stopAt = -1, HostTime startAt = 0);
 		bool stop(); // ends recording or a count-in; returns to the start if returnToStart is set
 		// While playing: punches in, or with punchIn before the punch in position lets the punch in start recording
 		// there; off punches out. Stopped, on starts playback as play does and recording where play would start
@@ -134,11 +157,18 @@ namespace gnubase::engine
 		// count-in (#101),
 		// recording from stop counts in first, and playback starts at the exact sample where it ends. While it counts
 		// in, on with a count-in starts it again (after a locate or a new pre-roll), on without one changes nothing,
-		// and off ends it as stop does.
-		bool record(bool on, const graph::CountIn& countIn = {});
+		// and off ends it as stop does. startAt as for play, from stop; with a count-in it is when that starts, also
+		// when it starts again.
+		bool record(bool on, const graph::CountIn& countIn = {}, HostTime startAt = 0);
 		// Positions and locators are clamped to 0 to g_maxPosition.
-		bool locate(time::Samples position);         // also the new start position for returnToStart
+		// Also the new start position for returnToStart. A start that is still held (startAt of play) waits for startAt
+		// instead, if that is given.
+		bool locate(time::Samples position, HostTime startAt = 0);
 		bool set(const TransportSettings& settings); // new locators and modes
+		// Another tempo map: the cursor, the locators, the punch points and where playback started and stops keep their
+		// musical positions, but the cursor stays while recording, so that the take goes on. The audio thread applies
+		// it in the block that first plays the program it names.
+		bool retime(std::shared_ptr<const Retiming> retiming);
 		// Command thread: where the project window's selection starts, for the selection start modes; -1 without one.
 		void setSelection(time::Samples start)
 		{
@@ -209,17 +239,19 @@ namespace gnubase::engine
 		// Any thread but the audio thread (the cue thread reads it while a device runs): the cursor, where the last
 		// locate goes until the audio thread has applied it, then as of the last block.
 		time::Samples position() const;
-		// Any thread but the audio thread: while the audio thread counts in, where playback starts after it, the
-		// place to cue; -1 otherwise.
+		// Any thread but the audio thread: while the audio thread counts in or holds the start, where playback starts
+		// after it, the place to cue; -1 otherwise.
 		time::Samples countInStart() const { return m_countInStart.load(std::memory_order_acquire); }
 		// Any thread but the audio thread: whether the audio thread plays or counts in, as of the last block or request
 		// it applied. Unlike playing(), it stays true after a stop is sent until the audio thread applies it, and after
 		// a record off that only punched out because the count-in had ended before the command thread saw it.
 		bool rolling() const { return (m_state.load(std::memory_order_acquire) & 1U) != 0; }
 
-		// Audio thread, or the command thread while no audio thread runs: applies the waiting requests.
-		// In arranger mode with the plan that the next block plays along.
-		void update(const ArrangerPlan* plan = nullptr) noexcept;
+		// Audio thread, or the command thread while no audio thread runs: applies the waiting requests, up to a new
+		// tempo that comes with a later program than the one the block plays. In arranger mode with the plan that the
+		// next block plays along.
+		void update(
+			const ArrangerPlan* plan = nullptr, uint64_t program = std::numeric_limits<uint64_t>::max()) noexcept;
 		// Command thread, while no audio thread runs because the device is lost (#2952): applies the waiting requests
 		// and ends recording, one that waits for where it starts, or a count-in, as an automatic punch out does: the
 		// command thread takes it over with sync(). Playback that goes on doesn't punch in on its own any more until
@@ -235,15 +267,35 @@ namespace gnubase::engine
 		// The same, in arranger mode: playback goes on in that chain state, found in the plan of that generation, not
 		// in the step whose event holds the position first.
 		void chase(time::Samples position, const ArrangerState& state, uint64_t generation) noexcept;
+		// The same to a time along the chain that plays (arrangerAtChainTime), or to a position without one.
+		void chaseAlong(time::Samples time, const ArrangerPlan* chain) noexcept;
+		// Audio thread, before advance: playback goes on elsewhere (Ableton Link), and unlike after chase it is still
+		// the same playback: where it started, its end, the pre-roll and the record start it waits for stay. time as
+		// for chaseAlong.
+		void moveAlong(time::Samples time, const ArrangerPlan* chain) noexcept;
+		// Audio thread: the positions, from first to before second, that moveAlong can take playback to without leaving
+		// the cycle or going back into it, unless arranged, or jumping over its end, where recording starts or a punch
+		// in.
+		std::pair<time::Samples, time::Samples> moveRange(bool arranged) const noexcept;
 		// Audio thread, before advance: where arranger playback is in plan as advance finds it.
 		ArrangerState arrangerNow(const ArrangerPlan& plan) const noexcept;
+		// Audio thread, after update: the host time that a start applied since the last call waits for, or 0.
+		HostTime takeStartAt() noexcept { return std::exchange(m_startAt, 0); }
+		// Audio thread, before advance: playback, or the count-in, starts that many frames after the block's first one.
+		// A count-in starts with a block: what is left of the wait then comes after it, so that playback starts on
+		// time.
+		void hold(time::Samples frames) noexcept { m_hold = std::max<time::Samples>(frames, 0); }
+		bool holding() const noexcept { return m_hold > 0; }
+		bool recordingOrCountingIn() const noexcept { return m_recording || m_countingIn; }
 		// Audio thread: whether the next block plays, and where it starts, as of the requests applied so far.
 		bool playingNow() const noexcept { return m_playing; }
 		time::Samples positionNow() const noexcept { return m_position; }
 
 		// Audio thread: applies the waiting requests, then plays a block of up to maxFrames frames, in arranger mode
-		// along the plan. The result stays valid until the next call.
-		const graph::TransportBlock& advance(uint32_t frames, const ArrangerPlan* plan = nullptr) noexcept;
+		// along the plan. program is the generation of the program that the block plays (Retiming::program). The result
+		// stays valid until the next call.
+		const graph::TransportBlock& advance(uint32_t frames, const ArrangerPlan* plan = nullptr,
+			uint64_t program = std::numeric_limits<uint64_t>::max()) noexcept;
 
 	private:
 		struct Request
@@ -256,17 +308,22 @@ namespace gnubase::engine
 				Set,
 				Record,
 				Arrange,
+				Retime,
 			};
 
 			Type type = Type::Play;
 			time::Samples position = 0; // Play: where to start, -1 for the settings' start; Locate: where to go
 			TransportSettings settings;
-			uint64_t locate = 0;             // Locate: which one, counted from 1
-			bool record = false;             // Record: punch in, or out
-			graph::CountIn countIn{};        // Record from stop
-			ArrangerState arranger{};        // Arrange; record: pending
-			uint64_t arrangerGeneration = 0; // Arrange: the generation of the plan the state's indices walk
-			time::Samples stopAt = -1;       // Play: where playback stops
+			uint64_t locate = 0;                // Locate: which one, counted from 1
+			bool record = false;                // Record: punch in, or out
+			graph::CountIn countIn{};           // Record from stop
+			ArrangerState arranger{};           // Arrange; record: pending
+			uint64_t arrangerGeneration = 0;    // Arrange: the generation of the plan the state's indices walk
+			time::Samples stopAt = -1;          // Play: where playback stops
+			const Retiming* retiming = nullptr; // Retime: kept by m_retimings until it is applied
+			// Play, Locate before playback started, Record from stop or while counting in: when playback or the
+			// count-in starts.
+			HostTime startAt = 0;
 		};
 
 		bool send(const Request& request);
@@ -288,9 +345,13 @@ namespace gnubase::engine
 		bool m_requestedRecordWaits = false;
 		uint64_t m_locates = 0;      // how many locates were sent
 		uint64_t m_sentRequests = 0; // how many requests were sent
+		// The retimings sent, each with the count of requests sent with it: freed once those are applied.
+		std::vector<std::pair<uint64_t, std::shared_ptr<const Retiming>>> m_retimings;
 		time::Samples m_playbackStart = 0;
 
 		// Audio thread.
+		Request m_waiting; // a Retime whose program isn't there yet; every request after it waits too
+		bool m_waits = false;
 		TransportSettings m_settings;
 		bool m_playing = false;
 		bool m_recording = false;
@@ -298,6 +359,8 @@ namespace gnubase::engine
 		uint64_t m_stoppedRequests = 0;
 		graph::CountIn m_countIn;
 		time::Samples m_countedIn = 0; // samples of the count-in done
+		HostTime m_startAt = 0;        // takeStartAt()
+		time::Samples m_hold = 0;      // hold(): the frames left
 		time::Samples m_position = 0;
 		time::Samples m_start = 0;     // where playback started or was last located to
 		bool m_inPreRoll = false;      // the pre-roll plays: the position hasn't reached m_start yet

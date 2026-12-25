@@ -1045,8 +1045,7 @@ namespace gnubase::engine
 					if (warped(project.clips.at(project.audioEvents.at(id).clip)))
 						events.push_back(id);
 				require(!events.empty(), "none of the events plays a warped clip");
-				const fs::path folder =
-					m_file.empty() ? unsavedMediaFolder(m_settingsDirectory) : mediaFolderFor(fs::u8path(m_file));
+				const fs::path folder = writeFolder();
 				require(!folder.empty(), "there is no folder to flatten into: save the project first");
 				Json flattened = Json::array();
 				Json media = Json::array();

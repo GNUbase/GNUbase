@@ -345,7 +345,7 @@ TEST_CASE("the track version commands are a key command category of their own", 
 	test::UiApp app({1000, 760});
 	app.appUi().showProject();
 	app.setDpRatio(1.0F);
-	app.keys().run("window.keyCommands", Json::object(), app.main(), nullptr);
+	app.keys().run("dialog.keyCommands", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&] { return !elements(app, "#key-commands").empty(); }));
 	// A search opens the categories (reference manual p. 231, docs/features/key-commands.md).
 	click(app, "#keycommands-search");

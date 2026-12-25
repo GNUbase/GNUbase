@@ -8,6 +8,7 @@
 #include "testutils/fakeui.h"
 #include "testutils/schemaguards.h"
 #include "testutils/slowframe.h"
+#include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/fonts.h"
 #include "ui/renderer.h"
@@ -74,31 +75,6 @@ namespace
 
 		Json events = Json::object();
 	};
-
-	// Decodes base64, as MCP clients do for an image's data.
-	std::vector<uint8_t> fromBase64(const std::string& text)
-	{
-		const std::string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-		std::vector<uint8_t> bytes;
-		uint32_t bits = 0;
-		int count = 0;
-		for (const char c : text)
-		{
-			if (c == '=')
-				break;
-			const size_t value = alphabet.find(c);
-			if (value == std::string::npos)
-				FAIL("not base64: " << c);
-			bits = (bits << 6U) | static_cast<uint32_t>(value);
-			count += 6;
-			if (count >= 8)
-			{
-				count -= 8;
-				bytes.push_back(static_cast<uint8_t>(bits >> static_cast<uint32_t>(count)));
-			}
-		}
-		return bytes;
-	}
 
 	// The element with the id in a DOM tree that ui_dom returned; null if none.
 	const Json* findId(const Json& nodes, const std::string& id)
@@ -190,7 +166,7 @@ namespace
 			const Json& image = result.at("content").at(0);
 			CHECK(image.at("type") == "image");
 			CHECK(image.at("mimeType") == "image/png");
-			const std::optional<ui::Image> png = ui::decodePng(fromBase64(image.at("data").get<std::string>()));
+			const std::optional<ui::Image> png = ui::decodePng(test::fromBase64(image.at("data").get<std::string>()));
 			REQUIRE(png.has_value());
 			return {png.value_or(ui::Image{}).width, png.value_or(ui::Image{}).height};
 		}
@@ -224,10 +200,10 @@ TEST_CASE("the UI tools are listed, those that only read marked read-only", "[un
 	}
 	CHECK(unbounded.empty());
 	CHECK(unchecked.empty());
-	for (const char* name : {"ui_windows", "ui_dom", "ui_screenshot", "ui_wait"})
+	for (const char* name : {"ui_windows", "ui_dom", "ui_accessibility", "ui_screenshot", "ui_wait"})
 		CHECK(readOnly.value(name, false));
 	for (const char* name : {"ui_move", "ui_click", "ui_drag", "ui_drop", "ui_wheel", "ui_key", "ui_text", "ui_close",
-			 "ui_window", "ui_file_dialog"})
+			 "ui_window", "ui_file_dialog", "ui_accessibility_action"})
 		CHECK(readOnly.value(name, true) == false);
 }
 

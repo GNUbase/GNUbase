@@ -38,6 +38,8 @@ namespace gnubase::engine::settings
 	// An editing preference the audio engine reads to build the playlists (makePlaylist).
 	inline constexpr Key<bool> g_editingTreatMutedAudioLikeDeleted{"editing.treatMutedAudioLikeDeleted"};
 	inline constexpr Key<int64_t> g_editingMaxUndoSteps{"editing.maxUndoSteps"};
+	inline constexpr Key<bool> g_linkEnabled{"link.enabled"};
+	inline constexpr Key<bool> g_linkStartStopSync{"link.startStopSync"};
 	inline constexpr Key<bool> g_meterHoldOnStop{"meter.holdOnStop"};
 	inline constexpr Key<bool> g_meterMeasureLoudness{"meter.measureLoudness"};
 	inline constexpr Key<std::string> g_meterPosition{"meter.position"};
@@ -56,6 +58,7 @@ namespace gnubase::engine::settings
 	inline constexpr Key<bool> g_midiNeverResetChasedControllers{"midi.neverResetChasedControllers"};
 	inline constexpr Key<std::string> g_midiNewControllerEvents{"midi.newControllerEvents"};
 	inline constexpr Key<double> g_midiRecordCatchRange{"midi.recordCatchRange"};
+	inline constexpr Key<bool> g_transportReturnToStart{"transport.returnToStart"};
 	inline constexpr Key<bool> g_midiResetOnStop{"midi.resetOnStop"};
 	inline constexpr Key<bool> g_midiSnapPartsToBars{"midi.snapPartsToBars"};
 	inline constexpr Key<int64_t> g_midiRetrospectiveEvents{"midi.retrospectiveEvents"};

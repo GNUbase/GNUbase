@@ -52,8 +52,9 @@ namespace gnubase::engine
 			const Channel& channel = audioChannel(project, id);
 			ChannelClipboard clipboard{
 				channel.sections, channel.sends, {}, channel.preFaderSlots, model.openedRevision()};
+			const plugins::SlotInstances::LiveStates states = model.liveStates(channel.slots);
 			for (const ObjectId slot : channel.slots)
-				clipboard.slots.push_back(project.slots.at(slot));
+				clipboard.slots.push_back(liveSlot(project, states, slot));
 			return clipboard;
 		}
 
@@ -103,17 +104,25 @@ namespace gnubase::engine
 				context.emit("channel.changed", {{"channel", toJson(channel)}});
 	}
 
+	Slot liveSlot(const Project& project, const plugins::SlotInstances::LiveStates& states, ObjectId slot)
+	{
+		Slot copy = project.slots.at(slot);
+		if (const auto live = states.find(slot); live != states.end())
+			live->second.store(copy.plugin, copy.state, copy.parameters);
+		return copy;
+	}
+
 	void replaceSlots(Project& project, CommandContext& context, ObjectId id, const std::vector<Slot>& slots)
 	{
-		Channel& channel = project.channels.at(id);
-		for (const ObjectId slot : channel.slots)
+		const InsertChain chain = insertChain(project, id);
+		for (const ObjectId slot : *chain.slots)
 		{
 			project.slots.erase(slot);
 			removePluginAutomation(project, context, slot);
 			disconnectSideChain(project, context, slot);
 			context.emit("plugin.removed", {{"slot", slot}});
 		}
-		channel.slots.clear();
+		chain.slots->clear();
 		for (Slot slot : slots)
 		{
 			slot.id = project.newId();
@@ -123,9 +132,27 @@ namespace gnubase::engine
 			slot.splitLeft = 0;
 			slot.splitRight = 0;
 			slot.sideChain.clear();
-			channel.slots.push_back(slot.id);
+			chain.slots->push_back(slot.id);
 			project.slots[slot.id] = std::move(slot);
 		}
+	}
+
+	Json announceSlotOwner(const Project& project, CommandContext& context, ObjectId id)
+	{
+		const auto channel = project.channels.find(id);
+		if (channel != project.channels.end())
+		{
+			Json described = toJson(channel->second);
+			context.emit("channel.changed", {{"channel", described}});
+			return described;
+		}
+		const auto bus =
+			std::find_if(project.busses.begin(), project.busses.end(), [id](const Bus& each) { return each.id == id; });
+		if (bus == project.busses.end())
+			return {};
+		Json described = toJson(*bus);
+		context.emit("bus.changed", {{"bus", described}});
+		return described;
 	}
 
 	void removeMidiEffectLanes(Project& project, CommandContext& context, const Channel& before, const Channel& after)
@@ -146,7 +173,7 @@ namespace gnubase::engine
 		auto clipboard = std::make_shared<std::optional<ChannelClipboard>>();
 		const Json idSchema = {{"type", "integer"}};
 		const std::string what = "the pre section, the equalizer, the strip, the sends and the inserts (the plugin "
-								 "slots with their plugins' settings)";
+								 "slots with their plugins' settings, also those changed in the plugins' editors)";
 		engine.registerCommand(
 			{"channel.copySettings", 1,
 				"Copies a channel's settings for channel.pasteSettings (Copy Channel Settings, reference manual pp. "

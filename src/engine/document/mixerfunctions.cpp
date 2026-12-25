@@ -73,7 +73,7 @@ namespace gnubase::engine
 		// One channel's settings as mixer.saveChannels writes them: the fader, the pan, the pre section, the
 		// equalizer, the strip modules, the sends and the inserts with their plugins' settings, and its track's name
 		// to read. Not the input/output routing (reference manual p. 463), the buttons, the notes or the MIDI parts.
-		SnapshotChannel capture(const Project& project, ObjectId id)
+		SnapshotChannel capture(const Project& project, const plugins::SlotInstances::LiveStates& states, ObjectId id)
 		{
 			const Channel& channel = audioChannel(project, id);
 			SnapshotChannel saved;
@@ -87,7 +87,7 @@ namespace gnubase::engine
 			saved.sections = channel.sections;
 			saved.sends = channel.sends;
 			for (const ObjectId slot : channel.slots)
-				saved.slots.push_back(project.slots.at(slot));
+				saved.slots.push_back(liveSlot(project, states, slot));
 			saved.preFaderSlots = channel.preFaderSlots;
 			return saved;
 		}
@@ -318,7 +318,7 @@ namespace gnubase::engine
 				context.emit("channel.changed", {{"channel", toJson(channel)}});
 		}
 
-		// Reset Mixer Channels on one bus: its fader at 0 dB and its equalizer to its defaults.
+		// Reset Mixer Channels on one bus: its fader at 0 dB, its equalizer to its defaults and its inserts gone.
 		void resetBus(Project& project, CommandContext& context, ObjectId id)
 		{
 			const auto found = std::find_if(
@@ -330,7 +330,12 @@ namespace gnubase::engine
 			bus.volume = 0.0;
 			bus.sections.eq = ChannelSections{}.eq;
 			bus.sections.eqBypass = false;
-			if (!(bus.sections == before.sections))
+			if (insertChain(project, id))
+				replaceSlots(project, context, id, {});
+			bus.preFaderSlots = g_maxSlots;
+			if (bus.slots != before.slots || bus.preFaderSlots != before.preFaderSlots)
+				context.emit("bus.changed", {{"bus", toJson(bus)}});
+			else if (!(bus.sections == before.sections))
 				context.emit("bus.sections.changed", {{"bus", toJson(bus)}});
 			else if (!(bus.volume == before.volume))
 				context.emit("bus.volume.changed", {{"bus", toJson(bus)}});
@@ -350,11 +355,14 @@ namespace gnubase::engine
 				"Reset Mixer Channels (reference manual p. 462): resets the equalizer, the insert and the send effect "
 				"settings of channels (ids of channels and busses), the solo and mute buttons off, the volume fader at "
 				"0 dB and the pan at the center, where they have them: MIDI channels have no fader or pan, VCA faders "
-				"no pan, and busses no buttons, pan, sends or inserts. The equalizer's bands and bypass go to their "
-				"defaults, an audio channel's insert slots go with their plugins' automation, its sends go off, and a "
+				"no pan, and busses no buttons, pan or sends, input busses no inserts. The equalizer's bands and "
+				"bypass go to their "
+				"defaults, an audio channel's or output bus's insert slots go with their plugins' automation, its "
+				"sends go off, and a "
 				"MIDI channel's MIDI inserts and sends go to their defaults. The pre section and the strip modules "
 				"stay, and so does the routing. Without channels, every channel and bus of the project is reset. One "
-				"undo step. Emits channel.changed, bus.volume.changed, bus.sections.changed, automationLane.removed "
+				"undo step. Emits channel.changed, bus.changed, bus.volume.changed, bus.sections.changed, "
+				"automationLane.removed "
 				"and plugin.removed. Returns the channels and busses reset.",
 				{{"type", "object"}, {"properties", {{"channels", idsSchema}}}, {"additionalProperties", false}},
 				channelsResult, false},
@@ -408,9 +416,16 @@ namespace gnubase::engine
 				const auto channels = uniqueIds(context.parameters().at("channels"));
 				for (const ObjectId id : channels)
 					audioChannel(project, id); // refused before anything is written
+				std::vector<ObjectId> slots;
+				for (const ObjectId id : channels)
+				{
+					const Channel& channel = project.channels.at(id);
+					slots.insert(slots.end(), channel.slots.begin(), channel.slots.end());
+				}
+				const plugins::SlotInstances::LiveStates states = model.liveStates(slots);
 				Json list = Json::array();
 				for (const ObjectId id : channels)
-					list.push_back(savedJson(project, capture(project, id)));
+					list.push_back(savedJson(project, capture(project, states, id)));
 				const std::string path = context.parameters().at("path").get<std::string>();
 				const Json file = {{"format", g_fileFormat}, {"version", g_fileVersion}, {"channels", std::move(list)}};
 				try

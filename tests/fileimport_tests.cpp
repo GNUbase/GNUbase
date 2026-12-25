@@ -13,6 +13,7 @@
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
+#include <RmlUi/Core/Elements/ElementFormControl.h>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 
@@ -210,6 +211,29 @@ TEST_CASE("File > Import > Audio File imports through the Import Options dialog 
 	CHECK(elements(app, "#import-one-track")[0].value("attributes", Json::object()).contains("checked"));
 }
 
+TEST_CASE("an import into a new project with a folder copies the file there before any save", "[ui]")
+{
+	const test::TempDir dir;
+	const std::string kick = writeAudio(dir.path() / "kick.wav", 4800);
+	test::UiApp app({900, 640});
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.call("project.new", {{"folder", (dir.path() / "Song").u8string()}});
+	display.importFiles({kick});
+	REQUIRE(app.waitUntil([&app] { return dialogShown(app); }));
+	CHECK(!disabled(app, "#import-convert"));
+	CHECK(!disabled(app, "#import-split"));
+	CHECK(elements(app, "#import-copy")[0].value("attributes", Json::object()).contains("checked")); // the default
+	click(app, "#import-options-dialog button.primary");
+	const std::filesystem::path copy = dir.path() / "Song" / "Audio" / "kick.wav";
+	REQUIRE(app.waitUntil(
+		[&app, &copy]
+		{
+			const Json media = app.call("project.get").at("media");
+			return media.size() == 1 && media[0].at("path") == copy.u8string();
+		}));
+	CHECK(app.call("project.location").at("file").is_null());
+}
+
 TEST_CASE("files dropped on the event display are imported where they are dropped", "[ui]")
 {
 	const test::TempDir dir;
@@ -402,6 +426,16 @@ TEST_CASE("File > Import > Audio File puts the files on the selected audio track
 		CHECK(project.at("audioEvents").empty());
 	};
 
+	// The tracks an import added, those after the first three, become the selected ones (#2920) once the track list has
+	// them. Waited for before the undo takes them away: the next import takes the selection as it is then.
+	const auto addedSelected = [&app, list](const Json& project)
+	{
+		std::vector<uint64_t> added;
+		for (size_t i = 3; i < project.at("tracks").size(); ++i)
+			added.push_back(project.at("tracks")[i].at("id").get<uint64_t>());
+		return app.waitUntil([list, &added] { return list->selection() == added; });
+	};
+
 	// An audio track selected: the first file goes on it at the project cursor, the others on new tracks there, as
 	// one undo step.
 	list->select({drums});
@@ -414,9 +448,11 @@ TEST_CASE("File > Import > Audio File puts the files on the selected audio track
 	CHECK(project.at("audioEvents")[0].at("position") == ticks(48000));
 	CHECK(project.at("audioEvents")[1].at("track") == project.at("tracks")[3].at("id"));
 	CHECK(project.at("audioEvents")[1].at("position") == ticks(48000));
+	REQUIRE(addedSelected(project));
 	undo(3);
 
 	// With Import Files on One Track, all of them go on it, one after the other.
+	list->select({drums});
 	importAudio(app, {kick, snare}, true);
 	REQUIRE(app.waitUntil([&events] { return events().size() == 2; }));
 	project = app.call("project.get");
@@ -436,6 +472,7 @@ TEST_CASE("File > Import > Audio File puts the files on the selected audio track
 	REQUIRE(project.at("tracks").size() == 4);
 	CHECK(project.at("audioEvents")[0].at("track") == drums);
 	CHECK(project.at("audioEvents")[1].at("track") == project.at("tracks")[3].at("id"));
+	REQUIRE(addedSelected(project));
 	undo(3);
 
 	// The first selected track isn't an audio track: a new track, as with none selected.
@@ -445,6 +482,7 @@ TEST_CASE("File > Import > Audio File puts the files on the selected audio track
 	project = app.call("project.get");
 	REQUIRE(project.at("tracks").size() == 4);
 	CHECK(project.at("audioEvents")[0].at("track") == project.at("tracks")[3].at("id"));
+	REQUIRE(addedSelected(project));
 	undo(3);
 	list->select({});
 	importAudio(app, {kick, snare});
@@ -453,6 +491,7 @@ TEST_CASE("File > Import > Audio File puts the files on the selected audio track
 	REQUIRE(project.at("tracks").size() == 5);
 	CHECK(project.at("audioEvents")[0].at("track") == project.at("tracks")[3].at("id"));
 	CHECK(project.at("audioEvents")[1].at("track") == project.at("tracks")[4].at("id"));
+	REQUIRE(addedSelected(project));
 	undo(3);
 
 	// Split Channels puts every channel of a file with several on a new mono track of its own; a mono file still
@@ -467,6 +506,7 @@ TEST_CASE("File > Import > Audio File puts the files on the selected audio track
 	CHECK(project.at("audioEvents")[0].at("track") == project.at("tracks")[3].at("id"));
 	CHECK(project.at("audioEvents")[1].at("track") == project.at("tracks")[4].at("id"));
 	CHECK(project.at("audioEvents")[2].at("track") == drums);
+	REQUIRE(addedSelected(project));
 	undo(3);
 
 	// An audio track inside a folded folder stays selected and takes the file.
@@ -809,9 +849,9 @@ TEST_CASE("File > Import > MIDI File asks whether to create a new project and im
 		}));
 	project = app.call("project.get");
 	CHECK(project.at("tempo")[0].at("bpm") == 120.0);
-	// The left locator, 2.4 seconds in, is 4.8 quarter notes at 120 BPM: the part starts at the bar before.
-	CHECK(project.at("midiParts")[0].at("position") == 4 * time::g_ticksPerQuarter);
-	CHECK(project.at("midiParts")[0].at("notes")[0].at("position") == time::g_ticksPerQuarter * 4 / 5);
+	// The new project has its own left locator, at the start, not that of the project before (#2881).
+	CHECK(project.at("midiParts")[0].at("position") == 0);
+	CHECK(project.at("midiParts")[0].at("notes")[0].at("position") == 0);
 }
 
 TEST_CASE("MIDI files dropped on the event display follow the MIDI import settings", "[ui]")
@@ -1026,7 +1066,7 @@ TEST_CASE("The preferences' Editing > Audio page sets On Import Audio Files and 
 	};
 	const auto openPreferences = [&app]
 	{
-		app.keys().run("window.preferences", Json::object(), app.main(), nullptr);
+		app.keys().run("dialog.preferences", Json::object(), app.main(), nullptr);
 		REQUIRE(app.waitUntil([&app] { return elements(app, "#preferences").size() == 1; }));
 		app.shell().step(std::chrono::milliseconds(0));
 		click(app, "#pages-editing-audio");
@@ -1080,4 +1120,137 @@ TEST_CASE("The preferences' Editing > Audio page sets On Import Audio Files and 
 	CHECK(checked(app, "#import-split"));
 	CHECK(!checked(app, "#import-copy"));
 	CHECK(elements(app, "#import-name-format")[0].value("attributes", Json::object()).value("value", "") == "space");
+}
+
+TEST_CASE("File > Export > OMF exports the chosen tracks with the dialog's options, and File > Import > OMF imports "
+		  "them",
+	"[ui]")
+{
+	const test::TempDir dir;
+	test::UiApp app({900, 640});
+	app.appUi().showProject();
+	const auto answer = [&app](const std::filesystem::path& file)
+	{
+		REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().size() == 1; }));
+		CHECK(app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {file}));
+	};
+	const auto open = [&app](const std::string& dialog) { return elements(app, dialog).size() == 1; };
+	const auto set = [&app](const std::string& id, const std::string& value)
+	{
+		Rml::Context& context = app.main().context();
+		for (int i = 0; i < context.GetNumDocuments(); ++i)
+			if (auto* control = dynamic_cast<Rml::ElementFormControl*>(context.GetDocument(i)->GetElementById(id)))
+				control->SetValue(value);
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	const std::string kick = writeAudio(dir.path() / "kick.wav", 48000);
+	const auto track = [&app](const char* name)
+	{
+		return app.call("track.add", {{"type", "audio"}, {"name", name}, {"timeBase", "linear"}})
+			.at("track")
+			.at("id")
+			.get<uint64_t>();
+	};
+	const uint64_t drums = track("Drums");
+	const uint64_t other = track("Other");
+	app.call("track.add", {{"type", "midi"}, {"name", "Keys"}});
+	const Json media = app.call("media.add", {{"path", kick}}).at("media").at("id");
+	const Json clip = app.call("clip.add", {{"media", media}}).at("clip").at("id");
+	for (const uint64_t on : {drums, other})
+		app.call(
+			"audioEvent.add", {{"track", on}, {"clip", clip}, {"position", 48000}, {"offset", 0}, {"length", 48000}});
+	app.call("transport.set", {{"left", 48000}, {"right", 72000}});
+
+	// The audio tracks, all chosen. What needs another option is disabled without it.
+	CHECK(elements(app, "#file-menu menuitem[command=\"file.exportOmf\"]").size() == 1);
+	app.keys().run("file.exportOmf", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#omf-export-dialog .exchange-track").size() == 2; }));
+	CHECK(checked(app, "#omf-export-track-" + std::to_string(drums)));
+	CHECK(disabled(app, "#omf-export-handles"));
+	CHECK(disabled(app, "#omf-export-copy"));
+	CHECK(disabled(app, "#omf-export-folder"));
+	set("omf-export-version", "1");
+	CHECK(disabled(app, "#omf-export-fades"));
+	set("omf-export-version", "2");
+	CHECK(!disabled(app, "#omf-export-fades"));
+
+	// Without a track it says so; Select All chooses them again.
+	click(app, "#omf-export-track-" + std::to_string(drums));
+	click(app, "#omf-export-track-" + std::to_string(other));
+	click(app, "#omf-export-ok");
+	CHECK(elements(app, "#omf-export-message")[0].value("text", std::string()) == "Choose the tracks to export.");
+	click(app, "#omf-export-select-all");
+	click(app, "#omf-export-track-" + std::to_string(other));
+
+	// Drums between the locators, consolidated into a chosen folder.
+	click(app, "#omf-export-locators");
+	click(app, "#omf-export-consolidate");
+	set("omf-export-handles", "100");
+	set("omf-export-media", "references");
+	set("omf-export-path", "folder");
+	const std::filesystem::path folder = dir.path() / "portions";
+	std::filesystem::create_directories(folder);
+	click(app, "#omf-export-browse");
+	CHECK(app.shell().fileDialogs().begin()->second.kind == ui::FileDialogKind::Folder);
+	answer(folder);
+	click(app, "#omf-export-ok");
+	REQUIRE(app.waitUntil([&] { return app.shell().fileDialogs().size() == 1; }));
+	CHECK(app.shell().fileDialogs().begin()->second.kind == ui::FileDialogKind::Save);
+	answer(dir.path() / "song"); // gets the extension
+	const std::filesystem::path file = dir.path() / "song.omf";
+	REQUIRE(app.waitUntil([&] { return std::filesystem::exists(file) && app.appUi().binding().waiting() == 0; }));
+	CHECK(!open("#omf-export-dialog"));
+	CHECK(std::filesystem::exists(folder / "kick.wav"));
+
+	// A refused export says why.
+	app.keys().run("file.exportOmf", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return open("#omf-export-dialog"); }));
+	click(app, "#omf-export-ok");
+	answer(dir.path() / "missing" / "song.omf");
+	REQUIRE(app.waitUntil([&] { return open("#project-error-dialog"); }));
+	click(app, "#project-error-dialog button[result=ok]");
+	REQUIRE(app.waitUntil([&] { return !open("#project-error-dialog"); }));
+
+	// Into the open project, at absolute time.
+	const auto choose = [&](const std::filesystem::path& chosen, const std::string& button)
+	{
+		app.keys().run("file.importOmf", Json::object(), app.main(), nullptr);
+		answer(chosen);
+		REQUIRE(app.waitUntil([&] { return open("#import-new-project-dialog"); }));
+		click(app, button);
+	};
+	choose(file, "#import-current-project");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#omf-import-dialog .exchange-track").size() == 1; }));
+	CHECK(checked(app, "#omf-import-track-0"));
+	CHECK(checked(app, "#omf-import-timecode"));
+	CHECK(disabled(app, "#omf-import-markers")); // no video events
+	click(app, "#omf-import-absolute");
+	click(app, "#omf-import-ok");
+	REQUIRE(app.waitUntil([&] { return !open("#omf-import-dialog"); }));
+	Json project = app.call("project.get");
+	REQUIRE(project.at("audioEvents").size() == 3);
+	CHECK(project.at("audioEvents")[2].at("position") == 48000); // the left locator's timecode
+	CHECK(project.at("audioEvents")[2].at("length") == 24000);
+
+	// Into a new one, after the question about the unsaved changes.
+	choose(file, "#import-new-project");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#discard-changes").size() == 1; }));
+	click(app, "#discard-changes");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#omf-import-dialog .exchange-track").size() == 1; }));
+	click(app, "#omf-import-gain");
+	click(app, "#omf-import-ok");
+	REQUIRE(app.waitUntil([&] { return !open("#omf-import-dialog"); }));
+	project = app.call("project.get");
+	REQUIRE(project.at("tracks").size() == 1);
+	CHECK(project.at("tracks")[0].at("name") == "Drums");
+
+	// A file that isn't one says so in the dialog.
+	choose(kick, "#import-current-project");
+	REQUIRE(app.waitUntil([&] { return open("#omf-import-dialog"); }));
+	REQUIRE(app.waitUntil([&] { return disabled(app, "#omf-import-ok"); }));
+	CHECK(elements(app, "#omf-import-message")[0].value("text", std::string()).find("isn't an OMF file") !=
+		std::string::npos);
+	click(app, "#omf-import-dialog button[result=cancel]");
+	REQUIRE(app.waitUntil([&] { return !open("#omf-import-dialog"); }));
 }

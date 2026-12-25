@@ -731,6 +731,34 @@ namespace gnubase::engine
 				objectSchema({{"positions", {{"type", "array"}, {"items", ticksSchema}}}}, {"positions"}), tempoResult,
 				false},
 			removeTempo);
+		addEdit(engine,
+			{"tempo.follow", 1,
+				"The project plays at a fixed tempo in BPM (fixed tempo mode), the one of an Ableton Link session "
+				"(link.set). The engine runs it on its own while Link is on; it is no undo step, and the tempo track "
+				"keeps "
+				"its events.",
+				objectSchema({{"bpm", bpmSchema}}, {"bpm"}), tempoResult, false},
+			"Follow tempo",
+			[](Project& project, CommandContext& context) -> Json
+			{
+				require(context.internal(), "only the engine runs tempo.follow; use project.set tempo or link.set");
+				context.markUnrecorded();
+				const time::TempoMap tempo(checkedBpm(context.parameters().at("bpm")));
+				if (!project.tempoTrackActive && project.tempo == tempo)
+				{
+					context.markUnchanged();
+					return {{"tempo", tempoJson(project)}};
+				}
+				const time::TempoMap before = project.tempo;
+				if (project.tempoTrackActive)
+				{
+					project.otherTempo = project.tempo;
+					project.tempoTrackActive = false;
+				}
+				project.tempo = tempo;
+				tempoChanged(project, before, context);
+				return {{"tempo", tempoJson(project)}};
+			});
 		add(engine,
 			{"tempo.tap", 1,
 				"Applies a tempo found by tapping (Tap Tempo), rounded to 0.001 BPM, as mode says (default: the user "
