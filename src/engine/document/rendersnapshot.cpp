@@ -2243,7 +2243,8 @@ namespace gnubase::engine
 		{
 			if (lane.bus != 0)
 			{
-				// A bus's strip parameters (#2339): playedPoints' gaps are the sections' static values.
+				// A bus's strip parameters (#2339) and direct routing switches (#108): playedPoints' gaps are the
+				// bus's static values.
 				if (readsAutomation(lane, project.automationSettings) && !lane.points.empty())
 					snapshot->busses[static_cast<size_t>(busIndex.at(lane.bus))].automation.push_back(
 						{lane.target, playedPoints(project, lane, 0.0, false)});

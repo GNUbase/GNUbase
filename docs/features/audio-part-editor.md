@@ -159,6 +159,11 @@ it, which may be older than it, leaves that selection as it is.
   every selected event by as much as the first one's changes, an end or length resizes their ends, a volume changes
   theirs by as much. Show/Hide Info on the toolbar hides or shows the line without changing the selection. Its on/off
   status is independent in the editor window and the lower zone, and hidden fields still follow the selection.
+- **Setup panes** (p. 1575, [docking.md](docking.md)): a right click on the toolbar or the info line opens its setup
+  pane (`#ape-toolbar-setup-window` and `#ape-info-setup-window`, or `-lower` in the lower zone), which shows, hides and
+  orders the sections, with presets, Show All and Reset All. The toolbar's (the set `audioPartEditorToolbar`) are Solo
+  Editor, Tool Buttons, Color, Nudge, Snap, Show Part Borders, Quantize and Audition; Show/Hide Info stays at its right
+  end. The info line's (`audioPartEditorInfoLine`) are its fields.
 - **Ruler** (p. 698): the display's time range, including events outside their parts, in the project's primary time
   format. The arrow at its right or a right click opens a menu for an independent format: Bars+Beats, Seconds, Timecode,
   Samples or fps (User). The info line shows and reads that format too (p. 69), and fps (User) in both uses the user
@@ -286,8 +291,7 @@ it, which may be older than it, leaves that selection as it is.
 ## Not yet
 
 The Audition Volume slider changing the level of an audition that plays (it changes the next one; the engine can't
-change a playing audition's level). The setup panes of the toolbar and the info line (p. 1575), which only the project
-window and the key, drum and in-place editors have so far ([docking.md](docking.md)); Solo Editor following the editor's
+change a playing audition's level). Solo Editor following the editor's
 focus (p. 1222; it soloes while it is on), auto-scroll and Link Project and Lower Zone Editor Cursors; the Combine
 Selection, Range Selection, Draw (volume curves), Comp and Time Warp tools; the quantize panel's audio sections (Slice,
 Create Warp Markers, Crossfade and the hitpoint tracks) on the editor's selection, and the independent track loop; the
@@ -392,6 +396,9 @@ one of the lower zone's.
   half zooming in and out around where it started and one in its upper half not, zooming in at the least stretch keeping
   it in place, the stretch keeping its length inside the parts as they shorten and the whole range following them as
   they grow, and tools working in the stretch shown.
+
+- `tests/audioparteditor_ui_tests.cpp`: the setup panes of the toolbar and the info line hiding a section each, also
+  with an event selected, and Reset All.
 
 - `tests/audioparteditor_ui_tests.cpp`: the toolbox on a right click in the part display, by the setting and modifiers,
   choosing a tool without changing the selection.

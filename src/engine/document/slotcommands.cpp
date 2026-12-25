@@ -275,6 +275,32 @@ namespace gnubase::engine
 			return {{"slot", std::move(described)}};
 		}
 
+		// live: what the slot's plugin plays now, with what was changed in its editor.
+		Json copyPlugin(Project& project, CommandContext& context, const SlotStatus& status,
+			const plugins::SlotInstances::LiveStates& live)
+		{
+			const Json& parameters = context.parameters();
+			Slot copy = findSlot(project, parameters);
+			Channel& to = audioChannel(project, parameters.value("channel", copy.channel));
+			requireRoom(to);
+			const auto index = parameters.at("index").get<int64_t>();
+			requireIndex(index, to.slots.size());
+			if (const auto state = live.find(copy.id); state != live.end())
+				state->second.store(copy.plugin, copy.state, copy.parameters);
+			copy.id = project.newId();
+			copy.channel = to.id;
+			copy.sideChain.clear(); // a copy loses its side-chain connections (reference manual p. 558)
+			copy.splitLeft = 0;
+			copy.splitRight = 0;
+			to.slots.insert(to.slots.begin() + index, copy.id);
+			const ObjectId id = copy.id;
+			project.slots[id] = std::move(copy);
+			context.emit("channel.changed", {{"channel", toJson(to)}});
+			Json described = describe(project, project.slots.at(id), status);
+			context.emit("plugin.added", {{"slot", described}});
+			return {{"slot", std::move(described)}};
+		}
+
 		// A channel that hosts a plugin instrument, whose slot has the channel's id (#73).
 		bool isHostedInstrument(const Channel& channel)
 		{
@@ -615,6 +641,18 @@ namespace gnubase::engine
 			std::string identity;
 		};
 
+		void setDefaultPreset(
+			Engine& engine, CommandContext& context, const std::string& plugin, const std::string& name)
+		{
+			engine.modifySetting(context, g_defaultPresetsKey,
+				[&plugin, &name](const Json& current)
+				{
+					Json defaults = current.is_object() ? current : Json::object();
+					defaults[plugin] = name;
+					return defaults;
+				});
+		}
+
 		std::string presetIdentity(const char* source, const plugin::PresetInfo& preset)
 		{
 			// What loads a preset is its source, location and key; the name only tells presets apart that have neither.
@@ -887,18 +925,32 @@ namespace gnubase::engine
 		const auto reported = project.pluginParameters.find(id);
 		if (set == nullptr || reported == project.pluginParameters.end())
 			return;
-		// The set value isn't dropped: the running plugin gets the default for one that goes
-		// (PluginSlot::setParameters).
+		// The set value isn't dropped: a new plugin gets it on top of the state.
 		for (const PluginParameter& parameter : reported->second)
 			if (const auto value = set->find(parameter.id); value != set->end() && parameter.fromPlugin)
 				value->second = parameter.value;
 	}
 
 	void ProjectModel::keepLiveSettings(
-		Project& project, ObjectId id, std::shared_ptr<const std::vector<uint8_t>> state)
+		Project& project, ObjectId id, std::shared_ptr<const std::vector<uint8_t>> state, bool loaded)
 	{
 		takeLiveSettings(project, id, state);
+		m_liveSettingsLoaded = loaded;
 		m_liveSettings.emplace(id, std::move(state));
+	}
+
+	void ProjectModel::giveBackLiveSettings()
+	{
+		if (!m_liveSettings || !m_slotPresets.adoptState || !m_slotPresets.restoreState)
+			return;
+		const auto& [id, live] = *m_liveSettings;
+		if (const auto slot = m_project.slots.find(id); slot != m_project.slots.end())
+			m_slotPresets.adoptState(id, slot->second.state);
+		else if (const auto channel = m_project.channels.find(id); channel != m_project.channels.end())
+			m_slotPresets.adoptState(id, channel->second.instrumentState);
+		// Nothing waits for it: the slot's next settings job and saves come after it on the plugin job thread.
+		if (m_liveSettingsLoaded)
+			m_slotPresets.restoreState(id, live);
 	}
 
 	std::shared_ptr<const std::vector<uint8_t>> ProjectModel::defaultPluginState(
@@ -1037,6 +1089,20 @@ namespace gnubase::engine
 				objectSchema({{"slot", idSchema}, {"channel", idSchema}, {"index", indexSchema}}, {"slot", "index"}),
 				slotResult, false},
 			with(movePlugin));
+		add(engine,
+			{"plugin.copy", 1,
+				"Copies a slot to index on its channel or on another channel with audio (channel); the slot at the "
+				"index and those below it move down (Copying Insert Effects, reference manual p. 546). The copy has "
+				"the plugin as it is now, with what was changed in its editor, its bypass, active and A/B settings, "
+				"but no automation, side-chain connections or split. Emits channel.changed with the channel's slots "
+				"and plugin.added with the copy. Returns the copy.",
+				objectSchema({{"slot", idSchema}, {"channel", idSchema}, {"index", indexSchema}}, {"slot", "index"}),
+				slotResult, false},
+			[this](Project& project, CommandContext& context)
+			{
+				const std::vector<ObjectId> source = {findSlot(project, context.parameters()).id};
+				return copyPlugin(project, context, m_slotStatus, liveStates(source));
+			});
 		add(engine,
 			{"plugin.set", 1,
 				"Changes a slot: bypass lets the audio pass the plugin unchanged while the plugin keeps processing, so "
@@ -1205,10 +1271,11 @@ namespace gnubase::engine
 				return Json{{"track", channel.track}, {"channel", channel.id}};
 			});
 		const Json attributesSchema = presetAttributesSchema();
-		const Json preset = objectSchema({{"name", {{"type", "string"}}}, {"location", {{"type", "string"}}},
-			{"key", {{"type", "string"}}}, {"category", {{"type", "string"}}},
-			{"source", enumSchema({"plugin", "user"})}, {"factory", booleanSchema}, {"user", booleanSchema},
-			{"favorite", booleanSchema}, {"default", booleanSchema}, {"attributes", attributesSchema}});
+		const Json preset = objectSchema(
+			{{"name", {{"type", "string"}}}, {"location", {{"type", "string"}}}, {"key", {{"type", "string"}}},
+				{"category", {{"type", "string"}}}, {"source", enumSchema({"plugin", "user"})},
+				{"factory", booleanSchema}, {"user", booleanSchema}, {"favorite", booleanSchema},
+				{"default", booleanSchema}, {"current", booleanSchema}, {"attributes", attributesSchema}});
 		const Json jobResult = objectSchema({{"job", Jobs::schema()}}, {"job"});
 		// Where plugin.stepPreset keeps the preset each slot loaded last, and the settings plugin.copySettings copied.
 		const auto stepStates = std::make_shared<std::map<ObjectId, StepState>>();
@@ -1332,8 +1399,9 @@ namespace gnubase::engine
 			{"plugin.presets", 1,
 				"The presets of a slot's plugin: the factory presets it reported (source \"plugin\") and GNUbase user "
 				"presets saved with plugin.savePreset (source \"user\"), each with name, location, key, category and "
-				"its flags (factory, user, favorite, and default for the plugin's default preset, "
-				"plugin.setDefaultPreset), and the attributes it was saved with (empty without). A plugin "
+				"its flags (factory, user, favorite, default for the plugin's default preset, "
+				"plugin.setDefaultPreset, and current for the one the slot loaded last, see plugin.stepPreset), and "
+				"the attributes it was saved with (empty without). A plugin "
 				"preset's location is its file, empty for one inside "
 				"the plugin, and key is the plugin's own load key. User presets are files in Plugin Presets in the "
 				"settings folder. A slot is an insert slot, or a hosted instrument's slot, which has its channel's id "
@@ -1345,22 +1413,34 @@ namespace gnubase::engine
 				objectSchema({{"presets", {{"type", "array"}, {"items", preset}}}, {"pending", {{"type", "boolean"}}}},
 					{"presets", "pending"}),
 				true},
-			[this, &engine](CommandContext& context)
+			[this, &engine, stepStates](CommandContext& context)
 			{
 				const PresetSlot slot = presetSlot(m_project, context.parameters());
+				const auto state = stepStates->find(slot.id);
+				const std::string current = state != stepStates->end() && state->second.project == openedRevision() &&
+						state->second.plugin == slot.plugin
+					? state->second.identity
+					: std::string();
 				const ProjectModel::SlotPresets::List listed =
 					m_slotPresets.list ? m_slotPresets.list(slot.plugin) : ProjectModel::SlotPresets::List{};
 				const Json attributes = presetAttributes(engine, slot.plugin);
 				const std::filesystem::path defaultFile = defaultPresetFile(engine, slot.plugin);
 				Json list = Json::array();
 				for (const plugin::PresetInfo& each : listed.presets)
+				{
 					list.push_back(presetJson(each, "plugin"));
+					list.back()["current"] = presetIdentity("plugin", each) == current;
+				}
 				for (const std::filesystem::path& file : userPresetFiles(engine, slot.plugin))
 				{
 					const std::string name = file.stem().u8string();
 					list.push_back({{"name", name}, {"location", file.u8string()}, {"key", ""}, {"category", ""},
 						{"source", "user"}, {"factory", false}, {"user", true}, {"favorite", false},
-						{"default", file == defaultFile}, {"attributes", attributes.value(name, Json::object())}});
+						{"default", file == defaultFile},
+						{"current",
+							presetIdentity("user", {name, file.u8string(), {}, {}, plugin::PresetInfo::User}) ==
+								current},
+						{"attributes", attributes.value(name, Json::object())}});
 				}
 				return Json{{"presets", std::move(list)}, {"pending", listed.pending}};
 			});
@@ -1475,9 +1555,11 @@ namespace gnubase::engine
 				"an insert slot, or a hosted instrument's slot, which has its channel's id (#73). Optional attributes "
 				"describe the preset (the Attribute Inspector, reference manual p. 568): category, subCategory, "
 				"style, subStyle, character, author and comment, as text; empty ones are left out, and saving replaces "
-				"the ones the name had. Runs as a background job: the job's result has name and file. Changes no "
-				"project or history.",
-				objectSchema({{"slot", idSchema}, {"name", {{"type", "string"}}}, {"attributes", attributesSchema}},
+				"the ones the name had. default true also makes it the plugin's default preset, as "
+				"plugin.setDefaultPreset does (Save as Default Preset, p. 569). Runs as a background job: the job's "
+				"result has name and file. Changes no project or history.",
+				objectSchema({{"slot", idSchema}, {"name", {{"type", "string"}}}, {"attributes", attributesSchema},
+								 {"default", booleanSchema}},
 					{"slot", "name"}),
 				objectSchema({{"job", Jobs::schema()}}, {"job"}), false},
 			[this, &engine, startSettingsJob](CommandContext& context)
@@ -1494,26 +1576,29 @@ namespace gnubase::engine
 				return startSettingsJob(
 					"plugin.savePreset", {slot}, false, [this, start, slotId]
 					{ start->saved = m_slotPresets.saveState(slotId, plugin::StateContext::Preset); },
-					[slotId, name, file, attributes, start](JobContext& job)
+					[slotId, name, file, attributes, start,
+						defaultOf = parameters.value("default", false) ? slot.plugin : std::string()](JobContext& job)
 					{
 						const plugins::SlotInstances::StateResult saved = start->saved.result.get();
 						if (!saved.ok)
 							throw std::runtime_error("the plugin cannot save its state");
 						files::writeAtomically(file, std::string(saved.data.begin(), saved.data.end()));
 						return job.command("plugin.finishSavePreset",
-							{{"slot", slotId}, {"name", name}, {"file", file.u8string()}, {"attributes", attributes}});
+							{{"slot", slotId}, {"name", name}, {"file", file.u8string()}, {"attributes", attributes},
+								{"defaultOf", defaultOf}});
 					});
 			});
 		addControl(engine,
 			{"plugin.finishSavePreset", 1,
-				"Internal save-preset job completion: stores the preset's attributes, announces plugin.presetsChanged "
+				"Internal save-preset job completion: stores the preset's attributes, makes it the default preset of "
+				"the plugin defaultOf unless that is empty, announces plugin.presetsChanged "
 				"with the slot and the preset name, and returns name and file. Engine-posted work only.",
 				objectSchema({{"slot", idSchema}, {"name", {{"type", "string"}}}, {"file", {{"type", "string"}}},
-								 {"attributes", attributesSchema}},
+								 {"attributes", attributesSchema}, {"defaultOf", {{"type", "string"}}}},
 					{"slot", "name", "file", "attributes"}),
 				objectSchema({{"name", {{"type", "string"}}}, {"file", {{"type", "string"}}}}, {"name", "file"}),
 				false},
-			[](CommandContext& context)
+			[&engine](CommandContext& context)
 			{
 				require(context.internal(), "only a preset save job can finish it");
 				const Json& parameters = context.parameters();
@@ -1521,6 +1606,8 @@ namespace gnubase::engine
 				const std::string name = parameters.at("name").get<std::string>();
 				const std::filesystem::path file = std::filesystem::u8path(parameters.at("file").get<std::string>());
 				setPresetAttributes(presetAttributesFile(file.parent_path()), name, parameters.at("attributes"));
+				if (const std::string plugin = parameters.value("defaultOf", std::string()); !plugin.empty())
+					setDefaultPreset(engine, context, plugin, name);
 				context.emit("plugin.presetsChanged", {{"slot", slot}, {"name", name}});
 				return Json{{"name", name}, {"file", parameters.at("file")}};
 			});
@@ -1561,13 +1648,14 @@ namespace gnubase::engine
 				"Renames the GNUbase user preset name of a slot's plugin (an insert slot, or a hosted instrument's "
 				"slot, which has its channel's id) to newName, which no other user preset of the plugin may have "
 				"(Preset Management, reference manual p. 983). The preset keeps its attributes and stays the plugin's "
-				"default preset under its new name. Changes no project or history. Emits plugin.presetsChanged with "
+				"default preset and the current one of the slots that loaded it last under its new name. Changes no "
+				"project or history. Emits plugin.presetsChanged with "
 				"the slot and newName as name, and returns newName as name and its file.",
 				objectSchema({{"slot", idSchema}, {"name", {{"type", "string"}}}, {"newName", {{"type", "string"}}}},
 					{"slot", "name", "newName"}),
 				objectSchema({{"name", {{"type", "string"}}}, {"file", {{"type", "string"}}}}, {"name", "file"}),
 				false},
-			[this, &engine](CommandContext& context)
+			[this, &engine, stepStates](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				const PresetSlot slot = presetSlot(m_project, parameters);
@@ -1594,6 +1682,11 @@ namespace gnubase::engine
 							defaults[slot.plugin] = newName;
 							return defaults;
 						});
+				// It stays the current preset of the slots that loaded it last.
+				const std::string before = presetIdentity("user", {name, file.u8string(), {}, {}, {}});
+				for (auto& [id, state] : *stepStates)
+					if (state.plugin == slot.plugin && state.identity == before)
+						state.identity = presetIdentity("user", {newName, renamed.u8string(), {}, {}, {}});
 				context.emit("plugin.presetsChanged", {{"slot", slot.id}, {"name", newName}});
 				return Json{{"name", newName}, {"file", renamed.u8string()}};
 			});
@@ -1710,13 +1803,7 @@ namespace gnubase::engine
 				const std::filesystem::path file = presetFile(engine, plugin, name);
 				std::error_code error;
 				require(std::filesystem::is_regular_file(file, error) && !error, "there is no plugin preset " + name);
-				engine.modifySetting(context, g_defaultPresetsKey,
-					[&plugin, &name](const Json& current)
-					{
-						Json defaults = current.is_object() ? current : Json::object();
-						defaults[plugin] = name;
-						return defaults;
-					});
+				setDefaultPreset(engine, context, plugin, name);
 				context.emit("plugin.presetsChanged", {{"plugin", plugin}});
 				return Json{{"plugin", plugin}, {"name", name}, {"file", file.u8string()}};
 			});
@@ -1857,8 +1944,8 @@ namespace gnubase::engine
 					fromBase64(parameters.at("liveState").get<std::string>());
 				require(liveBytes.has_value(), "live state isn't base64");
 				const auto live = std::make_shared<const std::vector<uint8_t>>(*liveBytes);
-				keepLiveSettings(project, slot.id, live);
 				const bool first = parameters.at("first").get<bool>();
+				keepLiveSettings(project, slot.id, live, !first);
 				if (first)
 				{
 					require(!slot.otherParameters.has_value(), "the slot already has two A/B settings banks");
@@ -1963,7 +2050,7 @@ namespace gnubase::engine
 					"the slot's plugin changed while its settings were applied to A and B");
 				const std::optional<std::vector<uint8_t>> state = fromBase64(parameters.at("state").get<std::string>());
 				require(state.has_value(), "state isn't base64");
-				keepLiveSettings(project, slot.id, std::make_shared<const std::vector<uint8_t>>(*state));
+				keepLiveSettings(project, slot.id, std::make_shared<const std::vector<uint8_t>>(*state), false);
 				slot.otherState = slot.state;
 				slot.otherValues = reportedParameterValues(project, slot);
 				slot.otherParameters = slot.parameters;
@@ -2021,7 +2108,7 @@ namespace gnubase::engine
 					fromBase64(parameters.value("before", std::string()));
 				require(before.has_value(), "before isn't base64");
 				if (!before->empty())
-					keepLiveSettings(project, target.id, std::make_shared<const std::vector<uint8_t>>(*before));
+					keepLiveSettings(project, target.id, std::make_shared<const std::vector<uint8_t>>(*before), true);
 				Json described;
 				if (target.instrument)
 				{
