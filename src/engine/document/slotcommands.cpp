@@ -10,6 +10,7 @@
 #include "engine/engine.h"
 #include "engine/jobs/jobs.h"
 #include "engine/media/backup.h"
+#include "engine/media/png.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginmanager.h"
 #include "engine/plugins/pluginslot.h"
@@ -2493,6 +2494,40 @@ namespace gnubase::engine
 						return job.command("plugin.finishResizeEditor",
 							{{"slot", slotId}, {"plugin", plugin}, {"generation", generation}, {"width", resized.width},
 								{"height", resized.height}});
+					});
+			});
+		addControl(engine,
+			{"plugin.saveEditorScreenshot", 1,
+				"Saves a picture of a slot's plugin editor as a PNG file at path, as a background job, and returns its "
+				"job, whose result has the slot, the path, and the picture's width and height in the editor's pixels. "
+				"The slot is an insert slot or a hosted instrument slot, whose slot id is the channel's id (#73). Its "
+				"editor must be open and shown in a frame window of its host process, not floating "
+				"(plugin.openEditor), which GNUbase has on Windows; the picture shows the plugin's own part of the "
+				"window, also while other windows cover it or no monitor shows it. The job fails without such an "
+				"editor and where the file can't be written. Over MCP, the tool plugin_editorScreenshot returns the "
+				"picture itself.",
+				objectSchema({{"slot", idSchema}, {"path", {{"type", "string"}, {"minLength", 1}}}}, {"slot", "path"}),
+				jobResult, false},
+			[this, &engine, takeTurn](CommandContext& context)
+			{
+				const Json& parameters = context.parameters();
+				const ObjectId slot = findEditorSlot(m_project, parameters).slot;
+				const std::string path = parameters.at("path").get<std::string>();
+				require(static_cast<bool>(m_slotEditors.capture), "plugin editors are not available");
+				const auto capture =
+					std::make_shared<std::future<plugins::SlotInstances::EditorCapture>>(m_slotEditors.capture(slot));
+				// In turn with the jobs that open and close the editor.
+				return engine.startJob("plugin.saveEditorScreenshot",
+					[slot, path, capture, turn = takeTurn(slot)](JobContext& /*job*/)
+					{
+						turn->begin();
+						const EditorTurnEnd end{turn};
+						const plugins::SlotInstances::EditorCapture taken = capture->get();
+						if (!taken.error.empty())
+							throw std::runtime_error(taken.error);
+						writePng(taken.image, std::filesystem::u8path(path));
+						return Json{{"slot", slot}, {"path", path}, {"width", taken.image.width},
+							{"height", taken.image.height}};
 					});
 			});
 		addControl(engine,

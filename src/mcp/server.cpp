@@ -1,12 +1,20 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "mcp/server.h"
 
+#include "mcp/transport.h"
+
 #include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
 #include <memory>
 #include <stdexcept>
+#include <system_error>
+#include <thread>
+#include <utility>
 #include <vector>
 
 namespace gnubase::mcp
@@ -107,6 +115,15 @@ namespace gnubase::mcp
 
 	Server::Server(engine::Engine& engine, SessionLimits limits) : m_engine(engine), m_sessions(engine, limits)
 	{
+		addTool({"plugin_editorScreenshot",
+			"Takes a picture of a slot's plugin editor and returns it as a PNG image, the plugin's own part of the "
+			"window in its pixels. The editor must be open and shown (plugin_openEditor) in a frame window of its "
+			"plugin host process, which GNUbase has on Windows; it may lie under other windows or, without GNUbase's "
+			"own windows, on no monitor. slot is an insert slot, or a hosted instrument's channel. "
+			"plugin_saveEditorScreenshot writes the same picture to a file.",
+			Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
+				"slot": {"type": "integer", "minimum": 1}}, "required": ["slot"]})"),
+			nullptr, true, [this](const Json& arguments) { return editorScreenshot(arguments.at("slot")); }});
 		// Runs in Server::takeEvents, which knows the session.
 		addTool({g_eventsTool,
 			"Takes the engine events of this session that haven't been taken yet, oldest first, each with name "
@@ -313,6 +330,39 @@ namespace gnubase::mcp
 		if (result.value.is_object())
 			response["structuredContent"] = result.value;
 		return response;
+	}
+
+	Json Server::editorScreenshot(const Json& slot) const
+	{
+		const std::filesystem::path file =
+			std::filesystem::temp_directory_path() / ("gnubase-editor-" + makeToken() + ".png");
+		const auto call = [this](const char* command, const Json& parameters)
+		{
+			const engine::Result result = engine::Client(m_engine, "mcp").call(command, parameters, g_callTimeout);
+			if (!result.ok())
+				throw std::runtime_error(result.error);
+			return result.value.at("job");
+		};
+		// The job ends by itself: the plugin host's answer has a deadline.
+		Json job = call("plugin.saveEditorScreenshot", {{"slot", slot}, {"path", file.u8string()}});
+		while (job.at("state") == "running")
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			job = call("job.get", {{"job", job.at("id")}});
+		}
+		if (job.at("state") != "done")
+			throw std::runtime_error(
+				job.at("error").is_string() ? job.at("error").get<std::string>() : "the picture was canceled");
+		std::vector<uint8_t> png;
+		{
+			std::ifstream in(file, std::ios::binary);
+			png.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+		}
+		std::error_code ignored;
+		std::filesystem::remove(file, ignored);
+		if (png.empty())
+			throw std::runtime_error("the picture's file can't be read");
+		return Json::binary(std::move(png));
 	}
 
 	Json Server::takeEvents(const Json& arguments, const std::string& session)

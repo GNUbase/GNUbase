@@ -542,12 +542,14 @@ namespace gnubase::engine
 				}
 				if (pressures)
 					pressed[id] = {pitch, channel.notes.back().channel, channel.notes.back().output};
+				const time::Ticks releaseEnd = std::min(noteEnd + note.releaseLength, end); // the part's
 				for (const ExpressionPoint& point : note.expressions)
 				{
-					if (channel.expressionBypass || start + position + point.position >= noteEnd)
+					if (channel.expressionBypass || start + position + point.position >= releaseEnd)
 						continue;
 					channel.expressions.push_back({toSamples(project, start + position + point.position) - early, pitch,
-						channel.notes.back().channel, point.type, point.value, channel.notes.back().output});
+						channel.notes.back().channel, point.type, point.value, channel.notes.back().output,
+						start + position + point.position >= noteEnd ? channel.notes.back().end : -1});
 					// A point within the note's first sample is one of its initial ones, as it plays at its start.
 					if (channel.expressions.back().position == channel.notes.back().start)
 						channel.notes.back().startsWith |= initialBit(point.type);
@@ -1778,6 +1780,9 @@ namespace gnubase::engine
 			render.inputChannel = static_cast<int8_t>(midi::trackMidiChannel(project, trackId).value_or(-1));
 			render.modifiers = channel.modifiers;
 			render.expressionBypass = channel.noteExpression.bypass;
+			render.expressesMidi = channel.noteExpression.recordMidi;
+			render.overdubsExpression = channel.noteExpression.overdub;
+			render.latchesExpression = channel.noteExpression.latchBuffer;
 			for (const auto& [type, input] : channel.noteExpression.inputs)
 				render.expressionInputs.at(static_cast<size_t>(type)) = input;
 			if (const ArticulationMap* articulations = midi::articulationMapOf(project, track.id))

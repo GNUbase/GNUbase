@@ -348,6 +348,7 @@ namespace gnubase::engine
 					{
 						within(note.position);
 						cut(time::TimeBase::Musical, note.length);
+						cut(time::TimeBase::Musical, note.releaseLength);
 						for (ExpressionPoint& point : note.expressions) // from the note's start (#1831)
 							cut(time::TimeBase::Musical, point.position);
 						if (note.origin)
@@ -869,6 +870,7 @@ namespace gnubase::engine
 		rest.lyric = {};
 		rest.lyric.extender = !note.lyric.text.empty() || note.lyric.extender;
 		note.length = at;
+		note.releaseLength = 0; // the rest's
 		note.origin.reset();
 		note.expressions.erase(std::remove_if(note.expressions.begin(), note.expressions.end(),
 								   [at](const ExpressionPoint& point) { return point.position >= at; }),

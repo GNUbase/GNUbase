@@ -381,10 +381,14 @@ namespace gnubase::engine
 	// expressions' input assignments other than ExpressionInput::none, and hidden the expressions the inspector's
 	// visibility hides from the note expression editor and the note display (#2120, p. 1301), and colors the
 	// expressions' Parameter Colors, "#rrggbb", which the key editor draws them in (p. 1301); the others have the
-	// theme's.
+	// theme's. recordMidi, overdub and latchBuffer are the Global section's Record MIDI as Note Exp., Overdub Note
+	// Exp. and Latch Buffer (#1515, pp. 1302, 1307).
 	struct NoteExpressionSetup
 	{
 		bool bypass = false;
+		bool recordMidi = false;
+		bool overdub = false;
+		bool latchBuffer = false;
 		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
 		std::map<plugin::NoteExpression, ExpressionInput> inputs = {};
 		// NOLINTNEXTLINE(readability-redundant-member-init): see Channel::instrumentParameters
@@ -394,7 +398,9 @@ namespace gnubase::engine
 
 		bool operator==(const NoteExpressionSetup& other) const
 		{
-			return bypass == other.bypass && inputs == other.inputs && hidden == other.hidden && colors == other.colors;
+			return bypass == other.bypass && recordMidi == other.recordMidi && overdub == other.overdub &&
+				latchBuffer == other.latchBuffer && inputs == other.inputs && hidden == other.hidden &&
+				colors == other.colors;
 		}
 	};
 
@@ -1169,7 +1175,9 @@ namespace gnubase::engine
 		// Those of its attributes that are muted (#1684, reference manual p. 1289): they select no sound slot.
 		std::vector<std::string> mutedArticulations;
 		std::vector<ExpressionPoint> expressions; // its per-note expression (#176), sorted by position
-		NoteLyric lyric;                          // its syllable (#1860)
+		// Its release phase (#1515, reference manual p. 1313): for so long after its end its expression still plays.
+		time::Ticks releaseLength = 0;
+		NoteLyric lyric; // its syllable (#1860)
 	};
 
 	// A note's expression points measured from from instead of its start, for a note whose start moves there and
@@ -3048,10 +3056,10 @@ namespace gnubase::engine
 	{
 		return std::tie(a.id, a.position, a.length, a.pitch, a.velocity, a.channel, a.releaseVelocity, a.origin,
 				   a.probability, a.velocityVariance, a.voice, a.mute, a.articulations, a.mutedArticulations,
-				   a.expressions, a.lyric) ==
+				   a.expressions, a.releaseLength, a.lyric) ==
 			std::tie(b.id, b.position, b.length, b.pitch, b.velocity, b.channel, b.releaseVelocity, b.origin,
 				b.probability, b.velocityVariance, b.voice, b.mute, b.articulations, b.mutedArticulations,
-				b.expressions, b.lyric);
+				b.expressions, b.releaseLength, b.lyric);
 	}
 
 	inline bool operator==(const Controller& a, const Controller& b)
