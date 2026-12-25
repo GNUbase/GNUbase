@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "pluginhost/vst3/editor.h"
 
+#include "pluginhost/vst3/hostobjects.h"
 #include "pluginterfaces/gui/iplugviewcontentscalesupport.h"
 
 #include <algorithm>
@@ -262,6 +263,7 @@ namespace gnubase::pluginhost::vst3
 
 	void Editor::detach()
 	{
+		m_handler.dropMenu();
 		if (m_attached)
 			m_view->removed();
 		m_attached = false;

@@ -1849,6 +1849,8 @@ TEST_CASE("the rack's preset browser lists loads saves and removes a hosted inst
 		},
 		std::chrono::seconds(30)));
 	REQUIRE(app.waitUntil([&] { return options().size() == 3; }));
+	// The preset is listed before the job that saves it has ended, and until then the browser loads nothing.
+	REQUIRE(app.waitUntil([&] { return !disabled("#instrument-preset-load"); }));
 	{
 		const Json listed = app.call("plugin.presets", {{"slot", channel}}).at("presets");
 		const auto mine = std::find_if(listed.begin(), listed.end(),

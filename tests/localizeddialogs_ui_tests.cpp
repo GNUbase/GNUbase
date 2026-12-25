@@ -2158,7 +2158,7 @@ TEST_CASE("the Edit menu has no untranslated text in pseudo mode", "[ui]")
 	test::UiApp app({1024, 640}, true);
 	app.appUi().showProject();
 	addMacroAndScripts(app);
-	CHECK(auditMenu(app, "edit-menu") == 9);
+	CHECK(auditMenu(app, "edit-menu") == 10);
 }
 
 TEST_CASE("the Media menu has no untranslated text in pseudo mode", "[ui]")

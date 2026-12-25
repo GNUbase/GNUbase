@@ -180,6 +180,9 @@ namespace gnubase::ui
 		void zoomOutVertically();
 		void zoomFull();
 		void zoomTo(double from, double to); // seconds, e.g. a cycle marker's range
+		// The selection range or the selected events fill the view across, but for a small margin, and with
+		// vertically their lanes fill it down as far as track heights zoom; nothing without a selection.
+		void zoomToSelection(bool vertically);
 		bool undoZoom();
 		bool redoZoom();
 
@@ -347,8 +350,12 @@ namespace gnubase::ui
 		// without either (Tap Tempo's tempo event, reference manual p. 1458).
 		std::optional<int64_t> selectionStart() const;
 		// The selection's bounds for the transport, in project samples, with the tracks of the range or selected
-		// events; none without a range or selected events.
+		// events; none without a range or selected events. A range of no length, as a click with the range selection
+		// tool makes, gives way to selected events.
 		std::optional<SelectionBounds> selectionBounds() const;
+		// Whether there is a selection range with a length or, without one, selected events: what the commands on the
+		// selection, such as Play Selection and Zoom to Selection, need.
+		bool hasSelection() const { return rangeHasLength() || !m_selection.empty(); }
 		// Selects the first event on the track's lane, by start; with none there or the track not shown, the
 		// selection stays (Up and Down while an event is selected, reference manual p. 218, ui/tracklist.h).
 		void selectFirstOn(uint64_t track);
@@ -471,7 +478,8 @@ namespace gnubase::ui
 		void importMidi(const std::vector<std::string>& files, bool newProject = false);
 
 		// The commands that key commands bind to, by id: zoom.in, zoom.out, zoom.inVertically, zoom.outVertically,
-		// zoom.full, zoom.undo, zoom.redo and view.autoScroll (on or off); locate.nudgeCursorLeft and
+		// zoom.full, zoom.toSelection, zoom.toSelectionHorizontally, zoom.undo, zoom.redo and view.autoScroll (on or
+		// off); locate.nudgeCursorLeft and
 		// locate.nudgeCursorRight move the project cursor by a grid step; and the edits of parts and events:
 		// edit.delete, edit.mute, edit.unmute, edit.lock, edit.unlock, edit.splitAtCursor, edit.splitLoop, edit.glue,
 		// edit.duplicate, edit.repeat (opens the Repeat Events dialog), edit.fillLoop, edit.toRealCopy, edit.group,
@@ -482,11 +490,11 @@ namespace gnubase::ui
 		// edit.invertSelection, edit.selectInLoop, edit.selectFromStartToCursor, edit.selectFromCursorToEnd,
 		// edit.selectUnderCursor and edit.selectOnSelectedTracks (both on useTrackSelection's tracks), and
 		// Left and Right's edit.selectPrevious and edit.selectNext; and edit.locatorsToSelection sets the locators
-		// around the selected events. The Fades menu (#138, docs/features/fades.md): audio.fadeInToRange,
-		// audio.fadeOutFromRange and audio.adjustFadesToRange on the selection range, audio.crossfade (crossfades the
-		// selected audio events, or opens the crossfade editor for a crossfade they have), audio.removeFadeIn,
-		// audio.removeFadeOut, audio.removeFades, audio.fadeEditor (the fade dialog), and audio.applyStandardFadeIn
-		// and audio.applyStandardFadeOut (the default fades) on the selected audio events.
+		// around the selection range or the selected events. The Fades menu (#138, docs/features/fades.md):
+		// audio.fadeInToRange, audio.fadeOutFromRange and audio.adjustFadesToRange on the selection range,
+		// audio.crossfade (crossfades the selected audio events, or opens the crossfade editor for a crossfade they
+		// have), audio.removeFadeIn, audio.removeFadeOut, audio.removeFades, audio.fadeEditor (the fade dialog), and
+		// audio.applyStandardFadeIn and audio.applyStandardFadeOut (the default fades) on the selected audio events.
 		// audio.detectSilence, audio.spectrumAnalyzer and audio.statistics (#147, docs/features/audio-functions.md)
 		// open the Detect Silence dialog, the Spectrum Analyzer and the Statistics window for them.
 		// audio.bounceSelection (#2871, docs/features/bounce-selection.md) asks whether to replace the selected audio
@@ -525,7 +533,8 @@ namespace gnubase::ui
 		// last three one with a length, edit.fillRange also something copied; edit.cut and
 		// edit.copy a range with a length or, without a range, selected events; edit.paste, edit.pasteTime,
 		// edit.pasteAtOrigin and edit.pasteRelative need something copied, a rangeClipboard.changed since the project
-		// opened. The others always can.
+		// opened. Zoom to Selection needs a selection (hasSelection), and Undo and Redo Zoom a step in the zoom
+		// history. The others always can.
 		bool canRun(const std::string& action) const;
 		// MIDI > Functions > Calculate Tempo from MIDI Events (reference manual pp. 1459-1460) of these MIDI parts:
 		// opens its dialog in the context, the window it was chosen in.
@@ -620,6 +629,10 @@ namespace gnubase::ui
 			Repeat,        // repeats the selection to the right, m_repeatCount times (#2009)
 			PunchIn,       // the ruler's punch in handle
 			PunchOut,      // its punch out handle
+			LocatorLeft,   // the ruler's left locator handle
+			LocatorRight,  // its right locator handle
+			LocatorRange,  // draws a new locator range in the ruler's upper half
+			LocatorMove,   // moves the locator range; without a move, a click that switches cycle mode
 		};
 
 		// An automation lane of the project as the display shows it: points in seconds, values from 0 (bottom) to 1.
@@ -694,7 +707,14 @@ namespace gnubase::ui
 		void ProcessEvent(Rml::Event& event) override;
 		void mouseDown(Rml::Event& event, Rml::Element& target);
 		void dragEndedOutside(Rml::Event& event);
+		bool rangeHasLength() const { return m_range && m_range->end > m_range->start; }
 		void mouseMove(Rml::Event& event);
+		// The locators in the ruler's upper half (reference manual pp. 313-315): a press there, a drag dx dp from it,
+		// its release, and the range and the handles where the locators are.
+		void locatorDown(Rml::Event& event, const Rml::Element& target);
+		void locatorMove(double dx);
+		void locatorUp();
+		void placeLocators();
 		void wheel(Rml::Event& event);
 
 		// Elements live while the root does.
@@ -1460,6 +1480,12 @@ namespace gnubase::ui
 		std::string m_folderMode = "always"; // ui.folderData
 		int64_t m_left = 0;                  // the locators, in samples
 		int64_t m_right = 0;
+		bool m_cycle = false;
+		std::array<int64_t, 2> m_pressLocators{};        // the locators when a drag of them started
+		std::array<int64_t, 2> m_wantedLocators{};       // where that drag has them now
+		Rml::Element* m_locatorRange = nullptr;          // the range in the ruler
+		Rml::Element* m_locatorArea = nullptr;           // and behind the events
+		std::array<Rml::Element*, 2> m_locatorHandles{}; // the left and the right locator's
 		// The punch points and their handles in the ruler, in and out, which show while the points are unlocked from
 		// the locators (reference manual p. 319).
 		std::array<int64_t, 2> m_punch{};

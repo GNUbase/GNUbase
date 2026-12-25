@@ -366,6 +366,21 @@
 		</menuitem>
 		<menuitem command="edit.group" data-i18n="menu.edit.group">Group</menuitem>
 		<menuitem command="edit.ungroup" data-i18n="menu.edit.ungroup">Ungroup</menuitem>
+		<!-- Zooming the project window (reference manual pp. 102-104, docs/features/event-display.md) -->
+		<menuitem data-i18n-help="help.zoom" help-link="event-display.md" id="zoom-submenu"><span data-i18n="menu.edit.zoom">Zoom</span>
+			<menu>
+				<menuitem id="edit-zoom-in" command="zoom.in" data-i18n="menu.edit.zoomIn">Zoom In</menuitem>
+				<menuitem id="edit-zoom-out" command="zoom.out" data-i18n="menu.edit.zoomOut">Zoom Out</menuitem>
+				<menuitem id="edit-zoom-full" command="zoom.full" data-i18n="menu.edit.zoomFull">Zoom Full</menuitem>
+				<menuitem id="edit-zoom-selection" command="zoom.toSelection" data-i18n="menu.edit.zoomToSelection">Zoom to Selection</menuitem>
+				<menuitem id="edit-zoom-selection-horizontally" command="zoom.toSelectionHorizontally" data-i18n="menu.edit.zoomToSelectionHorizontally">Zoom to Selection (Horiz.)</menuitem>
+				<menuitem id="edit-zoom-in-vertically" command="zoom.inVertically" data-i18n="menu.edit.zoomInVertically">Zoom In Vertically</menuitem>
+				<menuitem id="edit-zoom-out-vertically" command="zoom.outVertically" data-i18n="menu.edit.zoomOutVertically">Zoom Out Vertically</menuitem>
+				<menuseparator/>
+				<menuitem id="edit-zoom-undo" command="zoom.undo" data-i18n="menu.edit.undoZoom">Undo Zoom</menuitem>
+				<menuitem id="edit-zoom-redo" command="zoom.redo" data-i18n="menu.edit.redoZoom">Redo Zoom</menuitem>
+			</menu>
+		</menuitem>
 		<menuseparator/>
 		<!-- Render in place and freeze (reference manual pp. 219-220, 1471-1477, docs/features/render-in-place.md) -->
 		<menuitem data-i18n-help="help.renderInPlace" help-link="render-in-place.md" id="render-in-place-submenu"><span data-i18n="menu.edit.renderInPlace">Render in Place</span>
@@ -780,6 +795,8 @@
 				<menuitem id="start-mode-cycle" command="transport.set" parameters='{"startMode": "cycleStart"}' data-i18n="menu.transport.startFromCycle">Start from Cycle Start</menuitem>
 				<menuitem id="start-mode-selection" command="transport.set" parameters='{"startMode": "selection"}' data-i18n="menu.transport.startFromSelection">Start from Selection</menuitem>
 				<menuitem id="start-mode-selection-or-cycle" command="transport.set" parameters='{"startMode": "selectionOrCycleStart"}' data-i18n="menu.transport.startFromSelectionOrCycle">Start from Selection or Cycle Start</menuitem>
+				<menuseparator/>
+				<menuitem id="return-to-start" data-i18n-help="help.returnToStart" command="transport.toggle" parameters='{"setting": "returnToStart"}' data-i18n="menu.transport.returnToStart">Return to Start Position on Stop</menuitem>
 			</menu>
 		</menuitem>
 		<menuseparator/>
@@ -824,6 +841,7 @@
 		<menuitem command="locate.nudgeCursorLeft" data-i18n="menu.transport.nudgeCursorLeft">Nudge Cursor Left</menuitem>
 		<menuitem command="locate.nudgeCursorRight" data-i18n="menu.transport.nudgeCursorRight">Nudge Cursor Right</menuitem>
 		<menuitem data-i18n-help="help.goToProjectStart" command="transport.locate" parameters='{"target": "projectStart"}' data-i18n="menu.transport.goToProjectStart">Go to Project Start</menuitem>
+		<menuitem id="go-to-project-end" data-i18n-help="help.goToProjectEnd" command="transport.locate" parameters='{"target": "projectEnd"}' data-i18n="menu.transport.goToProjectEnd">Go to Project End</menuitem>
 		<menuseparator/>
 		<menuitem data-i18n-help="help.locators" id="locators-submenu"><span data-i18n="menu.transport.locators">Locators</span>
 			<menu>
@@ -836,8 +854,12 @@
 		</menuitem>
 		<menuitem data-i18n-help="help.cursor" help-link="markers.md" id="cursor-submenu"><span data-i18n="menu.transport.setCursorPosition">Set Project Cursor Position</span>
 			<menu>
+				<menuitem id="locate-selection-start" command="locate.selectionStart" data-i18n="menu.transport.locateSelectionStart">Locate Selection Start</menuitem>
+				<menuitem id="locate-selection-end" command="locate.selectionEnd" data-i18n="menu.transport.locateSelectionEnd">Locate Selection End</menuitem>
 				<menuitem command="marker.locateNext" data-i18n="menu.transport.locateNextMarker">Locate Next Marker</menuitem>
 				<menuitem command="marker.locatePrevious" data-i18n="menu.transport.locatePreviousMarker">Locate Previous Marker</menuitem>
+				<menuitem id="locate-next-event" command="locate.nextEvent" data-i18n="menu.transport.locateNextEvent">Locate Next Event</menuitem>
+				<menuitem id="locate-previous-event" command="locate.previousEvent" data-i18n="menu.transport.locatePreviousEvent">Locate Previous Event</menuitem>
 			</menu>
 		</menuitem>
 		<menuitem data-i18n-help="help.playProjectRange" id="play-project-range-submenu"><span data-i18n="menu.transport.playProjectRange">Play Project Range</span>
