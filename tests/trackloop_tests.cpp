@@ -6,6 +6,7 @@
 #include "engine/engine.h"
 #include "engine/midi/midivalues.h"
 #include "engine/time/tempomap.h"
+#include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -206,6 +207,32 @@ TEST_CASE("a track loop starts anew with the project's cycle", "[unit]")
 	CHECK(f.played(8, 14) == Events{{8, 60}, {9, 61}, {10, 62}, {11, 60}, {12, 60}, {13, 61}});
 	f.call("transport.set", {{"cycle", false}});
 	CHECK(f.played(8, 14) == free);
+}
+
+TEST_CASE("a track loop follows a cycle that moves without a transport command", "[unit]")
+{
+	const test::TempDir dir;
+	const Json loop = {{"trackLoop", true}, {"trackLoopStart", 4 * g_quarter}, {"trackLoopEnd", 7 * g_quarter}};
+	Fixture f;
+	f.call("transport.set", {{"left", 8 * g_quarterSamples}, {"right", 12 * g_quarterSamples}, {"cycle", true}});
+	SECTION("with a new tempo, which keeps the locators at their musical positions")
+	{
+		f.set(loop);
+		f.call("project.set", {{"tempo", 60.0}});
+		// Each quarter is two at 120 BPM long.
+		CHECK(f.played(16, 28) == Events{{16, 60}, {18, 61}, {20, 62}, {22, 60}, {24, 60}, {26, 61}});
+	}
+	SECTION("with another project, which brings its own")
+	{
+		const std::string file = (dir.path() / "cycle.dawproject").u8string();
+		f.call("project.save", {{"path", file}});
+		f.call("project.new");
+		f.call("transport.set", {{"cycle", false}});
+		f.call("project.load", {{"path", file}});
+		f.call("editor.open", {{"editor", "window"}, {"parts", {f.part}}});
+		f.set(loop);
+		CHECK(f.played(8, 14) == Events{{8, 60}, {9, 61}, {10, 62}, {11, 60}, {12, 60}, {13, 61}});
+	}
 }
 
 TEST_CASE("each repeat of a track loop starts with the controller values that the loop starts with", "[unit]")

@@ -66,9 +66,11 @@ orders them anew (`track.move`, a part move), or a new or loaded project (#625),
   the project's cycle if that is later, but no further than the longest project, so the sequencer knows nothing of it.
   A note ends with the repeat it plays in, and each repeat starts with the controller values, directions and dynamics
   in effect where the loop starts, of those that change in it and that no event of the loop sets right there. SysEx
-  and meta events have no value that stays in effect, so none from before the loop comes again. In cycle mode the loop starts anew where the cycle does (p. 1142): the transport gives the model the
-  cycle (`ProjectModel::setCycle`), which publishes a new snapshot while a loop plays. The repeats are marked
-  (`RenderNote::repeated`), so that they don't move the project's end.
+  and meta events have no value that stays in effect, so none from before the loop comes again. In cycle mode the loop
+  starts anew where the cycle does (p. 1142): the transport gives the model the cycle (`ProjectModel::setCycle`) after
+  each of its commands and when another project, tempo or sample rate moves the locators, which publishes a new
+  snapshot while a loop plays. The repeats are marked (`RenderNote::repeated`), so that they don't move the project's
+  end.
 - **Repeat Loop** (`midi.repeatLoop`, p. 1123) makes the repeats real: it fills MIDI parts that end after the loop up
   with its events, in place of those after it, in one undo step. Pattern events stay as they are.
 

@@ -402,6 +402,8 @@ namespace gnubase::engine
 
 		void run();
 		void execute(Request& request);
+		// Gives the project the cycle of a transport status, as the editors' track loops start anew with it (#719).
+		void followCycle(const Json& transport);
 		std::shared_ptr<const Command> find(const std::string& name) const; // throws CommandError if unknown
 		Json runInside(const std::string& command, const Json& parameters, CommandContext& outer);
 		// Hands the user settings to the parts of the engine that use them; with context, announces the events they

@@ -267,12 +267,7 @@ namespace gnubase::engine
 		m_audio->setTransportHook(
 			[this](CommandContext& context, const std::string& command, const Json& before, const Json& status)
 			{
-				const auto left = status.at("left").get<time::Samples>();
-				const auto right = status.at("right").get<time::Samples>();
-				// The editors' track loops start anew with the cycle (#719).
-				m_project->setCycle(status.at("cycle").get<bool>() && left < right
-						? std::make_optional(std::make_pair(left, right))
-						: std::nullopt);
+				followCycle(status);
 				m_project->transportCommandRan(context, command, before, status);
 				m_project->announceAutomationValues(context); // what plays at the cursor now (#2874)
 			});
@@ -746,6 +741,15 @@ namespace gnubase::engine
 		return m_engine->runInside(command, parameters, *this);
 	}
 
+	void Engine::followCycle(const Json& transport)
+	{
+		const auto left = transport.at("left").get<time::Samples>();
+		const auto right = transport.at("right").get<time::Samples>();
+		m_project->setCycle(transport.at("cycle").get<bool>() && left < right
+				? std::make_optional(std::make_pair(left, right))
+				: std::nullopt);
+	}
+
 	void Engine::execute(Request& request)
 	{
 		CommandContext context(request.parameters);
@@ -764,7 +768,11 @@ namespace gnubase::engine
 			Json value = command->handler(context);
 			m_audio->sync(); // a changed project gets a new processing graph
 			if (Json transport = m_audio->takeTransportMove(); !transport.is_null())
+			{
+				followCycle(transport); // another project's cycle, or the same one at another tempo or sample rate
+				m_audio->sync();        // a loop that plays has a new render snapshot then
 				context.emit("transport.changed", std::move(transport));
+			}
 			for (const plugins::SlotInstances::EditorEvent& event : m_audio->takeSlotEditorEvents())
 			{
 				switch (event.kind)
