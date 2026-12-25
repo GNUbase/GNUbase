@@ -2,6 +2,7 @@
 // The Missing Ports dialog (#2918, docs/features/routing.md, reference manual pp. 41, 132) in the app's UI, driven
 // with ui::Automation as MCP's UI tools drive it.
 #include "testutils/pseudoaudit.h"
+#include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "uiapp.h"
 
@@ -230,7 +231,7 @@ TEST_CASE("Missing Ports waits while the start screen shows or the device is los
 
 TEST_CASE("Missing Ports opens when the start screen's choice is cancelled or fails", "[ui]")
 {
-	const std::string choice = GENERATE("cancelled file dialog", "cancelled question", "failed load");
+	const std::string choice = GENERATE("cancelled file dialog", "cancelled question", "failed load", "cancelled drop");
 	CAPTURE(choice);
 	const test::TempDir dir;
 	test::UiApp app({1200, 700});
@@ -247,6 +248,14 @@ TEST_CASE("Missing Ports opens when the start screen's choice is cancelled or fa
 		settle(app);
 		CHECK(!shown(app));
 		app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {});
+	}
+	else if (choice == "cancelled drop")
+	{
+		app.ui().drop(std::nullopt, {"#start-screen", 0, std::nullopt}, {std::filesystem::u8path(file)});
+		REQUIRE(app.waitUntil([&app] { return !elements(app, "#discard-changes-dialog").empty(); }));
+		settle(app);
+		CHECK(!shown(app));
+		click(app, "#discard-changes-dialog button[result=cancel]");
 	}
 	else
 	{
@@ -269,6 +278,31 @@ TEST_CASE("Missing Ports opens when the start screen's choice is cancelled or fa
 			click(app, "#project-error-dialog button[result=ok]");
 		}
 	}
+	REQUIRE(app.waitUntil([&app] { return shown(app); }));
+	CHECK(elements(app, ".missing-port").size() == 2);
+}
+
+TEST_CASE("Missing Ports opens when the question about a discarded project's new files is cancelled", "[ui]")
+{
+	const test::TempDir dir;
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	openDevice(app, 4);
+	studioProject(app, dir);
+	test::writeWav(dir.path() / "take.wav", {std::vector<float>(480, 0.5F), 1, 48000});
+	app.call("project.new", {{"folder", (dir.path() / "Song").u8string()}});
+	app.call("media.add", {{"path", (dir.path() / "take.wav").u8string()}, {"copy", true}});
+	REQUIRE(app.waitUntil([&app] { return app.call("project.newFiles").at("files").size() == 1; }));
+	setPorts(app, "output", {"Studio 1", "Studio 2"});
+	app.appUi().openStartup();
+	REQUIRE(app.waitUntil([&app] { return !elements(app, "#start-recent listitem").empty(); }));
+	app.ui().click(std::nullopt, {"#start-recent listitem", 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	REQUIRE(app.waitUntil([&app] { return !elements(app, "#discard-changes-dialog").empty(); }));
+	click(app, "#discard-changes");
+	REQUIRE(app.waitUntil([&app] { return !elements(app, "#revert-files-dialog").empty(); }));
+	settle(app);
+	CHECK(!shown(app));
+	click(app, "#revert-files-dialog button[result=cancel]");
 	REQUIRE(app.waitUntil([&app] { return shown(app); }));
 	CHECK(elements(app, ".missing-port").size() == 2);
 }

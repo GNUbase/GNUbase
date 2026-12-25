@@ -103,7 +103,8 @@ namespace gnubase::ui
 		// same dialogs of the File menu call it too, so the listener checks whether it waits for that.
 		void onStartScreenLeft(std::function<void()> listener) { m_startScreenLeft = std::move(listener); }
 		// Whether the start screen is about to open without showing yet: File > Close Project closes the project first,
-		// it waits for another dialog, or one that it opened in its place, such as Rename's, leads back to it.
+		// it waits for another dialog, or one that it opened in its place, such as Rename's, leads back to it. Also
+		// while a discarded project closes to delete its new files, before what replaces it opens (discardProject).
 		[[nodiscard]] bool startScreenComing() const;
 
 	private:

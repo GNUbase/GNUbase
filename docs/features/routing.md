@@ -377,7 +377,8 @@ bus edits. It doesn't open while the device has no port to offer or a fallback s
 whose ports may come back; it opens once that device is back or the user keeps the fallback as the device. Over the
 start screen it waits until that is left with the open project kept, also by cancelling what was chosen there. A start
 screen that is about to open counts too: the one Close Project opens, and the one that Rename, Delete and Hub Settings
-lead back to, unless their window closes with them.
+lead back to, unless their window closes with them. So does a project that opens in place of a discarded one whose new
+files are deleted first, and one dropped on the start screen.
 
 ## Not yet
 

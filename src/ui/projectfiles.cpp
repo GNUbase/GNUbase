@@ -2563,7 +2563,7 @@ namespace gnubase::ui
 		{
 			if (dialog->GetElementById("start-screen") == nullptr)
 				return;
-			closeDialog("cancel");
+			closeDialog(g_replaced); // not left with the open project kept (projectKept): the dropped one opens
 		}
 		if (Window* main = mainWindow())
 			openFile(*main, project);
@@ -2649,10 +2649,12 @@ namespace gnubase::ui
 						"</div>";
 				show("revert-files-list", names);
 			},
-			[answered = std::move(answered)](Rml::ElementDocument&, const std::string& answer)
+			[this, answered = std::move(answered)](Rml::ElementDocument&, const std::string& answer)
 			{
 				if (answer == "delete" || answer == "keep")
 					answered(answer == "delete");
+				else
+					projectKept();
 			});
 	}
 
@@ -2693,9 +2695,12 @@ namespace gnubase::ui
 							action();
 							return;
 						}
+						// Or what action opens: nothing asks about the empty project between.
+						m_startScreenComing = true;
 						m_binding.send("project.close", {{"deleteNewFiles", true}, {"files", files}},
 							[this, window, action](const engine::Result& closed)
 							{
+								m_startScreenComing = false;
 								if (!closed.ok())
 									showError(window, closed.error);
 								else if (const std::string failed = failedFiles(closed.value); !failed.empty())
