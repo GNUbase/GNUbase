@@ -1786,6 +1786,8 @@ namespace
 		int wrongReads = 0; // per sector
 		bool failing = false;
 		size_t cache = 0; // sectors
+		bool ejected = false;
+		std::vector<int> speeds;
 
 		static int16_t sampleAt(int64_t frame, int channel)
 		{
@@ -1794,7 +1796,11 @@ namespace
 
 		std::string id() const override { return "fake"; }
 
-		std::vector<cd::Track> tracks() override { return {{1, 0, 10}, {2, 10, 30}}; }
+		std::vector<cd::Track> tracks() override { return {{1, 0, 10, "First: Song"}, {2, 10, 30, ""}}; }
+
+		void eject() override { ejected = true; }
+
+		void setSpeed(int speed) override { speeds.push_back(speed); }
 
 		int64_t cacheSectors() const override { return static_cast<int64_t>(cache); }
 
@@ -1878,13 +1884,116 @@ TEST_CASE("An enhanced CD's last audio track ends before the gap to the data ses
 	CHECK((mixed[0].number == 2 && mixed[0].start == 3000 && mixed[0].sectors == 6000));
 }
 
+TEST_CASE("CD-Text packs give the tracks' titles", "[unit]")
+{
+	// Titles run on from one pack into the next, a tab repeats the one before, and performers (0x81) and a second
+	// language's titles don't count.
+	std::vector<uint8_t> packs;
+	const auto pack = [&packs](uint8_t kind, uint8_t track, uint8_t place, const std::string& text)
+	{
+		packs.insert(packs.end(), {kind, track, static_cast<uint8_t>(packs.size() / 18), place});
+		for (size_t i = 0; i < 12; ++i)
+			packs.push_back(i < text.size() ? static_cast<uint8_t>(text[i]) : uint8_t{0});
+		packs.insert(packs.end(), {0, 0}); // the checksum, which isn't read
+	};
+	pack(0x80, 0, 0, std::string("Album\0First ", 12));
+	pack(0x80, 1, 6,
+		std::string("Song\0\xDC"
+					"ber\0\t\0",
+			12));
+	pack(0x81, 0, 0, "Somebody");
+	pack(0x80, 0, 0x10, "Another");
+	const std::map<int, std::string> titles = cd::cdTextTitles(packs.data(), packs.size());
+	CHECK(titles ==
+		std::map<int, std::string>{{0, "Album"}, {1, "First Song"},
+			{2,
+				"\xC3\x9C"
+				"ber"},
+			{3,
+				"\xC3\x9C"
+				"ber"}});
+	CHECK(cd::cdTextTitles(packs.data(), 17).empty()); // cut off
+	packs[3] |= 0x80;                                  // two-byte characters
+	CHECK(cd::cdTextTitles(packs.data(), packs.size()).empty());
+}
+
+TEST_CASE("audition.start plays a section of a CD track", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const auto drive = insertFakeDrive(engine);
+	run(client, "project.set", {{"sampleRate", 44100}});
+	run(client, "audio.setDevice",
+		{{"sampleRate", 44100}, {"blockSize", 100}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	const auto playing = [](int track)
+	{
+		return Json{
+			{"track", 0}, {"media", 0}, {"clip", 0}, {"mode", "play"}, {"cd", {{"drive", "fake"}, {"track", track}}}};
+	};
+	// From inside a sector, over the sectors of several reads.
+	CHECK(run(client, "audition.start",
+			  {{"cd", {{"drive", "fake"}, {"track", 2}}}, {"position", 1000}, {"end", 13000}}) == playing(2));
+	run(client, "audio.render", {{"frames", 14000}});
+	CHECK(run(client, "audition.stop").at("mode") == "off");
+	for (const int channel : {0, 1})
+	{
+		const auto output = run(client, "audio.capture", {{"channel", channel}, {"start", 0}, {"frames", 14000}})
+								.at("samples")
+								.get<std::vector<float>>();
+		size_t wrong = 0;
+		for (int64_t i = 0; i < 14000; ++i)
+		{
+			const float expected =
+				i < 12000 ? static_cast<float>(FakeDrive::sampleAt(5880 + 1000 + i, channel)) / 32768.0f : 0.0f;
+			if (output[static_cast<size_t>(i)] != expected)
+				++wrong;
+		}
+		CHECK(wrong == 0);
+	}
+	const auto refused = [&client](int track, int64_t position)
+	{
+		return reject(
+			client, "audition.start", {{"cd", {{"drive", "fake"}, {"track", track}}}, {"position", position}});
+	};
+	CHECK_THAT(refused(3, 0), ContainsSubstring("no audio track 3"));
+	CHECK_THAT(refused(1, 5880), ContainsSubstring("position must be 0 to 5879"));
+	// A track that can't be read plays as silence.
+	drive->failing = true;
+	CHECK(run(client, "audition.start", {{"cd", {{"drive", "fake"}, {"track", 1}}}, {"position", 0}}) == playing(1));
+	run(client, "audio.render", {{"frames", 100}});
+	run(client, "audition.stop");
+}
+
+TEST_CASE("audioCd.eject opens the drive, and audioCd.import can only copy, at a speed", "[integration]")
+{
+	SavedProject song;
+	const auto drive = insertFakeDrive(song.engine);
+	const Json before = run(song.client, "project.get");
+	const Json job = importCd(song.client,
+		{{"tracks", {{{"number", 2}, {"name", "Copy"}}}}, {"copyOnly", true}, {"speed", 8},
+			{"folder", utf8(song.library)}});
+	REQUIRE(job.at("state") == "done");
+	CHECK(job.at("result") == Json{{"files", {utf8(song.library / "Copy.wav")}}});
+	CHECK(holdsCd(song.library / "Copy.wav", 5880, 17640));
+	CHECK(drive->speeds == std::vector<int>{8});
+	CHECK(run(song.client, "project.get") == before);
+
+	CHECK(!drive->ejected);
+	run(song.client, "audioCd.eject", {{"drive", "fake"}});
+	CHECK(drive->ejected);
+	CHECK_THAT(reject(song.client, "audioCd.eject", {{"drive", "E:"}}), ContainsSubstring("no CD drive E:"));
+}
+
 TEST_CASE("audioCd.import copies CD tracks into WAV files and imports them onto new tracks", "[integration]")
 {
 	SavedProject song;
 	insertFakeDrive(song.engine);
-	CHECK(run(song.client, "audioCd.drives").at("drives") == Json::parse(R"([{"id": "fake"}])"));
+	const Json drives = run(song.client, "audioCd.drives");
+	CHECK(drives.at("drives") == Json::parse(R"([{"id": "fake"}])"));
+	CHECK(drives.at("folder") == utf8(song.media));
 	CHECK(run(song.client, "audioCd.tracks", {{"drive", "fake"}}).at("tracks") ==
-		Json::parse(R"([{"number": 1, "length": 5880}, {"number": 2, "length": 17640}])"));
+		Json::parse(R"([{"number": 1, "length": 5880, "name": "First_ Song"},
+			{"number": 2, "length": 17640, "name": ""}])"));
 
 	// A section of track 2, which starts inside a sector and runs over several reads, and track 1 under a name.
 	const Json job = importCd(song.client,
@@ -1948,7 +2057,7 @@ TEST_CASE("audioCd.import of an unsaved project goes into its recordings folder,
 	const auto drive = insertFakeDrive(engine);
 	const Json job = importCd(client, {{"tracks", {{{"number", 1}, {"end", 100}}}}, {"clipsOnly", true}});
 	REQUIRE(job.at("state") == "done");
-	const fs::path file = dir.path() / "settings" / "Recordings" / "Track 01.wav";
+	const fs::path file = dir.path() / "settings" / "Recordings" / "First_ Song.wav"; // its CD-Text title
 	CHECK(job.at("result").at("files") == Json::array({utf8(file)}));
 	CHECK(holdsCd(file, 0, 100));
 	CHECK(run(client, "project.get").at("tracks").empty()); // the pool only

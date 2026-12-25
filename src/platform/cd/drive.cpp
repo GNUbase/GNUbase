@@ -4,6 +4,7 @@
 #include <algorithm>
 #include <cstddef>
 #include <cstdint>
+#include <map>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -30,6 +31,24 @@ namespace gnubase::cd
 {
 	namespace
 	{
+		constexpr size_t g_packBytes = 18; // of CD-Text
+
+#if defined(_WIN32) || defined(__linux__)
+		// What a drive answers to a request for CD-Text: 4 bytes of header and up to 8 languages of 256 packs.
+		constexpr size_t g_cdTextBytes = 4 + (8 * 256 * g_packBytes);
+
+		// Names the tracks as the answer says, which has size bytes.
+		std::vector<Track> named(std::vector<Track> tracks, const std::vector<uint8_t>& answer, size_t size)
+		{
+			const std::map<int, std::string> titles =
+				size > 4 ? cdTextTitles(answer.data() + 4, size - 4) : std::map<int, std::string>();
+			for (Track& track : tracks)
+				if (const auto title = titles.find(track.number); title != titles.end())
+					track.name = title->second;
+			return tracks;
+		}
+#endif
+
 #ifdef _WIN32
 		constexpr size_t g_sectorBytes = static_cast<size_t>(g_framesPerSector) * 4;
 
@@ -57,7 +76,34 @@ namespace gnubase::cd
 				for (int i = 0; i <= count && i < MAXIMUM_NUMBER_TRACKS; ++i)
 					entries.push_back({toc.TrackData[i].TrackNumber, sectorOf(toc.TrackData[i]),
 						i < count && (toc.TrackData[i].Control & 4) != 0});
-				return audioTracks(entries);
+				CDROM_READ_TOC_EX request{};
+				request.Format = CDROM_READ_TOC_EX_FORMAT_CDTEXT;
+				std::vector<uint8_t> text(g_cdTextBytes);
+				if (DeviceIoControl(device.handle, IOCTL_CDROM_READ_TOC_EX, &request, sizeof(request), text.data(),
+						static_cast<DWORD>(text.size()), &bytes, nullptr) == 0)
+					bytes = 0; // no CD-Text on the disc, or a drive that doesn't read it
+				return named(audioTracks(entries), text, std::min<size_t>(bytes, text.size()));
+			}
+
+			void eject() override
+			{
+				const Device device(m_letter);
+				DWORD bytes = 0;
+				if (DeviceIoControl(
+						device.handle, IOCTL_STORAGE_EJECT_MEDIA, nullptr, 0, nullptr, 0, &bytes, nullptr) == 0)
+					throw std::runtime_error("can't open the drive " + m_letter);
+			}
+
+			void setSpeed(int speed) override
+			{
+				const Device device(m_letter);
+				CDROM_SET_SPEED request{};
+				request.RequestType = CdromSetSpeed;
+				request.ReadSpeed = speed == 0 ? USHORT{0xffff} : static_cast<USHORT>(std::min(speed * 177, 0xffff));
+				request.WriteSpeed = 0xffff;
+				DWORD bytes = 0;
+				DeviceIoControl(
+					device.handle, IOCTL_CDROM_SET_SPEED, &request, sizeof(request), nullptr, 0, &bytes, nullptr);
 			}
 
 			void read(int64_t start, int sectors, int16_t* samples) override
@@ -124,7 +170,35 @@ namespace gnubase::cd
 					entries.push_back({number, track.cdte_addr.lba, (track.cdte_ctrl & CDROM_DATA_TRACK) != 0});
 				}
 				entries.push_back({CDROM_LEADOUT, entry(CDROM_LEADOUT).cdte_addr.lba, false});
-				return audioTracks(entries);
+				std::vector<uint8_t> text(g_cdTextBytes);
+				cdrom_generic_command command{};
+				command.cmd[0] = GPCMD_READ_TOC_PMA_ATIP;
+				command.cmd[2] = 5; // CD-Text
+				command.cmd[7] = static_cast<uint8_t>(text.size() >> 8U);
+				command.cmd[8] = static_cast<uint8_t>(text.size() & 0xffU);
+				command.buffer = text.data();
+				command.buflen = static_cast<unsigned int>(text.size());
+				command.data_direction = CGC_DATA_READ;
+				command.quiet = 1;
+				command.timeout = 10 * static_cast<int>(sysconf(_SC_CLK_TCK));
+				size_t size = 0; // none on the disc, or a drive that doesn't read it
+				if (ioctl(device.fd, CDROM_SEND_PACKET, &command) == 0)
+					size = std::min(text.size(), ((size_t{text[0]} << 8U) | text[1]) + 2);
+				return named(audioTracks(entries), text, size);
+			}
+
+			void eject() override
+			{
+				const Device device(m_path);
+				ioctl(device.fd, CDROM_LOCKDOOR, 0);
+				if (ioctl(device.fd, CDROMEJECT) != 0)
+					throw std::runtime_error("can't open the drive " + m_path + ": " + std::strerror(errno));
+			}
+
+			void setSpeed(int speed) override
+			{
+				const Device device(m_path);
+				ioctl(device.fd, CDROM_SELECT_SPEED, speed);
 			}
 
 			void read(int64_t start, int sectors, int16_t* samples) override
@@ -167,9 +241,53 @@ namespace gnubase::cd
 			if (const TocEntry& entry = entries[i]; !entry.data)
 			{
 				const TocEntry& next = entries[i + 1];
-				result.push_back({entry.number, entry.start, next.start - (next.data ? sessionGap : 0) - entry.start});
+				result.push_back(
+					{entry.number, entry.start, next.start - (next.data ? sessionGap : 0) - entry.start, {}});
 			}
 		return result;
+	}
+
+	std::map<int, std::string> cdTextTitles(const uint8_t* packs, size_t size)
+	{
+		// A pack: the kind of text (0x80 titles), the track of its first character, its number, the language (3 bits)
+		// and place of that character, 12 bytes of text and a checksum. Each title ends with a null character, and the
+		// next track's follows it, across packs; a tab stands for the title before.
+		std::map<int, std::string> titles;
+		std::string title;
+		int track = 0;
+		for (size_t at = 0; at + g_packBytes <= size; at += g_packBytes)
+		{
+			const uint8_t* pack = packs + at;
+			if (pack[0] != 0x80 || (pack[3] & 0x70U) != 0)
+				continue;
+			if ((pack[3] & 0x80U) != 0) // two-byte characters
+				return {};
+			if (title.empty())
+				track = pack[1] & 0x7f;
+			for (size_t i = 4; i < 16; ++i)
+			{
+				const uint8_t character = pack[i];
+				if (character == 0)
+				{
+					if (title == "\t" && titles.count(track - 1) != 0)
+						title = titles[track - 1];
+					if (!title.empty())
+						titles[track] = title;
+					title.clear();
+					++track;
+				}
+				else if (character < 0x80)
+				{
+					title += static_cast<char>(character);
+				}
+				else // Latin-1 as UTF-8
+				{
+					title += static_cast<char>(0xc0U | (character >> 6U));
+					title += static_cast<char>(0x80U | (character & 0x3fU));
+				}
+			}
+		}
+		return titles;
 	}
 
 	std::vector<std::shared_ptr<Drive>> drives()

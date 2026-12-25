@@ -869,15 +869,15 @@ namespace gnubase::engine
 		voice.state.store(waitingAfter(++voice.cues), std::memory_order_release);
 	}
 
-	std::shared_ptr<Playback::Voice> Playback::open(ObjectId channel, ObjectId media, time::Samples frame)
+	std::shared_ptr<Playback::Voice> Playback::open(const Track& track, ObjectId media, time::Samples frame)
 	{
 		const auto path = m_mediaPaths.find(media);
-		if (path == m_mediaPaths.end() || m_unreadable.count(media) != 0)
+		if ((!track.source && path == m_mediaPaths.end()) || m_unreadable.count(media) != 0)
 			return nullptr;
 		std::unique_ptr<AudioFileReader> reader;
 		try
 		{
-			reader = AudioFileReader::open(path->second);
+			reader = track.source ? track.source() : AudioFileReader::open(path->second);
 			if (const auto warp = m_warps.find(media); warp != m_warps.end())
 				reader = std::make_unique<dsp::WarpReader>(
 					std::move(reader), warp->second.map, warp->second.preset, warp->second.pitch, g_warpTail);
@@ -895,7 +895,7 @@ namespace gnubase::engine
 		if (!m_streamer)
 			m_streamer = std::make_unique<DiskStreamer>();
 		auto voice = std::make_shared<Voice>();
-		voice->channel = channel;
+		voice->channel = track.channel;
 		voice->media = media;
 		voice->stream = m_streamer->open(std::move(reader), m_sampleRate, m_streamSettings);
 		place(*voice, frame);
@@ -1105,7 +1105,7 @@ namespace gnubase::engine
 				free = claimFree(false, point.media);
 				if (free == mine.end() && mine.size() >= m_voicesPerTrack)
 					continue; // every voice is busy; the point gets one in a later cue
-				std::shared_ptr<Voice> voice = open(track.channel, point.media, point.frame);
+				std::shared_ptr<Voice> voice = open(track, point.media, point.frame);
 				if (!voice)
 				{
 					if (free != mine.end())

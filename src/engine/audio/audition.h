@@ -29,16 +29,19 @@ namespace gnubase::engine
 	{
 	public:
 		// What is auditioned: an audio track, or a media file, with the clip whose fades it plays it with (0 for
-		// what isn't).
+		// what isn't), or a track of the audio CD in a drive.
 		struct Subject
 		{
 			ObjectId track = 0;
 			ObjectId media = 0;
 			ObjectId clip = 0;
+			std::string cdDrive; // its id; empty for no CD
+			int cdTrack = 0;
 
 			bool operator==(const Subject& other) const
 			{
-				return track == other.track && media == other.media && clip == other.clip;
+				return track == other.track && media == other.media && clip == other.clip && cdDrive == other.cdDrive &&
+					cdTrack == other.cdTrack;
 			}
 			bool operator!=(const Subject& other) const { return !(*this == other); }
 		};
