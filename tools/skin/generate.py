@@ -928,6 +928,14 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
          {"background-color": c["text"]}),
         # The punch points' handles in the ruler, in the record color (reference manual p. 319)
         (".event-display .punch-handle", {"background-color": c["danger"]}),
+        # The locators (reference manual pp. 313-315): the range in the ruler and behind the events, and the handles;
+        # in the accent color while cycle mode is on, in the warning color with the right locator before the left one
+        *[rule for state, color in (("", c["textMuted"]), (".cycle", c["accent"]),
+                                    (".reversed", mix(c["surface"], c["warning"], .6)),
+                                    (".cycle.reversed", c["warning"]))
+          for rule in ((f".event-display .locator-range{state}", {"background-color": color + "59"}),
+                       (f".event-display .locator-area{state}", {"background-color": color + "1f"}),
+                       (f".event-display .locator-handle{state}", {"border-color": color}))],
         # The chord pads' step input cursor and its handle in the ruler, in blue (reference manual p. 1369)
         (".event-display .step-input-cursor, .event-display .step-input-handle", {"background-color": c["accent"]}),
         (".event-display .cross-hair-vertical, .event-display .cross-hair-horizontal",
@@ -1441,6 +1449,8 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # Slots after the pre-/post-fader divider (#113, docs/features/plugin-slots.md): the divider's line and the
         # post-fader slots, which differ in color from the pre-fader ones
         (".insert.post-fader", {"color": c["textMuted"]}),
+        # A plugin that couldn't be loaded (#2933), in a slot and as an instrument
+        (".insert.not-loaded .insert-name, .instrument-entry.not-loaded .instrument-type", {"color": c["warning"]}),
         (".insert-divider.at .insert-divider-line", {"background-color": c["accent"]}),
         (".insert.drop-target .insert-name", {"color": c["accent"]}),
         # The insert slots' effect selector (#113): a favorite's star in the accent color, the others' dimmed

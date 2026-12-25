@@ -3,6 +3,7 @@
 
 #include "engine/schema.h"
 #include "ui/enginebinding.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/EventListener.h>
@@ -25,13 +26,13 @@ namespace gnubase::ui
 	// vertical view (the user setting ui.automationPanel). The Operations page has the Read, Write and Suspend buttons
 	// for all tracks, the write mode, Trim, Fill, Suspend and Show controls and the Automation Functions menu; its
 	// settings and the Settings page's options are the ones automation.get and automation.set carry. Use it on the UI
-	// thread; the binding must outlive it.
+	// thread; the binding must outlive it. The strings are read while it is made.
 	class AutomationPanel final : private Rml::EventListener
 	{
 	public:
 		// runCommand runs a UI command, such as the Automation Functions menu's copy and paste ones, in the project
 		// window, wherever the panel shows.
-		AutomationPanel(EngineBinding& binding, ProjectReads& reads, Rml::Element& element,
+		AutomationPanel(EngineBinding& binding, ProjectReads& reads, const StringTable& strings, Rml::Element& element,
 			std::function<void(const std::string& command)> runCommand);
 		~AutomationPanel() override;
 		AutomationPanel(const AutomationPanel&) = delete;

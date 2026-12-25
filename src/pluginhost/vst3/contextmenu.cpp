@@ -5,10 +5,13 @@
 #include "public.sdk/source/vst/utility/stringconvert.h"
 
 #include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <exception>
 #include <iterator>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <utility>
 #include <vector>
@@ -34,25 +37,37 @@ namespace gnubase::pluginhost::vst3
 			return true;
 		}
 
-		// A menu label as a String128: UTF-16 when it fits, otherwise as much ASCII as fits, always terminated.
-		void copyLabel(vst::Vst::String128 out, const std::string& text) noexcept
+		// A menu label as a String128, always terminated: UTF-16 with a question mark for each invalid byte, cut after
+		// a whole character, so never inside a surrogate pair.
+		void copyLabel(vst::Vst::String128 out, std::string_view text) noexcept
 		{
-			for (size_t i = 0; i < 128; ++i)
-				out[i] = 0;
-			bool converted = false;
-			try
+			constexpr size_t room = 127;
+			size_t units = 0;
+			while (!text.empty())
 			{
-				converted = vst::Vst::StringConvert::convert(text, out);
+				const size_t length = utf8Length(text);
+				const size_t needed = length == 4 ? 2 : 1;
+				if (units + needed > room)
+					break;
+				const auto byte = [text](size_t i)
+				{ return static_cast<uint32_t>(static_cast<unsigned char>(text[i])); };
+				uint32_t character = U'?';
+				if (length == 1)
+					character = byte(0);
+				else if (length > 1)
+					character = byte(0) & (0x7fU >> length);
+				for (size_t i = 1; i < length; ++i)
+					character = (character << 6) | (byte(i) & 0x3fU);
+				if (needed == 2)
+				{
+					character -= 0x10000;
+					out[units++] = static_cast<vst::Vst::TChar>(0xd800 + (character >> 10));
+					character = 0xdc00 + (character & 0x3ffU);
+				}
+				out[units++] = static_cast<vst::Vst::TChar>(character);
+				text.remove_prefix(std::max<size_t>(length, 1));
 			}
-			catch (const std::exception&)
-			{
-				converted = false;
-			}
-			if (converted)
-				return;
-			for (size_t i = 0; i < 127 && i < text.size(); ++i)
-				out[i] = static_cast<vst::Vst::TChar>(static_cast<unsigned char>(text[i]));
-			out[std::min<size_t>(text.size(), 127)] = 0;
+			out[units] = 0;
 		}
 
 		// A plugin's label as UTF-8. String128 may lack its terminator, and the converter lets some invalid UTF-16

@@ -59,6 +59,8 @@ namespace gnubase::ui
 		constexpr double g_wheelScroll = 0.1;          // of the view's width per line, scrolling across
 		constexpr double g_dragZoomDistance = 40.0;    // dp dragged in the ruler to zoom by a factor of 2
 		constexpr double g_overviewEdge = 4.0;         // dp either side of the overview rectangle's edges
+		constexpr double g_locatorDragStart = 3.0;     // dp a press on the locator range moves to be a drag
+		constexpr double g_selectionMargin = 0.02;     // of the view, beside a selection zoomed to
 
 		// The event display's preferences (reference manual pp. 1603-1604, 1607; #1313).
 		constexpr std::array<const char*, 13> g_displayKeys = {"ui.showEventNames", "ui.hideTruncatedEventNames",
@@ -118,7 +120,11 @@ namespace gnubase::ui
 		m_overviewView = &add(*m_overview, "div", "overview-view");
 		Rml::Element& timeline = add(root, "div", "timeline");
 		m_ruler = &addCanvas<Ruler>(timeline, "ruler", "timeline-ruler");
+		m_locatorRange = &add(*m_ruler, "div", "locator-range");
+		m_locatorHandles = {&add(*m_ruler, "div", "locator-handle left-locator"),
+			&add(*m_ruler, "div", "locator-handle right-locator")};
 		m_area = &add(timeline, "div", "event-area");
+		m_locatorArea = &add(*m_area, "div", "locator-area");
 		m_gridLines = &addCanvas<EventLanes>(*m_area, "event-lanes", "grid-lines");
 		for (size_t i = 0; i < m_accentLines.size(); ++i)
 			m_accentLines.at(i) = &addCanvas<EventLanes>(*m_area, "event-lanes", g_accentGridClasses.at(i));
@@ -167,8 +173,9 @@ namespace gnubase::ui
 		m_actions = {{"zoom.in", [this] { zoomIn(); }}, {"zoom.out", [this] { zoomOut(); }},
 			{"zoom.inVertically", [this] { zoomInVertically(); }},
 			{"zoom.outVertically", [this] { zoomOutVertically(); }}, {"zoom.full", [this] { zoomFull(); }},
-			{"zoom.undo", [this] { undoZoom(); }}, {"zoom.redo", [this] { redoZoom(); }},
-			{"view.autoScroll", [this] { setAutoScroll(!m_autoScroll); }}};
+			{"zoom.toSelection", [this] { zoomToSelection(true); }},
+			{"zoom.toSelectionHorizontally", [this] { zoomToSelection(false); }}, {"zoom.undo", [this] { undoZoom(); }},
+			{"zoom.redo", [this] { redoZoom(); }}, {"view.autoScroll", [this] { setAutoScroll(!m_autoScroll); }}};
 		addEditActions();
 		addFadeActions();
 		addVolumeActions();
@@ -1369,6 +1376,7 @@ namespace gnubase::ui
 		setCursor(status.at("position").get<int64_t>());
 		m_left = status.value("left", m_left);
 		m_right = status.value("right", m_right);
+		m_cycle = status.value("cycle", m_cycle);
 		m_punch = {status.value("punchInPosition", m_punch[0]), status.value("punchOutPosition", m_punch[1])};
 		m_punchLocked = status.value("lockPunchToLocators", m_punchLocked);
 		const bool playing = status.at("playing").get<bool>();
@@ -1444,6 +1452,30 @@ namespace gnubase::ui
 			handle->SetClass("hidden", m_punchLocked);
 			const double seconds = static_cast<double>(m_punch.at(i)) / m_time.sampleRate;
 			handle->SetProperty(Rml::PropertyId::Left, dp((seconds - m_view.start) / m_view.scale));
+		}
+	}
+
+	void EventDisplay::placeLocators()
+	{
+		if (!alive())
+			return;
+		const auto x = [this](int64_t sample)
+		{ return ((static_cast<double>(sample) / m_time.sampleRate) - m_view.start) / m_view.scale; };
+		m_locatorHandles[0]->SetProperty(Rml::PropertyId::Left, dp(x(m_left)));
+		m_locatorHandles[1]->SetProperty(Rml::PropertyId::Left, dp(x(m_right)));
+		// Only as far as the view, since a range far wider than it loses its edges in a float.
+		const double left = std::clamp(x(std::min(m_left, m_right)), -1.0, width() + 1.0);
+		const double right = std::clamp(x(std::max(m_left, m_right)), -1.0, width() + 1.0);
+		for (Rml::Element* range : {m_locatorRange, m_locatorArea})
+		{
+			range->SetProperty(Rml::PropertyId::Left, dp(left));
+			range->SetProperty(Rml::PropertyId::Width, dp(right - left));
+			range->SetClass("shown", m_left != m_right);
+		}
+		for (Rml::Element* element : {m_locatorRange, m_locatorArea, m_locatorHandles[0], m_locatorHandles[1]})
+		{
+			element->SetClass("cycle", m_cycle);
+			element->SetClass("reversed", m_right < m_left); // cycle mode skips the range
 		}
 	}
 
@@ -1532,6 +1564,51 @@ namespace gnubase::ui
 		setView(view);
 	}
 
+	void EventDisplay::zoomToSelection(bool vertically)
+	{
+		const std::optional<SelectionBounds> bounds = selectionBounds();
+		if (!bounds || bounds->end <= bounds->start || !(width() > 0.0))
+			return;
+		remember();
+		TimelineView view = m_view;
+		const double start = static_cast<double>(bounds->start) / m_time.sampleRate;
+		const double end = static_cast<double>(bounds->end) / m_time.sampleRate;
+		const double margin = (end - start) * g_selectionMargin;
+		view.start = std::max(start - margin, 0.0);
+		view.scale = std::clamp((end + margin - view.start) / width(), g_minScale, g_maxScale);
+		if (vertically)
+		{
+			// From the first to the last lane of the range's tracks or of the selected events.
+			double top = m_laneTops.back();
+			double bottom = 0.0;
+			const auto reach = [this, &top, &bottom](size_t lane)
+			{
+				top = std::min(top, m_laneTops[lane]);
+				bottom = std::max(bottom, m_laneTops[lane + 1]);
+			};
+			if (m_range && rangeHasLength())
+			{
+				for (size_t lane = 0; lane < m_laneTracks.size(); ++lane)
+					if (std::find(m_range->tracks.begin(), m_range->tracks.end(), m_laneTracks[lane]) !=
+						m_range->tracks.end())
+						reach(lane);
+			}
+			else
+			{
+				for (const Shown* shown : selectedEvents())
+					reach(shown->lane);
+			}
+			const double above = height() * g_selectionMargin;
+			if (bottom > top && height() > 0.0)
+			{
+				view.trackZoom = std::clamp(
+					m_view.trackZoom * (height() - (2.0 * above)) / (bottom - top), g_minTrackZoom, g_maxTrackZoom);
+				view.top = (top * view.trackZoom / m_view.trackZoom) - above;
+			}
+		}
+		setView(view);
+	}
+
 	bool EventDisplay::undoZoom()
 	{
 		if (m_undo.empty())
@@ -1609,6 +1686,7 @@ namespace gnubase::ui
 		setCursor(m_cursorSample);
 		placeStepCursor();
 		placePunchHandles();
+		placeLocators();
 		showRange();
 		placeAutomation();
 		placeCurveEditor();
@@ -2316,6 +2394,8 @@ namespace gnubase::ui
 		m_automationArea = m_editor = m_curveEditor = nullptr;
 		m_crossVertical = m_crossHorizontal = m_cursorLine = m_stepCursor = nullptr;
 		m_punchHandles = {};
+		m_locatorRange = m_locatorArea = nullptr;
+		m_locatorHandles = {};
 		m_toolbars.clear(); // the project window's toolbar goes with its document
 		m_toolbox = m_contextMenu = m_notification = m_refusal = nullptr;
 		m_alive.reset(); // the binding's answers that arrive later find it expired
@@ -2428,6 +2508,7 @@ namespace gnubase::ui
 			resizeKeysChanged();
 			break;
 		case Rml::EventId::Mouseup:
+			locatorUp();
 			areaUp(event);
 			m_drag = Drag::None;
 			showPointer();
@@ -2488,11 +2569,14 @@ namespace gnubase::ui
 			m_drag = in ? Drag::PunchIn : Drag::PunchOut;
 			m_dragTime = static_cast<double>(m_punch.at(in ? 0 : 1)) / m_time.sampleRate;
 		}
-		else if (&target == m_ruler)
+		else if (inside(&target, m_ruler) && y < m_ruler->GetAbsoluteTop() + (m_ruler->GetClientHeight() / 2.0F))
+		{
+			locatorDown(event, target);
+			return; // goes on, so that RmlUi's drag starts, whose dragend comes outside the window too
+		}
+		else if (inside(&target, m_ruler))
 		{
 			// The lower half moves the project cursor there, and zooms when dragged down or up.
-			if (y < m_ruler->GetAbsoluteTop() + (m_ruler->GetClientHeight() / 2.0F))
-				return;
 			m_dragAt = dpFrom(*m_ruler, x);
 			m_dragTime = m_view.start + (m_dragAt * m_view.scale);
 			m_drag = Drag::Ruler;
@@ -2536,6 +2620,92 @@ namespace gnubase::ui
 		event.StopPropagation();
 	}
 
+	void EventDisplay::locatorDown(Rml::Event& event, const Rml::Element& target)
+	{
+		m_drag = Drag::None;
+		m_dragMoved = false;
+		m_dragTime = std::max(m_view.start + (dpFrom(*m_ruler, m_dragX) * m_view.scale), 0.0);
+		const bool left = event.GetParameter<int>("ctrl_key", 0) != 0 || event.GetParameter<int>("meta_key", 0) != 0;
+		const bool right = event.GetParameter<int>("alt_key", 0) != 0;
+		if (left || right)
+		{
+			const int64_t to = positionSamples(snapped(m_dragTime), m_time.sampleRate);
+			Json locators = Json::object();
+			if (left)
+				locators["left"] = to;
+			if (right)
+				locators["right"] = to;
+			m_binding.send("transport.set", std::move(locators));
+			return;
+		}
+		m_pressLocators = m_wantedLocators = {m_left, m_right};
+		if (&target == m_locatorHandles[0] || &target == m_locatorHandles[1])
+		{
+			const bool isLeft = &target == m_locatorHandles[0];
+			m_drag = isLeft ? Drag::LocatorLeft : Drag::LocatorRight;
+			m_dragTime = static_cast<double>(isLeft ? m_left : m_right) / m_time.sampleRate;
+			return;
+		}
+		const int64_t at = positionSamples(m_dragTime, m_time.sampleRate);
+		m_drag =
+			at >= std::min(m_left, m_right) && at < std::max(m_left, m_right) ? Drag::LocatorMove : Drag::LocatorRange;
+	}
+
+	void EventDisplay::locatorMove(double dx)
+	{
+		if (!m_dragMoved && std::abs(dx) < g_locatorDragStart)
+			return;
+		m_dragMoved = true;
+		const auto snappedSamples = [this](double seconds, std::optional<double> from)
+		{ return positionSamples(std::max(0.0, snapped(seconds, from)), m_time.sampleRate); };
+		const double moved = dx * m_view.scale;
+		std::array<int64_t, 2> to = m_pressLocators;
+		if (m_drag == Drag::LocatorLeft)
+		{
+			to[0] = snappedSamples(m_dragTime + moved, m_dragTime);
+		}
+		else if (m_drag == Drag::LocatorRight)
+		{
+			to[1] = snappedSamples(m_dragTime + moved, m_dragTime);
+		}
+		else if (m_drag == Drag::LocatorRange)
+		{
+			const int64_t from = snappedSamples(m_dragTime, std::nullopt);
+			const int64_t end = snappedSamples(m_dragTime + moved, std::nullopt);
+			if (from == end) // no range yet
+				return;
+			to = {std::min(from, end), std::max(from, end)};
+		}
+		else
+		{
+			// The range keeps its length; its earlier end snaps.
+			const int64_t first = std::min(to[0], to[1]);
+			const double from = static_cast<double>(first) / m_time.sampleRate;
+			const int64_t shift = std::min(snappedSamples(from + moved, from) - first,
+				static_cast<int64_t>(time::g_maxPosition) - std::max(to[0], to[1]));
+			to[0] += shift;
+			to[1] += shift;
+		}
+		if (to == std::exchange(m_wantedLocators, to))
+			return;
+		Json locators = Json::object();
+		if (m_drag != Drag::LocatorRight)
+			locators["left"] = to[0];
+		if (m_drag != Drag::LocatorLeft)
+			locators["right"] = to[1];
+		m_binding.send("transport.set", std::move(locators));
+	}
+
+	void EventDisplay::locatorUp()
+	{
+		if (m_drag != Drag::LocatorLeft && m_drag != Drag::LocatorRight && m_drag != Drag::LocatorRange &&
+			m_drag != Drag::LocatorMove)
+			return;
+		if (std::exchange(m_drag, Drag::None) == Drag::LocatorMove && !m_dragMoved)
+			m_binding.send("transport.set", {{"cycle", !m_cycle}});
+		m_dragMoved = false;
+	}
+
 	void EventDisplay::mouseMove(Rml::Event& event)
 	{
 		if (m_drag == Drag::None)
@@ -2572,6 +2742,12 @@ namespace gnubase::ui
 					positionSamples(to, m_time.sampleRate)}});
 			return;
 		}
+		case Drag::LocatorLeft:
+		case Drag::LocatorRight:
+		case Drag::LocatorRange:
+		case Drag::LocatorMove:
+			locatorMove(dx);
+			return;
 		case Drag::OverviewMove:
 			view.start += seconds;
 			break;

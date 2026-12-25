@@ -6,6 +6,8 @@
 #include "engine/time/signaturemap.h"
 #include "engine/time/tempomap.h"
 #include "platform/log.h"
+#include "ui/localization.h"
+#include "ui/stringtable.h"
 
 #include <RmlUi/Core/Element.h>
 #include <RmlUi/Core/ElementDocument.h>
@@ -31,7 +33,7 @@ namespace gnubase::ui
 
 		// The grid types (reference manual p. 375): straight note values from 1/1 to 1/128, triplets and dotted ones
 		// from 1/2 to 1/64, named as the factory presets are.
-		std::vector<Choice> noteValues(bool straightOnly)
+		std::vector<Choice> noteValues(const StringTable& strings, bool straightOnly)
 		{
 			std::vector<Choice> values;
 			for (int denominator = 1; denominator <= 128; denominator *= 2)
@@ -40,8 +42,8 @@ namespace gnubase::ui
 				values.emplace_back(value, value);
 				if (!straightOnly && denominator >= 2 && denominator <= 64)
 				{
-					values.emplace_back(value + "T", value + " Triplet");
-					values.emplace_back(value + ".", value + " Dotted");
+					values.emplace_back(value + "T", strings.text("quantize.triplet", {{"value", value}}));
+					values.emplace_back(value + ".", strings.text("quantize.dotted", {{"value", value}}));
 				}
 			}
 			return values;
@@ -115,63 +117,76 @@ namespace gnubase::ui
 				element->SetAttribute("value", text);
 		}
 
-		std::string menuItems(const char* attributeName, const std::vector<Choice>& choices, const std::string& current)
+		// With names, the texts are the presets' names instead of the UI's.
+		std::string menuItems(const char* attributeName, const std::vector<Choice>& choices, const std::string& current,
+			bool names = false)
 		{
 			std::string rml;
 			for (const auto& [value, label] : choices)
 				rml += std::string(R"(<menuitem type="toggle" )") + attributeName + R"(=")" + encode(value) + '"' +
-					(value == current ? " checked" : "") + ">" + encode(label) + "</menuitem>";
+					(names ? R"( data-i18n-user="")" : "") + (value == current ? " checked" : "") + ">" +
+					encode(label) + "</menuitem>";
 			return rml;
 		}
 
-		std::vector<Choice> tuplets()
+		std::vector<Choice> tuplets(const StringTable& strings)
 		{
-			std::vector<Choice> choices{{"0", "Off"}};
+			std::vector<Choice> choices{{"0", strings.text("common.off")}};
 			for (int tuplet = 3; tuplet <= 15; ++tuplet)
 				choices.emplace_back(std::to_string(tuplet), std::to_string(tuplet));
 			return choices;
 		}
 
-		std::vector<Choice> withOff(std::vector<Choice> choices)
+		std::vector<Choice> withOff(const StringTable& strings, std::vector<Choice> choices)
 		{
-			choices.insert(choices.begin(), {"off", "Off"});
+			choices.insert(choices.begin(), {"off", strings.text("common.off")});
 			return choices;
 		}
 
-		// The max. move as the note value it is, if it is one: "off", "1/32" or ticks.
-		std::string maxMoveValue(int64_t ticks)
+		// The max. move as a choice of its menu: "off", the note value it is, if it is one, or else its ticks, which
+		// the menu doesn't have.
+		Choice maxMoveChoice(const StringTable& strings, int64_t ticks)
 		{
-			if (ticks == 0)
-				return "off";
-			for (const auto& [value, label] : noteValues(false))
-				if (const auto note = engine::midi::noteValueFromString(value); note && note->ticks() == ticks)
-					return value;
-			return std::to_string(ticks) + " ticks";
+			for (const Choice& choice : withOff(strings, noteValues(strings, false)))
+				if (const auto note = engine::midi::noteValueFromString(choice.first);
+					note ? note->ticks() == ticks : ticks == 0)
+					return choice;
+			const std::string value = std::to_string(ticks);
+			return {value, strings.text("quantize.ticksValue", {{"ticks", value}})};
+		}
+
+		// The labels and titles of the controls are string ids in data-i18n attributes, which localize replaces.
+		std::string stringId(const char* attributeName, const char* id)
+		{
+			return std::string(" ") + attributeName + "=\"" + id + "\"";
 		}
 
 		std::string field(const char* label, const std::string& control)
 		{
-			return std::string(R"(<div class="quantize-field"><span class="quantize-label">)") + label + "</span>" +
-				control + "</div>";
+			return std::string(R"(<div class="quantize-field"><span class="quantize-label")") +
+				stringId("data-i18n", label) + "/>" + control + "</div>";
 		}
 
-		std::string number(const char* id, const char* setting, int max, const char* unit, const char* title)
+		std::string number(const char* id, const char* setting, int max, const std::string& unit, const char* title)
 		{
 			return std::string(R"(<valuefield id=")") + id + R"(" setting=")" + setting + R"(" min="0" max=")" +
-				std::to_string(max) + R"(" step="1" decimals="0" unit=")" + unit + R"(" title=")" + title + R"("/>)";
+				std::to_string(max) + R"(" step="1" decimals="0" unit=")" + unit + "\"" +
+				stringId("data-i18n-title", title) + "/>";
 		}
 
 		// A value field of the panel's own, not a quantize setting: milliseconds for the audio tracks' commands.
-		std::string milliseconds(const char* id, int min, int max, int value, const char* title)
+		std::string milliseconds(
+			const char* id, int min, int max, int value, const std::string& unit, const char* title)
 		{
 			return std::string(R"(<valuefield id=")") + id + R"(" min=")" + std::to_string(min) + R"(" max=")" +
-				std::to_string(max) + R"(" value=")" + std::to_string(value) +
-				R"(" step="1" decimals="0" unit="ms" title=")" + title + R"("/>)";
+				std::to_string(max) + R"(" value=")" + std::to_string(value) + R"(" step="1" decimals="0" unit=")" +
+				unit + "\"" + stringId("data-i18n-title", title) + "/>";
 		}
 
 		std::string menuButton(const char* id, const char* title)
 		{
-			return std::string(R"(<button id=")") + id + R"(" menu=")" + id + R"(-menu" title=")" + title + R"("/>)";
+			return std::string(R"(<button id=")") + id + R"(" menu=")" + id + R"(-menu")" +
+				stringId("data-i18n-title", title) + "/>";
 		}
 		// The ids' prefix of the layout, or the given one for a second section in a document that has one.
 		std::string idPrefix(QuantizePanel::Layout layout, const std::string& prefix)
@@ -182,12 +197,13 @@ namespace gnubase::ui
 		}
 	}
 
-	QuantizePanel::QuantizePanel(EngineBinding& binding, Rml::Element& element, Layout layout,
-		std::function<void(const std::string&)> run, std::function<void(const std::string&, engine::Json)> audio,
-		std::function<void(int gesture)> autoApply, const std::string& prefix)
-		: m_binding(binding), m_root(element.GetObserverPtr()), m_layout(layout), m_prefix(idPrefix(layout, prefix)),
-		  m_presetAttribute(layout == Layout::Panel ? "preset" : "toolbar-preset"), m_run(std::move(run)),
-		  m_audio(std::move(audio)), m_autoApply(std::move(autoApply))
+	QuantizePanel::QuantizePanel(EngineBinding& binding, const StringTable& strings, Rml::Element& element,
+		Layout layout, std::function<void(const std::string&)> run,
+		std::function<void(const std::string&, engine::Json)> audio, std::function<void(int gesture)> autoApply,
+		const std::string& prefix)
+		: m_binding(binding), m_strings(strings), m_root(element.GetObserverPtr()), m_layout(layout),
+		  m_prefix(idPrefix(layout, prefix)), m_presetAttribute(layout == Layout::Panel ? "preset" : "toolbar-preset"),
+		  m_run(std::move(run)), m_audio(std::move(audio)), m_autoApply(std::move(autoApply))
 	{
 		// The presets menu the button names, and the ones the panel's own menus open.
 		const std::string presets = "<menu id=\"" + m_prefix + "-presets-menu\"/>";
@@ -196,86 +212,109 @@ namespace gnubase::ui
 		{
 			element.SetInnerRML(std::string(R"(<button id=")") + m_prefix +
 				R"(-apply" class="icon-only" action="apply" command="edit.quantize" )"
-				R"(title="Apply Quantize"><svg class="icon" src="../icons/general-quantize.svg"/></button>)" +
+				R"(data-i18n-title="quantize.applyTip">)"
+				R"(<svg class="icon" src="../icons/general-quantize.svg"/></button>)" +
 				std::string(R"(<button id=")") + m_prefix + R"(-presets" menu=")" + m_prefix +
-				R"(-presets-menu" title="Quantize Presets"/><button id=")" + m_prefix +
-				R"(-soft" type="toggle" action="soft" title="Soft Quantize On/Off">Soft</button>)" +
+				R"(-presets-menu" data-i18n-title="quantize.presets"/><button id=")" + m_prefix +
+				R"(-soft" type="toggle" action="soft" data-i18n-title="quantize.softTip" )"
+				R"(data-i18n="quantize.soft"/>)" +
 				std::string(R"(<button id=")") + m_prefix +
 				R"(-warp" type="toggle" action="warp" fit="spare" )"
-				R"(title="Warp Quantize On/Off">Warp</button>)" +
+				R"(data-i18n-title="quantize.warpTip" data-i18n="quantize.warp"/>)" +
 				std::string(R"(<button id=")") + m_prefix +
 				R"(-panel" class="icon-only" action="panel" command="window.quantizePanel" )"
-				R"(title="Open Quantize Panel"><svg class="icon" src="../icons/general-more.svg"/></button>)");
+				R"(data-i18n-title="quantize.openPanel">)"
+				R"(<svg class="icon" src="../icons/general-more.svg"/></button>)");
 		}
 		else
 		{
+			const std::string ticks = encode(m_strings.text("quantize.ticks"));
+			const std::string ms = encode(m_strings.text("quantize.ms"));
 			// The grid's settings or the groove's (pp. 374-377), then what both have.
 			element.SetInnerRML(R"(<div id="quantize-panel" class="quantize-panel"><div class="quantize-row">)" +
-				menuButton("quantize-presets", "Quantize Presets") +
+				menuButton("quantize-presets", "quantize.presets") +
 				R"(</div><div class="quantize-row"><input type="text" id="quantize-preset-name" )"
-				R"(class="quantize-preset-name" title="Preset Name"/>)"
-				R"(<button id="quantize-save-preset" class="icon-only" action="save" title="Save Preset">)"
+				R"(class="quantize-preset-name" data-i18n-title="quantize.presetName"/>)"
+				R"(<button id="quantize-save-preset" class="icon-only" action="save" )"
+				R"(data-i18n-title="quantize.savePreset">)"
 				R"(<svg class="icon" src="../icons/general-save.svg"/></button>)"
-				R"(<button id="quantize-rename-preset" action="rename" title="Rename Preset">Rename</button>)"
-				R"(<button id="quantize-remove-preset" class="icon-only" action="remove" title="Remove Preset">)"
+				R"(<button id="quantize-rename-preset" action="rename" data-i18n-title="quantize.renamePreset" )"
+				R"(data-i18n="quantize.rename"/>)"
+				R"(<button id="quantize-remove-preset" class="icon-only" action="remove" )"
+				R"(data-i18n-title="quantize.removePreset">)"
 				R"(<svg class="icon" src="../icons/general-remove.svg"/></button></div>)"
 				R"(<div class="quantize-row"><button id="quantize-soft" type="toggle" action="soft" )"
-				R"(title="Soft Quantize">Soft Quantize</button>)" +
-				number("quantize-strength", "strength", 100, "%", "Quantize Strength") +
-				R"(<button id="quantize-warp" type="toggle" action="warp" title="Warp Quantize On/Off">Warp</button>)"
+				R"(data-i18n-title="quantize.softQuantize" data-i18n="quantize.softQuantize"/>)" +
+				number("quantize-strength", "strength", 100, "%", "quantize.strength") +
+				R"(<button id="quantize-warp" type="toggle" action="warp" data-i18n-title="quantize.warpTip" )"
+				R"(data-i18n="quantize.warp"/>)"
 				R"(</div><div class="quantize-row"><button id="quantize-move-controllers" type="toggle" )"
-				R"(action="moveControllers" title="Move MIDI Controllers">Move MIDI Controllers</button></div>)"
+				R"(action="moveControllers" data-i18n-title="quantize.moveControllers" )"
+				R"(data-i18n="quantize.moveControllers"/></div>)"
 				R"(<div id="quantize-grid-settings" class="quantize-settings">)" +
-				field("Grid Type", menuButton("quantize-grid", "Grid Type")) +
-				field("Quantize Tuplet", menuButton("quantize-tuplet", "Quantize Tuplet")) +
-				field("Quantize Swing", number("quantize-swing", "swing", 100, "%", "Quantize Swing")) +
-				field("Catch Range", number("quantize-catch-range", "catchRange", 960, "ticks", "Catch Range")) +
+				field("quantize.gridType", menuButton("quantize-grid", "quantize.gridType")) +
+				field("quantize.tuplet", menuButton("quantize-tuplet", "quantize.tuplet")) +
+				field("quantize.swing", number("quantize-swing", "swing", 100, "%", "quantize.swing")) +
+				field("quantize.catchRange",
+					number("quantize-catch-range", "catchRange", 960, ticks, "quantize.catchRange")) +
 				R"(</div><div id="quantize-groove-settings" class="quantize-settings">)" +
-				field("Velocity", number("quantize-velocity", "velocityStrength", 100, "%", "Velocity")) +
-				field("Length", number("quantize-length", "lengthStrength", 100, "%", "Length")) +
-				field("Pre-Q", menuButton("quantize-pre-quantize", "Pre-Q")) +
-				field("Max. Move", menuButton("quantize-max-move", "Max. Move")) +
-				field("Orig. Position", number("quantize-origin", "origin", 16777216, "ticks", "Orig. Position")) +
+				field("quantize.velocity",
+					number("quantize-velocity", "velocityStrength", 100, "%", "quantize.velocity")) +
+				field("quantize.length", number("quantize-length", "lengthStrength", 100, "%", "quantize.length")) +
+				field("quantize.preQ", menuButton("quantize-pre-quantize", "quantize.preQ")) +
+				field("quantize.maxMove", menuButton("quantize-max-move", "quantize.maxMove")) +
+				field("quantize.origin", number("quantize-origin", "origin", 16777216, ticks, "quantize.origin")) +
 				R"(</div><div class="quantize-settings">)" +
-				field("Safe Range", number("quantize-safe-range", "safeRange", 960, "ticks", "Safe Range")) +
-				field("Rough Quantize", number("quantize-randomize", "randomize", 960, "ticks", "Rough Quantize")) +
+				field("quantize.safeRange",
+					number("quantize-safe-range", "safeRange", 960, ticks, "quantize.safeRange")) +
+				field("quantize.rough", number("quantize-randomize", "randomize", 960, ticks, "quantize.rough")) +
 				R"(</div><div id="quantize-grid-display" class="quantize-display"/><div class="quantize-row">)"
-				R"(<button id="quantize-auto-apply" type="toggle" title="Auto Apply Quantize">)"
-				R"(Auto Apply</button><div class="quantize-spacer"/>)"
-				R"(<button id="quantize-reset" action="reset" command="edit.resetQuantize" title="Reset Quantize">)"
-				R"(Reset</button>)"
+				R"(<button id="quantize-auto-apply" type="toggle" data-i18n-title="quantize.autoApplyTip" )"
+				R"(data-i18n="quantize.autoApply"/><div class="quantize-spacer"/>)"
+				R"(<button id="quantize-reset" action="reset" command="edit.resetQuantize" )"
+				R"(data-i18n-title="quantize.resetTip" )"
+				R"(data-i18n="quantize.reset"/>)"
 				R"(<button id="quantize-apply" class="primary" action="apply" command="edit.quantize" )"
-				R"(title="Apply Quantize">Apply</button>)"
+				R"(data-i18n-title="quantize.applyTip" data-i18n="quantize.apply"/>)"
 				// Several audio tracks (pp. 370-372, 378-380): Slice Rules, or with warp quantizing Warp Marker
 				// Creation Rules, and Crossfades.
 				R"(</div><div id="quantize-tracks" class="quantize-settings">)"
-				R"(<div class="quantize-row">Hitpoint Tracks</div><div id="quantize-hitpoint-tracks"/>)" +
-				field("Range", milliseconds("quantize-range", 0, 1000, 20, "Range")) +
-				field("Offset", milliseconds("quantize-offset", 0, 1000, 0, "Offset")) +
+				R"(<div class="quantize-row" )"
+				R"(data-i18n="quantize.hitpointTracks"/><div id="quantize-hitpoint-tracks"/>)" +
+				field("quantize.range", milliseconds("quantize-range", 0, 1000, 20, ms, "quantize.range")) +
+				field("quantize.offset", milliseconds("quantize-offset", 0, 1000, 0, ms, "quantize.offset")) +
 				R"(<div class="quantize-row"><div class="quantize-spacer"/>)"
-				R"(<button id="quantize-slice-reset" action="resetSlices" title="Reset Slices">Reset</button>)"
-				R"(<button id="quantize-markers-reset" action="resetWarpMarkers" title="Reset Warp Markers">)"
-				R"(Reset</button>)"
-				R"(<button id="quantize-slice" action="slice" title="Slice">Slice</button>)"
-				R"(<button id="quantize-create-markers" action="createWarpMarkers" title="Create">Create</button>)"
+				R"(<button id="quantize-slice-reset" action="resetSlices" data-i18n-title="quantize.resetSlices" )"
+				R"(data-i18n="quantize.reset"/>)"
+				R"(<button id="quantize-markers-reset" action="resetWarpMarkers" )"
+				R"(data-i18n-title="quantize.resetMarkers" )"
+				R"(data-i18n="quantize.reset"/>)"
+				R"(<button id="quantize-slice" action="slice" data-i18n-title="quantize.slice" )"
+				R"(data-i18n="quantize.slice"/>)"
+				R"(<button id="quantize-create-markers" action="createWarpMarkers" )"
+				R"(data-i18n-title="quantize.create" data-i18n="quantize.create"/>)"
 				R"(</div>)" +
-				field("Crossfade Length", milliseconds("quantize-crossfade-length", 1, 500, 10, "Length")) +
+				field("quantize.crossfadeLength",
+					milliseconds("quantize-crossfade-length", 1, 500, 10, ms, "quantize.length")) +
 				R"(<div class="quantize-row">)"
 				R"(<button id="quantize-nudge-left" class="icon-only" action="nudgeLeft" )"
-				R"(title="Nudge Crossfade Left">&lt;</button>)"
+				R"(data-i18n-title="quantize.nudgeLeft">&lt;</button>)"
 				R"(<button id="quantize-nudge-right" class="icon-only" action="nudgeRight" )"
-				R"(title="Nudge Crossfade Right">&gt;</button>)"
+				R"(data-i18n-title="quantize.nudgeRight">&gt;</button>)"
 				R"(<button id="quantize-crossfade-editor" action="crossfadeEditor" command="audio.crossfadeEditor" )"
-				R"(title="Open Crossfade Editor">Editor</button><div class="quantize-spacer"/>)"
-				R"(<button id="quantize-crossfade" action="crossfade" title="Crossfade">Crossfade</button>)"
+				R"(data-i18n-title="quantize.openCrossfadeEditor" )"
+				R"(data-i18n="quantize.editor"/><div class="quantize-spacer"/>)"
+				R"(<button id="quantize-crossfade" action="crossfade" data-i18n-title="quantize.crossfade" )"
+				R"(data-i18n="quantize.crossfade"/>)"
 				R"(</div></div></div>)");
-			menus += R"(<menu id="quantize-grid-menu">)" + menuItems("grid", noteValues(false), "") +
-				R"(</menu><menu id="quantize-tuplet-menu">)" + menuItems("tuplet", tuplets(), "") +
+			menus += R"(<menu id="quantize-grid-menu">)" + menuItems("grid", noteValues(m_strings, false), "") +
+				R"(</menu><menu id="quantize-tuplet-menu">)" + menuItems("tuplet", tuplets(m_strings), "") +
 				R"(</menu><menu id="quantize-pre-quantize-menu">)" +
-				menuItems("pre-quantize", withOff(noteValues(true)), "") +
-				R"(</menu><menu id="quantize-max-move-menu">)" + menuItems("max-move", withOff(noteValues(false)), "") +
-				"</menu>";
+				menuItems("pre-quantize", withOff(m_strings, noteValues(m_strings, true)), "") +
+				R"(</menu><menu id="quantize-max-move-menu">)" +
+				menuItems("max-move", withOff(m_strings, noteValues(m_strings, false)), "") + "</menu>";
 		}
+		localize(element, m_strings);
 		Rml::ElementDocument* document = element.GetOwnerDocument();
 		// A document that has the presets menu already, as a floating toolbar's window has, which copied it from its
 		// docking window's, keeps that one: the panel fills it, so that the id its button names leads to one menu
@@ -504,11 +543,12 @@ namespace gnubase::ui
 		{
 			const auto id = track.at("track").get<uint64_t>();
 			const auto found = m_priorities.find(id);
-			rml += R"(<div class="quantize-field"><span class="quantize-label">)" +
+			rml += R"(<div class="quantize-field"><span class="quantize-label" data-i18n-user="">)" +
 				encode(track.at("name").get<std::string>()) +
 				R"(</span><valuefield class="quantize-priority" track=")" + std::to_string(id) +
 				R"(" min="0" max="5" step="1" decimals="0" value=")" +
-				std::to_string(found != m_priorities.end() ? found->second : 1) + R"(" title="Priority"/></div>)";
+				std::to_string(found != m_priorities.end() ? found->second : 1) + R"(" title=")" +
+				encode(m_strings.text("quantize.priority")) + R"("/></div>)";
 		}
 		if (Rml::Element* list = find("quantize-hitpoint-tracks"))
 			list->SetInnerRML(rml);
@@ -587,7 +627,7 @@ namespace gnubase::ui
 		{
 			const auto name = preset.at("name").get<std::string>();
 			(preset.at("factory").get<bool>() ? factory : user) +=
-				menuItems(m_presetAttribute.c_str(), {{name, name}}, current);
+				menuItems(m_presetAttribute.c_str(), {{name, name}}, current, true);
 		}
 		return factory + (user.empty() ? "" : "<menuseparator/>" + user);
 	}
@@ -597,7 +637,9 @@ namespace gnubase::ui
 		if (m_root.get() == nullptr || !m_settings.is_object() || m_settings.empty())
 			return;
 		const std::string current = currentPreset();
-		setInner(find(m_prefix + "-presets"), encode(current.empty() ? "No Preset" : current));
+		setInner(find(m_prefix + "-presets"),
+			current.empty() ? encode(m_strings.text("quantize.noPreset"))
+							: R"(<span data-i18n-user="">)" + encode(current) + "</span>");
 		if (!m_menus.empty())
 			setInner(m_menus.front().get(), presetsMenu());
 		const bool soft = m_settings.value("soft", false);
@@ -617,17 +659,18 @@ namespace gnubase::ui
 		const bool groove = m_settings.at("groove").is_object();
 		// A groove's strength is its Position (p. 376).
 		if (Rml::Element* strength = find("quantize-strength"))
-			strength->SetAttribute("title", groove ? "Position" : "Quantize Strength");
+			strength->SetAttribute("title", m_strings.text(groove ? "quantize.position" : "quantize.strength"));
 		setClass(find("quantize-grid-settings"), "hidden", groove);
 		setClass(find("quantize-groove-settings"), "hidden", !groove);
 		const std::string grid = m_settings.at("grid").get<std::string>();
 		const int tuplet = m_settings.at("tuplet").get<int>();
-		setInner(find("quantize-grid"), encode(labelOf(noteValues(false), grid)));
-		setInner(find("quantize-tuplet"), labelOf(tuplets(), std::to_string(tuplet)));
+		setInner(find("quantize-grid"), encode(labelOf(noteValues(m_strings, false), grid)));
+		setInner(find("quantize-tuplet"), encode(labelOf(tuplets(m_strings), std::to_string(tuplet))));
 		const Json& pre = m_settings.at("preQuantize");
-		setInner(find("quantize-pre-quantize"), pre.is_null() ? "Off" : encode(pre.get<std::string>()));
-		const std::string maxMove = maxMoveValue(m_settings.at("maxMove").get<int64_t>());
-		setInner(find("quantize-max-move"), encode(labelOf(withOff(noteValues(false)), maxMove)));
+		setInner(find("quantize-pre-quantize"),
+			encode(pre.is_null() ? m_strings.text("common.off") : pre.get<std::string>()));
+		const auto [maxMove, maxMoveText] = maxMoveChoice(m_strings, m_settings.at("maxMove").get<int64_t>());
+		setInner(find("quantize-max-move"), encode(maxMoveText));
 		// Swing on straight grids without tuplets only (p. 375).
 		const bool straight = grid.back() != 'T' && grid.back() != '.';
 		setFlag(find("quantize-swing"), "disabled", !straight || tuplet != 0);

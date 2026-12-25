@@ -28,6 +28,7 @@ nothing if it fails.
 | `event.remove` | Deletes | p. 255 |
 | `event.toRealCopy` | Turns shared copies into real ones: a part's own notes, an audio event's own clip, an audio part out of its group with its events' own clips | p. 272 |
 | `event.get` | Where events are, in project samples and ticks, their name, mute, lock, shared group and inverted phase | p. 72 |
+| `event.locateNext`, `event.locatePrevious` | Move the project cursor to the next or previous start or end of an event on `tracks` ([playback.md](playback.md)) | p. 302 |
 
 - **Ticks.** Events, parts and notes on musical tracks have their positions and lengths in ticks, 1,720,320 to the
   quarter note (`time::g_ticksPerQuarter`, so that every common note value is a whole number of them): a part from

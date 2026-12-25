@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Exporting audio mixdowns (#115, docs/features/mixdown.md): mixdown.export and mixdown.quickExport.
+#include "engine/audio/meters.h"
 #include "engine/audio/mixdown.h"
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/resampler.h"
@@ -8,8 +9,11 @@
 #include "engine/engine.h"
 #include "engine/processors/generators.h"
 #include "engine/processors/sampler.h"
+#include "engine/time/tempomap.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
+
+#include <pugixml.hpp>
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
@@ -26,8 +30,10 @@
 #include <fstream>
 #include <future>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <string>
+#include <thread>
 #include <tuple>
 #include <utility>
 #include <vector>
@@ -906,7 +912,8 @@ TEST_CASE("mixdown format presets validate settings without changing the project
 	const Json before = run(client, "project.get");
 	const Json history = run(client, "history.get");
 	const Json settings = {{"format", "wav"}, {"sampleRate", 64000}, {"sampleFormat", "float32"},
-		{"channelMode", "split"}, {"broadcastWave", {{"author", "A <writer>"}}}};
+		{"channelMode", "split"}, {"broadcastWave", {{"author", "A <writer>"}}},
+		{"ixml", {{"tempo", true}, {"dualMono", true}}}};
 	CHECK(run(client, "mixdown.formatPresets").at("presets").empty());
 	CHECK(run(client, "mixdown.saveFormatPreset", {{"name", "Master"}, {"settings", settings}})
 			  .at("preset")
@@ -1731,18 +1738,26 @@ TEST_CASE("cancelling a real-time mixdown before it reaches its range leaves no 
 	CHECK(fs::directory_iterator(project.folder.path()) == fs::directory_iterator());
 }
 
-TEST_CASE("a mixdown in arranger mode has the tail of an event before its range on the timeline (#2860, #2948)",
-	"[integration]")
+TEST_CASE(
+	"a mixdown has what sounds into a range in arranger mode too, but not into an arranger chain", "[integration]")
 {
+	// What comes before a chain's first step isn't what is before it on the timeline.
 	Session project;
 	insertDelay(project, project.addTrack("Ramp", 1000, 4800));
-	const Json event = run(project.client, "arranger.add", {{"position", 0}, {"end", 1720320 * 4}}).at("event");
-	run(project.client, "arranger.setChain", {{"addEvents", {event.at("id")}}});
+	run(project.client, "track.add", {{"type", "arranger"}, {"timeBase", "linear"}});
+	const Json event =
+		run(project.client, "arranger.add", {{"position", g_tailStart}, {"end", g_tailEnd}}).at("event").at("id");
+	run(project.client, "arranger.setChain", {{"addEvents", {event}}});
 	const Json range = {{"start", g_tailStart}, {"end", g_tailEnd}, {"sampleFormat", "float32"}};
 	const std::vector<float> timeline = readFile(project.exportedFile(range)).samples;
 	CHECK(peakOf(timeline) > 0.01F);
 	run(project.client, "arranger.setMode", {{"mode", true}});
 	CHECK(firstDifference(readFile(project.exportedFile(range)).samples, timeline) == -1);
+	const Json chain = run(project.client, "arranger.get").at("chain");
+	const std::vector<float> played =
+		readFile(project.exportedFile({{"arrangerChains", {chain}}, {"sampleFormat", "float32"}})).samples;
+	CHECK(played.size() == timeline.size());
+	CHECK(peakOf(played) == 0.0F);
 }
 
 TEST_CASE("a mixdown plays direct routing switch lanes with channels and busses left out",
@@ -1779,4 +1794,930 @@ TEST_CASE("a mixdown plays direct routing switch lanes with channels and busses 
 		else if (frame >= 2240)
 			REQUIRE(samples[frame * 2] == Catch::Approx(static_cast<double>(1000 + frame + 1) / 8192.0));
 	}
+}
+
+TEST_CASE("a mixdown exports cycle markers, a file per marker and channel", "[integration]")
+{
+	Session project;
+	const ObjectId bass = project.addTrack("Bass", 0);
+	const ObjectId lead = project.addTrack("Lead", 500);
+	const Json track =
+		run(project.client, "track.add", {{"type", "marker"}, {"timeBase", "linear"}}).at("track").at("id");
+	const auto marker = [&](int64_t position, int64_t end, const char* name)
+	{
+		return run(project.client, "marker.add",
+			{{"track", track}, {"type", "cycle"}, {"position", position}, {"end", end}, {"name", name}})
+			.at("marker");
+	};
+	const Json verse = marker(1000, 2001, "Verse");
+	const Json refrain = marker(1500, 3000, "Ref/rain");
+	const Json settings = {
+		{"channels", {bass, lead}}, {"cycleMarkers", {refrain.at("id"), verse.at("id")}}, {"sampleFormat", "float32"}};
+	const Json files = project.exportMixdown(settings).at("files");
+	REQUIRE(files.size() == 4);
+	const std::vector<std::string> names = {
+		"mix - Bass - Ref_rain.wav", "mix - Lead - Ref_rain.wav", "mix - Bass - Verse.wav", "mix - Lead - Verse.wav"};
+	for (size_t i = 0; i < files.size(); ++i)
+	{
+		const Json& file = files.at(i);
+		const Json& range = i < 2 ? refrain : verse;
+		INFO(file.dump());
+		CHECK(fs::u8path(file.at("path").get<std::string>()).filename().u8string() == names[i]);
+		CHECK(file.at("cycleMarker") == range.at("id"));
+		CHECK(file.at("channel") == (i % 2 == 0 ? bass : lead));
+		const std::string alone = project.exportedFile({{"channels", Json::array({file.at("channel")})},
+			{"start", range.at("position")}, {"end", range.at("end")}, {"sampleFormat", "float32"}});
+		CHECK(firstDifference(readFile(file.at("path").get<std::string>()).samples, readFile(alone).samples) == -1);
+	}
+
+	// The marker's name and number are naming attributes, and the counter counts every file.
+	const Json scheme = {
+		{"attributes", {{{"type", "cycleMarkerId"}}, {{"type", "cycleMarkerName"}}, {{"type", "counter"}}}},
+		{"separator", "_"}};
+	const Json preview = run(project.client, "mixdown.namingPreview",
+		{{"name", "mix"}, {"channels", {bass, lead}}, {"cycleMarkers", {verse.at("id"), refrain.at("id")}},
+			{"namingScheme",
+				scheme}}).at("names");
+	REQUIRE(preview.size() == 4);
+	CHECK(preview.at(1) == Json({{"channel", lead}, {"name", verse.at("number").dump() + "_Verse_2"}}));
+	CHECK(preview.at(2) == Json({{"channel", bass}, {"name", refrain.at("number").dump() + "_Ref_rain_3"}}));
+	const std::string named = project.exportedFile(
+		{{"channels", {bass}}, {"cycleMarkers", Json::array({refrain.at("id")})}, {"namingScheme", scheme}});
+	CHECK_THAT(named, EndsWith("_Ref_rain_1.wav"));
+
+	// A saved queue entry needs no start and end with them, and exports them where they are then.
+	Json entry = settings;
+	entry.update({{"folder", (project.folder.path() / "queue").u8string()}, {"name", "queued"}});
+	run(project.client, "mixdown.queueAdd", {{"settings", entry}});
+	entry.erase("cycleMarkers");
+	CHECK_THAT(
+		reject(project.client, "mixdown.queueAdd", {{"settings", entry}}), ContainsSubstring("needs start and end"));
+	const Json started = run(project.client, "mixdown.queueExport");
+	const Json job = gnubase::test::waitForJob(project.client, started.at("job").at("id").get<uint64_t>());
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	const Json queued = job.at("result").at("entries").at(0).at("files");
+	REQUIRE(queued.size() == 4);
+	CHECK(queued.at(3).at("cycleMarker") == verse.at("id"));
+	CHECK_THAT(queued.at(3).at("path").get<std::string>(), EndsWith("queued - Lead - Verse.wav"));
+
+	// Ranges that share a name don't overwrite each other's files, only those there were.
+	Json same = settings;
+	same.update({{"channels", {bass}}, {"conflicts", "overwrite"},
+		{"namingScheme", {{"attributes", {{{"type", "channelName"}}}}}}});
+	for (int i = 0; i < 2; ++i)
+	{
+		const Json shared = project.exportMixdown(same).at("files");
+		CHECK_THAT(shared.at(0).at("path").get<std::string>(), EndsWith("Bass.wav"));
+		CHECK_THAT(shared.at(1).at("path").get<std::string>(), EndsWith("Bass (2).wav"));
+	}
+
+	const Json position =
+		run(project.client, "marker.add", {{"track", track}, {"position", 100}}).at("marker").at("id");
+	Json refused = {{"folder", (project.folder.path() / "new").u8string()}, {"name", "mix"}};
+	refused["cycleMarkers"] = Json::array({position});
+	CHECK_THAT(reject(project.client, "mixdown.export", refused), ContainsSubstring("there is no cycle marker"));
+	refused["cycleMarkers"] = {verse.at("id"), verse.at("id")};
+	CHECK_THAT(reject(project.client, "mixdown.export", refused), ContainsSubstring("twice"));
+	refused["arrangerChains"] = Json::array({1});
+	CHECK_THAT(reject(project.client, "mixdown.export", refused), ContainsSubstring("not both"));
+	CHECK(!fs::exists(project.folder.path() / "new"));
+}
+
+TEST_CASE("a mixdown exports an arranger chain in the order of its steps", "[integration]")
+{
+	Session project;
+	const ObjectId ramp = project.addTrack("Ramp", 0);
+	run(project.client, "track.add", {{"type", "arranger"}, {"timeBase", "linear"}});
+	const auto event = [&](int64_t position, int64_t end)
+	{ return run(project.client, "arranger.add", {{"position", position}, {"end", end}}).at("event").at("id"); };
+	const Json a = event(0, 1000);
+	const Json b = event(3000, 4500);
+	const Json chain = run(project.client, "arranger.addChain", {{"name", "Radio"}}).at("chain").at("id");
+	// The repeat modes don't count: a step that repeats forever plays its repeats, and none pauses.
+	run(project.client, "arranger.setChain",
+		{{"chain", chain},
+			{"steps",
+				{{{"event", b}, {"repeats", 2}, {"mode", "repeatForever"}},
+					{{"event", a}, {"mode", "pauseAfterRepeats"}}, {{"event", b}}}}});
+	const Json second = run(project.client, "arranger.addChain", {{"name", "Second"}}).at("chain").at("id");
+	run(project.client, "arranger.setChain", {{"chain", second}, {"steps", {{{"event", a}}}}});
+	const Json empty = run(project.client, "arranger.addChain", {{"name", "Empty"}}).at("chain").at("id");
+	const Json before = run(project.client, "arranger.get");
+
+	const Json file = project
+						  .exportMixdown({{"channels", {ramp}}, {"arrangerChains", Json::array({chain})},
+							  {"sampleFormat", "float32"}})
+						  .at("files")
+						  .at(0);
+	CHECK(file.at("arrangerChain") == chain);
+	const std::vector<float> samples = readFile(file.at("path").get<std::string>()).samples;
+	REQUIRE(samples.size() == static_cast<size_t>(2 * ((1500 * 3) + 1000)));
+	// The middle of each step, past the short fades where playback jumps.
+	const auto check = [&](size_t frame, int64_t timeline)
+	{
+		INFO("frame " << frame);
+		CHECK(samples[frame * 2] == Catch::Approx(static_cast<double>(timeline + 1) / 8192.0));
+	};
+	check(800, 3800);
+	check(1500 + 800, 3800);
+	check(3000 + 700, 700);
+	check(4000 + 800, 3800);
+	CHECK(run(project.client, "arranger.get") == before);
+
+	// The counter runs on through several chains, in the preview as in the export, dry or not.
+	const Json scheme = {{"attributes", {{{"type", "channelName"}}, {{"type", "counter"}}}}, {"separator", "_"}};
+	Json several = {{"channels", {ramp}}, {"arrangerChains", {chain, second}}, {"namingScheme", scheme}};
+	const Json files = project.exportMixdown(several).at("files");
+	REQUIRE(files.size() == 2);
+	CHECK(files.at(0).at("frames") == samples.size() / 2);
+	CHECK(files.at(1).at("frames") == 1000);
+	CHECK_THAT(files.at(1).at("path").get<std::string>(), EndsWith("Ramp_2.wav"));
+	several["name"] = "mix";
+	CHECK(run(project.client, "mixdown.namingPreview", several).at("names") ==
+		Json({{{"channel", ramp}, {"name", "Ramp_1"}}, {{"channel", ramp}, {"name", "Ramp_2"}}}));
+	several.update({{"name", "path"}, {"processing", "completeSignalPath"}, {"sampleFormat", "float32"}});
+	const Json complete = project.exportMixdown(several).at("files");
+	REQUIRE(complete.size() == 2);
+	CHECK(firstDifference(readFile(complete.at(0).at("path").get<std::string>()).samples, samples) == -1);
+	CHECK(complete.at(1).at("frames") == 1000);
+	CHECK_THAT(
+		reject(project.client, "mixdown.export",
+			{{"folder", project.folder.path().u8string()}, {"name", "none"}, {"arrangerChains", Json::array({empty})}}),
+		ContainsSubstring("has no steps"));
+}
+
+TEST_CASE("a mixdown exports channels dry or with their complete signal path", "[integration]")
+{
+	Session project;
+	const ObjectId bass = project.addTrack("Bass", 0);
+	const ObjectId lead = project.addTrack("Lead", 500);
+	const ObjectId group = run(project.client, "track.add", {{"type", "group"}, {"name", "Band"}, {"channels", 2}})
+							   .at("channel")
+							   .at("id")
+							   .get<ObjectId>();
+	Json main;
+	const Json document = run(project.client, "project.get");
+	for (const Json& bus : document.at("busses"))
+		if (bus.at("mainMix") == true)
+			main = bus.at("id");
+	const Json eq = {{"bands", {{{"band", 2}, {"on", true}, {"gain", 6.0}}}}};
+	run(project.client, "channel.set", {{"channel", bass}, {"output", group}, {"volume", -3.0}, {"eq", eq}});
+	run(project.client, "channel.set", {{"channel", group}, {"volume", -5.0}, {"eq", eq}});
+	const auto exported = [&](Json parameters)
+	{
+		parameters.update({{"start", 100}, {"end", 4000}, {"sampleFormat", "float32"}});
+		return project.exportMixdown(std::move(parameters)).at("files");
+	};
+	const auto audio = [&](const Json& file) { return readFile(file.at("path").get<std::string>()).samples; };
+	const auto mainAlone = [&](ObjectId other)
+	{
+		run(project.client, "channel.set", {{"channel", other}, {"mute", true}});
+		std::vector<float> samples = audio(exported({{"channels", Json::array({main})}}).at(0));
+		run(project.client, "channel.set", {{"channel", other}, {"mute", false}});
+		return samples;
+	};
+	const std::vector<std::vector<float>> plain = {mainAlone(lead), mainAlone(bass)};
+	run(project.client, "bus.set",
+		{{"bus", main}, {"volume", -7.0}, {"eq", eq}, {"strip", {{"limiter", {{"on", true}, {"threshold", -15.0}}}}}});
+	const Json lane =
+		run(project.client, "automationLane.add", {{"bus", main}, {"target", {{"type", "strip"}, {"parameter", 0}}}})
+			.at("lane")
+			.at("id"); // the pre gain
+	run(project.client, "automationPoint.add", {{"lane", lane}, {"points", {{{"position", 0}, {"value", 4.0}}}}});
+	const std::vector<std::vector<float>> master = {mainAlone(lead), mainAlone(bass)};
+	REQUIRE(firstDifference(plain[0], master[0]) >= 0);
+
+	for (const auto& [processing, expected] :
+		{std::pair{"completeSignalPath", &plain}, std::pair{"completeSignalPathMasterFx", &master}})
+	{
+		INFO(processing);
+		const Json files = exported({{"channels", {bass, lead}}, {"processing", processing}});
+		REQUIRE(files.size() == 2);
+		CHECK(files.at(0).at("channel") == bass);
+		CHECK(files.at(0).at("name") == "Bass");
+		CHECK_THAT(files.at(1).at("path").get<std::string>(), ContainsSubstring("mix - Lead"));
+		CHECK(firstDifference(audio(files.at(0)), expected->at(0)) == -1);
+		CHECK(firstDifference(audio(files.at(1)), expected->at(1)) == -1);
+	}
+	// A group's path has what plays into it, and an output bus is its own.
+	const Json groups = exported({{"channels", {group, main}}, {"processing", "completeSignalPath"}});
+	CHECK(firstDifference(audio(groups.at(0)), plain[0]) == -1);
+	CHECK(groups.at(1).at("channel") == main);
+
+	// An effect channel's path has the return of what is sent to it, not the senders' own outputs: here Bass's group,
+	// which the effect channel plays into too, and a direct route into the main mix.
+	const Json effect =
+		run(project.client, "track.add", {{"type", "effect"}, {"name", "Echo"}, {"channels", 2}, {"output", group}})
+			.at("channel")
+			.at("id");
+	run(project.client, "channel.set",
+		{{"channel", bass}, {"sends", {{{"send", 1}, {"destination", effect}, {"on", true}, {"level", -2.0}}}},
+			{"directRouting",
+				{{"summing", true}, {"routes", {{{"slot", 2}, {"destination", main}, {"active", true}}}}}}});
+	const std::vector<float> returned =
+		audio(exported({{"channels", Json::array({effect})}, {"processing", "completeSignalPathMasterFx"}}).at(0));
+	run(project.client, "channel.set",
+		{{"channel", bass}, {"output", 0}, {"directRouting", {{"routes", {{{"slot", 2}, {"destination", 0}}}}}}});
+	const std::vector<float> wet = mainAlone(lead);
+	CHECK(peakOf(wet) > 0.0F);
+	CHECK(firstDifference(returned, wet) == -1);
+	run(project.client, "channel.set",
+		{{"channel", bass}, {"output", group}, {"sends", {{{"send", 1}, {"destination", 0}, {"on", false}}}}});
+
+	// A side-chain source isn't in the path of the channel that it keys, nor that one in the source's.
+	const Json slot =
+		run(project.client, "plugin.insert", {{"channel", bass}, {"plugin", "builtin:gainPan"}}).at("slot").at("id");
+	gnubase::test::waitForPlugin(project.client, slot);
+	run(project.client, "plugin.set",
+		{{"slot", slot}, {"sideChain", Json::array({{{"input", 0}, {"channel", lead}, {"level", 0.0}}})}});
+	const Json keyed = exported({{"channels", {bass, lead}}, {"processing", "completeSignalPathMasterFx"}});
+	CHECK(firstDifference(audio(keyed.at(0)), master[0]) == -1);
+	CHECK(firstDifference(audio(keyed.at(1)), master[1]) == -1);
+
+	// A track that records from the path adds no clips of its own, whatever its buttons. Monitoring it passes the
+	// path's signal on, which stays.
+	const Json print = run(project.client, "track.add", {{"type", "audio"}, {"name", "Print"}, {"channels", 2}});
+	const Json printer = print.at("channel").at("id");
+	run(project.client, "channel.set", {{"channel", printer}, {"input", group}, {"monitor", true}});
+	const std::vector<float> monitored = mainAlone(lead);
+	REQUIRE(firstDifference(monitored, master[0]) >= 0);
+	run(project.client, "audioEvent.add",
+		{{"track", print.at("track").at("id")}, {"clip", project.clip}, {"position", 1000}, {"offset", 0},
+			{"length", 2000}});
+	for (const auto& [monitor, recordEnable, expected] : {std::tuple{false, false, master.data()},
+			 std::tuple{false, true, master.data()}, std::tuple{true, false, &monitored}})
+	{
+		INFO("monitor " << monitor << ", record enable " << recordEnable);
+		run(project.client, "channel.set",
+			{{"channel", printer}, {"monitor", monitor}, {"recordEnable", recordEnable}});
+		const Json file =
+			exported({{"channels", Json::array({bass})}, {"processing", "completeSignalPathMasterFx"}}).at(0);
+		CHECK(firstDifference(audio(file), *expected) == -1);
+	}
+
+	// Dry is before the EQ and the fader.
+	const std::vector<float> dry = audio(exported({{"channels", {bass}}, {"processing", "dry"}}).at(0));
+	CHECK(dry[0] == Catch::Approx(101.0 / 8192.0));
+	CHECK_THAT(reject(project.client, "mixdown.export",
+				   {{"folder", project.folder.path().u8string()}, {"name", "x"}, {"channels", Json::array({main})},
+					   {"start", 0}, {"end", 1000}, {"processing", "dry"}}),
+		ContainsSubstring("only channels render from a point"));
+	CHECK_THAT(reject(project.client, "mixdown.export",
+				   {{"folder", project.folder.path().u8string()}, {"name", "x"}, {"start", 0}, {"end", 1000},
+					   {"processing", "dry"}, {"point", "strip"}}),
+		ContainsSubstring("not both"));
+	const Json midi = run(project.client, "track.add", {{"type", "midi"}}).at("channel").at("id");
+	Json refused = {{"folder", project.folder.path().u8string()}, {"name", "x"}, {"start", 0}, {"end", 1000},
+		{"processing", "completeSignalPath"}, {"channels", {bass, bass}}};
+	CHECK_THAT(reject(project.client, "mixdown.export", refused), ContainsSubstring("twice"));
+	refused["channels"] = Json::array({midi});
+	CHECK_THAT(reject(project.client, "mixdown.export", refused), ContainsSubstring("no audio"));
+}
+
+TEST_CASE("a mixdown keeps the split outputs of a slot when it leaves out a track above", "[integration]")
+{
+	Session project;
+	const ObjectId above = project.addTrack("Above", 0, 3000);
+	const ObjectId source = project.addTrack("Source", 500);
+	const Json slot =
+		run(project.client, "plugin.insert", {{"channel", source}, {"plugin", "builtin:gainPan"}}).at("slot").at("id");
+	gnubase::test::waitForPlugin(project.client, slot);
+	const auto addSide = [&](const char* name, double pan)
+	{
+		const Json side = run(project.client, "track.add", {{"type", "group"}, {"format", "mono"}, {"name", name}});
+		const auto channel = side.at("channel").at("id").get<ObjectId>();
+		run(project.client, "channel.set", {{"channel", channel}, {"pan", pan}});
+		return channel;
+	};
+	const ObjectId left = addSide("Left", -1.0);
+	const ObjectId right = addSide("Right", 0.5);
+	run(project.client, "plugin.set", {{"slot", slot}, {"split", {{"left", left}, {"right", right}}}});
+	const Json range = {{"start", 100}, {"end", 4000}, {"sampleFormat", "float32"}};
+	const auto exported = [&] { return readFile(project.exportedFile(range)).samples; };
+	const auto path = [&]
+	{
+		Json parameters = range;
+		parameters.update({{"channels", Json::array({source})}, {"processing", "completeSignalPath"}});
+		return readFile(project.exportedFile(std::move(parameters))).samples;
+	};
+	Json aboveTrack;
+	const Json tracks = run(project.client, "project.get").at("tracks");
+	for (const Json& track : tracks)
+		if (track.value("channel", ObjectId{0}) == above)
+			aboveTrack = track.at("id");
+
+	const std::vector<float> pathBelow = path();
+	run(project.client, "track.set", {{"track", aboveTrack}, {"enabled", false}});
+	const std::vector<float> mixBelow = exported();
+	// A destination that isn't heard stays the slot's: its side is silent, and none of it plays into the source.
+	run(project.client, "channel.set", {{"channel", right}, {"solo", true}});
+	const std::vector<float> oneSide = exported();
+	run(project.client, "channel.set", {{"channel", right}, {"solo", false}});
+
+	run(project.client, "track.remove", {{"track", aboveTrack}});
+	const std::vector<float> alone = exported();
+	run(project.client, "channel.set", {{"channel", left}, {"mute", true}});
+	const std::vector<float> leftMuted = exported();
+	REQUIRE(peakOf(alone) > 0.1F);
+	REQUIRE(peakOf(leftMuted) > 0.1F);
+	REQUIRE(firstDifference(alone, leftMuted) >= 0);
+	CHECK(firstDifference(mixBelow, alone) == -1);
+	CHECK(firstDifference(pathBelow, alone) == -1);
+	CHECK(firstDifference(oneSide, leftMuted) == -1);
+}
+
+TEST_CASE("a mixdown that asks about conflicts is refused while its files exist", "[integration]")
+{
+	Session project;
+	const ObjectId bass = project.addTrack("Bass", 0);
+	Json settings = {{"folder", project.folder.path().u8string()}, {"name", "mix"}, {"channels", {bass}}, {"start", 0},
+		{"end", 1000}, {"channelMode", "split"}, {"conflicts", "ask"}};
+	const auto conflicts = [&]
+	{ return run(project.client, "mixdown.conflicts", {{"settings", settings}}).at("files"); };
+	CHECK(conflicts().empty());
+	const Json files = run(project.client, "mixdown.export", settings).at("files");
+	REQUIRE(files.size() == 2);
+	CHECK(conflicts() == Json({files.at(0).at("path"), files.at(1).at("path")}));
+	CHECK_THAT(reject(project.client, "mixdown.export", settings), ContainsSubstring("exists already"));
+
+	// The queue asks for its entries that do, and takes the answer.
+	run(project.client, "mixdown.queueAdd", {{"settings", settings}});
+	Json unique = settings;
+	unique["conflicts"] = "unique";
+	run(project.client, "mixdown.queueAdd", {{"settings", unique}});
+	CHECK(run(project.client, "mixdown.conflicts").at("files") == conflicts());
+	CHECK_THAT(reject(project.client, "mixdown.queueExport", Json::object()), ContainsSubstring("exists already"));
+	const Json started = run(project.client, "mixdown.queueExport", {{"conflicts", "overwrite"}});
+	const Json job = gnubase::test::waitForJob(project.client, started.at("job").at("id").get<uint64_t>());
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	const Json entries = job.at("result").at("entries");
+	CHECK(entries.at(0).at("files").at(0).at("path") == files.at(0).at("path"));
+	CHECK_THAT(entries.at(1).at("files").at(0).at("path").get<std::string>(), EndsWith("mix-L (2).wav"));
+}
+
+TEST_CASE("the question about conflicts names every file that overwriting replaces", "[integration]")
+{
+	Session project;
+	const ObjectId first = project.addTrack("Vox", 0);
+	const ObjectId second = project.addTrack("Vox", 500);
+	Json settings = {{"folder", project.folder.path().u8string()}, {"name", "mix"}, {"channels", {first, second}},
+		{"start", 0}, {"end", 1000}, {"conflicts", "ask"}};
+	const auto paths = [](const Json& files)
+	{
+		Json result = Json::array();
+		for (const Json& file : files)
+			result.push_back(file.at("path"));
+		return result;
+	};
+	const Json written = paths(run(project.client, "mixdown.export", settings).at("files"));
+	REQUIRE(written.size() == 2);
+	CHECK_THAT(written.at(0).get<std::string>(), EndsWith("mix - Vox.wav"));
+	CHECK_THAT(written.at(1).get<std::string>(), EndsWith("mix - Vox (2).wav"));
+	for (const char* conflicts : {"ask", "unique", "overwrite"})
+	{
+		settings["conflicts"] = conflicts;
+		CHECK(run(project.client, "mixdown.conflicts", {{"settings", settings}}).at("files") == written);
+	}
+	CHECK(paths(run(project.client, "mixdown.export", settings).at("files")) == written);
+
+	// Two jobs of the queue that write the same files: each is named once.
+	settings["conflicts"] = "ask";
+	run(project.client, "mixdown.queueAdd", {{"settings", settings}});
+	run(project.client, "mixdown.queueAdd", {{"settings", settings}});
+	CHECK(run(project.client, "mixdown.conflicts").at("files") == written);
+}
+
+TEST_CASE("cancelling an export of several ranges removes every file", "[integration]")
+{
+	Session project;
+	project.addTrack("Ramp", 0);
+	const Json track =
+		run(project.client, "track.add", {{"type", "marker"}, {"timeBase", "linear"}}).at("track").at("id");
+	const double rate = run(project.client, "project.get").at("sampleRate").get<double>();
+	Json markers = Json::array();
+	for (const int64_t end : {int64_t{100}, static_cast<int64_t>(rate * 3600.0)})
+		markers.push_back(
+			run(project.client, "marker.add", {{"track", track}, {"type", "cycle"}, {"position", 0}, {"end", end}})
+				.at("marker")
+				.at("id"));
+	// The second render takes an hour, in real time: the job ends only by its cancellation.
+	const Result started = project.client.call("mixdown.export",
+		{{"folder", project.folder.path().u8string()}, {"name", "long"}, {"cycleMarkers", markers},
+			{"realTime", true}});
+	REQUIRE(started.ok());
+	const auto id = started.value.at("job").at("id").get<uint64_t>();
+	const auto deadline = std::chrono::steady_clock::now() + std::chrono::minutes(1);
+	while (run(project.client, "job.get", {{"job", id}}).at("job").at("progress").get<double>() < 0.5)
+	{
+		REQUIRE(std::chrono::steady_clock::now() < deadline);
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	}
+	run(project.client, "job.cancel", {{"job", id}});
+	CHECK(gnubase::test::waitForJob(project.client, id).at("state") == "cancelled");
+	CHECK(fs::directory_iterator(project.folder.path()) == fs::directory_iterator());
+}
+
+namespace
+{
+	// The content of a WAV or AIFF file's chunk, empty without it.
+	std::string chunkOf(const std::string& path, const std::string& id)
+	{
+		std::ifstream file(fs::u8path(path), std::ios::binary);
+		const std::string bytes((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+		const bool bigEndian = bytes.compare(0, 4, "FORM") == 0;
+		const auto size = [&](size_t at)
+		{
+			size_t value = 0;
+			for (size_t i = 0; i < 4; ++i)
+				value |= static_cast<size_t>(static_cast<uint8_t>(bytes.at(at + i))) << (8 * (bigEndian ? 3 - i : i));
+			return value;
+		};
+		for (size_t at = 12; at + 8 <= bytes.size(); at += 8 + size(at + 4) + (size(at + 4) % 2))
+			if (bytes.compare(at, 4, id) == 0)
+				return bytes.substr(at + 8, size(at + 4));
+		return {};
+	}
+
+	// Where an event on a musical track starts at a fixed tempo, in samples at 48 kHz.
+	int64_t startOf(const Json& event, double tempo = 120.0)
+	{
+		return gnubase::time::TempoMap{tempo}.toSamples(event.at("position").get<gnubase::time::Ticks>(), 48000.0);
+	}
+
+	uint32_t word(const std::string& bytes, size_t at)
+	{
+		uint32_t value = 0;
+		for (size_t i = 0; i < 4; ++i)
+			value |= static_cast<uint32_t>(static_cast<uint8_t>(bytes.at(at + i))) << (8 * i);
+		return value;
+	}
+
+	// The markers of a WAV file's cue and associated data list chunks: name, position, length.
+	std::vector<std::tuple<std::string, uint32_t, uint32_t>> fileMarkers(const std::string& path)
+	{
+		const std::string cue = chunkOf(path, "cue ");
+		std::map<uint32_t, std::tuple<std::string, uint32_t, uint32_t>> byId;
+		for (size_t i = 0; !cue.empty() && i < word(cue, 0); ++i)
+			byId[word(cue, 4 + (i * 24))] = {"", word(cue, 4 + (i * 24) + 20), 0};
+		const std::string list = chunkOf(path, "LIST");
+		for (size_t at = 4; at + 8 <= list.size(); at += 8 + word(list, at + 4) + (word(list, at + 4) % 2))
+		{
+			auto& marker = byId.at(word(list, at + 8));
+			if (list.compare(at, 4, "labl") == 0)
+				std::get<0>(marker) = std::string(list.c_str() + at + 12);
+			else if (list.compare(at, 4, "ltxt") == 0)
+				std::get<2>(marker) = word(list, at + 12);
+		}
+		std::vector<std::tuple<std::string, uint32_t, uint32_t>> markers;
+		markers.reserve(byId.size());
+		for (const auto& [id, marker] : byId)
+			markers.push_back(marker);
+		return markers;
+	}
+}
+
+TEST_CASE("a mixdown's marker chunk has the markers of the chosen tracks where the file plays them", "[integration]")
+{
+	Session project;
+	project.addTrack("Bass", 0);
+	const auto markerTrack = [&]
+	{ return run(project.client, "track.add", {{"type", "marker"}, {"timeBase", "linear"}}).at("track").at("id"); };
+	const Json cues = markerTrack();
+	const Json other = markerTrack();
+	const auto mark = [&](const Json& track, Json marker)
+	{
+		marker["track"] = track;
+		return run(project.client, "marker.add", marker).at("marker").at("id");
+	};
+	mark(cues, {{"type", "position"}, {"position", 500}, {"name", "Before"}});
+	mark(cues, {{"type", "position"}, {"position", 1000}, {"name", "Hit"}});
+	mark(cues, {{"type", "position"}, {"position", 4000}, {"name", "At the end"}});
+	const Json verse = mark(cues, {{"type", "cycle"}, {"position", 2000}, {"end", 5000}, {"name", "Vers\xc3\xb3"}});
+	mark(other, {{"type", "position"}, {"position", 3000}, {"name", "Other"}});
+
+	using Markers = std::vector<std::tuple<std::string, uint32_t, uint32_t>>;
+	const Json range = {{"start", 1000}, {"end", 4000}};
+	const auto exported = [&](Json settings, const Json& tracks)
+	{
+		settings["markerChunk"] = tracks;
+		return project.exportedFile(settings);
+	};
+	// At the file's sample rate, a cycle marker cut to the file.
+	CHECK(fileMarkers(exported(range, Json::array({cues}))) == Markers{{"Hit", 0, 0}, {"Vers\xc3\xb3", 1000, 2000}});
+	Json half = range;
+	half["sampleRate"] = 24000;
+	const std::string both = exported(half, {cues, other});
+	CHECK(fileMarkers(both) == Markers{{"Hit", 0, 0}, {"Vers\xc3\xb3", 500, 1000}, {"Other", 1000, 0}});
+	CHECK(readFile(both).info.frames == 1500);
+	CHECK(fileMarkers(project.exportedFile(range)).empty());
+	CHECK(fileMarkers(exported({{"cycleMarkers", Json::array({verse})}}, Json::array({cues}))) ==
+		Markers{{"At the end", 2000, 0}, {"Vers\xc3\xb3", 0, 3000}});
+
+	// An arranger chain plays its steps' markers again with each repeat.
+	const Json arranger = run(project.client, "track.add", {{"type", "arranger"}, {"timeBase", "linear"}});
+	const Json section = run(project.client, "arranger.add", {{"position", 900}, {"end", 1200}}).at("event").at("id");
+	const Json chain = run(project.client, "arranger.get").at("chains").at(0).at("id");
+	run(project.client, "arranger.setChain",
+		{{"chain", chain}, {"steps", Json::array({{{"event", section}, {"repeats", 2}}})}});
+	CHECK(fileMarkers(exported({{"arrangerChains", Json::array({chain})}}, Json::array({cues}))) ==
+		Markers{{"Hit", 100, 0}, {"Hit", 400, 0}});
+
+	Json refused = range;
+	refused.update(
+		{{"folder", project.folder.path().u8string()}, {"name", "no"}, {"markerChunk", Json::array({cues})}});
+	Json flac = refused;
+	flac["format"] = "flac";
+	CHECK_THAT(reject(project.client, "mixdown.export", flac), ContainsSubstring("WAV files only"));
+	refused["markerChunk"] = Json::array({verse});
+	CHECK_THAT(reject(project.client, "mixdown.export", refused), ContainsSubstring("no marker track"));
+}
+
+TEST_CASE("a mixdown's iXML chunk has the project, its frame rate and tempo, and the channels", "[integration]")
+{
+	Session project;
+	const ObjectId bass = project.addTrack("Bass & <Lead>", 0);
+	run(project.client, "project.set", {{"name", "Song"}, {"frameRate", "29.97dfps"}, {"startTime", 10.0}});
+	run(project.client, "settings.set", {{"values", {{"audio.broadcastAuthor", "Me"}}}});
+	run(project.client, "project.set", {{"tempo", 97.5}});
+	const std::string format = GENERATE("wav", "aiff");
+	INFO(format);
+	const auto document = [&](Json settings)
+	{
+		settings.update({{"channels", {bass}}, {"format", format}, {"start", 480}, {"end", 960}});
+		const std::string text = chunkOf(project.exportedFile(settings), "iXML");
+		INFO(text);
+		auto parsed = std::make_unique<pugi::xml_document>();
+		REQUIRE(parsed->load_string(text.c_str()));
+		return parsed;
+	};
+	const auto full = document({{"ixml", {{"tempo", true}, {"dualMono", true}}}, {"sampleRate", 96000}});
+	const auto value = [](const pugi::xml_document& from, const char* path)
+	{ return std::string(from.select_node(path).node().text().get()); };
+	CHECK(value(*full, "/BWFXML/PROJECT") == "Song");
+	CHECK(value(*full, "/BWFXML/BEXT/BWF_ORIGINATOR") == "Me");
+	CHECK(value(*full, "/BWFXML/SPEED/TIMECODE_RATE") == "30000/1001");
+	CHECK(value(*full, "/BWFXML/SPEED/TIMECODE_FLAG") == "DF");
+	CHECK(value(*full, "/BWFXML/SPEED/FILE_SAMPLE_RATE") == "96000");
+	CHECK(value(*full, "/BWFXML/SPEED/AUDIO_BIT_DEPTH") == "24");
+	CHECK(value(*full, "/BWFXML/SPEED/TIMESTAMP_SAMPLES_SINCE_MIDNIGHT_LO") == "960960");
+	CHECK(value(*full, "/BWFXML/TRACK_LIST/TRACK_COUNT") == "2");
+	CHECK(value(*full, "/BWFXML/TRACK_LIST/TRACK[1]/NAME") == "Bass & <Lead>");
+	CHECK(value(*full, "/BWFXML/TRACK_LIST/TRACK[1]/FUNCTION") == "L-MIX");
+	CHECK(value(*full, "/BWFXML/TRACK_LIST/TRACK[2]/FUNCTION") == "R-MIX");
+	CHECK(value(*full, "/BWFXML/ASWG/tempo") == "97.5");
+	CHECK(value(*full, "/BWFXML/ASWG/timeSig") == "4/4");
+
+	const auto plain = document({{"ixml", Json::object()}});
+	CHECK(value(*plain, "/BWFXML/TRACK_LIST/TRACK[1]/FUNCTION") == "LEFT");
+	CHECK(value(*plain, "/BWFXML/TRACK_LIST/TRACK[2]/FUNCTION") == "RIGHT");
+	CHECK(plain->select_node("/BWFXML/ASWG/tempo").node().empty());
+	// The mono files of a split export say which speaker they are.
+	const Json split = project.exportMixdown({{"channels", {bass}}, {"format", format}, {"channelMode", "split"},
+		{"ixml", Json::object()}, {"start", 0}, {"end", 480}});
+	CHECK_THAT(chunkOf(split.at("files").at(1).at("path").get<std::string>(), "iXML"),
+		ContainsSubstring("<TRACK_COUNT>1</TRACK_COUNT>") && ContainsSubstring("<FUNCTION>R</FUNCTION>"));
+
+	CHECK_THAT(reject(project.client, "mixdown.export",
+				   {{"folder", project.folder.path().u8string()}, {"name", "no"}, {"format", "flac"},
+					   {"ixml", Json::object()}, {"start", 0}, {"end", 480}}),
+		ContainsSubstring("WAV and AIFF"));
+}
+
+TEST_CASE("After Export takes a mixdown's files into the pool or onto new tracks as one undo step", "[integration]")
+{
+	Session project;
+	const ObjectId bass = project.addTrack("Bass", 0);
+	const ObjectId lead = project.addTrack("Lead", 500);
+	const Json folder = run(project.client, "poolFolder.add", {{"name", "Mixdowns"}}).at("folder").at("id");
+	const auto state = [&] { return run(project.client, "project.get"); };
+	const auto byId = [](const Json& objects, const Json& id)
+	{
+		const auto found =
+			std::find_if(objects.begin(), objects.end(), [&id](const Json& object) { return object.at("id") == id; });
+		REQUIRE(found != objects.end());
+		return *found;
+	};
+	const Json before = state();
+
+	const Json pooled = project.exportMixdown({{"channels", {bass, lead}}, {"start", 1000}, {"end", 4000},
+		{"afterExport", "insertToPool"}, {"poolFolder", folder}});
+	REQUIRE(pooled.at("clips").size() == 2);
+	CHECK(!pooled.contains("tracks"));
+	Json after = state();
+	CHECK(after.at("tracks").size() == before.at("tracks").size());
+	for (size_t i = 0; i < 2; ++i)
+	{
+		const Json clip = byId(after.at("clips"), pooled.at("clips").at(i));
+		CHECK(clip.at("folder") == folder);
+		CHECK(byId(after.at("media"), clip.at("media")).at("path") == pooled.at("files").at(i).at("path"));
+	}
+	run(project.client, "history.undo");
+	CHECK(state().at("clips") == before.at("clips"));
+	CHECK(fs::exists(fs::u8path(pooled.at("files").at(0).at("path").get<std::string>()))); // undo keeps the files
+
+	// A track per channel, with an event per range where it starts.
+	const Json markers =
+		run(project.client, "track.add", {{"type", "marker"}, {"timeBase", "linear"}}).at("track").at("id");
+	Json ranges = Json::array();
+	for (const int start : {1000, 3000})
+		ranges.push_back(run(project.client, "marker.add",
+			{{"track", markers}, {"type", "cycle"}, {"position", start}, {"end", start + 1000}})
+				.at("marker")
+				.at("id"));
+	const Json placed = project.exportMixdown({{"channels", {bass, lead}}, {"cycleMarkers", ranges},
+		{"sampleRate", 24000}, {"afterExport", "createAudioTrack"}});
+	REQUIRE(placed.at("tracks").size() == 2);
+	REQUIRE(placed.at("events").size() == 4);
+	after = state();
+	CHECK(byId(after.at("tracks"), placed.at("tracks").at(0)).at("name") == "Bass");
+	CHECK(byId(after.at("tracks"), placed.at("tracks").at(1)).at("name") == "Lead");
+	for (size_t i = 0; i < 4; ++i)
+	{
+		INFO(i);
+		const Json event = byId(after.at("audioEvents"), placed.at("events").at(i));
+		CHECK(event.at("track") == placed.at("tracks").at(i % 2));
+		CHECK(startOf(event) == (i < 2 ? 1000 : 3000));
+	}
+	run(project.client, "history.undo");
+	CHECK(state().at("tracks").size() == before.at("tracks").size() + 1);
+
+	// Split files each get a track.
+	const Json split = project.exportMixdown({{"channels", {bass}}, {"start", 0}, {"end", 1000},
+		{"channelMode", "split"}, {"afterExport", "createAudioTrack"}});
+	REQUIRE(split.at("tracks").size() == 2);
+	CHECK(byId(state().at("tracks"), split.at("tracks").at(1)).at("name") == "Bass-R");
+
+	// The export queue inserts each entry's files once all are written.
+	run(project.client, "mixdown.queueAdd",
+		{{"settings",
+			{{"folder", project.folder.path().u8string()}, {"name", "queued"}, {"channels", {bass}}, {"start", 200},
+				{"end", 900}, {"afterExport", "createAudioTrack"}}}});
+	const Json started = run(project.client, "mixdown.queueExport");
+	const Json job = gnubase::test::waitForJob(project.client, started.at("job").at("id").get<uint64_t>());
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	const Json event = job.at("result").at("entries").at(0).at("events").at(0);
+	CHECK(startOf(byId(state().at("audioEvents"), event)) == 200);
+
+	Json refused = {{"folder", project.folder.path().u8string()}, {"name", "no"}, {"start", 0}, {"end", 100},
+		{"poolFolder", folder}};
+	CHECK_THAT(reject(project.client, "mixdown.export", refused), ContainsSubstring("poolFolder"));
+	refused["afterExport"] = "insertToPool";
+	refused["poolFolder"] = 99999;
+	CHECK_THAT(reject(project.client, "mixdown.export", refused), ContainsSubstring("no pool folder"));
+}
+
+TEST_CASE("After Export inserts nothing into a project opened while the mixdown renders", "[integration]")
+{
+	Session project;
+	const ObjectId bass = project.addTrack("Bass", 0);
+	const Json job = gnubase::test::whileHeld(project.engine, project.client, "mixdown.export",
+		{{"folder", project.folder.path().u8string()}, {"name", "mix"}, {"channels", {bass}}, {"start", 0},
+			{"end", 1000}, {"afterExport", "createAudioTrack"}},
+		[&](uint64_t) { run(project.client, "project.new"); });
+	CHECK(job.at("state") == "failed");
+	CHECK_THAT(job.at("error").get<std::string>(), ContainsSubstring("another project was opened"));
+	CHECK(fs::exists(project.folder.path() / "mix.wav")); // written all the same
+	CHECK(run(project.client, "project.get").at("tracks").empty());
+}
+
+TEST_CASE("After Export makes a new project of a mixdown's files with the project's tempo", "[integration]")
+{
+	Session project;
+	const ObjectId bass = project.addTrack("Bass", 0);
+	const ObjectId lead = project.addTrack("Lead", 500);
+	run(project.client, "project.set", {{"tempo", 97.5}});
+	run(project.client, "project.save", {{"path", (project.folder.path() / "Open.dawproject").u8string()}});
+	const Json before = run(project.client, "project.get");
+	const Json history = run(project.client, "history.get");
+	const Json revision = run(project.client, "project.revision");
+	REQUIRE(revision.at("modified") == false);
+	const Json result = project.exportMixdown({{"channels", {bass, lead}}, {"start", 1000}, {"end", 4000},
+		{"sampleFormat", "float32"}, {"afterExport", "createNewProject"}});
+	const std::string file = result.at("project").get<std::string>();
+	CHECK_THAT(file, EndsWith("mix.dawproject"));
+	// The open project stays as it is, and saved.
+	CHECK(run(project.client, "project.get") == before);
+	CHECK(run(project.client, "history.get") == history);
+	CHECK(run(project.client, "project.revision") == revision);
+	// It isn't made of files in the open project's audio folder.
+	CHECK_THAT(reject(project.client, "mixdown.export",
+				   {{"folder", run(project.client, "project.location").at("mediaFolder")}, {"name", "no"}, {"start", 0},
+					   {"end", 1000}, {"afterExport", "createNewProject"}}),
+		ContainsSubstring("audio folder"));
+	// A second one doesn't replace it.
+	CHECK(
+		project.exportMixdown({{"channels", {bass}}, {"start", 0}, {"end", 1000}, {"afterExport", "createNewProject"}})
+			.at("project") != file);
+
+	run(project.client, "project.load", {{"path", file}});
+	const Json created = run(project.client, "project.get");
+	REQUIRE(created.at("tracks").size() == 2);
+	CHECK(created.at("tracks").at(0).at("name") == "Bass");
+	CHECK(created.at("tracks").at(1).at("name") == "Lead");
+	CHECK(created.at("tempo") == before.at("tempo"));
+	REQUIRE(created.at("audioEvents").size() == 2);
+	CHECK(startOf(created.at("audioEvents").at(0), 97.5) == 1000);
+	const std::vector<float> samples =
+		readFile(project.exportedFile({{"start", 1000}, {"end", 4000}, {"sampleFormat", "float32"}})).samples;
+	std::vector<float> sum = readFile(result.at("files").at(0).at("path").get<std::string>()).samples;
+	const std::vector<float> second = readFile(result.at("files").at(1).at("path").get<std::string>()).samples;
+	for (size_t i = 0; i < sum.size(); ++i)
+		sum[i] += second[i];
+	CHECK(firstDifference(samples, sum) == -1);
+
+	CHECK_THAT(reject(project.client, "mixdown.export",
+				   {{"folder", project.folder.path().u8string()}, {"name", "no"}, {"format", "flac"},
+					   {"afterExport", "createNewProject"}}),
+		ContainsSubstring("uncompressed"));
+}
+
+TEST_CASE("Update Display shows the levels of a mixdown on the meters and keeps their maxima", "[integration]")
+{
+	Session project;
+	const ObjectId bass = project.addTrack("Bass", 0);
+	const auto peakMax = [&](Client& client)
+	{
+		const Json peaks = run(client, "meter.get", {{"channels", {bass}}}).at("channels").at(0).at("peakMax");
+		return peaks.empty() || peaks.at(0).is_null() ? -200.0 : peaks.at(0).get<double>();
+	};
+	// The UI's reader, on the job's thread while the render waits for it.
+	float shown = 0.0F;
+	float shownMain = 0.0F;
+	project.engine.setJobProgressHook(
+		[&](uint64_t, const std::string&)
+		{
+			MeterFrame frame;
+			frame.channels = {bass};
+			project.engine.readMeters(frame);
+			shown = std::max(shown, frame.levels.at(0).peak[0]);
+			shownMain = std::max(shownMain, frame.main.peak[0]);
+		});
+	const Json range = {{"start", 0}, {"end", 6000}};
+	project.exportMixdown(range);
+	CHECK(shown == 0.0F);
+	CHECK(peakMax(project.client) == -200.0);
+
+	Json updating = range;
+	updating[GENERATE("updateDisplay", "realTime")] = true; // Real Time Export shows them anyway
+	project.exportMixdown(updating);
+	project.engine.setJobProgressHook({});
+	CHECK(shown > 0.4F);
+	CHECK(shownMain > 0.4F);
+	// The maxima stay, to see whether it clipped, until the meters are reset.
+	CHECK(peakMax(project.client) > -10.0);
+	MeterFrame frame;
+	frame.channels = {bass};
+	project.engine.readMeters(frame);
+	CHECK(frame.levels.at(0).peak[0] == 0.0F);
+	CHECK(frame.levels.at(0).peakMax[0] > 0.4F);
+	run(project.client, "meter.reset");
+	CHECK(peakMax(project.client) == -200.0);
+}
+
+TEST_CASE("Update Display measures what the main mix's file gets, whatever its ports and Listen", "[integration]")
+{
+	Session project;
+	run(project.client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"outputChannels", 4}});
+	const std::string format = GENERATE("stereo", "5.1");
+	const bool listen = GENERATE(false, true);
+	CAPTURE(format, listen);
+	Json ports = {"Output 3", "Output 4"};
+	if (format == "5.1")
+		ports.insert(ports.end(), {"", "", "", ""});
+	const Json bus = run(project.client, "bus.add", {{"direction", "output"}, {"format", format}, {"ports", ports}});
+	run(project.client, "bus.set", {{"bus", bus.at("bus").at("id")}, {"mainMix", true}});
+	const ObjectId lead = project.addTrack("Lead", 0);
+	run(project.client, "channel.set", {{"channel", lead}, {"listen", listen}});
+	int channels = 0;
+	float shown = 0.0F;
+	project.engine.setJobProgressHook(
+		[&](uint64_t, const std::string&)
+		{
+			MeterFrame frame;
+			project.engine.readMeters(frame);
+			channels = std::max(channels, frame.main.channels);
+			shown = std::max(shown, frame.main.peak[0]);
+		});
+	const Read file = readFile(project.exportedFile(
+		{{"start", 0}, {"end", 6000}, {"tail", 0.2}, {"sampleFormat", "float32"}, {"updateDisplay", true}}));
+	project.engine.setJobProgressHook({});
+	REQUIRE(peakOf(file.samples) > 0.4F);
+	CHECK(channels == file.info.channels);
+	CHECK(shown == peakOf(file.samples));
+	MeterFrame frame;
+	project.engine.readMeters(frame);
+	CHECK(frame.main.channels == file.info.channels);
+	CHECK(frame.main.peakMax[0] == peakOf(file.samples));
+	CHECK(frame.main.rmsMax[0] > 0.0F);
+	CHECK(frame.loudness.truePeakHold[0] >= peakOf(file.samples));
+}
+
+TEST_CASE("Update Display leaves out what the export plays before its range", "[integration]")
+{
+	Session project;
+	const ObjectId loud = project.addTrack("Loud", 0);
+	const ObjectId quiet = project.addTrack("Quiet", 8000, 2000);
+	const Read file = readFile(
+		project.exportedFile({{"start", 8000}, {"end", 10000}, {"sampleFormat", "float32"}, {"updateDisplay", true}}));
+	MeterFrame frame;
+	frame.channels = {loud, quiet};
+	project.engine.readMeters(frame);
+	CHECK(frame.main.peakMax[0] == peakOf(file.samples));
+	CHECK(frame.levels.at(0).peakMax[0] == 0.0F);
+	CHECK(frame.levels.at(0).rmsMax[0] == 0.0F);
+	// The RMS window starts empty too: the loud passage would raise it far above the range's peak.
+	CHECK(frame.main.rmsMax[0] > 0.0F);
+	CHECK(frame.main.rmsMax[0] <= frame.main.peakMax[0]);
+	CHECK(frame.levels.at(1).rmsMax[0] > 0.0F);
+	CHECK(frame.levels.at(1).rmsMax[0] <= frame.levels.at(1).peakMax[0]);
+}
+
+TEST_CASE("Update Display starts each meter where the range reaches it behind the path's latency", "[integration]")
+{
+	Session project;
+	const std::string position = GENERATE("postPanner", "input");
+	CAPTURE(position);
+	run(project.client, "settings.set", {{"key", "meter.position"}, {"value", position}});
+	// Loud up to the range's start, behind a limiter in an insert; a burst right at the start, on a channel whose
+	// strip has the look-ahead; and the main mix's limiter. The bursts alone are in the files.
+	const ObjectId loud = project.addTrack("Loud", 2000);
+	const Json slot = run(project.client, "plugin.insert", {{"channel", loud}, {"plugin", "builtin:limiter"}});
+	gnubase::test::waitForPlugin(project.client, slot.at("slot").at("id"));
+	const ObjectId burst = project.addTrack("Burst", 8000, 2000);
+	const ObjectId start = project.addTrack("Start", 8000, 16);
+	run(project.client, "audioEvent.set",
+		{{"event", run(project.client, "project.get").at("audioEvents").back().at("id")}, {"offset", 3000}});
+	const Json limiter = {{"limiter", {{"on", true}}}};
+	run(project.client, "channel.set", {{"channel", start}, {"strip", limiter}});
+	const Json busses = run(project.client, "project.get").at("busses");
+	const auto main =
+		std::find_if(busses.begin(), busses.end(), [](const Json& bus) { return bus.value("mainMix", false); });
+	REQUIRE(main != busses.end());
+	const ObjectId mainMix = main->at("id").get<ObjectId>();
+	run(project.client, "bus.set", {{"bus", mainMix}, {"strip", limiter}});
+	const auto vca = run(project.client, "track.add", {{"type", "vca"}}).at("channel").at("id").get<ObjectId>();
+	run(project.client, "linkGroup.add", {{"channels", {loud, start}}, {"vca", vca}});
+
+	const Read file = readFile(
+		project.exportedFile({{"start", 8000}, {"end", 10000}, {"sampleFormat", "float32"}, {"updateDisplay", true}}));
+	const float peak = peakOf(file.samples);
+	REQUIRE(peak > 0.3F);
+	REQUIRE(peak < 0.5F);
+	MeterFrame frame;
+	frame.channels = {loud, burst, start, mainMix, vca};
+	project.engine.readMeters(frame);
+	CHECK(frame.main.peakMax[0] == peak);
+	CHECK(frame.main.rmsMax[0] <= peak);
+	CHECK(frame.loudness.truePeakHold[0] < 0.6F);
+	CHECK(frame.levels.at(0).peakMax[0] == 0.0F); // nothing of the loud passage
+	CHECK(frame.levels.at(1).peakMax[0] == Catch::Approx(2000.0 / 8192.0));
+	CHECK(frame.levels.at(2).peakMax[0] == Catch::Approx(3016.0 / 8192.0)); // all of the start
+	CHECK(frame.levels.at(3).peakMax[0] == peak);
+	CHECK(frame.levels.at(4).peakMax[0] == Catch::Approx(3016.0 / 8192.0));
+}
+
+TEST_CASE("Update Display shows on a VCA fader's meter only its own channels that are exported", "[integration]")
+{
+	Session project;
+	const ObjectId a = project.addTrack("A", 0, 4000);
+	const ObjectId b = project.addTrack("B", 0, 2000);
+	const ObjectId c = project.addTrack("C", 0, 3000);
+	const auto vca = run(project.client, "track.add", {{"type", "vca"}}).at("channel").at("id").get<ObjectId>();
+	const auto [controlled, exported, peak] = GENERATE_COPY(std::tuple{Json::array({a}), Json::array({b, c}), 0.0F},
+		std::tuple{Json::array({a, b}), Json::array({b}), 2000.0F / 8192.0F});
+	CAPTURE(controlled.dump(), exported.dump());
+	run(project.client, "linkGroup.add", {{"channels", controlled}, {"vca", vca}});
+	project.exportMixdown({{"channels", exported}, {"start", 0}, {"end", 6000}, {"updateDisplay", true}});
+	MeterFrame frame;
+	frame.channels = {vca, b};
+	project.engine.readMeters(frame);
+	CHECK(frame.levels.at(0).peakMax[0] == Catch::Approx(peak));
+	CHECK(frame.levels.at(1).peakMax[0] == Catch::Approx(2000.0F / 8192.0F));
+}
+
+TEST_CASE("Reset on Start starts over the main mix's maxima that an export left", "[integration]")
+{
+	Session project;
+	project.addTrack("Lead", 0);
+	const std::string command = GENERATE("transport.play", "transport.record");
+	CAPTURE(command);
+	const auto maxima = [&project]
+	{
+		MeterFrame frame;
+		project.engine.readMeters(frame);
+		return std::pair{frame.main.peakMax[0], frame.loudness.truePeakHold[0]};
+	};
+	project.exportMixdown({{"start", 0}, {"end", 6000}, {"updateDisplay", true}});
+	const auto exported = maxima();
+	REQUIRE(exported.first > 0.4F);
+	REQUIRE(exported.second > 0.4F);
+	run(project.client, command);
+	CHECK(maxima() == exported);
+	run(project.client, "transport.stop");
+	run(project.client, "settings.set", {{"key", "meter.resetOnStart"}, {"value", true}});
+	run(project.client, command);
+	CHECK(maxima() == std::pair{0.0F, 0.0F});
 }

@@ -659,6 +659,23 @@ namespace gnubase::engine::plugins
 		return 0;
 	}
 
+	void HostManager::resetFailures(const std::function<bool(const std::string&, const std::string&)>& matches)
+	{
+		const std::scoped_lock lock(m_shared->mutex);
+		for (auto counted = m_shared->failureCounts.begin(); counted != m_shared->failureCounts.end();)
+		{
+			if (matches(counted->first, counted->second.path))
+				counted = m_shared->failureCounts.erase(counted);
+			else
+				++counted;
+		}
+		for (PluginFailure& failure : m_shared->failures)
+		{
+			if (matches(failure.plugin, failure.path))
+				failure.blocklisted = false;
+		}
+	}
+
 	std::vector<PluginFailure> HostManager::takeFailures()
 	{
 		const std::scoped_lock lock(m_shared->mutex);
@@ -848,9 +865,11 @@ namespace gnubase::engine::plugins
 						report.reason = "protocol";
 						attributable = true;
 					}
+					FailureCount& failures = m_shared->failureCounts[report.plugin];
+					failures.path = report.path;
 					if (attributable && counted.insert(report.plugin).second)
-						++m_shared->failureCounts[report.plugin];
-					report.repeat = m_shared->failureCounts[report.plugin];
+						++failures.count;
+					report.repeat = failures.count;
 					report.blocklisted = report.repeat >= g_blockAfterFailures;
 					logging::error("Plugin instance {} ({}) failed: its host process {} {}", id, report.plugin,
 						report.process, report.reason);
@@ -973,10 +992,10 @@ namespace gnubase::engine::plugins
 				"Reports the plugins that failed since the last check because their host process crashed, missed a "
 				"processing deadline (reason \"hung\") or broke the protocol, and emits plugin.failed for each with "
 				"its instance, plugin id, name, file, process, reason, how often the plugin itself failed and was "
-				"counted "
-				"(repeat, from 1; 0 when only its host failed) and "
-				"whether that put it on the blocklist (blocklisted). A failed plugin is bypassed and outputs silence. "
-				"Also emits plugin.recovered or plugin.reloadFailed for each reload that was done, and "
+				"counted since GNUbase started or plugins.reactivate took it off the blocklist (repeat, from 1; 0 when "
+				"only its host failed) and whether that put it on the blocklist (blocklisted). A failed plugin is "
+				"bypassed and outputs silence. Also emits plugin.recovered or plugin.reloadFailed for each reload that "
+				"was done, and "
 				"pluginhost.changed for each hosting mode change whose moves are done. The engine runs this on its own "
 				"as soon as a failure, a reload or the moves are done.",
 				Json{{"type", "object"}, {"additionalProperties", false}},
