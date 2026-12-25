@@ -110,6 +110,13 @@ namespace gnubase::plugin::remote
 		// whose Create timed out but may still succeed. False if it could not be sent.
 		bool post(Message type, uint32_t instance, const std::vector<uint8_t>& body, std::chrono::milliseconds timeout);
 
+		// [any] Whether the host's main thread may still wait for the answer to that question. It asks one at a time
+		// and sends nothing else meanwhile, so any later message of the host says that it has gone on.
+		bool waitsFor(uint32_t question) const noexcept
+		{
+			return m_question.load(std::memory_order_acquire) == question;
+		}
+
 		// Answers a question of an instance. False if it could not be sent.
 		bool answer(
 			uint32_t instance, uint32_t question, const std::vector<uint8_t>& body, std::chrono::milliseconds timeout);
@@ -151,6 +158,7 @@ namespace gnubase::plugin::remote
 		std::atomic<bool> m_exited{false};
 		std::atomic<bool> m_hung{false};
 		std::atomic<int64_t> m_silentSince{0}; // steady clock ticks when the unanswered request went out; 0: none
+		std::atomic<uint32_t> m_question{0};   // the id of the host's last message if it was a question, else 0
 		std::atomic<bool> m_killRequested{false};
 		std::atomic<bool> m_stopping{false};
 		std::thread m_thread; // the plugin control thread

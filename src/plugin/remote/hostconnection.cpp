@@ -231,6 +231,8 @@ namespace gnubase::plugin::remote
 
 	void HostConnection::received(const ControlMessage& message)
 	{
+		// All messages come from the host's main thread. Before a reply wakes its request and a listener runs.
+		m_question.store(isQuestion(message.type) ? message.header.request : 0, std::memory_order_release);
 		if (message.type == Message::Reply)
 		{
 			Reply reply;
@@ -271,7 +273,7 @@ namespace gnubase::plugin::remote
 			if (const auto found = m_listeners.find(message.header.instance); found != m_listeners.end())
 				found->second.first(static_cast<Notification>(notification), detail, extra);
 		}
-		else if (isQuestion(message.type) && !message.tooLarge)
+		else if (isQuestion(message.type) && !message.tooLarge && message.body.size() <= g_maxQuestion)
 		{
 			const std::scoped_lock lock(m_dispatchMutex);
 			if (const auto found = m_listeners.find(message.header.instance);

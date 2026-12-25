@@ -4026,8 +4026,26 @@ TEST_CASE("the entries a plugin adds to the host's menu are checked: count, labe
 	MenuItem labelled = entry;
 	labelled.label.assign(plugin::remote::g_maxMenuLabel, 'x');
 	CHECK(plugin::remote::validMenu({labelled}));
+	plugin::remote::Writer largest; // a question with the largest menu: no larger one is taken from a host process
+	largest.u32(1);
+	largest.u32(2);
+	largest.u32(3);
+	write(largest, std::vector<MenuItem>(plugin::remote::g_maxMenuItems, labelled));
+	CHECK(largest.data().size() == plugin::remote::g_maxQuestion);
 	labelled.label += 'x';
 	CHECK(!plugin::remote::validMenu({labelled}));
+
+	for (const char* valid : {"\xc3\xbc", "\xe2\x82\xac 1", "\xf0\x9f\x8e\xb9"})
+	{
+		labelled.label = valid;
+		CHECK(plugin::remote::validMenu({labelled}));
+	}
+	// Not valid UTF-8: a byte on its own, cut short, overlong, a surrogate and beyond Unicode.
+	for (const char* invalid : {"a\xfc", "\x80", "\xe2\x82", "\xc0\xaf", "\xed\xa0\x80", "\xf4\x90\x80\x80"})
+	{
+		labelled.label = invalid;
+		CHECK(!plugin::remote::validMenu({labelled}));
+	}
 }
 
 TEST_CASE("the plugin protocol reads at most one audio port request per port", "[unit]")

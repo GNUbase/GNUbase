@@ -4,6 +4,7 @@
 #include "platform/log.h"
 #include "platform/process.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -107,6 +108,7 @@ namespace gnubase::pluginhost
 			logging::error("The engine broke the protocol");
 			m_exitCode = 3;
 		}
+		m_answerTime = g_answerTimeout; // no request of the engine waits behind the questions so far
 		if (m_exitCode < 0)
 		{
 			// What the plugins asked of the engine.
@@ -154,11 +156,22 @@ namespace gnubase::pluginhost
 		Message question, uint32_t instance, const std::vector<uint8_t>& body, std::vector<uint8_t>& answer)
 	{
 		// The plugin is in the middle of a call on this thread, so requests that arrive meanwhile wait until it
-		// returns.
-		const auto deadline = std::chrono::steady_clock::now() + g_answerTimeout;
+		// returns. They wait behind all of its questions, which share one time limit.
+		const auto asked = std::chrono::steady_clock::now();
+		const auto deadline = asked + m_answerTime;
+		struct Spent
+		{
+			std::chrono::steady_clock::duration& left;
+			std::chrono::steady_clock::time_point asked;
+			~Spent() { left -= std::min(left, std::chrono::steady_clock::now() - asked); }
+		};
+		const Spent spent{m_answerTime, asked};
+		const auto timeout = std::chrono::duration_cast<std::chrono::milliseconds>(m_answerTime);
+		if (timeout <= 0ms)
+			return false; // the last ones have used it up
 		if (++m_question == 0)
 			++m_question;
-		if (m_writer.send(question, ControlHeader{m_question, instance}, body, g_answerTimeout) != SendResult::Sent)
+		if (m_writer.send(question, ControlHeader{m_question, instance}, body, timeout) != SendResult::Sent)
 			return false;
 		while (std::chrono::steady_clock::now() < deadline)
 		{

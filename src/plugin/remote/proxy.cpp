@@ -524,16 +524,19 @@ namespace gnubase::plugin::remote
 	void RemotePlugin::answerQuestions()
 	{
 		std::vector<Question> questions;
+		std::shared_ptr<Binding> current;
 		{
 			const std::scoped_lock lock(m_mutex);
 			questions.swap(m_questions);
+			current = m_binding;
 		}
 		for (const Question& question : questions)
 		{
-			// The plugin is gone, or has given up on an old question and goes on without the menu: showing one now
-			// would be wrong.
+			// The instance is gone or replaced, or has given up on the question and goes on without the menu: showing
+			// one now would be wrong. The age is for a plugin that has given up and hasn't returned to its host yet.
 			const std::shared_ptr<HostConnection> host = question.host.lock();
-			if (!host || host->exited() || std::chrono::steady_clock::now() - question.asked >= g_answerTimeout)
+			if (!host || host != current->host || question.instance != current->instance || host->exited() ||
+				!host->waitsFor(question.id) || std::chrono::steady_clock::now() - question.asked >= g_answerTimeout)
 				continue;
 			Writer writer;
 			try
@@ -1661,7 +1664,7 @@ namespace gnubase::plugin::remote
 		{
 			rt::assertNotRealtime("RemotePlugin::hostMenuClosed");
 			const std::shared_ptr<Binding> current = binding();
-			if (!current->host || !current->created || failure() != Failure::None)
+			if (!current->created || failure() != Failure::None) // created first: then the host is set for good
 				return;
 			Writer writer;
 			writer.u32(popup);

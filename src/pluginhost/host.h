@@ -8,6 +8,7 @@
 #include "pluginhost/formats.h"
 
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <cstdint>
 #include <deque>
@@ -67,6 +68,8 @@ namespace gnubase::pluginhost
 		// Requests that arrived while a plugin waited for an answer of the engine, in order.
 		std::deque<plugin::remote::ControlMessage> m_waiting;
 		uint32_t m_question = 0; // the id of the last question
+		// What is left of g_answerTimeout for questions until the engine's requests that wait are handled.
+		std::chrono::steady_clock::duration m_answerTime = plugin::remote::g_answerTimeout;
 		bool m_serving = false;
 		EditorFrames m_editorFrames; // before the stubs, which own frames, and the plugin files
 		Formats m_formats;           // before the stubs: plugin files stay loaded until their instances are gone

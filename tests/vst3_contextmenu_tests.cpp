@@ -337,6 +337,21 @@ namespace
 		return true;
 	}
 
+	// Makes an instance's plugin ask for its menu `times` times in one request, without a proxy.
+	bool requestMenus(plugin::remote::HostConnection& host, uint32_t instance, int times)
+	{
+		plugin::EventList events(4);
+		plugin::Event event;
+		event.type = plugin::EventType::ParamValue;
+		event.param = Menu;
+		event.value = 1.0;
+		for (int i = 0; i < times; ++i)
+			REQUIRE(events.push(event));
+		plugin::remote::Writer writer;
+		write(writer, events);
+		return host.request(plugin::remote::Message::FlushParams, instance, writer.data(), 30s).ok;
+	}
+
 	void triggerMenu(plugin::Plugin& plugin)
 	{
 		auto* params = plugin::extension<plugin::Params>(plugin);
@@ -914,24 +929,71 @@ TEST_CASE("a hosted plugin's menu request that is too late, or whose host proces
 	std::atomic<bool> asked{false};
 	remote.onNotification([&] { asked = true; });
 
-	// Nobody answers until the plugin has given up.
+	// The plugin fails and is reloaded in another host process while its question waits in the old one.
+	const std::shared_ptr<plugin::remote::HostConnection> other = plugin::remote::HostConnection::launch(options);
+	std::thread trigger([&] { static_cast<void>(requestMenus(*host, 1, 1)); }); // the host's first instance
+	bool arrived = eventually([&] { return asked.load(); });
+	remote.fail(plugin::remote::Failure::Deadline);
+	std::string error;
+	const bool reloaded = remote.reload(other, error);
+	remote.recover();
+	remote.refresh();
+	trigger.join();
+	CHECK(arrived);
+	CHECK(reloaded);
+	CHECK(engine.populated == 0);
+
+	// Nobody answers until the plugin has given up, which the reply to its request shows.
+	asked = false;
 	triggerMenu(remote);
 	CHECK(asked);
-	CHECK(menuResult(remote) == "no menu");
 	remote.refresh();
 	CHECK(engine.populated == 0);
+	CHECK(menuResult(remote) == "no menu");
 
 	// The host process dies while its question waits.
 	asked = false;
-	std::thread trigger([&] { triggerMenu(remote); });
-	const bool arrived = eventually([&] { return asked.load(); });
-	host->kill();
-	const bool exited = host->exited();
+	trigger = std::thread([&] { triggerMenu(remote); });
+	arrived = eventually([&] { return asked.load(); });
+	other->kill();
+	const bool exited = other->exited();
 	remote.refresh();
 	trigger.join();
 	CHECK(arrived);
 	CHECK(exited);
 	CHECK(engine.populated == 0);
+}
+
+TEST_CASE("a plugin's questions in one request share the time to wait for the engine", "[integration]")
+{
+	plugin::remote::LaunchOptions options;
+	options.executable = GNUBASE_PLUGINHOST;
+	const std::shared_ptr<plugin::remote::HostConnection> host = plugin::remote::HostConnection::launch(options);
+	const uint32_t instance = host->newInstance();
+	std::atomic<int> questions{0};
+	std::atomic<uint32_t> last{0};
+	host->listen(
+		instance, [](plugin::remote::Notification /*notification*/, uint32_t /*detail*/, uint32_t /*extra*/) {},
+		[&](plugin::remote::Message /*type*/, uint32_t question, const std::vector<uint8_t>& /*body*/)
+		{
+			last = question;
+			++questions;
+		});
+	plugin::remote::Writer create;
+	create.string(pluginhost::makeVst3Format()->load(GNUBASE_VST3_ADAPTERTEST)->descriptor(0).id);
+	create.string(GNUBASE_VST3_ADAPTERTEST);
+	create.u8(0); // no track info
+	create.u8(plugin::remote::OffersContextMenu);
+	REQUIRE(host->request(plugin::remote::Message::Create, instance, create.data(), 30s).ok);
+
+	// Nobody answers the first question, so the second fails without reaching the engine.
+	REQUIRE(requestMenus(*host, instance, 2));
+	CHECK(questions == 1);
+	CHECK(!host->waitsFor(last)); // the reply shows that the plugin has given up
+	// The next request has the whole time again.
+	REQUIRE(requestMenus(*host, instance, 1));
+	CHECK(questions == 2);
+	host->listen(instance, {});
 }
 
 TEST_CASE("closing a VST3 editor drops the open popup's targets before the view goes", "[integration]")

@@ -173,7 +173,8 @@ namespace gnubase::plugin::remote
 		bool populateContextMenu(uint32_t param, std::vector<MenuItem>& items) override;
 		bool performContextMenuAction(uint32_t param, uint32_t action) override;
 
-		// MenuPopup: doesn't wait for the host, and does nothing once the plugin failed.
+		// MenuPopup: doesn't wait until the host has handled it, only for room to send it, for Deadlines::query at
+		// most. Does nothing once the plugin failed.
 		void hostMenuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept override;
 
 		// RemoteControls: from the proxy's cache, so reading them never waits for the host.
@@ -302,7 +303,7 @@ namespace gnubase::plugin::remote
 		{
 			std::shared_ptr<HostConnection> host;
 			uint32_t instance = 0;
-			bool created = false;
+			std::atomic<bool> created{false}; // set after `instance`; hostMenuClosed reads it without m_callMutex
 			bool active = false;
 			ipc::Connection audio; // while active
 			// While active: channels per port, as the instance was activated with.

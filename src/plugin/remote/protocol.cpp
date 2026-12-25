@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "plugin/remote/protocol.h"
 
+#include "platform/text.h"
+
 #include <algorithm>
 #include <cstring>
 #include <thread>
@@ -494,7 +496,7 @@ namespace gnubase::plugin::remote
 		size_t open = 0;
 		for (const MenuItem& item : items)
 		{
-			if (item.label.size() > g_maxMenuLabel)
+			if (item.label.size() > g_maxMenuLabel || !text::isUtf8(item.label))
 				return false;
 			if (item.kind == MenuItem::Kind::BeginSubmenu)
 				++open;

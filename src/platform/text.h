@@ -2,7 +2,9 @@
 #pragma once
 
 #include <algorithm>
+#include <cstddef>
 #include <string>
+#include <string_view>
 
 // Text helpers for the engine and the UI, which keep text in UTF-8.
 namespace gnubase::text
@@ -19,6 +21,48 @@ namespace gnubase::text
 	{
 		std::transform(text.begin(), text.end(), text.begin(), [](char c) { return asciiLower(c); });
 		return text;
+	}
+
+	// The length of the UTF-8 character at the start of a text that isn't empty, 0 if it isn't valid.
+	inline size_t utf8Length(std::string_view text) noexcept
+	{
+		const auto byte = [text](size_t i) { return static_cast<unsigned char>(text[i]); };
+		const unsigned char first = byte(0);
+		if (first < 0x80)
+			return 1;
+		if (first < 0xc2 || first > 0xf4)
+			return 0;
+		size_t length = 2;
+		if (first >= 0xf0)
+			length = 4;
+		else if (first >= 0xe0)
+			length = 3;
+		if (text.size() < length)
+			return 0;
+		for (size_t i = 1; i < length; ++i)
+		{
+			if ((byte(i) & 0xc0) != 0x80)
+				return 0;
+		}
+		// Overlong forms, surrogates and what is beyond Unicode.
+		const unsigned char second = byte(1);
+		if ((first == 0xe0 && second < 0xa0) || (first == 0xed && second > 0x9f) || (first == 0xf0 && second < 0x90) ||
+			(first == 0xf4 && second > 0x8f))
+			return 0;
+		return length;
+	}
+
+	// Whether text is valid UTF-8.
+	inline bool isUtf8(std::string_view text) noexcept
+	{
+		while (!text.empty())
+		{
+			const size_t length = utf8Length(text);
+			if (length == 0)
+				return false;
+			text.remove_prefix(length);
+		}
+		return true;
 	}
 
 	// Whether text ends with end, ignoring the case of ASCII letters.

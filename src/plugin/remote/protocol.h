@@ -88,8 +88,10 @@ namespace gnubase::plugin::remote
 		Fragment = 200,
 	};
 
-	// How long a plugin that asks for the host's menu waits for the engine: shorter than Deadlines::query, so a request
-	// of the engine that waits for the host's main thread meanwhile is still answered in time.
+	// How long plugins that ask for the host's menu wait for the engine: all questions together until the host's main
+	// loop has handled the engine's requests, so one that nobody answers uses it up. A request of the engine that
+	// arrives meanwhile, also the command thread's quick calls, waits that long too, but not until Deadlines::query,
+	// which is longer. Audio threads never wait for it.
 	inline constexpr std::chrono::milliseconds g_answerTimeout{1000};
 
 	constexpr bool isQuestion(Message type) noexcept
@@ -354,7 +356,11 @@ namespace gnubase::plugin::remote
 	inline constexpr uint32_t g_maxMenuItems = 1024;
 	// The longest label, in bytes, of an entry a plugin adds to the host's menu.
 	inline constexpr size_t g_maxMenuLabel = 1024;
-	// Whether a plugin's entries may go into the host's menu: within these limits, and every submenu that begins ends.
+	// The largest question of a host process that the engine takes, in bytes: HostMenuPopupWith with a full menu, with
+	// its parameter, position and count and then each entry's kind, action, label with its length, and two flags.
+	inline constexpr size_t g_maxQuestion = 16 + (g_maxMenuItems * (11 + g_maxMenuLabel));
+	// Whether a plugin's entries may go into the host's menu: within these limits, labels in valid UTF-8, and every
+	// submenu that begins ends.
 	bool validMenu(const std::vector<MenuItem>& items);
 	// The most remote control pages a plugin may have.
 	inline constexpr uint32_t g_maxRemoteControlsPages = 1024;
