@@ -5,6 +5,7 @@
 #include "engine/engine.h"
 #include "engine/midi/drummaps.h"
 #include "engine/plugins/pluginmanager.h"
+#include "engine/processors/ambisonics.h"
 #include "engine/processors/drummachine.h"
 #include "engine/processors/effects.h"
 #include "engine/processors/gainpan.h"
@@ -268,6 +269,15 @@ namespace gnubase::engine::processors
 		const std::vector<Builtin>& registry()
 		{
 			static const std::vector<Builtin> builtins = {
+				{{"ambisonicsRotator", "Ambisonics Rotator",
+					 "Turns the sound field of an Ambisonics channel as it is heard with the head turned by yaw (to "
+					 "the "
+					 "right), pitch (up) and roll (to the right shoulder). Other channels pass unchanged.",
+					 false,
+					 {number(AmbisonicsRotator::Yaw, "Yaw", -180.0, 180.0, 0.0, "°"),
+						 number(AmbisonicsRotator::Pitch, "Pitch", -180.0, 180.0, 0.0, "°"),
+						 number(AmbisonicsRotator::Roll, "Roll", -180.0, 180.0, 0.0, "°")}},
+					make<AmbisonicsRotator>()},
 				{{"compressor", "Compressor",
 					 "A compressor with a soft knee, peak or RMS detection and makeup gain. Channels are linked.",
 					 false,

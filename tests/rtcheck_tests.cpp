@@ -453,6 +453,29 @@ TEST_CASE("the meters measure at every RMS resolution and sample rate without al
 	CHECK(g_violations == 0);
 }
 
+TEST_CASE("the surround panner and the Ambisonics rotation work out their gains without allocating", "[unit]")
+{
+	using namespace gnubase::engine;
+	for (const std::string& name : formatNames()) // the table of formats is made off the audio thread
+		channelCount(formatFromName(name).value_or(ChannelFormat::None));
+	const RecordViolations record;
+	float sum = 0.0f;
+	{
+		const ScopedRealtimeContext realtime;
+		SurroundPan settings;
+		settings.centerDistribution = settings.frontDivergence = settings.lfe = settings.sourceSize = 50.0;
+		for (const ChannelFormat format : {ChannelFormat::Surround714, ChannelFormat::Ambisonics3})
+		{
+			SurroundGains gains{};
+			surroundGains(format, 2, 0.3, settings, gains);
+			sum += gains[0][0];
+		}
+		sum += ambisonicsRotation(10.0, 20.0, 30.0)[1][1];
+	}
+	CHECK(sum > 0.0f);
+	CHECK(g_violations == 0);
+}
+
 TEST_CASE("every built-in processor processes notes and parameter changes without allocating", "[unit]")
 {
 	using namespace gnubase::engine::graph;

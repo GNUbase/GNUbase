@@ -419,6 +419,7 @@ add_library(gnubase-engine STATIC
 	plugins/slotinstances.cpp plugins/slotinstances.h
 	processors/builtin.cpp processors/builtin.h
 	processors/builtinplugin.cpp processors/builtinplugin.h
+	processors/ambisonics.cpp processors/ambisonics.h
 	processors/drummachine.cpp processors/drummachine.h
 	processors/effects.h
 	processors/gainpan.cpp processors/gainpan.h
