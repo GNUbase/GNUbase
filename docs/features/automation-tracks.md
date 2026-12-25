@@ -211,8 +211,10 @@ places a point and where a moved point lands ([snap.md](snap.md)); Ctrl with Alt
 - **Select All Events** (`automation.selectAllEvents`) in the context menu of an automation track, in the event display
   and in the track list, selects all points of the selected automation tracks. A left press on an automation track in the
   event display, with any tool but zoom and play, selects only it, a right click selects it unless it is selected
-  already, and a right click elsewhere in the display deselects the automation tracks. An automation track stays
-  selected when its lane is added, as by a paste, and when undo takes that lane again.
+  already, and a right click elsewhere in the display deselects the automation tracks. So does selecting a track: a
+  click on its row, on its channel in a mixer while the two selections are synced ([track-list.md](track-list.md)), or
+  adding one; none of them changes the selected points or range. An automation track stays selected when its lane is
+  added, as by a paste, and when undo takes that lane again.
 - **Escape** cancels a drag on an automation track: nothing is edited, and after a rectangle, drawing with Alt or a new
   range, the points selected before the press that are still there and show are selected again, or the range on an
   automation track is (not events or a range of tracks). An edit that the engine refuses is reported in the event

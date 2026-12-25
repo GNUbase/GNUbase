@@ -9,6 +9,7 @@
 #include "engine/processors/builtin.h"
 #include "ui/automation.h"
 #include "ui/canvas.h"
+#include "ui/docking.h"
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
 #include "ui/markers.h"
@@ -2497,6 +2498,81 @@ TEST_CASE("Paste puts automation points onto the automation track pressed last, 
 	REQUIRE(f.app.waitUntil([&] { return f.seconds(pan).size() + f.seconds().size() == 8; }));
 	CHECK(f.seconds(pan) == std::vector<double>{1, 2, 6, 7, 10, 11});
 	CHECK(f.seconds() == std::vector<double>{1, 2});
+}
+
+TEST_CASE("a mixer channel or an added track selected deselects automation tracks and keeps points, as a click on a "
+		  "track does",
+	"[ui]")
+{
+	const std::string way = GENERATE("row", "mixer", "added");
+	CAPTURE(way);
+	PointClipboard f(4);
+	const auto pan = f.app.call("automationLane.add", {{"track", f.track}, {"target", {{"type", "pan"}}}})
+						 .at("lane")
+						 .at("id")
+						 .get<uint64_t>();
+	f.settle(pan);
+	const Json added = f.app.call("track.add", {{"type", "midi"}});
+	const auto other = added.at("track").at("id").get<uint64_t>();
+	f.app.call("midiPart.add", {{"track", other}, {"position", 0}, {"length", 480}});
+	const auto parts = [&] { return f.app.call("project.get").at("midiParts").size(); };
+	f.display.showAutomationTargets(f.track, {{{"type", "volume"}}, {{"type", "pan"}}});
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, ".automation-row").size() == 2; }));
+	if (way == "mixer") // it covers the other track's row
+		f.app.appUi().docking().open("mixer");
+	const std::string strip =
+		"#lower-zone .mixer-channel[channel=" + added.at("channel").at("id").dump() + "] .mixer-channel-name";
+	REQUIRE(f.app.waitUntil([&] { return way != "mixer" || elements(f.app, strip).size() == 1; }));
+	ui::TrackList& list = *f.app.appUi().trackList();
+	const auto selectOther = [&]
+	{
+		if (way == "row")
+			f.click(row(other) + " .track-name");
+		else if (way == "mixer")
+			f.click(strip);
+		else
+			list.selectAdded({other});
+		f.app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(list.selection() == std::vector<uint64_t>{other});
+	};
+
+	f.select({0, 1});
+	f.run("edit.copy");
+	REQUIRE(f.app.waitUntil([&] { return f.canRun("edit.paste"); }));
+	const Json box = elements(f.app, ".automation-row").at(1).at("box");
+	f.clickAt(box.at("x").get<int>() + 10, box.at("y").get<int>() + (box.at("height").get<int>() / 2));
+	REQUIRE(list.selectedLanes() == std::vector<uint64_t>{pan});
+	list.select({f.track});
+	REQUIRE(f.selected() == 2);
+	selectOther();
+	CHECK(f.selected() == 2);
+	CHECK(list.selectedLanes().empty());
+	CHECK(elements(f.app, ".automation-row.selected").empty());
+
+	// Paste goes to the points' own lane, not onto the automation track selected before.
+	f.cursor(6.0);
+	f.run("edit.paste");
+	REQUIRE(f.app.waitUntil([&] { return f.seconds().size() + f.seconds(pan).size() == 6; }));
+	CHECK(f.seconds() == std::vector<double>{1, 2, 3, 4, 6, 7});
+	f.settle(f.volume);
+	REQUIRE(f.app.waitUntil([&] { return f.selected() == 2; }));
+
+	// Delete takes the points, and without any the selected event on the track.
+	selectOther();
+	f.run("edit.delete");
+	REQUIRE(f.app.waitUntil([&] { return f.seconds() == std::vector<double>{1, 2, 3, 4}; }));
+	CHECK(parts() == 1);
+	f.settle(f.volume);
+	f.display.selectFirstOn(other);
+	selectOther();
+	f.run("edit.delete");
+	REQUIRE(f.app.waitUntil([&] { return parts() == 0; }));
+	CHECK(f.seconds() == std::vector<double>{1, 2, 3, 4});
+
+	// A range on an automation track stays too.
+	f.display.setAutomationRange(ui::AutomationRange{f.volume.get<uint64_t>(), 24000, 120000});
+	selectOther();
+	CHECK(f.display.automationRange().has_value());
 }
 
 TEST_CASE("points on automation tracks that don't show are not selected", "[ui]")

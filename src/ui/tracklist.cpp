@@ -1486,6 +1486,7 @@ namespace gnubase::ui
 				folders.erase(parent);
 		if (folders != m_folded)
 			fold(std::move(folders));
+		deselectLanes();
 		select(tracks);
 		reveal(tracks.back());
 		reveal(tracks.front()); // the first one shows also when they don't all fit
@@ -4181,6 +4182,13 @@ namespace gnubase::ui
 			m_selectedLanes = {lane}; // a right click on one that isn't selected selects it, for the context menu
 		}
 		showLaneSelection();
+	}
+
+	void TrackList::deselectLanes()
+	{
+		m_selectedLanes.clear();
+		if (alive())
+			showLaneSelection();
 	}
 
 	void TrackList::showLaneSelection()

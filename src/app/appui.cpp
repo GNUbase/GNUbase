@@ -3869,6 +3869,7 @@ namespace gnubase::app
 				[this](uint64_t track) { return m_trackList->shows(track); });
 			if (shown.empty() && !tracks.empty())
 				return;
+			m_trackList->deselectLanes(); // so that Paste doesn't go onto an automation track selected before (#2876)
 			m_trackList->select(shown);
 			syncMixers(&from);
 		};
