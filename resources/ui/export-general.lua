@@ -179,6 +179,9 @@ end
 
 function mixdown.exportAccepted(document, result, parameters)
 	if parameters.afterExport == "createNewProject" then mixdown.openNewProject(result.job.id) end
+	-- The next dialog opens with these, and still asks if this one did.
+	parameters.conflicts = valueOf(document, "mixdown-conflicts")
+	pcall(gnubase.mixdown.setLastExport, {settings = parameters})
 	local following = nextName(document)
 	mixdown.remembered = following and {key = projectKey(), name = following} or nil
 	if not checked(document, "mixdown-keep-open") then document:Close(); return end
