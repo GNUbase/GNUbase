@@ -245,8 +245,8 @@ namespace gnubase::ui
 
 		// Whether the OS has a menu bar for GNUbase's menus outside its windows (macOS), and showing them there. The
 		// keys that the items show run through the key commands, so the menu bar takes one only while none of GNUbase's
-		// windows has the keyboard, and only the application menu's while one of the OS's has it, such as a file dialog.
-		// setSystemMenuBar does nothing without such a menu bar.
+		// windows has the keyboard, and only the application menu's while one of the OS's has it, such as a file
+		// dialog. setSystemMenuBar does nothing without such a menu bar.
 		virtual bool hasSystemMenuBar() const = 0;
 		virtual void setSystemMenuBar(const SystemMenuBar& menuBar) = 0;
 		// The window with the keyboard focus, or 0.

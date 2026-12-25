@@ -13,10 +13,10 @@ namespace gnubase::ui
 	// Quit.
 	//
 	// The menus show the items' keys. A key pressed while the application has a key window (NSApp.keyWindow) is that
-	// window's, except for the application menu's own keys (Hide, Hide Others): one of GNUbase's windows gets it through
-	// SDL, which runs its key command. In a window of the OS's, such as a file dialog or the About panel, SDL sends no
-	// key, so the menu bar runs the application menu's (Quit, Preferences) and closes the window with Cmd+W, and no
-	// other key reaches the project behind. Without a key window, e.g. with all of them minimized, the menu bar runs
-	// every item's key.
+	// window's, except for the application menu's own keys (Hide, Hide Others): one of GNUbase's windows gets it
+	// through SDL, which runs its key command. In a window of the OS's, such as a file dialog or the About panel, SDL
+	// sends no key, so the menu bar runs the application menu's (Quit, Preferences) and closes the window with Cmd+W,
+	// and no other key reaches the project behind. Without a key window, e.g. with all of them minimized, the menu bar
+	// runs every item's key.
 	std::shared_ptr<void> showMacMenuBar(const SystemMenuBar& menuBar);
 }
