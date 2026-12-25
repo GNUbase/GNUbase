@@ -16,7 +16,7 @@
 	</script>
 </head>
 <body data-i18n-help="help.dialog.importNewProject" data-i18n-document-title="exchange.newProjectTitle">
-	<dialog id="import-new-project-dialog">
+	<dialog class="exchange-dialog" id="import-new-project-dialog">
 		<div class="dialog-titlebar" data-i18n="exchange.newProjectTitle"/>
 		<div class="row" data-i18n="exchange.newProjectQuestion"/>
 		<div class="row">

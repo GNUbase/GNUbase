@@ -116,7 +116,7 @@
 	</script>
 </head>
 <body data-i18n-help="help.dialog.omfExport" onshow="OmfExport.load(document)" data-i18n-document-title="omf.exportTitle">
-	<dialog id="omf-export-dialog">
+	<dialog class="exchange-dialog" id="omf-export-dialog">
 		<div class="dialog-titlebar" data-i18n="omf.exportTitle"/>
 		<div class="exchange-tracks" id="omf-export-tracks"/>
 		<div class="row">

@@ -87,7 +87,7 @@
 	</script>
 </head>
 <body data-i18n-help="help.dialog.omfImport" onshow="OmfImport.load(document)" data-i18n-document-title="omf.importTitle">
-	<dialog id="omf-import-dialog">
+	<dialog class="exchange-dialog" id="omf-import-dialog">
 		<div class="dialog-titlebar" data-i18n="omf.importTitle"/>
 		<div class="exchange-tracks" id="omf-import-tracks"/>
 		<div class="row">
