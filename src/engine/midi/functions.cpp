@@ -822,6 +822,8 @@ namespace gnubase::engine::midi
 			const Ticks newStart = span.at(start);
 			for (ExpressionPoint& point : note.expressions)
 				point.position = std::max<Ticks>(span.at(start + point.position) - newStart, 0);
+			const Ticks end = start + note.length;
+			note.releaseLength = std::max<Ticks>(span.at(end + note.releaseLength) - span.at(end), 0);
 			note.length = std::max<Ticks>(span.at(start + note.length) - newStart, 1);
 			note.position = newStart - partStart;
 		}

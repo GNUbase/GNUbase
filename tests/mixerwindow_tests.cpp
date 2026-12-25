@@ -549,7 +549,7 @@ TEST_CASE("a mixer window opens with F3 and follows the track list live", "[ui]"
 	for (const uint64_t id : {input, output})
 	{
 		CHECK(elements(app, window, strip(id) + " fader").size() == 1);
-		CHECK(elements(app, window, strip(id) + " button[control]").size() == 2);
+		CHECK(elements(app, window, strip(id) + " .mixer-fader button[control]").size() == 2);
 		CHECK(elements(app, window, strip(id) + " button[control=read]").size() == 1);
 		CHECK(elements(app, window, strip(id) + " button[control=write]").size() == 1);
 	}

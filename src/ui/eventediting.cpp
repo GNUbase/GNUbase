@@ -520,8 +520,8 @@ namespace gnubase::ui
 				(command == "event.set" && (parameters.contains("mute") || parameters.contains("lock")))))
 			parameters["wholeGroups"] = true;
 		m_binding.send(command, std::move(parameters),
-			[this, selectResult, slices = command == "event.closeGaps", alive = std::weak_ptr<bool>(m_alive)](
-				const engine::Result& result)
+			[this, selectResult, slices = command == "event.closeGaps" || command == "event.bounce",
+				alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
 				if (alive.expired())
 					return;
@@ -1090,12 +1090,15 @@ namespace gnubase::ui
 			{"audio.dissolvePart",
 				[this]
 				{
-					std::vector<uint64_t> parts;
-					for (const Shown* shown : selectedEvents())
-						if (!shown->audio && !shown->midi)
-							parts.push_back(shown->id);
-					if (!parts.empty())
+					if (const std::vector<uint64_t> parts = selectedAudioParts(); !parts.empty())
 						edit("event.dissolvePart", {{"events", parts}}, true);
+				}},
+			// Bounce Selection (reference manual p. 246): the dialog asks whether to replace them (dialogEvent).
+			{"audio.bounceSelection",
+				[this]
+				{
+					if (canRun("audio.bounceSelection"))
+						openDialog("bounce-selection.rml");
 				}},
 
 			{"locate.nudgeCursorLeft", nudgeCursor(-1)},
@@ -1257,6 +1260,8 @@ namespace gnubase::ui
 		}
 		if (const std::optional<bool> points = canRunOnPoints(action))
 			return *points;
+		if (action == "audio.bounceSelection")
+			return !selectedAudio().empty() || !selectedAudioParts().empty();
 		if (action == "edit.paste" || action == "edit.pasteTime" || action == "edit.pasteAtOrigin" ||
 			action == "edit.pasteRelative")
 			return m_copied;
