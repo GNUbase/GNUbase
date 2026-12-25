@@ -393,6 +393,12 @@ namespace gnubase::ui
 			return value;
 		}
 
+		// Whether a strip's bus, or null, has insert slots: a top-level output bus (#2913, reference manual p. 545).
+		bool hasInserts(const Json* bus)
+		{
+			return bus != nullptr && bus->contains("slots");
+		}
+
 		// The pre section, the equalizer and the strip's dynamics (reference manual pp. 473-489), and the sends
 		// (pp. 552-557). Every strip has the sections, so that the docking system learns them from the first one; only
 		// audio channels and busses have processing controls, and only audio channels have sends. The mixers hide them
@@ -2570,9 +2576,9 @@ namespace gnubase::ui
 					"</div>";
 			rml += sectionsRml(audio || channel->bus != nullptr, m_kind == MixerKind::ChannelSettings, audio,
 				m_kind != MixerKind::LowerZone, m_strings.text("inserts.title"),
-				audio ? R"(<div class="mixer-inserts-header">)" + encode(m_strings.text("inserts.title")) + "</div>" +
-						m_insertRack->rowsRml()
-					  : std::string());
+				audio || hasInserts(channel->bus) ? R"(<div class="mixer-inserts-header">)" +
+						encode(m_strings.text("inserts.title")) + "</div>" + m_insertRack->rowsRml()
+												  : std::string());
 			// The Quick Controls section of a track's channel (reference manual p. 495); busses have none.
 			if (m_kind != MixerKind::ChannelSettings && channel->track != 0)
 				rml += quickControlsRml(m_strings);
@@ -3092,9 +3098,9 @@ namespace gnubase::ui
 		const Json* values = channel.channel != nullptr ? channel.channel : channel.bus;
 		if (values == nullptr)
 			return;
-		if (channel.channel != nullptr)
+		if (channel.channel != nullptr || hasInserts(channel.bus))
 			if (Rml::Element* section = strip.QuerySelector("[section=inserts]"))
-				m_insertRack->show(m_project, *channel.channel, *section, m_binding.handed());
+				m_insertRack->show(m_project, *values, *section, m_binding.handed());
 		const Json& json = *values;
 		// The display line (reference manual p. 458): the number and the name of the channel's link group.
 		if (Rml::Element* link = strip.QuerySelector(".mixer-link"); link != nullptr && !link->IsClassSet("editing"))

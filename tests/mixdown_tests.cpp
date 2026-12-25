@@ -2842,6 +2842,42 @@ TEST_CASE("Update Display leaves the gain reduction before the range out", "[int
 	}
 }
 
+TEST_CASE(
+	"Update Display shows a bus's gain reduction from the range's start with inserts after its fader", "[integration]")
+{
+	Session project;
+	// A burst at the range's start, shorter than the latency of the inserts after the fader, 1 ms each: the bus's
+	// limiter has let go again when the burst leaves them.
+	project.addTrack("Burst", 20000, 16);
+	run(project.client, "audioEvent.set",
+		{{"event", run(project.client, "project.get").at("audioEvents").back().at("id")}, {"offset", 3000}});
+	const Json busses = run(project.client, "project.get").at("busses");
+	const auto main =
+		std::find_if(busses.begin(), busses.end(), [](const Json& bus) { return bus.value("mainMix", false); });
+	REQUIRE(main != busses.end());
+	const ObjectId mainMix = main->at("id").get<ObjectId>();
+	for (int i = 0; i < 8; ++i)
+	{
+		const Json slot = run(project.client, "plugin.insert", {{"channel", mainMix}, {"plugin", "builtin:limiter"}});
+		gnubase::test::waitForPlugin(project.client, slot.at("slot").at("id"));
+	}
+	run(project.client, "bus.set",
+		{{"bus", mainMix}, {"preFaderSlots", 0},
+			{"strip", {{"limiter", {{"on", true}, {"threshold", -30.0}, {"release", 1.0}}}}}});
+	float shown = 0.0F;
+	project.engine.setJobProgressHook(
+		[&](uint64_t, const std::string&)
+		{
+			MeterFrame frame;
+			frame.channels = {mainMix};
+			project.engine.readMeters(frame);
+			shown = std::max(shown, frame.reductions.at(0)[LimiterModule].value_or(0.0F));
+		});
+	project.exportMixdown({{"start", 20000}, {"end", 30000}, {"updateDisplay", true}});
+	project.engine.setJobProgressHook({});
+	CHECK(shown > 10.0F);
+}
+
 TEST_CASE("Update Display starts each meter where the range reaches it behind the path's latency", "[integration]")
 {
 	Session project;
@@ -2849,7 +2885,8 @@ TEST_CASE("Update Display starts each meter where the range reaches it behind th
 	CAPTURE(position);
 	run(project.client, "settings.set", {{"key", "meter.position"}, {"value", position}});
 	// Loud up to the range's start, behind a limiter in an insert; a burst right at the start, on a channel whose
-	// strip has the look-ahead; and the main mix's limiter. The bursts alone are in the files.
+	// strip has the look-ahead; and the main mix's limiters, in an insert (#2911) and its strip. The bursts alone are
+	// in the files.
 	const ObjectId loud = project.addTrack("Loud", 2000);
 	const Json slot = run(project.client, "plugin.insert", {{"channel", loud}, {"plugin", "builtin:limiter"}});
 	gnubase::test::waitForPlugin(project.client, slot.at("slot").at("id"));
@@ -2865,6 +2902,8 @@ TEST_CASE("Update Display starts each meter where the range reaches it behind th
 	REQUIRE(main != busses.end());
 	const ObjectId mainMix = main->at("id").get<ObjectId>();
 	run(project.client, "bus.set", {{"bus", mainMix}, {"strip", limiter}});
+	const Json busSlot = run(project.client, "plugin.insert", {{"channel", mainMix}, {"plugin", "builtin:limiter"}});
+	gnubase::test::waitForPlugin(project.client, busSlot.at("slot").at("id"));
 	const auto vca = run(project.client, "track.add", {{"type", "vca"}}).at("channel").at("id").get<ObjectId>();
 	run(project.client, "linkGroup.add", {{"channels", {loud, start}}, {"vca", vca}});
 

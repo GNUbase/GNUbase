@@ -796,6 +796,13 @@ valuefield.editing .valuefield-text
 	min-width: 72dp;
 }
 
+/* The external sync's status keeps the width of the longest, Lock 29.97dfps, while it changes (docs/features/sync.md). */
+.transport .sync-status
+{
+	min-width: 88dp;
+	margin: 0 4dp;
+}
+
 /* Locked to the locators, the punch points have no position fields (reference manual p. 319). */
 .transport-section textdisplay.locked
 {
@@ -3397,12 +3404,12 @@ splitter.column .splitter-grip-horizontal
 	overflow: hidden;
 	white-space: nowrap;
 	text-align: left;
+	drag: drag; /* a loaded slot's effect, to another slot */
 }
 
-/* An effect's name is dragged onto another slot, which has the state class .drop-target meanwhile. */
-.insert:not(.empty) .insert-name
+.insert.empty .insert-name
 {
-	drag: drag-drop;
+	drag: none;
 }
 
 .insert .insert-bypass, .insert .insert-active, .insert .insert-edit
@@ -3522,6 +3529,19 @@ splitter.column .splitter-grip-horizontal
 {
 	display: block;
 	height: 2dp;
+}
+
+/* Where a dragged effect lands: a line that moves no row, so that the slot under the mouse stays the same. */
+.insert-divider.drop
+{
+	height: 2dp;
+	padding: 1dp 0;
+	margin: -2dp 0;
+}
+
+.insert-divider.at.drop
+{
+	margin: 0;
 }
 
 /* The event received indicator (the sampler's panel, the instruments' rack slots and panels): code sets .lit, the

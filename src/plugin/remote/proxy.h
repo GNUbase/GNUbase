@@ -115,6 +115,7 @@ namespace gnubase::plugin::remote
 							   public NoteNames,
 							   public Params,
 							   public ParamTextQuery,
+							   public GuiCapture,
 							   public State,
 							   public Presets,
 							   public Latency,
@@ -188,6 +189,9 @@ namespace gnubase::plugin::remote
 		bool guiSetTransient(const WindowHandle& owner) override;
 		bool guiShow() override;
 		bool guiHide() override;
+
+		// GuiCapture: the frame window of the host process that the editor is in.
+		bool guiCapture(EditorImage& image, std::string& error) const override;
 
 		// TrackInfoListener: the engine's track info changed; the instance gets it and its plugin hears it.
 		void trackInfoChanged() override;

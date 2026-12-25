@@ -4,6 +4,7 @@
 #include "engine/time/tempomap.h"
 #include "platform/log.h"
 #include "ui/signaturetrack.h"
+#include "ui/stringtable.h"
 #include "ui/tempotrack.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
@@ -135,6 +136,10 @@ namespace gnubase::ui
 				show();
 			}));
 		m_subscriptions.push_back(m_binding.on("project.reset", [this](const engine::Event&) { requestQuantize(); }));
+		m_subscriptions.push_back(
+			m_binding.on("link.changed", [this](const engine::Event& event) { followLink(event.data); }));
+		m_subscriptions.push_back(
+			m_binding.on("sync.changed", [this](const engine::Event& event) { followSync(event.data); }));
 		m_subscriptions.push_back(m_binding.on("metronome.changed",
 			[this](const engine::Event& event)
 			{
@@ -191,6 +196,18 @@ namespace gnubase::ui
 				if (result.ok())
 					followTransport(result.value, result.request);
 				answered();
+			});
+		m_binding.send("sync.get", Json::object(),
+			[this, alive](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok())
+					followSync(result.value);
+			});
+		m_binding.send("link.get", Json::object(),
+			[this, alive](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok())
+					followLink(result.value);
 			});
 		m_binding.send("settings.get", {{"key", g_formatsKey}},
 			[this, alive](const engine::Result& result)
@@ -458,6 +475,21 @@ namespace gnubase::ui
 			});
 	}
 
+	void TransportControls::followSync(const Json& sync)
+	{
+		m_externalSync = sync.at("sources").at("externalSync").get<bool>();
+		const Json& rate = sync.at("status").at("frameRate");
+		m_syncRate = rate.is_string() ? rate.get<std::string>() : std::string();
+		show();
+	}
+
+	void TransportControls::followLink(const Json& link)
+	{
+		m_link = link.at("enabled").get<bool>();
+		m_linkPeers = link.at("peers").get<uint64_t>();
+		show();
+	}
+
 	time::TimeSignature TransportControls::clickSignature() const
 	{
 		return m_time.signatures.signatureAt(m_time.tempo.toTicks(static_cast<double>(m_position) / m_time.sampleRate));
@@ -698,6 +730,26 @@ namespace gnubase::ui
 				{
 					m_countIn = !m_countIn; // until metronome.changed says so
 					m_binding.send("metronome.set", {{"countIn", {{"enabled", m_countIn}}}});
+					show();
+					return;
+				}
+				if (attribute(*field, "field") == "externalSync")
+				{
+					// Ctrl-click, or Cmd on macOS, opens the setup instead (reference manual p. 1507).
+					if (event.GetParameter<int>("ctrl_key", 0) != 0 || event.GetParameter<int>("meta_key", 0) != 0)
+					{
+						m_run("window.syncSetup", Json::object());
+						return;
+					}
+					m_externalSync = !m_externalSync; // until sync.changed says so
+					m_binding.send("sync.set", {{"sources", {{"externalSync", m_externalSync}}}});
+					show();
+					return;
+				}
+				if (attribute(*field, "field") == "link")
+				{
+					m_link = !m_link; // until link.changed says so
+					m_binding.send("link.set", {{"enabled", m_link}});
 					show();
 					return;
 				}
@@ -980,6 +1032,24 @@ namespace gnubase::ui
 			setChecked(*element, m_autoQuantize);
 		for (Rml::Element* element : all("[field=countIn]"))
 			setChecked(*element, m_countIn);
+		for (Rml::Element* element : all("[field=externalSync]"))
+			setChecked(*element, m_externalSync);
+		for (Rml::Element* element : all("[field=syncStatus]"))
+		{
+			std::string status;
+			if (!m_syncRate.empty())
+				status = m_strings.text("transport.syncLock", {{"rate", m_syncRate}});
+			else if (m_externalSync)
+				status = m_strings.text("transport.syncWaiting");
+			setText(*element, status);
+		}
+		for (Rml::Element* element : all("[field=link]"))
+		{
+			setChecked(*element, m_link);
+			setText(*element,
+				m_linkPeers == 0 ? m_strings.text("transport.link")
+								 : m_strings.plural("transport.linkPeers", m_linkPeers));
+		}
 		for (Rml::Element* element : all("[field=tap]"))
 			element->SetClass("tapping", !m_taps.empty());
 		const time::TimeSignature signature = m_time.signatures.signatureAt(0);
