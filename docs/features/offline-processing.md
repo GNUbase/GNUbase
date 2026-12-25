@@ -22,19 +22,41 @@ the source after the processing was made permanent, unless a clip still uses the
 
 All events that play the clip hear its processing, shared copies included, unless one event gets a new version of the
 clip (below). Locked events or parts and frozen tracks that play the clip refuse it; for a new version only the event's
-own lock, part and track count. Processes keep the clip's length, so events, regions, hitpoints, fades and warp stay
-where they are.
+own lock, part and track count.
+
+## Processes that change the length
+
+Resample, Time Stretch and Pitch Shift without time correction make their section longer or shorter, which moves the audio
+behind it. What lies on the clip follows the audio (`replaceClipMedia`, `src/engine/document/clipframes.h`, which the
+sample editor's Cut, Paste and Delete use too): the offsets and lengths of all events that play the clip, their fades,
+volume curves and snap points, and the clip's regions, hitpoints, fades, snap point and warp markers. An event keeps its
+position and at least one frame; events after it on the track stay where they are. Quantize origins go. The definition
+grid follows too (`moveWarp`, `warp.h`): its tempo changes with the audio at the clip's end, and the beats around the
+ends of a section become edited beats where the audio went. When the process goes, or is bypassed, all of it goes back.
+
+`OfflineFrames` (`offlineprocessing.h`) is the map between the source file's frames and the rendered file's. **A
+process's section and an envelope's points are kept in frames of the source**, so a process stays on its audio
+whatever happens to those before it: bypassing, moving or removing a Time Stretch changes no other process. Inside
+stretched audio such a position can lie between two source frames (`250.5`), so that it still falls on the frame given.
+
+- `clip.addProcess` takes `start`, `end` and envelope points in frames of the clip **as it plays now**, as events have
+  them, and converts them.
+- `clip.setProcess` takes them, and `project.get` and `clip.changed` give them, in frames of the **source**. The clip's
+  JSON also has `clipStart` and `clipEnd` for each process: where its section is in the clip as it plays now.
+
+Without a process that changes the length, the two are the same.
 
 | Command | What it does | Reference |
 |---|---|---|
-| `clip.addProcess` | Adds a process of a `type`, with its `settings`, the section `start` to `end` in clip frames (default: the whole clip) and the `index` it takes in the stack (default: the end) | pp. 580-581 |
-| `clip.setProcess` | Changes its `settings`, its section, or `bypass`, which plays the clip without it | pp. 586-587 |
+| `clip.addProcess` | Adds a process of a `type`, with its `settings`, the section `start` to `end` in frames of the clip as it plays now (default: the whole clip) and the `index` it takes in the stack (default: the end) | pp. 580-581 |
+| `clip.setProcess` | Changes its `settings`, its section in source frames, or `bypass`, which plays the clip without it | pp. 586-587 |
 | `clip.removeProcess` | Removes one process, or with `all` every one | p. 587 |
 | `clip.moveProcess` | Moves a process to another `index` | p. 587 |
 | `clip.makeProcessingPermanent` | The rendered file is the clip's for good: the processes and `sourceMedia` go. Unless another clip uses the source, it stays in the pool only until the project closes, and saved projects leave it out | pp. 588-589 |
 
 Each of the first four returns a job whose result has `clip`, `media` and `processes`. The clip's JSON (`project.get`,
-`clip.changed`) has `sourceMedia` and `processes`, each with `id`, `type`, `bypass`, `start`, `end` and `settings`.
+`clip.changed`) has `sourceMedia` and `processes`, each with `id`, `type`, `bypass`, `start`, `end`, `clipStart`,
+`clipEnd` and `settings`.
 
 ## One event of a shared clip
 
@@ -64,14 +86,17 @@ needs no choice.
 | `fadeIn`, `fadeOut` | `shape`, a fade shape name (`linear`); the fade spans the section | p. 590 |
 | `invertPhase` | `channels` `all`, `left` or `right` (`all`) | p. 591 |
 | `dcOffset` | none: subtracts the section's mean from every channel | p. 594 |
-| `envelope` | `points`: `position` (clip frame), `volume` (dB, -144 to 20) and `curve` (-1 to 1) for each, as an event's volume curve | p. 589 |
+| `envelope` | `points`: `position` (frame), `volume` (dB, -144 to 20) and `curve` (-1 to 1) for each, as an event's volume curve | p. 589 |
 | `stereoFlip` | `mode`: `flipLeftRight`, `leftToStereo`, `rightToStereo`, `merge` (the mean of both) or `subtract` (half of right minus left, on both) | p. 595 |
-| `pitchShift` | `semitones`, `cents`, `timeCorrection` (only `true`: the clip keeps its length), `preset` (a stretch preset, `quality`), `formants` | pp. 592-594 |
+| `pitchShift` | `semitones`, `cents`, `timeCorrection` (`true` keeps the length, `false` changes it with the pitch, as another playback speed does), `preset` (a stretch preset, `quality`) and `formants`, which count with time correction | pp. 592-594 |
+| `resample` | `difference`: how much higher the new sample rate is, in percent of the file's, -90 to 900 (0). A higher one plays longer and lower | p. 595 |
+| `timeStretch` | `ratio`: the new length in percent, 10 to 1000 (100); `preset` (`quality`) | pp. 596-597 |
 
 ## In the UI
 
-Audio > Processes (#2867) applies the processes above except `envelope`, and Audio > Remove Processing takes every
-process of the selected clips away. `src/app/appaudioprocesses.cpp` finds what they work on:
+Audio > Processes (#2867) applies the processes above except `envelope`, Audio > Remove Processing takes every process
+of the selected clips away, and Audio > Offline Processing (F7) opens a window that lists the processes of the selected
+audio. `src/app/appaudioprocesses.cpp` finds what they work on:
 
 | Where the command runs | What it processes |
 |---|---|
@@ -96,7 +121,9 @@ all their users without a question.
 | `audio.processGain` | Asks for the gain |
 | `audio.processInvertPhase` | Asks for the channels; applies at once when every clip is mono (p. 591) |
 | `audio.processNormalize` | Asks for the peak level or the loudness |
-| `audio.processPitchShift` | Asks for semitones, cents, the preset and Keep Formants |
+| `audio.processPitchShift` | Asks for semitones, cents, Time Correction, the preset and Keep Formants |
+| `audio.processResample` | Asks for the New Sample Rate or the Difference; each shows the other |
+| `audio.processTimeStretch` | Asks for the Time Stretch Ratio, or for the resulting length in samples or seconds or the resulting tempo, which make one, and for the preset |
 | `audio.processStereoFlip` | Asks for the mode; enabled when every clip is stereo |
 | `audio.processRemoveDcOffset`, `audio.processReverse`, `audio.processSilence` | Applies at once |
 | `audio.removeProcessing` | `clip.removeProcess` with `all` for each processed clip |
@@ -104,7 +131,7 @@ all their users without a question.
 
 They are disabled without a selection they apply to, the last two also without a processed clip in it. All but the last
 open one modal dialog, `resources/ui/audio-process.rml`, whose settings start with those last used for the process
-(p. 576). It runs one job after the other, because a job fails when the project changes while it runs, and closes when
+(p. 576), in the window below too. The settings' controls are in `resources/ui/audio-process-forms.lua`, for both. It runs one job after the other, because a job fails when the project changes while it runs, and closes when
 all are done. Each section is an undo step of its own. The dialog shows the clip's name, "(1 of 2)" with several
 sections, and the job's progress. Cancel, or closing the dialog, cancels the running job; the sections done before stay
 processed. When a job fails or the engine refuses one, for example for a locked event or a frozen track, the dialog
@@ -124,34 +151,69 @@ Make Processing Permanent asks nothing first: the reference warns there because 
   #audio-process-new-version, #audio-process-continue   in the place of OK while it asks
 ```
 
+### The offline processing window
+
+`window.offlineProcessing` (F7, pp. 576-588) opens or closes it, a window of its own that workspaces keep
+(`resources/ui/offline-processing.rml`). It shows the audio that was selected last, in the project window, the audio
+part editor, the pool or the sample editor (its range): the app compares each window's selection in every step and hands
+the one that changed to the document.
+
+- **The process list** has the clip's processes in their order, with a Bypass button and a mark on those that work on a
+  part of the selected audio only. Dragging one onto another puts it in that one's place. With several clips it lists the
+  types by name, with how many there are of each, and changes all of them together (p. 581).
+- **The process panel** shows the settings of the process selected in the list. With **Auto Apply** (on at first, kept
+  while GNUbase runs) a process added and every changed setting is rendered at once; a value that changes again while it
+  renders starts over with the new one. Without it, Apply or Discard end what was changed. Processes without settings are
+  always applied at once. Reset takes the default values, Delete removes the selected processes.
+- **The context menu** cuts, copies and pastes processes with their settings, also to other audio, deletes them, one or
+  all, and makes the processing permanent.
+- **Keys** in the list (pp. 597-598): Up and Down, Mod+A, Mod+X, Mod+C, Mod+V, Delete (discards settings not applied, or
+  removes the selected processes) and Enter (applies them).
+- **Shared copies.** The first change asks for New Version, Continue or Cancel in the panel, as the dialog does. The
+  answer counts until other audio is selected.
+- Changes run one after the other, each clip or section as a job and an undo step of its own. When one fails, its reason
+  shows at the bottom and the changes waiting behind it are dropped. Audio selected while they run shows once they are
+  done.
+
+```
+#offline-add, #offline-auto-apply (.checked), #offline-audio   the toolbar; the names of the selected clips
+#offline-add-menu               a menu item per process: #offline-add-gain, -reverse, -stereoFlip, -timeStretch, ...
+#offline-list                   a listitem per process: .bypass (.checked), .name, .range, .count
+#offline-panel                  #offline-title, #offline-fields with #offline-setting-<id> as in the dialog, and
+                                #offline-apply, -discard, -reset, -delete
+  #offline-question             #offline-new-version, -continue, -cancel, shown while the document has the class asking
+#offline-message                the progress, or why a change failed
+#offline-list-menu              #offline-menu-cut, -copy, -paste, -delete, -delete-all, -permanent
+```
+
 ## Other edits and files
 
 - `track.splitToMono` gives the mono clips no processes and no source: their files are split from the processed audio.
 - A minimized backup cuts neither a processed clip's rendered file nor a clip's source file, since processing renders
   from the whole source.
-- `media.conform` and `media.relinkResampled` move each process's section and envelope points to the new sample frames,
-  and clamp sections to the new file length. Relinking a processed clip's source file to one of another length or
-  sample rate than its rendered file is refused, since the next render would change the clip's length.
+- `media.conform` and `media.relinkResampled` move each process's section and envelope points to the source file's new
+  sample frames, and clamp sections to its new length. Relinking a processed clip's source file to one of another length
+  or sample rate is refused, since the next render would change the clip's length.
 - `media.removeMissing` removes a processed clip with its events when either its rendered file or its source file is
   missing.
-- A project file loads without the processes this version doesn't know, whose section isn't within the clip, or whose
-  settings don't fit the source's channels or length, with a warning for each; processes without an id get one after
-  the highest id.
+- A project file loads without the processes this version doesn't know, whose section isn't within the source file, or
+  whose settings don't fit the source's channels or length, with a warning for each; processes without an id get one
+  after the highest id. When the processes left don't make the clip's length from the source's, all of them are left out
+  and the clip plays its rendered file as it is.
 
 ## Not yet
 
-- Processes that change the clip's length: Resample, Time Stretch, and Pitch Shift without time correction. They need
-  events, regions, hitpoints and warp to follow the new length.
 - Pitch Shift's multi-shift and envelope modes (reference manual pp. 592-594).
 - The envelope and fade curve types and presets (reference manual pp. 589-590).
 - Plug-in effects, FX chain presets and insert effects as offline processes (they need the plug-in host, #64), with
   Tail and Extend Process Range.
 - Sample editor edits (Cut, Paste, Draw) as processes of the stack: the sample editor's `sampleEditor.process` refuses a
   processed clip until its processing is made permanent.
-- Processing a selection range over several events, favorites and batches, Auto Apply and Audition.
+- Processing a selection range over several events, favorites and batches, Audition.
+- Time Stretch's Define Bars and Range sections with Use Locators (reference manual pp. 596-597).
 - The preference that answers New Version or Continue without asking (On Processing Shared Clips, reference manual
   p. 1597).
-- The offline processing window with the process list, the envelope process in the UI, and their key commands.
+- The envelope process in the UI: the window lists it, without its curve.
 - One undo step for a process applied to several clips.
 
 ## Tests
@@ -161,11 +223,16 @@ the event plays, with undo; the type, settings and section that each command sen
 sections processed once and several clips one after the other; progress and Cancel with a held job; the refusal for a
 locked event and a frozen track; New Version, Continue and Cancel for a shared clip, also for several events, a drum
 pad as the other user and Remove Processing; disabled items; Remove Processing and Make Processing Permanent with undo;
-the sample
-editor's range, and its edits after making the processing permanent; a warped event; the pool's clips and the audio part
-editor's events. `tests/localizeddialogs_ui_tests.cpp` audits the dialog's text.
+the sample editor's range, and its edits after making the processing permanent; a warped event; the pool's clips and the audio part
+editor's events. `tests/offlineprocessing_ui_tests.cpp` drives the offline processing window: adding, changing,
+bypassing, resetting and removing processes with and without Auto Apply, dragging, copying to other audio, several
+clips at once, the question about shared copies, a setting changed while it renders, and the linked fields of Time
+Stretch and Resample, also on several sections of a clip. `tests/localizeddialogs_ui_tests.cpp` audits the text of the
+dialog and the window.
 
-`tests/offlineprocessing_tests.cpp` checks the engine: every built-in process, the refusals, job cancellation and a
+`tests/offlineprocessing_tests.cpp` checks the engine: every built-in process; the ones that change the length with
+events, fades, volume curves, regions, hitpoints, warp and the definition grid following and going back, sections
+that stay on their audio, saving, conforming and new versions; the refusals, job cancellation and a
 stale revision, making processing permanent with undo, saving and loading the stack with `pool.removeUnused` keeping the
 source, processes left out of a project file with warnings and new ids, sections and envelope points moving with
 `media.conform` and `media.relinkResampled`, relinking a source to another length refused, and `media.removeMissing`

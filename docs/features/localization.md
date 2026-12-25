@@ -232,6 +232,7 @@ mode, and checks the channel settings window's title.
   add-on slot's message and user data in pseudo mode.
 - **Editor dialogs.** The crossfade editor, the arranger editor, the Drum Map Setup and the MIDI SysEx Editor take
   their titles, labels, buttons, tooltips and options from the table (`crossfadeEditor.*`, `arrangerEditor.*`,
+  `offlineProcessing.*`,
   `drumMaps.*`, `sysexEditor.*` and `common.*`). The crossfade editor's Lua-built fields, curve type tooltips,
   validation messages and preset list translate their fixed text while preset names stay user data; the arranger
   editor keeps chain names and event names as `data-i18n-user` in its lists and selects and translates its flatten

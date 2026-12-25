@@ -53,6 +53,10 @@ namespace gnubase::app
 			"arranger", [this] { return m_arrangerWindow; },
 			opener([this] { return m_shell.find(m_arrangerWindow) != nullptr; }, [this] { toggleArranger(); }));
 		m_docking.addWindow(
+			"offlineProcessing", [this] { return m_offlineWindow; },
+			opener([this] { return m_shell.find(m_offlineWindow) != nullptr; },
+				[this] { toggleOfflineProcessing(m_main, nullptr); }));
+		m_docking.addWindow(
 			"transportPanel", [this] { return m_transportPanel.window; },
 			opener([this] { return transportPanel() != nullptr; }, [this] { toggleTransportPanel(); }));
 		m_docking.addWindow(

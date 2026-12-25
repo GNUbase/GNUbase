@@ -541,6 +541,7 @@
 		<menuitem command="audio.dissolvePart" data-i18n="menu.audio.dissolvePart">Dissolve Part</menuitem>
 		<menuseparator/>
 		<!-- Offline processing (reference manual pp. 575-595, docs/features/offline-processing.md) -->
+		<menuitem command="window.offlineProcessing" data-i18n="menu.audio.offlineProcessing">Offline Processing...</menuitem>
 		<menuitem data-i18n-help="help.audioProcesses" help-link="offline-processing.md" id="audio-processes-submenu"><span data-i18n="menu.audio.processes">Processes</span>
 			<menu>
 				<menuitem command="audio.processFadeIn" data-i18n="audioProcess.fadeIn">Fade In</menuitem>
@@ -550,9 +551,11 @@
 				<menuitem command="audio.processNormalize" data-i18n="audioProcess.normalize">Normalize</menuitem>
 				<menuitem command="audio.processPitchShift" data-i18n="audioProcess.pitchShift">Pitch Shift</menuitem>
 				<menuitem command="audio.processRemoveDcOffset" data-i18n="audioProcess.dcOffset">Remove DC Offset</menuitem>
+				<menuitem command="audio.processResample" data-i18n="audioProcess.resample">Resample</menuitem>
 				<menuitem command="audio.processReverse" data-i18n="audioProcess.reverse">Reverse</menuitem>
 				<menuitem command="audio.processSilence" data-i18n="audioProcess.silence">Silence</menuitem>
 				<menuitem command="audio.processStereoFlip" data-i18n="audioProcess.stereoFlip">Stereo Flip</menuitem>
+				<menuitem command="audio.processTimeStretch" data-i18n="audioProcess.timeStretch">Time Stretch</menuitem>
 			</menu>
 		</menuitem>
 		<menuitem command="audio.removeProcessing" data-i18n="audioProcess.remove">Remove Processing</menuitem>

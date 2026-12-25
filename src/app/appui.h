@@ -62,6 +62,7 @@
 #include <set>
 #include <streambuf>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -167,6 +168,12 @@ namespace gnubase::app
 		// and on the inspector's Arranger Track section (reference manual pp. 164, 405).
 		void openArranger();
 		ui::WindowId arrangerWindow() const { return m_arrangerWindow; }
+		// Opens the offline processing window (resources/ui/offline-processing.rml,
+		// docs/features/offline-processing.md) for the audio selected in window and its focus zone, or closes it if it
+		// is open: the UI command window.offlineProcessing, F7. It then follows whatever audio is selected next. Throws
+		// std::runtime_error if the document can't be loaded.
+		void toggleOfflineProcessing(ui::Window& window, Rml::Element* zone);
+		ui::WindowId offlineProcessingWindow() const { return m_offlineWindow; }
 		// The tempo curve on the tempo track's lane in the project window, null before showProject.
 		ui::TempoLane* tempoLane() { return m_tempoLane.get(); }
 		// The time signature events on the signature track's lane in the project window, null before showProject.
@@ -507,6 +514,11 @@ namespace gnubase::app
 			std::vector<uint64_t> events;
 			std::vector<uint64_t> clips;
 			std::pair<int64_t, int64_t> range; // clip frames, empty without one
+
+			bool operator==(const ProcessTarget& other) const
+			{
+				return std::tie(events, clips, range) == std::tie(other.events, other.clips, other.range);
+			}
 		};
 		ProcessTarget processTarget(ui::Window& window, Rml::Element* zone);
 		// The target's clips in the event display's project, each once.
@@ -514,6 +526,13 @@ namespace gnubase::app
 		// Whether a process of clip.addProcess, or remove, applies to the target: Stereo Flip to stereo clips only,
 		// remove when one of them is processed.
 		bool canProcess(const std::string& process, const ProcessTarget& target) const;
+		// The target as attributes of the documents that work on it: events, clips, and start and end with a range.
+		static std::vector<std::pair<std::string, std::string>> processAttributes(const ProcessTarget& target);
+		// What is selected in each window but the offline processing window, by the window's id.
+		std::map<ui::WindowId, ProcessTarget> selectedAudio();
+		void showInOfflineWindow(const ProcessTarget& target);
+		// Hands the audio selected last to the offline processing window.
+		void followSelectedAudio();
 		void addAudioProcesses();
 		// Runs a project command (g_projectCommands) where it was pressed: an audio function, the sample editor's
 		// process commands, what a focused MIDI editor does itself (editorCommand), Delete on selected markers, time
@@ -620,9 +639,12 @@ namespace gnubase::app
 		std::unique_ptr<ui::TempoEditor> m_tempoEditor;
 		ui::WindowId m_tempoWindow = 0;
 		ui::WindowId m_arrangerWindow = 0;
-		std::vector<uint64_t> m_eventSelection;         // the display's, as the last step saw it
-		std::optional<ui::RangeSelection> m_eventRange; // as well
-		ui::Winding m_winding{m_binding};               // Rewind and Forward held, which the transport controls end
+		ui::WindowId m_offlineWindow = 0;
+		Rml::ObserverPtr<Rml::Element> m_offlineDocument;
+		std::map<ui::WindowId, ProcessTarget> m_selectedAudio; // as the last step saw it
+		std::vector<uint64_t> m_eventSelection;                // the display's, as the last step saw it
+		std::optional<ui::RangeSelection> m_eventRange;        // as well
+		ui::Winding m_winding{m_binding}; // Rewind and Forward held, which the transport controls end
 		ui::WindowId m_maxRecordTimeWindow = 0;
 		std::unique_ptr<ui::StatusLine> m_maxRecordTime; // the Max. Record Time window's
 		std::unique_ptr<ui::TransportControls> m_transportBar;

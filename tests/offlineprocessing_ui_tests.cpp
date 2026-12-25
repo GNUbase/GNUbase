@@ -1,0 +1,430 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The offline processing window (#141, docs/features/offline-processing.md) in the app's UI, driven with
+// ui::Automation as MCP's UI tools drive it, and the dialogs of the processes that change the length.
+// tests/offlineprocessing_tests.cpp checks the commands themselves.
+#include "testutils/heldjob.h"
+#include "ui/automation.h"
+#include "ui/eventdisplay.h"
+#include "ui/keycommands.h"
+#include "uiapp.h"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <chrono>
+#include <cstddef>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+using Catch::Approx;
+using Catch::Matchers::ContainsSubstring;
+using namespace gnubase;
+using engine::Json;
+
+namespace
+{
+	constexpr int g_frames = 9600;
+
+	// The process list's item at index.
+	std::string row(size_t index)
+	{
+		return "#offline-list listitem:nth-child(" + std::to_string(index + 1) + ")";
+	}
+
+	struct Fixture
+	{
+		Fixture() : display(app.appUi().showProject())
+		{
+			track =
+				app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>();
+			clip = addClip("take");
+			event = addEvent(clip, 0);
+		}
+
+		uint64_t addClip(const std::string& name)
+		{
+			test::Audio ramp;
+			for (int frame = 0; frame < g_frames; ++frame)
+				ramp.samples.push_back(static_cast<float>(frame) / 20000.0F);
+			const std::filesystem::path file = dir.path() / (name + ".wav");
+			test::writeWav(file, ramp);
+			const Json media = app.call("media.add", {{"path", file.u8string()}}).at("media");
+			return app.call("clip.add", {{"media", media.at("id")}, {"name", name}})
+				.at("clip")
+				.at("id")
+				.get<uint64_t>();
+		}
+
+		uint64_t addEvent(uint64_t of, int64_t position)
+		{
+			const auto id =
+				app.call("audioEvent.add",
+					   {{"track", track}, {"clip", of}, {"position", position}, {"offset", 0}, {"length", g_frames}})
+					.at("event")
+					.at("id")
+					.get<uint64_t>();
+			REQUIRE(app.waitUntil([&] { return display.audioEventSpans().count(id) != 0; }));
+			return id;
+		}
+
+		Json item(const std::string& list, uint64_t id)
+		{
+			const Json project = app.call("project.get");
+			for (const Json& each : project.at(list))
+				if (each.at("id") == id)
+					return each;
+			FAIL("no item " << id << " in " << list);
+		}
+
+		uint64_t clipOf(uint64_t id) { return item("audioEvents", id).at("clip").get<uint64_t>(); }
+		Json stack(uint64_t id) { return item("clips", id).at("processes"); }
+		std::vector<std::string> types(uint64_t id)
+		{
+			std::vector<std::string> names;
+			for (const Json& process : stack(id))
+				names.push_back(process.at("type").get<std::string>());
+			return names;
+		}
+
+		// Opens the window for the event, with Auto Apply as given.
+		void open(bool autoApply = true)
+		{
+			display.select({event});
+			app.keys().run("window.offlineProcessing", Json::object(), app.main(), nullptr);
+			REQUIRE(app.waitUntil([&] { return app.shell().find(app.appUi().offlineProcessingWindow()) != nullptr; }));
+			window = app.appUi().offlineProcessingWindow();
+			REQUIRE(app.waitUntil([&] { return text("#offline-audio") == "take"; }));
+			const Json toggle = elements("#offline-auto-apply.checked");
+			if (toggle.empty() == autoApply)
+				click("#offline-auto-apply");
+		}
+
+		Json elements(const std::string& selector) { return app.ui().dom(window, selector, 0).at("elements"); }
+
+		std::string text(const std::string& selector)
+		{
+			const Json found = elements(selector);
+			return found.empty() ? std::string() : found.at(0).value("text", std::string());
+		}
+
+		std::string value(const std::string& selector)
+		{
+			const Json found = elements(selector);
+			if (found.empty())
+				return {};
+			const Json shown = found.at(0).at("attributes").value("value", Json(std::string()));
+			return shown.is_string() ? shown.get<std::string>() : shown.dump();
+		}
+
+		double number(const std::string& selector) { return std::stod(value(selector)); }
+
+		bool enabled(const std::string& selector)
+		{
+			const Json found = elements(selector);
+			return !found.empty() && !found.at(0).at("attributes").contains("disabled");
+		}
+
+		bool visible(const std::string& selector)
+		{
+			const Json found = elements(selector);
+			return !found.empty() && found.at(0).at("visible") == true;
+		}
+
+		// The names of the processes listed.
+		std::vector<std::string> listed()
+		{
+			std::vector<std::string> names;
+			for (const Json& each : elements("#offline-list .name"))
+				names.push_back(each.value("text", std::string()));
+			return names;
+		}
+
+		void click(const std::string& selector, ui::MouseButton button = ui::MouseButton::Left)
+		{
+			INFO(selector);
+			app.ui().click(window, {selector, 0, std::nullopt}, button, 1, {});
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		void key(const std::string& keys)
+		{
+			app.ui().key(window, keys);
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		// Types into a value field.
+		void type(const std::string& selector, const std::string& typed)
+		{
+			app.ui().click(window, {selector, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+			app.ui().key(window, "Mod+A");
+			app.ui().text(window, typed);
+			app.ui().key(window, "Enter");
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		// Adds a process from the menu of Add Process, by its name there.
+		void add(const std::string& id)
+		{
+			click("#offline-add");
+			const std::string item = "#offline-add-menu #offline-add-" + id;
+			REQUIRE(app.waitUntil([&] { return visible(item); }));
+			click(item);
+		}
+
+		void menu(const std::string& id, size_t index = 0)
+		{
+			click(row(index) + " .name", ui::MouseButton::Right);
+			REQUIRE(app.waitUntil([&] { return visible("#offline-menu-" + id); }));
+			click("#offline-menu-" + id);
+		}
+
+		bool waitTypes(uint64_t id, const std::vector<std::string>& expected)
+		{
+			return app.waitUntil([&] { return types(id) == expected; });
+		}
+
+		// Whether the list shows as many processes as the clip has, and that one is selected.
+		bool waitSelected(const std::string& name)
+		{
+			return app.waitUntil([&]
+				{ return text("#offline-title") == name && text("#offline-list listitem.selected .name") == name; });
+		}
+
+		test::TempDir dir;
+		test::UiApp app{{1000, 680}};
+		ui::EventDisplay& display;
+		std::optional<ui::WindowId> window;
+		uint64_t track = 0;
+		uint64_t clip = 0;
+		uint64_t event = 0;
+	};
+}
+
+TEST_CASE("the offline processing window adds, changes, bypasses and removes processes", "[ui]")
+{
+	Fixture f;
+	f.open();
+	CHECK(f.listed().empty());
+	CHECK(!f.enabled("#offline-delete"));
+
+	// With Auto Apply a process is there at once, and its settings change it.
+	f.add("gain");
+	REQUIRE(f.waitTypes(f.clip, {"gain"}));
+	REQUIRE(f.waitSelected("Gain"));
+	CHECK(!f.enabled("#offline-apply"));
+	f.type("#offline-setting-gain", "-6");
+	REQUIRE(f.app.waitUntil([&] { return f.stack(f.clip).at(0).at("settings").at("gain") == -6.0; }));
+	CHECK(f.waitSelected("Gain"));
+
+	f.add("reverse");
+	REQUIRE(f.waitTypes(f.clip, {"gain", "reverse"}));
+	REQUIRE(f.waitSelected("Reverse"));
+	CHECK(!f.enabled("#offline-reset"));
+	CHECK(f.listed() == std::vector<std::string>{"Gain", "Reverse"});
+
+	f.click(row(0) + " .bypass");
+	REQUIRE(f.app.waitUntil([&] { return !f.elements(row(0) + " .bypass.checked").empty(); }));
+	CHECK(f.stack(f.clip).at(0).at("bypass") == true);
+	CHECK(f.waitSelected("Reverse")); // the button is no click on the row
+
+	// Reset to the default values.
+	f.click(row(0) + " .name");
+	REQUIRE(f.waitSelected("Gain"));
+	f.click("#offline-reset");
+	REQUIRE(f.app.waitUntil([&] { return f.stack(f.clip).at(0).at("settings").at("gain") == 0.0; }));
+
+	f.click("#offline-delete");
+	REQUIRE(f.waitTypes(f.clip, {"reverse"}));
+	f.app.call("history.undo");
+	REQUIRE(f.app.waitUntil([&] { return f.listed() == std::vector<std::string>{"Gain", "Reverse"}; }));
+	f.menu("delete-all");
+	REQUIRE(f.waitTypes(f.clip, {}));
+	REQUIRE(f.app.waitUntil([&] { return f.listed().empty(); }));
+
+	// The command closes it again.
+	f.app.keys().run("window.offlineProcessing", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return f.app.shell().find(*f.window) == nullptr; }));
+}
+
+TEST_CASE("without Auto Apply, settings wait for Apply or Discard", "[ui]")
+{
+	Fixture f;
+	f.open(false);
+	f.add("gain");
+	REQUIRE(f.app.waitUntil([&] { return f.enabled("#offline-apply"); }));
+	f.type("#offline-setting-gain", "-12");
+	CHECK(f.types(f.clip).empty());
+	f.click("#offline-discard");
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#offline-setting-gain").empty(); }));
+	CHECK(f.types(f.clip).empty());
+
+	// A process without settings is applied at once (p. 577).
+	f.add("reverse");
+	REQUIRE(f.waitTypes(f.clip, {"reverse"}));
+	REQUIRE(f.waitSelected("Reverse"));
+
+	f.add("gain");
+	REQUIRE(f.app.waitUntil([&] { return f.enabled("#offline-apply"); }));
+	f.type("#offline-setting-gain", "-12");
+	f.click("#offline-apply");
+	REQUIRE(f.waitTypes(f.clip, {"reverse", "gain"}));
+	CHECK(f.stack(f.clip).at(1).at("settings").at("gain") == -12.0);
+	REQUIRE(f.waitSelected("Gain"));
+	f.type("#offline-setting-gain", "-3");
+	REQUIRE(f.app.waitUntil([&] { return f.enabled("#offline-discard"); }));
+	CHECK(f.stack(f.clip).at(1).at("settings").at("gain") == -12.0);
+	f.click("#offline-discard");
+	REQUIRE(f.app.waitUntil([&] { return !f.enabled("#offline-discard"); }));
+	CHECK(f.number("#offline-setting-gain") == Approx(-12.0));
+}
+
+TEST_CASE("the offline processing window copies processes to other audio and reorders them by dragging", "[ui]")
+{
+	Fixture f;
+	const uint64_t other = f.addClip("other");
+	const uint64_t second = f.addEvent(other, 48000);
+	f.app.call("clip.addProcess", {{"clip", f.clip}, {"type", "gain"}, {"settings", {{"gain", -6}}}});
+	REQUIRE(f.waitTypes(f.clip, {"gain"}));
+	f.app.call("clip.addProcess", {{"clip", f.clip}, {"type", "silence"}, {"start", 100}, {"end", 200}});
+	REQUIRE(f.waitTypes(f.clip, {"gain", "silence"}));
+	f.open();
+	REQUIRE(f.app.waitUntil([&] { return f.listed().size() == 2; }));
+	// Only the process of a part of the event is marked as one.
+	CHECK(f.elements(row(0) + " .range svg").empty());
+	CHECK(!f.elements(row(1) + " .range svg").empty());
+
+	f.app.ui().drag(f.window, {row(1) + " .name", 0, std::nullopt}, {row(0) + " .name", 0, std::nullopt});
+	REQUIRE(f.waitTypes(f.clip, {"silence", "gain"}));
+	REQUIRE(f.app.waitUntil([&] { return f.listed() == std::vector<std::string>{"Silence", "Gain"}; }));
+
+	f.click(row(1) + " .name");
+	REQUIRE(f.waitSelected("Gain"));
+	f.key("Mod+C");
+	f.display.select({second});
+	REQUIRE(f.app.waitUntil([&] { return f.text("#offline-audio") == "other" && f.listed().empty(); }));
+	f.click("#offline-list");
+	f.key("Mod+V");
+	REQUIRE(f.waitTypes(other, {"gain"}));
+	CHECK(f.stack(other).at(0).at("settings").at("gain") == -6.0);
+
+	// Several events: the processes by name, with how many there are of each (p. 581), change together.
+	f.display.select({f.event, second});
+	REQUIRE(f.app.waitUntil([&] { return f.listed() == std::vector<std::string>{"Gain", "Silence"}; }));
+	CHECK(f.text(row(0) + " .count") == "2");
+	CHECK(f.text(row(1) + " .count") == "1");
+	f.click(row(0) + " .name");
+	REQUIRE(f.waitSelected("Gain"));
+	f.type("#offline-setting-gain", "-20");
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			return f.stack(f.clip).at(1).at("settings").at("gain") == -20.0 &&
+				f.stack(other).at(0).at("settings").at("gain") == -20.0;
+		}));
+	f.key("Mod+A");
+	f.click("#offline-list");
+	f.menu("permanent");
+	REQUIRE(f.app.waitUntil([&] { return f.types(f.clip).empty() && f.types(other).empty(); }));
+	CHECK(f.item("clips", f.clip).at("sourceMedia") == 0);
+
+	f.display.select({});
+	REQUIRE(f.app.waitUntil([&] { return !f.enabled("#offline-add"); }));
+	CHECK_THAT(f.text("#offline-audio"), ContainsSubstring("No audio selected"));
+}
+
+TEST_CASE("the offline processing window asks once about shared copies", "[ui]")
+{
+	Fixture f;
+	const uint64_t copy = f.addEvent(f.clip, 48000);
+	f.open();
+	f.add("gain");
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#offline-question"); }));
+	f.click("#offline-cancel");
+	REQUIRE(f.app.waitUntil([&] { return !f.visible("#offline-question"); }));
+	CHECK(f.types(f.clip).empty());
+
+	f.add("gain");
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#offline-question"); }));
+	f.click("#offline-new-version");
+	REQUIRE(f.app.waitUntil([&] { return f.clipOf(f.event) != f.clip; }));
+	const uint64_t version = f.clipOf(f.event);
+	REQUIRE(f.waitTypes(version, {"gain"}));
+	CHECK(f.clipOf(copy) == f.clip);
+	CHECK(f.types(f.clip).empty());
+	REQUIRE(f.waitSelected("Gain"));
+	f.type("#offline-setting-gain", "-6");
+	REQUIRE(f.app.waitUntil([&] { return f.stack(version).at(0).at("settings").at("gain") == -6.0; }));
+	CHECK(!f.visible("#offline-question"));
+}
+
+TEST_CASE("Time Stretch: a length, a tempo or a ratio, and the event follows", "[ui]")
+{
+	Fixture f;
+	f.open(false);
+	f.add("timeStretch");
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#offline-setting-ratio").empty(); }));
+	CHECK(f.text("#offline-setting-originalSamples") == "9600");
+	CHECK(f.number("#offline-setting-seconds") == Approx(0.2));
+	CHECK(f.number("#offline-setting-tempo") == Approx(120.0));
+
+	f.type("#offline-setting-samples", "14400");
+	CHECK(f.number("#offline-setting-ratio") == Approx(150.0));
+	CHECK(f.number("#offline-setting-tempo") == Approx(80.0));
+	f.type("#offline-setting-tempo", "60");
+	CHECK(f.number("#offline-setting-ratio") == Approx(200.0));
+	CHECK(f.number("#offline-setting-samples") == Approx(19200.0));
+	f.type("#offline-setting-samples", "9601"); // finer than the ratio shows
+	f.click("#offline-apply");
+	REQUIRE(f.waitTypes(f.clip, {"timeStretch"}));
+	CHECK(f.item("audioEvents", f.event).at("length") == 9601);
+	// The process's audio is what it was before it.
+	REQUIRE(f.waitSelected("Time Stretch"));
+	CHECK(f.text("#offline-setting-originalSamples") == "9600");
+	CHECK(f.number("#offline-setting-samples") == Approx(9601.0));
+}
+
+TEST_CASE("a value dragged through many settings renders the last one", "[ui]")
+{
+	Fixture f;
+	f.open();
+	f.add("gain");
+	REQUIRE(f.waitSelected("Gain"));
+	{
+		const test::HeldJob held(f.app.engine(), "clip.process");
+		f.type("#offline-setting-gain", "-1");
+		f.type("#offline-setting-gain", "-2");
+		f.type("#offline-setting-gain", "-3");
+	}
+	REQUIRE(f.app.waitUntil([&] { return f.stack(f.clip).at(0).at("settings").at("gain") == -3.0; }));
+	CHECK(f.app.waitUntil([&] { return f.number("#offline-setting-gain") == Approx(-3.0); }));
+}
+
+TEST_CASE("Audio > Processes > Resample and Time Stretch process several sections of a clip", "[ui]")
+{
+	Fixture f;
+	f.app.call("audioEvent.set", {{"event", f.event}, {"length", 2000}});
+	const uint64_t apart =
+		f.app
+			.call("audioEvent.add",
+				{{"track", f.track}, {"clip", f.clip}, {"position", 48000}, {"offset", 4000}, {"length", 1000}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	REQUIRE(f.app.waitUntil([&] { return f.display.audioEventSpans().count(apart) != 0; }));
+	f.display.select({f.event, apart});
+	f.app.keys().run("audio.processResample", Json::object(), f.app.main(), nullptr);
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#audio-process-newRate").empty(); }));
+	CHECK(f.text("#audio-process-fileRate") == "48000");
+	f.type("#audio-process-newRate", "96000");
+	CHECK(f.number("#audio-process-difference") == Approx(100.0));
+	f.click("#audio-process-ok");
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#audio-process").empty() && f.stack(f.clip).size() == 2; }));
+	CHECK(f.item("audioEvents", f.event).at("offset") == 0);
+	CHECK(f.item("audioEvents", f.event).at("length") == 4000);
+	CHECK(f.item("audioEvents", apart).at("offset") == 6000);
+	CHECK(f.item("audioEvents", apart).at("length") == 2000);
+}
