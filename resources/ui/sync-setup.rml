@@ -71,10 +71,6 @@
 		local setup = SyncSetup
 		local settings
 
-		local function translate(name)
-			return gnubase.ui.translate{id = "syncSetup." .. name}
-		end
-
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
 		end
@@ -129,7 +125,7 @@
 				if not known[key] then row(key, key:match("/out/(.*)") or key) end
 			end
 			document:GetElementById("sync-" .. kind .. "-ports").inner_rml = #rows > 0 and table.concat(rows) or
-				'<div class="field">' .. escape(translate("noPorts")) .. '</div>'
+				'<div class="field">' .. escape(gnubase.ui.translate{id="syncSetup.noPorts"}) .. '</div>'
 		end
 
 		-- The engine keeps what it refuses out: the controls show what it has.
@@ -184,7 +180,7 @@
 			local input = settings.sources.mtcInput
 			local found = input == "all"
 			local options = {'<option value="all"' .. (found and ' selected' or '') .. '>' ..
-				escape(translate("allInputs")) .. '</option>'}
+				escape(gnubase.ui.translate{id="syncSetup.allInputs"}) .. '</option>'}
 			local function option(key, name)
 				found = found or key == input
 				options[#options + 1] = '<option value="' .. escape(key) .. '"' .. (key == input and ' selected' or '') ..
