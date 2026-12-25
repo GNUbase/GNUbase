@@ -82,10 +82,12 @@ namespace gnubase::engine::dsp
 	double SpectralStretcher::reach() const noexcept
 	{
 		// Until its end the output needs a start pad of input after it: a window's half, and the hop that startPad has
-		// before the first one.
-		const double end = static_cast<double>(m_first + static_cast<int64_t>(m_stored)) -
-			(m_final ? 0.0 : static_cast<double>(startPad()));
-		return ((end - m_at) * m_ratio) - m_due;
+		// before the first one. After the end comes silence, up to the window whose first hop is the output's end,
+		// which is the latency behind the windows' middles.
+		const auto end = static_cast<double>(m_first + static_cast<int64_t>(m_stored));
+		if (m_final)
+			return ((end - m_at) * m_ratio) + static_cast<double>(latency()) - m_due;
+		return ((end - static_cast<double>(startPad()) - m_at) * m_ratio) - m_due;
 	}
 
 	size_t SpectralStretcher::ready() const noexcept
@@ -96,6 +98,8 @@ namespace gnubase::engine::dsp
 
 	void SpectralStretcher::settle() noexcept
 	{
+		if (m_final) // no input comes that another ratio could hold for
+			return;
 		const double beyond = reach();
 		const double on = (beyond + m_due) / m_ratio; // input frames to its end
 		if (beyond + g_rounding >= 0.0 || on <= 0.0)
@@ -207,9 +211,10 @@ namespace gnubase::engine::dsp
 				smear(channel);
 			else
 				moveOn(channel);
-			if (m_shapeFormants)
-				shapeFormants();
+			// Before the formants change its level: moveOn compares it with the input's to find attacks.
 			std::copy_n(m_out.begin(), channel.before.size(), channel.before.begin());
+			if (m_shapeFormants)
+				shapeFormants(m_smearing ? channel.held : m_now);
 			// Back to a real signal: the other half of the spectrum mirrors this one, and the inverse transform is the
 			// forward one of the conjugate.
 			m_out[0] = m_out[0].real();
@@ -304,9 +309,10 @@ namespace gnubase::engine::dsp
 		}
 	}
 
-	void SpectralStretcher::shapeFormants() noexcept
+	void SpectralStretcher::shapeFormants(const std::vector<std::complex<double>>& source) noexcept
 	{
-		// The envelope: the average magnitude around each bin. m_out has it where the pitch shift put it.
+		// The envelope: the average magnitude around each bin of what m_out was made of. m_out has it where the pitch
+		// shift put it.
 		const size_t bins = m_magnitudes.size();
 		const auto average = [this, bins](double bin)
 		{
@@ -317,7 +323,7 @@ namespace gnubase::engine::dsp
 		};
 		m_sums[0] = 0.0;
 		for (size_t k = 0; k < bins; ++k)
-			m_sums[k + 1] = m_sums[k] + std::abs(m_now[k]);
+			m_sums[k + 1] = m_sums[k] + std::abs(source[k]);
 		for (size_t k = 0; k < bins; ++k)
 		{
 			const double has = average(static_cast<double>(k) / m_pitch);

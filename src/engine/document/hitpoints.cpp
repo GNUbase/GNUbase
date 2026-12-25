@@ -420,7 +420,7 @@ namespace gnubase::engine
 			settings.sampleRate = media.sampleRate;
 			settings.preset = algorithm.preset;
 			settings.spectral = algorithm.spectral;
-			settings.formantShift = algorithm.formantShift;
+			// Without the clip's formant shift: what a warped clip plays has it already, and others play without.
 			const dsp::StretchLimits limits = dsp::stretchLimits(settings.preset, settings.mode);
 			require(settings.ratio >= limits.minRatio && settings.ratio <= limits.maxRatio,
 				"the stretch ratio must be between 0.1 and " + std::to_string(std::lround(limits.maxRatio)));

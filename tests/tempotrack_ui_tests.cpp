@@ -1172,6 +1172,12 @@ TEST_CASE("Tempo Detection shows the beats first, and a beat dragged elsewhere m
 	INFO(found.dump());
 	CHECK(std::count_if(found.begin(), found.end(), // the beat before the corrected one is half as long again
 			  [](const Json& point) { return std::abs(point.at("bpm").get<double>() - 60.0) < 0.5; }) == 1);
+	// Half as many beats, then twice as many: those up to the corrected one stay marked.
+	clickButton(app, "#tempo-detection-halve");
+	REQUIRE(app.waitUntil([&app] { return elements(app, ".td-beat.kept") == 2; }));
+	clickButton(app, "#tempo-detection-double");
+	clickButton(app, "#tempo-detection-double");
+	REQUIRE(app.waitUntil([&app] { return elements(app, ".td-beat.kept") == 7; }));
 	clickButton(app, "#tempo-detection-analyze");
 	REQUIRE(app.waitUntil([&app] { return elements(app, ".td-beat.kept") == 0; }));
 }

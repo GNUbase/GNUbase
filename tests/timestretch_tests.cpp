@@ -11,6 +11,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/generators/catch_generators_range.hpp>
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -25,6 +26,7 @@
 #include <vector>
 
 using Catch::Generators::from_range;
+using Catch::Matchers::ContainsSubstring;
 using Catch::Matchers::WithinAbs;
 using namespace gnubase::engine;
 using namespace gnubase::engine::dsp;
@@ -565,6 +567,9 @@ TEST_CASE("the smear preset holds what sounded as long as its smear says, and fr
 	StretchSettings settings = settingsFor(StretchMode::Offline, 2);
 	settings.preset = StretchPreset::Smear;
 	settings.ratio = 2.0;
+	settings.formantShift = GENERATE(0.0, 4.0);
+	settings.preserveFormants = GENERATE(false, true);
+	CAPTURE(settings.formantShift, settings.preserveFormants);
 	// Half a second of a tone, then a second and a half of silence.
 	std::vector<float> input = sine(440.0, 24000);
 	input.resize(96000);
@@ -603,6 +608,24 @@ TEST_CASE("the spectral presets shift the formants on their own", "[unit]")
 	const double plain = brightness(0.0);
 	CHECK(brightness(12.0) > plain * 1.2);
 	CHECK(brightness(-12.0) < plain * 0.9);
+}
+
+TEST_CASE("a partial that the formant shift makes much quieter stays a clean tone", "[unit]")
+{
+	StretchSettings settings = settingsFor(StretchMode::Offline);
+	settings.preset = StretchPreset::Spectral;
+	settings.ratio = 8.0;
+	settings.formantShift = -24.0;
+	// Two octaves down, the envelope at 4 kHz is the one at 1 kHz: 34 dB below that partial, and the one at 4 kHz goes.
+	std::vector<float> input = sine(1000.0, 12000);
+	const std::vector<float> high = sine(4000.0, 12000, 0.01);
+	for (size_t i = 0; i < input.size(); ++i)
+		input[i] += high[i];
+	const std::vector<float> output = stretch({input}, settings).front();
+	const size_t quarter = output.size() / 4;
+	CHECK(std::abs(cents(frequency(output, quarter, 3 * quarter), 1000.0)) < 1.0);
+	for (size_t at = quarter; at + 2400 <= 3 * quarter; at += 2400)
+		CHECK(std::abs(decibels(rms(output, at, at + 2400) / rms(high, 0, high.size()))) < 1.0);
 }
 
 TEST_CASE("the spectral presets give the same whatever blocks they play in", "[unit]")
@@ -727,6 +750,25 @@ TEST_CASE("media.stretch writes a stretched and shifted copy", "[integration]")
 	INFO(realtime.error);
 	REQUIRE(realtime.ok());
 	CHECK(realtime.value.at("media").at("length") == 24000);
+
+	// The spectral presets go up to 100 times, with parameters of their own.
+	Json spectral{{"media", source}, {"path", (dir.path() / "take spectral.wav").u8string()}, {"preset", "spectral"},
+		{"window", 50}, {"formantShift", 2}};
+	const auto refused = [&](const char* name, double value)
+	{
+		Json parameters = spectral;
+		parameters[name] = value;
+		return client.call("media.stretch", parameters).error;
+	};
+	CHECK_THAT(refused("ratio", 101.0), ContainsSubstring("between 0.1 and 100"));
+	CHECK_THAT(refused("window", 5.0), ContainsSubstring("window"));
+	CHECK_THAT(refused("smear", 101.0), ContainsSubstring("smear"));
+	CHECK_THAT(refused("formantShift", 25.0), ContainsSubstring("formantShift"));
+	spectral["ratio"] = 12;
+	const Result longer = client.call("media.stretch", spectral);
+	INFO(longer.error);
+	REQUIRE(longer.ok());
+	CHECK(longer.value.at("media").at("length") == 576000);
 }
 
 TEST_CASE("media.stretch never writes over a file of the project", "[integration]")

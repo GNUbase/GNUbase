@@ -163,13 +163,16 @@ namespace gnubase::engine
 					std::to_string(ratio) + " times as long");
 		}
 
-		// All sections, for another preset, whose range may be narrower.
-		void checkRatios(const ClipWarp& warp, time::Samples length)
+		// All sections, for another preset, if its range is narrower than the one before it had.
+		void checkRatios(const ClipWarp& warp, time::Samples length, const dsp::StretchLimits& before)
 		{
-			WarpMarker before;
+			const dsp::StretchLimits limits = realtimeLimits(warp);
+			if (limits.minRatio <= before.minRatio && limits.maxRatio >= before.maxRatio)
+				return;
+			WarpMarker from;
 			for (const WarpMarker& marker : warp.markers)
-				checkRatio(std::exchange(before, marker), marker, warp);
-			checkRatio(before, {length, length}, warp);
+				checkRatio(std::exchange(from, marker), marker, warp);
+			checkRatio(from, {length, length}, warp);
 		}
 
 		WarpMarker& markerAt(ClipWarp& warp, time::Samples position)
@@ -697,7 +700,8 @@ namespace gnubase::engine
 					warp.gridStart = start;
 				}
 				const dsp::StretchAlgorithm algorithm = stretchAlgorithmFrom(parameters, stretchAlgorithm(warp));
-				const std::string preset = std::exchange(warp.preset, dsp::toString(algorithm.preset));
+				const dsp::StretchLimits limits = realtimeLimits(warp);
+				warp.preset = dsp::toString(algorithm.preset);
 				warp.window = algorithm.spectral.window;
 				warp.smear = algorithm.spectral.smear;
 				warp.formantShift = algorithm.formantShift;
@@ -722,8 +726,7 @@ namespace gnubase::engine
 					defineTempo(project, clip);
 				if (warp.musical && !was) // in the tempo it got, or replaced by following the project's
 					warp.stretch = 1.0;
-				if (warp.preset != preset)
-					checkRatios(warp, length);
+				checkRatios(warp, length, limits);
 				checkBeats(warp, length);
 				return warpResult(project, clip, context);
 			});
@@ -1024,7 +1027,8 @@ namespace gnubase::engine
 				"657): renders what each event of a warped clip plays, as it plays it now, into a 32-bit float WAV "
 				"file in the project's media folder (for a project without a file, the folder its recordings go to, "
 				"and refused without that folder) "
-				"with the algorithm preset (default the clip's), named after the clip with Flattened, and makes the "
+				"with the algorithm preset (default the clip's; refused where its range is too narrow for the clip's "
+				"warp), named after the clip with Flattened, and makes the "
 				"event play a new clip of it from its start, with its volume curve and snap point where its audio "
 				"is. It then no longer follows tempo changes or warp edits. Events of clips that aren't warped stay; "
 				"fails if none is. Emits media.added, clip.added and audioEvent.changed. Returns the events "
@@ -1054,6 +1058,9 @@ namespace gnubase::engine
 					const std::vector<dsp::WarpPoint> map = warpMap(project, event);
 					const dsp::StretchAlgorithm algorithm =
 						stretchAlgorithmFrom(parameters, stretchAlgorithm(source.warp));
+					ClipWarp warp = source.warp;
+					warp.preset = dsp::toString(algorithm.preset);
+					checkRatios(warp, mediaOf(project, source).length, realtimeLimits(source.warp));
 					const fs::path path = newFile(folder, source.name + " Flattened");
 					MediaFile file;
 					context.onFailure(

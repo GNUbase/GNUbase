@@ -49,6 +49,7 @@ namespace gnubase::engine::dsp
 		size_t latency() const noexcept { return m_size / 2; }
 		// Input frames needed for more output.
 		size_t inputRequired() const noexcept;
+		// After the final input the output goes on to the input's end, the latency included.
 		void process(const float* const* input, size_t frames, bool final) noexcept;
 		size_t available() const noexcept { return m_hop - m_read + (ready() * m_hop); }
 		bool finished() const noexcept { return m_final && available() == 0; }
@@ -72,7 +73,8 @@ namespace gnubase::engine::dsp
 		void analyze(const Channel& channel, int64_t center, std::vector<std::complex<double>>& spectrum) noexcept;
 		void moveOn(Channel& channel) noexcept; // m_now and m_past to m_out: each partial goes on
 		void smear(Channel& channel) noexcept;  // m_now to m_out
-		void shapeFormants() noexcept;
+		// Shapes m_out, made of source, by the envelope of that.
+		void shapeFormants(const std::vector<std::complex<double>>& source) noexcept;
 		double random() noexcept;
 
 		size_t m_size = 0;

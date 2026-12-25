@@ -150,10 +150,11 @@
 
 		local function show(document)
 			local lines = {}
+			local kept = dialog.keep[#dialog.keep] or -1 -- the last one, whatever a factor made of those before it
 			for i, position in ipairs(dialog.positions) do
 				lines[i] = string.format(
 					'<div class="td-beat%s" beat="%d" style="left:%.4f%%" onmousedown="TempoDetection.press(document, event, element)"><div class="td-beat-line"/></div>',
-					i <= #dialog.keep and " kept" or "", i, (position - dialog.start) * 100 / dialog.length)
+					position <= kept and " kept" or "", i, (position - dialog.start) * 100 / dialog.length)
 			end
 			document:GetElementById("tempo-detection-beats").inner_rml = table.concat(lines)
 			document:GetElementById("tempo-detection-offbeat"):SetClass("checked", dialog.offbeat)

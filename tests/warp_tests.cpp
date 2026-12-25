@@ -244,6 +244,30 @@ TEST_CASE("a warp reader plays clicks where its map puts them", "[unit]")
 	CHECK_THROWS(engine::dsp::WarpReader(engine::AudioFileReader::open(file), {{0.0, 0.0}}, {}));
 }
 
+TEST_CASE("a warp reader plays to the end of the file with the spectral presets", "[unit]")
+{
+	const auto preset = GENERATE(engine::dsp::StretchPreset::Spectral, engine::dsp::StretchPreset::Smear);
+	const test::TempDir dir;
+	const std::string file = (dir.path() / "sine.wav").u8string();
+	test::writeWav(file, sine(48000));
+	engine::dsp::StretchAlgorithm algorithm;
+	algorithm.preset = preset;
+	engine::dsp::WarpReader reader(engine::AudioFileReader::open(file), {{0.0, 0.0}, {48000.0, 72000.0}}, algorithm);
+	std::vector<float> output(72000);
+	REQUIRE(reader.read(output.data(), output.size()) == output.size());
+	const auto over = [&output](size_t from, size_t to)
+	{
+		double sum = 0.0;
+		for (size_t i = from; i < to; ++i)
+			sum += static_cast<double>(output[i]) * output[i];
+		return std::sqrt(sum / static_cast<double>(to - from));
+	};
+	const double middle = over(24000, 48000);
+	CAPTURE(middle, over(69600, 72000), over(71520, 72000));
+	CHECK(over(69600, 72000) > middle * 0.8); // the last 50 ms
+	CHECK(over(71520, 72000) > middle * 0.4); // and the last 10, where half of each window is past the end
+}
+
 TEST_CASE("a warp reader shifts the pitch where its pitch map says", "[unit]")
 {
 	const test::TempDir dir;
@@ -741,6 +765,14 @@ TEST_CASE("the spectral presets stretch an event up to 100 times as it plays", "
 	CHECK(warpOf(client, loop.clip).at("stretch").get<double>() == Approx(100.0));
 	CHECK_THAT(reject(client, "clip.setWarp", {{"clip", loop.clip}, {"preset", "quality"}}),
 		ContainsSubstring("quality preset can stretch"));
+	// Nor can flattening with another preset; a tenth of the event is enough to flatten.
+	run(client, "audioEvent.set", {{"event", loop.event}, {"length", 2400}});
+	CHECK_THAT(reject(client, "event.flatten", {{"events", {loop.event}}, {"preset", "quality"}}),
+		ContainsSubstring("quality preset can stretch"));
+	run(client, "event.flatten", {{"events", {loop.event}}});
+	CHECK(std::abs(eventOf(client, loop.event).at("length").get<int64_t>() - 240000) <= 1);
+	run(client, "history.undo");
+	run(client, "history.undo");
 	run(client, "clip.setWarp", {{"clip", loop.clip}, {"preset", "smear"}});
 
 	// The project keeps all of it.
@@ -1019,6 +1051,12 @@ TEST_CASE("a clip loaded with a section beyond the real-time range still takes e
 	// range, as the section was.
 	run(client, "clip.addWarpMarker", {{"clip", loop.clip}, {"position", 93001}, {"target", 95750}});
 	CHECK(warpOf(client, loop.clip).at("markers").size() == 6);
+
+	// Another preset with the same range takes it, and one with a wider range, but then none with a narrower one.
+	run(client, "clip.setWarp", {{"clip", loop.clip}, {"preset", "drums"}});
+	run(client, "clip.setWarp", {{"clip", loop.clip}, {"preset", "spectral"}});
+	CHECK_THAT(reject(client, "clip.setWarp", {{"clip", loop.clip}, {"preset", "quality"}}),
+		ContainsSubstring("quality preset can stretch"));
 }
 
 // Follow-ups of #1273 (#1288).

@@ -16,7 +16,7 @@ A clip's `warp` (`ClipWarp` in `document.h`), saved with the clip in `gnubase.js
 | `gridStart` | The clip frame of beat 0; may be negative when a definition from project tempo starts before the audio |
 | `beats` | Beats (quarters from the grid start) that Auto Adjust or Manual Adjust put elsewhere than the tempo would: `beat` and `frame` |
 | `markers` | Free warp markers: the audio at clip frame `position` plays where clip frame `target` would without it |
-| `stretch` | How many times as long the clip plays, on top of the others (0.25 to 4, 1 unstretched): Sizing Applies Time Stretch sets it (#2872) |
+| `stretch` | How many times as long the clip plays, on top of the others (0.25 to 4, or 0.1 to 100 with the spectral presets; 1 unstretched): Sizing Applies Time Stretch sets it (#2872) |
 | `preset` | The time stretch algorithm preset of real-time warping |
 | `window`, `smear`, `formantShift` | Its parameters: the spectral presets' window (ms) and smear (%), and a formant shift in semitones ([time-stretch.md](../time-stretch.md#the-spectral-presets), #1858) |
 
@@ -105,7 +105,7 @@ Each is one undo step and emits `clip.changed`, except `event.flatten`, which em
 | `audioEvent.addWarpMarker` | Inserts a marker under the audio event at `position` and moves it to `to`, both project sample positions, through its musical mode, definition and existing markers; returns the clip's id and warp | p. 1467 |
 | `clip.removeWarpMarkers` | Removes those at `positions`, or all (Reset: musical mode and the definition stay) | p. 656 |
 | `event.unstretch` | Unstretch Audio: musical mode off, no markers and no stretch in the events' clips | pp. 657-658 |
-| `event.flatten` | Flatten Real Time Processing: renders each event of a warped clip as it plays now (with `preset`, default the clip's) with its clip's fades into a 32-bit float WAV file in the project's media folder, and makes the event play a new clip of it; its own fades keep their lengths. When an event fails, the files rendered for the others go | p. 657 |
+| `event.flatten` | Flatten Real Time Processing: renders each event of a warped clip as it plays now (with `preset`, default the clip's, refused where its range is too narrow for the clip's warp) with its clip's fades into a 32-bit float WAV file in the project's media folder, and makes the event play a new clip of it; its own fades keep their lengths. When an event fails, the files rendered for the others go | p. 657 |
 
 MCP and Lua get them from the command registry ([Lua API reference](../api-reference.md), [mcp.md](../mcp.md)).
 
@@ -134,8 +134,8 @@ reads finished frames as before and the real-time rules hold. A ratio change tak
 stretcher next, a start pad behind what it takes, so each segment's ratio is set that much early; clicks land within a
 few milliseconds of where the map puts them (tested). A seek resets the stretcher, feeds the start pad from before the
 position and drops the latency. A segment of the map that plays more than 4 times or less than a quarter as long as
-its audio, as musical mode does far from the clip's tempo or across beats edited that far, is beyond the stretcher's
-range: its clamped ratio plays the segment's audio too short or too long, so the reader starts over at the segment's
+its audio (100 times or a tenth with the spectral presets), as musical mode does far from the clip's tempo or across
+beats edited that far, is beyond the stretcher's range: its clamped ratio plays the segment's audio too short or too long, so the reader starts over at the segment's
 end as after a seek, and the audio after it is back where the map puts it (tested with a quarter at 8 times its
 length). Within such a segment the audio still plays at the clamped ratio. Across a long stretch beyond the range, as
 musical mode far from the clip's tempo makes, that is a reset every map segment (4096 clip frames); resetting only at
