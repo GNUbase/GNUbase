@@ -171,7 +171,10 @@ namespace gnubase::pluginhost
 			return false; // the last ones have used it up
 		if (++m_question == 0)
 			++m_question;
-		if (m_writer.send(question, ControlHeader{m_question, instance}, body, timeout) != SendResult::Sent)
+		Writer timed;
+		timed.u32(static_cast<uint32_t>(timeout.count())); // the engine leaves it out once that is over
+		timed.raw(body.data(), body.size());
+		if (m_writer.send(question, ControlHeader{m_question, instance}, timed.data(), timeout) != SendResult::Sent)
 			return false;
 		while (std::chrono::steady_clock::now() < deadline)
 		{

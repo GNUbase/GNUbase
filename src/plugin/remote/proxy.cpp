@@ -180,7 +180,7 @@ namespace gnubase::plugin::remote
 			{ notified(notification, detail, extra); },
 			[this, host = std::weak_ptr<HostConnection>(binding.host), instance = binding.instance](
 				Message type, uint32_t id, std::vector<uint8_t> body)
-			{ asked({host, instance, type, id, std::move(body), std::chrono::steady_clock::now()}); });
+			{ asked({host, instance, type, id, std::move(body), std::chrono::steady_clock::now(), {}}); });
 		Writer writer;
 		writer.string(m_id);
 		writer.string(m_path);
@@ -510,6 +510,8 @@ namespace gnubase::plugin::remote
 
 	void RemotePlugin::asked(Question question)
 	{
+		const std::chrono::milliseconds wait{Reader(question.body).u32()}; // 0 if it is cut short
+		question.wait = std::min(wait, g_answerTimeout);                   // whatever the host process says
 		{
 			// The host's main thread asks one question at a time, so when there are more, the plugin has given up on
 			// the oldest while the job thread was busy, or the host misbehaves.
@@ -524,19 +526,22 @@ namespace gnubase::plugin::remote
 	void RemotePlugin::answerQuestions()
 	{
 		std::vector<Question> questions;
-		std::shared_ptr<Binding> current;
+		std::shared_ptr<HostConnection> currentHost;
+		uint32_t currentInstance = 0;
 		{
 			const std::scoped_lock lock(m_mutex);
 			questions.swap(m_questions);
-			current = m_binding;
+			currentHost = m_binding->host;
+			currentInstance = m_binding->instance;
 		}
 		for (const Question& question : questions)
 		{
 			// The instance is gone or replaced, or has given up on the question and goes on without the menu: showing
-			// one now would be wrong. The age is for a plugin that has given up and hasn't returned to its host yet.
+			// one now would be wrong. The age is for a plugin that has given up without a later message of its host:
+			// it hasn't returned to it yet, or asked outside a request, e.g. after a click in its editor.
 			const std::shared_ptr<HostConnection> host = question.host.lock();
-			if (!host || host != current->host || question.instance != current->instance || host->exited() ||
-				!host->waitsFor(question.id) || std::chrono::steady_clock::now() - question.asked >= g_answerTimeout)
+			if (!host || host != currentHost || question.instance != currentInstance || host->exited() ||
+				!host->waitsFor(question.id) || std::chrono::steady_clock::now() - question.asked >= question.wait)
 				continue;
 			Writer writer;
 			try
@@ -555,6 +560,7 @@ namespace gnubase::plugin::remote
 	void RemotePlugin::answer(const Question& question, Writer& writer) const
 	{
 		Reader reader(question.body);
+		reader.u32(); // Question::wait
 		const uint32_t param = question.type == Message::HostMenuCanPopup ? g_noParam : reader.u32();
 		switch (question.type)
 		{

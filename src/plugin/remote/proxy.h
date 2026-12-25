@@ -340,7 +340,8 @@ namespace gnubase::plugin::remote
 			Message type = Message::HostMenuPopulate;
 			uint32_t id = 0;
 			std::vector<uint8_t> body;
-			std::chrono::steady_clock::time_point asked;
+			std::chrono::steady_clock::time_point asked; // when it arrived
+			std::chrono::milliseconds wait{0};           // for how long the plugin waits then, see asked()
 		};
 		void asked(Question question);
 		void answerQuestions();

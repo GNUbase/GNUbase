@@ -74,7 +74,8 @@ namespace gnubase::plugin::remote
 		Notify = 101, // Notification, then its detail
 
 		// Host to engine, each a question for an instance that the engine answers with an Answer; an empty one means
-		// no. The host's main thread waits for it, for g_answerTimeout at most.
+		// no. Before what is listed here, each has the milliseconds (u32) for which the host's main thread waits for
+		// the answer: what is left of g_answerTimeout.
 		HostMenuPopulate = 102,  // parameter id; Answer: 1 if there are entries, then each MenuItem
 		HostMenuPerform = 103,   // parameter id and action; Answer: 1 if the engine performed it
 		HostMenuCanPopup = 104,  // Answer: 1 if it can
@@ -357,8 +358,8 @@ namespace gnubase::plugin::remote
 	// The longest label, in bytes, of an entry a plugin adds to the host's menu.
 	inline constexpr size_t g_maxMenuLabel = 1024;
 	// The largest question of a host process that the engine takes, in bytes: HostMenuPopupWith with a full menu, with
-	// its parameter, position and count and then each entry's kind, action, label with its length, and two flags.
-	inline constexpr size_t g_maxQuestion = 16 + (g_maxMenuItems * (11 + g_maxMenuLabel));
+	// its time, parameter, position and count and then each entry's kind, action, label with its length, and two flags.
+	inline constexpr size_t g_maxQuestion = 20 + (g_maxMenuItems * (11 + g_maxMenuLabel));
 	// Whether a plugin's entries may go into the host's menu: within these limits, labels in valid UTF-8, and every
 	// submenu that begins ends.
 	bool validMenu(const std::vector<MenuItem>& items);

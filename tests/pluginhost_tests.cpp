@@ -4027,9 +4027,8 @@ TEST_CASE("the entries a plugin adds to the host's menu are checked: count, labe
 	labelled.label.assign(plugin::remote::g_maxMenuLabel, 'x');
 	CHECK(plugin::remote::validMenu({labelled}));
 	plugin::remote::Writer largest; // a question with the largest menu: no larger one is taken from a host process
-	largest.u32(1);
-	largest.u32(2);
-	largest.u32(3);
+	for (uint32_t field = 0; field < 4; ++field) // the time left, the parameter and the position
+		largest.u32(field);
 	write(largest, std::vector<MenuItem>(plugin::remote::g_maxMenuItems, labelled));
 	CHECK(largest.data().size() == plugin::remote::g_maxQuestion);
 	labelled.label += 'x';
@@ -4411,6 +4410,126 @@ TEST_CASE("the stub tells a plugin only of its open popup and of the entries it 
 	std::thread([&] { offThread = stub.hostContextMenuCanPopup(); }).join();
 	CHECK(!offThread);
 	CHECK(questions == 0);
+}
+
+namespace
+{
+	// The engine's side of the menu for test:menu: notes the entries it runs.
+	class MenuEngine final : public plugin::Host, public plugin::HostContextMenu
+	{
+	public:
+		void requestRestart() override {}
+		void requestProcess() override {}
+		void requestCallback() override {}
+		void* extension(std::string_view id) override { return plugin::provide<plugin::HostContextMenu>(this, id); }
+		bool populateHostContextMenu(uint32_t /*param*/, std::vector<plugin::MenuItem>& /*items*/) override
+		{
+			return false;
+		}
+		bool performHostContextMenuAction(uint32_t /*param*/, uint32_t action) override
+		{
+			performed.push_back(action);
+			return true;
+		}
+		bool hostContextMenuCanPopup() const override { return false; }
+		bool hostContextMenuPopup(uint32_t /*param*/, int32_t /*x*/, int32_t /*y*/) override { return false; }
+
+		std::vector<uint32_t> performed;
+	};
+
+	// test:menu in a host process of its own, whose questions only the test answers, with refresh().
+	struct MenuFixture
+	{
+		MenuFixture()
+		{
+			REQUIRE(remote.init());
+			remote.onNotification(
+				[this]
+				{
+					++notified;
+					while (hold)
+						std::this_thread::sleep_for(1ms);
+				});
+		}
+		~MenuFixture() { hold = false; }
+		MenuFixture(const MenuFixture&) = delete;
+		MenuFixture& operator=(const MenuFixture&) = delete;
+		MenuFixture(MenuFixture&&) = delete;
+		MenuFixture& operator=(MenuFixture&&) = delete;
+
+		static std::shared_ptr<plugin::remote::HostConnection> launch()
+		{
+			plugin::remote::LaunchOptions options;
+			options.executable = GNUBASE_PLUGINHOST;
+			return plugin::remote::HostConnection::launch(options);
+		}
+		static plugin::remote::Deadlines deadlines()
+		{
+			plugin::remote::Deadlines patient;
+			patient.query = 30s; // so a loaded machine doesn't make the test's own calls late
+			return patient;
+		}
+		void ask(double value)
+		{
+			plugin::EventList in(1);
+			plugin::EventList out(4);
+			plugin::Event event;
+			event.type = plugin::EventType::ParamValue;
+			event.param = 1;
+			event.value = value;
+			in.push(event);
+			remote.flushParams(in, out);
+		}
+
+		MenuEngine engine;
+		std::atomic<int> notified{0};
+		std::atomic<bool> hold{false}; // the plugin control thread stays in the next notification
+		plugin::remote::RemotePlugin remote{"test:menu", "", launch(), deadlines(), &engine};
+	};
+}
+
+TEST_CASE("a menu question outside a request is over once the rest of the plugin's time is", "[integration]")
+{
+	MenuFixture f;
+	// The first answer comes so late that the second question has at most 300 ms left. On a loaded machine it can come
+	// too late altogether: then there is no second question, and the plugin asks again.
+	REQUIRE(eventually(
+		[&]
+		{
+			f.engine.performed.clear();
+			f.notified = 0;
+			f.ask(1.0);
+			if (!eventually([&] { return f.notified == 1; }))
+				return false;
+			std::this_thread::sleep_for(700ms);
+			f.remote.refresh();
+			const auto end = std::chrono::steady_clock::now() + plugin::remote::g_answerTimeout;
+			while (f.notified < 2 && std::chrono::steady_clock::now() < end)
+				std::this_thread::sleep_for(1ms);
+			return f.notified == 2;
+		}));
+	REQUIRE(f.engine.performed == std::vector<uint32_t>{1});
+
+	// The plugin has given up on it, but sends nothing that says so. A whole second hasn't passed yet.
+	std::this_thread::sleep_for(400ms);
+	f.remote.refresh();
+	CHECK(f.engine.performed == std::vector<uint32_t>{1});
+}
+
+TEST_CASE("a menu question that the engine reads only after the plugin gave up is over", "[integration]")
+{
+	MenuFixture f;
+	// The plugin control thread is busy while the plugin asks and gives up, so the question is new when it reads it.
+	f.hold = true;
+	f.ask(2.0);
+	REQUIRE(eventually([&] { return f.notified == 1; }));
+	std::thread request([&] { f.ask(3.0); });
+	std::this_thread::sleep_for(plugin::remote::g_answerTimeout + 500ms);
+	f.hold = false;
+	request.join(); // the reply, which follows the question, says that the plugin has gone on
+	CHECK(f.notified == 2);
+	f.remote.refresh();
+	CHECK(f.engine.performed.empty());
 }
 
 TEST_CASE("a plugin's side-chain input is delay-compensated in process and through a host process", "[integration]")

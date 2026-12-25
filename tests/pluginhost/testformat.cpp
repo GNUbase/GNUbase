@@ -557,6 +557,67 @@ namespace gnubase::testformat
 			return std::make_unique<EditorRequests>(host);
 		}
 
+		// test:menu, only in this format: runs entries of its host's menu when Ask (id 1) is set on its main thread.
+		// 1 runs entries 1 and 2 from onMainThread, so outside a request as from an editor, and tells the host nothing
+		// after that; 2 only marks its state as changed; 3 runs entry 3 at once, in the request that sets it.
+		class MenuAsker final : public testplugins::TestPlugin
+		{
+		public:
+			explicit MenuAsker(testplugins::Host& host) : TestPlugin({askParam()}), m_host(host) {}
+
+			void onMainThread() override
+			{
+				if (!m_ask.exchange(false))
+					return;
+				m_host.performHostMenuAction(1);
+				m_host.performHostMenuAction(2);
+			}
+
+		protected:
+			void paramChanged(uint32_t /*id*/, double value) override
+			{
+				if (value == 1.0)
+				{
+					m_ask = true;
+					m_host.requestCallback();
+				}
+				else if (value == 2.0)
+				{
+					m_host.requestStateDirty();
+				}
+				else if (value == 3.0)
+				{
+					m_host.performHostMenuAction(3);
+				}
+			}
+
+		private:
+			static testplugins::ParamInfo askParam()
+			{
+				testplugins::ParamInfo info;
+				info.id = 1;
+				info.name = "Ask";
+				info.maxValue = 3.0;
+				info.stepped = true;
+				return info;
+			}
+
+			testplugins::Host& m_host;
+			std::atomic<bool> m_ask{false};
+		};
+
+		const testplugins::Descriptor& menuDescriptor()
+		{
+			static const testplugins::Descriptor descriptor{
+				"org.gnubase.test.menu", "GNUbase Test Menu", "Runs entries of its host's menu", false};
+			return descriptor;
+		}
+
+		std::unique_ptr<testplugins::TestPlugin> createMenuAsker(testplugins::Host& host)
+		{
+			return std::make_unique<MenuAsker>(host);
+		}
+
 		// test:latencyinstrument and test:plaininstrument, only in this format: instruments that play a steady tone
 		// while a note is held, one delayed by its reported latency and one not, for latency compensation tests.
 		constexpr uint32_t g_latencyInstrumentId = 1;
@@ -1195,6 +1256,7 @@ namespace gnubase::testformat
 			Entry{"patchsynth", patchSynthDescriptor, createPatch},
 			Entry{"touch", touchDescriptor, createTouch},
 			Entry{"editor", editorDescriptor, createEditorRequests},
+			Entry{"menu", menuDescriptor, createMenuAsker},
 			Entry{"latencyinstrument", latencyInstrumentDescriptor, createLatencyInstrument},
 			Entry{"plaininstrument", plainInstrumentDescriptor, createPlainInstrument},
 			Entry{"remotepage", remotePageDescriptor, createRemotePage, false, false, 0, 0, 0, 0, false, 0, true, true,
@@ -1948,6 +2010,11 @@ namespace gnubase::testformat
 
 			// testplugins::Host
 			void requestRestart() override { m_host.requestRestart(); }
+			bool performHostMenuAction(uint32_t action) override
+			{
+				auto* menu = plugin::extension<HostContextMenu>(m_host);
+				return menu != nullptr && menu->performHostContextMenuAction(g_noParam, action);
+			}
 			void requestStateDirty() override
 			{
 				if (auto* state = plugin::extension<HostState>(m_host))

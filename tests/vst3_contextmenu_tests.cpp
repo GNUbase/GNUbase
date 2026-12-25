@@ -990,9 +990,14 @@ TEST_CASE("a plugin's questions in one request share the time to wait for the en
 	REQUIRE(requestMenus(*host, instance, 2));
 	CHECK(questions == 1);
 	CHECK(!host->waitsFor(last)); // the reply shows that the plugin has given up
-	// The next request has the whole time again.
-	REQUIRE(requestMenus(*host, instance, 1));
-	CHECK(questions == 2);
+	// Requests have the whole time again once the host's main loop has found no other waiting. The next one can still
+	// come before that, so the plugin asks until a question gets through.
+	REQUIRE(eventually(
+		[&]
+		{
+			REQUIRE(requestMenus(*host, instance, 1));
+			return questions == 2;
+		}));
 	host->listen(instance, {});
 }
 

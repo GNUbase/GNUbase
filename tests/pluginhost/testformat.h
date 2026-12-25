@@ -29,7 +29,8 @@
 // Value counts the texts asked for before; Hold (id 4), set in a block, holds the block until the host asks for the
 // text of a higher value of Hold, for 2 minutes at most, and Turn (id 5) turns Value to half of what it is set to and
 // then to all of it, in one block and without a gesture; test:editor, which asks its host through HostGui to resize
-// (1), show (2), hide (3) or close (4) its editor; test:activatecrash, which crashes while it is activated below 48
+// (1), show (2), hide (3) or close (4) its editor; test:menu, which runs entries of its host's menu, in a request or
+// outside one; test:activatecrash, which crashes while it is activated below 48
 // kHz, refuses to be above and has the number of its activations as its state; test:manyparams, with 5000 parameters
 // (ids 1 to 5000) and Stall (id 0), which holds a block until its state was saved; test:lateparams, whose state has a
 // value of its parameters 1 to 8 only once it processed a block with it, whose Hold (id 8) holds calls on its main
