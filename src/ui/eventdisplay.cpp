@@ -743,6 +743,7 @@ namespace gnubase::ui
 		m_shared.clear();
 		m_stretched.clear();
 		m_grouped.clear();
+		m_extended.clear();
 		m_eventGroups.clear();
 		m_audioSpans.clear();
 		m_mutedPieces.clear();
@@ -768,6 +769,11 @@ namespace gnubase::ui
 		for (const auto& [id, group] : m_eventGroups)
 			if (members.at(group) > 1)
 				m_grouped.insert(id);
+		std::set<uint64_t> extendedClips;
+		for (const Json& clip : project.at("clips"))
+			if (const Json& processes = clip.at("processes");
+				!processes.empty() && processes.back().at("type") == "extension")
+				extendedClips.insert(clip.at("id").get<uint64_t>());
 		std::map<std::pair<uint64_t, int>, size_t> takeLanes;
 		std::set<uint64_t> lockedTracks; // a track's Lock locks all its events (reference manual p. 276)
 		for (const Json& track : project.at("tracks"))
@@ -962,6 +968,8 @@ namespace gnubase::ui
 				!asDeleted || !event.value("mute", false), own != 0 ? own : id, event.value("rank", int64_t{0}), id};
 			const auto part = audioParts.find(event.value("part", uint64_t{0}));
 			stacked.push_back({part != audioParts.end(), place, &event, false});
+			if (extendedClips.count(event.at("clip").get<uint64_t>()) != 0)
+				m_extended.insert(part != audioParts.end() ? part->first : id);
 			if (part != audioParts.end())
 				part->second.place = std::max(part->second.place, place);
 		}
@@ -1766,7 +1774,8 @@ namespace gnubase::ui
 			if (shown.lane + 1 >= m_laneTops.size())
 				continue;
 			std::string marks;
-			for (const auto& [ids, kind, icon] : {std::tuple{&m_stretched, "stretched", "part-stretched"},
+			for (const auto& [ids, kind, icon] : {std::tuple{&m_extended, "extension", "part-extension"},
+					 std::tuple{&m_stretched, "stretched", "part-stretched"},
 					 std::tuple{&m_independent, "independent", "part-independent"},
 					 std::tuple{&m_grouped, "grouped", "part-grouped"}, std::tuple{&m_locked, "locked", "general-lock"},
 					 std::tuple{&m_shared, "shared", "general-link"}})

@@ -572,6 +572,16 @@
 		</menuitem>
 		<menuitem command="audio.removeProcessing" data-i18n="audioProcess.remove">Remove Processing</menuitem>
 		<menuitem command="audio.makeProcessingPermanent" data-i18n="audioProcess.makePermanent">Make Processing Permanent</menuitem>
+		<!-- Extensions (reference manual pp. 703-709, docs/features/extensions.md); ui::ExtensionsMenu adds the installed
+		     ones -->
+		<menuitem data-i18n-help="help.extensions" help-link="extensions.md" id="extensions-submenu"><span data-i18n="menu.audio.extensions">Extensions</span>
+			<menu id="extensions-menu">
+				<menuitem command="audio.openExtension" data-i18n="menu.audio.openExtension">Open Extension Editor</menuitem>
+				<menuitem command="audio.makeExtensionPermanent" data-i18n="menu.audio.makeExtensionPermanent">Make Extension Permanent</menuitem>
+				<menuitem command="audio.removeExtension" data-i18n="menu.audio.removeExtension">Remove Extension from Selected Events</menuitem>
+				<menuseparator/>
+			</menu>
+		</menuitem>
 		<menuseparator/>
 		<!-- Invert Phase On/Off (reference manual pp. 276-277, docs/features/parts-and-events.md) -->
 		<menuitem command="audio.invertPhase" data-i18n="menu.audio.invertPhaseOnOff">Invert Phase On/Off</menuitem>

@@ -8,6 +8,7 @@
 #include "ui/drummachinepanel.h"
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
+#include "ui/extensionsmenu.h"
 #include "ui/gpurenderer.h"
 #include "ui/helppanel.h"
 #include "ui/infoline.h"
@@ -522,6 +523,25 @@ namespace gnubase::app
 		// remove when one of them is processed.
 		bool canProcess(const std::string& process, const ProcessTarget& target) const;
 		void addAudioProcesses();
+		// Audio > Extensions (#185, docs/features/extensions.md, appextensions.cpp) on the same target: activates the
+		// plugin as the events' extension, or without one removes theirs, one event after the other, and then opens the
+		// first one's editor.
+		void changeExtensions(const ui::Window& window, const ProcessTarget& target, const std::string& plugin);
+		void nextExtensionStep();
+		void extensionJobEnded(const engine::Json& job);
+		// The extension of clip, or without one of event's clip.
+		void openExtension(ui::WindowId window, uint64_t event, uint64_t clip = 0);
+		bool anyExtension(ui::Window& window, Rml::Element* zone);
+		void addExtensions();
+		struct ExtensionRun
+		{
+			ui::WindowId window = 0;
+			std::vector<engine::Json> steps; // the parameters of extension.set or extension.remove for each event
+			size_t next = 0;
+			uint64_t job = 0;  // the running step's; 0: none runs
+			uint64_t clip = 0; // the first event's, once it has the extension
+			bool open = false;
+		};
 		// Runs a project command (g_projectCommands) where it was pressed: an audio function, the sample editor's
 		// process commands, what a focused MIDI editor does itself (editorCommand), Delete on selected markers, time
 		// signature or arranger events, Mute and Unmute on the focused key editor's selected notes (#2342), the event
@@ -796,6 +816,7 @@ namespace gnubase::app
 		void addWorkspaces();
 		std::unique_ptr<ui::WorkspacesMenu> m_workspacesMenu;         // the project window's Workspaces menu
 		Rml::ObserverPtr<Rml::Element> m_workspaces;                  // the open workspaces organizer's document
+		std::unique_ptr<ui::ExtensionsMenu> m_extensionsMenu;         // the project window's Extensions submenu
 		std::unique_ptr<ui::RecentProjectsMenu> m_recentProjectsMenu; // the project window's Recent Projects submenu
 		Rml::ObserverPtr<Rml::Element> m_profiles;                    // the open profile manager's document
 		Rml::ObserverPtr<Rml::Element> m_windowsDialog;               // the open Windows dialog's document
@@ -863,6 +884,8 @@ namespace gnubase::app
 		void quickExportEnded(const engine::Json& job);
 		std::set<uint64_t> m_quickExports;                // the running quick exports it started, by job
 		std::vector<ui::Subscription> m_quickExportEnded; // job.finished, for them
+		ExtensionRun m_extensionRun;
+		std::vector<ui::Subscription> m_extensionSubscriptions; // job.finished, for it and the editors' edits
 		// The instrument panels' Event Received Indicators (#118), while any panel is open, and whether Window > Hide
 		// Plug-in Windows hid the panels.
 		std::optional<ui::MidiActivityLights> m_panelLights;
