@@ -326,6 +326,17 @@ namespace gnubase::platform
 #endif
 	}
 
+	void disableErrorDialogs() noexcept
+	{
+#ifdef _WIN32
+		// Not SEM_NOGPFAULTERRORBOX: the crash handler ends a crashed process before the system would show anything,
+		// and what it never sees, a fast fail, still gets the system's own crash report.
+		constexpr DWORD noDialogs = SEM_FAILCRITICALERRORS | SEM_NOOPENFILEERRORBOX;
+		SetErrorMode(GetErrorMode() | noDialogs);
+		SetThreadErrorMode(GetThreadErrorMode() | noDialogs, nullptr);
+#endif
+	}
+
 	ProcessWatch::ProcessWatch(uint32_t id) : m_id(id)
 	{
 #ifdef _WIN32

@@ -650,7 +650,8 @@ namespace
 			if (m_runLoop != nullptr)
 				m_runLoop->unregisterTimer(this);
 			m_runLoop = nullptr;
-			log("removed");
+			// The host must have let go of its menu's targets, which may use the view.
+			log(g_menuTargets == 0 ? "removed" : "removed with menu targets");
 			return kResultTrue;
 		}
 		tresult PLUGIN_API onWheel(float /*distance*/) override { return kResultFalse; }
