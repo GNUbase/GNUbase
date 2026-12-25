@@ -1118,6 +1118,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".event-display .automation-editor", {"border-width": f"{widths['hairline']}dp",
                                                "border-color": c["accent2"],
                                                "background-color": c["accent2"] + "1a"}),
+        (".event-display .automation-scale", {"background-color": c["accent2"]}),
         (".event-display .volume-curve-editor", {"border-width": f"{widths['hairline']}dp",
                                                   "border-color": c["accent2"],
                                                   "background-color": c["accent2"] + "1a"}),
@@ -1449,7 +1450,10 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # Slots after the pre-/post-fader divider (#113, docs/features/plugin-slots.md): the divider's line and the
         # post-fader slots, which differ in color from the pre-fader ones
         (".insert.post-fader", {"color": c["textMuted"]}),
+        # A plugin that couldn't be loaded (#2933), in a slot and as an instrument
+        (".insert.not-loaded .insert-name, .instrument-entry.not-loaded .instrument-type", {"color": c["warning"]}),
         (".insert-divider.at .insert-divider-line", {"background-color": c["accent"]}),
+        (".insert.drop-target .insert-name", {"color": c["accent"]}),
         # The insert slots' effect selector (#113): a favorite's star in the accent color, the others' dimmed
         ("menuitem svg.effect-favorite", {"color": c["textMuted"]}),
         ("menuitem.favorite svg.effect-favorite", {"color": c["accent"]}),

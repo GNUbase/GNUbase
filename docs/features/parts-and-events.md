@@ -105,7 +105,8 @@ nothing if it fails.
   `event.set` doesn't put it on another lane unless the same call unlocks it; it can still be copied, muted and
   unlocked. Without `events`, `event.split` leaves locked events alone. The object commands
   (`audioEvent.set`, `midiPart.set`) stay low-level and don't check locks. The reference's lock attributes (position,
-  length, other) come with the preferences.
+  length, other) come with the preferences. A track's own Lock protects all its events from every command
+  ([track-lock.md](track-lock.md)).
 - **Copies.** A copy is unlocked and has no crossfade; copies of audio events play the same clip.
 
 ## Groups

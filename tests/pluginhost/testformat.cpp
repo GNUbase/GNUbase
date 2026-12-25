@@ -1073,7 +1073,8 @@ namespace gnubase::testformat
 		// each time their editor is shown, as a user does there. The patch is no parameter: the plugin only marks its
 		// state as changed. It also sets the plugin's level, without telling the host. The state is "P", the patches
 		// chosen so far as a byte each, then the level in percent. The output is a constant, the level for each patch
-		// chosen.
+		// chosen. The synth names one key after the patch chosen last (NoteNames), and tells that only with
+		// HostNoteNames.
 		class Patch final : public testplugins::TestPlugin
 		{
 		public:
@@ -1086,6 +1087,8 @@ namespace gnubase::testformat
 				setParam(1, 0.25);
 				m_host.requestStateDirty();
 			}
+
+			int chosen() const { return m_chosen.load(); }
 
 			std::vector<uint8_t> saveState() const override
 			{
@@ -1703,7 +1706,11 @@ namespace gnubase::testformat
 			bool guiShow() override
 			{
 				if (auto* patch = dynamic_cast<Patch*>(m_core.get()); patch != nullptr && m_guiCreated)
+				{
 					patch->choose();
+					if (auto* names = plugin::extension<HostNoteNames>(m_host); names != nullptr && m_instrument)
+						names->noteNamesChanged();
+				}
 				return m_guiCreated;
 			}
 
@@ -1737,6 +1744,12 @@ namespace gnubase::testformat
 			{
 				if (!m_instrument)
 					return {};
+				if (const auto* patch = dynamic_cast<const Patch*>(m_core.get());
+					patch != nullptr && patch->chosen() > 0)
+				{
+					const int chosen = patch->chosen();
+					return {NoteName{"Patch " + std::to_string(chosen), -1, -1, static_cast<int16_t>(40 + chosen)}};
+				}
 				if (m_brushKit)
 					return {NoteName{"Brush Kick", -1, -1, 36}, NoteName{"Rim", -1, -1, 37}};
 				return {NoteName{"Kick", -1, -1, 36}, NoteName{"Snare", -1, -1, 38}};

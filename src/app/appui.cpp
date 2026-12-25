@@ -501,7 +501,7 @@ namespace gnubase::app
 		}
 
 		// The track list's commands (ui::TrackList::actions, docs/features/track-list.md) and their keys.
-		constexpr std::array<ProjectCommand, 42> g_trackCommands{{
+		constexpr std::array<ProjectCommand, 48> g_trackCommands{{
 			{"track.selectPrevious",
 				"Selects the track above the topmost selected track, and its first event while an event is selected "
 				"(unless ui.upDownSelectsTracksOnly).",
@@ -574,6 +574,31 @@ namespace gnubase::app
 				"Shows the automation tracks of the selected tracks, or hides them if every one shows them.", nullptr},
 			{"track.showUsedAutomation", "Shows the automation tracks with automation on every track.", nullptr},
 			{"track.hideAllAutomation", "Hides every automation track.", nullptr},
+			// The automation panel's Show options (reference manual p. 893, docs/features/automation-panel.md).
+			{"automation.showVolume",
+				"Shows the volume automation track on every track and hides the others; with Used Only of the "
+				"automation panel (ui.automationPanel's usedOnly) only those with automation.",
+				nullptr},
+			{"automation.showPan",
+				"Shows the pan automation tracks on every track, as automation.showVolume does; repeated, those of the "
+				"next set of parameters.",
+				nullptr},
+			{"automation.showEq",
+				"Shows the automation tracks of an equalizer band on every track, as automation.showVolume does; "
+				"repeated, those of the next band.",
+				nullptr},
+			{"automation.showDynamics",
+				"Shows the gate's automation tracks on every track, as automation.showVolume does; repeated, the "
+				"compressor's, then the limiter's.",
+				nullptr},
+			{"automation.showSends",
+				"Shows the automation tracks of a send on every track, as automation.showVolume does; repeated, those "
+				"of the next send.",
+				nullptr},
+			{"automation.showInserts",
+				"Shows the automation tracks of the first eight parameters of the first insert on every track, as "
+				"automation.showVolume does; repeated, those of the next eight, then of the next insert.",
+				nullptr},
 			// Deleting automation, the automation panel's Automation Functions menu (reference manual p. 889,
 			// docs/features/automation-panel.md).
 			{"automation.deleteAll", "Deletes all automation in the project.", nullptr},
@@ -824,6 +849,7 @@ namespace gnubase::app
 						  document->Close();
 				  m_projectDialogs.clear();
 				  ++m_resets;
+				  m_pluginsTried = false;
 				  showMissingFiles();
 			  })),
 		  m_pluginFailedEvent(
@@ -834,10 +860,12 @@ namespace gnubase::app
 			  "plugin.reloadFailed", [this](const engine::Event& event) { pluginReloaded(event.data, false); })),
 		  m_audioFallbackEvent(m_binding.on("audio.fallback", [this](const engine::Event& event)
 			  { showAudioFallback(event.data.at("failed"), event.data.at("device")); })),
-		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui")
+		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui"),
+		  m_pluginProblems(m_binding, m_strings, [this] { showPluginProblems(); })
 	{
 		m_strings.setPseudoLocalized(pseudoLocalized);
 		m_files.setProjectSetupOpener([this](ui::Window& window) { openProjectSetup(window); });
+		m_files.takeDrops();
 		ui::registerLocalization(m_rmlui, m_strings);
 		ui::registerWidgets(m_rmlui, m_strings, &m_keys);
 		m_rmlui.loadCursors(resources / "cursors");
@@ -922,7 +950,7 @@ namespace gnubase::app
 				}
 				// So do automation points (#2011). Whatever selects markers or time signature events deselects the
 				// points (onSelect, Sync Selection), so points selected beside them were selected later.
-				if (m_eventDisplay && m_markerLines && !m_eventDisplay->selectedPoints().empty())
+				if (m_eventDisplay && m_markerLines && m_eventDisplay->automationSelected())
 				{
 					m_markerLines->deselect();
 					deselectTempoEvents();
@@ -2413,7 +2441,7 @@ namespace gnubase::app
 		// configurations of its menu, in the toolbar's own window's document.
 		if (!floating->quantize)
 			if (Rml::Element* quantize = document->GetElementById("toolbar-quantize"))
-				floating->quantize = std::make_unique<ui::QuantizePanel>(m_binding, *quantize,
+				floating->quantize = std::make_unique<ui::QuantizePanel>(m_binding, m_strings, *quantize,
 					ui::QuantizePanel::Layout::Toolbar, [this](const std::string& command)
 					{ m_keys.run(command, engine::Json::object(), m_main, nullptr); });
 		if (!floating->colorMenu)
@@ -2713,6 +2741,46 @@ namespace gnubase::app
 			else
 				reload->SetAttribute("disabled", "");
 		}
+	}
+
+	void AppUi::showPluginProblems()
+	{
+		if (m_pluginsTried || !m_pluginProblems.settled())
+			return;
+		m_pluginsTried = true;
+		if (m_pluginProblems.plugins().empty())
+			return;
+		// A line for each plugin and reason, with the tracks that use it, each once.
+		struct Line
+		{
+			const engine::Json* problem = nullptr;
+			std::set<uint64_t> tracks;
+			std::string names;
+		};
+		std::vector<Line> lines;
+		for (const engine::Json& problem : m_pluginProblems.plugins())
+		{
+			const auto track = problem.at("track").get<uint64_t>();
+			const auto name = problem.at("trackName").get<std::string>();
+			const auto same = std::find_if(lines.begin(), lines.end(),
+				[&problem](const auto& line)
+				{
+					return line.problem->at("plugin") == problem.at("plugin") &&
+						line.problem->at("reason") == problem.at("reason") &&
+						line.problem->at("error") == problem.at("error");
+				});
+			if (same == lines.end())
+				lines.push_back({&problem, {track}, name});
+			else if (same->tracks.insert(track).second)
+				same->names += ", " + name;
+		}
+		std::string message = m_strings.text("plugin.notLoaded.intro");
+		for (const Line& line : lines)
+			message += "\n" +
+				m_strings.text("plugin.notLoaded.line",
+					{{"name", line.problem->at("name").get<std::string>()}, {"tracks", line.names},
+						{"reason", m_pluginProblems.reason(*line.problem)}});
+		m_files.showNotice(m_main.id(), "notices.pluginsNotLoaded", message);
 	}
 
 	void AppUi::reloadFailedPlugins()
@@ -3163,7 +3231,7 @@ namespace gnubase::app
 					floating->quantize->showHitpointTracks(hitpointTracks());
 			});
 		if (Rml::Element* quantize = document.GetElementById("toolbar-quantize"))
-			m_toolbarQuantize = std::make_unique<ui::QuantizePanel>(m_binding, *quantize,
+			m_toolbarQuantize = std::make_unique<ui::QuantizePanel>(m_binding, m_strings, *quantize,
 				ui::QuantizePanel::Layout::Toolbar,
 				[this](const std::string& command) { m_keys.run(command, engine::Json::object(), m_main, nullptr); });
 		m_statusLine = std::make_unique<ui::StatusLine>(m_binding, m_strings, document);
@@ -3227,8 +3295,8 @@ namespace gnubase::app
 		}
 		const auto deselectPoints = [this]
 		{
-			if (m_eventDisplay && !m_eventDisplay->selectedPoints().empty())
-				m_eventDisplay->selectPoints({});
+			if (m_eventDisplay && m_eventDisplay->automationSelected())
+				m_eventDisplay->deselectAutomation();
 		};
 		m_markerLines->onSelect(
 			[this, deselectPoints](const std::vector<uint64_t>& selection)
@@ -3387,8 +3455,8 @@ namespace gnubase::app
 					m_arrangerLane->deselect();
 				if (m_signatureLane)
 					m_signatureLane->row().setSelection({});
-				if (!m_eventDisplay->selectedPoints().empty())
-					m_eventDisplay->selectPoints({}); // as the markers' onSelect does (#2011)
+				if (m_eventDisplay->automationSelected())
+					m_eventDisplay->deselectAutomation(); // as the markers' onSelect does (#2011)
 			});
 		m_markers->syncFrom(
 			[this] { return m_markerLines != nullptr ? m_markerLines->selection() : std::vector<uint64_t>(); });
@@ -4161,7 +4229,7 @@ namespace gnubase::app
 		// The quantize functions of the sample editor's toolbar (p. 367), on the event it edits (quantizeTarget).
 		if (Rml::Element* quantize = document->GetElementById("toolbar-quantize"))
 			m_sampleEditor.quantize =
-				std::make_unique<ui::QuantizePanel>(m_binding, *quantize, ui::QuantizePanel::Layout::Toolbar,
+				std::make_unique<ui::QuantizePanel>(m_binding, m_strings, *quantize, ui::QuantizePanel::Layout::Toolbar,
 					[this](const std::string& command)
 					{
 						if (ui::Window* window = m_shell.find(m_sampleEditor.window))
@@ -4673,7 +4741,7 @@ namespace gnubase::app
 
 	std::shared_ptr<void> AppUi::createAutomationPanel(Rml::Element& element)
 	{
-		return std::make_shared<ui::AutomationPanel>(m_binding, m_projectReads, element,
+		return std::make_shared<ui::AutomationPanel>(m_binding, m_projectReads, m_strings, element,
 			[this](const std::string& command) { m_keys.run(command, engine::Json::object(), m_main, nullptr); });
 	}
 

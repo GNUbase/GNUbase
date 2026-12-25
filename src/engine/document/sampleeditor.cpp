@@ -354,7 +354,7 @@ namespace gnubase::engine
 				{
 					if (affected(each))
 					{
-						require(!each.lock, "an affected audio event is locked");
+						require(!isLocked(project, each), "an affected audio event is locked");
 						require(!project.trackById.at(each.track).frozen, "an affected track is frozen");
 					}
 				});
@@ -677,8 +677,7 @@ namespace gnubase::engine
 					parameters["end"] = range.end;
 					parameters["inserted"] = range.inserted;
 					parameters["revision"] = context.call("project.revision").at("revision");
-					const auto folder = model.file().empty() ? unsavedMediaFolder(engine.settingsDirectory())
-															 : mediaFolderFor(std::filesystem::u8path(model.file()));
+					const std::filesystem::path folder = model.writeFolder();
 					require(!folder.empty(), "there is no folder for the processed audio: save the project first");
 					return engine.startJob("sampleEditor.process",
 						[source = source, range, paste, operation = operation, folder = folder,

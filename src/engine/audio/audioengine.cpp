@@ -27,13 +27,16 @@
 #include <exception>
 #include <functional>
 #include <future>
+#include <iterator>
 #include <map>
 #include <numeric>
+#include <optional>
 #include <set>
 #include <stdexcept>
 #include <string>
 #include <system_error>
 #include <tuple>
+#include <type_traits>
 #include <utility>
 
 namespace gnubase::engine
@@ -124,18 +127,7 @@ namespace gnubase::engine
 
 		const char* startModeName(StartMode mode)
 		{
-			switch (mode)
-			{
-			case StartMode::Cursor:
-				return "cursor";
-			case StartMode::CycleStart:
-				return "cycleStart";
-			case StartMode::Selection:
-				return "selection";
-			case StartMode::SelectionOrCycleStart:
-				return "selectionOrCycleStart";
-			}
-			return "cursor";
+			return g_startModes.at(static_cast<size_t>(mode));
 		}
 
 		Json transportSchema()
@@ -903,7 +895,92 @@ namespace gnubase::engine
 				m_settings.get(settings::g_editingTreatMutedAudioLikeDeleted) != m_treatMutedAudioLikeDeleted ||
 				constrainLatency() != m_constrainLatency || constrainThreshold() != m_constrainThreshold))
 			rebuild();
+		if (const std::optional<TransportState> restored = std::exchange(m_restoredTransport, std::nullopt))
+			placeTransport(*restored);
+		else
+			retimeTransport(0); // what no new graph brought, as without a device
 		updateRecorder();
+	}
+
+	TransportState AudioEngine::transportState() const
+	{
+		const RenderSnapshot& snapshot = m_snapshots.latest();
+		const TransportSettings& settings = m_transport.settings();
+		const auto ticks = [&snapshot](time::Samples position)
+		{ return time::gridTicks(position, snapshot.tempo, snapshot.sampleRate); };
+		TransportState state;
+		state.cursor = ticks(m_transport.position());
+		state.left = ticks(settings.left);
+		state.right = ticks(settings.right);
+		state.cycle = settings.cycle;
+		state.lockPunchToLocators = settings.lockPunchToLocators;
+		state.punchInPosition = ticks(settings.punchInPosition);
+		state.punchOutPosition = ticks(settings.punchOutPosition);
+		state.punchIn = settings.punchIn;
+		state.punchOut = settings.punchOut;
+		state.preRoll = settings.preRoll;
+		state.preRollSeconds = static_cast<double>(settings.preRollAmount) / snapshot.sampleRate;
+		state.postRoll = settings.postRoll;
+		state.postRollSeconds = static_cast<double>(settings.postRollAmount) / snapshot.sampleRate;
+		return state;
+	}
+
+	void AudioEngine::placeTransport(const TransportState& state)
+	{
+		const RenderSnapshot& snapshot = m_snapshots.latest();
+		const auto samples = [&snapshot](time::Ticks position)
+		{
+			return std::clamp(snapshot.tempo.toSamples(position, snapshot.sampleRate), time::Samples{0}, g_maxPosition);
+		};
+		const auto amount = [&snapshot](double seconds)
+		{
+			const double frames = std::isfinite(seconds) ? seconds * snapshot.sampleRate : 0.0;
+			return static_cast<time::Samples>(
+				std::llround(std::clamp(frames, 0.0, static_cast<double>(g_maxRollAmount))));
+		};
+		const Json before = transportStatus();
+		TransportSettings settings = m_transport.settings();
+		settings.left = samples(state.left);
+		settings.right = samples(state.right);
+		settings.cycle = state.cycle;
+		settings.lockPunchToLocators = state.lockPunchToLocators;
+		settings.punchInPosition = samples(state.punchInPosition);
+		settings.punchOutPosition = samples(state.punchOutPosition);
+		settings.punchIn = state.punchIn;
+		settings.punchOut = state.punchOut;
+		settings.preRoll = state.preRoll;
+		settings.preRollAmount = amount(state.preRollSeconds);
+		settings.postRoll = state.postRoll;
+		settings.postRollAmount = amount(state.postRollSeconds);
+		m_transportTempo = snapshot.tempo;
+		m_transportRate = snapshot.sampleRate;
+		setTransportSettings(settings);
+		if (const time::Samples cursor = samples(state.cursor); cursor != m_transport.position())
+			locate({{"position", cursor}});
+		m_transportMoved = m_transportMoved || transportStatus() != before;
+	}
+
+	void AudioEngine::retimeTransport(uint64_t program)
+	{
+		const RenderSnapshot& snapshot = m_snapshots.latest();
+		if (snapshot.tempo == m_transportTempo && snapshot.sampleRate == m_transportRate)
+			return;
+		if (m_transportRate != 0.0)
+		{
+			// A full queue leaves it to the next sync.
+			if (!m_transport.retime(std::make_shared<const Retiming>(
+					Retiming{m_transportTempo, m_transportRate, snapshot.tempo, snapshot.sampleRate, program})))
+				return;
+			sent(true);
+			m_transportMoved = true;
+		}
+		m_transportTempo = snapshot.tempo;
+		m_transportRate = snapshot.sampleRate;
+	}
+
+	Json AudioEngine::takeTransportMove()
+	{
+		return std::exchange(m_transportMoved, false) ? transportStatus() : Json();
 	}
 
 	void AudioEngine::updateRecorder()
@@ -1222,26 +1299,42 @@ namespace gnubase::engine
 			const RenderBus& bus = snapshot.busses[b];
 			if (bus.direction != BusDirection::Output || bus.parent >= 0 || bus.parentChannel != 0)
 				continue;
-			if ((bus.directRouting.actives & 1u) != 0)
-				hardware[b].push_back({static_cast<int>(b), ports[b], bus.mainMix, {}});
-			for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
+			// While lanes play its direct routing switches (reference manual p. 493), every configured slot has a node
+			// that its switch opens and closes, without a new graph.
+			std::shared_ptr<PreFaderTap> switches;
+			if (automatesDirectRoutes(bus.automation))
+				if (auto* strip = dynamic_cast<BusStrip*>(desc.nodes[b].processor.get()))
+					switches = strip->tapSwitches();
+			for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
 			{
-				const HardwareRoute& route = bus.directRouting.destinations[slot - 1];
-				if ((bus.directRouting.actives & (1u << slot)) == 0 || route.ports.empty())
+				if (!switches && (bus.directRouting.actives & (1u << slot)) == 0)
+					continue;
+				if (slot == 0 && !switches)
+				{
+					hardware[b].push_back({static_cast<int>(b), ports[b], bus.mainMix, {}, nullptr, 0});
+					continue;
+				}
+				const HardwareRoute* route = slot == 0 ? nullptr : &bus.directRouting.destinations[slot - 1];
+				if (route != nullptr && route->ports.empty())
 					continue;
 				graph::NodeDesc node;
 				node.kind = graph::NodeKind::Builtin;
-				node.format = route.format;
+				node.format = route != nullptr ? route->format : bus.format;
+				if (switches)
+					node.processor = std::make_shared<DirectRouteSwitch>(switches, slot);
 				const int index = static_cast<int>(desc.nodes.size());
 				desc.nodes.push_back(std::move(node));
 				desc.audio.push_back({static_cast<int>(b), index});
-				BusLink link{index, {}, bus.mainMix, {}};
-				for (const std::string& name : route.ports)
-				{
-					const auto found = std::find(m_outputPorts.begin(), m_outputPorts.end(), name);
-					link.ports.push_back(
-						found == m_outputPorts.end() ? -1 : static_cast<int>(found - m_outputPorts.begin()));
-				}
+				BusLink link{index, {}, bus.mainMix, {}, switches, static_cast<int>(g_directRouteControls + slot)};
+				if (route == nullptr)
+					link.ports = ports[b];
+				else
+					for (const std::string& name : route->ports)
+					{
+						const auto found = std::find(m_outputPorts.begin(), m_outputPorts.end(), name);
+						link.ports.push_back(
+							found == m_outputPorts.end() ? -1 : static_cast<int>(found - m_outputPorts.begin()));
+					}
 				hardware[b].push_back(std::move(link));
 			}
 		}
@@ -1365,7 +1458,7 @@ namespace gnubase::engine
 			if (snapshot.busses[b].mainMix)
 				program->mainOutput = static_cast<int>(program->outputs.size());
 			if (snapshot.busses[b].direction == BusDirection::Input)
-				program->inputs.push_back({static_cast<int>(b), std::move(ports[b]), false, {}});
+				program->inputs.push_back({static_cast<int>(b), std::move(ports[b]), false, {}, nullptr, 0});
 			else
 				for (BusLink& link : hardware[b])
 					program->outputs.push_back(std::move(link));
@@ -1398,6 +1491,8 @@ namespace gnubase::engine
 									g_maxRecordOffset),
 				std::memory_order_relaxed);
 		m_revision = snapshot.revision;
+		if (!m_restoredTransport) // another project places the transport itself, after this
+			retimeTransport(generation);
 		if (m_programs)
 			m_programs->publish(std::move(program));
 		else
@@ -1551,6 +1646,57 @@ namespace gnubase::engine
 			}
 		m_slotStatuses = std::move(statuses);
 		m_slotsHadDevice = m_device != nullptr;
+		announceProblems(context);
+	}
+
+	Json AudioEngine::pluginProblems()
+	{
+		bool settled = true;
+		Json plugins = Json::array();
+		if (m_slots && m_engine != nullptr)
+		{
+			const bool safeMode = m_engine->pluginHosts().deactivated();
+			const auto check = [&](const RenderSlot& slot)
+			{
+				const std::string status = slotStatus(slot.id);
+				settled = settled && status != "loading" && status != "noDevice";
+				if (status != "failed" && status != "unavailable")
+					return;
+				const plugins::SlotInstances::Problem problem = m_slots->problem(slot.id);
+				std::string reason = "failed";
+				if (externalEffectName(slot.plugin))
+					reason = "externalEffect";
+				else if (safeMode && slot.plugin.rfind("builtin:", 0) != 0)
+					reason = "safeMode";
+				else if (problem.unknown || status == "unavailable")
+					reason = "missing";
+				plugins.push_back({{"slot", slot.id}, {"plugin", slot.plugin}, {"status", status}, {"reason", reason},
+					{"error", reason == "failed" ? problem.error : std::string()}});
+			};
+			for (const RenderChannel& channel : m_snapshots.latest().channels)
+			{
+				if (channel.instrumentSlot)
+					check(*channel.instrumentSlot);
+				for (const RenderSlot& slot : channel.slots)
+					check(slot);
+			}
+		}
+		m_problemsSettled = m_problemsSettled && settled;
+		return {{"settled", settled}, {"plugins", std::move(plugins)}};
+	}
+
+	void AudioEngine::announceProblems(CommandContext* context)
+	{
+		Json problems = pluginProblems();
+		const bool settled = problems.at("settled").get<bool>();
+		if (settled == m_problemsSettled && problems.at("plugins") == m_problems)
+			return;
+		m_problemsSettled = settled;
+		m_problems = std::move(problems.at("plugins"));
+		if (context != nullptr)
+			context->emit("plugin.problemsChanged", {{"settled", settled}});
+		else if (m_engine != nullptr)
+			m_engine->broadcast("plugin.problemsChanged", {{"settled", settled}});
 	}
 
 	AudioEngine::PluginPresetList AudioEngine::pluginPresets(const std::string& plugin)
@@ -1685,11 +1831,24 @@ namespace gnubase::engine
 			m_slots->adoptState(slot, std::move(state));
 	}
 
+	void AudioEngine::restoreSlotState(ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> before)
+	{
+		if (m_slots)
+			m_slots->restoreState(slot, std::move(before));
+	}
+
 	std::string AudioEngine::slotStatus(ObjectId slot) const
 	{
 		if (!m_device || !m_slots)
 			return "noDevice";
 		const std::string status = m_slots->status(slot);
+		if (status == "failed" && m_engine != nullptr)
+		{
+			// A scan found the plugin, and audio.updatePlugins makes it, or a scan that runs may still find it.
+			const plugins::SlotInstances::Problem problem = m_slots->problem(slot);
+			if (problem.found || (problem.unknown && m_engine->pluginManager().scanning()))
+				return "loading";
+		}
 		return status.empty() ? "loading" : status; // the graph is built again after the command
 	}
 
@@ -1749,7 +1908,11 @@ namespace gnubase::engine
 
 	void AudioEngine::pluginsFound()
 	{
-		if (m_slots && m_slots->anyFound())
+		if (!m_slots)
+			return;
+		const bool scanning = m_engine->pluginManager().scanning();
+		const bool turned = std::exchange(m_scanningPlugins, scanning) != scanning; // slotStatus has another answer
+		if (m_slots->anyFound() || (turned && m_slots->anyUnknown()))
 			m_engine->post("audio.updatePlugins");
 	}
 
@@ -1774,6 +1937,7 @@ namespace gnubase::engine
 		}
 		const audio::DeviceFormat& format = m_device->format();
 		m_slots->update(wanted, format.sampleRate, format.blockSize);
+		static_cast<void>(pluginProblems()); // not settled any more if it made new ones
 		// Latency constraining (the user settings audio.constrainLatency and audio.constrainLatencyThreshold,
 		// reference manual p. 994, #119) applies to the slots of channels on a live path: instrument channels,
 		// record-enabled audio tracks, group and output channels. Plugins on effect channels are disregarded.
@@ -2894,7 +3058,8 @@ namespace gnubase::engine
 			int bus = channel.output.index;
 			while (snapshot.busses[static_cast<size_t>(bus)].parent >= 0)
 				bus = snapshot.busses[static_cast<size_t>(bus)].parent;
-			if (snapshot.busses[static_cast<size_t>(bus)].directRouting.actives != 1)
+			if (const RenderBus& output = snapshot.busses[static_cast<size_t>(bus)];
+				output.directRouting.actives != 1 || automatesDirectRoutes(output.automation))
 				return false; // hardware monitoring cannot follow switched or summed output-bus destinations
 			const bool mainOnly = channel.outputs.empty()
 				? channel.output.kind == RenderTarget::Kind::Bus
@@ -3141,7 +3306,7 @@ namespace gnubase::engine
 		m_sync.follow(m_midi.timecode(), static_cast<int64_t>(block.position), block.frames,
 			m_outputLatency.load(std::memory_order_relaxed), m_transport, program.sampleRate, program.frameRate,
 			program.startTime, arranger);
-		graph::TransportBlock transport = m_transport.advance(block.frames, arranger);
+		graph::TransportBlock transport = m_transport.advance(block.frames, arranger, program.generation);
 		const bool midiPlaying = transport.playing || transport.countInFrames != 0;
 		const bool reset = m_midiReset.exchange(false, std::memory_order_acq_rel);
 		const uint64_t stops = m_transport.stoppedRequests();
@@ -3308,6 +3473,8 @@ namespace gnubase::engine
 		{
 			if (!link.mainMix)
 				continue;
+			// An automated switch lets it through as it does the mix.
+			const float* on = link.switches ? link.switches->channel(link.control) : nullptr;
 			for (size_t c = 0; c < link.ports.size(); ++c)
 			{
 				const int port = link.ports[c];
@@ -3319,7 +3486,7 @@ namespace gnubase::engine
 					if (gain == 0.0f)
 						continue;
 					for (uint32_t i = 0; i < block.frames; ++i)
-						block.outputs[port][i] += program.monitorAudio[s][i] * gain;
+						block.outputs[port][i] += program.monitorAudio[s][i] * gain * (on != nullptr ? on[i] : 1.0f);
 				}
 			}
 		}
@@ -3370,7 +3537,16 @@ namespace gnubase::engine
 		}
 		else
 		{
-			for (const int port : program.mainPorts)
+			// While lanes switch the main mix's destinations, the first one on at the block's end.
+			const std::vector<int>* ports = &program.mainPorts;
+			if (block.frames != 0)
+				for (const BusLink& link : program.outputs)
+					if (link.mainMix && link.switches && link.switches->channel(link.control)[block.frames - 1] > 0.5f)
+					{
+						ports = &link.ports;
+						break;
+					}
+			for (const int port : *ports)
 				if (port >= 0 && port < m_device->format().outputChannels && count < g_maxMeterChannels)
 					channels[static_cast<size_t>(count++)] = block.outputs[port];
 		}
@@ -4840,11 +5016,14 @@ namespace gnubase::engine
 				"Builds the processing graph again with the plugins of the slots as they are now. The engine runs it "
 				"on "
 				"its own when a plugin is ready after it was loaded or activated, failed, asked to be restarted or "
-				"asked for a parameter rescan, when a scan found a plugin that a slot couldn't get before, or when a "
-				"preset or state load changed the keys an instrument names; a "
+				"asked for a parameter rescan, when a scan found a plugin that a slot couldn't get before, when a "
+				"scan starts or ends while a slot waits for a plugin the engine doesn't know, or when "
+				"the keys an instrument names changed; a "
 				"slot's audio passes its plugin unchanged until then. Also when a plugin marked its state as changed, "
 				"which counts as a change of the project (project.revision's modified). Emits "
-				"plugin.changed for the slots whose plugin's status changed. Each list plugin.parameters then "
+				"plugin.changed for the slots whose plugin's status changed, and plugin.problemsChanged when other "
+				"plugins couldn't be loaded than before or all plugins have been tried. Each list plugin.parameters "
+				"then "
 				"gets carries the generation of the slot's plugin instance it came from. Left out of "
 				"engine.commandLog.",
 				noParameters(), {{"type", "object"}}, false},
@@ -4889,7 +5068,9 @@ namespace gnubase::engine
 					Json noteNames = Json::array();
 					for (const plugin::NoteName& each : m_slots->noteNames(slot))
 						noteNames.push_back({{"key", each.key}, {"name", each.name}});
-					if (parameters.empty() && !rescanned && noteNames.empty())
+					// A plugin that runs may have neither, also as it took its names back.
+					const std::string made = m_slots->status(slot);
+					if (parameters.empty() && !rescanned && noteNames.empty() && made != "active" && made != "inactive")
 						continue;
 					Json entry = {{"slot", slot}, {"generation", m_slots->slotGeneration(slot)},
 						{"parameters", reportedParametersJson(parameters)}, {"noteNames", std::move(noteNames)}};
@@ -5351,6 +5532,10 @@ namespace gnubase::engine
 		if (on && !m_transport.playing() && m_transport.settings().startMode == StartMode::Selection &&
 			m_selectionStart < 0)
 			throw CommandError("startMode selection needs a selection");
+		if (on && m_describeRecording)
+			if (const std::vector<std::string> locked = m_describeRecording().locked; !locked.empty())
+				throw CommandError(
+					locked.front() + " is locked: unlock it, or turn its record enable off, to start recording");
 		graph::CountIn countIn;
 		if (on && !m_transport.playing())
 		{
@@ -5529,6 +5714,54 @@ namespace gnubase::engine
 		TransportSettings settings = m_transport.settings();
 		settings.stopAfterPunchOut = stop;
 		sent(m_transport.set(settings));
+	}
+
+	void AudioEngine::applyTransportModes()
+	{
+		const TransportSettings& current = m_transport.settings();
+		TransportSettings settings = current;
+		const auto mode = [this](const char* key, const auto& names, auto& value)
+		{
+			const auto name = std::find(names.begin(), names.end(), m_settings.value(key).template get<std::string>());
+			if (name != names.end())
+				value = static_cast<std::decay_t<decltype(value)>>(name - names.begin());
+		};
+		mode("transport.startMode", g_startModes, settings.startMode);
+		mode("transport.audioRecordMode", g_audioRecordModes, settings.audioRecordMode);
+		mode("transport.midiRecordMode", g_midiRecordModes, settings.midiRecordMode);
+		mode("transport.midiCycleRecordMode", g_midiCycleRecordModes, settings.midiCycleRecordMode);
+		settings.returnToStart = m_settings.get(settings::g_transportReturnToStart);
+		if (settings.startMode == current.startMode && settings.audioRecordMode == current.audioRecordMode &&
+			settings.midiRecordMode == current.midiRecordMode &&
+			settings.midiCycleRecordMode == current.midiCycleRecordMode &&
+			settings.returnToStart == current.returnToStart)
+			return;
+		sent(m_transport.set(settings));
+		m_transportMoved = true;
+	}
+
+	void AudioEngine::rememberTransportModes(CommandContext& context)
+	{
+		const TransportSettings& settings = m_transport.settings();
+		Json modes = {{"transport.startMode", startModeName(settings.startMode)},
+			{"transport.returnToStart", settings.returnToStart},
+			{"transport.audioRecordMode", g_audioRecordModes.at(static_cast<size_t>(settings.audioRecordMode))},
+			{"transport.midiRecordMode", g_midiRecordModes.at(static_cast<size_t>(settings.midiRecordMode))},
+			{"transport.midiCycleRecordMode",
+				g_midiCycleRecordModes.at(static_cast<size_t>(settings.midiCycleRecordMode))}};
+		for (auto mode = modes.begin(); mode != modes.end();)
+			mode = m_settings.value(mode.key()) == mode.value() ? modes.erase(mode) : std::next(mode);
+		if (modes.empty())
+			return;
+		try
+		{
+			m_engine->setSettings(context, modes);
+		}
+		catch (const settings::SettingsError& error)
+		{
+			// The transport has the modes all the same; they don't outlive the run.
+			logging::warning("The transport's modes can't be kept: {}", error.what());
+		}
 	}
 
 	void AudioEngine::setChase(const MidiChase& chase)
@@ -5987,6 +6220,8 @@ namespace gnubase::engine
 				{
 					const Json before = m_transportHook ? transportStatus() : Json();
 					handle(context.parameters());
+					if (command == "transport.set" || command == "transport.toggle")
+						rememberTransportModes(context);
 					if (m_device && m_directMonitoring)
 						routeDirectly(m_snapshots.latest(),
 							devicePorts(m_snapshots.latest().busses, m_inputPorts, m_outputPorts));
@@ -6032,7 +6267,8 @@ namespace gnubase::engine
 				sent(m_transport.stop());
 			});
 		command("transport.record",
-			"Starts recording (record true, the default): playback starts as with transport.play if it stood, and "
+			"Starts recording (record true, the default), refused while a record-enabled track is locked (track.set "
+			"lock): playback starts as with transport.play if it stood, and "
 			"recording where playback would start without the pre-roll; or recording punches in where it plays. With "
 			"punchIn before the punch in position, recording starts at the punch in position instead. From stop, with "
 			"the metronome's count-in on (metronome.set countIn), the metronome counts in first and playback starts at "
@@ -6147,7 +6383,11 @@ namespace gnubase::engine
 			"(the default), overwrite, keepLast, stacked or mixStacked. lockRecord: Lock Record, which "
 			"keeps a recording from stopping or punching out by accident: transport.stop, transport.record and "
 			"transport.toggle stop it or punch out only with confirmed, and recording ignores the automatic punch out; "
-			"it stays on until it is set off. A count-in isn't a recording yet: they end it without confirmed.",
+			"it stays on until it is set off. A count-in isn't a recording yet: they end it without confirmed. The "
+			"project file keeps the cursor, the locators, cycle, the punch points and their lock, punch in and out and "
+			"the pre-roll and post-roll (project.save), which are no undo steps and don't make the project count as "
+			"modified, and a new tempo keeps them at their musical positions; startMode, returnToStart and the record "
+			"modes are kept in the user settings of those names (transport.startMode).",
 			R"({"type": "object", "additionalProperties": false, "properties": {
 				"left": {"type": ["integer", "string"], "minimum": 0, "maximum": 281474976710656},
 				"right": {"type": ["integer", "string"], "minimum": 0, "maximum": 281474976710656},

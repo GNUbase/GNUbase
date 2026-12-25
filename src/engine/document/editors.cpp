@@ -650,8 +650,8 @@ namespace gnubase::engine
 			return std::find(items.begin(), items.end(), item) != items.end();
 		}
 
-		// The Visibility tab can't show a track hidden in the project window, or a track or folder that holds locked
-		// events or parts (p. 1151).
+		// The Visibility tab can't show a track hidden in the project window, or a track or folder that is locked or
+		// holds locked tracks, events or parts (p. 1151). A group or effect track has no events to lock.
 		void requireShowable(const Project& project, ObjectId track, const std::vector<ObjectId>& hidden)
 		{
 			const std::string name = "track " + std::to_string(track);
@@ -670,6 +670,9 @@ namespace gnubase::engine
 				return std::any_of(items.begin(), items.end(),
 					[&inside](const auto& item) { return item.second.lock && inside(item.second.track); });
 			};
+			require(std::none_of(project.trackById.begin(), project.trackById.end(), [&inside](const auto& entry)
+						{ return entry.second.lock && hasVersions(entry.second.type) && inside(entry.first); }),
+				name + " is locked or holds a locked track");
 			require(!locked(project.midiParts) && !locked(project.audioParts) && !locked(project.audioEvents),
 				name + " holds locked events or parts");
 		}
@@ -1098,7 +1101,8 @@ namespace gnubase::engine
 				"parts replaces its parts. Then the Visibility tab's changes: exclusive hides every track first, "
 				"showTracks shows every MIDI part of these tracks (all tracks in a folder), in the audio part editor "
 				"(content audioPart, also one given with it) every audio part, and activates the last; tracks hidden "
-				"in the project window (trackVisibility.set) and tracks or folders that hold locked events or parts "
+				"in the project window (trackVisibility.set) and tracks or folders that are locked or hold locked "
+				"events or parts "
 				"can't show, and a folder leaves out its hidden tracks. "
 				"hideTracks hides theirs; at least one part stays. activeTrack activates the track's first part shown, "
 				"activePart a part shown. editingMode (an in-place editor's allParts or activePart), keepContents and "
