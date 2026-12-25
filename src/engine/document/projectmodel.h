@@ -353,6 +353,13 @@ namespace gnubase::engine
 			m_project.exportQueue = std::move(entries);
 			++m_revision;
 		}
+		void setLastExport(std::string settings)
+		{
+			if (settings == m_project.lastExport)
+				return;
+			m_project.lastExport = std::move(settings);
+			++m_revision;
+		}
 		// The project file it was last saved as or loaded from, absolute; empty for none. Only on the command thread.
 		const std::string& file() const { return m_file; }
 		// The project folder: that of the project's file, or for a project without a file the one project.new made it
@@ -924,9 +931,22 @@ namespace gnubase::engine
 		// command, named the slots the command switches, on those of them it switches on.
 		void writeDirectRouteSwitches(Project& project, CommandContext& context,
 			const std::map<ObjectId, uint8_t>& actives, uint8_t named, uint8_t on);
-		// The same for bus.set's pre, eq and strip keys (#2339): sections is the bus's before the command.
-		void writeChangedBusAutomation(
-			Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections);
+		// The switches of one owner, a track or a bus, whose slots are bits: the active ones before and after the
+		// command, those with a destination, and those the command names.
+		struct RouteSwitches
+		{
+			uint8_t before = 0;
+			uint8_t after = 0;
+			uint8_t configured = 0;
+			uint8_t named = 0;
+			bool summing = false;
+		};
+		void writeRouteSwitches(Project& project, CommandContext& context, ObjectId owner,
+			const RouteSwitches& switches, const Json& transport);
+		// The same for bus.set's pre, eq, strip and directRouting keys (#2339, #108): sections and actives are the
+		// bus's before the command.
+		void writeChangedBusAutomation(Project& project, CommandContext& context, const Json& parameters,
+			const ChannelSections& sections, uint8_t actives);
 		// Releases the lanes of the sections bus.set names, as releaseChangedChannelAutomation does.
 		void releaseChangedBusAutomation(Project& project, CommandContext& context, const Json& parameters);
 		// Writes the controller input that waited on the audio thread onto the controllers' automation tracks, at the
