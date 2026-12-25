@@ -63,6 +63,12 @@ namespace gnubase::app
 					throw UsageError(arg + " needs a value");
 				return args[++i];
 			};
+			const auto openProject = [&options](const std::string& file)
+			{
+				if (!options.project.empty())
+					throw UsageError("GNUbase opens one project: " + options.project + " or " + file + ", not both");
+				options.project = file;
+			};
 			if (arg == "--help" || arg == "-h")
 			{
 				options.help = true;
@@ -101,7 +107,7 @@ namespace gnubase::app
 			}
 			else if (arg == "--project")
 			{
-				options.project = value();
+				openProject(value());
 			}
 			else if (arg == "--script")
 			{
@@ -143,6 +149,10 @@ namespace gnubase::app
 				if (options.settingsMode != SafeSettings::Use && options.settingsMode != mode)
 					throw UsageError("--factory-settings and --delete-settings are one or the other");
 				options.settingsMode = mode;
+			}
+			else if (!arg.empty() && arg.front() != '-')
+			{
+				openProject(arg); // as a file manager opens a project file
 			}
 			else
 			{
@@ -198,16 +208,16 @@ namespace gnubase::app
 
 	std::string usage()
 	{
-		return R"(Usage: gnubase [options]
+		return R"(Usage: gnubase [options] [FILE]
 
-Opens GNUbase's main window, or with --headless runs without UI.
+Opens GNUbase's main window, with the project FILE if given, or with --headless runs without UI.
 
   --headless            run without UI: the engine and its MCP server
   --pseudo-localize     show string-table messages in the UI with accents and extra length for localization checks
   --mcp-stdio           MCP over stdin and stdout (the default with --headless)
   --mcp-http[=PORT]     MCP over HTTP on 127.0.0.1, on PORT or a free port; prints the URL and the access token.
                         Headless it serves until Ctrl+C; with the UI, until GNUbase quits, with the UI tools too
-  --project FILE        load a DAWproject file
+  --project FILE        load a DAWproject file, as FILE alone does, also one whose name starts with -
   --script FILE         run a Lua script, then exit (trusted: all standard libraries but os.exit)
   --audio BACKEND       the audio backend's default device: )" +
 			backendNames() + R"(. With the UI, by default the device
