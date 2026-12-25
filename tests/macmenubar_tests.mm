@@ -12,6 +12,7 @@
 #include <catch2/catch_test_macros.hpp>
 
 #import <Cocoa/Cocoa.h>
+#import <objc/runtime.h>
 
 #include <memory>
 #include <string>
@@ -177,17 +178,20 @@ TEST_CASE("the macOS menu bar leaves the keys to the key window, also to one tha
 													defer:NO];
 	panel.releasedWhenClosed = NO;
 	[panel makeKeyAndOrderFront:nil];
+	// No window becomes key while the screen is locked, so NSApp.keyWindow is made to return the panel there.
+	const Method keyWindow = class_getInstanceMethod([NSApplication class], @selector(keyWindow));
+	const IMP before = method_getImplementation(keyWindow);
+	if (NSApp.keyWindow != panel)
+		method_setImplementation(keyWindow, imp_implementationWithBlock(^NSWindow*(NSApplication*) { return panel; }));
 	const bool panelIsKey = NSApp.keyWindow == panel;
-	if (panelIsKey)
-	{
-		REQUIRE(windows.focusedWindow() == 0); // SDL doesn't know the panel
-		[NSApp.mainMenu performKeyEquivalent:undo];
-		[NSApp.mainMenu performKeyEquivalent:quit];
-		CHECK(chosen.empty());
-		choose(menuOf("Edit"), "Undo"); // with the mouse
-		CHECK(chosen == std::vector<std::string>{"Undo"});
-	}
+	const bool sdlHasNone = windows.focusedWindow() == 0;
+	[NSApp.mainMenu performKeyEquivalent:undo];
+	[NSApp.mainMenu performKeyEquivalent:quit];
+	method_setImplementation(keyWindow, before);
+	CHECK(panelIsKey);
+	CHECK(sdlHasNone);
+	CHECK(chosen.empty());
+	choose(menuOf("Edit"), "Undo"); // with the mouse
+	CHECK(chosen == std::vector<std::string>{"Undo"});
 	[panel close];
-	if (!panelIsKey)
-		SKIP("the panel can't become the key window here");
 }
