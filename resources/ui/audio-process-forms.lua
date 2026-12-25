@@ -151,6 +151,29 @@ function Form:show(target, last, source)
 	self:follow()
 end
 
+-- The same settings for other audio, as after a change of the processes before this one: what the fields show follows.
+function Form:setSource(source)
+	local tempo = self.source.tempo
+	self.source = source
+	self.filling = true
+	for _, field in ipairs(self.list) do
+		if field.start and source.tempo ~= tempo then
+			self.shown[field.id] = field.start(source)
+			self:element(field.id):SetAttribute("value", tostring(self.shown[field.id]))
+		elseif field.show and not field.min then
+			self:element(field.id).inner_rml = forms.escape(field.show(self.shown, source))
+		end
+	end
+	self:follow()
+end
+
+-- Keeps the values shown as those the process was last used with: a copy, as the form goes on changing its own.
+function Form:remember()
+	local kept = {}
+	for id, value in pairs(self.shown) do kept[id] = value end
+	forms.last[self.process] = kept
+end
+
 function Form:applies(field)
 	return field.when == nil or self.shown[field.when[1]] == field.when[2]
 end
@@ -186,10 +209,12 @@ function Form:change(target)
 				value = target:HasAttribute("checked")
 			end
 			local setting = field.start == nil
+			local typed = id -- keeps what was typed, unless the main field can't be what it asks for
 			if type(field.main) == "function" then
 				value = field.main(value, self.shown, self.source)
 				for _, main in ipairs(self.list) do
 					if main.main == true then
+						if value < main.min or value > main.max then typed = nil end
 						value = math.max(main.min, math.min(main.max, value))
 						setting = self.shown[main.id] ~= value
 						self.shown[main.id] = value
@@ -202,7 +227,7 @@ function Form:change(target)
 				setting = setting and self.shown[id] ~= value
 				self.shown[id] = value
 			end
-			self:follow(id)
+			self:follow(typed)
 			return setting
 		end
 	end
@@ -263,7 +288,7 @@ function forms.sections(sources, versions, lastFirst)
 	local sorted = {}
 	for index, source in ipairs(sources) do
 		sorted[index] = {id = source.id, clip = source.clip, name = source.name, offset = source.offset,
-			finish = source.offset + source.length, event = versions[source.clip] and source.id or nil}
+			finish = source.offset + source.length, sampleRate = source.sampleRate, event = versions[source.clip] and source.id or nil}
 	end
 	table.sort(sorted, function(a, b)
 		if a.clip ~= b.clip then return a.clip < b.clip end

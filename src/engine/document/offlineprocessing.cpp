@@ -334,17 +334,25 @@ namespace gnubase::engine
 				return audio;
 			}
 
-			// Frames from to to, factor times as long.
-			void resample(time::Samples from, time::Samples to, double factor)
+			// Frames from to to, factor times as long: length frames. The resampler rounds its length with the rates,
+			// which can make it a frame more or less; the last frame goes on for one less, as silence would click.
+			void resample(time::Samples from, time::Samples to, double factor, time::Samples length)
 			{
 				Resampler resampler(m_input.sampleRate, m_input.sampleRate * factor, m_input.channels, g_block);
 				std::vector<float> converted;
+				std::vector<float> last(channels(), 0.0F);
+				auto left = static_cast<size_t>(length);
 				const auto flush = [&]
 				{
-					const size_t count = converted.size() / channels();
+					const size_t count = std::min(converted.size() / channels(), left);
 					if (count != 0)
+					{
 						m_writer->write(converted.data(), count);
+						const auto end = converted.begin() + static_cast<std::ptrdiff_t>(count * channels());
+						last.assign(end - static_cast<std::ptrdiff_t>(channels()), end);
+					}
 					converted.clear();
+					left -= count;
 					advance(count);
 				};
 				scan(from, to,
@@ -355,6 +363,8 @@ namespace gnubase::engine
 					});
 				resampler.finish(converted);
 				flush();
+				for (; left > 0; --left)
+					m_writer->write(last.data(), 1);
 			}
 
 			void write(const std::vector<std::vector<float>>& audio)
@@ -411,24 +421,15 @@ namespace gnubase::engine
 			std::unique_ptr<AudioFileWriter> m_writer;
 		};
 
-		// The section of a process in the audio it gets, where the processes before it take the source's frames to
-		// frames: at least one frame.
-		std::pair<time::Samples, time::Samples> sectionOf(const OfflineProcess& process, const OfflineFrames& frames)
-		{
-			const time::Samples start =
-				std::clamp<time::Samples>(std::llround(frames.fromSource(process.start)), 0, frames.length - 1);
-			return {start,
-				std::clamp<time::Samples>(std::llround(frames.fromSource(process.end)), start + 1, frames.length)};
-		}
-
 		// Runs one process over its section of the input. Frames before and after it pass unchanged.
 		void renderStage(
 			Stage& stage, const OfflineProcess& process, const MediaFile& input, const OfflineFrames& before)
 		{
 			const Json settings = Json::parse(process.settings);
 			const std::string& type = process.type;
-			const time::Samples start = sectionOf(process, before).first;
-			const time::Samples end = sectionOf(process, before).second;
+			const OfflineFrames::Change section = before.section(process);
+			const time::Samples start = section.start;
+			const time::Samples end = section.end;
 			const size_t channels = stage.channels();
 			const auto frameCount = static_cast<double>(end - start);
 			// Multiplies each frame's channels by gain(frame in the section, count since its start).
@@ -545,7 +546,7 @@ namespace gnubase::engine
 			}
 			else if (const std::optional<double> factor = resampleFactor(type, settings))
 			{
-				stage.resample(start, end, *factor);
+				stage.resample(start, end, *factor, section.length);
 			}
 			else if (type == "pitchShift" || type == "timeStretch")
 			{
@@ -567,7 +568,7 @@ namespace gnubase::engine
 				std::vector<std::vector<float>> stretched =
 					dsp::stretch(stage.channelsOf(start, end), stretch, [&stage] { stage.checkCancelled(); });
 				for (std::vector<float>& channel : stretched)
-					channel.resize(static_cast<size_t>(sectionLength(process, end - start)), 0.0F);
+					channel.resize(static_cast<size_t>(section.length), 0.0F);
 				stage.write(stretched);
 			}
 			else
@@ -780,7 +781,9 @@ namespace gnubase::engine
 				clip.processes = stack;
 			};
 			ObjectId id = old.id;
-			if (before.sameChanges(after))
+			// After a conform, the old file can be some frames longer or shorter than its processes make it (fits).
+			const time::Samples oldLength = project.media.at(old.media).length;
+			if (before.sameChanges(after) && oldLength == after.length)
 			{
 				Clip clip = old;
 				if (newVersion)
@@ -804,14 +807,13 @@ namespace gnubase::engine
 			else
 			{
 				// The audio moves inside the file, and what lies on it follows.
-				const time::Samples oldLength = project.media.at(old.media).length;
-				const auto at = [&](double frame)
-				{
-					return frame >= static_cast<double>(oldLength) ? static_cast<double>(after.length)
-																   : after.fromSource(before.toSource(frame));
-				};
+				const auto at = [&](double frame) { return after.fromSource(before.toSource(frame)); };
 				const auto move = [&](time::Samples frame)
-				{ return static_cast<time::Samples>(std::llround(at(static_cast<double>(frame)))); };
+				{
+					return frame >= oldLength
+						? after.length
+						: std::min<time::Samples>(std::llround(at(static_cast<double>(frame))), after.length);
+				};
 				const FrameMove moves{move, move, {}};
 				id = replaceClipMedia(project, model, context, {old.id, event, played, &moves},
 					[&](Clip& clip)
@@ -819,7 +821,8 @@ namespace gnubase::engine
 						std::vector<double> breaks;
 						for (const OfflineFrames* frames : {&before, &after})
 							for (const double frame : frames->breaks())
-								breaks.push_back(before.fromSource(frame));
+								if (frame < static_cast<double>(source.length))
+									breaks.push_back(before.fromSource(frame));
 						moveWarp(clip.warp, at, breaks, oldLength, after.length, source.sampleRate);
 						setStack(clip);
 					});
@@ -839,12 +842,18 @@ namespace gnubase::engine
 
 	void OfflineFrames::add(const OfflineProcess& process)
 	{
-		const auto [start, end] = sectionOf(process, *this);
-		const time::Samples now = sectionLength(process, end - start);
-		if (now == end - start)
+		const Change change = section(process);
+		if (change.length == change.end - change.start)
 			return;
-		changes.push_back({start, end, now});
-		length += now - (end - start);
+		changes.push_back(change);
+		length += change.length - (change.end - change.start);
+	}
+
+	OfflineFrames::Change OfflineFrames::section(const OfflineProcess& process) const
+	{
+		const time::Samples start = std::clamp<time::Samples>(std::llround(fromSource(process.start)), 0, length - 1);
+		const time::Samples end = std::clamp<time::Samples>(std::llround(fromSource(process.end)), start + 1, length);
+		return {start, end, sectionLength(process, end - start)};
 	}
 
 	double OfflineFrames::fromSource(double frame) const
@@ -899,9 +908,11 @@ namespace gnubase::engine
 
 	bool OfflineFrames::fits(time::Samples renderedLength) const
 	{
+		// Each change adds the rounding of its section's start and end, which it then stretches, and of its new
+		// length. A frame before the conform is up to about four after it, from 44.1 to 192 kHz.
 		double slack = 0.0;
 		for (const Change& change : changes)
-			slack = (slack * std::max(1.0, change.ratio())) + 1.0;
+			slack = ((slack + 8.0) * std::max(1.0, change.ratio())) + 4.0;
 		return std::abs(static_cast<double>(length - renderedLength)) <= slack;
 	}
 
@@ -949,16 +960,14 @@ namespace gnubase::engine
 			"track refuses the processing when it plays the clip, or with newVersion only when it is the event's own: "
 			"counterparts change also in a locked part or on a frozen track. When the clip's length changes, by "
 			"resample, timeStretch or a pitch shift without time correction, the events that play the clip, its "
-			"regions, "
-			"hitpoints, fades, snap points, volume curves and warp follow the audio, and the events lose their "
-			"quantize "
-			"origins. A process in the project has its start, end and envelope points in frames of the source file, "
-			"fractions of one inside stretched audio, so it stays on its audio whatever the others do; clipStart and "
-			"clipEnd are where "
-			"its section is in the clip as it plays now. A change of the project while the job "
-			"runs makes it fail. Emits media.added and "
-			"clip.changed, or for a new version clip.added and audioEvent.changed. Not usable inside "
-			"history.transaction. ";
+			"regions, hitpoints, fades, snap points, volume curves and warp follow the audio, and the events lose "
+			"their "
+			"quantize origins. A process in the project has its start, end and envelope points in frames of the source "
+			"file, fractions of one inside stretched audio, so it stays on its audio whatever the others do; clipStart "
+			"and clipEnd are where its section is in the clip as it plays now, inputLength and outputLength how many "
+			"frames long it is in the audio the process gets and after the process. A change of the project while the "
+			"job runs makes it fail. Emits media.added and clip.changed, or for a new version clip.added and "
+			"audioEvent.changed. Not usable inside history.transaction. ";
 		const Json sharedCopies = {{"type", "string"}, {"enum", {"newVersion", "all"}}};
 
 		model.addEdit(engine,

@@ -26,13 +26,22 @@ own lock, part and track count.
 
 ## Processes that change the length
 
-Resample, Time Stretch and Pitch Shift without time correction make their section longer or shorter, which moves the audio
-behind it. What lies on the clip follows the audio (`replaceClipMedia`, `src/engine/document/clipframes.h`, which the
-sample editor's Cut, Paste and Delete use too): the offsets and lengths of all events that play the clip, their fades,
-volume curves and snap points, and the clip's regions, hitpoints, fades, snap point and warp markers. An event keeps its
-position and at least one frame; events after it on the track stay where they are. Quantize origins go. The definition
-grid follows too (`moveWarp`, `warp.h`): its tempo changes with the audio at the clip's end, and the beats around the
-ends of a section become edited beats where the audio went. When the process goes, or is bypassed, all of it goes back.
+Resample, Time Stretch and Pitch Shift without time correction make their section longer or shorter, which moves the
+audio behind it. What lies on the clip follows the audio (`replaceClipMedia`, `src/engine/document/clipframes.h`, which
+the sample editor's Cut, Paste and Delete use too): the offsets and lengths of all events that play the clip, their
+fades, volume curves and snap points, and the clip's regions, hitpoints, fades, snap point and warp markers. An event
+keeps its position and at least one frame; events after it on the track stay where they are. Quantize origins go.
+
+The clip's warp follows by where its audio is heard (`moveWarp`, `warp.h`): a warp marker's position is a frame of the
+audio, but its target is where that audio plays, so targets move with the section as the markers play it. Audio in front
+of a section plays as before. The definition grid goes with the audio too: its tempo changes with the audio at the
+clip's end, and the beats around the ends of a section become edited beats where the audio went. That tempo can leave
+the 1 to 999 BPM that `clip.setWarp` takes (120 BPM with a Time Stretch of 10 % is 1200), and is kept as it is, so that
+it comes back.
+
+When the process goes, or is bypassed, what lies on the clip goes back, with some limits: quantize origins stay gone,
+and after a process that shortens the audio, positions return only to within its rounding, and hitpoints, regions and
+warp markers that fell together are gone. An undo restores everything.
 
 `OfflineFrames` (`offlineprocessing.h`) is the map between the source file's frames and the rendered file's. **A
 process's section and an envelope's points are kept in frames of the source**, so a process stays on its audio
@@ -42,7 +51,8 @@ stretched audio such a position can lie between two source frames (`250.5`), so 
 - `clip.addProcess` takes `start`, `end` and envelope points in frames of the clip **as it plays now**, as events have
   them, and converts them.
 - `clip.setProcess` takes them, and `project.get` and `clip.changed` give them, in frames of the **source**. The clip's
-  JSON also has `clipStart` and `clipEnd` for each process: where its section is in the clip as it plays now.
+  JSON also has `clipStart` and `clipEnd` for each process, where its section is in the clip as it plays now, and
+  `inputLength` and `outputLength`, how long the section is in the audio the process gets and after the process.
 
 Without a process that changes the length, the two are the same.
 
@@ -56,7 +66,7 @@ Without a process that changes the length, the two are the same.
 
 Each of the first four returns a job whose result has `clip`, `media` and `processes`. The clip's JSON (`project.get`,
 `clip.changed`) has `sourceMedia` and `processes`, each with `id`, `type`, `bypass`, `start`, `end`, `clipStart`,
-`clipEnd` and `settings`.
+`clipEnd`, `inputLength`, `outputLength` and `settings`.
 
 ## One event of a shared clip
 
@@ -131,11 +141,12 @@ all their users without a question.
 
 They are disabled without a selection they apply to, the last two also without a processed clip in it. All but the last
 open one modal dialog, `resources/ui/audio-process.rml`, whose settings start with those last used for the process
-(p. 576), in the window below too. The settings' controls are in `resources/ui/audio-process-forms.lua`, for both. It runs one job after the other, because a job fails when the project changes while it runs, and closes when
-all are done. Each section is an undo step of its own. The dialog shows the clip's name, "(1 of 2)" with several
-sections, and the job's progress. Cancel, or closing the dialog, cancels the running job; the sections done before stay
-processed. When a job fails or the engine refuses one, for example for a locked event or a frozen track, the dialog
-shows why and stops there; OK goes on with that section.
+(p. 576), in the window below too. The settings' controls are in `resources/ui/audio-process-forms.lua`, for both. It
+runs one job after the other, because a job fails when the project changes while it runs, and closes when all are done.
+Each section is an undo step of its own. The dialog shows the clip's name, "(1 of 2)" with several sections, and the
+job's progress. Cancel, or closing the dialog, cancels the running job; the sections done before stay processed. When a
+job fails or the engine refuses one, for example for a locked event or a frozen track, the dialog shows why and stops
+there; OK goes on with that section.
 
 Make Processing Permanent asks nothing first: the reference warns there because it can't undo it, GNUbase can.
 
@@ -164,11 +175,14 @@ the one that changed to the document.
 - **The process panel** shows the settings of the process selected in the list. With **Auto Apply** (on at first, kept
   while GNUbase runs) a process added and every changed setting is rendered at once; a value that changes again while it
   renders starts over with the new one. Without it, Apply or Discard end what was changed. Processes without settings are
-  always applied at once. Reset takes the default values, Delete removes the selected processes.
+  always applied at once. Reset takes the default values, Delete removes the selected processes. Time Stretch shows the
+  length and tempo of the audio it gets from the processes before it.
 - **The context menu** cuts, copies and pastes processes with their settings, also to other audio, deletes them, one or
-  all, and makes the processing permanent.
-- **Keys** in the list (pp. 597-598): Up and Down, Mod+A, Mod+X, Mod+C, Mod+V, Delete (discards settings not applied, or
-  removes the selected processes) and Enter (applies them).
+  all, and makes the processing permanent. An envelope's points keep their distance from the start of the section; those
+  behind the clip's end go to it.
+- **Keys** (pp. 577, 597-598): Enter applies and Delete discards settings not applied yet, in the list and in the panel.
+  In the list also Up and Down, Mod+A, Mod+X, Mod+C, Mod+V, and Delete, which removes the selected processes when no
+  settings wait.
 - **Shared copies.** The first change asks for New Version, Continue or Cancel in the panel, as the dialog does. The
   answer counts until other audio is selected.
 - Changes run one after the other, each clip or section as a job and an undo step of its own. When one fails, its reason
@@ -193,7 +207,9 @@ the one that changed to the document.
   from the whole source.
 - `media.conform` and `media.relinkResampled` move each process's section and envelope points to the source file's new
   sample frames, and clamp sections to its new length. Relinking a processed clip's source file to one of another length
-  or sample rate is refused, since the next render would change the clip's length.
+  or sample rate is refused, since the next render would change the clip's length. The source and the rendered file are
+  converted each by itself, so with a process that changes the length they can be some frames apart
+  (`OfflineFrames::fits`), more so the longer it stretches; the next render makes up for it, and the events follow.
 - `media.removeMissing` removes a processed clip with its events when either its rendered file or its source file is
   missing.
 - A project file loads without the processes this version doesn't know, whose section isn't within the source file, or
@@ -223,12 +239,12 @@ the event plays, with undo; the type, settings and section that each command sen
 sections processed once and several clips one after the other; progress and Cancel with a held job; the refusal for a
 locked event and a frozen track; New Version, Continue and Cancel for a shared clip, also for several events, a drum
 pad as the other user and Remove Processing; disabled items; Remove Processing and Make Processing Permanent with undo;
-the sample editor's range, and its edits after making the processing permanent; a warped event; the pool's clips and the audio part
-editor's events. `tests/offlineprocessing_ui_tests.cpp` drives the offline processing window: adding, changing,
-bypassing, resetting and removing processes with and without Auto Apply, dragging, copying to other audio, several
-clips at once, the question about shared copies, a setting changed while it renders, and the linked fields of Time
-Stretch and Resample, also on several sections of a clip. `tests/localizeddialogs_ui_tests.cpp` audits the text of the
-dialog and the window.
+the sample editor's range, and its edits after making the processing permanent; a warped event; the pool's clips and the
+audio part editor's events. `tests/offlineprocessing_ui_tests.cpp` drives the offline processing window: adding,
+changing, bypassing, resetting and removing processes with and without Auto Apply, dragging, copying to other audio, an
+envelope among them, its keys, several clips at once, the question about shared copies, a setting changed while it
+renders, and the linked fields of Time Stretch and Resample, also on several sections of a clip and with two stretches.
+`tests/localizeddialogs_ui_tests.cpp` audits the text of the dialog and the window.
 
 `tests/offlineprocessing_tests.cpp` checks the engine: every built-in process; the ones that change the length with
 events, fades, volume curves, regions, hitpoints, warp and the definition grid following and going back, sections

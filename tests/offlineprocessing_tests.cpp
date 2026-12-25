@@ -9,6 +9,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
@@ -1185,4 +1186,154 @@ TEST_CASE("settings of the processes that change the length are checked", "[inte
 	CHECK_THAT(refused("timeStretch", {{"ratio", 1001}}), ContainsSubstring("ratio must be a number"));
 	CHECK_THAT(refused("timeStretch", {{"preset", "best"}}), ContainsSubstring("preset must be one of"));
 	CHECK_THAT(refused("resample", {{"ratio", 100}}), ContainsSubstring("resample has no setting ratio"));
+}
+
+TEST_CASE("clips stretched up to ten times survive conforming, loading and another process", "[integration]")
+{
+	struct Stretch
+	{
+		double ratio;
+		int64_t start;
+		int64_t end;
+	};
+	const auto stretch = GENERATE(Stretch{1000.0, 0, 8825}, Stretch{1000.0, 1001, 7004}, Stretch{400.0, 333, 8000},
+		Stretch{200.0, 0, 8825}, Stretch{10.0, 0, 8825});
+	INFO(stretch.ratio << " % from " << stretch.start << " to " << stretch.end);
+	test::Audio audio = ramp();
+	audio.sampleRate = 44100;
+	audio.samples.resize(8825);
+	Fixture f(audio);
+	f.call("clip.setWarp", {{"clip", f.clip}, {"tempo", 120.0}});
+	f.add("timeStretch", {{"ratio", stretch.ratio}, {"preset", "efficient"}},
+		{{"start", stretch.start}, {"end", stretch.end}});
+	const double tempo = f.clipJson().at("warp").at("tempo").get<double>();
+	f.run("media.conform", Json::object());
+	const std::string file = (f.dir.path() / "conformed.dawproject").u8string();
+	f.call("project.save", {{"path", file}, {"embedMedia", false}});
+	f.call("project.new");
+	f.call("project.load", {{"path", file}});
+	REQUIRE(f.clipJson().at("processes").size() == 1);
+
+	// The new file can be some frames longer or shorter than the conformed one: the event ends with it.
+	f.add("gain", {{"gain", -6.0}});
+	const auto frames = static_cast<int64_t>(f.played().frames());
+	CHECK(f.item("media", f.clipJson().at("media").get<int64_t>()).at("length") == frames);
+	CHECK(f.item("audioEvents", f.event).at("offset") == 0);
+	CHECK(f.item("audioEvents", f.event).at("length") == frames);
+	CHECK(f.clipJson().at("warp").at("tempo") == Catch::Approx(tempo));
+	f.run("clip.removeProcess", {{"clip", f.clip}, {"all", true}});
+	CHECK(f.played().frames() == 9605);
+	CHECK(f.item("audioEvents", f.event).at("length") == 9605);
+}
+
+TEST_CASE("a resampled section is as long as the next process expects", "[integration]")
+{
+	test::Audio audio = ramp();
+	audio.sampleRate = 44100;
+	audio.samples.resize(9005); // 70 % of it is 6303.5 frames
+	Fixture f(audio);
+	f.add("resample", {{"difference", -30.0}});
+	const auto media = f.clipJson().at("media").get<int64_t>();
+	CHECK(f.item("media", media).at("length") == static_cast<int64_t>(f.played().frames()));
+	CHECK(f.item("audioEvents", f.event).at("length") == static_cast<int64_t>(f.played().frames()));
+	CHECK(f.played().samples.back() > 0.3F); // no silent frame at its end
+	f.add("gain", {{"gain", 0.0}});
+	CHECK(f.item("audioEvents", f.event).at("length") == static_cast<int64_t>(f.played().frames()));
+}
+
+TEST_CASE("warp markers follow a section by where its audio is heard", "[integration]")
+{
+	Fixture f(ramp());
+	const auto marker = [&f](int64_t position, int64_t target)
+	{ f.call("clip.addWarpMarker", {{"clip", f.clip}, {"position", position}, {"target", target}}); };
+	const auto stretched = [&f](int64_t start, int64_t end)
+	{
+		const Json before = f.clipJson().at("warp");
+		f.add("resample", {{"difference", 100.0}}, {{"start", start}, {"end", end}});
+		Json markers = f.clipJson().at("warp").at("markers");
+		f.run("clip.removeProcess", {{"clip", f.clip}, {"all", true}});
+		CHECK(f.clipJson().at("warp") == before);
+		return markers;
+	};
+	const auto at = [](int64_t position, int64_t target) { return Json{{"position", position}, {"target", target}}; };
+
+	SECTION("a marker at the section's start: the audio in front of it plays as before")
+	{
+		marker(2000, 2400);
+		CHECK(stretched(2000, 4000) == Json::array({at(2000, 2400)}));
+		CHECK(stretched(0, g_frames) == Json::array({at(4000, 4800)}));
+	}
+	SECTION("a section heard behind a marker's target doesn't move it, though its frames are before the target")
+	{
+		marker(2000, 4400);
+		CHECK(stretched(2500, 3500) == Json::array({at(2000, 4400)}));
+	}
+	SECTION("a section heard in front of a marker's target moves it, though its frames are behind the target")
+	{
+		marker(5000, 2400); // the section's 1000 frames play for 480
+		CHECK(stretched(3000, 4000) == Json::array({at(6000, 2880)}));
+	}
+}
+
+TEST_CASE("a warped clip's definition grid stays on its audio when a section gets longer", "[integration]")
+{
+	Fixture f(sine(96000));
+	f.call("clip.setWarp", {{"clip", f.clip}, {"tempo", 120.0}});
+	// The hit at 20000 plays on the second beat.
+	f.call("clip.addWarpMarker", {{"clip", f.clip}, {"position", 20000}, {"target", 24000}});
+	const Json before = f.clipJson().at("warp");
+	f.add("resample", {{"difference", 100.0}}, {{"start", 20000}, {"end", 40000}});
+	const Json warp = f.clipJson().at("warp");
+	CHECK(warp.at("markers") == Json::array({{{"position", 20000}, {"target", 24000}}}));
+	CHECK(warp.at("gridStart") == 0);
+	REQUIRE(!warp.at("beats").empty());
+	CHECK(warp.at("beats").at(0) == Json{{"beat", 1}, {"frame", 24000}});
+	// Beat 3 was heard at 72000, from frame 20000 + 48000 * 76 / 72 of the audio, which is 20000 frames later now.
+	const double source = 20000.0 + (48000.0 * 76000.0 / 72000.0) + 20000.0;
+	const double heard = 24000.0 + ((source - 20000.0) * 92000.0 / 96000.0);
+	const Json last = warp.at("beats").back();
+	const double beat = 60.0 * 48000.0 / warp.at("tempo").get<double>();
+	CHECK(last.at("frame").get<double>() + ((3.0 - last.at("beat").get<double>()) * beat) ==
+		Catch::Approx(heard).margin(2.0));
+
+	f.run("clip.removeProcess", {{"clip", f.clip}, {"all", true}});
+	const Json after = f.clipJson().at("warp");
+	CHECK(after.at("tempo") == Catch::Approx(120.0));
+	CHECK(after.at("beats").empty());
+	CHECK(after.at("markers") == before.at("markers"));
+}
+
+TEST_CASE("a tempo that a process takes beyond 999 BPM comes back", "[integration]")
+{
+	Fixture f(sine(96000));
+	f.call("clip.setWarp", {{"clip", f.clip}, {"tempo", 120.0}});
+	f.add("resample", {{"difference", -90.0}});
+	CHECK(f.clipJson().at("warp").at("tempo") == Catch::Approx(1200.0));
+	const std::string file = (f.dir.path() / "fast.dawproject").u8string();
+	f.call("project.save", {{"path", file}, {"embedMedia", false}});
+	f.call("project.new");
+	f.call("project.load", {{"path", file}});
+	CHECK(f.clipJson().at("warp").at("tempo") == Catch::Approx(1200.0));
+	f.run("clip.removeProcess", {{"clip", f.clip}, {"all", true}});
+	CHECK(f.clipJson().at("warp").at("tempo") == Catch::Approx(120.0));
+
+	f.call("clip.setWarp", {{"clip", f.clip}, {"tempo", 2.0}});
+	f.add("resample", {{"difference", 900.0}});
+	CHECK(f.clipJson().at("warp").at("tempo") == Catch::Approx(0.2));
+	f.run("clip.removeProcess", {{"clip", f.clip}, {"all", true}});
+	CHECK(f.clipJson().at("warp").at("tempo") == Catch::Approx(2.0));
+}
+
+TEST_CASE("a clip's processes say how long the audio is that they get and make", "[integration]")
+{
+	Fixture f(ramp());
+	f.add("resample", {{"difference", 100.0}});
+	f.add("resample", {{"difference", 50.0}}, {{"start", 1000}, {"end", 5000}});
+	f.run("clip.setProcess", {{"clip", f.clip}, {"process", f.processId(0)}, {"bypass", true}});
+	f.run("clip.setProcess", {{"clip", f.clip}, {"process", f.processId(0)}, {"bypass", false}});
+	const Json processes = f.clipJson().at("processes");
+	CHECK(processes.at(0).at("inputLength") == g_frames);
+	CHECK(processes.at(0).at("outputLength") == 2 * g_frames);
+	CHECK(processes.at(1).at("inputLength") == 4000);
+	CHECK(processes.at(1).at("outputLength") == 6000);
 }

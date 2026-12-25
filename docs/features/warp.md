@@ -11,7 +11,7 @@ A clip's `warp` (`ClipWarp` in `document.h`), saved with the clip in `gnubase.js
 | Field | What it is |
 |---|---|
 | `musical` | Musical mode: the clip's beats follow the project's tempo |
-| `tempo` | The clip's tempo, in BPM of quarter notes; 0 until one is set or musical mode is turned on |
+| `tempo` | The clip's tempo, in BPM of quarter notes; 0 until one is set or musical mode is turned on. An offline process that changes the clip's length can take it beyond the 1 to 999 that commands take ([offline-processing.md](offline-processing.md)) |
 | `beatsPerBar` | Quarters per bar, for bars and beats and Auto Adjust |
 | `gridStart` | The clip frame of beat 0; may be negative when a definition from project tempo starts before the audio |
 | `beats` | Beats (quarters from the grid start) that Auto Adjust or Manual Adjust put elsewhere than the tempo would: `beat` and `frame` |

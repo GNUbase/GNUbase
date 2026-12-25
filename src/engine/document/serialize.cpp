@@ -13,6 +13,7 @@
 #include "engine/document/offlineprocessing.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/trackvisibility.h"
+#include "engine/document/warp.h"
 #include "engine/metronome/metronomesettings.h"
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/drummaps.h"
@@ -1191,16 +1192,23 @@ namespace gnubase::engine
 					{"locked", hitpoint.locked}, {"disabled", hitpoint.disabled}, {"active", active[i]}});
 		}
 		const HitpointFilter& filter = clip.hitpointFilter;
-		// Where each process's section is in the clip as it plays now is for clients too.
+		// Where each process's section is in the clip as it plays now, and how long it is before and after the process,
+		// is for clients too.
 		Json processes = Json::array();
 		if (const auto source = project.media.find(clip.sourceMedia); source != project.media.end())
 		{
 			const OfflineFrames frames(clip.processes, source->second.length);
+			OfflineFrames before({}, source->second.length);
 			for (const OfflineProcess& process : clip.processes)
 			{
 				Json json = toJson(process);
 				json["clipStart"] = std::llround(frames.fromSource(process.start));
 				json["clipEnd"] = std::llround(frames.fromSource(process.end));
+				const OfflineFrames::Change section = before.section(process);
+				json["inputLength"] = section.end - section.start;
+				json["outputLength"] = section.length;
+				if (!process.bypass)
+					before.add(process);
 				processes.push_back(std::move(json));
 			}
 		}
@@ -1264,7 +1272,7 @@ namespace gnubase::engine
 	{
 		ClipWarp warp;
 		warp.musical = json.value("musical", false);
-		warp.tempo = std::clamp(json.value("tempo", 0.0), 0.0, 999.0);
+		warp.tempo = std::clamp(json.value("tempo", 0.0), 0.0, g_maxMovedTempo);
 		warp.beatsPerBar = std::clamp(json.value("beatsPerBar", 4), 1, 64);
 		warp.gridStart = json.value("gridStart", time::Samples{0});
 		warp.stretch = std::clamp(json.value("stretch", 1.0), 0.25, 4.0); // files from before #2872

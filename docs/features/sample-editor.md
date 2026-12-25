@@ -189,9 +189,9 @@ themes.
   start.
 - **Process section** (pp. 619-620): Basic Commands (Cut, Copy, Paste, Delete, Insert Silence), Event or Range as
   Region. Processes applies the audio processes to the captured range, or the event without one, and has Remove
-  Processing, Make Processing Permanent and the offline processing window ([offline-processing.md](offline-processing.md)). Detect Silence, Spectrum
-  Analyzer and Statistics open separate windows on the captured range, or the event without one
-  ([audio-functions.md](audio-functions.md)).
+  Processing, Make Processing Permanent and the offline processing window
+  ([offline-processing.md](offline-processing.md)). Detect Silence, Spectrum Analyzer and Statistics open separate
+  windows on the captured range, or the event without one ([audio-functions.md](audio-functions.md)).
 - **Layout and axes** (pp. 621-622): the ruler stays above the waveform and follows its horizontal zoom and scroll,
   using the project's time format, tempo, sample rate and the event's clip-to-project mapping; fps (User) uses
   `transport.userFramesPerSecond` and follows changes to it. The level scale beside each channel shows percentages or

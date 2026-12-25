@@ -520,40 +520,78 @@ namespace gnubase::engine
 			std::max(clip.warp.stretch, dsp::g_maxRealtimeRatio / longest * (1.0 - inside))};
 	}
 
-	void moveWarp(ClipWarp& warp, const std::function<double(double)>& at, const std::vector<double>& breaks,
+	void moveWarp(ClipWarp& warp, const std::function<double(double)>& at, std::vector<double> breaks,
 		time::Samples oldLength, time::Samples length, double sampleRate)
 	{
-		const auto moved = [&at](time::Samples frame)
-		{ return static_cast<time::Samples>(std::llround(at(static_cast<double>(frame)))); };
+		const auto oldEnd = static_cast<double>(oldLength);
+		const std::vector<dsp::WarpPoint> old = markerMap(warp, oldEnd);
+		breaks.erase(std::remove_if(breaks.begin(), breaks.end(),
+						 [oldEnd](double frame) { return frame <= 0.0 || frame >= oldEnd; }),
+			breaks.end());
+		std::sort(breaks.begin(), breaks.end());
+		// Where audio was heard, to where it is heard now: each stretch of it is as many times as long as its frames.
+		std::vector<dsp::WarpPoint> heard{{0.0, 0.0}};
+		std::vector<double> bends;
+		double from = 0.0;
+		const auto stretchTo = [&](double to)
+		{
+			const double end = dsp::warpTarget(old, to);
+			heard.push_back(
+				{end, heard.back().target + ((end - heard.back().source) * (at(to) - at(from)) / (to - from))});
+			from = to;
+		};
+		for (const double frame : breaks)
+		{
+			if (frame - from < 1e-6)
+				continue;
+			stretchTo(frame);
+			bends.push_back(heard.back().source);
+		}
+		stretchTo(oldEnd);
 		// Shorter audio can bring anchors together: only those that still come one after the other stay.
 		WarpMarker before;
+		double lastKept = 0.0; // the target it had
 		std::vector<WarpMarker> markers;
 		for (const WarpMarker& marker : warp.markers)
 		{
-			const WarpMarker next{moved(marker.position), moved(marker.target)};
+			const auto target = static_cast<double>(marker.target);
+			const WarpMarker next{
+				std::llround(at(static_cast<double>(marker.position))), std::llround(dsp::warpTarget(heard, target))};
 			if (next.position <= before.position || next.target <= before.target || next.position >= length ||
 				next.target >= length)
 				continue;
 			markers.push_back(next);
 			before = next;
+			lastKept = target;
 		}
+		// The clip's end always plays at its end, so a section behind the last marker kept can be heard elsewhere than
+		// the map says. The grid goes by the clip's new warp then, which bends at that marker, to stay on the audio.
+		const bool mapped = markers.size() == warp.markers.size() && std::abs(heard.back().target - at(oldEnd)) <= 2.0;
+		if (!mapped)
+			for (const WarpMarker& marker : warp.markers)
+				if (static_cast<double>(marker.target) >= lastKept)
+					bends.push_back(static_cast<double>(marker.target));
 		warp.markers = std::move(markers);
 		warp.quantizeOrigin.reset();
 		warp.created.clear();
+		const std::vector<dsp::WarpPoint> now = markerMap(warp, static_cast<double>(length));
+		const auto moved = [&](double frame)
+		{ return mapped ? dsp::warpTarget(heard, frame) : dsp::warpTarget(now, at(dsp::warpSource(old, frame))); };
+		const auto gridStart = static_cast<double>(warp.gridStart);
+		const time::Samples newStart = std::min<time::Samples>(std::llround(moved(gridStart)), length - 1);
 		if (warp.tempo <= 0.0)
 		{
-			warp.gridStart = std::clamp<time::Samples>(moved(warp.gridStart), 0, length - 1);
+			warp.gridStart = newStart;
 			return;
 		}
 		const Definition grid(warp, warp.tempo, sampleRate);
 		std::map<int64_t, double> beats; // to their frames before the edit
 		for (const BeatEdit& edit : warp.beats)
 			beats[edit.beat] = static_cast<double>(edit.frame);
-		const auto oldEnd = static_cast<double>(oldLength);
-		auto last = static_cast<double>(warp.gridStart);
-		for (const double frame : breaks)
+		double last = gridStart;
+		for (const double frame : bends)
 		{
-			if (frame <= static_cast<double>(warp.gridStart) || frame >= oldEnd)
+			if (frame <= gridStart || frame >= oldEnd)
 				continue;
 			last = std::max(last, frame);
 			const double beat = grid.beatAt(frame);
@@ -562,12 +600,14 @@ namespace gnubase::engine
 					beats.emplace(static_cast<int64_t>(whole), grid.frameAt(whole));
 		}
 		if (last < oldEnd)
-			warp.tempo = std::clamp(warp.tempo * (oldEnd - last) / (at(oldEnd) - at(last)), 1.0, g_maxTempo);
-		warp.gridStart = std::clamp<time::Samples>(moved(warp.gridStart), 0, length - 1);
+			warp.tempo = std::clamp(
+				warp.tempo * (oldEnd - last) / (moved(oldEnd) - moved(last)), 1.0 / g_maxMovedTempo, g_maxMovedTempo);
+		warp.gridStart = newStart;
 		warp.beats.clear();
 		time::Samples previous = warp.gridStart;
 		for (const auto& [beat, frame] : beats)
-			if (const auto next = static_cast<time::Samples>(std::llround(at(frame))); next > previous && next < length)
+			if (const auto next = static_cast<time::Samples>(std::llround(moved(frame)));
+				next > previous && next < length)
 			{
 				warp.beats.push_back({beat, next});
 				previous = next;

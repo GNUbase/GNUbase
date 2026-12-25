@@ -23,7 +23,7 @@ namespace gnubase::engine
 	// with active processes that change the length (Resample, Time Stretch, Pitch Shift without time correction).
 	struct OfflineFrames
 	{
-		// A process that changes the length of its section, in frames of the audio it gets.
+		// The section of a process, in frames of the audio it gets, and how long it is after the process.
 		struct Change
 		{
 			time::Samples start = 0;
@@ -38,6 +38,9 @@ namespace gnubase::engine
 		// Puts another process after the others.
 		void add(const OfflineProcess& process);
 
+		// The section that another process after the others would work on: at least one frame.
+		Change section(const OfflineProcess& process) const;
+
 		double fromSource(double frame) const;
 		double toSource(double frame) const;
 		// toSource with the first count changes only.
@@ -51,7 +54,7 @@ namespace gnubase::engine
 		// rendered file's length each by itself, which can make them a few frames different.
 		bool fits(time::Samples renderedLength) const;
 
-		std::vector<Change> changes; // in the order of the processes
+		std::vector<Change> changes; // of the processes that change the length, in their order
 		time::Samples length = 0;    // the rendered file's
 	};
 

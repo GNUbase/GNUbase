@@ -178,7 +178,7 @@
 			for _, media in ipairs(project.media) do lengths[media.id] = media.length end
 			for _, clip in ipairs(project.clips) do
 				if wanted[clip.id] then
-					clip.source, clip.length = wanted[clip.id], lengths[clip.media]
+					clip.source, clip.sourceLength = wanted[clip.id], lengths[clip.sourceMedia]
 					clips[#clips + 1] = clip
 				end
 			end
@@ -189,7 +189,7 @@
 					local row = byType[process.type]
 					if #clips == 1 or row == nil then
 						row = {value = #clips == 1 and tostring(process.id) or process.type, type = process.type,
-							process = process, source = clip.source, length = clip.length, bypass = true, places = {}, count = 0}
+							process = process, clip = clip, index = index, bypass = true, places = {}, count = 0}
 						rows[#rows + 1] = row
 						byType[process.type] = row
 					end
@@ -265,12 +265,15 @@
 		end
 
 		-- The audio that a process of the list gets, as its section was before it. The grid's tempo is the clip's
-		-- now, which a process of the whole clip has changed.
+		-- now, which this process and those after it changed where they reach the clip's end (moveWarp in warp.h).
 		local function sourceOf(row)
-			local source, process = copy(row.source), row.process
-			source.length = process["end"] - process.start
-			if process.type == "timeStretch" and process.clipStart == 0 and process.clipEnd == row.length then
-				source.tempo = source.tempo * process.settings.ratio / 100
+			local source, processes = copy(row.clip.source), row.clip.processes
+			source.length, source.tempo = row.process.inputLength, row.clip.warp.tempo
+			for index = row.index, #processes do
+				local process = processes[index]
+				if not process.bypass and process["end"] >= row.clip.sourceLength then
+					source.tempo = source.tempo * process.outputLength / process.inputLength
+				end
 			end
 			return source
 		end
@@ -281,6 +284,7 @@
 			local rows = selectedRows()
 			local row = #rows == 1 and rows[1] or nil
 			local process = window.adding or (row and row.type)
+			local source = not window.adding and row and sourceOf(row) or window.sources[1]
 			local key = window.adding and "add " .. process or (row and row.value .. " " .. keyOf(row.process.settings)) or ""
 			if window.form and row and window.panelRow == row.value and window.panelShown and
 				keyOf(window.form:settings()) == keyOf(row.process.settings) then
@@ -295,12 +299,15 @@
 					for _, source in ipairs(window.sources) do stereo = stereo or source.channels > 1 end
 					local form = forms.new(window.document, "offline-setting-", process, stereo)
 					form:show(element("fields"), window.adding and (forms.last[process] or {}) or
-						forms.shown(process, row.process.settings), window.adding and window.sources[1] or sourceOf(row))
+						forms.shown(process, row.process.settings), source)
 					window.form = form
 				else
 					element("fields").inner_rml = ""
 				end
 				element("title").inner_rml = escape(process and (names[process] or process) or "")
+			elseif window.form and source and (source.length ~= window.form.source.length or
+				math.abs(source.tempo - window.form.source.tempo) > 0.0001) then
+				window.form:setSource(source)
 			end
 			local waiting = window.adding ~= nil or window.dirty
 			enable(element("apply"), waiting)
@@ -381,7 +388,7 @@
 				end
 			end
 			section.length = section.length or length
-			return section.offset, section.finish + (length or 0) - (section.length or 0)
+			return section.offset, section.finish + (length or 0) - (section.length or 0), length or 0
 		end
 
 		local function processAt(section, index)
@@ -391,15 +398,31 @@
 			end
 		end
 
+		-- The settings of a process copied, with an envelope's points from the start of its section, for a section from
+		-- start in a clip that is length frames long. Points behind the clip's end go to it.
+		local function placedSettings(process, sampleRate, start, length)
+			if process.settings.points == nil then return process.settings end
+			local settings = copy(process.settings)
+			settings.points = {}
+			for index, point in ipairs(process.settings.points) do
+				local placed = copy(point)
+				local position = start + point.position * sampleRate / process.sampleRate
+				placed.position = math.floor(math.max(0, math.min(length, position)) + 0.5)
+				settings.points[index] = placed
+			end
+			return settings
+		end
+
 		local function addSteps(processes, versions)
 			local steps, moves = {}, false
 			for _, process in ipairs(processes) do moves = moves or forms.movesAudio[process.type] end
 			for _, section in ipairs(forms.sections(window.sources, versions, moves)) do
 				for _, process in ipairs(processes) do
 					steps[#steps + 1] = function()
-						local start, finish = place(section)
-						return gnubase.clip.addProcess, change(section,
-							{type = process.type, settings = process.settings, start = start, ["end"] = finish})
+						local start, finish, length = place(section)
+						return gnubase.clip.addProcess, change(section, {type = process.type,
+							settings = placedSettings(process, section.sampleRate, start, length),
+							start = start, ["end"] = finish})
 					end
 				end
 			end
@@ -547,7 +570,7 @@
 			local form = window.form
 			if form == nil or window.asking then return end
 			local settings = form:settings()
-			if #form.list > 0 then forms.last[form.process] = form.shown end
+			if #form.list > 0 then form:remember() end
 			window.dirty = false
 			if window.adding then
 				window.adding = nil
@@ -631,12 +654,23 @@
 			end)
 		end
 
-		-- Copying takes the processes of one clip only (p. 588).
+		-- Copying takes the processes of one clip only (p. 588). An envelope's points, in frames of the clip's source
+		-- file, become frames of the audio it gets, from the start of its section.
 		function window.copy()
 			if #window.clips ~= 1 then return false end
 			local copied = {}
 			for _, row in ipairs(selectedRows()) do
-				copied[#copied + 1] = {type = row.type, settings = row.process.settings}
+				local process = row.process
+				local settings = copy(process.settings)
+				if settings.points then
+					local scale = process.inputLength / (process["end"] - process.start)
+					settings.points = {}
+					for index, point in ipairs(process.settings.points) do
+						settings.points[index] = copy(point)
+						settings.points[index].position = (point.position - process.start) * scale
+					end
+				end
+				copied[#copied + 1] = {type = row.type, settings = settings, sampleRate = row.clip.source.sampleRate}
 			end
 			if #copied == 0 then return false end
 			window.copied = copied
@@ -698,7 +732,7 @@
 			end)
 		end
 
-		-- The process list's keys (p. 598); the arrow keys are the list view's own.
+		-- The process list's keys (p. 598), but for those of window.pendingKey; the arrow keys are the list view's own.
 		function window.key(event)
 			local keys, pressed = rmlui.key_identifier, event.parameters.key_identifier
 			local function held(key)
@@ -714,10 +748,28 @@
 			elseif control and pressed == keys.C then window.copy()
 			elseif control and pressed == keys.X then window.cut()
 			elseif control and pressed == keys.V then window.paste()
-			elseif pressed == keys.DELETE or pressed == keys.BACK then
-				if window.adding or window.dirty then window.discard() else window.remove() end
-			elseif pressed == keys.RETURN and (window.adding or window.dirty) then window.apply()
+			elseif (pressed == keys.DELETE or pressed == keys.BACK) and not (window.adding or window.dirty) then
+				window.remove()
 			else return end
+			event:StopPropagation()
+		end
+
+		-- Enter applies and Delete discards what waits for it, wherever the focus is in the window (pp. 577, 598), but
+		-- for a text being typed and the buttons and menu items that Enter clicks.
+		function window.pendingKey(event)
+			if not (window.adding or window.dirty) or window.asking then return end
+			local keys, pressed = rmlui.key_identifier, event.parameters.key_identifier
+			local target = event.target_element
+			local tag = target.tag_name
+			if tag == "input" and target:GetAttribute("type") ~= "checkbox" then return end
+			if pressed == keys.DELETE or pressed == keys.BACK then
+				window.discard()
+			elseif (pressed == keys.RETURN or pressed == keys.NUMPADENTER) and tag ~= "button" and tag ~= "menuitem" and
+				tag ~= "menu" then
+				window.apply()
+			else
+				return
+			end
 			event:StopPropagation()
 		end
 
@@ -749,7 +801,7 @@
 	</script>
 </head>
 <body class="panel-window" data-i18n-help="help.dialog.offlineProcessing" onload="OfflineProcessing.load(document)"
-	onunload="OfflineProcessing.close()" onmouseup="OfflineProcessing.release(event)"
+	onunload="OfflineProcessing.close()" onmouseup="OfflineProcessing.release(event)" onkeydown="OfflineProcessing.pendingKey(event)"
 	onofflinerefresh="OfflineProcessing.refresh()" data-i18n-document-title="offlineProcessing.title">
 	<div id="toolbar" class="toolbar">
 		<button id="offline-add" menu="offline-add-menu" data-i18n="offlineProcessing.add">Add Process</button>

@@ -119,10 +119,16 @@ namespace gnubase::engine
 	};
 	StretchRoom stretchRoom(const Project& project, const AudioEvent& event);
 
+	// The highest tempo that moveWarp can give a clip: beyond the 999 BPM of the commands, so that a tempo comes back
+	// when the edit that raised it is taken back, even after some of them.
+	constexpr double g_maxMovedTempo = 1e6;
+
 	// Moves a clip's warp with its audio, whose frames an edit took to at(frame), linear between breaks, frames of the
 	// clip before the edit, when it was oldLength frames long and at length frames now: its markers, and its grid. The
-	// grid's tempo changes with the audio at the clip's end, and beats around the breaks are edited to where they went.
-	void moveWarp(ClipWarp& warp, const std::function<double(double)>& at, const std::vector<double>& breaks,
+	// markers' targets and the grid aren't frames of the audio but of where it is heard, so they go by where the breaks
+	// are heard: audio in front of the first one plays as before. The grid's tempo changes with the audio at the clip's
+	// end, and beats around the breaks are edited to where they went.
+	void moveWarp(ClipWarp& warp, const std::function<double(double)>& at, std::vector<double> breaks,
 		time::Samples oldLength, time::Samples length, double sampleRate);
 
 	// The beat of a clip's definition grid that a clip frame plays at, following its warp markers: beat 0 at its grid

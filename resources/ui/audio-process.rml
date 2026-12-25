@@ -190,7 +190,7 @@
 			dialog.settings = nil
 			if #dialog.form.list > 0 then
 				dialog.settings = dialog.form:settings()
-				forms.last[dialog.process] = dialog.form.shown
+				dialog.form:remember()
 			end
 			enable(element(document, "ok"), false)
 			start(document)

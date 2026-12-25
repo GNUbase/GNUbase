@@ -428,3 +428,134 @@ TEST_CASE("Audio > Processes > Resample and Time Stretch process several section
 	CHECK(f.item("audioEvents", apart).at("offset") == 6000);
 	CHECK(f.item("audioEvents", apart).at("length") == 2000);
 }
+
+TEST_CASE("two stretches of a clip each show the audio they get", "[ui]")
+{
+	Fixture f;
+	f.app.call("clip.setWarp", {{"clip", f.clip}, {"tempo", 120.0}});
+	for (size_t count = 1; count <= 2; ++count)
+	{
+		f.app.call("clip.addProcess", {{"clip", f.clip}, {"type", "timeStretch"}, {"settings", {{"ratio", 200}}}});
+		REQUIRE(f.waitTypes(f.clip, std::vector<std::string>(count, "timeStretch")));
+	}
+	f.open();
+	REQUIRE(f.app.waitUntil([&] { return f.listed().size() == 2; }));
+	f.click(row(0) + " .name");
+	REQUIRE(f.app.waitUntil([&] { return f.text("#offline-setting-originalSamples") == "9600"; }));
+	CHECK(f.number("#offline-setting-samples") == Approx(19200.0));
+	CHECK(f.number("#offline-setting-originalTempo") == Approx(120.0));
+	CHECK(f.number("#offline-setting-tempo") == Approx(60.0));
+	f.click(row(1) + " .name");
+	REQUIRE(f.app.waitUntil([&] { return f.text("#offline-setting-originalSamples") == "19200"; }));
+	CHECK(f.number("#offline-setting-samples") == Approx(38400.0));
+	CHECK(f.number("#offline-setting-originalTempo") == Approx(60.0));
+	CHECK(f.number("#offline-setting-tempo") == Approx(30.0));
+
+	f.type("#offline-setting-samples", "28800");
+	REQUIRE(f.app.waitUntil([&] { return f.stack(f.clip).at(1).at("settings").at("ratio") == 150.0; }));
+	CHECK(f.item("audioEvents", f.event).at("length") == 28800);
+	// Without the first one, the second gets the original audio.
+	f.click(row(0) + " .bypass");
+	REQUIRE(f.app.waitUntil([&] { return f.text("#offline-setting-originalSamples") == "9600"; }));
+	CHECK(f.number("#offline-setting-samples") == Approx(14400.0));
+	CHECK(f.number("#offline-setting-originalTempo") == Approx(120.0));
+}
+
+TEST_CASE("a length out of range shows the one it can be", "[ui]")
+{
+	Fixture f;
+	f.open(false);
+	f.add("timeStretch");
+	REQUIRE(f.app.waitUntil([&] { return !f.elements("#offline-setting-ratio").empty(); }));
+	f.type("#offline-setting-samples", "200000");
+	CHECK(f.number("#offline-setting-ratio") == Approx(1000.0));
+	CHECK(f.number("#offline-setting-samples") == Approx(96000.0));
+}
+
+TEST_CASE("Enter applies and Delete discards, in the panel and in the list", "[ui]")
+{
+	Fixture f;
+	f.open(false);
+	f.add("gain");
+	REQUIRE(f.app.waitUntil([&] { return f.enabled("#offline-apply"); }));
+	f.type("#offline-setting-gain", "-12"); // its Enter ends the typing
+	CHECK(f.types(f.clip).empty());
+	f.key("Enter");
+	REQUIRE(f.waitTypes(f.clip, {"gain"}));
+	CHECK(f.stack(f.clip).at(0).at("settings").at("gain") == -12.0);
+	REQUIRE(f.waitSelected("Gain"));
+	const auto gain = [&f] { return f.stack(f.clip).at(0).at("settings").at("gain").get<double>(); };
+
+	f.type("#offline-setting-gain", "-3");
+	REQUIRE(f.enabled("#offline-discard"));
+	f.key("Delete");
+	REQUIRE(f.app.waitUntil([&] { return !f.enabled("#offline-discard"); }));
+	CHECK(f.number("#offline-setting-gain") == Approx(-12.0));
+	CHECK(f.types(f.clip) == std::vector<std::string>{"gain"});
+
+	// A value that was typed and discarded isn't the last used one.
+	f.add("gain");
+	REQUIRE(f.app.waitUntil([&] { return f.enabled("#offline-apply"); }));
+	CHECK(f.number("#offline-setting-gain") == Approx(-12.0));
+	f.key("Delete"); // with the focus wherever adding left it
+	REQUIRE(f.app.waitUntil([&] { return !f.enabled("#offline-discard"); }));
+	CHECK(f.types(f.clip) == std::vector<std::string>{"gain"});
+
+	// In the list, with settings waiting and without.
+	f.click(row(0) + " .name");
+	REQUIRE(f.waitSelected("Gain"));
+	f.type("#offline-setting-gain", "-6");
+	f.click(row(0) + " .name");
+	f.key("Enter");
+	REQUIRE(f.app.waitUntil([&] { return gain() == -6.0; }));
+	REQUIRE(f.app.waitUntil([&] { return !f.enabled("#offline-apply"); }));
+	f.type("#offline-setting-gain", "-7");
+	f.click(row(0) + " .name");
+	f.key("Delete");
+	REQUIRE(f.app.waitUntil([&] { return !f.enabled("#offline-discard"); }));
+	CHECK(f.types(f.clip) == std::vector<std::string>{"gain"});
+	CHECK(gain() == -6.0);
+
+	f.click(row(0) + " .name");
+	f.key("Mod+X");
+	REQUIRE(f.waitTypes(f.clip, {}));
+	REQUIRE(f.app.waitUntil([&] { return f.listed().empty(); }));
+	f.click("#offline-list");
+	f.key("Mod+V");
+	REQUIRE(f.waitTypes(f.clip, {"gain"}));
+	CHECK(gain() == -6.0);
+	REQUIRE(f.app.waitUntil([&] { return f.listed().size() == 1; }));
+	f.click(row(0) + " .name");
+	f.key("Delete");
+	REQUIRE(f.waitTypes(f.clip, {}));
+}
+
+TEST_CASE("an envelope copied to stretched audio starts with the section there", "[ui]")
+{
+	Fixture f;
+	const uint64_t other = f.addClip("other");
+	f.app.call("clip.addProcess", {{"clip", other}, {"type", "resample"}, {"settings", {{"difference", 100}}}});
+	REQUIRE(f.waitTypes(other, {"resample"}));
+	const uint64_t second = f.addEvent(other, 48000);
+	f.app.call("audioEvent.set", {{"event", second}, {"offset", 2000}, {"length", 7000}});
+	f.app.call("clip.addProcess",
+		{{"clip", f.clip}, {"type", "envelope"}, {"start", 3000}, {"end", 7000},
+			{"settings", {{"points", {{{"position", 3000}, {"volume", 0}}, {{"position", 7000}, {"volume", -6}}}}}}});
+	REQUIRE(f.waitTypes(f.clip, {"envelope"}));
+	f.open();
+	REQUIRE(f.app.waitUntil([&] { return f.listed().size() == 1; }));
+	f.click(row(0) + " .name");
+	f.key("Mod+C");
+	f.display.select({second});
+	REQUIRE(f.app.waitUntil([&] { return f.text("#offline-audio") == "other" && f.listed().size() == 1; }));
+	f.click("#offline-list");
+	f.key("Mod+V");
+	REQUIRE(f.waitTypes(other, {"resample", "envelope"}));
+	// Frames 2000 and 6000 of the clip are half as far in its source.
+	const Json points = f.stack(other).at(1).at("settings").at("points");
+	REQUIRE(points.size() == 2);
+	CHECK(points.at(0).at("position") == 1000);
+	CHECK(points.at(0).at("volume") == 0.0);
+	CHECK(points.at(1).at("position") == 3000);
+	CHECK(points.at(1).at("volume") == -6.0);
+}
