@@ -4,6 +4,7 @@
 #include "engine/document/document.h"
 #include "platform/log.h"
 #include "platform/text.h"
+#include "ui/collectionmenu.h"
 #include "ui/localization.h"
 #include "ui/mixer.h"
 #include "ui/stringtable.h"
@@ -1036,21 +1037,30 @@ namespace gnubase::ui
 				rml += item(*effect, R"(class="favorite" )");
 			rml += "<menuseparator/>";
 		}
-		bool externalHeader = false;
+		// The items of the active collection's effects, where it has them, and of the external effects (#3089).
+		std::map<std::string, std::string> items;
+		std::string external;
 		for (size_t i = 0; i < effects.size(); ++i)
 		{
 			const EffectItem& effect = effects[i];
 			if (std::any_of(favorites.begin(), favorites.end(),
 					[&effect](const EffectItem* each) { return each->id == effect.id; }))
 				continue;
-			if (i >= plugins && !externalHeader)
-			{
-				rml += R"(<menuseparator/><menuitem class="effect-header" disabled>)" +
-					Rml::StringUtilities::EncodeRml(m_strings.text("inserts.external")) + "</menuitem>";
-				externalHeader = true;
-			}
-			rml += item(effect, "");
+			if (i < plugins)
+				items[effect.id] = item(effect, "");
+			else
+				external += item(effect, "");
 		}
+		if (const Json* collection = activeCollection(m_plugins, "effect"); collection != nullptr)
+			rml += collectionRml(*collection, "effect",
+				[&items](const std::string& id)
+				{
+					const auto found = items.find(id);
+					return found != items.end() ? found->second : std::string();
+				});
+		if (!external.empty())
+			rml += R"(<menuseparator/><menuitem class="effect-header" disabled>)" +
+				Rml::StringUtilities::EncodeRml(m_strings.text("inserts.external")) + "</menuitem>" + external;
 		fillSearchMenu(*m_effectMenu.get(), rml);
 	}
 
@@ -1806,11 +1816,7 @@ namespace gnubase::ui
 			{
 				if (target->IsClassSet("insert-search"))
 				{
-					const std::string search = text::asciiLower(target->GetAttribute<Rml::String>("value", ""));
-					for (int i = 0; i < m_effectMenu->GetNumChildren(); ++i)
-						if (Rml::Element* item = m_effectMenu->GetChild(i); item->HasAttribute("effect"))
-							setClass(*item, "hidden",
-								item->GetAttribute<Rml::String>("match", "").find(search) == std::string::npos);
+					filterCollectionMenu(*m_effectMenu.get(), "effect", target->GetAttribute<Rml::String>("value", ""));
 				}
 				break;
 			}

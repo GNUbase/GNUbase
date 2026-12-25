@@ -110,7 +110,8 @@ control panel.
 
 Collections are per kind of plugin (pp. 1000–1004): `effect`, `instrument`, `note-effect` and `other` each have their
 own set of collections and their own active collection, each with a Default. Only the active collection's plugins
-are shown in that kind's selectors. A collection's `entries` are an ordered list of `{"type": "plugin", "id": ...}`,
+are shown in that kind's selectors; the insert effect selector and the instrument selector show its order, folders and
+separators too. A collection's `entries` are an ordered list of `{"type": "plugin", "id": ...}`,
 `{"type": "folder", "name": ..., "plugins": [...]}` and `{"type": "separator"}`; plugin ids the engine doesn't know
 stay (the window shows them as unavailable).
 

@@ -457,6 +457,94 @@ TEST_CASE("a click on a star in the insert effect selector gives the focus back 
 	CHECK(element(app, window, search).at("value") == "param");
 }
 
+TEST_CASE("the insert effect selector shows the active collection's order, folders and separators", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	const Json separator = {{"type", "separator"}};
+	const auto plugin = [](const std::string& id) { return Json{{"type", "plugin"}, {"id", id}}; };
+	const auto folder = [](const std::string& name, const Json& plugins)
+	{ return Json{{"type", "folder"}, {"name", name}, {"plugins", plugins}}; };
+	const auto setEntries = [&app](const std::string& name, const Json& entries)
+	{ app.call("plugins.collectionSetEntries", {{"kind", "effect"}, {"name", name}, {"entries", entries}}); };
+	// An order that is neither processor.list's nor by name, a plugin the engine doesn't know, and a folder without
+	// an effect to offer.
+	app.call("plugins.collectionAdd", {{"kind", "effect"}, {"name", "Mine"}});
+	setEntries("Mine",
+		Json::array({plugin("builtin:limiter"),
+			folder("Space & <time>", Json::array({"builtin:reverb", "clap:gone", "builtin:delay"})), separator,
+			folder("Gone", Json::array({"clap:gone"})), folder("Tone", Json::array({"builtin:eq"})), separator,
+			plugin("builtin:compressor")}));
+	app.call("plugins.collectionActivate", {{"kind", "effect"}, {"name", "Mine"}});
+	const Window window = openEffectSelector(app);
+	const std::string menu = "#mixer-effect-menu";
+
+	// What the selector shows, from top to bottom: effects by id, headers by their text and separators as "-".
+	using Rows = std::vector<std::string>;
+	const auto shown = [&]
+	{
+		Rows rows;
+		for (const Json& row : elements(app, window, menu + " > *"))
+		{
+			if (row.at("tag") == "input" || has(row, "hidden"))
+				continue;
+			const Json attributes = row.value("attributes", Json::object());
+			if (row.at("tag") == "menuseparator")
+				rows.emplace_back("-");
+			else if (attributes.contains("effect"))
+				rows.push_back(attributes.at("effect").get<std::string>());
+			else
+				rows.push_back(row.at("text").get<std::string>());
+		}
+		return rows;
+	};
+	const Rows all = {"builtin:limiter", "Space & <time>", "builtin:reverb", "builtin:delay", "-", "Tone", "builtin:eq",
+		"-", "builtin:compressor"};
+	CHECK(shown() == all);
+	for (const Json& header : elements(app, window, menu + " .effect-group"))
+		CHECK(header.at("attributes").contains("disabled"));
+
+	// The search keeps the headers with a found effect under them, and no separators of the collection.
+	click(app, window, menu + " input.insert-search");
+	app.ui().text(window, "DELAY");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(shown() == Rows{"Space & <time>", "builtin:delay"});
+	app.ui().key(window, "Mod+A");
+	app.ui().key(window, "Backspace");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(shown() == all);
+
+	// The open selector follows the collection. A favorite moves up to Favorites, out of its folder, and the external
+	// effects follow the collection.
+	setEntries("Mine",
+		Json::array({folder("Tone", Json::array({"builtin:eq"})), separator,
+			folder("Space", Json::array({"builtin:delay", "builtin:reverb"}))}));
+	const Rows changed = {"Tone", "builtin:eq", "-", "Space", "builtin:delay", "builtin:reverb"};
+	CHECK(app.waitUntil([&] { return shown() == changed; }));
+	app.call("externalEffect.add", {{"name", "Spring Tank"}});
+	app.call("settings.set", {{"key", "ui.effectFavorites"}, {"value", Json::array({"builtin:delay"})}});
+	const Rows starred = {"Favorites", "builtin:delay", "-", "Tone", "builtin:eq", "-", "Space", "builtin:reverb", "-",
+		"External Plug-ins", "external:Spring Tank"};
+	CHECK(app.waitUntil([&] { return shown() == starred; }));
+	app.call("settings.set", {{"key", "ui.effectFavorites"}, {"value", Json::array()}});
+
+	// The Default collection's folders, as sorting it by category leaves them, show too, and the effects that its
+	// entries don't name follow them.
+	setEntries("Default", Json::array({folder("Dynamics", Json::array({"builtin:limiter", "builtin:compressor"}))}));
+	app.call("plugins.collectionActivate", {{"kind", "effect"}, {"name", "Default"}});
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, menu + " menuitem[effect=\"builtin:gainPan\"]").size() == 1; }));
+	const Rows sorted = shown();
+	REQUIRE(sorted.size() > 3);
+	CHECK(Rows(sorted.begin(), sorted.begin() + 3) == Rows{"Dynamics", "builtin:limiter", "builtin:compressor"});
+	CHECK(std::count(sorted.begin(), sorted.end(), "builtin:limiter") == 1);
+
+	// An effect in a folder is chosen like any other.
+	click(app, window, menu + " menuitem[effect=\"builtin:compressor\"]");
+	const auto channel = app.call("project.get").at("tracks").at(0).at("channel").get<uint64_t>();
+	REQUIRE(app.waitUntil([&] { return slotsOf(app, channel).size() == 1; }));
+	CHECK(slotsOf(app, channel)[0].at("plugin") == "builtin:compressor");
+}
+
 TEST_CASE("the channel settings window shows the insert rack and edits the channel's slots", "[ui]")
 {
 	test::UiApp app({1280, 800});

@@ -31,6 +31,8 @@ add_library(gnubase-ui STATIC
 	chordpads.h
 	clickpatterneditor.cpp
 	clickpatterneditor.h
+	collectionmenu.cpp
+	collectionmenu.h
 	colormenu.cpp
 	colormenu.h
 	colorwidgets.cpp
