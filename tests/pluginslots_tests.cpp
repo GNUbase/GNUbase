@@ -2019,6 +2019,7 @@ TEST_CASE("the error of a VST3 bundle that doesn't load names its path in UTF-8"
 	std::filesystem::path bundle = dir.path() / std::filesystem::u8path(g_foreignName);
 	bundle += ".vst3";
 	const std::filesystem::path binary = copyVst3Latency(bundle);
+	[[maybe_unused]] std::string windowsError = "LoadLibraryW failed";
 	SECTION("its binary is no library")
 	{
 		std::ofstream(binary, std::ios::binary | std::ios::trunc) << "no plugin";
@@ -2026,6 +2027,12 @@ TEST_CASE("the error of a VST3 bundle that doesn't load names its path in UTF-8"
 	SECTION("its binary is missing")
 	{
 		std::filesystem::remove(binary);
+	}
+	SECTION("its binary is a folder")
+	{
+		std::filesystem::remove(binary);
+		std::filesystem::create_directories(binary);
+		windowsError = "the bundle's binary is a folder";
 	}
 
 	// Loaded in a plugin host process, which turns off Windows' message about a broken library.
@@ -2040,8 +2047,8 @@ TEST_CASE("the error of a VST3 bundle that doesn't load names its path in UTF-8"
 	CHECK_NOTHROW(reason.dump()); // throws for text that isn't UTF-8
 	CHECK_THAT(reason.get<std::string>(), StartsWith("cannot load the VST3 module " + bundle.u8string() + ": "));
 #ifdef _WIN32
-	// The SDK words it in two ways: Windows has no complete text for a file that is no library.
-	CHECK_THAT(reason.get<std::string>(), ContainsSubstring("LoadLibraryW failed"));
+	// The SDK words a failed load in two ways: Windows has no complete text for a file that is no library.
+	CHECK_THAT(reason.get<std::string>(), ContainsSubstring(windowsError));
 	CHECK_THAT(reason.get<std::string>(), ContainsSubstring(" for path " + binary.u8string()));
 #endif
 }

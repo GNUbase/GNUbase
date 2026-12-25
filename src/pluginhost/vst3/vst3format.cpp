@@ -137,7 +137,8 @@ namespace gnubase::pluginhost
 
 		// The SDK's loader reads the path of a single file as UTF-8, but that of a bundle in the ANSI code page. So it
 		// gets the path of the bundle's binary, which it loads in the same way. Its module then has the binary's path
-		// and counts as no bundle; nothing here asks it for either.
+		// and counts as no bundle; nothing here asks it for either. A folder in the binary's place never reaches the
+		// loader, which would take it for a bundle.
 		VST3::Hosting::Module::Ptr loadModule(const std::string& path, std::string& error)
 		{
 			const std::filesystem::path bundle = std::filesystem::u8path(path);
@@ -151,7 +152,14 @@ namespace gnubase::pluginhost
 			}
 			for (const char* folder : g_architectureFolders)
 			{
-				const std::string binary = (bundle / "Contents" / folder / bundle.filename()).u8string();
+				const std::filesystem::path file = bundle / "Contents" / folder / bundle.filename();
+				const std::string binary = file.u8string();
+				if (std::filesystem::is_directory(file, ignored))
+				{
+					if (error.empty())
+						error = "the bundle's binary is a folder: " + binary;
+					continue;
+				}
 				std::string binaryError;
 				if (VST3::Hosting::Module::Ptr module = VST3::Hosting::Module::create(binary, binaryError))
 					return module;
