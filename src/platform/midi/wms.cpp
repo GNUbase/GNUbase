@@ -227,6 +227,11 @@ namespace gnubase::midi
 
 			Listener& listener() { return *m_listener.Get(); }
 
+			// Whether the device takes MIDI 2.0 messages on a group. Changes while outputs are open, as a device may
+			// declare its blocks only some time after it came.
+			void setMidi2(uint8_t group, bool midi2) { m_midi2.at(group) = midi2; }
+			bool midi2(uint8_t group) const { return m_midi2.at(group); }
+
 			void send(const uint32_t* words, uint32_t count, HostTime time)
 			{
 				check(m_raw->sendMidiMessagesRaw(toTicks(time), count, words), "cannot send to the MIDI endpoint");
@@ -248,6 +253,7 @@ namespace gnubase::midi
 			ComPtr<Listener> m_listener;
 			ComPtr<wms::IMidiEndpointConnection> m_connection;
 			ComPtr<wms::IMidiEndpointConnectionRaw> m_raw;
+			std::array<std::atomic<bool>, 16> m_midi2{}; // by group
 		};
 
 		class WmsInput : public Input
@@ -271,14 +277,15 @@ namespace gnubase::midi
 		class WmsOutput : public Output
 		{
 		public:
-			WmsOutput(std::shared_ptr<Connection> connection, uint8_t group, bool midi2)
-				: m_connection(std::move(connection)), m_group(group), m_midi2(midi2)
+			WmsOutput(std::shared_ptr<Connection> connection, uint8_t group)
+				: m_connection(std::move(connection)), m_group(group)
 			{
 			}
 
 			void send(const audio::MidiMessage& message, HostTime time) override
 			{
-				std::array<uint32_t, 2> words = m_midi2 ? midi2Packet(message) : midi1Packet(message);
+				std::array<uint32_t, 2> words =
+					m_connection->midi2(m_group) ? midi2Packet(message) : midi1Packet(message);
 				if (words[0] == 0)
 					return; // nothing to say in this protocol
 				words[0] |= uint32_t{m_group} << 24U;
@@ -298,7 +305,6 @@ namespace gnubase::midi
 		private:
 			std::shared_ptr<Connection> m_connection;
 			uint8_t m_group;
-			bool m_midi2;
 			HostTime m_last = 0; // when the last message is due
 		};
 
@@ -319,39 +325,15 @@ namespace gnubase::midi
 			bool completed = false;
 		};
 
-		// The handler of one of the watcher's events. The id of its interface depends on the event, so it answers for
-		// it itself. It may be called on any thread (IAgileObject).
-		class WatcherHandler : public wms::IWatcherHandler
+		// The handler of one of the watcher's events, with that event's interface I. Any thread may call it.
+		template <typename I> class WatcherHandler
+			: public Microsoft::WRL::RuntimeClass<Microsoft::WRL::RuntimeClassFlags<Microsoft::WRL::ClassicCom>,
+				  Microsoft::WRL::FtmBase, I>
 		{
 		public:
-			WatcherHandler(std::shared_ptr<Watching> watching, Change change, const GUID& id)
-				: m_watching(std::move(watching)), m_change(change), m_id(id)
+			WatcherHandler(std::shared_ptr<Watching> watching, Change change)
+				: m_watching(std::move(watching)), m_change(change)
 			{
-			}
-			virtual ~WatcherHandler() = default;
-			WatcherHandler(const WatcherHandler&) = delete;
-			WatcherHandler& operator=(const WatcherHandler&) = delete;
-
-			HRESULT STDMETHODCALLTYPE QueryInterface(REFIID id, void** object) override
-			{
-				if (object == nullptr)
-					return E_POINTER;
-				*object = nullptr;
-				if (id != m_id && id != __uuidof(IUnknown) && id != __uuidof(IAgileObject))
-					return E_NOINTERFACE;
-				*object = static_cast<wms::IWatcherHandler*>(this);
-				AddRef();
-				return S_OK;
-			}
-
-			ULONG STDMETHODCALLTYPE AddRef() override { return ++m_references; }
-
-			ULONG STDMETHODCALLTYPE Release() override
-			{
-				const ULONG left = --m_references;
-				if (left == 0)
-					delete this;
-				return left;
 			}
 
 			HRESULT STDMETHODCALLTYPE invoke(IInspectable* /*sender*/, IInspectable* arguments) override
@@ -374,10 +356,8 @@ namespace gnubase::midi
 			}
 
 		private:
-			std::atomic<ULONG> m_references{0};
 			std::shared_ptr<Watching> m_watching;
 			Change m_change;
-			GUID m_id;
 		};
 
 		// Reports endpoints that come, go and change: their names and their function blocks, which a device may
@@ -391,18 +371,13 @@ namespace gnubase::midi
 			{
 				m_watching->changed = std::move(changed);
 				using W = wms::IMidiEndpointDeviceWatcher;
-				const auto add = [this](auto method, Change change, const GUID& id, INT64& token)
-				{
-					const ComPtr<WatcherHandler> handler = new WatcherHandler(m_watching, change, id);
-					return (m_watcher.Get()->*method)(handler.Get(), &token);
-				};
-				HRESULT result = add(&W::addAdded, Change::Added, wms::g_addedHandler, m_added);
+				HRESULT result = add<wms::IAddedHandler>(&W::addAdded, Change::Added, m_added);
 				if (SUCCEEDED(result))
-					result = add(&W::addRemoved, Change::Removed, wms::g_removedHandler, m_removed);
+					result = add<wms::IRemovedHandler>(&W::addRemoved, Change::Removed, m_removed);
 				if (SUCCEEDED(result))
-					result = add(&W::addUpdated, Change::Updated, wms::g_updatedHandler, m_updated);
+					result = add<wms::IUpdatedHandler>(&W::addUpdated, Change::Updated, m_updated);
 				if (SUCCEEDED(result))
-					result = add(&W::addEnumerationCompleted, Change::Completed, wms::g_completedHandler, m_completed);
+					result = add<wms::ICompletedHandler>(&W::addEnumerationCompleted, Change::Completed, m_completed);
 				if (SUCCEEDED(result))
 					result = m_watcher->start();
 				if (FAILED(result))
@@ -430,6 +405,12 @@ namespace gnubase::midi
 			Watcher& operator=(const Watcher&) = delete;
 
 		private:
+			template <typename I, typename Method> HRESULT add(Method method, Change change, INT64& token)
+			{
+				const auto handler = Microsoft::WRL::Make<WatcherHandler<I>>(m_watching, change);
+				return handler == nullptr ? E_OUTOFMEMORY : (m_watcher.Get()->*method)(handler.Get(), &token);
+			}
+
 			ComPtr<wms::IMidiEndpointDeviceWatcher> m_watcher;
 			std::shared_ptr<Watching> m_watching;
 			INT64 m_added = 0;
@@ -438,11 +419,18 @@ namespace gnubase::midi
 			INT64 m_completed = 0;
 		};
 
-		// The directions in which an endpoint uses a group, seen from the device, and the block that names it.
+		// How an endpoint uses a group in one direction.
+		struct Direction
+		{
+			bool used = false;
+			bool midi2 = true; // false where a block there stands for a MIDI 1.0 connection
+		};
+
+		// The directions of a group, seen from the device, and the block that names it.
 		struct Group
 		{
-			bool receives = false;
-			bool sends = false;
+			Direction receives;
+			Direction sends;
 			std::wstring block;
 		};
 
@@ -457,11 +445,20 @@ namespace gnubase::midi
 				FAILED(block.firstGroup(&first)) || first == nullptr || FAILED(first->index(&index)) ||
 				FAILED(block.groupCount(&count)))
 				return;
+			int32_t midi1 = wms::g_not10;
+			const bool midi2 = FAILED(block.representsMidi10Connection(&midi1)) || midi1 == wms::g_not10;
+			const auto use = [midi2](Direction& way)
+			{
+				way.used = true;
+				way.midi2 = way.midi2 && midi2;
+			};
 			for (int i = index; i < std::min(index + count, 16); ++i)
 			{
 				Group& group = groups[static_cast<uint8_t>(i)]; // blocks may share a group
-				group.receives = group.receives || (direction & wms::g_blockReceives) != 0;
-				group.sends = group.sends || (direction & wms::g_blockSends) != 0;
+				if ((direction & wms::g_blockReceives) != 0)
+					use(group.receives);
+				if ((direction & wms::g_blockSends) != 0)
+					use(group.sends);
 				if (group.block.empty())
 					group.block = nameOf(block);
 			}
@@ -488,8 +485,17 @@ namespace gnubase::midi
 					addBlock(*block.Get(), groups);
 			}
 			if (groups.empty())
-				groups[0] = {true, true, {}};
+				groups[0] = {{true, true}, {true, true}, {}};
 			return groups;
+		}
+
+		// Whether an endpoint is configured for MIDI 1.0, whatever its blocks say.
+		bool configuredForMidi1(wms::IMidiEndpointDeviceInformation& device)
+		{
+			ComPtr<wms::IMidiDeclaredStreamConfiguration> configuration;
+			int32_t protocol = 0;
+			return SUCCEEDED(device.getDeclaredStreamConfiguration(&configuration)) && configuration != nullptr &&
+				SUCCEEDED(configuration->protocol(&protocol)) && protocol == wms::g_midi1Protocol;
 		}
 
 		class WmsBackend : public Backend
@@ -525,7 +531,14 @@ namespace gnubase::midi
 				std::vector<PortInfo> ports;
 				ports.reserve(m_ports.size());
 				for (const Listed& port : m_ports)
+				{
 					ports.push_back(port.info);
+					const auto open = m_connections.find(port.info.device);
+					if (port.info.input || open == m_connections.end())
+						continue;
+					if (const std::shared_ptr<Connection> connection = open->second.lock())
+						connection->setMidi2(port.group, port.info.midi2); // open outputs follow a change
+				}
 				return ports;
 			}
 
@@ -538,7 +551,9 @@ namespace gnubase::midi
 			std::unique_ptr<Output> openOutput(const std::string& id) override
 			{
 				const Listed port = find(id, false);
-				return std::make_unique<WmsOutput>(connect(port), port.group, port.info.midi2);
+				std::shared_ptr<Connection> connection = connect(port);
+				connection->setMidi2(port.group, port.info.midi2);
+				return std::make_unique<WmsOutput>(std::move(connection), port.group);
 			}
 
 		private:
@@ -618,13 +633,15 @@ namespace gnubase::midi
 					ComPtr<wms::IVectorView<wms::IMidiEndpointDeviceInformation>> found;
 					check(devices->findAll(wms::g_sortByName, filter, &found), "cannot list the MIDI endpoints");
 					for (const ComPtr<wms::IMidiEndpointDeviceInformation>& device : itemsOf(found))
-						add(*device.Get(), filter != wms::g_nativeMidi1, ports);
+						add(*device.Get(), filter != wms::g_nativeMidi1 && !configuredForMidi1(*device.Get()), ports);
 				}
 				// Inputs first, as every backend lists them.
 				std::stable_partition(ports.begin(), ports.end(), [](const Listed& port) { return port.info.input; });
 				return ports;
 			}
 
+			// midi2: whether the endpoint speaks MIDI 2.0 where its blocks don't say otherwise. The service doesn't
+			// translate what is sent for the blocks of an endpoint, so each port has to have the right protocol.
 			void add(wms::IMidiEndpointDeviceInformation& device, bool midi2, std::vector<Listed>& ports)
 			{
 				const std::wstring endpoint = idOf(device);
@@ -647,9 +664,9 @@ namespace gnubase::midi
 						name += " (Group " + number +
 							(group.block.empty() ? std::string() : ", " + utf8(group.block.c_str())) + ")";
 					for (const bool input : {true, false})
-						if (input ? group.sends : group.receives)
-							ports.push_back(
-								{{id + " group " + number, name, input, midi2, connected}, endpoint, index});
+						if (const Direction& way = input ? group.sends : group.receives; way.used)
+							ports.push_back({{id + " group " + number, name, input, midi2 && way.midi2, connected},
+								endpoint, index});
 				}
 			}
 

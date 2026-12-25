@@ -32,7 +32,11 @@ to its terms, and the copy has to go once Windows has its own.
 - **Names** are the endpoint's ("Keys"), with the group and its block where there are several ports: "Synth (Group 2,
   Main)". The user of this Windows can rename endpoints.
 - **Ids** are the endpoint's device id and the group (`… group 2`), which stay across renames, reconnects and restarts.
-- `midi2` is set for endpoints that speak Universal MIDI Packets themselves. The service translates for MIDI 1.0 devices.
+- **`midi2`** is set for the ports of endpoints that speak Universal MIDI Packets themselves, but not where these carry
+  MIDI 1.0: a function block that stands for a MIDI 1.0 connection, such as an interface's DIN output, a group terminal
+  block with the MIDI 1.0 protocol, or an endpoint configured for MIDI 1.0. Outputs without it send MIDI 1.0 messages,
+  as the service passes packets to such endpoints without translating them. A port that is open follows its block when
+  the device declares it later. The service translates for devices that aren't UMP endpoints.
 - **Changes.** The API's watcher reports endpoints that come, go or change. A device may declare its function blocks
   only some time after it came, so its ports can change then. `PortInfo::device` counts how often an endpoint went, so
   ports of one that came back between two listings open again.
@@ -69,6 +73,9 @@ backend's MIDI 2.0 loopbacks.
 
 - A run against the real API, with its loopback endpoints and a MIDI 2.0 device; then the backend can become the default
   where Windows has it.
+- Registered and assignable controllers (RPN and NRPN) as MIDI 2.0's own messages: they pass MIDI 2.0 ports as four
+  control changes with 14 bits, in and out. Per-note management messages: ports neither read
+  nor send them. Only plugins get them, and the per-note pitch bend range, from the plugin hosts.
 - SysEx, as in every backend; other per-note controllers, which no note expression has; a note's volume, pan, vibrato
   and expression to an output; a device's own per-note pitch bend range.
 - CoreMIDI's outputs send MIDI 1.0 packets.
@@ -77,10 +84,11 @@ backend's MIDI 2.0 loopbacks.
 
 - `tests/midi2_tests.cpp`, on every platform: reading packets of every type, packets for MIDI 1.0 and 2.0 ports,
   recording a 16-bit velocity, a 32-bit controller and per-note controllers unchanged from a MIDI 2.0 loopback, playing
-  to one, and the choice between a backend and the one it replaces.
+  to one, a program change with its bank too, and the choice between a backend and the one it replaces.
 - `tests/mididevice_tests.cpp`, on Windows, with a stand-in for the API (`tests/testutils/fakewms.h`): the port
-  contract; ports, names and ids by function and group terminal blocks; messages by group over one connection; devices
-  that come, change, go and come back; and Windows without the API or set to its older interfaces.
+  contract; ports, names and ids by function and group terminal blocks; messages by group over one connection; MIDI 1.0
+  packets where a block or the endpoint speaks MIDI 1.0, also once an output is open; devices that come, change, go and
+  come back; and Windows without the API or set to its older interfaces.
 - One test there uses the real API: the port contract and MIDI 2.0 messages through the service's diagnostic loopback
   endpoints. It skips where Windows doesn't have the API.
 - `tests/studiosetup_tests.cpp`: the switch and what it shows.

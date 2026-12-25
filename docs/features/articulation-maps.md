@@ -305,7 +305,8 @@ changing several maps' remote trigger mode and latch at once; Import Key Switche
 and from plugins, which waits for instrument tracks that host plugins (#73): the `KeySwitches` extension already reaches
 plugins in host processes and VST3's `IKeyswitchController` (#1988), but the import asks a new instance of the track's
 built-in instrument; the Add Map dialog with the map's name; importing the reference's own files and other applications'
-maps; MIDI 2.0 input attributes on Windows, which wait for the Windows MIDI Services backend (#1871).
+maps. MIDI 2.0 input attributes on Windows need the Windows MIDI Services backend switched on
+([windows-midi-services.md](windows-midi-services.md)).
 
 ## Checks
 

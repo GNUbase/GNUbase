@@ -943,6 +943,58 @@ TEST_CASE("Windows MIDI Services ports are the groups that a device's blocks use
 	CHECK(api.sent().back().words[0] == 0x44902400);
 }
 
+TEST_CASE("Windows MIDI Services sends MIDI 1.0 packets where a MIDI 2.0 endpoint speaks MIDI 1.0", "[integration]")
+{
+	gnubase::test::FakeWms api;
+	// An interface: a MIDI 2.0 block, its DIN output and input on one group, where only the output is MIDI 1.0, and a
+	// block of MIDI 1.0 that shares the last group with one that isn't.
+	api.plug({L"box", L"Box", true,
+		{{L"Main", 0, 1, 3, true, 0}, {L"DIN Out", 1, 1, 1, true, 2}, {L"Pads", 1, 1, 2, true, 0},
+			{L"Both", 2, 1, 3, true, 0}, {L"Old", 2, 1, 1, true, 1}},
+		{}, L""});
+	// A USB device with a group terminal block of the MIDI 1.0 protocol, and an endpoint configured for MIDI 1.0.
+	api.plug({L"usb", L"USB Synth", true, {}, {{L"USB", 0, 1, 3, true, 1}}, L""});
+	api.plug({L"plain", L"Plain", true, {{L"Main", 0, 1, 3, true, 0}}, {}, L"", 1});
+	api.plug({L"new", L"New", true, {{L"Main", 0, 1, 3, true, 0}}, {}, L"", 2});
+	const std::unique_ptr<Backend> backend = makeWmsBackend(with(api));
+
+	std::array<MidiMessage, 4> messages;
+	REQUIRE(receiveMidi2Voice(0x40903C00, 0x12340000, messages) == 1);
+	const MidiMessage fine = messages[0];
+	const auto sends = [&](Output& output)
+	{
+		output.send(fine, hostTime());
+		return api.sent().back().words;
+	};
+	using Words = std::vector<uint32_t>;
+	const auto check = [&](const std::string& name, bool midi2, const Words& words)
+	{
+		INFO(name);
+		const PortInfo port = portNamed(*backend, name, false);
+		CHECK(port.midi2 == midi2);
+		CHECK(sends(*backend->openOutput(port.id)) == words);
+	};
+	check("Box (Group 1, Main)", true, {0x40903C00, 0x12340000});
+	check("Box (Group 2, DIN Out)", false, {0x21903C09});
+	CHECK(portNamed(*backend, "Box (Group 2, DIN Out)", true).midi2); // the pads
+	check("Box (Group 3, Both)", false, {0x22903C09});                // MIDI 1.0 messages, which both blocks take
+	check("USB Synth", false, {0x20903C09});
+	check("Plain", false, {0x20903C09});
+	CHECK(!portNamed(*backend, "Plain", true).midi2);
+	check("New", true, {0x40903C00, 0x12340000});
+
+	// An output that is open already follows its block once the ports are listed again, both ways.
+	const auto output = backend->openOutput(portNamed(*backend, "New", false).id);
+	CHECK(sends(*output) == Words{0x40903C00, 0x12340000});
+	const std::string device = portNamed(*backend, "New", false).device;
+	api.setFunctionBlocks(L"new", {{L"DIN", 0, 1, 3, true, 1}});
+	CHECK(portNamed(*backend, "New", false).device == device); // so it stays open
+	CHECK(sends(*output) == Words{0x20903C09});
+	api.setFunctionBlocks(L"new", {{L"Main", 0, 1, 3, true, 0}});
+	backend->ports();
+	CHECK(sends(*output) == Words{0x40903C00, 0x12340000});
+}
+
 TEST_CASE("Windows MIDI Services reports devices that come, change and go", "[integration]")
 {
 	gnubase::test::FakeWms api;

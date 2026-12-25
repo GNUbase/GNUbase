@@ -286,16 +286,16 @@ namespace gnubase::engine
 	void MidiPorts::send(int slot, const graph::EventBuffer& events, HostTime time, double sampleRate, HeldNotes& held,
 		int64_t onlyOutput, bool ownEnds) noexcept
 	{
-		std::array<audio::MidiMessage, 3> messages;
 		bool queued = false;
 		for (const graph::ProcessEvent& event : events)
 		{
 			if (onlyOutput >= 0 && event.output != static_cast<uint32_t>(onlyOutput))
 				continue;
 			const HostTime due = time + static_cast<HostTime>(std::llround(event.offset * 1e9 / sampleRate));
+			std::array<audio::MidiMessage, 3> messages;
 			const size_t count = MidiTap::toMidi1(event, messages);
-			if (count == 1)
-				messages[0].packet = MidiTap::toPacket(event);
+			if (count > 0)
+				messages.at(count - 1).packet = MidiTap::toPacket(event); // a program change's has the bank too
 			for (size_t i = 0; i < count; ++i)
 			{
 				const audio::MidiMessage& message = messages[i];
@@ -1248,7 +1248,8 @@ namespace gnubase::engine
 				"MIDI 2.0 with it. Ports that were unplugged stay listed with their "
 				"settings, not present. On Windows, windowsMidiServices tells whether Windows MIDI Services (backend "
 				"wms) is used instead of WinMM (backend winmm): off as the user setting midi.windowsMidiServices "
-				"says, used, or unavailable, where WinMM stays because this Windows doesn't have it.",
+				"says, used, or unavailable, where WinMM stays because this Windows doesn't have it, is set to its "
+				"older MIDI interfaces or can't start the service.",
 				CommandInfo{}.parameters, portsSchema(), true},
 			[this](CommandContext&)
 			{

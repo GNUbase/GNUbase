@@ -82,8 +82,9 @@ namespace gnubase::engine
 		// An event as MIDI 1.0 messages, how many there are: none for SysEx and parameter changes, three for a
 		// program change with a bank (bank select MSB and LSB, then the program change), one for the others.
 		static size_t toMidi1(const graph::ProcessEvent& event, std::array<audio::MidiMessage, 3>& out) noexcept;
-		// An event that is one MIDI 1.0 message as the MIDI 2.0 packet for MidiMessage::packet, a note's tuning,
-		// pressure and brightness per note instead of for its channel; zeros for a program change.
+		// An event as the MIDI 2.0 packet for the MidiMessage::packet of its last MIDI 1.0 message, a note's tuning,
+		// pressure and brightness per note instead of for its channel, a program change with its bank; zeros for an
+		// event without MIDI 1.0 messages.
 		static std::array<uint32_t, 2> toPacket(const graph::ProcessEvent& event) noexcept;
 
 		// Audio thread, after the graph processed the block at position: keeps what each instrument got.

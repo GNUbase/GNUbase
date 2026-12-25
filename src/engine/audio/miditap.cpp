@@ -218,6 +218,10 @@ namespace gnubase::engine
 			return packet(0xD0U, 0, event.value);
 		case Type::PitchBend:
 			return packet(0xE0U, 0, event.value);
+		case Type::Program: // the bank's MSB and LSB, and the bit that says there is one
+			return event.value <= g_maxBank
+				? packet(0xC0U, 1, (key << 16U) | ((event.value >> 7U) << 8U) | (event.value & 0x7FU))
+				: packet(0xC0U, 0, key << 16U);
 		case Type::NoteExpression:
 			if (event.parameter == plugin::expressionId(plugin::NoteExpression::Tuning))
 				return packet(0x60U, key, midi::semitonesToBend(event.parameterValue, plugin::g_perNoteBendRange));

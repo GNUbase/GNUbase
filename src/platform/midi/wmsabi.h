@@ -34,6 +34,8 @@ namespace gnubase::midi::wms
 	inline constexpr uint64_t g_sendImmediately = 0;  // MidiClock.TimestampConstantSendImmediately
 	inline constexpr int32_t g_blockReceives = 1;     // MidiFunctionBlockDirection, seen from the device: a bit
 	inline constexpr int32_t g_blockSends = 2;        // each, both for a bidirectional block
+	inline constexpr int32_t g_not10 = 0;             // MidiFunctionBlockRepresentsMidi10Connection: others do
+	inline constexpr int32_t g_midi1Protocol = 1;     // MidiProtocol: the endpoint is configured for MIDI 1.0
 
 	struct __declspec(uuid("8087b303-0519-c0de-31d1-ee0010000000")) IMidiApiStatics : IInspectable
 	{
@@ -112,10 +114,10 @@ namespace gnubase::midi::wms
 		virtual HRESULT STDMETHODCALLTYPE unused6() { return E_NOTIMPL; }
 		virtual HRESULT STDMETHODCALLTYPE unused7() { return E_NOTIMPL; }
 		virtual HRESULT STDMETHODCALLTYPE unused8() { return E_NOTIMPL; }
+		virtual HRESULT STDMETHODCALLTYPE representsMidi10Connection(int32_t* represents) = 0;
 		virtual HRESULT STDMETHODCALLTYPE unused9() { return E_NOTIMPL; }
-		virtual HRESULT STDMETHODCALLTYPE unused10() { return E_NOTIMPL; }
 		virtual HRESULT STDMETHODCALLTYPE firstGroup(IMidiGroup** group) = 0;
-		virtual HRESULT STDMETHODCALLTYPE unused11() { return E_NOTIMPL; }
+		virtual HRESULT STDMETHODCALLTYPE unused10() { return E_NOTIMPL; }
 		virtual HRESULT STDMETHODCALLTYPE groupCount(BYTE* count) = 0;
 	};
 
@@ -143,6 +145,12 @@ namespace gnubase::midi::wms
 		virtual HRESULT STDMETHODCALLTYPE size(UINT32* size) = 0;
 	};
 
+	struct __declspec(uuid("8087b303-0519-c0de-31d1-dd0040013000")) IMidiDeclaredStreamConfiguration : IInspectable
+	{
+		virtual HRESULT STDMETHODCALLTYPE unused1() { return E_NOTIMPL; }
+		virtual HRESULT STDMETHODCALLTYPE protocol(int32_t* protocol) = 0;
+	};
+
 	struct __declspec(uuid("8087b303-0519-c0de-31d1-dd004000a000")) IMidiEndpointDeviceInformation : IInspectable
 	{
 		virtual HRESULT STDMETHODCALLTYPE endpointDeviceId(HSTRING* id) = 0;
@@ -154,10 +162,11 @@ namespace gnubase::midi::wms
 		virtual HRESULT STDMETHODCALLTYPE unused5() { return E_NOTIMPL; }
 		virtual HRESULT STDMETHODCALLTYPE unused6() { return E_NOTIMPL; }
 		virtual HRESULT STDMETHODCALLTYPE unused7() { return E_NOTIMPL; }
+		virtual HRESULT STDMETHODCALLTYPE getDeclaredStreamConfiguration(
+			IMidiDeclaredStreamConfiguration** configuration) = 0;
 		virtual HRESULT STDMETHODCALLTYPE unused8() { return E_NOTIMPL; }
-		virtual HRESULT STDMETHODCALLTYPE unused9() { return E_NOTIMPL; }
 		virtual HRESULT STDMETHODCALLTYPE getDeclaredFunctionBlocks(IVectorView<IMidiFunctionBlock>** blocks) = 0;
-		virtual HRESULT STDMETHODCALLTYPE unused10() { return E_NOTIMPL; }
+		virtual HRESULT STDMETHODCALLTYPE unused9() { return E_NOTIMPL; }
 		virtual HRESULT STDMETHODCALLTYPE getGroupTerminalBlocks(IVectorView<IMidiGroupTerminalBlock>** blocks) = 0;
 	};
 
@@ -176,19 +185,23 @@ namespace gnubase::midi::wms
 		virtual HRESULT STDMETHODCALLTYPE removedDevice(IMidiEndpointDeviceInformation** device) = 0;
 	};
 
-	// Windows.Foundation.TypedEventHandler of the watcher and each event's arguments.
+	// Windows.Foundation.TypedEventHandler of the watcher and an event's arguments, with an id for each event.
 	struct IWatcherHandler : IUnknown
 	{
 		virtual HRESULT STDMETHODCALLTYPE invoke(IInspectable* sender, IInspectable* arguments) = 0;
 	};
-	inline constexpr GUID g_addedHandler = {
-		0x2090c2dd, 0x1b17, 0x5081, {0xa8, 0xec, 0x58, 0xb1, 0x20, 0x25, 0xb6, 0xab}};
-	inline constexpr GUID g_removedHandler = {
-		0xee9233ba, 0x4709, 0x5ca2, {0x9d, 0x27, 0x4c, 0xcf, 0x5f, 0xd7, 0xc1, 0x74}};
-	inline constexpr GUID g_updatedHandler = {
-		0x881e20fa, 0x5e00, 0x5d6c, {0xb3, 0xaf, 0x21, 0x4d, 0xd9, 0xd8, 0xb7, 0x77}};
-	inline constexpr GUID g_completedHandler = {
-		0x5f92f2c9, 0x3af9, 0x57c5, {0x81, 0xd9, 0x3a, 0xf4, 0xa9, 0x77, 0xff, 0x70}};
+	struct __declspec(uuid("2090c2dd-1b17-5081-a8ec-58b12025b6ab")) IAddedHandler : IWatcherHandler
+	{
+	};
+	struct __declspec(uuid("ee9233ba-4709-5ca2-9d27-4ccf5fd7c174")) IRemovedHandler : IWatcherHandler
+	{
+	};
+	struct __declspec(uuid("881e20fa-5e00-5d6c-b3af-214dd9d8b777")) IUpdatedHandler : IWatcherHandler
+	{
+	};
+	struct __declspec(uuid("5f92f2c9-3af9-57c5-81d9-3af4a977ff70")) ICompletedHandler : IWatcherHandler
+	{
+	};
 
 	struct __declspec(uuid("8087b303-0519-c0de-31d1-dd004000e000")) IMidiEndpointDeviceWatcher : IInspectable
 	{

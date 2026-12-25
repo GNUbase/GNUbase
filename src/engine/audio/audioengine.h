@@ -196,9 +196,10 @@ namespace gnubase::engine
 			m_selectionSoloRestore = std::move(restore);
 		}
 
-		// Command thread, after a command changed the user settings audio.portSettings (audioPorts) or
-		// midi.portSettings (midiPorts): emits the audio ports as audio.portsChanged, and the MIDI ports follow their
-		// settings (MidiPorts::applySettings).
+		// Command thread, after a command changed the user settings audio.portSettings (audioPorts),
+		// midi.portSettings (midiPorts) or midi.windowsMidiServices (midiBackends): emits the audio ports as
+		// audio.portsChanged, and the MIDI ports follow their settings (MidiPorts::applySettings) or are listed again
+		// from the backends used now (MidiPorts::backendsChanged).
 		void portSettingsChanged(CommandContext& context, bool audioPorts, bool midiPorts, bool midiBackends);
 
 		// Any thread but the audio thread, without waiting: the project cursor (Transport::position).

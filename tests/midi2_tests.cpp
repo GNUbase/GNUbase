@@ -60,17 +60,24 @@ namespace
 		{
 			const std::scoped_lock lock(m_mutex);
 			m_packets.push_back(message.packet);
+			m_bytes.push_back(message.bytes);
 		}
 
 		// False if the packet doesn't come within test::g_waitTimeout.
-		bool waitFor(const std::array<uint32_t, 2>& packet)
+		bool waitFor(const std::array<uint32_t, 2>& packet) { return waitFor(m_packets, {packet}); }
+
+		// The same for messages in a row, by their MIDI 1.0 bytes.
+		bool waitForBytes(const std::vector<std::array<uint8_t, 3>>& messages) { return waitFor(m_bytes, messages); }
+
+	private:
+		template <typename T> bool waitFor(const std::vector<T>& received, const std::vector<T>& wanted)
 		{
 			const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
 			while (std::chrono::steady_clock::now() < deadline)
 			{
 				{
 					const std::scoped_lock lock(m_mutex);
-					if (std::find(m_packets.begin(), m_packets.end(), packet) != m_packets.end())
+					if (std::search(received.begin(), received.end(), wanted.begin(), wanted.end()) != received.end())
 						return true;
 				}
 				std::this_thread::sleep_for(std::chrono::milliseconds(1));
@@ -78,9 +85,9 @@ namespace
 			return false;
 		}
 
-	private:
-		std::mutex m_mutex; // guards m_packets
+		std::mutex m_mutex; // guards the others
 		std::vector<std::array<uint32_t, 2>> m_packets;
+		std::vector<std::array<uint8_t, 3>> m_bytes;
 	};
 
 	// Stands in for a backend that has the dummy backend's devices too.
@@ -235,12 +242,16 @@ TEST_CASE("a track plays to a MIDI 2.0 output port at its full resolution", "[in
 			{"notes",
 				{{{"position", 0}, {"length", 480000}, {"pitch", 60}, {"velocity", 0x1234 / 65535.0},
 					{"expressions", {{{"type", "tuning"}, {"position", 0}, {"value", 12.0}}}}}}}});
-	run(client, "channel.set", {{"channel", added.at("channel").at("id")}, {"midiPort", "dummy/out/Synth"}});
+	run(client, "channel.set",
+		{{"channel", added.at("channel").at("id")}, {"midiPort", "dummy/out/Synth"}, {"program", 5}, {"bank", 130}});
 	run(client, "audio.render", {{"frames", 64}}); // the new graph
 	run(client, "transport.play");
 	run(client, "audio.render", {{"frames", 4096}});
 	CHECK(received.waitFor({0x40903C00, 0x12340000}));
 	CHECK(received.waitFor({0x40603C00, 0xA0000000})); // per note, not for the channel as MPE has it
+	// The bank select control changes, and the program change's packet, which has the bank too: the port translates it
+	// to bank selects of its own before the program change.
+	CHECK(received.waitForBytes({{0xB0, 0, 1}, {0xB0, 32, 2}, {0xB0, 0, 1}, {0xB0, 32, 2}, {0xC0, 5, 0}}));
 }
 
 TEST_CASE("a MIDI backend that replaces another one is used where the user chose it and it works", "[integration]")
@@ -270,6 +281,8 @@ TEST_CASE("a MIDI backend that replaces another one is used where the user chose
 	CHECK(run(client, "midi.ports").at("windowsMidiServices") == "off");
 	CHECK(open() == std::vector<std::string>{"dummy"});
 	choose(true);
+	CHECK(test::waitForEvent(client, "midi.changed", // though the ports stay the same
+		[](const Json& data) { return data.at("windowsMidiServices") == "unavailable"; }));
 	CHECK(run(client, "midi.ports").at("windowsMidiServices") == "unavailable");
 	CHECK(open() == std::vector<std::string>{"dummy"});
 	*available = true;

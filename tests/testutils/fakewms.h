@@ -104,6 +104,7 @@ namespace gnubase::test
 			uint8_t groups = 1;
 			int32_t direction = 3; // 1 receives, 2 sends
 			bool active = true;
+			int32_t midi1 = 0; // MidiFunctionBlockRepresentsMidi10Connection: 1 and 2 are MIDI 1.0
 		};
 		struct Endpoint
 		{
@@ -112,7 +113,8 @@ namespace gnubase::test
 			bool midi2 = true;
 			std::vector<Block> functionBlocks;
 			std::vector<Block> terminalBlocks;
-			std::wstring peer; // where what is sent to it arrives; empty: at itself
+			std::wstring peer;    // where what is sent to it arrives; empty: at itself
+			int32_t protocol = 0; // MidiProtocol it is configured for: 1 is MIDI 1.0, 2 is MIDI 2.0
 		};
 		struct Sent
 		{
@@ -290,6 +292,11 @@ namespace gnubase::test
 				*direction = m_block.direction;
 				return S_OK;
 			}
+			HRESULT STDMETHODCALLTYPE representsMidi10Connection(int32_t* represents) override
+			{
+				*represents = m_block.midi1;
+				return S_OK;
+			}
 			HRESULT STDMETHODCALLTYPE firstGroup(wms::IMidiGroup** group) override
 			{
 				return give(new Group(m_block.firstGroup), group);
@@ -341,12 +348,31 @@ namespace gnubase::test
 			std::vector<Microsoft::WRL::ComPtr<T>> m_items;
 		};
 
+		class StreamConfiguration : public FakeObject<Inspectable<wms::IMidiDeclaredStreamConfiguration>>
+		{
+		public:
+			explicit StreamConfiguration(int32_t protocol) : m_protocol(protocol) {}
+			HRESULT STDMETHODCALLTYPE protocol(int32_t* protocol) override
+			{
+				*protocol = m_protocol;
+				return S_OK;
+			}
+
+		private:
+			int32_t m_protocol;
+		};
+
 		class Information : public FakeObject<Inspectable<wms::IMidiEndpointDeviceInformation>>
 		{
 		public:
 			explicit Information(Endpoint endpoint) : m_endpoint(std::move(endpoint)) {}
 			HRESULT STDMETHODCALLTYPE endpointDeviceId(HSTRING* id) override { return give(m_endpoint.id, id); }
 			HRESULT STDMETHODCALLTYPE name(HSTRING* name) override { return give(m_endpoint.name, name); }
+			HRESULT STDMETHODCALLTYPE getDeclaredStreamConfiguration(
+				wms::IMidiDeclaredStreamConfiguration** configuration) override
+			{
+				return give(new StreamConfiguration(m_endpoint.protocol), configuration);
+			}
 			HRESULT STDMETHODCALLTYPE getDeclaredFunctionBlocks(
 				wms::IVectorView<wms::IMidiFunctionBlock>** blocks) override
 			{
@@ -421,19 +447,19 @@ namespace gnubase::test
 			}
 			HRESULT STDMETHODCALLTYPE addAdded(wms::IWatcherHandler* handler, INT64* token) override
 			{
-				return add(0, handler, wms::g_addedHandler, token);
+				return add(0, handler, __uuidof(wms::IAddedHandler), token);
 			}
 			HRESULT STDMETHODCALLTYPE addRemoved(wms::IWatcherHandler* handler, INT64* token) override
 			{
-				return add(1, handler, wms::g_removedHandler, token);
+				return add(1, handler, __uuidof(wms::IRemovedHandler), token);
 			}
 			HRESULT STDMETHODCALLTYPE addUpdated(wms::IWatcherHandler* handler, INT64* token) override
 			{
-				return add(2, handler, wms::g_updatedHandler, token);
+				return add(2, handler, __uuidof(wms::IUpdatedHandler), token);
 			}
 			HRESULT STDMETHODCALLTYPE addEnumerationCompleted(wms::IWatcherHandler* handler, INT64* token) override
 			{
-				return add(3, handler, wms::g_completedHandler, token);
+				return add(3, handler, __uuidof(wms::ICompletedHandler), token);
 			}
 			HRESULT STDMETHODCALLTYPE removeAdded(INT64 /*token*/) override { return remove(0); }
 			HRESULT STDMETHODCALLTYPE removeRemoved(INT64 /*token*/) override { return remove(1); }
@@ -441,12 +467,15 @@ namespace gnubase::test
 			HRESULT STDMETHODCALLTYPE removeEnumerationCompleted(INT64 /*token*/) override { return remove(3); }
 
 		private:
-			// As the API does, asks the handler for the event's own interface.
+			// As the API does, asks the handler for the event's own interface, and whether any thread may call it.
 			HRESULT add(int event, wms::IWatcherHandler* handler, const GUID& id, INT64* token)
 			{
 				Handler typed;
 				if (const HRESULT result = handler->QueryInterface(id, reinterpret_cast<void**>(typed.GetAddressOf()));
 					FAILED(result))
+					return result;
+				Microsoft::WRL::ComPtr<IAgileObject> agile;
+				if (const HRESULT result = typed.As(&agile); FAILED(result))
 					return result;
 				const std::scoped_lock lock(m_state->mutex);
 				m_state->handlers[event] = std::move(typed);
