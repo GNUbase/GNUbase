@@ -964,6 +964,16 @@ namespace gnubase::app
 							m_signatureLane->row().setSelection({});
 					}
 				}
+				// Track Selection Follows Event Selection (reference manual p. 1596): events just made wait for the
+				// project that has them, unless tracks are selected meanwhile (onSelected).
+				if (m_eventDisplay && m_eventDisplay->selectionsMade() != m_eventSelectionsMade)
+				{
+					m_eventSelectionsMade = m_eventDisplay->selectionsMade();
+					m_followEvents = m_trackSelectionFollowsEvents;
+				}
+				if (m_followEvents && m_eventDisplay && m_trackList)
+					if (const std::vector<uint64_t> tracks = m_eventDisplay->tracksOfSelection(); !tracks.empty())
+						m_trackList->select(tracks);
 				// So do automation points (#2011). Whatever selects markers or time signature events deselects the
 				// points (onSelect, Sync Selection), so points selected beside them were selected later.
 				if (m_eventDisplay && m_markerLines && m_eventDisplay->automationSelected())
@@ -1002,6 +1012,7 @@ namespace gnubase::app
 				if (m_inPlace)
 					m_inPlace->update();
 				followSelection();
+				syncMixers();
 				if (const std::shared_ptr<ui::InstrumentRack> rack = m_instrumentRack.lock())
 					rack->selectionChanged(m_trackList ? m_trackList->selection() : std::vector<uint64_t>());
 				tellMixdownSelection();
@@ -1942,6 +1953,13 @@ namespace gnubase::app
 					{"markers", m_markerLines ? m_markerLines->selection() : std::vector<uint64_t>{}},
 					{"channels", mixerSelection()}};
 			});
+		m_lua.addFunction("ui.selectAddedTracks",
+			[this](const engine::Json& parameters)
+			{
+				if (m_trackList)
+					m_trackList->selectAdded(parameters.at("tracks").get<std::vector<uint64_t>>());
+				return engine::Json::object();
+			});
 		m_lua.addFunction("ui.selectInProject",
 			[this](const engine::Json& parameters)
 			{
@@ -2646,6 +2664,23 @@ namespace gnubase::app
 				engine::Client(m_engine).call("settings.get", {{"key", "mixer.snapshotRecall"}});
 			recallSettings.ok())
 			*m_snapshotRecall = recallSettings.value.at("value");
+		// Sync Selection in Project Window and Mixer and Track Selection Follows Event Selection (reference manual
+		// pp. 1596, 1600), now and when they change.
+		const auto selectionSettings = [this](const engine::Json& values)
+		{
+			if (const auto value = values.find("ui.syncSelection"); value != values.end() && value->is_boolean())
+			{
+				m_syncSelection = value->get<bool>();
+				m_syncedTracks.reset(); // turned on, the mixers take the track selection at once
+			}
+			if (const auto value = values.find("ui.trackSelectionFollowsEvents");
+				value != values.end() && value->is_boolean())
+				m_trackSelectionFollowsEvents = value->get<bool>();
+		};
+		selectionSettings({{"ui.syncSelection", setting("ui.syncSelection")},
+			{"ui.trackSelectionFollowsEvents", setting("ui.trackSelectionFollowsEvents")}});
+		m_selectionSettingsChanged.push_back(m_binding.on("settings.changed",
+			[selectionSettings](const engine::Event& event) { selectionSettings(event.data.at("values")); }));
 		m_snapshotRecallChanged.push_back(m_binding.on("settings.changed",
 			[this](const engine::Event& event)
 			{
@@ -3416,7 +3451,16 @@ namespace gnubase::app
 			});
 		if (m_trackList)
 		{
+			m_trackList->onSelected(
+				[this]
+				{
+					m_syncedTracks.reset();
+					m_followEvents = false;
+					m_eventSelectionsMade = m_eventDisplay->selectionsMade();
+				});
 			m_trackList->onArrangerEditor([this] { m_shell.post([this] { openArranger(); }); });
+			m_trackList->onEditInstrument(
+				[this](uint64_t channel) { m_shell.post([this, channel] { openInstrumentPanel(channel); }); });
 			m_trackList->onClickPatternOption(
 				[this](const std::string& option)
 				{
@@ -3676,6 +3720,7 @@ namespace gnubase::app
 				auto mixer = std::make_shared<ui::Mixer>(m_binding, m_strings, m_meters, m_docking, element, "lower",
 					ui::MixerKind::LowerZone, mixerActions());
 				m_lowerMixer = mixer;
+				syncNewMixer(*mixer);
 				return mixer;
 			}});
 		m_keys.add({"window.lowerZoneMixer",
@@ -3821,6 +3866,20 @@ namespace gnubase::app
 					window = each;
 			recallSnapshot(*window, std::move(parameters));
 		};
+		// Sync Selection in Project Window and Mixer (reference manual p. 1600): the tracks of the selected channels,
+		// without those the track list hides, are selected in the project window and the other mixers.
+		actions.selected = [this](const ui::Mixer& from, const std::vector<uint64_t>& tracks)
+		{
+			if (!m_syncSelection || !m_trackList)
+				return;
+			std::vector<uint64_t> shown;
+			std::copy_if(tracks.begin(), tracks.end(), std::back_inserter(shown),
+				[this](uint64_t track) { return m_trackList->shows(track); });
+			if (shown.empty() && !tracks.empty())
+				return;
+			m_trackList->select(shown);
+			syncMixers(&from);
+		};
 		actions.wentTo = [this](uint64_t track)
 		{
 			if (m_trackList)
@@ -3838,6 +3897,29 @@ namespace gnubase::app
 				});
 		};
 		return actions;
+	}
+
+	void AppUi::syncMixers(const ui::Mixer* except)
+	{
+		if (!m_syncSelection || !m_trackList)
+			return;
+		const std::vector<uint64_t> tracks = m_trackList->selection();
+		if (m_syncedTracks == tracks)
+			return;
+		m_syncedTracks = tracks;
+		if (tracks.empty() && !m_trackList->selectedRows().empty())
+			return; // only a bus's row
+		if (ui::Mixer* lower = lowerZoneMixer(); lower != nullptr && lower != except)
+			lower->selectTracks(tracks);
+		for (const MixerWindow& window : m_mixers)
+			if (window.mixer && window.mixer.get() != except)
+				window.mixer->selectTracks(tracks);
+	}
+
+	void AppUi::syncNewMixer(ui::Mixer& mixer)
+	{
+		if (m_syncSelection && m_trackList)
+			mixer.selectTracks(m_trackList->selection());
 	}
 
 	void AppUi::updateMenus()
@@ -4507,6 +4589,7 @@ namespace gnubase::app
 				throw std::runtime_error("the mixer window has no #mixer");
 			shown.mixer = std::make_unique<ui::Mixer>(m_binding, m_strings, m_meters, m_docking, *sections,
 				"window" + std::to_string(number), ui::MixerKind::Window, mixerActions());
+			syncNewMixer(*shown.mixer);
 		};
 		fill(*document);
 		// Live reload loads the document again: the mixer and the menu are made again in the new one.
@@ -4817,6 +4900,8 @@ namespace gnubase::app
 											{"below", std::to_string(below)}});
 							});
 			});
+		inspector->setEditInstrument(
+			[this](uint64_t channel) { m_shell.post([this, channel] { openInstrumentPanel(channel); }); });
 		inspector->setInputAssignmentFile([this](uint64_t track, bool save) { chooseInputAssignment(track, save); });
 		// Show Automated QC Assignments (reference manual pp. 1012-1013) opens automation tracks in the project window.
 		inspector->setShowAutomation(

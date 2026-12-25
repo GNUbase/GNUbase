@@ -1401,6 +1401,99 @@ TEST_CASE("Find Track/Channel lists the channels, narrows them as typed and show
 	REQUIRE(app.waitUntil([&] { return scrolled() == 0.0F; }));
 }
 
+TEST_CASE("a double click on a channel's name in the mixers renames its track or bus, undoably", "[ui]")
+{
+	test::UiApp app({1200, 700});
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	const Added keys = addTrack(app, "midi", "Keys");
+	const uint64_t output = bus(app, "output");
+	app.appUi().docking().open("mixer");
+	const Window window = openMixer(app, 1);
+	const auto name = [](uint64_t channel) { return strip(channel) + " .mixer-channel-name"; };
+	REQUIRE(app.waitUntil([&] { return elements(app, window, name(keys.channel)).size() == 1; }));
+	const auto type = [&](Window in, const std::string& selector, const std::string& text)
+	{
+		app.ui().click(in, {selector, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+		app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(has(element(app, in, selector), "editing"));
+		app.ui().text(in, text); // the text is selected: typing replaces it
+	};
+	const auto shows = [&](Window in, const std::string& selector, const std::string& text)
+	{
+		return app.waitUntil(
+			[&] { return element(app, in, selector).at("attributes").value("value", std::string()) == text; });
+	};
+	const auto listed = [&](const std::string& text)
+	{
+		return app.waitUntil(
+			[&]
+			{
+				return element(app, std::nullopt,
+						   "#track-list listitem[value=\"" + std::to_string(guitar.track) + "\"] .track-name")
+						   .at("text") == text;
+			});
+	};
+	const auto steps = [&] { return app.call("history.get").at("position").get<int64_t>(); };
+
+	// Return applies it, as one undo step, in the track list and the other mixer too.
+	const int64_t before = steps();
+	type(window, name(guitar.channel), "Lead");
+	app.ui().key(window, "Enter");
+	REQUIRE(listed("Lead"));
+	CHECK(projectTrack(app, guitar.track).at("name") == "Lead");
+	CHECK(steps() == before + 1);
+	CHECK(shows(window, name(guitar.channel), "Lead"));
+	CHECK(shows(std::nullopt, "#lower-zone " + name(guitar.channel), "Lead"));
+	app.call("history.undo");
+	CHECK(listed("Guitar"));
+	CHECK(shows(window, name(guitar.channel), "Guitar"));
+
+	// Escape and an empty name keep the old one; clicking away applies.
+	type(window, name(guitar.channel), "Nothing");
+	app.ui().key(window, "Escape");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!has(element(app, window, name(guitar.channel)), "editing"));
+	type(window, name(guitar.channel), "x");
+	app.ui().key(window, "Backspace");
+	app.ui().key(window, "Enter");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(projectTrack(app, guitar.track).at("name") == "Guitar");
+	CHECK(steps() == before);
+	type(std::nullopt, "#lower-zone " + name(guitar.channel), "Solo");
+	click(app, std::nullopt, "#lower-zone " + name(keys.channel));
+	CHECK(listed("Solo"));
+
+	// A drag inside the name being typed selects text and moves no channel.
+	const Json order = app.call("project.get").at("tracks");
+	type(window, name(guitar.channel), "Drag");
+	app.ui().drag(window, {name(guitar.channel), 0, std::nullopt}, {name(keys.channel), 0, std::nullopt});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(app.call("project.get").at("tracks")[0].at("id") == order[0].at("id"));
+	app.ui().key(window, "Escape");
+
+	// An output bus.
+	type(window, name(output), "Main");
+	app.ui().key(window, "Enter");
+	REQUIRE(app.waitUntil([&] { return busJson(app, output).at("name") == "Main"; }));
+	CHECK(shows(window, name(output), "Main"));
+
+	// A name being typed reaches its track when its strip goes.
+	type(window, name(guitar.channel), "Kept");
+	addTrack(app, "audio", "New");
+	CHECK(listed("Kept"));
+
+	// The channel settings window's name, which another track selected while it is typed doesn't get.
+	REQUIRE(app.appUi().openChannelSettings(guitar.track) != nullptr);
+	const Window settingsWindow = app.appUi().channelSettingsWindow();
+	REQUIRE(shows(settingsWindow, ".settings-name", "Kept"));
+	type(settingsWindow, ".settings-name", "Rhythm");
+	app.appUi().trackList()->select({keys.track});
+	CHECK(listed("Rhythm"));
+	CHECK(projectTrack(app, keys.track).at("name") == "Keys");
+	REQUIRE(shows(settingsWindow, ".settings-name", "Keys"));
+}
+
 TEST_CASE("another project drops the notes being typed in a mixer channel's notepad", "[ui]")
 {
 	const test::TempDir dir;

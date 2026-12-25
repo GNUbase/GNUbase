@@ -4,6 +4,7 @@
 #include "engine/engine.h"
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
+#include "ui/instrumentchoices.h"
 #include "ui/mixer.h"
 #include "ui/stringtable.h"
 
@@ -67,6 +68,13 @@ namespace gnubase::ui
 		// as tracks'; everything else works on tracks only.
 		std::vector<uint64_t> selectedRows() const;
 		void select(const std::vector<uint64_t>& tracks);
+		// Runs listener whenever tracks are selected, by select or by the user in the list, also the same ones again.
+		void onSelected(std::function<void()> listener) { m_onSelected = std::move(listener); }
+		// Selects tracks that the user just added in this window and scrolls them into view, opening the folders they
+		// are in, once the display's project has them; another selection before that drops them.
+		void selectAdded(const std::vector<uint64_t>& tracks);
+		// Whether the track is in the list: not one that the track visibility hides (a folded folder's tracks are).
+		bool shows(uint64_t track) const;
 		// The selected automation tracks' lanes (#125): a click on an automation track's row, beside its buttons,
 		// selects it, Ctrl or Shift adds or removes it, a click on a track's own row deselects them. Unadded lanes
 		// (#1918) only with unadded, for the paste, which adds them: they have no automation to copy.
@@ -143,6 +151,12 @@ namespace gnubase::ui
 		void onMarker(std::function<void(uint64_t marker, bool rename)> listener) { m_onMarker = std::move(listener); }
 		// The arranger track's Open Arranger Editor (arrangerEditor, reference manual p. 164) calls the listener.
 		void onArrangerEditor(std::function<void()> listener) { m_onArrangerEditor = std::move(listener); }
+		// An instrument track's Edit Instrument (editInstrument, reference manual p. 194) calls the listener with its
+		// channel.
+		void onEditInstrument(std::function<void(uint64_t channel)> listener)
+		{
+			m_onEditInstrument = std::move(listener);
+		}
 		// Signature Track Options' click pattern items (reference manual p. 163) call the listener with
 		// copyClickPattern, pasteClickPattern, applyClickPattern, resetClickPattern or showClickPatterns, which reads
 		// Hide Click Patterns while they are shown (ui::SignatureLane).
@@ -254,8 +268,10 @@ namespace gnubase::ui
 		// The patch a MIDI track's Programs chose (channel.set program and bank), or the program an instrument track's
 		// chose (instrument.loadProgram).
 		void programChange(Rml::Element& control, const std::string& value);
+		void instrumentChange(Rml::Element& control, const std::string& value); // channel.set instrument
 		void step(int direction);
 		void reveal(uint64_t track); // scrolls the display so that the track's lane shows
+		void showAdded();            // selectAdded's tracks, if the project has them
 		void finishRename(bool keep);
 
 		void mouseDown(Rml::Event& event);
@@ -339,6 +355,7 @@ namespace gnubase::ui
 		EngineBinding& m_binding;
 		const StringTable& m_strings;
 		UserFramesSetting m_userFrames;
+		InstrumentChoices m_instruments; // for instrument tracks' Instrument and Programs
 		std::string m_stepOwner;
 		std::string m_outputStep;
 		widgets::Options m_outputPorts;
@@ -375,10 +392,9 @@ namespace gnubase::ui
 		engine::Json m_presets = engine::Json::object();  // ui.trackControlPresets
 		// ui.trackWidths defaults by type, from settings.list; until they arrive the rows keep their style sheet widths
 		engine::Json m_defaultWidths = engine::Json::object();
-		std::string m_tempoType = "auto";                   // editing.tempoType
-		engine::Json m_devices = engine::Json::object();    // midi.devices, for Programs
-		bool m_devicesKnown = false;                        // settings.changed came before settings.get's answer
-		engine::Json m_processors = engine::Json::object(); // processor.list by id, for instruments' Programs
+		std::string m_tempoType = "auto";                // editing.tempoType
+		engine::Json m_devices = engine::Json::object(); // midi.devices, for Programs
+		bool m_devicesKnown = false;                     // settings.changed came before settings.get's answer
 		// The rows' Current Tempo and Type of New Tempo Points, kept by showState so that a frame doesn't search for
 		// them (#1406); one whose row went is null.
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_tempoFields;
@@ -431,8 +447,10 @@ namespace gnubase::ui
 		std::unique_ptr<TrackMeters> m_meters; // the rows' level meters (#2891)
 
 		std::map<std::string, std::function<void()>> m_actions;
+		std::function<void()> m_onSelected;
 		std::function<void(uint64_t, bool)> m_onMarker;
 		std::function<void()> m_onArrangerEditor;
+		std::function<void(uint64_t)> m_onEditInstrument;
 		std::function<void(const std::string&)> m_onClickPatternOption;
 		std::function<void(std::function<void(const std::string&)>)> m_chooseFolder;
 		std::vector<Subscription> m_subscriptions;
@@ -443,5 +461,6 @@ namespace gnubase::ui
 		uint64_t m_arrangerHanded = 0; // when it was handed on (EngineBinding::handed)
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 		uint64_t m_addTrackMerges = 0; // addTrack's merge keys, one per double click
+		std::vector<uint64_t> m_added; // selectAdded's tracks that wait for the project
 	};
 }

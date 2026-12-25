@@ -511,7 +511,17 @@
 			local ok, result = pcall(gnubase.history.transaction, {description = "Add Track", commands = commands})
 			if not ok then
 				document:GetElementById("add-track-message").inner_rml = escape(result)
-			elseif document:GetElementById("keep-open"):HasAttribute("checked") then
+				return
+			end
+			-- The new tracks are selected, but not an effect track for a send: the channel whose send it is stays.
+			if dialog.send == nil then
+				local added = {}
+				for i, each in ipairs(result.results) do
+					added[i] = each.track.id
+				end
+				gnubase.ui.selectAddedTracks{tracks = added}
+			end
+			if document:GetElementById("keep-open"):HasAttribute("checked") then
 				if dialog.below ~= nil and not track.projectFolder then
 					dialog.below = result.results[count].track.id
 				end
