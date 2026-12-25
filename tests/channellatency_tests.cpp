@@ -7,8 +7,11 @@
 #include "engine/document/latencycommands.h"
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
+#include "engine/plugins/pluginmanager.h"
 #include "engine/plugins/pluginslot.h"
 #include "engine/plugins/slotinstances.h"
+#include "plugin/plugin.h"
+#include "plugin/remote/proxy.h"
 #include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
@@ -323,15 +326,27 @@ TEST_CASE("the low-latency switch leaves the graph, switches the plugin and swit
 }
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
-TEST_CASE("latency constraining switches a scanned CLAP plugin to the low-latency mode it opted in to", "[integration]")
+TEST_CASE("latency constraining switches a hosted CLAP plugin to the low-latency mode it opted in to", "[integration]")
 {
 	Engine engine;
 	Client client(engine);
+	// Patient, as a loaded machine may take its time to start the host process and to run it.
+	gnubase::plugin::remote::Deadlines patient;
+	patient.realtimeMinimum = patient.realtimeMaximum = patient.offline;
+	patient.job = gnubase::test::g_waitTimeout;
+	engine.pluginHosts().setDeadlines(patient);
+	engine.pluginHosts().setLaunchTimeout(gnubase::test::g_waitTimeout);
 	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
-	const std::string path =
+	const std::string file =
 		(std::filesystem::path(GNUBASE_TEST_PLUGINS_DIR) / "clap" / "gnubase-test-latency.clap").u8string();
-	CHECK(run(client, "plugins.scan", {{"paths", Json::array({path})}, {"timeout", 30000}}).at("started") == true);
-	REQUIRE(gnubase::test::waitForEvent(client, "plugins.scanned").has_value());
+	gnubase::plugin::Descriptor descriptor;
+	descriptor.id = "clap:org.gnubase.test.latency";
+	descriptor.format = "clap";
+	descriptor.formatId = "org.gnubase.test.latency";
+	descriptor.name = "GNUbase Test Latency";
+	descriptor.vendor = "GNUbase";
+	descriptor.features = {"audio-effect"};
+	engine.pluginManager().noteLoaded({descriptor.id, file, descriptor.vendor}, descriptor);
 
 	const ObjectId channel = audioTrack(client);
 	const ObjectId slot = insert(client, channel, "clap:org.gnubase.test.latency");

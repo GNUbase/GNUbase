@@ -85,8 +85,8 @@ The test plugin `latency` has the mode: it then delays by a quarter of its Laten
 
 **Tests:** `tests/clap_adapter_tests.cpp` checks the calls, that a plugin without the extension or without one of its
 functions has no `LowLatency`, that the mode is refused while active, and that the test plugin's latency and delay drop
-and come back as through the test format. `tests/channellatency_tests.cpp` scans the test plugin, inserts it on a
-record-enabled channel and switches latency constraining on and off through the engine API.
+and come back as through the test format. `tests/channellatency_tests.cpp` runs the test plugin in a host process,
+inserted on a record-enabled channel, and switches latency constraining on and off through the engine API.
 
 ## Proposed extensions
 
