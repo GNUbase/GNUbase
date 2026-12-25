@@ -163,7 +163,7 @@ TEST_CASE("an ARA plugin edits, saves, restores and plays an audio file through 
 		auto* access = plugin::extension<plugin::RandomAccess>(*plugin);
 		REQUIRE(access != nullptr);
 		REQUIRE(access->openAudioSource(source));
-		CHECK_FALSE(access->openAudioSource(source)); // only once
+		CHECK(!access->openAudioSource(source)); // only once
 		plugin->onMainThread();
 		host.dirty = 0;
 		checkPlays(*plugin, source, 1.0f);
@@ -187,16 +187,16 @@ TEST_CASE("an ARA plugin edits, saves, restores and plays an audio file through 
 
 		// Not the plugin's archive.
 		const std::vector<uint8_t> foreign = {'x', 0, 1, 2};
-		CHECK_FALSE(state->loadState(foreign.data(), foreign.size(), plugin::StateContext::Project));
-		CHECK_FALSE(state->loadState(foreign.data(), 1, plugin::StateContext::Project));
+		CHECK(!state->loadState(foreign.data(), foreign.size(), plugin::StateContext::Project));
+		CHECK(!state->loadState(foreign.data(), 1, plugin::StateContext::Project));
 
 		// Audio that isn't there, or isn't what the engine says.
 		plugin::AudioSource wrong = source;
 		wrong.frames += 1;
-		CHECK_FALSE(plugin::extension<plugin::RandomAccess>(*make())->openAudioSource(wrong));
+		CHECK(!plugin::extension<plugin::RandomAccess>(*make())->openAudioSource(wrong));
 		wrong = source;
 		wrong.path += ".missing";
-		CHECK_FALSE(plugin::extension<plugin::RandomAccess>(*make())->openAudioSource(wrong));
+		CHECK(!plugin::extension<plugin::RandomAccess>(*make())->openAudioSource(wrong));
 	}
 	CHECK_THAT(test::readText(log), !Catch::Matchers::ContainsSubstring("refuses a call"));
 }
@@ -234,7 +234,7 @@ TEST_CASE("an ARA plugin works in a plugin host process and moves to another one
 	auto* access = plugin::extension<plugin::RandomAccess>(*remote);
 	REQUIRE(access != nullptr);
 	REQUIRE(access->openAudioSource(source));
-	CHECK_FALSE(access->openAudioSource(source));
+	CHECK(!access->openAudioSource(source));
 	setGain(*remote, 0.25);
 	const auto giveUp = std::chrono::steady_clock::now() + test::g_waitTimeout;
 	while (host.dirty == 0 && std::chrono::steady_clock::now() < giveUp)

@@ -7,9 +7,12 @@
 
 #include <ARA_Library/PlugIn/ARAPlug.h>
 
+#include <algorithm>
 #include <atomic>
+#include <memory>
 #include <string>
 #include <thread>
+#include <vector>
 
 namespace gnubase::testplugins
 {
@@ -53,7 +56,7 @@ namespace gnubase::testplugins
 			ARA::PlugIn::AudioModification* doCreateAudioModification(ARA::PlugIn::AudioSource* source,
 				ARA::ARAAudioModificationHostRef hostRef, const ARA::PlugIn::AudioModification* clone) noexcept override
 			{
-				return new Modification(source, hostRef, clone); // the library deletes it
+				return std::make_unique<Modification>(source, hostRef, clone).release(); // the library deletes it
 			}
 
 			bool doStoreObjectsToArchive(
@@ -127,14 +130,15 @@ namespace gnubase::testplugins
 			return ARA::PlugIn::PlugInEntry::getPlugInEntry<Config, Controller>()->getFactory();
 		}
 
-		class Ara final : public TestPlugin, public ARA::PlugIn::PlugInExtension
+		class Ara final : public TestPlugin
 		{
 		public:
 			Ara() : TestPlugin({gainParam()}) {}
 
 			const void* bindToAra(void* controller, int32_t knownRoles, int32_t assignedRoles) override
 			{
-				return bindToARA(static_cast<ARA::ARADocumentControllerRef>(controller), knownRoles, assignedRoles);
+				return m_extension.bindToARA(
+					static_cast<ARA::ARADocumentControllerRef>(controller), knownRoles, assignedRoles);
 			}
 
 			void editorShown() override
@@ -154,6 +158,7 @@ namespace gnubase::testplugins
 				const auto frames = static_cast<size_t>(source->getSampleCount());
 				m_audio.assign(static_cast<size_t>(source->getChannelCount()), std::vector<float>(frames));
 				std::vector<void*> buffers;
+				buffers.reserve(m_audio.size());
 				for (std::vector<float>& channel : m_audio)
 					buffers.push_back(channel.data());
 				const ARA::PlugIn::HostAudioReader reader(source);
@@ -188,7 +193,7 @@ namespace gnubase::testplugins
 		private:
 			Modification* edited() const
 			{
-				const ARA::PlugIn::PlaybackRenderer* renderer = getPlaybackRenderer();
+				const ARA::PlugIn::PlaybackRenderer* renderer = m_extension.getPlaybackRenderer();
 				if (renderer == nullptr || renderer->getPlaybackRegions().empty())
 					return nullptr;
 				return renderer->getPlaybackRegions().front()->getAudioModification<Modification>();
@@ -197,7 +202,7 @@ namespace gnubase::testplugins
 			void edit(Modification& modification, float gain)
 			{
 				modification.gain = gain;
-				getDocumentController()->notifyAudioModificationContentChanged(
+				m_extension.getDocumentController()->notifyAudioModificationContentChanged(
 					&modification, ARA::ContentUpdateScopes::samplesAreAffected());
 			}
 
@@ -212,6 +217,7 @@ namespace gnubase::testplugins
 			}
 
 			const std::thread::id m_mainThread = std::this_thread::get_id();
+			ARA::PlugIn::PlugInExtension m_extension;
 			std::vector<std::vector<float>> m_audio;
 		};
 	}

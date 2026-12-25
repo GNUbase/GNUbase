@@ -613,6 +613,11 @@ namespace gnubase::testplugins
 
 			// Gui: a fake editor that records its size and passes host requests on, so tests reach a GUI without a
 			// window. Wayland is floating-only, as the wrapper's Gui says.
+			static const ARA::ARAFactory* araFactory(const clap_plugin_t* /*plugin*/)
+			{
+				return static_cast<const ARA::ARAFactory*>(pluginDescriptor().araFactory());
+			}
+
 			static const ARA::ARAPlugInExtensionInstance* bindToAra(const clap_plugin_t* plugin,
 				ARA::ARADocumentControllerRef controller, ARA::ARAPlugInInstanceRoleFlags known,
 				ARA::ARAPlugInInstanceRoleFlags assigned)
@@ -810,8 +815,7 @@ namespace gnubase::testplugins
 			ClapPlugin::guiSetParent, ClapPlugin::guiSetTransient, ClapPlugin::guiSuggestTitle, ClapPlugin::guiShow,
 			ClapPlugin::guiHide};
 
-		const clap_ara_plugin_extension_t g_ara = {[](const clap_plugin_t* /*plugin*/)
-			{ return static_cast<const ARA::ARAFactory*>(pluginDescriptor().araFactory()); }, ClapPlugin::bindToAra};
+		const clap_ara_plugin_extension_t g_ara = {ClapPlugin::araFactory, ClapPlugin::bindToAra};
 
 		const void* ClapPlugin::extension(const char* id)
 		{
