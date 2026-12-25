@@ -52,6 +52,14 @@ namespace gnubase::engine
 			}
 		}
 
+		// How many frames of a block a meter leaves out, taken off those it still has to (startAfter).
+		uint32_t leaveOut(uint64_t& left, uint32_t frames) noexcept
+		{
+			const auto count = static_cast<uint32_t>(std::min<uint64_t>(left, frames));
+			left -= count;
+			return count;
+		}
+
 		constexpr float g_aes17 = 1.41421356f; // AES17's +3.01 dB on the RMS level
 	}
 
@@ -106,7 +114,7 @@ namespace gnubase::engine
 			m_windowFrames = std::min(m_windowFrames, m_windowLength - 1);
 		}
 		std::array<float, g_maxMeterChannels> blockPeak{};
-		for (uint32_t done = 0; done < frames;)
+		for (uint32_t done = leaveOut(m_startAfter, frames); done < frames;)
 		{
 			// Up to where the current slice or the 100 ms peak window ends. The slices share the window's frames out
 			// evenly, so that the ring holds exactly the window once it is full.
@@ -395,7 +403,7 @@ namespace gnubase::engine
 		const analysis::Biquad& shelf = m_filters[0];
 		const analysis::Biquad& highPass = m_filters[1];
 		constexpr int length = g_taps / 4;
-		for (uint32_t i = 0; i < frames; ++i)
+		for (uint32_t i = leaveOut(m_startAfter, frames); i < frames; ++i)
 		{
 			double energy = 0.0;
 			for (size_t c = 0; c < static_cast<size_t>(channels); ++c)

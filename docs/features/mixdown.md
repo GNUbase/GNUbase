@@ -9,18 +9,23 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
 `src/engine/audio/mixdown.cpp` registers the export and file-format preset commands on the audio engine.
 
 - **`mixdown.export`** renders a range of the project, in project samples (by default from the left to the right
-  locator), and writes a file per bus or channel in `channels`: output busses, and audio, instrument, group and effect
-  channels after their fader and panner, so a mono track panned into a stereo output gives a stereo file (the
-  reference's "Inserts and Strip", p. 1484). By default it exports the main mix. A MIDI channel has no audio and is
-  refused, as are channels named twice.
+  locator), and writes a file per bus or channel in `channels`: output busses, and audio, instrument, rack instrument,
+  group and effect channels and folder tracks' group channels after their fader and panner, so a mono track panned into
+  a stereo output gives a stereo file (the reference's "Inserts and Strip", p. 1484). By default it exports the main mix.
+  A MIDI channel has no audio and is refused, as are channels named twice.
 - **Background rendering.** `mixdown.export` returns a cancellable job immediately, using the existing jobs machinery
   ([backup.md](backup.md)). It copies the starting render snapshot, render settings, locator range and target names on
-  the command thread. Its job owns a separate audio engine, disk streams, sampler instruments and plugin instances,
+  the command thread. An export of several ranges or with the complete signal path makes what each of its renders plays,
+  a compiled copy of the starting project with the channel alone or the arranger chain, in the job when the render's
+  turn comes (#3007): the command thread only checks the export and takes the plugins' states, samples and the project
+  once for all renders, so other clients don't wait for many channels times many ranges, and the job holds one copy at a
+  time. Its job owns a separate audio engine, disk streams, sampler instruments and plugin instances,
   sharing only immutable sample reads; the live device, transport and graph keep running and other clients can send
   commands throughout. No tracks are locked for export: subsequent project edits never change the job's starting
   snapshot. The private graph renders block by block as `audio.render` does, with cycle, pre-roll, post-roll, punch and
   click disabled, and its plugins in offline mode. Its snapshot has no arranger plan, so exports, the export queue,
-  freeze and render in place render the timeline range also in arranger mode, never the chain (#2948). Its effects start
+  freeze and render in place render the timeline range also in arranger mode, never the chain (#2948), unless
+  `arrangerChains` names one. Its effects start
   without the echoes and reverb that playback left in the live ones, and no external MIDI input reaches it, as with the
   reference's Deactivate External MIDI Inputs (p. 1486) always on. `job.progress` reports rendering and file
   conversion, and `job.finished` reports completion, failure or cancellation. Cancellation and failure remove the files
@@ -29,7 +34,9 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   busses and their upstream audio and MIDI dependencies, so a field added to `RenderSnapshot` later is kept as well.
   Routing indices are remapped within that snapshot; unrelated plugins and sampler reads are left out, and so are the
   channels that another channel's solo silences or that are on disabled tracks, which play silence, unless they send
-  notes into the render through a MIDI send, which plays while they are silent. A slot that was
+  notes into the render through a MIDI send, which plays while they are silent. The two channels that a kept channel's
+  split slot plays into are kept too, also silent ones, since the slot would play into its own channel without them. A
+  VCA fader keeps the channels of its own that are in the render, for its meter. A slot that was
   active in the live engine must become active in the private renderer too, or the job fails rather than silently
   exporting without that plugin; so must one still loading live, which is about to play. A plugin that fails during
   the render (its host process crashes, or answers no block for long enough to count as hung, or it fails a block) would
@@ -62,8 +69,9 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   The cost: a range late in a long project takes about as long to export as the project up to its end, an empty
   beginning included; `job.progress` counts that part and cancelling works in it. Controllers and automation need no
   chase of their own then, since they play from there. Arranger mode changes nothing, since exports render the
-  timeline. Quick export starts at the first event or the chain's first step, so what a generator or a free-running LFO
-  did before that isn't in it, and render in place and freeze start at their range's start
+  timeline; an arranger chain (`arrangerChains`) has no timeline before its first step, so its render starts there.
+  Quick export starts at the first event or the chain's first step, so what a generator or a free-running LFO did
+  before that isn't in it, and render in place and freeze start at their range's start
   ([render-in-place.md](render-in-place.md)).
 - **The device's sample rate.** The processing graph runs at the device's rate and audio events play at the
   project's, so both export commands refuse while the device runs at another rate than the project.
@@ -72,7 +80,33 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   `.aif`, `.flac`, `.mp3`, `.ogg`); several are `name - <channel name>`, the track's or bus's name, with characters that file systems
   refuse replaced by `_`. `conflicts` `unique` (the default) takes `name (2)`, `name (3)` and so on while a name is
   taken, by an existing file or by another file of the same export (p. 1482, Create Unique File Name); `overwrite`
-  replaces existing files.
+  replaces existing files; `ask` refuses the export if one of its files exists, and is `unique` otherwise.
+  `mixdown.conflicts` lists the files that an export with the given `settings`, or the saved queue's `ask` entries,
+  would replace with `overwrite`, each once, so that a client can ask the user (Always Ask) and export with the answer;
+  `mixdown.queueExport` takes the answer for these entries as `conflicts`.
+- **Cycle markers and arranger chains** (pp. 1480-1481). `cycleMarkers` or `arrangerChains` (ids, not both) export
+  these ranges instead of `start` to `end`: each channel into a file per range, called `name - <channel> - <range>`
+  (the range's name, or the marker's number without one) when there are several, and with `cycleMarker` or
+  `arrangerChain` in the file's result. Each range is a render of its own, one after the other in one job: the files
+  are published together at the end, so a cancelled or failed export leaves none. Files of one export never replace
+  each other: a name that two of them share gets a number, with `ask` and `overwrite` always the same one. A chain is rendered in arranger mode in a
+  private copy of the project ([arranger.md](arranger.md)), in the order of its steps with their repeats, without
+  their repeat modes (p. 1481); the project's arranger mode and active chain stay as they are.
+- **Effects** (p. 1484). `processing` chooses what of the signal path a channel's file has. `insertsAndStrip` (the
+  default) is the channel after its fader and panner. `dry` (Disabled) is the render point `source`, for channels only.
+  `completeSignalPath` (+ Groups/Sends) is what the channel's output bus plays of the channel alone, through its
+  groups and effect channels, without the bus's own fader, pre section, EQ, strip and their automation;
+  `completeSignalPathMasterFx` (+ Master/Groups/Sends) has these too. The files have the bus's format, and each
+  channel is a render of its own, of the project with that channel soloed alone (`completeSignalPath` in
+  `renderinplace.cpp`, shared with render in place). The channels that solo keeps heard because they play into it, such
+  as the senders of an effect channel or the side-chain source of its plugin, play nowhere else in that render, and
+  those that it only keys as a side-chain source of an insert aren't heard. A track that monitors one of the path's
+  channels passes it on, and so does a plugin whose side-chain input the channel plays or sends into (#74) and a hosted
+  instrument that it keys, without the events of their own tracks, but with the notes that play the instrument
+  (`leftOutTracks`, [render-in-place.md](render-in-place.md)). The returns that play an instrument's further outputs
+  (#73) are channels of their own: the file of the instrument's channel leaves them out, and each has its own file when
+  it is exported too, so the files add up to the mix. An output bus among the channels is its own path.
+  `processing` and `point` exclude each other.
 - **Formats** (pp. 1495–1500): `format` `wav`, `aiff` or `flac`, written by `AudioFileWriter`; `sampleFormat`
   `int16`, `int24` (the default), `int32`, `float32` or `float64`, the names `project.set` uses for the record bit
   depth. AIFF takes the integer ones, FLAC 16 and 24 bits. `sampleRate` converts from the project's rate with the
@@ -110,6 +144,37 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   32 and 32 bytes between two UTF-8 characters (`broadcastNow`, shared with recording). The origination date and time
   are the export's, and the time reference is where the file starts plus the project's start time, in samples of the
   file's rate since midnight. Other formats refuse it. Tests: `tests/mixdown_tests.cpp`.
+- **Marker chunk** (p. 1483). `markerChunk`, the ids of marker tracks, gives WAV files a cue chunk with a point at each
+  of these tracks' markers that the file plays, in the file's sample frames, with the markers' names (or their numbers
+  without one) and, for cycle markers, their lengths in an associated data list. A cycle marker is cut to the file. In
+  an arranger chain's file a marker comes again with every step and repeat that plays it. Points beyond 32 bits, in RF64
+  files, are left out. Other formats refuse it. As the tracks belong to a project, format presets don't have it.
+- **iXML chunk** (pp. 1483-1484). `ixml` gives WAV and AIFF files an iXML chunk (`src/engine/audio/mixdownchunks.cpp`)
+  with the project's name and frame rate, the author of the preferences (`audio.broadcastAuthor`), the sample rate, the
+  bit depth, the time reference that a Broadcast Wave chunk would have, and a track per channel with its function:
+  `LEFT` and `RIGHT` for stereo, or with `dualMono` `L-MIX` and `R-MIX`, and the speaker's name in other formats. With
+  `tempo` it has the tempo and the time signature where the file starts, in the specification's ASWG object, which holds
+  one of each: tempo changes within the file aren't in it.
+- **After Export** (p. 1485). `afterExport` takes the files once all are written, on the command thread
+  (`mixdown.finishExport`, which only export jobs may call, in `src/engine/document/mixdownresult.cpp`):
+  `insertToPool` adds a clip per file to the pool, in the pool folder `poolFolder` or at its top; `createAudioTrack`
+  also places the clips, on a new audio track per exported channel (per speaker with `split`), where each file starts, so
+  the files of several cycle markers share their channel's track. Both are one undo step, which leaves the files. The
+  files are used where they are, at their own sample rate. If another project was opened meanwhile the job fails, but
+  keeps the files. `createNewProject`, for WAV and AIFF files, leaves the open project as it is and writes a project
+  file next to the exported ones, called `name`, with these tracks and events and the starting project's tempo,
+  signatures and project setup; it is refused for the project's own audio folder. The job's result has the ids of the
+  `media`, `clips`, `tracks` and `events`, or the new file as `project`, and a queue's result has them per entry.
+- **Update Display** (p. 1486). With `updateDisplay`, and always with `realTime`, the meters show the levels of the
+  export while it renders: `Engine::readMeters` and `meter.get` read the private engine's meters in place of the live
+  ones for the channels that it plays, and for the main mix and the loudness if it plays that. For the main mix the
+  private engine measures the bus itself, as its file gets it: in the bus's format, whatever device ports it is
+  connected to, and without the listen bus and its dim. What the render plays before the range (#2860, above)
+  isn't measured: each meter starts, with an empty RMS window, at the sample where the range reaches it behind its
+  path's latency (`LevelMeter::startAfter`), as the files do. Afterwards the meters show the live levels again, but the
+  maxima (`peakMax`, `rmsMax`, `truePeakHold`) keep the export's, so that the clipping indicators still tell whether it
+  clipped, until `meter.reset` or another project; `meter.resetOnStart` starts the main mix's over when playback starts
+  ([metering.md](metering.md)).
 - **Dither and normalizing.** `dither` adds TPDF dither (the built-in dither's core, `dsp::Dither`, without noise
   shaping) when writing 16 or 24 bits; its noise comes from a fixed seed, so the same export gives the same file.
   `normalize` scales each file so that its peak is that many dBFS (-60 to 0).
@@ -125,16 +190,17 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   freeze keep their interleaved defaults.
 - **Naming schemes** (pp. 1486-1488). `namingScheme` names the files by `attributes` instead of `name`, or `name -
   <channel name>` for several channels, joined by `separator` (default ` - `): `name` (the export's `name`), `freeText`
-  (its `text`, which only this attribute has), `channelNumber` (the bus's position among the busses, or the track's
-  among the tracks with a channel, from 1), `channelType` (the track's type, or `bus`), `channelName`, `projectName` and
-  `counter`, which counts the channels of the export, from `counterStart` (default 1), padded with zeros to `digits`
-  (default 1); all files of a channel, such as the speakers of a split export, share its number. Empty parts, such as an
-  empty free text or a project without a name, are left out, and a scheme that gives no name is refused before a folder
-  is made. A split file's speaker suffix, the extension and the unique-name numbers come after it, so the preview names
-  the channel and a split file adds its suffix (`x_1-L`). `mixdown.namingPreview` takes `name`, `channels` and
-  `namingScheme` and returns each channel's `{channel, name}`, without the extension, as the files will be called; it
-  changes nothing. Saved export queue definitions keep their scheme. The cycle marker attributes wait for the cycle
-  marker range.
+  (its `text`, which only this attribute has), `cycleMarkerName` and `cycleMarkerId` (its number) of the cycle marker,
+  `channelNumber` (the bus's position among the busses, or the track's among the tracks with a channel, from 1),
+  `channelType` (the track's type, or `bus`), `channelName`, `projectName` and `counter`, which counts the channels from
+  `counterStart` (default 1), running on through the export's ranges, padded with zeros to `digits` (default 1); all
+  files of a channel, such as the speakers of a split export, share its number. Empty parts, such as an empty free text
+  or a project without a name, are left out, and a scheme that gives no name is refused before a folder is made. A split
+  file's speaker suffix, the extension and the unique-name numbers come after it, so the preview names the channel and a
+  split file adds its suffix (`x_1-L`). `mixdown.namingPreview` takes `name`, `channels` and `namingScheme` and returns
+  each channel's `{channel, name}`, without the extension, as the files will be called; it changes nothing; with
+  `cycleMarkers` or `arrangerChains` it returns the names of every channel in the first range, then in the next. Saved export queue
+  definitions keep their scheme.
 - **Saved naming schemes** (p. 1487). `mixdown.namingSchemes` lists the user's schemes, each with `name`, `factory`
   (false) and `scheme`, in the form of `namingScheme`; `mixdown.saveNamingScheme` saves `{name, scheme}`, replacing the
   scheme of that name, as names are unique; `mixdown.removeNamingScheme` removes `{name}`. A scheme is checked as
@@ -176,10 +242,11 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
 The engine stores up to 20 ordered export definitions with the project (pp. 1490–1494), in the native metadata of its
 DAWproject container. `mixdown.queueGet` returns `{entries}`; each entry has `settings`, using `mixdown.export`'s
 parameters, and `projectSampleRate`, the rate in which its range's sample positions were captured. Adding requires an
-explicit folder, name, channel list, start and end. The folder becomes absolute; omitted format, bit depth, output
-sample rate, channel mode, conflict policy, dither, render point, tail and the format's own options get their
-current defaults. Enabled Broadcast Wave metadata captures missing description, author and reference strings from the
-preferences. Later locator, preference or project sample rate changes leave these saved definitions unchanged.
+explicit folder, name, channel list, and start and end or cycle markers or arranger chains, whose ranges are those at
+the time of the export. The folder becomes absolute; omitted format, bit depth, output sample rate, channel mode,
+conflict policy, dither, render point, tail and the format's own options get their current defaults. Enabled
+Broadcast Wave metadata captures missing description, author and reference strings from the preferences. Later locator,
+preference or project sample rate changes leave these saved definitions unchanged.
 
 `mixdown.queueAdd` appends `{settings}`; `mixdown.queueUpdate` replaces the definition at its zero-based `index` with
 `settings`; `mixdown.queueRemove` erases `index`; `mixdown.queueClear` removes all entries. Each returns `{entries}`.
@@ -212,15 +279,28 @@ Directory and symlink destinations are refused. Unique naming reserves distinct 
 an overwrite entry targeting a destination already used by the queue is refused, including native filename aliases,
 rather than silently replacing another entry. Once final publication begins, the job finishes that commit without
 further cancellation checks. Rendering changes neither the saved queue nor the project's revision, musical undo, live
-graph or transport.
+graph or transport. After publication each entry's `afterExport` runs, in order: `insertToPool` and `createAudioTrack`
+add an undo step for each entry that has them, whose result then also has the `media`, `clips`, `tracks` and `events`
+ids; `createNewProject` leaves the open project as it is, and the entry's result has the new file as `project`.
+
+## The settings of the last export
+
+`mixdown.setLastExport` keeps `{settings}` with the project as those of its last export (#2927), and
+`mixdown.lastExport` returns them as `{settings}`, or null. They are `mixdown.export`'s parameters with the defaults
+captured as in a queue entry, but without the range, as the next export takes the current locators. The Export Audio
+Mixdown dialog sets them for each export it starts and opens with them; an export by `mixdown.export` alone, or of the
+queue, leaves them. They are stored next to the queue in the project, and a change marks the project modified without an
+undo step. Channels, marker tracks and a pool folder that are gone are left out when they are read, not when they are
+stored, so undoing their removal brings them back. Settings that can't be read count as none. A project made from a
+template starts without any, as their folder and name are another project's.
 
 ## File format presets
 
 `mixdown.formatPresets` lists user presets (reference manual pp. 1501–1502), each with `name`, `factory` (false) and
 `settings`: `format`, `sampleRate`, `sampleFormat`, `channelMode`, optional `broadcastWave` strings, WAV compatibility
-flags, FLAC compression, MP3 and Ogg Vorbis options and `tags`. The four core format fields are required. The settings use the export command's schema and
-format checks, so incompatible bit depths, unsupported formats and metadata on a non-WAV format are refused. A preset
-can be used without the UI by adding its settings to an export's name, folder, channels and range. It captures no
+flags, FLAC compression, MP3 and Ogg Vorbis options, `tags` and `ixml`. The four core format fields are required. The
+settings use the export command's schema and format checks, so incompatible bit depths, unsupported formats and metadata
+that a format doesn't have are refused. A preset can be used without the UI by adding its settings to an export's name, folder, channels and range. It captures no
 project references, processing options or paths.
 
 `mixdown.saveFormatPreset` saves `{name, settings}`, replacing a preset with the same name; `mixdown.renameFormatPreset`
@@ -234,15 +314,24 @@ and export include this file. Unreadable preset entries are reported in `problem
 ## In the UI
 
 - **File > Export > Audio Mixdown...** (`file.exportMixdown`) opens `resources/ui/export-mixdown.rml`. Its Lua lists the
-  output busses and the audio, instrument, group and effect tracks' channels as checkboxes, with the main mix checked;
+  output busses and the channels of the audio, instrument, rack instrument, group and effect tracks and of the folder
+  tracks with a group channel as checkboxes, in track order, with the main mix checked;
   the name (the project file's name, or Mixdown), the path (the project's folder, or the home folder, with `Mixdown` in
   it, as the reference's Mixdown folder, p. 1482), the file type, sample rate (the project's), bit depth (24 bits),
-  Dither (only for 16 and 24 bits, which the engine dithers), and Normalize with the peak. Start and End show whole
-  project samples, initially the locator range; Use Locators reads the current locators again. Export Audio sends
+  Dither (only for 16 and 24 bits, which the engine dithers), and Normalize with the peak. Start and End show the range,
+  initially the locators', in the project's primary time format (p. 69), and take positions typed in it; Use Locators
+  reads the current locators again. The dialog converts them with `gnubase.ui.formatPosition{samples, project}` and
+  `gnubase.ui.parsePosition{text, project}` (`ui/timeformat.h`, with the engine's tempo and signature maps), `project`
+  being what it keeps of `project.get` for that, and follows changes of the format, tempo, signatures and sample rate
+  while it is open. It exports the samples it was given as long as the text isn't edited, so locators that the format
+  rounds stay exact. An empty or inverted range says that the locators define it. Export Audio sends
   `mixdown.export` with the checked channels and displayed range. Normally the dialog closes once accepted; Keep Dialog
   Open leaves it available for the next export (p. 1485), with Export Audio disabled until the job finishes, fails or is
   cancelled. A refused export keeps the settings and shows its reason. The render progress appears in a separate,
   nonmodal dialog with Cancel; editing stays available.
+- **The last export's settings.** After an export the dialog opens with its settings (see above): the channels, name,
+  path, file type and its options, Effects, After Export and Real Time Export, with the current locators as the range.
+  With Auto Update Name the name is the next one. If all its channels are gone the main mix is checked.
 - **File locations** (pp. 1481–1482). The Path field's browse button opens a native folder chooser through
   `gnubase.ui.chooseMixdownFolder()`, a Lua helper in the calling document's window. Cancelling leaves the path
   unchanged, and an error appears in the dialog. Recent Paths lists previously browsed folders, newest first, without
@@ -260,13 +349,13 @@ and export include this file. Unreadable preset entries are reported in `problem
   Channels from Surround writes only the left and right speakers into a stereo file. The choice applies to every checked
   channel and every offered file type, through the same engine command as MCP and Lua. If a checked output has no left
   and right speakers, exporting L/R keeps the dialog open with the engine's reason, without starting a job or creating
-  the destination folder; changing the mode keeps the other fields ready for another export. Cancel starts no export,
-  and reopening the dialog starts with Interleaved. The bit-depth handler is attached after the controls are created, so
+  the destination folder; changing the mode keeps the other fields ready for another export. Cancel starts no export
+  and keeps no settings. The bit-depth handler is attached after the controls are created, so
   populating its choices cannot call it before Dither exists.
 - **Export Queue** (pp. 1490–1494) expands a section below the settings. Add to Queue validates and saves the displayed
   settings and explicit range through `mixdown.queueAdd`. The list shows numbered jobs; Expand All shows their path,
-  file format, rate, bit depth, channel mode, channel count, saved sample range and render point, and Collapse All hides
-  these details. Selecting a job restores its settings, converting its range to the current project's sample rate.
+  file format, rate, bit depth, channel mode, channel count, saved range in the project's time format and render point,
+  and Collapse All hides these details. Selecting a job restores its settings, converting its range to the current project's sample rate.
   Settings not yet editable here, including render point, tail, conflict policy and Broadcast Wave metadata, survive
   Update Job. Missing channels remain checked and identified so an update cannot silently discard them. Edits highlight
   Update Job, which changes only the selected definition. Remove Job and Remove All use the corresponding queue
@@ -284,6 +373,16 @@ and export include this file. Unreadable preset entries are reported in `problem
   controls and omit their parameters. Selecting a preset or queued job restores its options, with defaults for older
   definitions; edits select Custom Settings. Queue updates preserve the displayed options, and changing the file type
   removes options that no longer apply. The section scrolls with the dialog on smaller windows.
+- **Marker and iXML chunks** (pp. 1483-1484) in the same section: Insert Marker Chunk lists the project's marker tracks,
+  all checked at first, for WAV files, and Insert iXML Chunk offers Insert Tempo Definition and Define Stereo as Dual
+  Mono for WAV and AIFF files. Presets keep the iXML options.
+- **After Export** (p. 1485) offers Do Nothing, Create New Project, Create Audio Track and Insert to Pool, and Pool
+  Folder lists the pool's folders for the last two. The new project opens through the File menu's open path, which asks
+  about unsaved changes first, also when the dialog closed meanwhile; of a queue's several new projects the first opens.
+- **Update Display** (p. 1486) is next to Real Time Export, which switches it on.
+- **Sync Selection to Channel/Track Selection** (p. 1480) lists only the channels selected in the mixers and those of
+  the tracks selected in the project window, and follows both selections while the dialog is open. As the search, which
+  narrows the list further, it leaves the checks as they are.
 - **MP3 and Ogg Vorbis Options** in the same section: Bit Rate (initially 128 kBit/s) and High-Quality Mode for MP3,
   Quality for Ogg Vorbis, and Insert Tags with the Title, Artist, Album, Year, Genre, Track and Comment fields for both.
   Bit Depth and Dither are disabled for them. MP3 offers sample rates up to 48 kHz, a higher one changes to 44.1 or 48
@@ -292,8 +391,15 @@ and export include this file. Unreadable preset entries are reported in `problem
 - **Broadcast Wave** (p. 1496) enables the engine's existing WAV metadata. Description, Author and Reference initially
   show their preferences, read through `settings.get`; edits affect this export and queued jobs without changing the
   preferences. Other file types disable these controls and omit the chunk. Selecting a saved job restores its strings.
-  Name Conflicts offers Unique File Names and Overwrite Existing Files, using the existing engine conflict policy;
-  presets leave this choice alone. Always Ask remains pending.
+  Name Conflicts offers Always Ask, Unique File Names and Overwrite Existing Files, using the engine's conflict
+  policy; presets leave this choice alone. With Always Ask, Export Audio and Start Queue Export first look for files
+  that exist (`mixdown.conflicts`): the dialog names them and offers Overwrite and Create Unique Names, and a change of
+  the settings or of the queue takes the question back.
+- **Export Range and Effects** (pp. 1480-1484). Export Range chooses Locators (Start and End), Cycle Markers or
+  Arranger Chains, and lists the project's cycle markers, with their marker track if there are several, or its chains
+  as checkboxes; Start, End and Use Locators are disabled then. Effects offers Inserts and Strip, Disabled (Dry), +
+  Groups/Sends and + Master/Groups/Sends for the checked channels. Saved jobs keep and restore both; a marker or chain
+  that is gone stays listed and checked, as a missing channel does. The lists are read when the dialog opens.
 - **Naming scheme and Real Time Export.** Set up Naming Scheme expands a section (reference manual pp. 1486-1488) with
   Use Naming Scheme, an attribute selector with Add Attribute, a Free Text field for the Free Text attribute, the
   Result list with Remove Last and Clear, the Separator, Counter Start and Digits, and a Preview of the checked
@@ -328,15 +434,9 @@ and export include this file. Unreadable preset entries are reported in `problem
 ## Not yet
 
 - 8-bit files.
-- Meters updating during a real-time export (Update Display, p. 1486) and external effects and instruments, which a
-  private render doesn't reach: an export through an external effect that isn't bypassed is refused
-  (`external-hardware.md`).
-- Cycle marker and arranger ranges (p. 1480), and the Effects choices for several channels: dry, and through groups,
-  sends and the master (p. 1484).
-- Marker and iXML chunks.
-- The cycle marker attributes of naming schemes; Always Ask for conflicts; After Export (create an audio track, insert
-  into the pool, new project).
-- Syncing the channel selection with the mixer.
+- External effects and instruments, which a private render doesn't reach: an export through an external effect that isn't
+  bypassed is refused (`external-hardware.md`).
+- Tempo changes within a file in its iXML chunk.
 - AIFF files with 32- and 64-bit float samples (p. 1497).
 
 Empty output names are refused by both `mixdown.export` and `track.renderInPlace`. The export dialog asks for a name
@@ -357,6 +457,26 @@ preview and a quick export in arranger mode with the audio they should have, sam
 `tests/renderinplace_tests.cpp` also checks that a second client can edit and remove an exported track while the job is
 held, without changing its audio, and that exports take no track locks. `tests/mixdown_ui_tests.cpp` drives the real
 export dialog, the render progress and Cancel through the automation API.
+
+The range cases in `tests/mixdown_tests.cpp` compare each cycle marker's file with an export of the same start and end,
+check an arranger chain's samples step by step, and that cancelling in a later range leaves no file. The Effects case
+compares both complete signal paths with exports of the main mix while the other channel is muted, with and without the
+bus's settings and automation, also for an effect channel with a sender and for a side-chain source and the channel it
+keys; the conflict cases check `mixdown.conflicts`, `ask` and the queue's answer. In
+`tests/mixdown_ui_tests.cpp` a small-window case exports cycle markers with Effects and restores both from the queue,
+and another answers Always Ask each way.
+
+The metadata cases in `tests/mixdown_tests.cpp` parse the written cue, list and iXML chunks: markers at another sample
+rate, cut to the file, in cycle marker and arranger chain files, and the iXML fields in WAV and AIFF files. The After
+Export cases check the clips, tracks and events with undo, a pool folder, ranges, split files and the queue, that
+nothing is inserted into a project opened meanwhile, and that the new project plays the exported audio at the same
+tempo and leaves the open one saved. The Update Display cases read the meters from the job's progress hook, on the job's
+thread, so they don't depend on timing: the main mix's levels are its file's, also with a main mix on other device ports,
+in 5.1 and while a channel listens, without what plays before the range, also behind limiters, a VCA fader's are those
+of its own channels in the export, and Reset on Start clears its maxima. Another case compares exports of a channel with
+a split slot, with a track above it left out, with those of the project without that track. In `tests/mixdown_ui_tests.cpp` cases set all of these in the dialog, restore them from the queue, open the
+new project after the question about unsaved changes, and filter the channels by the track list's and a mixer's
+selection.
 
 The tail cases (#2860) in `tests/mixdown_tests.cpp` compare a range, given or from the locators, with playback and with
 the same frames of an export from the project's start, sample by sample: an echo through an insert and a send with strip

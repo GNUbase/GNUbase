@@ -980,6 +980,23 @@ meter .meter-peak
 	display: block;
 }
 
+/* The handle at the top of an automation track that scales a curve segment vertically (reference manual p. 877). Code
+   puts it over the segment's middle and sets the state class .shown. */
+.event-display .automation-scale
+{
+	position: absolute;
+	display: none;
+	width: 24dp;
+	height: 5dp;
+	margin-left: -12dp;
+	pointer-events: none;
+}
+
+.event-display .automation-scale.shown
+{
+	display: block;
+}
+
 /* The volume curve editor around the selected curve points (docs/features/volume-curves.md, reference manual p. 400).
    Code sets where it is and the state class .shown. */
 .event-display .volume-curve-editor
@@ -1031,6 +1048,9 @@ meter .meter-peak
 	right: 0;
 	top: 0;
 	height: 24dp;
+	/* A press on the locators is a drag for RmlUi, whose end comes when the button goes up outside the window too. The
+	   range and the handles are drag elements of their own, so that their pointers stay while they are dragged. */
+	drag: drag;
 }
 
 /* A document's button at the ruler's right end, for the ruler's time format menu. */
@@ -1106,6 +1126,53 @@ meter .meter-peak
 .event-display .punch-handle.hidden
 {
 	display: none;
+}
+
+/* The locators (docs/features/event-display.md): the range in the ruler's upper half and behind the events, and a
+   handle at each locator, whose line stands inside the range beside the ruler's labels. Code sets where they are, and
+   the state classes .shown, .cycle and, with the right locator before the left one, .reversed; the themes color them. */
+.event-display .locator-range, .event-display .locator-area
+{
+	display: none;
+	position: absolute;
+	top: 0;
+}
+
+.event-display .locator-range.shown, .event-display .locator-area.shown
+{
+	display: block;
+}
+
+.event-display .locator-range
+{
+	height: 12dp;
+	cursor: pointer;
+	drag: drag;
+}
+
+.event-display .locator-area
+{
+	bottom: 0;
+	pointer-events: none;
+}
+
+.event-display .locator-handle
+{
+	position: absolute;
+	top: 0;
+	box-sizing: border-box;
+	width: 8dp;
+	height: 12dp;
+	border-left-width: 3dp;
+	cursor: ew-resize;
+	drag: drag;
+}
+
+.event-display .locator-handle.right-locator
+{
+	margin-left: -8dp;
+	border-left-width: 0;
+	border-right-width: 3dp;
 }
 
 .event-display .step-input-handle
@@ -3209,6 +3276,12 @@ splitter.column .splitter-grip-horizontal
 	text-align: left;
 }
 
+/* An effect's name is dragged onto another slot, which has the state class .drop-target meanwhile. */
+.insert:not(.empty) .insert-name
+{
+	drag: drag-drop;
+}
+
 .insert .insert-bypass, .insert .insert-active, .insert .insert-edit
 {
 	flex-shrink: 0;
@@ -3247,6 +3320,19 @@ splitter.column .splitter-grip-horizontal
 	align-items: center;
 	gap: 4dp;
 	margin-bottom: 2dp;
+}
+
+.insert-panel .insert-preset-field
+{
+	display: block;
+	width: 100%;
+	box-sizing: border-box;
+	height: 20dp;
+	margin-bottom: 2dp;
+	padding: 2dp 8dp;
+	overflow: hidden;
+	white-space: nowrap;
+	text-align: left;
 }
 
 .insert-panel .insert-presets, .insert-panel .insert-ab, .insert-panel .insert-ab-apply,

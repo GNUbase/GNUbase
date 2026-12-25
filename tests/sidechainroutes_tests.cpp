@@ -833,11 +833,100 @@ TEST_CASE(
 	CHECK(rendered(instrument.channel, off, nothing) == Catch::Approx(0.5).margin(1e-4));
 	CHECK(rendered(mainMix, send(1, instrument.channel, -20.0), nothing) == Catch::Approx(0.55).margin(1e-4));
 
+	// An export's complete signal path is the same.
+	const auto exported = [&](ObjectId output)
+	{
+		run(client, "channel.set", {{"channel", source.channel}, {"output", output}, {"sends", off}});
+		const Json job = gnubase::test::waitForJob(client,
+			run(client, "mixdown.export",
+				{{"folder", dir.path().u8string()}, {"name", "path"}, {"channels", {source.channel}}, {"start", 0},
+					{"end", 4800}, {"sampleFormat", "float32"}, {"processing", "completeSignalPath"}})
+				.at("job")
+				.at("id")
+				.get<uint64_t>());
+		INFO(job.dump());
+		REQUIRE(job.at("state") == "done");
+		const std::unique_ptr<AudioFileReader> reader =
+			AudioFileReader::open(job.at("result").at("files").at(0).at("path").get<std::string>());
+		std::vector<float> samples(static_cast<size_t>(reader->info().frames * reader->info().channels));
+		REQUIRE(reader->read(samples.data(), 4800) == 4800);
+		return samples.at(samples.size() / 2);
+	};
+	CHECK(exported(effect) == Catch::Approx(0.5).margin(1e-4));
+	CHECK(exported(instrument.channel) == Catch::Approx(0.5).margin(1e-4));
+
 	// A frozen track plays its freeze file: not in the render either.
 	const Json frozen = gnubase::test::waitForJob(client,
 		run(client, "track.freeze", {{"tracks", {host.track}}, {"tail", 0}}).at("job").at("id").get<uint64_t>());
 	REQUIRE(frozen.at("state") == "done");
 	CHECK(rendered(mainMix, send(1, effect, -20.0), nothing) == Catch::Approx(0.5).margin(1e-4));
+}
+
+TEST_CASE("a render in place has a side-chain source through the plugin that it keys alone", "[integration]")
+{
+	Engine engine;
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	registerPlugin(engine, "sidechain", "audio-effect");
+	registerPlugin(engine, "sidechaininstrument", "instrument");
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const gnubase::test::TempDir dir;
+	// The kick is in the main mix too, and so is a track that has nothing to do with the bass.
+	const Added kick = addTrack(client, "audio");
+	addConstant(client, dir, kick.track, 4800);
+	addConstant(client, dir, addTrack(client, "audio").track, 4800);
+	const Added bass = addTrack(client, "audio");
+	addConstant(client, dir, bass.track, 4800);
+	const ObjectId effect = insert(client, bass.channel, "test:sidechain"); // adds its side-chain signal
+	const Added instrument = addTrack(client, "instrument");
+	run(client, "channel.set", {{"channel", instrument.channel}, {"instrument", "test:sidechaininstrument"}});
+	run(client, "midiPart.add",
+		{{"track", instrument.track}, {"position", 0}, {"length", gnubase::time::g_ticksPerQuarter / 5}});
+	run(client, "audio.updatePlugins");
+	engine.pluginHosts().run([] {}).get();
+	run(client, "audio.updatePlugins");
+
+	// 0.05 of the kick, which has 0.5 in the main mix, and the bass's own 0.5.
+	const auto check = [&](const Added& rendered)
+	{
+		const double level = rendered.track == bass.track ? 0.55 : 0.05;
+		for (const char* processing : {"channelSettings", "completeSignalPath", "completeSignalPathMasterFx"})
+			for (const char* mode : {"oneEvent", "separateEvents", "blockEvents"})
+			{
+				INFO(processing << ", " << mode);
+				const Json job = gnubase::test::waitForJob(client,
+					run(client, "track.renderInPlace",
+						{{"tracks", {rendered.track}}, {"processing", processing}, {"mode", mode}, {"tail", 0},
+							{"start", 0}, {"end", 4800}, {"folder", dir.path().u8string()}})
+						.at("job")
+						.at("id")
+						.get<uint64_t>());
+				const std::vector<float> samples = renderedFile(client, job);
+				REQUIRE(samples.size() == size_t{2} * 4800);
+				CHECK(samples.at(samples.size() / 2) == Catch::Approx(level).margin(1e-4));
+				run(client, "history.undo");
+			}
+	};
+	const auto sources = [](ObjectId channel)
+	{ return Json::array({{{"input", 0}, {"channel", channel}, {"level", -20.0}}}); };
+	run(client, "plugin.set", {{"slot", effect}, {"sideChain", sources(kick.channel)}});
+	check(bass);
+	// As a source through a group, which plays into the main mix as well.
+	const Added drums = addTrack(client, "group");
+	const Json mainMix = channelOf(client, drums.channel).at("output");
+	run(client, "channel.set", {{"channel", kick.channel}, {"output", drums.channel}});
+	run(client, "plugin.set", {{"slot", effect}, {"sideChain", sources(drums.channel)}});
+	check(bass);
+	run(client, "plugin.set", {{"slot", effect}, {"sideChain", Json::array()}});
+	run(client, "channel.set", {{"channel", kick.channel}, {"output", mainMix}});
+	run(client, "instrument.setSideChain", {{"channel", instrument.channel}, {"sideChain", sources(kick.channel)}});
+	check(instrument);
+	run(client, "instrument.setSideChain", {{"channel", instrument.channel}, {"sideChain", Json::array()}});
+	// By a send.
+	run(client, "channel.set", {{"channel", kick.channel}, {"sends", send(1, effect, -20.0)}});
+	check(bass);
+	run(client, "channel.set", {{"channel", kick.channel}, {"sends", send(1, instrument.channel, -20.0)}});
+	check(instrument);
 }
 
 TEST_CASE("a complete signal path through an instrument holds the notes that play the instrument", "[integration]")

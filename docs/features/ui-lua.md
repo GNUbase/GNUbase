@@ -35,9 +35,13 @@ Lua reaches the engine only through the engine API, like every other client.
   scripts too, and nothing runs. The app also adds `gnubase.ui.formatTimecode` and
   `gnubase.ui.parseTimecode`, which the project setup dialog converts timecodes with
   ([project-setup.md](project-setup.md)), and `gnubase.ui.parseTime`, which the add track dialog reads a ruler track's
-  time offset with ([ruler-tracks.md](ruler-tracks.md)), and `gnubase.ui.projectSelection` and
+  time offset with ([ruler-tracks.md](ruler-tracks.md)), and `gnubase.ui.formatPosition` and
+  `gnubase.ui.parsePosition`, which the Export Audio Mixdown dialog shows and reads its range with
+  ([mixdown.md](mixdown.md)), and `gnubase.ui.projectSelection` and
   `gnubase.ui.selectInProject`, which read and set the project window's selection (`tracks` of the track list, `events`
-  of the event display, and `markers`, which it selects when no events are given) for the project rule editor ([project-rules.md](project-rules.md)), and `gnubase.ui.importMidi`, which the
+  of the event display, and `markers`, which it selects when no events are given) for the project rule editor
+  ([project-rules.md](project-rules.md)), and the first also the channels and busses selected in the mixers
+  (`channels`), for the Export Audio Mixdown dialog ([mixdown.md](mixdown.md)), and `gnubase.ui.importMidi`, which the
   Import MIDI File dialog's Yes and No call with `newProject` to open the OS's file dialog for the MIDI file
   ([file-import.md](file-import.md)), and `gnubase.ui.openProject`, which opens a project file through the File menu's
   open path, asking about unsaved changes first ([project-files.md](project-files.md)) - the arranger editor's Open

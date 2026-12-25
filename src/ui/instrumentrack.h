@@ -3,6 +3,7 @@
 
 #include "ui/enginebinding.h"
 #include "ui/meterpanel.h"
+#include "ui/pluginproblems.h"
 #include "ui/stringtable.h"
 
 #include <RmlUi/Core/Element.h>
@@ -120,6 +121,7 @@ namespace gnubase::ui
 		bool m_listCurrent = false; // not after project.reset, until show makes the elements anew
 		bool m_showing = false;
 		ChannelSteps m_channelSteps; // channel-only steps update controls without full reads unless the slot changes
+		PluginProblems m_problems;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 		std::vector<Subscription> m_changed;
 		std::optional<MidiActivityLights> m_lights;

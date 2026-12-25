@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Saved export definitions (#115, reference manual pp. 1490-1494); execution is in audio/exportqueue.cpp.
+// Saved export definitions (#115, reference manual pp. 1490-1494), whose execution is in audio/exportqueue.cpp, and the
+// settings of the last export (#2927).
 #include "engine/document/exportqueue.h"
 
 #include "engine/audio/mixdown.h"
@@ -28,7 +29,7 @@ namespace gnubase::engine
 		Json settingsSchema()
 		{
 			Json schema = mixdownParameters();
-			schema["required"] = {"folder", "name", "channels", "start", "end"};
+			schema["required"] = {"folder", "name", "channels"}; // and start and end without other ranges
 			auto& properties = schema["properties"];
 			properties["folder"]["minLength"] = 1;
 			properties["channels"]["minItems"] = 1;
@@ -51,7 +52,9 @@ namespace gnubase::engine
 
 		void checkChannels(const Json& settings, const RenderSnapshot& snapshot)
 		{
-			const auto point = settings.at("point").get<std::string>();
+			const std::string processing = settings.value("processing", std::string());
+			const auto point = processing == "dry" ? std::string("source") : settings.at("point").get<std::string>();
+			const bool complete = processing.rfind("completeSignalPath", 0) == 0; // the format is the output bus's
 			for (const Json& value : settings.at("channels"))
 			{
 				const auto id = value.get<ObjectId>();
@@ -76,9 +79,9 @@ namespace gnubase::engine
 				}
 				require(channelCount(format) > 0, "channel has no audio");
 				require(settings.at("format") != "mp3" || settings.at("channelMode") != "interleaved" ||
-						channelCount(format) <= 2,
+						channelCount(format) <= 2 || complete,
 					"MP3 files have at most two channels; choose another channelMode");
-				if (settings.at("channelMode") == "leftRight")
+				if (settings.at("channelMode") == "leftRight" && !complete)
 				{
 					const auto& layout = speakers(format);
 					require(layout.size() >= 2 && layout[0] == Speaker::L && layout[1] == Speaker::R,
@@ -90,7 +93,18 @@ namespace gnubase::engine
 		Json checkedSettings(Json settings, double projectRate, const RenderSnapshot* snapshot)
 		{
 			require(validate(settings, settingsSchema()).empty(), "invalid export queue settings");
-			require(settings.at("end").get<int64_t>() > settings.at("start").get<int64_t>(), "export range is empty");
+			if (settings.contains("cycleMarkers") || settings.contains("arrangerChains"))
+			{
+				settings.erase("start");
+				settings.erase("end");
+			}
+			else
+			{
+				require(settings.contains("start") && settings.contains("end"),
+					"an export queue entry needs start and end, cycleMarkers or arrangerChains");
+				require(
+					settings.at("end").get<int64_t>() > settings.at("start").get<int64_t>(), "export range is empty");
+			}
 			const auto channels = settings.at("channels").get<std::vector<ObjectId>>();
 			require(std::set<ObjectId>(channels.begin(), channels.end()).size() == channels.size(),
 				"export channels names a channel twice");
@@ -128,6 +142,71 @@ namespace gnubase::engine
 					.lexically_normal()
 					.u8string();
 			return settings;
+		}
+
+		// The next export starts with the locators again, so its range isn't one of the settings.
+		void eraseRange(Json& settings)
+		{
+			for (const char* key : {"start", "end", "cycleMarkers", "arrangerChains"})
+				settings.erase(key);
+		}
+
+		// Checked as a queue entry, which has a range.
+		std::string lastExportText(Json settings, double projectRate)
+		{
+			eraseRange(settings);
+			settings["start"] = 0;
+			settings["end"] = 1;
+			settings = checkedSettings(std::move(settings), projectRate, nullptr);
+			eraseRange(settings);
+			return settings.dump();
+		}
+
+		// The last export's settings without what the project no longer has, or null.
+		Json lastExportJson(const Project& project)
+		{
+			if (project.lastExport.empty())
+				return nullptr;
+			Json settings = Json::parse(project.lastExport);
+			const auto keep = [&settings](const char* key, const auto& exists)
+			{
+				Json kept = Json::array();
+				for (const Json& id : settings.at(key))
+					if (exists(id.get<ObjectId>()))
+						kept.push_back(id);
+				settings[key] = std::move(kept);
+			};
+			keep("channels",
+				[&project](ObjectId id)
+				{
+					return project.channels.count(id) != 0 ||
+						std::any_of(project.busses.begin(), project.busses.end(),
+							[id](const Bus& bus) { return bus.id == id; });
+				});
+			if (settings.contains("markerChunk"))
+			{
+				keep("markerChunk", [&project](ObjectId id) { return project.trackById.count(id) != 0; });
+				if (settings.at("markerChunk").empty())
+					settings.erase("markerChunk");
+			}
+			if (settings.contains("poolFolder") &&
+				project.poolFolders.count(settings.at("poolFolder").get<ObjectId>()) == 0)
+				settings.erase("poolFolder");
+			return settings;
+		}
+	}
+
+	std::string lastExportFromJson(const Json& json, double projectRate)
+	{
+		if (!json.is_object())
+			return {};
+		try
+		{
+			return lastExportText(json, projectRate);
+		}
+		catch (const std::exception&)
+		{
+			return {}; // as a malformed queue entry
 		}
 	}
 
@@ -182,6 +261,33 @@ namespace gnubase::engine
 				"Missing channel references stay for repair. This reads only queue settings, not the whole project.",
 				CommandInfo{}.parameters, result, true},
 			[current](CommandContext&) { return current(); });
+		Json lastSchema = settingsSchema();
+		eraseRange(lastSchema["properties"]);
+		Json reportedSchema = lastSchema;
+		reportedSchema["type"] = {"object", "null"};
+		reportedSchema["properties"]["channels"].erase("minItems");
+		engine.registerCommand(
+			{"mixdown.lastExport", 1,
+				"The settings that mixdown.setLastExport kept with the project, which the Export Audio Mixdown dialog "
+				"opens with: settings, as mixdown.export's parameters without a range (start and end, cycleMarkers or "
+				"arrangerChains), or null if there are none. Channels, marker tracks and a pool folder that the "
+				"project no longer has are left out, so channels can be empty.",
+				CommandInfo{}.parameters, object({{"settings", reportedSchema}}, {"settings"}), true},
+			[&model](CommandContext&) { return Json{{"settings", lastExportJson(model.project())}}; });
+		engine.registerCommand(
+			{"mixdown.setLastExport", 1,
+				"Keeps settings with the project as those of its last export, for mixdown.lastExport. The export "
+				"dialog does so for every export it starts; mixdown.export itself doesn't. settings uses "
+				"mixdown.export's parameters with explicit channels; a range in them is left out, and defaults are "
+				"captured now, "
+				"including the output sample rate. Marks the project modified if they changed, without an undo step. "
+				"Not allowed in history.transaction.",
+				object({{"settings", settingsSchema()}}, {"settings"}), object(Json::object(), Json::array()), false},
+			[&model](CommandContext& context)
+			{
+				model.setLastExport(lastExportText(context.parameters().at("settings"), model.project().sampleRate));
+				return Json::object();
+			});
 		const Json index = {{"type", "integer"}, {"minimum", 0}, {"maximum", g_maxEntries - 1}};
 		for (const std::string action : {"Add", "Update", "Remove", "Clear"})
 		{
@@ -202,7 +308,8 @@ namespace gnubase::engine
 										   ". add appends, update replaces, remove erases "
 										   "the zero-based index, clear empties the queue. settings uses "
 										   "mixdown.export parameters, with explicit "
-										   "channels, start and end. Defaults are captured now, including the output "
+										   "channels, and start and end unless it has cycleMarkers or arrangerChains. "
+										   "Defaults are captured now, including the output "
 										   "sample rate. Checks settings "
 										   "and audio targets without requiring a device or writing files. Changes "
 										   "mark the project modified and "

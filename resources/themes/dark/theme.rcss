@@ -655,6 +655,54 @@
 	{
 		background-color: #d76a73;
 	}
+	.event-display .locator-range
+	{
+		background-color: #b7bbc059;
+	}
+	.event-display .locator-area
+	{
+		background-color: #b7bbc01f;
+	}
+	.event-display .locator-handle
+	{
+		border-color: #b7bbc0;
+	}
+	.event-display .locator-range.cycle
+	{
+		background-color: #5ea7b359;
+	}
+	.event-display .locator-area.cycle
+	{
+		background-color: #5ea7b31f;
+	}
+	.event-display .locator-handle.cycle
+	{
+		border-color: #5ea7b3;
+	}
+	.event-display .locator-range.reversed
+	{
+		background-color: #87724759;
+	}
+	.event-display .locator-area.reversed
+	{
+		background-color: #8772471f;
+	}
+	.event-display .locator-handle.reversed
+	{
+		border-color: #877247;
+	}
+	.event-display .locator-range.cycle.reversed
+	{
+		background-color: #cda85f59;
+	}
+	.event-display .locator-area.cycle.reversed
+	{
+		background-color: #cda85f1f;
+	}
+	.event-display .locator-handle.cycle.reversed
+	{
+		border-color: #cda85f;
+	}
 	.event-display .step-input-cursor, .event-display .step-input-handle
 	{
 		background-color: #5ea7b3;
@@ -1121,6 +1169,10 @@
 		border-width: 1dp;
 		border-color: #7896bd;
 		background-color: #7896bd1a;
+	}
+	.event-display .automation-scale
+	{
+		background-color: #7896bd;
 	}
 	.event-display .volume-curve-editor
 	{
@@ -2015,9 +2067,17 @@
 	{
 		color: #b7bbc0;
 	}
+	.insert.not-loaded .insert-name, .instrument-entry.not-loaded .instrument-type
+	{
+		color: #cda85f;
+	}
 	.insert-divider.at .insert-divider-line
 	{
 		background-color: #5ea7b3;
+	}
+	.insert.drop-target .insert-name
+	{
+		color: #5ea7b3;
 	}
 	menuitem svg.effect-favorite
 	{

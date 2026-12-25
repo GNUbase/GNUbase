@@ -10,7 +10,7 @@ their clips and emptying the Trash, in `poolfiles.cpp`; the panel is `ui::PoolPa
 
 - **`pool.get`** (query) returns the pool folders and every clip with its folder, how many audio events use it (`used`),
   its media file's path, sample rate, channel count and length, `missing` (the file isn't there) and `external` (outside
-  the project folder; every file of a project that has no file yet), `trash` (see Trash below), `rootKey`,
+  the project folder; every file of a project that has none yet), `trash` (see Trash below), `rootKey`,
   `rootKeysDiffer` and `audioEvents` (see
   the Key column below), `snapPoint` (its clip snap point in clip frames, or null, see Clip snap point below), plus the
   info line's totals: `audioFiles`, `usedFiles` (media files an event plays), `missingFiles`, `externalFiles` and
@@ -28,7 +28,8 @@ their clips and emptying the Trash, in `poolfiles.cpp`; the panel is `ui::PoolPa
 - **Renaming a clip renames its file** (#2892, p. 745). `clip.set` with a new `name` renames the clip's media file and
   its peak file, if the file is in the project folder and only this clip uses it: not one that another clip plays or
   renders its offline processing from, that another media file, a freeze file or a track picture is too, or that is
-  outside the project folder, as every file of a project without a file is. A processed clip's rendered file, which it
+  outside the project folder, as every file of a project without a project folder is; one that `project.new` made in a
+  folder has it before the first save ([project-files.md](project-files.md)). A processed clip's rendered file, which it
   plays, is renamed, and its source keeps its name. The new name is the clip's, made one that every platform can have
   (`safeFileName`: `Lead: Vox` is `Lead_ Vox.wav`), with a number if another file has it (`Kick-2.wav`), as recordings
   get theirs (`createFreeFile`); a change of letter case only is a rename of the same file. A missing file, one that the
@@ -108,17 +109,18 @@ their clips and emptying the Trash, in `poolfiles.cpp`; the panel is `ui::PoolPa
   those in the project's media folder (`<name> media` next to its project file, named as its versions are: `Song
   media` for `Song.dawproject` and `Song.dawproject.`, `Mix v2.1 media` for a file `Mix v2.1`, #798) and in the track presets'
   (`Track Presets/<name> media` in the settings folder) that neither the project, nor a step of its undo history, nor
-  its project file, nor a project template (`Project Templates` in the settings folder) has as a media or freeze file or a track picture.
+  its project file, nor another one or an auto save in the project folder, nor a project template (`Project Templates` in
+  the settings folder) has as a media or freeze file or a track picture.
   Such are the numbered files (`2-kick.wav`) that a load puts beside a file with other content
   ([project-files.md](project-files.md), [track-presets.md](track-presets.md)), and the files of media files removed
   from the pool once no undo step has them. A peak file goes with its audio file, and the peak
   worker's temporary files are left alone. With `files`, it removes those of them that are among these from the disk,
   which undo can't bring back; the result lists the files removed and those that couldn't be (`failed`), with `sizes`,
   the bytes of each, and `size`, their sum. A project or track preset that loads again extracts what it needs. The
-  project file and the templates, which `project.saveTemplate` saves without embedding media, are read for the files
+  project files and the templates, which `project.saveTemplate` saves without embedding media, are read for the files
   they refer to without embedding them, and one that can't be read refuses the command, so nothing goes that it may
-  need; a file that another project refers to without embedding it, which `project.save` with `embedMedia` false, auto
-  saves and `track.export` with `copyMedia` false write, counts as unused. The project's own paths may be relative to
+  need; a file that a project elsewhere refers to without embedding it, which `project.save` with `embedMedia` false and
+  `track.export` with `copyMedia` false write, counts as unused. The project's own paths may be relative to
   the working folder, as `media.add` and loads take them.
 - **`media.locate`** looks for missing media files in a folder and the folders inside it, by file name, matching ASCII
   letters (A to Z) in any case; other letters, such as Ä and ä, must match exactly, since folding them would need

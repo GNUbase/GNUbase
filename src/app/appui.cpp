@@ -244,7 +244,7 @@ namespace gnubase::app
 			const char* keys;
 		};
 
-		constexpr std::array<ProjectCommand, 120> g_projectCommands{{
+		constexpr std::array<ProjectCommand, 122> g_projectCommands{{
 			{"zoom.in", "Zooms the project window, or the focused key, drum, audio part or sample editor, in.", "H"},
 			{"zoom.out", "Zooms the project window, or the focused key, drum, audio part or sample editor, out.", "G"},
 			{"zoom.inVertically", "Makes the project window's tracks taller.", "Shift+H"},
@@ -253,6 +253,9 @@ namespace gnubase::app
 				"Shows the whole project in the project window, or the whole range of the focused key, drum, audio "
 				"part or sample editor.",
 				"Shift+F"},
+			{"zoom.toSelection", "Zooms the project window so that the selection fills it, across and down.", "Alt+S"},
+			{"zoom.toSelectionHorizontally", "Zooms the project window so that the selection fills it across.",
+				nullptr},
 			{"zoom.undo",
 				"Undoes the last zoom of the project window or the focused key, drum, audio part or sample editor.",
 				nullptr},
@@ -381,7 +384,7 @@ namespace gnubase::app
 			// track.selectNext (p. 218).
 			{"edit.selectPrevious", "Selects the event before the selected one on its track.", "Left"},
 			{"edit.selectNext", "Selects the event after the selected one on its track.", "Right"},
-			{"edit.locatorsToSelection", "Sets the locators around the selected events.", "P"},
+			{"edit.locatorsToSelection", "Sets the locators around the selection range or the selected events.", "P"},
 			// Range editing (docs/features/range-editing.md), with the reference's keys (manual pp. 1562-1563).
 			{"edit.cut", "Cuts the selection range, or else the selected events, to the clipboard.", "Mod+X"},
 			{"edit.copy", "Copies the selection range, or else the selected events, to the clipboard.", "Mod+C"},
@@ -494,7 +497,7 @@ namespace gnubase::app
 		}
 
 		// The track list's commands (ui::TrackList::actions, docs/features/track-list.md) and their keys.
-		constexpr std::array<ProjectCommand, 42> g_trackCommands{{
+		constexpr std::array<ProjectCommand, 48> g_trackCommands{{
 			{"track.selectPrevious",
 				"Selects the track above the topmost selected track, and its first event while an event is selected "
 				"(unless ui.upDownSelectsTracksOnly).",
@@ -567,6 +570,31 @@ namespace gnubase::app
 				"Shows the automation tracks of the selected tracks, or hides them if every one shows them.", nullptr},
 			{"track.showUsedAutomation", "Shows the automation tracks with automation on every track.", nullptr},
 			{"track.hideAllAutomation", "Hides every automation track.", nullptr},
+			// The automation panel's Show options (reference manual p. 893, docs/features/automation-panel.md).
+			{"automation.showVolume",
+				"Shows the volume automation track on every track and hides the others; with Used Only of the "
+				"automation panel (ui.automationPanel's usedOnly) only those with automation.",
+				nullptr},
+			{"automation.showPan",
+				"Shows the pan automation tracks on every track, as automation.showVolume does; repeated, those of the "
+				"next set of parameters.",
+				nullptr},
+			{"automation.showEq",
+				"Shows the automation tracks of an equalizer band on every track, as automation.showVolume does; "
+				"repeated, those of the next band.",
+				nullptr},
+			{"automation.showDynamics",
+				"Shows the gate's automation tracks on every track, as automation.showVolume does; repeated, the "
+				"compressor's, then the limiter's.",
+				nullptr},
+			{"automation.showSends",
+				"Shows the automation tracks of a send on every track, as automation.showVolume does; repeated, those "
+				"of the next send.",
+				nullptr},
+			{"automation.showInserts",
+				"Shows the automation tracks of the first eight parameters of the first insert on every track, as "
+				"automation.showVolume does; repeated, those of the next eight, then of the next insert.",
+				nullptr},
 			// Deleting automation, the automation panel's Automation Functions menu (reference manual p. 889,
 			// docs/features/automation-panel.md).
 			{"automation.deleteAll", "Deletes all automation in the project.", nullptr},
@@ -817,6 +845,7 @@ namespace gnubase::app
 						  document->Close();
 				  m_projectDialogs.clear();
 				  ++m_resets;
+				  m_pluginsTried = false;
 				  showMissingFiles();
 			  })),
 		  m_pluginFailedEvent(
@@ -827,10 +856,12 @@ namespace gnubase::app
 			  "plugin.reloadFailed", [this](const engine::Event& event) { pluginReloaded(event.data, false); })),
 		  m_audioFallbackEvent(m_binding.on("audio.fallback", [this](const engine::Event& event)
 			  { showAudioFallback(event.data.at("failed"), event.data.at("device")); })),
-		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui")
+		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui"),
+		  m_pluginProblems(m_binding, m_strings, [this] { showPluginProblems(); })
 	{
 		m_strings.setPseudoLocalized(pseudoLocalized);
 		m_files.setProjectSetupOpener([this](ui::Window& window) { openProjectSetup(window); });
+		m_files.takeDrops();
 		ui::registerLocalization(m_rmlui, m_strings);
 		ui::registerWidgets(m_rmlui, m_strings, &m_keys);
 		m_rmlui.loadCursors(resources / "cursors");
@@ -915,7 +946,7 @@ namespace gnubase::app
 				}
 				// So do automation points (#2011). Whatever selects markers or time signature events deselects the
 				// points (onSelect, Sync Selection), so points selected beside them were selected later.
-				if (m_eventDisplay && m_markerLines && !m_eventDisplay->selectedPoints().empty())
+				if (m_eventDisplay && m_markerLines && m_eventDisplay->automationSelected())
 				{
 					m_markerLines->deselect();
 					deselectTempoEvents();
@@ -953,6 +984,7 @@ namespace gnubase::app
 				followSelection();
 				if (const std::shared_ptr<ui::InstrumentRack> rack = m_instrumentRack.lock())
 					rack->selectionChanged(m_trackList ? m_trackList->selection() : std::vector<uint64_t>());
+				tellMixdownSelection();
 				// The inspector and the sampler panel show the first selected track.
 				if (m_eventDisplay)
 				{
@@ -1565,6 +1597,32 @@ namespace gnubase::app
 				return seconds ? engine::Json{{"seconds", *seconds}, {"ticks", context.tempo.toTicks(*seconds)}}
 							   : engine::Json::object();
 			});
+		// For the Export Audio Mixdown dialog's range: a position in samples as position displays show it in a
+		// project's primary time format, and the samples of one typed (none for text that isn't one). project has what
+		// converts it, as project.get returns it, and userFramesPerSecond.
+		const auto projectContext = [](const engine::Json& parameters)
+		{
+			const engine::Json& project = parameters.at("project");
+			return std::pair{ui::projectTime(project, project.value("userFramesPerSecond", 30)),
+				ui::timeFormatFromName(project.at("timeFormat").get<std::string>())
+					.value_or(ui::TimeFormat::BarsBeats)};
+		};
+		m_lua.addFunction("ui.formatPosition",
+			[projectContext](const engine::Json& parameters)
+			{
+				const auto [context, format] = projectContext(parameters);
+				const double seconds = parameters.at("samples").get<double>() / context.sampleRate;
+				return engine::Json{{"text", ui::formatTime(format, seconds, context)}};
+			});
+		m_lua.addFunction("ui.parsePosition",
+			[projectContext](const engine::Json& parameters)
+			{
+				const auto [context, format] = projectContext(parameters);
+				const std::optional<double> seconds =
+					ui::parseTime(format, parameters.at("text").get<std::string>(), context);
+				return seconds ? engine::Json{{"samples", ui::positionSamples(*seconds, context.sampleRate)}}
+							   : engine::Json::object();
+			});
 		// File > Import (docs/features/file-import.md): the OS's file dialog, then the event display imports the files.
 		m_keys.add({"file.importAudio", "Imports audio files into the project window at the project cursor.",
 			[this](ui::Window& window, Rml::Element* /*zone*/)
@@ -1861,7 +1919,8 @@ namespace gnubase::app
 			{
 				return engine::Json{{"tracks", m_trackList ? m_trackList->selection() : std::vector<uint64_t>{}},
 					{"events", m_eventDisplay ? m_eventDisplay->selection() : std::vector<uint64_t>{}},
-					{"markers", m_markerLines ? m_markerLines->selection() : std::vector<uint64_t>{}}};
+					{"markers", m_markerLines ? m_markerLines->selection() : std::vector<uint64_t>{}},
+					{"channels", mixerSelection()}};
 			});
 		m_lua.addFunction("ui.selectInProject",
 			[this](const engine::Json& parameters)
@@ -2075,21 +2134,15 @@ namespace gnubase::app
 			});
 		// Play Project Range acts on the project window's current selection.
 		m_keys.enableWhen("transport.playProjectRange",
-			[this](ui::Window&, Rml::Element*)
-			{
-				return m_eventDisplay != nullptr &&
-					(!m_eventDisplay->selection().empty() ||
-						(m_eventDisplay->range().has_value() &&
-							m_eventDisplay->range()->end > m_eventDisplay->range()->start));
-			});
+			[this](ui::Window&, Rml::Element*) { return m_eventDisplay != nullptr && m_eventDisplay->hasSelection(); });
 
-		// Use Pre-roll and Use Post-roll show whether they are on (#583).
+		// Use Pre-roll and Use Post-roll (#583) and Return to Start Position on Stop show whether they are on.
 		m_keys.checkWhen("transport.toggle",
 			[this](const engine::Json& parameters)
 			{
 				const std::string setting = parameters.value("setting", "");
-				return (setting == "preRoll" || setting == "postRoll") && m_transport.is_object() &&
-					m_transport.value(setting, false);
+				return (setting == "preRoll" || setting == "postRoll" || setting == "returnToStart") &&
+					m_transport.is_object() && m_transport.value(setting, false);
 			});
 
 		// Undo and Redo in the menus while the history has a step to undo or redo.
@@ -2225,6 +2278,39 @@ namespace gnubase::app
 								m_binding.send("transport.locate", {{"target", next ? "projectEnd" : "projectStart"}});
 						});
 				}});
+		// Locate Selection Start and End, and Locate Next and Previous Event on the selected tracks (reference manual
+		// p. 302), with the reference's keys (p. 1571).
+		for (const bool start : {true, false})
+		{
+			const char* id = start ? "locate.selectionStart" : "locate.selectionEnd";
+			m_keys.add({id,
+				start ? "Moves the project cursor to the start of the selection range or the selected events."
+					  : "Moves the project cursor to the end of the selection range or the selected events.",
+				[this, start](ui::Window&, Rml::Element*)
+				{
+					if (m_eventDisplay != nullptr && m_eventDisplay->hasSelection())
+						m_binding.send("transport.locate", {{"target", start ? "selectionStart" : "selectionEnd"}});
+				}});
+			m_keys.enableWhen(id, [this](ui::Window&, Rml::Element*)
+				{ return m_eventDisplay != nullptr && m_eventDisplay->hasSelection(); });
+		}
+		m_keys.bind({"L", "locate.selectionStart"});
+		for (const bool next : {true, false})
+		{
+			const char* id = next ? "locate.nextEvent" : "locate.previousEvent";
+			m_keys.add({id,
+				next ? "Moves the project cursor to the next start or end of an event on the selected tracks."
+					 : "Moves the project cursor to the previous start or end of an event on the selected tracks.",
+				[this, next](ui::Window&, Rml::Element*)
+				{
+					if (m_trackList && !m_trackList->selection().empty())
+						m_binding.send(
+							next ? "event.locateNext" : "event.locatePrevious", {{"tracks", m_trackList->selection()}});
+				}});
+			m_keys.enableWhen(
+				id, [this](ui::Window&, Rml::Element*) { return m_trackList && !m_trackList->selection().empty(); });
+			m_keys.bind({next ? "N" : "B", id});
+		}
 		for (const EnterCommand& command : g_enterCommands)
 		{
 			m_keys.add({command.id, command.description,
@@ -2377,7 +2463,7 @@ namespace gnubase::app
 		// configurations of its menu, in the toolbar's own window's document.
 		if (!floating->quantize)
 			if (Rml::Element* quantize = document->GetElementById("toolbar-quantize"))
-				floating->quantize = std::make_unique<ui::QuantizePanel>(m_binding, *quantize,
+				floating->quantize = std::make_unique<ui::QuantizePanel>(m_binding, m_strings, *quantize,
 					ui::QuantizePanel::Layout::Toolbar, [this](const std::string& command)
 					{ m_keys.run(command, engine::Json::object(), m_main, nullptr); });
 		if (!floating->colorMenu)
@@ -2677,6 +2763,46 @@ namespace gnubase::app
 			else
 				reload->SetAttribute("disabled", "");
 		}
+	}
+
+	void AppUi::showPluginProblems()
+	{
+		if (m_pluginsTried || !m_pluginProblems.settled())
+			return;
+		m_pluginsTried = true;
+		if (m_pluginProblems.plugins().empty())
+			return;
+		// A line for each plugin and reason, with the tracks that use it, each once.
+		struct Line
+		{
+			const engine::Json* problem = nullptr;
+			std::set<uint64_t> tracks;
+			std::string names;
+		};
+		std::vector<Line> lines;
+		for (const engine::Json& problem : m_pluginProblems.plugins())
+		{
+			const auto track = problem.at("track").get<uint64_t>();
+			const auto name = problem.at("trackName").get<std::string>();
+			const auto same = std::find_if(lines.begin(), lines.end(),
+				[&problem](const auto& line)
+				{
+					return line.problem->at("plugin") == problem.at("plugin") &&
+						line.problem->at("reason") == problem.at("reason") &&
+						line.problem->at("error") == problem.at("error");
+				});
+			if (same == lines.end())
+				lines.push_back({&problem, {track}, name});
+			else if (same->tracks.insert(track).second)
+				same->names += ", " + name;
+		}
+		std::string message = m_strings.text("plugin.notLoaded.intro");
+		for (const Line& line : lines)
+			message += "\n" +
+				m_strings.text("plugin.notLoaded.line",
+					{{"name", line.problem->at("name").get<std::string>()}, {"tracks", line.names},
+						{"reason", m_pluginProblems.reason(*line.problem)}});
+		m_files.showNotice(m_main.id(), "notices.pluginsNotLoaded", message);
 	}
 
 	void AppUi::reloadFailedPlugins()
@@ -3127,7 +3253,7 @@ namespace gnubase::app
 					floating->quantize->showHitpointTracks(hitpointTracks());
 			});
 		if (Rml::Element* quantize = document.GetElementById("toolbar-quantize"))
-			m_toolbarQuantize = std::make_unique<ui::QuantizePanel>(m_binding, *quantize,
+			m_toolbarQuantize = std::make_unique<ui::QuantizePanel>(m_binding, m_strings, *quantize,
 				ui::QuantizePanel::Layout::Toolbar,
 				[this](const std::string& command) { m_keys.run(command, engine::Json::object(), m_main, nullptr); });
 		m_statusLine = std::make_unique<ui::StatusLine>(m_binding, m_strings, document);
@@ -3191,8 +3317,8 @@ namespace gnubase::app
 		}
 		const auto deselectPoints = [this]
 		{
-			if (m_eventDisplay && !m_eventDisplay->selectedPoints().empty())
-				m_eventDisplay->selectPoints({});
+			if (m_eventDisplay && m_eventDisplay->automationSelected())
+				m_eventDisplay->deselectAutomation();
 		};
 		m_markerLines->onSelect(
 			[this, deselectPoints](const std::vector<uint64_t>& selection)
@@ -3351,8 +3477,8 @@ namespace gnubase::app
 					m_arrangerLane->deselect();
 				if (m_signatureLane)
 					m_signatureLane->row().setSelection({});
-				if (!m_eventDisplay->selectedPoints().empty())
-					m_eventDisplay->selectPoints({}); // as the markers' onSelect does (#2011)
+				if (m_eventDisplay->automationSelected())
+					m_eventDisplay->deselectAutomation(); // as the markers' onSelect does (#2011)
 			});
 		m_markers->syncFrom(
 			[this] { return m_markerLines != nullptr ? m_markerLines->selection() : std::vector<uint64_t>(); });
@@ -4125,7 +4251,7 @@ namespace gnubase::app
 		// The quantize functions of the sample editor's toolbar (p. 367), on the event it edits (quantizeTarget).
 		if (Rml::Element* quantize = document->GetElementById("toolbar-quantize"))
 			m_sampleEditor.quantize =
-				std::make_unique<ui::QuantizePanel>(m_binding, *quantize, ui::QuantizePanel::Layout::Toolbar,
+				std::make_unique<ui::QuantizePanel>(m_binding, m_strings, *quantize, ui::QuantizePanel::Layout::Toolbar,
 					[this](const std::string& command)
 					{
 						if (ui::Window* window = m_shell.find(m_sampleEditor.window))
@@ -4255,6 +4381,29 @@ namespace gnubase::app
 				if (!result.ok())
 					logging::warning("The {} editor didn't close: {}", editor, result.error);
 			});
+	}
+
+	std::set<uint64_t> AppUi::mixerSelection()
+	{
+		std::set<uint64_t> channels;
+		if (const ui::Mixer* lower = lowerZoneMixer())
+			channels = lower->selection();
+		for (const MixerWindow& shown : m_mixers)
+			if (shown.mixer)
+				channels.insert(shown.mixer->selection().begin(), shown.mixer->selection().end());
+		return channels;
+	}
+
+	void AppUi::tellMixdownSelection()
+	{
+		std::pair selection{m_trackList ? m_trackList->selection() : std::vector<uint64_t>(), mixerSelection()};
+		if (selection == m_mixdownSelection)
+			return;
+		m_mixdownSelection = std::move(selection);
+		for (const ui::Window* window : m_shell.windows())
+			for (int i = 0; i < window->context().GetNumDocuments(); ++i)
+				if (Rml::Element* dialog = window->context().GetDocument(i)->GetElementById("export-mixdown-dialog"))
+					dialog->DispatchEvent("projectselection", {});
 	}
 
 	void AppUi::followSelection()
@@ -4614,7 +4763,7 @@ namespace gnubase::app
 
 	std::shared_ptr<void> AppUi::createAutomationPanel(Rml::Element& element)
 	{
-		return std::make_shared<ui::AutomationPanel>(m_binding, m_projectReads, element,
+		return std::make_shared<ui::AutomationPanel>(m_binding, m_projectReads, m_strings, element,
 			[this](const std::string& command) { m_keys.run(command, engine::Json::object(), m_main, nullptr); });
 	}
 
