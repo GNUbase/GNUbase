@@ -116,6 +116,10 @@ namespace gnubase::engine
 		// path).
 		Jobs::Work mixdownWork(const Json& parameters, const Json& project, bool compileProject = false,
 			std::shared_ptr<MixdownFiles> batch = {});
+		// The work of mixdown.export and of an export queue's entry: a render per cycle marker or arranger chain, and
+		// with the complete signal path per channel, one after the other. project is project.get's.
+		Jobs::Work exportWork(
+			const Json& settings, const Json& project, const std::shared_ptr<MixdownFiles>& batch = {});
 
 		// Command thread: the user setting audio.stopAfterPunchOut, for the transport.
 		void setStopAfterPunchOut(bool stop);
@@ -423,6 +427,7 @@ namespace gnubase::engine
 			// The channels that left a port, whose notes there end before the first block (MidiPorts::release).
 			std::vector<PortOutput> portReleases;
 			std::vector<int> mainPorts; // the first active main-mix hardware slot, for metering
+			int mainNode = -1;          // the main mix's bus, or -1, which an export's private engine meters
 			std::vector<float> monitorBuffer;
 			std::vector<float*> monitorAudio;
 			std::vector<int> monitorPorts; // consecutive channels in monitorAudio, in the main bus's format
@@ -466,7 +471,26 @@ namespace gnubase::engine
 			uint32_t soundOutput = 0;                // the sound output the departed drum sound played on
 		};
 
-		Json mixdown(const Json& parameters, const Json& project, JobContext* job, MixdownFiles* batch = nullptr);
+		// One of an export's renders: mixdownWork's parameters, what its files' results name their range with, and what
+		// it plays instead of the live project: an arranger chain, or a channel's complete signal path, or 0.
+		struct MixdownRender
+		{
+			Json request;
+			Json range;
+			ObjectId chain = 0;
+			ObjectId alone = 0;
+			bool masterFx = false;
+		};
+		std::vector<MixdownRender> mixdownRenders(const Json& settings, const Json& project) const;
+		// The files that exist already where the renders would write theirs.
+		std::vector<std::string> takenFiles(const std::vector<MixdownRender>& renders) const;
+		// What an export with settings does with its files once they are written (After Export): on the job's thread,
+		// given its result, to which it adds what it made. Checks settings.
+		static std::function<void(JobContext& job, Json& result)> afterExport(
+			const Json& settings, const Json& project, CommandContext& context);
+		// started is called before the block that the range starts in, after what plays before the range.
+		Json mixdown(const Json& parameters, const Json& project, JobContext* job, MixdownFiles* batch = nullptr,
+			const std::function<void()>& started = {});
 		void rebuild(bool takeOverDelayLines = true);
 		// audio.setDevice with these parameters: opens the device, starts it if asked or if the one it replaces ran,
 		// falls back to the backend's default device (audio.fallbackDevice default) or the dummy device and saves the
@@ -698,7 +722,7 @@ namespace gnubase::engine
 		void processExternalSends(const audio::DeviceBlock& block, const Program& program) noexcept;
 		void abortMeasurement(); // while the device stands
 		// The node that plays what a channel plays in the graph rebuild describes: its source node if it has plugin
-		// slots (graph::describe), else its own; -1 for none.
+		// slots (graph::describe), else its own; for a VCA fader its meter's node; -1 for none.
 		int sourceNode(ObjectId channel) const;
 		AutoMonitoring autoMonitoring() const; // the user setting
 		ListenGains listenGains() const;       // the user settings
@@ -717,7 +741,7 @@ namespace gnubase::engine
 		void routeDirectly(const RenderSnapshot& snapshot, const std::vector<std::vector<int>>& ports);
 		void stopMonitoringDirectly();
 		// Audio thread: the master meter and the loudness meter on the main mix's device channels.
-		void meterMainMix(const audio::DeviceBlock& block, const std::vector<int>& ports, bool playing) noexcept;
+		void meterMainMix(const audio::DeviceBlock& block, const Program& program, bool playing) noexcept;
 		// Audio thread: adds the test signal to the main mix's device channels while audio.testSignal has it on and the
 		// main mix is stereo.
 		void playTestSignal(const audio::DeviceBlock& block, const std::vector<int>& ports, bool stereo) noexcept;
@@ -868,6 +892,23 @@ namespace gnubase::engine
 		uint64_t m_opened = 0;                        // the project of the instruments (RenderSnapshot::opened)
 		std::map<ObjectId, std::shared_ptr<ChannelState>> m_channelStates; // per channel
 		std::mutex m_channelStatesMutex; // the command thread changes m_channelStates with it, readMeters reads with it
+		// Update Display (reference manual p. 1486): the private engine of the export whose levels the meters show in
+		// place of the live ones, and the maxima that exports left, which count until meter.reset.
+		struct ExportMeters
+		{
+			std::mutex mutex; // of all of it: the export's job, the command thread and the meters' reader use it
+			AudioEngine* renderer = nullptr;
+			bool main = false;   // it plays the main mix
+			uint64_t opened = 0; // m_opened
+			std::map<ObjectId, LevelReading> maxima;
+			LevelReading mainMaxima;
+			std::array<float, g_maxMeterChannels> truePeakHold{};
+			MeterFrame frame; // what readMeters reads of renderer
+		};
+		ExportMeters m_exportMeters;
+		// Command thread, as playback starts: with meter.resetOnStart the main mix's maxima that exports left go too.
+		void resetExportMaximaOnStart(); // metercommands.cpp
+		class ShownExport;
 		// The channels that mixdown.export renders from a point inside their strip while it renders, and where their
 		// audio goes; attachStrips taps their strips.
 		struct RenderTap
@@ -975,7 +1016,7 @@ namespace gnubase::engine
 		};
 		std::map<PluginPresetKey, PluginPresetEntry> m_pluginPresets;
 		void startPresetDiscovery(const PluginPresetKey& key);
-		std::map<ObjectId, int> m_sourceNodes; // rebuild: per channel
+		std::map<ObjectId, int> m_sourceNodes; // rebuild: per channel, VCA fader and bus with slots
 		Transport m_transport;                 // advanced by the audio thread
 		// While the project's preview renders: playback is linear, also in arranger mode (#2948). Set on the command
 		// thread only while the device is stopped, so that no block runs meanwhile.

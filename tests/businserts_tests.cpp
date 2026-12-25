@@ -666,19 +666,32 @@ TEST_CASE("a plugin on an output bus takes side-chain sources", "[integration]")
 	run(client, "audioEvent.add",
 		{{"track", sourceTrack.at("track").at("id")}, {"clip", clip}, {"position", 0}, {"offset", 0},
 			{"length", frames}});
-	const Json job = gnubase::test::waitForJob(client,
-		run(client, "mixdown.export",
-			{{"folder", dir.path().u8string()}, {"name", "mix"}, {"start", 0}, {"end", frames},
-				{"sampleFormat", "float32"}})
-			.at("job")
-			.at("id")
-			.get<uint64_t>());
-	INFO(job.dump());
-	REQUIRE(job.at("state") == "done");
-	const gnubase::test::Audio exported = gnubase::test::readWav(
-		std::filesystem::u8path(job.at("result").at("files").at(0).at("path").get<std::string>()));
-	REQUIRE(exported.samples.size() == static_cast<size_t>(2 * frames));
-	CHECK_THAT(exported.samples[exported.samples.size() / 2], WithinAbs(0.25 * std::pow(10.0, -6.0 / 20.0), 0.001));
+	const auto exported = [&](const Json& more)
+	{
+		Json parameters = {{"folder", dir.path().u8string()}, {"name", "mix"}, {"start", 0}, {"end", frames},
+			{"sampleFormat", "float32"}};
+		parameters.update(more);
+		const Json job = gnubase::test::waitForJob(
+			client, run(client, "mixdown.export", parameters).at("job").at("id").get<uint64_t>());
+		INFO(job.dump());
+		REQUIRE(job.at("state") == "done");
+		const gnubase::test::Audio audio = gnubase::test::readWav(
+			std::filesystem::u8path(job.at("result").at("files").at(0).at("path").get<std::string>()));
+		REQUIRE(audio.samples.size() == static_cast<size_t>(2 * frames));
+		return audio.samples;
+	};
+	const double keyed = 0.25 * std::pow(10.0, -6.0 / 20.0);
+	CHECK_THAT(exported(Json::object())[frames], WithinAbs(keyed, 0.001));
+
+	// So has the complete signal path of the source, with the master effects only.
+	run(client, "channel.set", {{"channel", source}, {"output", main}});
+	const std::vector<float> mix = exported(Json::object());
+	const Json path = {{"channels", Json::array({source})}, {"processing", "completeSignalPathMasterFx"}};
+	CHECK(exported(path) == mix);
+	const std::vector<float> plain =
+		exported({{"channels", Json::array({source})}, {"processing", "completeSignalPath"}});
+	CHECK_THAT(mix[frames] - plain[frames], WithinAbs(keyed, 0.001));
+	run(client, "channel.set", {{"channel", source}, {"output", 0}});
 
 	// A track that records the bus would get its own audio back.
 	const ObjectId recording = addTrack(client, {{"type", "audio"}});

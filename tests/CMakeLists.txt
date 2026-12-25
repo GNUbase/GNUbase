@@ -145,6 +145,7 @@ add_executable(gnubase-tests
 	lockrecord_tests.cpp
 	localization_tests.cpp
 	localizeddialogs_ui_tests.cpp
+	locators_ui_tests.cpp
 	log_tests.cpp
 	logical_tests.cpp
 	lyrics_tests.cpp
