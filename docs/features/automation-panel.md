@@ -164,8 +164,9 @@ step's `events`, so a fader drag's steps still read no project. In the project w
   selected or not, in one undo step that undo takes back, and of the selected tracks only; the parameter selector's
   touched parameters at the top, Append Automation Track showing the last touched one with `nextAutomationTrack`, and
   Show at Top moving the touched parameter's automation track to the top; the Show buttons opening a group's automation
-  tracks on all tracks, stepping through its sets, with Used Only, Show Used and Hide All, and leaving the project as it
-  was; Show Data on Tracks putting a part's notes on its track's automation tracks and taking them away; Reveal
+  tracks on all tracks, stepping through its sets, with Used Only, Show Used and Hide All, starting over after a
+  group with nothing to show and in a new project, and leaving the project as it was; Show Data on Tracks putting a
+  part's notes and an audio event's waveform on their track's automation tracks and taking them away; Reveal
   Parameter on Write opening the automation track of a parameter as it is written, off and on, and leaving one hidden
   meanwhile hidden.
 - `tests/parameter_tests.cpp`: the parameter groups and sets of `automationLane.targets`.

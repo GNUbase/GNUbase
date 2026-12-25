@@ -331,6 +331,8 @@ TEST_CASE("the insert rack's preset browser loads, renames and sets the default 
 	CHECK(presets().size() == 1);
 	click(app, window, dialog + " button[result=cancel]");
 	REQUIRE(app.waitUntil(closed));
+	// It is still the preset the slot loaded last.
+	REQUIRE(app.waitUntil([&] { return element(app, window, field).at("text") == "Softer"; }));
 
 	// Save as Default Preset in the Preset Management pop-up: new slots of the effect start with it.
 	setValue(-9.0);
@@ -348,10 +350,40 @@ TEST_CASE("the insert rack's preset browser loads, renames and sets the default 
 		}));
 	CHECK(value(insert()) == -9.0);
 
-	// The browser closes with its slot.
+	// The browser closes with its slot, and stays when another track goes.
 	open();
+	const Added other = addTrack(app, "audio", "Bass");
+	app.call("track.remove", {{"track", other.track}});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(!closed());
 	app.call("plugin.remove", {{"slot", slotId}});
 	REQUIRE(app.waitUntil(closed));
+}
+
+TEST_CASE("the insert rack's preset browser closes when another client removes the slot's track", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	const Added guitar = addTrack(app, "audio", "Guitar");
+	app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "builtin:gainPan"}});
+	app.keys().run("window.mixer", Json::object(), app.main(), nullptr);
+	REQUIRE(app.waitUntil([&] { return app.appUi().mixer(1) != nullptr; }));
+	const Window window = app.appUi().mixerWindow(1);
+	const std::string rack = strip(guitar.channel) + " [section=inserts]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, rack).size() == 1; }));
+	click(app, window, "#mixer-layout");
+	click(app, window, "#mixer-layout-pane [setup-section=inserts]");
+	app.ui().key(window, "Escape");
+	const std::string first = rack + " .insert[slot=0]";
+	REQUIRE(app.waitUntil([&] { return element(app, window, first + " .insert-name").at("text") != "1"; }));
+	click(app, window, first + " .insert-name");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, first + " .insert-preset-field").size() == 1; }));
+	click(app, window, first + " .insert-preset-field");
+	const std::string dialog = "#instrument-presets-dialog";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).size() == 1; }));
+	app.call("track.remove", {{"track", guitar.track}});
+	REQUIRE(app.waitUntil([&] { return elements(app, window, dialog).empty(); }));
 }
 
 TEST_CASE("the insert effect selector offers the external effects that are set up", "[ui]")

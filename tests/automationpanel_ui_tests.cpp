@@ -800,6 +800,34 @@ TEST_CASE("the automation panel's Show options open a parameter group's automati
 	show("track.showUsedAutomation");
 	REQUIRE(f.app.waitUntil([&] { return shows(other, {"Send 5 level"}); }));
 	CHECK(shows(f.track, {}));
+
+	// A group with nothing to show starts over: it doesn't go on after the set of the group before.
+	const auto usedOnly = [&](bool on)
+	{
+		click(f.app, "button[option=\"usedOnly\"]");
+		REQUIRE(f.app.waitUntil(
+			[&] { return hasClass(elements(f.app, "button[option=\"usedOnly\"]").at(0), "checked") == on; }));
+	};
+	f.app.call("automationLane.remove", {{"lane", lane}});
+	usedOnly(false);
+	show("automation.showEq");
+	REQUIRE(f.app.waitUntil([&] { return !shows(f.track, {}); }));
+	usedOnly(true);
+	show("automation.showSends");
+	REQUIRE(bothShow({}));
+	usedOnly(false);
+	show("automation.showSends");
+	REQUIRE(bothShow({"Send 1 level", "Send 1 on", "Send 1 pre/post"}));
+
+	// A new project starts with a group's first set, also when the old one showed that.
+	show("automation.showPan");
+	REQUIRE(bothShow({"Pan"}));
+	f.app.call("project.new");
+	const uint64_t fresh = f.app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, row(fresh) + " .automation-toggle").size() == 1; }));
+	show("automation.showPan");
+	REQUIRE(f.app.waitUntil([&] { return !shows(fresh, {}); }));
+	CHECK(shows(fresh, {"Pan"}));
 }
 
 TEST_CASE("Show Data on Tracks shows a track's events on its automation tracks", "[ui]")
@@ -836,6 +864,20 @@ TEST_CASE("Show Data on Tracks shows a track's events on its automation tracks",
 	CHECK(parts(1) == 1);
 	f.app.call("automation.set", {{"showDataOnTracks", true}});
 	REQUIRE(f.app.waitUntil([&] { return parts(2) == 1; }));
+
+	// An audio event's waveform shows on its track's automation tracks too.
+	const Json media =
+		f.app.call("media.add", {{"path", "take.wav"}, {"sampleRate", 48000}, {"channels", 1}, {"length", 480000}})
+			.at("media");
+	const Json clip = f.app.call("clip.add", {{"media", media.at("id")}}).at("clip").at("id");
+	f.app.call(
+		"audioEvent.add", {{"track", f.track}, {"clip", clip}, {"position", 0}, {"offset", 0}, {"length", 480000}});
+	const auto waveforms = [&] { return elements(f.app, ".waveforms waveform").size(); };
+	REQUIRE(f.app.waitUntil([&] { return waveforms() == 1; }));
+	click(f.app, row(f.track) + " .automation-toggle");
+	REQUIRE(f.app.waitUntil([&] { return waveforms() == 2; }));
+	f.app.call("automation.set", {{"showDataOnTracks", false}});
+	REQUIRE(f.app.waitUntil([&] { return waveforms() == 1; }));
 }
 
 TEST_CASE("Reveal Parameter on Write opens the automation track of a parameter that is written", "[ui]")

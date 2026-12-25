@@ -736,7 +736,7 @@ namespace gnubase::ui
 			next = sets.upper_bound(m_shownSet);
 		if (next == sets.end())
 			next = sets.begin();
-		m_shownGroup = group;
+		m_shownGroup = next != sets.end() ? group : std::string(); // with nothing to show, it starts over next time
 		m_openAutomation.clear();
 		if (next != sets.end())
 		{

@@ -4353,7 +4353,7 @@ namespace gnubase::engine
 					automationWithin(project, *lane, inBase(project, start, base), inBase(project, end, base)), 0, {}};
 				if (!given && !contains(clipboard.tracks, automationOwner(*lane)))
 					clipboard.tracks.push_back(automationOwner(*lane));
-				if (lane->bus != 0) // strip parameters only, of no plugin
+				if (lane->bus != 0) // strip parameters and direct routing switches, of no plugin
 				{
 					clipboard.lanes.push_back(std::move(copied));
 					continue;
@@ -4378,13 +4378,18 @@ namespace gnubase::engine
 
 		// A copied lane's parameter on a track, if the track has it: a plugin's in the slot at the same place, which
 		// must hold the same plugin (reference manual p. 878), an instrument's on a track with the same instrument. A
-		// bus has the strip's (#2761).
+		// bus has the strip's (#2761), and a top-level output bus the direct routing switches (#108).
 		std::optional<AutomationTarget> parameterOn(
 			const Project& project, const AutomationClipboard::Lane& copied, ObjectId id)
 		{
 			AutomationTarget target = copied.lane.target;
-			if (isBus(project, id))
-				return target.type == AutomationTargetType::Strip ? std::optional(target) : std::nullopt;
+			for (const Bus& bus : project.busses)
+				if (bus.id == id)
+				{
+					const bool has = target.type == AutomationTargetType::Strip ||
+						(target.type == AutomationTargetType::DirectRoute && hasHardwareRouting(bus));
+					return has ? std::optional(target) : std::nullopt;
+				}
 			const Track& track = project.trackById.at(id);
 			if (track.channel == 0)
 				return std::nullopt;
@@ -5704,8 +5709,8 @@ namespace gnubase::engine
 					"parameter if there is one, a target adding its lane only then. A track takes the parameters it "
 					"has, adding their lanes: a plugin's needs the same plugin in the slot at the same place, an "
 					"instrument's the same instrument; the others are left out. An input or output bus counts as a "
-					"track below the others, by its id in tracks, and has strip parameters. A shorter range cuts the "
-					"copy at the "
+					"track below the others, by its id in tracks, and has strip parameters, a top-level output bus "
+					"also direct routing switches. A shorter range cuts the copy at the "
 					"curve's value there, in a longer one its last value "
 					"holds up to the end. A lane it lands in gets its trim curve frozen first (automation.freezeTrim), "
 					"also with Trim on, so that it plays what was copied. A copy made at another sample rate than the "

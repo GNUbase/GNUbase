@@ -221,6 +221,9 @@
 				end
 				if event.name == "project.reset" or (event.name == "track.removed" and event.data.track == st.track)
 					or (event.name == "plugin.removed" and event.data.slot == target(document))
+					-- A removed track takes its insert slots along without plugin.removed.
+					or (event.name == "track.removed" and document:GetAttribute("slot") ~= nil
+						and not pcall(gnubase.plugin.get, {slot = target(document)}))
 					or (event.name == "channel.changed" and event.data.channel.id == target(document)
 						and event.data.channel.instrument ~= st.instrument) then
 					document:Close()

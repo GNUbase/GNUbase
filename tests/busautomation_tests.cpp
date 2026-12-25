@@ -673,3 +673,77 @@ TEST_CASE(
 	CHECK(f.plays(3840) == std::pair{true, false});
 	CHECK(f.plays(4800) == std::pair{false, true});
 }
+
+TEST_CASE("an output bus's direct routing switch lanes are copied and pasted, not onto an input bus", "[unit]")
+{
+	// Reference manual pp. 878-879.
+	Switched f;
+	f.switchAt(2, 0.0, 7200);
+	const ObjectId lane = f.lanes().at(0).at("id").get<ObjectId>();
+	const auto addBus = [&f](const char* direction)
+	{
+		return run(f.client, "bus.add", {{"direction", direction}, {"format", "stereo"}})
+			.at("bus")
+			.at("id")
+			.get<ObjectId>();
+	};
+	const auto lanesOf = [&f](ObjectId bus)
+	{ return run(f.client, "automationLane.list", {{"bus", bus}}).at("lanes"); };
+	const auto switchedOnAt = [&lanesOf](ObjectId bus, int64_t sample)
+	{
+		const Points points = BusLane::pointsOf(lanesOf(bus).at(0));
+		return std::count(points.begin(), points.end(), BusLane::at(sample, 1.0)) == 1;
+	};
+	CHECK(run(f.client, "automation.copy", {{"start", 0}, {"end", 24000}, {"tracks", {f.bus}}}).at("lanes") == 1);
+
+	// Later onto its own bus, as Paste Automation of All Tracks does and onto its lane.
+	CHECK(run(f.client, "automation.paste", {{"start", 48000}, {"end", 72000}}).at("lanes") == Json::array({lane}));
+	CHECK(switchedOnAt(f.bus, 55200));
+	CHECK(run(f.client, "automation.paste", {{"start", 96000}, {"end", 120000}, {"lanes", {lane}}}).at("lanes") ==
+		Json::array({lane}));
+	CHECK(switchedOnAt(f.bus, 103200));
+
+	// Onto a second output bus, which gets a lane.
+	const ObjectId output = addBus("output");
+	CHECK(run(f.client, "automation.paste", {{"start", 0}, {"end", 24000}, {"tracks", {output}}}).at("lanes").size() ==
+		1);
+	REQUIRE(lanesOf(output).size() == 1);
+	CHECK(lanesOf(output).at(0).at("target") == Switched::route(2));
+	CHECK(switchedOnAt(output, 7200));
+
+	// An input bus has no switches.
+	const ObjectId input = addBus("input");
+	CHECK(run(f.client, "automation.paste", {{"start", 0}, {"end", 24000}, {"tracks", {input}}}).at("lanes").empty());
+	CHECK(lanesOf(input).empty());
+}
+
+TEST_CASE("the test signal and the main meter follow an output bus's switch lanes", "[unit]")
+{
+	// docs/features/routing.md; only the test signal sounds, no input.
+	Switched f;
+	run(f.client, "audio.setDevice",
+		{{"sampleRate", 48000.0}, {"blockSize", 64}, {"outputChannels", 4}, {"captureSeconds", 60}});
+	f.switchAt(1, 1.0, 9600);
+	f.switchAt(2, 0.0, 9600);
+	run(f.client, "transport.locate", {{"position", 0}});
+	run(f.client, "transport.play");
+	run(f.client, "audio.testSignal", {{"enabled", true}});
+	const auto mainPeak = [&f] { return run(f.client, "meter.get").at("main").at("peak").at(0).get<double>(); };
+	const auto plays = [&f](int64_t frames)
+	{
+		const auto start = run(f.client, "audio.analyze", {{"channels", {0}}}).at("frames").get<int64_t>();
+		run(f.client, "audio.render", {{"frames", frames}});
+		const Json channels = run(f.client, "audio.analyze",
+			{{"channels", {0, 2}}, {"start", start + (frames / 2)}, {"frames", frames - (frames / 2)}})
+								  .at("channels");
+		return std::pair{channels.at(0).at("peak").get<double>(), channels.at(1).at("peak").get<double>()};
+	};
+	const auto before = plays(7200);
+	CHECK_THAT(before.first, WithinAbs(0.1, 0.001));
+	CHECK(before.second == 0.0);
+	CHECK_THAT(mainPeak(), WithinAbs(-20.0, 0.1));
+	const auto after = plays(19200);
+	CHECK(after.first == 0.0);
+	CHECK_THAT(after.second, WithinAbs(0.1, 0.001));
+	CHECK_THAT(mainPeak(), WithinAbs(-20.0, 0.1)); // of the pair that plays now
+}

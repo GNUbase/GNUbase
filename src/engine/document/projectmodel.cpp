@@ -1006,7 +1006,6 @@ namespace gnubase::engine
 			return target;
 		}
 
-		// The target of a lane on a bus (#2339): a parameter of the strip's sections.
 		const Bus& busWithId(const Project& project, ObjectId id)
 		{
 			const Bus* bus = busOrNull(project, id);
@@ -1015,6 +1014,8 @@ namespace gnubase::engine
 			return *bus;
 		}
 
+		// The target of a lane on a bus: a parameter of the strip's sections (#2339) or, on a top-level output bus, a
+		// direct routing switch (#108).
 		AutomationTarget busAutomationTarget(const Bus& bus, const Json& json)
 		{
 			AutomationTarget target;
@@ -7762,10 +7763,11 @@ namespace gnubase::engine
 				"(the fader, in dB, clamped from -144 to the project's maximum volume) or makes it the main mix "
 				"(mainMix: true), the output bus new channels are routed to and that is monitored. "
 				"Changes its pre, eq and strip sections as in channel.set; processing precedes the fader. "
-				"writeAutomation is the bus's Write Automation (W): while it is on, every section parameter writes "
-				"while playback runs as the lane's write does, a parameter without a lane gets one, reading, at its "
-				"first write, and turning it on turns reading on for the bus's lanes; the lanes are "
-				"automationLane.add's bus lanes. released says the control was released, as in channel.set. "
+				"writeAutomation is the bus's Write Automation (W): while it is on, every section parameter and "
+				"every switch of directRouting writes while playback runs as the lane's write does, one without a "
+				"lane gets one, reading, at its first write, and turning it on turns reading on for the bus's lanes; "
+				"the lanes are automationLane.add's bus lanes. released says the control was released, as in "
+				"channel.set. "
 				"A top-level output bus also accepts directRouting: summing and partial routes (slot 1-8, format, "
 				"ports, active). Slot 1 mirrors its existing ports and format; other slots map hardware outputs "
 				"after the bus fader, with format conversion. [] clears an extra mapping. Activating a slot switches "

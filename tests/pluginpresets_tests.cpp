@@ -719,6 +719,12 @@ TEST_CASE(
 	step(1);
 	CHECK(value() == -6.0); // the user preset after Quiet
 	CHECK(current() == std::vector<std::string>{"Warm"});
+	run(client, "plugin.renamePreset", {{"slot", slotId}, {"name", "Warm"}, {"newName", "Cosy"}});
+	CHECK(current() == std::vector<std::string>{"Cosy"}); // it stays the current one
+	step(-1);
+	CHECK(value() == -12.0);
+	step(1);
+	CHECK(current() == std::vector<std::string>{"Cosy"});
 	step(1);
 	CHECK(value() == 6.0); // and wraps around to Bright
 

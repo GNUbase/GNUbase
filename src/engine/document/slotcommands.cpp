@@ -1565,13 +1565,14 @@ namespace gnubase::engine
 				"Renames the GNUbase user preset name of a slot's plugin (an insert slot, or a hosted instrument's "
 				"slot, which has its channel's id) to newName, which no other user preset of the plugin may have "
 				"(Preset Management, reference manual p. 983). The preset keeps its attributes and stays the plugin's "
-				"default preset under its new name. Changes no project or history. Emits plugin.presetsChanged with "
+				"default preset and the current one of the slots that loaded it last under its new name. Changes no "
+				"project or history. Emits plugin.presetsChanged with "
 				"the slot and newName as name, and returns newName as name and its file.",
 				objectSchema({{"slot", idSchema}, {"name", {{"type", "string"}}}, {"newName", {{"type", "string"}}}},
 					{"slot", "name", "newName"}),
 				objectSchema({{"name", {{"type", "string"}}}, {"file", {{"type", "string"}}}}, {"name", "file"}),
 				false},
-			[this, &engine](CommandContext& context)
+			[this, &engine, stepStates](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				const PresetSlot slot = presetSlot(m_project, parameters);
@@ -1598,6 +1599,11 @@ namespace gnubase::engine
 							defaults[slot.plugin] = newName;
 							return defaults;
 						});
+				// It stays the current preset of the slots that loaded it last.
+				const std::string before = presetIdentity("user", {name, file.u8string(), {}, {}, {}});
+				for (auto& [id, state] : *stepStates)
+					if (state.plugin == slot.plugin && state.identity == before)
+						state.identity = presetIdentity("user", {newName, renamed.u8string(), {}, {}, {}});
 				context.emit("plugin.presetsChanged", {{"slot", slot.id}, {"name", newName}});
 				return Json{{"name", newName}, {"file", renamed.u8string()}};
 			});

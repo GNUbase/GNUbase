@@ -371,8 +371,9 @@ release and belong to milestone M19.
 ## Checks
 
 - `tests/busautomation_tests.cpp` (switch automation of output busses): the targets, lanes switching between two pairs
-  of ports and back after a locate, the set slots without reading, saving and loading, the refused busses and slots, and
-  a switch recorded with `bus.set` in both lanes and played back where it was made.
+  of ports and back after a locate, the set slots without reading, saving and loading, the refused busses and slots, a
+  switch recorded with `bus.set` in both lanes and played back where it was made, its lanes copied and pasted onto its
+  own and another output bus, and the test signal and the main meter following them.
 - `tests/routing_tests.cpp` (switch automation): the `directRoute` targets, `parameter.set` switching as `channel.set`
   and refusing a slot without a destination, save and load, sample-accurate switching at block sizes 64 and 127 with the
   graph's switch nodes, and write passes from `channel.set` and `parameter.set` for a channel and its `quickLink`

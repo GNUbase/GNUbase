@@ -266,6 +266,7 @@ namespace gnubase::ui
 				// The old project's open automation tracks and selected points go too: the new one's get their ids
 				// again.
 				m_openAutomation.clear();
+				m_shownGroup.clear(); // the Show options start with a group's first set again
 				m_selectedPoints.clear();
 				m_targets.clear();
 				m_targetsKeys.clear();
