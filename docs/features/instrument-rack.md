@@ -65,6 +65,9 @@ and channel-only steps refresh their values without a project read.
 
 ## Instrument selector
 
+`ui::InstrumentChoices` (`src/ui/instrumentchoices.h`) gives the inspector's and the track list's instrument lists the
+same offered instruments and their programs.
+
 The instrument selector (reference manual p. 984) lists No Instrument, then the offered instruments of the plugin
 manager's active instrument collection ([plugin-manager.md](plugin-manager.md)) that `processor.list` and `plugins.get`
 name, in the collection's order, with its folders as headers and its separators; the loaded one is checked. Built-in

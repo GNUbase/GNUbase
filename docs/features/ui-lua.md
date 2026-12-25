@@ -41,7 +41,8 @@ Lua reaches the engine only through the engine API, like every other client.
   `gnubase.ui.selectInProject`, which read and set the project window's selection (`tracks` of the track list, `events`
   of the event display, and `markers`, which it selects when no events are given) for the project rule editor
   ([project-rules.md](project-rules.md)), and the first also the channels and busses selected in the mixers
-  (`channels`), for the Export Audio Mixdown dialog ([mixdown.md](mixdown.md)), and `gnubase.ui.importMidi`, which the
+  (`channels`), for the Export Audio Mixdown dialog ([mixdown.md](mixdown.md)), `gnubase.ui.selectAddedTracks`, with
+  which the dialogs that add tracks select them ([track-list.md](track-list.md)), and `gnubase.ui.importMidi`, which the
   Import MIDI File dialog's Yes and No call with `newProject` to open the OS's file dialog for the MIDI file
   ([file-import.md](file-import.md)), and `gnubase.ui.openProject`, which opens a project file through the File menu's
   open path, asking about unsaved changes first ([project-files.md](project-files.md)) - the arranger editor's Open
