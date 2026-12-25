@@ -22,6 +22,7 @@ namespace gnubase::engine
 		std::vector<Speaker> ambisonics(int components)
 		{
 			std::vector<Speaker> result;
+			result.reserve(static_cast<size_t>(components));
 			for (int i = 0; i < components; ++i)
 				result.push_back(static_cast<Speaker>(static_cast<int>(Speaker::Acn0) + i));
 			return result;

@@ -136,7 +136,7 @@ namespace
 	double coordinate(const pugi::xml_node& block, const char* name)
 	{
 		const pugi::xml_node node = block.find_child_by_attribute("position", "coordinate", name);
-		REQUIRE(node);
+		REQUIRE(!node.empty());
 		return node.text().as_double();
 	}
 }
@@ -149,6 +149,7 @@ TEST_CASE("ADM blocks that stand still join, and those that moved keep their end
 		{0, 10, a}, {10, 10, a}, {20, 10, b}, {30, 10, b}, {40, 10, b}, {50, 10, a}, {60, 5, a}};
 	adm::simplify(blocks);
 	std::vector<std::pair<int64_t, int64_t>> spans;
+	spans.reserve(blocks.size());
 	for (const adm::Block& block : blocks)
 		spans.emplace_back(block.start, block.length);
 	// The move from 20 to 30, then what stands, the move back from 50 to 60 and what stands there.
@@ -221,7 +222,7 @@ TEST_CASE("adm.export writes a bed and objects with their audio and their positi
 	CHECK(names == std::vector<std::string>{"Bed", "Speaker & Co.", "Wide L", "Wide R"});
 	std::vector<std::string> labels;
 	for (const pugi::xml_node& channel : format.children("audioChannelFormat"))
-		if (channel.child("audioBlockFormat").child("speakerLabel"))
+		if (!channel.child("audioBlockFormat").child("speakerLabel").empty())
 			labels.emplace_back(channel.child("audioBlockFormat").child("speakerLabel").text().get());
 	CHECK(labels == std::vector<std::string>{"M+030", "M-030", "M+000", "LFE1", "M+110", "M-110"});
 
@@ -236,7 +237,7 @@ TEST_CASE("adm.export writes a bed and objects with their audio and their positi
 	CHECK(coordinate(voice, "Z") == Approx(1.0));
 	CHECK(voice.attribute("rtime").value() == std::string("00:00:00.00000"));
 	CHECK(voice.attribute("duration").value() == std::string("00:00:00.40000"));
-	CHECK(!voice.next_sibling("audioBlockFormat"));
+	CHECK(voice.next_sibling("audioBlockFormat").empty());
 	CHECK(coordinate(blockOf("AC_00031002"), "X") == Approx(-1.0));
 	CHECK(coordinate(blockOf("AC_00031003"), "X") == Approx(1.0));
 }

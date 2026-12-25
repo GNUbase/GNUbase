@@ -304,10 +304,11 @@ TEST_CASE("processor.list describes every built-in processor and its parameters"
 	for (const Json& processor : list)
 		ids.push_back(processor.at("id").get<std::string>());
 	CHECK(ids ==
-		std::vector<std::string>{"compressor", "delay", "dither", "drumMachine", "eq", "gainPan", "gate", "impulse",
-			"limiter", "noise", "noteProbe", "positionProbe", "reverb", "sampler", "sine", "testSynth"});
+		std::vector<std::string>{"ambisonicsRotator", "compressor", "delay", "dither", "drumMachine", "eq", "gainPan",
+			"gate", "impulse", "limiter", "noise", "noteProbe", "positionProbe", "reverb", "sampler", "sine",
+			"testSynth"});
 
-	const Json& synth = list[15];
+	const Json& synth = list[16];
 	CHECK(synth.at("instrument") == true);
 	CHECK(list[0].at("instrument") == false);
 	const Json& release = synth.at("parameters")[TestSynth::Release];
@@ -319,14 +320,14 @@ TEST_CASE("processor.list describes every built-in processor and its parameters"
 	CHECK(release.at("options").empty());
 
 	// Stepped parameters, with names for their values or without.
-	const Json& eq = list[4];
+	const Json& eq = list[5];
 	CHECK(eq.at("name") == "Parametric EQ");
 	const Json& type = eq.at("parameters")[2];
 	CHECK(type.at("name") == "Band 1 type");
 	CHECK(type.at("stepped") == true);
 	CHECK(type.at("options") == Json{"Bell", "Low shelf", "High shelf", "Low cut", "High cut"});
 	CHECK(type.at("default") == 3); // a low cut
-	const Json& bits = list[2].at("parameters")[0];
+	const Json& bits = list[3].at("parameters")[0];
 	CHECK(bits.at("name") == "Bits");
 	CHECK(bits.at("stepped") == true);
 	CHECK(bits.at("options").empty());

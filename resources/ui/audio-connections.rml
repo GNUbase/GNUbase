@@ -38,6 +38,9 @@
 				["quadro+LFE"] = gnubase.ui.translate{id="format.quadroLfe"},
 				["6.0 cine"] = gnubase.ui.translate{id="format.cine60"},
 				["6.0 music"] = gnubase.ui.translate{id="format.music60"},
+				["1OA"] = gnubase.ui.translate{id="format.ambisonics1"},
+				["2OA"] = gnubase.ui.translate{id="format.ambisonics2"},
+				["3OA"] = gnubase.ui.translate{id="format.ambisonics3"},
 			}
 			return labels[name] or name
 		end

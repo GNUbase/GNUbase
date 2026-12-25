@@ -60,8 +60,8 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
 - **Panner** (`resources/styles/mixer.rcss`). A strip whose channel has the surround panner is `.surround`: beside the
   pan knob it shows a second one from the rear to the front (`.mixer-pan-front`), instead of the combined panner's.
 - **Surround Pan section** (`.mixer-surround`, `section="surround"`). A knob for each of the panner's other settings, in
-  the mixers' strips (hidden until the mixer's layout setup shows it) and in the channel settings window. It is empty on
-  channels without the surround panner.
+  the mixers' strips (hidden until the mixer's layout setup shows it) and in the channel settings window. It is gone on
+  strips without the surround panner.
 - **Audio Connections** offers the formats for input and output busses, and for child busses those narrower than their
   parent.
 

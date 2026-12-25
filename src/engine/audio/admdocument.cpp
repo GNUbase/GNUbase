@@ -122,6 +122,7 @@ namespace gnubase::engine::adm
 		std::vector<Track> tracksOf(const Scene& scene)
 		{
 			std::vector<Track> tracks;
+			tracks.reserve(static_cast<size_t>(channelCount(scene.bed.format)) + scene.objects.size());
 			for (int c = 0; c < channelCount(scene.bed.format); ++c)
 				tracks.push_back({g_speakers, g_firstId + static_cast<uint32_t>(c), g_firstId});
 			for (size_t i = 0; i < scene.objects.size(); ++i)
@@ -187,7 +188,7 @@ namespace gnubase::engine::adm
 		programme.append_attribute("start") = timeText(0, scene.sampleRate).c_str();
 		programme.append_attribute("end") = end.c_str();
 		add(programme, "audioContentIDRef", "ACO_1001");
-		pugi::xml_node content =
+		const pugi::xml_node content =
 			named("audioContent", "audioContentID", "ACO_1001", "audioContentName", scene.programme);
 		for (size_t object = 0; object < beds + scene.objects.size(); ++object)
 			add(content, "audioObjectIDRef", objectId(object));
@@ -217,8 +218,8 @@ namespace gnubase::engine::adm
 		};
 		const auto addPack = [&](const std::string& name, const Track& first, int count)
 		{
-			pugi::xml_node pack = named("audioPackFormat", "audioPackFormatID", idOf("AP", first.type, first.pack),
-				"audioPackFormatName", name);
+			const pugi::xml_node pack = named("audioPackFormat", "audioPackFormatID",
+				idOf("AP", first.type, first.pack), "audioPackFormatName", name);
 			typed(pack, first.type);
 			for (int c = 0; c < count; ++c)
 				add(pack, "audioChannelFormatIDRef", idOf("AC", first.type, first.channel + static_cast<uint32_t>(c)));
@@ -257,7 +258,7 @@ namespace gnubase::engine::adm
 					frequency.append_attribute("typeDefinition") = "lowPass";
 					frequency.text().set("120");
 				}
-				pugi::xml_node block = addBlock();
+				const pugi::xml_node block = addBlock();
 				add(block, "speakerLabel", info.label);
 				addCoordinate(block, "azimuth", info.azimuth, 1);
 				addCoordinate(block, "elevation", info.elevation, 1);
@@ -288,12 +289,12 @@ namespace gnubase::engine::adm
 				node.append_attribute("formatLabel") = "0001";
 				node.append_attribute("formatDefinition") = "PCM";
 			};
-			pugi::xml_node stream =
+			const pugi::xml_node stream =
 				named("audioStreamFormat", "audioStreamFormatID", streamId, "audioStreamFormatName", "PCM_" + name);
 			pcm(stream);
 			add(stream, "audioChannelFormatIDRef", channelId);
 			add(stream, "audioTrackFormatIDRef", trackId);
-			pugi::xml_node trackFormat =
+			const pugi::xml_node trackFormat =
 				named("audioTrackFormat", "audioTrackFormatID", trackId, "audioTrackFormatName", "PCM_" + name);
 			pcm(trackFormat);
 			add(trackFormat, "audioStreamFormatIDRef", streamId);

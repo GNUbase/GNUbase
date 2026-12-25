@@ -39,14 +39,17 @@ namespace gnubase::engine::processors
 						in[c] = context.audio[c][i];
 					// Only the components of one order turn into each other.
 					for (size_t order = 0; order * order < channels; ++order)
-						for (size_t first = order * order, last = (order + 1) * (order + 1), to = first; to < last;
-							++to)
+					{
+						const size_t first = order * order;
+						const size_t last = (order + 1) * (order + 1);
+						for (size_t to = first; to < last; ++to)
 						{
 							float sum = 0.0f;
 							for (size_t from = first; from < last; ++from)
 								sum += (m_from[to][from] + ((m_to[to][from] - m_from[to][from]) * done)) * in[from];
 							context.audio[to][i] = sum;
 						}
+					}
 				}
 			});
 	}

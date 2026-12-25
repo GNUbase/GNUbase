@@ -12,6 +12,7 @@
 #include "engine/document/projectmodel.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/serialize.h"
+#include "engine/document/stripparameters.h"
 #include "engine/document/trackvisibility.h"
 #include "engine/document/warp.h"
 #include "engine/engine.h"
@@ -4418,7 +4419,7 @@ namespace gnubase::engine
 			for (const Bus& bus : project.busses)
 				if (bus.id == id)
 				{
-					const bool has = target.type == AutomationTargetType::Strip ||
+					const bool has = (target.type == AutomationTargetType::Strip && !isSurroundPan(target.parameter)) ||
 						(target.type == AutomationTargetType::DirectRoute && hasHardwareRouting(bus));
 					return has ? std::optional(target) : std::nullopt;
 				}

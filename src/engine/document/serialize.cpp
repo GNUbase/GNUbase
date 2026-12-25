@@ -2514,7 +2514,8 @@ namespace gnubase::engine
 			case AutomationTargetType::Strip:
 			{
 				// A parameter of a newer build stays, without playing, like an instrument's that is gone.
-				fits = onBus || project.channels.at(track.channel).format != ChannelFormat::None;
+				fits = onBus ? !isSurroundPan(lane.target.parameter)
+							 : project.channels.at(track.channel).format != ChannelFormat::None;
 				const processors::ParameterInfo* parameter = findStripParameter(lane.target.parameter);
 				minimum = parameter != nullptr ? parameter->minimum : std::numeric_limits<double>::lowest();
 				maximum = parameter != nullptr ? parameter->maximum : std::numeric_limits<double>::max();
