@@ -82,8 +82,8 @@ its GNUbase entry (`NoteExpressionSetup`, the channel's `noteExpression` in `src
 - **Record MIDI as Note Exp.** (`recordMidi`, p. 1302, #1515): a message that no expression has as its input is taken as
   the expression of its own MIDI kind, over that kind's range, while a note is held on its channel, live and in
   recordings. Without a note it stays an ordinary message, so nothing is lost. Controllers that are no expression of a
-  note always do: bank select (0, 32), data entry and the parameter numbers (6, 38, 96 to 101), the sustain pedal (64)
-  and the channel mode messages (120 to 127).
+  note always do: bank select (0, 32), data entry and the parameter numbers (6, 38, 96 to 101), the pedals that hold
+  notes (sustain 64, sostenuto 66, hold 2 69) and the channel mode messages (120 to 127).
 
 - **Overdub Note Exp.** (`overdub`, p. 1307, #1515): recording on the track records only the assigned messages, as the
   expression of the notes that its parts play there, on whatever channel the message comes; poly pressure reaches its
@@ -101,8 +101,8 @@ its GNUbase entry (`NoteExpressionSetup`, the channel's `noteExpression` in `src
   track received, also while the transport stands, but not poly pressure's, which is one key's. While the track
   overdubs, the notes that start get these values in place of their own points of these expressions, in playback and in
   the recording, up to the recording's end. `noteExpression.resetLatchBuffer` (Reset Latch Buffer) empties it, and so
-  does the end of each lap of a recorded cycle. The sequencer and the recorder each keep the buffer from the same
-  events, which include a reset.
+  does the end of each lap of a recorded cycle, also while recording is punched out. The sequencer and the recorder each
+  keep the buffer from the same events, which include the resets.
 
 - **Convert to Note Expression** (p. 1316, #1515): `noteExpression.convert` turns a part's controller events whose
   message the setup assigns into points of the notes that sound at them on their channel, over the expression's range,

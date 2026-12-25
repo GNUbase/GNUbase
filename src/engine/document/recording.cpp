@@ -422,7 +422,8 @@ namespace gnubase::engine
 		// becomes the expression of the notes of its unlocked parts that play there, their release phases included,
 		// take after take. In each note an expression's new points replace the old ones from the first to the last
 		// new one; with the latch buffer (latched) a value holds, for the notes that start later too, until the take
-		// ends or the buffer is reset (p. 1308). Returns whether it changed a note.
+		// ends or the buffer is reset (p. 1308), but not poly pressure's, which the buffer leaves out. Returns whether
+		// it changed a note.
 		bool overdubExpression(const Project& project, const Run& run, const Track& track, const Json& entry)
 		{
 			struct Point
@@ -476,6 +477,7 @@ namespace gnubase::engine
 								continue;
 							// A span of new points: from its first one, or where the note or the take starts, on.
 							std::optional<time::Ticks> open;
+							bool holds = false; // a latched value goes on
 							Json added = Json::array();
 							time::Ticks end = 0;
 							const auto close = [&](time::Ticks at)
@@ -492,9 +494,10 @@ namespace gnubase::engine
 								const bool resets = point.type.empty();
 								if (!resets && (point.type != type || (point.pitch >= 0 && point.pitch != note.pitch)))
 									continue;
+								const bool latches = latched && !resets && point.pitch < 0;
 								if (point.position < first)
 								{
-									if (!latched)
+									if (!latches && !resets)
 										continue;
 									open.reset(); // the latest value before it is what it starts with
 									added = Json::array();
@@ -502,15 +505,17 @@ namespace gnubase::engine
 								const time::Ticks at = std::max(point.position, first);
 								if (resets)
 								{
-									close(std::max(at - 1, open.value_or(at)));
+									if (std::exchange(holds, false))
+										close(std::max(at - 1, open.value_or(at)));
 									continue;
 								}
+								holds = holds || latches;
 								if (!open)
 									open = at;
 								added.push_back({{"position", at - noteStart}, {"value", point.value}});
 								end = at;
 							}
-							close(latched ? last : end);
+							close(holds ? last : end);
 						}
 						if (!notes.empty())
 							edits.emplace_back(partId, type, std::move(notes));
@@ -616,9 +621,9 @@ namespace gnubase::engine
 				"value of an expression of note.add's at position, become the expression of the notes of its unmuted, "
 				"unlocked parts that play there, up to the end of their release phases, or with pitch of those of that "
 				"pitch, and replace the expression's points from the first to the last new one in each note. With "
-				"latched, the latch buffer's, a value holds for the notes that start after it too, and replaces "
-				"their points up to the take's end or a point without a type, a reset of the buffer. chordEvents false "
-				"(midi.insertRetrospective) makes none. "
+				"latched, the latch buffer's, a value without a pitch holds for the notes that start after it too, and "
+				"replaces their points up to the take's end or a point without a type, a reset of the buffer. "
+				"chordEvents false (midi.insertRetrospective) makes none. "
 				"One undo step. "
 				"Announces recording.added with the result: the media files, clips and events added and the MIDI "
 				"parts recorded into. project, as project.revision reports it, is the project the recording was made "

@@ -20,11 +20,12 @@ namespace gnubase::engine::midi
 	}
 
 	// Whether Record MIDI as Note Exp. takes the message (#1515): not the controllers that are no expression of a
-	// note, the sustain pedal, bank select, data entry with its parameter numbers and the channel mode messages.
+	// note, the pedals that hold notes, bank select, data entry with its parameter numbers and the channel mode
+	// messages.
 	constexpr bool isExpressive(uint8_t message) noexcept
 	{
 		return message >= 128 ||
-			(message != 0 && message != 6 && message != 32 && message != 38 && message != 64 &&
+			(!graph::holdsNotes(message) && message != 0 && message != 6 && message != 32 && message != 38 &&
 				(message < 96 || message > 101) && message < 120);
 	}
 

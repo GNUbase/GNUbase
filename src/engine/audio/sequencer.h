@@ -500,7 +500,7 @@ namespace gnubase::engine
 		void remember(const MidiSequence& sequence, const graph::EventBuffer& events) noexcept;
 		// Plays the messages of the input that the track's note expression setup assigns as the expression of the
 		// notes the input holds on their channel, each expression's value over its range, in their place (#1513).
-		void assignExpression(const MidiSequence& sequence) noexcept;
+		void assignExpression(const MidiSequence& sequence, const graph::TransportBlock& transport) noexcept;
 		// Plays an event of m_overdubbed as the expression of the parts' notes that sound.
 		void playOverdubbed(const graph::ProcessEvent& event, uint32_t offset, graph::EventBuffer& out) noexcept;
 		// Such an event as the expression of the note that a note event sounds.
@@ -595,7 +595,8 @@ namespace gnubase::engine
 		// Extra voices for notes on ports: equal channel and pitch on different outputs must not end one another.
 		std::array<RoutedNote, g_notes> m_routed{};
 		std::array<bool, g_notes> m_routedLive{};
-		// Where the note that sounded last on each channel * 128 + pitch ended, for its release phase (#1515).
+		// Where the note that sounded last on each channel * 128 + pitch since playback jumped ended, or -1, for its
+		// release phase (#1515).
 		std::array<int64_t, g_notes> m_ended{};
 		size_t m_soundingCount = 0;
 		TransportJumps m_jumps;      // while stopped, its cursor is the position whose controller events were sent last
@@ -676,7 +677,7 @@ namespace gnubase::engine
 		graph::EventBuffer m_own;      // the track's own events, for the effects
 		graph::EventBuffer m_assigned; // assignExpression's, there once a sequence assigned a message
 		std::array<std::bitset<128>, 16> m_assignedHeld{}; // the notes the input holds, by channel, for it
-		graph::EventBuffer m_overdubbed;                   // see overdubbed; there once a sequence overdubs or latches
+		graph::EventBuffer m_overdubbed;                   // see overdubbed
 		// The latch buffer: the latest event of each assigned expression but poly pressure's, which is one key's.
 		std::array<std::optional<graph::ProcessEvent>, g_pointExpressionNames.size()> m_latched{};
 		std::atomic<bool> m_resetLatch{false};

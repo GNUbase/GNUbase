@@ -527,7 +527,7 @@ namespace gnubase::engine
 		  m_sequence(std::make_unique<const MidiSequence>()), m_input(graph::g_maxEventsPerBlock),
 		  m_direct(graph::g_maxEventsPerBlock),
 		  m_stripChase(std::make_shared<graph::EventBuffer>(graph::g_maxEventsPerBlock)),
-		  m_live(std::make_shared<LiveControls>())
+		  m_live(std::make_shared<LiveControls>()), m_overdubbed(graph::g_maxEventsPerBlock)
 	{
 		m_inputTo.fill(static_cast<uint16_t>(g_notes));
 		for (graph::EventBuffer& held : m_routedEffectHeld)
@@ -685,8 +685,6 @@ namespace gnubase::engine
 			[](const ExpressionInput& input) { return input.message.has_value(); });
 		if ((sequence->assignsExpression || sequence->expressesMidi) && m_assigned.capacity() == 0)
 			m_assigned = graph::EventBuffer(graph::g_maxEventsPerBlock);
-		if ((sequence->overdubs || sequence->latches) && m_overdubbed.capacity() == 0)
-			m_overdubbed = graph::EventBuffer(graph::g_maxEventsPerBlock);
 
 		// Sends before modifiers that change notes play what a sequencer without them plays (p. 1106).
 		const bool preSends = sequence->sends.pre && sequence->insertCount < sequence->effects.size() && modified;
@@ -899,7 +897,7 @@ namespace gnubase::engine
 		if (sequenceChanged)
 			takeEffects(sequence, context.eventsOut);
 		remember(sequence, context.eventsIn);
-		assignExpression(sequence);
+		assignExpression(sequence, context.transport);
 		if (sequence.effects.empty())
 		{
 			playOwn(sequence, context, context.eventsOut, sequenceChanged);
@@ -928,7 +926,17 @@ namespace gnubase::engine
 		runEffects(sequence, context, context.eventsOut);
 	}
 
-	void MidiSequencer::assignExpression(const MidiSequence& sequence) noexcept
+	namespace
+	{
+		// The latch buffer is reset at the end of each lap of a recorded cycle (p. 1308), also between a punch out and
+		// the next punch in.
+		bool resetsLatch(const graph::TransportSegment& segment) noexcept
+		{
+			return segment.lap && (segment.recording || segment.punchedOut);
+		}
+	}
+
+	void MidiSequencer::assignExpression(const MidiSequence& sequence, const graph::TransportBlock& transport) noexcept
 	{
 		using Type = graph::ProcessEvent::Type;
 		m_overdubbed.clear();
@@ -936,15 +944,24 @@ namespace gnubase::engine
 		const bool reset = m_resetLatch.exchange(false, std::memory_order_acquire);
 		if (reset || !sequence.latches)
 			m_latched.fill(std::nullopt);
-		if (reset && sequence.latches)
+		const auto addReset = [this](uint32_t offset)
 		{
 			graph::ProcessEvent event;
 			event.type = Type::NoteExpression;
+			event.offset = offset;
 			event.parameter = g_latchReset;
 			m_overdubbed.add(event);
-		}
+		};
+		if (reset && sequence.latches)
+			addReset(0);
+		for (size_t s = 0; sequence.latches && s < transport.segmentCount; ++s)
+			if (resetsLatch(transport.segments[s])) // before the input that comes at it
+				addReset(transport.segments[s].offset);
 		if (!sequence.assignsExpression && !sequence.expressesMidi)
+		{
+			m_assignedHeld.fill({}); // not followed meanwhile
 			return;
+		}
 		m_assigned.clear();
 		bool assigned = false;
 		for (const graph::ProcessEvent& event : m_input)
@@ -1472,11 +1489,17 @@ namespace gnubase::engine
 		for (size_t s = 0; s < transport.segmentCount; ++s)
 		{
 			const graph::TransportSegment& segment = transport.segments[s];
+			if (resetsLatch(segment))
+			{
+				m_latched.fill(std::nullopt);
+				for (const graph::ProcessEvent& event : m_overdubbed) // what came since stays
+					if (event.offset >= segment.offset && event.key == g_anyKey && event.parameter < m_latched.size())
+						m_latched.at(event.parameter) = event;
+			}
 			if (m_jumps.plays(segment)) // a start, a locate or a cycle jump
 			{
 				endAll(segment.offset, out);
-				if (segment.lap && segment.recording) // the latch buffer is reset at the cycle's end (p. 1308)
-					m_latched.fill(std::nullopt);
+				m_ended.fill(-1); // no release phase plays without its note
 				m_pass = segment.lap ? m_pass + 1 : 0;
 				findChased(sequence, segment.position, chase, false);
 				m_chaseNotes = (chase & g_chaseNotes) != 0;

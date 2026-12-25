@@ -1102,12 +1102,7 @@ namespace gnubase::engine
 			const time::Samples lapEnd = take.position + take.length;
 			for (auto& [channel, builder] : m_midiBuilders)
 				builder.endNotes(lapEnd + latencyShift(channel, take.latency));
-			if (startsLap(lapEnd, chunk.position))
-			{
-				m_midiCycled = true;
-				for (const MidiRecordTrack& track : m_midiCurrent.midiTracks) // as the sequencer does (p. 1308)
-					m_latched.erase(track.channel);
-			}
+			m_midiCycled = m_midiCycled || startsLap(lapEnd, chunk.position);
 			// A take that got no frames is left out of recording.add, and nothing was recorded in it: the next one
 			// takes its place, so the takes' indices stay those recording.add gets.
 			if (take.length == 0)
@@ -1142,7 +1137,10 @@ namespace gnubase::engine
 			if (input.overdubbed)
 			{
 				latch(input);
-				if (builder != m_midiBuilders.end() && m_midiCurrent.midiFilter.records(input.event))
+				// A reset is no MIDI input: the filter doesn't leave it out.
+				if (builder != m_midiBuilders.end() &&
+					(input.event.parameter == MidiSequencer::g_latchReset ||
+						m_midiCurrent.midiFilter.records(input.event)))
 					builder->second.overdub(position, input.event);
 				continue;
 			}
@@ -1191,6 +1189,11 @@ namespace gnubase::engine
 
 	void Recorder::overdubLatched(const Chunk& chunk)
 	{
+		// A cycle lap resets the buffers right where its take starts: that comes first.
+		for (size_t i = 0; i < chunk.eventCount; ++i)
+			if (const MidiInput& input = chunk.events[i];
+				input.overdubbed && input.offset == 0 && input.event.parameter == MidiSequencer::g_latchReset)
+				m_latched.erase(input.channel);
 		for (const auto& [channel, values] : m_latched)
 			if (const auto builder = m_midiBuilders.find(channel); builder != m_midiBuilders.end())
 				for (const auto& entry : values)
