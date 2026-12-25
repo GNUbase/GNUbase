@@ -310,7 +310,7 @@ TEST_CASE("starts and playback stay in phase after the device stood or the compu
 	if (plays)
 		REQUIRE(player.transport.play());
 	player.play(250);
-	player.now += 5 * g_second + 123456789; // the device's position counts on
+	player.now += (5 * g_second) + 123456789; // the device's position counts on
 	if (plays)
 	{
 		player.play(100);
