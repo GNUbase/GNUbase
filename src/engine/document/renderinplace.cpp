@@ -916,6 +916,7 @@ namespace gnubase::engine
 								createFreeFile(render->mixdown.parent_path(), render->mixdown.filename());
 							written.push_back(path.u8string());
 							Json mixed = mixFiles(parts, path, render->sampleFormat, render->sampleRate);
+							mixed["format"] = render->files.front().at("format"); // every part's
 							removeFiles(parts);
 							written = {path.u8string()};
 							render->files = {std::move(mixed)};
@@ -1610,8 +1611,9 @@ namespace gnubase::engine
 						{"index",
 							std::distance(siblings.begin(), std::find(siblings.begin(), siblings.end(), source.id)) +
 								1}};
+					// The bus's or, of a mixdown, the panners' format, by name: several have as many channels.
 					if (complete || !render->mixdown.empty())
-						trackParameters["channels"] = mediaFile.at("channels");
+						trackParameters["format"] = files[i].at("format");
 					else
 						trackParameters["format"] = formatName(from.format);
 					// A complete signal path holds the groups and effect channels: it plays into the bus after them.

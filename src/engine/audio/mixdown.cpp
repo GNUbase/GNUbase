@@ -365,8 +365,9 @@ namespace gnubase::engine
 			int firstChannel = 0;
 			std::vector<int> order; // each file channel's source channel, if they aren't in the source's order
 			std::string speaker;
-			std::vector<std::string> speakers; // of the file's channels
-			bool downmix = false;              // the source's channels averaged, not its first alone
+			ChannelFormat format = ChannelFormat::None; // the file's
+			std::vector<std::string> speakers;          // of the file's channels
+			bool downmix = false;                       // the source's channels averaged, not its first alone
 			float monoGain = 1.0F;
 			fs::path path;
 			fs::path part;
@@ -1578,7 +1579,8 @@ namespace gnubase::engine
 					const int64_t frames = tail > 0 ? std::max(length, target.audible) : target.frames;
 					finish(target, format, frames, job);
 					files.push_back({{"channel", target.exported}, {"name", target.name},
-						{"path", fs::absolute(target.path).u8string()}, {"frames", frames}});
+						{"path", fs::absolute(target.path).u8string()}, {"frames", frames},
+						{"format", formatName(target.format)}});
 					if (!target.speaker.empty())
 						files.back()["speaker"] = target.speaker;
 				}
@@ -1669,14 +1671,14 @@ namespace gnubase::engine
 						target.speaker = speakerName(layout[c]);
 						stem += "-" + target.speaker;
 					}
+					if (format.channelMode == "split" || format.channelMode == "mono")
+						target.format = ChannelFormat::Mono;
+					else
+						target.format = format.channelMode == "leftRight" ? ChannelFormat::Stereo : source;
 					if (format.channelMode == "split")
 						target.speakers = {target.speaker};
-					else if (format.channelMode == "mono")
-						target.speakers = {speakerName(Speaker::M)};
-					else if (format.channelMode == "leftRight")
-						target.speakers = {speakerName(Speaker::L), speakerName(Speaker::R)};
 					else
-						for (const Speaker speaker : layout)
+						for (const Speaker speaker : speakers(target.format))
 							target.speakers.emplace_back(speakerName(speaker));
 					target.path = path != parameters.end()
 						? fs::u8path(path->get<std::string>())
@@ -2446,8 +2448,9 @@ namespace gnubase::engine
 				"levels of the export on the meters while it renders, and their maxima until meter.reset (see "
 				"meter.get); realTime always does. afterExport (p. 1485) takes the files once they are written: "
 				"insertToPool adds clips of them to the pool, in poolFolder (a pool folder's id) if given; "
-				"createAudioTrack also places them where they start, on a new audio track per exported channel; both "
-				"are one undo step, and the job fails, keeping the files, if another project was opened meanwhile. "
+				"createAudioTrack also places them where they start, on a new audio track per exported channel, in "
+				"its files' format; both are one undo step, and the job fails, keeping the files, if another project "
+				"was opened meanwhile. "
 				"createNewProject, for WAV and AIFF files outside the project's audio folder, instead writes a project "
 				"file next to them, called name, with these tracks and this project's tempo and signatures; the open "
 				"project stays, and project.load opens the new one. The transport and its "
@@ -2455,12 +2458,11 @@ namespace gnubase::engine
 				"continues running, and separate plugin instances render in offline mode (or in real-time mode with "
 				"realTime). Refused while the device runs at "
 				"another sample rate than the project. Returns the files written, each with its channel, name, "
-				"absolute path, frames and start (in project samples) in the job result, and with afterExport the ids "
-				"of "
-				"the media, clips, tracks and events it made or project, the new project's path. Returns a cancellable "
-				"job immediately; progress and "
-				"completion "
-				"are job.progress and job.finished events. Rendering uses a private starting snapshot and leaves "
+				"absolute path, frames, format (its channel format, such as 7.1.4 or 1OA) and start (in project "
+				"samples) in the job result, and with afterExport the ids of the media, clips, tracks and events it "
+				"made or project, the new project's path. Returns a cancellable job immediately; progress and "
+				"completion are job.progress and job.finished events. Rendering uses a private starting snapshot and "
+				"leaves "
 				"playback running. The job fails, naming the plugin and its channel, when a plugin that plays live "
 				"can't be "
 				"made for the render or fails during it.",

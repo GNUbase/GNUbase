@@ -159,10 +159,11 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   (`mixdown.finishExport`, which only export jobs may call, in `src/engine/document/mixdownresult.cpp`):
   `insertToPool` adds a clip per file to the pool, in the pool folder `poolFolder` or at its top; `createAudioTrack`
   also places the clips, on a new audio track per exported channel (per speaker with `split`), where each file starts, so
-  the files of several cycle markers share their channel's track. Both are one undo step, which leaves the files. The
-  files are used where they are, at their own sample rate. If another project was opened meanwhile the job fails, but
-  keeps the files. `createNewProject`, for WAV and AIFF files, leaves the open project as it is and writes a project
-  file next to the exported ones, called `name`, with these tracks and events and the starting project's tempo,
+  the files of several cycle markers share their channel's track. The track has the file's `format` in the job's result,
+  such as `7.1.4` or `1OA`, as several formats have as many channels (tested). Both are one undo step, which leaves the
+  files. The files are used where they are, at their own sample rate. If another project was opened meanwhile the job
+  fails, but keeps the files. `createNewProject`, for WAV and AIFF files, leaves the open project as it is and writes a
+  project file next to the exported ones, called `name`, with these tracks and events and the starting project's tempo,
   signatures and project setup; it is refused for the project's own audio folder. The job's result has the ids of the
   `media`, `clips`, `tracks` and `events`, or the new file as `project`, and a queue's result has them per entry.
 - **Update Display** (p. 1486). With `updateDisplay`, and always with `realTime`, the meters show the levels of the

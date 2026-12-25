@@ -2615,6 +2615,64 @@ TEST_CASE("After Export takes a mixdown's files into the pool or onto new tracks
 	CHECK_THAT(reject(project.client, "mixdown.export", refused), ContainsSubstring("no pool folder"));
 }
 
+TEST_CASE("After Export makes audio tracks in the 3D or Ambisonics format of the files (#188, #190)", "[integration]")
+{
+	Session project;
+	const std::string format = GENERATE("7.1.4", "5.1.2", "1OA");
+	CAPTURE(format);
+	const auto [channel, bus] = project.addFormatTrack(format);
+	const Json range = {{"channels", {bus}}, {"start", 0}, {"end", 4000}, {"sampleFormat", "float32"}};
+	const auto formatOf = [&project](const Json& track)
+	{
+		const Json state = run(project.client, "project.get");
+		for (const Json& each : state.at("channels"))
+			if (each.at("track") == track)
+				return each.at("format").get<std::string>();
+		return std::string();
+	};
+
+	SECTION("on a new track, whose channels play on their own speakers")
+	{
+		Json parameters = range;
+		parameters["afterExport"] = "createAudioTrack";
+		const Json placed = project.exportMixdown(parameters);
+		CHECK(placed.at("files").at(0).at("format") == format);
+		REQUIRE(placed.at("tracks").size() == 1);
+		const Json track = placed.at("tracks").at(0);
+		CHECK(formatOf(track) == format);
+		const std::vector<float> exported = readFile(placed.at("files").at(0).at("path").get<std::string>()).samples;
+		REQUIRE(peakOf(exported) > 0.0F);
+		const Json state = run(project.client, "project.get");
+		for (const Json& each : state.at("channels"))
+			if (each.at("track") == track)
+				run(project.client, "channel.set", {{"channel", each.at("id")}, {"output", bus}});
+		run(project.client, "channel.set", {{"channel", channel}, {"mute", true}});
+		CHECK(firstDifference(readFile(project.exportedFile(range)).samples, exported) == -1);
+	}
+
+	SECTION("on mono tracks for split files")
+	{
+		Json parameters = range;
+		parameters["afterExport"] = "createAudioTrack";
+		parameters["channelMode"] = "split";
+		const Json placed = project.exportMixdown(parameters);
+		CHECK(placed.at("tracks").size() == speakers(formatFromName(format).value_or(ChannelFormat::None)).size());
+		for (const Json& track : placed.at("tracks"))
+			CHECK(formatOf(track) == "mono");
+	}
+
+	SECTION("in a new project")
+	{
+		Json parameters = range;
+		parameters["afterExport"] = "createNewProject";
+		const Json made = project.exportMixdown(parameters);
+		run(project.client, "project.load", {{"path", made.at("project")}});
+		const Json created = run(project.client, "project.get");
+		REQUIRE(created.at("tracks").size() == 1);
+		CHECK(formatOf(created.at("tracks").at(0).at("id")) == format);
+	}
+}
+
 TEST_CASE("After Export inserts nothing into a project opened while the mixdown renders", "[integration]")
 {
 	Session project;
