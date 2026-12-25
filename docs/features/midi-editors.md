@@ -57,7 +57,8 @@ orders them anew (`track.move`, a part move), or a new or loaded project (#625),
 - **Independent Track Loop** (pp. 700-701, 1142, #719): with the view's `trackLoop` on, the events that its parts have
   from `trackLoopStart` to `trackLoopEnd`, in project ticks, play again and again from the loop's start on, while the
   other parts, also on the same track, play as usual; what the parts have before the loop plays once, what they have
-  after it doesn't play. It works for the key, drum and list contents (not yet for audio parts), stops with the button
+  after it doesn't play. A note's release phase ends with the loop, and a note that the loop's end cuts has none.
+  It works for the key, drum and list contents (not yet for audio parts), stops with the button
   or the editor, and is view state as Solo Editor is: no undo step, the project stays as saved, renders in place and
   freezes don't follow it, mixdowns do. Turned on without a range, the loop takes the active part's. A start or an end
   given alone that passes the other moves it along; a loop is at least a sixty-fourth note long.
@@ -202,8 +203,8 @@ Editor), and saving the global track setup with the project.
 ## Checks
 
 - Independent Track Loop: `tests/trackloop_tests.cpp` checks the view's range, what a looped part plays beside another
-  part of its track, the project's end, the cycle, what each repeat starts with, the order of events at one position, and Repeat
-  Loop with its undo and Reset Quantize after it;
+  part of its track, the project's end, the cycle, what each repeat starts with, the order of events at one position,
+  release phases at the loop's end, and Repeat Loop with its undo and Reset Quantize after it;
   `tests/listeditor_ui_tests.cpp` drives the button, the fields, the ruler, the status line and the menu.
 - Solo Editor: `tests/sequencing_tests.cpp` renders a song offline with it on and off, in both modes and for the key,
   drum and list editor, and switches it while notes are held; `tests/renderinplace_tests.cpp` with a frozen track;

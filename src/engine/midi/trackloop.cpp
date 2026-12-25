@@ -109,6 +109,8 @@ namespace gnubase::engine::midi
 							again.id = newIds[note->id] = ++nextId;
 						moveWithOrigin(again, moved);
 						again.length = std::min(note->length, stop - again.position);
+						// A cut note has no release phase, whose points would be the rest of its own.
+						again.releaseLength = std::min(note->releaseLength, stop - again.position - again.length);
 						looped.notes[again.id] = std::move(again);
 					}
 				// Before the loop's own events there, which count.
@@ -176,7 +178,9 @@ namespace gnubase::engine::midi
 		MidiPart shown = part;
 		for (auto note = shown.notes.begin(); note != shown.notes.end();)
 		{
-			note->second.length = std::min(note->second.length, partEnd - start - note->second.position);
+			const time::Ticks left = partEnd - start - note->second.position;
+			note->second.length = std::min(note->second.length, left);
+			note->second.releaseLength = std::min(note->second.releaseLength, left - note->second.length);
 			note = note->second.position >= partEnd - start ? shown.notes.erase(note) : std::next(note);
 		}
 		for (auto event = shown.controllers.begin(); event != shown.controllers.end();)

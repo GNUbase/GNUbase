@@ -407,6 +407,49 @@ TEST_CASE("a loop's repeats start only with what stays in effect and isn't set a
 	}
 }
 
+TEST_CASE("a release phase ends with the loop, and with the part", "[unit]")
+{
+	Fixture f;
+	constexpr int64_t eighth = g_quarter / 2;
+	const auto note = [](int64_t quarter, int64_t quarters, const std::vector<int64_t>& eighths)
+	{
+		Json points = Json::array();
+		for (const int64_t at : eighths)
+			points.push_back({{"type", "volume"}, {"position", at * eighth}, {"value", 0.5}});
+		return Json{{"position", quarter * g_quarter}, {"length", quarters * g_quarter}, {"pitch", 72},
+			{"velocity", 0.5}, {"releaseLength", 2 * g_quarter}, {"expressions", points}};
+	};
+	// The project's eighths where expression plays, up to quarter 14.
+	const auto expressed = [&f]
+	{
+		std::vector<int64_t> eighths;
+		for (const engine::RenderExpression& each : f.engine.renderSnapshots().acquire().channels.at(0).expressions)
+			if (each.position < 14 * g_quarterSamples)
+				eighths.push_back(each.position / (g_quarterSamples / 2));
+		std::sort(eighths.begin(), eighths.end());
+		return eighths;
+	};
+
+	SECTION("a note that the loop's end cuts has none")
+	{
+		f.call("note.add", {{"part", f.part}, {"notes", {note(2, 2, {1, 3})}}});
+		f.set({{"trackLoop", true}, {"trackLoopStart", 5 * g_quarter}, {"trackLoopEnd", 7 * g_quarter}});
+		CHECK(expressed() == std::vector<int64_t>{13, 17, 21, 25});
+	}
+	SECTION("a note that ends in the loop has it up to the loop's end")
+	{
+		f.call("note.add", {{"part", f.part}, {"notes", {note(1, 1, {3, 5})}}});
+		f.set({{"trackLoop", true}, {"trackLoopStart", 5 * g_quarter}, {"trackLoopEnd", 7 * g_quarter}});
+		CHECK(expressed() == std::vector<int64_t>{13, 17, 21, 25});
+	}
+	SECTION("the part's end comes before the loop's")
+	{
+		f.call("note.add", {{"part", f.part}, {"notes", {note(7, 1, {1, 3})}}});
+		f.set({{"trackLoop", true}, {"trackLoopStart", 10 * g_quarter}, {"trackLoopEnd", 14 * g_quarter}});
+		CHECK(expressed() == std::vector<int64_t>{23});
+	}
+}
+
 TEST_CASE("the key switches of a track loop's repeats don't move the project's end", "[unit]")
 {
 	Fixture f;
