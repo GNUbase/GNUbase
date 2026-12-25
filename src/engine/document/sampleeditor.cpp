@@ -672,8 +672,7 @@ namespace gnubase::engine
 					parameters["end"] = range.end;
 					parameters["inserted"] = range.inserted;
 					parameters["revision"] = context.call("project.revision").at("revision");
-					const auto folder = model.file().empty() ? unsavedMediaFolder(engine.settingsDirectory())
-															 : mediaFolderFor(std::filesystem::u8path(model.file()));
+					const std::filesystem::path folder = model.writeFolder();
 					require(!folder.empty(), "there is no folder for the processed audio: save the project first");
 					return engine.startJob("sampleEditor.process",
 						[source = source, range, paste, operation = operation, folder = folder,

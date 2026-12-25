@@ -349,8 +349,8 @@ Double-click opens Editor in a Window the last two open the editor window instea
 
 ## Not yet
 
-Removing and renaming setup pane presets; the setup panes of the list and audio part editors' toolbars and info lines
-(p. 1575), which have no sections yet; the toolbar's Left and Right Divider (p. 65), sections with `divider` as the
+Removing and renaming setup pane presets; the setup panes of the list editor's toolbar and info line (p. 1575), which
+have no sections yet; the toolbar's Left and Right Divider (p. 65), sections with `divider` as the
 transport bar has. The Channel zone's contents (p. 73) with the channel strip (#107), shown as its zone's one tab until
 then; dragging a tab out of its zone to open it in a window; and after live reload, the windows the app opens and fills
 itself that aren't listed under Live reload (markers, on-screen keyboard, tempo track, sample editor, channel settings,

@@ -930,3 +930,42 @@ TEST_CASE("quick controls show what automation plays, also of another track's pa
 	CHECK(shows(0.25, -20.0, "On")); // the curves are back
 	f.app.call("transport.stop");
 }
+
+TEST_CASE("an output bus's direct routing switches follow their lanes in the mixer", "[ui]")
+{
+	App f;
+	const Json busses = f.app.call("project.get").at("busses");
+	const auto main =
+		std::find_if(busses.begin(), busses.end(), [](const Json& each) { return each.at("mainMix") == true; });
+	REQUIRE(main != busses.end());
+	const Json bus = main->at("id");
+	f.app.call("bus.set",
+		{{"bus", bus},
+			{"directRouting",
+				{{"routes",
+					Json::array({{{"slot", 2}, {"format", "stereo"}, {"ports", {"Output 1", "Output 2"}}}})}}}});
+	const std::string strip = ".mixer-channel[channel=" + bus.dump() + "]";
+	const auto lit = [&](int slot)
+	{
+		const std::string control = strip + " [param=\"directRouting.routes." + std::to_string(slot) + ".active\"]";
+		const Json found = f.app.ui().dom({}, control, 0).at("elements");
+		const Json names = found.empty() ? Json::array() : found.at(0).value("classes", Json::array());
+		return std::find(names.begin(), names.end(), "checked") != names.end();
+	};
+	const auto shows = [&](bool first, bool second)
+	{ return f.app.waitUntil([&] { return lit(1) == first && lit(2) == second; }); };
+	CHECK(shows(true, false));
+	const auto call = [&](const std::string& command, const Json& parameters)
+	{ return f.app.call(command, parameters); };
+	addLane(
+		call, "bus", bus, {{"type", "directRoute"}, {"number", 1}}, {point(0, 1.0, "step"), point(9600, 0.0, "step")});
+	addLane(
+		call, "bus", bus, {{"type", "directRoute"}, {"number", 2}}, {point(0, 0.0, "step"), point(9600, 1.0, "step")});
+	f.app.call("transport.locate", {{"position", 96000}});
+	CHECK(shows(false, true));
+	const Json shown = f.app.call("automation.values").at("channels").at(0).at("shown").at("directRouting");
+	CHECK(shown.at("routes").at(0).at("active") == false);
+	CHECK(shown.at("routes").at(1).at("active") == true);
+	f.app.call("transport.locate", {{"position", 0}});
+	CHECK(shows(true, false));
+}

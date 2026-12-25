@@ -24,7 +24,8 @@ The code is `src/ui/automationpanel.{h,cpp}`, registered in `src/app/appui.cpp` 
 - **Views** (p. 883): the view switch in the panel's tab row switches between the horizontal view, where the pages lay
   their controls out in rows, and the vertical one (the state class `.vertical` on `.automation-panel`), where they
   lay them out in a column. The user setting `ui.automationPanel` keeps the view and the shown page (`view`
-  `horizontal` or `vertical`, `page` `operations` or `settings`), so MCP and Lua switch them too with `settings.set`.
+  `horizontal` or `vertical`, `page` `operations` or `settings`), and Used Only below (`usedOnly`), so MCP and Lua
+  switch them too with `settings.set`.
 - **Pages**: the Operations tab and the Settings tab of the tab row switch the pages; the shown page gets `.checked`
   on its tab and `.hidden` leaves the other page.
 
@@ -46,6 +47,17 @@ The code is `src/ui/automationpanel.{h,cpp}`, registered in `src/app/appui.cpp` 
   second one keeps it on and shows a lock (`.locked`), a third turns it off. The buttons are `button[mode="..."]` and
   `button[setting="..."]`, show `.checked` from `automation.get`, and follow `automation.changed` and `project.reset`,
   whichever client changed the settings.
+- **Show options** (p. 893): the column headed Show has a button per parameter group (`button[run="automation.showEq"]`
+  and so on), which runs a UI command in the project window: `automation.showVolume`, `showPan`, `showEq`,
+  `showDynamics`, `showSends` or `showInserts`. Every track and bus row then shows the group's automation tracks, with
+  their lanes or without one, and no others: the manual doesn't say what happens to those that show, and an overview of
+  one parameter is what the options are for. A group with several parameter sets shows one of them, on all tracks the
+  same, and a repeated click the next, after the last the first again: the pan and the combined panner's two sides, an
+  equalizer band, the gate, the compressor or the limiter, a send, or eight parameters of an insert, those of the first
+  slot first. The sets are `automationLane.targets`' `parameterSet`, the groups its `parameterGroup`. Used Only
+  (`button[option="usedOnly"]`) limits them to automation tracks with automation, and skips the sets without any. Show
+  Used and Hide All are the track list's `track.showUsedAutomation` and `track.hideAllAutomation`. Which automation
+  tracks show is view state, so none of this changes the project ([automation-tracks.md](automation-tracks.md)).
 - **Automation Functions** (p. 889): the menu button opens `#automation-functions-menu` (in the project window's and
   the panel window's document), whose items run as the panel runs them:
   - Delete All Automation in Project sends `automation.delete`;
@@ -83,13 +95,15 @@ The code is `src/ui/automationpanel.{h,cpp}`, registered in `src/app/appui.cpp` 
 
 The options of p. 893–894, which `automation.get` returns and `automation.set` changes, so MCP and Lua set them too;
 the panel follows `automation.changed`, whichever client changed a setting, and `project.reset`, when another project
-brings its own, and shows a refused value as the setting is again. Of them, only Use Virgin Territory
-(`virginTerritory`) and Last Touched Parameter (`lastTouchedParameter`) have an effect in the panel so far — the rest
-are only stored until the panel's Operations page shows them. (The write mode and fill options of pp. 884–891,
-which `automation.get` and `automation.set` carry too, act in the engine since #122.)
+brings its own, and shows a refused value as the setting is again.
 
-- Show Data on Tracks, Use Virgin Territory (`virginTerritory`), Continue Writing on Transport
-  Jump, Reveal Parameter on Write: checkboxes.
+- Show Data on Tracks (`showDataOnTracks`, on by default), a checkbox: the automation tracks show the waveforms and the
+  parts' notes and controllers of their track's own lane, dimmed behind their curves, as far as the track shows them
+  itself (Part Data Mode, Smallest Track Height to Show Data).
+- Use Virgin Territory (`virginTerritory`) and Continue Writing on Transport Jump (`continueOnTransportJump`):
+  checkboxes.
+- Reveal Parameter on Write (`revealOnWrite`), a checkbox: as the writing of a lane begins (`automation.writing`), its
+  track shows its automation track, below those that show. One hidden while it is written stays hidden.
 - Last Touched Parameter: a list of Off, Show at Top and Show on Next Automation Track (`lastTouchedParameter`).
 - Return Time in seconds (0 to 10), Reduction Level in percent (0 to 100, default 50) and Spike Detection Range in
   milliseconds (0 to 200): text fields, sent when Enter is pressed or the field loses the focus, not while typing
@@ -118,11 +132,6 @@ step's `events`, so a fader drag's steps still read no project. In the project w
   automation track shows, instead of the next in order.
 - With `atTop`, touching a parameter whose automation track its track shows moves that automation track to the top of
   the track's.
-
-## Not yet
-
-The Operations page's Show options (p. 893), and the Settings page's stored options Show Data on Tracks and Reveal
-Parameter on Write, which act in the panel once their behavior exists.
 
 ## Checks
 
@@ -154,4 +163,10 @@ Parameter on Write, which act in the panel once their behavior exists.
   selected tracks' gaps with the value before them or the current value, and freezing the trim curves of every track,
   selected or not, in one undo step that undo takes back, and of the selected tracks only; the parameter selector's
   touched parameters at the top, Append Automation Track showing the last touched one with `nextAutomationTrack`, and
-  Show at Top moving the touched parameter's automation track to the top.
+  Show at Top moving the touched parameter's automation track to the top; the Show buttons opening a group's automation
+  tracks on all tracks, stepping through its sets, with Used Only, Show Used and Hide All, starting over after a
+  group with nothing to show and in a new project, and leaving the project as it was; Show Data on Tracks putting a
+  part's notes and an audio event's waveform on their track's automation tracks and taking them away; Reveal
+  Parameter on Write opening the automation track of a parameter as it is written, off and on, and leaving one hidden
+  meanwhile hidden.
+- `tests/parameter_tests.cpp`: the parameter groups and sets of `automationLane.targets`.
