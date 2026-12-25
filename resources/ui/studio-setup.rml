@@ -1,9 +1,10 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The studio setup dialog (#79, docs/features/studio-setup.md): the audio system, the audio device with its ports,
      the MIDI ports and the MIDI inputs' MPE setup, each a page that the devices list on the left selects, and a page
-     for each detected MPE input device (#1674). app::AppUi opens it (the UI command
-     window.studioSetup). Its Lua reads everything from the engine when the dialog loads and after Apply, and changes
-     it only through engine commands: Apply and OK send what the pages changed, Cancel drops it. -->
+     for each detected MPE input device (#1674). app::AppUi shows it in the settings window
+     (window.studioSetup) or opens it as a dialog (dialog.studioSetup, docs/features/settings-window.md). Its Lua reads everything from the engine when the dialog loads and after Apply, and changes
+     it only through engine commands: Apply and OK send what the pages changed, Cancel drops it. In the settings window
+     it follows the devices and ports while its category shows. -->
 <rml>
 <head>
 	<title>Studio Setup</title>
@@ -172,6 +173,7 @@
 		-- The dialog's state, in the UI's Lua: what the engine said when the dialog loaded, to send only what changed.
 		StudioSetup = {}
 		local setup = StudioSetup
+		setup.missed = {}
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
@@ -205,6 +207,24 @@
 		local function valueOf(element)
 			local value = element and element:GetAttribute("value")
 			return value ~= nil and tostring(value) or nil
+		end
+
+		-- Whether two values from the engine are the same, also objects and lists.
+		local function same(a, b)
+			if type(a) ~= "table" or type(b) ~= "table" then
+				return a == b
+			end
+			for key, value in pairs(a) do
+				if not same(value, b[key]) then
+					return false
+				end
+			end
+			for key in pairs(b) do
+				if a[key] == nil then
+					return false
+				end
+			end
+			return true
 		end
 
 		local function checked(element)
@@ -654,6 +674,7 @@
 
 		-- Shows the errors of commands that failed, and why the device chosen last can't be used or has no inputs.
 		local function report(document, errors)
+			setup.errors = errors
 			local messages = {table.unpack(errors)}
 			local problem = false
 			for _, describe in ipairs{failure, missingInput} do
@@ -680,20 +701,128 @@
 			end
 		end
 
-		-- Reads everything from the engine and fills the pages.
-		function setup.load(document)
-			setup.driverTouched = false
-			local devices = gnubase.audio.devices()
+		-- What the user sets with a control of a page, whatever the control's place: its id, or its port and class.
+		local function controlKey(control)
+			if control.id ~= "" then
+				return control.id
+			end
+			local element = control.parent_node
+			while not element:IsClassSet("port") and not element:IsClassSet("mpe-port") do
+				element = element.parent_node
+			end
+			local name
+			if element:HasAttribute("index") then
+				local port = setup.midiPorts[tonumber(element:GetAttribute("index"))]
+				name = portKey(port) .. tostring(port.input)
+			else
+				name = tostring(element:GetAttribute("name")) .. tostring(element:GetAttribute("input"))
+			end
+			return name .. " " .. control.class_name
+		end
+
+		-- The controls of a page, by their key. The MIDI Input list of the Note Expression Input page is none: it only
+		-- chooses what shows.
+		local function controlsOf(document, page)
+			local controls = {}
+			for _, control in ipairs(document:QuerySelectorAll("#page-" .. page .. " select, #page-" .. page .. " input")) do
+				if control.id ~= "mpe-input" then
+					controls[controlKey(control)] = control
+				end
+			end
+			return controls
+		end
+
+		-- What a control shows. The driver list has places in setup.drivers, which change with the devices.
+		local function shownBy(control)
+			if control:GetAttribute("type") == "checkbox" then
+				return checked(control)
+			end
+			local value = valueOf(control)
+			if control.id == "driver" then
+				local driver = setup.drivers[tonumber(value)]
+				return driver and driver.backend .. "/" .. driver.device or ""
+			end
+			return value
+		end
+
+		-- What the user changed on a page since fill built it, by the controls' keys.
+		local function edits(document, page)
+			local changed = {}
+			for key, control in pairs(controlsOf(document, page)) do
+				if shownBy(control) ~= setup.built[page].values[key] then
+					changed[key] = {value = shownBy(control), own = control:GetAttribute("own")}
+				end
+			end
+			return changed
+		end
+
+		-- Builds a page, with the user's edits of it if there are any to keep; it stays as it is if it shows the same
+		-- already. Whether it built it.
+		local function fill(document, page, rml, kept)
+			if kept ~= nil and setup.built[page].rml == rml then
+				return false
+			end
+			document:GetElementById("page-" .. page).inner_rml = rml
+			local values = {}
+			local controls = controlsOf(document, page)
+			for key, control in pairs(controls) do
+				values[key] = shownBy(control)
+			end
+			setup.built[page] = {rml = rml, values = values}
+			for key, edit in pairs(kept or {}) do
+				local control, wanted = controls[key], edit.value
+				if key == "driver" then
+					wanted = nil
+					for index, driver in ipairs(setup.drivers) do
+						if driver.backend .. "/" .. driver.device == edit.value then
+							wanted = tostring(index)
+						end
+					end
+				elseif control ~= nil and control.tag_name == "select" and
+					not rml:find('<option value="' .. escape(wanted) .. '"', 1, true) then
+					wanted = nil -- the list lacks it now
+				end
+				if control ~= nil and wanted == true then
+					control:SetAttribute("checked", "")
+				elseif control ~= nil and wanted == false then
+					control:RemoveAttribute("checked")
+				elseif control ~= nil and wanted ~= nil then
+					control:SetAttribute("value", wanted)
+				end
+				if control ~= nil and edit.own ~= nil then
+					control:SetAttribute("own", edit.own)
+				end
+			end
+			return true
+		end
+
+		-- Reads the audio device and shows it. keep: with what the user changed and hasn't applied yet, except the old
+		-- device's settings when it is another one now.
+		local function showAudio(document, keep)
+			local before = setup.status
 			setup.status = gnubase.audio.get()
 			setup.audioPorts = gnubase.audio.ports()
-			local midi = gnubase.midi.ports()
-			setup.midiPorts = midi.ports
-			setup.midiServices = midi.windowsMidiServices
-			setup.remote = gnubase.quickControl.remote()
-			setup.globalRemote = gnubase.quickControl.globalRemote()
-			setup.learnOn = setup.remote.learn ~= nil
-			setup.globalLearnOn = setup.globalRemote.learn ~= nil
 			local device = setup.status.device
+			local old = keep and before.device or nil
+			local sameDevice = keep and (old and old.backend) == (device and device.backend) and
+				(old and old.id) == (device and device.id)
+			if not sameDevice or (before.failed == nil) ~= (setup.status.failed == nil) or
+				(before.lost == nil) ~= (setup.status.lost == nil) then
+				setup.devices = gnubase.audio.devices()
+			end
+			local system, ofDevice
+			if keep then
+				system = edits(document, "system")
+				ofDevice = sameDevice and edits(document, "device") or {}
+				if not sameDevice then
+					system = {driver = system.driver, ["multi-processing"] = system["multi-processing"]}
+				end
+			end
+			local touched = sameDevice and setup.driverTouched
+			if fill(document, "system", audioSystemPage(setup.devices, setup.status), system) then
+				setup.driverTouched = touched or (system ~= nil and system.driver ~= nil)
+			end
+			fill(document, "device", audioDevicePage(setup.status, setup.audioPorts), ofDevice)
 			local deviceItem = document:GetElementById("devices-device")
 			if device ~= nil then
 				deviceItem:SetAttribute("data-i18n-user", "")
@@ -702,13 +831,27 @@
 				deviceItem:RemoveAttribute("data-i18n-user")
 				deviceItem.inner_rml = escape(gnubase.ui.translate{id="studioSetup.pageDevice"})
 			end
-			document:GetElementById("page-system").inner_rml = audioSystemPage(devices, setup.status)
-			document:GetElementById("page-device").inner_rml = audioDevicePage(setup.status, setup.audioPorts)
-			document:GetElementById("page-midi").inner_rml = midiPage(setup.midiPorts, setup.midiServices)
-			document:GetElementById("page-mpe").inner_rml = mpePage(setup.midiPorts)
-			document:GetElementById("page-remote").inner_rml = remotePage(setup.remote, setup.midiPorts, false)
-			document:GetElementById("page-global-remote").inner_rml =
-				remotePage(setup.globalRemote, setup.midiPorts, true)
+		end
+
+		-- Shows the MIDI ports and which backend Windows uses, what midi.ports answered. keep: with what the user changed
+		-- and hasn't applied yet.
+		local function showMidi(document, listed, keep)
+			local ports = listed.ports
+			local kept = {}
+			for _, page in ipairs{"midi", "mpe", "remote", "global-remote"} do
+				kept[page] = keep and edits(document, page) or nil
+			end
+			-- setup.midiPorts changes along with the rows that point into it: MIDI Activity may arrive while the texts are
+			-- translated.
+			local midi, mpe = midiPage(ports, listed.windowsMidiServices), mpePage(ports)
+			local remote = remotePage(setup.remote, ports, false)
+			local globalRemote = remotePage(setup.globalRemote, ports, true)
+			setup.midiPorts = ports
+			setup.midiServices = listed.windowsMidiServices
+			fill(document, "midi", midi, kept.midi)
+			fill(document, "mpe", mpe, kept.mpe)
+			fill(document, "remote", remote, kept.remote)
+			fill(document, "global-remote", globalRemote, kept["global-remote"])
 			-- A page for each detected MPE input device, named after it, after the Note Expression Input page.
 			local list = document:GetElementById("studio-devices")
 			for _, item in ipairs(document:QuerySelectorAll(".devices-mpe-device")) do
@@ -723,15 +866,84 @@
 					item.inner_rml = escape(port.mpeDevice)
 				end
 			end
-			setup.document = document
-			if not setup.subscribed then
-				setup.subscribed = true
-				gnubase.on("midi.activity", setup.activityArrived)
-				gnubase.midi.activityListen({on = true, listener = "studioSetup"})
-				gnubase.on("quickControl.remoteChanged", setup.remoteChanged)
-				gnubase.on("quickControl.globalRemoteChanged", setup.globalRemoteChanged)
+		end
+
+		-- Whether the pages follow the devices and ports: in the settings window, while the category shows.
+		local function follows()
+			return setup.showing and setup.document ~= nil and setup.document:IsClassSet("embedded-dialog")
+		end
+
+		-- Runs work that reads the pages or builds them. Every call of the engine or gnubase.ui.translate hands out the
+		-- events that have arrived, so meanwhile the handlers only note in setup.missed what changed, and it is read once
+		-- the work is done, until nothing more has changed.
+		local function undisturbed(work)
+			if setup.busy then
+				return work()
 			end
-			report(document, {})
+			setup.busy = true
+			local ok, problem = pcall(work)
+			while ok and next(setup.missed) ~= nil and follows() do
+				local missed = setup.missed
+				setup.missed = {}
+				ok, problem = pcall(function()
+					if missed.audio then
+						showAudio(setup.document, true)
+						report(setup.document, setup.errors)
+					end
+					if missed.midi then
+						local listed = gnubase.midi.ports()
+						if not same(listed.ports, setup.midiPorts) or listed.windowsMidiServices ~= setup.midiServices then
+							showMidi(setup.document, listed, true)
+						end
+					end
+				end)
+			end
+			setup.missed = {}
+			setup.busy = false
+			if not ok then
+				error(problem, 0)
+			end
+		end
+
+		-- The devices or ports changed, here or elsewhere: what is "audio" or "midi".
+		local function follow(what)
+			if follows() then
+				setup.missed[what] = true
+				undisturbed(function() end)
+			end
+		end
+
+		function setup.audioChanged()
+			follow("audio")
+		end
+
+		function setup.midiChanged()
+			follow("midi")
+		end
+
+		-- Reads everything from the engine and fills the pages.
+		function setup.load(document)
+			undisturbed(function()
+				setup.built = {}
+				showAudio(document, false)
+				setup.remote = gnubase.quickControl.remote()
+				setup.globalRemote = gnubase.quickControl.globalRemote()
+				setup.learnOn = setup.remote.learn ~= nil
+				setup.globalLearnOn = setup.globalRemote.learn ~= nil
+				showMidi(document, gnubase.midi.ports(), false)
+				setup.document = document
+				if not setup.subscribed then
+					setup.subscribed = true
+					gnubase.on("midi.activity", setup.activityArrived)
+					gnubase.midi.activityListen({on = true, listener = "studioSetup"})
+					gnubase.on("quickControl.remoteChanged", setup.remoteChanged)
+					gnubase.on("quickControl.globalRemoteChanged", setup.globalRemoteChanged)
+					gnubase.on("audio.changed", setup.audioChanged)
+					gnubase.on("audio.portsChanged", setup.audioChanged)
+					gnubase.on("midi.changed", setup.midiChanged)
+				end
+				report(document, {})
+			end)
 		end
 
 		-- A remote setup changed, e.g. a control was learned or another client changed it: the rows and Learn follow
@@ -840,9 +1052,14 @@
 			end
 		end
 
-		-- The handler goes with the document: the next one that opens loads this script again.
-		function setup.close()
-			setup.document = nil
+		-- The settings window shows the category, or another one: then Learn ends, as it does with the dialog.
+		function setup.shown(document)
+			setup.showing = true
+			setup.load(document)
+		end
+
+		function setup.left()
+			setup.showing = false
 			if setup.learnOn then
 				pcall(gnubase.quickControl.learnRemote, {})
 				setup.learnOn = false
@@ -851,10 +1068,19 @@
 				pcall(gnubase.quickControl.learnGlobalRemote, {})
 				setup.globalLearnOn = false
 			end
+		end
+
+		-- The handler goes with the document: the next one that opens loads this script again.
+		function setup.close()
+			setup.document = nil
+			setup.left()
 			if setup.subscribed then
 				gnubase.off("midi.activity", setup.activityArrived)
 				gnubase.off("quickControl.remoteChanged", setup.remoteChanged)
 				gnubase.off("quickControl.globalRemoteChanged", setup.globalRemoteChanged)
+				gnubase.off("audio.changed", setup.audioChanged)
+				gnubase.off("audio.portsChanged", setup.audioChanged)
+				gnubase.off("midi.changed", setup.midiChanged)
 				gnubase.midi.activityListen({on = false, listener = "studioSetup"})
 				setup.subscribed = false
 			end
@@ -1102,9 +1328,11 @@
 
 		-- Apply: sends the changes and shows what the engine made of them.
 		function setup.applyAndLoad(document)
-			local errors = setup.apply(document)
-			setup.load(document)
-			report(document, errors)
+			undisturbed(function()
+				local errors = setup.apply(document)
+				setup.load(document)
+				report(document, errors)
+			end)
 		end
 
 		-- OK: sends the changes and closes, unless a command failed.
@@ -1119,10 +1347,12 @@
 		end
 
 		function setup.reset(document)
-			local errors = {}
-			call(errors, gnubase.audio.reset)
-			setup.load(document)
-			report(document, errors)
+			undisturbed(function()
+				local errors = {}
+				call(errors, gnubase.audio.reset)
+				setup.load(document)
+				report(document, errors)
+			end)
 		end
 
 		function setup.controlPanel(document)
@@ -1141,11 +1371,12 @@
 	</script>
 </head>
 <body data-i18n-help="help.dialog.studioSetup" onload="StudioSetup.load(document)" onunload="StudioSetup.close()"
+	oncategoryshown="StudioSetup.shown(document)" oncategoryleft="StudioSetup.left()"
 	data-i18n-document-title="studioSetup.title">
 	<dialog id="studio-setup">
 		<div class="dialog-titlebar" data-i18n="studioSetup.title">Studio Setup</div>
 		<div class="content">
-			<listview id="studio-devices" value="system" onchange="StudioSetup.show(document, element:GetAttribute('value'))">
+			<listview id="studio-devices" data-i18n-label="studioSetup.pages" value="system" onchange="StudioSetup.show(document, element:GetAttribute('value'))">
 				<listitem id="devices-system" value="system" class="selected" data-i18n="studioSetup.pageSystem">Audio System</listitem>
 				<listitem id="devices-device" value="device" data-i18n="studioSetup.pageDevice">Audio Device</listitem>
 				<listitem id="devices-midi" value="midi" data-i18n="studioSetup.pageMidi">MIDI Port Setup</listitem>
@@ -1165,8 +1396,8 @@
 			<button id="reset-device" title="Opens the audio device again" data-i18n-title="studioSetup.resetTip"
 				onclick="StudioSetup.reset(document)" data-i18n="studioSetup.reset">Reset</button>
 			<button id="apply" onclick="StudioSetup.applyAndLoad(document)" data-i18n="studioSetup.apply">Apply</button>
-			<button id="cancel" result="cancel" data-i18n="common.cancel">Cancel</button>
-			<button id="ok" class="primary" onclick="StudioSetup.ok(document)" data-i18n="common.ok">OK</button>
+			<button id="cancel" class="dialog-only" result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button id="ok" class="primary dialog-only" onclick="StudioSetup.ok(document)" data-i18n="common.ok">OK</button>
 		</div>
 	</dialog>
 </body>

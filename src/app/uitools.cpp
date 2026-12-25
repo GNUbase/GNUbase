@@ -170,7 +170,8 @@ namespace gnubase::app
 		const Json focusResult = object({{"focus", {{"type", {"object", "null"}}}}}, {"focus"});
 
 		tools.push_back({"ui_windows",
-			"Lists GNUbase's open windows: each window's id, whether it's the main window, its size in pixels, its dp "
+			"Lists GNUbase's open windows: each window's id, whether it's the main window, its title, its size in "
+			"pixels, its dp "
 			"ratio (pixels per density-independent pixel: its monitor's scale times the UI scale) and its documents "
 			"(title, source file, whether visible and modal) and heldButtons, the mouse buttons (left, right, middle) "
 			"that ui_click's action down holds there and that haven't gone up yet, and cursor, the mouse pointer the "
@@ -198,6 +199,31 @@ namespace gnubase::app
 				{
 					return ui.dom(
 						windowOf(arguments), arguments.value("selector", std::string()), arguments.value("depth", -1));
+				})});
+
+		tools.push_back({"ui_accessibility",
+			"Reads what a screen reader gets of a window: a tree of its controls and texts, each with an id, a role "
+			"(window, dialog, button, toggleButton, checkBox, radioButton, comboBox, textField, slider, valueField, "
+			"list, listItem, table, row, tab, menuBar, menu, menuItem, status or text), a name, optionally a "
+			"description, a value, number with minimum and maximum, checked, expanded, selected, disabled, focusable, "
+			"focused and modal, its box in the window's pixels and its children. Shorter than ui_dom, and it says what "
+			"each control is and is called. While a modal dialog shows, it has only what that holds.",
+			object({{"window", windowProperty()}}), object({{"window", {{"type", "object"}}}}, {"window"}), true,
+			run([](ui::Automation& ui, const Json& arguments) { return ui.accessibility(windowOf(arguments)); })});
+
+		tools.push_back({"ui_accessibility_action",
+			"Does to a node of ui_accessibility, by its id, what a screen reader can: press clicks it, focus gives it "
+			"the keyboard focus and scrolls it into view, increment and decrement step a slider or a value field as "
+			"the Up and Down keys do. Fails for a node that is gone, disabled or can't do that.",
+			object({{"window", windowProperty()}, {"id", {{"type", "integer"}, {"minimum", 1}}},
+					   {"action", {{"type", "string"}, {"enum", {"press", "focus", "increment", "decrement"}}}}},
+				{"id", "action"}),
+			object(Json::object()), false,
+			run(
+				[](ui::Automation& ui, const Json& arguments)
+				{
+					return ui.act(windowOf(arguments), arguments.at("id").get<uint64_t>(),
+						arguments.at("action").get<std::string>());
 				})});
 
 		tools.push_back({"ui_screenshot",
