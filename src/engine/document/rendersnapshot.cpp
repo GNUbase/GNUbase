@@ -77,7 +77,7 @@ namespace gnubase::engine
 			return static_cast<uint8_t>(trackChannel.value_or(note.channel));
 		}
 
-		// A slot's Attack Compensation or Separation (p. 1271), or a track's delay (p. 171), in samples.
+		// A slot's Attack Compensation or Separation (p. 1271) in samples.
 		time::Samples milliseconds(const Project& project, double value)
 		{
 			return std::llround(value * project.sampleRate / 1000.0);
@@ -531,9 +531,12 @@ namespace gnubase::engine
 				channel.notes.push_back({noteStart - early, toSamples(project, noteEnd) - early, pitch, velocity,
 					played, false, 0, soundOutput(channel, sound)});
 				RenderNote& rendered = channel.notes.back();
-				if (delay < 0 && rendered.start == 0) // the part goes on while the notes held at the start play
+				const time::Ticks releaseEnd = std::min(noteEnd + note.releaseLength, end); // the part's
+				// The part goes on while the notes held at the start play, with their release phases.
+				if (delay < 0 && rendered.start == 0)
 				{
-					channel.midiParts.back().end = std::max(channel.midiParts.back().end, rendered.end);
+					channel.midiParts.back().end =
+						std::max(channel.midiParts.back().end, toSamples(project, releaseEnd) - early);
 					rendered.held = wanted - early;
 				}
 				if (slot != nullptr)
@@ -551,7 +554,6 @@ namespace gnubase::engine
 				}
 				if (pressures)
 					pressed[id] = {pitch, channel.notes.back().channel, channel.notes.back().output};
-				const time::Ticks releaseEnd = std::min(noteEnd + note.releaseLength, end); // the part's
 				for (const ExpressionPoint& point : note.expressions)
 				{
 					if (channel.expressionBypass || start + position + point.position >= releaseEnd)
@@ -1871,7 +1873,7 @@ namespace gnubase::engine
 			render.monitor = channel.monitor;
 			render.recordEnable = channel.recordEnable;
 			render.latencyCompensation = channel.latencyCompensation;
-			render.delay = track.frozen ? 0 : milliseconds(project, channel.delay);
+			render.delay = track.frozen ? 0 : delaySamples(project, channel);
 			if (render.recordEnable && track.writeAutomation &&
 				(track.type == TrackType::Midi || track.type == TrackType::Instrument) &&
 				project.automationSettings.suspendWrite.count("others") == 0)

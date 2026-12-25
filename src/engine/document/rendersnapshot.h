@@ -210,7 +210,7 @@ namespace gnubase::engine
 	struct RenderPart
 	{
 		time::Samples start = 0;
-		time::Samples end = 0; // or that of its last note that a track delay holds at the project's start
+		time::Samples end = 0; // or of the last note, with its release phase, that a track delay holds at the start
 		ObjectId id = 0;
 	};
 

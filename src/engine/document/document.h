@@ -2658,6 +2658,9 @@ namespace gnubase::engine
 	// such as the rule editors', stop there.
 	time::Ticks longestProjectTicks(const Project& project);
 
+	// By how many samples a channel's delay moves its track's events when they play (Channel::delay, #2930).
+	time::Samples delaySamples(const Project& project, const Channel& channel);
+
 	// Whether the tempo or signature track's Lock is on (reference manual pp. 162-163): commands that would change the
 	// tempo track's events or the time signature events refuse to then (#729, #1956, #2859).
 	bool trackLocked(const Project& project, TrackType type);

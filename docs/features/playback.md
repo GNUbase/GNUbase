@@ -112,7 +112,10 @@ The transport, and how audio, MIDI and instrument tracks play. The processing gr
     note that then ends before the left locator doesn't sound in the cycle, and with note chasing off
     (`midi.chaseNotes`) neither does one on the left locator that a negative delay moves before it.
   - **Recording** on a track with a delay puts takes where they were played, as live input isn't delayed. They then play
-    with the delay as the track's other events do, so not where they were heard while recording.
+    with the delay as the track's other events do, so not where they were heard while recording. Overdub Note Expression
+    ([note-expression-setup.md](note-expression-setup.md)) does go by what was heard: the values go into the notes that
+    the delay played there, so that they play again where they were heard. The delays of a layered instrument's layers
+    and a sound slot's Attack Compensation don't count there.
   - A **layer** of a layered instrument plays with the source's delay and its own
     ([layered-instruments.md](layered-instruments.md)). A **frozen** track's delay is in its freeze file and can't be
     changed until it is unfrozen, nor that of a MIDI track that plays into a frozen instrument track through its output.

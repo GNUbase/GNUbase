@@ -1448,7 +1448,7 @@ namespace gnubase::engine
 					require(!complete || render == snapshot.channels.end() || !render->muted,
 						track.name + " is muted: unmute it to render its complete signal path");
 					// From the project, as a frozen track's freeze file has the delay, but its RenderChannel none.
-					delays[std::llround(channel.delay * project.sampleRate / 1000.0)].push_back(id);
+					delays[delaySamples(project, channel)].push_back(id);
 					require(!complete || signalPath(project, track.channel).bus != 0,
 						track.name + " plays into no output bus: route it to one to render its complete signal path");
 					if (split)

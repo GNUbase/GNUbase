@@ -364,6 +364,25 @@ TEST_CASE("MIDI that a delay moves before the project start plays at it, notes w
 	}
 }
 
+TEST_CASE("a part goes on for the release phases of the notes that a delay holds at the project start", "[integration]")
+{
+	Song song;
+	const Added probe = song.add("instrument", {{"instrument", "noteProbe"}});
+	const ObjectId part = song.addPart(probe, 0);
+	run(song.client, "note.add",
+		{{"part", part},
+			{"notes",
+				{{{"position", 0}, {"length", ticks(1200)}, {"pitch", 60}, {"velocity", 0.8},
+					{"releaseLength", ticks(4000)},
+					{"expressions", {{{"type", "brightness"}, {"position", ticks(5000)}, {"value", 1.0}}}}}}}});
+	song.delay(probe, -1000.0); // the whole part
+	const RenderChannel channel = song.rendered(probe);
+	REQUIRE(channel.expressions.size() >= 1);
+	CHECK(channel.expressions.back().position == 5000);
+	REQUIRE(channel.midiParts.size() == 1);
+	CHECK(channel.midiParts[0].end == 5200); // so render in place renders the point
+}
+
 TEST_CASE("a delay is the same time at any tempo", "[integration]")
 {
 	Song song;
@@ -371,12 +390,15 @@ TEST_CASE("a delay is the same time at any tempo", "[integration]")
 	const ObjectId part = song.addPart(probe, 0);
 	song.addNote(part, 0, 12000, 60);
 	song.addNote(part, 24000, 36000, 64);
-	run(song.client, "tempo.add", {{"position", ticks(24000)}, {"bpm", 60.0}});
+	run(song.client, "track.set", {{"track", probe.track}, {"timeBase", "musical"}});
+	run(song.client, "project.set", {{"tempoTrackActive", true}});
+	run(song.client, "tempo.add", {{"position", ticks(24000)}, {"bpm", 60.0}, {"ramp", false}});
 	const std::vector<RenderNote> before = song.rendered(probe).notes;
 	song.delay(probe, 100.0);
 	const std::vector<RenderNote> after = song.rendered(probe).notes;
 	REQUIRE(before.size() == 2);
 	REQUIRE(after.size() == 2);
+	CHECK(before[1].end == 48000); // half as fast
 	for (size_t i = 0; i < 2; ++i)
 	{
 		CHECK(after[i].start == before[i].start + (100 * g_ms));
