@@ -2505,7 +2505,9 @@ menu input.editor-part-search
 }
 
 menu menuitem.hidden,
-menu menuseparator.hidden
+menu button.hidden,
+menu menuseparator.hidden,
+menu menuitem.hidden:first-child + menuseparator
 {
 	display: none;
 }

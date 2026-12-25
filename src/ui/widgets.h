@@ -43,6 +43,10 @@ namespace gnubase::ui
 	// Whether the element is the ancestor or inside it.
 	bool inside(const Rml::Element* element, const Rml::Element* ancestor);
 
+	// The text that names a button or a menu item: its own, with one space for any white space, without the keys that a
+	// menu item shows (ui/mainmenu.h) and its submenu.
+	std::string labelOf(const Rml::Element& element);
+
 	// The event a <menu> sends when it opens, before it moves inside its window, with the parameter "bottom": how tall
 	// its window must be, in pixels, to show it whole where it opens. The window can grow then, as a floating strip's
 	// does (docs/features/docking.md, #2443).

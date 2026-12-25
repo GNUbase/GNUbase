@@ -26,8 +26,7 @@ GNUbase's UI on macOS. Nothing here is implemented yet.
   roles from tags and classes, labels from text, `title` attributes and `<label for>`, states from attributes and
   pseudo-classes, frames from border boxes. Press is `Element::Click`, increment and decrement step value widgets as
   their arrow keys do.
-- The menu bar is GNUbase's own until the system menu bar comes (main-menu.md); once it does, VoiceOver reads it as
-  AppKit's.
+- The menus are in the system menu bar ([main-menu.md](main-menu.md)), which VoiceOver reads as AppKit's.
 
 ## Options
 

@@ -13,6 +13,7 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <utility>
@@ -118,6 +119,33 @@ namespace gnubase::ui
 		WindowId parent = 0;             // the window the dialog belongs to, if the OS supports that
 	};
 
+	// An item of a menu in the OS's menu bar.
+	struct SystemMenuItem
+	{
+		std::string text; // empty for a separator
+		std::optional<KeyPress> key;
+		bool enabled = true;
+		bool checked = false;
+		std::vector<SystemMenuItem> items; // its submenu's
+		std::function<void()> choose;      // what choosing it does; empty for a separator and a submenu's item
+	};
+
+	// The menus for the OS's menu bar (macOS, reference manual p. 55). Both it and choose run on the UI thread, while
+	// the window system handles the OS's events, so choose leaves the work to the shell's next step (Shell::post).
+	struct SystemMenuBar
+	{
+		struct Menu
+		{
+			std::string id;
+			std::string title;
+		};
+		// From left to right. The first is the application menu, which the OS names: its items are Preferences and
+		// Quit, and the window system adds the OS's own, such as Hide.
+		std::vector<Menu> menus;
+		// A menu's items as they are now, asked for each time it opens.
+		std::function<std::vector<SystemMenuItem>(const std::string& menu)> items;
+	};
+
 	// A mouse pointer's picture at a display scale: 8-bit RGBA, not premultiplied, top row first, with the point it
 	// points with in its pixels.
 	struct CursorImage
@@ -214,6 +242,14 @@ namespace gnubase::ui
 		// bar where the OS draws it with a menu of its own: Windows' system menu (reference manual p. 55). Picking it
 		// sends MenuBarToggled. Nothing elsewhere.
 		virtual void setMenuBarShown(WindowId window, bool shown) = 0;
+
+		// Whether the OS has a menu bar for GNUbase's menus outside its windows (macOS), and showing them there. The
+		// keys that the items show run through the key commands, so the menu bar takes one only while no window has
+		// the keyboard focus. setSystemMenuBar does nothing without such a menu bar.
+		virtual bool hasSystemMenuBar() const = 0;
+		virtual void setSystemMenuBar(const SystemMenuBar& menuBar) = 0;
+		// The window with the keyboard focus, or 0.
+		virtual WindowId focusedWindow() const = 0;
 
 		// What the keyboard layout has at a physical key's place (KeyPress::position), as its label: "Z" on a US
 		// layout, "Y" on a German one. Empty if the window system doesn't know.

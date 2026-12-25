@@ -320,8 +320,10 @@ target_link_libraries(gnubase-tests PRIVATE
 	pugixml::pugixml)
 
 if(APPLE)
-	target_sources(gnubase-tests PRIVATE coreaudiosettings_tests.cpp)
-	target_link_libraries(gnubase-tests PRIVATE "-framework CoreAudio" "-framework CoreFoundation")
+	target_sources(gnubase-tests PRIVATE coreaudiosettings_tests.cpp macmenubar_tests.mm)
+	set_source_files_properties(macmenubar_tests.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+	target_link_libraries(gnubase-tests PRIVATE
+		"-framework Cocoa" "-framework CoreAudio" "-framework CoreFoundation")
 endif()
 
 # The UI's tests (#48, #49) use SDL directly.

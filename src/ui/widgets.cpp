@@ -5,6 +5,7 @@
 #include "ui/widgetutils.h"
 
 #include <RmlUi/Core/Element.h>
+#include <RmlUi/Core/ElementText.h>
 #include <RmlUi/Core/Elements/ElementFormControlSelect.h>
 #include <RmlUi/Core/Event.h>
 #include <RmlUi/Core/Factory.h>
@@ -146,6 +147,42 @@ namespace gnubase::ui
 						option != nullptr && !option->GetAttribute<Rml::String>("value", "").empty())
 						option->SetAttribute("data-i18n-user", "");
 		}
+	}
+
+	namespace
+	{
+		// The text of the element's descendants, without the keys that a menu item shows (ui/mainmenu.h).
+		void collectText(const Rml::Element& element, std::string& text)
+		{
+			if (const auto* node = rmlui_dynamic_cast<const Rml::ElementText*>(&element))
+				text += node->GetText();
+			// Not the menu of a submenu's item, which has items of its own.
+			if (element.IsClassSet("menu-keys") || element.GetTagName() == "menu")
+				return;
+			for (int i = 0; i < element.GetNumChildren(); ++i)
+				collectText(*element.GetChild(i), text);
+		}
+	}
+
+	std::string labelOf(const Rml::Element& element)
+	{
+		std::string text;
+		collectText(element, text);
+		std::string result;
+		bool space = false;
+		for (const char c : text)
+		{
+			if (c == ' ' || c == '\n' || c == '\t' || c == '\r')
+			{
+				space = !result.empty();
+				continue;
+			}
+			if (space)
+				result += ' ';
+			space = false;
+			result += c;
+		}
+		return result;
 	}
 
 	bool inside(const Rml::Element* element, const Rml::Element* ancestor)

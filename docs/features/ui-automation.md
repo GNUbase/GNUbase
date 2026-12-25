@@ -21,6 +21,8 @@ elements, and mouse and keyboard input. [mcp.md](../mcp.md#ui-tools) is the guid
   `ui_drag`, `ui_drop`, `ui_wheel`, `ui_key`, `ui_text`, `ui_close`, which asks to close a window or to quit as the
   OS does, `ui_window`, which activates, minimizes or restores a window as the Windows dialog does
   ([workspaces.md](workspaces.md)) or takes its keyboard focus away (`deactivate`, `KeyPress::focusLost`, #2143),
+  `ui_menu_bar`, which lists the menus in macOS's system menu bar and chooses an item, since no selector reaches them
+  there ([main-menu.md](main-menu.md), #443),
   and `ui_file_dialog`, which answers file dialogs (`Shell::answerFileDialog`), to the MCP server; the windowed app
   serves them with `--mcp-http`, next to the engine's tools and `script_run`. Headless GNUbase has no UI and no UI tools. A screenshot comes back as MCP image content, a PNG: a tool returns the
   PNG as `Json::binary`, which `mcp::Server` sends as an image. PNG encoding runs on the server's thread.

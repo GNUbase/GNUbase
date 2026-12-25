@@ -742,6 +742,12 @@ namespace gnubase::ui
 		}
 	}
 
+	void Docking::hideMenuBars()
+	{
+		m_menuBarsHidden = true;
+		apply();
+	}
+
 	void Docking::addKeyCommands(KeyCommands& keys)
 	{
 		struct Toggle
@@ -1012,6 +1018,8 @@ namespace gnubase::ui
 
 	bool Docking::visible(const std::string& window, const std::string& name) const
 	{
+		if (m_menuBarsHidden && name == "menuBar")
+			return false;
 		if (const Rml::Element* zone = element(window, "[zone=" + name + "]"))
 		{
 			const Json* value = find(m_layout, {"windows", window, "zones", name, "visible"});
@@ -1735,6 +1743,8 @@ namespace gnubase::ui
 		{
 			for (Rml::Element* toggle : elements(doc, "[toggle]"))
 			{
+				if (m_menuBarsHidden && attribute(*toggle, "toggle") == "menuBar")
+					toggle->SetClass("hidden", true);
 				if (visible(window, attribute(*toggle, "toggle")))
 					toggle->SetAttribute("checked", "");
 				else

@@ -390,6 +390,20 @@ namespace gnubase::app
 			run([](ui::Automation& ui, const Json& arguments)
 				{ return ui.arrange(windowOf(arguments), arguments.at("action").get<std::string>()); })});
 
+		tools.push_back({"ui_menu_bar",
+			"On macOS, where the menus are in the system menu bar and not in the windows: lists its menus with their "
+			"items, each with its text, key, whether it's enabled and checked, and its submenu's items; an empty "
+			"object is a separator. With item, chooses that item as the user would, e.g. [\"Studio\", \"Studio "
+			"Setup...\"]; it runs in the UI's next step, in the window with the keyboard focus: use ui_wait for what "
+			"it "
+			"opens. Elsewhere it fails, as ui_click opens the menus in the windows.",
+			object({{"item",
+				{{"type", "array"}, {"items", {{"type", "string"}}},
+					{"description", "The texts from the menu to the item in it."}}}}),
+			object({{"menus", {{"type", "array"}}}}, {"menus"}), false,
+			run([](ui::Automation& ui, const Json& arguments)
+				{ return ui.menuBar(arguments.value("item", std::vector<std::string>())); })});
+
 		tools.push_back({"ui_file_dialog",
 			"Lists the file dialogs that wait for an answer, e.g. after File > Open: each with its id, kind (open, "
 			"save or folder), title, filters and the location it starts in. With dialog, first answers that one as "

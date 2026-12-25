@@ -54,6 +54,23 @@ namespace gnubase::ui
 			return result;
 		}
 
+		Json menuItems(const std::vector<SystemMenuItem>& items)
+		{
+			Json result = Json::array();
+			for (const SystemMenuItem& item : items)
+			{
+				Json shown = Json::object();
+				if (!item.text.empty())
+					shown = {{"text", item.text}, {"enabled", item.enabled}, {"checked", item.checked}};
+				if (item.key)
+					shown["key"] = keyName(*item.key);
+				if (!item.items.empty())
+					shown["items"] = menuItems(item.items);
+				result.push_back(std::move(shown));
+			}
+			return result;
+		}
+
 		// The text of the element and its descendants.
 		void collectText(Rml::Element& element, std::string& text)
 		{
@@ -590,6 +607,38 @@ namespace gnubase::ui
 		else
 			throw std::invalid_argument("action is activate, deactivate, minimize or restore, not " + action);
 		return Json::object();
+	}
+
+	Json Automation::menuBar(const std::vector<std::string>& path)
+	{
+		const SystemMenuBar* bar = m_shell.systemMenuBar();
+		if (bar == nullptr)
+			throw std::invalid_argument("the menus are in the windows here: click them there");
+		SystemMenuItem menus; // as the items of one
+		for (const SystemMenuBar::Menu& menu : bar->menus)
+		{
+			SystemMenuItem& shown = menus.items.emplace_back();
+			shown.text = menu.title;
+			shown.items = bar->items(menu.id);
+		}
+		if (!path.empty())
+		{
+			const SystemMenuItem* chosen = &menus;
+			for (const std::string& text : path)
+			{
+				const auto found = std::find_if(chosen->items.begin(), chosen->items.end(),
+					[&text](const SystemMenuItem& item) { return !text.empty() && item.text == text; });
+				if (found == chosen->items.end())
+					throw std::invalid_argument("there is no menu item " + text);
+				if (!found->enabled)
+					throw std::invalid_argument("the menu item " + text + " is disabled");
+				chosen = &*found;
+			}
+			if (!chosen->choose)
+				throw std::invalid_argument(chosen->text + " is a menu: name one of its items too");
+			chosen->choose();
+		}
+		return {{"menus", menuItems(menus.items)}};
 	}
 
 	Json Automation::close(std::optional<WindowId> window, bool quit)
