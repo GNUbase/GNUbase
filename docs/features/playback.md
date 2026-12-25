@@ -20,17 +20,21 @@ The transport, and how audio, MIDI and instrument tracks play. The processing gr
 - **Start modes and Play Project Range** (#2695, reference manual pp. 301-303): `transport.set` `startMode` is `cursor`
   (the project cursor), `cycleStart` (the left locator), `selection` (the project window's selection start; refused and
   unchanged without one) or `selectionOrCycleStart` (the selection start, else the left locator); return to start
-  position on stop is `returnToStart`. The UI keeps the project window's selection current with
+  position on stop is `returnToStart`, which `transport.toggle` switches too. The UI keeps the project window's selection current with
   `transport.setSelection`: the selection range's start and end in project samples, else the selected events' earliest
-  start and latest end, and the tracks they are on. It changes no project, but it is a command, not a query: it is in
+  start and latest end, and the tracks they are on; a range of no length gives way to selected events. It changes no project, but it is a command, not a query: it is in
   `engine.commandLog`, which shows the selection a later `transport.playProjectRange` used, and MCP doesn't call it
   read-only. The UI binding sends it with `sendState`, which doesn't send a drag's waiting steps first.
+  `transport.locate` goes to the selection's bounds with the targets `selectionStart` and `selectionEnd`, refused
+  without one, and `event.locateNext` and `event.locatePrevious` go to the next or previous start or end of the audio
+  events and parts and MIDI parts on `tracks` (#2886, p. 302); without a further one the cursor stays and `event` is null.
   `transport.play` starts from the selected start mode less `preRoll`,
   and a play request can stop at a position, at its exact sample and through cycle mode. `transport.playProjectRange`
   runs Transport menu's Play Project Range commands for that selection: start at or stop at the selection bounds, play
   two seconds up to the selection start or end, play the selection, loop the selection (setting the locators and cycle),
   and the two solo variants, which temporarily solo the selection's tracks while playing and restore the channels' prior
-  solo states when playback stops, without an undo step. What writes the project to a file meanwhile (`project.save`,
+  solo states when playback stops, without an undo step. Those four are refused while the selection has no length, as
+  after a click with the range selection tool, and change nothing then. What writes the project to a file meanwhile (`project.save`,
   `project.saveNewVersion`, auto save, `project.saveTemplate`, `project.backup` and `arranger.flatten` into new projects) takes the solo states from before
   the playback, so a file never has the temporary solo. The selection pre-roll and post-roll items (p. 303) are still
   to come.

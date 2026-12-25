@@ -5706,15 +5706,31 @@ namespace gnubase::engine
 		{
 			const auto name = target->get<std::string>();
 			if (name == "projectStart")
+			{
 				position = 0;
+			}
 			else if (name == "projectEnd")
+			{
 				position = projectEnd();
+			}
 			else if (name == "leftLocator")
+			{
 				position = m_transport.settings().left;
+			}
 			else if (name == "rightLocator")
+			{
 				position = m_transport.settings().right;
+			}
+			else if (name == "selectionStart" || name == "selectionEnd")
+			{
+				require(m_selectionStart >= 0 && m_selectionEnd >= 0, "there is no selection");
+				position = name == "selectionStart" ? m_selectionStart : m_selectionEnd;
+			}
 			else
-				throw CommandError("no target " + name + "; use projectStart, projectEnd, leftLocator or rightLocator");
+			{
+				throw CommandError("no target " + name +
+					"; use projectStart, projectEnd, leftLocator, rightLocator, selectionStart or selectionEnd");
+			}
 		}
 		else
 		{
@@ -5884,6 +5900,8 @@ namespace gnubase::engine
 		require(m_selectionStart >= 0 && m_selectionEnd >= 0, "there is no selection");
 		const time::Samples start = m_selectionStart;
 		const time::Samples end = m_selectionEnd;
+		// Refused before anything changes: the locators, cycle mode and solo states stay.
+		const auto needLength = [start, end] { require(end > start, "the selection has no length"); };
 		const auto twoSeconds = static_cast<time::Samples>(std::llround(2.0 * m_snapshots.latest().sampleRate));
 		bool loop = false;
 		bool solo = false;
@@ -5909,12 +5927,14 @@ namespace gnubase::engine
 		}
 		else if (action == "selection" || action == "selectionSolo")
 		{
+			needLength();
 			from = start;
 			stopAt = end;
 			solo = action == "selectionSolo";
 		}
 		else if (action == "loopSelection" || action == "loopSelectionSolo")
 		{
+			needLength();
 			from = start;
 			loop = true;
 			solo = action == "loopSelectionSolo";
@@ -6033,13 +6053,15 @@ namespace gnubase::engine
 		command("transport.toggle",
 			"Stops playback if it plays (including MIDI reset with midi.resetOnStop on), otherwise starts it. "
 			"With setting, switches that on or off instead: cycle, "
-			"punchIn, punchOut, lockPunchToLocators, preRoll, postRoll, metronome (see transport.set), or record (on "
+			"punchIn, punchOut, lockPunchToLocators, preRoll, postRoll, metronome, returnToStart (see transport.set), "
+			"or record (on "
 			"as transport.record, "
 			"off punches out, or cancels a recording that waits for its own start; with punchIn on, playback still "
 			"punches in at the punch in position). While lockRecord is on, it neither stops nor punches out a "
 			"recording unless it gets confirmed.",
 			R"({"type": "object", "additionalProperties": false, "properties": {"setting": {"type": "string",
-				"enum": ["cycle", "punchIn", "punchOut", "lockPunchToLocators", "preRoll", "postRoll", "metronome", "record"]},
+				"enum": ["cycle", "punchIn", "punchOut", "lockPunchToLocators", "preRoll", "postRoll", "metronome",
+					"returnToStart", "record"]},
 				"confirmed": {"type": "boolean"}}})",
 			[this, unlocked](const Json& parameters)
 			{
@@ -6069,6 +6091,8 @@ namespace gnubase::engine
 						value = &settings.preRoll;
 					else if (setting == "postRoll")
 						value = &settings.postRoll;
+					else if (setting == "returnToStart")
+						value = &settings.returnToStart;
 					*value = !*value;
 					setTransportSettings(settings);
 					return;
@@ -6086,8 +6110,9 @@ namespace gnubase::engine
 		command("transport.locate",
 			"Moves the project cursor to a position in samples, 0 to 2^48, by seconds from where it is (back if "
 			"negative, not before the project start or past 2^48 samples: the transport bar's rewind and forward), or "
-			"to a target: projectStart, projectEnd (the end of the last event, at most 2^48 samples), leftLocator or "
-			"rightLocator. While playing, playback continues from there.",
+			"to a target: projectStart, projectEnd (the end of the last event, at most 2^48 samples), leftLocator, "
+			"rightLocator, or selectionStart or selectionEnd (the project window's selection, transport.setSelection; "
+			"refused without one). While playing, playback continues from there.",
 			R"({"type": "object", "additionalProperties": false, "properties": {"position": {"type": "integer",
 				"minimum": 0, "maximum": 281474976710656}, "by": {"type": "number"}, "target": {"type": "string"}}})",
 			[this](const Json& parameters) { locate(parameters); });
@@ -6148,7 +6173,8 @@ namespace gnubase::engine
 		engine.registerCommand(
 			{"transport.setSelection", 1,
 				"Sets the project window's current selection, which the selection start modes (transport.set "
-				"startMode) and transport.playProjectRange use: start and end in project samples, end at least start, "
+				"startMode), transport.playProjectRange and transport.locate use: start and end in project samples, "
+				"end at least start, "
 				"or both null for nothing selected; tracks are the selected tracks, by id, that Play Selection Solo "
 				"and Loop Selection Solo solo. Returns the selection as set. It changes the transport's selection, not "
 				"the project: no undo step, and engine.commandLog shows it.",
@@ -6171,7 +6197,9 @@ namespace gnubase::engine
 				"the selection's start and stops at its end; loopSelection sets the locators to the selection, turns "
 				"cycle on and plays from its start; selectionSolo and loopSelectionSolo do the same, soloing the "
 				"selection's tracks during playback and restoring the solo state when playback stops. A playback that "
-				"stops at a position plays through to it, also with cycle on. Refused without a selection.",
+				"stops at a position plays through to it, also with cycle on. Refused without a selection; selection, "
+				"loopSelection, selectionSolo and loopSelectionSolo also while it has no length (its start is its "
+				"end).",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
 				"action": {"type": "string", "enum": ["fromSelectionStart", "fromSelectionEnd", "untilSelectionStart",
 					"untilSelectionEnd", "selection", "loopSelection", "selectionSolo", "loopSelectionSolo"]}},
