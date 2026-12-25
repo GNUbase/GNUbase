@@ -5,10 +5,12 @@
 #include "engine/audio/midiports.h"
 #include "engine/audio/transport.h"
 #include "engine/engine.h"
+#include "platform/log.h"
 
 #include <algorithm>
 #include <cmath>
 #include <string>
+#include <utility>
 
 namespace gnubase::engine
 {
@@ -39,6 +41,39 @@ namespace gnubase::engine
 		{
 			return {{"type", "array"}, {"items", {{"type", "string"}}},
 				{"maxItems", static_cast<int>(SyncOutput::g_maxPorts)}};
+		}
+
+		Json defaultSettings()
+		{
+			return {{"midiClock", {{"ports", Json::array()}, {"alwaysSendStart", false}, {"sendInStop", false}}},
+				{"mtc", {{"ports", Json::array()}}},
+				{"sources",
+					{{"externalSync", false}, {"timecode", "internal"}, {"mtcInput", "all"}, {"lockFrames", 2},
+						{"dropOutFrames", 10}, {"inhibitRestart", 0}, {"detectFrameRateChanges", false}}}};
+		}
+
+		// What is wrong with the ports of valid settings, all or some: one listed twice would get everything twice.
+		std::string portListedTwice(const Json& settings)
+		{
+			for (const char* kind : {"midiClock", "mtc"})
+			{
+				if (!settings.contains(kind) || !settings.at(kind).contains("ports"))
+					continue;
+				const Json& ports = settings.at(kind).at("ports");
+				for (auto port = ports.begin(); port != ports.end(); ++port)
+					if (std::find(ports.begin(), port, *port) != port)
+						return port->get<std::string>() + " is listed twice in " + kind + ".ports";
+			}
+			return {};
+		}
+
+		// The settings with those given changed.
+		Json changedBy(Json settings, const Json& changes)
+		{
+			for (const auto& [kind, values] : changes.items())
+				for (const auto& [key, value] : values.items())
+					settings[kind][key] = value;
+			return settings;
 		}
 
 		Json settingsSchema()
@@ -214,17 +249,22 @@ namespace gnubase::engine
 
 	void SyncOutput::registerCommands(Engine& engine, MidiPorts& midi)
 	{
-		m_settings = {{"midiClock", {{"ports", Json::array()}, {"alwaysSendStart", false}, {"sendInStop", false}}},
-			{"mtc", {{"ports", Json::array()}}},
-			{"sources",
-				{{"externalSync", false}, {"timecode", "internal"}, {"mtcInput", "all"}, {"lockFrames", 2},
-					{"dropOutFrames", 10}, {"inhibitRestart", 0}, {"detectFrameRateChanges", false}}}};
+		m_engine = &engine;
+		m_midi = &midi;
+		m_settings = defaultSettings();
 		Json result = settingsSchema();
-		result["required"] = {"midiClock", "mtc", "sources"};
+		result["properties"]["status"] = {{"type", "object"}, {"additionalProperties", false},
+			{"properties",
+				{{"locked", {{"type", "boolean"}}}, {"frameRate", {{"type", Json::array({"string", "null"})}}}}},
+			{"required", {"locked", "frameRate"}}};
+		result["required"] = {"midiClock", "mtc", "sources", "status"};
 		engine.registerCommand(
-			{"sync.get", 1, "The project synchronization setup's destinations and sources (see sync.set).",
+			{"sync.get", 1,
+				"The project synchronization setup's destinations and sources (see sync.set), and the status of "
+				"following MIDI timecode: whether playback is locked to it and the frame rate it comes in at, as "
+				"project.set frameRate names it, null while it isn't.",
 				CommandInfo{}.parameters, result, true},
-			[this](CommandContext&) { return m_settings; });
+			[this](CommandContext&) { return status(); });
 		engine.registerCommand(
 			{"sync.set", 1,
 				"Changes the given settings of the project synchronization setup's destinations and sources (reference "
@@ -243,47 +283,84 @@ namespace gnubase::engine
 				"setup's start time and frame rate, follows its jumps and a drift of more than a frame, and stops "
 				"after dropOutFrames frames without it; after a stop it ignores the timecode for inhibitRestart ms. "
 				"With detectFrameRateChanges a change of the timecode's frame count stops playback too. The speed "
-				"comes from the audio clock. The settings last while the engine runs.",
+				"comes from the audio clock. The settings are the user setting sync.setup, so they stay after a "
+				"restart. sync.changed also announces that playback locked to the timecode or lost it (sync.get "
+				"status).",
 				settingsSchema(), result, false},
-			[this, &midi](CommandContext& context)
+			[this](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
-				for (const char* kind : {"midiClock", "mtc"})
-				{
-					if (!parameters.contains(kind) || !parameters.at(kind).contains("ports"))
-						continue;
-					const Json& ports = parameters.at(kind).at("ports");
-					for (auto port = ports.begin(); port != ports.end(); ++port)
-						if (std::find(ports.begin(), port, *port) != port)
-							throw CommandError(port->get<std::string>() + " is listed twice in " + kind + ".ports");
-				}
-				for (const char* kind : {"midiClock", "mtc", "sources"})
-					if (parameters.contains(kind))
-						for (const auto& [key, value] : parameters.at(kind).items())
-							m_settings[kind][key] = value;
-				Config& config = m_config.writeBuffer();
-				config = Config{};
-				for (const Json& port : m_settings.at("midiClock").at("ports"))
-					config.clockSlots.at(config.clockCount++) = midi.outputSlot(port.get<std::string>());
-				for (const Json& port : m_settings.at("mtc").at("ports"))
-					config.mtcSlots.at(config.mtcCount++) = midi.outputSlot(port.get<std::string>());
-				config.options.alwaysSendStart = m_settings.at("midiClock").at("alwaysSendStart").get<bool>();
-				config.options.clockInStop = m_settings.at("midiClock").at("sendInStop").get<bool>();
-				const Json& sources = m_settings.at("sources");
-				config.follow = sources.at("externalSync").get<bool>() && sources.at("timecode") == "mtc";
-				config.followOptions.lockFrames = sources.at("lockFrames").get<int>();
-				config.followOptions.dropOutFrames = sources.at("dropOutFrames").get<int>();
-				config.followOptions.inhibitRestartMs = sources.at("inhibitRestart").get<int>();
-				config.followOptions.detectRateChanges = sources.at("detectFrameRateChanges").get<bool>();
-				if (config.follow)
-				{
-					const auto input = sources.at("mtcInput").get<std::string>();
-					midi.followTimecode(input == "all" ? std::string() : input);
-				}
-				m_config.publish();
-				context.emit("sync.changed", m_settings);
-				return m_settings;
+				if (const std::string problem = portListedTwice(parameters); !problem.empty())
+					throw CommandError(problem);
+				m_engine->setSettings(context, {{"sync.setup", changedBy(m_settings, parameters)}});
+				return status();
 			});
+		engine.registerCommand({"sync.update", 1,
+								   "Announces with sync.changed that playback locked to the MIDI timecode or lost it. "
+								   "The engine runs it on "
+								   "its own.",
+								   CommandInfo{}.parameters, Json{{"type", "object"}}, false},
+			[this](CommandContext& context)
+			{
+				context.leaveOutOfLog();
+				context.emit("sync.changed", status());
+				return Json::object();
+			});
+	}
+
+	Json SyncOutput::status() const
+	{
+		Json result = m_settings;
+		const int code = m_locked.load(std::memory_order_acquire);
+		result["status"] = {{"locked", code >= 0},
+			{"frameRate",
+				code >= 0 ? Json(time::frameRateName(SyncFollower::rateOf(code, m_projectRate))) : Json(nullptr)}};
+		return result;
+	}
+
+	void SyncOutput::poll()
+	{
+		const int code = m_locked.load(std::memory_order_acquire);
+		if (std::exchange(m_polled, code) != code && m_engine != nullptr)
+			m_engine->post("sync.update");
+	}
+
+	void SyncOutput::apply(const Json& setup, CommandContext* context)
+	{
+		std::string problem = validate(setup, settingsSchema());
+		if (problem.empty())
+			problem = portListedTwice(setup);
+		if (!problem.empty())
+		{
+			logging::warning("The user setting sync.setup is left alone: {}", problem);
+			return;
+		}
+		Json settings = changedBy(defaultSettings(), setup);
+		if (settings == m_settings)
+			return;
+		m_settings = std::move(settings);
+		Config& config = m_config.writeBuffer();
+		config = Config{};
+		for (const Json& port : m_settings.at("midiClock").at("ports"))
+			config.clockSlots.at(config.clockCount++) = m_midi->outputSlot(port.get<std::string>());
+		for (const Json& port : m_settings.at("mtc").at("ports"))
+			config.mtcSlots.at(config.mtcCount++) = m_midi->outputSlot(port.get<std::string>());
+		config.options.alwaysSendStart = m_settings.at("midiClock").at("alwaysSendStart").get<bool>();
+		config.options.clockInStop = m_settings.at("midiClock").at("sendInStop").get<bool>();
+		const Json& sources = m_settings.at("sources");
+		config.follow = sources.at("externalSync").get<bool>() && sources.at("timecode") == "mtc";
+		config.followOptions.lockFrames = sources.at("lockFrames").get<int>();
+		config.followOptions.dropOutFrames = sources.at("dropOutFrames").get<int>();
+		config.followOptions.inhibitRestartMs = sources.at("inhibitRestart").get<int>();
+		config.followOptions.detectRateChanges = sources.at("detectFrameRateChanges").get<bool>();
+		if (config.follow)
+		{
+			const auto input = sources.at("mtcInput").get<std::string>();
+			m_midi->followTimecode(input == "all" ? std::string() : input);
+		}
+		m_config.publish();
+		if (context != nullptr)
+			context->emit("sync.changed", status());
 	}
 
 	void SyncOutput::process(const graph::TransportBlock& transport, uint32_t frames, const time::TempoMap& tempo,
@@ -319,7 +396,10 @@ namespace gnubase::engine
 			m_following = config.follow;
 		}
 		if (!config.follow)
+		{
+			m_locked.store(-1, std::memory_order_release);
 			return;
+		}
 		const ArrangerPlan* chain = plan != nullptr && plan->plays() ? plan : nullptr;
 		time::Samples position = transport.positionNow();
 		if (chain != nullptr) // along the chain; far from any timecode where that isn't defined, so that it moves
@@ -327,17 +407,8 @@ namespace gnubase::engine
 				arrangerChainTime(*chain, transport.arrangerNow(*chain), position).value_or(-time::g_maxPosition);
 		const time::Samples to = m_follower.follow(timecode, blockStart, frames, latency, transport.playingNow(),
 			position, sampleRate, rate, startTime, config.followOptions);
-		if (to == SyncFollower::g_keep)
-			return;
-		if (chain == nullptr || to < 0)
-		{
-			transport.chase(to);
-			return;
-		}
-		const ArrangerPlace place = arrangerAtChainTime(*chain, to);
-		ArrangerState state;
-		state.step = place.step;
-		state.repeat = place.repeat;
-		transport.chase(place.position, arrangerIdentity(*chain, state), chain->generation);
+		m_locked.store(m_follower.lockedCode(), std::memory_order_release);
+		if (to != SyncFollower::g_keep)
+			transport.chaseAlong(to, chain);
 	}
 }

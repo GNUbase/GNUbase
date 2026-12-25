@@ -1154,6 +1154,14 @@ namespace gnubase::engine::settings
 					"its "
 					"values.",
 					Json{{"type", "object"}}, Json::object()},
+				{"link.enabled",
+					"Ableton Link: this project, other applications and other devices on the local network play at one "
+					"tempo with their bars aligned (see link.set).",
+					Json{{"type", "boolean"}}, false},
+				{"link.startStopSync",
+					"Start Stop Sync: with Ableton Link on, starting and stopping playback here starts and stops the "
+					"peers that share it too, and the other way round (see link.set).",
+					Json{{"type", "boolean"}}, false},
 				{"meter.resetOnStart",
 					"Reset on Start: the loudness meter, and the main mix's peak and RMS maxima, start over when "
 					"playback starts (see meter.get).",
@@ -1625,6 +1633,11 @@ namespace gnubase::engine::settings
 								{"folder", {{"type", "string"}, {"minLength", 1}}},
 								{"mixdown", {{"type", "boolean"}}}}}},
 					Json::object()},
+				{"sync.setup",
+					"The project synchronization setup (reference manual pp. 1507-1511): the values changed with "
+					"sync.set, as "
+					"sync.get returns them without the status.",
+					Json{{"type", "object"}}, Json::object()},
 				{"transport.audioRecordMode",
 					"The audio record mode, which transport.set audioRecordMode changes, so that it is there again "
 					"after a "
@@ -1838,6 +1851,15 @@ namespace gnubase::engine::settings
 					"track's "
 					"Solo button selects that channel in the mixer or that track in the track list. Off by default.",
 					Json{{"type", "boolean"}}, false, true},
+				{"ui.syncSelection",
+					"Sync Selection in Project Window and Mixer (reference manual p. 1600): whether selecting tracks "
+					"in the project window selects their channels in the lower zone's mixer and the mixer windows, "
+					"and selecting channels there selects their tracks. On by default.",
+					Json{{"type", "boolean"}}, true, true},
+				{"ui.trackSelectionFollowsEvents",
+					"Track Selection Follows Event Selection (reference manual p. 1596): whether selecting events or "
+					"parts in the project window selects their tracks. Off by default.",
+					Json{{"type", "boolean"}}, false, true},
 				{"ui.mixdownRecentPaths",
 					"Recently browsed mixdown folders, most recent first; excludes the default Mixdown folder.",
 					Json{{"type", "array"}, {"items", {{"type", "string"}, {"minLength", 1}}}}, Json::array()},
@@ -1939,6 +1961,8 @@ namespace gnubase::engine::settings
 					"1 to 16), output (MIDI tracks: Output Routing to an instrument, output port or installed device), "
 					"program (Programs: on MIDI tracks their channel.set program and bank, by their device's "
 					"patches with one; on instrument tracks their instrument's programs, instrument.loadProgram), "
+					"editInstrument and instrument (instrument tracks: Edit Instrument, which opens the instrument's "
+					"panel, and Instrument, which chooses the channel's instrument), "
 					"editInPlace (MIDI and instrument tracks: Edit In-Place, which opens and closes "
 					"the track's in-place editor), latencyCompensation (MIDI and instrument tracks: ASIO Latency "
 					"Compensation, which moves recorded notes and controllers by the current latency), "
@@ -1977,10 +2001,12 @@ namespace gnubase::engine::settings
 												"activateMarkerTrack", "markerLocate", "markerCycle", "markerZoom",
 												"groupEditing", "signatureLock", "signatureOptions", "arrangerChain",
 												"arrangerItem", "arrangerRepeat", "arrangerMode", "arrangerEditor",
-												"editInPlace", "latencyCompensation", "program",
-												"channelConfiguration"}}}}}}},
+												"editInPlace", "latencyCompensation", "program", "channelConfiguration",
+												"editInstrument", "instrument"}}}}}}},
 					Json{{"audio", {"mute", "solo", "record", "monitor", "read", "write", "channelConfiguration"}},
-						{"instrument", {"mute", "solo", "record", "monitor", "read", "write", "latencyCompensation"}},
+						{"instrument",
+							{"mute", "solo", "record", "monitor", "read", "write", "editInstrument",
+								"latencyCompensation"}},
 						{"midi", {"mute", "solo", "record", "monitor", "read", "write", "latencyCompensation"}},
 						{"group", {"mute", "solo", "read", "write", "channelConfiguration"}},
 						{"effect", {"mute", "solo", "read", "write", "channelConfiguration"}},

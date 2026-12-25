@@ -493,6 +493,18 @@ namespace gnubase::ui
 				detectTempo(button->GetId());
 			return;
 		}
+		if (dialog->GetElementById("bounce-selection-dialog") != nullptr)
+		{
+			const std::string result = resultOf(target);
+			if (result != "ok" && result != "no")
+				return;
+			std::vector<uint64_t> events = selectedAudio();
+			const std::vector<uint64_t> parts = selectedAudioParts();
+			events.insert(events.end(), parts.begin(), parts.end());
+			if (!events.empty())
+				edit("event.bounce", {{"events", events}, {"replace", result == "ok"}});
+			return;
+		}
 		if (resultOf(target) != "ok")
 		{
 			// A row's Delete button marks the row deleted, for the dialog's style sheet to hide it.
