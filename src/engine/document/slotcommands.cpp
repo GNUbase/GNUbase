@@ -927,18 +927,32 @@ namespace gnubase::engine
 		const auto reported = project.pluginParameters.find(id);
 		if (set == nullptr || reported == project.pluginParameters.end())
 			return;
-		// The set value isn't dropped: the running plugin gets the default for one that goes
-		// (PluginSlot::setParameters).
+		// The set value isn't dropped: a new plugin gets it on top of the state.
 		for (const PluginParameter& parameter : reported->second)
 			if (const auto value = set->find(parameter.id); value != set->end() && parameter.fromPlugin)
 				value->second = parameter.value;
 	}
 
 	void ProjectModel::keepLiveSettings(
-		Project& project, ObjectId id, std::shared_ptr<const std::vector<uint8_t>> state)
+		Project& project, ObjectId id, std::shared_ptr<const std::vector<uint8_t>> state, bool loaded)
 	{
 		takeLiveSettings(project, id, state);
+		m_liveSettingsLoaded = loaded;
 		m_liveSettings.emplace(id, std::move(state));
+	}
+
+	void ProjectModel::giveBackLiveSettings()
+	{
+		if (!m_liveSettings || !m_slotPresets.adoptState || !m_slotPresets.restoreState)
+			return;
+		const auto& [id, live] = *m_liveSettings;
+		if (const auto slot = m_project.slots.find(id); slot != m_project.slots.end())
+			m_slotPresets.adoptState(id, slot->second.state);
+		else if (const auto channel = m_project.channels.find(id); channel != m_project.channels.end())
+			m_slotPresets.adoptState(id, channel->second.instrumentState);
+		// Nothing waits for it: the slot's next settings job and saves come after it on the plugin job thread.
+		if (m_liveSettingsLoaded)
+			m_slotPresets.restoreState(id, live);
 	}
 
 	std::shared_ptr<const std::vector<uint8_t>> ProjectModel::defaultPluginState(
@@ -1935,8 +1949,8 @@ namespace gnubase::engine
 					fromBase64(parameters.at("liveState").get<std::string>());
 				require(liveBytes.has_value(), "live state isn't base64");
 				const auto live = std::make_shared<const std::vector<uint8_t>>(*liveBytes);
-				keepLiveSettings(project, slot.id, live);
 				const bool first = parameters.at("first").get<bool>();
+				keepLiveSettings(project, slot.id, live, !first);
 				if (first)
 				{
 					require(!slot.otherParameters.has_value(), "the slot already has two A/B settings banks");
@@ -2041,7 +2055,7 @@ namespace gnubase::engine
 					"the slot's plugin changed while its settings were applied to A and B");
 				const std::optional<std::vector<uint8_t>> state = fromBase64(parameters.at("state").get<std::string>());
 				require(state.has_value(), "state isn't base64");
-				keepLiveSettings(project, slot.id, std::make_shared<const std::vector<uint8_t>>(*state));
+				keepLiveSettings(project, slot.id, std::make_shared<const std::vector<uint8_t>>(*state), false);
 				slot.otherState = slot.state;
 				slot.otherValues = reportedParameterValues(project, slot);
 				slot.otherParameters = slot.parameters;
@@ -2099,7 +2113,7 @@ namespace gnubase::engine
 					fromBase64(parameters.value("before", std::string()));
 				require(before.has_value(), "before isn't base64");
 				if (!before->empty())
-					keepLiveSettings(project, target.id, std::make_shared<const std::vector<uint8_t>>(*before));
+					keepLiveSettings(project, target.id, std::make_shared<const std::vector<uint8_t>>(*before), true);
 				Json described;
 				if (target.instrument)
 				{

@@ -392,6 +392,19 @@ namespace gnubase::engine
 				return text;
 			}
 
+			// Whether an entry is in the folder.
+			bool containsFolder(const std::string& folder)
+			{
+				for (mz_uint i = 0; i < mz_zip_reader_get_num_files(&m_zip); ++i)
+				{
+					mz_zip_archive_file_stat stat{};
+					if (mz_zip_reader_file_stat(&m_zip, i, &stat) != MZ_FALSE &&
+						std::string_view(std::data(stat.m_filename)).substr(0, folder.size() + 1) == folder + "/")
+						return true;
+				}
+				return false;
+			}
+
 			// Whether target has the entry's content already: its size and CRC-32. Extracting over such a file would
 			// fail or cut it short under a reader that plays it, as when the same track preset loads again (#1503).
 			bool holds(const std::string& name, const std::string& target)
@@ -2687,6 +2700,8 @@ namespace gnubase::engine
 		document["nextId"] = project.nextId;
 		document["snap"] = toJson(project.snap, true); // with a newer build's grid types
 		document["nudge"] = toJson(project.nudge);
+		if (project.transport)
+			document["transport"] = toJson(*project.transport);
 		if (!project.instrumentNames.empty())
 			document["instrumentNames"] = project.instrumentNames;
 		Json media = Json::object();
@@ -2863,6 +2878,12 @@ namespace gnubase::engine
 	{
 		ZipReader zip(path);
 		return zip.contains(g_previewEntry);
+	}
+
+	bool dawProjectEmbedsMedia(const std::string& path)
+	{
+		ZipReader zip(path);
+		return zip.containsFolder("audio") || zip.containsFolder("freeze") || zip.containsFolder("pictures");
 	}
 
 	Project loadDawProject(const std::string& path, const std::string& mediaFolder, bool extractMedia,

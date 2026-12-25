@@ -19,13 +19,16 @@ pp. 444, 451-454). The mixer itself is in [mixer-window.md](mixer-window.md), th
     warns before it might delete plug-in automation (pp. 452-454).
   - `mixer.saveSnapshot` (Save Mixer Snapshot) saves the settings as they are now, up to 10 snapshots, called
     Snapshot N unless named.
+    Hosted plugins are asked for their state, so what was changed in their editors is saved too (#3038).
   - `mixer.updateSnapshot` (Update Selected Snapshot) saves them again into a snapshot, keeping its name and notes.
   - `mixer.setSnapshot` renames a snapshot or changes its notes (pp. 451, 453).
   - `mixer.recallSnapshot` gives the channels and busses what the snapshot saved. The recall settings (p. 454) are its
     parameters: `pre`, `inserts`, `eq`, `strip`, `sends`, `pan` and `volume`, all on by default, and `channels`, the
     channels and busses to recall when only the selected ones are (Selected Channels only). Channels and busses added
     after the save stay as they are; those removed since are left out. A channel whose inserts are as saved keeps
-    them, so their plugins keep their automation; other inserts are replaced by copies of the saved ones, as
+    them, so their plugins keep their automation. So does one where only the settings of hosted plugins differ: these
+    get the saved state and values (#3038), as their state changes with everything that automation plays and that is
+    turned in their editors. Other inserts are replaced by copies of the saved ones, as
     `channel.pasteSettings` does, and the automation of the plugins they had goes. A send keeps its destination only
     while the channel may still send there, and faders and send levels stay below the project's maximum volume. The
     result also has `automation`, of the recalled channels the ones that contain automation data (a lane with points

@@ -224,6 +224,7 @@ add_executable(gnubase-tests
 	processor_tests.cpp
 	projectdialogs_ui_tests.cpp
 	projectfiles_tests.cpp
+	projectfolder_tests.cpp
 	projectreset_ui_tests.cpp
 	projectrules_tests.cpp
 	projectrules_ui_tests.cpp
@@ -280,6 +281,7 @@ add_executable(gnubase-tests
 	timewarp_ui_tests.cpp
 	tracklayout_tests.cpp
 	tracklist_tests.cpp
+	tracklock_tests.cpp
 	trackpresets_tests.cpp
 	trackversions_tests.cpp
 	trackversions_ui_tests.cpp
@@ -287,6 +289,7 @@ add_executable(gnubase-tests
 	trackvisibility_ui_tests.cpp
 	transport_tests.cpp
 	transportbar_tests.cpp
+	transportstate_tests.cpp
 	transpose_tests.cpp
 	transpose_ui_tests.cpp
 	uiapp.cpp

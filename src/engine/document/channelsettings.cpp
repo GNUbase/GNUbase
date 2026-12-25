@@ -52,8 +52,9 @@ namespace gnubase::engine
 			const Channel& channel = audioChannel(project, id);
 			ChannelClipboard clipboard{
 				channel.sections, channel.sends, {}, channel.preFaderSlots, model.openedRevision()};
+			const plugins::SlotInstances::LiveStates states = model.liveStates(channel.slots);
 			for (const ObjectId slot : channel.slots)
-				clipboard.slots.push_back(project.slots.at(slot));
+				clipboard.slots.push_back(liveSlot(project, states, slot));
 			return clipboard;
 		}
 
@@ -101,6 +102,14 @@ namespace gnubase::engine
 			if (channel.format != ChannelFormat::None &&
 				dropDestinations(channel, [plugin](ObjectId destination) { return destination == plugin; }))
 				context.emit("channel.changed", {{"channel", toJson(channel)}});
+	}
+
+	Slot liveSlot(const Project& project, const plugins::SlotInstances::LiveStates& states, ObjectId slot)
+	{
+		Slot copy = project.slots.at(slot);
+		if (const auto live = states.find(slot); live != states.end())
+			live->second.store(copy.plugin, copy.state, copy.parameters);
+		return copy;
 	}
 
 	void replaceSlots(Project& project, CommandContext& context, ObjectId id, const std::vector<Slot>& slots)
@@ -164,7 +173,7 @@ namespace gnubase::engine
 		auto clipboard = std::make_shared<std::optional<ChannelClipboard>>();
 		const Json idSchema = {{"type", "integer"}};
 		const std::string what = "the pre section, the equalizer, the strip, the sends and the inserts (the plugin "
-								 "slots with their plugins' settings)";
+								 "slots with their plugins' settings, also those changed in the plugins' editors)";
 		engine.registerCommand(
 			{"channel.copySettings", 1,
 				"Copies a channel's settings for channel.pasteSettings (Copy Channel Settings, reference manual pp. "

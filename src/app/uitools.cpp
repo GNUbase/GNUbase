@@ -170,7 +170,8 @@ namespace gnubase::app
 		const Json focusResult = object({{"focus", {{"type", {"object", "null"}}}}}, {"focus"});
 
 		tools.push_back({"ui_windows",
-			"Lists GNUbase's open windows: each window's id, whether it's the main window, its size in pixels, its dp "
+			"Lists GNUbase's open windows: each window's id, whether it's the main window, its title, its size in "
+			"pixels, its dp "
 			"ratio (pixels per density-independent pixel: its monitor's scale times the UI scale) and its documents "
 			"(title, source file, whether visible and modal) and heldButtons, the mouse buttons (left, right, middle) "
 			"that ui_click's action down holds there and that haven't gone up yet, and cursor, the mouse pointer the "

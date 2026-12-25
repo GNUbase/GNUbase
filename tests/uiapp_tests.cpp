@@ -460,6 +460,52 @@ TEST_CASE("the project window shows MIDI parts' notes as notation with Part Data
 	test::UiApp::checkGolden("event-scores", app.screenshot("event-scores", {800, 300}));
 }
 
+TEST_CASE("the project window shows a drum map's notes as percussion notation with Part Data Mode Scores", "[ui]")
+{
+	// #1838 (reference manual p. 1237): the GM Map's score settings on a drum beat with a fill.
+	test::UiApp app({800, 300});
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.call("project.set", {{"length", 30.0}});
+	const auto track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	app.call("track.set", {{"track", track}, {"drumMap", app.call("project.get").at("drumMaps").at(0).at("id")}});
+	const Json part =
+		app.call("midiPart.add",
+			   {{"track", track}, {"position", 0}, {"length", 8 * time::g_ticksPerQuarter}, {"name", "Beat"}})
+			.at("part")
+			.at("id");
+	Json notes = Json::array();
+	const auto hit = [&notes](int eighth, int pitch, int length)
+	{
+		notes.push_back({{"position", eighth * time::g_ticksPerQuarter / 2},
+			{"length", length * time::g_ticksPerQuarter / 2}, {"pitch", pitch}, {"velocity", 0.8}});
+	};
+	for (int eighth = 0; eighth < 8; ++eighth)
+		hit(eighth, eighth == 7 ? 46 : 42, 1); // closed hi-hats and an open one
+	for (const int beat : {0, 2})
+	{
+		hit(beat * 2, 36, 2);
+		hit((beat * 2) + 2, 38, 2);
+	}
+	for (const auto& [eighth, pitch] : {std::pair<int, int>{8, 50}, {9, 48}, {10, 45}, {11, 41}, {12, 37}, {13, 56}})
+		hit(eighth, pitch, 1); // toms, a side stick and a cowbell
+	hit(14, 49, 4);            // a long crash
+	app.call("note.add", {{"part", part}, {"notes", notes}});
+	display.setTrackHeights({track}, 160.0);
+	app.call("settings.set", {{"values", {{"ui.partDataMode", "scores"}, {"editing.useDrumEditor", false}}}});
+	Rml::ElementDocument& document = *app.main().context().GetDocument(0);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			auto* contents = dynamic_cast<ui::PartContents*>(document.QuerySelector(".event-area part-contents"));
+			return contents != nullptr && contents->lanes().size() == 1 && contents->lanes()[0].parts.size() == 1 &&
+				contents->lanes()[0].parts[0].scores && contents->lanes()[0].parts[0].percussion != nullptr &&
+				contents->lanes()[0].parts[0].notes.size() == 19;
+		}));
+	app.shell().step(std::chrono::milliseconds(0));
+	test::UiApp::checkGolden("event-drum-scores", app.screenshot("event-drum-scores", {800, 300}));
+}
+
 TEST_CASE("the project window shows the notes of parts on tracks with a drum map as drum symbols", "[ui]")
 {
 	// #1313 (reference manual pp. 1603, 1607): with Use Drum Editor when Drum Map is assigned on, the default, parts
