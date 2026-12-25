@@ -37,6 +37,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -50,6 +51,7 @@
 
 using namespace gnubase::engine;
 using Catch::Matchers::ContainsSubstring;
+using Catch::Matchers::StartsWith;
 using Catch::Matchers::WithinAbs;
 using gnubase::test::waitForPlugin;
 
@@ -1875,15 +1877,21 @@ namespace
 		engine.pluginHosts().setDeadlines(patient);
 	}
 
-	std::string scanVst3LatencyPlugin(Client& client)
+	std::filesystem::path vst3LatencyPlugin()
 	{
-		const std::string path =
-			(std::filesystem::path(GNUBASE_TEST_PLUGINS_DIR) / "vst3" / "gnubase-test-latency.vst3").u8string();
-		const Json started = run(client, "plugins.scan", {{"paths", Json::array({path})}, {"timeout", 30000}});
+		return std::filesystem::path(GNUBASE_TEST_PLUGINS_DIR) / "vst3" / "gnubase-test-latency.vst3";
+	}
+
+	// Scans a VST3 file with one plugin and returns the plugin's id.
+	std::string scanVst3Plugin(Client& client, const std::filesystem::path& path)
+	{
+		const Json started =
+			run(client, "plugins.scan", {{"paths", Json::array({path.u8string()})}, {"timeout", 30000}});
 		CHECK(started.at("started") == true);
 		const std::optional<Json> scanned = gnubase::test::waitForEvent(client, "plugins.scanned");
 		REQUIRE(scanned.has_value());
 		const Json result = scanned.value_or(Json::object());
+		INFO(result.dump());
 		REQUIRE(result.at("plugins").size() == 1);
 		const Json& plugins = result.at("plugins").at(0).at("plugins");
 		REQUIRE(plugins.size() == 1);
@@ -1892,7 +1900,8 @@ namespace
 
 	// Two monitored tracks with the same sine: with the plugin, one carries it through the scanned VST3 latency
 	// effect, which delays it by its reported latency; the graph compensates the other path by as much.
-	std::vector<float> renderVst3Latency(bool withPlugin, const char* mode, int threads)
+	std::vector<float> renderVst3Latency(
+		bool withPlugin, const char* mode, int threads, const std::filesystem::path& bundle = vst3LatencyPlugin())
 	{
 		Engine engine;
 		Client client(engine);
@@ -1901,7 +1910,7 @@ namespace
 		run(client, "pluginhost.setMode", {{"mode", mode}});
 		std::string plugin;
 		if (withPlugin)
-			plugin = scanVst3LatencyPlugin(client);
+			plugin = scanVst3Plugin(client, bundle);
 		run(client, "audio.setDevice",
 			{{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1},
 				{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 1000.0}, {"Level", 0.5}}}}}});
@@ -1923,6 +1932,51 @@ namespace
 			.at("samples")
 			.get<std::vector<float>>();
 	}
+
+	// The effect's output against the same tracks' without it: silence for the latency, then the same samples.
+	void checkDelayed(const std::vector<float>& rendered, const std::vector<float>& plain)
+	{
+		REQUIRE(plain.size() == g_vst3RenderFrames);
+		REQUIRE(rendered.size() == plain.size());
+		for (size_t i = 0; i < g_vst3LatencyFrames; ++i)
+			CHECK(rendered[i] == 0.0f);
+		for (size_t i = g_vst3LatencyFrames; i < g_vst3RenderFrames; ++i)
+			CHECK(rendered[i] == plain[i - g_vst3LatencyFrames]);
+	}
+
+	// A name with letters beyond ASCII, the last in no Western code page: "Gerät 音".
+	constexpr const char* g_foreignName = "Ger\xC3\xA4t \xE9\x9F\xB3";
+
+	// Copies the VST3 latency effect's bundle and returns the copy's binary. On Windows and Linux the binary has the
+	// bundle's name, so it is renamed too; on macOS the bundle's Info.plist names it.
+	std::filesystem::path copyVst3Latency(const std::filesystem::path& bundle)
+	{
+		const std::filesystem::path source = vst3LatencyPlugin();
+		std::filesystem::create_directories(bundle.parent_path());
+		std::filesystem::copy(
+			source, bundle, std::filesystem::copy_options::recursive | std::filesystem::copy_options::copy_symlinks);
+#ifdef __APPLE__
+		return bundle / "Contents" / "MacOS" / source.stem();
+#else
+#ifdef _WIN32
+		const std::string extension = ".vst3";
+#else
+		const std::string extension = ".so";
+#endif
+		// Contents/<architecture>/<name>, the only architecture that the test plugins are built for
+		for (const auto& folder : std::filesystem::directory_iterator(bundle / "Contents"))
+		{
+			const std::filesystem::path original = folder.path() / (source.stem().string() + extension);
+			if (!std::filesystem::exists(original))
+				continue;
+			std::filesystem::path binary = folder.path() / bundle.stem();
+			binary += extension;
+			std::filesystem::rename(original, binary);
+			return binary;
+		}
+		throw std::logic_error("the test plugin has no binary");
+#endif
+	}
 }
 
 TEST_CASE("a scanned VST3 latency effect in an insert slot renders sample-exactly and latency-compensated in every "
@@ -1932,20 +1986,64 @@ TEST_CASE("a scanned VST3 latency effect in an insert slot renders sample-exactl
 	const std::vector<float> plain = renderVst3Latency(false, "shared", 1);
 	REQUIRE(plain.size() == g_vst3RenderFrames);
 	CHECK(std::any_of(plain.begin(), plain.end(), [](float sample) { return sample != 0.0f; }));
-	const auto check = [&plain](const std::vector<float>& rendered)
-	{
-		REQUIRE(rendered.size() == plain.size());
-		for (size_t i = 0; i < g_vst3LatencyFrames; ++i)
-			CHECK(rendered[i] == 0.0f);
-		for (size_t i = g_vst3LatencyFrames; i < g_vst3RenderFrames; ++i)
-			CHECK(rendered[i] == plain[i - g_vst3LatencyFrames]);
-	};
 	for (const char* mode : {"shared", "perVendor", "perPlugin", "perInstance"})
 	{
 		CAPTURE(mode);
-		check(renderVst3Latency(true, mode, 1));
+		checkDelayed(renderVst3Latency(true, mode, 1), plain);
 	}
-	check(renderVst3Latency(true, "perVendor", 8));
+	checkDelayed(renderVst3Latency(true, "perVendor", 8), plain);
+}
+
+TEST_CASE("a VST3 bundle scans, loads and plays from a path with letters beyond ASCII", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const std::filesystem::path foreign = std::filesystem::u8path(g_foreignName);
+	std::filesystem::path bundle;
+	SECTION("in the name of a folder above it")
+	{
+		bundle = dir.path() / foreign / "latency.vst3";
+	}
+	SECTION("in its own name")
+	{
+		bundle = dir.path() / foreign;
+		bundle += ".vst3";
+	}
+	copyVst3Latency(bundle);
+	const std::vector<float> plain = renderVst3Latency(false, "shared", 1);
+	checkDelayed(renderVst3Latency(true, "shared", 1, bundle), plain);
+}
+
+TEST_CASE("the error of a VST3 bundle that doesn't load names its path in UTF-8", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	std::filesystem::path bundle = dir.path() / std::filesystem::u8path(g_foreignName);
+	bundle += ".vst3";
+	const std::filesystem::path binary = copyVst3Latency(bundle);
+	SECTION("its binary is no library")
+	{
+		std::ofstream(binary, std::ios::binary | std::ios::trunc) << "no plugin";
+	}
+	SECTION("its binary is missing")
+	{
+		std::filesystem::remove(binary);
+	}
+
+	// Loaded in a plugin host process, which turns off Windows' message about a broken library.
+	Engine engine;
+	Client client(engine);
+	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	run(client, "plugins.scan", {{"paths", Json::array({bundle.u8string()})}, {"timeout", 30000}});
+	const Json scanned = gnubase::test::waitForEvent(client, "plugins.scanned").value_or(Json());
+	REQUIRE(scanned.is_object());
+	REQUIRE(scanned.at("blocklisted").size() == 1);
+	const Json& reason = scanned.at("blocklisted").at(0).at("reason");
+	CHECK_NOTHROW(reason.dump()); // throws for text that isn't UTF-8
+	CHECK_THAT(reason.get<std::string>(), StartsWith("cannot load the VST3 module " + bundle.u8string() + ": "));
+#ifdef _WIN32
+	// The SDK words it in two ways: Windows has no complete text for a file that is no library.
+	CHECK_THAT(reason.get<std::string>(), ContainsSubstring("LoadLibraryW failed"));
+	CHECK_THAT(reason.get<std::string>(), ContainsSubstring(" for path " + binary.u8string()));
+#endif
 }
 
 TEST_CASE("a scanned CLAP analyzer plugin is an effect that can be inserted and passes its audio through unchanged",

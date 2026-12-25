@@ -33,6 +33,11 @@ SDK reports it in the ANSI code page. This concerns Windows only; macOS and Linu
 
 ## VST3 adapter
 
+On Windows the adapter finds the binary in a VST3 bundle itself (`Contents/<architecture>/<bundle's name>`, with the
+architecture folders in the SDK's order) and gives the SDK's module loader that file's path. The loader reads a single
+file's path as UTF-8, but a bundle's in the ANSI code page, so bundles whose path has letters beyond ASCII would not
+load. A failed load names the binary's path.
+
 The VST3 adapter's host context (`HostApplication`) answers `IPlugInterfaceSupport`, which the component and the
 controller get as the same context when the adapter initializes them. `isPlugInterfaceSupported` asks whether the host
 uses a plug-in interface and returns `kResultTrue` for the interfaces the adapter queries and calls: `IComponent`,
