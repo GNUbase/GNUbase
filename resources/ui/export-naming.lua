@@ -7,7 +7,8 @@ local labels = {
 	name = "mixdown.attributeName", freeText = "mixdown.attributeFreeText",
 	channelNumber = "mixdown.attributeChannelNumber", channelType = "mixdown.attributeChannelType",
 	channelName = "mixdown.attributeChannelName", projectName = "mixdown.attributeProjectName",
-	counter = "mixdown.attributeCounter",
+	counter = "mixdown.attributeCounter", cycleMarkerName = "mixdown.attributeCycleMarkerName",
+	cycleMarkerId = "mixdown.attributeCycleMarkerId",
 }
 
 local function set(document, id, value) document:GetElementById(id):SetAttribute("value", tostring(value)) end
@@ -49,7 +50,12 @@ function mixdown.refreshScheme(document)
 	end
 	local name = valueOf(document, "mixdown-name")
 	if not scheme or #channels == 0 or name == "" then preview.inner_rml = ""; return end
-	local ok, result = pcall(gnubase.mixdown.namingPreview, {name = name, channels = channels, namingScheme = scheme})
+	local parameters = {name = name, channels = channels, namingScheme = scheme}
+	for _, kind in ipairs({"cycleMarkers", "arrangerChains"}) do
+		local ranges = mixdown.checkedRanges(document, kind)
+		parameters[kind] = ranges and #ranges > 0 and ranges or nil
+	end
+	local ok, result = pcall(gnubase.mixdown.namingPreview, parameters)
 	if not ok then preview.inner_rml = escape(result); return end
 	local names = {}
 	for _, entry in ipairs(result.names) do
@@ -101,7 +107,6 @@ end
 -- Shows a saved job's scheme (none for an older one), without taking it for an edit.
 function mixdown.applyScheme(document, settings)
 	showScheme(document, settings.namingScheme)
-	check(document, "mixdown-realtime", settings.realTime == true)
 end
 
 local function enable(document, id, value)

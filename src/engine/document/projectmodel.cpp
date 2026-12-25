@@ -21,6 +21,7 @@
 #include "engine/document/latencycommands.h"
 #include "engine/document/layered.h"
 #include "engine/document/linkgroups.h"
+#include "engine/document/mixdownresult.h"
 #include "engine/document/mixerviews.h"
 #include "engine/document/offlineprocessing.h"
 #include "engine/document/projectrules.h"
@@ -65,6 +66,7 @@
 #include <cmath>
 #include <ctime>
 #include <filesystem>
+#include <functional>
 #include <initializer_list>
 #include <iterator>
 #include <map>
@@ -1716,9 +1718,9 @@ namespace gnubase::engine
 		}
 
 		Json pastePoints(
-			Project& project, CommandContext& context, const std::optional<AutomationPointClipboard>& stored)
+			Project& project, CommandContext& context, const std::shared_ptr<const AutomationPointClipboard>& stored)
 		{
-			if (!stored)
+			if (stored == nullptr)
 				throw CommandError("nothing to paste: copy automation points first");
 			const AutomationPointClipboard& clipboard = *stored;
 			const Json& parameters = context.parameters();
@@ -2475,8 +2477,8 @@ namespace gnubase::engine
 			}
 			if (parameters.contains("lock"))
 			{
-				require(track.type == TrackType::Signature || track.type == TrackType::Tempo,
-					"only the tempo and signature tracks have a lock");
+				require(canLock(track.type),
+					"only audio, instrument, MIDI, group, effect, tempo and signature tracks have a lock");
 				track.lock = parameters.at("lock").get<bool>();
 			}
 			if (parameters.contains("showClickPatterns"))
@@ -6559,6 +6561,11 @@ namespace gnubase::engine
 
 	void ProjectModel::useSaved(Project& project, std::vector<ObjectId>* outdated) const
 	{
+		std::map<std::string, std::string> names;
+		for (const auto& [id, channel] : project.channels)
+			if (isPluginId(channel.instrument) && processors::findBuiltin(channel.instrument) == nullptr)
+				names[channel.instrument] = instrumentName(channel.instrument);
+		project.instrumentNames = std::move(names);
 		if (m_selectionSoloActive)
 			for (const auto& [id, solo] : m_selectionSoloBefore)
 				if (const auto channel = project.channels.find(id); channel != project.channels.end())
@@ -6737,6 +6744,147 @@ namespace gnubase::engine
 		}
 	}
 
+	namespace
+	{
+		bool holdsLockedTrack(const Project& project)
+		{
+			return std::any_of(project.trackById.begin(), project.trackById.end(),
+				[](const auto& entry) { return entry.second.lock && hasVersions(entry.second.type); });
+		}
+
+		// What requireLockedKept reads of the project before an edit, without the other tracks' notes (#426).
+		Project lockedOf(const Project& project)
+		{
+			Project copy;
+			copy.tempo = project.tempo;
+			copy.sampleRate = project.sampleRate;
+			copy.clips = project.clips;
+			copy.media = project.media;
+			for (const auto& [id, track] : project.trackById)
+				if (track.lock && hasVersions(track.type))
+					copy.trackById.emplace(id, track);
+			const auto take = [&copy](const auto& items, auto& taken)
+			{
+				for (const auto& [id, item] : items)
+					if (copy.trackById.count(item.track) != 0)
+						taken.emplace(id, item);
+			};
+			take(project.audioEvents, copy.audioEvents);
+			take(project.audioParts, copy.audioParts);
+			take(project.midiParts, copy.midiParts);
+			take(project.patterns, copy.patterns);
+			return copy;
+		}
+
+		// Whether an edit left the inactive versions of a locked track as they were; their names may change. A track
+		// without versions of its own has its first one, whose events are the project's (versionsOf).
+		bool sameVersions(const std::vector<TrackVersion>& a, const std::vector<TrackVersion>& b)
+		{
+			if (a.empty() || b.empty())
+				return std::max(a.size(), b.size()) <= 1;
+			return std::equal(a.begin(), a.end(), b.begin(), b.end(),
+				[](const TrackVersion& x, TrackVersion y)
+				{
+					y.name = x.name;
+					return x == y;
+				});
+		}
+
+		// A locked track's events, parts, patterns and track versions stay as they are (reference manual pp. 171-180,
+		// #2929): refuses an edit, whichever command it is, that added, changed, moved or removed one. What only
+		// follows something else may change: the units of positions and lengths, which the tempo, the sample rate, the
+		// track's time base and the rate of a clip's file set, and the bookkeeping of the shared copies and of the
+		// split pieces that lie on other tracks.
+		void requireLockedKept(const Project& before, const Project& after)
+		{
+			const bool retimed = !(before.tempo == after.tempo) || before.sampleRate != after.sampleRate;
+			std::map<ObjectId, bool> locked; // by track: whether its positions are measured anew
+			for (const auto& [id, track] : before.trackById)
+				if (track.lock && hasVersions(track.type))
+				{
+					const auto now = after.trackById.find(id);
+					const bool measured =
+						retimed || (now != after.trackById.end() && now->second.timeBase != track.timeBase);
+					locked[id] = measured;
+					require(now == after.trackById.end()
+							? track.versions.size() <= 1
+							: measured || sameVersions(track.versions, now->second.versions),
+						track.name + " is locked");
+				}
+			if (locked.empty())
+				return;
+			const auto compare = [&before, &locked](const auto& old, const auto& now, const auto& same)
+			{
+				const auto next = [&locked](auto at, const auto& items)
+				{
+					return std::find_if(at, items.end(),
+						[&locked](const auto& entry) { return locked.count(entry.second.track) != 0; });
+				};
+				auto a = next(old.begin(), old);
+				auto b = next(now.begin(), now);
+				while (a != old.end() || b != now.end())
+				{
+					const bool gone = b == now.end() || (a != old.end() && a->first < b->first);
+					const ObjectId track = gone ? a->second.track : b->second.track;
+					require(a != old.end() && b != now.end() && a->first == b->first && a->second.track == track &&
+							(locked.at(track) || same(a->second, b->second)),
+						before.trackById.at(track).name + " is locked");
+					a = next(std::next(a), old);
+					b = next(std::next(b), now);
+				}
+			};
+			const auto rate = [](const Project& project, const AudioEvent& event)
+			{
+				const auto clip = project.clips.find(event.clip);
+				const auto media =
+					clip == project.clips.end() ? project.media.end() : project.media.find(clip->second.media);
+				return media == project.media.end() ? 0.0 : media->second.sampleRate;
+			};
+			compare(before.audioEvents, after.audioEvents,
+				[&](const AudioEvent& a, AudioEvent b)
+				{
+					b.rank = a.rank;
+					return a == b || (a.clip == b.clip && rate(before, a) != rate(after, b));
+				});
+			// Splitting a piece on another track may rank a split's pieces anew (event.split), but not in another
+			// order.
+			const auto stacked = [&locked](const Project& project)
+			{
+				std::vector<std::tuple<ObjectId, int64_t, ObjectId>> keys;
+				for (const auto& [id, event] : project.audioEvents)
+					if (locked.count(event.track) != 0)
+						keys.push_back(stackKey(event));
+				std::sort(keys.begin(), keys.end());
+				std::vector<ObjectId> order;
+				order.reserve(keys.size());
+				for (const auto& key : keys)
+					order.push_back(std::get<2>(key));
+				return order;
+			};
+			const std::vector<ObjectId> order = stacked(before);
+			const std::vector<ObjectId> now = stacked(after);
+			if (const auto moved = std::mismatch(order.begin(), order.end(), now.begin(), now.end()).first;
+				moved != order.end())
+				throw CommandError(before.trackById.at(before.audioEvents.at(*moved).track).name + " is locked");
+			compare(before.audioParts, after.audioParts,
+				[](const AudioPart& a, AudioPart b)
+				{
+					b.shared = a.shared;
+					return a == b;
+				});
+			compare(before.midiParts, after.midiParts,
+				[](const MidiPart& a, const MidiPart& b)
+				{
+					if (a.shared == b.shared)
+						return sameProperties(a, b) && sameContents(a, b);
+					MidiPart other = b;
+					other.shared = a.shared;
+					return sameProperties(a, other) && sameContents(a, b);
+				});
+			compare(before.patterns, after.patterns, std::equal_to<>());
+		}
+	}
+
 	ProjectModel::ProjectModel(const Json& lastBusConfiguration)
 		: m_project(newConfiguredProject(lastBusConfiguration)), m_snapshots(compile(m_project, 0))
 	{
@@ -6884,6 +7032,8 @@ namespace gnubase::engine
 					midi::adoptPatterns(m_project, context);
 					followTrackFolders(m_project, context, before);
 					followTrackLayout(m_project, context, before);
+					if (!action.empty()) // a transaction checks after each of its commands, which may lock or unlock
+						requireLockedKept(before, m_project);
 					if (m_liveSettings || !m_trackRenders.empty())
 						change = difference(before, m_project);
 					if (m_liveSettings)
@@ -7284,10 +7434,15 @@ namespace gnubase::engine
 			{
 				// Each command's edit reaches the other shared copies before the next command runs, so that edits of
 				// several copies of a group all stay and a command sees what an earlier one did to another copy. Only
-				// shared parts are compared, so only they are copied, not every note of every part (#426).
+				// shared parts and locked tracks are compared, so only they are copied, not every note of every part
+				// (#426).
 				const SharedParts parts = sharedPartsOf(project);
+				const std::optional<Project> before =
+					holdsLockedTrack(project) ? std::optional<Project>(lockedOf(project)) : std::nullopt;
 				results.push_back(edit->second.handler(project, inner));
 				syncSharedParts(parts, project, inner);
+				if (before)
+					requireLockedKept(*before, project);
 			}
 			catch (const std::exception& error)
 			{
@@ -8227,7 +8382,14 @@ namespace gnubase::engine
 				"grid (reference manual pp. 1173-1176), saved with the project: show (Show Semitones Grid), snap (Snap "
 				"Pitchbend Events, which also activates show unless the same command says otherwise), up and down "
 				"(Pitchbend Range: Up 1-96 and Down -96 to -1 semitones, default 2 and -2) and link (Link, while on a "
-				"range given alone sets the other to its opposite). lock, for the tempo and signature tracks, is "
+				"range given alone sets the other to its opposite). lock, for audio, instrument, MIDI, group and "
+				"effect tracks, is their Lock (reference manual pp. 171-180): while it is on, every command that would "
+				"add, change, move or remove an event or part of the track, its patterns or its track versions' "
+				"events, or remove the track with them, is refused; those that leave locked events (event.set lock) "
+				"alone, such as range edits of several tracks, leave the track's alone too. transport.record is "
+				"refused while the track is record-enabled, and automatic punch in records nothing on it. The track's "
+				"own settings, its channel and its automation can still change. For the tempo and signature tracks, "
+				"it is "
 				"their Lock (reference manual pp. 162-163): while it is on, every command that would change the tempo "
 				"track's events (tempo track) or the time signature events (signature track) is refused. "
 				"showClickPatterns is the signature track's Show Click Patterns, with which its lane shows each time "
@@ -8988,6 +9150,7 @@ namespace gnubase::engine
 		registerRecordingCommands(engine, jobs);
 		registerRenderCommands(engine);
 		registerExportQueueCommands(*this, engine);
+		registerMixdownResultCommand(*this, engine);
 		registerPoolCommands(engine, jobs);
 		registerFadeCommands(engine);
 		registerVolumeCurveCommands(*this, engine);
@@ -9190,11 +9353,12 @@ namespace gnubase::engine
 			{ return duplicateAutomationPoints(project, context, editsTrim(project, context.parameters())); });
 
 		// Cut, Copy and Paste of automation points (#2876), with a clipboard of their own.
-		const Json copyParameters = objectSchema(
-			{{"lanes",
-				arraySchema(objectSchema(
-					{{"lane", idSchema}, {"points", arraySchema(idSchema)}, {"trim", booleanSchema}}, {"lane"}))}},
-			{"lanes"});
+		Json copiedLane =
+			objectSchema({{"lane", idSchema}, {"points", arraySchema(idSchema)}, {"trim", booleanSchema}}, {"lane"});
+		const Json copyParameters = objectSchema({{"lanes", arraySchema(copiedLane)}}, {"lanes"});
+		copiedLane["properties"]["start"] = idSchema;
+		copiedLane["properties"]["end"] = idSchema;
+		const Json cutParameters = objectSchema({{"lanes", arraySchema(copiedLane)}}, {"lanes"});
 		const Json copyResult = objectSchema(
 			{{"lanes", idSchema}, {"points", idSchema}, {"stepped", booleanSchema}, {"trim", booleanSchema}},
 			{"lanes", "points", "stepped", "trim"});
@@ -9209,26 +9373,44 @@ namespace gnubase::engine
 				copyParameters, copyResult, false},
 			[this, editsTrim](CommandContext& context)
 			{
-				m_pointClipboard = copyPoints(m_project, context.parameters(), editsTrim);
+				m_pointClipboard = std::make_shared<const AutomationPointClipboard>(
+					copyPoints(m_project, context.parameters(), editsTrim));
 				Json result = pointClipboardInfo(*m_pointClipboard);
 				context.emit("automationPoint.copied", result);
 				return result;
 			});
 		add(engine,
-			{"automationPoint.cut", 1, "Removes automation points and copies them: points " + copyText, copyParameters,
-				copyResult, false},
+			{"automationPoint.cut", 1,
+				"Removes automation points and copies them: points " + copyText +
+					" With start and end (project samples), which go together, a lane's curve between them is cut out "
+					"as "
+					"automation.delete cuts it, with a gap there with virgin territory, for the points of a range "
+					"selected on an automation track.",
+				cutParameters, copyResult, false},
 			[this, editsTrim](Project& project, CommandContext& context)
 			{
 				AutomationPointClipboard clipboard = copyPoints(project, context.parameters(), editsTrim);
+				std::map<ObjectId, Json> ranges; // automation.delete's parameters, by lane
+				for (const Json& item : context.parameters().at("lanes"))
+				{
+					require(item.contains("start") == item.contains("end"), "give both start and end, or neither");
+					if (item.contains("start"))
+						ranges[item.at("lane").get<ObjectId>()] = {{"lanes", Json::array({item.at("lane")})},
+							{"start", item.at("start")}, {"end", item.at("end")}};
+				}
 				for (const AutomationPointClipboard::Lane& copied : clipboard.lanes)
-					if (AutomationLane* lane = laneOf(project, copied.owner, copied.target))
-					{
-						for (const AutomationPoint& point : copied.points)
-							editedPoints(*lane, copied.trim).erase(point.id);
-						context.emit("automationLane.changed", {{"lane", toJson(*lane)}});
-					}
+				{
+					AutomationLane* lane = laneOf(project, copied.owner, copied.target);
+					if (lane == nullptr || ranges.count(lane->id) != 0)
+						continue;
+					for (const AutomationPoint& point : copied.points)
+						editedPoints(*lane, copied.trim).erase(point.id);
+					context.emit("automationLane.changed", {{"lane", toJson(*lane)}});
+				}
+				for (const auto& [lane, range] : ranges)
+					runEdit("automation.delete", project, range, context);
 				Json result = pointClipboardInfo(clipboard);
-				m_pointClipboard = std::move(clipboard);
+				m_pointClipboard = std::make_shared<const AutomationPointClipboard>(std::move(clipboard));
 				context.emit("automationPoint.copied", result);
 				return result;
 			});
@@ -9555,8 +9737,8 @@ namespace gnubase::engine
 				"What the plugins of the slots reported of their parameters and their values when the engine made "
 				"them or re-read them after a rescan (docs/plugin-api.md, \"Parameters and automation\"), so that "
 				"parameter.list, automation lanes and their texts reach plugins that aren't built in. The engine posts "
-				"it when a plugin gets ready or asks for a rescan, or when a preset or state load changed the keys an "
-				"instrument names; it is not part of the project file or of undo. Each "
+				"it when a plugin gets ready or asks for a rescan, or when the keys an instrument names changed; it is "
+				"not part of the project file or of undo. Each "
 				"slot's list updates the metadata. A re-posted list keeps a parameter's value, which the plugin's own "
 				"reports update; a list with rescan true takes the plugin's freshly read values as its own, as its own "
 				"changes do, and doesn't send them back to the plugin. A parameter's interpolated says whether the "

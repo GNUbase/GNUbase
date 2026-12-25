@@ -22,7 +22,10 @@ changed. The app shows it in the main zone of the project window (`resources/ui/
     .overview-view              the part the view shows
   .timeline
     ruler.timeline-ruler        the ruler, in the chosen time format
+      .locator-range            the locator range, in the upper half
+      .locator-handle           two, .left-locator and .right-locator
     .event-area
+      .locator-area             the locator range, behind everything
       event-lanes.grid-lines    the grid's lines, behind everything (snap.md)
       event-lanes.grid-accents  four, .accent-1 to .accent-4: the grid lines on metronome clicks (snap.md)
       event-lanes.events        a lane per track
@@ -111,7 +114,11 @@ folders' data blocks too. With Part Data Mode Scores, `<part-contents>` draws th
 staff in the theme's muted color, with ledger lines past the staff and the noteheads inside each part's box: the clef
 is chosen from the part's range, whole and half notes have hollow noteheads, shorter notes have flags or beams grouped
 by the time signature at the part's start, and notes are spelled by the key of the part's root key or else the
-project's, with sharps, flats and double accidentals before the noteheads. The ticks the display gives the notes keep
+project's, with sharps, flats and double accidentals before the noteheads. Parts on a track with a drum map (while Use
+Drum Editor when Drum Map is assigned is off) show percussion notation by the map's score settings
+([drum-editor.md](drum-editor.md), #1838): a percussion clef, each note at its sound's display note with its notehead
+and without accidentals, stems and beams by voice, a ring for the technique Open, a ring with a line for Half Open and a
+plus for Closed and Mute, and nothing for sounds without an instrument type. The ticks the display gives the notes keep
 their lengths through the tempo map. A display that opens starts with the preferences stored then.
 
 ## Ruler and time formats
@@ -143,6 +150,27 @@ timecode count from its start time and bars from its bar offset ([project-setup.
 rulers and info lines, the markers window and ruler tracks show user frames at the same setting. Its mode "bars and
 beats linear" (p. 70), which keeps bars evenly spaced across tempo changes, comes with the tempo track (#155).
 
+## Locators in the ruler
+
+The locator range (#2879, #2902, reference manual pp. 313-315) shows in the ruler's upper half, with a handle at each
+locator, and behind the events. It follows `transport.changed`, whoever set the locators or cycle mode. The themes
+color it by the state classes `.cycle` (cycle mode is on) and `.reversed` (the right locator is before the left one:
+cycle mode skips the range) of `.locator-range`, `.locator-area` and `.locator-handle`. With both locators at one
+position only the handles show.
+
+| Mouse, in the ruler's upper half | Does |
+|---|---|
+| Drag, outside the range | a new range, from the earlier to the later end, whichever way it is dragged |
+| Drag a handle | moves that locator, also past the other one |
+| Drag inside the range, under a hand pointer | moves the range; its earlier end snaps and its length stays |
+| Click inside the range | cycle mode on or off |
+| Ctrl/Cmd-click, Alt/Opt-click | the left, the right locator there; with both keys both locators |
+
+Positions snap as the event display's other drags do ([snap.md](snap.md)). Each gesture sends `transport.set`, which is
+no undo step. A press becomes a drag after 3 dp, so that a click with a shaky hand still switches cycle mode. A drag
+ends where the button goes up, also outside the window: the locators stay where it brought them. The lower half locates and zooms as before, and has the unlocked punch points' handles
+([transport-bar.md](transport-bar.md)).
+
 ## Zoom and scrolling
 
 | Action | Command (`actions()`) | Keys | Mouse |
@@ -150,6 +178,8 @@ beats linear" (p. 70), which keeps bars evenly spaced across tempo changes, come
 | Zoom in, zoom out by 2, around the project cursor, or onto it when it's out of view | `zoom.in`, `zoom.out` | H, G | Ctrl (Cmd) and the wheel, around the mouse, 1.25 per line; drag down or up in the ruler's lower half, around where the drag started, 2 per 40 dp |
 | Track heights by 1.25 | `zoom.inVertically`, `zoom.outVertically` | Shift+H, Shift+G | Ctrl and Shift and the wheel |
 | The whole project: from its start to the end of the project setup's length, or of its last event if that is later | `zoom.full` | Shift+F | |
+| Zoom to Selection: the selection range, or else the selected events, across and down | `zoom.toSelection` | Alt+S | |
+| Zoom to Selection (Horiz.): only across | `zoom.toSelectionHorizontally` | | |
 | Undo and redo zoom | `zoom.undo`, `zoom.redo` | | |
 | Auto-scroll on or off | `view.autoScroll` | F | |
 | Scroll | `scrollTo`, `scrollVertically` | | the wheel down, a wheel or trackpad turned across, or Shift and the wheel, across (a tenth of the view per line). macOS turns Shift and the wheel into a wheel across |
@@ -175,7 +205,13 @@ beats linear" (p. 70), which keeps bars evenly spaced across tempo changes, come
   whose name can be edited and which a Delete button marks deleted. OK sends `zoom.applyPresets` with the removals and
   renames as shown; on a refusal it shows why in `#edit-refused` and reads the presets again. Cancel and Escape drop the
   changes. The dialogs load from the folder of the display's document.
-- Zoom to selection waits for selections (#85); the track height presets menu isn't there yet.
+- **Zoom to Selection** (#2907, p. 102) leaves a fiftieth of the view free at each side. Down, it shows the lanes from
+  the first to the last one of the range's tracks or the selected events, as far as track heights zoom: one track alone
+  doesn't fill a high window. A range of no length gives way to selected events. Without a selected event or a range with a length both commands are disabled, and Undo
+  and Redo Zoom are without a step to go to (`EventDisplay::canRun`).
+- **Edit > Zoom** (pp. 102-103) has Zoom In, Zoom Out, Zoom Full, the two above, Zoom In and Out Vertically, and Undo
+  and Redo Zoom. Zoom In Tracks, Zoom Out Tracks and Zoom Selected Tracks aren't there yet, nor is the track height
+  presets menu.
 
 ## Overview line, cursors and auto-scroll
 
@@ -209,24 +245,31 @@ beats linear" (p. 70), which keeps bars evenly spaced across tempo changes, come
   the user settings; the cross-hair cursor; the time format; the command ids; the names of events and parts and MIDI
   parts' notes and controllers in seconds, as each event display preference and the lanes' heights say, the waveforms'
   brightness and smallest height, an audio event's own name with and without its clip's, drum symbols on a track with a
-  drum map in the map's order, the Scores part data mode, and the project and part root keys and the time signature
+  drum map in the map's order, the Scores part data mode, also with the drum map's score settings, and the project and part root keys and the time signature
   reaching notation; names and notes following a drag, muted ones in the theme's muted layer, pattern events' pattern
   notes, names and contents on a track's lanes while shown, the name at the start of each piece of an audio event partly
   behind another, and a preference changed before the display's settings.get answers (#1313, #1830); a take being
   recorded with its growing waveform and its replacement by the project's events.
+- `tests/locators_ui_tests.cpp`: every mouse gesture on the locators with snap on and off, a click switching cycle
+  mode, also after moving less than 3 dp, a drag released outside the window, the lower half of the ruler, the range and handles following `transport.set`, zoom, scrolling and a tempo
+  change, golden images of the range with cycle mode off and on and with the locators reversed
+  (`tests/golden/ui/locators.png`, `locators-cycle.png`, `locators-reversed.png`); Zoom to Selection with events and a
+  range, by key and from Edit > Zoom, as one step in the zoom history, and disabled without a selection.
 - `tests/settings_tests.cpp`: `zoom.savePreset`, `zoom.renamePreset` and `zoom.removePreset` change one preset of
   `ui.zoomPresets` at a time and keep what another GNUbase process saved; `zoom.applyPresets` applies removals and
   renames together, including a swap, a chain and a refusal that changes nothing.
 - `tests/canvas_tests.cpp`: `<event-names>` at their events' top left, cut to fit, also cutting multi-byte UTF-8 between
   characters, hidden when truncated and only near the view; `<part-contents>` over the part's pitch range, clipped to
   the part, with controllers as bars; a drum part's notes as diamonds, inside its box and part at a monitor scale of 2
-  too; a scores part's noteheads, stems, staff and ledger lines; brightness, controller brightness and body opacity;
+  too; a scores part's noteheads, stems, staff and ledger lines, and with a drum map its noteheads, voices, techniques
+  and display notes; brightness, controller brightness and body opacity;
   the default theme's Highlight Borders outline of selected events; `event-inset` on `<fade-lines>`' lines, handles
   and volume controls (#1830, #1332).
 - `tests/preferences_tests.cpp`, `tests/lua/settings.lua`: the preferences' defaults and limits, on their pages.
 - `tests/uiapp_tests.cpp` shows the project window in the app's own window through SDL_GPU: the cursor's box 150 dp from
   the lanes as MCP's `ui_dom` reports it, a golden image (`tests/golden/ui/event-display.png`), drum symbols on tracks
-  with the GM map (`event-drum-symbols.png`), parts' notes as notation in Scores mode (`event-scores.png`), and zooming
+  with the GM map (`event-drum-symbols.png`), parts' notes as notation in Scores mode (`event-scores.png`), a drum beat's
+  as percussion notation (`event-drum-scores.png`), and zooming
   with Ctrl and the wheel through the UI tools. It drives the
   menus with clicks, keys and text as MCP's UI tools do: the time format menu from its arrow and a right click in the
   ruler, every format, the checked one; zoom presets added through the dialog (and cancelled with Escape), listed and

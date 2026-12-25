@@ -24,7 +24,7 @@ namespace gnubase::engine
 	// Puts an event back to the position, offset, length and crossfade it had before it was quantized, unless it
 	// was moved by other means since or is locked. A piece of a split past the end of its event's original (#1435)
 	// has nothing of it and comes back with no length, for the caller to remove.
-	bool resetEventQuantize(AudioEvent& event);
+	bool resetEventQuantize(const Project& project, AudioEvent& event);
 
 	// Adds a warp marker to the clip at the frame where it changes nothing, unless there is one or it wouldn't fit
 	// between its neighbors. length is the clip's in sample frames. Returns whether it added one.

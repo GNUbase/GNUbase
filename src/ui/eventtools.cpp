@@ -20,6 +20,7 @@
 #include <map>
 #include <memory>
 #include <optional>
+#include <set>
 #include <string>
 #include <utility>
 #include <vector>
@@ -137,6 +138,13 @@ namespace gnubase::ui
 		{
 			selectRange();
 			setRange(std::nullopt);
+		}
+		if (m_automationRange && tool != Tool::RangeSelection)
+		{
+			// And so do the points in a range of an automation track.
+			std::map<uint64_t, std::set<uint64_t>> points = pointsInRange();
+			setAutomationRange(std::nullopt);
+			selectPoints(std::move(points));
 		}
 		if (tool == Tool::RangeSelection && m_tool != tool)
 			select({});
@@ -1077,8 +1085,8 @@ namespace gnubase::ui
 		if (range)
 			range->tracks = withEditGroupTracks(range->tracks);
 		m_range = std::move(range);
-		if (m_range && !m_selectedPoints.empty()) // as selecting events does, so that Delete edits the range
-			selectPoints({});
+		if (m_range && automationSelected()) // as selecting events does, so that Delete edits the range
+			deselectAutomation();
 		showRange();
 	}
 
@@ -1139,6 +1147,15 @@ namespace gnubase::ui
 		std::string ends;
 		std::string tracks;
 		bool visible = false;
+		const auto place = [this](int64_t from, int64_t to, size_t firstLane, size_t lastLane)
+		{
+			const double start = static_cast<double>(from) / m_time.sampleRate;
+			const double end = static_cast<double>(to) / m_time.sampleRate;
+			m_rangeElement->SetProperty(Rml::PropertyId::Left, dp((start - m_view.start) / m_view.scale));
+			m_rangeElement->SetProperty(Rml::PropertyId::Width, dp((end - start) / m_view.scale));
+			m_rangeElement->SetProperty(Rml::PropertyId::Top, dp(m_laneTops[firstLane] - m_view.top));
+			m_rangeElement->SetProperty(Rml::PropertyId::Height, dp(m_laneTops[lastLane + 1] - m_laneTops[firstLane]));
+		};
 		if (m_range)
 		{
 			const RangeSelection& range = *m_range;
@@ -1151,15 +1168,22 @@ namespace gnubase::ui
 				std::find(m_laneTracks.begin(), m_laneTracks.end(), range.tracks.empty() ? 0 : range.tracks.back());
 			if (first != m_laneTracks.end() && last != m_laneTracks.end())
 			{
-				const double start = static_cast<double>(range.start) / m_time.sampleRate;
-				const double end = static_cast<double>(range.end) / m_time.sampleRate;
-				m_rangeElement->SetProperty(Rml::PropertyId::Left, dp((start - m_view.start) / m_view.scale));
-				m_rangeElement->SetProperty(Rml::PropertyId::Width, dp((end - start) / m_view.scale));
-				const double height = m_laneTops[static_cast<size_t>(last - m_laneTracks.begin()) + 1] -
-					m_laneTops[static_cast<size_t>(first - m_laneTracks.begin())];
-				const double top = m_laneTops[static_cast<size_t>(first - m_laneTracks.begin())] - m_view.top;
-				m_rangeElement->SetProperty(Rml::PropertyId::Top, dp(top));
-				m_rangeElement->SetProperty(Rml::PropertyId::Height, dp(height));
+				place(range.start, range.end, static_cast<size_t>(first - m_laneTracks.begin()),
+					static_cast<size_t>(last - m_laneTracks.begin()));
+				visible = true;
+			}
+		}
+		std::string automation;
+		if (m_automationRange)
+		{
+			const AutomationRange& range = *m_automationRange;
+			automation =
+				std::to_string(range.lane) + " " + std::to_string(range.start) + " " + std::to_string(range.end);
+			const auto shown = std::find(m_laneAutomation.begin(), m_laneAutomation.end(), range.lane);
+			if (shown != m_laneAutomation.end())
+			{
+				const auto lane = static_cast<size_t>(shown - m_laneAutomation.begin());
+				place(range.start, range.end, lane, lane);
 				visible = true;
 			}
 		}
@@ -1168,6 +1192,7 @@ namespace gnubase::ui
 		m_rangeVolume->SetClass("shown", visible && rangeHasAudio());
 		m_root->SetAttribute("range", ends);
 		m_root->SetAttribute("range-tracks", tracks);
+		m_root->SetAttribute("automation-range", automation);
 		sendSelection();
 	}
 

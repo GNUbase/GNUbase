@@ -49,7 +49,8 @@ own, and works the same on takes and overlapping events put on lanes by hand (`e
   fades on, makes a new event end that would get one. Events that play through the time stretcher are only removed, not
   cut, as the stretcher starts anew at a cut. On instrument and MIDI tracks unmuted parts play together, so only muted
   parts go, where unmuted ones on other lanes cover them. Locked events and parts stay. Then the lanes with something on
-  them close up, in their order; locked events move up with their lane.
+  them close up, in their order; locked events move up with their lane. Locked tracks stay as they are, and the command
+  is refused when all of `tracks` are locked ([track-lock.md](track-lock.md)).
 - **Tracks from lanes** (p. 227, #2894). `track.fromLanes` makes a track of each lane with something on it: a copy of
   the track (`track.duplicate`: channel, inserts, settings, automation and versions) right below it, in the lanes'
   order, named "Bass Lane 1" for the track Bass. The lane's events and parts move onto it with their ids, pattern

@@ -2,13 +2,17 @@
 // Cut, Copy and Paste of automation points and copies of them (#2876, docs/features/automation-tracks.md) through the
 // engine's commands automationPoint.copy, .cut, .paste and .duplicate.
 #include "engine/engine.h"
+#include "testutils/heldjob.h"
+#include "testutils/testutils.h"
 #include "testutils/ticks.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <atomic>
 #include <cstdint>
 #include <mutex>
 #include <string>
@@ -492,4 +496,49 @@ TEST_CASE("automationPoint.duplicate puts changed copies of points in place of t
 	const Json unknown = {{"id", 999999}};
 	CHECK_THAT(f.reject("automationPoint.duplicate", {{"lane", volume}, {"points", Json::array({unknown})}}),
 		ContainsSubstring("no automation point"));
+}
+
+TEST_CASE("automationPoint.cut with a range copies its points and cuts the curve out as automation.delete", "[unit]")
+{
+	Clipboard f;
+	const ObjectId track = f.addTrack();
+	const ObjectId pan =
+		f.addLane(track, panTarget(), {point(0, 0.0), point(2000, 1.0), point(3000, 1.0), point(5000, 0.0)});
+	const bool virgin = GENERATE(false, true);
+	f.run("automation.set", {{"virginTerritory", virgin}});
+	f.run("automation.delete", {{"lanes", {pan}}, {"start", 1000}, {"end", 4000}});
+	const Points deleted = f.points(pan);
+	CHECK(deleted == Points{{0, 0.0}, {1000, 0.5}, {4000, 0.5}, {5000, 0.0}});
+	const auto gap = [&] { return f.lane(pan).at("points").at(1).value("terminator", false); };
+	CHECK(gap() == virgin);
+	f.run("history.undo");
+
+	const size_t steps = f.run("history.get").at("position").get<size_t>();
+	const Json range = {{"lane", pan}, {"points", f.ids(pan, 1, 2)}, {"start", 1000}, {"end", 4000}};
+	CHECK(f.run("automationPoint.cut", lanes({range})).at("points") == 2);
+	CHECK(f.points(pan) == deleted);
+	CHECK(gap() == virgin);
+	CHECK(f.run("history.get").at("position") == steps + 1);
+	f.run("automationPoint.paste", {{"position", 8000}});
+	CHECK(f.points(pan) == Points{{0, 0.0}, {1000, 0.5}, {4000, 0.5}, {5000, 0.0}, {8000, 1.0}, {9000, 1.0}});
+
+	CHECK_THAT(f.reject("automationPoint.cut", lanes({{{"lane", pan}, {"start", 1000}}})),
+		ContainsSubstring("both start and end"));
+}
+
+TEST_CASE("a locked track's automation points are cut, pasted and duplicated as they are added and removed", "[unit]")
+{
+	// Lock protects a track's events; its automation stays editable (docs/features/track-lock.md).
+	Clipboard f;
+	const ObjectId track = f.addTrack();
+	const ObjectId volume = f.addLane(track, volumeTarget(), {point(0, -6.0), point(1000, -5.0)});
+	f.run("track.set", {{"track", track}, {"lock", true}});
+	f.run("automationPoint.add", {{"lane", volume}, {"points", {point(2000, -4.0)}}});
+	f.run("automationPoint.remove", {{"lane", volume}, {"points", f.ids(volume, 0, 0)}});
+	f.run("automationPoint.cut", lanes({{{"lane", volume}, {"points", f.ids(volume, 0, 0)}}}));
+	CHECK(f.points(volume) == Points{{2000, -4.0}});
+	f.run("automationPoint.paste", {{"position", 3000}});
+	const Json copy = {{"id", f.ids(volume, 0, 0).at(0)}, {"position", 4000}};
+	f.run("automationPoint.duplicate", {{"lane", volume}, {"points", Json::array({copy})}});
+	CHECK(f.points(volume) == Points{{2000, -4.0}, {3000, -5.0}, {4000, -4.0}});
 }
