@@ -10,6 +10,9 @@
 
 #ifdef _WIN32
 #include "platform/winutf8.h"
+
+#include <filesystem>
+#include <system_error>
 #endif
 
 #include <algorithm>
@@ -117,6 +120,66 @@ namespace gnubase::pluginhost
 					});
 		}
 
+#ifdef _WIN32
+		// A bundle's folders with a binary this process may load (Contents/<folder>/<bundle's name>), in the order the
+		// SDK's loader tries them.
+#if SMTG_PLATFORM_64 && SMTG_CPU_ARM_64EC
+		constexpr const char* g_architectureFolders[] = {"arm64ec-win", "arm64x-win", "x86_64-win"};
+#elif SMTG_PLATFORM_64 && SMTG_OS_WINDOWS_ARM
+		constexpr const char* g_architectureFolders[] = {"arm64-win"};
+#elif SMTG_PLATFORM_64
+		constexpr const char* g_architectureFolders[] = {"x86_64-win"};
+#elif SMTG_OS_WINDOWS_ARM
+		constexpr const char* g_architectureFolders[] = {"arm-win"};
+#else
+		constexpr const char* g_architectureFolders[] = {"x86-win"};
+#endif
+
+		// The SDK's loader reads the path of a single file as UTF-8, but that of a bundle in the ANSI code page. So it
+		// gets the path of the bundle's binary, which it loads in the same way. Its module then has the binary's path
+		// and counts as no bundle; nothing here asks it for either. A folder in the binary's place never reaches the
+		// loader, which would take it for a bundle.
+		VST3::Hosting::Module::Ptr loadModule(const std::string& path, std::string& error)
+		{
+			const std::filesystem::path bundle = std::filesystem::u8path(path);
+			std::error_code ignored;
+			if (!std::filesystem::is_directory(bundle, ignored))
+			{
+				VST3::Hosting::Module::Ptr module = VST3::Hosting::Module::create(path, error);
+				if (!module)
+					error = moduleErrorToUtf8(error, path, CP_ACP);
+				return module;
+			}
+			for (const char* folder : g_architectureFolders)
+			{
+				const std::filesystem::path file = bundle / "Contents" / folder / bundle.filename();
+				const std::string binary = file.u8string();
+				if (std::filesystem::is_directory(file, ignored))
+				{
+					if (error.empty())
+						error = "the bundle's binary is a folder: " + binary;
+					continue;
+				}
+				std::string binaryError;
+				if (VST3::Hosting::Module::Ptr module = VST3::Hosting::Module::create(binary, binaryError))
+					return module;
+				// Like the SDK's loader: only a binary that Windows can't load leads to the next folder, and if none
+				// loads, the error is the first folder's.
+				const bool loaded = binaryError.rfind("LoadLibraryW failed", 0) != 0;
+				if (loaded || error.empty())
+					error = moduleErrorToUtf8(binaryError, binary, CP_ACP);
+				if (loaded)
+					break;
+			}
+			return nullptr;
+		}
+#else
+		VST3::Hosting::Module::Ptr loadModule(const std::string& path, std::string& error)
+		{
+			return VST3::Hosting::Module::create(path, error);
+		}
+#endif
+
 		class Vst3Format final : public Format
 		{
 		public:
@@ -127,14 +190,9 @@ namespace gnubase::pluginhost
 			std::unique_ptr<plugin::Factory> load(const std::string& path) override
 			{
 				std::string error;
-				VST3::Hosting::Module::Ptr module = VST3::Hosting::Module::create(path, error);
+				VST3::Hosting::Module::Ptr module = loadModule(path, error);
 				if (!module)
-				{
-#ifdef _WIN32
-					error = moduleErrorToUtf8(error, path, CP_ACP);
-#endif
 					throw std::runtime_error("cannot load the VST3 module " + path + ": " + error);
-				}
 				return std::make_unique<Vst3Factory>(std::move(module));
 			}
 		};

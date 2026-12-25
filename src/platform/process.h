@@ -20,6 +20,10 @@ namespace gnubase::platform
 	// The running program's file, e.g. to find the programs installed next to it.
 	std::filesystem::path currentExecutablePath();
 
+	// main's arguments after the program name, as UTF-8 like every path in GNUbase. On Windows main's argv has them
+	// in the legacy code page, which can't hold every file name, so they are read again from the UTF-16 command line.
+	std::vector<std::string> commandLineArguments(int argc, char** argv);
+
 	// Linux: has the kernel kill this process when its parent `parentId` ends (PR_SET_PDEATHSIG), if that is still
 	// its parent. A plugin host calls it through Connection::open. The kernel goes by the thread that started the
 	// process, not by the whole parent process, so start plugin hosts from a thread that lives as long as they do.
