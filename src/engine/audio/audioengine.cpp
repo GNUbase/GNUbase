@@ -1154,7 +1154,7 @@ namespace gnubase::engine
 			const graph::NodeDesc& node = desc.nodes[n];
 			if (node.kind == graph::NodeKind::ChannelSource)
 				m_sourceNodes[node.object] = static_cast<int>(n);
-			else if (node.kind == graph::NodeKind::Channel)
+			else if (node.kind == graph::NodeKind::Channel || node.kind == graph::NodeKind::VcaMeter)
 				m_sourceNodes.emplace(node.object, static_cast<int>(n)); // unless it has a source node
 		}
 
@@ -1281,7 +1281,7 @@ namespace gnubase::engine
 		program->sequencers.assign(m_sequencers.begin(), m_sequencers.end()); // ordered by channel id
 		for (const auto& entry : program->sequencers)
 			program->midiStates.push_back(m_channelStates.at(entry.first));
-		for (const auto& entry : m_portSends)
+		for (const auto& entry : m_stripSends)
 			program->midiStates.push_back(entry.second.state);
 		for (const auto& [channel, instrument] : m_instruments)
 		{
@@ -1342,6 +1342,7 @@ namespace gnubase::engine
 		for (size_t b = 0; b < snapshot.busses.size(); ++b)
 			if (snapshot.busses[b].mainMix)
 			{
+				program->mainNode = static_cast<int>(b);
 				if (!hardware[b].empty())
 					program->mainPorts = hardware[b].front().ports;
 				const int channels = channelCount(snapshot.busses[b].format);
@@ -1478,9 +1479,9 @@ namespace gnubase::engine
 			for (size_t s = 0; s < channel.midiSends.slots.size(); ++s)
 			{
 				const midi::EffectSlot& send = channel.midiSends.slots[s];
-				const auto found = m_portSends.find({channel.id, s});
+				const auto found = m_stripSends.find({channel.id, s});
 				if (!channel.midiSends.bypass && send.on && !send.effect.empty() && send.port != own &&
-					found != m_portSends.end())
+					found != m_stripSends.end())
 					attach(channel.id, found->second.node, send.port, nullptr, {}, s + 1);
 			}
 		}
@@ -1550,6 +1551,57 @@ namespace gnubase::engine
 			}
 		m_slotStatuses = std::move(statuses);
 		m_slotsHadDevice = m_device != nullptr;
+		announceProblems(context);
+	}
+
+	Json AudioEngine::pluginProblems()
+	{
+		bool settled = true;
+		Json plugins = Json::array();
+		if (m_slots && m_engine != nullptr)
+		{
+			const bool safeMode = m_engine->pluginHosts().deactivated();
+			const auto check = [&](const RenderSlot& slot)
+			{
+				const std::string status = slotStatus(slot.id);
+				settled = settled && status != "loading" && status != "noDevice";
+				if (status != "failed" && status != "unavailable")
+					return;
+				const plugins::SlotInstances::Problem problem = m_slots->problem(slot.id);
+				std::string reason = "failed";
+				if (externalEffectName(slot.plugin))
+					reason = "externalEffect";
+				else if (safeMode && slot.plugin.rfind("builtin:", 0) != 0)
+					reason = "safeMode";
+				else if (problem.unknown || status == "unavailable")
+					reason = "missing";
+				plugins.push_back({{"slot", slot.id}, {"plugin", slot.plugin}, {"status", status}, {"reason", reason},
+					{"error", reason == "failed" ? problem.error : std::string()}});
+			};
+			for (const RenderChannel& channel : m_snapshots.latest().channels)
+			{
+				if (channel.instrumentSlot)
+					check(*channel.instrumentSlot);
+				for (const RenderSlot& slot : channel.slots)
+					check(slot);
+			}
+		}
+		m_problemsSettled = m_problemsSettled && settled;
+		return {{"settled", settled}, {"plugins", std::move(plugins)}};
+	}
+
+	void AudioEngine::announceProblems(CommandContext* context)
+	{
+		Json problems = pluginProblems();
+		const bool settled = problems.at("settled").get<bool>();
+		if (settled == m_problemsSettled && problems.at("plugins") == m_problems)
+			return;
+		m_problemsSettled = settled;
+		m_problems = std::move(problems.at("plugins"));
+		if (context != nullptr)
+			context->emit("plugin.problemsChanged", {{"settled", settled}});
+		else if (m_engine != nullptr)
+			m_engine->broadcast("plugin.problemsChanged", {{"settled", settled}});
 	}
 
 	AudioEngine::PluginPresetList AudioEngine::pluginPresets(const std::string& plugin)
@@ -1689,6 +1741,13 @@ namespace gnubase::engine
 		if (!m_device || !m_slots)
 			return "noDevice";
 		const std::string status = m_slots->status(slot);
+		if (status == "failed" && m_engine != nullptr)
+		{
+			// A scan found the plugin, and audio.updatePlugins makes it, or a scan that runs may still find it.
+			const plugins::SlotInstances::Problem problem = m_slots->problem(slot);
+			if (problem.found || (problem.unknown && m_engine->pluginManager().scanning()))
+				return "loading";
+		}
 		return status.empty() ? "loading" : status; // the graph is built again after the command
 	}
 
@@ -1748,7 +1807,11 @@ namespace gnubase::engine
 
 	void AudioEngine::pluginsFound()
 	{
-		if (m_slots && m_slots->anyFound())
+		if (!m_slots)
+			return;
+		const bool scanning = m_engine->pluginManager().scanning();
+		const bool turned = std::exchange(m_scanningPlugins, scanning) != scanning; // slotStatus has another answer
+		if (m_slots->anyFound() || (turned && m_slots->anyUnknown()))
 			m_engine->post("audio.updatePlugins");
 	}
 
@@ -1773,6 +1836,7 @@ namespace gnubase::engine
 		}
 		const audio::DeviceFormat& format = m_device->format();
 		m_slots->update(wanted, format.sampleRate, format.blockSize);
+		static_cast<void>(pluginProblems()); // not settled any more if it made new ones
 		// Latency constraining (the user settings audio.constrainLatency and audio.constrainLatencyThreshold,
 		// reference manual p. 994, #119) applies to the slots of channels on a live path: instrument channels,
 		// record-enabled audio tracks, group and output channels. Plugins on effect channels are disregarded.
@@ -1959,7 +2023,8 @@ namespace gnubase::engine
 						std::any_of(source.midiSendOutputs.begin(), source.midiSendOutputs.end(), [&](int output)
 							{ return output >= 0 && snapshot.channels[static_cast<size_t>(output)].id == channel.id; });
 					if (sends || sources[channel.id].count(source.id) != 0)
-						sequence->liveSources.push_back({sequencers.at(source.id)->liveControls(), !sends});
+						sequence->liveSources.push_back(
+							{sequencers.at(source.id)->liveControls(), !sends || source.type == TrackType::Midi});
 				}
 			sequencer->setSequence(std::move(sequence), m_blocks);
 			sequencer->setChase(m_chase);
@@ -2070,7 +2135,28 @@ namespace gnubase::engine
 		// The MIDI sends to other instrument tracks, in the order of their nodes (graph::describe). A send keeps its
 		// way while it plays to the same instrument; one that goes leaves its notes to end there.
 		size_t sendNode = 0;
-		std::map<std::pair<ObjectId, size_t>, PortSend> portSends;
+		std::map<std::pair<ObjectId, size_t>, StripSend> stripSends;
+		// A send's own strip around its tap, which silences it with the track.
+		const auto sendStrip = [&](const RenderChannel& channel, const std::shared_ptr<ChannelState>& state,
+								   std::shared_ptr<MidiSendTap> tap)
+		{
+			// Only the track's mute automation: its controllers already went through the send effect.
+			std::unique_ptr<ChannelAutomation> automation = channelAutomation(channel, snapshot.maxVolume);
+			automation->lanes.erase(
+				std::remove_if(automation->lanes.begin(), automation->lanes.end(),
+					[](const PlayedLane& lane) { return lane.target.type != AutomationTargetType::Mute; }),
+				automation->lanes.end());
+			if (!automation->sameContent(state->automation.latest()))
+			{
+				automation->generation = generation;
+				state->automation.setAutomation(std::move(automation), m_blocks);
+			}
+			auto strip = std::make_shared<ChannelStrip>(state, std::move(tap), Panning{}, std::nullopt, channel.quiet);
+			strip->playsMidiTrack();
+			strip->chasedWhenHeard({}, sequencers.at(channel.id));
+			strip->playsProject(snapshot.opened);
+			return strip;
+		};
 		for (const RenderChannel& channel : snapshot.channels)
 			for (size_t s = 0; s < channel.midiSendOutputs.size(); ++s)
 			{
@@ -2082,30 +2168,14 @@ namespace gnubase::engine
 				{
 					const std::pair<ObjectId, size_t> key{channel.id, s};
 					const std::string& port = channel.midiSends.slots[s].port;
-					const auto old = m_portSends.find(key);
+					const auto old = m_stripSends.find(key);
 					const auto state =
-						old != m_portSends.end() && old->second.port == port && m_opened == snapshot.opened
+						old != m_stripSends.end() && old->second.port == port && m_opened == snapshot.opened
 						? old->second.state
 						: std::make_shared<ChannelState>();
-					// Only the track's mute automation: its controllers already went through the send effect.
-					std::unique_ptr<ChannelAutomation> automation = channelAutomation(channel, snapshot.maxVolume);
-					automation->lanes.erase(
-						std::remove_if(automation->lanes.begin(), automation->lanes.end(),
-							[](const PlayedLane& lane) { return lane.target.type != AutomationTargetType::Mute; }),
-						automation->lanes.end());
-					if (!automation->sameContent(state->automation.latest()))
-					{
-						automation->generation = generation;
-						state->automation.setAutomation(std::move(automation), m_blocks);
-					}
-					auto strip = std::make_shared<ChannelStrip>(state,
-						std::make_shared<MidiSendTap>(sequencers.at(channel.id), s), Panning{}, std::nullopt,
-						channel.quiet);
-					strip->playsMidiTrack();
-					strip->chasedWhenHeard({}, sequencers.at(channel.id));
-					strip->playsProject(snapshot.opened);
-					portSends[key] = {static_cast<int>(sendNode), port, state};
-					desc.nodes[sendNode++].processor = std::move(strip);
+					stripSends[key] = {static_cast<int>(sendNode), port, state};
+					desc.nodes[sendNode++].processor =
+						sendStrip(channel, state, std::make_shared<MidiSendTap>(sequencers.at(channel.id), s));
 					continue;
 				}
 				const ObjectId target = snapshot.channels[static_cast<size_t>(channel.midiSendOutputs[s])].id;
@@ -2116,11 +2186,33 @@ namespace gnubase::engine
 				if (old != m_instruments.end() && old->second.channel == instrument.channel)
 					if (const auto kept = old->second.sends.find(key); kept != old->second.sends.end())
 						tap = kept->second;
+				const bool stays = tap != nullptr;
 				if (!tap)
-					tap = std::make_shared<MidiSendTap>(sequencers.at(channel.id), s);
+					tap = std::make_shared<MidiSendTap>(sequencers.at(channel.id), s, ++m_sendSerial);
 				instrument.sends[key] = tap;
-				desc.nodes[sendNode++].processor = tap;
+				// Solo and disable don't silence what an instrument track sends, only its audio, nor does its mute.
+				if (channel.type != TrackType::Midi)
+				{
+					desc.nodes[sendNode++].processor = tap;
+					continue;
+				}
+				const auto oldStrip = m_stripSends.find(key);
+				const auto state = stays && oldStrip != m_stripSends.end() && oldStrip->second.port.empty()
+					? oldStrip->second.state
+					: std::make_shared<ChannelState>();
+				stripSends[key] = {static_cast<int>(sendNode), {}, state};
+				auto strip = sendStrip(channel, state, tap);
+				strip->playsSend(tap->id());
+				desc.nodes[sendNode++].processor = std::move(strip);
 			}
+		for (const auto& [id, instrument] : instruments)
+		{
+			std::vector<std::shared_ptr<MidiSendTap>> taps;
+			taps.reserve(instrument.sends.size());
+			for (const auto& entry : instrument.sends)
+				taps.push_back(entry.second);
+			instrument.channel->playsSends(std::move(taps), generation, m_blocks);
+		}
 		for (const auto& [id, old] : m_instruments)
 		{
 			const auto now = instruments.find(id);
@@ -2183,9 +2275,20 @@ namespace gnubase::engine
 		m_sequencers = std::move(sequencers);
 		m_inputTransformers = std::move(transformers);
 		m_instruments = std::move(instruments);
-		m_portSends = std::move(portSends);
+		m_stripSends = std::move(stripSends);
 		m_soundPorts = std::move(soundEvents);
 		m_opened = snapshot.opened;
+		{
+			const std::scoped_lock lock(m_exportMeters.mutex);
+			if (m_exportMeters.opened != m_opened) // another project's channels can have the same ids
+			{
+				m_exportMeters.opened = m_opened;
+				m_exportMeters.renderer = nullptr;
+				m_exportMeters.maxima.clear();
+				m_exportMeters.mainMaxima = {};
+				m_exportMeters.truePeakHold = {};
+			}
+		}
 		updateSamples();
 		updateWarps();
 	}
@@ -3196,7 +3299,7 @@ namespace gnubase::engine
 		processExternalSends(block, program);
 		outputMonitoring(block, program);
 		m_preview.process(block.outputs, format.outputChannels, block.frames, format.sampleRate);
-		meterMainMix(block, program.mainPorts, transport.playing);
+		meterMainMix(block, program, transport.playing);
 
 		const std::chrono::duration<double> busy = std::chrono::steady_clock::now() - start;
 		std::array<double, PerformanceData::g_maxThreads> threads{};
@@ -3308,8 +3411,7 @@ namespace gnubase::engine
 		}
 	}
 
-	void AudioEngine::meterMainMix(
-		const audio::DeviceBlock& block, const std::vector<int>& ports, bool playing) noexcept
+	void AudioEngine::meterMainMix(const audio::DeviceBlock& block, const Program& program, bool playing) noexcept
 	{
 		if (playing && !m_meterPlaying && m_meterResetOnStart.load(std::memory_order_relaxed))
 		{
@@ -3321,9 +3423,20 @@ namespace gnubase::engine
 		m_meterPlaying = playing;
 		std::array<const float*, g_maxMeterChannels> channels{};
 		int count = 0;
-		for (const int port : ports)
-			if (port >= 0 && port < m_device->format().outputChannels && count < g_maxMeterChannels)
-				channels[static_cast<size_t>(count++)] = block.outputs[port];
+		if (m_renderJob != nullptr)
+		{
+			// An export's private engine: what the bus's file gets. Its device lacks the ports the bus may be connected
+			// to, and has the listen bus in its outputs.
+			if (program.mainNode >= 0)
+				for (; count < std::min(program.graph.outputChannels(program.mainNode), g_maxMeterChannels); ++count)
+					channels[static_cast<size_t>(count)] = program.graph.audio(program.mainNode)[count];
+		}
+		else
+		{
+			for (const int port : program.mainPorts)
+				if (port >= 0 && port < m_device->format().outputChannels && count < g_maxMeterChannels)
+					channels[static_cast<size_t>(count++)] = block.outputs[port];
+		}
 		m_mainMeter.process(channels.data(), count, block.frames, m_device->format().sampleRate);
 		// Measure Loudness off measures nothing; Hold on Stop off starts the measurement over at the stop (pp. 537,
 		// 540).
@@ -3777,7 +3890,15 @@ namespace gnubase::engine
 			return false;
 		if (!m_device)
 			return reset();
-		// A fallback plays, which every try closes first.
+		// A fallback plays, which every try closes first: that would cut or end a recording on it, or hold back a punch
+		// in to come (#3019), so the lost device waits for the recording's end and is then tried at once. The end comes
+		// with the last input on its way, unless the fallback is stopped: then no more input comes.
+		if (m_transport.recordsOrWill() || (m_device->running() && m_recorder.receiving()))
+		{
+			m_backoff = g_reconnectInterval;
+			m_nextTry = std::chrono::steady_clock::now();
+			return false;
+		}
 		// The listing is kept on every call, so a device that drops out and returns as before counts as a change.
 		Json listing;
 		const Listed listed = lostDeviceListed(listing);
@@ -4757,7 +4878,10 @@ namespace gnubase::engine
 				"try at a time. While a fallback device plays, it tries only once the backend lists the lost device "
 				"as available again, so that the fallback isn't interrupted, or every few seconds if the backend "
 				"learns only by opening it whether it is there (ASIO). A listed device that still doesn't open is "
-				"tried less often, up to every few seconds, until the backend's device list changes. Tries that "
+				"tried less often, up to every few seconds, until the backend's device list changes. While a "
+				"recording, one that waits for where it starts, a count-in, or playback that will punch in runs on "
+				"the fallback, it doesn't try, as that would cut, end or prevent the recording, but does so at once "
+				"after the recording's last input has come in; audio.reset still tries. Tries that "
 				"find the device still gone change nothing and are left out of engine.commandLog. Sends audio.changed "
 				"when the device opens or a try fails for another reason than the last one (lost.reason), and "
 				"plugin.changed for the slots whose plugin's status changed.",
@@ -4779,11 +4903,14 @@ namespace gnubase::engine
 				"Builds the processing graph again with the plugins of the slots as they are now. The engine runs it "
 				"on "
 				"its own when a plugin is ready after it was loaded or activated, failed, asked to be restarted or "
-				"asked for a parameter rescan, when a scan found a plugin that a slot couldn't get before, or when a "
-				"preset or state load changed the keys an instrument names; a "
+				"asked for a parameter rescan, when a scan found a plugin that a slot couldn't get before, when a "
+				"scan starts or ends while a slot waits for a plugin the engine doesn't know, or when "
+				"the keys an instrument names changed; a "
 				"slot's audio passes its plugin unchanged until then. Also when a plugin marked its state as changed, "
 				"which counts as a change of the project (project.revision's modified). Emits "
-				"plugin.changed for the slots whose plugin's status changed. Each list plugin.parameters then "
+				"plugin.changed for the slots whose plugin's status changed, and plugin.problemsChanged when other "
+				"plugins couldn't be loaded than before or all plugins have been tried. Each list plugin.parameters "
+				"then "
 				"gets carries the generation of the slot's plugin instance it came from. Left out of "
 				"engine.commandLog.",
 				noParameters(), {{"type", "object"}}, false},
@@ -4828,7 +4955,9 @@ namespace gnubase::engine
 					Json noteNames = Json::array();
 					for (const plugin::NoteName& each : m_slots->noteNames(slot))
 						noteNames.push_back({{"key", each.key}, {"name", each.name}});
-					if (parameters.empty() && !rescanned && noteNames.empty())
+					// A plugin that runs may have neither, also as it took its names back.
+					const std::string made = m_slots->status(slot);
+					if (parameters.empty() && !rescanned && noteNames.empty() && made != "active" && made != "inactive")
 						continue;
 					Json entry = {{"slot", slot}, {"generation", m_slots->slotGeneration(slot)},
 						{"parameters", reportedParametersJson(parameters)}, {"noteNames", std::move(noteNames)}};
@@ -5216,6 +5345,7 @@ namespace gnubase::engine
 				on);
 			// Only starting playback waits for the samplers' samples, not locating or a count-in (#1180).
 			waitForSamples(g_startWait);
+			resetExportMaximaOnStart();
 		}
 		sent(m_transport.play(from, stopAt));
 	}
@@ -5296,6 +5426,7 @@ namespace gnubase::engine
 			// Playback that starts at once waits for the samplers' samples, as with play; a count-in doesn't (#1200).
 			if (m_device && countIn.length == 0)
 				waitForSamples(g_startWait);
+			resetExportMaximaOnStart();
 		}
 		sent(m_transport.record(on, countIn));
 	}
@@ -5643,15 +5774,31 @@ namespace gnubase::engine
 		{
 			const auto name = target->get<std::string>();
 			if (name == "projectStart")
+			{
 				position = 0;
+			}
 			else if (name == "projectEnd")
+			{
 				position = projectEnd();
+			}
 			else if (name == "leftLocator")
+			{
 				position = m_transport.settings().left;
+			}
 			else if (name == "rightLocator")
+			{
 				position = m_transport.settings().right;
+			}
+			else if (name == "selectionStart" || name == "selectionEnd")
+			{
+				require(m_selectionStart >= 0 && m_selectionEnd >= 0, "there is no selection");
+				position = name == "selectionStart" ? m_selectionStart : m_selectionEnd;
+			}
 			else
-				throw CommandError("no target " + name + "; use projectStart, projectEnd, leftLocator or rightLocator");
+			{
+				throw CommandError("no target " + name +
+					"; use projectStart, projectEnd, leftLocator, rightLocator, selectionStart or selectionEnd");
+			}
 		}
 		else
 		{
@@ -5821,6 +5968,8 @@ namespace gnubase::engine
 		require(m_selectionStart >= 0 && m_selectionEnd >= 0, "there is no selection");
 		const time::Samples start = m_selectionStart;
 		const time::Samples end = m_selectionEnd;
+		// Refused before anything changes: the locators, cycle mode and solo states stay.
+		const auto needLength = [start, end] { require(end > start, "the selection has no length"); };
 		const auto twoSeconds = static_cast<time::Samples>(std::llround(2.0 * m_snapshots.latest().sampleRate));
 		bool loop = false;
 		bool solo = false;
@@ -5846,12 +5995,14 @@ namespace gnubase::engine
 		}
 		else if (action == "selection" || action == "selectionSolo")
 		{
+			needLength();
 			from = start;
 			stopAt = end;
 			solo = action == "selectionSolo";
 		}
 		else if (action == "loopSelection" || action == "loopSelectionSolo")
 		{
+			needLength();
 			from = start;
 			loop = true;
 			solo = action == "loopSelectionSolo";
@@ -5970,13 +6121,15 @@ namespace gnubase::engine
 		command("transport.toggle",
 			"Stops playback if it plays (including MIDI reset with midi.resetOnStop on), otherwise starts it. "
 			"With setting, switches that on or off instead: cycle, "
-			"punchIn, punchOut, lockPunchToLocators, preRoll, postRoll, metronome (see transport.set), or record (on "
+			"punchIn, punchOut, lockPunchToLocators, preRoll, postRoll, metronome, returnToStart (see transport.set), "
+			"or record (on "
 			"as transport.record, "
 			"off punches out, or cancels a recording that waits for its own start; with punchIn on, playback still "
 			"punches in at the punch in position). While lockRecord is on, it neither stops nor punches out a "
 			"recording unless it gets confirmed.",
 			R"({"type": "object", "additionalProperties": false, "properties": {"setting": {"type": "string",
-				"enum": ["cycle", "punchIn", "punchOut", "lockPunchToLocators", "preRoll", "postRoll", "metronome", "record"]},
+				"enum": ["cycle", "punchIn", "punchOut", "lockPunchToLocators", "preRoll", "postRoll", "metronome",
+					"returnToStart", "record"]},
 				"confirmed": {"type": "boolean"}}})",
 			[this, unlocked](const Json& parameters)
 			{
@@ -6006,6 +6159,8 @@ namespace gnubase::engine
 						value = &settings.preRoll;
 					else if (setting == "postRoll")
 						value = &settings.postRoll;
+					else if (setting == "returnToStart")
+						value = &settings.returnToStart;
 					*value = !*value;
 					setTransportSettings(settings);
 					return;
@@ -6023,8 +6178,9 @@ namespace gnubase::engine
 		command("transport.locate",
 			"Moves the project cursor to a position in samples, 0 to 2^48, by seconds from where it is (back if "
 			"negative, not before the project start or past 2^48 samples: the transport bar's rewind and forward), or "
-			"to a target: projectStart, projectEnd (the end of the last event, at most 2^48 samples), leftLocator or "
-			"rightLocator. While playing, playback continues from there.",
+			"to a target: projectStart, projectEnd (the end of the last event, at most 2^48 samples), leftLocator, "
+			"rightLocator, or selectionStart or selectionEnd (the project window's selection, transport.setSelection; "
+			"refused without one). While playing, playback continues from there.",
 			R"({"type": "object", "additionalProperties": false, "properties": {"position": {"type": "integer",
 				"minimum": 0, "maximum": 281474976710656}, "by": {"type": "number"}, "target": {"type": "string"}}})",
 			[this](const Json& parameters) { locate(parameters); });
@@ -6085,7 +6241,8 @@ namespace gnubase::engine
 		engine.registerCommand(
 			{"transport.setSelection", 1,
 				"Sets the project window's current selection, which the selection start modes (transport.set "
-				"startMode) and transport.playProjectRange use: start and end in project samples, end at least start, "
+				"startMode), transport.playProjectRange and transport.locate use: start and end in project samples, "
+				"end at least start, "
 				"or both null for nothing selected; tracks are the selected tracks, by id, that Play Selection Solo "
 				"and Loop Selection Solo solo. Returns the selection as set. It changes the transport's selection, not "
 				"the project: no undo step, and engine.commandLog shows it.",
@@ -6108,7 +6265,9 @@ namespace gnubase::engine
 				"the selection's start and stops at its end; loopSelection sets the locators to the selection, turns "
 				"cycle on and plays from its start; selectionSolo and loopSelectionSolo do the same, soloing the "
 				"selection's tracks during playback and restoring the solo state when playback stops. A playback that "
-				"stops at a position plays through to it, also with cycle on. Refused without a selection.",
+				"stops at a position plays through to it, also with cycle on. Refused without a selection; selection, "
+				"loopSelection, selectionSolo and loopSelectionSolo also while it has no length (its start is its "
+				"end).",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
 				"action": {"type": "string", "enum": ["fromSelectionStart", "fromSelectionEnd", "untilSelectionStart",
 					"untilSelectionEnd", "selection", "loopSelection", "selectionSolo", "loopSelectionSolo"]}},

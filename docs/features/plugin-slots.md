@@ -23,6 +23,14 @@ plugins meanwhile. That thread sleeps on a semaphore (`rt::Semaphore`) and check
 (`SlotInstances::wake`): by the audio thread when it starts a newer graph (a semaphore release, which never blocks),
 when the device stops, when another plugin is to leave, and when the slots close. Nothing polls.
 
+A preset or state loads into a plugin that stays in the graph. What the audio thread reads of the parameters (ids, set
+values that wait, open gestures) is therefore a `PluginSlot::ParameterTable`, whose parameter list never changes. Another
+list is another table: the main thread publishes it, and the audio thread takes it over at the start of a block, moves
+the open gestures by parameter id, ends those whose parameter the new list lacks (all of them if the plugin is inactive)
+and stores the serial number of the table it holds. The main thread frees only older tables, so the audio thread takes
+no lock and never sees a freed one. A hosted plugin's proxy takes over another parameter list only while the plugin is
+inactive, so during playback only plugins in the engine's process change it.
+
 ## Pre- and post-fader slots (#113)
 
 An audio channel's `preFaderSlots` (in `project.get`, 0 to 16, 16 by default: every slot before the fader) is the number
@@ -50,7 +58,8 @@ takes the plugin's main output as the channel's source, before its insert slots.
 the graph through the instrument channel, so delay compensation covers it like a built-in instrument's (which reports
 none) and like an effect slot's (#71). Until the plugin is active, the track plays silence, and when the plugin's
 processor changes, e.g. after a restart, the instrument channel is made again. The instrument slot's status is not a
-`plugin.changed` event yet: only a channel's insert slots are announced.
+`plugin.changed` event yet: only a channel's insert slots are announced; `plugin.problems` lists an instrument that
+couldn't be loaded ([Plugins that couldn't be loaded](#plugins-that-couldnt-be-loaded)).
 
 `channel.set`, `track.add` and `instrument.createRack` accept a plugin instrument id only if the plugin manager knows
 it, it is an instrument and the selectors offer it (not hidden and in its kind's active collection), as `plugin.insert`
@@ -363,13 +372,13 @@ A slot's `state` and a channel's `instrumentState` are what the plugin was made 
 when GNUbase loads a preset, a bank or an FX chain. What a hosted plugin changes by itself, such as a patch chosen in its
 own editor, is in the plugin only. So these ask the plugin first: everything that writes the project or its tracks to a
 file (`ProjectModel::asSaved`: saves, new versions, auto saves, templates, backups, track presets, exported tracks,
-flattened arranger chains), `track.duplicate`, offline renders (`mixdown.export`, freezing, render in place), and plugin
+flattened arranger chains), `track.duplicate`, the slots that render in place copies onto its new track, offline renders (`mixdown.export`, freezing, render in place), and plugin
 and FX chain presets and copied plugin settings (see above).
 
 - `SlotInstances::saveStates` saves the state of the hosted plugins as one job on the plugin job thread, with the
   project context. The audio thread takes no part in it. A VST3 plugin whose component has no state, such as a simple
   meter, saves its parameters' values in its place (`presetfile.h`), so it isn't outdated and loses nothing.
-- Files, `track.duplicate` and offline renders, whose plugins are new instances, use what it returns. A render waits for
+- Files, copied tracks and slots, and offline renders, whose plugins are new instances, use what it returns. A render waits for
   it in its job, the commands on the command thread, for 10 seconds at most (`Deadlines::states`), which includes what
   the plugin job thread does first, such as loading another plugin.
 - They put it into their copy of the slot (`LiveState::store`), never into the project itself: the plugin isn't made
@@ -396,8 +405,8 @@ The built-in plugins are left out: the slot's parameter values are all they have
 A slot reports its plugin's status: `loading`, `active`, `inactive`, `failed`, `unavailable` or, without an open
 audio device, `noDevice`. `plugin.changed` announces a slot whenever its status changes:
 
-- after `audio.updatePlugins`, which the engine runs when a plugin is ready, failed or asked to be restarted, or when
-  a scan found one that a slot waits for;
+- after `audio.updatePlugins`, which the engine runs when a plugin is ready, failed or asked to be restarted, when a
+  scan found one that a slot waits for, or when a scan starts or ends without the plugin that a slot waits for;
 - when the device closes or opens: `audio.setDevice`, `audio.set`, `audio.reset`, `audio.reconnect`, and a new
   project sample rate that the device follows. A device that goes away turns every slot to `noDevice`; one that
   returns with the same format brings back the statuses the slots had, and slots added while there was none are
@@ -406,12 +415,37 @@ audio device, `noDevice`. `plugin.changed` announces a slot whenever its status 
   `plugin.changed` events, like its `audio.changed`, go to every client before that command's own events.
 
 A plugin that the engine doesn't know makes its slot `failed`. Once a plugin scan finds it, the slot gets it, with the
-state and the parameter values that the project has for it (#2939). So a project may open before the scan is done.
+state and the parameter values that the project has for it (#2939). So a project may open before the scan is done; the
+slot is `loading` while a scan runs that may still find its plugin.
 
 `plugin.move` to another channel emits `channel.changed` for both channels (by id), `plugin.changed` with the slot's
 new channel and index, then `automationLane.removed` for the lanes of its parameters: the same events in the same
 order as redoing the move, and as undoing it, which adds the lanes back. Within a channel only the order changes,
 which `channel.changed` carries.
+
+## Plugins that couldn't be loaded
+
+A project may name plugins that aren't installed on this computer, or that don't start (#2933). `plugin.problems` lists
+them, in slots and as instruments: slot, channel, track and its name, plugin id and name, `status`, and the `reason`:
+
+- `missing`: this computer doesn't have the plugin, or no scan found it;
+- `safeMode`: GNUbase runs without third-party plugins;
+- `externalEffect`: no external effect of that name is set up;
+- `failed`: the plugin couldn't be made or activated, with the `error` if there is one.
+
+`settled` is false while the engine still loads plugins, a scan may still find one, or the project has plugins but no
+audio device is open, as plugins load for a device. `plugin.problemsChanged` tells when to ask again: other plugins
+couldn't be loaded, or all of them have been tried.
+
+The project keeps such a plugin with its id, state, parameter values and automation, so saving it on this computer loses
+nothing. A slot has its plugin's name; for instruments, whose channels have only the id, `gnubase.json` has
+`instrumentNames`, the names by plugin id, and `project.xml` has them as `deviceName`.
+
+`ui::PluginProblems` (`src/ui/pluginproblems.h`) follows the command for the UI. The insert racks give the slot's row the
+class `not-loaded` and the reason as the tooltip of its name, the instrument rack does the same with its entry, and the
+themes color both. After a project opened, `app::AppUi` waits until the engine has tried its plugins and then lists those
+that couldn't be loaded, with the tracks that use them, in one notice (`ProjectFiles::showNotice`). A plugin that fails
+later while it runs has a notice of its own ([plugin-recovery.md](plugin-recovery.md)).
 
 ## In the UI
 
@@ -494,6 +528,11 @@ the divider is after every slot.
   searches it, marks it as a favorite, inserts it, leaves it out while hidden or outside the active effect collection,
   and lists it again, and that the edit button opens and closes a hosted effect's own editor, or the control panel when
   its host process is gone.
+- `tests/pluginproblems_tests.cpp` loads a project whose effect and instrument aren't installed, reads `plugin.problems`
+  before and after a device opens, while a scan runs and after it, and checks that saving and `track.import` keep their
+  states, names and automation, and each reason. `tests/pluginproblems_ui_tests.cpp` checks the notice, also in pseudo
+  mode and with a plugin in two slots of a track, the marks in the inspector, the mixer and the instrument rack, and
+  that a project without such plugins shows neither.
 - `tests/plugincommands_tests.cpp` (`channel.set divides a channel's insert slots between pre-fader and post-fader`):
   `preFaderSlots` starts at 16, `channel.set` changes it and announces `channel.changed`, slots report their `preFader`
   by index and new slots take the position of theirs, undo and redo restore it, values outside 0 to 16 and MIDI channels

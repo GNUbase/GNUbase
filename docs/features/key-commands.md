@@ -95,6 +95,10 @@ The reference's defaults for the commands GNUbase has so far (`ui::defaultKeyMap
 | Mod+Num1, Mod+Num2 | `transport.set` left, right to the cursor | Set Left/Right Locator to Project Cursor Position |
 | Num/, Num* | `transport.toggle` cycle, record | Cycle, Record |
 | C, I, O | `transport.toggle` metronome, punchIn, punchOut | Activate Metronome, Punch In, Punch Out |
+| Alt+Space, Mod+Alt+Space | `transport.playProjectRange` selection, selectionSolo | Play Selection Range, Play Selection Solo |
+| Alt+P, Alt+Shift+P | `transport.playProjectRange` loopSelection, loopSelectionSolo | Loop Selection, Loop Selection Solo |
+| L | `locate.selectionStart` (the app's) | Locate Selection Start ([transport-bar.md](transport-bar.md)) |
+| N, B | `locate.nextEvent`, `locate.previousEvent` (the app's) | Locate Next/Previous Event |
 | Shift+N, Shift+B | `marker.locateNext`, `marker.locatePrevious` | Locate Next/Previous Marker |
 | Shift+1 to Shift+9, Num3 to Num9 | `marker.locate` with the number | To Marker 1 to 9 |
 | Mod+1 to Mod+9, Mod+Num3 to Mod+Num9 | `marker.put` with the number | Set Marker 1 to 9 |
@@ -115,15 +119,18 @@ UI commands are added after the key map, so their keys are bound where the app a
 | H, G | `zoom.in`, `zoom.out` | Zoom In, Zoom Out |
 | Shift+H, Shift+G | `zoom.inVertically`, `zoom.outVertically` | Zoom In/Out Vertically |
 | Shift+F | `zoom.full` | Zoom Full |
+| Alt+S | `zoom.toSelection` | Zoom to Selection |
 | F | `view.autoScroll`, in a focused key or drum editor its own | Auto-Scroll On/Off |
 | Delete, Backspace | `edit.delete` | Delete; from the Edit menu with an editor focused what is selected there (#3004) |
 | Shift+M, Shift+U | `edit.mute`, `edit.unmute` | Mute Events, Unmute Events |
 | Mod+Shift+L, Mod+Shift+U | `edit.lock`, `edit.unlock` | Lock, Unlock |
+| Mod+G, Mod+U | `edit.group`, `edit.ungroup` | Group, Ungroup ([parts-and-events.md](parts-and-events.md)) |
 | Alt+X | `edit.splitAtCursor` | Split At Cursor |
 | Mod+D | `edit.duplicate` | Duplicate |
 | Mod+K | `edit.repeat` | Repeat |
 | Q | `edit.quantize` (the app's, everywhere) | Quantize ([quantize.md](quantize.md)) |
 | Mod+L | `edit.moveStartToCursor` | Move Event Start/Range Start to Cursor |
+| U | `edit.toFront` | Move Events to Front ([comping.md](comping.md)) |
 | Mod+Left, Mod+Right | `edit.nudgeLeft`, `edit.nudgeRight` | Nudge Left, Right |
 | Alt+Left, Alt+Shift+Right | `edit.nudgeStartLeft`, `edit.nudgeStartRight` | Nudge Start Left, Right |
 | Alt+Shift+Left, Alt+Right | `edit.nudgeEndLeft`, `edit.nudgeEndRight` | Nudge End Left, Right |
@@ -135,7 +142,6 @@ UI commands are added after the key map, so their keys are bound where the app a
 | Up, Down | `track.selectPrevious`, `track.selectNext`, and the first event on the track while an event is selected, unless `ui.upDownSelectsTracksOnly` ([track-list.md](track-list.md)) | Navigate Up, Down |
 | Alt+F2 | `track.rename` | Rename Track |
 | Mod+E, Return | `editor.openClose` | Open/Close Editor ([midi-editors.md](midi-editors.md)) |
-| Mod+G | `editor.openList` | Open List Editor ([list-editor.md](list-editor.md)) |
 | Mod+Shift+I | `editor.editInPlace` | Edit In-Place ([in-place-editor.md](in-place-editor.md)) |
 | Mod+X, Mod+C, Mod+V | `edit.cut`, `edit.copy`, `edit.paste` | Cut, Copy, Paste ([range-editing.md](range-editing.md)) |
 | Mod+Shift+X, Shift+Backspace, Mod+Shift+V | `edit.cutTime`, `edit.deleteTime`, `edit.pasteTime` | Cut Time, Delete Time, Paste Time |

@@ -22,7 +22,10 @@ changed. The app shows it in the main zone of the project window (`resources/ui/
     .overview-view              the part the view shows
   .timeline
     ruler.timeline-ruler        the ruler, in the chosen time format
+      .locator-range            the locator range, in the upper half
+      .locator-handle           two, .left-locator and .right-locator
     .event-area
+      .locator-area             the locator range, behind everything
       event-lanes.grid-lines    the grid's lines, behind everything (snap.md)
       event-lanes.grid-accents  four, .accent-1 to .accent-4: the grid lines on metronome clicks (snap.md)
       event-lanes.events        a lane per track
@@ -143,6 +146,27 @@ timecode count from its start time and bars from its bar offset ([project-setup.
 rulers and info lines, the markers window and ruler tracks show user frames at the same setting. Its mode "bars and
 beats linear" (p. 70), which keeps bars evenly spaced across tempo changes, comes with the tempo track (#155).
 
+## Locators in the ruler
+
+The locator range (#2879, #2902, reference manual pp. 313-315) shows in the ruler's upper half, with a handle at each
+locator, and behind the events. It follows `transport.changed`, whoever set the locators or cycle mode. The themes
+color it by the state classes `.cycle` (cycle mode is on) and `.reversed` (the right locator is before the left one:
+cycle mode skips the range) of `.locator-range`, `.locator-area` and `.locator-handle`. With both locators at one
+position only the handles show.
+
+| Mouse, in the ruler's upper half | Does |
+|---|---|
+| Drag, outside the range | a new range, from the earlier to the later end, whichever way it is dragged |
+| Drag a handle | moves that locator, also past the other one |
+| Drag inside the range, under a hand pointer | moves the range; its earlier end snaps and its length stays |
+| Click inside the range | cycle mode on or off |
+| Ctrl/Cmd-click, Alt/Opt-click | the left, the right locator there; with both keys both locators |
+
+Positions snap as the event display's other drags do ([snap.md](snap.md)). Each gesture sends `transport.set`, which is
+no undo step. A press becomes a drag after 3 dp, so that a click with a shaky hand still switches cycle mode. A drag
+ends where the button goes up, also outside the window: the locators stay where it brought them. The lower half locates and zooms as before, and has the unlocked punch points' handles
+([transport-bar.md](transport-bar.md)).
+
 ## Zoom and scrolling
 
 | Action | Command (`actions()`) | Keys | Mouse |
@@ -150,6 +174,8 @@ beats linear" (p. 70), which keeps bars evenly spaced across tempo changes, come
 | Zoom in, zoom out by 2, around the project cursor, or onto it when it's out of view | `zoom.in`, `zoom.out` | H, G | Ctrl (Cmd) and the wheel, around the mouse, 1.25 per line; drag down or up in the ruler's lower half, around where the drag started, 2 per 40 dp |
 | Track heights by 1.25 | `zoom.inVertically`, `zoom.outVertically` | Shift+H, Shift+G | Ctrl and Shift and the wheel |
 | The whole project: from its start to the end of the project setup's length, or of its last event if that is later | `zoom.full` | Shift+F | |
+| Zoom to Selection: the selection range, or else the selected events, across and down | `zoom.toSelection` | Alt+S | |
+| Zoom to Selection (Horiz.): only across | `zoom.toSelectionHorizontally` | | |
 | Undo and redo zoom | `zoom.undo`, `zoom.redo` | | |
 | Auto-scroll on or off | `view.autoScroll` | F | |
 | Scroll | `scrollTo`, `scrollVertically` | | the wheel down, a wheel or trackpad turned across, or Shift and the wheel, across (a tenth of the view per line). macOS turns Shift and the wheel into a wheel across |
@@ -175,7 +201,13 @@ beats linear" (p. 70), which keeps bars evenly spaced across tempo changes, come
   whose name can be edited and which a Delete button marks deleted. OK sends `zoom.applyPresets` with the removals and
   renames as shown; on a refusal it shows why in `#edit-refused` and reads the presets again. Cancel and Escape drop the
   changes. The dialogs load from the folder of the display's document.
-- Zoom to selection waits for selections (#85); the track height presets menu isn't there yet.
+- **Zoom to Selection** (#2907, p. 102) leaves a fiftieth of the view free at each side. Down, it shows the lanes from
+  the first to the last one of the range's tracks or the selected events, as far as track heights zoom: one track alone
+  doesn't fill a high window. A range of no length gives way to selected events. Without a selected event or a range with a length both commands are disabled, and Undo
+  and Redo Zoom are without a step to go to (`EventDisplay::canRun`).
+- **Edit > Zoom** (pp. 102-103) has Zoom In, Zoom Out, Zoom Full, the two above, Zoom In and Out Vertically, and Undo
+  and Redo Zoom. Zoom In Tracks, Zoom Out Tracks and Zoom Selected Tracks aren't there yet, nor is the track height
+  presets menu.
 
 ## Overview line, cursors and auto-scroll
 
@@ -217,6 +249,11 @@ beats linear" (p. 70), which keeps bars evenly spaced across tempo changes, come
   notes, names and contents on a track's lanes while shown, the name at the start of each piece of an audio event partly
   behind another, and a preference changed before the display's settings.get answers (#1313, #1830); a take being
   recorded with its growing waveform and its replacement by the project's events.
+- `tests/locators_ui_tests.cpp`: every mouse gesture on the locators with snap on and off, a click switching cycle
+  mode, also after moving less than 3 dp, a drag released outside the window, the lower half of the ruler, the range and handles following `transport.set`, zoom, scrolling and a tempo
+  change, golden images of the range with cycle mode off and on and with the locators reversed
+  (`tests/golden/ui/locators.png`, `locators-cycle.png`, `locators-reversed.png`); Zoom to Selection with events and a
+  range, by key and from Edit > Zoom, as one step in the zoom history, and disabled without a selection.
 - `tests/settings_tests.cpp`: `zoom.savePreset`, `zoom.renamePreset` and `zoom.removePreset` change one preset of
   `ui.zoomPresets` at a time and keep what another GNUbase process saved; `zoom.applyPresets` applies removals and
   renames together, including a swap, a chain and a refusal that changes nothing.

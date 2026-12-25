@@ -160,7 +160,7 @@ sends `editor.*` commands.
   focus (p. 100), as with `window.lowerZoneEditor` ([docking.md](docking.md)). A double click on an audio event opens
   the sample editor window, which the lower zone doesn't have yet.
   The MIDI menu's `editor.openKey` (Open Key Editor, p. 1189), `editor.openDrum` (Open Drum Editor, p. 1221) and
-  `editor.openList` (Open List Editor, Mod+G, p. 1243) open the selected MIDI parts in the editor window's key, drum or
+  `editor.openList` (Open List Editor, p. 1243) open the selected MIDI parts in the editor window's key, drum or
   list editor (#719). From the editor window's own MIDI menu they show its parts in that editor, with the active part and
   the selection as they are (`editor.set` `content`, #2899). They are disabled without such parts.
 - **Edit > Delete** in an editor removes what is selected in it (`MidiEditor::removeSelected`, #3004): notes, controller

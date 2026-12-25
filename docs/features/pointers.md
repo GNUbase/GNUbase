@@ -10,6 +10,8 @@ tool in [tools.md](tools.md).
 | Splitters in a row (zones, track list) | `ew-resize`, the OS's left-right double arrow | |
 | Splitters in a column (lower zone), the MIDI inserts' divider, the history's separator | `ns-resize` | |
 | Text fields (`input.text`, `input.password`, `textarea`) | `text`, the I-beam | |
+| The locators' handles in the project window's ruler | `ew-resize` | p. 314 |
+| The locator range in the ruler, which a drag moves | `pointer`, a hand | p. 315 |
 | Event lower corners, sampler zone edges and markers, sample editor regions and hitpoints | `resize` | pp. 347, 640 |
 | The sample editor's snap point | `pointer`, a hand | p. 628 |
 | A mixer channel's name, which a drag moves | `pointer` | p. 496 |

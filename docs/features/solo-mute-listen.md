@@ -18,7 +18,8 @@ modes, solo defeat, the Deactivate All buttons and listen.
   either way. The others are `silent` in the render snapshot and glide out over one block. Sends are links of the
   same graph: a soloed track keeps the effect channels it sends to ([routing.md](routing.md)), and so are a MIDI
   track's MIDI sends, as its output is. An instrument track's MIDI send isn't: soloing the instrument it sends to
-  silences the sender's audio, not the notes it sends. A return that plays a further output of a hosted instrument
+  silences the sender's audio, not the notes it sends. A MIDI track's sends fall silent with it
+  ([midi-effects.md](midi-effects.md)). A return that plays a further output of a hosted instrument
   ([plugin-slots.md](plugin-slots.md#outputs-of-a-hosted-instrument-73)) is heard with the soloed instrument, but
   soloing the return leaves the instrument's own channel silent, so that one output can be heard alone; what plays into
   the instrument, such as its MIDI tracks, is heard as when the instrument is soloed.

@@ -122,6 +122,8 @@ add_library(gnubase-ui STATIC
 	partborders.h
 	patterneditor.cpp
 	patterneditor.h
+	pluginproblems.cpp
+	pluginproblems.h
 	poolpanel.cpp
 	poolpanel.h
 	popupwidgets.cpp

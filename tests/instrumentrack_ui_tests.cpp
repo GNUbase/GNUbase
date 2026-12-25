@@ -1309,6 +1309,17 @@ TEST_CASE("the instrument selector and Add Rack Instrument offer scanned third-p
 	click(app, menu + " input.insert-search");
 	app.ui().text(std::nullopt, "gnubase");
 	REQUIRE(app.waitUntil([&] { return shown("test:synth") && !shown("noteProbe"); }));
+
+	// A change of the plugins while the user searches keeps the search field's focus and text, and filters the new
+	// items.
+	app.call("plugins.setHidden", {{"plugin", "test:synth"}, {"hidden", true}});
+	REQUIRE(app.waitUntil([&] { return elements(app, item("test:synth")).empty(); }));
+	CHECK(!shown("noteProbe"));
+	app.call("plugins.setHidden", {{"plugin", "test:synth"}, {"hidden", false}});
+	REQUIRE(app.waitUntil([&] { return shown("test:synth"); }));
+	app.ui().text(std::nullopt, " test");
+	REQUIRE(app.waitUntil([&] { return shown("test:synth") && !shown("noteProbe"); }));
+	CHECK(elements(app, menu + " input.insert-search")[0].at("value") == "gnubase test");
 	app.ui().key(std::nullopt, "Mod+A");
 	app.ui().key(std::nullopt, "Backspace");
 	REQUIRE(app.waitUntil([&] { return shown("test:synth") && shown("noteProbe"); }));
@@ -1838,6 +1849,8 @@ TEST_CASE("the rack's preset browser lists loads saves and removes a hosted inst
 		},
 		std::chrono::seconds(30)));
 	REQUIRE(app.waitUntil([&] { return options().size() == 3; }));
+	// The preset is listed before the job that saves it has ended, and until then the browser loads nothing.
+	REQUIRE(app.waitUntil([&] { return !disabled("#instrument-preset-load"); }));
 	{
 		const Json listed = app.call("plugin.presets", {{"slot", channel}}).at("presets");
 		const auto mine = std::find_if(listed.begin(), listed.end(),
@@ -2420,4 +2433,70 @@ TEST_CASE("the instrument panel and its sound preset browser are translated in p
 	audit("#instrument-presets-dialog");
 	click(app, "#instrument-presets-dialog button[result=cancel]", window);
 	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-presets-dialog", window).empty(); }));
+}
+
+TEST_CASE("the instrument rack and its menus are translated in pseudo mode", "[ui]")
+{
+	test::UiApp app({1280, 900}, true);
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = app.ui().dom(std::nullopt, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found.dump());
+		CHECK(found[0].at("visible") == true);
+		CHECK(test::translatedTree(found[0]));
+	};
+	open(app);
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-rack-empty").size() == 1; }));
+	audit("#instrument-rack");
+
+	const Json synth = app.call("track.add", {{"type", "instrument"}, {"name", "Synth"}, {"instrument", "testSynth"}});
+	const Json rack = app.call("track.add", {{"type", "rackInstrument"}, {"name", "Rack"}, {"instrument", ""}});
+	REQUIRE(
+		app.waitUntil([&] { return elements(app, row(synth)).size() == 1 && elements(app, row(rack)).size() == 1; }));
+	CHECK(elements(app, row(rack) + " .instrument-type")[0].at("text") == ui::pseudoLocalize("No Instrument"));
+	const Json found = test::selectOptions(app, "#instrument-find");
+	REQUIRE(found.size() == 2);
+	CHECK(found[0].at("text") == ui::pseudoLocalize("Find Instruments"));
+	click(app, row(synth) + " .instrument-quick-toggle");
+	const std::string value = row(synth) + " .instrument-quick-value";
+	REQUIRE(app.waitUntil([&] { return !elements(app, value).empty(); }));
+	CHECK(elements(app, row(synth) + " .instrument-quick-control[slot=3]")[0].at("text") ==
+		"4. " + ui::pseudoLocalize("No Parameter"));
+	audit("#instrument-rack");
+
+	// Input Options: without a routed MIDI track, then with one.
+	const std::string inputs = "#instrument-input-menu";
+	click(app, row(synth) + " .instrument-inputs");
+	REQUIRE(app.waitUntil([&] { return elements(app, inputs + ".open").size() == 1; }));
+	REQUIRE(elements(app, inputs + " .instrument-input-empty").size() == 1);
+	audit(inputs);
+	app.call("track.add", {{"type", "midi"}, {"name", "Keys <1>"}, {"output", synth.at("channel").at("id")}});
+	REQUIRE(app.waitUntil([&] { return elements(app, inputs + " .instrument-input-mute").size() == 1; }));
+	CHECK(elements(app, inputs + " .instrument-input-mute span[data-i18n-user]")[0].at("text") == "Keys <1>");
+	audit(inputs);
+	app.ui().key(std::nullopt, "Escape");
+
+	// The selector, with its collections and sort options.
+	const std::string selector = "#instrument-selector-menu";
+	click(app, row(synth) + " .instrument-selector");
+	REQUIRE(
+		app.waitUntil([&] { return elements(app, selector + ".open menuitem[instrument=testSynth]").size() == 1; }));
+	const Json search = elements(app, selector + " input.insert-search");
+	REQUIRE(search.size() == 1);
+	CHECK(search[0].at("attributes").at("placeholder") == ui::pseudoLocalize("Search"));
+	audit(selector);
+	app.ui().move(std::nullopt, {selector + " menuitem[submenu=collections]", 0, std::nullopt});
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json sort = elements(app, selector + " .instrument-sort-vendor");
+			return sort.size() == 1 && sort[0].at("visible") == true;
+		}));
+	audit(selector);
+	app.ui().key(std::nullopt, "Escape");
+
+	rightClick(app, "#instrument-rack .instrument-section-title");
+	REQUIRE(app.waitUntil([&] { return elements(app, "#instrument-rack-menu.open").size() == 1; }));
+	audit("#instrument-rack-menu");
 }

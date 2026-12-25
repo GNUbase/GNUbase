@@ -363,14 +363,14 @@ namespace gnubase::ui
 		}
 	}
 
-	ListEditor::ListEditor(EngineBinding& binding, Rml::Element& root, std::string view,
+	ListEditor::ListEditor(EngineBinding& binding, const StringTable& strings, Rml::Element& root, std::string view,
 		std::function<int64_t()> playbackPosition, std::function<void(const std::string&, Rml::Element*)> runCommand)
-		: m_binding(binding), m_userFrames(binding,
-								  [this](int)
-								  {
-									  if (!m_project.empty())
-										  show(m_project, m_view);
-								  }),
+		: m_binding(binding), m_strings(strings), m_userFrames(binding,
+													  [this](int)
+													  {
+														  if (!m_project.empty())
+															  show(m_project, m_view);
+													  }),
 		  m_names(binding,
 			  [this]
 			  {
@@ -524,7 +524,7 @@ namespace gnubase::ui
 		if (Rml::Element* quantize = root.QuerySelector("#list-quantize"))
 		{
 			m_quantizePanel = std::make_unique<QuantizePanel>(
-				m_binding, *quantize, QuantizePanel::Layout::Toolbar,
+				m_binding, m_strings, *quantize, QuantizePanel::Layout::Toolbar,
 				[this](const std::string& command) { ListEditor::runCommand(command); },
 				std::function<void(const std::string&, engine::Json)>(), std::function<void(int)>(), "list-quantize");
 			if (Rml::Element* warp = document->GetElementById("list-quantize-warp"))
