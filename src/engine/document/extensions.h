@@ -52,16 +52,22 @@ namespace gnubase::engine
 		ExtensionEditors(ExtensionEditors&&) = delete;
 		ExtensionEditors& operator=(ExtensionEditors&&) = delete;
 
-		// Opens the editor of the clip's extension, or finds it open.
+		// Opens the editor of the clip's extension, or finds it open. The generation tells its plugin instance from
+		// those of the clip's editors before and after it (has, finish).
 		plugins::SlotInstances::PendingEditor open(const Clip& clip, double scale);
+		// Whether that instance is still the clip's.
+		bool has(ObjectId clip, uint64_t instance) const;
 		// Why the clip's plugin couldn't be made, or an empty string.
 		std::string problem(ObjectId clip) const;
 		// Ends the clip's instance, after a last look for edits unless `discard`.
 		void close(ObjectId clip, bool discard);
-		// What the plugins reported since: edits, which start a job, and closed editors.
-		void update(CommandContext& context);
-		// An edit's job is done.
-		void finish(ObjectId clip);
+		// The edits that the plugins reported since: each starts a job.
+		void update();
+		// Announces the editors that closed since, also those whose plugin failed or whose extension is gone. The
+		// engine calls it after every command, so that none is mistaken for the clip's next editor.
+		void announceClosed(CommandContext& context);
+		// An edit's job for that instance is done.
+		void finish(ObjectId clip, uint64_t instance);
 		// The project changed: extensions that are gone close, and those that an undo or redo gave other edits get
 		// them.
 		void sync(const Project& project, uint64_t opened);

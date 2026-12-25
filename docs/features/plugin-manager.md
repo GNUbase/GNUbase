@@ -44,7 +44,8 @@ which would hold up the scan until somebody closes it
 
 What a scan finds is cached in the `plugins.scanCache` user setting, by the file's path, modification time and size. A
 scan of a file whose path, modification time and size are the entry's skips its host process and reports `cached: true`;
-a new or changed file is scanned. A file that loads comes off the blocklist, as the scan for new and blocked plug-ins
+a new or changed file is scanned. So is one whose entry an older version of the scan wrote, which looked for less: an
+entry has the scan's `version`, raised when a scan finds out more about a file (`g_scanVersion`). A file that loads comes off the blocklist, as the scan for new and blocked plug-ins
 does, and the scan announces that with `plugins.changed`. Only the scan's own entry goes, the one whose `id` is the
 file's path: a plugin that is on the list because it failed while it ran stays there through every scan, and so through
 a restart, until `plugins.reactivate`, since loading says nothing about how it runs.

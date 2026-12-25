@@ -319,8 +319,8 @@ add_library(gnubase-engine STATIC
 	document/editors.cpp document/editors.h
 	document/eventedits.cpp
 	document/exportqueue.cpp
-	document/extensions.cpp document/extensions.h
 	document/exportqueue.h
+	document/extensions.cpp document/extensions.h
 	document/fadeedits.cpp
 	document/folderparts.cpp document/folderparts.h
 	document/history.cpp document/history.h

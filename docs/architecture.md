@@ -52,8 +52,9 @@ flowchart TD
   ui --> engine & scripting
   mcp --> engine
   scripting --> engine
-  engine --> plugin & ipc & platform
-  pluginhost --> plugin & ipc & platform
+  engine --> audiofile & plugin & ipc & platform
+  pluginhost --> audiofile & plugin & ipc & platform
+  audiofile --> platform
   ipc --> platform
 ```
 
@@ -62,16 +63,17 @@ flowchart TD
 | platform | `src/platform` | OS abstractions: audio and MIDI backends, threads and priorities, shared memory, child processes, clocks. Real-time primitives (lock-free queues, RT checker), logging, assertions, crash reports, per-user folders and atomic file writes | OS libraries |
 | ipc | `src/ipc` | Shared-memory buffers and rings, wake-up primitives, message protocol | platform |
 | plugin | `src/plugin` | The GNUbase plugin API: the plugin wrapper's interface, events and extensions ([plugin-api.md](plugin-api.md)), header-only; the remote plugin proxy and stub, their messages and the engine's connection to a host process in `src/plugin/remote` | nothing; `src/plugin/remote`: ipc, platform |
-| engine | `src/engine` | Command registry, document model, undo, time, audio graph, transport, file I/O, plugin slots, user settings | plugin, ipc, platform |
+| audiofile | `src/engine/audiofile` | The library `gnubase-audiofile`: reads, writes, streams and resamples audio files. Its own part of the engine's folder, for the engine and for the plugin host's ARA documents ([extensions.md](features/extensions.md)) | platform, and of the engine only the header `engine/time/tempomap.h` |
+| engine | `src/engine` | Command registry, document model, undo, time, audio graph, transport, file I/O, plugin slots, user settings | audiofile, plugin, ipc, platform |
 | scripting | `src/scripting` | Lua runtime and the bindings generated from the command registry | engine API |
 | mcp | `src/mcp` | MCP protocol and transports, tools generated from the command registry | engine API, UI automation interface |
 | ui | `src/ui` | SDL3 windows, RmlUi documents drawn through SDL_GPU ([render-backend.md](render-backend.md)), docking, widgets, UI automation | engine API, scripting, SDL3, RmlUi |
-| pluginhost | `src/pluginhost` | Host process, scanner, format adapters (VST3, CLAP, AU, LV2, FST) | plugin, ipc, platform, plugin SDKs |
+| pluginhost | `src/pluginhost` | Host process, scanner, format adapters (VST3, CLAP, AU, LV2, FST) | audiofile, plugin, ipc, platform, plugin SDKs |
 | app | `src/app` | `main` and the wiring between modules | all of the above |
 
 - The engine never depends on UI code, SDL or RmlUi. CMake checks this when configuring (`gnubase_require_no_ui`).
 - The MCP server does not depend on the UI either: the UI has the automation interface (`ui::Automation`), and the app turns it into MCP tools (`app::addUiTools`). A headless app simply has no UI tools.
-- The plugin host does not link the engine; the two only share the IPC protocol.
+- The plugin host does not link the engine; the two only share the IPC protocol, the plugin API and the audio file library, which nothing else uses directly.
 - Third-party code lives in `ext/`, see [dependencies.md](dependencies.md).
 
 ## Threads in the app process

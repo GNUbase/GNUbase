@@ -320,6 +320,41 @@ TEST_CASE("plugins.scan caches a file's plugins by its path, size and modificati
 	REQUIRE(findFile(again, path).at("cached") == true);
 }
 
+TEST_CASE("plugins.scan scans a file again that an older version of the scan cached", "[integration]")
+{
+	const std::string file =
+		(std::filesystem::path(GNUBASE_TEST_PLUGINS_DIR) / "vst3" / "gnubase-test-ara.vst3").u8string();
+	const auto withAra = [&file](Client& client)
+	{
+		const Json known = run(client, "plugins.get");
+		for (const Json& plugin : known.at("plugins"))
+			if (plugin.at("path") == file)
+				return plugin.at("features").dump().find("ara:supported") != std::string::npos;
+		return false;
+	};
+	Json cache;
+	{
+		Engine engine;
+		useTestHost(engine);
+		Client client(engine);
+		scanAndWait(client, std::vector<std::string>{file});
+		CHECK(withAra(client));
+		cache = run(client, "settings.get", {{"key", "plugins.scanCache"}}).at("value");
+	}
+	// An entry from before scans looked for ARA in VST3 plugins (#185).
+	REQUIRE(cache.size() == 1);
+	REQUIRE(cache.at(0).erase("version") == 1);
+	cache.at(0).at("plugins").at(0).at("features") = Json::array();
+
+	Engine engine;
+	useTestHost(engine);
+	Client client(engine);
+	run(client, "settings.set", {{"key", "plugins.scanCache"}, {"value", cache}});
+	CHECK(findFile(scanAndWait(client, std::vector<std::string>{file}), file).at("cached") == false);
+	CHECK(withAra(client));
+	CHECK(findFile(scanAndWait(client, std::vector<std::string>{file}), file).at("cached") == true);
+}
+
 TEST_CASE("plugins.reactivate rescans the plugins it takes off the blocklist", "[integration]")
 {
 	const test::TempDir dir;

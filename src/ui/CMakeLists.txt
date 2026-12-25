@@ -60,10 +60,10 @@ add_library(gnubase-ui STATIC
 	eventtimewarp.cpp
 	eventtools.cpp
 	eventvolume.cpp
-	extensionsmenu.cpp
-	extensionsmenu.h
 	eventwaveforms.cpp
 	eventwaveforms.h
+	extensionsmenu.cpp
+	extensionsmenu.h
 	fadewidgets.cpp
 	fileimport.cpp
 	folderparts.cpp

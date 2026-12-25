@@ -118,26 +118,34 @@ namespace gnubase::pluginhost::ara
 			ARA::ARASampleCount count, void* const buffers[]) noexcept override
 		{
 			auto& reader = objectOf<AudioReader>(ref);
-			const auto wanted = static_cast<size_t>(std::max<ARA::ARASampleCount>(count, 0));
-			size_t done = 0;
+			count = std::max<ARA::ARASampleCount>(count, 0);
+			const auto wanted = static_cast<size_t>(count);
+			bool complete = true;
 			try
 			{
 				reader.frames.assign(wanted * reader.channels, 0.0f);
-				if (position >= 0 && position < reader.file->info().frames)
+				// Beyond the file's start and end the audio is silent, which is no error.
+				const int64_t frames = reader.file->info().frames;
+				const int64_t first = std::max<int64_t>(position, 0);
+				const int64_t end = position < frames - count ? position + count : frames;
+				if (first < end)
 				{
-					reader.file->seek(position);
-					done = reader.file->read(reader.frames.data(), wanted);
+					const auto inFile = static_cast<size_t>(end - first);
+					reader.file->seek(first);
+					complete = reader.file->read(
+								   reader.frames.data() + (static_cast<size_t>(first - position) * reader.channels),
+								   inFile) == inFile;
 				}
 			}
 			catch (const std::exception&)
 			{
-				done = 0; // the plugin gets silence and learns that the read failed
+				complete = false; // the plugin gets silence and learns that the read failed
 			}
 			if (reader.doubles)
 				deinterleave<double>(reader.frames, reader.channels, wanted, buffers);
 			else
 				deinterleave<float>(reader.frames, reader.channels, wanted, buffers);
-			return done == wanted;
+			return complete;
 		}
 
 		void destroyAudioReader(ARA::ARAAudioReaderHostRef ref) noexcept override

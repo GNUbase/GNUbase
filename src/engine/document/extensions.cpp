@@ -73,7 +73,7 @@ namespace gnubase::engine
 		}
 
 		// [plugin job thread] Gives a new plugin its audio and, if there are any, its edits.
-		void openSource(plugin::Plugin& plugin, const MediaFile& input)
+		void openSource(plugin::Plugin& plugin, const MediaFile& input, const std::vector<uint8_t>& edits)
 		{
 			auto* access = plugin::extension<plugin::RandomAccess>(plugin);
 			if (access == nullptr)
@@ -82,6 +82,17 @@ namespace gnubase::engine
 			if (!access->openAudioSource({"audio", std::filesystem::u8path(input.path).stem().u8string(), input.path,
 					input.sampleRate, static_cast<uint32_t>(input.channels), static_cast<uint64_t>(input.length)}))
 				throw std::runtime_error("the extension can't open the audio");
+			if (edits.empty())
+				return;
+			// Without them it would play, and an editor save, the audio as if nobody had edited it.
+			auto* state = plugin::extension<plugin::State>(plugin);
+			if (state == nullptr || !state->loadState(edits.data(), edits.size(), plugin::StateContext::Project))
+				throw std::runtime_error("the extension doesn't take its edits");
+		}
+
+		std::vector<uint8_t> editsOf(const Json& settings)
+		{
+			return fromBase64(settings.at("state").get<std::string>()).value_or(std::vector<uint8_t>());
 		}
 
 		// The buffers of a plugin's audio ports, as blocks pass them.
@@ -168,20 +179,14 @@ namespace gnubase::engine
 		instance.plugin = hosts.load(pluginOf(engine, settings), &host).get();
 		plugin::remote::RemotePlugin& plugin = *instance.plugin;
 
-		std::vector<uint8_t> edits =
-			fromBase64(settings.at("state").get<std::string>()).value_or(std::vector<uint8_t>());
+		std::vector<uint8_t> edits = editsOf(settings);
 		uint32_t latency = 0;
 		hosts
 			.run(
 				[&]
 				{
-					openSource(plugin, input);
-					auto* state = plugin::extension<plugin::State>(plugin);
-					if (!edits.empty() &&
-						(state == nullptr ||
-							!state->loadState(edits.data(), edits.size(), plugin::StateContext::Project)))
-						throw std::runtime_error("the extension doesn't take its edits");
-					if (edits.empty() && state != nullptr)
+					openSource(plugin, input, edits);
+					if (auto* state = plugin::extension<plugin::State>(plugin); edits.empty() && state != nullptr)
 						static_cast<void>(state->saveState(edits, plugin::StateContext::Project));
 					// A plugin that keeps its stereo ports plays mono audio on both sides.
 					if (auto* ports = plugin::extension<plugin::ConfigurableAudioPorts>(plugin);
@@ -271,7 +276,7 @@ namespace gnubase::engine
 			}
 			std::unique_ptr<plugin::remote::RemotePlugin> plugin =
 				engine.pluginHosts().loadHere(pluginOf(engine, input->settings), &host);
-			openSource(*plugin, file);
+			openSource(*plugin, file, editsOf(input->settings));
 			return plugin;
 		}
 	};
@@ -330,14 +335,17 @@ namespace gnubase::engine
 			session->slot.id = clip.id;
 			session->slot.active = false; // it only shows the editor: the clip plays the rendered file
 			session->slot.plugin = "extension:" + std::to_string(clip.id) + ":" + std::to_string(m_generation);
-			session->slot.state = std::make_shared<const std::vector<uint8_t>>(
-				fromBase64(session->stored).value_or(std::vector<uint8_t>()));
 			const std::scoped_lock lock(m_inputs->mutex);
 			m_inputs->inputs[session->slot.plugin] = std::move(input);
 		}
 		session->closing = false;
 		updateInstances();
 		return m_instances->openEditor(clip.id, false, scale);
+	}
+
+	bool ExtensionEditors::has(ObjectId clip, uint64_t instance) const
+	{
+		return m_sessions.count(clip) != 0 && m_instances->slotGeneration(clip) == instance;
 	}
 
 	std::string ExtensionEditors::problem(ObjectId clip) const
@@ -372,14 +380,17 @@ namespace gnubase::engine
 		if (clip == m_model.project().clips.end() || extensionOf(clip->second) == nullptr)
 			return;
 		session.saving = true;
-		auto edits = std::make_shared<std::future<plugins::SlotInstances::StateResult>>(
-			m_instances->saveState(session.slot.id, plugin::StateContext::Project).result);
+		plugins::SlotInstances::PendingSave pending =
+			m_instances->saveState(session.slot.id, plugin::StateContext::Project);
+		auto edits = std::make_shared<std::future<plugins::SlotInstances::StateResult>>(std::move(pending.result));
 		m_engine.startJob("extension.edit",
 			[&engine = m_engine, edits, saved = session.saved, stored = session.stored, id = session.slot.id,
-				media = clip->second.media, source = m_model.project().media.at(clip->second.sourceMedia),
-				stack = clip->second.processes, folder = m_model.writeFolder()](JobContext& job) mutable
+				instance = pending.generation, media = clip->second.media,
+				source = m_model.project().media.at(clip->second.sourceMedia), stack = clip->second.processes,
+				folder = m_model.writeFolder()](JobContext& job) mutable
 			{
-				const auto finish = [&job, id] { job.command("extension.finishEdit", {{"clip", id}}); };
+				const auto finish = [&job, id, instance]
+				{ job.command("extension.finishEdit", {{"clip", id}, {"instance", instance}}); };
 				Json result = {{"clip", id}, {"media", media}};
 				try
 				{
@@ -410,11 +421,11 @@ namespace gnubase::engine
 			});
 	}
 
-	void ExtensionEditors::finish(ObjectId clip)
+	void ExtensionEditors::finish(ObjectId clip, uint64_t instance)
 	{
-		const auto found = m_sessions.find(clip);
-		if (found == m_sessions.end())
+		if (!has(clip, instance))
 			return;
+		const auto found = m_sessions.find(clip);
 		Session& session = *found->second;
 		session.saving = false;
 		if (std::exchange(session.again, false))
@@ -444,18 +455,24 @@ namespace gnubase::engine
 		updateInstances();
 	}
 
-	void ExtensionEditors::update(CommandContext& context)
+	void ExtensionEditors::update()
 	{
 		*m_posted = false; // before what follows: a plugin that reports something meanwhile posts again
 		if (m_instances->takeStateDirty())
 			for (const auto& [clip, session] : m_sessions)
 				save(*session);
+	}
+
+	void ExtensionEditors::announceClosed(CommandContext& context)
+	{
 		for (const plugins::SlotInstances::EditorEvent& event : m_instances->takeEditorEvents())
 		{
 			if (event.kind != plugins::SlotInstances::EditorEvent::Kind::Closed)
 				continue;
 			context.emit("extension.editorClosed", {{"clip", event.slot}});
-			close(event.slot, false);
+			// A plugin that failed has no edits to save any more, and the next editor needs another one.
+			const std::vector<uint64_t> failed = m_instances->failedSlots();
+			close(event.slot, std::find(failed.begin(), failed.end(), event.slot) != failed.end());
 		}
 	}
 
@@ -585,15 +602,19 @@ namespace gnubase::engine
 				require(extensionOf(clip) != nullptr, "the clip has no extension");
 				const double scale = context.parameters().value("scale", 1.0);
 				require(std::isfinite(scale), "scale must be positive");
-				auto opening = std::make_shared<std::future<plugins::SlotInstances::EditorResult>>(
-					model.extensionEditors().open(clip, scale).result);
+				// First what happened to the last editor, such as a crash just now.
+				model.extensionEditors().announceClosed(context);
+				plugins::SlotInstances::PendingEditor pending = model.extensionEditors().open(clip, scale);
+				auto opening =
+					std::make_shared<std::future<plugins::SlotInstances::EditorResult>>(std::move(pending.result));
 				return engine.startJob("extension.openEditor",
-					[opening, id = clip.id](JobContext& job)
+					[opening, id = clip.id, instance = pending.generation](JobContext& job)
 					{
 						const plugins::SlotInstances::EditorResult editor = opening->get();
 						Json parameters = {{"clip", id}, {"width", editor.width}, {"height", editor.height}};
 						if (editor.ok && !editor.changed)
 							return parameters;
+						parameters["instance"] = instance;
 						parameters["error"] = editor.ok ? "" : editor.error;
 						return job.command("extension.finishOpenEditor", parameters);
 					});
@@ -603,9 +624,9 @@ namespace gnubase::engine
 								   "Internal end of extension.openEditor's job: announces extension.editorOpened, or "
 								   "with an error ends the "
 								   "plugin and fails with it. Engine-posted work only.",
-								   objectSchema({{"clip", integer}, {"width", integer}, {"height", integer},
-													{"error", {{"type", "string"}}}},
-									   {"clip", "width", "height", "error"}),
+								   objectSchema({{"clip", integer}, {"instance", integer}, {"width", integer},
+													{"height", integer}, {"error", {{"type", "string"}}}},
+									   {"clip", "instance", "width", "height", "error"}),
 								   editorSchema, false},
 			[&model](CommandContext& context)
 			{
@@ -613,14 +634,19 @@ namespace gnubase::engine
 				Json editor = context.parameters();
 				const auto clip = editor.at("clip").get<ObjectId>();
 				const auto error = editor.at("error").get<std::string>();
+				// It may have closed meanwhile, and another one opened.
+				const bool current = model.extensionEditors().has(clip, editor.at("instance").get<uint64_t>());
 				editor.erase("error");
+				editor.erase("instance");
 				if (!error.empty())
 				{
-					const std::string problem = model.extensionEditors().problem(clip);
-					model.extensionEditors().close(clip, true);
+					const std::string problem = current ? model.extensionEditors().problem(clip) : std::string();
+					if (current)
+						model.extensionEditors().close(clip, true);
 					throw CommandError(problem.empty() ? error : problem);
 				}
-				context.emit("extension.editorOpened", editor);
+				if (current)
+					context.emit("extension.editorOpened", editor);
 				return editor;
 			});
 
@@ -637,25 +663,26 @@ namespace gnubase::engine
 			});
 
 		engine.registerCommand(
-			{"extension.finishEdit", 1, "Internal end of an extension.edit job. Engine-posted work only.", clipOnly,
-				clipOnly, false},
+			{"extension.finishEdit", 1, "Internal end of an extension.edit job. Engine-posted work only.",
+				objectSchema({{"clip", integer}, {"instance", integer}}, {"clip", "instance"}), {{"type", "object"}},
+				false},
 			[&model](CommandContext& context)
 			{
 				require(context.internal(), "only a job can end an edit");
-				model.extensionEditors().finish(context.parameters().at("clip").get<ObjectId>());
-				return context.parameters();
+				const Json& parameters = context.parameters();
+				model.extensionEditors().finish(
+					parameters.at("clip").get<ObjectId>(), parameters.at("instance").get<uint64_t>());
+				return Json::object();
 			});
 
 		engine.registerCommand(
 			{"extension.update", 1,
-				"Takes what the plugins of open extension editors reported: their edits, each saved and rendered by a "
-				"job "
-				"extension.edit, and closed editors, announced with extension.editorClosed. The engine runs it on its "
-				"own.",
+				"Takes the edits that the plugins of open extension editors reported, each saved and rendered by a job "
+				"extension.edit. The engine runs it on its own.",
 				objectSchema(Json::object()), {{"type", "object"}}, false},
-			[&model](CommandContext& context)
+			[&model](CommandContext&)
 			{
-				model.extensionEditors().update(context);
+				model.extensionEditors().update();
 				return Json::object();
 			});
 	}

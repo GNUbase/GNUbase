@@ -33,6 +33,9 @@ namespace gnubase::engine::plugins
 		constexpr const char* g_hiddenKey = "plugins.hidden";
 		constexpr const char* g_blocklistKey = "plugins.blocklist";
 		constexpr const char* g_scanCacheKey = "plugins.scanCache";
+		// What a scan finds out about a file. Raise it when that becomes more: entries of the scan cache with another
+		// version, or none, are scanned again. 1: VST3 plugins say whether they have ARA (#185).
+		constexpr int g_scanVersion = 1;
 		constexpr const char* g_scanFailuresKey = "plugins.scanFailures";
 		constexpr const char* g_collectionsKey = "plugins.collections";
 		constexpr const char* g_foldersKey = "plugins.folders";
@@ -291,14 +294,14 @@ namespace gnubase::engine::plugins
 			return result;
 		}
 
-		// What the cache found in this file with that stamp, or nothing.
+		// What the cache found in this file with that stamp, or nothing, also if an older version of the scan found it.
 		std::optional<plugin::remote::ScanResult> cachedScan(
 			const Json& cache, const std::string& path, const FileStamp& stamp)
 		{
 			if (!cache.is_array())
 				return std::nullopt;
 			for (const Json& entry : cache)
-				if (isEntryFor(entry, path, stamp))
+				if (isEntryFor(entry, path, stamp) && entry.value("version", Json()) == g_scanVersion)
 					if (std::optional<plugin::remote::ScanResult> result = scanResultFromJson(entry))
 						return result;
 			return std::nullopt;
@@ -323,8 +326,8 @@ namespace gnubase::engine::plugins
 			Json plugins = Json::array();
 			for (const plugin::Descriptor& descriptor : result.plugins)
 				plugins.push_back(descriptorJson(descriptor));
-			Json entry = {{"path", path}, {"modified", stamp.modified}, {"size", stamp.size}, {"format", result.format},
-				{"plugins", std::move(plugins)}};
+			Json entry = {{"path", path}, {"modified", stamp.modified}, {"size", stamp.size},
+				{"version", g_scanVersion}, {"format", result.format}, {"plugins", std::move(plugins)}};
 			for (Json& cached : cache)
 			{
 				if (!cached.is_object())

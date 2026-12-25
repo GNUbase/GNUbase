@@ -32,7 +32,14 @@ edit, the job `extension.edit` fetches its edits and renders the clip with them 
 `clip.applyProcessing` brings both into the project as one undo step. Edits that come meanwhile are the next job's. If
 the clip changed otherwise during the job, or a lock or a frozen track refuses the edit, the job fails and the project
 stays as it is, until the next edit. Undo and redo give the open plug-in the edits back that the project then has. The
-editor closes with its window, when the extension or its clip goes, and when another project opens.
+editor closes with its window, when the extension or its clip goes, and when another project opens. It also closes when
+its plug-in fails, such as in a crash: the edits since the last job are lost then, and the next `extension.openEditor`
+starts the plug-in again with the project's. A plug-in that doesn't take the project's edits, such as those of a newer
+version, gets no editor, as it would save the clip without them.
+
+The engine announces closed editors after every command (`ExtensionEditors::announceClosed`), so before another editor
+of the clip can open, and the jobs name the plug-in instance they are for: what comes late from a closed editor never
+ends the next one.
 
 If the extension follows other processes, their result is rendered again into a temporary file for the editor, which the
 project doesn't keep.
@@ -70,7 +77,9 @@ An event with an extension has a mark in its upper right corner. A failed edit s
   in the test process and in host processes: opening, editing, saving, restoring and playing a file, a move to another
   process. The plug-in's ARA library checks every call of the host.
 - `tests/extensions_tests.cpp`: the commands, with edits in the editor, undo and redo, processes before the extension,
-  shared clips, saving and opening the project with and without the plug-in, and making the edits permanent.
+  shared clips, saving and opening the project with and without the plug-in, and making the edits permanent; edits that
+  a lock or a frozen track refuses, or that come during a job; an editor opened right after another one of the clip,
+  after a crash, or for edits the plug-in doesn't take.
 - `tests/extensions_ui_tests.cpp`: the menu and the mark.
 
 ## Not yet
@@ -81,3 +90,5 @@ An event with an extension has a mark in its upper right corner. A failed edit s
   ([plugin-editor-windows.md](plugin-editor-windows.md), which also says on which systems they open).
 - Tempo, chords and other musical content for the plug-in, playback control from its editor, and hearing it play there.
 - Several clips in one document, for plug-ins that edit them together.
+- Extensions in the event's context menu (pp. 703-705).
+- The question whether to bounce the audio when an event with an extension is dragged to another track (p. 707).

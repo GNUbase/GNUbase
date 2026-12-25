@@ -2,7 +2,8 @@
 // ARA: an ARA 2 plugin whose edit of an audio source is a gain, for tests of plugins with random access to audio
 // (docs/features/extensions.md). Its parameter sets the gain on the main thread, and each time its editor is shown it
 // halves it, as a user's edit would. It plays the edited audio at the project position; without ARA it is silent. The
-// ARA library checks each call of the host and reports a wrong one to it.
+// ARA library checks each call of the host and reports a wrong one to it. It reads the audio with a margin on both
+// sides, as plugins do for their analysis, and stays silent if the host calls that an error or the margin isn't silent.
 #include "testplugin.h"
 
 #include <ARA_Library/PlugIn/ARAPlug.h>
@@ -19,6 +20,7 @@ namespace gnubase::testplugins
 	namespace
 	{
 		constexpr uint32_t g_gainId = 1;
+		constexpr size_t g_margin = 100; // frames
 
 		class Modification final : public ARA::PlugIn::AudioModification
 		{
@@ -156,13 +158,26 @@ namespace gnubase::testplugins
 					return;
 				const auto* source = modification->getAudioSource();
 				const auto frames = static_cast<size_t>(source->getSampleCount());
-				m_audio.assign(static_cast<size_t>(source->getChannelCount()), std::vector<float>(frames));
+				// Not 0, so that what the host leaves out shows.
+				m_audio.assign(
+					static_cast<size_t>(source->getChannelCount()), std::vector<float>(frames + (2 * g_margin), 1.0f));
 				std::vector<void*> buffers;
 				buffers.reserve(m_audio.size());
 				for (std::vector<float>& channel : m_audio)
 					buffers.push_back(channel.data());
 				const ARA::PlugIn::HostAudioReader reader(source);
-				static_cast<void>(reader.readAudioSamples(0, source->getSampleCount(), buffers.data()));
+				constexpr auto margin = static_cast<ARA::ARASampleCount>(g_margin);
+				bool right = reader.readAudioSamples(-margin, source->getSampleCount() + (2 * margin), buffers.data());
+				for (std::vector<float>& channel : m_audio)
+				{
+					const auto silent = [](float sample) { return sample == 0.0f; };
+					right = right && std::all_of(channel.begin(), channel.begin() + margin, silent) &&
+						std::all_of(channel.end() - margin, channel.end(), silent);
+					channel.erase(channel.end() - margin, channel.end());
+					channel.erase(channel.begin(), channel.begin() + margin);
+				}
+				if (!right)
+					m_audio.clear();
 			}
 
 		protected:

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Extensions of clips (#185, docs/features/extensions.md, reference manual pp. 703-709): the ARA test plugin, whose
 // editor halves the audio's level each time it is shown, edits clips from its plugin host process.
+#include "engine/document/serialize.h"
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
 #include "testutils/heldjob.h"
@@ -10,9 +11,13 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <future>
 #include <string>
+#include <vector>
 
 // CMake passes the full paths; the fallbacks only serve tools that compile this file on its own.
 #ifndef GNUBASE_PLUGINHOST
@@ -116,14 +121,23 @@ namespace
 		void edit(int64_t clip)
 		{
 			call("extension.openEditor", {{"clip", clip}});
+			const Json done = editEnded();
+			INFO(done.dump());
+			REQUIRE(done.at("state") == "done");
+		}
+
+		// Waits for the next edit to end and returns its job, not one that found nothing new, as when an editor closes.
+		Json editEnded()
+		{
 			const Json done = test::waitForEvent(client, "job.finished",
 				[](const Json& event)
 				{
-					return event.at("job").at("kind") == "extension.edit";
+					const Json& job = event.at("job");
+					return job.at("kind") == "extension.edit" &&
+						(job.at("state") != "done" || job.at("result").contains("processes"));
 				}).value_or(Json());
-			INFO(done.dump());
 			REQUIRE(!done.is_null());
-			REQUIRE(done.at("job").at("state") == "done");
+			return done.at("job");
 		}
 
 		void close(int64_t clip)
@@ -169,6 +183,24 @@ namespace
 		int64_t original = 0;
 		int64_t clip = 0;
 		int64_t event = 0;
+	};
+
+	// Counts the editors that opened and closed.
+	struct EditorCounts
+	{
+		explicit EditorCounts(engine::Engine& engine)
+			: listener(engine,
+				  [this](const engine::Event& event)
+				  {
+					  opened += event.name == "extension.editorOpened" ? 1 : 0;
+					  closed += event.name == "extension.editorClosed" ? 1 : 0;
+				  })
+		{
+		}
+
+		std::atomic<int> opened{0};
+		std::atomic<int> closed{0};
+		engine::Listener listener; // last: it uses the counts
 	};
 
 	bool same(const test::Audio& actual, const test::Audio& expected)
@@ -293,4 +325,127 @@ TEST_CASE("edits in an extension's editor are rendered, undone, saved and made p
 	CHECK(song.item("clips", song.clip).at("processes").empty());
 	CHECK(same(song.played(song.clip), times(song.audio, -0.125F)));
 	CHECK(same(test::readWav(song.dir.path() / "take.wav"), song.audio)); // the original file is never written
+}
+
+TEST_CASE("an extension's editor stays open though the closing of the one before it takes long", "[integration]")
+{
+	Song song;
+	const std::string plugin = song.scan("ara");
+	song.run("extension.set", {{"clip", song.clip}, {"plugin", plugin}});
+	song.edit(song.clip);
+	const EditorCounts editors(song.engine);
+
+	// The plugins' thread is busy, so the first editor's plugin is still there when the next editor is asked for.
+	std::promise<void> release;
+	const std::future<void> busy =
+		song.engine.pluginHosts().run([released = release.get_future().share()] { released.wait(); });
+	song.call("history.undo", {{"steps", 2}});
+	CHECK(song.item("clips", song.clip).at("processes").empty());
+	CHECK(editors.closed == 1);
+	song.call("history.redo", {{"steps", 2}});
+	song.call("extension.openEditor", {{"clip", song.clip}});
+	release.set_value();
+
+	CHECK(song.editEnded().at("state") == "done");
+	CHECK(same(song.played(song.clip), times(song.audio, 0.25F)));
+	song.run("extension.openEditor", {{"clip", song.clip}}); // finds it open
+	CHECK(editors.opened == 1);
+	CHECK(editors.closed == 1);
+	song.close(song.clip);
+	CHECK(editors.closed == 2);
+}
+
+TEST_CASE("after its plugin crashed an extension's editor closes and opens again with the edits", "[integration]")
+{
+	Song song;
+	const std::string plugin = song.scan("ara");
+	song.run("extension.set", {{"clip", song.clip}, {"plugin", plugin}});
+	song.edit(song.clip);
+
+	const Json hosts = song.call("pluginhost.get").at("hosts");
+	REQUIRE(hosts.size() == 1);
+	REQUIRE(song.engine.pluginHosts().kill(hosts.at(0).at("process").get<uint32_t>()));
+	REQUIRE(test::waitForEvent(song.client, "extension.editorClosed"));
+	CHECK(same(song.played(song.clip), times(song.audio, 0.5F)));
+
+	song.edit(song.clip);
+	CHECK(same(song.played(song.clip), times(song.audio, 0.25F)));
+}
+
+TEST_CASE("edits that the plugin doesn't take open no editor and stay as they are", "[integration]")
+{
+	Song song;
+	const std::string plugin = song.scan("ara");
+	song.run("extension.set", {{"clip", song.clip}, {"plugin", plugin}});
+
+	// As of a version of the plugin whose archives this one doesn't know: its state starts with the archive's id.
+	Json processes = song.item("clips", song.clip).at("processes");
+	Json& settings = processes.at(0).at("settings");
+	std::vector<uint8_t> state =
+		engine::fromBase64(settings.at("state").get<std::string>()).value_or(std::vector<uint8_t>());
+	REQUIRE(!state.empty());
+	state.front() ^= 1;
+	settings["state"] = engine::toBase64(state);
+	std::promise<std::string> applied;
+	song.engine.post("clip.applyProcessing", {{"clip", song.clip}, {"processes", processes}},
+		[&applied](const engine::Result& result) { applied.set_value(result.error); });
+	REQUIRE(applied.get_future().get().empty());
+	REQUIRE(song.item("clips", song.clip).at("processes") == processes);
+
+	const Json failed = song.finished("extension.openEditor", {{"clip", song.clip}});
+	CHECK(failed.at("state") == "failed");
+	CHECK_THAT(failed.at("error").get<std::string>(), ContainsSubstring("doesn't take its edits"));
+	song.call("extension.closeEditor", {{"clip", song.clip}});
+	CHECK(song.item("clips", song.clip).at("processes") == processes);
+}
+
+TEST_CASE("a lock or a frozen track refuses an extension's edit, which the editor keeps", "[integration]")
+{
+	const bool frozen = GENERATE(false, true);
+	CAPTURE(frozen);
+	Song song;
+	const std::string plugin = song.scan("ara");
+	song.run("extension.set", {{"clip", song.clip}, {"plugin", plugin}});
+	song.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}}); // to freeze, which renders
+	if (frozen)
+		song.run("track.freeze", {{"tracks", {song.track}}, {"tail", 0}});
+	else
+		song.call("event.set", {{"events", {song.event}}, {"lock", true}});
+
+	song.call("extension.openEditor", {{"clip", song.clip}});
+	const Json refused = song.editEnded();
+	CHECK(refused.at("state") == "failed");
+	CHECK_THAT(refused.at("error").get<std::string>(), ContainsSubstring(frozen ? "frozen" : "locked"));
+	CHECK(same(song.played(song.clip), song.audio));
+
+	if (frozen)
+		song.call("track.unfreeze", {{"tracks", {song.track}}});
+	else
+		song.call("event.set", {{"events", {song.event}}, {"lock", false}});
+	song.close(song.clip);
+	CHECK(same(song.played(song.clip), times(song.audio, 0.5F)));
+}
+
+TEST_CASE("an extension's edits during the job of an earlier one are the next job's", "[integration]")
+{
+	Song song;
+	const std::string plugin = song.scan("ara");
+	song.run("extension.set", {{"clip", song.clip}, {"plugin", plugin}});
+	const auto steps = song.call("history.get").at("steps").size();
+
+	test::HeldJob held(song.engine, "extension.edit");
+	song.call("extension.openEditor", {{"clip", song.clip}});
+	REQUIRE(held.waitUntilHeld()); // it has the first edit
+	// The move to another host process closes the editor, and opening it again edits once more.
+	song.call("pluginhost.setMode", {{"mode", "perInstance"}});
+	REQUIRE(test::waitForEvent(song.client, "extension.editorClosed"));
+	song.run("extension.openEditor", {{"clip", song.clip}});
+	CHECK(same(song.played(song.clip), song.audio));
+	REQUIRE(held.release());
+
+	CHECK(song.editEnded().at("state") == "done");
+	CHECK(song.editEnded().at("state") == "done");
+	CHECK(same(song.played(song.clip), times(song.audio, 0.25F)));
+	song.close(song.clip);
+	CHECK(song.call("history.get").at("steps").size() == steps + 2);
 }

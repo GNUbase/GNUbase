@@ -611,8 +611,6 @@ namespace gnubase::testplugins
 				return true;
 			}
 
-			// Gui: a fake editor that records its size and passes host requests on, so tests reach a GUI without a
-			// window. Wayland is floating-only, as the wrapper's Gui says.
 			static const ARA::ARAFactory* araFactory(const clap_plugin_t* /*plugin*/)
 			{
 				return static_cast<const ARA::ARAFactory*>(pluginDescriptor().araFactory());
@@ -626,6 +624,8 @@ namespace gnubase::testplugins
 					ClapPlugin::self(plugin)->m_core->bindToAra(controller, known, assigned));
 			}
 
+			// Gui: a fake editor that records its size and passes host requests on, so tests reach a GUI without a
+			// window. Wayland is floating-only, as the wrapper's Gui says.
 			static bool guiIsApiSupported(const clap_plugin_t* /*plugin*/, const char* api, bool floating)
 			{
 				if (!knownWindowApi(api))

@@ -848,7 +848,7 @@ namespace gnubase::plugin
 	{
 		std::string id;   // stable, as the plugin's saved edits refer to it
 		std::string name; // for the user
-		std::string path; // a WAV file
+		std::string path; // in any format GNUbase reads: a clip's original file or a rendered one
 		double sampleRate = 0.0;
 		uint32_t channelCount = 0;
 		uint64_t frames = 0;
