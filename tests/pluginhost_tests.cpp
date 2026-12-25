@@ -440,7 +440,7 @@ namespace
 	std::map<uint64_t, Json> waitForFailures(Client& client, std::set<uint64_t> instances)
 	{
 		std::map<uint64_t, Json> failures;
-		const auto deadline = std::chrono::steady_clock::now() + 5s;
+		const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
 		while (!instances.empty() && std::chrono::steady_clock::now() < deadline)
 		{
 			const std::optional<Message> message = client.wait(100ms);
@@ -3074,6 +3074,130 @@ TEST_CASE("a plugin that fails twice is put on the blocklist", "[integration]")
 	}
 	CHECK(listed);
 	CHECK(client.call("engine.version").ok());
+}
+
+TEST_CASE("a reactivated plugin is blocklisted again only after two more failures", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	plugins::HostManager& manager = engine.pluginHosts();
+	manager.setExecutable(GNUBASE_PLUGINHOST);
+	// Not a file: reactivating has nothing to scan, and only the entries say what belongs together.
+	const std::string path = "no-such-folder/gain.clap";
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote = createRemote(manager, {"test:gain", path, "GNUbase"});
+	const uint64_t instance = manager.instanceOf(*remote);
+
+	// Crashes the plugin and returns its plugin.failed event.
+	const auto crash = [&]
+	{
+		REQUIRE(manager.kill(remote->host()->processId()));
+		const std::map<uint64_t, Json> failures = waitForFailures(client, {instance});
+		REQUIRE(failures.count(instance) == 1);
+		return failures.at(instance);
+	};
+	const auto reload = [&]
+	{
+		REQUIRE(client.call("pluginhost.reload", {{"instance", instance}}).ok());
+		REQUIRE(eventually([&] { return remote->failure() == plugin::remote::Failure::None; }));
+	};
+	const auto reactivate = [&](const std::string& id)
+	{
+		const Result result = client.call("plugins.reactivate", {{"plugins", Json::array({id})}});
+		INFO(result.error);
+		REQUIRE(result.ok());
+	};
+	const auto listed = [&client]
+	{
+		std::vector<std::string> ids;
+		const Result state = client.call("plugins.get");
+		REQUIRE(state.ok());
+		for (const Json& entry : state.value.at("blocklist"))
+			ids.push_back(entry.at("id").get<std::string>());
+		return ids;
+	};
+	const auto checkFailure = [](const Json& failure, uint32_t repeat, bool blocklisted)
+	{
+		CHECK(failure.at("repeat") == repeat);
+		CHECK(failure.at("blocklisted") == blocklisted);
+	};
+	const auto listFile = [&]
+	{
+		Json list = client.call("plugins.get").value.at("blocklist");
+		list.push_back({{"id", path}, {"path", path}, {"reason", "crashed"}});
+		REQUIRE(client.call("settings.set", {{"key", "plugins.blocklist"}, {"value", list}}).ok());
+	};
+
+	checkFailure(crash(), 1, false);
+	reload();
+
+	SECTION("the plugin's own entry")
+	{
+		checkFailure(crash(), 2, true);
+		REQUIRE(listed() == std::vector<std::string>{"test:gain"});
+		reactivate("test:gain");
+		REQUIRE(listed().empty());
+		reload();
+		checkFailure(crash(), 1, false);
+		CHECK(listed().empty());
+		reload();
+		checkFailure(crash(), 2, true);
+		CHECK(listed() == std::vector<std::string>{"test:gain"});
+	}
+	SECTION("the scan's entry for the plugin's file")
+	{
+		listFile();
+		reactivate(path);
+		checkFailure(crash(), 1, false);
+		CHECK(listed().empty());
+		reload();
+		checkFailure(crash(), 2, true);
+		CHECK(listed() == std::vector<std::string>{"test:gain"});
+	}
+	SECTION("the file's entry leaves the count of a plugin that stays listed")
+	{
+		checkFailure(crash(), 2, true);
+		listFile();
+		reactivate(path);
+		CHECK(listed() == std::vector<std::string>{"test:gain"});
+		reload();
+		checkFailure(crash(), 3, true);
+	}
+}
+
+TEST_CASE("resetting a plugin's failure count covers failures nobody took yet", "[integration]")
+{
+	std::atomic<int> reports{0}; // outlives the manager, whose monitor thread counts it up
+	plugins::HostManager manager(testOptions());
+	manager.onReport([&reports] { ++reports; });
+	const std::unique_ptr<plugin::remote::RemotePlugin> first = createRemote(manager);
+	REQUIRE(manager.kill(first->host()->processId()));
+	REQUIRE(eventually([&] { return reports == 1; }));
+	const std::unique_ptr<plugin::remote::RemotePlugin> second = createRemote(manager);
+	REQUIRE(manager.kill(second->host()->processId()));
+	REQUIRE(eventually([&] { return reports == 2; }));
+
+	bool others = false;
+	SECTION("the plugin's")
+	{
+		manager.resetFailures([](const std::string& plugin, const std::string&) { return plugin == "test:gain"; });
+	}
+	SECTION("another plugin's")
+	{
+		others = true;
+		manager.resetFailures([](const std::string& plugin, const std::string&) { return plugin == "test:synth"; });
+	}
+	const std::vector<plugins::PluginFailure> failures = manager.takeFailures();
+	REQUIRE(failures.size() == 2);
+	CHECK(failures[1].repeat == 2);
+	CHECK(failures[1].blocklisted == others); // it failed before the reset, so it mustn't go back on the list
+
+	const std::unique_ptr<plugin::remote::RemotePlugin> third = createRemote(manager);
+	REQUIRE(manager.kill(third->host()->processId()));
+	REQUIRE(eventually([&] { return reports == 3; }));
+	const std::vector<plugins::PluginFailure> next = manager.takeFailures();
+	REQUIRE(next.size() == 1);
+	CHECK(next[0].repeat == (others ? 3U : 1U));
+	CHECK(next[0].blocklisted == others);
 }
 
 TEST_CASE("a crash of a host that runs several plugins is counted against none of them", "[integration]")
