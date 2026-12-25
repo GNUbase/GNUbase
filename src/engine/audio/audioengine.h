@@ -3,6 +3,7 @@
 
 #include "engine/audio/audition.h"
 #include "engine/audio/automation.h"
+#include "engine/audio/controlroom.h"
 #include "engine/audio/externaleffects.h"
 #include "engine/audio/meters.h"
 #include "engine/audio/midiports.h"
@@ -440,6 +441,7 @@ namespace gnubase::engine
 			int listenNode = -1;           // the listen bus (graph::NodeKind::ListenBus), or -1
 			bool listening = false;        // a channel listens; the listen bus may also have channels gliding out
 			ListenGains listen;
+			std::unique_ptr<const ControlRoomRouting> controlRoom; // while the control room is enabled
 			// The audio the graph feeds the tracks that record a channel or an output bus, per slot of the recorder's
 			// graph channels (Recorder::g_graphChannels), which the audio thread hands it every block.
 			std::vector<GraphFeed> recordSources;
@@ -1075,6 +1077,7 @@ namespace gnubase::engine
 		double m_testSignalPhase = 0.0;
 		// The hub's project preview (reference manual pp. 132-133), which plays without opening the project.
 		Preview m_preview;
+		ControlRoom m_controlRoom{m_settings};
 		rt::TripleBuffer<PerformanceData> m_performance;
 		std::atomic<bool> m_resetPerformance{false};
 		std::atomic<bool> m_midiReset{false}; // manual reset requested by the command thread

@@ -883,6 +883,7 @@
 		<menuitem command="window.mixer2" data-i18n="menu.studio.mixer2">Mixer 2</menuitem>
 		<menuitem command="window.mixer3" data-i18n="menu.studio.mixer3">Mixer 3</menuitem>
 		<menuitem command="window.mixer4" data-i18n="menu.studio.mixer4">Mixer 4</menuitem>
+		<menuitem command="window.controlRoom" data-i18n="menu.studio.controlRoom">Control Room</menuitem>
 		<menuseparator/>
 		<menuitem command="window.onScreenKeyboard" data-i18n="menu.studio.onScreenKeyboard">On-Screen Keyboard</menuitem>
 		<menuitem data-i18n-help="help.moreOptions" id="studio-more-options"><span data-i18n="menu.studio.moreOptions">More Options</span>

@@ -64,6 +64,7 @@ namespace gnubase::engine
 		bool cue = false; // a cue mix: output to its ports only, without the automatic ports and bus controls
 		// The strip parameters its lanes play: read-enabled and with points (#2339).
 		std::vector<RenderAutomationLane> automation;
+		int cueSlot = 0; // a cue mix's number, 1 to g_maxCueMixes, else 0
 	};
 
 	struct RenderMedia

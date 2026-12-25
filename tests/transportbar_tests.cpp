@@ -487,8 +487,9 @@ TEST_CASE("buttons in docking and panel windows are for the mouse, those of dial
 		open();
 		REQUIRE(app.waitUntil([&app, before] { return app.shell().windows().size() == before + 1; }));
 	};
-	for (const char* command : {"window.transportPanel", "window.timeDisplay", "window.markers",
-			 "window.onScreenKeyboard", "window.tempoTrack", "window.arranger", "window.scriptConsole", "window.mixer"})
+	for (const char* command :
+		{"window.transportPanel", "window.timeDisplay", "window.markers", "window.onScreenKeyboard",
+			"window.tempoTrack", "window.arranger", "window.controlRoom", "window.scriptConsole", "window.mixer"})
 	{
 		INFO(command);
 		opensWindow([&run, command] { run(command); });

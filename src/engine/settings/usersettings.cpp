@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/settings/usersettings.h"
 
+#include "engine/audio/controlroom.h"
 #include "engine/audio/externaleffects.h"
 #include "engine/document/document.h"
 #include "engine/document/serialize.h"
@@ -822,6 +823,12 @@ namespace gnubase::engine::settings
 					"mix. project.new keeps the configuration of the project it replaces, and a new empty project "
 					"gets it unless the user's bus presets named Default say otherwise (reference manual p. 44).",
 					Json{{"type", "object"}}, Json::object()},
+				{"audio.controlRoom",
+					"The control room (docs/features/control-room.md, reference manual pp. 520-532), which the "
+					"controlRoom commands change: whether it is enabled, its channels with their device ports, and "
+					"what "
+					"each of them plays at which level.",
+					controlRoomSchema(), Json::object()},
 				{"audio.listenDim",
 					"How far the main mix is turned down on the monitoring bus while channels listen (channel.set "
 					"listen), in dB from -144 (silence: only the listening channels are heard) to 0.",

@@ -895,8 +895,9 @@ namespace gnubase::engine
 			m_engine->broadcast("audio.changed", status());
 		if (reopened)
 			announceSlots(nullptr);
+		const bool controlRoomMoved = m_controlRoom.sync(m_engine);
 		if (m_device &&
-			(m_snapshots.latest().revision != m_revision || autoMonitoring() != m_autoMonitoring ||
+			(m_snapshots.latest().revision != m_revision || autoMonitoring() != m_autoMonitoring || controlRoomMoved ||
 				listenGains() != m_listenGains || m_settings.get(settings::g_audioMutePreSends) != m_mutePreSends ||
 				meterPosition() != m_meterPosition || eqQuick() != m_eqQuick || deviceOutputs() != m_deviceOutputs ||
 				m_settings.value("audio.externalEffects") != m_externalEffects ||
@@ -1338,6 +1339,16 @@ namespace gnubase::engine
 			program->controllerInput.push_back(controllerInput);
 		}
 		program->chordPadKeys = snapshot.chordPadKeys;
+		// The control room's monitors and phones have their ports to themselves, and it plays the cue mixes itself.
+		program->controlRoom =
+			m_controlRoom.routing(snapshot, desc.centerGain, m_inputPorts, m_outputPorts, format.blockSize);
+		if (program->controlRoom)
+			for (size_t b = 0; b < snapshot.busses.size(); ++b)
+				for (BusLink& link : hardware[b])
+					for (int& port : link.ports)
+						if (port >= 0 &&
+							(snapshot.busses[b].cue || program->controlRoom->taken[static_cast<size_t>(port)]))
+							port = -1;
 		// Bus nodes come first, in bus order (graph::describe); child busses reach the device through their parent.
 		for (size_t b = 0; b < snapshot.busses.size(); ++b)
 			if (snapshot.busses[b].mainMix)
@@ -3298,6 +3309,10 @@ namespace gnubase::engine
 		output(block, program);
 		processExternalSends(block, program);
 		outputMonitoring(block, program);
+		if (program.controlRoom)
+			m_controlRoom.process(block, *program.controlRoom,
+				{program.graph, program.monitorAudio.data(), static_cast<int>(program.monitorAudio.size()),
+					program.listening ? program.listen.dim : 1.0f, transport.playing, transport.recording});
 		m_preview.process(block.outputs, format.outputChannels, block.frames, format.sampleRate);
 		meterMainMix(block, program, transport.playing);
 
@@ -3318,7 +3333,9 @@ namespace gnubase::engine
 		// in and out of the listen bus at the same time (ListenStrip).
 		const int outputChannels = m_device->format().outputChannels;
 		const float dimFrom = m_dim;
-		const float dimTo = program.listening ? program.listen.dim : 1.0f;
+		// The control room's monitors dim instead: then the main mix plays on its own ports as it is.
+		const bool monitors = program.controlRoom != nullptr && program.controlRoom->monitoring;
+		const float dimTo = program.listening && !monitors ? program.listen.dim : 1.0f;
 		m_dim = dimTo;
 		for (size_t l = 0; l < program.outputs.size(); ++l)
 		{
@@ -3366,6 +3383,8 @@ namespace gnubase::engine
 		audio::DeviceBlock monitoring = block;
 		monitoring.outputs = program.monitorAudio.data();
 		playTestSignal(monitoring, program.monitorPorts, program.stereoMain);
+		if (program.controlRoom != nullptr && program.controlRoom->monitoring)
+			return; // the control room plays it
 		const int outputChannels = m_device->format().outputChannels;
 		for (const BusLink& link : program.outputs)
 		{
@@ -3423,8 +3442,9 @@ namespace gnubase::engine
 		m_meterPlaying = playing;
 		std::array<const float*, g_maxMeterChannels> channels{};
 		int count = 0;
-		if (m_renderJob != nullptr)
+		if (m_renderJob != nullptr || (program.controlRoom != nullptr && program.controlRoom->monitoring))
 		{
+			// With the control room's monitors, the main mix itself, whatever they play and at which level.
 			// An export's private engine: what the bus's file gets. Its device lacks the ports the bus may be connected
 			// to, and has the listen bus in its outputs.
 			if (program.mainNode >= 0)
@@ -4116,8 +4136,8 @@ namespace gnubase::engine
 				const Json setting = saved.value(portKey(input, name), Json::object());
 				const std::string showAs = setting.value("showAs", std::string());
 				ports.push_back({{"name", name}, {"showAs", showAs.empty() ? name : showAs},
-					{"visible", setting.value("visible", true)}, {"busses", Json::array()},
-					{"cueMixes", Json::array()}});
+					{"visible", setting.value("visible", true)}, {"busses", Json::array()}, {"cueMixes", Json::array()},
+					{"controlRoom", m_controlRoom.users(name, input)}});
 			}
 			return ports;
 		};
@@ -4698,7 +4718,8 @@ namespace gnubase::engine
 		engine.registerCommand(
 			{"audio.ports", 1,
 				"The audio device's ports by name, in order, each with the name it is shown as and whether it is "
-				"visible (audio.setPort), and the busses and cue mixes that use it (busses and cueMixes: their ids); "
+				"visible (audio.setPort), the busses and cue mixes that use it (busses and cueMixes: their ids) and "
+				"the enabled control room's channels that do (controlRoom: their names); "
 				"each bus's (bus) and cue mix's (cue) ports on this device, null where it has none (a child bus's are "
 				"its parent's); and the missing ports: port names that busses and cue mixes use but the device doesn't "
 				"have, with those busses and cue mixes. bus.remapPorts re-routes them. beyondDevice: busses without "
@@ -5238,6 +5259,7 @@ namespace gnubase::engine
 		registerTransportCommands(engine);
 		registerArrangerCommands(engine);
 		m_midi.registerCommands(engine);
+		m_controlRoom.registerCommands(engine);
 		m_sync.registerCommands(engine, m_midi);
 		registerMidiTapCommands(engine);
 		registerAuditionCommands(engine);

@@ -76,7 +76,8 @@ another replaced, and scrubbing alone, and such runs stay out of `engine.command
 
 - Straight to the main mix's device ports, past the track's channel: its fader, pan, mute and effects don't apply,
   as the reference has it without a control room (p. 252). A mono clip plays on every channel of the main mix, the
-  other clips one to one. The control room, and its own audition level, come later.
+  other clips one to one. With the control room ([control-room.md](control-room.md)) its monitors
+  play them; its own audition level comes later.
 - **Without the transport.** Auditioning never starts, stops or moves it; while the transport plays, both sound.
 - A media file plays as a playlist of its own: one entry with the whole file from the project's sample 0, so that
   positions in its frames are converted to the project's sample rate, at which it plays.
@@ -118,19 +119,19 @@ another replaced, and scrubbing alone, and such runs stay out of `engine.command
 - `tests/audioparteditor_ui_tests.cpp`: the Audition button unchecking when its section has played, and playing the
   tracks of the events selected on two tracks.
 - `tests/playback_tests.cpp`: auditioning on the dummy device plays exactly the track's samples from the position, and
-  up to an end, for two block sizes, with its channel turned down and muted and another track silent, then nothing
-  once stopped, and the transport unchanged; the errors without a device, for a MIDI track, a negative position and an
-  end before the position; scrubbing back at normal speed and forwards at twice the speed, sample by sample, and the
-  cursor following; scrubs that come before the last one played out, or two before the audio thread plays either,
-  carrying on from where it got to, with and without `seconds`, and only the first in the command log; stopping
-  closing the streams; a media file played from frames outside its event, past its end and at half the project's
-  sample rate, scrubbed without moving the cursor, also at half the project's sample rate, and its errors, also for a
-  hand-edited project's file without a sample rate or length; a clip played and scrubbed with its fades; an audition whose first block plays while the cue thread cues
-  it, between reading where the audio thread plays and cueing the streams (`Audition::playedRead`), playing on
-  without a gap (after waiting for the streams, so that a slow disk thread fails as that); an audition that starts
-  while another plays, with the cue thread cueing between its exact cue and its state going out
-  (`Audition::startCued`), starting with its own voice, which a cue for the one before would have taken for the next
-  event's start.
+  up to an end, for two block sizes, with its channel turned down and muted and another track silent, then nothing once
+  stopped, and the transport unchanged; the errors without a device, for a MIDI track, a negative position and an end
+  before the position; scrubbing back at normal speed and forwards at twice the speed, sample by sample, and the cursor
+  following; scrubs that come before the last one played out, or two before the audio thread plays either, carrying on
+  from where it got to, with and without `seconds`, and only the first in the command log; stopping closing the streams;
+  a media file played from frames outside its event, past its end and at half the project's sample rate, scrubbed
+  without moving the cursor, also at half the project's sample rate, and its errors, also for a hand-edited project's
+  file without a sample rate or length; a clip played and scrubbed with its fades; an audition whose first block plays
+  while the cue thread cues it, between reading where the audio thread plays and cueing the streams
+  (`Audition::playedRead`), playing on without a gap (after waiting for the streams, so that a slow disk thread fails as
+  that); an audition that starts while another plays, with the cue thread cueing between its exact cue and its state
+  going out (`Audition::startCued`), starting with its own voice, which a cue for the one before would have taken for
+  the next event's start.
 - `tests/playback_tests.cpp`, in real time (`[realtime]`): stopping freeing what played also from the middle of an
   audio block; on the dummy device, scrubbing while the transport plays leaving the playback without dropouts, and an
   `audition.start` while another plays starting at its position without a frame left out (the cue thread held off,

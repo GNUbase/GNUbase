@@ -878,20 +878,9 @@ namespace gnubase::app
 			m_shell.raise(m_devicePanelWindow);
 			return;
 		}
-		ui::WindowSpec spec;
-		spec.title = m_strings.text("devicePanel.title");
-		spec.size = {640, 440}; // the Edit Panel window opens in it
-		spec.bounds = m_docking.bounds("devicePanel");
-		spec.hidden = m_hidden;
-		const ui::Window& window = m_shell.open(spec);
-		m_devicePanelWindow = window.id();
-		const std::filesystem::path file = m_resources / "ui" / "midi-device-panel.rml";
-		document = window.context().LoadDocument(file.generic_u8string());
-		if (document == nullptr)
-		{
-			m_shell.close(m_devicePanelWindow);
-			throw std::runtime_error("cannot load the device panel from " + file.u8string());
-		}
+		// Large enough for the Edit Panel window, which opens in it.
+		document = &openWindow(m_devicePanelWindow, "devicePanel", m_strings.text("devicePanel.title"), {640, 440},
+			"midi-device-panel.rml");
 		m_devicePanel = document->GetObserverPtr();
 		document->SetAttribute("device", device);
 		document->Show();
