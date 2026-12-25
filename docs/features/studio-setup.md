@@ -16,7 +16,7 @@ MCP and Lua scripts can do all it does.
     [latency-and-monitoring.md](latency-and-monitoring.md)), the record shift in samples and multi-processing
     (`audio.setProcessing`).
   - *the audio device*, named after it: the Control Panel button (`audio.controlPanel`, disabled when the driver has
-    none), the latencies, the sample rate, buffer size and clock source the driver offers, Externally Clocked
+    none; Open Config App for a CoreAudio device, [coreaudio.md](coreaudio.md)), the latencies, the sample rate, buffer size and clock source the driver offers, Externally Clocked
     (`externallyClocked`, [audio-devices.md](audio-devices.md)), direct monitoring (disabled when the driver can't)
     and the ports: input or output, system name, Show As, Visible and State. When the driver
     lists clock sources but flags none as current, as some ASIO drivers do, the Clock Source list shows an empty
