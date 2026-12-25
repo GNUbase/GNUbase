@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Time-stretching and pitch-shifting (#142): the wrapper around Rubber Band Library in its offline and real-time
-// modes, measured on test signals, and the media.stretch command.
+// Time-stretching and pitch-shifting (#142, #1858): the wrapper around Rubber Band Library and the spectral
+// presets in its offline and real-time modes, measured on test signals, and the media.stretch command.
 #include "engine/audiofile/audiofile.h"
 #include "engine/dsp/timestretch.h"
 #include "engine/engine.h"
@@ -16,10 +16,12 @@
 #include <atomic>
 #include <cmath>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <functional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <vector>
 
 using Catch::Generators::from_range;
@@ -93,6 +95,14 @@ namespace
 	double cents(double measured, double expected)
 	{
 		return 1200.0 * std::log2(measured / expected);
+	}
+
+	// The presets that keep what sounds when: all but smear.
+	std::vector<std::string> tonalPresets()
+	{
+		std::vector<std::string> names = stretchPresetNames();
+		names.erase(std::remove(names.begin(), names.end(), "smear"), names.end());
+		return names;
 	}
 
 	StretchSettings settingsFor(StretchMode mode, int channels = 1)
@@ -267,7 +277,7 @@ TEST_CASE("stretched audio has the stretched duration", "[unit]")
 TEST_CASE("clicks land where the ratio puts them", "[unit][slow]")
 {
 	const StretchMode mode = GENERATE(StretchMode::Offline, StretchMode::RealTime);
-	const std::string name = GENERATE(from_range(stretchPresetNames()));
+	const std::string name = GENERATE(from_range(tonalPresets()));
 	struct Change
 	{
 		double ratio;
@@ -301,7 +311,8 @@ TEST_CASE("clicks land where the ratio puts them", "[unit][slow]")
 	// the faster engine's presets lag by a constant 16 ms (pads 23 ms) when ratio times pitch scale reaches 4: its
 	// reported latency is short there (docs/time-stretch.md).
 	const bool unchanged = change.ratio == 1.0 && change.semitones == 0.0;
-	const bool faster = preset != StretchPreset::Quality && preset != StretchPreset::Efficient;
+	const bool faster =
+		preset != StretchPreset::Quality && preset != StretchPreset::Efficient && preset != StretchPreset::Spectral;
 	const bool lagging =
 		faster && mode == StretchMode::RealTime && change.ratio * pitchScale(change.semitones, 0.0) >= 4.0;
 	double tolerance = 480.0;
@@ -388,10 +399,10 @@ TEST_CASE("a pitch shift moves a sine by the interval", "[unit]")
 	CHECK(std::abs(cents(frequency(output.front(), 9600, frames - 9600), expected)) < 1.0);
 }
 
-TEST_CASE("every preset stretches and shifts", "[unit]")
+TEST_CASE("every preset but smear stretches and shifts", "[unit]")
 {
 	const StretchMode mode = GENERATE(StretchMode::Offline, StretchMode::RealTime);
-	const std::string name = GENERATE(from_range(stretchPresetNames()));
+	const std::string name = GENERATE(from_range(tonalPresets()));
 	CAPTURE(toString(mode), name);
 	const size_t frames = 48000;
 	StretchSettings settings = settingsFor(mode, 2);
@@ -488,9 +499,10 @@ TEST_CASE("the real-time process path neither allocates nor blocks", "[unit][slo
 		const double phase = static_cast<double>(block % period) / static_cast<double>(period);
 		return phase < 0.5 ? 2.0 * phase : 2.0 - (2.0 * phase);
 	};
-	const auto ratioAt = [](double position)
-	{ return g_minRealtimeRatio * std::pow(g_maxRealtimeRatio / g_minRealtimeRatio, position); };
-	const auto semitonesAt = [](double position) { return g_maxRealtimePitchSemitones * ((2.0 * position) - 1.0); };
+	const StretchLimits limits = stretchLimits(settings.preset, StretchMode::RealTime);
+	const auto ratioAt = [&limits](double position)
+	{ return limits.minRatio * std::pow(limits.maxRatio / limits.minRatio, position); };
+	const auto semitonesAt = [&limits](double position) { return limits.maxSemitones * ((2.0 * position) - 1.0); };
 	const Channels output = playRealtime(stretcher, {tone, tone}, 2 * sweepBlocks * 256, 256,
 		[&](TimeStretcher& s, size_t block)
 		{
@@ -520,6 +532,144 @@ TEST_CASE("real-time playback in blocks matches the latency-compensated whole", 
 	CHECK(played == inBigBlocks);
 	CHECK(std::abs(cents(frequency(played.front(), 9600, 72000 - 9600), 440.0 * pitchScale(4.0, 0.0))) < 1.0);
 	CHECK(stretcher.latency() > 0);
+}
+
+TEST_CASE("the spectral preset keeps tones clean up to 100 times as long", "[unit]")
+{
+	const double ratio = GENERATE(0.1, 8.0, 100.0);
+	const double semitones = GENERATE(-24.0, 0.0, 7.0);
+	CAPTURE(ratio, semitones);
+	StretchSettings settings = settingsFor(StretchMode::Offline);
+	settings.preset = StretchPreset::Spectral;
+	settings.ratio = ratio;
+	settings.semitones = semitones;
+	const size_t frames = ratio < 1.0 ? 192000 : 4800;
+	const std::vector<float> input = sine(440.3, frames);
+	const std::vector<float> output = stretch({input}, settings).front();
+	REQUIRE(output.size() == static_cast<size_t>(stretchedLength(static_cast<int64_t>(frames), ratio)));
+	const size_t quarter = output.size() / 4;
+	CHECK(std::abs(cents(frequency(output, quarter, 3 * quarter), 440.3 * pitchScale(semitones, 0.0))) < 1.0);
+	for (size_t at = quarter; at + 2400 <= 3 * quarter; at += quarter / 2)
+		CHECK(std::abs(decibels(rms(output, at, at + 2400) / rms(input, 0, frames))) < 0.7);
+
+	settings.ratio = 101.0;
+	CHECK_THROWS_AS(TimeStretcher(settings), std::invalid_argument);
+	settings.ratio = 1.0;
+	settings.spectral.window = 1.0;
+	CHECK_THROWS_AS(TimeStretcher(settings), std::invalid_argument);
+}
+
+TEST_CASE("the smear preset holds what sounded as long as its smear says, and freezes it at 100 %", "[unit]")
+{
+	StretchSettings settings = settingsFor(StretchMode::Offline, 2);
+	settings.preset = StretchPreset::Smear;
+	settings.ratio = 2.0;
+	// Half a second of a tone, then a second and a half of silence.
+	std::vector<float> input = sine(440.0, 24000);
+	input.resize(96000);
+	const double level = rms(input, 0, 24000);
+	const auto after = [&](double smear)
+	{
+		settings.spectral.smear = smear;
+		const Channels output = stretch({input, input}, settings);
+		CHECK(output[0] == output[1]); // what is in both channels stays in the middle
+		CHECK(std::abs(decibels(rms(output[0], 12000, 36000) / level)) < 3.0);
+		return decibels(std::max(1e-9, rms(output[0], 144000, 180000)) / level);
+	};
+	CHECK(after(0.0) < -100.0);
+	const double some = after(50.0); // a second and a half after the tone at 60 dB in 2 seconds
+	CHECK(some < -30.0);
+	CHECK(some > -90.0);
+	CHECK(after(100.0) > -3.0);
+}
+
+TEST_CASE("the spectral presets shift the formants on their own", "[unit]")
+{
+	const StretchPreset preset = GENERATE(StretchPreset::Spectral, StretchPreset::Smear);
+	const std::vector<float> input = harmonicTone(48000);
+	StretchSettings settings = settingsFor(StretchMode::Offline);
+	settings.preset = preset;
+	// How steep the waveform is for its level: higher the more its high partials have.
+	const auto brightness = [&](double formantShift)
+	{
+		settings.formantShift = formantShift;
+		const std::vector<float> output = stretch({input}, settings).front();
+		std::vector<float> steps(output.size());
+		for (size_t i = 1; i < output.size(); ++i)
+			steps[i] = output[i] - output[i - 1];
+		return rms(steps, 9600, 38400) / rms(output, 9600, 38400);
+	};
+	const double plain = brightness(0.0);
+	CHECK(brightness(12.0) > plain * 1.2);
+	CHECK(brightness(-12.0) < plain * 0.9);
+}
+
+TEST_CASE("the spectral presets give the same whatever blocks they play in", "[unit]")
+{
+	StretchSettings settings = settingsFor(StretchMode::RealTime);
+	settings.preset = GENERATE(StretchPreset::Spectral, StretchPreset::Smear);
+	settings.ratio = GENERATE(0.3, 7.3);
+	settings.semitones = 4.0;
+	const std::vector<float> input = harmonicTone(48000);
+	TimeStretcher stretcher(settings);
+	const Channels played = playRealtime(stretcher, {input}, 14000, 512);
+	TimeStretcher again(settings);
+	CHECK(playRealtime(again, {input}, 14000, 4096) == played);
+	StretchSettings offline = settings;
+	offline.mode = StretchMode::Offline;
+	std::vector<float> whole = stretch({input}, offline).front();
+	whole.resize(14000);
+	CHECK(whole == played.front());
+}
+
+TEST_CASE("the spectral presets sound as they did", "[unit]")
+{
+	// A sweep from 80 Hz to 8 kHz, and a kick and a snare: a quarter of a second each.
+	constexpr size_t frames = 12000;
+	std::vector<float> sweep(frames);
+	double phase = 0.0;
+	for (size_t i = 0; i < frames; ++i)
+	{
+		phase += 2.0 * g_pi * 80.0 * std::pow(100.0, static_cast<double>(i) / frames) / g_rate;
+		sweep[i] = static_cast<float>(0.5 * std::sin(phase));
+	}
+	std::vector<float> drums(frames);
+	uint32_t noise = 5;
+	for (size_t i = 0; i < frames; ++i)
+	{
+		const double t = static_cast<double>(i % (frames / 2)) / g_rate;
+		noise = (noise * 1664525U) + 1013904223U;
+		drums[i] = static_cast<float>(i < frames / 2
+				? 0.8 * std::sin(2.0 * g_pi * ((50.0 * t) + (3.0 * (1.0 - std::exp(-t / 0.03))))) * std::exp(-t / 0.08)
+				: 0.5 * ((static_cast<double>(noise >> 8U) / 8388608.0) - 1.0) * std::exp(-t / 0.03));
+	}
+	struct Render
+	{
+		StretchPreset preset;
+		double ratio;
+		double semitones;
+		double formantShift;
+	};
+	for (const auto& [name, input] : {std::pair{"spectral-sweep", &sweep}, std::pair{"spectral-drums", &drums}})
+	{
+		// One file with the renders one after the other.
+		test::Audio audio;
+		for (const Render& each : {Render{StretchPreset::Spectral, 6.0, 0.0, 0.0},
+				 Render{StretchPreset::Spectral, 1.0, 7.0, 0.0}, Render{StretchPreset::Spectral, 0.5, -5.0, 4.0},
+				 Render{StretchPreset::Smear, 4.0, 0.0, 0.0}, Render{StretchPreset::Smear, 1.0, 12.0, 0.0}})
+		{
+			StretchSettings settings = settingsFor(StretchMode::Offline);
+			settings.preset = each.preset;
+			settings.ratio = each.ratio;
+			settings.semitones = each.semitones;
+			settings.formantShift = each.formantShift;
+			const std::vector<float> output = stretch({*input}, settings).front();
+			audio.samples.insert(audio.samples.end(), output.begin(), output.end());
+		}
+		const test::AudioDiff diff = test::compareWithGolden(name, audio, 1e-4F);
+		INFO(diff.report);
+		CHECK(diff.equal);
+	}
 }
 
 TEST_CASE("media.stretch writes a stretched and shifted copy", "[integration]")

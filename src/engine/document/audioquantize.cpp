@@ -172,8 +172,8 @@ namespace gnubase::engine
 			}
 			// Each marker's target: the clip frame from which the warp plays it there, between the markers around it.
 			// The clip's stretch takes its part of the stretcher's range.
-			const double least = dsp::g_minRealtimeRatio / clip.warp.stretch;
-			const double most = dsp::g_maxRealtimeRatio / clip.warp.stretch;
+			const double least = realtimeLimits(clip.warp).minRatio / clip.warp.stretch;
+			const double most = realtimeLimits(clip.warp).maxRatio / clip.warp.stretch;
 			for (const Move& move : moves)
 			{
 				WarpMarker& marker = markers[move.index];

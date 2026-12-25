@@ -407,9 +407,9 @@ namespace gnubase::engine
 			const GainRamp fadeIn{edges.start, edges.fadeInEnd, source.fadeIn, false};
 			const GainRamp fadeOut{edges.fadeOutStart, edges.end, source.fadeOut, true};
 			auto reader = AudioFileReader::open(media.path);
-			const auto preset = dsp::stretchPresetFromString(source.warp.preset).value_or(dsp::StretchPreset::Quality);
+			const dsp::StretchAlgorithm algorithm = stretchAlgorithm(source.warp);
 			if (warped(source))
-				reader = std::make_unique<dsp::WarpReader>(std::move(reader), map, preset);
+				reader = std::make_unique<dsp::WarpReader>(std::move(reader), map, algorithm);
 			else
 				reader->seek(event.offset);
 			const auto inputFrames = warped(source) ? reader->info().frames : event.length;
@@ -418,9 +418,12 @@ namespace gnubase::engine
 			dsp::StretchSettings settings;
 			settings.ratio = static_cast<double>(outputFrames) / static_cast<double>(inputFrames);
 			settings.sampleRate = media.sampleRate;
-			settings.preset = preset;
-			require(settings.ratio >= dsp::g_minStretchRatio && settings.ratio <= dsp::g_maxStretchRatio,
-				"the stretch ratio must be between 0.1 and 10");
+			settings.preset = algorithm.preset;
+			settings.spectral = algorithm.spectral;
+			settings.formantShift = algorithm.formantShift;
+			const dsp::StretchLimits limits = dsp::stretchLimits(settings.preset, settings.mode);
+			require(settings.ratio >= limits.minRatio && settings.ratio <= limits.maxRatio,
+				"the stretch ratio must be between 0.1 and " + std::to_string(std::lround(limits.maxRatio)));
 			const auto channels = static_cast<size_t>(reader->info().channels);
 			std::vector<std::vector<float>> input(channels, std::vector<float>(static_cast<size_t>(inputFrames)));
 			constexpr size_t block = 4096;

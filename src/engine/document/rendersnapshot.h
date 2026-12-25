@@ -74,10 +74,10 @@ namespace gnubase::engine
 		int channels = 2;
 		time::Samples length = 0;
 		// An audio event of a warped clip, or one that global transposition shifts (#1368), plays a media file of its
-		// own, the event's id: path played through this warp map (dsp::WarpReader) with the preset and the pitch map,
-		// from the event's start. Empty for a plain file.
+		// own, the event's id: path played through this warp map (dsp::WarpReader) with the algorithm and the pitch
+		// map, from the event's start. Empty for a plain file.
 		std::vector<dsp::WarpPoint> warp;
-		dsp::StretchPreset preset = dsp::StretchPreset::Quality;
+		dsp::StretchAlgorithm algorithm;
 		std::vector<dsp::PitchPoint> pitch;
 	};
 

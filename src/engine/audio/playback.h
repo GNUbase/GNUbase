@@ -142,12 +142,12 @@ namespace gnubase::engine
 		struct Warp
 		{
 			std::vector<dsp::WarpPoint> map;
-			dsp::StretchPreset preset = dsp::StretchPreset::Quality;
+			dsp::StretchAlgorithm algorithm;
 			std::vector<dsp::PitchPoint> pitch; // global transposition (#1368)
 
 			bool operator==(const Warp& other) const
 			{
-				return map == other.map && preset == other.preset && pitch == other.pitch;
+				return map == other.map && algorithm == other.algorithm && pitch == other.pitch;
 			}
 		};
 

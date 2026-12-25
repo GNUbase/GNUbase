@@ -44,8 +44,8 @@ namespace gnubase::engine::dsp
 		return interpolate(map[s], map[s + 1], target, &WarpPoint::target, &WarpPoint::source);
 	}
 
-	WarpReader::WarpReader(std::unique_ptr<AudioFileReader> source, std::vector<WarpPoint> map, StretchPreset preset,
-		const std::vector<PitchPoint>& pitch, time::Samples tail)
+	WarpReader::WarpReader(std::unique_ptr<AudioFileReader> source, std::vector<WarpPoint> map,
+		const StretchAlgorithm& algorithm, const std::vector<PitchPoint>& pitch, time::Samples tail)
 		: m_source(std::move(source)), m_map(std::move(map))
 	{
 		if (m_map.size() < 2)
@@ -58,7 +58,9 @@ namespace gnubase::engine::dsp
 		settings.channels = m_info.channels;
 		settings.sampleRate = m_info.sampleRate;
 		settings.mode = StretchMode::RealTime;
-		settings.preset = preset;
+		settings.preset = algorithm.preset;
+		settings.spectral = algorithm.spectral;
+		settings.formantShift = algorithm.formantShift;
 		settings.maxBlockFrames = g_blockFrames;
 		m_stretcher = std::make_unique<TimeStretcher>(settings);
 		const auto channels = static_cast<size_t>(m_info.channels);
@@ -111,8 +113,9 @@ namespace gnubase::engine::dsp
 		m_position = frame;
 		m_final = false;
 		m_faded = m_fade;
+		const StretchLimits limits = stretchLimits(m_stretcher->settings().preset, StretchMode::RealTime);
 		for (size_t s = segmentOf(m_map, static_cast<double>(frame), &WarpPoint::target); s + 1 < m_map.size(); ++s)
-			if (const double r = ratio(s); r > g_maxRealtimeRatio || r < g_minRealtimeRatio)
+			if (const double r = ratio(s); r > limits.maxRatio || r < limits.minRatio)
 				if (const time::Samples end = std::llround(m_map[s + 1].target); end > frame)
 				{
 					m_restartAt = std::min(end, m_restartAt);

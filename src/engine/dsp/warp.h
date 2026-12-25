@@ -55,8 +55,8 @@ namespace gnubase::engine::dsp
 	{
 	public:
 		// Throws std::invalid_argument for a map with fewer than two points or a file the stretcher can't take.
-		WarpReader(std::unique_ptr<AudioFileReader> source, std::vector<WarpPoint> map, StretchPreset preset,
-			const std::vector<PitchPoint>& pitch = {}, time::Samples tail = 0);
+		WarpReader(std::unique_ptr<AudioFileReader> source, std::vector<WarpPoint> map,
+			const StretchAlgorithm& algorithm, const std::vector<PitchPoint>& pitch = {}, time::Samples tail = 0);
 		~WarpReader() override;
 		WarpReader(const WarpReader&) = delete;
 		WarpReader& operator=(const WarpReader&) = delete;

@@ -18,6 +18,7 @@ A clip's `warp` (`ClipWarp` in `document.h`), saved with the clip in `gnubase.js
 | `markers` | Free warp markers: the audio at clip frame `position` plays where clip frame `target` would without it |
 | `stretch` | How many times as long the clip plays, on top of the others (0.25 to 4, 1 unstretched): Sizing Applies Time Stretch sets it (#2872) |
 | `preset` | The time stretch algorithm preset of real-time warping |
+| `window`, `smear`, `formantShift` | Its parameters: the spectral presets' window (ms) and smear (%), and a formant shift in semitones ([time-stretch.md](../time-stretch.md#the-spectral-presets), #1858) |
 
 A clip is warped while it is in musical mode, has warp markers or is stretched. Where an event of a warped clip plays its clip frame
 f (`warpedOffset` in `src/engine/document/warp.cpp`): the markers map f to a clip frame w, linearly between them and
@@ -97,10 +98,10 @@ Each is one undo step and emits `clip.changed`, except `event.flatten`, which em
 
 | Command | What it does | Reference |
 |---|---|---|
-| `clip.setWarp` | Musical mode on or off (a clip without a tempo takes the project's where its first event on the active track versions starts, so the events that play don't change until the tempo does; a clip with events on inactive versions only takes it at the first of those, which plays as soon as its version is active), `tempo`, length in `bars` and `beats` (sets the tempo), `beatsPerBar`, `gridStart` and `preset` | pp. 616, 648-650 |
+| `clip.setWarp` | Musical mode on or off (a clip without a tempo takes the project's where its first event on the active track versions starts, so the events that play don't change until the tempo does; a clip with events on inactive versions only takes it at the first of those, which plays as soon as its version is active), `tempo`, length in `bars` and `beats` (sets the tempo), `beatsPerBar`, `gridStart`, and the algorithm: `preset`, refused where its range is too narrow for the clip's warp, `window`, `smear` and `formantShift` | pp. 616, 648-650 |
 | `clip.autoAdjust` | The tempo and grid start from a section (`start`, `end`; default the clip) that starts and ends at a barline and is `bars` bars long (default: the nearest whole bars), and every beat with a hitpoint that counts within a quarter beat of it edited onto that hitpoint; the snap point of `event` (the sample editor's) moves to the section's start | pp. 651-652 |
 | `clip.adjustGrid` | Manual Adjust: `mode` `start` (Set Grid Start), `stretch` (Stretch Grid: beat `beat`, default the second bar, at `frame` by the tempo), `bar` (Set Bar Position: the beats edited after it move with it), `beat` (Set Beat Position), `remove` (Remove Beat Edit) | pp. 652-654 |
-| `clip.addWarpMarker`, `clip.setWarpMarker` | Inserts a warp marker at `position` playing at `target`, moves one; markers can't pass each other, and no section between two markers, or a marker and the clip's ends, may play more than 4 times or less than a quarter as long, the real-time stretcher's range (`checkMarkers`, which warp quantizing and `event.pasteWarpMarkers` keep to as well). A section the edit leaves playing as it did, give or take the half frame a marker inserted on it is rounded by, may stay beyond the range, so a clip from a project saved before the range was checked still takes edits elsewhere | pp. 654-656 |
+| `clip.addWarpMarker`, `clip.setWarpMarker` | Inserts a warp marker at `position` playing at `target`, moves one; markers can't pass each other, and no section between two markers, or a marker and the clip's ends, may play more than 4 times or less than a quarter as long, the real-time stretcher's range, or 100 times and a tenth with the spectral presets (`realtimeLimits`, `checkMarkers`, which warp quantizing and `event.pasteWarpMarkers` keep to as well). A section the edit leaves playing as it did, give or take the half frame a marker inserted on it is rounded by, may stay beyond the range, so a clip from a project saved before the range was checked still takes edits elsewhere | pp. 654-656 |
 | `audioEvent.addWarpMarker` | Inserts a marker under the audio event at `position` and moves it to `to`, both project sample positions, through its musical mode, definition and existing markers; returns the clip's id and warp | p. 1467 |
 | `clip.removeWarpMarkers` | Removes those at `positions`, or all (Reset: musical mode and the definition stay) | p. 656 |
 | `event.unstretch` | Unstretch Audio: musical mode off, no markers and no stretch in the events' clips | pp. 657-658 |
@@ -223,7 +224,8 @@ with their own tempo, without one, used by two events at different tempos and un
 tempos in one pass, much faster than calling `definitionTempo` per clip on a project with 3000 clips and events; musical
 mode, warp markers, a stretch and both together through `project.xml`'s `Warps` alone, playing as before and musical
 mode still following the tempo, the fade times of a stretched crossfade there, `Warps` whose audio isn't within the file, and two events of a file sharing its clip with a fade longer than the
-clip; 4 warped events on the quality preset playing in real time without dropouts (`[realtime]`); an event sized with
+clip; 4 warped events on the quality preset playing in real time without dropouts (`[realtime]`); the spectral presets 20 and 100 times as long, the same on 1, 2 and 8 threads, and refusing a preset
+whose range is too narrow; an event sized with
 time stretch playing slower at the same pitch, also after a load, and unstretched again; the stretch with warp markers
 and their limits, in musical mode with a tempo change, taken into the clip's tempo and into a definition from the tempo.
 `tests/sampleeditor_ui_tests.cpp`: Musical Mode, the Audio Tempo field, Auto Adjust, Free Warp's drags and removal,

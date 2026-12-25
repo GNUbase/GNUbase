@@ -363,6 +363,7 @@ add_library(gnubase-engine STATIC
 	dsp/dynamics.cpp dsp/dynamics.h
 	dsp/equalizer.cpp dsp/equalizer.h
 	dsp/reverb.cpp dsp/reverb.h
+	dsp/spectralstretch.cpp dsp/spectralstretch.h
 	dsp/timestretch.cpp dsp/timestretch.h
 	dsp/warp.cpp dsp/warp.h
 	engine.cpp engine.h
