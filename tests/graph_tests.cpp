@@ -754,8 +754,9 @@ TEST_CASE("a send keeps its delay line when another send of its channel gains a 
 	const auto snapshot = [preFader](bool firstSend)
 	{
 		RenderSnapshot snapshot;
-		snapshot.busses = {{1, BusDirection::Input, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}},
-			{2, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}}};
+		snapshot.busses = {
+			{1, BusDirection::Input, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}, {}},
+			{2, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}, {}}};
 		RenderChannel t1;
 		t1.id = 10;
 		t1.input = 0;                                       // from the input bus
@@ -1052,8 +1053,9 @@ TEST_CASE("a channel keeps its delay lines when its post-fader slots are added, 
 							 const std::vector<ObjectId>& slots, size_t preFader, const CompiledGraph* previous)
 	{
 		RenderSnapshot snapshot;
-		snapshot.busses = {{1, BusDirection::Input, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}},
-			{2, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}}};
+		snapshot.busses = {
+			{1, BusDirection::Input, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}, {}},
+			{2, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}, {}}};
 		const RenderTarget bus{RenderTarget::Kind::Bus, 1};
 		const RenderTarget group{RenderTarget::Kind::Channel, 2};
 		RenderChannel t1;
@@ -1272,9 +1274,9 @@ TEST_CASE("output busses without latency keep the graph's path latency at zero",
 TEST_CASE("only an output bus without a parent bus or channel plays on the device", "[unit]")
 {
 	RenderSnapshot snapshot;
-	snapshot.busses = {{1, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}},
-		{2, BusDirection::Output, ChannelFormat::Stereo, {}, 0, {0, 1}, false, 0.0, 0, {}, {}, {}, {}},
-		{3, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}}};
+	snapshot.busses = {{1, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}, {}},
+		{2, BusDirection::Output, ChannelFormat::Stereo, {}, 0, {0, 1}, false, 0.0, 0, {}, {}, {}, {}, {}},
+		{3, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}, {}}};
 	snapshot.busses[2].parentChannel = 7; // a group's child bus; its parent channel is not in the snapshot
 	const GraphDesc graph = describe(snapshot);
 	REQUIRE(graph.nodes.size() == 3);
@@ -1287,8 +1289,8 @@ TEST_CASE("the graph of a render snapshot routes channels to busses, groups and 
 {
 	// Busses: stereo in, stereo out. Channels: audio track -> group -> out, MIDI track -> instrument -> out.
 	RenderSnapshot snapshot;
-	snapshot.busses = {{1, BusDirection::Input, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}},
-		{2, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}}};
+	snapshot.busses = {{1, BusDirection::Input, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}, {}},
+		{2, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}, {}}};
 	RenderChannel audio;
 	audio.id = 10;
 	audio.input = 0;

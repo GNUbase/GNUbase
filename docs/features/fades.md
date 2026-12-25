@@ -13,7 +13,8 @@ Fades, crossfades and auto fades of audio events and clips (#138). How they play
   (`crossfadeApplies`); after an edit that ends this it rests, and both events play their own fades at those ends.
   **Auto fades** are project settings that a track can override (`autoFades.set`): short fades in and out, and
   crossfades wherever an event starts or ends on top of another one, 1 to 500 ms long. They don't stack with an event's
-  own fades: an auto fade goes only where an event has no fade of its own at that end, and where an event with a fade of
+  own fades: an auto fade goes only where an event has no fade of its own at that end (nor its clip's file one there, as
+  a bounced one's has: the clip's `fadedIn` and `fadedOut`, [bounce-selection.md](bounce-selection.md)), and where an event with a fade of
   its own starts or ends on top of another one, its fade is the auto crossfade's and the event behind fades with the
   mirror image over the same stretch.
 
