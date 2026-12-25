@@ -651,6 +651,21 @@ TEST_CASE("an output bus's direct routing switches have lanes, which switch its 
 		ContainsSubstring("target.number"));
 }
 
+TEST_CASE("an output bus with inserts follows its direct routing switch lanes", "[unit]")
+{
+	const int preFaderSlots = GENERATE(0, 1);
+	CAPTURE(preFaderSlots);
+	Switched f;
+	run(f.client, "plugin.insert", {{"channel", f.bus}, {"plugin", "builtin:gainPan"}});
+	run(f.client, "bus.set", {{"bus", f.bus}, {"preFaderSlots", preFaderSlots}});
+	f.switchAt(1, 1.0, 7200);
+	f.switchAt(2, 0.0, 7200);
+	run(f.client, "transport.locate", {{"position", 0}});
+	run(f.client, "transport.play");
+	CHECK(f.plays(4800) == std::pair{true, false});
+	CHECK(f.plays(9600) == std::pair{false, true});
+}
+
 TEST_CASE(
 	"switching an output bus's direct routing while it writes automation records both halves of the switch", "[unit]")
 {

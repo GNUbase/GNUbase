@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "engine/audio/linksync.h"
 #include "engine/audio/meters.h"
 #include "engine/audio/transport.h"
 #include "engine/audiofile/diskstream.h"
@@ -40,6 +41,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -993,6 +995,49 @@ TEST_CASE("MIDI clock and timecode to MIDI output ports, with cycle jumps and st
 	run("audio.render", {{"frames", 60000}}); // two cycle jumps
 	run("transport.stop");
 	run("audio.render", {{"frames", 2400}});
+	CHECK(g_violations == 0);
+}
+
+TEST_CASE("reading an Ableton Link session and following it passes the RT checker", "[unit]")
+{
+	using namespace gnubase::engine;
+	// A real session, switched off so that it stays off the network: the phase is read the same way as while it is on.
+	const std::unique_ptr<LinkSession> session = makeLinkSession(120.0, [] {});
+	Transport transport;
+	LinkFollower follower;
+	const gnubase::time::TempoMap tempo(120.0);
+	const gnubase::time::SignatureMap signatures;
+	REQUIRE(transport.locate(12345));
+	REQUIRE(transport.play());
+	bool moved = false;
+	double phases = 0.0;
+
+	const RecordViolations record;
+	for (int block = 0; block < 400; ++block)
+	{
+		{
+			const ScopedRealtimeContext realtime;
+			transport.update();
+			const int64_t position = transport.positionNow();
+			// The session half a bar on, at the block's own time.
+			const BarPhase bar = barPhase(tempo.toTicks(position, 48000.0), signatures);
+			const gnubase::HostTime at = position * 1000000000 / 48000;
+			const double read = session->phaseAt(at, bar.quantum);
+			phases += read;
+			const int64_t to = follower.follow(position, position, transport.moveRange(false), 480,
+				std::fmod((static_cast<double>(at) * 2e-9) + 2.0, bar.quantum), tempo, signatures, 48000.0);
+			if (to != CuedChase::g_keep)
+			{
+				moved = true;
+				transport.moveAlong(to, nullptr);
+			}
+			transport.advance(480);
+		}
+		if (const auto [target, sequence] = follower.chase().target(); sequence != 0)
+			follower.chase().acknowledge(sequence, target);
+	}
+	CHECK(moved);
+	CHECK(phases > 0.0);
 	CHECK(g_violations == 0);
 }
 

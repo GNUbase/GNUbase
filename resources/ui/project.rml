@@ -261,6 +261,7 @@
 				<menuitem command="file.importMidi" data-i18n="menu.file.midiFile">MIDI File...</menuitem>
 				<menuitem command="file.importTempo" data-i18n="menu.file.tempoTrack">Tempo Track...</menuitem>
 				<menuitem command="file.importMarkers" data-i18n="menu.file.markers">Markers...</menuitem>
+				<menuitem command="file.importOmf" data-i18n="menu.file.omf">OMF...</menuitem>
 				<menuitem command="file.importTracks" data-i18n="menu.file.tracksFromProjectOrTrackArchive">Tracks from Project or Track Archive...</menuitem>
 			</menu>
 		</menuitem>
@@ -271,6 +272,7 @@
 				<menuitem command="file.exportMidi" data-i18n="menu.file.exportMidi">MIDI File...</menuitem>
 				<menuitem command="file.exportTempo" data-i18n="menu.file.tempoTrack">Tempo Track...</menuitem>
 				<menuitem command="file.exportMarkers" data-i18n="menu.file.markers">Markers...</menuitem>
+				<menuitem command="file.exportOmf" data-i18n="menu.file.omf">OMF...</menuitem>
 				<menuitem command="file.exportTracks" data-i18n="menu.file.selectedTracks">Selected Tracks...</menuitem>
 				<menuitem command="keyCommands.exportAssignments" data-i18n="menu.file.keyCommandAssignments">Key Command Assignments...</menuitem>
 			</menu>
@@ -554,6 +556,8 @@
 		<menuseparator/>
 		<menuitem command="audio.eventsToPart" data-i18n="menu.audio.eventsToPart">Events to Part</menuitem>
 		<menuitem command="audio.dissolvePart" data-i18n="menu.audio.dissolvePart">Dissolve Part</menuitem>
+		<!-- New files from the selected events and parts (reference manual p. 246, docs/features/bounce-selection.md) -->
+		<menuitem command="audio.bounceSelection" data-i18n="menu.audio.bounceSelection">Bounce Selection...</menuitem>
 		<menuseparator/>
 		<!-- Offline processing (reference manual pp. 575-595, docs/features/offline-processing.md) -->
 		<menuitem data-i18n-help="help.audioProcesses" help-link="offline-processing.md" id="audio-processes-submenu"><span data-i18n="menu.audio.processes">Processes</span>
@@ -872,6 +876,11 @@
 				<menuitem id="loop-selection-solo" command="transport.playProjectRange" parameters='{"action": "loopSelectionSolo"}' data-i18n="menu.transport.loopSelectionSolo">Loop Selection Solo</menuitem>
 			</menu>
 		</menuitem>
+		<menuseparator/>
+		<menuitem command="window.syncSetup" data-i18n="menu.transport.syncSetup">Project Synchronization Setup...</menuitem>
+		<menuitem id="external-sync-toggle" command="sync.toggleExternal" data-i18n="menu.transport.externalSync">Activate External Sync</menuitem>
+		<menuitem id="link-toggle" command="link.toggle" data-i18n="menu.transport.link">Ableton Link</menuitem>
+		<menuitem id="link-start-stop" command="link.toggleStartStopSync" data-i18n="menu.transport.linkStartStopSync">Ableton Link Start Stop Sync</menuitem>
 		<menuseparator/>
 		<menuitem command="window.metronomeSetup" data-i18n="menu.transport.metronomeSetup">Metronome Setup...</menuitem>
 	</menu>

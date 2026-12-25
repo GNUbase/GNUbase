@@ -240,6 +240,11 @@ TEST_CASE("Select Channel/Track on Solo is a preference, off by default", "[unit
 	CHECK(setting(client, "ui.selectOnSolo") == false);
 	CHECK(run(client, "settings.set", {{"key", "ui.selectOnSolo"}, {"value", true}}).at("value") == true);
 	CHECK(setting(client, "ui.selectOnSolo") == true);
+	// Sync Selection in Project Window and Mixer (p. 1600) and Track Selection Follows Event Selection (p. 1596).
+	CHECK(entryOf(list, "ui.syncSelection").at("preference") == true);
+	CHECK(setting(client, "ui.syncSelection") == true);
+	CHECK(entryOf(list, "ui.trackSelectionFollowsEvents").at("preference") == true);
+	CHECK(setting(client, "ui.trackSelectionFollowsEvents") == false);
 }
 
 TEST_CASE("ASIO Latency Compensation Active by Default is a preference, on by default and saved", "[unit]")

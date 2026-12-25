@@ -95,7 +95,7 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
 - **Effects** (p. 1484). `processing` chooses what of the signal path a channel's file has. `insertsAndStrip` (the
   default) is the channel after its fader and panner. `dry` (Disabled) is the render point `source`, for channels only.
   `completeSignalPath` (+ Groups/Sends) is what the channel's output bus plays of the channel alone, through its
-  groups and effect channels, without the bus's own fader, pre section, EQ, strip and their automation;
+  groups and effect channels, without the bus's own fader, pre section, EQ, strip, inserts and their automation;
   `completeSignalPathMasterFx` (+ Master/Groups/Sends) has these too. The files have the bus's format, and each
   channel is a render of its own, of the project with that channel soloed alone (`completeSignalPath` in
   `renderinplace.cpp`, shared with render in place). The channels that solo keeps heard because they play into it, such

@@ -64,6 +64,15 @@ namespace gnubase::ui
 		return events;
 	}
 
+	std::vector<uint64_t> EventDisplay::selectedAudioParts() const
+	{
+		std::vector<uint64_t> parts;
+		for (const Shown* shown : selectedEvents())
+			if (!shown->audio && !shown->midi)
+				parts.push_back(shown->id);
+		return parts;
+	}
+
 	std::vector<uint64_t> EventDisplay::fadedAudio() const
 	{
 		std::vector<uint64_t> events = selectedAudio();
@@ -400,6 +409,9 @@ namespace gnubase::ui
 			return;
 		if (job.at("state") == "failed")
 			showRefusal(job.at("error").get<std::string>());
+		else if (job.at("state") == "done" && job.at("kind") == "event.bounce" &&
+			!job.at("result").at("events").empty())
+			select(job.at("result").at("events").get<std::vector<uint64_t>>());
 	}
 
 	void EventDisplay::addFadeActions()

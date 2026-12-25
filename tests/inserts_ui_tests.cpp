@@ -93,6 +93,15 @@ namespace
 		app.ui().key(window, "Enter");
 		app.shell().step(std::chrono::milliseconds(0));
 	}
+
+	uint64_t busId(test::UiApp& app, const std::string& direction)
+	{
+		const Json project = app.call("project.get");
+		for (const Json& bus : project.at("busses"))
+			if (bus.at("direction") == direction)
+				return bus.at("id").get<uint64_t>();
+		return 0;
+	}
 }
 
 TEST_CASE("the mixer's insert rack selects, bypasses and removes effects in a channel's slots", "[ui]")
@@ -212,7 +221,7 @@ TEST_CASE("an insert dragged onto another slot moves there, with Alt it is copie
 	drag(name(vox.channel, 0), name(vox.channel, 1), {});
 	REQUIRE(app.waitUntil([&] { return ids(vox.channel) == std::vector<uint64_t>{eq, gain, gate}; }));
 	REQUIRE(app.waitUntil([&] { return element(app, window, name(vox.channel, 0)).at("text") == "Parametric EQ"; }));
-	CHECK(elements(app, window, ".insert.drop-target").empty());
+	CHECK(elements(app, window, ".insert-divider.drop").empty());
 	drag(name(vox.channel, 0), name(vox.channel, 8), {});
 	REQUIRE(app.waitUntil([&] { return ids(vox.channel) == std::vector<uint64_t>{gain, gate, eq}; }));
 	REQUIRE(app.waitUntil([&] { return element(app, window, name(vox.channel, 2)).at("text") == "Parametric EQ"; }));
@@ -1209,19 +1218,20 @@ TEST_CASE("the insert rack's program, A/B apply, copy and paste setting controls
 	REQUIRE(app.waitUntil([&] { return element(app, window, loads).at("attributes").contains("disabled"); }));
 }
 
-TEST_CASE("the Inserts header of a mixer strip and of the channel settings window saves, loads and deletes FX chain "
-		  "presets",
+TEST_CASE("the Inserts header of a channel's and a bus's mixer strip and of the channel settings window saves, loads "
+		  "and deletes FX chain presets",
 	"[ui]")
 {
-	const bool settings = GENERATE(false, true);
-	CAPTURE(settings);
+	const std::string on = GENERATE("channel strip", "bus strip", "channel settings");
+	CAPTURE(on);
 	test::UiApp app({1280, 800});
 	app.appUi().showProject();
 	const Added guitar = addTrack(app, "audio", "Guitar");
 	const Added bass = addTrack(app, "audio", "Bass");
-	app.call("plugin.insert", {{"channel", guitar.channel}, {"plugin", "builtin:gainPan"}});
+	const uint64_t owner = on == "bus strip" ? busId(app, "output") : guitar.channel;
+	app.call("plugin.insert", {{"channel", owner}, {"plugin", "builtin:gainPan"}});
 	Window window;
-	if (settings)
+	if (on == "channel settings")
 	{
 		REQUIRE(app.appUi().openChannelSettings(guitar.track) != nullptr);
 		window = app.appUi().channelSettingsWindow();
@@ -1235,7 +1245,7 @@ TEST_CASE("the Inserts header of a mixer strip and of the channel settings windo
 		click(app, window, "#mixer-layout-pane [setup-section=inserts]");
 		app.ui().key(window, "Escape");
 	}
-	const std::string section = strip(guitar.channel) + " [section=inserts]";
+	const std::string section = strip(owner) + " [section=inserts]";
 	const std::string menu = "#mixer-chain-menu";
 	const auto presets = [&] { return app.call("channel.fxChainPresets").at("presets"); };
 	const auto openMenu = [&]
@@ -1266,13 +1276,13 @@ TEST_CASE("the Inserts header of a mixer strip and of the channel settings windo
 	CHECK(presets().at(0).at("plugins") == Json::array({"builtin:gainPan"}));
 
 	// Onto the strip whose header it is, not onto another.
-	const Json before = slotsOf(app, guitar.channel);
+	const Json before = slotsOf(app, owner);
 	openMenu();
 	choose(".insert-chain-loads", ".insert-chain-load");
 	REQUIRE(app.waitUntil(
 		[&]
 		{
-			const Json now = slotsOf(app, guitar.channel);
+			const Json now = slotsOf(app, owner);
 			return now.size() == 1 && now.at(0).at("id") != before.at(0).at("id");
 		}));
 	CHECK(slotsOf(app, bass.channel).empty());
@@ -1329,4 +1339,215 @@ TEST_CASE("the insert rack in the mixer and channel settings window has no untra
 	click(app, window, first + " .insert-preset-field");
 	REQUIRE(app.waitUntil([&] { return elements(app, window, "#instrument-presets-dialog").size() == 1; }));
 	audit("#instrument-presets-dialog");
+}
+
+namespace
+{
+	uint64_t insertEffect(test::UiApp& app, uint64_t channel, const char* plugin)
+	{
+		return app.call("plugin.insert", {{"channel", channel}, {"plugin", plugin}})
+			.at("slot")
+			.at("id")
+			.get<uint64_t>();
+	}
+
+	std::vector<uint64_t> slotIds(test::UiApp& app, uint64_t channel)
+	{
+		std::vector<uint64_t> ids;
+		for (const Json& slot : slotsOf(app, channel))
+			ids.push_back(slot.at("id").get<uint64_t>());
+		return ids;
+	}
+
+	// Opens the mixer with its Inserts sections shown.
+	Window openMixer(test::UiApp& app)
+	{
+		app.keys().run("window.mixer", Json::object(), app.main(), nullptr);
+		REQUIRE(app.waitUntil([&] { return app.appUi().mixer(1) != nullptr; }));
+		const Window window = app.appUi().mixerWindow(1);
+		REQUIRE(app.waitUntil([&] { return !elements(app, window, "[section=inserts]").empty(); }));
+		click(app, window, "#mixer-layout");
+		click(app, window, "#mixer-layout-pane [setup-section=inserts]");
+		REQUIRE(app.waitUntil([&] { return elements(app, window, "[section=inserts].hidden").empty(); }));
+		app.ui().key(window, "Escape");
+		return window;
+	}
+
+	int64_t historyPosition(test::UiApp& app)
+	{
+		return app.call("history.get").at("position").get<int64_t>();
+	}
+}
+
+TEST_CASE("an output bus's mixer strip has the insert rack for master effects", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	addTrack(app, "audio", "Vox");
+	const uint64_t main = busId(app, "output");
+	const uint64_t child = app.call("bus.add", {{"parent", main}, {"format", "mono"}, {"parentChannels", {0}}})
+							   .at("bus")
+							   .at("id")
+							   .get<uint64_t>();
+	const Window window = openMixer(app);
+	const std::string rack = strip(main) + " [section=inserts]";
+	CHECK(elements(app, window, rack + " .insert").size() == 16);
+	CHECK(elements(app, window, strip(busId(app, "input")) + " .insert").empty());
+	CHECK(elements(app, window, strip(child) + " .insert").empty());
+
+	// The empty first row selects an effect, whose control panel opens and changes its parameter.
+	const std::string first = rack + " .insert[slot=0]";
+	click(app, window, first + " .insert-name");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-effect-menu.open").size() == 1; }));
+	click(app, window, "#mixer-effect-menu menuitem[effect=\"builtin:gainPan\"]");
+	REQUIRE(app.waitUntil([&] { return slotsOf(app, main).size() == 1; }));
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, first), "open"); }));
+	CHECK(element(app, window, first + " .insert-name").at("text") == "Gain and pan");
+	const std::string gain = first + " valuefield[control=inserts-0-parameter-0]";
+	REQUIRE(app.waitUntil([&] { return elements(app, window, gain).size() == 1; }));
+	const uint64_t slot = slotIds(app, main).front();
+	const auto value = [&]
+	{
+		return app
+			.call("parameter.get",
+				{{"channel", main}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}}}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+	type(app, window, gain, "-6");
+	REQUIRE(app.waitUntil([&] { return value() == -6.0; }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return std::abs(test::controlValue(app, window, gain)) < 1e-3; }));
+	app.call("history.redo");
+
+	// A bus's slot has no split output, and its parameters are no quick controls: a bus has no track.
+	CHECK(has(element(app, window, first + " .insert-split"), "unavailable"));
+
+	click(app, window, first + " button[control=inserts-0-bypass]");
+	REQUIRE(app.waitUntil([&] { return slotsOf(app, main)[0].at("bypass") == true; }));
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, first), "bypassed"); }));
+	click(app, window, first + " button[control=inserts-0-active]");
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, first), "inactive"); }));
+
+	// The pre-/post-fader divider, from the slot's menu, and Remove.
+	click(app, window, first + " .insert-name", ui::MouseButton::Right);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-insert-menu.open").size() == 1; }));
+	click(app, window, "#mixer-insert-menu .insert-menu-last-pre");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, rack + " .insert-divider[gap=\"1\"].at").size() == 1; }));
+	click(app, window, first + " .insert-name", ui::MouseButton::Right);
+	REQUIRE(app.waitUntil([&] { return elements(app, window, "#mixer-insert-menu.open").size() == 1; }));
+	click(app, window, "#mixer-insert-menu .insert-menu-remove");
+	REQUIRE(app.waitUntil([&] { return slotsOf(app, main).empty(); }));
+	REQUIRE(app.waitUntil([&] { return has(element(app, window, first), "empty"); }));
+
+	// It follows undo and other clients.
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return !has(element(app, window, first), "empty"); }));
+	insertEffect(app, main, "builtin:eq");
+	REQUIRE(app.waitUntil(
+		[&] { return element(app, window, rack + " .insert[slot=1] .insert-name").at("text") == "Parametric EQ"; }));
+}
+
+TEST_CASE("dragging an insert in the mixer moves it, and with Alt copies it", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	app.setDpRatio(1.0F);
+	app.appUi().showProject();
+	const uint64_t vox = addTrack(app, "audio", "Vox").channel;
+	const uint64_t drums = addTrack(app, "group", "Drums").channel;
+	const uint64_t full = addTrack(app, "group", "Full").channel;
+	const uint64_t midi = addTrack(app, "midi", "Keys").channel;
+	const uint64_t gain = insertEffect(app, vox, "builtin:gainPan");
+	const uint64_t eq = insertEffect(app, vox, "builtin:eq");
+	const uint64_t limiter = insertEffect(app, vox, "builtin:limiter");
+	const uint64_t delay = insertEffect(app, drums, "builtin:eq");
+	for (int i = 0; i < 16; ++i)
+		insertEffect(app, full, "builtin:eq");
+	app.call("parameter.set",
+		{{"channel", vox}, {"target", {{"type", "plugin"}, {"slot", gain}, {"parameter", 0}}}, {"value", -3.0}});
+	const Window window = openMixer(app);
+	const auto name = [](uint64_t channel, int slot)
+	{
+		return ui::Target{strip(channel) + " .insert[slot=" + std::to_string(slot) + "] .insert-name", 0, std::nullopt};
+	};
+	const auto drag = [&](const ui::Target& from, const ui::Target& to, const std::vector<std::string>& modifiers = {})
+	{
+		app.ui().drag(window, from, to, modifiers);
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	using Ids = std::vector<uint64_t>;
+	REQUIRE(app.waitUntil([&] { return element(app, window, name(vox, 2).selector).at("text") == "Limiter"; }));
+
+	// While dragging, a line shows where the insert will land: below the row it goes down to.
+	const std::string line = ".insert-divider.drop";
+	app.ui().press(window, name(vox, 0), ui::MouseButton::Left);
+	app.ui().move(window, name(vox, 2));
+	REQUIRE(elements(app, window, line).size() == 1);
+	CHECK(elements(app, window, strip(vox) + " .insert-divider[gap=\"3\"].drop").size() == 1);
+	app.ui().move(window, name(drums, 0));
+	CHECK(elements(app, window, strip(drums) + " .insert-divider[gap=\"0\"].drop").size() == 1);
+	CHECK(elements(app, window, line).size() == 1);
+	app.ui().move(window, name(full, 0));
+	CHECK(elements(app, window, line).empty());
+	app.ui().move(window, name(vox, 2));
+	const int64_t position = historyPosition(app);
+	app.ui().release(window, name(vox, 2), ui::MouseButton::Left);
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(app.waitUntil([&] { return slotIds(app, vox) == Ids{eq, limiter, gain}; }));
+	CHECK(elements(app, window, line).empty());
+	CHECK(historyPosition(app) == position + 1);
+	REQUIRE(app.waitUntil([&] { return element(app, window, name(vox, 2).selector).at("text") == "Gain and pan"; }));
+	drag(name(vox, 2), name(vox, 0));
+	REQUIRE(app.waitUntil([&] { return slotIds(app, vox) == Ids{gain, eq, limiter}; }));
+
+	// Onto another channel's slot, whose effect moves down; below the last one it takes the next free slot.
+	REQUIRE(app.waitUntil([&] { return element(app, window, name(vox, 0).selector).at("text") == "Gain and pan"; }));
+	drag(name(vox, 0), name(drums, 0));
+	REQUIRE(app.waitUntil([&] { return slotIds(app, drums) == Ids{gain, delay}; }));
+	CHECK(slotIds(app, vox) == Ids{eq, limiter});
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return slotIds(app, vox) == Ids{gain, eq, limiter}; }));
+	REQUIRE(app.waitUntil([&] { return element(app, window, name(vox, 0).selector).at("text") == "Gain and pan"; }));
+	drag(name(vox, 0), name(drums, 4));
+	REQUIRE(app.waitUntil([&] { return slotIds(app, drums) == Ids{delay, gain}; }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return element(app, window, name(vox, 0).selector).at("text") == "Gain and pan"; }));
+
+	// With Alt a copy, with the settings, in one undo step.
+	const int64_t before = historyPosition(app);
+	drag(name(vox, 0), name(drums, 1), {"Alt"});
+	REQUIRE(app.waitUntil([&] { return slotIds(app, drums).size() == 2; }));
+	CHECK(slotIds(app, vox) == Ids{gain, eq, limiter});
+	const Json copied = slotsOf(app, drums).at(1);
+	CHECK(copied.at("plugin") == "builtin:gainPan");
+	CHECK(copied.at("parameters") == Json::array({{{"parameter", 0}, {"value", -3.0}}}));
+	CHECK(historyPosition(app) == before + 1);
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return slotIds(app, drums) == Ids{delay}; }));
+
+	// Refused, without a change: a full rack, a MIDI channel, and a drop on the slot it came from, which is no click.
+	const int64_t refused = historyPosition(app);
+	drag(name(vox, 0), name(full, 0));
+	drag(name(vox, 0), name(full, 0), {"Alt"});
+	drag(name(vox, 0), {strip(midi) + " .mixer-channel-name", 0, std::nullopt});
+	app.ui().press(window, name(vox, 0), ui::MouseButton::Left);
+	app.ui().move(window, name(vox, 1));
+	app.ui().move(window, name(vox, 0));
+	app.ui().release(window, name(vox, 0), ui::MouseButton::Left);
+	app.shell().step(std::chrono::milliseconds(0));
+	app.call("project.get"); // after what the drags sent
+	CHECK(historyPosition(app) == refused);
+	CHECK(slotIds(app, vox) == Ids{gain, eq, limiter});
+	CHECK(slotIds(app, full).size() == 16);
+	CHECK(!has(element(app, window, strip(vox) + " .insert[slot=0]"), "open"));
+	CHECK(elements(app, window, line).empty());
+	// And a click still opens the control panel.
+	click(app, window, name(vox, 0).selector);
+	CHECK(app.waitUntil([&] { return has(element(app, window, strip(vox) + " .insert[slot=0]"), "open"); }));
+
+	// Onto an output bus too.
+	drag(name(vox, 1), name(busId(app, "output"), 0));
+	REQUIRE(app.waitUntil([&] { return slotIds(app, busId(app, "output")) == Ids{eq}; }));
 }

@@ -161,15 +161,24 @@ menu input.mixer-find-search
 	height: 20dp;
 }
 
+/* The name, a textdisplay: a double click edits it in place. */
 .mixer-channel-name
 {
+	display: block;
 	flex: 1 1 0;
 	min-width: 0;
 	height: 20dp;
+	padding: 0;
 	overflow: hidden;
 	white-space: nowrap;
 	text-align: center;
 	cursor: pointer; /* a drag reorders the channels, under a hand (reference manual p. 496) */
+}
+
+.mixer-channel-name input.text
+{
+	text-align: center;
+	nav: none; /* the arrow keys stay in the text */
 }
 
 .mixer-top button.freeze
@@ -775,8 +784,14 @@ menu input.mixer-find-search
 .settings-name
 {
 	min-width: 120dp;
-	padding: 0 8dp;
-	white-space: nowrap;
+	padding: 4dp 8dp;
+	text-align: left;
+}
+
+.settings-name input.text
+{
+	text-align: left;
+	nav: none;
 }
 
 .channel-settings .mixer-channel

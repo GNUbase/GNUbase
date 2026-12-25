@@ -260,10 +260,13 @@ add_library(gnubase-engine STATIC
 	audio/audioengine.cpp audio/audioengine.h
 	audio/audition.cpp audio/audition.h
 	audio/automation.cpp audio/automation.h
+	audio/cuedchase.cpp audio/cuedchase.h
 	audio/exportqueue.cpp
 	audio/externaleffects.cpp audio/externaleffects.h
 	audio/fades.cpp audio/fades.h
 	audio/heardagain.h
+	audio/linksession.cpp audio/linksession.h
+	audio/linksync.cpp audio/linksync.h
 	audio/metercommands.cpp
 	audio/meters.cpp audio/meters.h
 	audio/midiports.cpp audio/midiports.h
@@ -304,6 +307,7 @@ add_library(gnubase-engine STATIC
 	document/automationtrim.cpp document/automationtrim.h
 	document/automationvalues.cpp
 	document/automationwrite.cpp document/automationwrite.h
+	document/bounce.cpp document/bounce.h
 	document/channelformat.cpp document/channelformat.h
 	document/channelsettings.cpp document/channelsettings.h
 	document/chordpads.cpp document/chordpads.h
@@ -360,6 +364,7 @@ add_library(gnubase-engine STATIC
 	document/warp.cpp document/warp.h
 	document/workspaces.cpp document/workspaces.h
 	dsp/biquad.cpp dsp/biquad.h
+	dsp/chains.cpp dsp/chains.h
 	dsp/delay.cpp dsp/delay.h
 	dsp/dither.cpp dsp/dither.h
 	dsp/dsp.h
@@ -376,6 +381,7 @@ add_library(gnubase-engine STATIC
 	media/audiocd.cpp media/audiocd.h
 	media/backup.cpp media/backup.h
 	media/diskspace.cpp media/diskspace.h
+	media/png.cpp media/png.h
 	metronome/clicks.h
 	metronome/metronome.cpp metronome/metronome.h
 	metronome/metronomecommands.cpp metronome/metronomecommands.h
@@ -440,5 +446,5 @@ add_library(gnubase-engine STATIC
 	time/timecode.cpp time/timecode.h)
 target_include_directories(gnubase-engine PUBLIC ${PROJECT_SOURCE_DIR}/src)
 target_compile_definitions(gnubase-engine PRIVATE GNUBASE_VERSION="${PROJECT_VERSION}")
-target_link_libraries(gnubase-engine PUBLIC gnubase-platform gnubase-plugin gnubase-plugin-remote nlohmann_json::nlohmann_json PRIVATE gnubase-decoders gnubase-faad2 gnubase-lame gnubase-vorbis gnubase-r8brain gnubase-rubberband FLAC::FLAC pugixml::pugixml miniz)
+target_link_libraries(gnubase-engine PUBLIC gnubase-platform gnubase-plugin gnubase-plugin-remote nlohmann_json::nlohmann_json PRIVATE ableton-link gnubase-decoders gnubase-faad2 gnubase-lame gnubase-vorbis gnubase-r8brain gnubase-rubberband FLAC::FLAC pugixml::pugixml miniz)
 gnubase_target_defaults(gnubase-engine)
