@@ -6,6 +6,7 @@
 
 #include "engine/audio/automation.h"
 #include "engine/document/automationtrim.h"
+#include "engine/document/stripparameters.h"
 
 #include <RmlUi/Core/Context.h>
 #include <RmlUi/Core/Element.h>
@@ -140,6 +141,16 @@ namespace gnubase::ui
 			return info.at("target").at("type") == "volume";
 		}
 
+		// Whether the lane's ramps move the linear gain in a straight line, as the engine plays them: a volume, a send
+		// level or the pre gain.
+		bool playsAsGain(const Json& info)
+		{
+			const Json& target = info.at("target");
+			const Json& type = target.at("type");
+			return type == "volume" || type == "sendLevel" ||
+				(type == "strip" && target.at("parameter") == engine::StripParameter::PreGain);
+		}
+
 		const char* shapeName(engine::AutomationShape shape)
 		{
 			switch (shape)
@@ -215,6 +226,15 @@ namespace gnubase::ui
 		const std::function<void()> deleteEvents = m_actions.at("edit.delete");
 		m_actions["edit.delete"] = [this, deleteEvents]
 		{
+			if (m_automationRange)
+			{
+				// The curve in a range of an automation track: with virgin territory a gap (p. 881).
+				const AutomationRange range = *m_automationRange;
+				if (unaddedLane(range.lane) == nullptr)
+					m_binding.send("automation.delete",
+						{{"lanes", Json::array({range.lane})}, {"start", range.start}, {"end", range.end}});
+				return;
+			}
 			if (m_selectedPoints.empty())
 			{
 				deleteEvents();
@@ -424,6 +444,7 @@ namespace gnubase::ui
 			{
 				if (lanes.count(id) != 0)
 					continue;
+				const uint64_t before = id;
 				if (const auto gone = m_automation.find(id);
 					gone != m_automation.end() && m_unadded.count(id) == 0 && linear.count(track) != 0)
 					id = addUnaddedLane(track, gone->second.target);
@@ -431,6 +452,7 @@ namespace gnubase::ui
 					for (const auto& [other, lane] : lanes)
 						if (lane.track == track && lane.target == unadded->second.at("target"))
 							id = other;
+				keepAutomationHeight(before, id);
 			}
 		// The unadded lanes stay while they show, on tracks that are there and have their targets.
 		for (auto unadded = m_unadded.begin(); unadded != m_unadded.end();)
@@ -888,6 +910,7 @@ namespace gnubase::ui
 				// The track has a lane for it: the automation track shows that one, wherever another showed it.
 				open.erase(std::remove(open.begin(), open.end(), id), open.end());
 				std::replace(open.begin(), open.end(), lane, id);
+				keepAutomationHeight(lane, id);
 				if (std::find(open.begin(), open.end(), id) == open.end())
 					open.push_back(id);
 				reload();
@@ -895,9 +918,15 @@ namespace gnubase::ui
 			}
 		// It has none: the automation track shows the target unadded.
 		if (const auto unadded = m_unadded.find(lane); unadded != m_unadded.end())
+		{
 			unadded->second["target"] = target;
+		}
 		else
-			std::replace(open.begin(), open.end(), lane, addUnaddedLane(track, target));
+		{
+			const uint64_t added = addUnaddedLane(track, target);
+			std::replace(open.begin(), open.end(), lane, added);
+			keepAutomationHeight(lane, added);
+		}
 		reload();
 	}
 
@@ -925,7 +954,54 @@ namespace gnubase::ui
 		m_selectedPoints = std::move(points);
 		if (!m_selectedPoints.empty() && !m_selection.empty())
 			select({});
+		if (!m_selectedPoints.empty() && m_automationRange)
+			setAutomationRange(std::nullopt);
 		showAutomationLanes();
+	}
+
+	void EventDisplay::setAutomationRange(std::optional<AutomationRange> range)
+	{
+		m_automationRange = range;
+		if (m_automationRange)
+		{
+			m_selectedPoints.clear();
+			if (!m_selection.empty())
+				select({});
+			if (m_range)
+				setRange(std::nullopt);
+		}
+		showRange();
+		showAutomationLanes();
+	}
+
+	void EventDisplay::deselectAutomation()
+	{
+		m_automationRange.reset();
+		showRange();
+		selectPoints({});
+	}
+
+	double EventDisplay::automationHeight(uint64_t lane) const
+	{
+		const auto height = m_automationHeights.find(lane);
+		return height == m_automationHeights.end() ? g_trackHeight : height->second;
+	}
+
+	void EventDisplay::setAutomationHeight(uint64_t lane, double height)
+	{
+		m_automationHeights[lane] = std::clamp(height, g_minTrackHeight, g_maxTrackHeight);
+		setLanes();
+		setView(m_view);
+	}
+
+	void EventDisplay::keepAutomationHeight(uint64_t from, uint64_t to)
+	{
+		if (from == to)
+			return;
+		if (const auto height = m_automationHeights.find(from); height != m_automationHeights.end())
+			m_automationHeights[to] = height->second;
+		else
+			m_automationHeights.erase(to); // from before, when it showed on an automation track of its own
 	}
 
 	const EventDisplay::AutomationView* EventDisplay::automationAt(size_t lane) const
@@ -940,6 +1016,14 @@ namespace gnubase::ui
 	{
 		if (!alive())
 			return;
+		// The range goes with its automation track.
+		if (m_automationRange &&
+			std::find(m_laneAutomation.begin(), m_laneAutomation.end(), m_automationRange->lane) ==
+				m_laneAutomation.end())
+		{
+			m_automationRange.reset();
+			showRange();
+		}
 		std::vector<size_t> shown;
 		for (size_t i = 0; i < m_laneAutomation.size(); ++i)
 			if (automationAt(i) != nullptr)
@@ -979,6 +1063,12 @@ namespace gnubase::ui
 			const auto selected = m_selectedPoints.find(lane.id);
 			for (size_t i = 0; i < edited.size(); ++i)
 				edited[i].selected = selected != m_selectedPoints.end() && selected->second.count(lane.ids[i]) != 0;
+			if (m_automationRange && m_automationRange->lane == lane.id)
+			{
+				const RangePoints range = rangePoints(lane);
+				for (CurvePoint& point : edited)
+					point.selected = point.position >= range.start && point.position <= range.end;
+			}
 			if (auto* trim = dynamic_cast<Curve*>(element->GetChild(4)))
 			{
 				trim->setPoints(lane.trims ? edited : std::vector<CurvePoint>(), true);
@@ -1155,20 +1245,38 @@ namespace gnubase::ui
 			return;
 		size_t lane = 0;
 		std::optional<size_t> segment;
-		if (m_drag == Drag::Automation && m_gesture == AutomationGesture::Bend)
+		std::optional<size_t> scaled; // the segment whose scaling handle shows
+		if (m_drag == Drag::Automation &&
+			(m_gesture == AutomationGesture::Bend || m_gesture == AutomationGesture::Scale))
 		{
 			lane = m_gestureLane;
 			if (const AutomationView* view = automationAt(lane))
 				if (const auto found = std::find(view->ids.begin(), view->ids.end(), m_dragEvent);
 					found != view->ids.end())
-					segment = static_cast<size_t>(found - view->ids.begin());
+					(m_gesture == AutomationGesture::Bend ? segment : scaled) =
+						static_cast<size_t>(found - view->ids.begin());
 		}
 		else if (m_drag == Drag::None && m_mouse && m_tool == Tool::ObjectSelection &&
 			m_mouse->second + m_view.top >= 0.0)
 		{
 			lane = laneAt(m_mouse->second + m_view.top);
 			if (const AutomationView* view = automationAt(lane))
+			{
 				segment = bendAt(*view, lane, m_mouse->first, m_mouse->second, false);
+				if (!segment)
+					scaled = scaleAt(*view, lane, m_mouse->first, m_mouse->second, false);
+			}
+		}
+		// At the top of the lane, over the segment's middle.
+		std::optional<double> middle;
+		if (const AutomationView* view = automationAt(lane);
+			scaled && view != nullptr && *scaled + 1 < view->points.size())
+			middle = (view->points[*scaled].position + view->points[*scaled + 1].position) / 2.0;
+		m_scaleHandle->SetClass("shown", middle.has_value());
+		if (middle)
+		{
+			m_scaleHandle->SetProperty(Rml::PropertyId::Left, dp((*middle - m_view.start) / m_view.scale));
+			m_scaleHandle->SetProperty(Rml::PropertyId::Top, dp(m_laneTops[lane] - m_view.top));
 		}
 		const Curve* shown = segment ? automationCurve(lane) : nullptr;
 		for (int i = 0; i < m_automationArea->GetNumChildren(); ++i)
@@ -1281,9 +1389,10 @@ namespace gnubase::ui
 
 	std::optional<EventDisplay::EditorBox> EventDisplay::editorBox() const
 	{
-		if (m_selectedPoints.size() != 1 || m_selectedPoints.begin()->second.size() < 2)
+		if (!m_automationRange && (m_selectedPoints.size() != 1 || m_selectedPoints.begin()->second.size() < 2))
 			return std::nullopt;
-		const auto lane = std::find(m_laneAutomation.begin(), m_laneAutomation.end(), m_selectedPoints.begin()->first);
+		const auto lane = std::find(m_laneAutomation.begin(), m_laneAutomation.end(),
+			m_automationRange ? m_automationRange->lane : m_selectedPoints.begin()->first);
 		if (lane == m_laneAutomation.end())
 			return std::nullopt;
 		const auto index = static_cast<size_t>(lane - m_laneAutomation.begin());
@@ -1291,21 +1400,36 @@ namespace gnubase::ui
 		// Only for ramp curves (reference manual p. 876).
 		if (view == nullptr || !view->info.is_object() || view->info.value("stepped", false))
 			return std::nullopt;
+		std::vector<CurvePoint> points;
 		double first = 0.0;
 		double last = 0.0;
+		if (m_automationRange)
+		{
+			RangePoints range = rangePoints(*view);
+			points = std::move(range.points);
+			first = range.start;
+			last = range.end;
+		}
+		else
+		{
+			for (size_t i = 0; i < view->points.size(); ++i)
+				if (m_selectedPoints.begin()->second.count(view->ids[i]) != 0)
+					points.push_back(view->points[i]);
+			if (!points.empty())
+			{
+				first = points.front().position;
+				last = points.back().position;
+			}
+		}
+		if (points.size() < 2)
+			return std::nullopt;
 		double low = 1.0;
 		double high = 0.0;
-		bool any = false;
-		for (size_t i = 0; i < view->points.size(); ++i)
-			if (m_selectedPoints.begin()->second.count(view->ids[i]) != 0)
-			{
-				const CurvePoint& point = view->points[i];
-				first = any ? std::min(first, point.position) : point.position;
-				last = any ? std::max(last, point.position) : point.position;
-				low = std::min(low, point.value);
-				high = std::max(high, point.value);
-				any = true;
-			}
+		for (const CurvePoint& point : points)
+		{
+			low = std::min(low, point.value);
+			high = std::max(high, point.value);
+		}
 		const double laneTop = m_laneTops[index] - m_view.top;
 		const double laneBottom = m_laneTops[index + 1] - m_view.top;
 		return EditorBox{index, (first - m_view.start) / m_view.scale,
@@ -1313,7 +1437,7 @@ namespace gnubase::ui
 			std::min(laneBottom, automationY(index, low) + g_editorMargin)};
 	}
 
-	std::optional<EventDisplay::EditorControl> EventDisplay::editorControlAt(double x, double y) const
+	std::optional<EventDisplay::EditorControl> EventDisplay::editorControlAt(double x, double y, bool alt) const
 	{
 		const std::optional<EditorBox> box = editorBox();
 		if (!box || x < box->left - g_editorEdge || x > box->right + g_editorEdge)
@@ -1324,44 +1448,302 @@ namespace gnubase::ui
 			if (std::abs(x - ((box->left + box->right) / 2.0)) <= g_editorCorner)
 				return EditorControl::ScaleVertically;
 			if (x - box->left <= g_editorCorner)
-				return EditorControl::TiltLeft;
+				return alt ? EditorControl::CompressLeft : EditorControl::TiltLeft;
 			if (box->right - x <= g_editorCorner)
-				return EditorControl::TiltRight;
+				return alt ? EditorControl::CompressRight : EditorControl::TiltRight;
 			return EditorControl::MoveVertically;
 		}
-		if (std::abs(y - box->bottom) <= g_editorEdge)
+		if (!m_automationRange && std::abs(y - box->bottom) <= g_editorEdge) // none with a range (p. 876)
 			return EditorControl::Stretch;
+		if (std::abs(x - box->right) <= g_editorEdge &&
+			std::abs(y - ((box->top + box->bottom) / 2.0)) <= g_editorCorner)
+			return alt ? EditorControl::ScaleRelativeCenter : EditorControl::ScaleAbsoluteCenter;
+		return std::nullopt;
+	}
+
+	std::pair<double, double> EventDisplay::reshaped(const Reshape& reshape, double time, double value)
+	{
+		const auto& [control, first, last, low, high, dt, dv, absolute] = reshape;
+		const double span = last - first;
+		const double middle = (first + last) / 2.0;
+		// Vertical scaling around a value: by as much as makes the height from the lowest to the highest point dv
+		// larger, so the highest point goes dv only around the lowest one; level points all go dv.
+		const auto scaled = [&, from = low, to = high, by = dv](double around)
+		{ return to > from ? around + ((value - around) * (to + by - from) / (to - from)) : value + by; };
+		switch (control)
+		{
+		case EditorControl::MoveVertically:
+			return {time, value + dv};
+		case EditorControl::ScaleVertically:
+			return {time, scaled(low)}; // from the lowest point up
+		case EditorControl::ScaleRelativeCenter:
+			return {time, scaled((low + high) / 2.0)};
+		case EditorControl::ScaleAbsoluteCenter:
+			return {time, scaled(absolute)};
+		case EditorControl::TiltLeft:
+			return {time, value + (span > 0.0 ? dv * (last - time) / span : dv)};
+		case EditorControl::TiltRight:
+			return {time, value + (span > 0.0 ? dv * (time - first) / span : dv)};
+		case EditorControl::CompressLeft:
+			if (span > 0.0 && time < middle)
+				time = middle + ((time - middle) * std::max(0.0, (middle - first - dt) / (middle - first)));
+			return {time, value};
+		case EditorControl::CompressRight:
+			if (span > 0.0 && time > middle)
+				time = middle + ((time - middle) * std::max(0.0, (last + dt - middle) / (last - middle)));
+			return {time, value};
+		case EditorControl::Stretch:
+			if (span > 0.0)
+				time = first + ((time - first) * std::max(0.0, span + dt) / span);
+			return {time, value};
+		}
+		return {time, value};
+	}
+
+	std::optional<double> EventDisplay::valueBetween(const AutomationView& lane, double seconds) const
+	{
+		if (lane.trims) // before its first point a trim curve is 0
+			return shownValue(lane, engine::trimValueAt(trimCurveOf(lane, lane.points), pointPosition(lane, seconds)));
+		const auto next = std::lower_bound(lane.points.begin(), lane.points.end(), seconds,
+			[](const CurvePoint& point, double position) { return point.position < position; });
+		const bool virgin = m_project.is_object() && m_project.value("virginTerritory", false);
+		if (lane.points.empty() || (virgin && (next == lane.points.begin() || next == lane.points.end())))
+			return std::nullopt;
+		if (next == lane.points.begin())
+			return next->value;
+		const CurvePoint& from = *std::prev(next);
+		if (from.terminator)
+			return std::nullopt;
+		if (next == lane.points.end())
+			return from.value;
+		// Ramps play in time, also over tempo changes.
+		const bool gain = playsAsGain(lane.info);
+		const auto at = [&](double position) { return std::llround(position * m_time.sampleRate); };
+		const auto played = [&](const CurvePoint& point)
+		{
+			const double value = pointValue(lane, point.value);
+			return engine::RenderAutomationPoint{
+				at(point.position), gain ? engine::volumeGain(value) : value, point.shape, point.curve};
+		};
+		double value = engine::automationValue({played(from), played(*next)}, at(seconds));
+		if (gain)
+			value = value > 0.0 ? 20.0 * std::log10(value) : lane.info.at("minimum").get<double>();
+		return displayValue(lane.info, value);
+	}
+
+	EventDisplay::RangePoints EventDisplay::rangePoints(const AutomationView& lane) const
+	{
+		RangePoints range;
+		if (!m_automationRange || !lane.info.is_object())
+			return range;
+		const double from = static_cast<double>(m_automationRange->start) / m_time.sampleRate;
+		const double to = static_cast<double>(m_automationRange->end) / m_time.sampleRate;
+		// A point in an edge's sample is at the edge, as a tick rarely is at a sample's start.
+		const auto beside = [&](const CurvePoint& point, double edge)
+		{ return std::abs(point.position - edge) < 1.0 / m_time.sampleRate; };
+		const auto first = std::find_if(
+			lane.points.begin(), lane.points.end(), [&](const CurvePoint& point) { return beside(point, from); });
+		const auto last = std::find_if(
+			lane.points.rbegin(), lane.points.rend(), [&](const CurvePoint& point) { return beside(point, to); });
+		range.start = first == lane.points.end() ? from : first->position;
+		range.end = last == lane.points.rend() ? to : last->position;
+		if (!(range.end > range.start))
+			return range;
+		const bool virgin = !lane.trims && m_project.is_object() && m_project.value("virginTerritory", false);
+		// The curve with a point at each edge that has none, unless the edge is in a gap.
+		std::vector<CurvePoint> curve = lane.points;
+		const auto split = [&](double at, bool starts)
+		{
+			const auto next = std::lower_bound(curve.begin(), curve.end(), at,
+				[](const CurvePoint& point, double position) { return point.position < position; });
+			if (next != curve.end() && next->position == at)
+				return;
+			const std::optional<double> value = valueBetween(lane, at);
+			if (!value)
+				return;
+			// Before the lane's first point and after its last one the curve is level: a range that starts there ramps
+			// from its start, and one that ends before the first point holds up to it, as a trim curve jumps there.
+			using engine::AutomationShape;
+			CurvePoint edge{at, *value, starts ? AutomationShape::Linear : AutomationShape::Step};
+			if (next != curve.begin() && at < lane.points.back().position)
+			{
+				// Each part of a bent segment is automationBend's exponential again, with its share of the bend: of its
+				// time, or of its ticks on a trim curve, as valueBetween() has them.
+				CurvePoint& from = *std::prev(next);
+				const auto place = [&](double seconds)
+				{ return lane.trims ? static_cast<double>(pointPosition(lane, seconds)) : seconds; };
+				const double share =
+					(place(at) - place(from.position)) / (place(next->position) - place(from.position));
+				edge.shape = from.shape;
+				edge.curve = from.curve * (1.0 - share);
+				from.curve *= share;
+			}
+			else if (next != curve.begin() && !starts)
+			{
+				edge.shape = std::prev(next)->shape;
+				edge.curve = std::prev(next)->curve;
+			}
+			curve.insert(next, edge);
+		};
+		split(range.end, false);
+		// A trim curve is 0 up to its first point, where it jumps: in the range, a point holds the 0 there.
+		if (const double zero = shownValue(lane, 0.0); lane.trims && !lane.points.empty() &&
+			lane.points.front().position > range.start && lane.points.front().position <= range.end &&
+			lane.points.front().value != zero)
+			curve.insert(curve.begin(), {lane.points.front().position, zero, engine::AutomationShape::Step});
+		split(range.start, true);
+		std::vector<CurvePoint> atEnd;
+		std::vector<CurvePoint> inside;
+		const CurvePoint* before = nullptr; // the last point before the range
+		const CurvePoint* ending = nullptr; // the last one before its end
+		for (const CurvePoint& point : curve)
+		{
+			if (point.position < range.start)
+				before = &point;
+			else if (point.position == range.start)
+				range.before.push_back(point);
+			else if (point.position < range.end)
+				inside.push_back(point);
+			else if (point.position == range.end)
+				atEnd.push_back(point);
+			if (point.position < range.end)
+				ending = &point;
+		}
+		if (before != nullptr)
+		{
+			// Nothing was added before it, so that it is where it is in the lane.
+			const auto index = static_cast<size_t>(before - curve.data());
+			if (before->shape == engine::AutomationShape::Curve && before->curve != lane.points[index].curve)
+				range.bend = {index, before->curve};
+		}
+		const bool goesOn = !lane.points.empty() && lane.points.back().position > range.end;
+		// At the start: the last point there begins the range, unless a gap follows it; those before it stay, so that
+		// the curve arrives as it did.
+		std::optional<CurvePoint> starts;
+		if (!range.before.empty() && !range.before.back().terminator &&
+			(!virgin || lane.points.back().position > range.start))
+		{
+			starts = range.before.back();
+			range.before.pop_back();
+			range.newBefore = range.before.empty() && (before != nullptr ? !before->terminator : !virgin);
+		}
+		if (starts && range.newBefore && range.start > 0.0)
+			range.before.push_back({range.start, starts->value, engine::AutomationShape::Step});
+		else
+			range.newBefore = false;
+		// At the end: the first point there ends the range, unless a gap comes before it; the others stay, or a copy
+		// of it from which the curve goes on.
+		range.after = atEnd;
+		std::optional<CurvePoint> ends;
+		if (!atEnd.empty() && (ending != nullptr ? !ending->terminator : !virgin))
+		{
+			ends = atEnd.front();
+			range.after.erase(range.after.begin());
+			range.newAfter = atEnd.size() == 1 && !ends->terminator && (!virgin || goesOn);
+		}
+		if (ends && range.newAfter)
+			range.after.push_back(*ends);
+		if (starts)
+			range.points.push_back(*starts);
+		range.points.insert(range.points.end(), inside.begin(), inside.end());
+		if (ends)
+			range.points.push_back(*ends);
+		// A step to a point of the same value plays as a line, which an edit can tilt. An edge's value may differ from
+		// its neighbour's by rounding, as valueBetween() goes through the gain.
+		for (size_t i = 0; i + 1 < range.points.size(); ++i)
+			if (CurvePoint& point = range.points[i]; point.shape == engine::AutomationShape::Step &&
+				!point.terminator && std::abs(point.value - range.points[i + 1].value) < 1e-9)
+				point.shape = engine::AutomationShape::Linear;
+		return range;
+	}
+
+	std::vector<CurvePoint> EventDisplay::withEdges(
+		const RangePoints& range, const std::vector<std::pair<uint64_t, CurvePoint>>& points)
+	{
+		std::vector<CurvePoint> result;
+		if (points.empty())
+			return result;
+		const auto same = [](const CurvePoint& a, const CurvePoint& b)
+		{ return a.position == b.position && a.value == b.value; };
+		if (!range.newBefore || !same(range.before.back(), points.front().second))
+			result = range.before;
+		for (const auto& [id, point] : points)
+		{
+			result.push_back(point);
+			// ponytail: compressing a range's half outwards stops at its edge.
+			result.back().position = std::clamp(point.position, range.start, range.end);
+		}
+		if (range.newAfter && same(range.after.front(), points.back().second))
+			result.pop_back();
+		result.insert(result.end(), range.after.begin(), range.after.end());
+		return result;
+	}
+
+	std::vector<std::pair<uint64_t, CurvePoint>> EventDisplay::editedPoints(const AutomationView& lane) const
+	{
+		std::vector<std::pair<uint64_t, CurvePoint>> points;
+		if (m_gesture == AutomationGesture::Scale)
+		{
+			const auto from =
+				static_cast<size_t>(std::find(lane.ids.begin(), lane.ids.end(), m_dragEvent) - lane.ids.begin());
+			if (from + 1 < lane.ids.size())
+				points = {{lane.ids[from], lane.points[from]}, {lane.ids[from + 1], lane.points[from + 1]}};
+			return points;
+		}
+		if (m_automationRange)
+		{
+			for (const CurvePoint& point : rangePoints(lane).points)
+				points.emplace_back(0, point);
+			return points;
+		}
+		if (const auto selected = m_selectedPoints.find(lane.id); selected != m_selectedPoints.end())
+			for (size_t i = 0; i < lane.points.size(); ++i)
+				if (selected->second.count(lane.ids[i]) != 0)
+					points.emplace_back(lane.ids[i], lane.points[i]);
+		return points;
+	}
+
+	bool EventDisplay::continuous(const AutomationView& lane, const std::set<uint64_t>& selected)
+	{
+		const auto in = [&](uint64_t id) { return selected.count(id) != 0; };
+		const auto first = std::find_if(lane.ids.begin(), lane.ids.end(), in);
+		const auto last = std::find_if(lane.ids.rbegin(), lane.ids.rend(), in).base();
+		return first >= last || std::all_of(first, last, in);
+	}
+
+	std::optional<size_t> EventDisplay::scaleAt(
+		const AutomationView& lane, size_t index, double x, double y, bool onHandle) const
+	{
+		if (y - (m_laneTops[index] - m_view.top) > g_editorEdge)
+			return std::nullopt;
+		for (size_t i = 0; i + 1 < lane.points.size(); ++i)
+		{
+			const CurvePoint& from = lane.points[i];
+			const double x0 = (from.position - m_view.start) / m_view.scale;
+			const double x1 = (lane.points[i + 1].position - m_view.start) / m_view.scale;
+			if (x <= x0 || x >= x1)
+				continue;
+			if (from.shape == engine::AutomationShape::Step || from.terminator || x1 - x0 < g_bendWidth ||
+				(onHandle && std::abs(x - ((x0 + x1) / 2.0)) > g_editorCorner))
+				return std::nullopt;
+			return i;
+		}
 		return std::nullopt;
 	}
 
 	std::vector<std::pair<uint64_t, CurvePoint>> EventDisplay::transformed(double x, double y) const
 	{
-		std::vector<std::pair<uint64_t, CurvePoint>> points;
 		const AutomationView* lane = automationAt(m_gestureLane);
 		if (lane == nullptr)
-			return points;
-		const auto selected = m_selectedPoints.find(lane->id);
-		if (selected == m_selectedPoints.end())
+			return {};
+		std::vector<std::pair<uint64_t, CurvePoint>> points = editedPoints(*lane);
+		if (points.empty())
 			return points;
 		const double height = m_laneTops[m_gestureLane + 1] - m_laneTops[m_gestureLane];
 		auto [dx, dy] = std::make_pair(x - m_pressX, y - m_pressY);
 		if (m_gesture == AutomationGesture::Move)
 			std::tie(dx, dy) = restricted(dx, dy, has(m_pressed, "ctrl"));
 		const double dv = height > 0.0 ? -dy / height : 0.0;
-		double first = 0.0;
-		double last = 0.0;
-		double low = 1.0;
-		double high = 0.0;
-		for (size_t i = 0; i < lane->points.size(); ++i)
-			if (selected->second.count(lane->ids[i]) != 0)
-			{
-				const CurvePoint& point = lane->points[i];
-				first = points.empty() ? point.position : std::min(first, point.position);
-				last = points.empty() ? point.position : std::max(last, point.position);
-				low = std::min(low, point.value);
-				high = std::max(high, point.value);
-				points.emplace_back(lane->ids[i], point);
-			}
 		// A move snaps the pressed point's time and keeps the others' distance to it; Ctrl with another modifier
 		// turns snapping off (reference manual p. 877).
 		double dt = dx * m_view.scale;
@@ -1377,36 +1759,47 @@ namespace gnubase::ui
 					from;
 			}
 		}
-		const double span = last - first;
+		// A selection with unselected points in it can't move past any other point (reference manual p. 878). Points at
+		// one position play in the order of their ids, so where that is the other way round it stops one tick or sample
+		// before the other point.
+		const auto secondsAt = [&](int64_t position)
+		{ return lane->linear ? static_cast<double>(position) / m_time.sampleRate : m_time.tempo.toSeconds(position); };
+		if (const auto selected = m_selectedPoints.find(lane->id); m_gesture == AutomationGesture::Move &&
+			selected != m_selectedPoints.end() && !continuous(*lane, selected->second))
+			for (size_t i = 0; i + 1 < lane->points.size(); ++i)
+			{
+				const bool moves = selected->second.count(lane->ids[i]) != 0;
+				if (moves == (selected->second.count(lane->ids[i + 1]) != 0))
+					continue;
+				const double left = lane->points[i].position;
+				const double right = lane->points[i + 1].position;
+				const int64_t apart = lane->ids[i] < lane->ids[i + 1] ? 0 : 1;
+				if (moves)
+					dt = std::min(dt, std::max(0.0, secondsAt(pointPosition(*lane, right) - apart) - left));
+				else
+					dt = std::max(dt, std::min(0.0, secondsAt(pointPosition(*lane, left) + apart) - right));
+			}
+		// The lane's middle is its absolute center.
+		Reshape reshape = {
+			m_control, points.front().second.position, points.back().second.position, 1.0, 0.0, dt, dv, 0.5};
+		for (const auto& [id, point] : points)
+		{
+			reshape.low = std::min(reshape.low, point.value);
+			reshape.high = std::max(reshape.high, point.value);
+		}
 		for (auto& [id, point] : points)
 		{
 			const double from = point.value;
 			if (m_gesture == AutomationGesture::Move)
 			{
-				point.position = std::max(0.0, point.position + dt);
+				point.position += dt;
 				point.value += dv;
 			}
-			else if (m_control == EditorControl::MoveVertically ||
-				(m_control == EditorControl::ScaleVertically && high <= low))
+			else
 			{
-				point.value += dv;
+				std::tie(point.position, point.value) = reshaped(reshape, point.position, point.value);
 			}
-			else if (m_control == EditorControl::ScaleVertically)
-			{
-				point.value = low + ((point.value - low) * (high + dv - low) / (high - low));
-			}
-			else if (m_control == EditorControl::TiltLeft)
-			{
-				point.value += span > 0.0 ? dv * (last - point.position) / span : dv;
-			}
-			else if (m_control == EditorControl::TiltRight)
-			{
-				point.value += span > 0.0 ? dv * (point.position - first) / span : dv;
-			}
-			else if (span > 0.0) // stretch
-			{
-				point.position = first + ((point.position - first) * std::max(0.0, span + dt) / span);
-			}
+			point.position = std::max(0.0, point.position);
 			// On the lane, but a trim curve's point past its edge may stay there.
 			point.value = std::clamp(point.value, std::min(0.0, from), std::max(1.0, from));
 		}
@@ -1436,8 +1829,7 @@ namespace gnubase::ui
 		// of a jump at the selection's edge stays.
 		if (!shifted)
 			return result;
-		// A selection with unselected points in it replaces nothing; that it can't move past other points (reference
-		// manual p. 878) is not done yet.
+		// A selection with unselected points in it replaces nothing: it stops at the other points (transformed).
 		for (size_t i = first; i <= last && i < lane.ids.size(); ++i)
 			if (ids.count(lane.ids[i]) == 0)
 				return result;
@@ -1489,7 +1881,8 @@ namespace gnubase::ui
 		}
 		// Periods of the grid (reference manual p. 874), as zoom adapts it, between the start's value and the end's.
 		const time::Ticks start = m_time.tempo.toTicks(t0);
-		const double period = std::max(m_time.tempo.toSeconds(start + snapGrid().zoomStep) - t0, m_view.scale);
+		const double period =
+			std::max(m_time.tempo.toSeconds(start + (snapGrid().zoomStep * m_linePeriods)) - t0, m_view.scale);
 		const int steps = m_lineMode == LineMode::Sine ? g_sinePoints : 2;
 		const double step = period / steps;
 		for (int64_t i = 0; t0 + (static_cast<double>(i) * step) < t1; ++i)
@@ -1537,10 +1930,9 @@ namespace gnubase::ui
 			m_binding.send("history.transaction", {{"description", description}, {"commands", std::move(commands)}});
 	}
 
-	void EventDisplay::replacePoints(
-		const AutomationView& lane, double start, double end, const std::vector<CurvePoint>& points)
+	void EventDisplay::replacePoints(const AutomationView& lane, double start, double end,
+		const std::vector<CurvePoint>& points, const std::string& description, Json commands)
 	{
-		Json commands = Json::array();
 		std::vector<uint64_t> removed;
 		for (size_t i = 0; i < lane.points.size(); ++i)
 			if (lane.points[i].position >= start && lane.points[i].position <= end)
@@ -1555,12 +1947,14 @@ namespace gnubase::ui
 				{"shape", shapeName(point.shape)}};
 			if (point.shape == engine::AutomationShape::Curve)
 				json["curve"] = point.curve;
+			if (point.terminator)
+				json["terminator"] = true;
 			added.push_back(std::move(json));
 		}
 		if (!added.empty())
 			commands.push_back({{"command", "automationPoint.add"},
 				{"parameters", {{"lane", lane.id}, {"points", std::move(added)}, {"trim", lane.trims}}}});
-		automationEdit("Draw Automation", lane, std::move(commands));
+		automationEdit(description, lane, std::move(commands));
 	}
 
 	bool EventDisplay::automationDown(double x, double y)
@@ -1580,11 +1974,29 @@ namespace gnubase::ui
 		m_gestureLane = index;
 		m_gesture = AutomationGesture::None;
 		m_drawn.clear();
+		m_linePeriods = 1;
 		if (!m_selection.empty())
 			select({});
 		if (!lane->info.is_object())
 			return true; // its range isn't known yet
 		const bool add = has(m_pressed, "ctrl") || has(m_pressed, "shift");
+		const bool draws = m_pressed == "alt"; // with the object selection tool (reference manual p. 873)
+		const auto draw = [&]
+		{
+			m_gesture = AutomationGesture::Draw;
+			m_drawn.push_back({m_view.start + (x * m_view.scale), automationValue(index, y)});
+		};
+		const auto editor = [&]
+		{
+			// The box's borders reach into the lanes next to its own, where a press is on that lane.
+			const std::optional<EditorBox> box = editorBox();
+			const std::optional<EditorControl> control = editorControlAt(x, y, has(m_pressed, "alt"));
+			if (!control || !box || box->lane != index)
+				return false;
+			m_control = *control;
+			m_gesture = AutomationGesture::Editor;
+			return true;
+		};
 		switch (m_tool)
 		{
 		case Tool::ObjectSelection:
@@ -1607,28 +2019,45 @@ namespace gnubase::ui
 				selectPoints(std::move(points));
 				return true;
 			}
-			if (const std::optional<size_t> segment = bendAt(*lane, index, x, y, true))
+			if (const std::optional<size_t> segment = draws ? std::nullopt : bendAt(*lane, index, x, y, true))
 			{
 				m_dragEvent = lane->ids[*segment];
 				m_gesture = AutomationGesture::Bend;
 				return true;
 			}
-			if (const std::optional<EditorControl> control = editorControlAt(x, y))
+			if (editor())
+				return true;
+			if (const std::optional<size_t> segment = draws || add ? std::nullopt : scaleAt(*lane, index, x, y, true))
 			{
-				m_control = *control;
-				m_gesture = AutomationGesture::Editor;
+				m_dragEvent = lane->ids[*segment];
+				m_control = EditorControl::ScaleVertically;
+				m_gesture = AutomationGesture::Scale;
 				return true;
 			}
 			// A click on an empty spot adds a point; without Ctrl or Shift it ends the selection first.
 			m_pointsBase = add ? m_selectedPoints : std::map<uint64_t, std::set<uint64_t>>();
 			if (!add && !m_selectedPoints.empty())
 				selectPoints({});
+			if (draws)
+			{
+				draw();
+				return true;
+			}
 			// The trim curve is dragged up or down (p. 888).
 			m_gesture = !add && onTrimCurve(*lane, index, x, y) ? AutomationGesture::Trim : AutomationGesture::Add;
 			return true;
+		case Tool::RangeSelection:
+			// The event editor's controls on the range, or a new range (reference manual pp. 876-877).
+			if (!editor())
+			{
+				m_gesture = AutomationGesture::Range;
+				deselectAutomation();
+				if (m_range)
+					setRange(std::nullopt);
+			}
+			return true;
 		case Tool::Draw:
-			m_gesture = AutomationGesture::Draw;
-			m_drawn.push_back({m_view.start + (x * m_view.scale), automationValue(index, y)});
+			draw();
 			return true;
 		case Tool::Line:
 			// Only on ramp curves (reference manual p. 874).
@@ -1643,7 +2072,7 @@ namespace gnubase::ui
 		}
 	}
 
-	void EventDisplay::automationMove(double x, double y)
+	void EventDisplay::automationMove(double x, double y, bool shift)
 	{
 		const AutomationView* lane = automationAt(m_gestureLane);
 		if (lane == nullptr)
@@ -1669,10 +2098,32 @@ namespace gnubase::ui
 			selectPoints(std::move(points));
 			break;
 		}
+		case AutomationGesture::Range:
+		{
+			const auto at = [this](double dpX)
+			{
+				return std::max<int64_t>(0,
+					time::toSamples(
+						snapAt(m_view.start + (dpX * m_view.scale), std::nullopt), m_time.tempo, m_time.sampleRate));
+			};
+			const auto [start, end] = std::minmax({at(m_pressX), at(x)});
+			setAutomationRange(start < end ? std::optional<AutomationRange>({lane->id, start, end}) : std::nullopt);
+			break;
+		}
 		case AutomationGesture::Move:
 		case AutomationGesture::Editor:
+		case AutomationGesture::Scale:
 		{
 			const std::vector<std::pair<uint64_t, CurvePoint>> moved = transformed(x, y);
+			if (m_automationRange && m_gesture == AutomationGesture::Editor)
+			{
+				const RangePoints range = rangePoints(*lane);
+				std::vector<CurvePoint> points = replaced(*lane, range.start, range.end, withEdges(range, moved));
+				if (range.bend) // before the range, where the points stay as they are
+					points[range.bend->first].curve = range.bend->second;
+				preview(m_gestureLane, std::move(points));
+				break;
+			}
 			const std::set<uint64_t> replaced = covered(*lane, moved);
 			std::vector<CurvePoint> points;
 			for (size_t i = 0; i < lane->points.size(); ++i)
@@ -1695,6 +2146,15 @@ namespace gnubase::ui
 		}
 		case AutomationGesture::Line:
 		{
+			// With Shift the drag's length sets the period, in multiples of the grid, which stays when Shift goes up
+			// (reference manual p. 874).
+			if (shift)
+			{
+				const auto ticks = [this](double dpX)
+				{ return m_time.tempo.toTicks(m_view.start + (dpX * m_view.scale)); };
+				const double length = std::abs(static_cast<double>(ticks(x) - ticks(m_pressX)));
+				m_linePeriods = std::max<int64_t>(1, std::llround(length / static_cast<double>(snapGrid().zoomStep)));
+			}
 			const std::vector<CurvePoint> points = linePoints(x, y);
 			if (!points.empty())
 				preview(m_gestureLane, replaced(*lane, points.front().position, points.back().position, points));
@@ -1805,9 +2265,14 @@ namespace gnubase::ui
 				replacePoints(*lane, points.front().position, points.back().position, points);
 			break;
 		}
+		case AutomationGesture::Range: // the last move set it
+			break;
 		case AutomationGesture::Move:
 		case AutomationGesture::Editor:
+		case AutomationGesture::Scale:
 		{
+			if (!m_dragMoved && gesture == AutomationGesture::Scale)
+				clicked(); // on an empty spot
 			if (!m_dragMoved && std::exchange(m_dragToggles, false))
 			{
 				std::map<uint64_t, std::set<uint64_t>> points = m_selectedPoints;
@@ -1819,6 +2284,24 @@ namespace gnubase::ui
 			if (!m_dragMoved)
 				break;
 			const std::vector<std::pair<uint64_t, CurvePoint>> moved = transformed(x, y);
+			if (moved.empty())
+				break;
+			if (m_automationRange && gesture == AutomationGesture::Editor)
+			{
+				const RangePoints range = rangePoints(*lane);
+				Json commands = Json::array();
+				if (range.bend)
+					commands.push_back({{"command", "automationPoint.set"},
+						{"parameters",
+							{{"lane", lane->id},
+								{"points",
+									Json::array(
+										{{{"id", lane->ids[range.bend->first]}, {"curve", range.bend->second}}})},
+								{"trim", lane->trims}}}});
+				replacePoints(*lane, range.start, range.end, withEdges(range, moved), "Edit Automation Points",
+					std::move(commands));
+				break;
+			}
 			Json commands = Json::array();
 			if (const std::set<uint64_t> replaced = covered(*lane, moved); !replaced.empty())
 				commands.push_back({{"command", "automationPoint.remove"},

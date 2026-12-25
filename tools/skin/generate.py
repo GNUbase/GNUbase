@@ -1118,6 +1118,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".event-display .automation-editor", {"border-width": f"{widths['hairline']}dp",
                                                "border-color": c["accent2"],
                                                "background-color": c["accent2"] + "1a"}),
+        (".event-display .automation-scale", {"background-color": c["accent2"]}),
         (".event-display .volume-curve-editor", {"border-width": f"{widths['hairline']}dp",
                                                   "border-color": c["accent2"],
                                                   "background-color": c["accent2"] + "1a"}),

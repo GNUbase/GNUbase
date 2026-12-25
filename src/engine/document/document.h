@@ -1469,8 +1469,8 @@ namespace gnubase::engine
 		int activeVersion = 1; // the ID of the active version
 		// Folders: Group Editing mode (reference manual p. 274, #1579). Last, so that Track{...} can leave it out.
 		bool groupEditing = false;
-		// The tempo and signature tracks: Lock (reference manual pp. 162-163), while no command changes the tempo
-		// track's events or the time signature events.
+		// Tracks that canLock allows: Lock (reference manual pp. 162-163, 171-180), while no command changes the
+		// track's events and parts, the tempo track's events or the time signature events.
 		bool lock = false;
 		// The signature track: Show Click Patterns (p. 163), while the lane shows each event's click pattern.
 		bool showClickPatterns = false;
@@ -1504,6 +1504,14 @@ namespace gnubase::engine
 	inline bool hasVersions(TrackType type)
 	{
 		return type == TrackType::Audio || type == TrackType::Instrument || type == TrackType::Midi;
+	}
+
+	// Whether tracks of a type have a Lock: those with events, group and effect tracks (reference manual pp. 162-163,
+	// 171-180, #2929). The transpose track's is TransposeTrack::lock.
+	inline bool canLock(TrackType type)
+	{
+		return hasVersions(type) || type == TrackType::Group || type == TrackType::Effect ||
+			type == TrackType::Signature || type == TrackType::Tempo;
 	}
 
 	// A track's versions, with its first one if it has none of its own yet.
@@ -1907,6 +1915,23 @@ namespace gnubase::engine
 				b.automation, b.routing, b.selection, b.vca);
 	}
 
+	// How the notation shows a drum sound's notes (reference manual p. 1237, docs/features/drum-editor.md), its choices
+	// by the names in midi::g_drumNoteheads, g_drumVoices, g_drumInstrumentTypes and g_drumTechniques.
+	struct DrumScore
+	{
+		uint8_t displayNote = 0;             // the pitch whose place on the treble staff the notes have
+		std::string notehead = "default";    // the notehead set
+		std::string voice = "up1";           // whose stems the notes share, and their direction
+		std::string instrumentType = "none"; // the percussion instrument; none: the notation leaves the notes out
+		std::string technique = "none";      // the playing technique
+	};
+
+	inline bool operator==(const DrumScore& a, const DrumScore& b)
+	{
+		return std::tie(a.displayNote, a.notehead, a.voice, a.instrumentType, a.technique) ==
+			std::tie(b.displayNote, b.notehead, b.voice, b.instrumentType, b.technique);
+	}
+
 	// A drum sound of a drum map (#129, reference manual pp. 1235-1240, docs/features/drum-editor.md): the sound of
 	// the pitch that is its index in the map.
 	struct DrumSound
@@ -1918,12 +1943,13 @@ namespace gnubase::engine
 		uint8_t oNote = 0;    // the note that plays
 		int channel = -1;     // 0-15, the MIDI channel it plays on; -1: Any, the note's
 		std::string output;   // what it plays on instead of the track's output; empty: the track's (Default)
+		DrumScore score;
 	};
 
 	inline bool operator==(const DrumSound& a, const DrumSound& b)
 	{
-		return std::tie(a.name, a.snap, a.mute, a.iNote, a.oNote, a.channel, a.output) ==
-			std::tie(b.name, b.snap, b.mute, b.iNote, b.oNote, b.channel, b.output);
+		return std::tie(a.name, a.snap, a.mute, a.iNote, a.oNote, a.channel, a.output, a.score) ==
+			std::tie(b.name, b.snap, b.mute, b.iNote, b.oNote, b.channel, b.output, b.score);
 	}
 
 	// Whether a drum sound's output names a MIDI output port: its key in midi.portSettings (backend/out/id), which
@@ -2588,6 +2614,16 @@ namespace gnubase::engine
 	// Whether the tempo or signature track's Lock is on (reference manual pp. 162-163): commands that would change the
 	// tempo track's events or the time signature events refuse to then (#729, #1956, #2859).
 	bool trackLocked(const Project& project, TrackType type);
+
+	// Whether a track's Lock is on (reference manual pp. 171-180, #2929).
+	bool trackLocked(const Project& project, ObjectId track);
+
+	// Whether an audio event or a part is protected from editing: by its own Lock (reference manual p. 276) or by its
+	// track's (trackLocked).
+	template <typename T> bool isLocked(const Project& project, const T& item)
+	{
+		return item.lock || trackLocked(project, item.track);
+	}
 
 	// The longest project's end in a time base: g_maxPosition samples, or longestProjectTicks ticks. Commands keep
 	// event, part and note positions and lengths and media lengths within it, and so does loading a project, so that

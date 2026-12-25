@@ -66,6 +66,7 @@
 #include <cmath>
 #include <ctime>
 #include <filesystem>
+#include <functional>
 #include <initializer_list>
 #include <iterator>
 #include <map>
@@ -2287,8 +2288,8 @@ namespace gnubase::engine
 			}
 			if (parameters.contains("lock"))
 			{
-				require(track.type == TrackType::Signature || track.type == TrackType::Tempo,
-					"only the tempo and signature tracks have a lock");
+				require(canLock(track.type),
+					"only audio, instrument, MIDI, group, effect, tempo and signature tracks have a lock");
 				track.lock = parameters.at("lock").get<bool>();
 			}
 			if (parameters.contains("showClickPatterns"))
@@ -6572,6 +6573,147 @@ namespace gnubase::engine
 		}
 	}
 
+	namespace
+	{
+		bool holdsLockedTrack(const Project& project)
+		{
+			return std::any_of(project.trackById.begin(), project.trackById.end(),
+				[](const auto& entry) { return entry.second.lock && hasVersions(entry.second.type); });
+		}
+
+		// What requireLockedKept reads of the project before an edit, without the other tracks' notes (#426).
+		Project lockedOf(const Project& project)
+		{
+			Project copy;
+			copy.tempo = project.tempo;
+			copy.sampleRate = project.sampleRate;
+			copy.clips = project.clips;
+			copy.media = project.media;
+			for (const auto& [id, track] : project.trackById)
+				if (track.lock && hasVersions(track.type))
+					copy.trackById.emplace(id, track);
+			const auto take = [&copy](const auto& items, auto& taken)
+			{
+				for (const auto& [id, item] : items)
+					if (copy.trackById.count(item.track) != 0)
+						taken.emplace(id, item);
+			};
+			take(project.audioEvents, copy.audioEvents);
+			take(project.audioParts, copy.audioParts);
+			take(project.midiParts, copy.midiParts);
+			take(project.patterns, copy.patterns);
+			return copy;
+		}
+
+		// Whether an edit left the inactive versions of a locked track as they were; their names may change. A track
+		// without versions of its own has its first one, whose events are the project's (versionsOf).
+		bool sameVersions(const std::vector<TrackVersion>& a, const std::vector<TrackVersion>& b)
+		{
+			if (a.empty() || b.empty())
+				return std::max(a.size(), b.size()) <= 1;
+			return std::equal(a.begin(), a.end(), b.begin(), b.end(),
+				[](const TrackVersion& x, TrackVersion y)
+				{
+					y.name = x.name;
+					return x == y;
+				});
+		}
+
+		// A locked track's events, parts, patterns and track versions stay as they are (reference manual pp. 171-180,
+		// #2929): refuses an edit, whichever command it is, that added, changed, moved or removed one. What only
+		// follows something else may change: the units of positions and lengths, which the tempo, the sample rate, the
+		// track's time base and the rate of a clip's file set, and the bookkeeping of the shared copies and of the
+		// split pieces that lie on other tracks.
+		void requireLockedKept(const Project& before, const Project& after)
+		{
+			const bool retimed = !(before.tempo == after.tempo) || before.sampleRate != after.sampleRate;
+			std::map<ObjectId, bool> locked; // by track: whether its positions are measured anew
+			for (const auto& [id, track] : before.trackById)
+				if (track.lock && hasVersions(track.type))
+				{
+					const auto now = after.trackById.find(id);
+					const bool measured =
+						retimed || (now != after.trackById.end() && now->second.timeBase != track.timeBase);
+					locked[id] = measured;
+					require(now == after.trackById.end()
+							? track.versions.size() <= 1
+							: measured || sameVersions(track.versions, now->second.versions),
+						track.name + " is locked");
+				}
+			if (locked.empty())
+				return;
+			const auto compare = [&before, &locked](const auto& old, const auto& now, const auto& same)
+			{
+				const auto next = [&locked](auto at, const auto& items)
+				{
+					return std::find_if(at, items.end(),
+						[&locked](const auto& entry) { return locked.count(entry.second.track) != 0; });
+				};
+				auto a = next(old.begin(), old);
+				auto b = next(now.begin(), now);
+				while (a != old.end() || b != now.end())
+				{
+					const bool gone = b == now.end() || (a != old.end() && a->first < b->first);
+					const ObjectId track = gone ? a->second.track : b->second.track;
+					require(a != old.end() && b != now.end() && a->first == b->first && a->second.track == track &&
+							(locked.at(track) || same(a->second, b->second)),
+						before.trackById.at(track).name + " is locked");
+					a = next(std::next(a), old);
+					b = next(std::next(b), now);
+				}
+			};
+			const auto rate = [](const Project& project, const AudioEvent& event)
+			{
+				const auto clip = project.clips.find(event.clip);
+				const auto media =
+					clip == project.clips.end() ? project.media.end() : project.media.find(clip->second.media);
+				return media == project.media.end() ? 0.0 : media->second.sampleRate;
+			};
+			compare(before.audioEvents, after.audioEvents,
+				[&](const AudioEvent& a, AudioEvent b)
+				{
+					b.rank = a.rank;
+					return a == b || (a.clip == b.clip && rate(before, a) != rate(after, b));
+				});
+			// Splitting a piece on another track may rank a split's pieces anew (event.split), but not in another
+			// order.
+			const auto stacked = [&locked](const Project& project)
+			{
+				std::vector<std::tuple<ObjectId, int64_t, ObjectId>> keys;
+				for (const auto& [id, event] : project.audioEvents)
+					if (locked.count(event.track) != 0)
+						keys.push_back(stackKey(event));
+				std::sort(keys.begin(), keys.end());
+				std::vector<ObjectId> order;
+				order.reserve(keys.size());
+				for (const auto& key : keys)
+					order.push_back(std::get<2>(key));
+				return order;
+			};
+			const std::vector<ObjectId> order = stacked(before);
+			const std::vector<ObjectId> now = stacked(after);
+			if (const auto moved = std::mismatch(order.begin(), order.end(), now.begin(), now.end()).first;
+				moved != order.end())
+				throw CommandError(before.trackById.at(before.audioEvents.at(*moved).track).name + " is locked");
+			compare(before.audioParts, after.audioParts,
+				[](const AudioPart& a, AudioPart b)
+				{
+					b.shared = a.shared;
+					return a == b;
+				});
+			compare(before.midiParts, after.midiParts,
+				[](const MidiPart& a, const MidiPart& b)
+				{
+					if (a.shared == b.shared)
+						return sameProperties(a, b) && sameContents(a, b);
+					MidiPart other = b;
+					other.shared = a.shared;
+					return sameProperties(a, other) && sameContents(a, b);
+				});
+			compare(before.patterns, after.patterns, std::equal_to<>());
+		}
+	}
+
 	ProjectModel::ProjectModel(const Json& lastBusConfiguration)
 		: m_project(newConfiguredProject(lastBusConfiguration)), m_snapshots(compile(m_project, 0))
 	{
@@ -6719,6 +6861,8 @@ namespace gnubase::engine
 					midi::adoptPatterns(m_project, context);
 					followTrackFolders(m_project, context, before);
 					followTrackLayout(m_project, context, before);
+					if (!action.empty()) // a transaction checks after each of its commands, which may lock or unlock
+						requireLockedKept(before, m_project);
 					if (m_liveSettings || !m_trackRenders.empty())
 						change = difference(before, m_project);
 					if (m_liveSettings)
@@ -7119,10 +7263,15 @@ namespace gnubase::engine
 			{
 				// Each command's edit reaches the other shared copies before the next command runs, so that edits of
 				// several copies of a group all stay and a command sees what an earlier one did to another copy. Only
-				// shared parts are compared, so only they are copied, not every note of every part (#426).
+				// shared parts and locked tracks are compared, so only they are copied, not every note of every part
+				// (#426).
 				const SharedParts parts = sharedPartsOf(project);
+				const std::optional<Project> before =
+					holdsLockedTrack(project) ? std::optional<Project>(lockedOf(project)) : std::nullopt;
 				results.push_back(edit->second.handler(project, inner));
 				syncSharedParts(parts, project, inner);
+				if (before)
+					requireLockedKept(*before, project);
 			}
 			catch (const std::exception& error)
 			{
@@ -8064,7 +8213,14 @@ namespace gnubase::engine
 				"grid (reference manual pp. 1173-1176), saved with the project: show (Show Semitones Grid), snap (Snap "
 				"Pitchbend Events, which also activates show unless the same command says otherwise), up and down "
 				"(Pitchbend Range: Up 1-96 and Down -96 to -1 semitones, default 2 and -2) and link (Link, while on a "
-				"range given alone sets the other to its opposite). lock, for the tempo and signature tracks, is "
+				"range given alone sets the other to its opposite). lock, for audio, instrument, MIDI, group and "
+				"effect tracks, is their Lock (reference manual pp. 171-180): while it is on, every command that would "
+				"add, change, move or remove an event or part of the track, its patterns or its track versions' "
+				"events, or remove the track with them, is refused; those that leave locked events (event.set lock) "
+				"alone, such as range edits of several tracks, leave the track's alone too. transport.record is "
+				"refused while the track is record-enabled, and automatic punch in records nothing on it. The track's "
+				"own settings, its channel and its automation can still change. For the tempo and signature tracks, "
+				"it is "
 				"their Lock (reference manual pp. 162-163): while it is on, every command that would change the tempo "
 				"track's events (tempo track) or the time signature events (signature track) is refused. "
 				"showClickPatterns is the signature track's Show Click Patterns, with which its lane shows each time "

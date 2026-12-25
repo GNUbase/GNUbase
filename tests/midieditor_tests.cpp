@@ -460,6 +460,18 @@ TEST_CASE("the Visibility tab indents and folds folders and marks the tracks tha
 	app.call("editor.set", {{"editor", "window"}, {"parts", {f.keys1, pads1, strings1}}});
 	REQUIRE(app.waitUntil([&] { return shows({f.keys1, pads1, strings1}); }));
 
+	// Nor can a locked track or a folder that holds one (#2929), but the Lock of a group track, without events, counts
+	// for nothing.
+	const uint64_t group =
+		app.call("track.add", {{"type", "group"}, {"parent", folder}}).at("track").at("id").get<uint64_t>();
+	app.call("track.set", {{"track", group}, {"lock", true}});
+	app.call("track.set", {{"track", strings}, {"lock", true}});
+	REQUIRE(app.waitUntil([&] { return has(rowOf(strings), "unavailable") && has(rowOf(folder), "unavailable"); }));
+	CHECK_FALSE(has(rowOf(pads), "unavailable"));
+	app.call("track.set", {{"track", strings}, {"lock", false}});
+	REQUIRE(app.waitUntil([&] { return !has(rowOf(strings), "unavailable") && !has(rowOf(folder), "unavailable"); }));
+	app.call("track.remove", {{"track", group}});
+
 	// Nor can a track hidden in the project window, though what it shows still hides.
 	app.call("trackVisibility.set", {{"hidden", {pads}}});
 	REQUIRE(app.waitUntil([&] { return has(rowOf(pads), "unavailable"); }));

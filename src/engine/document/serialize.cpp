@@ -16,6 +16,7 @@
 #include "engine/metronome/metronomesettings.h"
 #include "engine/midi/articulationmaps.h"
 #include "engine/midi/drummaps.h"
+#include "engine/midi/drumscore.h"
 #include "engine/midi/mpeinput.h"
 #include "engine/midi/patterns.h"
 #include "engine/processors/builtin.h"
@@ -1605,7 +1606,10 @@ namespace gnubase::engine
 			const DrumSound& sound = map.sounds[pitch];
 			sounds.push_back({{"pitch", pitch}, {"name", sound.name}, {"snap", midi::toString(sound.snap)},
 				{"mute", sound.mute}, {"iNote", sound.iNote}, {"oNote", sound.oNote},
-				{"channel", sound.channel < 0 ? Json(nullptr) : Json(sound.channel)}, {"output", sound.output}});
+				{"channel", sound.channel < 0 ? Json(nullptr) : Json(sound.channel)}, {"output", sound.output},
+				{"displayNote", sound.score.displayNote}, {"notehead", sound.score.notehead},
+				{"voice", sound.score.voice}, {"instrumentType", sound.score.instrumentType},
+				{"technique", sound.score.technique}});
 		}
 		return {{"id", map.id}, {"name", map.name}, {"sounds", sounds}, {"order", map.order}};
 	}
@@ -1625,8 +1629,8 @@ namespace gnubase::engine
 			sound.snap = snap.value_or(sound.snap);
 		}
 		sound.mute = json.value("mute", sound.mute);
-		for (const auto& [key, note] :
-			{std::pair<const char*, uint8_t*>{"iNote", &sound.iNote}, {"oNote", &sound.oNote}})
+		for (const auto& [key, note] : {std::pair<const char*, uint8_t*>{"iNote", &sound.iNote},
+				 {"oNote", &sound.oNote}, {"displayNote", &sound.score.displayNote}})
 			if (json.contains(key))
 			{
 				const auto value = json.at(key).get<int64_t>();
@@ -1640,6 +1644,17 @@ namespace gnubase::engine
 			check(sound.channel >= -1 && sound.channel <= 15, "channel must be 0 to 15, or null or -1 for Any");
 		}
 		sound.output = json.value("output", sound.output);
+		const auto choose = [&json, &check](const char* key, const auto& names, std::string& value)
+		{
+			if (!json.contains(key))
+				return;
+			value = json.at(key).get<std::string>();
+			check(std::find(names.begin(), names.end(), value) != names.end(), std::string(key) + " can't be " + value);
+		};
+		choose("notehead", midi::g_drumNoteheads, sound.score.notehead);
+		choose("voice", midi::g_drumVoices, sound.score.voice);
+		choose("instrumentType", midi::g_drumInstrumentTypes, sound.score.instrumentType);
+		choose("technique", midi::g_drumTechniques, sound.score.technique);
 		return sound;
 	}
 
@@ -3395,8 +3410,7 @@ namespace gnubase::engine
 			// The pitchbend lane's semitones grid (#737), files from before it have the defaults.
 			track.pitchbendGrid = pitchbendGridFromJson(item, track.id);
 			track.groupEditing = track.type == TrackType::Folder && item.value("groupEditing", false); // #1579
-			track.lock = (track.type == TrackType::Signature || track.type == TrackType::Tempo) &&
-				item.value("lock", false); // #729, #2859
+			track.lock = canLock(track.type) && item.value("lock", false); // #729, #2859, #2929
 			track.showClickPatterns =
 				track.type == TrackType::Signature && item.value("showClickPatterns", false);   // #101
 			track.writeAutomation = track.channel != 0 && item.value("writeAutomation", false); // #122
@@ -4381,7 +4395,11 @@ namespace gnubase::engine
 		dropLinkGroupLoops(project);
 		for (const Json& item : json.value("drumMaps", Json::array()))
 		{
-			const DrumMap map = drumMapFromJson(item, midi::emptyDrumMap());
+			DrumMap map = drumMapFromJson(item, midi::emptyDrumMap());
+			// Files from before the score settings (#1838): the settings their sounds' names say.
+			for (const Json& sound : item.value("sounds", Json::array()))
+				if (!sound.contains("instrumentType"))
+					midi::setDrumScore(map, sound.at("pitch").get<int>());
 			project.drumMaps[map.id] = map;
 		}
 		for (auto& [id, track] : project.trackById)

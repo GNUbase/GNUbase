@@ -945,7 +945,7 @@ namespace gnubase::app
 				}
 				// So do automation points (#2011). Whatever selects markers or time signature events deselects the
 				// points (onSelect, Sync Selection), so points selected beside them were selected later.
-				if (m_eventDisplay && m_markerLines && !m_eventDisplay->selectedPoints().empty())
+				if (m_eventDisplay && m_markerLines && m_eventDisplay->automationSelected())
 				{
 					m_markerLines->deselect();
 					deselectTempoEvents();
@@ -3290,8 +3290,8 @@ namespace gnubase::app
 		}
 		const auto deselectPoints = [this]
 		{
-			if (m_eventDisplay && !m_eventDisplay->selectedPoints().empty())
-				m_eventDisplay->selectPoints({});
+			if (m_eventDisplay && m_eventDisplay->automationSelected())
+				m_eventDisplay->deselectAutomation();
 		};
 		m_markerLines->onSelect(
 			[this, deselectPoints](const std::vector<uint64_t>& selection)
@@ -3450,8 +3450,8 @@ namespace gnubase::app
 					m_arrangerLane->deselect();
 				if (m_signatureLane)
 					m_signatureLane->row().setSelection({});
-				if (!m_eventDisplay->selectedPoints().empty())
-					m_eventDisplay->selectPoints({}); // as the markers' onSelect does (#2011)
+				if (m_eventDisplay->automationSelected())
+					m_eventDisplay->deselectAutomation(); // as the markers' onSelect does (#2011)
 			});
 		m_markers->syncFrom(
 			[this] { return m_markerLines != nullptr ? m_markerLines->selection() : std::vector<uint64_t>(); });
