@@ -218,7 +218,8 @@ TEST_CASE("time signature events change the bars from theirs on, and the first o
 	const Json added = run(client, "signature.add", change(2, 3, 4));
 	CHECK(added.at("bar") == 2);
 	CHECK(added.at("signatures") == Json::array({change(0, 4, 4), change(2, 3, 4)}));
-	CHECK(eventNames(client) == std::vector<std::string>{"signature.changed", "history.changed"});
+	CHECK(
+		eventNames(client) == std::vector<std::string>{"signature.changed", "history.changed", "project.titleChanged"});
 	// Bars 1 and 2 in 4/4, from bar 3 in 3/4.
 	CHECK(signatures(client).barStart(3) == (8 + 3) * g_ticksPerQuarter);
 
