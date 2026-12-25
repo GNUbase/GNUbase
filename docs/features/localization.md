@@ -211,7 +211,8 @@ mode, and checks the channel settings window's title.
   (`notices.*`). Auto Fades takes its titles, labels, curve and mode options and length message from the table
   (`autoFades.*`), keeping a track's name in a `data-i18n-user` span and an engine failure in another. Repeat Events
   and Import MIDI File take their titles, labels, question and buttons from the table (`repeatEvents.*`,
-  `importMidi.*`), as do the controller lane preset and quick control preset name dialogs (`preset.saveDialogTitle`,
+  `importMidi.*`), as do the OMF import and export options dialogs and the question before the import (`omf.*`,
+  `exchange.*`) and the controller lane preset and quick control preset name dialogs (`preset.saveDialogTitle`,
   `preset.renameDialogTitle`). `tests/localizeddialogs_ui_tests.cpp` audits the Markers window with its menus, the
   Statistics window's tables, Auto Fades for the project and a track with its length message, the project error
   dialog, Repeat Events, Import MIDI File and both preset name dialogs in pseudo mode.

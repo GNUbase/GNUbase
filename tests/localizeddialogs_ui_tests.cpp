@@ -1656,6 +1656,33 @@ TEST_CASE("the project error dialog has no untranslated text in pseudo mode", "[
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "project-error"); }));
 }
 
+TEST_CASE("the OMF dialogs have no untranslated text in pseudo mode", "[ui]")
+{
+	test::UiApp app({1024, 640}, true);
+	ui::EventDisplay& display = app.appUi().showProject();
+	const test::TempDir dir;
+	addToneEvent(app, display, dir.path());
+	const std::filesystem::path file = dir.path() / "song.omf";
+	app.call("omfFile.export", {{"file", file.u8string()}});
+	run(app, "file.exportOmf");
+	auditAndCancel(app, "omf-export");
+	for (const char* choice : {"#import-current-project", ""})
+	{
+		run(app, "file.importOmf");
+		REQUIRE(app.waitUntil([&app] { return app.shell().fileDialogs().size() == 1; }));
+		CHECK(app.shell().answerFileDialog(app.shell().fileDialogs().begin()->first, {file}));
+		if (*choice == '\0')
+		{
+			auditAndCancel(app, "import-new-project");
+			continue;
+		}
+		REQUIRE(app.waitUntil([&app] { return shown(app, "import-new-project"); }));
+		click(app, std::nullopt, choice);
+		REQUIRE(app.waitUntil([&app] { return shown(app, "omf-import"); }));
+		auditAndCancel(app, "omf-import");
+	}
+}
+
 TEST_CASE("the Repeat Events and Import MIDI File dialogs have no untranslated text in pseudo mode", "[ui]")
 {
 	test::UiApp app({1024, 640}, true);

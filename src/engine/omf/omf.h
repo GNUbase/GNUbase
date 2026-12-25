@@ -3,15 +3,16 @@
 
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
-// OMF 2.0 files (Open Media Framework Interchange, reference manual pp. 1549-1551) as far as an import of audio events
-// needs them: read() takes the tracks of a file's compositions with the clips on its audio tracks and the media they
-// play, embedded in the file or referenced by path. The file is a Bento container: values stored anywhere in the file
-// and a table of contents at its end that gives each object's properties, with their names as objects of their own.
-// Only the command thread reads files. docs/features/omf.md has the details.
+// OMF 1.0 and 2.0 files (Open Media Framework Interchange, reference manual pp. 1549-1551) as far as an import of audio
+// events needs them: read() takes the tracks of a file's compositions with the clips on its audio tracks and the media
+// they play, embedded in the file or referenced by path. The file is a Bento container: values stored anywhere in the
+// file and a table of contents at its end that gives each object's properties, with their names as objects of their
+// own. Only the command thread reads files. docs/features/omf.md has the details.
 namespace gnubase::engine::omf
 {
 	struct Error : std::runtime_error
@@ -34,7 +35,14 @@ namespace gnubase::engine::omf
 		std::vector<std::string> paths; // where the file was when the OMF file was written, for media not embedded
 	};
 
-	// A clip on an audio track: times in seconds.
+	// The gain a clip plays with at a time, in seconds from the composition's start.
+	struct GainPoint
+	{
+		double time = 0.0;
+		double gain = 1.0;
+	};
+
+	// A clip on an audio track: times in seconds. A video track's only have a position, a length and a name.
 	struct Clip
 	{
 		double position = 0.0; // from the composition's start
@@ -47,12 +55,26 @@ namespace gnubase::engine::omf
 		double fadeOut = 0.0;
 		bool fadeInPower = false;
 		bool fadeOutPower = false;
+		std::string name;            // of the mob it refers to, empty without one
+		std::vector<GainPoint> gain; // its volume (Mono Audio Gain), in straight lines; one point for a constant one
+		bool transition = false;     // a transition from the clip before overlaps it and this one
+		bool dissolve = false;       // which fades them itself, instead of mixing them with their own fades
+	};
+
+	// The timecode of a composition's start: frames counted at fps, which drop-frame numbers may label.
+	struct StartTimecode
+	{
+		int64_t frame = 0;
+		int fps = 25;
+		bool drop = false;
+		bool pullDown = false; // the frames run 0.1 % slow
 	};
 
 	struct Track
 	{
-		std::string name; // empty without one
-		std::string kind; // "audio", "video" or "other": only audio tracks have clips
+		std::string name;                   // empty without one
+		std::string kind;                   // "audio", "video" or "other", which has no clips
+		std::optional<StartTimecode> start; // the composition's, if it has a timecode track
 		std::vector<Clip> clips;
 	};
 
@@ -62,7 +84,7 @@ namespace gnubase::engine::omf
 		std::vector<Media> media;  // those the clips play first, then the other audio media files
 	};
 
-	// Throws Error for files that aren't OMF 2.0 files or are damaged.
+	// Throws Error for files that aren't OMF files or are damaged.
 	File read(const std::filesystem::path& path);
 	// Writes the embedded media file of media, read from the OMF file at path, to target. Throws Error.
 	void copyMedia(const std::filesystem::path& path, const Media& media, const std::filesystem::path& target);

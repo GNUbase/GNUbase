@@ -1,0 +1,123 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The OMF Import Options dialog (docs/features/omf.md, reference manual pp. 1549-1551): app::AppUi opens it with the
+     path of the file. Its Lua lists the file's tracks with omfFile.tracks, the audio tracks checked, and on OK sends
+     omfFile.import with the options. Create Markers for Video Events is there for a file with video clips. The
+     engine's message shows when it refuses, and the dialog stays open. -->
+<rml>
+<head>
+	<title>OMF Import Options</title>
+	<link type="text/rcss" href="../styles/exchange.rcss"/>
+	<script>
+		OmfImport = {}
+		local dialog = OmfImport
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function element(id)
+			return dialog.document:GetElementById(id)
+		end
+
+		local function checked(id)
+			return element(id):HasAttribute("checked")
+		end
+
+		local function show(message)
+			element("omf-import-message").inner_rml = escape(message)
+		end
+
+		function dialog.load(document)
+			dialog.document, dialog.path = document, tostring(document:GetAttribute("path"))
+			local ok, listed = pcall(gnubase.omfFile.tracks, {file = dialog.path})
+			dialog.tracks = ok and listed.tracks or {}
+			local types = {
+				audio = gnubase.ui.translate{id="exchange.typeAudio"},
+				video = gnubase.ui.translate{id="exchange.typeVideo"},
+				other = gnubase.ui.translate{id="exchange.typeOther"},
+			}
+			local rows, video = {}, false
+			for index, track in ipairs(dialog.tracks) do
+				local id = "omf-import-track-" .. (index - 1)
+				rows[#rows + 1] = '<div class="exchange-track"><input type="checkbox" id="' .. id .. '"' ..
+					(track.type == "audio" and ' checked=""' or ' disabled=""') .. '/><span class="exchange-type">' ..
+					escape(types[track.type]) .. '</span><span class="exchange-name" data-i18n-user="">' ..
+					escape(track.name) .. "</span></div>"
+				video = video or track.type == "video" and track.clips > 0
+			end
+			element("omf-import-tracks").inner_rml = table.concat(rows)
+			if not video then
+				element("omf-import-markers"):SetAttribute("disabled", "")
+			end
+			if not ok then
+				element("omf-import-ok"):SetAttribute("disabled", "")
+				show(listed)
+			end
+		end
+
+		function dialog.selectAll()
+			for index, track in ipairs(dialog.tracks) do
+				if track.type == "audio" then
+					element("omf-import-track-" .. (index - 1)):SetAttribute("checked", "")
+				end
+			end
+		end
+
+		function dialog.ok()
+			local chosen = {}
+			for index in ipairs(dialog.tracks) do
+				if checked("omf-import-track-" .. (index - 1)) then
+					chosen[#chosen + 1] = index - 1
+				end
+			end
+			local ok, problem = pcall(gnubase.omfFile.import, {
+				file = dialog.path,
+				tracks = chosen,
+				placement = checked("omf-import-timecode") and "timecode" or "absolute",
+				importAllMedia = checked("omf-import-all-media"),
+				clipGainAsAutomation = checked("omf-import-gain"),
+				videoMarkers = checked("omf-import-markers"),
+			})
+			if ok then
+				dialog.document:Close()
+			else
+				show(problem)
+			end
+		end
+	</script>
+</head>
+<body data-i18n-help="help.dialog.omfImport" onshow="OmfImport.load(document)" data-i18n-document-title="omf.importTitle">
+	<dialog id="omf-import-dialog">
+		<div class="dialog-titlebar" data-i18n="omf.importTitle"/>
+		<div class="exchange-tracks" id="omf-import-tracks"/>
+		<div class="row">
+			<button id="omf-import-select-all" onclick="OmfImport.selectAll()" data-i18n="exchange.selectAllTracks"/>
+		</div>
+		<div class="row">
+			<input type="checkbox" id="omf-import-all-media"/>
+			<label for="omf-import-all-media" data-i18n="exchange.importAllMedia"/>
+		</div>
+		<div class="row">
+			<input type="checkbox" id="omf-import-gain"/>
+			<label for="omf-import-gain" data-i18n="omf.clipGainAsAutomation"/>
+		</div>
+		<div class="row">
+			<input type="checkbox" id="omf-import-markers"/>
+			<label for="omf-import-markers" data-i18n="omf.videoMarkers"/>
+		</div>
+		<div class="row">
+			<input type="radio" id="omf-import-timecode" name="omf-import-placement" value="timecode" checked=""/>
+			<label for="omf-import-timecode" data-i18n="omf.atTimecode"/>
+		</div>
+		<div class="row">
+			<input type="radio" id="omf-import-absolute" name="omf-import-placement" value="absolute"/>
+			<label for="omf-import-absolute" data-i18n="omf.atAbsoluteTime"/>
+		</div>
+		<div class="row">
+			<div class="exchange-message" id="omf-import-message" data-i18n-user=""/>
+			<button result="cancel" data-i18n="common.cancel"/>
+			<button id="omf-import-ok" class="primary" onclick="OmfImport.ok()" data-i18n="common.ok"/>
+		</div>
+	</dialog>
+</body>
+</rml>

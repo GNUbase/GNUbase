@@ -1,13 +1,26 @@
 # OMF import and export
 
 OMF files (Open Media Framework Interchange) carry the audio tracks of a project between applications, mostly from
-video and post-production workstations (reference manual pp. 1549-1553, #202). GNUbase imports and exports OMF 2.0
-files' audio tracks; OMF 1.0 files, the File menu's entries and the options dialogs are still to come.
+video and post-production workstations (reference manual pp. 1549-1553, #202). GNUbase imports and exports the audio
+tracks of OMF 1.0 and 2.0 files.
+
+## In the project window
+
+- **File > Import > OMF...** (`file.importOmf`, `src/app/appomf.cpp`) asks for the file, then whether to create a new
+  project for it (`resources/ui/import-new-project.rml`; Yes asks about unsaved changes first), then opens the OMF Import
+  Options dialog (`resources/ui/omf-import.rml`): the file's tracks with a check box, their type and their name, Select
+  All Tracks, Import All Media Files, Import Clip Gain as Automation, and Import at Timecode Position or at Absolute
+  Time. The manual asks after OK whether to create markers for the file's video events; here that is a check box, Create
+  Markers for Video Events, disabled for a file without any. OK sends `omfFile.import`; a refusal shows in the dialog.
+- **File > Export > OMF...** (`file.exportOmf`) opens the OMF Export Options dialog (`resources/ui/omf-export.rml`) with
+  the audio tracks, all checked, and the options below, then asks for the file (`.omf` is added to a name without an
+  extension) and sends `omfFile.export`. A failed export shows in the project error dialog.
 
 ## Commands
 
-- `omfFile.tracks` lists the tracks of a file's compositions, as the OMF Import Options dialog shows them (reference
-  manual p. 1550): name, type (`audio`, `video` or `other`) and, for audio tracks, how many clips they have.
+- `omfFile.tracks` lists the tracks of a file's compositions but their timecode tracks, as the OMF Import Options dialog
+  shows them (reference manual p. 1550): name, type (`audio`, `video` or `other`) and, for audio and video tracks, how
+  many clips they have.
 - `omfFile.import` imports audio tracks, all of them or those that `tracks` chooses by their index in that list (the
   dialog's Import column). Each becomes a new audio track with the track's name, linear since an OMF file's times are
   in seconds, not in beats, and with the channels of its first clip's media file. Each clip becomes an audio event at
@@ -29,11 +42,23 @@ source, since files often travel in a folder beside the OMF file and the path of
 pool, each with a clip: those of the tracks not chosen and those no track uses. With an empty `tracks` it imports only
 media.
 
-Not imported yet: transitions (a transition only overlaps its clips, as in the file), clip volume ("Import Clip Gain as
-Automation"), markers for video events, placement at the file's timecode, and a new project for the import. They go
-with the options dialog.
+- **Placement.** With `placement` `timecode` (Import at Timecode Position) each clip goes to its own timecode in the
+  project: the same hours, minutes and seconds and the same part of a second in frames, whatever the two frame rates
+  are. With `absolute` (Import at Absolute Time) the timecode of the composition's start goes there and the clips keep
+  their distances in time, which differs only where one of the rates is pulled down. A composition's start is the first
+  timecode of its timecode track; without one it is the project's start. A timecode before the project's start is
+  refused. Where the events reach past the project's end, the project gets longer.
+- **Transitions** become crossfades between the two clips' events (`crossfade.set`) where the clips overlap: a dissolve
+  is a linear equal gain one, a mixdown has the clips' own fades there (`equalGain` or `equalPower` when both are of the
+  same kind, else `custom`), and `equalPower` without any.
+- **Volume.** A clip in a Mono Audio Gain effect gets that gain as its event's volume, or as its volume curve where it
+  changes; with `clipGainAsAutomation` (Import Clip Gain as Automation) as volume automation of the new track instead,
+  with the events at 0 dB. The manual only says what the option does when it is on; without it the gain stays with the
+  clips, as Export Clip-Based Volume writes it.
+- **Names.** An event is named after its clip's master mob where that isn't the media file's name.
+- `videoMarkers` adds a linear marker track, Video, with a marker where each clip of the file's video tracks starts.
 
-`omfFile.export` writes audio tracks into an OMF 2.0 file (the OMF Export Options dialog, pp. 1551-1553): every audio
+`omfFile.export` writes audio tracks into an OMF file (the OMF Export Options dialog, pp. 1551-1553): every audio
 track or those `tracks` names (an empty list exports none), in track order, each with what it plays as playback plays
 it: events in a part are cut to the part, a muted part's are left out, and where events overlap the one in front of
 the stack plays (`stackKey`, as in `makePlaylist`), so a short event over a long one cuts a gap into it. A muted event
@@ -42,7 +67,8 @@ and `end` in sample frames, the From Left to Right Locator option) exports only 
 start. With `embedMedia` (the default, Export All to One File) the media files go into the OMF file: WAV and AIFF files
 as they are, and media files in other formats decoded to WAV at their sample rate and channels, so the file is
 self-contained; without it (Export Media File References) the file refers to them by their path. A media file that can't
-be read is refused before anything is written.
+be read is refused before anything is written. The composition has a timecode track that starts at the project's start
+time, or at the range's start, rounded to a frame.
 
 - `copyMedia` (Copy Media) copies the media files the OMF file refers to into `mediaFolder` (the Media Destination
   Path), by default the folder "<file's name> Media" next to the OMF file (Subfolder Next to Exported File), each once
@@ -51,13 +77,25 @@ be read is refused before anything is written.
   its start or its end (OMFI:SCLP:FadeInLength and FadeInType, and the same for the fade out), in project samples.
   OMF knows fades of the amplitude, which linear, S-curve and exponential fades come closest to, and of the power, which
   logarithmic and equal power fades come closest to; drawn curves are left out. Where the export cuts an event, by the
-  range, the stack, its part or quantizing, the cut end has no fade. Crossfades aren't written as transitions yet.
-  Where a crossfade plays, the two events' own fades at its ends are left out, as they don't play.
+  range, the stack, its part or quantizing, the cut end has no fade. A crossfade that plays as a whole becomes a
+  transition with a Mono Audio Mixdown effect, whose two clips overlap and have its fades; one that the range, a part or
+  another event cuts, or that starts before the one before it ends, stays a cut. Where a crossfade plays, the two events'
+  own fades at its ends are left out, as they don't play.
+- `clipVolume` (Export Clip-Based Volume, on by default) puts a clip whose event has a volume or a volume curve into a
+  Mono Audio Gain effect, with a constant or with control points that straight lines join; a bent stretch of the curve
+  gets 16 of them.
+- `clipNames` (Export Clip Names, on by default) names the clips' master mobs after the pool clips.
+- `consolidate` (Consolidate Events) writes a WAV file for each portion of a media file that a clip plays, with
+  `handleLength` milliseconds (Handle Length) on both sides as far as the media file goes, instead of the whole file.
+- `sampleSize` (Export Sample Size) converts media files that don't have 16 or 24 bits to WAV files that do. The manual
+  doesn't list the sizes; these are the two that OMF applications read. The files of these two options go into the OMF
+  file, or into the media folder, also without `copyMedia`.
+- `version` 1 writes an OMF 1.0 file, which has no clip names, fades, transitions and volumes (all "OMF 2.0 only" in the
+  manual), so that crossfades are cuts there.
 - `quantizeToFrames` (Quantize Events to Frames) moves each clip to the nearest frame of the project's frame rate,
   counted from the file's start; where a clip would then overlap the one before, what overlaps is cut off its start.
 
-Not exported yet: Consolidate Events with handles, clip volume, sample size and OMF 1.0; warped clips are written as if
-they played unwarped.
+Not exported: warping. Warped clips are written as if they played unwarped.
 
 ## Reading and writing the file
 
@@ -78,10 +116,17 @@ From the composition mobs it takes the mob slots with a track description: their
 track is audio. An audio track's segment is a sequence of components with lengths in the slot's edit rate: source clips
 play, transitions move back by their length, since they overlap the components around them, and fillers and anything
 else only take time; a nested scope plays its last segment, an effect its input (argument -1) and a selector its
-selected alternate. A source clip refers to a mob and a track in it by ID; the clip's start time counts in that
-track's edit rate from its origin. The chain is followed through master mobs down to the source mob whose media
-descriptor has a sample rate, a file. Its media is embedded when a media data object (`WAVE` or `AIFC`) has its mob
-ID, and otherwise found through its locators' path names, or for Mac locators their file names.
+selected alternate. A source clip refers to a mob and a track in it by ID; the clip's start time counts in the edit rate
+of the clip's own track, from the origin of the track it refers to. The chain is followed through master mobs down to
+the source mob whose media descriptor has a sample rate, a file. Its media is embedded when a media data object (`WAVE`
+or `AIFC`) has its mob ID, and otherwise found through its locators' path names, or for Mac locators their file names.
+
+In an OMF 1.0 file (the label's major version is 1) the class of an object is its `OMFI:ObjID`, mobs are all `MOBJ` and
+have tracks (`TRAK`) instead of slots, whose component has the track's name, kind (a number: 1 picture, 2 sound, 3
+timecode) and edit rate, lengths are `OMFI:CLIP:Length`, sequences `OMFI:SEQU:Sequence` and a source clip's reference
+`SourceTrack` and `SourcePosition`. A mob with a media description (`PhysicalMedia`) is a source mob, one that no source
+clip refers to a composition, and any other a master mob. The export's 1.0 files have no master mobs: their clips refer
+to the source mobs.
 
 The export (`src/engine/omf/omfwriter.cpp` writes the container) puts a composition mob with a track for each exported
 track at the project's sample rate, whose clips refer to a master mob for each pool clip (named after it), which plays

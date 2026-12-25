@@ -7,6 +7,7 @@
 #include <fstream>
 #include <map>
 #include <optional>
+#include <set>
 #include <utility>
 
 namespace gnubase::engine::omf
@@ -62,9 +63,7 @@ namespace gnubase::engine::omf
 				if (!std::equal(g_magic.begin(), g_magic.end(), label.begin()))
 					throw Error(path.u8string() + " isn't an OMF file");
 				m_bigEndian = label[12] == 0;
-				if (number(label, 12, 2) == 1)
-					throw Error(path.u8string() + " is an OMF 1.0 file: only OMF 2.0 files can be imported");
-				if (number(label, 12, 2) != 2)
+				if (number(label, 12, 2) != 1 && number(label, 12, 2) != 2)
 					throw Error(path.u8string() + " is an OMF file of an unknown version");
 				Piece contents{number(label, 16, 4), number(label, 20, 4)};
 				if (contents.length == 0 && m_size >= 2 * g_labelSize)
@@ -86,30 +85,32 @@ namespace gnubase::engine::omf
 						m_mobs.emplace(id, object);
 					if (const std::string id = bytesOf(object, "OMFI:MDAT:MobID"); !id.empty())
 						m_mediaData.emplace(id, object);
+					if (const std::string id = bytesOf(object, "OMFI:SCLP:SourceID"); !id.empty())
+						m_playedMobs.insert(id);
 				}
 				for (const auto& [object, properties] : m_objects)
 				{
 					static_cast<void>(properties);
-					if (!is(object, "CMOB"))
+					if (!composition(object))
 						continue;
-					for (const uint32_t slot : references(object, "OMFI:MOBJ:Slots"))
+					std::optional<StartTimecode> start;
+					const std::vector<Slot> slots = slotsOf(object);
+					for (const Slot& slot : slots)
+						if (slot.kind == "timecode" && !start)
+							start = timecodeOf(slot);
+					for (const Slot& slot : slots)
 					{
-						const uint32_t description = reference(slot, "OMFI:MSLT:TrackDesc");
-						if (description == 0)
-							continue; // not a track of the composition, such as a slot for an effect
-						const uint32_t segment = reference(slot, "OMFI:MSLT:Segment");
+						if (slot.kind == "timecode")
+							continue;
 						Track track;
-						track.name = text(description, "OMFI:TRKD:TrackName");
-						const std::string kind = text(reference(segment, "OMFI:CPNT:DataKind"), "OMFI:DDEF:DataKindID");
-						track.kind = "other";
-						if (kind.find("Sound") != std::string::npos)
-							track.kind = "audio";
-						else if (kind.find("Picture") != std::string::npos)
-							track.kind = "video";
-						if (track.kind == "audio")
+						track.name = slot.name;
+						track.kind = slot.kind;
+						track.start = start;
+						m_video = track.kind == "video";
+						if (track.kind == "audio" || m_video)
 						{
 							double position = 0.0;
-							walk(segment, rate(slot), position, track.clips, 0);
+							walk(slot.segment, slot.rate, position, track.clips, 0);
 						}
 						m_file.tracks.push_back(std::move(track));
 					}
@@ -118,12 +119,10 @@ namespace gnubase::engine::omf
 				for (const auto& [object, properties] : m_objects)
 				{
 					static_cast<void>(properties);
-					if (!is(object, "SMOB"))
+					if (mediaDescription(object) == 0)
 						continue;
-					for (const uint32_t slot : references(object, "OMFI:MOBJ:Slots"))
-						if (text(reference(reference(slot, "OMFI:MSLT:Segment"), "OMFI:CPNT:DataKind"),
-								"OMFI:DDEF:DataKindID")
-								.find("Sound") != std::string::npos)
+					for (const Slot& slot : slotsOf(object))
+						if (slot.kind == "audio")
 						{
 							mediaOf(object);
 							break;
@@ -361,24 +360,121 @@ namespace gnubase::engine::omf
 				return static_cast<int64_t>(raw << shift) >> shift; // sign extended
 			}
 
-			// A mob slot's edit rate, the units per second its lengths and positions count in.
-			double rate(uint32_t slot)
+			// A track of a mob: an OMF 2.0 mob slot with a track description, or an OMF 1.0 track.
+			struct Slot
 			{
-				const Value* found = value(slot, "OMFI:MSLT:EditRate");
+				int64_t number = 0;
+				int64_t origin = 0;
+				std::string name;
+				std::string kind = "other"; // Track::kind, or "timecode"
+				double rate = 1.0;          // the units per second its lengths and positions count in
+				uint32_t segment = 0;
+			};
+
+			std::vector<Slot> slotsOf(uint32_t mob)
+			{
+				std::vector<Slot> slots;
+				for (const uint32_t object : references(mob, "OMFI:MOBJ:Slots"))
+				{
+					const uint32_t description = reference(object, "OMFI:MSLT:TrackDesc");
+					if (description == 0)
+						continue; // not a track of the mob, such as a slot for an effect
+					Slot slot;
+					slot.number = integer(description, "OMFI:TRKD:TrackID").value_or(0);
+					slot.origin = integer(description, "OMFI:TRKD:Origin").value_or(0);
+					slot.name = text(description, "OMFI:TRKD:TrackName");
+					slot.segment = reference(object, "OMFI:MSLT:Segment");
+					const std::string kind =
+						text(reference(slot.segment, "OMFI:CPNT:DataKind"), "OMFI:DDEF:DataKindID");
+					for (const auto& [part, found] :
+						{std::pair{"Sound", "audio"}, std::pair{"Picture", "video"}, std::pair{"Timecode", "timecode"}})
+						if (kind.find(part) != std::string::npos)
+							slot.kind = found;
+					slot.rate = rate(object, "OMFI:MSLT:EditRate");
+					slots.push_back(std::move(slot));
+				}
+				// In OMF 1.0 a track's component has its name, its kind and its edit rate.
+				for (const uint32_t object : references(mob, "OMFI:TRKG:Tracks"))
+				{
+					Slot slot;
+					slot.number = integer(object, "OMFI:TRAK:LabelNumber").value_or(0);
+					slot.segment = reference(object, "OMFI:TRAK:TrackComponent");
+					slot.name = text(slot.segment, "OMFI:CPNT:Name");
+					constexpr std::array<const char*, 3> kinds = {"video", "audio", "timecode"}; // from 1
+					if (const int64_t kind = integer(slot.segment, "OMFI:CPNT:TrackKind").value_or(0);
+						kind >= 1 && kind <= 3)
+						slot.kind = kinds.at(static_cast<size_t>(kind - 1));
+					slot.rate = rate(slot.segment, "OMFI:CPNT:EditRate");
+					slots.push_back(std::move(slot));
+				}
+				return slots;
+			}
+
+			// The description of a source mob's media, 0 for other mobs.
+			uint32_t mediaDescription(uint32_t mob)
+			{
+				const uint32_t description = reference(mob, "OMFI:SMOB:MediaDescription");
+				return description != 0 ? description : reference(mob, "OMFI:MOBJ:PhysicalMedia");
+			}
+
+			// Whether an object is a composition: OMF 1.0 has no class for them, so there a mob without media that no
+			// clip refers to is one (a master mob is one that clips refer to).
+			bool composition(uint32_t object)
+			{
+				if (!is(object, "MOBJ"))
+					return is(object, "CMOB");
+				if (mediaDescription(object) != 0)
+					return false;
+				return m_playedMobs.count(bytesOf(object, "OMFI:MOBJ:MobID")) == 0;
+			}
+
+			// Where the timecode track of a composition starts, from its first timecode.
+			std::optional<StartTimecode> timecodeOf(const Slot& slot)
+			{
+				uint32_t segment = slot.segment;
+				if (is(segment, "SEQU"))
+				{
+					const std::vector<uint32_t> components = componentsOf(segment);
+					segment = components.empty() ? 0 : components.front();
+				}
+				const auto fps = static_cast<int>(integer(segment, "OMFI:TCCP:FPS").value_or(0));
+				if (!is(segment, "TCCP") || fps <= 0)
+					return std::nullopt;
+				StartTimecode start;
+				start.frame =
+					integer(segment, "OMFI:TCCP:Start").value_or(integer(segment, "OMFI:TCCP:StartTC").value_or(0));
+				start.fps = fps;
+				start.drop =
+					integer(segment, "OMFI:TCCP:Drop").value_or(integer(segment, "OMFI:TCCP:Flags").value_or(0)) != 0;
+				start.pullDown = start.drop || (slot.rate < fps && slot.rate > fps * 0.99);
+				return start;
+			}
+
+			double rate(uint32_t object, const char* name)
+			{
+				const Value* found = value(object, name);
 				if (found == nullptr)
 					throw Error("the OMF file is damaged: a track has no edit rate");
-				const std::vector<uint8_t> all = bytes(*found);
+				return rational(*found, 0);
+			}
+
+			// The number of a rational: its numerator and denominator, 4 bytes each.
+			double rational(const Value& value, double least)
+			{
+				const std::vector<uint8_t> all = bytes(value);
 				const auto numerator = static_cast<int32_t>(number(all, 0, 4));
 				const auto denominator = static_cast<int32_t>(number(all, 4, 4));
-				if (numerator <= 0 || denominator <= 0)
-					throw Error("the OMF file is damaged: a track's edit rate isn't positive");
+				if (denominator <= 0 || static_cast<double>(numerator) / denominator <= least)
+					throw Error("the OMF file is damaged: a track's edit rate or a volume is out of range");
 				return static_cast<double>(numerator) / denominator;
 			}
 
 			// The class of an object: 4 letters, which some files store in reverse order.
 			bool is(uint32_t object, const char* type)
 			{
-				std::string found = bytesOf(object, "OMFI:OOBJ:ObjClass");
+				std::string found = bytesOf(object,
+					m_named.count(object) != 0 && value(object, "OMFI:ObjID") != nullptr ? "OMFI:ObjID" // OMF 1.0
+																						 : "OMFI:OOBJ:ObjClass");
 				if (found == type)
 					return true;
 				std::reverse(found.begin(), found.end());
@@ -446,7 +542,16 @@ namespace gnubase::engine::omf
 
 			double length(uint32_t component, double editRate)
 			{
-				return static_cast<double>(integer(component, "OMFI:CPNT:Length").value_or(0)) / editRate;
+				for (const char* name : {"OMFI:CPNT:Length", "OMFI:CLIP:Length", "OMFI:TRKG:GroupLength"})
+					if (const std::optional<int64_t> found = integer(component, name); found)
+						return static_cast<double>(*found) / editRate;
+				return 0.0;
+			}
+
+			std::vector<uint32_t> componentsOf(uint32_t sequence)
+			{
+				const bool first = value(sequence, "OMFI:SEQU:Sequence") != nullptr; // OMF 1.0
+				return references(sequence, first ? "OMFI:SEQU:Sequence" : "OMFI:SEQU:Components");
 			}
 
 			// Adds the clips of a track's segment from position on and moves position to its end. Transitions overlap
@@ -458,8 +563,20 @@ namespace gnubase::engine::omf
 				const double duration = length(segment, editRate);
 				if (is(segment, "SEQU"))
 				{
-					for (const uint32_t component : references(segment, "OMFI:SEQU:Components"))
+					uint32_t transition = 0; // the one before the component
+					for (const uint32_t component : componentsOf(segment))
+					{
+						const size_t before = clips.size();
 						walk(component, editRate, position, clips, depth + 1);
+						if (transition != 0 && before > 0 && clips.size() > before)
+						{
+							clips[before].transition = true;
+							clips[before].dissolve =
+								effectOf(reference(transition, "OMFI:TRAN:Effect")).find("Dissolve") !=
+								std::string::npos;
+						}
+						transition = is(component, "TRAN") ? component : 0;
+					}
 					return;
 				}
 				if (is(segment, "TRAN"))
@@ -468,9 +585,18 @@ namespace gnubase::engine::omf
 				}
 				else if (is(segment, "SCLP"))
 				{
-					if (const std::optional<Source> source = sourceOf(segment, depth + 1); source)
+					const std::optional<Source> source = m_video
+						? Source{}
+						: sourceOf(segment, editRate, depth + 1); // a video clip's media don't matter
+					if (source)
 					{
-						Clip clip{position, duration, source->offset, source->media};
+						Clip clip;
+						clip.position = position;
+						clip.length = duration;
+						clip.offset = source->offset;
+						clip.media = source->media;
+						if (const auto mob = m_mobs.find(bytesOf(segment, "OMFI:SCLP:SourceID")); mob != m_mobs.end())
+							clip.name = nameOf(mob->second);
 						const auto fade = [&](const char* name, double& length, bool& power)
 						{
 							const std::string prefix = std::string("OMFI:SCLP:Fade") + name;
@@ -482,7 +608,7 @@ namespace gnubase::engine::omf
 						};
 						fade("In", clip.fadeIn, clip.fadeInPower);
 						fade("Out", clip.fadeOut, clip.fadeOutPower);
-						clips.push_back(clip);
+						clips.push_back(std::move(clip));
 					}
 					position += duration;
 				}
@@ -506,33 +632,86 @@ namespace gnubase::engine::omf
 					{
 						inner = selectedOf(segment);
 					}
+					else if (const std::vector<uint32_t> tracks = references(segment, "OMFI:TRKG:Tracks");
+						!tracks.empty())
+					{
+						inner = reference(tracks.front(), "OMFI:TRAK:TrackComponent"); // an OMF 1.0 effect's input
+					}
 					double start = position;
+					const size_t before = clips.size();
 					if (inner != 0)
 						walk(inner, editRate, start, clips, depth + 1);
+					if (effectOf(segment).find("AudioGain") != std::string::npos)
+					{
+						const std::vector<GainPoint> gain = gainOf(segment, position, duration);
+						for (size_t i = before; i < clips.size() && !gain.empty(); ++i)
+							clips[i].gain = gain;
+					}
 					position += duration;
 				}
 			}
 
+			std::string nameOf(uint32_t mob)
+			{
+				const std::string name = text(mob, "OMFI:MOBJ:Name");
+				return name.empty() ? text(mob, "OMFI:CPNT:Name") : name;
+			}
+
+			// The ID of an effect invocation's effect, such as omfi:effect:MonoAudioGain, empty for other objects.
+			std::string effectOf(uint32_t effect)
+			{
+				return text(reference(effect, "OMFI:EFFE:EffectKind"), "OMFI:EDEF:EffectID");
+			}
+
+			// The amplitudes a Mono Audio Gain effect (its argument 1) plays its input with: a constant, or control
+			// points at parts of its duration.
+			std::vector<GainPoint> gainOf(uint32_t effect, double position, double duration)
+			{
+				std::vector<GainPoint> points;
+				for (const uint32_t slot : references(effect, "OMFI:EFFE:EffectSlots"))
+				{
+					if (integer(slot, "OMFI:ESLT:ArgID") != 1)
+						continue;
+					const uint32_t level = reference(slot, "OMFI:ESLT:ArgValue");
+					if (const Value* constant = value(level, "OMFI:CVAL:Value"); constant != nullptr)
+						points.push_back({position, rational(*constant, -1.0)});
+					const bool steps = integer(level, "OMFI:VVAL:Interpolation") == 1;
+					for (const uint32_t point : references(level, "OMFI:VVAL:PointList"))
+					{
+						const Value* time = value(point, "OMFI:CTLP:Time");
+						const Value* gain = value(point, "OMFI:CTLP:Value");
+						if (time == nullptr || gain == nullptr)
+							continue;
+						const double at = position + (rational(*time, -1.0) * duration);
+						if (steps && !points.empty())
+							points.push_back({at, points.back().gain});
+						points.push_back({at, rational(*gain, -1.0)});
+					}
+				}
+				return points;
+			}
+
 			// What a source clip plays: the media of the mob it refers to, or what that mob's track plays there, down
 			// the chain from master mobs to the file's source mob.
-			std::optional<Source> sourceOf(uint32_t clip, int depth)
+			std::optional<Source> sourceOf(uint32_t clip, double editRate, int depth)
 			{
 				const auto mob = m_mobs.find(bytesOf(clip, "OMFI:SCLP:SourceID"));
 				if (mob == m_mobs.end())
 					return std::nullopt; // the end of the chain, or a source that isn't in the file
-				const int64_t track = integer(clip, "OMFI:SCLP:SourceTrackID").value_or(0);
+				const int64_t track = integer(clip, "OMFI:SCLP:SourceTrackID")
+										  .value_or(integer(clip, "OMFI:SCLP:SourceTrack").value_or(0));
 				const int64_t start = integer(clip, "OMFI:SCLP:StartTime")
 										  .value_or(integer(clip, "OMFI:SCLP:SourcePosition").value_or(0));
-				for (const uint32_t slot : references(mob->second, "OMFI:MOBJ:Slots"))
+				for (const Slot& slot : slotsOf(mob->second))
 				{
-					const uint32_t description = reference(slot, "OMFI:MSLT:TrackDesc");
-					if (integer(description, "OMFI:TRKD:TrackID") != track)
+					if (slot.number != track)
 						continue;
+					// The start counts in the clip's edit rate, the track's origin in the track's.
 					const double at =
-						static_cast<double>(start + integer(description, "OMFI:TRKD:Origin").value_or(0)) / rate(slot);
+						(static_cast<double>(start) / editRate) + (static_cast<double>(slot.origin) / slot.rate);
 					if (const std::optional<size_t> media = mediaOf(mob->second); media)
 						return Source{*media, at};
-					return find(reference(slot, "OMFI:MSLT:Segment"), rate(slot), at, depth + 1);
+					return find(slot.segment, slot.rate, at, depth + 1);
 				}
 				return std::nullopt;
 			}
@@ -553,7 +732,7 @@ namespace gnubase::engine::omf
 					throw Error("the OMF file is damaged: its clips refer to each other in a loop");
 				if (is(segment, "SCLP"))
 				{
-					std::optional<Source> source = sourceOf(segment, depth + 1);
+					std::optional<Source> source = sourceOf(segment, editRate, depth + 1);
 					if (source)
 						source->offset += at;
 					return source;
@@ -566,7 +745,7 @@ namespace gnubase::engine::omf
 				if (!is(segment, "SEQU"))
 					return std::nullopt;
 				double position = 0.0;
-				for (const uint32_t component : references(segment, "OMFI:SEQU:Components"))
+				for (const uint32_t component : componentsOf(segment))
 				{
 					const double duration = length(component, editRate);
 					if (is(component, "TRAN"))
@@ -587,11 +766,11 @@ namespace gnubase::engine::omf
 			{
 				if (const auto known = m_mediaIndex.find(mob); known != m_mediaIndex.end())
 					return known->second;
-				const uint32_t description = reference(mob, "OMFI:SMOB:MediaDescription");
+				const uint32_t description = mediaDescription(mob);
 				if (value(description, "OMFI:MDFL:SampleRate") == nullptr)
 					return std::nullopt;
 				Media media;
-				media.name = text(mob, "OMFI:MOBJ:Name");
+				media.name = nameOf(mob);
 				if (const auto data = m_mediaData.find(bytesOf(mob, "OMFI:MOBJ:MobID")); data != m_mediaData.end())
 				{
 					const bool wave = is(data->second, "WAVE");
@@ -618,9 +797,11 @@ namespace gnubase::engine::omf
 			std::ifstream m_stream;
 			uint64_t m_size = 0;
 			bool m_bigEndian = false;
+			bool m_video = false;                                            // walk() is on a video track
 			std::map<uint32_t, std::map<uint32_t, Value>> m_objects;         // by object, by property
 			std::map<uint32_t, std::map<std::string, const Value*>> m_named; // by object, by property name
 			std::map<std::string, uint32_t> m_mobs;                          // by mob ID
+			std::set<std::string> m_playedMobs;                              // the IDs source clips refer to
 			std::map<std::string, uint32_t> m_mediaData;                     // by the ID of their mob
 			std::map<uint32_t, size_t> m_mediaIndex;                         // source mob to File::media
 			File m_file;
