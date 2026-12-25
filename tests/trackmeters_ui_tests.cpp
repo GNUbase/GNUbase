@@ -221,5 +221,5 @@ TEST_CASE("the track list draws the meters at the rows' right edge", "[ui]")
 		const auto begin = window.pixels.begin() + (((static_cast<std::ptrdiff_t>(line) * window.width) + x) * 4);
 		rows.pixels.insert(rows.pixels.end(), begin, begin + (static_cast<std::ptrdiff_t>(rows.width) * 4));
 	}
-	test::UiApp::checkGolden("track-list-meters", rows);
+	test::UiApp::checkGolden("track-list-meters", rows, 200); // 140 pixels beside the meters on lavapipe
 }
