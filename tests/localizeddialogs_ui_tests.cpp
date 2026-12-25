@@ -1039,6 +1039,16 @@ TEST_CASE("the recording and click dialogs have no untranslated text in pseudo m
 	audit(app, "metronome-setup", "#metronome-setup");
 	click(app, setup, "#metronome-cancel");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "metronome-setup"); }));
+
+	// The Project Synchronization Setup, on both tabs.
+	run(app, "window.syncSetup");
+	REQUIRE(app.waitUntil([&app] { return shown(app, "sync-setup"); }));
+	const ui::WindowId syncSetup = shownDocument(app, "sync-setup").first;
+	audit(app, "sync-setup", "#sync-setup");
+	click(app, syncSetup, "#sync-destinations-tab");
+	audit(app, "sync-setup", "#sync-setup");
+	click(app, syncSetup, "#sync-close");
+	REQUIRE(app.waitUntil([&app] { return !shown(app, "sync-setup"); }));
 }
 
 TEST_CASE("the start screen and the Windows dialog have no untranslated text in pseudo mode", "[ui]")
@@ -2313,6 +2323,9 @@ TEST_CASE("the fade editor and Detect Silence dialogs have no untranslated text 
 	audit(app, "fade-editor", "#fade-editor");
 	click(app, fades, "#fade-editor-cancel");
 	REQUIRE(app.waitUntil([&app] { return !shown(app, "fade-editor"); }));
+
+	run(app, "audio.bounceSelection");
+	auditAndCancel(app, "bounce-selection");
 
 	// Detect Silence for the two selected events, whose clip name is user data beside the translated position.
 	display.select({first.get<uint64_t>(), second.get<uint64_t>()});

@@ -679,6 +679,11 @@ namespace gnubase::app
 		ui::Subscription m_history;
 		// The transport's state, for the Transport menu's record modes, which show the one set as checked.
 		engine::Json m_transport;
+		engine::Json m_link = engine::Json::object(); // link.get, for the Transport menu
+		std::optional<ui::Subscription> m_linkChanged;
+		bool m_externalSync = false; // sync.get's sources.externalSync, for the same
+		std::optional<ui::Subscription> m_syncChanged;
+		Rml::ObserverPtr<Rml::Element> m_syncSetup; // the open project synchronization setup's document
 		std::optional<ui::Subscription> m_transportChanged;
 		// The dialogs openDialog opened for objects of the project, and project.reset, which closes them. An OS file
 		// dialog's answer for objects of the project is dropped when m_resets has changed since it opened
