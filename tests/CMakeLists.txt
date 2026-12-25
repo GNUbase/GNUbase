@@ -116,6 +116,8 @@ add_executable(gnubase-tests
 	genericremote_tests.cpp
 	graph_tests.cpp
 	harmony_tests.cpp
+	harmonyvoices_tests.cpp
+	harmonyvoices_ui_tests.cpp
 	helppanel_tests.cpp
 	history_tests.cpp
 	historypanel_tests.cpp

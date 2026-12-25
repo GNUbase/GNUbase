@@ -1,0 +1,88 @@
+# Harmony voices
+
+Audio > Generate Harmony Voices makes harmony voices from monophonic audio, such as a sung line (#184, reference manual
+pp. 690-691): up to four copies of an audio event, soprano, alto, tenor and bass, each with its notes moved to the
+voice's pitches, on new tracks.
+
+## How it works
+
+`event.generateHarmonyVoices` starts a cancellable job:
+
+1. **Finding the notes** (`engine/analysis/pitch.h`). `pitchCurve` measures the pitch of the event's audio, its channels
+   mixed, every 5 ms between 50 and 1200 Hz with the YIN method (de Cheveigné and Kawahara, 2002), on the audio averaged
+   down to about 12 kHz. Silence, breath, consonants and chords have no pitch. `pitchSegments` makes notes of the curve: a
+   note ends where the pitch does, or where the median of the pitch over 185 ms, which vibrato hardly moves, goes more
+   than 0.6 semitones from the note's. Audio without any note fails the job.
+2. **Reduce Vibrato Strength** (`dsp::reduceVibrato`) plays each note's audio a little faster or slower as its pitch moves
+   around its middle, so that 100 % leaves a nearly level pitch. The note starts and ends where it did.
+3. **Moving the notes** (`dsp::shiftNotes`), once per voice: Rubber Band Library's offline mode shifts each note with its
+   formants kept ([time-stretch.md](../time-stretch.md)), and 6 ms crossfades join it to what is around it. Notes that
+   follow each other without a gap and move alike are shifted as one. What is between the notes stays as it is, sample for
+   sample.
+4. Each voice goes into a 32-bit float WAV file in the project's media folder, as long as the clip's file, with only the
+   event's section changed. So the copy of the clip keeps its regions, hitpoints, fades and warp.
+5. The internal edit `event.applyHarmonyVoices` adds the tracks, clips and events, as one undo step. It fails if the
+   project changed while the job ran. A job that fails or is cancelled deletes its files.
+
+### The voices' pitches
+
+| Voice | With a chord track | Without |
+|---|---|---|
+| Soprano | the highest note of the chord's voicing | 3 semitones up |
+| Alto | the second highest | 3 semitones down |
+| Tenor | the third highest | 6 semitones down |
+| Bass | the lowest | 9 semitones down |
+
+With chord events on the chord track ([chord-track.md](chord-track.md)), a note moves to its voice's pitch in the voicing
+of the chord playing at the note's start, as Single Voice maps the notes of MIDI tracks, with the chord track's voicing
+settings and Shift Chords. The chord counts that plays 50 ms after the note's start, or in the middle of a shorter note,
+so that a note sung a little early belongs to its chord. The note's place on the timeline follows the clip's warp. Notes
+move by whole semitones, which keeps the singer's intonation. Before the first chord event, under an undefined chord and
+while the chord track is muted, the intervals without a chord track count.
+
+The voices are copies, so they don't follow later changes of the chord track or of the original.
+
+### The tracks
+
+Each voice's track is a copy of the original's, with its channel settings, inserts and automation (`track.duplicate`), but
+with none of its events, parts and track versions, right below it from soprano to bass. The event is a copy of the
+original one, on the first lane, unlocked, outside its group and without its crossfade.
+
+An audio event in an audio part and one on a frozen track are refused.
+
+## UI
+
+Audio > Generate Harmony Voices (`audio.generateHarmonyVoices`) is enabled with exactly one audio event selected, or in
+the sample editor. It opens a modal dialog, whose options start with those last used:
+
+```
+#harmony-voices                 harmony-voices.rml, attribute events (the event)
+  #harmony-voices-count         Number of Voices, 1 to 4
+  #harmony-voices-vibrato       Reduce Vibrato Strength, 0 to 100 %
+  #harmony-voices-open          Open Sample Editor after Completion
+  #harmony-voices-message       the progress, or why it failed
+  #harmony-voices-cancel, #harmony-voices-ok
+```
+
+The dialog stays open while the job runs, shows how far it is, and closes when it is done. Cancel stops the job.
+
+## Checks
+
+`tests/harmonyvoices_tests.cpp`: the pitch curve over the voice's range and at two sample rates, no notes in silence and
+noise, a line with legato, a pause and vibrato split into its notes, vibrato halved and removed, notes shifted alone with
+the rest kept sample for sample, the four voices without a chord track with their tracks, names, channel settings and one
+undo step, the voices over a chord progression on a stereo file of another sample rate and with a muted chord track, over
+a stretched clip, over the part of a clip that an event plays, tracks with versions, the refusals, and jobs that are
+cancelled or that the project changes under. `tests/harmonyvoices_ui_tests.cpp`: the menu item and its dialog, its options
+in the command, what it keeps, the sample editor afterwards, a failure's message and Cancel.
+`tests/localizeddialogs_ui_tests.cpp` audits the dialog in pseudo mode.
+
+## Not yet
+
+- The voices' notes as segments to edit in the sample editor, which needs the audio pitch editing of #183. Until then a
+  voice is rendered audio.
+- Audio tracks that follow the chord track in Single Voice mode, so that a voice changes with its chords (#183).
+- The sample editor shows one event, so Open Sample Editor after Completion opens the first voice, not all of them with
+  the original (p. 691).
+- Notes shorter than about 90 ms go to their neighbours, and a note held over a chord change keeps the pitch of the chord
+  it starts in.
