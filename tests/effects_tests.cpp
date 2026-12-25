@@ -1057,8 +1057,8 @@ TEST_CASE("the dynamics measure their reduction from a frame within the block on
 		core.prepare(48000.0, 4800);
 		std::vector<float> block(4800, first);
 		std::fill(block.begin() + 2400, block.end(), second);
-		float* audio = block.data();
-		core.process(&audio, 1, 0, 4800, from);
+		const std::array<float*, 1> audio = {block.data()};
+		core.process(audio.data(), 1, 0, 4800, from);
 	};
 	dsp::Gate gate;
 	gate.setParameter(dsp::Gate::Range, -80.0);
