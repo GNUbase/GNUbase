@@ -438,6 +438,75 @@ TEST_CASE("after a menu command chosen with the mouse, Delete acts on the focuse
 	f.projectUntouched();
 }
 
+TEST_CASE("after the Repeat dialog that the Edit menu opened, Delete acts on the focused key editor", "[ui]")
+{
+	// #3048: the dialog's count has the focus, or the button clicked.
+	const auto [where, closing] =
+		GENERATE(table<const char*, const char*>({{"lower", "#repeat-events-dialog [result=ok]"}, {"lower", "Enter"},
+			{"lower", "#repeat-events-dialog [result=cancel]"}, {"lower", "Escape"}, {"window", "Enter"}}));
+	Fixture f(Place{where, "key"});
+	const std::string closedBy = closing;
+	INFO(f.editor << ", closed by " << closedBy);
+	f.select({f.c});
+	f.chooseEdit(f.editor == "window" ? "" : "#functions-submenu", "edit.repeat");
+	REQUIRE(f.app.waitUntil([&] { return f.visible("#repeat-events-dialog"); }));
+	if (closedBy.front() == '#')
+		f.click(of(closedBy));
+	else
+		f.key(closedBy);
+	REQUIRE(f.app.waitUntil([&] { return !f.visible("#repeat-events-dialog"); }));
+	const bool repeated = closedBy == "#repeat-events-dialog [result=ok]" || closedBy == "Enter";
+	if (repeated)
+		CHECK(f.becomes({{0, 60}, {g_quarter, 64}, {2 * g_quarter, 62}, {3 * g_quarter, 62}}));
+	f.settle();
+	REQUIRE(f.zone() != nullptr);
+	CHECK(f.zone()->GetAttribute<Rml::String>("focuszone", "") == "keyEditor");
+	f.select({f.a});
+	f.key("Delete");
+	std::vector<std::pair<int64_t, int>> left{{g_quarter, 64}, {2 * g_quarter, 62}};
+	if (repeated)
+		left.emplace_back(3 * g_quarter, 62);
+	CHECK(f.becomes(left));
+	f.projectUntouched();
+}
+
+TEST_CASE("a menu command that hides the lower zone or its tab takes the focus out of the editor in it", "[ui]")
+{
+	// #3048: Delete doesn't delete the notes that no longer show.
+	Fixture f(Place{"lower", "key"});
+	const auto choose = [&f](const std::string& menu, const std::string& command)
+	{
+		f.click(of("#menu-bar button[menu=" + menu + "]"));
+		const std::string item = "#" + menu + " menuitem[command=\"" + command + "\"]";
+		REQUIRE(f.app.waitUntil([&] { return f.visible(item); }));
+		f.click(of(item));
+	};
+	Rml::Element* lower = f.shownWindow().context().GetFocusElement()->GetOwnerDocument()->GetElementById("lower-zone");
+	REQUIRE(lower != nullptr);
+	f.select({f.a, f.b, f.c});
+
+	// The mixer's tab comes in front of the editor's: the focus stays in the lower zone, outside the editor.
+	choose("studio-menu", "window.lowerZoneMixer");
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().docking().showing("mixer"); }));
+	Rml::Element* focus = f.shownWindow().context().GetFocusElement();
+	REQUIRE(focus != nullptr);
+	CHECK(focus->IsVisible(true));
+	CHECK(lower->Contains(focus));
+	CHECK(f.zone() == lower);
+	f.key("Delete");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.notes().size() == 3);
+
+	// The zone hides: the focus goes to the main zone, as when a key command hides it (docs/features/docking.md).
+	lower->Focus();
+	choose("studio-menu", "window.lowerZoneMixer");
+	REQUIRE(f.app.waitUntil([&] { return !f.app.appUi().docking().visible("project", "lower"); }));
+	REQUIRE(f.zone() != nullptr);
+	CHECK(f.zone()->GetId() == "main-zone");
+	CHECK(f.zone()->IsClassSet("focused"));
+	CHECK(f.notes().size() == 3);
+}
+
 TEST_CASE("Left and Right Arrow play the note they select with Acoustic Feedback until the key goes up", "[ui]")
 {
 	Fixture f(GENERATE(Place{"window", "key"}, Place{"window", "list"}));

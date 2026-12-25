@@ -152,6 +152,15 @@ namespace gnubase::ui
 			return path;
 		}
 
+		// The modal document in front of the context's others, such as a dialog, or null.
+		Rml::ElementDocument* topmostModal(Rml::Context& context)
+		{
+			for (int i = context.GetNumDocuments() - 1; i >= 0; --i)
+				if (Rml::ElementDocument* document = context.GetDocument(i); document != nullptr && document->IsModal())
+					return document;
+			return nullptr;
+		}
+
 		class Menu;
 
 		// The menu whose id the button's menu attribute names, or null.
@@ -260,13 +269,19 @@ namespace gnubase::ui
 				const FocusPath before = std::exchange(m_before, {});
 				if (GetContext() == nullptr)
 					return;
-				const Rml::Element* focused = GetContext()->GetFocusElement();
+				Rml::Element* focused = GetContext()->GetFocusElement();
 				if (contains(*this, focused))
 				{
 					if (Rml::Element* item = GetParentNode(); item != nullptr && item->GetTagName() == "menuitem")
+					{
 						item->Focus();
+					}
 					else
+					{
+						// The item's command may have hidden what had the focus, which shows only once updated.
+						GetOwnerDocument()->UpdateDocument();
 						giveBack(before);
+					}
 				}
 				else if (const Rml::Element* button = m_button.get(); button != nullptr && !before.empty() &&
 					!button->IsClassSet("editing") && contains(*button, focused))
@@ -275,9 +290,11 @@ namespace gnubase::ui
 				}
 				else if (!before.empty() && (focused == nullptr || focused->GetOwnerDocument() != GetOwnerDocument()))
 				{
-					// Another document has the focus, such as a dialog that the item opened. When that closes, nothing
-					// has the focus, and the menu gives it back then (OnUpdate).
-					m_later = before;
+					// Another document has the focus, such as a dialog that the item opened: the menu gives it back
+					// when that closes (giveBackLater).
+					m_later = Later{before, {}};
+					if (focused != nullptr && focused->GetOwnerDocument() != nullptr)
+						m_later->dialog = focused->GetOwnerDocument()->GetObserverPtr();
 				}
 			}
 
@@ -399,20 +416,7 @@ namespace gnubase::ui
 			{
 				Rml::Element::OnUpdate();
 				if (m_later && GetContext() != nullptr)
-				{
-					const Rml::Element* focused = GetContext()->GetFocusElement();
-					if (focused == nullptr)
-					{
-						// The dialog that an item opened closed.
-						const FocusPath path = std::move(*m_later);
-						m_later.reset();
-						giveBack(path);
-					}
-					else if (focused->GetOwnerDocument() == GetOwnerDocument())
-					{
-						m_later.reset(); // something else in the menu's document took the focus since
-					}
-				}
+					giveBackLater();
 				if (GetContext() != nullptr && IsVisible(true))
 				{
 					if (fitHeight(*this))
@@ -440,16 +444,66 @@ namespace gnubase::ui
 			}
 
 		private:
+			// Where the focus goes back to once the dialog that an item opened is gone.
+			struct Later
+			{
+				FocusPath path;
+				Rml::ObserverPtr<Rml::Element> dialog; // its document
+			};
+
 			// Gives the focus to the innermost element of the path that is still there and can take it: the one that
 			// had it, or without that what it was in, so that its focus zone keeps the keys; or else to the document.
+			// From a docking zone that hid it goes to the main zone, as when a key command hides the zone.
 			void giveBack(const FocusPath& path)
 			{
 				for (const Rml::ObserverPtr<Rml::Element>& each : path)
-					if (Rml::Element* element = each.get(); element != nullptr &&
-						element->GetContext() == GetContext() && element->IsVisible(true) &&
-						!element->HasAttribute("disabled") && element->Focus())
+				{
+					Rml::Element* element = each.get();
+					if (element == nullptr || element->GetContext() != GetContext())
+						continue;
+					const bool shown = element->IsVisible(true);
+					if (shown && !element->HasAttribute("disabled") && element->Focus())
 						return;
+					if (!shown && element->HasAttribute("zone"))
+						if (Rml::Element* main = element->GetOwnerDocument()->QuerySelector("[zone=main]");
+							main != nullptr && main->IsVisible(true) && main->Focus())
+							return;
+				}
 				GetOwnerDocument()->Focus();
+			}
+
+			// Gives the focus back once the dialog is closed or hidden, unless something else took it. While another
+			// modal document is open, it belongs to the one in front, also when nothing has it, as after a dialog
+			// whose document had it closes.
+			void giveBackLater()
+			{
+				const Rml::ElementDocument* own = GetOwnerDocument();
+				const Rml::Element* focused = GetContext()->GetFocusElement();
+				if (Rml::ElementDocument* modal = topmostModal(*GetContext()); modal != nullptr && modal != own)
+				{
+					if (focused == nullptr)
+						modal->GetFocusLeafNode()->Focus();
+					return;
+				}
+				const Rml::Element* dialog = m_later->dialog.get();
+				if (dialog != nullptr && dialog->GetParentNode() != nullptr && dialog->IsVisible())
+				{
+					// Not modal, so that something in the menu's document can take the focus while it is open.
+					if (focused != nullptr && focused->GetOwnerDocument() == own)
+						m_later.reset();
+					return;
+				}
+				const FocusPath path = std::move(m_later->path);
+				m_later.reset();
+				// RmlUi gives the focus of a dialog that closes to what had it last in the document behind: an item of
+				// the closed menu, or the document.
+				const Menu* menu = nullptr;
+				for (const Rml::Element* up = focused; up != nullptr; up = up->GetParentNode())
+					if (const auto* outer = dynamic_cast<const Menu*>(up))
+						menu = outer;
+				if (focused == nullptr || focused == own ||
+					(menu != nullptr && menu->GetOwnerDocument() == own && !menu->IsClassSet("open")))
+					giveBack(path);
 			}
 
 			// A submenu opens right of its item, its first item level with it, or left of the item where only that
@@ -635,10 +689,9 @@ namespace gnubase::ui
 			Rml::ObserverPtr<Rml::Element> m_button; // what it opened under
 			std::string m_buttonPath;                // and what that stands for (pathOf)
 			FocusPath m_before;                      // what had the focus before it opened
-			// The same, once it closed while another document, such as a dialog, had the focus: for when that closes.
-			std::optional<FocusPath> m_later;
-			bool m_settling = false; // no input came since it opened
-			bool m_resized = false;  // since the last update
+			std::optional<Later> m_later;            // once it closed while another document had the focus
+			bool m_settling = false;                 // no input came since it opened
+			bool m_resized = false;                  // since the last update
 		};
 
 		Menu* menuOf(const Rml::Element& button)

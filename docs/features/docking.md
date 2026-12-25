@@ -46,7 +46,9 @@ and a lost audio device. The [info line](inspector.md) shows the selected event 
 States are classes for the themes: zones, their splitters and strips get `.hidden`, and the zone with the keyboard
 focus gets `.focused`, whose `.zone-frame` (an element the docking system adds over each zone) the theme draws as a
 frame (p. 99). Code only sets the zones' sizes, which come from data. A zone that hides with the focus in it, e.g. with
-Close Lower Zone, gives the focus to the main zone, so that its keys no longer apply.
+Close Lower Zone, gives the focus to the main zone, so that its keys no longer apply; so does one that a menu's item
+hides with the focus in it before the menu opened (#3048). A tab that a menu's item puts behind another one leaves the
+focus to the zone.
 
 ## Panels and tab groups
 

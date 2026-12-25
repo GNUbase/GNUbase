@@ -154,8 +154,10 @@ attributes, through a data model or directly.
   disabled, the focus goes to the nearest element around it that is still there and takes it, so that its focus zone
   keeps the keys, and at last to the document; never to a button with a menu, whose Space and Enter would open the menu
   again. What took the focus meanwhile keeps it: the element that a click elsewhere hit, the one that the item's
-  command focused, or the dialog that it opened. When such a dialog closes and nothing has the focus, the menu gives
-  it back then.
+  command focused, or a dialog that opens during the item's click. When such a dialog closes, the menu gives the focus
+  back then, unless something else took it; with another modal dialog still open, that one has the focus, and the menu
+  waits until it closes too. A dialog that an item opens later, after a file dialog or an answer from the engine, isn't
+  covered. A docking zone that the item's command hid gives the focus to the main zone ([docking.md](docking.md)).
 - `<menubar>` holds the titles of menus: elements with a `menu` attribute, usually buttons. While one title's menu is
   open, the mouse over another title opens that one's menu instead; in a title's menu (and its submenus) Right and
   Left open the next and previous title's menu where they don't go into or out of a submenu, with its first item
@@ -343,7 +345,8 @@ presses it as the window gets it, nor when the window moves or resizes meanwhile
 modal dialog; `tests/menubaralt_tests.cpp`). A closed menu gives the focus back to the text field that had it before
 the press on its button, closed by an item, Escape, the button or a press on another menu's button, along the menu bar,
 from a submenu and after a press let go elsewhere; to what is around the field when that is gone or disabled; not when
-a click elsewhere or an item's listener moved the focus; and after the dialog that an item opened closed (#3048). A
+a click elsewhere or an item's listener moved the focus; and after the dialog that an item opened closed, by a button,
+Enter or Escape, modal or not, with another dialog over it or not (#3048). A
 right click with each modifier key opens the
 `modifiercontextmenu`, and the `contextmenu` where an element has no other. Tooltips show after a rest, a shown one
 stays when its element is rendered anew with the same title, and they go with the mouse. Notifications show for their

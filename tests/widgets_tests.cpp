@@ -21,6 +21,7 @@
 #include <SDL3/SDL.h>
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -1873,14 +1874,14 @@ namespace
 		std::vector<std::string> results;
 	};
 
-	// Loads the dialog from tests/data/ui and shows it modal over the main window's documents.
-	Rml::ElementDocument& showDialog(test::UiApp& app, Closes& closes)
+	// Loads the dialog from tests/data/ui and shows it over the main window's documents, modal unless modal says.
+	Rml::ElementDocument& showDialog(test::UiApp& app, Closes& closes, Rml::ModalFlag modal = Rml::ModalFlag::Modal)
 	{
 		Rml::ElementDocument* dialog =
 			app.main().context().LoadDocument(std::string(GNUBASE_TEST_DATA_DIR) + "/ui/dialog.rml");
 		REQUIRE(dialog != nullptr);
 		dialog->AddEventListener(ui::g_dialogCloseEvent, &closes);
-		dialog->Show(Rml::ModalFlag::Modal);
+		dialog->Show(modal);
 		return *dialog;
 	}
 
@@ -1970,17 +1971,21 @@ TEST_CASE("the app closes a dialog with a result as its buttons do, and only onc
 
 TEST_CASE("a dialog that a menu's item opens keeps the focus, which goes back to what had it when it closes", "[ui]")
 {
-	// #3048: closing the dialog leaves nothing with the focus.
+	// #3048: closing the dialog leaves nothing with the focus if the dialog's document had it, and gives it to the
+	// closed menu's item if an element in the dialog had it.
 	Closes closes;
 	test::UiApp app;
 	Rml::ElementDocument& document = app.show("popups.rml");
-	ui::widgets::Listener listener{[&](Rml::Event&) { showDialog(app, closes); }};
+	const Rml::ModalFlag modal = GENERATE(Rml::ModalFlag::Modal, Rml::ModalFlag::None);
+	const bool contextMenu = GENERATE(false, true);
+	INFO("modal " << (modal == Rml::ModalFlag::Modal) << ", context menu " << contextMenu);
+	Rml::ElementDocument* dialog = nullptr;
+	ui::widgets::Listener listener{[&](Rml::Event&) { dialog = &showDialog(app, closes, modal); }};
 	Rml::Element* undo = document.GetElementById("undo");
 	REQUIRE(undo != nullptr);
 	undo->AddEventListener(Rml::EventId::Click, &listener);
-	for (const bool contextMenu : {false, true})
+	const auto open = [&]
 	{
-		INFO("context menu " << contextMenu);
 		click(app, "#field");
 		REQUIRE(focused(app, "#field"));
 		if (contextMenu)
@@ -1994,10 +1999,75 @@ TEST_CASE("a dialog that a menu's item opens keeps the focus, which goes back to
 		const Rml::Element* focus = app.main().context().GetFocusElement();
 		REQUIRE(focus != nullptr);
 		CHECK(focus->GetOwnerDocument() != &document);
-		app.ui().key(std::nullopt, "Escape");
+	};
+	for (const std::string closedBy : {"Escape", "Enter", "#ok", "#cancel"})
+		for (const bool inside : {false, true})
+		{
+			INFO("closed by " << closedBy << ", focus inside " << inside);
+			open();
+			if (inside)
+				click(app, "#name");
+			if (closedBy.front() == '#')
+				click(app, closedBy);
+			else
+				app.ui().key(std::nullopt, closedBy);
+			CHECK(app.waitUntil([&app] { return !dialogOpen(app); }));
+			CHECK(app.waitUntil([&app] { return focused(app, "#field"); }));
+		}
+	if (modal == Rml::ModalFlag::None)
+	{
+		// What took the focus from a dialog that isn't modal keeps the focus when the dialog closes.
+		open();
+		document.Focus();
+		app.shell().step(std::chrono::milliseconds(0));
+		CHECK(ui::closeDialog(*dialog, "cancel")); // it is behind the document now
 		CHECK(app.waitUntil([&app] { return !dialogOpen(app); }));
-		CHECK(app.waitUntil([&app] { return focused(app, "#field"); }));
+		app.shell().step(std::chrono::milliseconds(0));
+		CHECK(app.main().context().GetFocusElement() == &document);
 	}
+	undo->RemoveEventListener(Rml::EventId::Click, &listener);
+}
+
+TEST_CASE("a dialog over the one that a menu's item opened leaves the focus and the front to that one", "[ui]")
+{
+	// #3048: neither the menu nor the document behind the dialogs gets the focus while one of them is open.
+	Closes closes;
+	test::UiApp app;
+	Rml::ElementDocument& document = app.show("popups.rml");
+	Rml::ElementDocument* lower = nullptr;
+	ui::widgets::Listener listener{[&](Rml::Event&) { lower = &showDialog(app, closes); }};
+	Rml::Element* undo = document.GetElementById("undo");
+	REQUIRE(undo != nullptr);
+	undo->AddEventListener(Rml::EventId::Click, &listener);
+	const bool lowerInside = GENERATE(false, true);
+	const bool upperInside = GENERATE(false, true);
+	INFO("focus inside the lower dialog " << lowerInside << ", inside the upper one " << upperInside);
+	click(app, "#field");
+	click(app, "#edit-button");
+	click(app, "#undo");
+	REQUIRE(lower != nullptr);
+	if (lowerInside)
+		click(app, "#name");
+	Rml::ElementDocument& upper = openDialog(app, closes);
+	if (upperInside)
+	{
+		upper.GetElementById("name")->Focus();
+		app.shell().step(std::chrono::milliseconds(0));
+	}
+	Rml::Context& context = app.main().context();
+	app.ui().key(std::nullopt, "Escape");
+	CHECK(closes.results == std::vector<std::string>{"cancel"});
+	for (int i = 0; i < 3; ++i)
+	{
+		app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(context.GetFocusElement() != nullptr);
+		CHECK(context.GetFocusElement()->GetOwnerDocument() == lower);
+		CHECK(context.GetRootElement()->GetLastChild() == lower);
+	}
+	app.ui().key(std::nullopt, "Enter"); // clicks the lower one's OK
+	CHECK(app.waitUntil([&app] { return !dialogOpen(app); }));
+	CHECK(closes.results == std::vector<std::string>{"cancel", "ok"});
+	CHECK(app.waitUntil([&app] { return focused(app, "#field"); }));
 	undo->RemoveEventListener(Rml::EventId::Click, &listener);
 }
 
