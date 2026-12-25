@@ -186,9 +186,10 @@ namespace gnubase::ui
 		enum class Drag : uint8_t
 		{
 			None,
-			Pressed, // on a row, not moved yet
-			Move,    // moves the selected tracks
-			Height,  // a row's lower edge
+			Pressed,          // on a row, not moved yet
+			Move,             // moves the selected tracks
+			Height,           // a row's lower edge
+			AutomationHeight, // an automation track's lower edge
 		};
 
 		void ProcessEvent(Rml::Event& event) override;
@@ -270,6 +271,8 @@ namespace gnubase::ui
 		void finishRename(bool keep);
 
 		void mouseDown(Rml::Event& event);
+		// Starts dragging an automation track's height when y, in the window's pixels, is at its row's lower edge.
+		bool automationHeightDown(Rml::Element* target, float y);
 		void mouseMove(Rml::Event& event);
 		void mouseUp(Rml::Event& event);
 		// Where a drag at y (window pixels) drops: the folder to go into and the track to go before (0: the end).
@@ -417,6 +420,7 @@ namespace gnubase::ui
 		Drag m_drag = Drag::None;
 		uint64_t m_dragTrack = 0;
 		float m_dragY = 0.0F;                     // where it started, in the window's pixels
+		uint64_t m_dragLane = 0;                  // the automation track whose lower edge drags, its lane
 		double m_dragHeight = 0.0;                // the track's height then, before zoom
 		bool m_dragAll = false;                   // Ctrl: every track's height
 		std::map<uint64_t, double> m_dragHeights; // the engine's heights, from when a height drag started and since

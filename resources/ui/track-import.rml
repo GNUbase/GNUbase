@@ -363,7 +363,7 @@
 			dialog.path = document:GetAttribute("path") or ""
 			dialog.below = math.tointeger(tonumber(document:GetAttribute("below") or ""))
 			dialog.project = gnubase.project.get()
-			dialog.location = gnubase.project.location().file
+			dialog.location = gnubase.project.location()
 			local ok, listed = pcall(gnubase.track.importSources, {path = dialog.path})
 			if not ok then
 				dialog.sources, dialog.byId = {}, {}
@@ -379,11 +379,11 @@
 			element("import-tracks").inner_rml = tree(0)
 			element("import-source-settings").inner_rml = settings(listed.project, fileName(dialog.path))
 			element("import-active-settings").inner_rml =
-				settings(dialog.project, dialog.location and fileName(dialog.location) or dialog.project.name)
+				settings(dialog.project, dialog.location.file and fileName(dialog.location.file) or dialog.project.name)
 			local transport = gnubase.transport.get()
 			dialog.locators = {transport.left, transport.right}
 			dialog.useLocators()
-			setDisabled(element("import-copy"), dialog.location == nil)
+			setDisabled(element("import-copy"), dialog.location.mediaFolder == nil)
 			if dialog.below == nil then
 				element("import-new-position"):SetAttribute("value", "bottom")
 				setDisabled(element("import-new-position"), true)

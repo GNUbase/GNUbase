@@ -455,6 +455,7 @@
 					unit = gnubase.ui.translate{id="preferences.unitMin"}},
 				{key = "project.autoSaveFiles", label = gnubase.ui.translate{id="preferences.autoSaveFiles"}},
 				{key = "editing.maxUndoSteps", label = gnubase.ui.translate{id="preferences.maxUndoSteps"}},
+				{key = "project.embedMedia", label = gnubase.ui.translate{id="preferences.embedMedia"}},
 				{key = "project.runSetupOnCreateNewProject",
 					label = gnubase.ui.translate{id="preferences.runSetupOnCreateNewProject"}},
 				{key = "project.openLastProjectOnStartup",

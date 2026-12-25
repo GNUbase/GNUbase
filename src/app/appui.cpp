@@ -497,7 +497,7 @@ namespace gnubase::app
 		}
 
 		// The track list's commands (ui::TrackList::actions, docs/features/track-list.md) and their keys.
-		constexpr std::array<ProjectCommand, 42> g_trackCommands{{
+		constexpr std::array<ProjectCommand, 48> g_trackCommands{{
 			{"track.selectPrevious",
 				"Selects the track above the topmost selected track, and its first event while an event is selected "
 				"(unless ui.upDownSelectsTracksOnly).",
@@ -570,6 +570,31 @@ namespace gnubase::app
 				"Shows the automation tracks of the selected tracks, or hides them if every one shows them.", nullptr},
 			{"track.showUsedAutomation", "Shows the automation tracks with automation on every track.", nullptr},
 			{"track.hideAllAutomation", "Hides every automation track.", nullptr},
+			// The automation panel's Show options (reference manual p. 893, docs/features/automation-panel.md).
+			{"automation.showVolume",
+				"Shows the volume automation track on every track and hides the others; with Used Only of the "
+				"automation panel (ui.automationPanel's usedOnly) only those with automation.",
+				nullptr},
+			{"automation.showPan",
+				"Shows the pan automation tracks on every track, as automation.showVolume does; repeated, those of the "
+				"next set of parameters.",
+				nullptr},
+			{"automation.showEq",
+				"Shows the automation tracks of an equalizer band on every track, as automation.showVolume does; "
+				"repeated, those of the next band.",
+				nullptr},
+			{"automation.showDynamics",
+				"Shows the gate's automation tracks on every track, as automation.showVolume does; repeated, the "
+				"compressor's, then the limiter's.",
+				nullptr},
+			{"automation.showSends",
+				"Shows the automation tracks of a send on every track, as automation.showVolume does; repeated, those "
+				"of the next send.",
+				nullptr},
+			{"automation.showInserts",
+				"Shows the automation tracks of the first eight parameters of the first insert on every track, as "
+				"automation.showVolume does; repeated, those of the next eight, then of the next insert.",
+				nullptr},
 			// Deleting automation, the automation panel's Automation Functions menu (reference manual p. 889,
 			// docs/features/automation-panel.md).
 			{"automation.deleteAll", "Deletes all automation in the project.", nullptr},
@@ -836,6 +861,7 @@ namespace gnubase::app
 	{
 		m_strings.setPseudoLocalized(pseudoLocalized);
 		m_files.setProjectSetupOpener([this](ui::Window& window) { openProjectSetup(window); });
+		m_files.takeDrops();
 		ui::registerLocalization(m_rmlui, m_strings);
 		ui::registerWidgets(m_rmlui, m_strings, &m_keys);
 		m_rmlui.loadCursors(resources / "cursors");
@@ -930,7 +956,7 @@ namespace gnubase::app
 						m_trackList->select(tracks);
 				// So do automation points (#2011). Whatever selects markers or time signature events deselects the
 				// points (onSelect, Sync Selection), so points selected beside them were selected later.
-				if (m_eventDisplay && m_markerLines && !m_eventDisplay->selectedPoints().empty())
+				if (m_eventDisplay && m_markerLines && m_eventDisplay->automationSelected())
 				{
 					m_markerLines->deselect();
 					deselectTempoEvents();
@@ -1580,6 +1606,32 @@ namespace gnubase::app
 				const std::optional<double> seconds =
 					ui::parseTime(*format, parameters.at("text").get<std::string>(), context);
 				return seconds ? engine::Json{{"seconds", *seconds}, {"ticks", context.tempo.toTicks(*seconds)}}
+							   : engine::Json::object();
+			});
+		// For the Export Audio Mixdown dialog's range: a position in samples as position displays show it in a
+		// project's primary time format, and the samples of one typed (none for text that isn't one). project has what
+		// converts it, as project.get returns it, and userFramesPerSecond.
+		const auto projectContext = [](const engine::Json& parameters)
+		{
+			const engine::Json& project = parameters.at("project");
+			return std::pair{ui::projectTime(project, project.value("userFramesPerSecond", 30)),
+				ui::timeFormatFromName(project.at("timeFormat").get<std::string>())
+					.value_or(ui::TimeFormat::BarsBeats)};
+		};
+		m_lua.addFunction("ui.formatPosition",
+			[projectContext](const engine::Json& parameters)
+			{
+				const auto [context, format] = projectContext(parameters);
+				const double seconds = parameters.at("samples").get<double>() / context.sampleRate;
+				return engine::Json{{"text", ui::formatTime(format, seconds, context)}};
+			});
+		m_lua.addFunction("ui.parsePosition",
+			[projectContext](const engine::Json& parameters)
+			{
+				const auto [context, format] = projectContext(parameters);
+				const std::optional<double> seconds =
+					ui::parseTime(format, parameters.at("text").get<std::string>(), context);
+				return seconds ? engine::Json{{"samples", ui::positionSamples(*seconds, context.sampleRate)}}
 							   : engine::Json::object();
 			});
 		// File > Import (docs/features/file-import.md): the OS's file dialog, then the event display imports the files.
@@ -3300,8 +3352,8 @@ namespace gnubase::app
 		}
 		const auto deselectPoints = [this]
 		{
-			if (m_eventDisplay && !m_eventDisplay->selectedPoints().empty())
-				m_eventDisplay->selectPoints({});
+			if (m_eventDisplay && m_eventDisplay->automationSelected())
+				m_eventDisplay->deselectAutomation();
 		};
 		m_markerLines->onSelect(
 			[this, deselectPoints](const std::vector<uint64_t>& selection)
@@ -3469,8 +3521,8 @@ namespace gnubase::app
 					m_arrangerLane->deselect();
 				if (m_signatureLane)
 					m_signatureLane->row().setSelection({});
-				if (!m_eventDisplay->selectedPoints().empty())
-					m_eventDisplay->selectPoints({}); // as the markers' onSelect does (#2011)
+				if (m_eventDisplay->automationSelected())
+					m_eventDisplay->deselectAutomation(); // as the markers' onSelect does (#2011)
 			});
 		m_markers->syncFrom(
 			[this] { return m_markerLines != nullptr ? m_markerLines->selection() : std::vector<uint64_t>(); });

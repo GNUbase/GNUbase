@@ -562,9 +562,9 @@ TEST_CASE(
 	writeFile(kit / "kick.wav", 480);
 	writeFile(kit / "2-kick.wav", 240);
 	writeFile(song / "2-take.wav", 240);
+	run(client, "project.save", {{"path", utf8(file)}, {"embedMedia", false}});
 	run(client, "media.add", {{"path", utf8(kit / "kick.wav")}});
 	gnubase::test::settlePeaks(client);
-	run(client, "project.save", {{"path", utf8(file)}, {"embedMedia", false}});
 	// The audio files that media.cleanup lists or removes, without the peak files that go with them.
 	const auto audioFiles = [&client](Json parameters = Json::object())
 	{
@@ -603,7 +603,10 @@ TEST_CASE(
 	run(client, "track.add", {{"type", "audio"}}); // the removal's step goes
 	REQUIRE(steps(client) == 1);
 	CHECK(audioFiles().size() == 2);
-	run(client, "project.save", {{"path", utf8(file)}, {"embedMedia", false}});
+	// This save copies the preset's file into the project folder; the copies' undo step still has it.
+	const Json saved = run(client, "project.save", {{"path", utf8(file)}, {"embedMedia", false}});
+	REQUIRE(saved.at("job").is_object());
+	REQUIRE(gnubase::test::waitForJob(client, saved.at("job").at("id").get<uint64_t>()).at("state") == "done");
 	const std::vector<std::string> left =
 		sorted({utf8(song / "2-take.wav"), utf8(song / "old.wav"), utf8(kit / "2-kick.wav")});
 	CHECK(audioFiles() == left);
@@ -2465,7 +2468,7 @@ TEST_CASE("clip.set keeps the names of external and shared files", "[integration
 	song.clip(song.media / "twice.wav"); // another media file of the pool, the same on the disk
 	rename(twice, "Two media files");
 
-	// A project that has no file has no folder.
+	// A project that has no file and wasn't made in a folder has no project folder.
 	Engine engine;
 	Client client(engine);
 	const Json media = run(client, "media.add", {{"path", utf8(song.library / "outside.wav")}}).at("media").at("id");

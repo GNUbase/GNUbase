@@ -149,8 +149,9 @@ values.
   enabling it (p. 871) in the same undo step. T shows `track.set`'s `trimAutomation` as `.checked`, is disabled on a
   track without a channel, and a click sends `track.set` to switch it; the themes color it in the warning color while
   on, and it stays hidden until the user setting `mixer.showTrimAutomation` (off by default) or the Set up Window Layout
-  pane's Trim Automation toggle shows it, so the default strips keep R and W alone. Input and output busses have R and W without T (#2339): R switches the
-  `read` of every lane of the bus's pre, equalizer and strip parameters in one undo step and is disabled without lanes;
+  pane's Trim Automation toggle shows it, so the default strips keep R and W alone. Input and output busses have R and W
+  without T (#2339): R switches the `read` of every lane of the bus, its pre, equalizer and strip parameters and an
+  output bus's direct routing switches, in one undo step and is disabled without lanes;
   W (`.checked` with `bus.set`'s `writeAutomation`, `.writing` while a lane of the bus writes) sends `bus.set`, or
   `automation.punchOut` of the bus on a click while writing ([channel-strip.md](channel-strip.md),
   [automation.md](automation.md)).

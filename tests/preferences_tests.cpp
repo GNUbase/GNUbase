@@ -822,8 +822,8 @@ TEST_CASE("the preferences dialog saves, chooses, renames and deletes preference
 	click(app, "#preferences-save-preset");
 	CHECK(app.call("settings.get", {{"key", "preferences.presets"}}).at("value").at("General") ==
 		Json({{"editing.maxUndoSteps", 0}, {"project.autoSave", true}, {"project.autoSaveFiles", 8},
-			{"project.autoSaveInterval", 15}, {"project.openLastProjectOnStartup", false},
-			{"project.runSetupOnCreateNewProject", false}}));
+			{"project.autoSaveInterval", 15}, {"project.embedMedia", false},
+			{"project.openLastProjectOnStartup", false}, {"project.runSetupOnCreateNewProject", false}}));
 	click(app, "#preferences-cancel");
 	CHECK(closed(app));
 	CHECK(app.call("settings.get", {{"key", "project.autoSaveFiles"}}).at("value") == 5);
@@ -852,8 +852,8 @@ TEST_CASE("the preferences dialog saves, chooses, renames and deletes preference
 	CHECK(app.call("settings.get", {{"key", "preferences.presets"}}).at("value") ==
 		Json({{"General",
 			{{"editing.maxUndoSteps", 0}, {"project.autoSave", true}, {"project.autoSaveFiles", 8},
-				{"project.autoSaveInterval", 15}, {"project.openLastProjectOnStartup", false},
-				{"project.runSetupOnCreateNewProject", false}}}}));
+				{"project.autoSaveInterval", 15}, {"project.embedMedia", false},
+				{"project.openLastProjectOnStartup", false}, {"project.runSetupOnCreateNewProject", false}}}}));
 	CHECK(element(app, "#preferences-preset").at("value") == "");
 
 	// Delete without a chosen preset says why and leaves the name field alone.
