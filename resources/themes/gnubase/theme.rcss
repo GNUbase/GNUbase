@@ -1172,6 +1172,10 @@
 		border-color: #e12ad8;
 		background-color: #e12ad81a;
 	}
+	.event-display .automation-scale
+	{
+		background-color: #e12ad8;
+	}
 	.event-display .volume-curve-editor
 	{
 		border-width: 1dp;
@@ -2072,6 +2076,10 @@
 	.insert-divider.at .insert-divider-line
 	{
 		background-color: #10dff2;
+	}
+	.insert.drop-target .insert-name
+	{
+		color: #10dff2;
 	}
 	menuitem svg.effect-favorite
 	{

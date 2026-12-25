@@ -264,11 +264,12 @@ namespace gnubase::ui
 		{
 			Treble,
 			Bass,
+			Percussion,
 		};
 
 		int clefCenterStep(Clef clef)
 		{
-			return clef == Clef::Treble ? 41 : 29; // the middle line: B4 for treble, D3 for bass
+			return clef == Clef::Bass ? 29 : 41; // the middle line: D3 for bass, B4 for treble and percussion
 		}
 
 		// The clef whose staff holds a part's range with the fewest ledger steps, treble on a tie.
@@ -334,6 +335,16 @@ namespace gnubase::ui
 			const double stroke = std::max(1.0F, std::round(unit * 0.3F));
 			const auto point = [&](double dx, double dy)
 			{ return Rml::Vector2<double>{x + (dx * unit), centerY + (dy * unit)}; };
+			if (clef == Clef::Percussion)
+			{
+				for (const float at : {-0.6F, 0.6F})
+				{
+					const float bar = std::round(x + (at * unit));
+					quad(mesh, bar, centerY - (2.0F * unit), bar + std::max(1.0F, std::round(unit * 0.6F)),
+						centerY + (2.0F * unit), colour);
+				}
+				return;
+			}
 			if (clef == Clef::Treble)
 			{
 				polyline(mesh, {point(0, -3.4), point(0, 4.2)}, colour, stroke);
@@ -368,6 +379,115 @@ namespace gnubase::ui
 			mesh.vertices.push_back({vertex(b.x + dx + dy, b.y + dy - dx), colour, {}});
 			mesh.vertices.push_back({vertex(a.x - dx + dy, a.y - dy - dx), colour, {}});
 			mesh.indices.insert(mesh.indices.end(), {base, base + 1, base + 2, base, base + 2, base + 3});
+		}
+
+		// A drum sound's notehead around (x, y), rx and ry to either side; long ones (half and whole notes) are hollow,
+		// or ringed where the head has no inside.
+		void drawNotehead(Rml::Mesh& mesh, PartContents::Notehead head, bool isLong, float x, float y, float rx,
+			float ry, Colour colour)
+		{
+			using Notehead = PartContents::Notehead;
+			const float stroke = std::max(1.0F, std::round(std::min(rx, ry) * 0.35F));
+			const auto point = [&](double dx, double dy) { return Rml::Vector2<double>{x + (dx * rx), y + (dy * ry)}; };
+			// A shape filled, or its outline for a long note.
+			const auto shape = [&](std::initializer_list<Rml::Vector2<double>> corners)
+			{
+				if (isLong)
+				{
+					polyline(mesh, corners, colour, stroke);
+					line(mesh, *(corners.end() - 1), *corners.begin(), colour, stroke);
+					return;
+				}
+				const auto base = static_cast<int>(mesh.vertices.size());
+				for (const Rml::Vector2<double>& corner : corners)
+					mesh.vertices.push_back(
+						{Rml::Vector2f(static_cast<float>(corner.x), static_cast<float>(corner.y)), colour, {}});
+				for (int i = 1; i + 1 < static_cast<int>(corners.size()); ++i)
+					mesh.indices.insert(mesh.indices.end(), {base, base + i, base + i + 1});
+			};
+			const auto cross = [&](double size)
+			{
+				line(mesh, point(-size, -size), point(size, size), colour, stroke);
+				line(mesh, point(-size, size), point(size, -size), colour, stroke);
+			};
+			switch (head)
+			{
+			case Notehead::Default:
+				if (isLong)
+					ellipseRing(mesh, x, y, rx, ry, std::max(1.0F, std::round(std::min(rx, ry) * 0.45F)), colour);
+				else
+					ellipse(mesh, x, y, rx, ry, colour);
+				break;
+			case Notehead::Circled:
+				ellipseRing(mesh, x, y, rx, ry, stroke, colour);
+				if (!isLong)
+					ellipse(mesh, x, y, rx * 0.5F, ry * 0.5F, colour);
+				break;
+			case Notehead::X:
+			case Notehead::CircleX:
+				if (isLong || head == Notehead::CircleX)
+				{
+					ellipseRing(mesh, x, y, rx, ry, stroke, colour);
+					cross(0.6);
+				}
+				else
+				{
+					cross(1.0);
+				}
+				break;
+			case Notehead::Plus:
+				if (isLong)
+					ellipseRing(mesh, x, y, rx, ry, stroke, colour);
+				line(mesh, point(-1, 0), point(1, 0), colour, stroke);
+				line(mesh, point(0, -1), point(0, 1), colour, stroke);
+				break;
+			case Notehead::Diamond:
+				shape({point(0, -1), point(1, 0), point(0, 1), point(-1, 0)});
+				break;
+			case Notehead::TriangleUp:
+				shape({point(0, -1), point(1, 1), point(-1, 1)});
+				break;
+			case Notehead::TriangleDown:
+				shape({point(-1, -1), point(1, -1), point(0, 1)});
+				break;
+			case Notehead::TriangleLeft:
+				shape({point(1, -1), point(1, 1), point(-1, 0)});
+				break;
+			case Notehead::TriangleRight:
+				shape({point(-1, -1), point(1, 0), point(-1, 1)});
+				break;
+			case Notehead::Slash:
+				shape({point(0.3, -1), point(1, -1), point(-0.3, 1), point(-1, 1)});
+				break;
+			case Notehead::Rectangular:
+				shape({point(-1, -1), point(1, -1), point(1, 1), point(-1, 1)});
+				break;
+			}
+		}
+
+		// The mark of a drum sound's playing technique around (x, y), radius to either side.
+		void drawTechnique(
+			Rml::Mesh& mesh, PartContents::TechniqueMark mark, float x, float y, float radius, Colour colour)
+		{
+			const float stroke = std::max(1.0F, std::round(radius * 0.35F));
+			if (mark == PartContents::TechniqueMark::Open || mark == PartContents::TechniqueMark::HalfOpen)
+				ellipseRing(mesh, x, y, radius, radius, stroke, colour);
+			if (mark == PartContents::TechniqueMark::Closed)
+				line(mesh, {x - radius, y}, {x + radius, y}, colour, stroke);
+			if (mark == PartContents::TechniqueMark::Closed || mark == PartContents::TechniqueMark::HalfOpen)
+				line(mesh, {x, y - radius}, {x, y + radius}, colour, stroke);
+		}
+
+		// Where notation has a part's note: by its pitch in the part's key, or at its drum sound's display note, whose
+		// accidental a percussion staff doesn't show. None for a drum sound without an instrument type.
+		std::optional<Spelling> notated(const PartContents::Part& part, const PartContents::Note& note)
+		{
+			const PartContents::DrumNotation* drum = part.drum(note);
+			if (drum == nullptr)
+				return spellPitch(note.pitch, part.keySignature);
+			if (!drum->shown)
+				return std::nullopt;
+			return Spelling{spellPitch(drum->displayNote, 0).step, 0};
 		}
 
 		// A number attribute; fallback if it is missing or not a finite number.
@@ -825,20 +945,16 @@ namespace gnubase::ui
 				{
 					range.lowest = std::min(range.lowest, part.row(note));
 					range.highest = std::max(range.highest, part.row(note));
-					if (!part.drums)
+					if (const auto spelling = part.drums ? std::nullopt : notated(part, note))
 					{
-						const int step = spellPitch(note.pitch, part.keySignature).step;
-						if (!spelled)
-						{
-							range.lowestStep = step;
-							range.highestStep = step;
-							spelled = true;
-						}
-						else
-						{
-							range.lowestStep = std::min(range.lowestStep, step);
-							range.highestStep = std::max(range.highestStep, step);
-						}
+						// A drum sound's voice says where its stem goes: that has room too.
+						constexpr int stem = 4;
+						const DrumNotation* drum = part.drum(note);
+						const int lowest = spelling->step - (drum != nullptr && drum->voice % 2 != 0 ? stem : 0);
+						const int highest = spelling->step + (drum != nullptr && drum->voice % 2 == 0 ? stem : 0);
+						range.lowestStep = spelled ? std::min(range.lowestStep, lowest) : lowest;
+						range.highestStep = spelled ? std::max(range.highestStep, highest) : highest;
+						spelled = true;
 					}
 				}
 				ranges.push_back(range);
@@ -891,7 +1007,8 @@ namespace gnubase::ui
 					const float partLeft = frame.x(part->start);
 					const float partRight = frame.x(part->end());
 					const float partWidth = partRight - partLeft;
-					const Clef clef = chooseClef(range.lowestStep, range.highestStep);
+					const Clef clef = part->percussion != nullptr ? Clef::Percussion
+																  : chooseClef(range.lowestStep, range.highestStep);
 					const int centerStep = clefCenterStep(clef);
 					const int topStep = std::max(range.highestStep, centerStep + 4);
 					const int bottomStep = std::min(range.lowestStep, centerStep - 4);
@@ -929,18 +1046,21 @@ namespace gnubase::ui
 						struct ShownNote
 						{
 							const Note* note = nullptr;
-							int step = 0;
-							int accidental = 0;
 							int exponent = 0;
 							float cx = 0.0F;
 							float cy = 0.0F;
 						};
-						std::vector<ShownNote> shown;
+						// The notes by voice: a drum map's four, whose stems go up and down in turn, or all in one.
+						std::array<std::vector<ShownNote>, 4> voices;
 						auto note = std::lower_bound(part->notes.begin(), part->notes.end(), left,
 							[](const Note& item, double position) { return item.start < position; });
 						for (; note != part->notes.end() && note->start < right; ++note)
 						{
-							const Spelling spelling = spellPitch(note->pitch, part->keySignature);
+							const std::optional<Spelling> place = notated(*part, *note);
+							if (!place)
+								continue;
+							const Spelling spelling = *place;
+							const DrumNotation* drum = part->drum(*note);
 							const int offset = spelling.step - centerStep;
 							const float accWidth =
 								spelling.accidental != 0 ? accidentalWidth(unit, spelling.accidental) : 0.0F;
@@ -971,12 +1091,19 @@ namespace gnubase::ui
 								drawAccidental(mesh, spelling.accidental, accLeft, cy, unit, notes);
 							}
 							const int exponent = noteValueExponent(note->lengthTicks);
-							if (exponent >= 1)
-								ellipseRing(mesh, cx, cy, noteHalfWidth, halfHeight,
-									std::max(1.0F, std::round(std::min(noteHalfWidth, halfHeight) * 0.45F)), notes);
-							else
-								ellipse(mesh, cx, cy, noteHalfWidth, halfHeight, notes);
-							shown.push_back({&*note, spelling.step, spelling.accidental, exponent, cx, cy});
+							drawNotehead(mesh, drum != nullptr ? drum->notehead : Notehead::Default, exponent >= 1, cx,
+								cy, noteHalfWidth, halfHeight, notes);
+							const size_t voice = drum != nullptr ? drum->voice : 0;
+							if (drum != nullptr && drum->mark != TechniqueMark::None)
+							{
+								const float radius = std::max(1.0F, std::round(unit * 0.6F));
+								const float away = halfHeight + radius + std::max(1.0F, std::round(unit * 0.3F));
+								drawTechnique(mesh, drum->mark, cx,
+									std::clamp(
+										voice % 2 == 0 ? cy + away : cy - away, y0 + radius, std::max(y0, y1 - radius)),
+									radius, notes);
+							}
+							voices.at(voice).push_back({&*note, exponent, cx, cy});
 						}
 						const int beats = std::max(1, part->beats);
 						const int beatType = part->beatType > 0 ? part->beatType : 4;
@@ -999,87 +1126,102 @@ namespace gnubase::ui
 						const float flagStep = std::max(2.0F, std::round(unit * 0.8F));
 						const float beamThickness = std::max(1.0F, std::round(unit * 0.5F));
 						const float beamSpacing = beamThickness + std::max(1.0F, std::round(unit * 0.4F));
-						size_t index = 0;
-						while (index < shown.size())
+						for (size_t voice = 0; voice < voices.size(); ++voice)
 						{
-							const ShownNote& first = shown[index];
-							if (first.exponent >= 0)
-							{
-								if (first.exponent <= 1)
+							// Of notes at the same position the longest first, so that a shorter one can share a beam
+							// with what follows, such as a hi-hat's eighths over a snare drum.
+							std::vector<ShownNote>& shown = voices.at(voice);
+							std::stable_sort(shown.begin(), shown.end(),
+								[](const ShownNote& a, const ShownNote& b)
 								{
-									const bool up = first.cy >= centerY;
-									const float end =
+									return std::make_pair(a.note->ticks, -a.exponent) <
+										std::make_pair(b.note->ticks, -b.exponent);
+								});
+							// A drum map's voices have their stems' direction, other notes the side with more staff.
+							const auto stemUp = [&](float y)
+							{ return part->percussion != nullptr ? voice % 2 == 0 : y >= centerY; };
+							size_t index = 0;
+							while (index < shown.size())
+							{
+								const ShownNote& first = shown[index];
+								if (first.exponent >= 0)
+								{
+									if (first.exponent <= 1)
+									{
+										const bool up = stemUp(first.cy);
+										const float end = up ? std::max(y0, first.cy - stemLength)
+															 : std::min(y1, first.cy + stemLength);
+										if (up ? end < first.cy : end > first.cy)
+											drawStem(first, up, end);
+									}
+									++index;
+									continue;
+								}
+								size_t end = index + 1;
+								while (end < shown.size() && shown[end].exponent == first.exponent &&
+									shown[end].note->ticks > shown[end - 1].note->ticks &&
+									beatOf(shown[end].note->ticks) == beatOf(first.note->ticks))
+									++end;
+								if (end - index >= 2)
+								{
+									float sum = 0.0F;
+									for (size_t i = index; i < end; ++i)
+										sum += shown[i].cy;
+									const bool up = stemUp(sum / static_cast<float>(end - index));
+									const int beams = -first.exponent;
+									float minStemX = std::numeric_limits<float>::max();
+									float maxStemX = std::numeric_limits<float>::lowest();
+									float beamEdge =
+										up ? std::numeric_limits<float>::max() : std::numeric_limits<float>::lowest();
+									for (size_t i = index; i < end; ++i)
+									{
+										const float stemX = stemXFor(shown[i], up);
+										minStemX = std::min(minStemX, stemX);
+										maxStemX = std::max(maxStemX, stemX);
+										const float desired = up ? shown[i].cy - stemLength : shown[i].cy + stemLength;
+										beamEdge = up ? std::min(beamEdge, desired) : std::max(beamEdge, desired);
+									}
+									beamEdge = up ? std::max(y0, beamEdge) : std::min(y1, beamEdge);
+									for (size_t i = index; i < end; ++i)
+										if (up ? beamEdge < shown[i].cy : beamEdge > shown[i].cy)
+											drawStem(shown[i], up, beamEdge);
+									const float beamX0 = minStemX;
+									const float beamX1 = maxStemX + stemWidth;
+									for (int k = 0; k < beams; ++k)
+									{
+										if (up)
+										{
+											const float y = beamEdge + (static_cast<float>(k) * beamSpacing);
+											quad(mesh, beamX0, y, beamX1, y + beamThickness, notes);
+										}
+										else
+										{
+											const float y =
+												beamEdge - beamThickness - (static_cast<float>(k) * beamSpacing);
+											quad(mesh, beamX0, y, beamX1, y + beamThickness, notes);
+										}
+									}
+								}
+								else
+								{
+									const bool up = stemUp(first.cy);
+									const float stemEnd =
 										up ? std::max(y0, first.cy - stemLength) : std::min(y1, first.cy + stemLength);
-									if (up ? end < first.cy : end > first.cy)
-										drawStem(first, up, end);
-								}
-								++index;
-								continue;
-							}
-							size_t end = index + 1;
-							while (end < shown.size() && shown[end].exponent == first.exponent &&
-								shown[end].note->ticks > shown[end - 1].note->ticks &&
-								beatOf(shown[end].note->ticks) == beatOf(first.note->ticks))
-								++end;
-							if (end - index >= 2)
-							{
-								float sum = 0.0F;
-								for (size_t i = index; i < end; ++i)
-									sum += shown[i].cy;
-								const bool up = (sum / static_cast<float>(end - index)) >= centerY;
-								const int beams = -first.exponent;
-								float minStemX = std::numeric_limits<float>::max();
-								float maxStemX = std::numeric_limits<float>::lowest();
-								float beamEdge =
-									up ? std::numeric_limits<float>::max() : std::numeric_limits<float>::lowest();
-								for (size_t i = index; i < end; ++i)
-								{
-									const float stemX = stemXFor(shown[i], up);
-									minStemX = std::min(minStemX, stemX);
-									maxStemX = std::max(maxStemX, stemX);
-									const float desired = up ? shown[i].cy - stemLength : shown[i].cy + stemLength;
-									beamEdge = up ? std::min(beamEdge, desired) : std::max(beamEdge, desired);
-								}
-								beamEdge = up ? std::max(y0, beamEdge) : std::min(y1, beamEdge);
-								for (size_t i = index; i < end; ++i)
-									if (up ? beamEdge < shown[i].cy : beamEdge > shown[i].cy)
-										drawStem(shown[i], up, beamEdge);
-								const float beamX0 = minStemX;
-								const float beamX1 = maxStemX + stemWidth;
-								for (int k = 0; k < beams; ++k)
-								{
-									if (up)
+									if (up ? stemEnd < first.cy : stemEnd > first.cy)
 									{
-										const float y = beamEdge + (static_cast<float>(k) * beamSpacing);
-										quad(mesh, beamX0, y, beamX1, y + beamThickness, notes);
-									}
-									else
-									{
-										const float y =
-											beamEdge - beamThickness - (static_cast<float>(k) * beamSpacing);
-										quad(mesh, beamX0, y, beamX1, y + beamThickness, notes);
+										drawStem(first, up, stemEnd);
+										const int flags = -first.exponent;
+										const float stemX = stemXFor(first, up);
+										for (int k = 0; k < flags; ++k)
+										{
+											const float y = up ? stemEnd + (static_cast<float>(k) * flagStep)
+															   : stemEnd - (static_cast<float>(k) * flagStep);
+											flag(mesh, stemX + stemWidth, y, flagWidth, flagHeight, up, notes);
+										}
 									}
 								}
+								index = end;
 							}
-							else
-							{
-								const bool up = first.cy >= centerY;
-								const float stemEnd =
-									up ? std::max(y0, first.cy - stemLength) : std::min(y1, first.cy + stemLength);
-								if (up ? stemEnd < first.cy : stemEnd > first.cy)
-								{
-									drawStem(first, up, stemEnd);
-									const int flags = -first.exponent;
-									const float stemX = stemXFor(first, up);
-									for (int k = 0; k < flags; ++k)
-									{
-										const float y = up ? stemEnd + (static_cast<float>(k) * flagStep)
-														   : stemEnd - (static_cast<float>(k) * flagStep);
-										flag(mesh, stemX + stemWidth, y, flagWidth, flagHeight, up, notes);
-									}
-								}
-							}
-							index = end;
 						}
 					}
 				}

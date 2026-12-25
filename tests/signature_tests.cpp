@@ -218,7 +218,8 @@ TEST_CASE("time signature events change the bars from theirs on, and the first o
 	const Json added = run(client, "signature.add", change(2, 3, 4));
 	CHECK(added.at("bar") == 2);
 	CHECK(added.at("signatures") == Json::array({change(0, 4, 4), change(2, 3, 4)}));
-	CHECK(eventNames(client) == std::vector<std::string>{"signature.changed", "history.changed"});
+	CHECK(
+		eventNames(client) == std::vector<std::string>{"signature.changed", "history.changed", "project.titleChanged"});
 	// Bars 1 and 2 in 4/4, from bar 3 in 3/4.
 	CHECK(signatures(client).barStart(3) == (8 + 3) * g_ticksPerQuarter);
 
@@ -333,9 +334,9 @@ TEST_CASE("the signature track's lock keeps its time signature events as they ar
 	Engine engine;
 	Client client(engine);
 	const ObjectId track = addTrack(client, {{"type", "signature"}});
-	const ObjectId audio = addTrack(client, {{"type", "audio"}});
+	const ObjectId folder = addTrack(client, {{"type", "folder"}});
 	run(client, "signature.add", change(2, 7, 8));
-	CHECK_THAT(reject(client, "track.set", {{"track", audio}, {"lock", true}}), ContainsSubstring("signature track"));
+	CHECK_THAT(reject(client, "track.set", {{"track", folder}, {"lock", true}}), ContainsSubstring("signature track"));
 	CHECK(run(client, "track.set", {{"track", track}, {"lock", true}}).at("track").at("lock") == true);
 	const Json before = run(client, "project.get").at("signatures");
 	CHECK_THAT(reject(client, "signature.add", change(4, 3, 4)), ContainsSubstring("locked"));

@@ -125,8 +125,8 @@ namespace gnubase::engine
 		// The folder in the project's media folder that the command writes its files into.
 		fs::path writeFolder(const ProjectModel& model, const char* name)
 		{
-			require(!model.file().empty(), "save the project first: the files go into the folder of its project file");
-			const fs::path folder = mediaFolderFor(fs::u8path(model.file())) / name;
+			require(!model.mediaFolder().empty(), "save the project first: the files go into its project folder");
+			const fs::path folder = model.mediaFolder() / name;
 			std::error_code error;
 			fs::create_directories(folder, error);
 			require(!error, "can't create " + folder.u8string() + ": " + error.message());

@@ -18,7 +18,7 @@ since #611), whose result has the tracks, media files and events.
 MP3, Ogg Vorbis and AAC files are always converted, whatever the options say (reference manual p. 360): each is written
 as a 32-bit float WAV file at its own sample rate into the media folder, and the media file, clip and event use the WAV
 file, while the clip and track keep the name of the file imported. FLAC files stay as they are. A project without a file
-has no media folder yet, so its MP3, Ogg Vorbis and AAC files go where its recordings go: `Recordings` in the settings
+that wasn't made in a project folder ([project-files.md](project-files.md)) has no media folder yet, so its MP3, Ogg Vorbis and AAC files go where its recordings go: `Recordings` in the settings
 folder, or the temporary folder without one (`unsavedMediaFolder` in `src/engine/media/backup.h`,
 [recording.md](recording.md)), and are referenced from there; without either folder the import refuses them. Saving the
 project copies them into its media folder, as it does its recordings, so that they end up in the project's `Audio`
@@ -46,7 +46,7 @@ The options of the reference's Import Options dialog:
   and `oneTrack` say.
 
 With **clipsOnly** the files only go into the pool, as clips without tracks or events (the pool's Import Medium,
-[pool.md](pool.md)). `copy`, `convert` and `splitChannels` need a saved project. Reads, conversions and splits run as a
+[pool.md](pool.md)). `copy`, `convert` and `splitChannels` need a project folder. Reads, conversions and splits run as a
 job, off the command thread, as `media.convert` does, and the command returns the job at once; `job.progress` says which
 file it works on and `job.cancel` stops it. Once the job finishes, the import is one undo step ("Import audio files")
 made of the `media.add`, `clip.add`, `track.add` and `audioEvent.add` a client would send, so it emits their events. A
@@ -140,7 +140,7 @@ All of it is the one undo step of the import.
   dropped; with Import Dropped File as Single Part into one part, on the MIDI or instrument track of the lane under the
   mouse or of the track list row, or on a new track elsewhere. Audio files open the **Import Options** dialog
   (`resources/ui/import-options.rml`): Copy Files to Project Folder, Convert to Project Sample Rate, Split Channels and
-  Import Files on One Track. The first three are disabled while the project has no file (`project.location`), the last
+  Import Files on One Track. The first three are disabled while the project has no media folder (`project.location`), the last
   for a single file and for files dropped on a track, which all go on it. Split Channels has the Name Format pop-up
   (`nameFormat`), disabled with it. OK sends `audioFile.import`. The dialog takes its title, labels, drop-down choices
   and buttons from the string table (`importOptions.*` and `common.*`, [localization.md](localization.md)).
