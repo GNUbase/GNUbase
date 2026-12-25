@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <cstdint>
 #include <functional>
 #include <initializer_list>
@@ -271,6 +272,52 @@ TEST_CASE("an embedded editor opens in a frame window of its host process", "[in
 	REQUIRE(f.gui->guiCreate(plugin::WindowApi::Win32, true));
 	REQUIRE(f.gui->guiShow());
 	CHECK(frameOf(*f.remote) == nullptr);
+	f.gui->guiDestroy();
+}
+
+TEST_CASE("an editor's frame gives a picture of what the editor paints, also on no monitor", "[integration]")
+{
+	Fixture f;
+	const auto* capture = plugin::extension<plugin::GuiCapture>(*f.remote);
+	REQUIRE(capture != nullptr);
+	plugin::EditorImage image;
+	std::string error;
+	CHECK(!capture->guiCapture(image, error));
+	CHECK(error == "the plugin's editor has no frame window to take a picture of");
+
+	HWND frame = f.open();
+	REQUIRE(MonitorFromWindow(frame, MONITOR_DEFAULTTONULL) == nullptr);
+	const auto pixel = [&image](uint32_t x, uint32_t y)
+	{
+		const auto at = image.pixels.begin() + ((static_cast<std::ptrdiff_t>(y) * image.width) + x) * 4;
+		return std::vector<uint8_t>(at, at + 4);
+	};
+	const std::vector<uint8_t> orange = {255, 128, 0, 255};
+	const std::vector<uint8_t> blue = {0, 64, 255, 255};
+	REQUIRE(capture->guiCapture(image, error));
+	CHECK(image.width == 640);
+	CHECK(image.height == 480);
+	REQUIRE(image.pixels.size() == size_t{640} * 480 * 4);
+	CHECK(pixel(0, 0) == orange);
+	CHECK(pixel(639, 0) == orange);
+	CHECK(pixel(0, 479) == orange);
+	CHECK(pixel(607, 447) == orange);
+	CHECK(pixel(608, 448) == blue);
+	CHECK(pixel(639, 479) == blue);
+
+	// It has the size the engine gave the editor, and there is none of a hidden or a floating one.
+	REQUIRE(f.gui->guiSetSize(816, 608));
+	REQUIRE(capture->guiCapture(image, error));
+	CHECK(image.width == 816);
+	CHECK(image.height == 608);
+	REQUIRE(f.gui->guiHide());
+	CHECK(!capture->guiCapture(image, error));
+	CHECK(error == "the plugin's editor is hidden or can't be captured");
+	f.gui->guiDestroy();
+	REQUIRE(f.gui->guiCreate(plugin::WindowApi::Win32, true));
+	REQUIRE(f.gui->guiShow());
+	CHECK(!capture->guiCapture(image, error));
+	CHECK(error == "the plugin's editor has no frame window to take a picture of");
 	f.gui->guiDestroy();
 }
 

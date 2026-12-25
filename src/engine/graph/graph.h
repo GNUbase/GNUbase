@@ -45,6 +45,8 @@ namespace gnubase::engine::graph
 		SoundOutput,   // a drum sound's way to another instrument track: what the channel took out for it there
 		VcaMeter,      // a VCA fader's meter: the sum of its channels' outputs, which goes nowhere
 		DirectRoute,   // the switch of one of a channel's automated direct routing destinations (identity: the slot)
+		BusSource,     // what plays into an output bus with plugin slots, before them: the bus's pre section
+		BusFader,      // the equalizer, dynamics and fader of an output bus with post-fader slots, before those
 	};
 
 	const char* toString(NodeKind kind);
@@ -63,7 +65,9 @@ namespace gnubase::engine::graph
 		// same. The processor writes every channel of it, after the node's own ones.
 		ChannelFormat output = ChannelFormat::None;
 		uint32_t identity = g_autoIdentity; // its ordinal among its kind and object, or its place in the graph
-		bool toDevice = false; // an output bus that plays on the device: no parent bus, no parent channel (#71)
+		// An output bus that plays on the device: no parent bus, no parent channel (#71). With plugin slots, each of
+		// its nodes, from its source node to its own (#2911).
+		bool toDevice = false;
 		// Anticipative processing (#192): whether the node must run in the device's block, because live input reaches
 		// it (a monitored channel, an input bus), because it takes events from outside the graph (events(node)), or
 		// because something other than the graph reads its buffers or events after process, as the audio thread's
@@ -155,21 +159,23 @@ namespace gnubase::engine::graph
 	// busses take theirs from their parent's. A channel with plugin slots also has a source node, which takes what
 	// plays into the channel, a node per pre-fader slot after it, then the channel's node, then a node per post-fader
 	// slot from top to bottom (#282, #113); these come after the channels. A post-fader slot runs in the channel's
-	// output format. A slot whose stereo output is split (#638) has its node in at least stereo and feeds the first
-	// nodes of the two mono channels it is routed to, by channel-mapped connections, instead of the nodes after it in
-	// its own channel; a post-fader slot that splits its output at the end leaves its channel's output silent.
-	// Then a node per send with a destination, by channel and send number, and a node per cue send: a post-fader send
-	// receives its channel's output in that format; a pre-fader send, in the channel's format, only follows its
-	// channel, whose strip hands it the audio before the fader (ChannelStrip). Each sends to its destination's first
-	// node (a cue mix is an output bus node at its end). An output or a send to a plugin's side-chain input (#74) goes
-	// to the node that runs the plugin instead, by a connection with that input's port. Then a node per MIDI send that
-	// plays to another instrument track, by channel and slot, which follows the node its channel's sequencer runs in
-	// and sends events to that instrument's first node. Then a meter node per VCA fader with channels, in the main
-	// mix's format (stereo without one), which receives their outputs. While channels listen, a listen node per
-	// listening channel receives its output after the fader, and a listen bus in the main mix's format comes last and
-	// receives the listen nodes. fading: channels that stopped listening and still glide out, which keep their listen
-	// node. fadingSends: sends that went or moved to another destination and still glide out (AudioEngine), each with a
-	// node after its channel's other send nodes.
+	// output format. A top-level output bus with plugin slots (#2911) gets a source node and slot nodes in the same
+	// order; its own node stays the last one, whose audio the device, recordings and exports take: with post-fader
+	// slots the fader has a node of its own before them (BusFader). A slot whose stereo output is split (#638) has its
+	// node in at least stereo and feeds the first nodes of the two mono channels it is routed to, by channel-mapped
+	// connections, instead of the nodes after it in its own channel; a post-fader slot that splits its output at the
+	// end leaves its channel's output silent. Then a node per send with a destination, by channel and send number, and
+	// a node per cue send: a post-fader send receives its channel's output in that format; a pre-fader send, in the
+	// channel's format, only follows its channel, whose strip hands it the audio before the fader (ChannelStrip). Each
+	// sends to its destination's first node (a cue mix is an output bus node at its end). An output or a send to a
+	// plugin's side-chain input (#74) goes to the node that runs the plugin instead, by a connection with that input's
+	// port. Then a node per MIDI send that plays to another instrument track, by channel and slot, which follows the
+	// node its channel's sequencer runs in and sends events to that instrument's first node. Then a meter node per VCA
+	// fader with channels, in the main mix's format (stereo without one), which receives their outputs. While channels
+	// listen, a listen node per listening channel receives its output after the fader, and a listen bus in the main
+	// mix's format comes last and receives the listen nodes. fading: channels that stopped listening and still glide
+	// out, which keep their listen node. fadingSends: sends that went or moved to another destination and still glide
+	// out (AudioEngine), each with a node after its channel's other send nodes.
 	GraphDesc describe(const RenderSnapshot& snapshot, const std::vector<ObjectId>& fading = {},
 		const std::vector<FadingSend>& fadingSends = {});
 
@@ -421,7 +427,7 @@ namespace gnubase::engine::graph
 			size_t firstChannel = 0;              // into m_channels
 			uint32_t inputLatency = 0;            // pathLatency without the processor's own
 			uint32_t pathLatency = 0;
-			bool toDevice = false; // an output bus that plays on the device
+			bool toDevice = false; // a node of an output bus that plays on the device
 			bool live = true;      // processed in the device's block; otherwise prefetched
 		};
 
