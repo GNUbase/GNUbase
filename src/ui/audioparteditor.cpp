@@ -5,6 +5,7 @@
 #include "engine/midi/quantizesettings.h"
 #include "platform/log.h"
 #include "ui/colormenu.h"
+#include "ui/docking.h"
 #include "ui/localization.h"
 #include "ui/quantizepanel.h"
 #include "ui/timeformat.h"
@@ -215,32 +216,48 @@ namespace gnubase::ui
 				g_nudges[i].command + R"(" title=")" + g_nudges[i].title + R"(">)" + g_nudgeLabels[i] + "</button>";
 		for (const auto& [field, label] : std::vector<std::pair<const char*, const char*>>{
 				 {"start", "Start"}, {"end", "End"}, {"length", "Length"}, {"volume", "Volume"}})
-			info += std::string(R"(<div class="info-field" info-field=")") + field + R"("><span class="info-label">)" +
-				label + R"(</span><textdisplay class="display" field=")" + field + R"("/></div>)";
-		root.SetInnerRML(
-			R"(<div class="toolbar audio-part-editor-toolbar">)"
-			R"(<button class="ape-solo icon-only" ape-solo="" title="Solo Editor"><svg class="icon" src="../icons/track-solo.svg"/></button>)"
-			R"(<button class="ape-solo-mode icon-only" title="Solo Editor Mode">)"
-			R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)" +
-			tools +
-			R"(<button class="ape-colors" disabled="" title="Select Color for Selected Events">Color</button>)"
-			R"(<button class="ape-nudge-settings" title="Nudge Settings">Nudge Settings</button>)"
-			R"(<button class="ape-nudge-toggle" title="Show Nudge Buttons">...</button>)"
-			R"(<button class="ape-snap icon-only" ape-snap="on" command="edit.snap" title="Snap On/Off">)"
-			R"(<svg class="icon" src="../icons/general-snap.svg"/></button>)"
-			R"(<button class="ape-snap-zero icon-only" ape-snap="zeroCrossing" title="Snap to Zero Crossing">)"
-			R"(<svg class="icon" src="../icons/general-zero-crossing.svg"/></button>)"
-			R"(<button class="ape-snap-type" data-i18n-title="toolbar.snapType" data-i18n="snapType.grid">Grid</button>)"
-			R"(<button class="ape-grid-type" data-i18n-title="toolbar.gridType" data-i18n="gridType.bar">Bar</button>)"
-			R"(<button class="ape-part-borders-toggle" title="Show Part Borders">Part Borders</button>)"
-			R"(<div class="ape-quantize toolbar-quantize"/>)"
-			R"(<button class="ape-audition icon-only" ape-audition="" title="Audition"><svg class="icon" src="../icons/tool-audition.svg"/></button>)"
-			R"(<button class="ape-audition-loop icon-only" ape-audition-loop="" title="Audition Loop"><svg class="icon" src="../icons/transport-loop.svg"/></button>)"
-			R"(<slider class="ape-audition-volume" title="Audition Volume" min="-40" max="0" default="0" step="0.5" value="0"/>)"
+			info += std::string(R"(<div class="info-field" info-field=")") + field + R"(" section=")" + field +
+				R"(" label=")" + label + R"("><span class="info-label">)" + label +
+				R"(</span><textdisplay class="display" field=")" + field + R"("/></div>)";
+		// The toolbar's and the info line's sections, which their setup panes show, hide and order (p. 1575): sets of
+		// this editor's own (docs/features/docking.md). The info line's switch stays on the right.
+		const auto section = [](const char* id, const char* label, const std::string& content)
+		{
+			return std::string(R"(<div class="toolbar-section" section=")") + id + R"(" label=")" + label + R"(">)" +
+				content + "</div>";
+		};
+		root.SetInnerRML(R"(<div class="toolbar audio-part-editor-toolbar" sections="audioPartEditorToolbar" )"
+						 R"(contextmenu="ape-toolbar-setup-)" +
+			m_name + R"(">)" +
+			section("solo", "Solo Editor",
+				R"(<button class="ape-solo icon-only" ape-solo="" title="Solo Editor"><svg class="icon" src="../icons/track-solo.svg"/></button>)"
+				R"(<button class="ape-solo-mode icon-only" title="Solo Editor Mode">)"
+				R"(<svg class="icon" src="../icons/general-arrow-down.svg"/></button>)") +
+			section("tools", "Tool Buttons", tools) +
+			section("color", "Color",
+				R"(<button class="ape-colors" disabled="" title="Select Color for Selected Events">Color</button>)") +
+			section("nudge", "Nudge",
+				R"(<button class="ape-nudge-settings" title="Nudge Settings">Nudge Settings</button>)"
+				R"(<button class="ape-nudge-toggle" title="Show Nudge Buttons">...</button>)") +
+			section("snap", "Snap",
+				R"(<button class="ape-snap icon-only" ape-snap="on" command="edit.snap" title="Snap On/Off">)"
+				R"(<svg class="icon" src="../icons/general-snap.svg"/></button>)"
+				R"(<button class="ape-snap-zero icon-only" ape-snap="zeroCrossing" title="Snap to Zero Crossing">)"
+				R"(<svg class="icon" src="../icons/general-zero-crossing.svg"/></button>)"
+				R"(<button class="ape-snap-type" data-i18n-title="toolbar.snapType" data-i18n="snapType.grid">Grid</button>)"
+				R"(<button class="ape-grid-type" data-i18n-title="toolbar.gridType" data-i18n="gridType.bar">Bar</button>)") +
+			section("partBorders", "Show Part Borders",
+				R"(<button class="ape-part-borders-toggle" title="Show Part Borders">Part Borders</button>)") +
+			section("quantize", "Quantize", R"(<div class="ape-quantize toolbar-quantize"/>)") +
+			section("audition", "Audition",
+				R"(<button class="ape-audition icon-only" ape-audition="" title="Audition"><svg class="icon" src="../icons/tool-audition.svg"/></button>)"
+				R"(<button class="ape-audition-loop icon-only" ape-audition-loop="" title="Audition Loop"><svg class="icon" src="../icons/transport-loop.svg"/></button>)"
+				R"(<slider class="ape-audition-volume" title="Audition Volume" min="-40" max="0" default="0" step="0.5" value="0"/>)") +
 			R"(<div class="spacer"/><button class="ape-info-toggle" checked="" title="Show/Hide Info">Info</button>)"
 			R"(</div><div class="toolbar ape-nudge-buttons hidden">)" +
 			nudges + R"(</div>)" +
-			R"(<div class="info-line ape-info empty"><span class="info-empty">No Object Selected</span>)" + info +
+			R"(<div class="info-line ape-info empty" sections="audioPartEditorInfoLine" contextmenu="ape-info-setup-)" +
+			m_name + R"("><span class="info-empty">No Object Selected</span>)" + info +
 			R"(</div><div class="editor-parts"/><div class="ape-timeline"><ruler class="ape-ruler"/>)"
 			R"(<div class="ape-part-borders"><div class="ape-part-border" edge="start"/>)"
 			R"(<div class="ape-part-border" edge="end"/></div>)"
@@ -298,6 +315,15 @@ namespace gnubase::ui
 			root.QuerySelector(".ape-part-borders")->SetAttribute("contextmenu", menuId); // the markers over it
 			document->AddEventListener(Rml::EventId::Resize, this);
 			m_document = document->GetObserverPtr();
+			holder->SetInnerRML(setupPaneRml("ape-toolbar-setup-" + m_name, "audioPartEditorToolbar") +
+				setupPaneRml("ape-info-setup-" + m_name, "audioPartEditorInfoLine"));
+			sectionsAdded(root);
+			while (holder->HasChildNodes())
+			{
+				Rml::Element* pane = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
+				m_setupPanes.push_back(pane->GetObserverPtr());
+				sectionsAdded(*pane);
+			}
 		}
 		m_projectChanged.emplace(m_binding.on("project.changed",
 			[this](const engine::Event& event)
@@ -369,6 +395,10 @@ namespace gnubase::ui
 			if (Rml::Element* parent = menu->GetParentNode())
 				parent->RemoveChild(menu);
 		}
+		for (const Rml::ObserverPtr<Rml::Element>& each : m_setupPanes)
+			if (Rml::Element* pane = each.get())
+				if (Rml::Element* parent = pane->GetParentNode())
+					parent->RemoveChild(pane);
 		if (Rml::Element* menu = m_nudgeMenu.get())
 		{
 			menu->RemoveEventListener(Rml::EventId::Click, this);
@@ -473,10 +503,12 @@ namespace gnubase::ui
 		const TimeContext time = projectTime(m_project, m_userFrames.framesPerSecond());
 		std::map<uint64_t, bool> linear;
 		std::map<uint64_t, std::string> colors;
+		std::map<uint64_t, bool> locked; // by its Lock, which locks all its events (reference manual p. 276)
 		for (const Json& track : m_project.at("tracks"))
 		{
 			const uint64_t id = track.at("id").get<uint64_t>();
 			linear[id] = track.value("timeBase", std::string("musical")) == "linear";
+			locked[id] = track.value("lock", false);
 			const Json color = track.value("color", Json());
 			colors[id] = color.is_string() ? color.get<std::string>() : std::string{};
 		}
@@ -512,7 +544,7 @@ namespace gnubase::ui
 			const double end = seconds(position + part.at("length").get<int64_t>(), track);
 			m_parts[part.at("id").get<uint64_t>()] = {start, end, track,
 				std::find(editable.begin(), editable.end(), part.at("id")) != editable.end(),
-				part.value("lock", false)};
+				part.value("lock", false) || locked[track]};
 			baseFrom = first ? start : std::min(baseFrom, start);
 			baseTo = first ? end : std::max(baseTo, end);
 			first = false;
@@ -578,7 +610,7 @@ namespace gnubase::ui
 			const Event event{audio.at("id").get<uint64_t>(), part->first, track, start, start + length, from, to,
 				std::max(audio.value("lane", 0), 0), audio.value("volume", 0.0), audio.value("mute", false),
 				part->second.editable, outside, clipId, audio.at("offset").get<int64_t>(),
-				audio.at("length").get<int64_t>(), rate, audio.value("lock", false),
+				audio.at("length").get<int64_t>(), rate, audio.value("lock", false) || locked[track],
 				color.is_string() ? color.get<std::string>() : colors[track], eventPosition,
 				file->second->at("length").get<double>(), warp->second, definitionTempo, snapPointAt};
 			m_events.push_back(event);

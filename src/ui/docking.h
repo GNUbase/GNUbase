@@ -37,6 +37,10 @@ namespace gnubase::ui
 	inline constexpr const char* g_sectionsAddedEvent = "sectionsadded";
 	void sectionsAdded(Rml::Element& element);
 
+	// The markup of a setup pane, a menu with this id, of the set's sections, for code that builds one (see setup=
+	// below): Save Preset with the presets, Show All, Reset All and the sections.
+	std::string setupPaneRml(const std::string& id, const std::string& set);
+
 	// What a docking window can show in a zone's tab group or in a window of its own, e.g. the mixer.
 	struct Panel
 	{
@@ -230,6 +234,10 @@ namespace gnubase::ui
 		// which saves it also when no window moved.
 		std::optional<int> fittedWidth(const std::string& name) const;
 		void setFittedWidth(const std::string& name, int width);
+		// The page the window shows, kept in its ui.layout entry as page, so with workspaces too; empty if ui.layout
+		// has none. It goes to the engine as fittedWidth does.
+		std::string windowPage(const std::string& name) const;
+		void setWindowPage(const std::string& name, const std::string& page);
 		// The UI scale the window's bounds in ui.layout were saved at, kept in its entry as uiScale, for a window whose
 		// size follows the UI scale, such as the time display window (#2143). None if ui.layout has none. Like a
 		// fitted width, a scale set goes to the engine with the next save.

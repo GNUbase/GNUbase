@@ -2144,6 +2144,44 @@ TEST_CASE("the inspector's record and monitor buttons switch those of MIDI and i
 	}
 }
 
+TEST_CASE("the inspector's Lock button switches the track's Lock", "[ui]")
+{
+	Window window;
+	const std::vector<std::pair<const char*, const char*>> types = {
+		{"audio", "Vox"}, {"instrument", "Synth"}, {"midi", "Keys"}, {"group", "Bus"}, {"effect", "Room"}};
+	std::vector<uint64_t> tracks;
+	tracks.reserve(types.size());
+	for (const auto& [type, name] : types)
+		tracks.push_back(window.addTrack({{"type", type}, {"name", name}}));
+	const uint64_t vca = window.addTrack({{"type", "vca"}, {"name", "Fader"}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == types.size() + 1; }));
+	const std::string button = ".inspector button[control=lock]";
+	const auto locked = [&window](uint64_t id)
+	{
+		const Json project = window.call("project.get");
+		for (const Json& track : project.at("tracks"))
+			if (track.at("id") == id)
+				return track.at("lock").get<bool>();
+		return false;
+	};
+	for (size_t i = 0; i < types.size(); ++i)
+	{
+		INFO(types[i].second);
+		window.list.select({tracks[i]});
+		REQUIRE(window.shows(".inspector textdisplay.inspector-name", types[i].second));
+		CHECK(!hasClass(window.app, button, "unavailable"));
+		CHECK(!hasClass(window.app, button, "checked"));
+		window.click(button);
+		REQUIRE(window.app.waitUntil([&] { return locked(tracks[i]); }));
+		REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, button, "checked"); }));
+		window.call("track.set", {{"track", tracks[i]}, {"lock", false}});
+		REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, button, "checked"); }));
+	}
+	window.list.select({vca});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Fader"));
+	CHECK(hasClass(window.app, button, "unavailable"));
+}
+
 TEST_CASE("the inspector's latency compensation button switches that of MIDI and instrument tracks", "[ui]")
 {
 	Window window;
@@ -2946,6 +2984,246 @@ TEST_CASE("a drag, wheel turns or a held arrow key on a volume or pan field is o
 	CHECK(window.historyPosition() == position + 1);
 	window.call("history.undo");
 	CHECK(window.app.waitUntil([&] { return window.find("audioEvents", event).at("volume") == 0.0; }));
+}
+
+TEST_CASE("the inspector's Read and Write Automation switch the track's, and show a write pass", "[ui]")
+{
+	Window window;
+	auto& app = window.app;
+	const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Vox"}});
+	const uint64_t folder = window.addTrack({{"type", "folder"}, {"name", "Folder"}});
+	REQUIRE(app.waitUntil([&] { return window.display.project().at("tracks").size() == 2; }));
+	const std::string read = ".inspector [section=basics] button[control=read]";
+	const std::string write = ".inspector [section=basics] button[control=write]";
+	// A track without a channel has neither.
+	window.list.select({folder});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Folder"));
+	CHECK(element(app, read).at("visible") == false);
+	CHECK(element(app, write).at("visible") == false);
+	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Vox"));
+
+	// Read has nothing to read until the track has automation.
+	CHECK(element(app, read).at("attributes").contains("disabled"));
+	for (const char* target : {"volume", "pan"})
+		window.call("automationLane.add", {{"track", audio}, {"target", {{"type", target}}}});
+	const auto reads = [&]
+	{
+		std::vector<bool> lanes;
+		const Json listed = window.call("automationLane.list", {{"track", audio}}).at("lanes");
+		for (const Json& lane : listed)
+			lanes.push_back(lane.at("read").get<bool>());
+		return lanes;
+	};
+	const auto lit = [&](const std::string& button, const char* state, bool on)
+	{ return app.waitUntil([&] { return hasClass(app, button, state) == on; }); };
+	REQUIRE(lit(read, "checked", true));
+	int64_t position = window.historyPosition();
+	window.click(read);
+	REQUIRE(app.waitUntil([&] { return reads() == std::vector<bool>{false, false}; }));
+	CHECK(lit(read, "checked", false));
+	CHECK(window.historyPosition() == position + 1);
+	window.click(read);
+	REQUIRE(app.waitUntil([&] { return reads() == std::vector<bool>{true, true}; }));
+	CHECK(lit(read, "checked", true));
+	// Another client's change shows: one lane that doesn't read turns it off.
+	const Json lane = window.call("automationLane.list", {{"track", audio}}).at("lanes")[0].at("id");
+	window.call("automationLane.set", {{"lane", lane}, {"read", false}});
+	CHECK(lit(read, "checked", false));
+
+	position = window.historyPosition();
+	window.click(write);
+	REQUIRE(app.waitUntil([&] { return window.find("tracks", audio).at("writeAutomation") == true; }));
+	CHECK(lit(write, "checked", true));
+	CHECK(window.historyPosition() == position + 1);
+	window.click(write);
+	REQUIRE(app.waitUntil([&] { return window.find("tracks", audio).at("writeAutomation") == false; }));
+	CHECK(lit(write, "checked", false));
+	window.call("track.set", {{"track", audio}, {"writeAutomation", true}});
+	REQUIRE(lit(write, "checked", true));
+
+	// A pass lights it as writing, and a click then punches out and leaves the track write-enabled (pp. 872, 885).
+	window.call("transport.play");
+	window.call("channel.set", {{"channel", window.channel(audio).at("id")}, {"volume", -6.0}});
+	REQUIRE(lit(write, "writing", true));
+	CHECK(!hasClass(app, write, "writing-plugin"));
+	window.click(write);
+	REQUIRE(lit(write, "writing", false));
+	CHECK(hasClass(app, write, "checked"));
+	CHECK(window.find("tracks", audio).at("writeAutomation") == true);
+}
+
+TEST_CASE("the inspector's Volume and Pan on a MIDI track are its MIDI volume and pan", "[ui]")
+{
+	Window window;
+	auto& app = window.app;
+	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Keys"}});
+	const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Vox"}});
+	REQUIRE(app.waitUntil([&] { return window.display.project().at("tracks").size() == 2; }));
+	const auto unavailable = [&](const char* row)
+	{ return hasClass(app, std::string(".inspector [row=") + row + "]", "unavailable"); };
+	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Vox"));
+	CHECK(unavailable("midiVolume"));
+	CHECK(unavailable("midiPan"));
+	window.list.select({midi});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	CHECK(unavailable("volume"));
+	CHECK(unavailable("pan"));
+	CHECK(!unavailable("midiVolume"));
+	CHECK(!unavailable("midiPan"));
+	const std::string volume = ".inspector valuefield[control=midiVolume]";
+	const std::string pan = ".inspector valuefield[control=midiPan]";
+
+	// Wheel turns until the mouse leaves are one step, a typed value is one of its own.
+	const Json before = window.channel(midi);
+	int64_t position = window.historyPosition();
+	for (int turn = 0; turn < 3; ++turn)
+		app.ui().wheel(std::nullopt, {volume, 0, std::nullopt}, 0.0F, 1.0F);
+	REQUIRE(app.waitUntil([&] { return window.channel(midi).at("midiVolume") == 124; }));
+	CHECK(window.historyPosition() == position + 1);
+	window.type(pan, "32");
+	REQUIRE(app.waitUntil([&] { return window.channel(midi).at("midiPan") == 32; }));
+	CHECK(window.historyPosition() == position + 2);
+	window.call("history.undo");
+	window.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return window.channel(midi) == before; }));
+	CHECK(window.shows(volume, "127"));
+	CHECK(window.shows(pan, "64"));
+	// A drag, and a held arrow key.
+	position = window.historyPosition();
+	app.ui().drag(std::nullopt, {volume, 0, std::nullopt}, {".inspector [row=bank]", 0, std::nullopt});
+	REQUIRE(app.waitUntil([&] { return window.channel(midi).at("midiVolume") < 127; }));
+	CHECK(window.historyPosition() == position + 1);
+	window.click(pan);
+	for (int repeat = 0; repeat < 3; ++repeat)
+		app.ui().key(std::nullopt, "Up", ui::KeyAction::Down);
+	app.ui().key(std::nullopt, "Up", ui::KeyAction::Up);
+	REQUIRE(app.waitUntil([&] { return window.channel(midi).at("midiPan") == 67; }));
+	CHECK(window.historyPosition() == position + 2);
+	// Another client's change.
+	window.call("channel.set", {{"channel", window.channel(midi).at("id")}, {"midiVolume", 100}, {"midiPan", 10}});
+	CHECK(window.shows(volume, "100"));
+	CHECK(window.shows(pan, "10"));
+}
+
+TEST_CASE(
+	"the inspector and the track list choose an instrument track's instrument and program and open its panel", "[ui]")
+{
+	Window window;
+	auto& app = window.app;
+	window.call("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	Json controls = window.call("settings.get", {{"key", "ui.trackControls"}}).at("value");
+	CHECK(controls.at("instrument").dump().find("\"editInstrument\"") != std::string::npos); // by default
+	controls["instrument"] = {"editInstrument", "instrument", "program"};
+	window.call("settings.set", {{"key", "ui.trackControls"}, {"value", controls}});
+	const uint64_t synth = window.addTrack({{"type", "instrument"}, {"name", "Synth"}, {"timeBase", "linear"}});
+	const uint64_t midi = window.addTrack({{"type", "midi"}, {"name", "Keys"}});
+	REQUIRE(app.waitUntil([&] { return window.display.project().at("tracks").size() == 2; }));
+	const uint64_t channel = window.channel(synth).at("id").get<uint64_t>();
+	const std::string row = "#track-list listitem[value=\"" + std::to_string(synth) + "\"] ";
+	const std::string instrument = ".inspector select[control=instrument]";
+	const std::string program = ".inspector select[control=program]";
+	const std::string edit = ".inspector .inspector-edit-instrument";
+	const auto disabled = [&](const std::string& selector)
+	{ return element(app, selector).at("attributes").contains("disabled"); };
+	const auto selected = [&](const std::string& selector, const std::string& value)
+	{ return app.waitUntil([&] { return element(app, selector).at("value") == value; }); };
+
+	// Only an instrument track has them.
+	window.list.select({midi});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	CHECK(hasClass(app, ".inspector [row=instrument]", "unavailable"));
+	window.list.select({synth});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Synth"));
+	CHECK(!hasClass(app, ".inspector [row=instrument]", "unavailable"));
+	CHECK(disabled(edit)); // no instrument yet
+	CHECK(disabled(row + "button[control=editInstrument]"));
+
+	// The list offers what the add track dialog does: No Instrument and the instruments of the active collection.
+	std::vector<std::string> offered{""};
+	const Json processors = window.call("processor.list").at("processors");
+	for (const Json& processor : processors)
+		if (processor.at("instrument") == true && processor.at("offered") == true)
+			offered.push_back(processor.at("id").get<std::string>());
+	std::sort(offered.begin(), offered.end());
+	for (const std::string& list : {instrument, row + "select[control=instrument]"})
+	{
+		CAPTURE(list);
+		REQUIRE(app.waitUntil([&] { return test::selectOptions(app, list).size() == offered.size(); }));
+		std::vector<std::string> values;
+		const Json options = test::selectOptions(app, list);
+		for (const Json& option : options)
+			values.push_back(option.at("value").get<std::string>());
+		std::sort(values.begin(), values.end());
+		CHECK(values == offered);
+	}
+
+	// Choosing one is one undo step, and both places show it.
+	const int64_t position = window.historyPosition();
+	window.choose(instrument, "testSynth");
+	REQUIRE(app.waitUntil([&] { return window.channel(synth).at("instrument") == "testSynth"; }));
+	CHECK(window.historyPosition() == position + 1);
+	CHECK(selected(row + "select[control=instrument]", "testSynth"));
+	CHECK(app.waitUntil([&] { return !disabled(edit) && !disabled(row + "button[control=editInstrument]"); }));
+	window.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return window.channel(synth).at("instrument").get<std::string>().empty(); }));
+	CHECK(selected(instrument, ""));
+	CHECK(selected(row + "select[control=instrument]", ""));
+	window.choose(row + "select[control=instrument]", "testSynth");
+	REQUIRE(app.waitUntil([&] { return window.channel(synth).at("instrument") == "testSynth"; }));
+	CHECK(selected(instrument, "testSynth"));
+
+	// Programs, from the inspector and from another client.
+	window.choose(program, "Pad");
+	REQUIRE(selected(row + "select[control=program]", "Pad"));
+	CHECK(selected(program, "Pad"));
+	CHECK(window.historyPosition() == position + 2);
+	window.call("instrument.loadProgram", {{"channel", channel}, {"program", "Pluck"}});
+	CHECK(selected(program, "Pluck"));
+	CHECK(selected(row + "select[control=program]", "Pluck"));
+
+	// Edit Instrument opens the instrument's panel, from both.
+	const auto panel = [&]() -> std::optional<ui::WindowId>
+	{
+		for (const ui::Window* each : app.shell().windows())
+			if (const Json found = app.ui().dom(each->id(), "#instrument-panel", 0).at("elements");
+				!found.empty() && found[0].at("attributes").at("channel") == std::to_string(channel))
+				return each->id();
+		return std::nullopt;
+	};
+	for (const std::string& button : {edit, row + "button[control=editInstrument]"})
+	{
+		CAPTURE(button);
+		window.click(button);
+		REQUIRE(app.waitUntil([&] { return panel().has_value(); }));
+		app.ui().close(panel().value_or(0), false);
+		REQUIRE(app.waitUntil([&] { return !panel(); }));
+	}
+
+	// An instrument the list doesn't offer still shows while a track plays it.
+	window.call("channel.set", {{"channel", channel}, {"instrument", "noteProbe"}});
+	CHECK(selected(instrument, "noteProbe"));
+	window.call("channel.set", {{"channel", channel}, {"instrument", "testSynth"}});
+	REQUIRE(selected(instrument, "testSynth"));
+
+	// A frozen track offers no change.
+	const uint64_t part = window.addPart(synth, 0, 4800, "Part");
+	window.call("note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", 4800}, {"pitch", 60}, {"velocity", 0.8}}}}});
+	window.call("track.freeze", {{"tracks", {synth}}});
+	REQUIRE(
+		app.waitUntil([&] { return !window.find("tracks", synth).at("frozen").is_null(); }, std::chrono::seconds(60)));
+	for (const std::string& list :
+		{instrument, program, row + "select[control=instrument]", row + "select[control=program]"})
+	{
+		CAPTURE(list);
+		CHECK(app.waitUntil([&] { return disabled(list); }));
+	}
+	CHECK(!disabled(edit)); // its panel still opens, as from the rack
+	window.list.select({midi});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
+	CHECK(!disabled(program));
 }
 
 TEST_CASE("the inspector's channel choices stay while an older project read answers", "[ui]")

@@ -149,6 +149,9 @@ namespace gnubase::ui
 		// Show Automated QC Assignments on the Quick Controls section's header menu (reference manual pp. 1012-1013):
 		// shows the automation tracks of the targets on the track in the project window.
 		std::function<void(uint64_t track, const std::vector<engine::Json>& targets)> showAutomation;
+		// The user selected channels in a lower zone's or a window's mixer: the tracks of all that are selected now,
+		// empty when the click deselected everything. Not called while only busses are selected, which have no track.
+		std::function<void(const Mixer& from, const std::vector<uint64_t>& tracks)> selected;
 		// The channel settings window went to another track's channel by itself (previous, next, Go to Output).
 		std::function<void(uint64_t track)> wentTo;
 		// The snapshots' recall settings, which every mixer shares (MixerSnapshots); null: the mixer keeps settings of
@@ -222,6 +225,11 @@ namespace gnubase::ui
 		std::vector<uint64_t> shown() const { return m_shown; }
 		// The selected channels and busses.
 		const std::set<uint64_t>& selection() const { return m_selected; }
+
+		// Selects the channels of the tracks, as the project window's track selection asks (Sync Selection in Project
+		// Window and Mixer, reference manual p. 1600), without reporting it to MixerActions::selected. Tracks whose
+		// channels the mixer doesn't show are skipped; when it shows none of them, its selection stays.
+		void selectTracks(const std::vector<uint64_t>& tracks);
 
 		// The channel settings window's: shows the track's channel, or nothing for a track without one.
 		void showTrack(uint64_t track);
@@ -322,6 +330,7 @@ namespace gnubase::ui
 		// While the Functions menu's Scroll to Selected Channel is on (p. 461), selecting a channel also scrolls the
 		// fader section to show its strip.
 		void select(uint64_t id, bool additive, bool range);
+		void reportSelection(); // MixerActions::selected
 		// The strips' selection and the toolbar's link group options.
 		void showSelection();
 		// The selected channels, not busses, in the mixer's order; the link group the first of them that has one is in,
@@ -347,8 +356,8 @@ namespace gnubase::ui
 		void agent(const std::string& agent);
 		// Move Selected Channels (reference manual p. 496): newFolder, previous, next, first or last.
 		void moveSelected(const std::string& command);
-		// Leaves the notepad being typed in, whose blur sends its text: before its strip or the mixer goes, and on
-		// project.reset, which drops it.
+		// Leaves the notepad or the name being typed in, whose blur sends its text: before its strip or the mixer goes,
+		// and on project.reset, which drops it.
 		void leaveNotes();
 		// Dragging channels (reference manual pp. 496-497): the dragged channels take the place of the one dropped
 		// on, after it when they came from the left, before it otherwise; busses keep their places.
@@ -519,6 +528,7 @@ namespace gnubase::ui
 		bool m_dropAfter = false;       // the side of m_dropTarget the drop line shows
 		Rml::ObserverPtr<Rml::Element> m_dropLine; // the green line at the drop position (reference manual p. 496)
 		std::set<uint64_t> m_selected;             // the selected channels
+		std::vector<uint64_t> m_awaited;           // selectTracks' tracks, while the project read lacks one of them
 		uint64_t m_anchor = 0;                     // the last channel a click selected, for Shift ranges
 		bool m_scrollToSelected = false;           // the Functions menu's Scroll to Selected Channel (p. 461)
 		bool m_linked = false;                     // Link Mixer Windows (p. 462)

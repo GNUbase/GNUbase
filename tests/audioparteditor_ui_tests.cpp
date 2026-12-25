@@ -3443,8 +3443,11 @@ TEST_CASE("the audio part editor's Activate Part menu searches parts and key com
 	REQUIRE(f.app.waitUntil(
 		[&]
 		{
-			return f.app.keys().keysFor("editor.activateNextPart") == std::vector<std::string>{"Alt+F11"} &&
-				f.app.keys().keysFor("editor.activatePreviousPart") == std::vector<std::string>{"Alt+F12"};
+			// macOS shows Alt as Opt.
+			const auto shown = [](const char* keys)
+			{ return std::vector<std::string>{ui::keyName(ui::parseKeys(keys))}; };
+			return f.app.keys().keysFor("editor.activateNextPart") == shown("Alt+F11") &&
+				f.app.keys().keysFor("editor.activatePreviousPart") == shown("Alt+F12");
 		}));
 	// Chorus is active; the parts follow in the menu's order and go round at the ends.
 	const auto activate = [&](const std::string& keys, uint64_t expected)
@@ -4439,4 +4442,50 @@ TEST_CASE("the audio part editor's zoom tool zooms to a rectangle's time, and Es
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(shows(0.5, 0.75));
 	CHECK(f.steps() == before);
+}
+
+TEST_CASE("the audio part editor's toolbar and info line have setup panes of their sections", "[ui]")
+{
+	// Reference manual p. 1575.
+	Fixture f;
+	f.open();
+	const ui::Docking& docking = f.app.appUi().docking();
+	REQUIRE(f.app.waitUntil([&] { return !docking.sections("editorWindow", "audioPartEditorToolbar").empty(); }));
+	CHECK(docking.sections("editorWindow", "audioPartEditorToolbar") ==
+		std::vector<std::string>{"solo", "tools", "color", "nudge", "snap", "partBorders", "quantize", "audition"});
+	CHECK(docking.sections("editorWindow", "audioPartEditorInfoLine") ==
+		std::vector<std::string>{"start", "end", "length", "volume"});
+	const auto rightClick = [&](const std::string& selector)
+	{
+		f.app.ui().click(f.window, of(selector), ui::MouseButton::Right, 1, {});
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+
+	// The toolbar's pane hides Color, and its tools still work.
+	rightClick(".ape-colors");
+	REQUIRE(f.app.waitUntil([&] { return f.has("#ape-toolbar-setup-window", "open"); }));
+	CHECK(f.elements("#ape-toolbar-setup-window [setup-section]").size() == 8);
+	f.click(of("#ape-toolbar-setup-window [setup-section=color]"));
+	const std::string editor = "#audio-part-editor-window ";
+	REQUIRE(f.app.waitUntil([&] { return f.has(editor + "[section=color]", "hidden"); }));
+	CHECK_FALSE(f.elements(editor + ".ape-colors").at(0).value("visible", true));
+	f.app.ui().key(f.window, "Escape");
+	f.tool("mute");
+	f.click(f.at(0.25, 0));
+	REQUIRE(f.app.waitUntil([&] { return f.event(f.first).at("mute") == true; }));
+
+	// The info line's pane hides the length, also while an event is selected.
+	f.tool("objectSelection");
+	f.click(f.at(0.25, 0));
+	REQUIRE(f.app.waitUntil([&] { return !f.has(editor + ".ape-info", "empty"); }));
+	rightClick(editor + ".ape-info .info-label");
+	REQUIRE(f.app.waitUntil([&] { return f.has("#ape-info-setup-window", "open"); }));
+	f.click(of("#ape-info-setup-window [setup-section=length]"));
+	REQUIRE(f.app.waitUntil([&] { return f.has(editor + ".info-field[section=length]", "hidden"); }));
+	CHECK_FALSE(f.elements(editor + ".info-field[section=length]").at(0).value("visible", true));
+	CHECK(f.elements(editor + ".info-field[section=volume]").at(0).value("visible", false));
+
+	// Reset All shows it again.
+	f.click(of("#ape-info-setup-window [setup-reset]"));
+	REQUIRE(f.app.waitUntil([&] { return !f.has(editor + ".info-field[section=length]", "hidden"); }));
 }

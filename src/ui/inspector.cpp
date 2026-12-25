@@ -71,6 +71,11 @@ namespace gnubase::ui
 			R"(<div class="inspector-buttons">)"
 			R"(<button type="toggle" class="toggle mute" control="mute" title="Mute">M</button>)"
 			R"(<button class="toggle solo" control="solo" title="Solo">S</button>)"
+			// Read and Write Automation (pp. 170-181), which take their clicks themselves as S and L do.
+			R"(<button class="toggle read" control="read" title="Read Automation">)"
+			R"(<svg class="icon" src="../icons/track-read-automation.svg"/></button>)"
+			R"(<button class="toggle write" control="write" title="Write Automation">)"
+			R"(<svg class="icon" src="../icons/track-write-automation.svg"/></button>)"
 			R"(<button class="toggle listen" control="listen" title="Listen">L</button>)"
 			R"(<button type="toggle" class="toggle record" control="record" title="Record Enable">)"
 			R"(<svg class="icon" src="../icons/track-record-arm.svg"/></button>)"
@@ -80,17 +85,27 @@ namespace gnubase::ui
 			// instrument tracks have it.
 			R"(<button type="toggle" class="toggle freeze" control="freeze" title="Freeze Channel">F</button>)"
 			R"(<button type="toggle" class="toggle timeBase" control="timeBase" title="Switch Time Base">L</button>)"
+			// Lock (reference manual pp. 171-180): protects the track's events from editing.
+			R"(<button type="toggle" class="toggle lock" control="lock" title="Lock">)"
+			R"(<svg class="icon" src="../icons/general-lock.svg"/></button>)"
 			R"(<button type="toggle" class="toggle editInPlace" control="editInPlace" title="Edit In-Place">)"
 			R"(<svg class="icon" src="../icons/tool-draw.svg"/></button>)"
 			R"(<button type="toggle" class="toggle latencyCompensation" control="latencyCompensation" )"
 			R"(title="ASIO Latency Compensation">C</button>)"
-			R"(<button class="inspector-retrospective" title="Retrospective Recording">)"
+			R"(<button class="toggle inspector-retrospective" title="Retrospective Recording">)"
 			R"(<svg class="icon" src="../icons/general-undo.svg"/></button>)"
 			R"(</div>)"
 			R"(<div class="inspector-row" row="volume"><span class="inspector-label">Volume</span>)"
 			R"(<valuefield control="volume" scale="volume" min="-144" max="6" default="0" step="0.5" decimals="1" unit="dB"/></div>)"
 			R"(<div class="inspector-row" row="pan"><span class="inspector-label">Pan</span>)"
 			R"(<valuefield control="pan" min="-100" max="100" default="0" step="1" decimals="0"/></div>)"
+			// A MIDI track's own (p. 176): what it sends as MIDI volume and pan.
+			R"(<div class="inspector-row" row="midiVolume"><span class="inspector-label">Volume</span>)"
+			R"(<valuefield control="midiVolume" min="0" max="127" default="127" step="1" decimals="0")"
+			R"( title="MIDI Volume"/></div>)"
+			R"(<div class="inspector-row" row="midiPan"><span class="inspector-label">Pan</span>)"
+			R"(<valuefield control="midiPan" min="0" max="127" default="64" step="1" decimals="0")"
+			R"( title="MIDI Pan"/></div>)"
 			R"(</div></div>)"
 			R"(<div class="inspector-section" section="routing" label="Routing">)"
 			R"(<button class="section-header">Routing</button><div class="section-body">)"
@@ -98,6 +113,10 @@ namespace gnubase::ui
 			R"(<select control="input" title="Input Routing"/></div>)"
 			R"(<div class="inspector-row" row="output"><span class="inspector-label">Output</span>)"
 			R"(<select control="output" title="Output Routing"/></div>)"
+			// An instrument track's instrument, with Edit Instrument, which opens its panel.
+			R"(<div class="inspector-row" row="instrument"><span class="inspector-label">Instrument</span>)"
+			R"(<select control="instrument" title="Instrument"/>)"
+			R"(<button class="inspector-edit-instrument" title="Edit Instrument">e</button></div>)"
 			R"(<div class="inspector-row" row="midiChannel"><span class="inspector-label">Channel</span>)"
 			R"(<select control="midiChannel" title="MIDI Channel"/></div>)"
 			R"(<div class="inspector-row" row="device"><span class="inspector-label">Device</span>)"
@@ -554,6 +573,16 @@ namespace gnubase::ui
 				element.SetClass(name, set);
 		}
 
+		void setDisabled(Rml::Element& element, bool disabled)
+		{
+			if (disabled == element.HasAttribute("disabled"))
+				return;
+			if (disabled)
+				element.SetAttribute("disabled", "");
+			else
+				element.RemoveAttribute("disabled");
+		}
+
 		// The object with that id in a list of the project, or null.
 		const Json* findIn(const Json* project, const char* list, const Json& id)
 		{
@@ -769,6 +798,7 @@ namespace gnubase::ui
 				  // The in-place editors closed without an editor.changed, and the new project's ids start again.
 				  m_inPlace.clear();
 				  m_sendChannel = 0;
+				  m_writing.clear();
 				  readInPlace();
 			  })),
 		  m_devicesChanged(binding.on("settings.changed",
@@ -872,6 +902,20 @@ namespace gnubase::ui
 			  }))
 	{
 		root.SetClass("inspector", true);
+		// The lanes write passes run on: W shows writing while one of the track's lanes does (p. 871).
+		const auto writing = [this](const Json& state)
+		{
+			m_writing = state.at("writingLanes").get<std::set<uint64_t>>();
+			m_stale = true;
+		};
+		m_writingChanged.push_back(
+			m_binding.on("automation.writing", [writing](const engine::Event& event) { writing(event.data); }));
+		m_binding.send("automation.get", Json::object(),
+			[writing, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			{
+				if (!alive.expired() && result.ok())
+					writing(result.value);
+			});
 		// A refused pattern edit, such as while the signature track is locked, shows the event's pattern again.
 		m_clickEditor.onRefusal([this] { m_stale = true; });
 		// Set up Sections from an empty area (p. 167), in the project window's document; the controls have none.
@@ -1055,11 +1099,87 @@ namespace gnubase::ui
 				setAttribute(*field, "value",
 					fieldValue(stepKey(m_stepOwner, m_channel.at("id"), name),
 						widgets::format(m_binding.playing(m_channel, name).at(name).get<float>() * factor)));
+		// A MIDI channel's, which are null until they are set: what the fields' defaults say.
+		for (const auto& [name, unset] : {std::pair{"midiVolume", 127.0F}, std::pair{"midiPan", 64.0F}})
+			if (Rml::Element* field = m_root->QuerySelector(std::string("valuefield[control=") + name + "]"))
+			{
+				const Json value = m_binding.playing(m_channel, name).value(name, Json());
+				setAttribute(*field, "value",
+					fieldValue(stepKey(m_stepOwner, m_channel.at("id"), name),
+						widgets::format(value.is_number() ? value.get<float>() : unset)));
+			}
 		// A click whose command the project read doesn't have yet is in m_channel (show).
 		const bool clicked =
 			m_binding.shown(stepKey(m_stepOwner, m_channel.at("id"), "choice mute"), m_read) != nullptr;
 		if (Rml::Element* button = m_root->QuerySelector("button[control=mute]"))
 			checked(*button, (clicked ? m_channel : m_binding.playing(m_channel, "mute")).at("mute").get<bool>());
+	}
+
+	void Inspector::showAutomation(const Json& track)
+	{
+		// As the track list's R and W (reference manual pp. 870-871). A click that the project read lacks shows what it
+		// sent (switchAutomation).
+		bool any = false;
+		bool read = true;
+		bool writing = false;
+		bool plugins = true;
+		for (const Json& lane : m_project->value("automation", Json::array()))
+		{
+			if (lane.at("track") != m_track)
+				continue;
+			any = true;
+			read = read && lane.value("read", false);
+			if (m_writing.count(lane.at("id").get<uint64_t>()) != 0)
+			{
+				writing = true;
+				plugins = plugins && lane.at("target").at("type") == "plugin";
+			}
+		}
+		const auto clicked = [this](const char* name, bool on)
+		{
+			const Json* shown = m_binding.shown(stepKey(m_stepOwner, m_track, name), m_read);
+			return shown != nullptr ? shown->get<bool>() : on;
+		};
+		if (Rml::Element* button = m_root->QuerySelector("[section=basics] button[control=read]"))
+		{
+			setClass(*button, "checked", clicked("read", any && read));
+			setDisabled(*button, !any); // no automation to read
+		}
+		if (Rml::Element* button = m_root->QuerySelector("[section=basics] button[control=write]"))
+		{
+			setClass(*button, "checked", clicked("write", track.value("writeAutomation", false)));
+			setClass(*button, "writing", writing);
+			setClass(*button, "writing-plugin", writing && plugins);
+		}
+	}
+
+	void Inspector::switchAutomation(const Rml::Element& button)
+	{
+		const auto name = button.GetAttribute<Rml::String>("control", "");
+		const bool on = !button.IsClassSet("checked");
+		Json commands = Json::array();
+		if (name == "read")
+		{
+			// Every automation lane of the track reads, or none does.
+			for (const Json& lane : m_project->value("automation", Json::array()))
+				if (lane.at("track") == m_track)
+					commands.push_back(
+						{{"command", "automationLane.set"}, {"parameters", {{"lane", lane.at("id")}, {"read", on}}}});
+		}
+		else if (button.IsClassSet("writing"))
+		{
+			m_binding.send("automation.punchOut", {{"track", m_track}}); // it stays write-enabled (pp. 872, 885)
+		}
+		else
+		{
+			commands.push_back(
+				{{"command", "track.set"}, {"parameters", {{"track", m_track}, {"writeAutomation", on}}}});
+		}
+		if (commands.empty())
+			return;
+		sendControlStep(0, stepKey(m_stepOwner, m_track, name), on,
+			name == "read" ? "Read Automation" : "Write Automation", std::move(commands));
+		m_stale = true;
 	}
 
 	void Inspector::showPlaying()
@@ -1075,7 +1195,7 @@ namespace gnubase::ui
 		m_showing = true; // the controls send a change when their value is set
 		if (quick)
 			showQuickControls();
-		if (any({"volume", "pan", "mute"}))
+		if (any({"volume", "pan", "midiVolume", "midiPan", "mute"}))
 			showLevels();
 		if (any({"sends"}))
 			showSends();
@@ -1688,7 +1808,7 @@ namespace gnubase::ui
 			// preserves null choices (Any or Off) through the binding's JSON merge patch.
 			const std::string id = channel->at("id").dump();
 			for (const char* name : {"input", "midiInput", "midiOutput", "output", "midiChannel", "device", "patch",
-					 "mute", "recordEnable", "monitor", "latencyCompensation"})
+					 "instrument", "mute", "recordEnable", "monitor", "latencyCompensation"})
 			{
 				const bool midiRouting = std::string(name) == "midiInput" || std::string(name) == "midiOutput";
 				const std::string key = midiRouting
@@ -1896,6 +2016,14 @@ namespace gnubase::ui
 			checked(*button, !track->value("frozen", Json()).is_null());
 		// Switch Time Base (reference manual pp. 179-181, 229), checked when linear.
 		available("button[control=timeBase]", records || type == "group" || type == "effect");
+		available("button[control=lock]", (records && !vca) || type == "group" || type == "effect");
+		if (Rml::Element* button = element("button[control=lock]"))
+		{
+			if (track->value("lock", false))
+				button->SetAttribute("checked", "");
+			else
+				button->RemoveAttribute("checked");
+		}
 		if (Rml::Element* button = element("button[control=timeBase]"))
 		{
 			if (track->at("timeBase") == "linear")
@@ -1904,6 +2032,8 @@ namespace gnubase::ui
 				button->RemoveAttribute("checked");
 		}
 		available("[row=volume]", audio || vca);
+		available("[row=midiVolume]", type == "midi");
+		available("[row=midiPan]", type == "midi");
 		available("[row=pan]", audio);
 		available("[row=input]", type == "audio" || noteTrack);
 		// A MIDI track's patch (pp. 1108, 1113): by its device's patches, or by bank and program without one.
@@ -1914,7 +2044,8 @@ namespace gnubase::ui
 		available("[row=midiChannel]", type == "midi");
 		available("[row=device]", type == "midi");
 		available("[row=bank]", type == "midi" && device == nullptr);
-		available("[row=program]", type == "midi");
+		available("[row=program]", type == "midi" || type == "instrument");
+		available("[row=instrument]", type == "instrument");
 		available("[row=inputTransformer]", noteTrack);
 		// The track's versions (reference manual pp. 231-232, docs/features/track-versions.md).
 		const bool versioned = type == "audio" || type == "instrument" || type == "midi";
@@ -1954,6 +2085,7 @@ namespace gnubase::ui
 			if (Rml::Element* volume = element("valuefield[control=volume]"); volume != nullptr && (audio || vca))
 				volume->SetAttribute("max", widgets::format(m_project->value("maxVolume", 6.0F)));
 			showLevels();
+			showAutomation(*track);
 			const auto id = channel->at("id").get<uint64_t>();
 			if (Rml::Element* output = element("select[control=output]"))
 			{
@@ -2026,6 +2158,30 @@ namespace gnubase::ui
 				if (Rml::Element* field = element("textdisplay[control=bank]"))
 					field->SetAttribute(
 						"value", bank.is_number_integer() ? std::to_string(bank.get<int>() + 1) : "Off");
+			}
+			if (type == "instrument")
+			{
+				// A frozen track plays its freeze file: it offers no other sound.
+				const bool frozen = !track->value("frozen", Json()).is_null();
+				const std::string loaded = channel->value("instrument", std::string());
+				if (Rml::Element* select = element("select[control=instrument]"))
+				{
+					widgets::fill(
+						*select, m_instruments.instruments(m_strings.text("addTrack.noInstrument"), loaded), loaded);
+					setDisabled(*select, frozen);
+				}
+				if (Rml::Element* select = element("select[control=program]"))
+				{
+					const auto [programs, program] = m_instruments.programs(*channel);
+					widgets::fill(*select, programs, program);
+					setDisabled(*select, frozen);
+				}
+				if (Rml::Element* button = element(".inspector-edit-instrument"))
+					setDisabled(*button, loaded.empty());
+			}
+			else if (Rml::Element* select = element("select[control=program]"))
+			{
+				setDisabled(*select, false);
 			}
 			// The input transformer (reference manual pp. 1097, 1393): its mode, and Open Panel... while it is on.
 			if (Rml::Element* select = element("select[control=inputTransformer]"); select != nullptr && noteTrack)
@@ -3152,6 +3308,14 @@ namespace gnubase::ui
 				parameters["channel"] = m_channel.at("id");
 				m_binding.send("channel.set", std::move(parameters), whenRefused());
 			}
+			// R and W; the click may be on the button's icon.
+			if (const char* selector = "button[control=read], button[control=write]"; m_channel.is_object())
+				if (const Rml::Element* button = target->Matches(selector) ? target : target->Closest(selector);
+					button != nullptr && !button->HasAttribute("disabled"))
+					switchAutomation(*button);
+			if (target->IsClassSet("inspector-edit-instrument") && !target->HasAttribute("disabled") &&
+				m_editInstrument && m_channel.is_object())
+				m_editInstrument(m_channel.at("id").get<uint64_t>());
 			if (target->IsClassSet("inspector-edit") && m_editChannel && m_track != 0)
 				m_editChannel(m_track); // Edit Channel Settings (reference manual p. 500)
 			if (target->IsClassSet("inspector-articulation-setup") && m_setupArticulations && m_track != 0)
@@ -3577,6 +3741,14 @@ namespace gnubase::ui
 					"track.set", {{"track", m_track}, {"timeBase", linear ? "linear" : "musical"}}, whenRefused());
 			return;
 		}
+		if (name == "lock")
+		{
+			const bool lock = event.GetParameter<bool>("value", false);
+			const Json* track = findIn(m_project, "tracks", m_track);
+			if (track != nullptr && track->value("lock", false) != lock)
+				m_binding.send("track.set", {{"track", m_track}, {"lock", lock}}, whenRefused());
+			return;
+		}
 		if (name == "freeze")
 		{
 			// Freeze Channel (reference manual pp. 220, 991-993): the active track only, whatever else is selected
@@ -3748,15 +3920,21 @@ namespace gnubase::ui
 			learn(event.GetParameter<bool>("value", false));
 			return;
 		}
-		if (name == "volume" || name == "pan")
+		if (name == "volume" || name == "pan" || name == "midiVolume" || name == "midiPan")
 		{
 			// A drag, wheel turns or a held arrow key: one undo step.
 			const double number = event.GetParameter<float>("value", 0.0F);
 			const Json channel = m_channel.at("id");
-			const Json step = {{"command", "channel.set"},
-				{"parameters", {{"channel", channel}, {name, name == "volume" ? number : number / 100.0}}}};
+			Json value = number;
+			if (name == "pan")
+				value = number / 100.0;
+			else if (name != "volume")
+				value = std::lround(number); // a MIDI value
+			const Json step = {
+				{"command", "channel.set"}, {"parameters", {{"channel", channel}, {name, std::move(value)}}}};
 			sendFieldStep(event.GetParameter<int>("gesture", 0), stepKey(m_stepOwner, channel, name),
-				static_cast<float>(number), name == "volume" ? "Change Volume" : "Change Pan", Json::array({step}));
+				static_cast<float>(number), name == "volume" || name == "midiVolume" ? "Change Volume" : "Change Pan",
+				Json::array({step}));
 			return;
 		}
 		std::string key = name;
@@ -3798,7 +3976,7 @@ namespace gnubase::ui
 		{
 			value = std::strtoull(event.GetParameter<Rml::String>("value", "0").c_str(), nullptr, 10);
 		}
-		else if (name == "device")
+		else if (name == "device" || name == "instrument")
 		{
 			value = event.GetParameter<Rml::String>("value", "");
 		}
@@ -3821,6 +3999,16 @@ namespace gnubase::ui
 			m_stale = true; // shows the bank as it is, such as "Off" for text that isn't one
 			if (m_channel.value("bank", Json()) != bank)
 				sendChannelChoice({{"bank", bank}});
+			return;
+		}
+		else if (name == "program" && track != nullptr && track->at("type") == "instrument")
+		{
+			const auto program = event.GetParameter<Rml::String>("value", "none");
+			if (program == "none")
+				m_stale = true; // No Program loads nothing: shows the program the instrument still has
+			else if (program != m_instruments.programs(m_channel).second)
+				m_binding.send(
+					"instrument.loadProgram", {{"channel", m_channel.at("id")}, {"program", program}}, whenRefused());
 			return;
 		}
 		else if (name == "program")

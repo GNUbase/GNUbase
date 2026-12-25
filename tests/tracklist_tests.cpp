@@ -200,7 +200,7 @@ TEST_CASE("the track list shows a row per track, and its controls change the tra
 	// own (markertrack_ui_tests.cpp). Audio and group tracks also have the Channel Configuration button (#169), and
 	// tracks with a channel have Write Automation by default (#122).
 	CHECK(elements(tracks.app, row(audio) + " button[control]").size() == 7);
-	CHECK(elements(tracks.app, row(instrument) + " button[control]").size() == 7);
+	CHECK(elements(tracks.app, row(instrument) + " button[control]").size() == 8);
 	CHECK(elements(tracks.app, row(audio) + " button.write").size() == 1);
 	CHECK(elements(tracks.app, row(instrument) + " button.record").size() == 1);
 	CHECK(elements(tracks.app, row(group) + " button.mute").size() == 1);
@@ -1995,6 +1995,51 @@ TEST_CASE("group and effect tracks can show Switch Time Base in the track list",
 		REQUIRE(tracks.app.waitUntil(
 			[&] { return !elements(tracks.app, row(track) + " button.timeBase.checked").empty(); }));
 	}
+}
+
+TEST_CASE("the track list can show a Lock that protects the track's events", "[ui]")
+{
+	Tracks tracks;
+	const std::vector<std::pair<const char*, uint64_t>> added = {{"audio", tracks.add({{"type", "audio"}})},
+		{"instrument", tracks.add({{"type", "instrument"}})}, {"midi", tracks.add({{"type", "midi"}})},
+		{"group", tracks.add({{"type", "group"}})}, {"effect", tracks.add({{"type", "effect"}})}};
+	tracks.rows(added.size());
+	const uint64_t midi = added[2].second;
+	const Json part = tracks.app.call("midiPart.add", {{"track", midi}, {"position", 0}, {"length", 4 * g_quarter}})
+						  .at("part")
+						  .at("id");
+
+	// The track controls settings dialog offers it (reference manual pp. 171-180); it doesn't show by default.
+	const auto open = [&tracks] { return !elements(tracks.app, "#track-controls-dialog").empty(); };
+	tracks.click("#track-controls-settings");
+	REQUIRE(tracks.app.waitUntil(open));
+	for (const auto& [type, track] : added)
+	{
+		INFO(type);
+		CHECK(elements(tracks.app, row(track) + " button[control=lock]").empty());
+		tracks.click(std::string("#controls-types > [value=") + type + "]");
+		tracks.click("#hidden-controls > [value=lock]");
+		tracks.click("#controls-add");
+		CHECK(elements(tracks.app, "#visible-controls > [value=lock]").size() == 1);
+	}
+	tracks.click("#controls-ok");
+	REQUIRE(tracks.app.waitUntil([&] { return !open(); }));
+
+	for (const auto& [type, track] : added)
+	{
+		INFO(type);
+		const std::string button = row(track) + " button[control=lock]";
+		REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, button).size() == 1; }));
+		tracks.click(button);
+		REQUIRE(tracks.app.waitUntil([&, id = track] { return tracks.track(id).at("lock") == true; }));
+		REQUIRE(tracks.app.waitUntil([&] { return !elements(tracks.app, button + ".checked").empty(); }));
+	}
+	// Its events show the lock icon (p. 276).
+	const std::string mark = ".part-mark.locked[part=" + part.dump() + "]";
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, mark).size() == 1; }));
+	tracks.click(row(midi) + " button[control=lock]");
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.track(midi).at("lock") == false; }));
+	REQUIRE(tracks.app.waitUntil([&] { return elements(tracks.app, mark).empty(); }));
 }
 
 TEST_CASE("the track controls settings dialog offers MIDI Channel for MIDI tracks only", "[ui]")

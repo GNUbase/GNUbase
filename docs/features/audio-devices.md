@@ -25,10 +25,11 @@ The driver selected in Studio Setup is the one the program uses from then on, al
   instead, at the sample rate and block size asked for, starts it, logs a warning, and the app prints it on stderr.
   `audio.setDevice` also announces `audio.fallback`, with `failed` (backend, device id, reason) and `device` (the
   backend, id and name of the device that plays instead); the UI shows it in an Audio Device notice, at startup when the
-  main window opens or from `audio.fallback` while it runs, unless Studio Setup is open, whose message line says the
-  same. The fallback is the dummy device without capture memory, or, with the user setting `audio.fallbackDevice` set to
-  `default`, first the backend's default device, as for a lost device (below), unless that is the device that failed: an
-  unplugged interface plays on the device the system plays on. `audio.get` has the failure as `failed` until another
+  main window opens or from `audio.fallback` while it runs, unless Studio Setup shows, as the settings window's category
+  ([settings-window.md](settings-window.md)) or as a dialog, whose message line says the same. The fallback is the dummy
+  device without capture memory, or, with the user setting `audio.fallbackDevice` set to `default`, first the backend's
+  default device, as for a lost device (below), unless that is the device that failed: an unplugged interface plays on
+  the device the system plays on. `audio.get` has the failure as `failed` until another
   `audio.setDevice` replaces that fallback, and Studio Setup shows it, with the device that plays instead, in its
   message line when it opens. Picking a driver there that opens ends it, and so does Apply on the fallback the dialog
   shows, which makes it the user's choice (`remember`) with what the pages changed. Apply and OK without the driver list

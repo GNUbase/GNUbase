@@ -9,13 +9,17 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
 `src/engine/audio/mixdown.cpp` registers the export and file-format preset commands on the audio engine.
 
 - **`mixdown.export`** renders a range of the project, in project samples (by default from the left to the right
-  locator), and writes a file per bus or channel in `channels`: output busses, and audio, instrument, group and effect
-  channels after their fader and panner, so a mono track panned into a stereo output gives a stereo file (the
-  reference's "Inserts and Strip", p. 1484). By default it exports the main mix. A MIDI channel has no audio and is
-  refused, as are channels named twice.
+  locator), and writes a file per bus or channel in `channels`: output busses, and audio, instrument, rack instrument,
+  group and effect channels and folder tracks' group channels after their fader and panner, so a mono track panned into
+  a stereo output gives a stereo file (the reference's "Inserts and Strip", p. 1484). By default it exports the main mix.
+  A MIDI channel has no audio and is refused, as are channels named twice.
 - **Background rendering.** `mixdown.export` returns a cancellable job immediately, using the existing jobs machinery
   ([backup.md](backup.md)). It copies the starting render snapshot, render settings, locator range and target names on
-  the command thread. Its job owns a separate audio engine, disk streams, sampler instruments and plugin instances,
+  the command thread. An export of several ranges or with the complete signal path makes what each of its renders plays,
+  a compiled copy of the starting project with the channel alone or the arranger chain, in the job when the render's
+  turn comes (#3007): the command thread only checks the export and takes the plugins' states, samples and the project
+  once for all renders, so other clients don't wait for many channels times many ranges, and the job holds one copy at a
+  time. Its job owns a separate audio engine, disk streams, sampler instruments and plugin instances,
   sharing only immutable sample reads; the live device, transport and graph keep running and other clients can send
   commands throughout. No tracks are locked for export: subsequent project edits never change the job's starting
   snapshot. The private graph renders block by block as `audio.render` does, with cycle, pre-roll, post-roll, punch and
@@ -280,6 +284,17 @@ graph or transport. After publication each entry's `afterExport` runs, in order:
 add an undo step for each entry that has them, whose result then also has the `media`, `clips`, `tracks` and `events`
 ids; `createNewProject` leaves the open project as it is, and the entry's result has the new file as `project`.
 
+## The settings of the last export
+
+`mixdown.setLastExport` keeps `{settings}` with the project as those of its last export (#2927), and
+`mixdown.lastExport` returns them as `{settings}`, or null. They are `mixdown.export`'s parameters with the defaults
+captured as in a queue entry, but without the range, as the next export takes the current locators. The Export Audio
+Mixdown dialog sets them for each export it starts and opens with them; an export by `mixdown.export` alone, or of the
+queue, leaves them. They are stored next to the queue in the project, and a change marks the project modified without an
+undo step. Channels, marker tracks and a pool folder that are gone are left out when they are read, not when they are
+stored, so undoing their removal brings them back. Settings that can't be read count as none. A project made from a
+template starts without any, as their folder and name are another project's.
+
 ## File format presets
 
 `mixdown.formatPresets` lists user presets (reference manual pp. 1501–1502), each with `name`, `factory` (false) and
@@ -300,15 +315,24 @@ and export include this file. Unreadable preset entries are reported in `problem
 ## In the UI
 
 - **File > Export > Audio Mixdown...** (`file.exportMixdown`) opens `resources/ui/export-mixdown.rml`. Its Lua lists the
-  output busses and the audio, instrument, group and effect tracks' channels as checkboxes, with the main mix checked;
+  output busses and the channels of the audio, instrument, rack instrument, group and effect tracks and of the folder
+  tracks with a group channel as checkboxes, in track order, with the main mix checked;
   the name (the project file's name, or Mixdown), the path (the project's folder, or the home folder, with `Mixdown` in
   it, as the reference's Mixdown folder, p. 1482), the file type, sample rate (the project's), bit depth (24 bits),
-  Dither (only for 16 and 24 bits, which the engine dithers), and Normalize with the peak. Start and End show whole
-  project samples, initially the locator range; Use Locators reads the current locators again. Export Audio sends
+  Dither (only for 16 and 24 bits, which the engine dithers), and Normalize with the peak. Start and End show the range,
+  initially the locators', in the project's primary time format (p. 69), and take positions typed in it; Use Locators
+  reads the current locators again. The dialog converts them with `gnubase.ui.formatPosition{samples, project}` and
+  `gnubase.ui.parsePosition{text, project}` (`ui/timeformat.h`, with the engine's tempo and signature maps), `project`
+  being what it keeps of `project.get` for that, and follows changes of the format, tempo, signatures and sample rate
+  while it is open. It exports the samples it was given as long as the text isn't edited, so locators that the format
+  rounds stay exact. An empty or inverted range says that the locators define it. Export Audio sends
   `mixdown.export` with the checked channels and displayed range. Normally the dialog closes once accepted; Keep Dialog
   Open leaves it available for the next export (p. 1485), with Export Audio disabled until the job finishes, fails or is
   cancelled. A refused export keeps the settings and shows its reason. The render progress appears in a separate,
   nonmodal dialog with Cancel; editing stays available.
+- **The last export's settings.** After an export the dialog opens with its settings (see above): the channels, name,
+  path, file type and its options, Effects, After Export and Real Time Export, with the current locators as the range.
+  With Auto Update Name the name is the next one. If all its channels are gone the main mix is checked.
 - **File locations** (pp. 1481–1482). The Path field's browse button opens a native folder chooser through
   `gnubase.ui.chooseMixdownFolder()`, a Lua helper in the calling document's window. Cancelling leaves the path
   unchanged, and an error appears in the dialog. Recent Paths lists previously browsed folders, newest first, without
@@ -326,13 +350,13 @@ and export include this file. Unreadable preset entries are reported in `problem
   Channels from Surround writes only the left and right speakers into a stereo file. The choice applies to every checked
   channel and every offered file type, through the same engine command as MCP and Lua. If a checked output has no left
   and right speakers, exporting L/R keeps the dialog open with the engine's reason, without starting a job or creating
-  the destination folder; changing the mode keeps the other fields ready for another export. Cancel starts no export,
-  and reopening the dialog starts with Interleaved. The bit-depth handler is attached after the controls are created, so
+  the destination folder; changing the mode keeps the other fields ready for another export. Cancel starts no export
+  and keeps no settings. The bit-depth handler is attached after the controls are created, so
   populating its choices cannot call it before Dither exists.
 - **Export Queue** (pp. 1490–1494) expands a section below the settings. Add to Queue validates and saves the displayed
   settings and explicit range through `mixdown.queueAdd`. The list shows numbered jobs; Expand All shows their path,
-  file format, rate, bit depth, channel mode, channel count, saved sample range and render point, and Collapse All hides
-  these details. Selecting a job restores its settings, converting its range to the current project's sample rate.
+  file format, rate, bit depth, channel mode, channel count, saved range in the project's time format and render point,
+  and Collapse All hides these details. Selecting a job restores its settings, converting its range to the current project's sample rate.
   Settings not yet editable here, including render point, tail, conflict policy and Broadcast Wave metadata, survive
   Update Job. Missing channels remain checked and identified so an update cannot silently discard them. Edits highlight
   Update Job, which changes only the selected definition. Remove Job and Remove All use the corresponding queue

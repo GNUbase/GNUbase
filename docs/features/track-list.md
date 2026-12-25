@@ -125,6 +125,7 @@ sends engine commands, so whatever another client changes shows at once.
         .track-controls > select.midi-channel[control=midiChannel]   MIDI tracks: value any or 0-15
         .track-controls > select.program[control=program]   MIDI tracks: value off or program:bank (midi-devices.md);
                                           instrument tracks: value none or a program's name
+        .track-controls > select.instrument[control=instrument]   instrument tracks: value an instrument's id or empty
         button.in-place-toolbar-toggle    MIDI and instrument rows, shown while .in-place: the in-place editor's
                                           toolbar triangle (in-place-editor.md)
         .track-keyboard               .in-place rows: the host of the in-place editor's keyboard, at the row's right
@@ -198,8 +199,12 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   ([midi-output.md](midi-output.md)), `program` (Programs, p. 195), the inspector's program selector
   ([midi-devices.md](midi-devices.md)), on instrument tracks `program` (Programs, p. 194) with No Program and the
   programs of the track's instrument by name, as `processor.list` lists them, which `instrument.loadProgram` loads
-  ([parameters.md](parameters.md)), and on MIDI and instrument tracks `editInPlace` (Edit In-Place, p. 194), which opens
-  and closes the track's in-place editor with `editor.inPlace` and is `.checked` once it is open
+  ([parameters.md](parameters.md)), `editInstrument` (Edit Instrument, p. 194), which opens the instrument's panel as
+  the instrument rack's button does ([instrument-rack.md](instrument-rack.md)) and is disabled without an instrument,
+  and `instrument` (Instrument, p. 194), a chooser of No Instrument and the instruments of the active collection that
+  the rack's selector offers (`ui::InstrumentChoices`), with the loaded one even if they don't have it, which sends
+  `channel.set` `instrument`; a frozen track has Instrument and Programs disabled; and on MIDI and instrument tracks
+  `editInPlace` (Edit In-Place, p. 194), which opens and closes the track's in-place editor with `editor.inPlace` and is `.checked` once it is open
   ([in-place-editor.md](in-place-editor.md)), and on audio, group and effect tracks `channelConfiguration` (Channel
   Configuration, p. 209), which shows the channel's count and sends `channel.switchMonoStereo`, disabled on formats
   other than mono and stereo ([multichannel-tracks.md](multichannel-tracks.md)). A click sends `channel.set`,
@@ -223,11 +228,14 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   ruler tracks have `timeFormat`, `timeOffsetOn`, `timeOffset` and `setTimeOffset` ([ruler-tracks.md](ruler-tracks.md)),
   marker tracks `addPositionMarker`, `addCycleMarker`, `activateMarkerTrack`, `markerLocate`, `markerCycle` and
   `markerZoom` ([markers.md](markers.md)). The defaults: mute, solo, record, monitor, read and write on audio tracks;
-  mute, solo, read, write and latency compensation on instrument and MIDI tracks, and mute, solo, read and write on
-  group and effect tracks; mute, solo, read and group editing on folder tracks (one with a group channel can add write
-  and trim); all four on the tempo track; all four on ruler tracks; all six on marker tracks. A track a freeze locks
+  the same and latency compensation on instrument and MIDI tracks, with Edit Instrument on instrument tracks; mute,
+  solo, read and write on group and effect tracks; mute, solo, read and group editing on folder tracks (one with a
+  group channel can add write and trim); all four on the tempo track; all four on ruler tracks; all six on marker tracks. A track a freeze locks
   has Record Enable and Monitor disabled, also a MIDI track that plays into a frozen instrument track (p. 220,
   [render-in-place.md](render-in-place.md)).
+- **Lock** (pp. 171-180, 192). `lock` protects the events of audio, instrument and MIDI tracks from editing, and shows on
+  group and effect tracks too: a click sends `track.set` `lock`, `.checked` while on. The track controls settings dialog
+  offers it; it isn't a default ([track-lock.md](track-lock.md)).
 - **Latency compensation** (p. 193). `latencyCompensation` is the ASIO Latency Compensation switch of MIDI and
   instrument tracks (`channel.set`'s `latencyCompensation`, `.checked` while on, `disabled` on tracks where it does not
   apply): a click sends `channel.set` as the other switches do, and the track controls settings dialog offers it for
@@ -253,6 +261,22 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   Navigation Commands for Selecting Tracks Only, off by default) says they only select tracks. A right click on a
   track that isn't selected selects it for the context menu. The selection is the UI's, not the project's
   (`TrackList::selection`), like the event display's.
+- **What the selection follows.**
+  - The mixers (p. 1600): while the user setting `ui.syncSelection` (Sync Selection in Project Window and Mixer, on by
+    default) is on, the channels selected in the lower zone's mixer and the mixer windows are the selected tracks', both
+    ways ([mixer-window.md](mixer-window.md), Selection).
+  - Added tracks (#2920): the tracks that the user adds in this window become the selection and scroll into view, opening
+    a folded folder they are in: with the add track dialog (all of Count), a double click, a track preset, Import Tracks,
+    or audio and MIDI files imported or dropped (all new tracks of one import). `TrackList::selectAdded` waits for the
+    project read that has them; a selection made meanwhile wins. The dialogs call it with
+    `gnubase.ui.selectAddedTracks`. An effect track added for a send leaves the selection on the channel whose send it
+    is, so that the inspector and the channel settings window stay with it. Tracks that MCP, Lua or another client adds, and those undo and redo bring back,
+    leave the selection alone.
+  - Events (p. 1596): while the user setting `ui.trackSelectionFollowsEvents` (Track Selection Follows Event Selection,
+    off by default) is on, selecting events or parts in the project window selects their tracks, also a click on one
+    that is already selected. Events just made (a double click, a copy, Paste) are selected before the project read that
+    has them: the tracks follow with that read, unless tracks are selected meanwhile. The event selection
+    never follows from this, and deselecting the events keeps the tracks.
 - **Renaming** (p. 214): a double click on a name, or `track.rename` (Alt+F2) for the first selected track, shows a
   text field with the name selected; Enter or leaving it sends `track.set` `name`, Escape keeps the name.
 - **Adding tracks** (p. 198): a double click in the empty part of the list, below the last track, adds a track like
@@ -382,7 +406,7 @@ data and every track type in pseudo mode.
 ## Not yet
 
 The Show Lanes control and the lanes' headers ([comping.md](comping.md)), dividing the track list, track visibility
-agents and the track type filter, track presets, track pictures, the lock control, edit channel settings, the programs
+agents and the track type filter, track presets, track pictures, edit channel settings, the programs
 and presets of instrument plugins for Programs (#73, #72), the track height presets menu, snap track heights, the
 preferences dialog's page for `ui.removeTracksWarning` and `ui.upDownSelectsTracksOnly` (#162). Folders' group
 channels, data blocks and Move Selected Tracks to New Folder are in [folder-tracks.md](folder-tracks.md). The mixer's
@@ -498,6 +522,13 @@ events refresh the choices, without adding project reads on level changes. The c
 - `tests/tracklist_tests.cpp`: Select Channel/Track on Solo (`ui.selectOnSolo`) selects a track on a click on its S
   while the preference is on, and with it off a click on S leaves the selection as it is; `tests/preferences_tests.cpp`
   checks that it is a preference, off by default.
+- `tests/trackselection_ui_tests.cpp`: the track selection and the mixers' channel selection following each other, with
+  hidden tracks and channels, busses, the setting off and no project read; tracks added with the dialog, a double click
+  and dropped files selected and in view, and not those of another client or a redo; a folded folder opening; and the
+  track selection following the selected events only while its setting is on. `tests/trackpresets_tests.cpp`: the track
+  added from a preset is selected.
+- `tests/inspector_tests.cpp`: Edit Instrument, Instrument and Programs of instrument tracks, in the inspector and the
+  track list.
 - `tests/settings_tests.cpp`: track widths from a later GNUbase outside the limits are held at the limits when the
   settings file is read, and the held values are written back once the setting changes.
 - `tests/tracklist_tests.cpp`: Volume and Pan are offered by the track controls settings dialog for audio and MIDI

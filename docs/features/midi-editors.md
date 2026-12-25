@@ -32,7 +32,7 @@ orders them anew (`track.move`, a part move), or a new or loaded project (#625),
 - **Visibility** (pp. 1148-1152): `showTracks` shows every MIDI part of the tracks, of all tracks in a folder, and
   activates the last; `hideTracks` hides theirs; `exclusive` hides every other track first. At least one part stays
   shown, and a track without parts can't show, nor can a track hidden in the project window
-  ([track-visibility.md](track-visibility.md)) or a track or folder that holds locked events or parts (p. 1151); a
+  ([track-visibility.md](track-visibility.md)) or a track or folder that is locked or holds locked events or parts (p. 1151); a
   folder leaves out its hidden tracks. `activeTrack` activates a track's first part shown.
 - **Global tracks** (pp. 1144-1146): the tempo, signature, chord, ruler, arranger, marker and transpose tracks the editor
   window shows above its events, in the track
@@ -107,8 +107,8 @@ sends `editor.*` commands.
   same names, so a double click on a shown track's name, whose first click activated the track, still reaches the row
   it started on and shows the track exclusively (#2031). A folder counts the parts of a track hidden in the project window only while they show, as
   `showTracks` leaves them out, and isn't listed once none of its parts can show. A track that can't show
-  (`editor.set`'s `showTracks` refuses it: hidden in the project window, or it or a track in the folder holds locked
-  events or parts) is `.unavailable`: its check only hides what it still shows, and Shift or a double click do nothing.
+  (`editor.set`'s `showTracks` refuses it: hidden in the project window, or it or a track in the folder is locked or
+  holds locked events or parts) is `.unavailable`: its check only hides what it still shows, and Shift or a double click do nothing.
   While the view isn't open, such as the project window's Visibility tab before the lower zone's editor opens, the tab
   is `.closed` and its checks are disabled, as `editor.set` couldn't change the parts.
 - **Windows and zones** (`app::AppUi`). The editor window (`resources/ui/editor.rml`, docking window `editorWindow`)
@@ -165,7 +165,7 @@ Visibility tab's checks with the check box skins.
 
 ## Not yet
 
-The list editor's setup panes of the toolbar and the info line (p. 1575), which the key, drum and in-place editors have
+The list editor's setup panes of the toolbar and the info line (p. 1575), which the other editors have
 ([docking.md](docking.md)); the event colors Voice and Scale/Chords, and the list editor's, the Part Editing
 Mode's effect on a selection rectangle and Show Part Borders, Independent Track Loop, the global tracks' events and
 editing them, Find Tracks, track visibility configurations and agents, the Track Display and its settings, selecting
