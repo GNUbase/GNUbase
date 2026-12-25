@@ -671,6 +671,7 @@ namespace gnubase::engine
 		std::atomic<bool> m_playsAutomation{false};
 		void registerQuickControlCommands(Engine& engine); // parameters.cpp: quickControl.* (#195)
 		void registerSlotCommands(Engine& engine);         // slotcommands.cpp: plugin.*
+		void registerSlotEditorCommands(Engine& engine);   // slotcommands.cpp: the plugin editors' plugin.*
 		void registerEventEditCommands(Engine& engine);    // eventedits.cpp: event.*, parts and events (#85)
 		void registerRangeEditCommands(Engine& engine);    // eventedits.cpp: range.*, range editing (#88)
 		// projectfiles.cpp (#77): save new version, revert, auto save, recent projects and templates.
