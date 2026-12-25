@@ -3276,6 +3276,12 @@ splitter.column .splitter-grip-horizontal
 	text-align: left;
 }
 
+/* An effect's name is dragged onto another slot, which has the state class .drop-target meanwhile. */
+.insert:not(.empty) .insert-name
+{
+	drag: drag-drop;
+}
+
 .insert .insert-bypass, .insert .insert-active, .insert .insert-edit
 {
 	flex-shrink: 0;
@@ -3314,6 +3320,19 @@ splitter.column .splitter-grip-horizontal
 	align-items: center;
 	gap: 4dp;
 	margin-bottom: 2dp;
+}
+
+.insert-panel .insert-preset-field
+{
+	display: block;
+	width: 100%;
+	box-sizing: border-box;
+	height: 20dp;
+	margin-bottom: 2dp;
+	padding: 2dp 8dp;
+	overflow: hidden;
+	white-space: nowrap;
+	text-align: left;
 }
 
 .insert-panel .insert-presets, .insert-panel .insert-ab, .insert-panel .insert-ab-apply,

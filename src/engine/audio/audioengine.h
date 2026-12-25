@@ -117,9 +117,10 @@ namespace gnubase::engine
 		Jobs::Work mixdownWork(const Json& parameters, const Json& project, bool compileProject = false,
 			std::shared_ptr<MixdownFiles> batch = {});
 		// The work of mixdown.export and of an export queue's entry: a render per cycle marker or arranger chain, and
-		// with the complete signal path per channel, one after the other. project is project.get's.
-		Jobs::Work exportWork(
-			const Json& settings, const Json& project, const std::shared_ptr<MixdownFiles>& batch = {});
+		// with the complete signal path per channel, one after the other. project is project.get's, and document the
+		// same parsed, which the first export that needs it makes for those after it.
+		Jobs::Work exportWork(const Json& settings, const Json& project, std::shared_ptr<const Project>& document,
+			const std::shared_ptr<MixdownFiles>& batch = {});
 
 		// Command thread: the user setting audio.stopAfterPunchOut, for the transport.
 		void setStopAfterPunchOut(bool stop);
@@ -334,6 +335,10 @@ namespace gnubase::engine
 			std::vector<int> ports;          // the device channel each channel of the bus uses, or -1
 			bool mainMix = false;            // all active hardware destinations of the main mix follow Listen dim
 			std::vector<float> monitorGains; // main-mix-format monitoring audio to this hardware slot's format
+			// While lanes play the bus's direct routing switches: how far this slot's is on in the block, frame by
+			// frame, in the control's channel (BusStrip::tapSwitches).
+			std::shared_ptr<PreFaderTap> switches;
+			int control = 0;
 		};
 
 		// A channel of the audio the graph feeds a track's input, which the recorder records (Recorder::g_graphChannels
@@ -508,7 +513,19 @@ namespace gnubase::engine
 			ObjectId alone = 0;
 			bool masterFx = false;
 		};
-		std::vector<MixdownRender> mixdownRenders(const Json& settings, const Json& project) const;
+		// document is project parsed (parseFor in mixdown.cpp), or null for settings that don't need it.
+		std::vector<MixdownRender> mixdownRenders(
+			const Json& settings, const Json& project, const Project* document) const;
+		struct MixdownStart;
+		// Command thread: checks a render's parameters against the live engine and returns them with the defaults and
+		// what the file's chunks take from the project.
+		Json mixdownRequest(const Json& parameters, const Json& project) const;
+		// Command thread: takes what renders of the channels in snapshot need from the live engine.
+		std::shared_ptr<const MixdownStart> mixdownStart(
+			const RenderSnapshot& snapshot, const Json& request, const Json& project);
+		// The job's thread: renders snapshot with a private engine into the files that request asks for.
+		static Json renderMixdown(const MixdownStart& start, const Json& request, RenderSnapshot snapshot,
+			MixdownFiles* batch, JobContext& job);
 		// The files that exist already where the renders would write theirs.
 		std::vector<std::string> takenFiles(const std::vector<MixdownRender>& renders) const;
 		// What an export with settings does with its files once they are written (After Export): on the job's thread,
