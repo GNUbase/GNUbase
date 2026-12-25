@@ -64,7 +64,7 @@ namespace
 
 	Json waitFor(Client& client, const std::string& name)
 	{
-		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
 		while (std::chrono::steady_clock::now() < deadline)
 		{
 			const std::optional<Message> next = client.wait(std::chrono::milliseconds(50));
