@@ -74,3 +74,6 @@
 	path = ext/lame
 	url = https://github.com/lameproject/lame.git
 	shallow = true
+[submodule "ext/fst"]
+	path = ext/fst
+	url = https://git.iem.at/zmoelnig/FST.git

@@ -493,6 +493,80 @@ TEST_CASE("plugin folders include the OS standard folders, CLAP_PATH and plugins
 	CHECK(isolated == std::vector<std::filesystem::path>{std::filesystem::path("/opt/mine")});
 }
 
+TEST_CASE("FST plugin folders are the OS standard folders, VST_PATH and plugins.fstFolders", "[unit]")
+{
+	using files::Os;
+	using Paths = std::vector<std::filesystem::path>;
+	const auto environment = [](const std::map<std::string, std::string>& variables)
+	{
+		return [variables](const char* name) -> std::optional<std::filesystem::path>
+		{
+			const auto found = variables.find(name);
+			return found == variables.end() ? std::nullopt : std::optional(std::filesystem::u8path(found->second));
+		};
+	};
+	const std::filesystem::path programs = R"(C:\Program Files)";
+	CHECK(plugins::fstPluginFolders(Os::Windows,
+			  environment({{"PROGRAMFILES", programs.u8string()}, {"VST_PATH", R"(C:\One;C:\Two)"}}),
+			  Json::array({R"(D:\Mine)"})) ==
+		Paths{programs / "VSTPlugins", programs / "Common Files" / "VST2", R"(C:\One)", R"(C:\Two)", R"(D:\Mine)"});
+	CHECK(plugins::fstPluginFolders(Os::MacOs, environment({{"HOME", "/Users/ann"}}), Json::array()) ==
+		Paths{"/Library/Audio/Plug-Ins/VST", std::filesystem::path("/Users/ann") / "Library/Audio/Plug-Ins/VST"});
+	CHECK(plugins::fstPluginFolders(
+			  Os::Linux, environment({{"HOME", "/home/ann"}, {"VST_PATH", "/a:/b"}}), Json::array({"/c"})) ==
+		Paths{"/usr/lib/vst", "/usr/local/lib/vst", std::filesystem::path("/home/ann") / ".vst", "/a", "/b", "/c"});
+	CHECK(
+		plugins::fstPluginFolders(Os::Linux,
+			environment({{plugins::g_noStandardPluginFoldersVariable, "1"}, {"HOME", "/home/ann"}, {"VST_PATH", "/a"}}),
+			Json::array({"/c"})) == Paths{"/c"});
+}
+
+TEST_CASE("plugins.scan finds FST plugins in their own folders and passes over other libraries", "[integration]")
+{
+#ifdef _WIN32
+	const std::string extension = ".dll";
+#elif defined(__APPLE__)
+	const std::string extension = ".vst";
+#else
+	const std::string extension = ".so";
+#endif
+	const test::TempDir dir;
+	const std::filesystem::path testPlugins = GNUBASE_TEST_PLUGINS_DIR;
+	const std::filesystem::path fst = testPlugins / "fst" / ("gnubase-test-gain" + extension);
+	std::filesystem::create_directories(dir.path() / "fst" / "nested");
+	std::filesystem::create_directories(dir.path() / "other");
+	const std::filesystem::path plugin = dir.path() / "fst" / "nested" / fst.filename();
+	copyRecursive(fst, plugin);
+	copyRecursive(fst, dir.path() / "other" / fst.filename());
+	// A library that is no FST plugin; on macOS a bundle's executable has the bundle's name.
+	const std::filesystem::path library = dir.path() / "fst" / ("gnubase-test-gain" + extension);
+	copyRecursive(testPlugins / "clap" / "gnubase-test-gain.clap", library);
+
+	Engine engine;
+	Client client(engine);
+	run(client, "settings.set",
+		{{"key", "plugins.folders"}, {"value", Json::array({(dir.path() / "other").u8string()})}});
+	run(client, "settings.set",
+		{{"key", "plugins.fstFolders"}, {"value", Json::array({(dir.path() / "fst").u8string()})}});
+	const Json scan = scanAndWait(client, Json::object());
+	CHECK(scan.at("plugins").size() == 2);
+	CHECK(scan.at("blocklisted").empty());
+	const Json found = findFile(scan, plugin.u8string());
+	REQUIRE(!found.is_null());
+	CHECK(found.at("format") == "fst");
+	REQUIRE(found.at("plugins").size() == 1);
+	const Json known = findPlugin(run(client, "plugins.get"), found.at("plugins").at(0).get<std::string>());
+	REQUIRE(!known.is_null());
+	CHECK(known.at("name") == "GNUbase Test Gain");
+	CHECK(known.at("kind") == "effect");
+	const Json passed = findFile(scan, library.u8string());
+	REQUIRE(!passed.is_null());
+	CHECK(passed.at("plugins").empty());
+
+	// The empty result is cached too, so the library loads once.
+	CHECK(findFile(scanAndWait(client, Json::object()), library.u8string()).at("cached") == true);
+}
+
 TEST_CASE("plugins.scan without paths scans the folders of the plugins.folders setting", "[integration]")
 {
 	const test::TempDir dir;

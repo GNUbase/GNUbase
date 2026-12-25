@@ -1422,6 +1422,12 @@ namespace gnubase::engine::settings
 					"plugins.scan without paths scans them, and a scan runs at startup "
 					"(docs/features/plugin-manager.md).",
 					Json{{"type", "array"}, {"items", {{"type", "string"}, {"minLength", 1}}}}, Json::array()},
+				{"plugins.fstFolders",
+					"Folders to scan for VST2-compatible (FST) plug-ins in addition to the standard folders and "
+					"VST_PATH "
+					"(the VST 2 plug-in paths, reference manual p. 1003): .dll files on Windows, .so files on Linux, "
+					".vst bundles on macOS (docs/features/plugin-manager.md).",
+					Json{{"type", "array"}, {"items", {{"type", "string"}, {"minLength", 1}}}}, Json::array()},
 				{"plugins.hostingMode",
 					"How plugins are grouped into plugin host processes (pluginhost.get, pluginhost.setMode): shared, "
 					"perVendor, perPlugin or perInstance. A plugin can have an override of its own in "
