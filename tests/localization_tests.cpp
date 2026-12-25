@@ -16,8 +16,10 @@
 #include <catch2/catch_test_macros.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <filesystem>
 #include <fstream>
+#include <optional>
 #include <regex>
 #include <string>
 #include <utility>
@@ -224,4 +226,44 @@ TEST_CASE("Lua localization returns English text and visible unknown ids and val
 		"localization");
 	INFO(error.value_or(""));
 	CHECK(!error.has_value());
+}
+
+TEST_CASE("the UI speaks the language of ui.language after a restart (#172)", "[ui]")
+{
+	test::UiApp app({1000, 700});
+	app.appUi().showProject();
+	const auto text = [&app](const std::string& selector)
+	{ return app.ui().dom(std::nullopt, selector, 0).at("elements").at(0).value("text", std::string()); };
+	const auto preferences = [&app]
+	{
+		app.keys().run("dialog.preferences", Json::object(), app.main(), nullptr);
+		REQUIRE(
+			app.waitUntil([&app] { return !app.ui().dom(std::nullopt, "#preferences", 0).at("elements").empty(); }));
+	};
+	CHECK(text("#menu-bar button[menu=file-menu]") == "File");
+	preferences();
+	const Json list = app.ui().dom(std::nullopt, "#pref-ui-language", 0).at("elements").at(0);
+	CHECK(list.at("value") == "en");
+	CHECK(list.at("options").at(0).at("text") == "English");
+	CHECK(list.at("options").at(1).at("text") == "Deutsch");
+
+	app.call("settings.set", {{"key", "ui.language"}, {"value", "de"}});
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(text("#menu-bar button[menu=file-menu]") == "File"); // not before the restart
+	app.restart();
+	app.appUi().showProject();
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(text("#menu-bar button[menu=file-menu]") == "Datei");
+	CHECK(app.appUi().strings().plural("selection.tracks", 2) == "2 Spuren ausgewählt");
+	preferences();
+	CHECK(text("#preferences .dialog-titlebar") == "Programmeinstellungen");
+	CHECK(!app.lua().run(R"(assert(gnubase.ui.translate{id="common.cancel"} == "Abbrechen"))", "test").has_value());
+	// What a translation lacks stays English.
+	CHECK(app.appUi().strings().text("mixdown.title") == "Export Audio Mixdown");
+
+	// A language there is no translation for is English.
+	app.call("settings.set", {{"key", "ui.language"}, {"value", "../de"}});
+	app.restart();
+	app.appUi().showProject();
+	CHECK(text("#menu-bar button[menu=file-menu]") == "File");
 }

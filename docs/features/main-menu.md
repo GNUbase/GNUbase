@@ -114,8 +114,8 @@ A reduced menu for the sample editor's window, which isn't a docking window yet;
 ## Checks
 
 `tests/mainmenu_tests.cpp` drives the project window in the app's UI (`test::UiApp`, [ui-tests.md](ui-tests.md)) with
-`ui::Automation` clicks, as MCP's `ui_click` does: Studio > Studio Setup opens the studio setup dialog and closes the
-menu; items show their keys per platform; Transport > Locators > Go to Right Locator Position sends `transport.locate`
+`ui::Automation` clicks, as MCP's `ui_click` does: Studio > Studio Setup opens the settings window on the studio setup
+and closes the menu; items show their keys per platform; Transport > Locators > Go to Right Locator Position sends `transport.locate`
 with its parameters through the UI's client; Edit > Select > All and Edit > Delete run the event display's commands;
 Transport > Audio Record Mode and MIDI Record Mode set the modes and check the one set, also when another client set it;
 Transport > Rewind, Forward, Fast Rewind, Fast Forward and Nudge Cursor Left and Right step the cursor once; Undo and

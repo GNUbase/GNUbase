@@ -1,7 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The key commands dialog (#161, docs/features/key-commands.md, reference manual pp. 1554-1559): the commands by
      category with their keys, which the user searches, filters, assigns, removes and resets, the macros, and the key
-     commands presets. app::AppUi opens it (the UI command window.keyCommands). Its Lua reads the commands with
+     commands presets. app::AppUi shows it in the settings window (window.keyCommands) or opens it as a dialog
+     (dialog.keyCommands, docs/features/settings-window.md). Its Lua reads the commands with
      gnubase.ui.keyCommands and the user settings ui.keyCommands and ui.macros when the dialog loads, and changes them
      only through engine commands: Apply and OK send what changed, Cancel drops it. -->
 <rml>
@@ -70,6 +71,19 @@
 			display: flex;
 			height: 300dp;
 			margin: 8dp 12dp 0 12dp;
+		}
+
+		.embedded-dialog #keycommands-body
+		{
+			display: flex;
+			flex-direction: column;
+		}
+
+		.embedded-dialog #keycommands-body .content
+		{
+			flex: 1 1 300dp;
+			height: auto;
+			min-height: 180dp;
 		}
 
 		#keycommands-list
@@ -485,12 +499,11 @@
 					if dialog.document and event.data.values["ui.keyCommandPresets"] ~= nil then
 						showPresets(dialog.document, dialog.preset or "")
 					end
+					if dialog.document then
+						dialog.follow(dialog.document, event.data.values)
+					end
 				end)
 			end
-		end
-
-		function kc.closed()
-			kc.document = nil
 		end
 
 		function kc.expand(document, expanded)
@@ -621,7 +634,7 @@
 			-- The reference asks before it removes (p. 1558); Cancel undoes it, as it drops the dialog's changes.
 			ConfirmDialog = {title = gnubase.ui.translate{id="keyCommands.removeKeyCommand"},
 				message = gnubase.ui.translate{id="keyCommands.removeKeyQuestion"},
-				ok = gnubase.ui.translate{id="common.remove"},
+				ok = gnubase.ui.translate{id="common.remove"}, document = document,
 				onOk = function()
 					local keys = copy(keysOf(entry))
 					table.remove(keys, index)
@@ -653,7 +666,7 @@
 			-- The reference asks before it resets (p. 1560); Cancel undoes it, as it drops the dialog's changes.
 			ConfirmDialog = {title = gnubase.ui.translate{id="keyCommands.resetAllTitle"},
 				message = gnubase.ui.translate{id="keyCommands.resetAllQuestion"},
-				ok = gnubase.ui.translate{id="keyCommands.resetAll"},
+				ok = gnubase.ui.translate{id="keyCommands.resetAll"}, document = document,
 				onOk = function()
 					for _, entry in ipairs(kc.entries) do
 						entry.keys = nil
@@ -700,14 +713,8 @@
 		-- Defined with the macro functions below; apply needs it to commit a rename typed into the name field.
 		local renameSelected
 
-		-- Sends what the dialog shows: settings.set, or settings.reset for none. Returns an error.
-		local function apply(document)
-			-- A double-click focuses the selected macro's name field to rename it (p. 1558), and Return there is the
-			-- dialog's OK: commit that rename first, and stay open with the message if the name is taken.
-			local problem = renameSelected(document)
-			if problem then
-				return problem
-			end
+		-- Sends the keys and macros that the dialog shows: settings.set, or settings.reset for none. Returns an error.
+		local function send()
 			local custom, macros = settings()
 			local values = {}
 			for key, shown in pairs({["ui.keyCommands"] = custom or false, ["ui.macros"] = macros or false}) do
@@ -728,6 +735,52 @@
 				if not ok then
 					return tostring(problem)
 				end
+			end
+		end
+
+		local function apply(document)
+			-- A double-click focuses the selected macro's name field to rename it (p. 1558), and Return there is the
+			-- dialog's OK: commit that rename first, and stay open with the message if the name is taken.
+			return renameSelected(document) or send()
+		end
+
+		-- In the settings window: a change is sent at once. The name field renames only with Return, which leaves the
+		-- focus there, since New Macro and Duplicate take their names from it too.
+		function kc.applyChanges(document)
+			local focus = document.context.focus_element
+			local problem
+			kc.sending = true -- follow would take the keys back between the two settings
+			if focus ~= nil and focus.id == "keycommands-macro-name" then
+				problem = apply(document)
+			else
+				problem = send()
+			end
+			kc.sending = false
+			if problem or kc.failed then
+				report(document, problem)
+			end
+			kc.failed = problem ~= nil
+		end
+
+		-- Another client changed the keys or macros while the settings window shows them.
+		local function follow(document, values)
+			if kc.sending or not document:IsClassSet("embedded-dialog") or
+				(values["ui.keyCommands"] == nil and values["ui.macros"] == nil) then
+				return
+			end
+			local custom, macros = settings()
+			local savedKeys = gnubase.settings.get{key = "ui.keyCommands"}.value
+			local savedMacros = gnubase.settings.get{key = "ui.macros"}.value
+			if not same(custom or {}, savedKeys) or not same(macros or {}, savedMacros) then
+				take(document, savedKeys, savedMacros)
+			end
+		end
+		kc.follow = follow
+
+		function kc.closed(document)
+			kc.document = nil
+			if document:IsClassSet("embedded-dialog") then
+				send() -- what changed last
 			end
 		end
 
@@ -958,7 +1011,8 @@
 		end
 	</script>
 </head>
-<body data-i18n-help="help.dialog.keyCommands" onload="KeyCommands.open(document)" onunload="KeyCommands.closed()"
+<body data-i18n-help="help.dialog.keyCommands" onload="KeyCommands.open(document)" onunload="KeyCommands.closed(document)"
+	onapplychanges="KeyCommands.applyChanges(document)"
 	data-i18n-document-title="keyCommands.title">
 	<dialog id="key-commands">
 		<div class="dialog-titlebar" data-i18n="keyCommands.title"/>
@@ -1025,9 +1079,9 @@
 		</div>
 		<div class="row footer">
 			<div id="keycommands-message"/>
-			<button id="keycommands-apply" onclick="KeyCommands.apply(document)" data-i18n="keyCommands.apply"/>
-			<button id="keycommands-cancel" result="cancel" data-i18n="common.cancel"/>
-			<button id="keycommands-ok" class="primary" onclick="KeyCommands.ok(document)" data-i18n="common.ok"/>
+			<button id="keycommands-apply" class="dialog-only" onclick="KeyCommands.apply(document)" data-i18n="keyCommands.apply"/>
+			<button id="keycommands-cancel" class="dialog-only" result="cancel" data-i18n="common.cancel"/>
+			<button id="keycommands-ok" class="primary dialog-only" onclick="KeyCommands.ok(document)" data-i18n="common.ok"/>
 		</div>
 	</dialog>
 </body>

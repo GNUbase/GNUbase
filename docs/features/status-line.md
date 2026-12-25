@@ -9,8 +9,8 @@ its grip docks it at the window's top or bottom, and `ui.layout` floats it in a 
 - **Record format.** `#record-format` shows the project's sample rate and record bit depth, e.g. "Record: 44.1 kHz -
   24 bit" or "- 32 bit float" (#454). While the audio device runs at another rate, because it doesn't support the
   project's ([audio-devices.md](audio-devices.md)), the field has the class `mismatch`, which the themes color as a
-  warning (p. 26: the field "is highlighted in a different color"). A click on it opens the project setup dialog
-  (p. 71, [project-setup.md](project-setup.md)).
+  warning (p. 26: the field "is highlighted in a different color"). A click on it opens the settings window on
+  the project setup (p. 71, [settings-window.md](settings-window.md), [project-setup.md](project-setup.md)).
 - **Remaining record time.** `#record-time` shows how long the record-enabled audio tracks can still record
   (#104, p. 356), from `recording.remainingTime` ([recording.md](recording.md)): "Max. Record Time: 52 h 07 min", under
   an hour "4 min 09 s", and "-" while no track would record or the disk has no measurement yet. The status line reads

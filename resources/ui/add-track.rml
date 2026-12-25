@@ -483,7 +483,7 @@
 	<dialog id="add-track-dialog">
 		<div class="dialog-titlebar" data-i18n="addTrack.title"/>
 		<div class="content">
-			<listview id="track-types" value="audio" onchange="AddTrack.show(document, element:GetAttribute('value'))">
+			<listview id="track-types" value="audio" data-i18n-label="addTrack.type" onchange="AddTrack.show(document, element:GetAttribute('value'))">
 				<listitem id="type-audio" value="audio" class="selected" data-i18n="addTrack.typeAudio"/>
 				<listitem id="type-instrument" value="instrument" data-i18n="addTrack.typeInstrument"/>
 				<listitem id="type-sampler" value="sampler" data-i18n="addTrack.typeSampler"/>

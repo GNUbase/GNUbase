@@ -1,0 +1,119 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The settings window (#1868, docs/features/settings-window.md): the search field and the categories on the left. The
+     category shown is a document of its own beside this one, such as preferences.rml, which app::AppUi opens and hides
+     (gnubase.ui.showSettings) and searches (gnubase.ui.searchSettings, gnubase.ui.showSetting). While something is typed
+     into the search field, the settings found take the categories' place. -->
+<rml>
+<head>
+	<title>Settings</title>
+	<style>
+		body
+		{
+			position: absolute;
+			left: 0;
+			top: 0;
+			bottom: 0;
+			width: 240dp;
+			display: flex;
+			flex-direction: column;
+			box-sizing: border-box;
+			padding: 8dp;
+		}
+
+		#settings-search
+		{
+			width: auto;
+			margin: 4dp 0 8dp 0;
+		}
+
+		#settings-categories, #settings-results
+		{
+			flex: 1 1 0;
+			min-height: 0;
+		}
+
+		#settings-results, #settings-none, body.searching #settings-categories
+		{
+			display: none;
+		}
+
+		body.searching #settings-results
+		{
+			display: block;
+		}
+
+		body.searching.none #settings-results
+		{
+			display: none;
+		}
+
+		body.none #settings-none
+		{
+			display: block;
+		}
+
+		#settings-results listitem
+		{
+			height: auto;
+			white-space: normal;
+			padding-bottom: 3dp;
+		}
+	</style>
+	<script>
+		Settings = {}
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		-- Lists the settings with the text in the search field; the first one shows at once.
+		function Settings.search(document)
+			local text = tostring(document:GetElementById("settings-search"):GetAttribute("value") or "")
+			local found = gnubase.ui.searchSettings{text = text}.results
+			local rows = {}
+			for index, result in ipairs(found) do
+				local place = document:GetElementById("settings-" .. result.category).inner_rml
+				if result.page ~= "" then
+					place = place .. " - " .. escape(result.page)
+				end
+				rows[index] = '<listitem value="' .. index .. '" data-i18n-user="">' .. escape(result.text) ..
+					'<div class="result-place">' .. place .. "</div></listitem>"
+			end
+			local list = document:GetElementById("settings-results")
+			list.inner_rml = table.concat(rows)
+			list:SetAttribute("value", "1")
+			document:SetClass("searching", text ~= "")
+			document:SetClass("none", text ~= "" and #found == 0)
+		end
+
+		function Settings.load(document)
+			document:GetElementById("settings-search"):SetAttribute("placeholder",
+				gnubase.ui.translate{id="settings.search"})
+		end
+
+		-- Return in the lists goes on into the category shown; Escape there comes back to the search field.
+		function Settings.key(document, event)
+			if event.parameters.key_identifier == rmlui.key_identifier.RETURN then
+				gnubase.ui.showSettings{category = tostring(
+					document:GetElementById("settings-categories"):GetAttribute("value")), focus = true}
+				event:StopPropagation()
+			end
+		end
+	</script>
+</head>
+<body id="settings" class="panel-window" data-i18n-help="help.dialog.settings" onload="Settings.load(document)"
+	data-i18n-document-title="settings.title">
+	<input type="text" id="settings-search" autofocus data-i18n-label="settings.search" onchange="Settings.search(document)" data-i18n-title="settings.search"/>
+	<listview id="settings-categories" data-i18n-label="settings.categories" onkeydown="Settings.key(document, event)"
+		onchange="gnubase.ui.showSettings{category = tostring(element:GetAttribute('value'))}">
+		<listitem id="settings-preferences" value="preferences" data-i18n="preferences.title"/>
+		<listitem id="settings-keyCommands" value="keyCommands" data-i18n="keyCommands.title"/>
+		<listitem id="settings-projectSetup" value="projectSetup" data-i18n="projectSetup.title"/>
+		<listitem id="settings-audioConnections" value="audioConnections" data-i18n="audioConnections.title"/>
+		<listitem id="settings-studioSetup" value="studioSetup" data-i18n="studioSetup.title"/>
+	</listview>
+	<listview id="settings-results" data-i18n-label="settings.results" onkeydown="Settings.key(document, event)"
+		onchange="gnubase.ui.showSetting{index = tonumber(element:GetAttribute('value'))}"/>
+	<div id="settings-none" data-i18n="settings.none"/>
+</body>
+</rml>
