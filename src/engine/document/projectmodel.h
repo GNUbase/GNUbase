@@ -189,6 +189,11 @@ namespace gnubase::engine
 	// part copies of its events, and a copy without others is no longer shared.
 	void syncSharedParts(const SharedParts& before, Project& project, CommandContext& context);
 
+	// Removes audio events and parts, as event.remove does, for a command that puts others in their place
+	// (eventedits.cpp): unlike a nested event.remove, it leaves the shared copies of the part they are in to the sync
+	// after that command.
+	void removeEvents(Project& project, const std::vector<ObjectId>& events, CommandContext& context);
+
 	// After a rewrite of every position, such as a new time base or sample rate, which rounds each one by itself
 	// (eventedits.cpp): the shared audio copies an inactive version of the track holds become alike again, as
 	// syncSharedParts makes those that play, each copy's events where the first copy's are from its start (#2148).

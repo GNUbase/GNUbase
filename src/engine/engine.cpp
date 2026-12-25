@@ -487,6 +487,8 @@ namespace gnubase::engine
 		m_audio->setChase(chase);
 		m_audio->setMidiResetOnStop(m_settings->get(settings::g_midiResetOnStop));
 		m_audio->setStopAfterPunchOut(m_settings->get(settings::g_audioStopAfterPunchOut));
+		m_audio->syncSetup().apply(m_settings->value("sync.setup"), context);
+		m_audio->link().apply(m_settings->get(settings::g_linkEnabled), m_settings->get(settings::g_linkStartStopSync));
 		m_audio->applyTransportModes();
 		m_audio->setMeterResetOnStart(m_settings->get(settings::g_meterResetOnStart));
 		m_audio->setMeterLoudness(
@@ -623,6 +625,11 @@ namespace gnubase::engine
 	void Engine::setRenderPluginFactory(plugins::SlotInstances::Factory factory)
 	{
 		m_audio->setRenderPluginFactory(std::move(factory));
+	}
+
+	void Engine::setLinkFactory(LinkFactory factory)
+	{
+		m_audio->link().setFactory(std::move(factory));
 	}
 
 	void Engine::setOfflineSampleWait(std::chrono::milliseconds wait)
