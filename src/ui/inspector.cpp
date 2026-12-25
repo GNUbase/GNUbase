@@ -80,11 +80,14 @@ namespace gnubase::ui
 			// instrument tracks have it.
 			R"(<button type="toggle" class="toggle freeze" control="freeze" title="Freeze Channel">F</button>)"
 			R"(<button type="toggle" class="toggle timeBase" control="timeBase" title="Switch Time Base">L</button>)"
+			// Lock (reference manual pp. 171-180): protects the track's events from editing.
+			R"(<button type="toggle" class="toggle lock" control="lock" title="Lock">)"
+			R"(<svg class="icon" src="../icons/general-lock.svg"/></button>)"
 			R"(<button type="toggle" class="toggle editInPlace" control="editInPlace" title="Edit In-Place">)"
 			R"(<svg class="icon" src="../icons/tool-draw.svg"/></button>)"
 			R"(<button type="toggle" class="toggle latencyCompensation" control="latencyCompensation" )"
 			R"(title="ASIO Latency Compensation">C</button>)"
-			R"(<button class="inspector-retrospective" title="Retrospective Recording">)"
+			R"(<button class="toggle inspector-retrospective" title="Retrospective Recording">)"
 			R"(<svg class="icon" src="../icons/general-undo.svg"/></button>)"
 			R"(</div>)"
 			R"(<div class="inspector-row" row="volume"><span class="inspector-label">Volume</span>)"
@@ -1069,9 +1072,12 @@ namespace gnubase::ui
 		const std::set<std::string>& moved = m_binding.moved(m_channel.at("id").get<uint64_t>());
 		const auto any = [&moved](std::initializer_list<const char*> keys)
 		{ return std::any_of(keys.begin(), keys.end(), [&moved](const char* key) { return moved.count(key) != 0; }); };
-		if (moved.empty())
+		const bool quick = m_binding.movedSlots(m_quickControls); // maybe of another track's channel
+		if (moved.empty() && !quick)
 			return;
 		m_showing = true; // the controls send a change when their value is set
+		if (quick)
+			showQuickControls();
 		if (any({"volume", "pan", "mute"}))
 			showLevels();
 		if (any({"sends"}))
@@ -1893,6 +1899,14 @@ namespace gnubase::ui
 			checked(*button, !track->value("frozen", Json()).is_null());
 		// Switch Time Base (reference manual pp. 179-181, 229), checked when linear.
 		available("button[control=timeBase]", records || type == "group" || type == "effect");
+		available("button[control=lock]", (records && !vca) || type == "group" || type == "effect");
+		if (Rml::Element* button = element("button[control=lock]"))
+		{
+			if (track->value("lock", false))
+				button->SetAttribute("checked", "");
+			else
+				button->RemoveAttribute("checked");
+		}
 		if (Rml::Element* button = element("button[control=timeBase]"))
 		{
 			if (track->at("timeBase") == "linear")
@@ -2340,7 +2354,8 @@ namespace gnubase::ui
 		for (size_t slot = 0; slot < engine::g_maxQuickControls; ++slot)
 		{
 			const std::string prefix = "quickControl-" + std::to_string(slot);
-			const Json item = slot < m_quickControls.size() ? m_quickControls.at(slot) : Json::object();
+			const Json item =
+				m_binding.playingSlot(slot < m_quickControls.size() ? m_quickControls.at(slot) : Json::object());
 			const Json target = item.value("target", Json());
 			Options choices = assignments;
 			// Another track's parameter (p. 1012) shows with that track's name.
@@ -2591,16 +2606,15 @@ namespace gnubase::ui
 			return;
 		}
 		// The value: an option's name as text for a stepped parameter with options, a number for the others.
-		Json parameters = {{"track", m_track}, {"slot", slot}};
-		if (control.GetTagName() == "select")
-			parameters["text"] = event.GetParameter<Rml::String>("value", "");
-		else
-			parameters["value"] = event.GetParameter<float>("value", 0.0F);
+		Json steps = quickControlStep(current,
+			control.GetTagName() == "select" ? Json(event.GetParameter<Rml::String>("value", ""))
+											 : Json(event.GetParameter<float>("value", 0.0F)));
+		if (steps.empty())
+			return;
 		// A drag, wheel turns or a held arrow key on the value: one undo step.
 		const int gesture = event.GetParameter<int>("gesture", 0);
-		const Json step = {{"command", "quickControl.set"}, {"parameters", parameters}};
 		sendFieldStep(gesture, stepKey(m_stepOwner, m_channel.at("id"), name), event.GetParameter<float>("value", 0.0F),
-			"Change Quick Control", Json::array({step}));
+			"Change Quick Control", std::move(steps));
 	}
 
 	std::vector<Inspector::QuickLane> Inspector::quickLanes() const
@@ -3572,6 +3586,14 @@ namespace gnubase::ui
 			if (track != nullptr && (track->at("timeBase") == "linear") != linear)
 				m_binding.send(
 					"track.set", {{"track", m_track}, {"timeBase", linear ? "linear" : "musical"}}, whenRefused());
+			return;
+		}
+		if (name == "lock")
+		{
+			const bool lock = event.GetParameter<bool>("value", false);
+			const Json* track = findIn(m_project, "tracks", m_track);
+			if (track != nullptr && track->value("lock", false) != lock)
+				m_binding.send("track.set", {{"track", m_track}, {"lock", lock}}, whenRefused());
 			return;
 		}
 		if (name == "freeze")

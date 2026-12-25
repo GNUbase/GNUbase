@@ -52,12 +52,18 @@ then its defaults.
   instance unchanged, so the report doesn't become the undo step's previous state or wait forever.
 - **Plugins in slots that are off.** No block takes parameter changes to an inactive plugin, so the engine hands it the
   values set with `parameter.set` with `Params::flushParams`, as a job on the plugin job thread: its editor, its texts
-  and the state it saves for a preset have them. There are two exceptions. A VST3 plugin's processor, and so its state,
-  gets them only with its first block: until then the adapter keeps the latest value of each parameter, and drops them
-  when a state is loaded. When the plugin moves to another host process before that block, the proxy sends the values
-  the state lacks to the new instance. A built-in effect gets its values from its automation lanes' static values,
-  which only a block sends, so its state doesn't have them while its slot is off. A parameter the user changes in such a
+  and the state it saves for a preset have them. Two kinds need more (#3001). A VST3 plugin's processor, whose state it
+  is, takes parameter changes in process calls only: until its first block the adapter keeps the latest value of each
+  parameter, and drops them when a state is loaded. Before it saves the state it activates the plugin and gives the
+  processor the values with a process call without audio (`Vst3Plugin::giveWaitingValues`), at the sample rate and
+  block size the plugin was active for last. A built-in effect gets its values from its automation lanes' static values,
+  which only a block sends, so it gets them all right before its state is saved. A parameter the user changes in such a
   plugin's own editor reaches the document the same way (`HostParams::requestParamFlush`), without writing automation.
+- **Undo of a hosted plugin's values** (#3029). Undoing a `parameter.set` gives the plugin the value the parameter had
+  before: one set, or the plugin's own, such as a preset's or a knob's in its editor. The document keeps the latter as a
+  value set (`applyReported` in `history.cpp`), as the plugin wouldn't get its own report back otherwise. Undo and redo
+  change only the parameters the step changed; what the plugin changed itself of others stays, in the document and in
+  the plugin.
 - **Hung or failed plugins.** A slot whose plugin has failed (`PluginSlot::failed()`, e.g. a crashed or hung host)
   isn't asked for value or text conversion, so its parameters use the generic texts. When a plugin in a host process
   gets no answer to one conversion query, the rest of that command's parameters of that plugin use the generic texts
@@ -111,5 +117,10 @@ then its defaults.
   rescan a preset load asked for arriving before its finish command not entering the undo step's previous state, and
   overlapping preset loads or a failed A/B switch releasing their hold so a later rescan reaches the document. It also
   covers the gestures a plugin leaves open: ended when its slot is switched off, when it fails or its host process is
-  gone, after a full queue or a late block, at a second begin and before another parameter list replaces the old one, and
-  a slot that is off getting the values set and reporting its plugin's own changes.
+  gone, after a full queue or a late block, at a second begin and before another parameter list replaces the old one; the
+  values a plugin sets in late blocks, which all arrive in their order unless a newer value was set before the late
+  answer was read, and of which a reload keeps those the new instance has too; and a slot that is off getting the values
+  set and reporting its plugin's own changes. Undo and redo of `parameter.set` are checked in the document and in the
+  running plugin, for an effect, also while its slot is off, and an instrument: after a value of the plugin's own, a
+  value it turned itself, and with another parameter that it turned meanwhile; and for the plugin of a linked or Q-Link
+  channel, which the value is passed on to.

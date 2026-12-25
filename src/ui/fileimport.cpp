@@ -89,15 +89,15 @@ namespace gnubase::ui
 		if (audio.empty() || !alive())
 			return;
 		import.files = std::move(audio);
-		// The copy, convert and splitChannels options write into the project folder, which a project has once it is
-		// saved. The settings say whether the dialog opens, and with which options.
+		// The copy, convert and splitChannels options write into the project folder, which a project has that was made
+		// in one or saved. The settings say whether the dialog opens, and with which options.
 		const std::weak_ptr<bool> alive = m_alive;
 		m_binding.send("project.location", Json::object(),
 			[this, alive, import = std::move(import)](const engine::Result& location) mutable
 			{
 				if (alive.expired() || !location.ok())
 					return;
-				const bool saved = !location.value.at("file").is_null();
+				const bool saved = !location.value.at("mediaFolder").is_null();
 				m_binding.send("settings.list", Json::object(),
 					[this, alive, saved, import = std::move(import)](const engine::Result& list)
 					{

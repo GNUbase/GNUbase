@@ -103,6 +103,8 @@ add_executable(gnubase-tests
 	eventdisplay_tests.cpp
 	eventedit_tests.cpp
 	eventediting_tests.cpp
+	eventgroups_tests.cpp
+	eventslip_tests.cpp
 	exportqueue_tests.cpp
 	externaleffects_tests.cpp
 	fade_tests.cpp
@@ -142,6 +144,7 @@ add_executable(gnubase-tests
 	lockrecord_tests.cpp
 	localization_tests.cpp
 	localizeddialogs_ui_tests.cpp
+	locators_ui_tests.cpp
 	log_tests.cpp
 	logical_tests.cpp
 	lyrics_tests.cpp
@@ -162,6 +165,7 @@ add_executable(gnubase-tests
 	mididevices_ui_tests.cpp
 	midiedit_tests.cpp
 	midieditor_tests.cpp
+	midieditorkeys_ui_tests.cpp
 	midieffects_tests.cpp
 	midifile_tests.cpp
 	midifileimport_tests.cpp
@@ -200,7 +204,10 @@ add_executable(gnubase-tests
 	pluginmanager_tests.cpp
 	pluginmanager_ui_tests.cpp
 	pluginpresets_tests.cpp
+	pluginproblems_tests.cpp
+	pluginproblems_ui_tests.cpp
 	pluginscan_tests.cpp
+	pluginsettingsjobs_tests.cpp
 	pluginslots_tests.cpp
 	peaks_tests.cpp
 	performance_tests.cpp
@@ -216,6 +223,7 @@ add_executable(gnubase-tests
 	processor_tests.cpp
 	projectdialogs_ui_tests.cpp
 	projectfiles_tests.cpp
+	projectfolder_tests.cpp
 	projectreset_ui_tests.cpp
 	projectrules_tests.cpp
 	projectrules_ui_tests.cpp
@@ -272,6 +280,7 @@ add_executable(gnubase-tests
 	timewarp_ui_tests.cpp
 	tracklayout_tests.cpp
 	tracklist_tests.cpp
+	tracklock_tests.cpp
 	trackpresets_tests.cpp
 	trackversions_tests.cpp
 	trackversions_ui_tests.cpp
@@ -279,6 +288,7 @@ add_executable(gnubase-tests
 	trackvisibility_ui_tests.cpp
 	transport_tests.cpp
 	transportbar_tests.cpp
+	transportstate_tests.cpp
 	transpose_tests.cpp
 	transpose_ui_tests.cpp
 	uiapp.cpp
@@ -355,6 +365,9 @@ if(GNUBASE_TEST_PLUGINS)
 	gnubase_target_defaults(gnubase-testpluginhost)
 	target_sources(gnubase-tests PRIVATE pluginhost_tests.cpp)
 	target_sources(gnubase-tests PRIVATE pluginhostcounts_tests.cpp)
+	if(WIN32)
+		target_sources(gnubase-tests PRIVATE pluginhostdialogs_tests.cpp)
+	endif()
 	target_sources(gnubase-tests PRIVATE editorframes_tests.cpp)
 	# The plugin notice's window tests (#65) reload test plugins in the tests' plugin host, so they are left out
 	# where the test plugins are, as in ui-macos.yml.
@@ -516,7 +529,8 @@ function(gnubase_add_shell_test name script)
 	set_tests_properties("${name}" PROPERTIES LABELS integration)
 endfunction()
 gnubase_add_shell_test("the clang-tidy cache reruns clang-tidy only when an input changed" clang_tidy_cache_tests.sh)
-if(CMAKE_SYSTEM_NAME STREQUAL "Linux") # where CI runs it
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux") # where CI runs them
+	gnubase_add_shell_test("CI installs its packages from the next mirror when the first is slow" ci_apt_install_tests.sh)
 	gnubase_add_shell_test("clang-tidy shards check every file of GNUbase's own once" clang_tidy_shard_tests.sh)
 endif()
 gnubase_add_shell_test("the plugin hosts' IPC budget report marks and warns of measurements over the budget" ipc_budget_tests.sh)

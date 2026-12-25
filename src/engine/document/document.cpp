@@ -14,6 +14,14 @@
 
 namespace gnubase::engine
 {
+	bool Project::inEditGroup(ObjectId track) const
+	{
+		for (ObjectId id = track; id != 0; id = trackById.at(id).parent)
+			if (trackById.at(id).groupEditing)
+				return true;
+		return false;
+	}
+
 	ObjectId Project::newId()
 	{
 		if (nextId >= static_cast<ObjectId>(std::numeric_limits<int64_t>::max()))
@@ -168,6 +176,14 @@ namespace gnubase::engine
 		}
 	}
 
+	void followNote(Controller& controller, const std::map<ObjectId, ObjectId>& newIds)
+	{
+		if (!controller.quantizeOrigin)
+			return;
+		if (const auto found = newIds.find(controller.quantizeOrigin->note); found != newIds.end())
+			controller.quantizeOrigin->note = found->second;
+	}
+
 	Project newProject()
 	{
 		Project project;
@@ -287,6 +303,12 @@ namespace gnubase::engine
 	{
 		return std::any_of(project.trackById.begin(), project.trackById.end(),
 			[type](const auto& entry) { return entry.second.type == type && entry.second.lock; });
+	}
+
+	bool trackLocked(const Project& project, ObjectId track)
+	{
+		const auto found = project.trackById.find(track);
+		return found != project.trackById.end() && found->second.lock;
 	}
 
 	int64_t longestPosition(const Project& project, time::TimeBase base)

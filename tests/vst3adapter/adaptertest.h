@@ -23,7 +23,8 @@ namespace gnubase::tests::vst3adapter
 		Mode = 2,         // list: Clean, Invert, Mute (VST3's rule for steps); unit "Amp"
 		Latency = 3,      // latency 1000 * normalized samples, applied at activation; a change restarts the component
 		Program = 4,      // program change of the root unit's program list: Init (gain 0.5), Loud (1.0), Quiet (0.25).
-						  // Its default, 0.7, lies between two steps: Quiet by VST3's rule.
+						  // Its default, 0.7, lies between two steps: Quiet by VST3's rule. A program also sets Mode
+						  // to Clean. The component reports both; the controller knows the gain by itself.
 		NoteCount = 5,    // read only: note ons received / 128, reported at the note on's sample
 		LastTuning = 6,   // read only: the last tuning note expression received (normalized)
 		Tempo = 7,        // read only: the tempo / 1000 at the start of every process call
@@ -43,7 +44,8 @@ namespace gnubase::tests::vst3adapter
 		BankMsb = 15,     // controlled by controller 0, bank select, through the MIDI mapping
 		BankLsb = 16,     // controlled by controller 32, bank select's LSB, through the MIDI mapping
 		HostSupported = 17,     // read only: 1 if the host context's IPlugInterfaceSupport says IMidiMapping,
-								// IMidiMapping2, IPlugView and IPlugViewContentScaleSupport are supported, otherwise 0
+								// IMidiMapping2, INoteExpressionController, IPlugView and
+								// IPlugViewContentScaleSupport are supported, otherwise 0
 		HostUnsupported = 18,   // read only: 1 if it says IMidiLearn is not supported, otherwise 0
 		Menu = 19,              // hidden: setting it to 1 makes the controller ask its component handler for
 								// IComponentHandler3, take the host's menu for Gain with createContextMenu, run the
@@ -59,7 +61,8 @@ namespace gnubase::tests::vst3adapter
 		HostContextRequirements = 26, // read only: 1 if IPlugInterfaceSupport says IProcessContextRequirements is
 									  // supported, otherwise 0
 		LastAttributeType = 27,       // read only: the last MIDI 2.0 note-on attribute type received / 32
-		LastAttributeData = 28,       // read only: its 16-bit data / 65535
+		LastAttributeData = 28,       // read only: its 16-bit data / 65535. An integer note expression of a MIDI 2.0
+									  // per-note controller reports its value / (2^32 - 1) here instead
 		ViewLog = 29,                 // read only: what the host did with the editor's view, as text
 		ViewResize = 30,              // hidden: setting it from 0.5 on makes the view ask its frame for that much of
 									  // 500 x 350
@@ -69,6 +72,9 @@ namespace gnubase::tests::vst3adapter
 		ViewDelay = 34,               // hidden: how long, in seconds, the next view takes to create and to attach
 		ParamCount = 35,
 	};
+
+	// A note on for this key makes the component send expressions out of their ranges and without numbers.
+	constexpr int16_t g_brokenExpressionsKey = 127;
 
 	// ViewAsks' steps; its normalized value is step / 3.
 	enum ViewAsk : uint8_t

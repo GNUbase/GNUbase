@@ -245,6 +245,56 @@ TEST_CASE("automation.values gives what reading lanes play at the cursor and cha
 	}
 }
 
+TEST_CASE("automation.values shows the direct routing switches as their lanes play them", "[unit]")
+{
+	engine::Engine engine;
+	engine::Client client(engine);
+	const Json track = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track");
+	const Json& channel = track.at("channel");
+	const Json effect = run(client, "track.add", {{"type", "effect"}}).at("track").at("channel");
+	run(client, "channel.set",
+		{{"channel", channel}, {"directRouting", {{"routes", Json::array({{{"slot", 2}, {"destination", effect}}})}}}});
+	const auto call = [&](const std::string& command, const Json& parameters)
+	{ return run(client, command, parameters); };
+	const auto shown = [&]
+	{
+		const Json channels = run(client, "automation.values").at("channels");
+		return channels.empty() ? Json::object() : channels.at(0).at("shown");
+	};
+	const auto routing = [&]
+	{
+		const Json project = run(client, "project.get");
+		for (const Json& each : project.at("channels"))
+			if (each.at("id") == channel)
+				return each.at("directRouting");
+		return Json();
+	};
+	const auto add = [&](int slot, const Json& points)
+	{ return addLane(call, "track", track.at("id"), {{"type", "directRoute"}, {"number", slot}}, points); };
+	Json expected = routing();
+	REQUIRE(expected.at("routes").at(1).at("destination") == effect);
+	CHECK(!shown().contains("directRouting"));
+
+	// Slot 1 has no lane: it plays its static switch, which is on. Slot 3 has no destination, so nothing plays there.
+	const Json lane = add(2, {point(0, 0.0, "step"), point(9600, 1.0, "step")});
+	add(3, Json::array({point(0, 1.0, "step")}));
+	CHECK(shown().at("directRouting") == expected);
+	run(client, "transport.locate", {{"position", 9600}});
+	expected["routes"][1]["active"] = true;
+	CHECK(shown().at("directRouting") == expected);
+	CHECK(routing().at("routes").at(1).at("active") == false); // the static switch stays
+
+	// One that switches slot 1 away, and none once the lanes don't read.
+	add(1, {point(0, 1.0, "step"), point(9600, 0.0, "step")});
+	expected["routes"][0]["active"] = false;
+	CHECK(shown().at("directRouting") == expected);
+	run(client, "automationLane.set", {{"lane", lane}, {"read", false}});
+	expected["routes"][1]["active"] = false;
+	CHECK(shown().at("directRouting") == expected);
+	run(client, "automation.set", {{"suspendRead", {"others"}}});
+	CHECK(!shown().contains("directRouting"));
+}
+
 TEST_CASE("automation.release lets go of controls without a value", "[unit]")
 {
 	engine::Engine engine;
@@ -675,6 +725,57 @@ TEST_CASE("a send's level and a bus's strip follow their lanes", "[ui]")
 	CHECK(shows(-20.0, 9.0));
 }
 
+TEST_CASE("direct routing switches follow their lanes in the mixer and the channel settings", "[ui]")
+{
+	App f;
+	const Json effect = f.app.call("track.add", {{"type", "effect"}}).at("track").at("channel");
+	const auto route = [&](const Json& destination)
+	{
+		f.app.call("channel.set",
+			{{"channel", f.channel},
+				{"directRouting", {{"routes", Json::array({{{"slot", 2}, {"destination", destination}}})}}}});
+	};
+	route(effect);
+	REQUIRE(f.app.appUi().openChannelSettings(f.track.get<uint64_t>()) != nullptr);
+	const auto window = f.app.appUi().channelSettingsWindow();
+	const std::string settings = ".mixer-channel[channel=" + f.channel.dump() + "]";
+	const auto lit = [&](const std::optional<ui::WindowId>& in, const std::string& strip, int slot)
+	{
+		const std::string control = strip + " [param=\"directRouting.routes." + std::to_string(slot) + ".active\"]";
+		const Json found = f.app.ui().dom(in, control, 0).at("elements");
+		const Json names = found.empty() ? Json::array() : found.at(0).value("classes", Json::array());
+		return std::find(names.begin(), names.end(), "checked") != names.end();
+	};
+	const auto shows = [&](bool first, bool second)
+	{
+		return f.app.waitUntil(
+			[&]
+			{
+				return lit({}, f.strip, 1) == first && lit({}, f.strip, 2) == second &&
+					lit(window, settings, 1) == first && lit(window, settings, 2) == second;
+			});
+	};
+	CHECK(shows(true, false));
+	f.lane({{"type", "directRoute"}, {"number", 1}}, {point(0, 1.0, "step"), point(9600, 0.0, "step")});
+	f.lane({{"type", "directRoute"}, {"number", 2}}, {point(0, 0.0, "step"), point(9600, 1.0, "step")});
+	f.app.call("transport.locate", {{"position", 9600}});
+	CHECK(shows(false, true));
+	f.app.call("transport.locate", {{"position", 0}});
+	CHECK(shows(true, false));
+	f.app.call("transport.play");
+	f.render(9700);
+	f.app.call("automation.syncValues"); // as the cue thread of a running device posts it
+	CHECK(shows(false, true));
+	f.app.call("transport.stop");
+
+	// Without its lanes reading, the static switches show again.
+	f.app.call("transport.locate", {{"position", 9600}});
+	const Json lanes = f.app.call("automationLane.list", {{"track", f.track}}).at("lanes");
+	for (const Json& lane : lanes)
+		f.app.call("automationLane.set", {{"lane", lane.at("id")}, {"read", false}});
+	CHECK(shows(true, false));
+}
+
 TEST_CASE("faders, knobs and buttons move with their lanes, during playback and after a locate", "[ui]")
 {
 	App f;
@@ -727,4 +828,105 @@ TEST_CASE("faders, knobs and buttons move with their lanes, during playback and 
 	for (const Json& lane : lanes)
 		f.app.call("automationLane.set", {{"lane", lane.at("id")}, {"read", false}});
 	CHECK(shows(dragged, 0.0, false));
+}
+
+TEST_CASE("quick controls show what automation plays, also of another track's parameter", "[ui]")
+{
+	const std::string view = GENERATE("inspector", "mixer", "rack");
+	CAPTURE(view);
+	App f; // whose track's parameters are the other track's
+	const Json added =
+		f.app.call("track.add", {{"type", "instrument"}, {"timeBase", "linear"}, {"instrument", "testSynth"}});
+	const Json track = added.at("track").at("id");
+	const Json level = {{"type", "instrument"}, {"parameter", 0}};
+	const auto call = [&](const std::string& command, const Json& parameters)
+	{ return f.app.call(command, parameters); };
+	const Json own = addLane(call, "track", track, level, {point(0, 0.75, "step"), point(9600, 0.25, "step")});
+	const Json other = f.lane(volumeTarget(), {point(0, -6.0, "step"), point(9600, -20.0, "step")});
+	f.lane(muteTarget(), {point(0, 0.0, "step"), point(9600, 1.0, "step")});
+	const auto assign = [&](int slot, Json target)
+	{
+		target["track"] = f.track;
+		f.app.call("quickControl.assign", {{"track", track}, {"slot", slot}, {"target", target}});
+	};
+	f.app.call("quickControl.assign", {{"track", track}, {"slot", 0}, {"target", level}});
+	assign(1, volumeTarget());
+	assign(2, muteTarget());
+
+	const std::string rack = "#instrument-" + track.dump();
+	const std::string global = rack + " .instrument-global-value[slot=0]";
+	const auto control = [&](int slot)
+	{
+		const std::string number = std::to_string(slot);
+		if (view == "rack")
+			return rack + " .instrument-quick-value[slot=" + number + "]";
+		return (view == "mixer" ? "#lower-zone .mixer-channel[channel=" + added.at("channel").at("id").dump() + "]"
+								: std::string(".inspector")) +
+			" [control=quickControl-" + number + "-value]";
+	};
+	const auto click = [&](const std::string& selector)
+	{ f.app.ui().click(std::nullopt, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {}); };
+	f.app.appUi().trackList()->select({track.get<uint64_t>()});
+	if (view == "inspector")
+	{
+		f.app.appUi().docking().open("inspector");
+	}
+	else if (view == "mixer")
+	{
+		click("#lower-zone #mixer-layout");
+		click("#mixer-layout-pane [setup-section=quickControls]");
+		f.app.ui().key(std::nullopt, "Escape");
+	}
+	else
+	{
+		f.app.keys().run("window.instrumentRack", Json::object(), f.app.main(), nullptr);
+		REQUIRE(f.app.waitUntil([&] { return f.count(rack + " .instrument-quick-toggle") == 1; }));
+		click(rack + " .instrument-quick-toggle");
+		click(rack + " .instrument-global-toggle"); // the instrument's own quick controls (pp. 1089-1090)
+		REQUIRE(f.app.waitUntil([&] { return f.count(global) == 1; }));
+	}
+	REQUIRE(f.app.waitUntil(
+		[&] { return f.count(control(0)) == 1 && f.count(control(1)) == 1 && f.count(control(2)) == 1; }));
+	const auto shows = [&](double played, double volume, const std::string& muted)
+	{
+		return f.app.waitUntil(
+			[&]
+			{
+				return test::controlValue(f.app, {}, control(0)) == Approx(played).margin(1e-3) &&
+					test::controlValue(f.app, {}, control(1)) == Approx(volume).margin(1e-3) &&
+					test::selectedOption(f.app, control(2)) == muted &&
+					(view != "rack" || test::controlValue(f.app, {}, global) == Approx(played).margin(1e-3));
+			});
+	};
+	CHECK(shows(0.75, -6.0, "Off"));
+	f.app.call("transport.locate", {{"position", 9600}});
+	CHECK(shows(0.25, -20.0, "On"));
+	f.app.call("transport.locate", {{"position", 0}});
+	CHECK(shows(0.75, -6.0, "Off"));
+	f.app.call("transport.play");
+	f.render(9700);
+	f.app.call("automation.syncValues"); // as the cue thread of a running device posts it
+	CHECK(shows(0.25, -20.0, "On"));
+
+	// A drag starts from the value shown, not from the static one, and keeps the mouse's while it goes on. With Write
+	// on it records, and letting go punches out in Touch mode (#2875).
+	f.app.call("automation.set", {{"writeMode", "touch"}});
+	const int slot = GENERATE(0, 1);
+	const double start = slot == 0 ? 0.25 : -20.0;
+	f.app.call("automationLane.set", {{"lane", slot == 0 ? own : other}, {"write", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.app.appUi().binding().waiting() == 0; }));
+	f.app.ui().move({}, {control(slot), 0, std::nullopt}, {}); // scrolls it into view
+	test::LateDrag drag(f.app, {}, control(slot));
+	const double dragged = drag.move(1, -1);
+	CHECK(dragged > start);
+	CHECK(dragged < start + (slot == 0 ? 0.2 : 5.0));
+	CHECK(f.writing());
+	f.render(4800);
+	f.app.call("automation.syncValues");
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(drag.value() == Approx(dragged).margin(1e-3));
+	drag.release(false);
+	CHECK(f.app.waitUntil([&] { return !f.writing(); }));
+	CHECK(shows(0.25, -20.0, "On")); // the curves are back
+	f.app.call("transport.stop");
 }

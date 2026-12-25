@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "pluginhost/vst3/vst3plugin.h"
 
+#include "pluginhost/noteconverter.h"
 #include "pluginhost/vst3/presetfile.h"
 
 #include "pluginterfaces/vst/ivstmidicontrollers.h"
@@ -38,8 +39,8 @@ namespace gnubase::pluginhost::vst3
 		constexpr uint32_t g_maxAssignments = 1U << 20; // MIDI controllers a plugin assigns; more is a broken count
 		constexpr int32_t g_bankSelect = 0;             // MIDI controllers: bank select, and its LSB
 		constexpr int32_t g_bankSelectLsb = 32;
-		constexpr size_t g_maxText = 128;           // characters of a String128
-		constexpr double g_perNoteBendRange = 48.0; // semitones of a MIDI 2.0 per-note pitch bend, as MPE's default
+		constexpr size_t g_maxText = 128;             // characters of a String128
+		constexpr vst::int32 g_maxExpressions = 1024; // note expressions listed of a channel; more is a broken count
 		constexpr double g_maxUint32 = 4294967295.0;
 		constexpr vst::TBool g_true = 1;
 		constexpr vst::TBool g_false = 0;
@@ -231,9 +232,29 @@ namespace gnubase::pluginhost::vst3
 			return true;
 		}
 
-		bool expressionFromVst(
-			vst::Vst::NoteExpressionTypeID type, double normalized, uint32_t& expression, double& value)
+		// MIDI 2.0's per-note controllers are note expressions with 32-bit values, in integer events (VST 3.8).
+		constexpr bool isPerNoteController(vst::Vst::NoteExpressionTypeID type) noexcept
 		{
+			return (type >= vst::Vst::kMidi2AssignablePerNoteControllerStart &&
+					   type <= vst::Vst::kMidi2AssignablePerNoteControllerEnd) ||
+				(type >= vst::Vst::kMidi2RegisteredPerNoteControllerStart &&
+					type <= vst::Vst::kMidi2RegisteredPerNoteControllerEnd);
+		}
+
+		// MIDI 2.0's note-on and note-off attributes, which belong to those events and are no values to play.
+		constexpr bool isNoteAttribute(vst::Vst::NoteExpressionTypeID type) noexcept
+		{
+			return (type >= vst::Vst::kMidi2NoteOnAttributeStart && type <= vst::Vst::kMidi2NoteOnAttributeEnd) ||
+				(type >= vst::Vst::kMidi2NoteOffAttributeStart && type <= vst::Vst::kMidi2NoteOffAttributeEnd);
+		}
+
+		// The other way. The normalized value is limited; false also for one that is no finite number.
+		bool expressionFromVst(
+			vst::Vst::NoteExpressionTypeID type, double normalized, uint32_t& expression, double& value) noexcept
+		{
+			if (!std::isfinite(normalized))
+				return false;
+			normalized = std::clamp(normalized, 0.0, 1.0);
 			value = normalized;
 			switch (type)
 			{
@@ -314,9 +335,8 @@ namespace gnubase::pluginhost::vst3
 	void Vst3Plugin::terminate()
 	{
 		if (m_active)
-			stopComponent(); // without reading buses the plugin asked to change: it goes now
-		m_handler.dropMenu();
-		m_editor.disconnect(); // the view goes before its controller
+			stopComponent();   // without reading buses the plugin asked to change: it goes now
+		m_editor.disconnect(); // the view goes before its controller, and an open menu's targets before the view
 		if (m_componentConnection != nullptr && m_controllerConnection != nullptr)
 		{
 			m_componentConnection->disconnect(m_controllerConnection);
@@ -328,6 +348,7 @@ namespace gnubase::pluginhost::vst3
 		m_midiMapping = nullptr;
 		m_midiMapping2 = nullptr;
 		m_keySwitches = nullptr;
+		m_noteExpressions = nullptr;
 		m_infoListener = nullptr;
 		if (m_controller != nullptr)
 		{
@@ -423,6 +444,7 @@ namespace gnubase::pluginhost::vst3
 			m_midiMapping = vst::U::cast<vst::Vst::IMidiMapping>(m_controller);
 			m_midiMapping2 = vst::U::cast<vst::Vst::IMidiMapping2>(m_controller);
 			m_keySwitches = vst::U::cast<vst::Vst::IKeyswitchController>(m_controller);
+			m_noteExpressions = vst::U::cast<vst::Vst::INoteExpressionController>(m_controller);
 			m_infoListener = vst::U::cast<vst::Vst::ChannelContext::IInfoListener>(m_controller);
 			sendTrackInfo();
 		}
@@ -793,6 +815,8 @@ namespace gnubase::pluginhost::vst3
 			return nullptr;
 		if (id == plugin::KeySwitches::extensionId() && (m_keySwitches == nullptr || m_eventInputs.empty()))
 			return nullptr;
+		if (id == plugin::NoteExpressions::extensionId() && (m_noteExpressions == nullptr || m_eventInputs.empty()))
+			return nullptr;
 		if (id == plugin::TrackInfoListener::extensionId() && m_infoListener == nullptr)
 			return nullptr;
 		if (id == plugin::MenuPopup::extensionId() && !m_handler.canPopUpMenu())
@@ -808,7 +832,8 @@ namespace gnubase::pluginhost::vst3
 												  : nullptr;
 		return plugin::provide<plugin::AudioPorts, plugin::ConfigurableAudioPorts, plugin::AudioPortsActivation,
 			plugin::NotePorts, plugin::Params, plugin::State, plugin::Presets, plugin::Latency, plugin::Tail,
-			plugin::NoteNames, plugin::KeySwitches, plugin::TrackInfoListener, plugin::MenuPopup>(this, id);
+			plugin::NoteNames, plugin::KeySwitches, plugin::NoteExpressions, plugin::TrackInfoListener,
+			plugin::MenuPopup>(this, id);
 	}
 
 	void Vst3Plugin::sendTrackInfo()
@@ -1001,12 +1026,18 @@ namespace gnubase::pluginhost::vst3
 
 	void Vst3Plugin::takeMainThreadChanges() noexcept
 	{
+		if (takeValues())
+			drainEdits(nullptr, true);
+	}
+
+	bool Vst3Plugin::takeValues() noexcept
+	{
 		// Values from the main thread, in order: one that didn't fit into the last block first. What doesn't fit stays
 		// queued for the next block, so nothing is lost.
 		if (m_hasPendingValue)
 		{
 			if (!m_inChanges.add(m_pendingValue.id, 0, m_pendingValue.value))
-				return;
+				return false;
 			m_hasPendingValue = false;
 		}
 		Edit edit;
@@ -1016,10 +1047,10 @@ namespace gnubase::pluginhost::vst3
 			{
 				m_pendingValue = edit;
 				m_hasPendingValue = true;
-				return;
+				return false;
 			}
 		}
-		drainEdits(nullptr, true);
+		return true;
 	}
 
 	void Vst3Plugin::drainEdits(plugin::EventList* out, bool toProcessor) noexcept
@@ -1310,6 +1341,8 @@ namespace gnubase::pluginhost::vst3
 
 	void Vst3Plugin::noteExpression(const plugin::Event& event, vst::int32 offset) noexcept
 	{
+		if (!std::isfinite(event.value))
+			return;
 		vst::Vst::NoteExpressionTypeID type = 0;
 		double normalized = 0.0;
 		const bool pressure = event.expression == g_pressure;
@@ -1327,6 +1360,13 @@ namespace gnubase::pluginhost::vst3
 				out.polyPressure.pitch = voice.key;
 				out.polyPressure.pressure = static_cast<float>(std::clamp(event.value, 0.0, 1.0));
 				out.polyPressure.noteId = voice.id;
+			}
+			else if (isPerNoteController(type))
+			{
+				out.type = vst::Vst::Event::kNoteExpressionIntValueEvent;
+				out.noteExpressionIntValue.typeId = type;
+				out.noteExpressionIntValue.noteId = voice.id;
+				out.noteExpressionIntValue.value = static_cast<vst::uint64>(std::llround(normalized * g_maxUint32));
 			}
 			else
 			{
@@ -1480,22 +1520,25 @@ namespace gnubase::pluginhost::vst3
 			noteOff(event.port, channel, index, -1, static_cast<float>((data >> 16) / 65535.0), event.flags, offset);
 			break;
 		case 0xa0:
+		case 0x00: // registered per-note controllers
+		case 0x10: // assignable per-note controllers
 		case 0x60: // per-note pitch bend
 		{
 			plugin::Event expression = event;
-			expression.type = plugin::EventType::NoteExpression;
-			expression.channel = channel;
-			expression.key = index;
-			expression.noteId = -1;
-			if ((status & 0xf0) == 0xa0)
+			if (!expressionFromPacket(event, expression))
 			{
-				expression.expression = g_pressure;
+				expression.type = plugin::EventType::NoteExpression;
+				expression.channel = channel;
+				expression.key = index;
+				expression.noteId = -1;
 				expression.value = value;
-			}
-			else
-			{
-				expression.expression = plugin::expressionId(plugin::NoteExpression::Tuning);
-				expression.value = (value - 0.5) * 2.0 * g_perNoteBendRange;
+				// VST3 has a note expression type for each per-note controller that isn't a common expression.
+				if ((status & 0xf0) == 0xa0)
+					expression.expression = g_pressure;
+				else
+					expression.expression = plugin::g_firstPluginExpression + (word & 0xffU) +
+						((status & 0xf0) == 0 ? uint32_t{vst::Vst::kMidi2RegisteredPerNoteControllerStart}
+											  : uint32_t{vst::Vst::kMidi2AssignablePerNoteControllerStart});
 			}
 			noteExpression(expression, offset);
 			break;
@@ -1588,6 +1631,15 @@ namespace gnubase::pluginhost::vst3
 						in.noteExpressionValue.typeId, in.noteExpressionValue.value, event.expression, event.value))
 					add(event, -1);
 				break;
+			case vst::Vst::Event::kNoteExpressionIntValueEvent:
+				event.type = plugin::EventType::NoteExpression;
+				event.noteId = in.noteExpressionIntValue.noteId;
+				if (isPerNoteController(in.noteExpressionIntValue.typeId) &&
+					expressionFromVst(in.noteExpressionIntValue.typeId,
+						static_cast<double>(in.noteExpressionIntValue.value) / g_maxUint32, event.expression,
+						event.value))
+					add(event, -1);
+				break;
 			case vst::Vst::Event::kPolyPressureEvent:
 				event.type = plugin::EventType::NoteExpression;
 				event.expression = g_pressure;
@@ -1595,7 +1647,8 @@ namespace gnubase::pluginhost::vst3
 				event.key = in.polyPressure.pitch;
 				event.noteId = in.polyPressure.noteId;
 				event.value = in.polyPressure.pressure;
-				add(event, -1);
+				if (limitExpression(event))
+					add(event, -1);
 				break;
 			case vst::Vst::Event::kDataEvent:
 				if (in.data.type == vst::Vst::DataEvent::kMidiSysEx && in.data.bytes != nullptr)
@@ -1893,18 +1946,29 @@ namespace gnubase::pluginhost::vst3
 		}
 
 		// Audio thread: a block without audio, as VST3 flushes parameters.
-		m_inChanges.clear();
-		m_outChanges.clear();
-		m_inEvents.clear();
-		m_outEvents.clear();
-		m_outputs.clear();
-		m_subBlockStart = 0;
+		beginEmptyBlock();
 		takeMainThreadChanges();
 		for (const plugin::Event& event : in)
 		{
 			if (event.space == plugin::g_coreEventSpace && event.type == plugin::EventType::ParamValue)
 				inputEvent(event, in, 0);
 		}
+		runEmptyBlock();
+		emitOutputs(out);
+	}
+
+	void Vst3Plugin::beginEmptyBlock() noexcept
+	{
+		m_inChanges.clear();
+		m_outChanges.clear();
+		m_inEvents.clear();
+		m_outEvents.clear();
+		m_outputs.clear();
+		m_subBlockStart = 0;
+	}
+
+	void Vst3Plugin::runEmptyBlock() noexcept
+	{
 		vst::Vst::ProcessData data;
 		data.processMode = vstProcessMode(m_mode);
 		data.symbolicSampleSize = vst::Vst::kSample32;
@@ -1914,7 +1978,42 @@ namespace gnubase::pluginhost::vst3
 		data.outputEvents = &m_outEvents;
 		runProcess(data);
 		collectOutputs(0);
-		emitOutputs(out);
+	}
+
+	void Vst3Plugin::giveWaitingValues()
+	{
+		if (m_active || m_waitingValues.empty())
+			return;
+		constexpr double anyRate = 44100.0; // for a plugin that wasn't active yet
+		constexpr uint32_t anyFrames = 512;
+		if (activate(m_sampleRate > 0.0 ? m_sampleRate : anyRate, 1, m_maxFrames > 0 ? m_maxFrames : anyFrames) &&
+			startProcessing())
+		{
+			bool changed = false;
+			// Usually one block, which has room for a value of every parameter.
+			for (;;)
+			{
+				beginEmptyBlock();
+				takeValues();
+				if (m_inChanges.getParameterCount() == 0)
+					break;
+				runEmptyBlock();
+				for (const Output& output : m_outputs)
+				{
+					const plugin::Event& event = output.event;
+					const Param* param = event.type == plugin::EventType::ParamValue ? findParam(event.param) : nullptr;
+					changed = changed || (param != nullptr && (param->info.flags & plugin::ParamInfo::ReadOnly) == 0);
+				}
+				m_outputs.clear();
+			}
+			// What the values changed with them, such as a program's parameters: this block reports to nobody.
+			if (changed && m_hostParams != nullptr)
+			{
+				updateController();
+				m_hostParams->rescanParams(plugin::HostParams::Values);
+			}
+		}
+		deactivate();
 	}
 
 	// ---- Edits, restarts and other notifications from the controller ----
@@ -2078,7 +2177,8 @@ namespace gnubase::pluginhost::vst3
 	{
 		if (!m_initialized)
 			return false;
-		updateController(); // whose values may be all that is saved
+		giveWaitingValues(); // the state is the processor's
+		updateController();  // whose values may be all that is saved
 		MemoryStream component;
 		const vst::tresult saved = m_component->getState(&component);
 		// The SDK's base class answers so for a plugin without a state of its own, such as a simple meter.
@@ -2291,6 +2391,48 @@ namespace gnubase::pluginhost::vst3
 			if (succeeded(m_keySwitches->getKeyswitchInfo(0, 0, i, info)) && info.keyswitchMin >= 0 &&
 				info.keyswitchMin <= 127)
 				result.push_back(plugin::KeySwitch{toUtf8(info.title), static_cast<int16_t>(info.keyswitchMin)});
+		}
+		return result;
+	}
+
+	std::vector<plugin::NoteExpressionInfo> Vst3Plugin::noteExpressions(uint32_t port, uint32_t channel)
+	{
+		using Info = plugin::NoteExpressionInfo;
+		using TypeInfo = vst::Vst::NoteExpressionTypeInfo;
+		std::vector<Info> result;
+		if (m_noteExpressions == nullptr || port >= m_eventInputs.size() || channel >= g_channels)
+			return result;
+		const auto bus = static_cast<vst::int32>(port);
+		const auto ch = static_cast<vst::int16>(channel);
+		const vst::int32 count = std::min(m_noteExpressions->getNoteExpressionCount(bus, ch), g_maxExpressions);
+		for (vst::int32 i = 0; i < count; ++i)
+		{
+			TypeInfo type{};
+			if (!succeeded(m_noteExpressions->getNoteExpressionInfo(bus, ch, i, type)) || isNoteAttribute(type.typeId))
+				continue;
+			// A range that isn't one is the whole range of normalized values.
+			double low = type.valueDesc.minimum;
+			double high = type.valueDesc.maximum;
+			if (const bool valid = low >= 0.0 && low < high && high <= 1.0; !valid)
+			{
+				low = 0.0;
+				high = 1.0;
+			}
+			const double given = type.valueDesc.defaultValue;
+			Info info;
+			if (!expressionFromVst(type.typeId, low, info.id, info.minValue) ||
+				!expressionFromVst(type.typeId, high, info.id, info.maxValue) ||
+				!expressionFromVst(
+					type.typeId, std::isfinite(given) ? std::clamp(given, low, high) : low, info.id, info.defaultValue))
+				continue;
+			info.name = toUtf8(type.title);
+			info.shortName = toUtf8(type.shortTitle);
+			info.unit = toUtf8(type.units);
+			info.stepCount = static_cast<uint32_t>(std::max(type.valueDesc.stepCount, 0));
+			info.flags = ((type.flags & TypeInfo::kIsBipolar) != 0 ? uint32_t{Info::Bipolar} : 0U) |
+				((type.flags & TypeInfo::kIsOneShot) != 0 ? uint32_t{Info::OneShot} : 0U) |
+				((type.flags & TypeInfo::kIsAbsolute) != 0 ? uint32_t{Info::Absolute} : 0U);
+			result.push_back(std::move(info));
 		}
 		return result;
 	}

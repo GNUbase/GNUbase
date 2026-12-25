@@ -119,7 +119,8 @@ they are.
   content, the entry going beside it under a numbered name. The result lists the media files the import added as
   `media`.
   Linear positions from a file at another sample rate are rescaled to keep their time, as `project.set` does; faders,
-  send levels and volume automation above the project's fader top come down to it, from presets too. When what is
+  send and cue send levels and volume and send level automation above the project's fader top come down to it, from
+  presets too. When what is
   imported ends after the project's end (its length in the project setup), the end moves to where it ends, up to the
   setup's 24 hours (the note on Import Position, p. 204): its events, parts, markers (a cycle marker's end too) and
   automation points, not those of versions that aren't active.
@@ -190,7 +191,8 @@ left and right locators, which is where Absolute Position puts what has them in 
 Settings, Automation and Import Position for New Tracks (Bottom of Track List without a selected track). The range
 fields are timecodes at the project's frame rate, which the dialog turns into `range` as samples at the project's sample
 rate from the file's start. Project Settings shows the file's and the project's file name, sample rate, frame rate and
-start. Copy to Active Project Folder (disabled while the project has no file) sends `media.prepareArchive` for the media
+start. Copy to Active Project Folder (disabled while the project has no project folder: neither a file nor a folder it
+was made in) sends `media.prepareArchive` for the media
 files the import added, and Convert Sample Rate (only with it, and only while one of the tracks imported, checked or
 going along with a checked folder, has a media file at another sample rate than the project's in what the import
 brings, whatever the file's own rate: the dialog unions those tracks' `mediaSampleRates`, p. 205, listed again for the

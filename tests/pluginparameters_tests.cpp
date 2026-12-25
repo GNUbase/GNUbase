@@ -1494,7 +1494,10 @@ TEST_CASE("a plugin gesture that crosses a cycle lap punches out at the right lo
 	INFO(points.dump());
 	const Json* punched = pointAt(points, 1000);
 	REQUIRE(punched != nullptr);
-	CHECK_THAT(punched->at("value").get<double>(), WithinAbs(3.0, 1e-9));
+	// Touch returns to the value from before the gesture, which the lane has from the project's start (#2990).
+	CHECK_THAT(punched->at("value").get<double>(), WithinAbs(0.0, 1e-9));
+	REQUIRE(pointAt(points, 0) != nullptr);
+	CHECK_THAT(pointAt(points, 0)->at("value").get<double>(), WithinAbs(0.0, 1e-9));
 	const Json* written = pointAt(points, 50);
 	REQUIRE(written != nullptr);
 	CHECK_THAT(written->at("value").get<double>(), WithinAbs(3.0, 1e-9));
@@ -1560,7 +1563,7 @@ TEST_CASE(
 	const Json* punched = pointAt(points, 24000);
 	REQUIRE(punched != nullptr);
 	CHECK_THAT(punched->at("value").get<double>(), WithinAbs(3.0, 1e-9));
-	CHECK(points.size() == 2);
+	CHECK(points.size() == 3); // the first one is the value from before the gesture (#2990)
 	CHECK(run(client, "automation.get").at("writingLanes") == Json::array());
 	run(client, "transport.stop");
 	run(client, "audio.stop");
@@ -2282,6 +2285,213 @@ TEST_CASE("a plugin's reported parameters are grouped by module in automation ta
 }
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
+namespace
+{
+	// test:touch's parameters.
+	constexpr uint32_t g_touch = 1;
+	constexpr uint32_t g_touchValue = 2;
+	constexpr uint32_t g_touchHold = 4;
+	constexpr uint32_t g_touchTurn = 5;
+
+	// A hosted test:touch in a slot that plays. A block that sets its Hold is late until release() lets it go, however
+	// fast or slow the machine is.
+	struct LateTouch
+	{
+		static gnubase::plugin::remote::Deadlines deadlines()
+		{
+			gnubase::plugin::remote::Deadlines deadlines;
+			deadlines.realtimeMinimum = std::chrono::milliseconds(200);
+			deadlines.realtimeMaximum = std::chrono::milliseconds(200);
+			deadlines.hang = std::chrono::minutes(5);
+			deadlines.query = std::chrono::seconds(30);
+			return deadlines;
+		}
+
+		static plugins::HostManager::Options options()
+		{
+			plugins::HostManager::Options options;
+			options.executable = GNUBASE_PLUGINHOST;
+			options.deadlines = deadlines();
+			return options;
+		}
+
+		LateTouch() : manager(options())
+		{
+			auto created = manager.create({"test:touch", "", "GNUbase"});
+			REQUIRE(created->init());
+			remote = created.get();
+			slot = std::make_unique<plugins::PluginSlot>(std::move(created), 7, &queue);
+			REQUIRE(slot->activate(48000.0, 100));
+			player = std::make_unique<SlotPlayer>(*slot);
+			REQUIRE(playInTime().empty()); // its start isn't late then
+		}
+
+		void release(double hold) const
+		{
+			std::string text;
+			REQUIRE(remote->paramValueToText(g_touchHold, hold + 0.5, text));
+		}
+
+		double value() const
+		{
+			double value = -1.0;
+			remote->paramValue(g_touchValue, value);
+			return value;
+		}
+
+		// Plays until a block is answered in time, and returns the changes that came until then.
+		std::vector<plugins::ParameterChange> playInTime()
+		{
+			CHECK(until(
+				[this]
+				{
+					player->play();
+					return !slot->failed();
+				}));
+			return take(queue);
+		}
+
+		plugins::HostManager manager;
+		gnubase::rt::MpmcQueue<plugins::ParameterChange> queue{64};
+		std::unique_ptr<plugins::PluginSlot> slot;
+		std::unique_ptr<SlotPlayer> player;
+		gnubase::plugin::remote::RemotePlugin* remote = nullptr;
+	};
+}
+
+TEST_CASE("a late block's own value doesn't replace the newer one the next block set", "[integration]")
+{
+	LateTouch late;
+	late.player->play({{g_touch, 1.0}, {g_touchHold, 1.0}}); // begins a gesture and moves Value to 0.5
+	REQUIRE(late.slot->failed());
+	late.player->play({{g_touchValue, 0.75}}); // goes out while the plugin still has the first block
+	REQUIRE(late.slot->failed());
+	late.release(1.0);
+	const std::vector<plugins::ParameterChange> changes = late.playInTime();
+	REQUIRE(changes.size() == 1);
+	CHECK(changes[0].kind == Kind::GestureBegin);
+	CHECK(late.value() == 0.75);
+}
+
+TEST_CASE("all values a plugin sets in late blocks arrive in their order", "[integration]")
+{
+	LateTouch late;
+	std::vector<double> wanted;
+	SECTION("two in one block")
+	{
+		wanted = {0.4, 0.8};
+		late.player->play({{g_touchTurn, 0.8}, {g_touchHold, 1.0}});
+	}
+	SECTION("in two late blocks in a row")
+	{
+		wanted = {0.1, 0.2, 0.4, 0.8};
+		late.player->play({{g_touchTurn, 0.2}, {g_touchHold, 1.0}});
+		REQUIRE(late.slot->failed());
+		late.player->play({{g_touchTurn, 0.8}});
+	}
+	REQUIRE(late.slot->failed());
+	late.release(1.0);
+	std::vector<double> values;
+	for (const plugins::ParameterChange& change : late.playInTime())
+	{
+		CHECK(change.kind == Kind::Value);
+		CHECK(change.parameter == g_touchValue);
+		values.push_back(change.value);
+	}
+	CHECK(values == wanted);
+	CHECK(late.value() == 0.8);
+}
+
+TEST_CASE("the document gets the last value a plugin sets in late blocks", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	plugins::HostManager& hosts = engine.pluginHosts();
+	hosts.setExecutable(GNUBASE_PLUGINHOST);
+	hosts.setDeadlines(LateTouch::deadlines());
+	std::atomic<gnubase::plugin::remote::RemotePlugin*> remote{nullptr};
+	engine.setRenderPluginFactory(
+		[&hosts, &remote](const std::string& plugin, uint32_t /*channels*/,
+			gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			if (plugin != "test:touch")
+				return nullptr;
+			auto made = hosts.loadHere(plugins::PluginRef{plugin, "", "GNUbase"}, &host);
+			remote = made.get();
+			return made;
+		});
+	const gnubase::test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "touch.test";
+	std::ofstream(file, std::ios::binary | std::ios::trunc) << "plugin";
+	run(client, "plugins.scan", {{"paths", Json::array({file.u8string()})}, {"timeout", 30000}});
+	const std::optional<Json> scanned = gnubase::test::waitForEvent(client, "plugins.scanned");
+	REQUIRE(scanned.has_value());
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 100}, {"captureSeconds", 1}});
+	const ObjectId channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+	const Json slot = insert(client, channel, "test:touch");
+	waitForPlugin(client, slot, "active");
+	REQUIRE(until([&] { return !parameterOf(client, channel, "Value").is_null(); }));
+	REQUIRE(remote != nullptr);
+	const auto block = [&](const std::vector<std::pair<uint32_t, double>>& values)
+	{
+		for (const auto& [parameter, value] : values)
+			run(client, "parameter.set",
+				{{"channel", channel}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", parameter}}},
+					{"value", value}});
+		run(client, "audio.render", {{"frames", 100}});
+		return parameterOf(client, channel, "Value").at("value").get<double>();
+	};
+	CHECK(block({{g_touchTurn, 0.2}, {g_touchHold, 1.0}}) == 0.0);
+	CHECK(block({{g_touchTurn, 0.8}}) == 0.0);
+	std::string text;
+	REQUIRE(remote.load()->paramValueToText(g_touchHold, 1.5, text));
+	CHECK(until([&] { return block({}) == 0.8; }));
+}
+
+TEST_CASE("a reload keeps only the late changes of the crashed plugin that the new one has too", "[integration]")
+{
+	LateTouch late;
+	const bool saved = GENERATE(false, true);
+	INFO("saved " << saved);
+	std::vector<uint8_t> state;
+	if (saved)
+		REQUIRE(late.remote->saveState(state, gnubase::plugin::StateContext::Project));
+	late.player->play({{g_touch, 1.0}, {g_touchHold, 1.0}}); // begins a gesture and moves Value to 0.5
+	REQUIRE(late.slot->failed());
+	late.player->play({{g_touchHold, 2.0}});
+	late.release(1.0);
+	// The first block's answer comes while the second one is late, so what it carries waits for a block in time.
+	REQUIRE(until(
+		[&late]
+		{
+			if (late.value() != 0.5)
+				late.player->play();
+			return late.value() == 0.5;
+		}));
+	REQUIRE(late.slot->failed());
+	REQUIRE(take(late.queue).empty());
+
+	const uint64_t instance = late.manager.instanceOf(*late.remote);
+	REQUIRE(late.manager.kill(late.remote->host()->processId()));
+	REQUIRE(until([&late] { return late.remote->failure() != gnubase::plugin::remote::Failure::None; }));
+	REQUIRE(late.manager.reloadInstance(instance).empty());
+	late.manager.run([] {}).get();
+	REQUIRE(late.remote->failure() == gnubase::plugin::remote::Failure::None);
+
+	// The new instance has no gesture open. It has the value, unless it came back with the state from before it, whose
+	// Touch at 0 makes it end a gesture.
+	std::vector<double> values;
+	for (const plugins::ParameterChange& change : late.playInTime())
+	{
+		CHECK(change.kind != Kind::GestureBegin);
+		CHECK(change.gesture == 0);
+		if (change.kind == Kind::Value)
+			values.push_back(change.value);
+	}
+	CHECK(values == (saved ? std::vector<double>{} : std::vector<double>{0.5}));
+	CHECK(late.value() == (saved ? 0.0 : 0.5));
+}
+
 TEST_CASE("a hosted instrument's parameters are listed, set, undone and saved", "[integration]")
 {
 	Engine engine;
@@ -2368,6 +2578,39 @@ TEST_CASE("a hosted instrument's parameters are listed, set, undone and saved", 
 		if (each.at("id") == channel)
 			kept = each.at("instrumentParameters") == Json::array({{{"parameter", 1}, {"value", -24.0}}});
 	CHECK(kept);
+
+	// Named as a plugin's parameter in the slot with the channel's id, it writes its instrument lane: a plugin lane's
+	// slot would be none the loader finds (#2954).
+	run(client, "track.set", {{"track", track.at("track").at("id")}, {"writeAutomation", true}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 4800}});
+	run(client, "parameter.set",
+		{{"channel", channel}, {"target", {{"type", "plugin"}, {"slot", channel}, {"parameter", 1}}},
+			{"value", -30.0}});
+	run(client, "transport.stop");
+	const Json written = run(client, "project.get");
+	REQUIRE(written.at("automation").size() == 1);
+	CHECK(written.at("automation").at(0).at("target") == target);
+	CHECK(written.at("automation").at(0).at("points").at(0).at("value") == -24.0); // before the write
+	CHECK(written.at("automation").at(0).at("points").back().at("value") == -30.0);
+	run(client, "project.save", {{"path", file}});
+
+	// automation.release takes the same name for it.
+	const auto writing = [&] { return !run(client, "automation.get").at("writingLanes").empty(); };
+	run(client, "automation.set", {{"writeMode", "touch"}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 4800}});
+	const Json control = {{"channel", channel}, {"target", {{"type", "plugin"}, {"slot", channel}, {"parameter", 1}}}};
+	Json change = control;
+	change["value"] = -36.0;
+	run(client, "parameter.set", change);
+	CHECK(writing());
+	run(client, "automation.release", {{"controls", {control}}});
+	CHECK(!writing());
+	run(client, "transport.stop");
+
+	CHECK(run(client, "project.load", {{"path", file}}).at("warnings").empty());
+	CHECK(run(client, "project.get").at("automation") == written.at("automation"));
 }
 #endif
 
@@ -2892,4 +3135,396 @@ TEST_CASE("an A/B switch whose save fails releases the preset load's rescan hold
 			const Json gain = parameterOf(client, channel, "Gain");
 			return !gain.is_null() && std::abs(gain.at("value").get<double>() - 0.5) < 1e-9;
 		}));
+}
+
+namespace
+{
+	// A plugin with two parameters whose values, as a preset or a state would leave them, aren't their defaults, and
+	// that turns one itself when a test asks for it, as a knob in its editor does, in a gesture. A test reads what it
+	// plays.
+	// NOLINTNEXTLINE(misc-multiple-inheritance): a plugin implements the API's extensions by inheriting them
+	class KnobPlugin final : public gnubase::plugin::Plugin,
+							 public gnubase::plugin::Params,
+							 public gnubase::plugin::AudioPorts
+	{
+	public:
+		static constexpr uint32_t g_first = 1;
+		static constexpr uint32_t g_second = 2;
+		static constexpr double g_firstValue = 6.0;
+		static constexpr double g_secondValue = 0.5;
+
+		explicit KnobPlugin(gnubase::plugin::Host& host) : m_host(host) { m_descriptor.id = "test:knob"; }
+
+		std::atomic<double> defaultValue{0.0}; // of both; the caller asks for the rescan
+		double value(uint32_t param) const { return m_values.at(param - 1).load(); }
+		// With the next block or flush.
+		void turn(uint32_t param, double value)
+		{
+			m_turnedValue.store(value);
+			m_turned.store(param);
+			if (auto* params = gnubase::plugin::extension<gnubase::plugin::HostParams>(m_host))
+				params->requestParamFlush();
+		}
+
+		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
+		bool init() override { return true; }
+		bool activate(double /*sampleRate*/, uint32_t /*minFrames*/, uint32_t /*maxFrames*/) override { return true; }
+		void deactivate() override {}
+		bool startProcessing() noexcept override { return true; }
+		void stopProcessing() noexcept override {}
+		void reset() noexcept override {}
+		gnubase::plugin::ProcessStatus process(const gnubase::plugin::Process& process) noexcept override
+		{
+			change(process.eventsIn, process.eventsOut, process.frames / 4);
+			return gnubase::plugin::ProcessStatus::Continue;
+		}
+		void* extension(std::string_view id) override
+		{
+			return gnubase::plugin::provide<gnubase::plugin::Params, gnubase::plugin::AudioPorts>(this, id);
+		}
+
+		uint32_t audioPortCount(bool input) const override { return input ? 0 : 1; }
+		bool audioPortInfo(bool /*input*/, uint32_t index, gnubase::plugin::AudioPortInfo& info) const override
+		{
+			info = gnubase::plugin::AudioPortInfo{};
+			info.name = "Out";
+			info.channelCount = 2;
+			info.layout = gnubase::plugin::ChannelLayout::Stereo;
+			info.flags = gnubase::plugin::AudioPortInfo::Main;
+			return index == 0;
+		}
+
+		uint32_t paramCount() const override { return 2; }
+		bool paramInfo(uint32_t index, gnubase::plugin::ParamInfo& info) const override
+		{
+			info = gnubase::plugin::ParamInfo{};
+			info.id = index + 1;
+			info.name = index == 0 ? "First" : "Second";
+			info.flags = gnubase::plugin::ParamInfo::Automatable;
+			info.minimum = -24.0;
+			info.maximum = 24.0;
+			info.defaultValue = defaultValue.load();
+			return index < 2;
+		}
+		bool paramValue(uint32_t param, double& result) const override
+		{
+			result = value(param);
+			return true;
+		}
+		bool paramValueToText(uint32_t /*param*/, double /*value*/, std::string& /*text*/) const override
+		{
+			return false;
+		}
+		bool paramTextToValue(uint32_t /*param*/, std::string_view /*text*/, double& /*value*/) const override
+		{
+			return false;
+		}
+		bool paramChangesInterpolated() const override { return false; }
+		void flushParams(const gnubase::plugin::EventList& in, gnubase::plugin::EventList& out) noexcept override
+		{
+			change(in, out, 0);
+		}
+
+	private:
+		void change(const gnubase::plugin::EventList& in, gnubase::plugin::EventList& out, uint32_t offset) noexcept
+		{
+			for (const gnubase::plugin::Event& event : in)
+				if (event.type == gnubase::plugin::EventType::ParamValue && event.param >= 1 && event.param <= 2)
+					m_values[event.param - 1].store(event.value);
+			const uint32_t turned = m_turned.exchange(0);
+			if (turned == 0)
+				return;
+			m_values[turned - 1].store(m_turnedValue.load());
+			using Type = gnubase::plugin::EventType;
+			for (const Type type : {Type::ParamGestureBegin, Type::ParamValue, Type::ParamGestureEnd})
+			{
+				gnubase::plugin::Event event;
+				event.type = type;
+				event.param = turned;
+				event.offset = type == Type::ParamGestureEnd ? 2 * offset : offset;
+				event.value = m_values[turned - 1].load();
+				out.push(event);
+			}
+		}
+
+		gnubase::plugin::Host& m_host;
+		gnubase::plugin::Descriptor m_descriptor;
+		std::array<std::atomic<double>, 2> m_values{g_firstValue, g_secondValue};
+		std::atomic<uint32_t> m_turned{0};
+		std::atomic<double> m_turnedValue{0.0};
+	};
+
+	// An audio track with the plugin as an effect, or an instrument track that hosts it.
+	struct KnobSession
+	{
+		gnubase::test::TempDir dir;
+		Engine engine{gnubase::audio::makeBackends(), dir.path() / "settings"};
+		Client client{engine};
+		std::shared_ptr<std::atomic<KnobPlugin*>> made = std::make_shared<std::atomic<KnobPlugin*>>(nullptr);
+		bool instrument;
+		ObjectId track = 0;
+		ObjectId channel = 0;
+		ObjectId slot = 0; // a hosted instrument's is its channel's id
+
+		explicit KnobSession(bool asInstrument) : instrument(asInstrument)
+		{
+			engine.setRenderPluginFactory(
+				[made = made](const std::string& /*plugin*/, uint32_t /*channels*/, gnubase::plugin::Host& host)
+				{
+					auto plugin = std::make_unique<KnobPlugin>(host);
+					made->store(plugin.get());
+					return std::unique_ptr<gnubase::plugin::Plugin>(plugin.release());
+				});
+			gnubase::plugin::Descriptor descriptor;
+			descriptor.id = "test:knob";
+			descriptor.format = "test";
+			descriptor.formatId = "org.gnubase.test.knob";
+			descriptor.name = "GNUbase Test Knob";
+			descriptor.vendor = "GNUbase";
+			descriptor.features = {instrument ? "instrument" : "audio-effect"};
+			engine.pluginManager().noteLoaded({"test:knob", "", "GNUbase"}, descriptor);
+			run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 100}, {"captureSeconds", 1}});
+			const Json added =
+				run(client, "track.add", {{"type", instrument ? "instrument" : "audio"}, {"timeBase", "linear"}});
+			track = added.at("track").at("id").get<ObjectId>();
+			channel = added.at("channel").at("id").get<ObjectId>();
+			if (instrument)
+				run(client, "channel.set", {{"channel", channel}, {"instrument", "test:knob"}});
+			slot = instrument ? channel : insert(client, channel, "test:knob").get<ObjectId>();
+			settle();
+			REQUIRE(until([&] { return !parameterOf(client, channel, "First").is_null(); }));
+		}
+
+		// Until the plugin is made, activated or deactivated, and has what the commands set.
+		void settle()
+		{
+			for (int i = 0; i < 2; ++i)
+			{
+				run(client, "audio.updatePlugins");
+				engine.pluginHosts().run([] {}).get();
+			}
+			run(client, "audio.updatePlugins");
+			run(client, "audio.render", {{"frames", 100}});
+		}
+
+		Json target(uint32_t parameter) const
+		{
+			if (instrument)
+				return {{"type", "instrument"}, {"parameter", parameter}};
+			return {{"type", "plugin"}, {"slot", slot}, {"parameter", parameter}};
+		}
+
+		void set(uint32_t parameter, double value)
+		{
+			run(client, "parameter.set", {{"channel", channel}, {"target", target(parameter)}, {"value", value}});
+			settle();
+		}
+
+		void turn(uint32_t parameter, double value)
+		{
+			made->load()->turn(parameter, value);
+			REQUIRE(until(
+				[&]
+				{
+					settle();
+					return document(parameter) == value;
+				}));
+		}
+
+		void history(const char* command)
+		{
+			run(client, command);
+			settle();
+		}
+
+		double document(uint32_t parameter)
+		{
+			return run(client, "parameter.get", {{"channel", channel}, {"target", target(parameter)}})
+				.at("parameter")
+				.at("value")
+				.get<double>();
+		}
+
+		// Checks what parameter.get says and what the running plugin has.
+		void plays(double first, double second)
+		{
+			CHECK(document(KnobPlugin::g_first) == first);
+			CHECK(made->load()->value(KnobPlugin::g_first) == first);
+			CHECK(document(KnobPlugin::g_second) == second);
+			CHECK(made->load()->value(KnobPlugin::g_second) == second);
+		}
+	};
+}
+
+TEST_CASE("undoing and redoing parameter.set gives a hosted plugin the value from before", "[integration]")
+{
+	const bool instrument = GENERATE(false, true);
+	const bool active = GENERATE(true, false);
+	if (instrument && !active)
+		return; // an instrument has no switch
+	CAPTURE(instrument, active);
+	KnobSession session(instrument);
+	constexpr uint32_t first = KnobPlugin::g_first;
+	constexpr uint32_t second = KnobPlugin::g_second;
+	constexpr double own = KnobPlugin::g_firstValue; // the plugin's own value, not its default
+	if (!active)
+	{
+		run(session.client, "plugin.set", {{"slot", session.slot}, {"active", false}});
+		session.settle();
+	}
+
+	session.set(first, 3.0);
+	session.plays(3.0, KnobPlugin::g_secondValue);
+	session.history("history.undo");
+	session.plays(own, KnobPlugin::g_secondValue);
+	session.history("history.redo");
+	session.plays(3.0, KnobPlugin::g_secondValue);
+
+	// Another parameter that the plugin changed itself meanwhile stays, whether a value was set for it or not.
+	session.set(second, 1.0);
+	session.turn(first, 12.0);
+	session.history("history.undo");
+	session.plays(12.0, KnobPlugin::g_secondValue);
+	session.history("history.redo");
+	session.plays(12.0, 1.0);
+
+	// The value before is the one the plugin turned to, not the one set before that, also if it is set again.
+	session.set(first, 3.0);
+	session.plays(3.0, 1.0);
+	session.history("history.undo");
+	session.plays(12.0, 1.0);
+	session.set(first, 5.0);
+	session.plays(5.0, 1.0);
+	session.history("history.undo");
+	session.plays(12.0, 1.0);
+	run(session.client, "history.undo", {{"steps", 2}});
+	session.settle();
+	session.plays(own, KnobPlugin::g_secondValue);
+}
+
+TEST_CASE("a gesture in a hosted instrument's editor writes its track's automation", "[integration]")
+{
+	KnobSession session(true);
+	Client& client = session.client;
+	const Json target = session.target(KnobPlugin::g_first);
+	const ObjectId lane =
+		run(client, "automationLane.add", {{"track", session.track}, {"target", target}, {"write", true}})
+			.at("lane")
+			.at("id")
+			.get<ObjectId>();
+	run(client, "automation.set", {{"writeMode", "touch"}});
+	run(client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", 0.0}, {"shape", "step"}}}}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 100}});
+	session.made->load()->turn(KnobPlugin::g_first, 9.0);
+	run(client, "audio.render", {{"frames", 100}});
+	REQUIRE(until(
+		[&]
+		{
+			run(client, "transport.get"); // which runs after the changes that were posted
+			const Json points = lanePoints(client, session.track, lane);
+			const Json* const point = pointAt(points, 125); // a quarter into the second block
+			return point != nullptr && point->at("value") == 9.0;
+		}));
+	CHECK(pointAt(lanePoints(client, session.track, lane), 150) != nullptr); // where the gesture ended
+	const Json touched = run(client, "automation.touched").at("touched");
+	REQUIRE(!touched.empty());
+	CHECK(touched.at(0).at("target") == target);
+	CHECK(touched.at(0).at("channel") == session.channel);
+
+	// Without a lane that writes, the document only follows the plugin.
+	run(client, "transport.stop");
+	run(client, "automationLane.set", {{"lane", lane}, {"write", false}});
+	const size_t steps = historySteps(client);
+	session.turn(KnobPlugin::g_second, 2.0);
+	CHECK(historySteps(client) == steps);
+}
+
+TEST_CASE("a linked channel's hosted plugin gets a parameter passed on to it, and what undo and redo give it",
+	"[integration]")
+{
+	const bool quickLink = GENERATE(false, true);
+	CAPTURE(quickLink);
+	KnobSession session(false);
+	Client& client = session.client;
+	KnobPlugin* const plugin = session.made->load();
+	const auto other =
+		run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("channel").at("id").get<ObjectId>();
+	const auto otherSlot = insert(client, other, "test:knob").get<ObjectId>();
+	session.settle();
+	REQUIRE(until([&] { return !parameterOf(client, other, "First").is_null(); }));
+	KnobPlugin* const linked = session.made->load();
+	REQUIRE(linked != plugin);
+	if (!quickLink)
+		run(client, "linkGroup.add", {{"channels", {session.channel, other}}, {"inserts", true}});
+
+	const auto document = [&]
+	{
+		const Json target = {{"type", "plugin"}, {"slot", otherSlot}, {"parameter", KnobPlugin::g_first}};
+		return run(client, "parameter.get", {{"channel", other}, {"target", target}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+	const auto turnLinked = [&](double value)
+	{
+		linked->turn(KnobPlugin::g_first, value);
+		REQUIRE(until(
+			[&]
+			{
+				session.settle();
+				return document() == value;
+			}));
+	};
+	const auto set = [&](double value)
+	{
+		Json parameters = {
+			{"channel", session.channel}, {"target", session.target(KnobPlugin::g_first)}, {"value", value}};
+		if (quickLink)
+			parameters["quickLink"] = Json::array({other});
+		run(client, "parameter.set", parameters);
+		session.settle();
+	};
+	const auto plays = [&](double own, double linkedValue)
+	{
+		CHECK(session.document(KnobPlugin::g_first) == own);
+		CHECK(plugin->value(KnobPlugin::g_first) == own);
+		CHECK(document() == linkedValue);
+		CHECK(linked->value(KnobPlugin::g_first) == linkedValue);
+	};
+
+	// The value moves by as much, from the one that the linked plugin turned to itself.
+	turnLinked(10.0);
+	plays(KnobPlugin::g_firstValue, 10.0);
+	set(3.0);
+	plays(3.0, 7.0);
+	session.history("history.undo");
+	plays(KnobPlugin::g_firstValue, 10.0);
+	session.history("history.redo");
+	plays(3.0, 7.0);
+
+	// The same once a value was set for it.
+	turnLinked(12.0);
+	set(1.0);
+	plays(1.0, 10.0);
+	session.history("history.undo");
+	plays(3.0, 12.0);
+}
+
+TEST_CASE("a rescan that changes a parameter's default leaves an inactive plugin the value it has", "[unit]")
+{
+	TestHost host;
+	auto made = std::make_unique<KnobPlugin>(host);
+	KnobPlugin& plugin = *made;
+	plugins::PluginSlot slot(std::move(made));
+	plugin.defaultValue.store(1.0);
+	REQUIRE(slot.refreshParameters(gnubase::plugin::HostParams::All));
+	slot.flushParameters();
+	CHECK(plugin.value(KnobPlugin::g_first) == KnobPlugin::g_firstValue);
+	const std::vector<plugins::PluginParameter> parameters = slot.parameters();
+	REQUIRE(parameters.size() == 2);
+	CHECK(parameters[0].info.defaultValue == 1.0);
+	CHECK(parameters[0].value == KnobPlugin::g_firstValue);
+	slot.destroy();
 }

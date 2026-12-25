@@ -54,7 +54,7 @@ namespace gnubase::app
 		m_docking.add({"quantize", "Quantize", "project", "right", [this](Rml::Element& element)
 			{
 				auto panel = std::make_shared<ui::QuantizePanel>(
-					m_binding, element, ui::QuantizePanel::Layout::Panel,
+					m_binding, m_strings, element, ui::QuantizePanel::Layout::Panel,
 					[this](const std::string& command)
 					{
 						ui::Window* window = m_docking.windowOf("quantize");
@@ -198,12 +198,14 @@ namespace gnubase::app
 
 	AppUi::QuantizeTarget AppUi::quantizeTarget(ui::Window& window, Rml::Element* zone) const
 	{
-		// A key editor's own zone (#679), its controller lanes' (#2866) and the audio part editor's (#146) count as the
+		// A key editor's own zone (#679), its controller lanes' (#2866), the list editor's (#2896) and the audio part
+		// editor's (#146) count as the
 		// zone they lie in: the editor window, the lower zone or an in-place editor.
 		const auto inEditor = [](const Rml::Element& element)
 		{
 			const auto name = element.GetAttribute<Rml::String>("focuszone", "");
-			return name.empty() || name == "keyEditor" || name == "controllerLanes" || name == "audioPartEditor";
+			return name.empty() || name == "keyEditor" || name == "controllerLanes" || name == "listEditor" ||
+				name == "audioPartEditor";
 		};
 		while (zone != nullptr && inEditor(*zone))
 			zone = zone->GetParentNode();

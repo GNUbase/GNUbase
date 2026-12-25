@@ -621,6 +621,7 @@ TEST_CASE("the preferences dialog's preferences take effect", "[ui]")
 	page(app, "editing-tool-modifiers");
 	CHECK(element(app, "#pref-tool-dragDrop-copy").at("value") == "alt");
 	CHECK(element(app, "#pref-tool-dragDrop-constraintDirection").at("value") == "ctrl");
+	CHECK(element(app, "#pref-tool-select-slipContent").at("value") == "ctrl+alt");
 	choose(app, "#pref-tool-dragDrop-copy", -1); // ctrl, which Constraint Direction has
 	confirm(app, "#confirm-ok");
 	click(app, "#preferences-ok");
@@ -816,8 +817,8 @@ TEST_CASE("the preferences dialog saves, chooses, renames and deletes preference
 	click(app, "#preferences-save-preset");
 	CHECK(app.call("settings.get", {{"key", "preferences.presets"}}).at("value").at("General") ==
 		Json({{"editing.maxUndoSteps", 0}, {"project.autoSave", true}, {"project.autoSaveFiles", 8},
-			{"project.autoSaveInterval", 15}, {"project.openLastProjectOnStartup", false},
-			{"project.runSetupOnCreateNewProject", false}}));
+			{"project.autoSaveInterval", 15}, {"project.embedMedia", false},
+			{"project.openLastProjectOnStartup", false}, {"project.runSetupOnCreateNewProject", false}}));
 	click(app, "#preferences-cancel");
 	CHECK(closed(app));
 	CHECK(app.call("settings.get", {{"key", "project.autoSaveFiles"}}).at("value") == 5);
@@ -846,8 +847,8 @@ TEST_CASE("the preferences dialog saves, chooses, renames and deletes preference
 	CHECK(app.call("settings.get", {{"key", "preferences.presets"}}).at("value") ==
 		Json({{"General",
 			{{"editing.maxUndoSteps", 0}, {"project.autoSave", true}, {"project.autoSaveFiles", 8},
-				{"project.autoSaveInterval", 15}, {"project.openLastProjectOnStartup", false},
-				{"project.runSetupOnCreateNewProject", false}}}}));
+				{"project.autoSaveInterval", 15}, {"project.embedMedia", false},
+				{"project.openLastProjectOnStartup", false}, {"project.runSetupOnCreateNewProject", false}}}}));
 	CHECK(element(app, "#preferences-preset").at("value") == "");
 
 	// Delete without a chosen preset says why and leaves the name field alone.

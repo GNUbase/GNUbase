@@ -15,7 +15,7 @@ modified and aren't saved, and a new or loaded project closes the editors.
 
 | Command | What it does | Reference |
 |---|---|---|
-| `editor.get` | The view: `open`, `parts`, `activePart`, `activeTrack`, `editingMode`, `editable`, `keepContents`, `globalTracks`, `content` (`key`, `list` ([list-editor.md](list-editor.md)), `drum` ([drum-editor.md](drum-editor.md)), `pattern` ([pattern-editor.md](pattern-editor.md)) or `audioPart`), the key editor's selection and step and MIDI input ([key-editor.md](key-editor.md)), `controllerSelection`, the selected controller events of the list editor and the controller lanes ([controller-lanes.md](controller-lanes.md)), and the audio part editor's `eventSelection`, `soloEditor` and `soloEditorMode` ([audio-part-editor.md](audio-part-editor.md)), and `timeFormat`, the editor's ruler time format (below) | |
+| `editor.get` | The view: `open`, `parts`, `activePart`, `activeTrack`, `editingMode`, `editable`, `keepContents`, `globalTracks`, `content` (`key`, `list` ([list-editor.md](list-editor.md)), `drum` ([drum-editor.md](drum-editor.md)), `pattern` ([pattern-editor.md](pattern-editor.md)) or `audioPart`), the key editor's selection and step and MIDI input ([key-editor.md](key-editor.md)), `controllerSelection`, the selected controller events of the list editor and the controller lanes ([controller-lanes.md](controller-lanes.md)), the audio part editor's `eventSelection` ([audio-part-editor.md](audio-part-editor.md)), `soloEditor` and `soloEditorMode` (below), and `timeFormat`, the editor's ruler time format (below) | |
 | `editor.open` | Opens the editor with MIDI parts or audio parts, such as those selected in the project window; `activePart`, by default the first | pp. 692, 1189 |
 | `editor.set` | Changes an open editor's parts and active part or track, and any editor's editing mode, Keep Editor Contents, global tracks and ruler time format | pp. 1142-1156 |
 | `editor.close` | Closes it: no parts, Keep Editor Contents off | p. 1153 |
@@ -32,7 +32,7 @@ orders them anew (`track.move`, a part move), or a new or loaded project (#625),
 - **Visibility** (pp. 1148-1152): `showTracks` shows every MIDI part of the tracks, of all tracks in a folder, and
   activates the last; `hideTracks` hides theirs; `exclusive` hides every other track first. At least one part stays
   shown, and a track without parts can't show, nor can a track hidden in the project window
-  ([track-visibility.md](track-visibility.md)) or a track or folder that holds locked events or parts (p. 1151); a
+  ([track-visibility.md](track-visibility.md)) or a track or folder that is locked or holds locked events or parts (p. 1151); a
   folder leaves out its hidden tracks. `activeTrack` activates a track's first part shown.
 - **Global tracks** (pp. 1144-1146): the tempo, signature, chord, ruler, arranger, marker and transpose tracks the editor
   window shows above its events, in the track
@@ -43,6 +43,17 @@ orders them anew (`track.move`, a part move), or a new or loaded project (#625),
   takes, such as the list editor's columns and status line ([list-editor.md](list-editor.md)) and the key editor's info
   line ([key-editor.md](key-editor.md)), are in it. Fps (User) uses `transport.userFramesPerSecond`, which the editors
   and info lines follow as it changes.
+
+- **Solo Editor** (pp. 693, 1191, #2901): while an editor is open with the view's `soloEditor` on, only its parts
+  play, through their tracks and whatever they play into: all it shows (`soloEditorMode` `allParts`, Solo All Parts)
+  or the editable ones (`editingMode`, Solo follows 'Part Editing Mode'). Other parts, also on the same track, and
+  audio events are silent; a frozen track's file, which has all its parts in one, plays while one of them is soloed.
+  It works for the key, drum and list contents, and for the audio part editor, whose solo alone leaves MIDI playing
+  ([audio-part-editor.md](audio-part-editor.md)); the pattern editor has no such button and soloes nothing. Several
+  editors solo their parts together. The views give `Project::soloParts`, which every render snapshot takes, so notes
+  held as it goes on play to their own ends, as those of a part that is removed do. The tracks' solo states stay as
+  they are, it is no undo step and the project stays as saved; renders in place and freezes don't follow it, mixdowns
+  do. Closing the editor ends the solo.
 
 ## In the UI
 
@@ -96,8 +107,8 @@ sends `editor.*` commands.
   same names, so a double click on a shown track's name, whose first click activated the track, still reaches the row
   it started on and shows the track exclusively (#2031). A folder counts the parts of a track hidden in the project window only while they show, as
   `showTracks` leaves them out, and isn't listed once none of its parts can show. A track that can't show
-  (`editor.set`'s `showTracks` refuses it: hidden in the project window, or it or a track in the folder holds locked
-  events or parts) is `.unavailable`: its check only hides what it still shows, and Shift or a double click do nothing.
+  (`editor.set`'s `showTracks` refuses it: hidden in the project window, or it or a track in the folder is locked or
+  holds locked events or parts) is `.unavailable`: its check only hides what it still shows, and Shift or a double click do nothing.
   While the view isn't open, such as the project window's Visibility tab before the lower zone's editor opens, the tab
   is `.closed` and its checks are disabled, as `editor.set` couldn't change the parts.
 - **Windows and zones** (`app::AppUi`). The editor window (`resources/ui/editor.rml`, docking window `editorWindow`)
@@ -138,7 +149,7 @@ sends `editor.*` commands.
   focus (p. 100), as with `window.lowerZoneEditor` ([docking.md](docking.md)). A double click on an audio event opens
   the sample editor window, which the lower zone doesn't have yet.
   The MIDI menu's `editor.openKey` (Open Key Editor, p. 1189), `editor.openDrum` (Open Drum Editor, p. 1221) and
-  `editor.openList` (Open List Editor, Mod+G, p. 1243) open the selected MIDI parts in the editor window's key, drum or
+  `editor.openList` (Open List Editor, p. 1243) open the selected MIDI parts in the editor window's key, drum or
   list editor (#719). From the editor window's own MIDI menu they show its parts in that editor, with the active part and
   the selection as they are (`editor.set` `content`, #2899). They are disabled without such parts.
 - **Edit > Delete** in an editor removes what is selected in it (`MidiEditor::removeSelected`, #3004): notes, controller
@@ -164,6 +175,9 @@ Editor), and saving the global track setup with the project.
 
 ## Checks
 
+- Solo Editor: `tests/sequencing_tests.cpp` renders a song offline with it on and off, in both modes and for the key,
+  drum and list editor, and switches it while notes are held; `tests/renderinplace_tests.cpp` with a frozen track;
+  `tests/audioparteditor_tests.cpp` with audio and MIDI parts; `tests/midieditorkeys_ui_tests.cpp` presses the buttons.
 - `tests/editors_tests.cpp`: an editor opened with parts of two tracks in the track list's order, each editor with its
   own view, parts refused that aren't parts, no undo step and no change of the project, closing that lets go of
   the parts and Keep Editor Contents; the active part and track and the editable parts in each editing mode; removed

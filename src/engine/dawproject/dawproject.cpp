@@ -15,6 +15,7 @@
 #include "engine/media/backup.h"
 #include "engine/processors/builtin.h"
 #include "platform/files.h"
+#include "platform/log.h"
 
 #include <miniz.h>
 #include <pugixml.hpp>
@@ -389,6 +390,19 @@ namespace gnubase::engine
 				std::string text(static_cast<const char*>(data), size);
 				mz_free(data);
 				return text;
+			}
+
+			// Whether an entry is in the folder.
+			bool containsFolder(const std::string& folder)
+			{
+				for (mz_uint i = 0; i < mz_zip_reader_get_num_files(&m_zip); ++i)
+				{
+					mz_zip_archive_file_stat stat{};
+					if (mz_zip_reader_file_stat(&m_zip, i, &stat) != MZ_FALSE &&
+						std::string_view(std::data(stat.m_filename)).substr(0, folder.size() + 1) == folder + "/")
+						return true;
+				}
+				return false;
 			}
 
 			// Whether target has the entry's content already: its size and CRC-32. Extracting over such a file would
@@ -1011,7 +1025,9 @@ namespace gnubase::engine
 						device.append_attribute("id") = xmlId("di", channel.id).c_str();
 						device.append_attribute("name") = channel.instrument.c_str();
 						device.append_attribute("deviceID") = deviceId.c_str();
-						device.append_attribute("deviceName") = channel.instrument.c_str();
+						const auto name = m_project.instrumentNames.find(channel.instrument);
+						device.append_attribute("deviceName") =
+							(name != m_project.instrumentNames.end() ? name->second : channel.instrument).c_str();
 						device.append_attribute("deviceRole") = "instrument";
 						device.append_attribute("loaded") = channel.instrumentActive;
 						pugi::xml_node enabled = device.append_child("Enabled");
@@ -1824,6 +1840,9 @@ namespace gnubase::engine
 							if (prefix != nullptr && channel.instrument.empty())
 							{
 								channel.instrument = std::string(prefix) + deviceId;
+								if (const std::string name = device.attribute("deviceName").as_string("");
+									!name.empty())
+									m_project.instrumentNames[channel.instrument] = name;
 								if (const std::shared_ptr<const std::vector<uint8_t>> state = readState(device))
 									channel.instrumentState = state;
 							}
@@ -2668,6 +2687,10 @@ namespace gnubase::engine
 		document["nextId"] = project.nextId;
 		document["snap"] = toJson(project.snap, true); // with a newer build's grid types
 		document["nudge"] = toJson(project.nudge);
+		if (project.transport)
+			document["transport"] = toJson(*project.transport);
+		if (!project.instrumentNames.empty())
+			document["instrumentNames"] = project.instrumentNames;
 		Json media = Json::object();
 		for (const auto& [id, mediaPath] : exporter.mediaPaths())
 			media[std::to_string(id)] = mediaPath;
@@ -2844,8 +2867,14 @@ namespace gnubase::engine
 		return zip.contains(g_previewEntry);
 	}
 
-	Project loadDawProject(
-		const std::string& path, const std::string& mediaFolder, bool extractMedia, std::vector<std::string>* warnings)
+	bool dawProjectEmbedsMedia(const std::string& path)
+	{
+		ZipReader zip(path);
+		return zip.containsFolder("audio") || zip.containsFolder("freeze") || zip.containsFolder("pictures");
+	}
+
+	Project loadDawProject(const std::string& path, const std::string& mediaFolder, bool extractMedia,
+		std::vector<std::string>* warnings, bool* unread)
 	{
 		ZipReader zip(path);
 		const std::string xml = zip.text("project.xml");
@@ -2863,11 +2892,30 @@ namespace gnubase::engine
 		cutAtLongest(fromXml);
 		if (!zip.contains(g_extensionEntry))
 			return fromXml;
+		const size_t warned = warnings != nullptr ? warnings->size() : 0;
+		// project.xml still describes the project, without what only GNUbase's data has.
+		const auto fallBack = [&](const std::string& reason)
+		{
+			const std::string warning =
+				reason + " The project was opened from its project.xml, without what only GNUbase's data has.";
+			logging::warning("{}: {}", path, warning);
+			if (warnings != nullptr)
+			{
+				warnings->resize(warned); // repairs of the data that isn't used
+				warnings->push_back(warning);
+			}
+			if (unread != nullptr)
+				*unread = true;
+			return std::move(fromXml);
+		};
 		try
 		{
 			Json extension = Json::parse(zip.text(g_extensionEntry));
-			if (extension.value("format", 0) != g_extensionFormat || extension.value("projectXml", "") != checksum(xml))
-				return fromXml;
+			if (const Json format = extension.value("format", Json(0)); format != g_extensionFormat)
+				return fallBack("GNUbase's data in the file has the format " + format.dump() +
+					", which this version doesn't know.");
+			if (extension.value("projectXml", "") != checksum(xml))
+				return fallBack("Another application changed the file since GNUbase saved it.");
 			Json& native = extension.at("project");
 			const double sampleRate = native.at("sampleRate").get<double>();
 			const double repairedRate = std::clamp(sampleRate, g_lowestSampleRate, g_highestSampleRate);
@@ -2924,9 +2972,9 @@ namespace gnubase::engine
 			// fallback.
 			throw;
 		}
-		catch (const std::exception&)
+		catch (const std::exception& error)
 		{
-			return fromXml; // a damaged extension entry: project.xml still describes the project
+			return fallBack(std::string("GNUbase's data in the file can't be read: ") + error.what() + ".");
 		}
 	}
 

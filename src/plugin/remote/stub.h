@@ -35,14 +35,15 @@ namespace gnubase::plugin::remote
 	// requests come from the host process's control loop (handle); blocks arrive on the instance's audio connection
 	// and are processed on a real-time thread of the stub's own while the plugin is active.
 	//
-	// It is also the plugin's plugin::Host with the host extensions HostAudioPorts, HostNotePorts, HostParams,
-	// HostState, HostLatency, HostTail, HostVoices, HostTrackInfo, HostGui, HostTimers and HostFileDescriptors, and
-	// passes what the plugin asks of the engine on: as notifications (idle) or as flags of the next block's result.
-	// Nothing from the engine is trusted: requests and blocks are checked against what the plugin was activated with
-	// before the plugin sees them.
+	// It is also the plugin's plugin::Host with the host extensions HostAudioPorts, HostNotePorts, HostNoteNames,
+	// HostParams, HostState, HostLatency, HostTail, HostVoices, HostTrackInfo, HostGui, HostTimers and
+	// HostFileDescriptors, and passes what the plugin asks of the engine on: as notifications (idle) or as flags of the
+	// next block's result. Nothing from the engine is trusted: requests and blocks are checked against what the plugin
+	// was activated with before the plugin sees them.
 	class PluginStub final : public Host,
 							 public HostAudioPorts,
 							 public HostNotePorts,
+							 public HostNoteNames,
 							 public HostParams,
 							 public HostState,
 							 public HostLatency,
@@ -71,8 +72,8 @@ namespace gnubase::plugin::remote
 
 		// [main] Handles a request for this instance: Activate, Deactivate, SaveState, LoadState, Presets, LoadPreset,
 		// ParamToText, TextToParam, FlushParams, Describe, SetProcessMode, SetLowLatency, KeySwitches, NoteNames,
-		// ConfigureAudioPorts, SetAudioPortActive, ContextMenu, ContextMenuAction, TrackInfo, RemoteControls and the
-		// Gui calls. Writes what it returns into `reply`, or returns false with the reason.
+		// NoteExpressions, ConfigureAudioPorts, SetAudioPortActive, ContextMenu, ContextMenuAction, TrackInfo,
+		// RemoteControls and the Gui calls. Writes what it returns into `reply`, or returns false with the reason.
 		bool handle(Message type, Reader& request, Writer& reply, std::string& error)
 		{
 			const bool done = handleRequest(type, request, reply, error);
@@ -98,13 +99,14 @@ namespace gnubase::plugin::remote
 			if (id == HostFileDescriptors::extensionId())
 				return static_cast<HostFileDescriptors*>(this);
 #endif
-			return provide<HostTimers, HostAudioPorts, HostNotePorts, HostParams, HostState, HostLatency, HostTail,
-				HostVoices, HostTrackInfo, HostGui>(this, id);
+			return provide<HostTimers, HostAudioPorts, HostNotePorts, HostNoteNames, HostParams, HostState, HostLatency,
+				HostTail, HostVoices, HostTrackInfo, HostGui>(this, id);
 		}
 
 		// Host extensions
 		void rescanAudioPorts() override { notify(Notification::RescanAudioPorts); }
 		void rescanNotePorts(uint32_t what) override { notify(Notification::RescanNotePorts, what); }
+		void noteNamesChanged() override { notify(Notification::NoteNamesChanged); }
 		void rescanParams(uint32_t what) override { notify(Notification::RescanParams, what); }
 		void requestParamFlush() override
 		{

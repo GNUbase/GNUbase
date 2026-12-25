@@ -108,8 +108,8 @@ namespace gnubase::engine::plugins
 		// the RemoteControls extension.
 		std::vector<plugin::RemoteControlsPage> remoteControls(uint64_t slot) const;
 		// [command thread] The names an instrument's plugin gave its keys (NoteNames) when it was made, last loaded a
-		// preset or a state, or asked for a parameter rescan; empty for no slot, an insert effect or a plugin that
-		// names none. Never asks the plugin.
+		// preset or a state, asked for a parameter rescan or said they changed (HostNoteNames); empty for no slot, an
+		// insert effect or a plugin that names none. Never asks the plugin.
 		std::vector<plugin::NoteName> noteNames(uint64_t slot) const;
 		// [command thread] The slots whose plugin asked for a parameter rescan since the last call, with the
 		// HostParams::Rescan flags, and clears them.
@@ -124,6 +124,7 @@ namespace gnubase::engine::plugins
 			bool ok = false;
 			std::vector<PluginParameter> parameters;
 			std::vector<uint8_t> state;
+			std::vector<uint8_t> before; // the state before the load; empty if the plugin couldn't save it
 		};
 		// What saving a slot's plugin state returned.
 		struct StateResult
@@ -282,12 +283,26 @@ namespace gnubase::engine::plugins
 		std::vector<EditorEvent> takeEditorEvents();
 		// [command thread] Whether update would make a plugin that wasn't known when its slot first wanted it.
 		bool anyFound() const;
+		// [command thread] Whether a slot's plugin wasn't known when the slot first wanted it, found since or not.
+		bool anyUnknown() const;
+		// Why a slot's plugin failed (status).
+		struct Problem
+		{
+			bool unknown = false; // the engine didn't know the plugin
+			bool found = false;   // it knows it now: the next update makes it
+			std::string error;    // what making or activating it threw; empty if the plugin only refused
+		};
+		// [command thread]
+		Problem problem(uint64_t slot) const;
 		// [command thread] Identifies the slot's current plugin instance, or 0 without one; it changes whenever the
 		// slot's plugin instance is made again.
 		uint64_t slotGeneration(uint64_t slot) const;
 		// [command thread] A state the slot's plugin was just loaded with, which the slot's instance keeps so that the
 		// next graph build doesn't make the plugin again.
 		void adoptState(uint64_t slot, std::shared_ptr<const std::vector<uint8_t>> state);
+		// [command thread] Gives the slot's plugin the state back that it had before the last load, on the plugin job
+		// thread, and reports its values as a rescan does: the document takes them as the plugin's own.
+		void restoreState(uint64_t slot, std::shared_ptr<const std::vector<uint8_t>> before);
 		// [any thread] Lists a plugin's presets on the plugin job thread, making a temporary instance for it. Cached
 		// per plugin by the caller, so it runs once per plugin, not per slot instance.
 		std::future<std::vector<plugin::PresetInfo>> discoverPresets(const std::string& plugin);

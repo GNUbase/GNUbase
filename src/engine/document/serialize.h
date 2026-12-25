@@ -95,6 +95,8 @@ namespace gnubase::engine
 	void changeHardwareRouting(Bus& bus, const Json& json);
 	Json toJson(const Track& track);
 	Json toJson(const Channel& channel);
+	// A channel's directRouting object, with these switches on (bit 0 for slot 1).
+	Json directRoutingJson(const Channel& channel, uint8_t actives);
 	Json toJson(const Send& send);
 	void readSendPanning(Send& send, const Json& json);
 	Json toJson(const CueMix& cue);
@@ -194,10 +196,10 @@ namespace gnubase::engine
 	// vca}; linkGroupFromJson leaves what the JSON doesn't have.
 	Json toJson(const LinkGroup& group);
 	LinkGroup linkGroupFromJson(const Json& json, const LinkGroup& fallback = {});
-	// {id, name, sounds: [{pitch, name, snap, mute, iNote, oNote, channel (null: Any), output}], order}. The sound's
-	// pitch is its index. drumSoundFromJson leaves what the JSON doesn't have and throws std::invalid_argument, naming
-	// the field, for a value a sound can't have; drumMapFromJson does too, also for an order that isn't each pitch
-	// once.
+	// {id, name, sounds: [{pitch, name, snap, mute, iNote, oNote, channel (null: Any), output, displayNote, notehead,
+	// voice, instrumentType, technique}], order}. The sound's pitch is its index. drumSoundFromJson leaves what the
+	// JSON doesn't have and throws std::invalid_argument, naming the field, for a value a sound can't have;
+	// drumMapFromJson does too, also for an order that isn't each pitch once.
 	Json toJson(const DrumMap& map);
 	DrumSound drumSoundFromJson(const Json& json, DrumSound sound);
 	DrumMap drumMapFromJson(const Json& json, DrumMap map);
@@ -219,12 +221,17 @@ namespace gnubase::engine
 	// The whole project, with the tracks from top to bottom. The id counter is left out: undo doesn't restore it,
 	// so that ids stay unique.
 	Json toJson(const Project& project);
+	// The transport's state, which only saveDawProject writes into the project's JSON; values that are missing are the
+	// defaults.
+	Json toJson(const TransportState& state);
+	TransportState transportStateFrom(const Json& json);
 
 	// The inverse of toJson(const Project&). Ids continue at nextId if the JSON has it, or else after the highest
 	// id. Throws std::exception for JSON that isn't such a project, and std::invalid_argument for automation that
-	// the automation commands wouldn't make: on no track or a track it doesn't fit, with target numbers out of
-	// range, or with points whose position, value or curve isn't a finite number in its range. Direct routing slots
-	// that repeat an earlier slot's destination are dropped, keeping the first; if warnings is given, each repair
-	// is appended there.
+	// the automation commands wouldn't make: on no track or bus, with an unknown target, or with points whose
+	// position, value or curve isn't a finite number in its range. A lane for a target that its track lacks, or for a
+	// send or direct routing slot whose number is out of range, is left out (#2954). Direct routing slots that repeat
+	// an earlier slot's destination are dropped, keeping the first, and levels beyond the faders' range come to its
+	// end (#2956). If warnings is given, each repair is appended there.
 	Project projectFromJson(const Json& json, std::vector<std::string>* warnings = nullptr);
 }

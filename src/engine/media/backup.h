@@ -17,11 +17,9 @@ namespace gnubase::engine
 	class JobContext;
 	class Jobs;
 
-	// The folder where a project keeps its audio files: "Audio" in the folder of its project file.
-	std::filesystem::path mediaFolderFor(const std::filesystem::path& projectFile);
-
-	// Where a project without a file keeps the audio files it makes (recordings, imported files converted to WAV):
-	// "Recordings" in the settings folder, or without one in the temporary folder; empty if there is none of either.
+	// Where a project without a project folder (ProjectModel::projectFolder) keeps the audio files it makes
+	// (recordings, imported files converted to WAV): "Recordings" in the settings folder, or without one in the
+	// temporary folder; empty if there is none of either.
 	std::filesystem::path unsavedMediaFolder(const std::filesystem::path& settingsDirectory);
 
 	// Whether file is somewhere inside folder. Compares the absolute paths as they are written, without following
@@ -31,6 +29,9 @@ namespace gnubase::engine
 	// name folded to lower case, so that names that differ only in case count as the same, as on the file systems of
 	// Windows and macOS. Only ASCII letters fold.
 	std::string foldedName(const std::filesystem::path& name);
+
+	// What tells whether two paths name the same file, also a missing one: the absolute path, folded (foldedName).
+	std::string fileKey(const std::filesystem::path& file);
 
 	// Creates an empty file in folder, which must exist, and returns its path: name, or if a file of that name is
 	// there, "<stem>-2<extension>", "<stem>-3<extension>" and so on; names that differ only in case count as there.
@@ -82,9 +83,11 @@ namespace gnubase::engine
 	// {copied:
 	// [{media or tracks, from, to}], missing: [{media or tracks, path}], changed: [media], changedTracks: [track]}.
 	// Picture entries have picture: true; changedTracks lists each track once, whether its freeze or picture changed.
-	// Returns the job.
+	// With save, the project file that was just saved refers to the files (project.save without embedMedia): the job
+	// then points it at the copies too (project.saveCopies), also if another project was opened meanwhile, and keeps
+	// those it refers to. Returns the job.
 	Json startMediaCopy(Jobs& jobs, std::string kind, std::vector<MediaCopy> files, std::filesystem::path folder,
-		std::string action, uint64_t project);
+		std::string action, uint64_t project, bool save = false);
 
 	// Whether project (ProjectModel::openedRevision) is still the open one, for a job to ask before its final command:
 	// one opened meanwhile isn't sent the command, which would skip every entry but still count as a change of it

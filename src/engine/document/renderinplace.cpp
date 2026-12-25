@@ -5,6 +5,7 @@
 #include "engine/document/renderinplace.h"
 #include "engine/audiofile/audiofile.h"
 #include "engine/document/channelformat.h"
+#include "engine/document/channelsettings.h"
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/rendersnapshot.h"
@@ -13,6 +14,9 @@
 #include "engine/jobs/jobs.h"
 #include "engine/media/backup.h"
 #include "engine/time/tempomap.h"
+#include "platform/files.h"
+#include "platform/log.h"
+
 #include <atomic>
 #include <set>
 
@@ -388,11 +392,15 @@ namespace gnubase::engine
 		// of channels heard on all of their outputs: those that play into it (through a send or a side-chain, say),
 		// which here play nowhere else, and those that it only keys as a side-chain source of an insert or that record
 		// from it without monitoring it, which here take nothing from it, so that they aren't heard. One that can
-		// monitor it passes it on, and so does a hosted instrument it is a source of. What the other tracks play
-		// themselves is left out by leftOutTracks.
+		// monitor it passes it on, and so does a hosted instrument it is a source of, on its returns too. The returns
+		// of the channel's own instrument (#73) are channels of their own, which solo would keep heard with it: they
+		// are disconnected. What the other tracks play themselves is left out by leftOutTracks.
 		// ponytail: a slot's split output keeps both sides if one of them plays into the channel.
 		void isolate(Project& project, ObjectId channel)
 		{
+			for (auto& [id, other] : project.channels)
+				if (other.instrumentOutput.channel == channel)
+					other.instrumentOutput = {};
 			std::map<ObjectId, bool> known;
 			const auto leads = [&project, &known, channel](ObjectId from)
 			{
@@ -479,6 +487,13 @@ namespace gnubase::engine
 			std::sort(sorted.begin(), sorted.end());
 			require(std::adjacent_find(sorted.begin(), sorted.end()) == sorted.end(), "tracks names a track twice");
 			return ids;
+		}
+
+		// Where the slots begin that aren't in the file, so that the new track gets copies: dry has none in it, Channel
+		// Settings those before the fader.
+		size_t firstCopiedSlot(const Channel& channel, const std::string& processing)
+		{
+			return processing == "dry" ? 0 : std::min(channel.preFaderSlots, channel.slots.size());
 		}
 
 		// A file name from a track's name.
@@ -616,6 +631,9 @@ namespace gnubase::engine
 		// events at its edges (range.set).
 		bool splitSourceEvents = false;
 		uint64_t job = 0;
+		// What the hosted inserts that the new tracks get (firstCopiedSlot) held at the command. A save while it
+		// renders replaces what the instances saved last.
+		plugins::SlotInstances::LiveStates states;
 		std::atomic<bool> ready{false};
 	};
 
@@ -955,6 +973,7 @@ namespace gnubase::engine
 		try
 		{
 			deleteUnfrozenFiles(true);
+			restoreFileNames();
 		}
 		catch (...) // NOLINT(bugprone-empty-catch): out of memory on shutdown leaves the files, nothing more
 		{
@@ -967,6 +986,7 @@ namespace gnubase::engine
 		{ return track && track->frozen && track->frozen->path == path; };
 		const std::vector<HistoryStep>& steps = m_history.steps();
 		std::vector<UnfrozenFile> pending;
+		std::vector<fs::path> unused;
 		for (UnfrozenFile& file : m_unfrozenFiles)
 		{
 			// Its step can still be undone or redone: the file waits for it.
@@ -990,11 +1010,48 @@ namespace gnubase::engine
 				for (const HistoryStep& step : steps)
 					for (const ObjectChange<Track>& change : step.change.tracks)
 						used = used || frozenWith(change.before, file.path) || frozenWith(change.after, file.path);
-			std::error_code error;
 			if (file.done && !used)
-				fs::remove(fs::u8path(file.path), error); // a file that is gone already, or held open, stays so
+				unused.push_back(fs::u8path(file.path));
 		}
 		m_unfrozenFiles = std::move(pending);
+		if (unused.empty())
+			return;
+		// The project's file as last saved, another version of it or an auto save may still refer to them, and so may
+		// the project files next to the folder a file is in, of a project that was then saved in another folder.
+		std::set<fs::path> folders;
+		if (!projectFolder().empty())
+			folders.insert(projectFolder());
+		for (const fs::path& file : unused)
+		{
+			fs::path folder = file.parent_path().parent_path(); // of Freeze, or of freeze in "<name> media"
+			const std::string name = folder.filename().u8string();
+			const std::string extracted = " media";
+			if (name.size() > extracted.size() &&
+				name.compare(name.size() - extracted.size(), extracted.size(), extracted) == 0)
+				folder = folder.parent_path();
+			folders.insert(std::move(folder));
+		}
+		std::set<files::FileIdentity> referred;
+		try
+		{
+			std::set<fs::path> projectFiles;
+			for (const fs::path& folder : folders)
+				for (fs::path& file : projectFilesIn(folder))
+					projectFiles.insert(std::move(file));
+			std::error_code error;
+			if (const fs::path file = fs::u8path(m_file); !m_file.empty() && (fs::exists(file, error) || error))
+				projectFiles.insert(file); // whatever its extension is
+			referred = filesReferredBy({projectFiles.begin(), projectFiles.end()});
+		}
+		catch (const CommandError& error)
+		{
+			logging::warning("The freeze files of unfrozen tracks stay: {}", error.what());
+			return;
+		}
+		std::error_code error;
+		for (const fs::path& file : unused)
+			if (const auto identity = files::fileIdentity(file); identity && referred.count(*identity) == 0)
+				fs::remove(file, error); // a file that is held open stays
 	}
 
 	void ProjectModel::tieUnfrozenFiles(uint64_t step)
@@ -1017,8 +1074,7 @@ namespace gnubase::engine
 		// without a file into the folder its recordings go to; without that folder there is none (#2001).
 		const auto freezeFolder = [this]
 		{
-			const fs::path folder = m_file.empty() ? unsavedMediaFolder(m_settingsDirectory)
-												   : fs::absolute(fs::u8path(m_file)).parent_path();
+			const fs::path folder = projectFolder().empty() ? unsavedMediaFolder(m_settingsDirectory) : projectFolder();
 			require(!folder.empty(), "there is no folder for the freeze files: save the project first");
 			return folder / "Freeze";
 		};
@@ -1200,8 +1256,10 @@ namespace gnubase::engine
 				"output. processing: dry renders what plays on the channel, before its pre section and plugin slots, "
 				"and the new track gets the channel's slots and their pre-/post-fader divider, strip, fader, pan and "
 				"sends; channelSettings (the "
-				"default) renders after the slots and the strip, before the fader, and the new track gets the fader, "
-				"pan and sends; completeSignalPath renders the output bus that the track's output ends in, through "
+				"default) renders after the pre-fader slots and the strip, before the fader, and the new track gets "
+				"copies of the post-fader slots, the fader, pan and sends; completeSignalPath renders the output bus "
+				"that "
+				"the track's output ends in, through "
 				"groups, as it plays the track alone (soloed), with its groups and effect channels, before the bus's "
 				"fader, in the bus's format, and the new track plays into that bus without settings; "
 				"completeSignalPathMasterFx renders it after the bus's fader too. sourceTracks: keep (the default), "
@@ -1229,8 +1287,9 @@ namespace gnubase::engine
 				"of the earliest range to the end of the latest into one file on one new track, named name and "
 				"(Rendered), or Mixdown (Rendered), below the first track; it needs several tracks that play "
 				"through one output, oneEvent and no dry processing. With channelSettings it renders after the "
-				"panners, without the faders and mutes, and the new track gets no settings: centred at 0 dB. The "
-				"tracks' panners must put out one format, the file's.",
+				"panners, without the faders and mutes, and the new track gets no settings: centred at 0 dB. It is "
+				"refused then for a track with an active plugin in a post-fader slot that isn't bypassed, as one new "
+				"track can't take the slots of several. The tracks' panners must put out one format, the file's.",
 				{{"type", "object"}, {"additionalProperties", false},
 					{"properties",
 						{{"tracks", ids}, {"events", {{"type", "array"}, {"items", integer}, {"minItems", 1}}},
@@ -1337,10 +1396,25 @@ namespace gnubase::engine
 				{
 					const Track& track = renderable(project, id);
 					require(track.enabled, track.name + " is disabled");
+					// Not only once it has rendered: the job's end mutes the source's events or removes the track.
+					require(!track.lock ||
+							(parameters.value("sourceEvents", std::string("keep")) == "keep" &&
+								parameters.value("sourceTracks", std::string("keep")) != "remove"),
+						track.name + " is locked: unlock it to mute its events or remove it");
 					// A freeze file is already through the pre section and the slots that dry copies onto the new
 					// track.
 					require(mode != "dry" || !track.frozen, track.name + " is frozen: unfreeze it to render it dry");
 					require(!split || !track.frozen, track.name + " is frozen: unfreeze it to render events or parts");
+					// The file ends before the post-fader slots, and one new track can't take those of several.
+					const Channel& channel = project.channels.at(track.channel);
+					for (size_t s = channel.preFaderSlots; mixdown && !complete && s < channel.slots.size(); ++s)
+					{
+						const Slot& slot = project.slots.at(channel.slots[s]);
+						require(slot.bypass || !slot.active,
+							track.name + " has " + slot.name +
+								" in a post-fader slot, which a mixdown with channel settings leaves out: bypass it, "
+								"move it before the fader or render the complete signal path");
+					}
 					// The complete signal path goes through the mute; the render solos the track alone, so another
 					// track's solo doesn't silence it there.
 					const auto render = std::find_if(snapshot.channels.begin(), snapshot.channels.end(),
@@ -1366,8 +1440,7 @@ namespace gnubase::engine
 				if (parameters.contains("folder"))
 					folder = fs::u8path(parameters.at("folder").get<std::string>());
 				else
-					folder =
-						m_file.empty() ? unsavedMediaFolder(m_settingsDirectory) : mediaFolderFor(fs::u8path(m_file));
+					folder = writeFolder();
 				require(!folder.empty(), "there is no folder to render into: save the project first");
 				auto render = std::make_shared<TrackRender>();
 				render->parameters = parameters;
@@ -1431,6 +1504,19 @@ namespace gnubase::engine
 							request.update(left);
 						render->work.push_back(engine.prepareMixdown(request, complete ? alone : unsoloed.project));
 					}
+				}
+				// The new tracks' plugins are as they are now, not when the render is done.
+				if (!complete && !mixdown)
+				{
+					std::vector<ObjectId> slots;
+					for (const ObjectId id : tracks)
+					{
+						const Channel& channel = project.channels.at(project.trackById.at(id).channel);
+						const size_t first = firstCopiedSlot(channel, mode);
+						slots.insert(slots.end(), channel.slots.begin() + static_cast<std::ptrdiff_t>(first),
+							channel.slots.end());
+					}
+					render->states = liveStates(slots);
 				}
 				return startTrackRender(engine, render, context);
 			});
@@ -1584,13 +1670,18 @@ namespace gnubase::engine
 						channel.panBypass = from.panBypass;
 					}
 					std::vector<ObjectId> slots;
-					if (mode == "dry")
-					{
+					const bool dry = mode == "dry";
+					if (dry)
 						channel.sections = from.sections;
-						channel.preFaderSlots = from.preFaderSlots;
-						for (const ObjectId id : from.slots)
+					const size_t firstSlot = firstCopiedSlot(from, mode);
+					if (!complete && render->mixdown.empty() && (dry || firstSlot < from.slots.size()))
+					{
+						channel.preFaderSlots = dry ? from.preFaderSlots : 0;
+						const std::vector<ObjectId> copied(
+							from.slots.begin() + static_cast<std::ptrdiff_t>(firstSlot), from.slots.end());
+						for (const ObjectId id : copied)
 						{
-							Slot slot = project.slots.at(id);
+							Slot slot = liveSlot(project, render->states, id);
 							slot.id = project.newId();
 							slot.channel = channel.id;
 							// The copied slot's split output stays off: it was routed to another channel (#638), and

@@ -13,6 +13,7 @@
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <atomic>
@@ -23,6 +24,7 @@
 #include <cstring>
 #include <filesystem>
 #include <functional>
+#include <limits>
 #include <memory>
 #include <string>
 #include <thread>
@@ -429,6 +431,20 @@ TEST_CASE("the VST3 adapter lists the audio module classes of a module", "[integ
 	CHECK(fixture.factory().create("vst3:00000000000000000000000000000000", fixture.host) == nullptr);
 	CHECK_THROWS(pluginhost::makeVst3Format()->load("no such module.vst3"));
 }
+
+#ifdef _WIN32
+TEST_CASE("the system's message about a VST3 module that doesn't load becomes UTF-8", "[unit]")
+{
+	// As the SDK builds it: the path in UTF-8, then the message in the ANSI code page, here the Western European one.
+	const std::string path = "C:/Ger\xC3\xA4te/broken.vst3";
+	const std::string start = "LoadLibraryW failed for path " + path + ": ";
+	CHECK(pluginhost::moduleErrorToUtf8(start + "%1 ist keine zul\xE4ssige Win32-Anwendung.\r\n", path, 1252) ==
+		start + "%1 ist keine zul\xC3\xA4ssige Win32-Anwendung.\r\n");
+	CHECK(pluginhost::moduleErrorToUtf8("ung\xFCltig", path, 1252) == "ung\xC3\xBCltig");
+	CHECK(pluginhost::moduleErrorToUtf8("Calling 'InitDll' failed", path, 1252) == "Calling 'InitDll' failed");
+	CHECK(pluginhost::moduleErrorToUtf8({}, path, 1252).empty());
+}
+#endif
 
 TEST_CASE("a VST3 plugin's buses, parameters and units become ports and parameter infos", "[integration]")
 {
@@ -1370,6 +1386,170 @@ TEST_CASE("a VST3 plugin in a plugin host process gives the key switches of the 
 		manager.create({gain.factory().descriptor(0).id, testPlugin("gain"), "GNUbase"});
 	REQUIRE(other->init());
 	CHECK(plugin::extension<plugin::KeySwitches>(*other) == nullptr);
+}
+
+namespace
+{
+	// What the adapter test plugin's note expression controller says, as the wrapper has it.
+	void checkNoteExpressions(plugin::Plugin& plugin)
+	{
+		using Info = plugin::NoteExpressionInfo;
+		auto& expressions = ext<plugin::NoteExpressions>(plugin);
+		const std::vector<Info> list = expressions.noteExpressions(0, 0);
+		REQUIRE(list.size() == 3); // without the text type and the note attributes
+		CHECK(list[0].id == plugin::expressionId(plugin::NoteExpression::Tuning));
+		CHECK(list[0].name == "Tuning");
+		CHECK(list[0].shortName == "Tun");
+		CHECK(list[0].unit == "st");
+		CHECK(list[0].minValue == Approx(-24.0)); // semitones, not VST3's normalized values
+		CHECK(list[0].maxValue == Approx(24.0));
+		CHECK(std::abs(list[0].defaultValue) < 1e-9);
+		CHECK(list[0].stepCount == 0);
+		CHECK(list[0].flags == Info::Bipolar);
+		CHECK(list[1].id == g_customExpression);
+		CHECK(list[1].name == "Growl");
+		CHECK(list[1].shortName.empty());
+		CHECK(list[1].unit == "%");
+		CHECK(list[1].minValue == 0.25);
+		CHECK(list[1].maxValue == 0.75);
+		CHECK(list[1].defaultValue == 0.5);
+		CHECK(list[1].stepCount == 4);
+		CHECK(list[1].flags == (uint32_t{Info::OneShot} | uint32_t{Info::Absolute}));
+		// A description without a range has the whole one, and its default is kept in it.
+		CHECK(list[2].id == g_customExpression + 1);
+		CHECK(list[2].minValue == 0.0);
+		CHECK(list[2].maxValue == 1.0);
+		CHECK(list[2].defaultValue == 1.0);
+		CHECK(expressions.noteExpressions(0, 1).empty()); // the plugin has them on its first channel only
+		CHECK(expressions.noteExpressions(0, 16).empty());
+		CHECK(expressions.noteExpressions(1, 0).empty());
+	}
+}
+
+TEST_CASE("a VST3 plugin lists its note expressions with their names and ranges", "[integration]")
+{
+	Vst3Fixture fixture;
+	const std::unique_ptr<plugin::Plugin> plugin = fixture.create();
+	checkNoteExpressions(*plugin);
+	Vst3Fixture gain(testPlugin("gain"));
+	const std::unique_ptr<plugin::Plugin> other = gain.create();
+	CHECK(plugin::extension<plugin::NoteExpressions>(*other) == nullptr);
+}
+
+TEST_CASE("a VST3 plugin in a plugin host process lists its note expressions and gets their values", "[integration]")
+{
+	engine::plugins::HostManager manager(hostOptions());
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		manager.create({pluginId(), GNUBASE_VST3_ADAPTERTEST, "GNUbase"});
+	REQUIRE(remote->init());
+	checkNoteExpressions(*remote);
+	REQUIRE(remote->setProcessMode(plugin::ProcessMode::Offline)); // no block is late on a loaded machine
+	start(*remote);
+	Runner runner(*remote);
+	plugin::Event tuning = noteEvent(plugin::EventType::NoteExpression, 20, 60, -7.25);
+	tuning.expression = plugin::expressionId(plugin::NoteExpression::Tuning);
+	plugin::Event custom = noteEvent(plugin::EventType::NoteExpression, 25, 60, 0.3);
+	custom.expression = g_customExpression;
+	runner.run(ramp(64), {noteEvent(plugin::EventType::NoteOn, 10, 60, 0.5), tuning, custom});
+	// The plugin sends every event back as it got it.
+	std::vector<plugin::Event> back;
+	for (const plugin::Event& event : runner.out)
+		if (event.type == plugin::EventType::NoteExpression)
+			back.push_back(event);
+	REQUIRE(back.size() == 2);
+	CHECK(back[0].expression == tuning.expression);
+	CHECK(back[0].offset == 20);
+	CHECK(back[0].value == Approx(-7.25));
+	CHECK(back[1].expression == g_customExpression);
+	CHECK(back[1].offset == 25);
+	CHECK(back[1].value == Approx(0.3));
+	stop(*remote);
+}
+
+TEST_CASE("MIDI 2.0's per-note controllers reach a VST3 plugin as note expressions", "[integration]")
+{
+	Vst3Fixture fixture;
+	const std::unique_ptr<plugin::Plugin> plugin = fixture.create();
+	start(*plugin);
+	Runner runner(*plugin);
+	const auto packet = [](uint32_t word0, uint32_t word1)
+	{
+		plugin::Event event;
+		event.offset = 5;
+		event.type = plugin::EventType::Midi2;
+		event.port = 0;
+		event.data[0] = word0;
+		event.data[1] = word1;
+		return event;
+	};
+	// The expression that comes back for a packet to key 60 of the second channel, as its id and value.
+	const auto expressions = [&runner](const plugin::Event& event)
+	{
+		runner.run(ramp(64), {event});
+		std::vector<std::pair<uint32_t, double>> result;
+		for (const plugin::Event& each : runner.out)
+			if (each.type == plugin::EventType::NoteExpression)
+				result.emplace_back(each.expression, std::round(each.value * 1e9) / 1e9); // VST3 normalizes them
+		return result;
+	};
+	using Expressions = std::vector<std::pair<uint32_t, double>>;
+	using Kind = plugin::NoteExpression;
+	CHECK(expressions(packet(0x40013C0A, 0xFFFFFFFF)).empty()); // no note sounds there
+	runner.run(ramp(64), {packet(0x40913C00, 0xFFFF0000)});
+	CHECK(expressions(packet(0x40613C00, 0xC0000000)) == Expressions{{plugin::expressionId(Kind::Tuning), 24.0}});
+	CHECK(expressions(packet(0x40613C00, 0x80000000)) == Expressions{{plugin::expressionId(Kind::Tuning), 0.0}});
+	CHECK(expressions(packet(0x40013C07, 0xFFFFFFFF)) == Expressions{{plugin::expressionId(Kind::Volume), 1.0}});
+	CHECK(expressions(packet(0x40013C0A, 0xFFFFFFFF)) == Expressions{{plugin::expressionId(Kind::Pan), 1.0}});
+	CHECK(expressions(packet(0x40013C0B, 0)) == Expressions{{plugin::expressionId(Kind::Expression), 0.0}});
+	CHECK(expressions(packet(0x40013C4A, 0)) == Expressions{{plugin::expressionId(Kind::Brightness), 0.0}});
+	CHECK(expressions(packet(0x40013C4D, 0)) == Expressions{{plugin::expressionId(Kind::Vibrato), 0.0}});
+	CHECK(expressions(packet(0x40A13C00, 0xFFFFFFFF)) == Expressions{{plugin::expressionId(Kind::Pressure), 1.0}});
+	// The others are VST3's types for registered (from 202000) and assignable (from 201000) per-note controllers.
+	const uint32_t own = plugin::g_firstPluginExpression;
+	// They go as integer events with the packet's 32 bits, which the plugin reports, and come back from such events.
+	const auto check = [&](uint32_t word, uint32_t data, uint32_t type)
+	{
+		INFO("type " << type << " with " << data);
+		CHECK(
+			expressions(packet(word, data)) == Expressions{{own + type, std::round(data / 4294967295.0 * 1e9) / 1e9}});
+		const plugin::Event* raw = find(runner.out,
+			[](const plugin::Event& e) { return isParam(e, plugin::EventType::ParamValue, LastAttributeData); });
+		REQUIRE(raw != nullptr);
+		CHECK(std::llround(raw->value * 4294967295.0) == int64_t{data});
+	};
+	check(0x40013C03, 0xFFFFFFFF, 202003);
+	check(0x40013CFF, 0x12345678, 202255);
+	check(0x40113C07, 0x80000001, 201007);
+	check(0x40113C00, 0, 201000);
+	CHECK(expressions(packet(0x40113EFF, 1)).empty()); // another key
+
+	// A value that is no number reaches no plugin.
+	plugin::Event broken =
+		noteEvent(plugin::EventType::NoteExpression, 5, 60, std::numeric_limits<double>::quiet_NaN());
+	broken.channel = 1;
+	broken.expression = plugin::expressionId(Kind::Pan);
+	CHECK(expressions(broken).empty());
+	stop(*plugin);
+}
+
+TEST_CASE("the expressions a VST3 plugin sends are kept in their ranges, and values that are no numbers dropped",
+	"[integration]")
+{
+	Vst3Fixture fixture;
+	const std::unique_ptr<plugin::Plugin> plugin = fixture.create();
+	start(*plugin);
+	Runner runner(*plugin);
+	runner.run(ramp(64), {noteEvent(plugin::EventType::NoteOn, 5, g_brokenExpressionsKey, 0.5)});
+	std::vector<std::pair<uint32_t, double>> sent;
+	for (const plugin::Event& event : runner.out)
+		if (event.type == plugin::EventType::NoteExpression)
+			sent.emplace_back(event.expression, event.value);
+	using Kind = plugin::NoteExpression;
+	const std::vector<std::pair<uint32_t, double>> expected{{plugin::expressionId(Kind::Volume), 0.0},
+		{plugin::expressionId(Kind::Tuning), 120.0}, {g_customExpression, 1.0},
+		{plugin::g_firstPluginExpression + 202003, 1.0}, {plugin::expressionId(Kind::Pressure), 1.0}};
+	CHECK(sent == expected);
+	stop(*plugin);
 }
 
 TEST_CASE("a VST3 plugin's buses take other layouts and the side-chain can be activated", "[integration]")
@@ -2395,4 +2575,68 @@ TEST_CASE("a VST3 plugin's channel context reaches its controller in a plugin ho
 	CHECK(textOf(*remote, ContextNameLength) == "5");
 	CHECK(textOf(*remote, ContextColor) == "FFABCDEF");
 	CHECK(textOf(*remote, ContextCalls) == "2");
+}
+
+TEST_CASE("an inactive VST3 plugin saves the values that no block took to its processor", "[integration]")
+{
+	Vst3Fixture fixture;
+	const std::vector<float> input = ramp(128);
+	const auto playedGain = [&input](plugin::Plugin& plugin)
+	{
+		start(plugin);
+		const std::vector<float> output = Runner(plugin).run(input);
+		stop(plugin);
+		return output[g_defaultLatency + 10] / input[10];
+	};
+	const auto flush = [](plugin::Plugin& plugin, uint32_t param, double value)
+	{
+		plugin::EventList in(4);
+		plugin::EventList out(16);
+		REQUIRE(in.push(paramEvent(0, param, value)));
+		ext<plugin::Params>(plugin).flushParams(in, out);
+	};
+	const bool played = GENERATE(false, true); // whether it was active before
+	const bool editor = GENERATE(false, true); // whether its own editor changes the value, to 0.25
+	CAPTURE(played, editor);
+	const std::unique_ptr<plugin::Plugin> plugin = fixture.create();
+	if (played)
+		static_cast<void>(playedGain(*plugin));
+	flush(*plugin, Gain, 0.75);
+	if (editor)
+		flush(*plugin, EditTrigger, 1.0);
+	const double gain = editor ? 0.25 : 0.75;
+
+	std::vector<uint8_t> state;
+	REQUIRE(ext<plugin::State>(*plugin).saveState(state, plugin::StateContext::Preset));
+	const std::unique_ptr<plugin::Plugin> other = fixture.create();
+	REQUIRE(ext<plugin::State>(*other).loadState(state.data(), state.size(), plugin::StateContext::Preset));
+	CHECK(valueOf(*other, Gain) == Approx(gain));
+	CHECK(playedGain(*other) == Approx(2.0 * gain)); // the processor's, which is twice the value
+	CHECK(valueOf(*plugin, Gain) == Approx(gain));
+	CHECK(playedGain(*plugin) == Approx(2.0 * gain));
+}
+
+TEST_CASE("a program that an inactive VST3 plugin's processor takes for its state changes the reported values too",
+	"[integration]")
+{
+	Vst3Fixture fixture;
+	const std::unique_ptr<plugin::Plugin> plugin = fixture.create();
+	plugin::EventList in(4);
+	plugin::EventList out(16);
+	REQUIRE(in.push(paramEvent(0, Mode, 1.0)));    // Mute
+	REQUIRE(in.push(paramEvent(0, Program, 0.5))); // Loud, which sets Mode to Clean in the processor only
+	ext<plugin::Params>(*plugin).flushParams(in, out);
+	REQUIRE(valueOf(*plugin, Mode) == 1.0);
+	fixture.host.rescans = 0;
+
+	std::vector<uint8_t> state;
+	REQUIRE(ext<plugin::State>(*plugin).saveState(state, plugin::StateContext::Preset));
+	CHECK((fixture.host.rescans & plugin::HostParams::Values) != 0); // so that the document follows
+	CHECK(valueOf(*plugin, Mode) == 0.0);
+	CHECK(valueOf(*plugin, Gain) == 1.0);
+
+	// Without a waiting value there is nothing to report.
+	fixture.host.rescans = 0;
+	REQUIRE(ext<plugin::State>(*plugin).saveState(state, plugin::StateContext::Preset));
+	CHECK(fixture.host.rescans == 0);
 }

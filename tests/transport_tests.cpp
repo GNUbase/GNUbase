@@ -477,6 +477,86 @@ TEST_CASE("cycle recording with punch in and out records every lap, nothing befo
 	CHECK(transport.advance(blockSize).playing);
 }
 
+TEST_CASE("the transport says whether a recording runs or is still to come (#3019)", "[unit]")
+{
+	constexpr uint32_t blockSize = 100;
+	Transport transport;
+	TransportSettings settings = cycle(1000, 5000);
+	settings.lockPunchToLocators = false;
+	settings.punchInPosition = 2000;
+	settings.punchOutPosition = 3000;
+	settings.punchIn = true;
+	settings.punchOut = true;
+	const auto recordsAt = [&](Samples position)
+	{
+		REQUIRE(transport.set(settings));
+		REQUIRE(transport.locate(position));
+		REQUIRE(transport.play());
+		CHECK(transport.recordsOrWill() == settings.punchIn); // asked for, not applied yet
+		transport.advance(blockSize);
+		const bool result = transport.recordsOrWill();
+		REQUIRE(transport.stop());
+		CHECK(!transport.recordsOrWill());
+		transport.advance(blockSize);
+		CHECK(!transport.recordsOrWill());
+		return result;
+	};
+	CHECK(!transport.recordsOrWill());
+
+	// The cycle comes back to the punch in, also after the punch out; not from the right locator on.
+	CHECK(recordsAt(500));
+	CHECK(recordsAt(2500));
+	CHECK(recordsAt(4000));
+	CHECK(!recordsAt(5000));
+	settings.punchInPosition = 500; // before the cycle
+	CHECK(recordsAt(200));
+	CHECK(!recordsAt(1000));
+	settings.punchInPosition = 6000; // after it
+	CHECK(!recordsAt(1000));
+	CHECK(recordsAt(5500));
+
+	// A cycle that skips the range from its right to its left locator.
+	settings.left = 5000;
+	settings.right = 1000;
+	CHECK(recordsAt(500));
+	settings.punchInPosition = 2000;
+	CHECK(!recordsAt(500));
+	CHECK(recordsAt(1500));
+
+	settings.cycle = false;
+	CHECK(recordsAt(500));
+	CHECK(!recordsAt(2500));
+	settings.punchIn = false;
+	CHECK(!recordsAt(500));
+
+	// Playback that stops before the punch in; one whose punch in is held.
+	settings.punchIn = true;
+	REQUIRE(transport.set(settings));
+	REQUIRE(transport.locate(0));
+	REQUIRE(transport.play(-1, 1500));
+	transport.advance(blockSize);
+	CHECK(!transport.recordsOrWill());
+	REQUIRE(transport.stop());
+	REQUIRE(transport.play());
+	transport.advance(blockSize);
+	CHECK(transport.recordsOrWill());
+	transport.endRecording();
+	CHECK(!transport.recordsOrWill());
+
+	// Recording by hand, and waiting for the punch in.
+	REQUIRE(transport.record(true));
+	CHECK(transport.recordsOrWill());
+	transport.advance(blockSize);
+	CHECK(transport.recordsOrWill());
+	REQUIRE(transport.locate(2200));
+	REQUIRE(transport.record(true));
+	transport.advance(blockSize);
+	CHECK(transport.recordsOrWill());
+	REQUIRE(transport.record(false));
+	transport.advance(blockSize);
+	CHECK(!transport.recordsOrWill());
+}
+
 TEST_CASE("punch points follow the locators while locked and stay apart when unlocked", "[unit]")
 {
 	const uint32_t blockSize = GENERATE(32u, 100u, 257u);
@@ -1152,6 +1232,7 @@ TEST_CASE("transport commands play, stop, locate and set the locators", "[integr
 	while (const auto message = listener.poll())
 		if (const auto* event = std::get_if<Event>(&*message))
 			names.push_back(event->name);
+	names.erase(std::remove(names.begin(), names.end(), "settings.changed"), names.end()); // of returnToStart
 	CHECK(names.size() == 14);
 	CHECK(std::all_of(names.begin(), names.end(), [](const std::string& name) { return name == "transport.changed"; }));
 
@@ -1905,6 +1986,82 @@ TEST_CASE("selection start modes start playback at the selection or the left loc
 	CHECK(log.back().at("parameters").at("start") == 7000);
 }
 
+TEST_CASE("transport.locate goes to the selection's start and end, and is refused without one", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "transport.locate", {{"position", 5000}});
+	for (const char* target : {"selectionStart", "selectionEnd"})
+		CHECK_THAT(reject(client, "transport.locate", {{"target", target}}), ContainsSubstring("no selection"));
+	CHECK(run(client, "transport.get").at("position") == 5000);
+
+	run(client, "transport.setSelection", {{"start", 48000}, {"end", 96000}, {"tracks", Json::array()}});
+	CHECK(run(client, "transport.locate", {{"target", "selectionEnd"}}).at("position") == 96000);
+	CHECK(run(client, "transport.locate", {{"target", "selectionStart"}}).at("position") == 48000);
+}
+
+TEST_CASE("transport.toggle switches Return to Start Position on Stop", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	CHECK(run(client, "transport.toggle", {{"setting", "returnToStart"}}).at("returnToStart") == true);
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	run(client, "transport.locate", {{"position", 1000}});
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 640}});
+	run(client, "transport.stop");
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(run(client, "transport.get").at("position") == 1000);
+	CHECK(run(client, "transport.toggle", {{"setting", "returnToStart"}}).at("returnToStart") == false);
+}
+
+TEST_CASE(
+	"event.locateNext and event.locatePrevious go through the starts and ends of the tracks' events", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	const auto addTrack = [&client](const char* type)
+	{ return run(client, "track.add", {{"type", type}, {"timeBase", "linear"}}).at("track").at("id"); };
+	const Json midi = addTrack("midi");
+	const Json audio = addTrack("audio");
+	const Json empty = addTrack("midi");
+	const Json part =
+		run(client, "midiPart.add", {{"track", midi}, {"position", 1000}, {"length", 2000}}).at("part").at("id");
+	// An audio event of one second at 24 kHz, 48000 project samples long.
+	const Json media = run(client, "media.add",
+		{{"path", "/audio/half-rate.wav"}, {"sampleRate", 24000.0}, {"channels", 1}, {"length", 24000}});
+	const Json clip = run(client, "clip.add", {{"media", media.at("media").at("id")}}).at("clip").at("id");
+	const Json event =
+		run(client, "audioEvent.add", {{"track", audio}, {"clip", clip}, {"position", 2000}}).at("event").at("id");
+	const auto step = [&client](const char* command, const Json& tracks)
+	{ return run(client, command, {{"tracks", tracks}}); };
+
+	// Both tracks' events, each start and end; then none further, and the cursor stays.
+	const Json both = {midi, audio};
+	CHECK(step("event.locateNext", both) == Json{{"event", part}, {"position", 1000}});
+	CHECK(run(client, "transport.get").at("position") == 1000);
+	CHECK(step("event.locateNext", both) == Json{{"event", event}, {"position", 2000}});
+	CHECK(step("event.locateNext", both) == Json{{"event", part}, {"position", 3000}});
+	CHECK(step("event.locateNext", both) == Json{{"event", event}, {"position", 50000}});
+	CHECK(step("event.locateNext", both) == Json{{"event", nullptr}, {"position", 50000}});
+	CHECK(run(client, "transport.get").at("position") == 50000);
+
+	// Only the tracks given.
+	CHECK(step("event.locatePrevious", Json::array({midi})) == Json{{"event", part}, {"position", 3000}});
+	CHECK(step("event.locatePrevious", Json::array({midi})) == Json{{"event", part}, {"position", 1000}});
+	CHECK(step("event.locatePrevious", Json::array({midi})) == Json{{"event", nullptr}, {"position", 1000}});
+	CHECK(step("event.locateNext", Json::array({empty})) == Json{{"event", nullptr}, {"position", 1000}});
+
+	// An event that ends past the largest position: the cursor goes to that one.
+	run(client, "audioEvent.add", {{"track", audio}, {"clip", clip}, {"position", g_maxPosition}});
+	run(client, "transport.locate", {{"position", 60000}});
+	CHECK(step("event.locateNext", Json::array({audio})).at("position") == g_maxPosition);
+	CHECK(step("event.locateNext", Json::array({audio})).at("event").is_null());
+
+	CHECK_THAT(reject(client, "event.locateNext", {{"tracks", Json::array()}}), ContainsSubstring("tracks"));
+	CHECK_THAT(reject(client, "event.locatePrevious", {{"tracks", {999}}}), ContainsSubstring("999"));
+}
+
 TEST_CASE("Play Project Range plays from the selection and stops at its bounds", "[integration]")
 {
 	Engine engine;
@@ -2040,6 +2197,29 @@ TEST_CASE(
 	run(client, "transport.stop");
 	CHECK(solo(firstChannel) == false);
 	CHECK(solo(secondChannel) == true);
+}
+
+TEST_CASE("Play and Loop Selection are refused, changing nothing, while the selection has no length", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}});
+	const Json track = run(client, "track.add", {{"type", "midi"}}).at("track").at("id");
+	run(client, "transport.set", {{"left", 1000}, {"right", 2000}, {"cycle", false}});
+	run(client, "transport.setSelection", {{"start", 48000}, {"end", 48000}, {"tracks", {track}}});
+	const Json before = run(client, "transport.get");
+	const Json channels = run(client, "project.get").at("channels");
+	for (const char* action : {"selection", "selectionSolo", "loopSelection", "loopSelectionSolo"})
+	{
+		INFO(action);
+		CHECK_THAT(
+			reject(client, "transport.playProjectRange", {{"action", action}}), ContainsSubstring("has no length"));
+		CHECK(run(client, "transport.get") == before);
+		CHECK(run(client, "project.get").at("channels") == channels);
+	}
+	// The others need only a position.
+	CHECK(run(client, "transport.playProjectRange", {{"action", "fromSelectionStart"}}).at("start") == 48000);
+	run(client, "transport.stop");
 }
 
 TEST_CASE("a play stop position stops at its exact sample and overrides cycle", "[unit]")

@@ -82,8 +82,8 @@ namespace gnubase::engine
 			bool reverseSounds = false;
 			std::string visibleSounds = "all";
 			bool soloInstrument = false;
-			// The audio part editor's Solo Editor and its mode (p. 693): allParts, or editingMode to follow the
-			// part editing mode.
+			// Solo Editor and its mode (pp. 693, 1191), not of the pattern editor: allParts, or editingMode to follow
+			// the part editing mode.
 			bool soloEditor = false;
 			std::string soloEditorMode = "allParts";
 			bool showNoteLength = false;
@@ -98,6 +98,7 @@ namespace gnubase::engine
 			std::set<int> collapsedGroups;
 			bool autoSelectControllers = false;
 			bool acousticFeedback = false;        // Acoustic Feedback (pp. 1192, 1259)
+			bool snap = true;                     // the key and drum editor's Snap (p. 1141)
 			bool indicateTranspositions = false;  // Indicate Transpositions (pp. 419, 1260)
 			std::string eventColors = "velocity"; // the Event Colors menu (pp. 1133-1134), as eventColorsSchema
 			// The list editor's Set up Window Layout (pp. 1244, 1249-1250): its filters bar, value display and status
@@ -516,7 +517,8 @@ namespace gnubase::engine
 				{"controllerSelection", controllerSelection}, {"eventSelection", view.eventSelection},
 				{"showExpression", view.showExpression}, {"expressionDoubleClick", view.expressionDoubleClick},
 				{"expressionType", view.expressionType}, {"acousticFeedback", view.acousticFeedback},
-				{"eventColors", view.eventColors}, {"indicateTranspositions", view.indicateTranspositions},
+				{"snap", view.snap}, {"eventColors", view.eventColors},
+				{"indicateTranspositions", view.indicateTranspositions},
 				{"transpositions", transpositions(project, view)}, {"showFilters", view.showFilters},
 				{"showValueDisplay", view.showValueDisplay}, {"showStatusLine", view.showStatusLine},
 				{"timeFormat", view.timeFormat}, {"lanesHeight", view.lanesHeight}};
@@ -600,16 +602,18 @@ namespace gnubase::engine
 			return notes;
 		}
 
-		// Solo Editor (p. 693): the audio parts of the open audio part editors that have it on, with the parts that
-		// the editor shows or, in its editing mode, the editable ones; none (not an empty list) while no editor
-		// soloes. Like soloNotes, the stored view rules out the others before current() copies one.
+		// Solo Editor (pp. 693, 1191): the parts of the open editors that have it on, those that the editor shows or,
+		// in its editing mode, the editable ones; none (not an empty list) while no editor soloes. The pattern editor
+		// has no such button and soloes nothing. Like soloNotes, the stored view rules out the others before current()
+		// copies one.
 		std::optional<std::vector<ObjectId>> soloParts(const Views& views, const ProjectModel& model)
 		{
 			std::optional<std::vector<ObjectId>> parts;
+			const auto soloes = [](const EditorView& view)
+			{ return view.open && view.soloEditor && view.content != "pattern"; };
 			for (const auto& [name, stored] : views)
-				if (stored.open && stored.content == "audioPart" && stored.soloEditor)
-					if (const EditorView view = current(views, model, name);
-						view.open && view.content == "audioPart" && view.soloEditor)
+				if (soloes(stored))
+					if (const EditorView view = current(views, model, name); soloes(view))
 					{
 						const std::vector<ObjectId> soloed =
 							view.soloEditorMode == "allParts" ? view.parts : editableParts(model.project(), view);
@@ -646,8 +650,8 @@ namespace gnubase::engine
 			return std::find(items.begin(), items.end(), item) != items.end();
 		}
 
-		// The Visibility tab can't show a track hidden in the project window, or a track or folder that holds locked
-		// events or parts (p. 1151).
+		// The Visibility tab can't show a track hidden in the project window, or a track or folder that is locked or
+		// holds locked tracks, events or parts (p. 1151). A group or effect track has no events to lock.
 		void requireShowable(const Project& project, ObjectId track, const std::vector<ObjectId>& hidden)
 		{
 			const std::string name = "track " + std::to_string(track);
@@ -666,6 +670,9 @@ namespace gnubase::engine
 				return std::any_of(items.begin(), items.end(),
 					[&inside](const auto& item) { return item.second.lock && inside(item.second.track); });
 			};
+			require(std::none_of(project.trackById.begin(), project.trackById.end(), [&inside](const auto& entry)
+						{ return entry.second.lock && hasVersions(entry.second.type) && inside(entry.first); }),
+				name + " is locked or holds a locked track");
 			require(!locked(project.midiParts) && !locked(project.audioParts) && !locked(project.audioEvents),
 				name + " holds locked events or parts");
 		}
@@ -883,9 +890,10 @@ namespace gnubase::engine
 			{"reverseSounds", boolean}, {"visibleSounds", visibleSoundsSchema}, {"soloInstrument", boolean},
 			{"soloEditor", boolean}, {"soloEditorMode", soloModeSchema}, {"showNoteLength", boolean},
 			{"gridType", gridTypeSchema}, {"showExpression", boolean}, {"expressionDoubleClick", boolean},
-			{"expressionType", expressionTypeSchema}, {"acousticFeedback", boolean}, {"eventColors", eventColorsSchema},
-			{"indicateTranspositions", boolean}, {"showFilters", boolean}, {"showValueDisplay", boolean},
-			{"showStatusLine", boolean}, {"timeFormat", timeFormatSchema}, {"lanesHeight", lanesHeightSchema}};
+			{"expressionType", expressionTypeSchema}, {"acousticFeedback", boolean}, {"snap", boolean},
+			{"eventColors", eventColorsSchema}, {"indicateTranspositions", boolean}, {"showFilters", boolean},
+			{"showValueDisplay", boolean}, {"showStatusLine", boolean}, {"timeFormat", timeFormatSchema},
+			{"lanesHeight", lanesHeightSchema}};
 		Json viewSchema = {{"type", "object"},
 			{"properties",
 				{{"editor", editorSchema}, {"open", {{"type", "boolean"}}}, {"parts", idsSchema},
@@ -899,8 +907,9 @@ namespace gnubase::engine
 					"soundNames", "soloInstrument", "soloEditor", "soloEditorMode", "showNoteLength", "gridType",
 					"lanes", "showLanes", "soundSlotsLane", "collapsedGroups", "autoSelectControllers",
 					"controllerSelection", "eventSelection", "showExpression", "expressionDoubleClick",
-					"expressionType", "acousticFeedback", "eventColors", "indicateTranspositions", "transpositions",
-					"showFilters", "showValueDisplay", "showStatusLine", "timeFormat", "lanesHeight"}}};
+					"expressionType", "acousticFeedback", "snap", "eventColors", "indicateTranspositions",
+					"transpositions", "showFilters", "showValueDisplay", "showStatusLine", "timeFormat",
+					"lanesHeight"}}};
 		viewSchema["properties"].update(keyEditorSchema);
 		viewSchema["properties"]["soundsInUse"] = {{"type", {"array", "null"}}, {"items", idSchema}};
 		const Json integer = {{"type", "integer"}};
@@ -960,10 +969,11 @@ namespace gnubase::engine
 			"controllerSelection, the "
 			"list editor's selected controller events, each {part, controller}, of the editable parts. Audio parts "
 			"show in the audio part editor (content audioPart, pp. 692-702), whose eventSelection is the selected "
-			"audio events of the editable parts, and whose soloEditor (Solo Editor, p. 693) plays, of the audio "
-			"tracks, "
-			"only the events of its parts while it is open: all parts it shows with soloEditorMode allParts, the "
-			"editable ones with editingMode. The controller lanes' (pp. "
+			"audio events of the editable parts. soloEditor (Solo Editor, pp. 693, 1191) plays only the editor's "
+			"parts while it is open, through their tracks, without changing the tracks' solo states: all parts it "
+			"shows with soloEditorMode allParts, the editable ones with editingMode; the audio part editor's leaves "
+			"MIDI playing, several editors solo their parts together, and the pattern editor soloes nothing. The "
+			"controller lanes' (pp. "
 			"1157-1188): lanes, from the top, each {type, number}: velocity, offVelocity, probability or "
 			"velocityVariance (the notes' play probability and velocity variance), or the controller events of a "
 			"type: controller (number is the controller), pitchBend, channelPressure, polyPressure (number is the "
@@ -979,7 +989,10 @@ namespace gnubase::engine
 			"the expression it edits: volume, pan, tuning, vibrato, expression, brightness, pressure, pitchBend, "
 			"aftertouch, polyPressure or a MIDI controller, cc0 to cc127. "
 			"acousticFeedback: the editor plays a note while it is moved or drawn, and a note whose velocity the "
-			"velocity lane edits (pp. 1192, 1259). eventColors, the events' colors (pp. 1133-1134): velocity (the "
+			"velocity lane edits (pp. 1192, 1259). snap (p. 1141, on at first): editing notes and controller events "
+			"in the key and drum editor snaps to their grid; it is the editor's own, not the project window's "
+			"(snap.set), which the in-place editors follow instead (p. 1261). "
+			"eventColors, the events' colors (pp. 1133-1134): velocity (the "
 			"default), pitch or channel, the color the user setting ui.eventColors gives each note's velocity range, "
 			"pitch class or channel; part, their part's color, its own or else its track's; gridMatch, the color "
 			"the user setting ui.eventColors gives the note's grid position, the cell within its bar when it starts on "
@@ -1088,7 +1101,8 @@ namespace gnubase::engine
 				"parts replaces its parts. Then the Visibility tab's changes: exclusive hides every track first, "
 				"showTracks shows every MIDI part of these tracks (all tracks in a folder), in the audio part editor "
 				"(content audioPart, also one given with it) every audio part, and activates the last; tracks hidden "
-				"in the project window (trackVisibility.set) and tracks or folders that hold locked events or parts "
+				"in the project window (trackVisibility.set) and tracks or folders that are locked or hold locked "
+				"events or parts "
 				"can't show, and a folder leaves out its hidden tracks. "
 				"hideTracks hides theirs; at least one part stays. activeTrack activates the track's first part shown, "
 				"activePart a part shown. editingMode (an in-place editor's allParts or activePart), keepContents and "
@@ -1118,7 +1132,7 @@ namespace gnubase::engine
 					{"soundSlotsLane", boolean}, {"collapsedGroups", groupsSchema}, {"autoSelectControllers", boolean},
 					{"controllerSelection", controllerSelectionSchema}, {"eventSelection", idsSchema},
 					{"showExpression", boolean}, {"expressionDoubleClick", boolean},
-					{"expressionType", expressionTypeSchema}, {"acousticFeedback", boolean},
+					{"expressionType", expressionTypeSchema}, {"acousticFeedback", boolean}, {"snap", boolean},
 					{"eventColors", eventColorsSchema}, {"indicateTranspositions", boolean}, {"showFilters", boolean},
 					{"showValueDisplay", boolean}, {"showStatusLine", boolean}, {"timeFormat", timeFormatSchema},
 					{"lanesHeight", lanesHeightSchema}}),
@@ -1334,6 +1348,7 @@ namespace gnubase::engine
 				view.expressionDoubleClick = parameters.value("expressionDoubleClick", view.expressionDoubleClick);
 				view.expressionType = parameters.value("expressionType", view.expressionType);
 				view.acousticFeedback = parameters.value("acousticFeedback", view.acousticFeedback);
+				view.snap = parameters.value("snap", view.snap);
 				view.eventColors = parameters.value("eventColors", view.eventColors);
 				view.indicateTranspositions = parameters.value("indicateTranspositions", view.indicateTranspositions);
 				view.showFilters = parameters.value("showFilters", view.showFilters);

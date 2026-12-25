@@ -132,7 +132,7 @@ no editor is displayed in the lower zone.
                                    default color; only the default theme shows it (#1316, themes.md)
   textdisplay.inspector-name       the track's name: a double click renames it (track.set name)
   .inspector-sections[sections=inspector]
-    [section=basics]               mute, solo, listen, record, monitor, freeze, timeBase, editInPlace (button[control]),
+    [section=basics]               mute, solo, listen, record, monitor, freeze, timeBase, lock, editInPlace (button[control]),
                                    button.inspector-retrospective (MIDI and instrument tracks, its pop-up menu
                                    #inspector-retrospective-menu); volume (dB), pan (-100 to 100)
     [section=routing]              select[control=input] (audio tracks), select[control=output]; MIDI tracks:
@@ -214,7 +214,8 @@ no editor is displayed in the lower zone.
 - **Basics** (pp. 170–182): the channel's switches, fader and panner, sent with `channel.set` (`mute`, `solo`, `listen`,
   `recordEnable`, `monitor`, `volume`, `pan`; S and L as in the mixer, [solo-mute-listen.md](solo-mute-listen.md)), and
   Switch Time Base (pp. 179–181, 229) on audio, instrument, MIDI, group, effect and VCA fader tracks, checked when
-  linear (`track.set` `timeBase`, [time-base.md](time-base.md)). Edit In-Place (p. 1259) on MIDI and instrument tracks
+  linear (`track.set` `timeBase`, [time-base.md](time-base.md)). Lock on audio, instrument, MIDI, group and effect tracks
+  protects the track's events from editing (`track.set` `lock`, [track-lock.md](track-lock.md)). Edit In-Place (p. 1259) on MIDI and instrument tracks
   opens and closes the track's in-place editor, checked while it is open (`editor.inPlace`,
   [in-place-editor.md](in-place-editor.md)). Freeze Channel (pp. 220, 991–993) on audio and instrument tracks opens the
   Freeze Channel Options dialog for the shown track — the active one, whatever else is selected (p. 220) — or the
@@ -294,7 +295,7 @@ no editor is displayed in the lower zone.
 - **Quick Controls** (pp. 1007-1010, [quick-controls.md](quick-controls.md)): a row per slot with the parameter assigned
   to it, chosen from the track's channel's parameters (`quickControl.assign`, No Parameter clears the slot), and its
   value: a drop-down list of the options for a stepped parameter, a value field for the others, sent with
-  `quickControl.set`, where a drag, wheel turns or a held arrow key are one undo step. A right click on the section
+  `parameter.set`, where a drag, wheel turns or a held arrow key are one undo step. A right click on the section
   header opens its context menu with the Presets submenu (the user's quick control presets to load, Save Preset...,
   Rename and Remove, p. 1011), Show Automated QC Assignments (pp. 1012-1013), Get Default QCs from Plug-in
   (`quickControl.loadDefaults`, p. 1010, disabled on a track that plays no instrument) and Remove All QC Assignments
@@ -328,7 +329,8 @@ no editor is displayed in the lower zone.
   `ui.effectFavorites`) or unmarks it, which the selector lists under Favorites above all the others. Only offered
   effects show: the built-in ones `processor.list` marks `offered` and the third-party ones `plugins.get` lists as
   effects that are not hidden and are in the active effect collection ([plugin-manager.md](plugin-manager.md));
-  `plugins.changed` takes them out of the open selector and brings them back. A click on an effect goes to the slot the
+  `plugins.changed` takes them out of the open selector and brings them back, and the search keeps its focus and text
+  meanwhile. A click on an effect goes to the slot the
   selector opened for: an empty row past the last plugin takes it at the end of the packed slot list (`plugin.insert`
   without an index, which the engine refuses past the last slot), and a loaded slot's effect is replaced as one undo
   step (`plugin.remove` and `plugin.insert` in one `history.transaction`); the selector of a loaded slot offers No

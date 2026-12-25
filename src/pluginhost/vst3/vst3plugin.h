@@ -68,6 +68,7 @@ namespace gnubase::pluginhost::vst3
 							 public plugin::Tail,
 							 public plugin::NoteNames,
 							 public plugin::KeySwitches,
+							 public plugin::NoteExpressions,
 							 public plugin::TrackInfoListener,
 							 public plugin::MenuPopup,
 							 private ComponentHandlerListener
@@ -133,6 +134,10 @@ namespace gnubase::pluginhost::vst3
 		// KeySwitches: the controller's IKeyswitchController on the first event input's first channel, each key
 		// switch's title and keyswitchMin, those with a key 0-127.
 		std::vector<plugin::KeySwitch> keySwitches() override;
+		// NoteExpressions: the controller's INoteExpressionController, the predefined types as the common expressions
+		// in the wrapper's units and the others as the plugin's own with normalized values; no text or
+		// phoneme types and no note-on or note-off attributes.
+		std::vector<plugin::NoteExpressionInfo> noteExpressions(uint32_t port, uint32_t channel) override;
 		// TrackInfoListener
 		void trackInfoChanged() override;
 		// MenuPopup
@@ -309,6 +314,14 @@ namespace gnubase::pluginhost::vst3
 		void mappedChange(vst::Vst::ParamID id, double normalized, vst::int32 offset) noexcept;
 		void addEvent(vst::Vst::Event& event) noexcept;
 		void takeMainThreadChanges() noexcept;
+		// The values from the main thread, without the editor's edits; false if some must wait for the next block.
+		bool takeValues() noexcept;
+		// A process call without audio, as VST3 gives a processor parameter changes, and what it put out.
+		void beginEmptyBlock() noexcept;
+		void runEmptyBlock() noexcept;
+		// [main] Gives the values that wait for the next activation to the processor, which takes them in a process
+		// call only: activates the plugin for an empty block. Does nothing while it is active.
+		void giveWaitingValues();
 		void drainEdits(plugin::EventList* out, bool toProcessor) noexcept;
 		void setContext(
 			const plugin::Process& process, const plugin::TransportSegment& segment, uint32_t start) noexcept;
@@ -332,7 +345,7 @@ namespace gnubase::pluginhost::vst3
 		plugin::HostContextMenu* m_hostContextMenu = nullptr;
 
 		ComponentHandler m_handler{*this};
-		Editor m_editor;
+		Editor m_editor{m_handler};
 		vst::IPtr<vst::Vst::IComponent> m_component;
 		vst::IPtr<vst::Vst::IAudioProcessor> m_processor;
 		vst::IPtr<vst::Vst::IEditController> m_controller;
@@ -342,6 +355,7 @@ namespace gnubase::pluginhost::vst3
 		vst::IPtr<vst::Vst::IMidiMapping> m_midiMapping;
 		vst::IPtr<vst::Vst::IMidiMapping2> m_midiMapping2; // replaces m_midiMapping where the controller has it
 		vst::IPtr<vst::Vst::IKeyswitchController> m_keySwitches;
+		vst::IPtr<vst::Vst::INoteExpressionController> m_noteExpressions;
 		vst::IPtr<vst::Vst::ChannelContext::IInfoListener> m_infoListener;
 		bool m_separateController = false;
 		bool m_initialized = false;

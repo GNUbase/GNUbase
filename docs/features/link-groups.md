@@ -34,7 +34,8 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
   section isn't linked, nor an instrument's or a MIDI effect's. `inserts` passes a slot's settings on to the same slot
   of the other channels, whatever plugin is in it; the other slots are unaffected (p. 460): `plugin.set` passes only the
   switches the command was given, and a plugin's parameter through `parameter.set` goes on by as much as it moved,
-  stopping at its ends, a stepped parameter as it is now. `automation` passes an automation lane's read/write state on
+  stopping at its ends, a stepped parameter as it is now. It counts from what the linked plugin has, also a value that
+  it changed itself, and the plugin gets the new one. `automation` passes an automation lane's read/write state on
   to the linked channels' lanes for the same target (`automationLane.set` and `automationLane.add`). `routing` passes
   the input, the output and the direct routing (Summing Mode, destinations and activations, [routing.md](routing.md)) on
   as they are given, to each channel that can take them: the input takes every source an audio track can record, an
@@ -169,7 +170,7 @@ fader itself is in [mixer.md](mixer.md), mute, solo and listen in [solo-mute-lis
 ## Not yet
 
 VCA mute automation. The mixer's Abs and Q-Link reach only its own changes, which go out as `channel.set`: the plugin
-panels and the quick controls in the inspector send `parameter.set` and `quickControl.set` without them.
+panels and the quick controls in the inspector send `parameter.set` without them.
 
 ## Checks
 

@@ -622,6 +622,44 @@ TEST_CASE("an audio part's waveforms are in the part's color, its own or else it
 	REQUIRE(waveformsIn(fixture, 1, 0x204060ffU));
 }
 
+TEST_CASE("an audio part's waveform shows only where no event is in front of the part (#2906)", "[unit]")
+{
+	// A second of audio: loud in the first half, silent in the second.
+	const test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "take.wav";
+	test::Audio audio;
+	audio.samples.assign(24000, 0.9F);
+	audio.samples.resize(48000, 0.0F);
+	test::writeWav(file, audio);
+
+	Fixture fixture;
+	const Json track = fixture.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
+	const Json media = fixture.call("media.add", {{"path", file.u8string()}}).at("media").at("id");
+	const Json clip = fixture.call("clip.add", {{"media", media}}).at("clip").at("id");
+	const auto add = [&](int64_t length)
+	{
+		return fixture.call("audioEvent.add", {{"track", track}, {"clip", clip}, {"position", 0}, {"length", length}})
+			.at("event")
+			.at("id");
+	};
+	fixture.call("event.toPart", {{"events", {add(48000)}}});
+	add(24000); // over the part's first half
+	CHECK(fixture.waitUntil(
+		[&fixture]
+		{
+			const std::vector<ui::Waveform*> list = waveforms(fixture.document);
+			return list.size() == 2 &&
+				std::any_of(list.begin(), list.end(),
+					[](const ui::Waveform* wave)
+					{
+						const std::vector<ui::PeakColumns>& channels = wave->channels();
+						return std::abs(wave->span().start - 0.5) < 1e-6 &&
+							std::abs(wave->span().length - 0.5) < 1e-6 && channels.size() == 1 &&
+							channels[0].high.size() == 50 && channels[0].high[25] == 0;
+					});
+		}));
+}
+
 TEST_CASE("with a track's lanes shown, an event's waveforms on the track and on its lane are in its color", "[unit]")
 {
 	const test::TempDir dir;
@@ -1414,6 +1452,28 @@ TEST_CASE("a MIDI part on a track with a drum map shows drum symbols while drum 
 			return contents->lanes().size() == 2 && contents->lanes()[1].parts.size() == 1 &&
 				contents->lanes()[1].parts[0].scores && !contents->lanes()[1].parts[0].drums;
 		}));
+	// Its notation follows the map's score settings (p. 1237, #1838).
+	using Notation = ui::PartContents::DrumNotation;
+	const auto kick = [contents]() -> const Notation*
+	{
+		const std::vector<ui::PartContents::Part>& parts = contents->lanes()[1].parts;
+		return parts.size() == 1 && !parts[0].notes.empty() ? parts[0].drum(parts[0].notes[0]) : nullptr;
+	};
+	REQUIRE(kick() != nullptr);
+	CHECK(kick()->shown);
+	CHECK(kick()->displayNote == 65);
+	CHECK(kick()->voice == 1);
+	fixture.call("drumMap.set",
+		{{"map", map},
+			{"sounds",
+				{{{"pitch", 36}, {"displayNote", 60}, {"notehead", "rectangular"}, {"voice", "up2"},
+					{"technique", "mute"}}}}});
+	REQUIRE(fixture.waitUntil([&] { return kick() != nullptr && kick()->displayNote == 60; }));
+	CHECK(kick()->notehead == ui::PartContents::Notehead::Rectangular);
+	CHECK(kick()->voice == 2);
+	CHECK(kick()->mark == ui::PartContents::TechniqueMark::Closed);
+	fixture.call("drumMap.set", {{"map", map}, {"sounds", {{{"pitch", 36}, {"instrumentType", "none"}}}}});
+	REQUIRE(fixture.waitUntil([&] { return kick() != nullptr && !kick()->shown; }));
 	fixture.call("settings.set", {{"key", "ui.partDataMode"}, {"value", "lines"}});
 	REQUIRE(fixture.waitUntil([&] { return drums(false); }));
 

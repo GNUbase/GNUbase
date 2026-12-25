@@ -3,6 +3,7 @@
 
 #include "ui/enginebinding.h"
 #include "ui/meterpanel.h"
+#include "ui/pluginproblems.h"
 #include "ui/stringtable.h"
 
 #include <RmlUi/Core/Element.h>
@@ -57,6 +58,8 @@ namespace gnubase::ui
 		void expand(uint64_t track, bool expanded);
 		void updatePrograms();
 		void updateInputs();
+		std::string listRml() const; // the entries as show shows them
+		void keepShown();            // after the elements changed in place to what listRml gives now
 		void quickControls();
 		void showQuickControls(uint64_t track, const engine::Json& slots);
 		std::string quickControlKey(uint64_t track, int slot) const;
@@ -64,6 +67,8 @@ namespace gnubase::ui
 		// slots from quickControl.globalList, edited through parameter.set. These helpers query and show them, decide
 		// whether an entry shows them, and keep the toolbar, focus and modes in step.
 		void globalQuickControls();
+		// The slots of both kinds that the last automation.values moved.
+		void showPlaying();
 		void showGlobalQuickControls(uint64_t track, const engine::Json& slots);
 		std::string globalQuickControlKey(uint64_t track, int slot) const;
 		bool globalControlShows(uint64_t track) const;
@@ -104,6 +109,7 @@ namespace gnubase::ui
 		std::set<uint64_t> m_expanded; // quick controls start collapsed, including in compact windows
 		std::set<uint64_t> m_globalExpanded;
 		std::map<uint64_t, engine::Json> m_globalControls;
+		std::map<uint64_t, engine::Json> m_quickControls; // the same for the tracks' own, from quickControl.list
 		uint64_t m_globalFocus = 0;
 		uint64_t m_globalGeneration = 0;
 		bool m_globalOneSlot = false;
@@ -111,9 +117,11 @@ namespace gnubase::ui
 		std::vector<uint64_t> m_selection;
 		uint64_t m_quickGeneration = 0;
 		std::string m_stepOwner;
-		std::string m_shown;
+		std::string m_shown;        // listRml as the elements have it
+		bool m_listCurrent = false; // not after project.reset, until show makes the elements anew
 		bool m_showing = false;
 		ChannelSteps m_channelSteps; // channel-only steps update controls without full reads unless the slot changes
+		PluginProblems m_problems;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 		std::vector<Subscription> m_changed;
 		std::optional<MidiActivityLights> m_lights;

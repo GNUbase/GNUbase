@@ -876,6 +876,7 @@ namespace gnubase::engine
 		// and media is the file they render. Without processes, sourceMedia is 0 and media is the original.
 		ObjectId sourceMedia = 0;
 		std::vector<OfflineProcess> processes;
+		bool trash = false; // in the pool's Trash folder, whose files media.emptyTrash deletes (#2890)
 	};
 
 	struct Project;
@@ -962,10 +963,12 @@ namespace gnubase::engine
 		ObjectId part = 0;
 		int lane = 0; // the track's lane it is on, from 0: cycle recordings put their takes on lanes (#98)
 		// Where it is in the stack of its track's events (#99): where events overlap, the one whose frontOf is highest
-		// plays. 0 orders it by its id, so an event added later is in front; event.toFront gives it a new id here.
+		// plays. 0 orders it by its id, so an event added later is in front; event.toFront gives it a new id here,
+		// event.toBack the place of the one furthest back.
 		ObjectId front = 0;
 		// Where it is among the events at its place (frontOf), higher in front: the pieces of a split share their
-		// event's place, each right in front of the piece it was split from (#1281). Only events at the same place
+		// event's place, each right in front of the piece it was split from (#1281), and event.toBack ranks an event
+		// below the one furthest back, so it can be negative. Only events at the same place
 		// compare it, and a split renumbers its place's events.
 		int64_t rank = 0;
 		// Where it was before quantizing (#145) first moved it, and where quantizing and the quantize panel's
@@ -983,6 +986,9 @@ namespace gnubase::engine
 		// Its own Transpose on the info line (#1555, p. 420), in semitones from -24 to 24, the stretcher's real-time
 		// range: it adds to global transposition as a MIDI part's transpose does, also while it is Independent.
 		int transpose = 0;
+		// Its group (#2908, reference manual p. 274), or 0 for none: the events and parts with the same id are edited
+		// together. An event in an audio part has none; the part does.
+		ObjectId group = 0;
 	};
 
 	inline ObjectId frontOf(const AudioEvent& event)
@@ -1035,6 +1041,7 @@ namespace gnubase::engine
 		// Shared copies (docs/features/parts-and-events.md) have the same id here: an edit of one's events goes to
 		// the others. 0: not shared.
 		ObjectId shared = 0;
+		ObjectId group = 0; // as an audio event's
 	};
 
 	inline constexpr double g_minEventVolume = -144.0;
@@ -1312,6 +1319,7 @@ namespace gnubase::engine
 		time::Ticks patternOffset = 0;
 		// Made by Convert Hitpoints to MIDI Notes, which replaces it when it converts to its track again (#753).
 		bool fromHitpoints = false;
+		ObjectId group = 0; // as an audio event's
 	};
 
 	// A frozen track's rendered audio (#116, reference manual pp. 219-220): a file of the project's media folder's
@@ -1378,10 +1386,11 @@ namespace gnubase::engine
 			type == AutomationTargetType::SendPreFader;
 	}
 
-	// On/off switches that always latch, whatever the write mode (reference manual pp. 493, 887).
-	inline bool isLatchingAutomation(AutomationTargetType type)
+	// The channel's on/off switches, whose lanes have step curves.
+	inline bool isSwitchAutomation(AutomationTargetType type)
 	{
-		return type == AutomationTargetType::Mute || type == AutomationTargetType::DirectRoute;
+		return type == AutomationTargetType::Mute || type == AutomationTargetType::SendOn ||
+			type == AutomationTargetType::SendPreFader || type == AutomationTargetType::DirectRoute;
 	}
 
 	struct AutomationTarget
@@ -1454,8 +1463,8 @@ namespace gnubase::engine
 		int activeVersion = 1; // the ID of the active version
 		// Folders: Group Editing mode (reference manual p. 274, #1579). Last, so that Track{...} can leave it out.
 		bool groupEditing = false;
-		// The tempo and signature tracks: Lock (reference manual pp. 162-163), while no command changes the tempo
-		// track's events or the time signature events.
+		// Tracks that canLock allows: Lock (reference manual pp. 162-163, 171-180), while no command changes the
+		// track's events and parts, the tempo track's events or the time signature events.
 		bool lock = false;
 		// The signature track: Show Click Patterns (p. 163), while the lane shows each event's click pattern.
 		bool showClickPatterns = false;
@@ -1489,6 +1498,14 @@ namespace gnubase::engine
 	inline bool hasVersions(TrackType type)
 	{
 		return type == TrackType::Audio || type == TrackType::Instrument || type == TrackType::Midi;
+	}
+
+	// Whether tracks of a type have a Lock: those with events, group and effect tracks (reference manual pp. 162-163,
+	// 171-180, #2929). The transpose track's is TransposeTrack::lock.
+	inline bool canLock(TrackType type)
+	{
+		return hasVersions(type) || type == TrackType::Group || type == TrackType::Effect ||
+			type == TrackType::Signature || type == TrackType::Tempo;
 	}
 
 	// A track's versions, with its first one if it has none of its own yet.
@@ -1892,6 +1909,23 @@ namespace gnubase::engine
 				b.automation, b.routing, b.selection, b.vca);
 	}
 
+	// How the notation shows a drum sound's notes (reference manual p. 1237, docs/features/drum-editor.md), its choices
+	// by the names in midi::g_drumNoteheads, g_drumVoices, g_drumInstrumentTypes and g_drumTechniques.
+	struct DrumScore
+	{
+		uint8_t displayNote = 0;             // the pitch whose place on the treble staff the notes have
+		std::string notehead = "default";    // the notehead set
+		std::string voice = "up1";           // whose stems the notes share, and their direction
+		std::string instrumentType = "none"; // the percussion instrument; none: the notation leaves the notes out
+		std::string technique = "none";      // the playing technique
+	};
+
+	inline bool operator==(const DrumScore& a, const DrumScore& b)
+	{
+		return std::tie(a.displayNote, a.notehead, a.voice, a.instrumentType, a.technique) ==
+			std::tie(b.displayNote, b.notehead, b.voice, b.instrumentType, b.technique);
+	}
+
 	// A drum sound of a drum map (#129, reference manual pp. 1235-1240, docs/features/drum-editor.md): the sound of
 	// the pitch that is its index in the map.
 	struct DrumSound
@@ -1903,12 +1937,13 @@ namespace gnubase::engine
 		uint8_t oNote = 0;    // the note that plays
 		int channel = -1;     // 0-15, the MIDI channel it plays on; -1: Any, the note's
 		std::string output;   // what it plays on instead of the track's output; empty: the track's (Default)
+		DrumScore score;
 	};
 
 	inline bool operator==(const DrumSound& a, const DrumSound& b)
 	{
-		return std::tie(a.name, a.snap, a.mute, a.iNote, a.oNote, a.channel, a.output) ==
-			std::tie(b.name, b.snap, b.mute, b.iNote, b.oNote, b.channel, b.output);
+		return std::tie(a.name, a.snap, a.mute, a.iNote, a.oNote, a.channel, a.output, a.score) ==
+			std::tie(b.name, b.snap, b.mute, b.iNote, b.oNote, b.channel, b.output, b.score);
 	}
 
 	// Whether a drum sound's output names a MIDI output port: its key in midi.portSettings (backend/out/id), which
@@ -2415,6 +2450,25 @@ namespace gnubase::engine
 		}
 	};
 
+	// What a project file keeps of the transport (#2881, reference manual pp. 313-319): the project cursor, the
+	// locators and the punch points as musical positions, which a tempo change doesn't move.
+	struct TransportState
+	{
+		time::Ticks cursor = 0;
+		time::Ticks left = 0;
+		time::Ticks right = 0;
+		bool cycle = false;
+		bool lockPunchToLocators = true;
+		time::Ticks punchInPosition = 0;
+		time::Ticks punchOutPosition = 0;
+		bool punchIn = false;
+		bool punchOut = false;
+		bool preRoll = false;
+		double preRollSeconds = 0.0;
+		bool postRoll = false;
+		double postRollSeconds = 0.0;
+	};
+
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
 	struct Project
 	{
@@ -2460,6 +2514,9 @@ namespace gnubase::engine
 		// (reference manual p. 1234). Neither in the file nor part of undo; the revision counts their changes.
 		std::map<ObjectId, InstrumentNoteNames> instrumentNoteNames;
 		uint64_t noteNamesRevision = 0;
+		// The names of the plugin instruments by their ids, as a file has them, for those that aren't installed here
+		// (#2933); a channel has only the id. Not part of undo.
+		std::map<std::string, std::string> instrumentNames;
 		std::map<ObjectId, LinkGroup> linkGroups;
 		Arranger arranger;
 		// Arranger mode, its jump mode and the active chain (0: the first one): settings saved with the project, not
@@ -2508,9 +2565,9 @@ namespace gnubase::engine
 		// tracks with a drum map that these notes are on, only the notes with their pitches play. Set from the editor
 		// views (editors.cpp); not part of undo or the file.
 		std::vector<std::pair<ObjectId, ObjectId>> soloNotes; // each a part and a note of it
-		// Solo Editor (reference manual p. 693): the audio parts of the audio part editors that have it on. Of the
-		// audio tracks, only the events of these parts play; none until an editor soloes. Set from the editor views
-		// (editors.cpp); not part of undo or the file.
+		// Solo Editor (reference manual pp. 693, 1191): the parts of the editors that have it on. Of the audio tracks,
+		// only the events of these parts play, and with a MIDI part among them of the MIDI parts only these; none until
+		// an editor soloes. Set from the editor views (editors.cpp); not part of undo or the file.
 		std::optional<std::vector<ObjectId>> soloParts;
 		// What each mixer hides (#106), by mixer: lower, window1 to window4. Settings, not part of undo.
 		std::map<std::string, MixerView> mixers;
@@ -2535,6 +2592,10 @@ namespace gnubase::engine
 		// The metronome and count-in (#101). Settings, not part of undo.
 		metronome::MetronomeSettings metronome;
 
+		// The transport's state (#2881), only while the project is written to a file or was just read from one: the
+		// audio engine's transport has it otherwise. None in a file without it.
+		std::optional<TransportState> transport;
+
 		// Where the project's preview starts (reference manual p. 132), in samples; none to start from a middle section
 		// of the project. A setting saved with the project, not part of undo.
 		std::optional<time::Samples> previewStart;
@@ -2547,6 +2608,10 @@ namespace gnubase::engine
 
 		// Every track id from top to bottom, folders before the tracks they contain.
 		std::vector<ObjectId> trackOrder() const;
+
+		// Whether a folder around the track has Group Editing on, which overrides the groups (#2908) of the events in
+		// it (reference manual p. 275).
+		bool inEditGroup(ObjectId track) const;
 
 		// The tempo track's tempo events, in either tempo mode.
 		const time::TempoMap& tempoTrack() const { return tempoTrackActive ? tempo : otherTempo; }
@@ -2569,6 +2634,16 @@ namespace gnubase::engine
 	// Whether the tempo or signature track's Lock is on (reference manual pp. 162-163): commands that would change the
 	// tempo track's events or the time signature events refuse to then (#729, #1956, #2859).
 	bool trackLocked(const Project& project, TrackType type);
+
+	// Whether a track's Lock is on (reference manual pp. 171-180, #2929).
+	bool trackLocked(const Project& project, ObjectId track);
+
+	// Whether an audio event or a part is protected from editing: by its own Lock (reference manual p. 276) or by its
+	// track's (trackLocked).
+	template <typename T> bool isLocked(const Project& project, const T& item)
+	{
+		return item.lock || trackLocked(project, item.track);
+	}
 
 	// The longest project's end in a time base: g_maxPosition samples, or longestProjectTicks ticks. Commands keep
 	// event, part and note positions and lengths and media lengths within it, and so does loading a project, so that
@@ -2633,6 +2708,8 @@ namespace gnubase::engine
 	// (#2957).
 	void moveWithOrigin(Note& note, time::Ticks by);
 	void moveWithOrigin(Controller& controller, time::Ticks by);
+	// Points a controller that quantizing moved with a note at the note's new id, if newIds has one, by the old.
+	void followNote(Controller& controller, const std::map<ObjectId, ObjectId>& newIds);
 
 	// What is wrong with a bus of the project, or empty: its number of ports, a child bus's parent and channels.
 	std::string busProblem(const Project& project, const Bus& bus);
@@ -2895,9 +2972,9 @@ namespace gnubase::engine
 	inline bool operator==(const Clip& a, const Clip& b)
 	{
 		return std::tie(a.id, a.name, a.media, a.fadeIn, a.fadeOut, a.folder, a.snapPoint, a.regions, a.hitpoints,
-				   a.hitpointFilter, a.warp, a.sourceMedia, a.processes) ==
+				   a.hitpointFilter, a.warp, a.sourceMedia, a.processes, a.trash) ==
 			std::tie(b.id, b.name, b.media, b.fadeIn, b.fadeOut, b.folder, b.snapPoint, b.regions, b.hitpoints,
-				b.hitpointFilter, b.warp, b.sourceMedia, b.processes);
+				b.hitpointFilter, b.warp, b.sourceMedia, b.processes, b.trash);
 	}
 
 	inline bool operator==(const PoolFolder& a, const PoolFolder& b)
@@ -2931,16 +3008,18 @@ namespace gnubase::engine
 		return std::tie(a.id, a.track, a.position, a.clip, a.name, a.offset, a.length, a.volume, a.mute, a.lock,
 				   a.invertPhase, a.fadeIn, a.fadeOut, a.crossfade, a.snapPoint, a.color, a.part, a.lane, a.volumeCurve,
 				   a.front, a.rank, a.quantizeOrigin, a.sliceOrigin, a.slicedFrom, a.rootKey, a.independent,
-				   a.transpose) ==
+				   a.transpose, a.group) ==
 			std::tie(b.id, b.track, b.position, b.clip, b.name, b.offset, b.length, b.volume, b.mute, b.lock,
 				b.invertPhase, b.fadeIn, b.fadeOut, b.crossfade, b.snapPoint, b.color, b.part, b.lane, b.volumeCurve,
-				b.front, b.rank, b.quantizeOrigin, b.sliceOrigin, b.slicedFrom, b.rootKey, b.independent, b.transpose);
+				b.front, b.rank, b.quantizeOrigin, b.sliceOrigin, b.slicedFrom, b.rootKey, b.independent, b.transpose,
+				b.group);
 	}
 
 	inline bool operator==(const AudioPart& a, const AudioPart& b)
 	{
-		return std::tie(a.id, a.track, a.name, a.position, a.length, a.mute, a.lock, a.color, a.lane, a.shared) ==
-			std::tie(b.id, b.track, b.name, b.position, b.length, b.mute, b.lock, b.color, b.lane, b.shared);
+		return std::tie(
+				   a.id, a.track, a.name, a.position, a.length, a.mute, a.lock, a.color, a.lane, a.shared, a.group) ==
+			std::tie(b.id, b.track, b.name, b.position, b.length, b.mute, b.lock, b.color, b.lane, b.shared, b.group);
 	}
 
 	inline bool operator==(const NoteTiming& a, const NoteTiming& b)
@@ -2981,9 +3060,11 @@ namespace gnubase::engine
 	inline bool sameProperties(const MidiPart& a, const MidiPart& b)
 	{
 		return std::tie(a.id, a.track, a.name, a.position, a.length, a.mute, a.lock, a.shared, a.color, a.lane,
-				   a.transpose, a.velocity, a.rootKey, a.independent, a.pattern, a.patternOffset, a.fromHitpoints) ==
+				   a.transpose, a.velocity, a.rootKey, a.independent, a.pattern, a.patternOffset, a.fromHitpoints,
+				   a.group) ==
 			std::tie(b.id, b.track, b.name, b.position, b.length, b.mute, b.lock, b.shared, b.color, b.lane,
-				b.transpose, b.velocity, b.rootKey, b.independent, b.pattern, b.patternOffset, b.fromHitpoints);
+				b.transpose, b.velocity, b.rootKey, b.independent, b.pattern, b.patternOffset, b.fromHitpoints,
+				b.group);
 	}
 
 	// Whether two MIDI parts hold the same notes and controllers, hidden ones too, as shared copies do.

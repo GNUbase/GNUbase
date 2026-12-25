@@ -35,6 +35,14 @@ namespace gnubase::engine
 				position < sectionOf(plan, section).end;
 		}
 
+		// The section that playback in state plays, or -1 outside the chain.
+		int32_t playingSection(const ArrangerPlan& plan, const ArrangerState& state)
+		{
+			if (validStep(plan, state.step))
+				return stepOf(plan, state.step).section;
+			return state.step < 0 && validSection(plan, state.section) ? state.section : -1;
+		}
+
 		uint64_t stepEvent(const ArrangerPlan& plan, int32_t step)
 		{
 			return validStep(plan, step) ? sectionOf(plan, stepOf(plan, step).section).event : uint64_t{0};
@@ -227,11 +235,7 @@ namespace gnubase::engine
 		ArrangerTurn turn;
 		if (!plan.plays())
 			return turn;
-		int32_t current = -1; // the section playing
-		if (validStep(plan, state.step))
-			current = stepOf(plan, state.step).section;
-		else if (state.step < 0 && validSection(plan, state.section))
-			current = state.section;
+		const int32_t current = playingSection(plan, state);
 		// A step or event that waits takes over at the next jump point of the event playing, or at once outside one.
 		const bool pendingStep = validStep(plan, state.pendingStep);
 		if (pendingStep || validSection(plan, state.pendingSection))
@@ -281,6 +285,46 @@ namespace gnubase::engine
 			turn.to = turn.at; // after the chain playback goes on
 		}
 		return turn;
+	}
+
+	bool arrangerReaches(
+		const ArrangerPlan& plan, const ArrangerState& state, time::Samples position, time::Samples point) noexcept
+	{
+		const int32_t current = playingSection(plan, state);
+		const bool pendingStep = validStep(plan, state.pendingStep);
+		const bool pending = pendingStep || validSection(plan, state.pendingSection);
+		if (current < 0 && !pending)
+			return point >= position; // linear
+		time::Samples end = 0;        // of the last section looked at
+		if (current >= 0)
+		{
+			end = sectionOf(plan, current).end;
+			if (point >= position && point < end)
+				return true;
+			if (!pending)
+			{
+				if (state.step < 0)
+					return holds(plan, current, point); // a triggered event loops
+				const ArrangerPlanStep& step = stepOf(plan, state.step);
+				const bool forever = step.mode == ArrangerRepeat::Forever;
+				if ((forever || state.repeat + 1 < step.repeats) && holds(plan, current, point))
+					return true;
+				if (step.mode != ArrangerRepeat::Normal)
+					return false; // it loops, or playback stops after it
+			}
+		}
+		if (pending && !pendingStep)
+			return holds(plan, state.pendingSection, point);
+		for (int32_t s = pendingStep ? state.pendingStep : state.step + 1; validStep(plan, s); ++s)
+		{
+			const ArrangerPlanStep& step = stepOf(plan, s);
+			if (holds(plan, step.section, point))
+				return true;
+			if (step.mode != ArrangerRepeat::Normal)
+				return false;
+			end = sectionOf(plan, step.section).end;
+		}
+		return point >= end; // after the chain playback goes on
 	}
 
 	namespace

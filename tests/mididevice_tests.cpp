@@ -28,6 +28,7 @@
 #endif
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <algorithm>
 #include <array>
@@ -245,7 +246,7 @@ namespace
 		REQUIRE(named(true) != ports.end());
 		REQUIRE(named(false) != ports.end());
 		auto input = backend.openInput(named(true)->id, inbox.receiver());
-		const auto output = backend.openOutput(named(false)->id);
+		auto output = backend.openOutput(named(false)->id);
 
 		// Sent now and scheduled 50 ms ahead: each arrives with a host time no earlier than it was sent at.
 		const HostTime sent = hostTime();
@@ -267,8 +268,14 @@ namespace
 		CHECK(inbox.messages().size() == 2);
 
 		// The loopback may be shared, as the IAC bus is: whatever else listens to it isn't left with notes sounding.
+		// Flushed, the output closes only once they are out, though they are due later (#2944).
+		Inbox last;
+		input = backend.openInput(named(true)->id, last.receiver());
 		for (const uint8_t pitch : std::array<uint8_t, 3>{60, 62, 64})
-			output->send(noteOff(pitch), hostTime());
+			output->send(noteOff(pitch), hostTime() + (50 * g_ms));
+		output->flush(hostTime() + std::chrono::nanoseconds(gnubase::test::g_waitTimeout).count());
+		output.reset();
+		CHECK(last.waitFor(3));
 	}
 
 #ifdef __APPLE__
@@ -481,6 +488,95 @@ namespace
 		std::atomic<HostTime> m_injected{0};
 	};
 #endif
+
+	// MidiPorts with the dummy inputs "Keys" and "Other", and what they play in a block.
+	struct HeldInputs
+	{
+		// Each event as its status byte, key and whether it is on, in the order they come.
+		using Events = std::vector<std::vector<int>>;
+
+		HeldInputs()
+		{
+			auto dummy = std::make_unique<DummyBackend>();
+			backend = dummy.get();
+			backend->addLoopback("Keys");
+			backend->addLoopback("Other");
+			std::vector<std::unique_ptr<Backend>> backends;
+			backends.push_back(std::move(dummy));
+			ports = std::make_unique<gnubase::engine::MidiPorts>(settings, std::move(backends));
+			ports->refresh();
+			keys = backend->openOutput("Keys");
+			other = backend->openOutput("Other");
+		}
+
+		static void send(Output& output, std::array<uint8_t, 3> bytes)
+		{
+			MidiMessage message;
+			message.size = 3;
+			message.bytes = bytes;
+			output.send(message, hostTime());
+		}
+
+		// Changes the settings of the input "Keys", as midi.setPort does.
+		void setKeys(const gnubase::engine::Json& setting)
+		{
+			settings.set("midi.portSettings", gnubase::engine::Json{{"dummy/in/Keys", setting}});
+			const gnubase::engine::Json parameters = gnubase::engine::Json::object();
+			gnubase::engine::CommandContext context(parameters);
+			ports->applySettings(context);
+		}
+
+		void unplugKeys() const
+		{
+			backend->removeLoopback("Keys");
+			ports->refresh();
+		}
+
+		// The next block's events of all MIDI inputs; single has those of Keys alone, pads those of the chord pads.
+		Events take()
+		{
+			MidiBuffer midiIn(8);
+			MidiBuffer midiOut(8);
+			gnubase::engine::graph::EventBuffer allInputs(64);
+			gnubase::engine::MidiPorts::PadBuffers padOutput;
+			for (MidiBuffer& buffer : padOutput)
+				buffer = MidiBuffer(64);
+			gnubase::engine::PortInputs inputs(64);
+			inputs.hashes[0] = gnubase::engine::chordPadPortHash("dummy/in/Keys");
+			// All that was sent so far came before this block.
+			const DeviceBlock block{nullptr, nullptr, 480, 1000, hostTime() + g_ms, midiIn, midiOut};
+			ports->take(block, 48000.0, allInputs, padOutput, padKeys, inputs);
+			single = events(inputs.events[0]);
+			pads.clear();
+			for (const MidiMessage& message : padOutput[0])
+				pads.push_back({message.bytes[0], message.bytes[1]});
+			return events(allInputs);
+		}
+
+		static Events events(const gnubase::engine::graph::EventBuffer& buffer)
+		{
+			using Type = gnubase::engine::graph::ProcessEvent::Type;
+			Events result;
+			for (const gnubase::engine::graph::ProcessEvent& event : buffer)
+			{
+				int status = 0xB0;
+				if (event.type == Type::NoteOn || event.type == Type::NoteOff)
+					status = event.type == Type::NoteOn ? 0x90 : 0x80;
+				result.push_back({status | event.channel, event.key,
+					static_cast<int>(event.type != Type::NoteOff && !gnubase::engine::graph::endsNotes(event))});
+			}
+			return result;
+		}
+
+		gnubase::engine::settings::Store settings{gnubase::engine::settings::userFormat()};
+		DummyBackend* backend = nullptr;
+		std::unique_ptr<gnubase::engine::MidiPorts> ports;
+		std::unique_ptr<Output> keys;
+		std::unique_ptr<Output> other;
+		gnubase::engine::ChordPadKeys padKeys;
+		Events single;
+		Events pads;
+	};
 
 	struct Taken
 	{
@@ -1195,7 +1291,7 @@ TEST_CASE("the device left of two with the same name goes on playing once the fi
 	REQUIRE(ports.playOutput("twin/out/Keys #2", noteOn(51)));
 	CHECK(backend.sent == std::vector<std::pair<int, int>>{{1, 50}, {2, 51}});
 
-	// What reaches all MIDI inputs of a note that a device plays.
+	// The notes that a device plays and reach all MIDI inputs, without the note-offs for what the closed inputs held.
 	const auto play = [&backend, &ports](int device, uint8_t pitch)
 	{
 		const HostTime now = hostTime();
@@ -1209,7 +1305,8 @@ TEST_CASE("the device left of two with the same name goes on playing once the fi
 		ports.take(block, 48000.0, allInputs, padOutput, gnubase::engine::ChordPadKeys(), single);
 		std::vector<int> keys;
 		for (const auto& event : allInputs)
-			keys.push_back(event.key);
+			if (event.type == gnubase::engine::graph::ProcessEvent::Type::NoteOn)
+				keys.push_back(event.key);
 		return keys;
 	};
 	CHECK(play(1, 60) == std::vector<int>{60});
@@ -1281,4 +1378,136 @@ TEST_CASE("a hidden input that becomes visible reaches all MIDI inputs", "[unit]
 	ports.take(block, 48000.0, allInputs, padOutput, gnubase::engine::ChordPadKeys(), single);
 	REQUIRE(allInputs.size() == 1);
 	CHECK(allInputs[0].key == 60);
+}
+
+// Its releases can't come any more (#2938).
+TEST_CASE("what is held from a MIDI input ends when the input closes or leaves all MIDI inputs", "[unit]")
+{
+	HeldInputs inputs;
+	for (const std::array<uint8_t, 3>& bytes : {std::array<uint8_t, 3>{0x90, 60, 100}, {0x93, 62, 100}, {0x90, 64, 100},
+			 {0xB0, 64, 127}, {0xB3, 66, 127}, {0xB0, 69, 64}, {0xB0, 1, 127}, {0x90, 65, 100}, {0x80, 65, 0}})
+		HeldInputs::send(*inputs.keys, bytes);
+	// Another input holds one of the notes and one of the pedals too, and a note of its own.
+	for (const std::array<uint8_t, 3>& bytes :
+		{std::array<uint8_t, 3>{0x90, 64, 100}, {0xB3, 66, 127}, {0x90, 70, 100}})
+		HeldInputs::send(*inputs.other, bytes);
+	CHECK(inputs.take().size() == 12);
+	CHECK(inputs.single.size() == 9);
+
+	const HeldInputs::Events ended = {{0x80, 60, 0}, {0x83, 62, 0}, {0xB0, 64, 0}, {0xB0, 69, 0}};
+	const HeldInputs::Events allEnded = {
+		{0x80, 60, 0}, {0x80, 64, 0}, {0x83, 62, 0}, {0xB0, 64, 0}, {0xB0, 69, 0}, {0xB3, 66, 0}};
+	// What both inputs hold: what was dropped as a device starts may have released any of it.
+	const HeldInputs::Events everythingEnded = {
+		{0x80, 60, 0}, {0x83, 62, 0}, {0xB0, 64, 0}, {0xB0, 69, 0}, {0x80, 64, 0}, {0x80, 70, 0}, {0xB3, 66, 0}};
+	SECTION("unplugged")
+	{
+		inputs.unplugKeys();
+		CHECK(inputs.take() == ended);
+		CHECK(inputs.single == allEnded); // a track that plays this input alone
+	}
+	SECTION("plugged out and in again between two listings")
+	{
+		inputs.backend->removeLoopback("Keys");
+		inputs.backend->addLoopback("Keys");
+		inputs.ports->refresh();
+		CHECK(inputs.take() == ended);
+		CHECK(inputs.single == allEnded);
+	}
+	SECTION("unplugged while no audio device runs")
+	{
+		inputs.unplugKeys();
+		inputs.ports->clear(); // as a device starts
+		CHECK(inputs.take() == everythingEnded);
+		CHECK(inputs.single == allEnded);
+	}
+	SECTION("released while no audio device runs")
+	{
+		HeldInputs::send(*inputs.keys, {0x80, 60, 0});
+		inputs.ports->clear(); // drops the release, though the input is still open
+		CHECK(inputs.take() == everythingEnded);
+		CHECK(inputs.single == allEnded);
+		// Keys no longer seems to hold the note, so it ends with the other input.
+		HeldInputs::send(*inputs.other, {0x90, 60, 100});
+		CHECK(inputs.take().size() == 1);
+		inputs.backend->removeLoopback("Other");
+		inputs.ports->refresh();
+		CHECK(inputs.take() == HeldInputs::Events{{0x80, 60, 0}});
+		return;
+	}
+	SECTION("hidden")
+	{
+		inputs.setKeys({{"visible", false}});
+		CHECK(inputs.take() == ended);
+		CHECK(inputs.single == allEnded);
+	}
+	SECTION("no longer a remote control's input")
+	{
+		inputs.ports->setRemoteControlInput("dummy/in/Keys");
+		inputs.setKeys({{"visible", false}}); // stays open for the remote control
+		CHECK(inputs.take().empty());
+		inputs.ports->setRemoteControlInput("");
+		CHECK(inputs.take() == ended);
+		CHECK(inputs.single == allEnded);
+	}
+	SECTION("out of all MIDI inputs")
+	{
+		inputs.setKeys({{"inAllInputs", false}});
+		CHECK(inputs.take() == ended);
+		CHECK(inputs.single.empty()); // the input is still open: its own releases come there
+		HeldInputs::send(*inputs.keys, {0x80, 60, 0});
+		CHECK(inputs.take().empty());
+		CHECK(inputs.single == HeldInputs::Events{{0x80, 60, 0}});
+	}
+	CHECK(inputs.take().empty()); // once
+
+	// What the other input holds ends with its own releases.
+	for (const std::array<uint8_t, 3>& bytes : {std::array<uint8_t, 3>{0x80, 64, 0}, {0xB3, 66, 0}, {0x80, 70, 0}})
+		HeldInputs::send(*inputs.other, bytes);
+	CHECK(inputs.take() == HeldInputs::Events{{0x80, 64, 0}, {0xB3, 66, 0}, {0x80, 70, 0}});
+}
+
+TEST_CASE(
+	"a chord pad that a MIDI input's remote key holds ends when the input closes or leaves all MIDI inputs", "[unit]")
+{
+	HeldInputs inputs;
+	inputs.padKeys.active = true;
+	inputs.padKeys.counts[0][36] = 1;
+	inputs.padKeys.pitches[0][36][0] = 48;
+	const bool chosen = GENERATE(false, true); // as the remote's input, or one of all MIDI inputs
+	CAPTURE(chosen);
+	if (chosen)
+		inputs.padKeys.portHash = gnubase::engine::chordPadPortHash("dummy/in/Keys");
+	HeldInputs::send(*inputs.keys, {0x90, 36, 100});
+	CHECK(inputs.take().empty());
+	REQUIRE(inputs.pads == HeldInputs::Events{{0x90, 48}});
+	const HeldInputs::Events ended = {{0x80, 48}};
+
+	SECTION("unplugged")
+	{
+		inputs.unplugKeys();
+		CHECK(inputs.take().empty());
+		CHECK(inputs.pads == ended);
+	}
+	SECTION("out of all MIDI inputs")
+	{
+		inputs.setKeys({{"inAllInputs", false}});
+		CHECK(inputs.take().empty());
+		CHECK(inputs.pads == (chosen ? HeldInputs::Events() : ended)); // the chosen input may be outside them
+	}
+	SECTION("another input holds the key too")
+	{
+		if (chosen)
+			return;
+		HeldInputs::send(*inputs.other, {0x90, 36, 100});
+		inputs.take();
+		inputs.unplugKeys();
+		CHECK(inputs.take().empty());
+		CHECK(inputs.pads.empty());
+		HeldInputs::send(*inputs.other, {0x80, 36, 0});
+		inputs.take();
+		CHECK(inputs.pads == ended);
+	}
+	inputs.take();
+	CHECK(inputs.pads.empty());
 }

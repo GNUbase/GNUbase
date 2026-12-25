@@ -23,6 +23,14 @@ plugins meanwhile. That thread sleeps on a semaphore (`rt::Semaphore`) and check
 (`SlotInstances::wake`): by the audio thread when it starts a newer graph (a semaphore release, which never blocks),
 when the device stops, when another plugin is to leave, and when the slots close. Nothing polls.
 
+A preset or state loads into a plugin that stays in the graph. What the audio thread reads of the parameters (ids, set
+values that wait, open gestures) is therefore a `PluginSlot::ParameterTable`, whose parameter list never changes. Another
+list is another table: the main thread publishes it, and the audio thread takes it over at the start of a block, moves
+the open gestures by parameter id, ends those whose parameter the new list lacks (all of them if the plugin is inactive)
+and stores the serial number of the table it holds. The main thread frees only older tables, so the audio thread takes
+no lock and never sees a freed one. A hosted plugin's proxy takes over another parameter list only while the plugin is
+inactive, so during playback only plugins in the engine's process change it.
+
 ## Pre- and post-fader slots (#113)
 
 An audio channel's `preFaderSlots` (in `project.get`, 0 to 16, 16 by default: every slot before the fader) is the number
@@ -50,7 +58,8 @@ takes the plugin's main output as the channel's source, before its insert slots.
 the graph through the instrument channel, so delay compensation covers it like a built-in instrument's (which reports
 none) and like an effect slot's (#71). Until the plugin is active, the track plays silence, and when the plugin's
 processor changes, e.g. after a restart, the instrument channel is made again. The instrument slot's status is not a
-`plugin.changed` event yet: only a channel's insert slots are announced.
+`plugin.changed` event yet: only a channel's insert slots are announced; `plugin.problems` lists an instrument that
+couldn't be loaded ([Plugins that couldn't be loaded](#plugins-that-couldnt-be-loaded)).
 
 `channel.set`, `track.add` and `instrument.createRack` accept a plugin instrument id only if the plugin manager knows
 it, it is an instrument and the selectors offer it (not hidden and in its kind's active collection), as `plugin.insert`
@@ -216,6 +225,17 @@ replaces `slot.state`, clears the parameter values set with `parameter.set`, rep
 until the load's job has run `plugin.finishPresetLoad` or failed, so the document takes the loaded parameters with the
 load's undo step and a failed load doesn't hold rescans back.
 
+**Undo and the plugin's own changes** (#2986). `Slot::state` (`Channel::instrumentState` for a hosted instrument) is the
+state GNUbase stored last, which lacks what the plugin changed itself since, e.g. in its editor. A command that replaces
+the settings (a preset load, step or paste, `plugin.compare`, `plugin.applyCompare`) therefore saves the running
+plugin's state first and stores it as the slot's state before its undo step (`ProjectModel::keepLiveSettings`), with the
+plugin's current value for every value set with `parameter.set` that the plugin changed since. So its undo gives the
+plugin the settings it had right before the command. Undoing or redoing a step that didn't change a slot's state or its
+set values leaves those as they are now, and one that set values changes only these (`applyPlugins` in `history.cpp`):
+an older step doesn't know the newer ones, and putting them back would make a new instance of the plugin. Redoing one of
+the commands above gives the plugin the settings it stored, also `plugin.applyCompare`, which left them as they were
+(`ProjectChange::liveSettings`), and the plugin goes on as it is if it still has them.
+
 ## Step presets and copy/paste settings (#72)
 
 `plugin.stepPreset` (`slot`, `direction` 1 or -1) loads the slot plugin's next or previous preset in the order
@@ -224,13 +244,16 @@ current preset, 1 loads the first and -1 the last; `plugin.loadPreset` and `plug
 the current one, kept by the engine per slot and not in the project. A step is a background job through the same path as
 `plugin.loadPreset` and finishes with `plugin.finishPresetLoad`, so it replaces the slot's state, parameter values and
 reported parameters in one undo step named Load plugin preset; it refuses a missing or empty slot and a plugin without
-presets.
+presets. The step chooses its preset when its turn comes (see below), so several clicks on a button move on by one
+preset each while the plugin still loads, and a step that fails leaves the current preset (#3044).
 
 `plugin.copySettings` saves a slot's live plugin state with the duplicate state context as a background job into an
 engine-side clipboard, not the project or undo; the job's result has the plugin id. `plugin.pasteSettings` applies the
 copied state to another slot whose plugin is the same plugin, with the duplicate context, through
 `plugin.finishPresetLoad`'s path: one undo step named Load plugin preset. It refuses a missing or empty slot, a
-different plugin and an empty clipboard. Copying and pasting settings keeps no project or undo data of its own.
+different plugin and an empty clipboard. Copying and pasting settings keeps no project or undo data of its own. A paste
+called while a copy still runs, also of another slot, waits for it and pastes what it copied. If that copy fails or is
+cancelled, the clipboard has what was copied before, which the paste uses, or nothing, and the paste's job fails.
 
 ## Default presets and A/B settings (#72)
 
@@ -256,7 +279,20 @@ refused. Both banks' state and parameters are saved in native project data and i
 with the reported parameter values the inactive bank had; a file's state from which a plugin is made again loads the
 active bank's parameters as before. `plugin.compare` keeps a bank's parameters set with `parameter.set`, loaded with
 `plugin.loadPreset` or changed by the host alike, and captures changes the plugin makes in its own editor through its
-live state, so switching plays the settings of the bank it shows.
+live state, so switching plays the settings of the bank it shows: a set value that the plugin changed itself since
+counts as the plugin's (#2973).
+
+The jobs that save or load a slot's settings (`plugin.compare`, `plugin.applyCompare`, `plugin.loadPreset`,
+`plugin.stepPreset`, `plugin.savePreset`, `plugin.copySettings`, `plugin.pasteSettings` and
+`channel.saveFxChainPreset`) run one after the other, so that each works on what the one before it left: the second
+switch of a double click, or a preset loaded right after a switch. A command starts the saving and loading itself if the
+slot has no such job; otherwise its job waits for the one before it and then runs the internal `plugin.beginSettings`,
+which starts them. Copies and pastes also wait for each other, whatever their slots. What depends on the earlier jobs is
+chosen at that point: the preset of a step and the settings of a paste. So a command that has to wait can't refuse a
+plugin without presets, an empty clipboard or another plugin's settings; its job fails with the same message. A job
+sends `job.progress` when its turn comes. One that is cancelled while it waits for an earlier job does nothing and ends as
+cancelled when its turn comes. A load that has begun goes on to its end, so that the document has what the plugin has; a
+cancelled copy leaves the clipboard as it was.
 
 `plugin.applyCompare` (`slot`) applies the current settings to both banks (p. 564): a background job saves the live
 state, and `plugin.finishApplyCompare` stores it and the active parameter values in both banks, in one undo step named
@@ -264,17 +300,19 @@ Apply plugin settings to A and B. A value set before the plugin changed it itsel
 one. The active bank stays; a slot without banks gets both, with A active.
 
 In the insert rack, a loaded slot's control panel has, after the Preset Management pop-up, Load Previous and Load Next
-Program (`.insert-step`, `plugin.stepPreset`), the A/B switch and Apply Current Settings to A and B
-(`.insert-ab-apply`, labeled A→B or B→A). The slot's context menu has Copy and Paste <plug-in> Setting
-(`.insert-menu-copy`, `.insert-menu-paste`). The inspector's Inserts section header has a context menu,
-`#inspector-chain-menu`: Save FX Chain Preset... (`.insert-chain-save`, a name dialog), Load FX Chain Preset
-(pp. 570-571) and Delete FX Chain Preset, the last two listing `channel.fxChainPresets`.
+Program (`.insert-step`, `plugin.stepPreset`), the A/B switch and Apply Current Settings to A and B (`.insert-ab-apply`,
+labeled A→B or B→A). The slot's context menu has Copy and Paste <plug-in> Setting (`.insert-menu-copy`,
+`.insert-menu-paste`). The Inserts header, the inspector section's and the one on top of the section in a mixer strip
+and in the channel settings window (`.mixer-inserts-header`, p. 478), has a context menu, `#inspector-chain-menu` or
+`#mixer-chain-menu`: Save FX Chain Preset... (`.insert-chain-save`, a name dialog), Load FX Chain Preset (pp. 570-571)
+and Delete FX Chain Preset, the last two listing `channel.fxChainPresets`.
 
 Tests: `tests/pluginpresets_tests.cpp` steps through a plugin's factory presets in `plugin.presets`' order and both
 wraps, follows a preset loaded with `plugin.loadPreset`, steps into user presets after the factory ones, undoes a step
 in one undo step, and refuses a missing slot and a direction other than 1 or -1; `plugin.copySettings` and
 `plugin.pasteSettings` copy a slot plugin's state into the clipboard and paste it into another slot of the same plugin
-in one undo step that undoes and redoes, and refuse an empty clipboard, missing slots and a different plugin;
+in one undo step that undoes and redoes, and refuse an empty clipboard, missing slots and a different plugin
+(`tests/pluginsettingsjobs_tests.cpp`: steps, copies and pastes called while an earlier job is held);
 `plugin.setDefaultPreset`, `plugin.clearDefaultPreset` and `plugin.defaultPresets` store the default in
 `plugins.defaultPresets`, apply it to a new slot in its creation's undo step that undoes and redoes, list the file,
 refuse a missing preset, leave a cleared slot at the plugin's defaults, and drop the default when its user preset is
@@ -334,23 +372,33 @@ A slot's `state` and a channel's `instrumentState` are what the plugin was made 
 when GNUbase loads a preset, a bank or an FX chain. What a hosted plugin changes by itself, such as a patch chosen in its
 own editor, is in the plugin only. So these ask the plugin first: everything that writes the project or its tracks to a
 file (`ProjectModel::asSaved`: saves, new versions, auto saves, templates, backups, track presets, exported tracks,
-flattened arranger chains), `track.duplicate`, offline renders (`mixdown.export`, freezing, render in place), and plugin
+flattened arranger chains), `track.duplicate`, `channel.copySettings`, mixer snapshots, `mixer.saveChannels`, offline
+renders (`mixdown.export`, freezing, render in place, also for the slots that it copies onto its new track), and plugin
 and FX chain presets and copied plugin settings (see above).
 
 - `SlotInstances::saveStates` saves the state of the hosted plugins as one job on the plugin job thread, with the
   project context. The audio thread takes no part in it. A VST3 plugin whose component has no state, such as a simple
   meter, saves its parameters' values in its place (`presetfile.h`), so it isn't outdated and loses nothing.
-- Files, `track.duplicate` and offline renders, whose plugins are new instances, use what it returns. A render waits for
-  it in its job, the commands on the command thread, for 10 seconds at most (`Deadlines::states`), which includes what
-  the plugin job thread does first, such as loading another plugin. The renders of one export or export queue all
-  get what the plugins held when it started, whatever is saved while they run.
+- Files, copies and offline renders, whose plugins are new instances, use what it returns. A render waits for
+  it in its job, the commands on the command thread, also `track.renderInPlace` for the slots that it copies onto its
+  new track, so that a save while it renders doesn't change them. They wait for 10 seconds at most
+  (`Deadlines::states`), which includes what the plugin job thread does first, such as loading another plugin. The
+  renders of one export or export queue all get what the plugins held when it started, whatever is saved while they
+  run.
 - They put it into their copy of the slot (`LiveState::store`), never into the project itself: the plugin isn't made
   again, there is no undo step, and undo doesn't put an older state into a plugin that went on.
 - The values set with `parameter.set` that the plugin has are part of its state, so they are left out of the copy: the
   plugin may have changed them since, and a set value wins over the state when a plugin is made. Those that wait for
   the next block, as the device stopped, stay. So do those that a plugin whose slot is off got without a block
-  ([parameters.md](parameters.md)), as the plugin reports them now: a VST3 plugin's state lacks them until its next
-  block (`PluginSlot::deliveredParameters`).
+  ([parameters.md](parameters.md)), as the plugin reports them now: a VST3 plugin that can't be activated to take them
+  has a state without them (`PluginSlot::deliveredParameters`).
+- An edit that stops a plugin asks it before (`ProjectModel::keepStoppedPlugins`, #3038): when its track or slot goes or
+  gets another plugin, when its track is frozen, and when its channel gets another format, which makes the plugin anew.
+  The state goes into what undo restores and, if the slot stays, into the project, without an undo step of its own, so
+  unfreezing makes the plugin as it was and a project saved while the track is frozen has the state. Undo and redo do
+  the same (`ProjectModel::applyStep`): redoing an insert that was undone brings the plugin back as it was. The command
+  waits for the plugin as a save does. An edit that a running render refuses stores nothing, and the plugin goes on; a
+  refused preset load gives it its settings back (`ProjectModel::giveBackLiveSettings`).
 - A parameter that an automation lane with points plays keeps its static value in the copy (`LiveState::automated`): the
   state has what the lane played last, while the lane's gaps, and the parameter once the lane stops reading, have the
   static one.
@@ -368,8 +416,8 @@ The built-in plugins are left out: the slot's parameter values are all they have
 A slot reports its plugin's status: `loading`, `active`, `inactive`, `failed`, `unavailable` or, without an open
 audio device, `noDevice`. `plugin.changed` announces a slot whenever its status changes:
 
-- after `audio.updatePlugins`, which the engine runs when a plugin is ready, failed or asked to be restarted, or when
-  a scan found one that a slot waits for;
+- after `audio.updatePlugins`, which the engine runs when a plugin is ready, failed or asked to be restarted, when a
+  scan found one that a slot waits for, or when a scan starts or ends without the plugin that a slot waits for;
 - when the device closes or opens: `audio.setDevice`, `audio.set`, `audio.reset`, `audio.reconnect`, and a new
   project sample rate that the device follows. A device that goes away turns every slot to `noDevice`; one that
   returns with the same format brings back the statuses the slots had, and slots added while there was none are
@@ -378,21 +426,48 @@ audio device, `noDevice`. `plugin.changed` announces a slot whenever its status 
   `plugin.changed` events, like its `audio.changed`, go to every client before that command's own events.
 
 A plugin that the engine doesn't know makes its slot `failed`. Once a plugin scan finds it, the slot gets it, with the
-state and the parameter values that the project has for it (#2939). So a project may open before the scan is done.
+state and the parameter values that the project has for it (#2939). So a project may open before the scan is done; the
+slot is `loading` while a scan runs that may still find its plugin.
 
 `plugin.move` to another channel emits `channel.changed` for both channels (by id), `plugin.changed` with the slot's
 new channel and index, then `automationLane.removed` for the lanes of its parameters: the same events in the same
 order as redoing the move, and as undoing it, which adds the lanes back. Within a channel only the order changes,
 which `channel.changed` carries.
 
+## Plugins that couldn't be loaded
+
+A project may name plugins that aren't installed on this computer, or that don't start (#2933). `plugin.problems` lists
+them, in slots and as instruments: slot, channel, track and its name, plugin id and name, `status`, and the `reason`:
+
+- `missing`: this computer doesn't have the plugin, or no scan found it;
+- `safeMode`: GNUbase runs without third-party plugins;
+- `externalEffect`: no external effect of that name is set up;
+- `failed`: the plugin couldn't be made or activated, with the `error` if there is one.
+
+`settled` is false while the engine still loads plugins, a scan may still find one, or the project has plugins but no
+audio device is open, as plugins load for a device. `plugin.problemsChanged` tells when to ask again: other plugins
+couldn't be loaded, or all of them have been tried.
+
+The project keeps such a plugin with its id, state, parameter values and automation, so saving it on this computer loses
+nothing. A slot has its plugin's name; for instruments, whose channels have only the id, `gnubase.json` has
+`instrumentNames`, the names by plugin id, and `project.xml` has them as `deviceName`.
+
+`ui::PluginProblems` (`src/ui/pluginproblems.h`) follows the command for the UI. The insert racks give the slot's row the
+class `not-loaded` and the reason as the tooltip of its name, the instrument rack does the same with its entry, and the
+themes color both. After a project opened, `app::AppUi` waits until the engine has tried its plugins and then lists those
+that couldn't be loaded, with the tracks that use them, in one notice (`ProjectFiles::showNotice`). A plugin that fails
+later while it runs has a notice of its own ([plugin-recovery.md](plugin-recovery.md)).
+
 ## In the UI
 
 `ui::InsertRack` (`src/ui/insertrack.h`) is the Inserts rack shared by the inspector's Inserts section, the mixer strips
 and the channel settings window: a channel's slots, one row each. Each view has menus of its own in its document, named
-after its prefix: `#inspector-effect-menu` and `#inspector-insert-menu` in the inspector, `#mixer-effect-menu` and
-`#mixer-insert-menu` in the mixer and the channel settings window. The mixer hides the Inserts section unless Set up
-Window Layout shows it (reference manual p. 477); the channel settings window shows it by default, and busses, MIDI
-channels and VCA faders have no section.
+after its prefix: `#inspector-effect-menu`, `#inspector-insert-menu`, `#inspector-preset-menu` and
+`#inspector-chain-menu` in the inspector, and the same with `#mixer-` in the mixer and the channel settings window. The
+chain menu, with the FX chain presets, is the context menu of the section's header: the inspector section's, or
+`.mixer-inserts-header` on top of the rack in a mixer strip and in the channel settings window. The mixer hides the
+Inserts section unless Set up Window Layout shows it (reference manual p. 477); the channel settings window shows it by
+default, and busses, MIDI channels and VCA faders have no section.
 
 A click on an empty slot's name opens the effect selector, which lists the effects the plugin manager offers — the
 built-in effects of `processor.list` and the third-party effects of `plugins.get` whose kind is effect, that are not
@@ -442,7 +517,11 @@ the divider is after every slot.
   again; exports and duplicated tracks have it; a value that the plugin doesn't have yet is saved beside the state; a
   plugin whose host process is gone keeps the state it had; while the plugin job thread is busy for too long, saves
   report the slot and leave the project modified, and a backup isn't opened; and an automated parameter keeps its static
-  value in the lane's gaps in exports, in saved projects and in duplicated tracks.
+  value in the lane's gaps in exports, in saved projects and in duplicated tracks. Copied channel settings, snapshots,
+  saved channels and a dry render's new track have what the plugin changed itself, and a recall keeps the slot and its
+  automation; removed and undone plugins, those of frozen tracks and those of channels that change their format come
+  back as they were, also in a project saved while the track is frozen. An edit or a preset load that a running render
+  refuses leaves the slot, the running plugin and what it changed itself as they were.
 - `tests/plugincommands_tests.cpp`: `plugin.set` `split` sets, announces (`plugin.changed` as `plugin.get` describes
   the slot), undoes and redoes it, and turns off with null; both sides to one channel; refused destinations (unknown,
   stereo, MIDI, the slot's own channel, a loop through the destination's audio or another slot's split, whichever end
@@ -464,6 +543,11 @@ the divider is after every slot.
   searches it, marks it as a favorite, inserts it, leaves it out while hidden or outside the active effect collection,
   and lists it again, and that the edit button opens and closes a hosted effect's own editor, or the control panel when
   its host process is gone.
+- `tests/pluginproblems_tests.cpp` loads a project whose effect and instrument aren't installed, reads `plugin.problems`
+  before and after a device opens, while a scan runs and after it, and checks that saving and `track.import` keep their
+  states, names and automation, and each reason. `tests/pluginproblems_ui_tests.cpp` checks the notice, also in pseudo
+  mode and with a plugin in two slots of a track, the marks in the inspector, the mixer and the instrument rack, and
+  that a project without such plugins shows neither.
 - `tests/plugincommands_tests.cpp` (`channel.set divides a channel's insert slots between pre-fader and post-fader`):
   `preFaderSlots` starts at 16, `channel.set` changes it and announces `channel.changed`, slots report their `preFader`
   by index and new slots take the position of theirs, undo and redo restore it, values outside 0 to 16 and MIDI channels
@@ -599,9 +683,14 @@ the divider is after every slot.
   and settings in a JSON preset, list and remove it, apply it to another channel with its `preFaderSlots` in one undo
   step that undoes and redoes, and refuse invalid names, missing presets and MIDI channels. `plugin.applyCompare` puts
   the current settings in both banks in one undo step, keeps the active one, and keeps a plugin's own later change of a
-  set value in both, also after saving and loading.
+  set value in both, also after saving and loading. A/B commands sent without waiting run one after the other, also
+  while the plugin still loads, and so do a switch and a preset load, copy or FX chain preset after it. A switch keeps
+  the values the plugin changed itself, and undoing a switch, an apply, a preset load, a step or a paste gives the
+  plugin its own changes back, which undoing the steps before leaves too, and a hosted instrument its own after a preset
+  load. Redoing an apply after undoing past it gives both banks what it stored.
 - `tests/inserts_ui_tests.cpp`: in the inspector, the program buttons, Apply Current Settings, the context menu's Copy
-  and Paste Setting and the Inserts header's FX chain preset menu.
+  and Paste Setting and the Inserts header's FX chain preset menu, which a mixer strip and the channel settings window
+  have too.
 - `tests/pluginhost_tests.cpp` (`the gui extension reaches a plugin in every hosting mode`): compares every `Gui` call
   in process and through a host process in every hosting mode, including window handles and a host crash with the
   editor open.
@@ -629,11 +718,8 @@ the divider is after every slot.
 
 ## Not yet
 
-- What a plugin changed by itself goes when its instance goes: when its track or slot is removed and comes back with
-  undo, its track is frozen and unfrozen, or its channel gets another format.
-- `channel.copySettings`, mixer snapshots, `mixer.saveChannels` and the inserts that render in place copies to the new
-  track in dry mode don't ask the plugin for its state: they copy the slot's stored one, without what the plugin changed
-  by itself.
+- Recalling a mixer snapshot makes a hosted plugin again whenever its state differs from the saved one, also if only an
+  automation lane moved its parameters since.
 - Editor windows on macOS and Linux, editors of VST3 plugins, editor headers, screenshots, input and key forwarding are
   still #69's ([plugin-editor-windows.md](plugin-editor-windows.md)).
 - An instrument slot hosts a plugin instrument already (#73), with its parameters, state, presets, automation
@@ -643,8 +729,6 @@ the divider is after every slot.
   `instrument.setSideChain`), and routes from the routing lists. A route goes to a plugin's first side-chain input;
   the others take side-chain sources only. Side-chains of built-in instruments and effects are not in this slice
   either.
-- The FX chain preset menu is only in the inspector; the reference manual has it in the mixer's Inserts section too
-  (p. 478).
 - Render in place from a point inside the strip (`source`, `inserts`, `strip` or `panner`, render-in-place.md) stops
   before post-fader slots, so a channel with post-fader slots renders without them there; a full mixdown includes them.
 - Favorites of plugin presets, and for insert slots renaming and a full preset browser, are not in the UI. The insert

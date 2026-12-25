@@ -4,6 +4,7 @@
 #include "platform/log.h"
 
 #include <algorithm>
+#include <cmath>
 
 namespace gnubase::engine
 {
@@ -104,6 +105,15 @@ namespace gnubase::engine
 		return (m_state.load(std::memory_order_acquire) & 6U) == 2U; // recording, not counting in
 	}
 
+	bool Transport::recordsOrWill() const
+	{
+		if (m_appliedRequests.load(std::memory_order_acquire) != m_sentRequests) // what was asked last comes first
+			return m_requestedRecording || m_requestedCountingIn || m_requestedRecordWaits ||
+				(m_requestedPlaying && m_requested.punchIn);
+		// One load, so that a punch in or out in between isn't missed.
+		return (m_state.load(std::memory_order_acquire) & (2U | 4U | 8U | 16U)) != 0;
+	}
+
 	time::Samples Transport::position() const
 	{
 		// The audio thread may apply a locate before its count is stored, so a count it has reached or passed is no
@@ -198,6 +208,48 @@ namespace gnubase::engine
 		if (!send({Request::Type::Set, 0, clamped, 0}))
 			return false;
 		m_requested = clamped;
+		return true;
+	}
+
+	time::Samples Retiming::operator()(time::Samples position) const
+	{
+		return std::min(to.toSamples(time::gridTicks(position, from, fromRate), toRate), g_maxPosition);
+	}
+
+	void Retiming::retime(TransportSettings& settings) const
+	{
+		for (time::Samples* position :
+			{&settings.left, &settings.right, &settings.punchInPosition, &settings.punchOutPosition})
+			*position = (*this)(*position);
+		if (toRate == fromRate)
+			return;
+		for (time::Samples* amount : {&settings.preRollAmount, &settings.postRollAmount})
+			*amount = std::llround(static_cast<double>(*amount) * toRate / fromRate);
+	}
+
+	bool Transport::retime(std::shared_ptr<const Retiming> retiming)
+	{
+		const uint64_t applied = appliedRequests();
+		m_retimings.erase(std::remove_if(m_retimings.begin(), m_retimings.end(),
+							  [applied](const auto& sent) { return sent.first <= applied; }),
+			m_retimings.end());
+		// The cursor shows at its new place at once, as after a locate.
+		const time::Samples cursor = position();
+		const time::Samples moved = recordingNow() ? cursor : (*retiming)(cursor);
+		Request request;
+		request.type = Request::Type::Retime;
+		request.retiming = retiming.get();
+		request.locate = moved != cursor ? m_locates + 1 : m_locates;
+		if (!send(request))
+			return false;
+		if (moved != cursor)
+		{
+			++m_locates;
+			m_sent.store(m_locates, moved);
+		}
+		retiming->retime(m_requested);
+		m_playbackStart = (*retiming)(m_playbackStart);
+		m_retimings.emplace_back(m_sentRequests, std::move(retiming));
 		return true;
 	}
 
@@ -353,6 +405,26 @@ namespace gnubase::engine
 			if (m_recordAt >= 0) // waiting for the record start: it follows the punch in (#588)
 				m_recordAt = recordStart(m_settings, std::max(m_start, m_position), m_position);
 			return;
+		case Request::Type::Retime:
+		{
+			const Retiming& retimed = *request.retiming;
+			if (!m_recording)
+			{
+				if (m_lapAt >= 0)
+					m_lapAt = retimed(m_lapAt);
+				if (m_lapFrom >= 0)
+					m_lapFrom = retimed(m_lapFrom);
+				m_position = retimed(m_position);
+			}
+			m_locate = request.locate;
+			m_start = retimed(m_start);
+			if (m_recordAt >= 0)
+				m_recordAt = retimed(m_recordAt);
+			if (m_stopAt >= 0)
+				m_stopAt = retimed(m_stopAt);
+			retimed.retime(m_settings);
+			return;
+		}
 		case Request::Type::Arrange:
 			if (request.record)
 			{
@@ -425,7 +497,7 @@ namespace gnubase::engine
 		}
 	}
 
-	void Transport::publish(bool changed) noexcept
+	void Transport::publish(bool changed, const ArrangerPlan* plan) noexcept
 	{
 		// A count-in plays toward a recording: it counts as playing, and as recording if recording starts where
 		// playback starts, so recording stays as it is when the count-in ends.
@@ -449,7 +521,7 @@ namespace gnubase::engine
 		}
 		const bool waits = m_playing && !m_recording && !m_countingIn && m_recordAt >= 0;
 		const auto state = static_cast<uint8_t>((m_playing || m_countingIn ? 1U : 0U) | (recording ? 2U : 0U) |
-			(m_countingIn ? 4U : 0U) | (waits ? 8U : 0U));
+			(m_countingIn ? 4U : 0U) | (waits ? 8U : 0U) | (willPunchIn(plan) ? 16U : 0U));
 		if (state == m_published && !changed)
 			return;
 		m_published = state;
@@ -457,20 +529,39 @@ namespace gnubase::engine
 		m_changes.store(m_changes.load(std::memory_order_relaxed) + 1, std::memory_order_release);
 	}
 
-	void Transport::update() noexcept
+	bool Transport::willPunchIn(const ArrangerPlan* plan) const noexcept
 	{
-		Request request;
+		if (!m_playing || m_recording || !m_settings.punchIn || m_punchInHeld)
+			return false;
+		const time::Samples point = m_settings.punchInPoint();
+		if (m_stopAt >= 0 && point >= m_stopAt)
+			return false;
+		if (plan != nullptr && plan->plays())
+			return arrangerReaches(*plan, arrangerNow(*plan), m_position, point);
+		const time::Samples left = m_settings.left;
+		const time::Samples right = m_settings.right;
+		// As advance cycles: at the right locator playback goes on at the left one.
+		if (!m_settings.cycle || left == right || m_stopAt >= 0 || m_position >= right)
+			return point >= m_position;
+		return (point >= m_position && point < right) || (point >= left && (point < right || right < left));
+	}
+
+	void Transport::update(const ArrangerPlan* plan, uint64_t program) noexcept
+	{
 		uint64_t applied = 0;
-		while (m_requests.tryPop(request))
+		while (m_waits || m_requests.tryPop(m_waiting))
 		{
-			apply(request);
+			m_waits = m_waiting.type == Request::Type::Retime && m_waiting.retiming->program > program;
+			if (m_waits)
+				break;
+			apply(m_waiting);
 			++applied;
 		}
 		m_applied.store(m_locate, m_position);
 		if (applied == 0)
 			return;
 		// The state first: a sync that sees every request applied also sees what they did.
-		publish(true);
+		publish(true, plan);
 		m_appliedRequests.store(m_appliedRequests.load(std::memory_order_relaxed) + applied, std::memory_order_release);
 	}
 
@@ -482,9 +573,10 @@ namespace gnubase::engine
 		publish(true);
 	}
 
-	const graph::TransportBlock& Transport::advance(uint32_t frames, const ArrangerPlan* plan) noexcept
+	const graph::TransportBlock& Transport::advance(
+		uint32_t frames, const ArrangerPlan* plan, uint64_t program) noexcept
 	{
-		update();
+		update(plan, program);
 		const bool arranged = plan != nullptr && plan->plays();
 		// Playback enters the chain where it starts without the pre-roll, so that the pre-roll plays into the step. A
 		// new plan (a chain edit, another active chain) has other step indices: the state finds its step and a step
@@ -535,7 +627,7 @@ namespace gnubase::engine
 		if (!m_block.playing)
 		{
 			m_applied.store(m_locate, m_position);
-			publish(false);
+			publish(false, plan);
 			return m_block;
 		}
 
@@ -671,7 +763,7 @@ namespace gnubase::engine
 			}
 		}
 		m_applied.store(m_locate, m_position);
-		publish(false);
+		publish(false, plan);
 		return m_block;
 	}
 
@@ -708,6 +800,8 @@ namespace gnubase::engine
 				m_lap.locates = segment.locates;
 			}
 			m_played = segment.position + segment.frames;
+			if (segment.recording)
+				m_recordedEnd = static_cast<int64_t>(start + segment.offset + segment.frames);
 			for (uint32_t i = 0; i < segment.frames; ++i)
 			{
 				m_positions[(start + segment.offset + i) % size] = segment.position + i;

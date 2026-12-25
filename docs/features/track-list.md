@@ -22,7 +22,8 @@ the project (#491).
   instead, gliding over 5 ms like mute automation, so that switching between the two is seamless. A soloed-out or
   disabled MIDI track's notes and controllers are left out of the snapshot, as a muted part's are, so they don't reach
   its instrument. In the block in which it goes silent, its strip ends the notes and releases the pedals it holds on its
-  instrument or MIDI output port, as a mute does, and drops what still comes (`ChannelState::midiSilenced`); heard
+  instrument or MIDI output port, as a mute does, and drops what still comes (`ChannelState::midiSilenced`), and
+  so do the strips of its MIDI sends to ports and to other instrument tracks ([midi-effects.md](midi-effects.md)); heard
   again, the chase below sets the pedals to where its parts have them by then, or, if playback neither moved nor ran,
   the strip presses them again. A muted MIDI track's play into its strip, whose mute drops them, and so do the events of the MIDI
   input it monitors: the reference manual (p. 466) only says that mute silences a channel, and a muted audio track
@@ -227,6 +228,9 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   and trim); all four on the tempo track; all four on ruler tracks; all six on marker tracks. A track a freeze locks
   has Record Enable and Monitor disabled, also a MIDI track that plays into a frozen instrument track (p. 220,
   [render-in-place.md](render-in-place.md)).
+- **Lock** (pp. 171-180, 192). `lock` protects the events of audio, instrument and MIDI tracks from editing, and shows on
+  group and effect tracks too: a click sends `track.set` `lock`, `.checked` while on. The track controls settings dialog
+  offers it; it isn't a default ([track-lock.md](track-lock.md)).
 - **Latency compensation** (p. 193). `latencyCompensation` is the ASIO Latency Compensation switch of MIDI and
   instrument tracks (`channel.set`'s `latencyCompensation`, `.checked` while on, `disabled` on tracks where it does not
   apply): a click sends `channel.set` as the other switches do, and the track controls settings dialog offers it for
@@ -381,7 +385,7 @@ data and every track type in pseudo mode.
 ## Not yet
 
 The Show Lanes control and the lanes' headers ([comping.md](comping.md)), dividing the track list, track visibility
-agents and the track type filter, track presets, track pictures, the lock control, edit channel settings, the programs
+agents and the track type filter, track presets, track pictures, edit channel settings, the programs
 and presets of instrument plugins for Programs (#73, #72), the track height presets menu, snap track heights, the
 preferences dialog's page for `ui.removeTracksWarning` and `ui.upDownSelectsTracksOnly` (#162). Folders' group
 channels, data blocks and Move Selected Tracks to New Folder are in [folder-tracks.md](folder-tracks.md). The mixer's

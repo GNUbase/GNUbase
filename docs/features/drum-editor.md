@@ -23,6 +23,11 @@ saved before #129 get it when they load.
 | `channel` | 0-15, the MIDI channel it plays on, or `null` (or -1, as Lua sends it) for Any: the note's own | p. 1238 |
 | `output` | What it plays on instead of the track's output: a MIDI output port by its key (`backend/out/id`), or an
   instrument track's channel as its decimal id ([midi-output.md](midi-output.md)); empty for the track's (Default) | p. 1238 |
+| `displayNote` | The pitch whose place on a treble staff notation shows the notes at; 0-127 | p. 1237 |
+| `notehead` | The notehead set: `default`, `circled`, `x`, `circleX`, `plus`, `diamond`, `triangleUp`, `triangleDown`, `triangleLeft`, `triangleRight`, `slash`, `rectangular` | p. 1237 |
+| `voice` | Whose stems and beams the notes share: `up1`, `down1`, `up2`, `down2` (Stem Up 1 and so on) | p. 1237 |
+| `instrumentType` | The unpitched percussion instrument, such as `snareDrum`, or `none`: notation leaves the sound's notes out | p. 1237 |
+| `technique` | The playing technique, such as `open` or `sideStick`, or `none` | p. 1237 |
 
 | Command | What it does | Reference |
 |---|---|---|
@@ -38,11 +43,18 @@ saved before #129 get it when they load.
 
 They emit `drumMap.added`, `drumMap.changed` and `drumMap.removed` with the map (its id for removed).
 
+- **Score settings** (p. 1237, #1838, `src/engine/midi/drumscore.h`, which has their choices): how the Scores part data
+  mode ([event-display.md](event-display.md)) shows the notes of tracks with the map. The GM Map has them for all of
+  General MIDI's percussion sounds, with the places, noteheads and stems usual for a drum set on a five-line staff.
+  `drumScoreFor` works them out from a sound's name ("Kick 2", "HiHat Open"), also for projects and drum map files from
+  before the settings. The manual names neither the instrument types nor the techniques; the lists are GNUbase's. An
+  empty map's sounds have the instrument type `none` and their own pitch as the display note.
 - **Create Drum Map from Instrument** (p. 1238, `drumMap.fromInstrument`): for an instrument that can tell its sounds
   (`soundsInUse` below), the built-in drum machine or a plugin instrument that names its keys, played by the track
   itself or the one it plays to; the map is named after the instrument's track and has a sound for each pad or named
   key, named as it is there and on its own note as I-note and O-note, in pitch order at the top of the list, then the
-  other pitches as Empty Map has them (Sound 1 to Sound 128). An instrument that can't tell its sounds, and a drum
+  other pitches as Empty Map has them (Sound 1 to Sound 128). The score settings are those of the sound's name, or for a
+  name that says none those of General MIDI's sound on the note (p. 1237). An instrument that can't tell its sounds, and a drum
   machine whose pads are all off, are refused.
 - **Playback** (`src/engine/document/rendersnapshot.cpp`): the render snapshot plays each note of a track with a map
   as its sound: the O-note on the sound's channel, or the note's own with Any; a muted sound's notes don't play. The
@@ -102,11 +114,11 @@ They emit `drumMap.added`, `drumMap.changed` and `drumMap.removed` with the map 
   (Show Note Length On/Off, p. 1227) and `gridType` (Grid Type, p. 1227): `quantize` (Use Quantize), `zoom` (Adapt to
   Zoom, a note value the editor's zoom chooses), or `drumMap` (Use Snap from Drum Map), each note snapping to its
   sound's snap.
-- **A plugin's names** are read on the plugin job thread when its instance is made, when it loads a preset or a state
-  and when it reports changed parameters, and reach the engine with `plugin.parameters`; open editors then announce
-  their views (`editor.changed`). They are neither saved nor part of undo. A kit changed in the plugin's own editor
-  without a parameter rescan shows from the next of these: the wrapper has no note-name change notification yet. A key's
-  first name counts, whatever port and channel it is for.
+- **A plugin's names** are read on the plugin job thread when its instance is made, when it loads a preset or a state,
+  when it reports changed parameters and when it reports changed names (`HostNoteNames`), such as those of a kit chosen
+  in its own editor. They reach the engine with `plugin.parameters`; open editors then announce their views
+  (`editor.changed`). They are neither saved nor part of undo. A key's first name counts, whatever port and channel it is
+  for.
 - **Sound names** (p. 1239): every editor view has `soundNames`, the names of its active track's drum sounds by pitch:
   its map's, else by its name list (`track.set nameList`): General MIDI's with GM Default, with the pads' names those of
   the instrument's sounds as for `soundsInUse`, the drum machine's as the pattern editor names them
@@ -178,13 +190,15 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
   also when it is released outside the editor. A click that hardly moves deletes only the note clicked, not the
   doubles and close flams under the mouse. The object selection tool's double click does the same: in the empty grid
   it inserts, with a drag to the right at every step of the grid; on a note it deletes it, with a drag to the right
-  and Snap on (Ctrl/Cmd not held) the sound's notes up to the release. A move goes from row to row in the list's
-  order. While a drag inserts (p. 1241), up or down changes the new notes' velocity by one step of 127 per dp counted
-  from 4 dp once the mouse went up or down that far, so that a click that slips keeps Insert Velocity and every value
-  past it can be reached, and `.key-editor-velocity` shows it beside the notes; with Alt up or down changes their
-  pitch to the sound under the mouse instead, whose length (with Drum-Map Link) and grid (with Use Snap from Drum Map)
-  they then take; with Shift a drag moves the note along the grid instead of repeating it; with Snap off (Ctrl/Cmd at
-  the press) and Show Note Length it changes the note's length.
+  and Snap on (which Ctrl/Cmd switches over) the sound's notes up to the release. A move goes from row to row in the
+  list's order, and with Alt (Opt) held at the press it copies the notes there (p. 1141, #2897). Duplicate, Repeat,
+  the nudges, Select, the zoom and tool keys and Snap work as in the key editor ([key-editor.md](key-editor.md),
+  [key-commands.md](key-commands.md)). While a drag inserts (p. 1241), up or down changes the new notes' velocity by
+  one step of 127 per dp counted from 4 dp once the mouse went up or down that far, so that a click that slips keeps
+  Insert Velocity and every value past it can be reached, and `.key-editor-velocity` shows it beside the notes; with
+  Alt up or down changes their pitch to the sound under the mouse instead, whose length (with Drum-Map Link) and grid
+  (with Use Snap from Drum Map) they then take; with Shift a drag moves the note along the grid instead of repeating
+  it; with Snap off (or Ctrl/Cmd at the press while it is on) and Show Note Length it changes the note's length.
 - **Map menu** (pp. 1234, 1236, 1239). Choosing a map, or No Drum Map, sends `track.set` for the active track. New Map
   and New Copy add a map that becomes the track's, in one undo step (`drumMap.add track`); Remove removes the track's
   map; Create Drum Map from Instrument adds the map of the sounds of the instrument the track plays and gives the
@@ -220,15 +234,17 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
   port that a Default sound auditioned in the setup plays on, starting on the editor's active track's port when it has
   one: a click on a sound's pitch auditions it (`drumMap.audition`), on its own output, or on that port for a Default
   sound, and the note that sounded before ends as it started, with the port, channel and note the note-on sent. The
-  setup follows `midi.changed` too, so the choosers follow the ports.
+  setup follows `midi.changed` too, so the choosers follow the ports. The Score tab has the sounds' score settings
+  instead (`resources/ui/drum-map-score.lua` has the choices' labels): the display note as the I-note is typed, the
+  others as pop-ups, which get their options when they get the focus.
 
 `resources/styles/keyeditor.rcss` lays the list and the diamonds out; the themes color the list's rows
 (`tools/skin/generate.py`).
 
 ## Not yet
 
-The score settings (Display Note, Noteheads, Voice, Instrument Type, Technique), which only a score editor would show;
-importing the reference's own drum map files. A plugin's key names per port and channel: the reference creates the map
+A score editor, which the reference's score settings are made for: GNUbase shows them in the Scores part data mode.
+Importing the reference's own drum map files. A plugin's key names per port and channel: the reference creates the map
 for the kit on the track's MIDI port and channel (p. 1238), GNUbase takes each key's first name.
 
 ## Checks
@@ -256,7 +272,8 @@ for the kit on the track's MIDI port and channel (p. 1238), GNUbase takes each k
 - `tests/drummaps_tests.cpp` also: Create Drum Map from Instrument for a drum track and for a MIDI track playing to
   it, with the pads' names and notes at the top of the order, `use` in one undo step, and its refusals; a plugin
   instrument's named keys as `soundsInUse`, the pads' names and Create Drum Map from Instrument, announced once the
-  plugin is there and gone with another instrument.
+  plugin is there and gone with another instrument; the score settings of the GM Map, of an empty map, of sounds' names,
+  of a map from an instrument and of projects and files from before them, their changes and refusals.
 - `tests/articulationmaps_tests.cpp`: the notes of a drum sound that Solo Instrument silences sending no output events
   of their sound slot, as a muted sound's.
 - `tests/midioutput_tests.cpp`: independent sound outputs for equal played notes and channels, notes moved after the map
@@ -287,11 +304,14 @@ for the kit on the track's MIDI port and channel (p. 1238), GNUbase takes each k
   to their sound's snap, a note moved to another sound to that one's, and the step input cursor to the quantize grid;
   the object selection tool's double click and drag inserting and deleting several notes; the Drum Map Setup renaming a
   map, changing each setting of a sound with its Output pop-up, refusing a wrong snap, adding and removing maps,
-  following a map added elsewhere, and Save... and Load... through the file dialogs; the setup's per-sound Output
-  pop-ups listing Default, the instrument tracks and the MIDI output ports; the setup's Output pop-up in the lower left
-  listing the ports, and a click on a sound's pitch auditioning it in the setup on its own output or on that port for a
-  Default sound, the note before ending and the last one ending when the setup closes, each with the port, channel and
-  note its note-on sent, also after the sound changed meanwhile; the MIDI menu's Drum Map Setup and O-Note Conversion;
+  following a map added elsewhere, and Save... and Load... through the file dialogs; the setup's Score tab changing a
+  sound's display note, refusing a wrong one, and its notehead, voice, instrument type and technique, whose pop-ups
+  offer what `drumMap.set` takes; the setup's per-sound Output pop-ups listing Default, the instrument tracks and the
+  MIDI output ports; the setup's Output pop-up in the lower left listing the ports and keeping the chosen one when New
+  Map ends typing a name, and a click on a sound's pitch auditioning it in the setup on its own output or on that port
+  for a Default sound, the note before ending and the last one ending when the setup closes, each with the port, channel
+  and note its note-on sent, also after the sound changed meanwhile; the MIDI menu's Drum Map Setup and O-Note
+  Conversion;
   Show Drum Sounds with Events listing and gridding only the notes' sounds, the notes on their rows and the drumstick
   inserting on one, Solo Instrument's button, disabled and unlit without a map, and the Names menu's GM Default naming
   the list's sounds without a map and the key editor's keys, its Pad Names naming none without a drum machine, and its

@@ -279,7 +279,7 @@ namespace gnubase::engine
 							{"folder", text}, {"secure", boolean}, {"position", frames}, {"clipsOnly", boolean}}},
 					{"required", {"drive", "tracks"}}},
 				{{"type", "object"}, {"properties", {{"job", jobSchema}}}, {"required", {"job"}}}, false},
-			[&engine, &jobs, &project, &drives](CommandContext& context)
+			[&jobs, &project, &drives](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				auto drive = findDrive(drives, parameters.at("drive").get<std::string>());
@@ -309,10 +309,8 @@ namespace gnubase::engine
 				fs::path folder;
 				if (parameters.contains("folder"))
 					folder = fs::u8path(parameters.at("folder").get<std::string>());
-				else if (!project.file().empty())
-					folder = mediaFolderFor(fs::u8path(project.file()));
 				else
-					folder = unsavedMediaFolder(engine.settingsDirectory());
+					folder = project.writeFolder();
 				require(!folder.empty(), "there is no folder to copy the tracks into: give one, or save the project");
 				Json import = {{"position", parameters.value("position", int64_t{0})},
 					{"clipsOnly", parameters.value("clipsOnly", false)}};

@@ -20,8 +20,10 @@
 #include "ui/markers.h"
 #include "ui/meterpanel.h"
 #include "ui/midieditor.h"
+#include "ui/midievents.h"
 #include "ui/mixer.h"
 #include "ui/onscreenkeyboard.h"
+#include "ui/pluginproblems.h"
 #include "ui/poolpanel.h"
 #include "ui/projectfiles.h"
 #include "ui/quantizepanel.h"
@@ -441,6 +443,22 @@ namespace gnubase::app
 		// one: the key commands keyEditor.* and edit.mute/edit.unmute act on it (appmidifunctions.cpp, #679, #2342).
 		ui::KeyEditor* keyEditorOf(Rml::Element* zone);
 		ui::AudioPartEditor* audioPartEditorOf(Rml::Element* zone);
+		ui::ListEditor* listEditorOf(const Rml::Element* zone);
+		// What a project command does in a focused key, drum, in-place or list editor instead of the project window
+		// (#2896, #2897, #2898, docs/features/key-commands.md), and whether it can; none for another zone and for a
+		// command that those editors leave to the project window.
+		struct EditorCommand
+		{
+			bool enabled = false;
+			std::function<void()> run;
+		};
+		std::optional<EditorCommand> editorCommand(const std::string& id, ui::Window& window, Rml::Element* zone);
+		// The events that a command of Edit > Select takes in those editors, null for another command.
+		ui::EventFilter eventFilter(const std::string& id) const;
+		// The Repeat Events dialog for the selected events of the editor whose zone it is.
+		void openRepeatEvents(ui::Window& window, Rml::Element& zone);
+		// Ends the notes that Left and Right Arrow play with Acoustic Feedback.
+		void stopEditorSounds();
 		// The MIDI editor the window and focus zone are in, for Activate Next Part, Activate Previous Part and Edit >
 		// Delete, or null.
 		ui::MidiEditor* midiEditorOf(ui::Window& window, Rml::Element* zone);
@@ -504,8 +522,9 @@ namespace gnubase::app
 		bool canProcess(const std::string& process, const ProcessTarget& target) const;
 		void addAudioProcesses();
 		// Runs a project command (g_projectCommands) where it was pressed: an audio function, the sample editor's
-		// process commands, Delete on selected markers, time signature or arranger events, Mute and Unmute on the
-		// focused key editor's selected notes (#2342), the event display's actions otherwise.
+		// process commands, what a focused MIDI editor does itself (editorCommand), Delete on selected markers, time
+		// signature or arranger events, Mute and Unmute on the focused key editor's selected notes (#2342), the event
+		// display's actions otherwise.
 		void runProjectCommand(const std::string& id, ui::Window& window, Rml::Element* zone);
 		// Whether a project command can run where it was pressed: the focused key editor's selection enables Mute and
 		// Unmute for its notes (#2342), the event display's otherwise (EventDisplay::canRun).
@@ -517,6 +536,12 @@ namespace gnubase::app
 		// Pool clips dragged from the pool panel and dropped outside its window (#2721): x and y are in the pool
 		// window's pixels, or the project window's while the pool is docked; shift replaces the event's clip.
 		void dropPoolClips(const std::vector<uint64_t>& clips, float x, float y, bool shift);
+		// Media > Select in Project, Empty Trash and Remove Unused Media, and Audio > Find Selected in Pool (#2888,
+		// #2890, reference manual pp. 747-748).
+		void addPoolCommands();
+		// The clips of the focused audio part editor's selected events, or else of the project window's selected audio
+		// events and those inside its selected audio parts, each once.
+		std::vector<uint64_t> clipsOfSelection(Rml::Element* zone);
 		// An audio event dragged from the event display and dropped on the sampler panel in a window of its own
 		// (EventDisplay::onDropEventElsewhere, p. 710): x and y are in the project window's pixels.
 		void dropAudioEventElsewhere(uint64_t event, float x, float y);
@@ -658,7 +683,9 @@ namespace gnubase::app
 		ui::Subscription m_pluginReloadFailedEvent; // plugin.reloadFailed
 		ui::Subscription m_audioFallbackEvent;      // audio.fallback
 		ui::ProjectFiles m_files;                   // the File menu's project commands
-		std::unique_ptr<ui::MainMenu> m_menu;       // the project window's
+		ui::PluginProblems m_pluginProblems;
+		bool m_pluginsTried = false;          // the engine has tried to load all plugins of the project since it opened
+		std::unique_ptr<ui::MainMenu> m_menu; // the project window's
 		// The mixer and editor windows' reduced menus (#444).
 		std::map<ui::WindowId, std::unique_ptr<ui::MainMenu>> m_windowMenus;
 		Rml::ObserverPtr<Rml::Element> m_audioConnections;
@@ -708,6 +735,8 @@ namespace gnubase::app
 		std::vector<ui::Subscription> m_snapshotRecallChanged;         // settings.changed of mixer.snapshotRecall
 		Rml::ObserverPtr<Rml::Element> m_snapshotWarning;              // the automation warning's document
 		std::unique_ptr<Rml::EventListener> m_snapshotWarningListener; // its Recall
+		Rml::ObserverPtr<Rml::Element> m_repeatEvents;                 // the MIDI editors' Repeat Events dialog
+		std::unique_ptr<Rml::EventListener> m_repeatEventsListener;    // its OK
 		Rml::ObserverPtr<Rml::Element> m_pluginFailed;                 // the failed plugins notice's document
 		std::unique_ptr<Rml::EventListener> m_pluginFailedListener;    // its Reload
 		// One failed plugin in the notice: what it shows, and why reloading it failed last.
@@ -721,6 +750,8 @@ namespace gnubase::app
 		};
 		std::vector<PluginFailureNoticeEntry> m_pluginFailures; // the instances the notice lists
 		void updatePluginFailedNotice();
+		// Lists the plugins that couldn't be loaded, once the engine tried all of a project that opened (#2933).
+		void showPluginProblems();
 		void reloadFailedPlugins();
 		MixerWindow m_channelSettings;                    // the first channel settings window
 		std::map<int, MixerWindow> m_moreChannelSettings; // the others, from 2 on, as Edit Channel Settings opened them

@@ -8,10 +8,10 @@ themselves are in [channel-strip.md](channel-strip.md) and [routing.md](routing.
 ## In the engine
 
 -  **`channel.copySettings`** `{channel}` copies a channel's settings for `channel.pasteSettings`: the pre section, the
-  equalizer, the strip, the sends and the inserts (the plugin slots, with their plugins' parameters and state, and
-  `preFaderSlots`). Not the fader, the pan, the buttons, the routing or the notes. It has a clipboard of its own,
-  outside the project and its undo history (`src/engine/document/channelsettings.cpp`), like `automation.copy`'s; MIDI
-  and VCA channels have no settings to copy.
+  equalizer, the strip, the sends and the inserts (the plugin slots, with their plugins' parameters and state as they
+  are now, also what was changed in a hosted plugin's editor, and `preFaderSlots`). Not the fader, the pan, the
+  buttons, the routing or the notes. It has a clipboard of its own, outside the project and its undo history
+  (`src/engine/document/channelsettings.cpp`), like `automation.copy`'s; MIDI and VCA channels have no settings to copy.
 - **`channel.pasteSettings`** `{channels}` gives each channel what was copied, in one undo step (Paste Channel
   Settings): the copy as it was when it was copied, whatever the source does since. A channel's inserts are replaced by
   copies of the copied ones, and the automation of the plugins it had goes with them, as with `plugin.remove`. A send
@@ -51,8 +51,9 @@ and the notepad too with Set up Window Layout, which keeps the window's own layo
     #mixer-layout                        Set up Window Layout
   .mixer-channels
     .mixer-channel[sections=channel][channel=<id>][type=<type>]   the strip, as in the mixer
-      .mixer-inserts[section=inserts]   Inserts: the shared insert rack, with #mixer-effect-menu and
-                                        #mixer-insert-menu in the document
+      .mixer-inserts[section=inserts]   Inserts: .mixer-inserts-header, contextmenu #mixer-chain-menu (FX chain
+                                        presets), and the shared insert rack, with #mixer-effect-menu,
+                                        #mixer-insert-menu and #mixer-preset-menu in the document
 #settings-functions-menu
   menuitem[function=copy]     Copy Channel Settings: channel.copySettings; disabled for a MIDI or VCA channel
   menuitem[function=paste]    Paste Channel Settings: channel.pasteSettings onto the channel shown; disabled likewise
@@ -71,8 +72,9 @@ and the notepad too with Set up Window Layout, which keeps the window's own layo
   ways; turning Follow on shows the selected track's channel again.
 - **Inserts** (pp. 503, 541-548). The audio channels' Inserts section is the shared `ui::InsertRack` rack the inspector
   and the mixer strips use, shown by default: the effect selector, control panels, bypass, deactivate, split row, slot
-  context menu and pre-/post-fader divider send the same commands, and the window's own menus are `#mixer-effect-menu`
-  and `#mixer-insert-menu`.
+  context menu and pre-/post-fader divider send the same commands, and the window's own menus are `#mixer-effect-menu`,
+  `#mixer-insert-menu`, `#mixer-preset-menu` and, on the section's header (`.mixer-inserts-header`), `#mixer-chain-menu`
+  with the FX chain presets.
 - **Direct Routing** (pp. 492-494). Audio channels' Direct Routing section (`.mixer-direct-routing`,
   [routing.md](routing.md)) is in the window too, hidden until Set up Window Layout shows it, its slot buttons and
   destination lists sending `channel.set` `directRouting` as in the mixer.

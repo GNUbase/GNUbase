@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/eventdisplay.h"
 
+#include "engine/document/folderparts.h"
+#include "engine/midi/drumscore.h"
 #include "engine/midi/patterns.h"
 #include "platform/log.h"
 #include "ui/cursors.h"
 #include "ui/livereload.h"
 #include "ui/rmlui.h"
 #include "ui/stringtable.h"
+#include "ui/wheel.h"
 #include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
@@ -57,6 +60,8 @@ namespace gnubase::ui
 		constexpr double g_wheelScroll = 0.1;          // of the view's width per line, scrolling across
 		constexpr double g_dragZoomDistance = 40.0;    // dp dragged in the ruler to zoom by a factor of 2
 		constexpr double g_overviewEdge = 4.0;         // dp either side of the overview rectangle's edges
+		constexpr double g_locatorDragStart = 3.0;     // dp a press on the locator range moves to be a drag
+		constexpr double g_selectionMargin = 0.02;     // of the view, beside a selection zoomed to
 
 		// The event display's preferences (reference manual pp. 1603-1604, 1607; #1313).
 		constexpr std::array<const char*, 13> g_displayKeys = {"ui.showEventNames", "ui.hideTruncatedEventNames",
@@ -102,6 +107,39 @@ namespace gnubase::ui
 		{
 			return {static_cast<float>(value), Rml::Unit::DP};
 		}
+
+		// A name's place in the engine's list of a score setting's choices, the first for one it doesn't have.
+		template <size_t Size> size_t choiceIndex(const std::array<const char*, Size>& names, const Json& name)
+		{
+			for (size_t i = 0; i < names.size(); ++i)
+				if (name == names.at(i))
+					return i;
+			return 0;
+		}
+
+		// How notation shows a drum map's sounds, by pitch (reference manual p. 1237, #1838).
+		std::shared_ptr<const std::vector<PartContents::DrumNotation>> drumNotation(const Json& sounds)
+		{
+			using Mark = PartContents::TechniqueMark;
+			std::vector<PartContents::DrumNotation> notation(engine::g_drumSounds);
+			for (const Json& sound : sounds)
+			{
+				PartContents::DrumNotation& shown = notation.at(sound.at("pitch").get<size_t>());
+				shown.shown = sound.at("instrumentType") != "none";
+				shown.displayNote = sound.at("displayNote").get<int>();
+				shown.notehead = static_cast<PartContents::Notehead>(
+					choiceIndex(engine::midi::g_drumNoteheads, sound.at("notehead")));
+				shown.voice = choiceIndex(engine::midi::g_drumVoices, sound.at("voice"));
+				const auto technique = sound.at("technique").get<std::string>();
+				if (technique == "open")
+					shown.mark = Mark::Open;
+				else if (technique == "halfOpen")
+					shown.mark = Mark::HalfOpen;
+				else if (technique == "closed" || technique == "mute")
+					shown.mark = Mark::Closed;
+			}
+			return std::make_shared<const std::vector<PartContents::DrumNotation>>(std::move(notation));
+		}
 	}
 
 	EventDisplay::EventDisplay(engine::Engine& engine, EngineBinding& binding, ProjectReads& reads,
@@ -116,7 +154,11 @@ namespace gnubase::ui
 		m_overviewView = &add(*m_overview, "div", "overview-view");
 		Rml::Element& timeline = add(root, "div", "timeline");
 		m_ruler = &addCanvas<Ruler>(timeline, "ruler", "timeline-ruler");
+		m_locatorRange = &add(*m_ruler, "div", "locator-range");
+		m_locatorHandles = {&add(*m_ruler, "div", "locator-handle left-locator"),
+			&add(*m_ruler, "div", "locator-handle right-locator")};
 		m_area = &add(timeline, "div", "event-area");
+		m_locatorArea = &add(*m_area, "div", "locator-area");
 		m_gridLines = &addCanvas<EventLanes>(*m_area, "event-lanes", "grid-lines");
 		for (size_t i = 0; i < m_accentLines.size(); ++i)
 			m_accentLines.at(i) = &addCanvas<EventLanes>(*m_area, "event-lanes", g_accentGridClasses.at(i));
@@ -140,6 +182,7 @@ namespace gnubase::ui
 			add(*m_dragInfo, "div", row);
 		m_automationArea = &add(*m_area, "div", "automation-lanes");
 		m_editor = &add(*m_area, "div", "automation-editor");
+		m_scaleHandle = &add(*m_area, "div", "automation-scale");
 		m_curveEditor = &add(*m_area, "div", "volume-curve-editor");
 		m_rangeElement = &add(*m_area, "div", "range-selection");
 		m_rangeVolume = &add(*m_rangeElement, "div", "range-volume");
@@ -165,8 +208,9 @@ namespace gnubase::ui
 		m_actions = {{"zoom.in", [this] { zoomIn(); }}, {"zoom.out", [this] { zoomOut(); }},
 			{"zoom.inVertically", [this] { zoomInVertically(); }},
 			{"zoom.outVertically", [this] { zoomOutVertically(); }}, {"zoom.full", [this] { zoomFull(); }},
-			{"zoom.undo", [this] { undoZoom(); }}, {"zoom.redo", [this] { redoZoom(); }},
-			{"view.autoScroll", [this] { setAutoScroll(!m_autoScroll); }}};
+			{"zoom.toSelection", [this] { zoomToSelection(true); }},
+			{"zoom.toSelectionHorizontally", [this] { zoomToSelection(false); }}, {"zoom.undo", [this] { undoZoom(); }},
+			{"zoom.redo", [this] { redoZoom(); }}, {"view.autoScroll", [this] { setAutoScroll(!m_autoScroll); }}};
 		addEditActions();
 		addFadeActions();
 		addVolumeActions();
@@ -257,6 +301,7 @@ namespace gnubase::ui
 				// Nothing of the old project stays selected: Delete would remove what has those ids in the new one
 				// (#2960).
 				select({});
+				m_automationRange.reset();
 				setRange(std::nullopt);
 				if (auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_dialog.get());
 					dialog != nullptr && m_dialogForObjects)
@@ -264,6 +309,7 @@ namespace gnubase::ui
 				// The old project's open automation tracks and selected points go too: the new one's get their ids
 				// again.
 				m_openAutomation.clear();
+				m_automationHeights.clear();
 				m_selectedPoints.clear();
 				m_targets.clear();
 				m_targetsKeys.clear();
@@ -668,6 +714,8 @@ namespace gnubase::ui
 		// The rows of each drum map's sounds by pitch, in its order from the top (the drum editor's), and the tracks
 		// with a drum map.
 		std::map<uint64_t, std::vector<int>> drumRows;
+		// How notation shows each drum map's sounds, by pitch.
+		std::map<uint64_t, std::shared_ptr<const std::vector<PartContents::DrumNotation>>> notations;
 		for (const Json& map : project.value("drumMaps", Json::array()))
 		{
 			std::vector<int>& rows = drumRows[map.at("id").get<uint64_t>()];
@@ -675,6 +723,7 @@ namespace gnubase::ui
 			int row = 0;
 			for (const Json& pitch : map.at("order"))
 				rows.at(pitch.get<size_t>()) = row++;
+			notations[map.at("id").get<uint64_t>()] = drumNotation(map.at("sounds"));
 		}
 		std::map<uint64_t, uint64_t> drumTracks;
 		std::map<uint64_t, uint64_t> parents;
@@ -688,10 +737,15 @@ namespace gnubase::ui
 		m_laneTakes.clear();
 		m_events.clear();
 		m_independent.clear();
+		m_hiddenEvents.clear();
 		m_locked.clear();
 		m_shared.clear();
+		m_stretched.clear();
+		m_grouped.clear();
+		m_eventGroups.clear();
 		m_audioSpans.clear();
 		m_mutedPieces.clear();
+		m_pieces.clear();
 		m_fades.clear();
 		readAutomation(project);
 		// Each track's highest lane (#99), and the display lane of each lane of a track whose lanes show. The lane of
@@ -704,12 +758,23 @@ namespace gnubase::ui
 					continue;
 				int& top = topLanes[item.at("track").get<uint64_t>()];
 				top = std::max(top, item.value("lane", 0));
+				if (const auto group = item.value("group", uint64_t{0}); group != 0)
+					m_eventGroups[item.at("id").get<uint64_t>()] = group;
 			}
+		std::map<uint64_t, int> members;
+		for (const auto& [id, group] : m_eventGroups)
+			++members[group];
+		for (const auto& [id, group] : m_eventGroups)
+			if (members.at(group) > 1)
+				m_grouped.insert(id);
 		std::map<std::pair<uint64_t, int>, size_t> takeLanes;
+		std::set<uint64_t> lockedTracks; // a track's Lock locks all its events (reference manual p. 276)
 		for (const Json& track : project.at("tracks"))
 		{
 			const auto id = track.at("id").get<uint64_t>();
 			linear[id] = track.at("timeBase") == "linear";
+			if (track.value("lock", false))
+				lockedTracks.insert(id);
 			if (const auto map = track.value("drumMap", uint64_t{0}); map != 0)
 				drumTracks[id] = map;
 			parents[id] = track.at("parent").get<uint64_t>();
@@ -741,7 +806,7 @@ namespace gnubase::ui
 				}
 			for (const uint64_t lane : openLanes(id))
 			{
-				m_tracks.push_back({static_cast<float>(g_trackHeight), {}});
+				m_tracks.push_back({static_cast<float>(automationHeight(lane)), {}});
 				m_laneTracks.push_back(id);
 				m_laneTypes.emplace_back("automation");
 				m_laneLinear.push_back(linear[id]);
@@ -788,6 +853,7 @@ namespace gnubase::ui
 			return name;
 		};
 		m_folderData.assign(m_tracks.size(), {});
+		std::map<size_t, std::vector<engine::FolderPart>> folderEvents; // by a folder's lane, what is inside it
 		m_trackNames.assign(m_tracks.size(), {});
 		m_trackContents.assign(m_tracks.size(), {});
 		m_contentsHeights.clear();
@@ -804,22 +870,33 @@ namespace gnubase::ui
 			const Json& own = event.at("color");
 			return own.is_string() ? spanColor(own.get<std::string>()) : colors[event.at("track").get<uint64_t>()];
 		};
-		// With wholeSpan false, the track's lane gets no span for it: audio events show there where they are in
-		// front.
-		const auto addEvent = [&](const Json& event, double start, double end, bool wholeSpan = true)
+		// With wholeSpan false, the track's lane gets no span for it: audio events and audio parts show there where
+		// they are in front.
+		const auto addEvent = [&](const Json& event, double start, double end, bool wholeSpan = true, bool midi = false)
 		{
 			const auto track = event.at("track").get<uint64_t>();
 			const uint64_t id = event.at("id").get<uint64_t>();
 			const bool mute = event.value("mute", false);
+			const bool audio = event.contains("clip");
 			const TimeSpan span{start, end - start, colorOf(event)};
 			// The folders around the track show it as a data block.
+			std::optional<size_t> folderLane;
 			for (uint64_t folder = parents[track]; folder != 0; folder = parents[folder])
 				if (const auto lane = lanes.find(folder); lane != lanes.end() &&
 					(m_folderMode == "always" || (m_folderMode == "hideWhenExpanded" && folded.count(folder) != 0)))
+				{
 					m_folderData[lane->second].events.push_back(span);
+					folderEvents[lane->second].push_back({samples(start), samples(end), {id}});
+					folderLane = folderLane.value_or(lane->second);
+				}
 			if (lanes.count(track) == 0)
+			{
+				if (folderLane)
+					m_hiddenEvents.push_back({id, *folderLane, start, end, mute, std::nullopt, false, audio, {},
+						nameOf(event), track, linear[track], midi});
 				return;
-			if (event.value("lock", false))
+			}
+			if (event.value("lock", false) || lockedTracks.count(track) != 0)
 				m_locked.insert(id);
 			if (event.value("shared", uint64_t{0}) != 0)
 				m_shared.insert(id);
@@ -828,24 +905,30 @@ namespace gnubase::ui
 				m_tracks[lanes[track]].events.push_back(span);
 				m_trackNames[lanes[track]].names.push_back({start, end - start, nameOf(event), id, mute});
 			}
-			m_events.push_back({id, lanes[track], start, end, mute, std::nullopt, !wholeSpan, !wholeSpan, {}});
+			m_events.push_back({id, lanes[track], start, end, mute, std::nullopt, !wholeSpan, audio, {}, nameOf(event),
+				track, linear[track], midi});
 			if (const std::optional<size_t> taken = takeLane(event))
 			{
 				m_tracks[*taken].events.push_back(span);
 				m_trackNames[*taken].names.push_back({start, end - start, nameOf(event), id, mute});
-				m_events.push_back({id, *taken, start, end, mute, std::nullopt, false, !wholeSpan, {}});
+				m_events.push_back({id, *taken, start, end, mute, std::nullopt, false, audio, {}, nameOf(event), track,
+					linear[track], midi});
 			}
 			m_end = std::max(m_end, end);
 		};
 		// Audio parts (#471) show as parts; their events only as the waveforms within them, in the part's color
 		// (#1312).
+		using Place = std::tuple<bool, uint64_t, int64_t, uint64_t>;
 		struct AudioPart
 		{
+			const Json* json = nullptr;
 			double start = 0.0;
 			double end = 0.0;
 			uint32_t color = 0;
 			bool independent = false; // it has events, and all of them are Independent (#1644)
 			bool follows = false;     // one of them follows global transposition
+			Place place;              // its event's in front
+			std::vector<EventWaveforms::Event> waves;
 		};
 		std::map<uint64_t, AudioPart> audioParts;
 		for (const Json& part : project.at("audioParts"))
@@ -854,39 +937,89 @@ namespace gnubase::ui
 			const auto position = part.at("position").get<int64_t>();
 			const double start = seconds(position, linear[track]);
 			const double end = seconds(position + part.at("length").get<int64_t>(), linear[track]);
-			audioParts[part.at("id").get<uint64_t>()] = {start, end, colorOf(part), false, false};
-			addEvent(part, start, end);
+			audioParts[part.at("id").get<uint64_t>()] = {&part, start, end, colorOf(part), false, false, {}, {}};
 		}
 		std::vector<EventWaveforms::Event> waves;
-		// Audio events in the order they are stacked, the one in front last, so that a click finds it (#99). With
+		// Audio events in the order they are stacked, the one in front last, so that a click finds it (#99), and audio
+		// parts where their event in front is (#2906), after all events in parts, whose waveforms they show. With
 		// editing.treatMutedAudioLikeDeleted, muted ones play nothing and hide nothing (makePlaylist): they come behind
 		// every other. Without it, they keep their place in the stack and silence what lies behind them.
-		std::vector<const Json*> stacked;
-		for (const Json& event : project.at("audioEvents"))
-			stacked.push_back(&event);
-		const bool asDeleted = m_treatMutedAudioLikeDeleted;
-		const auto front = [asDeleted](const Json* event)
+		struct Stacked
 		{
-			const auto own = event->value("front", uint64_t{0});
-			const auto id = event->at("id").get<uint64_t>();
-			return std::make_tuple(
-				asDeleted && !event->value("mute", false), own != 0 ? own : id, event->value("rank", int64_t{0}), id);
+			bool inPart = false;
+			Place place;
+			const Json* json = nullptr;
+			bool isPart = false;
 		};
-		std::stable_sort(
-			stacked.begin(), stacked.end(), [&front](const Json* a, const Json* b) { return front(a) < front(b); });
-		// What a track's lane shows of its audio events: where none in front of them covers them.
+		std::vector<Stacked> stacked;
+		const bool asDeleted = m_treatMutedAudioLikeDeleted;
+		for (const Json& event : project.at("audioEvents"))
+		{
+			const auto own = event.value("front", uint64_t{0});
+			const auto id = event.at("id").get<uint64_t>();
+			const Place place{
+				!asDeleted || !event.value("mute", false), own != 0 ? own : id, event.value("rank", int64_t{0}), id};
+			const auto part = audioParts.find(event.value("part", uint64_t{0}));
+			stacked.push_back({part != audioParts.end(), place, &event, false});
+			if (part != audioParts.end())
+				part->second.place = std::max(part->second.place, place);
+		}
+		// A muted part's events are left out of playback (rendersnapshot.cpp's inPart), so it hides nothing either way.
+		for (auto& [id, part] : audioParts)
+		{
+			if (part.json->value("mute", false))
+				std::get<0>(part.place) = false;
+			stacked.push_back({false, part.place, part.json, true});
+		}
+		std::stable_sort(stacked.begin(), stacked.end(), [](const Stacked& a, const Stacked& b)
+			{ return std::make_pair(!a.inPart, a.place) < std::make_pair(!b.inPart, b.place); });
+		// What a track's lane shows of its audio events and audio parts: where none in front of them covers them.
 		struct Piece
 		{
 			TimeSpan span;
-			EventWaveforms::Event wave; // with media 0 for none
+			std::vector<EventWaveforms::Event> waves; // of the whole event or part
 			bool mute = false;
 			std::string name;
 			uint64_t id = 0;
 		};
 		std::map<size_t, std::vector<Piece>> pieces; // by lane
-		for (const Json* stackedEvent : stacked)
+		const auto cover = [&pieces](size_t lane, Piece piece)
 		{
-			const Json& event = *stackedEvent;
+			std::vector<Piece> covered;
+			for (const Piece& other : pieces[lane])
+			{
+				// What lies before it and after it stays.
+				if (other.span.start < piece.span.start)
+				{
+					Piece before = other;
+					before.span.length = std::min(other.span.end(), piece.span.start) - other.span.start;
+					covered.push_back(std::move(before));
+				}
+				if (other.span.end() > piece.span.end())
+				{
+					Piece after = other;
+					after.span.start = std::max(other.span.start, piece.span.end());
+					after.span.length = other.span.end() - after.span.start;
+					covered.push_back(std::move(after));
+				}
+			}
+			covered.push_back(std::move(piece));
+			pieces[lane] = std::move(covered);
+		};
+		for (const Stacked& entry : stacked)
+		{
+			const Json& event = *entry.json;
+			if (entry.isPart)
+			{
+				const auto id = event.at("id").get<uint64_t>();
+				const AudioPart& part = audioParts.at(id);
+				addEvent(event, part.start, part.end, false);
+				if (const auto lane = lanes.find(event.at("track").get<uint64_t>()); lane != lanes.end())
+					cover(lane->second,
+						{{part.start, part.end - part.start, part.color}, part.waves, event.value("mute", false),
+							nameOf(event), id});
+				continue;
+			}
 			const auto track = event.at("track").get<uint64_t>();
 			const auto file = media.find(clipMedia[event.at("clip").get<uint64_t>()]);
 			const double rate = file == media.end() ? 0.0 : file->second->at("sampleRate").get<double>();
@@ -907,10 +1040,12 @@ namespace gnubase::ui
 				// The part shows the mark of Independent events (p. 421) when all its events are.
 				part->second.follows = part->second.follows || !independent;
 				part->second.independent = independent && !part->second.follows;
+				if (played != event.end())
+					m_stretched.insert(part->first);
 				const double from = std::max(start, part->second.start);
 				const double to = std::min(start + length, part->second.end);
 				if (file != media.end() && rate > 0.0 && lanes.count(track) != 0 && to > from)
-					waves.push_back(
+					part->second.waves.push_back(
 						{event.at("id").get<uint64_t>(), lanes[track], {from, to - from, part->second.color},
 							file->first, waveRate, file->second->at("channels").get<int>(),
 							event.at("offset").get<int64_t>() +
@@ -920,33 +1055,16 @@ namespace gnubase::ui
 			addEvent(event, start, start + length, false);
 			if (independent)
 				m_independent.insert(event.at("id").get<uint64_t>());
+			if (played != event.end())
+				m_stretched.insert(event.at("id").get<uint64_t>());
 			if (lanes.count(track) != 0)
 			{
 				Piece piece{{start, length, colorOf(event)}, {}, event.value("mute", false), nameOf(event),
 					event.at("id").get<uint64_t>()};
 				if (file != media.end() && rate > 0.0)
-					piece.wave = {event.at("id").get<uint64_t>(), lanes[track], piece.span, file->first, waveRate,
-						file->second->at("channels").get<int>(), event.at("offset").get<int64_t>()};
-				std::vector<Piece> covered;
-				for (const Piece& other : pieces[lanes[track]])
-				{
-					// What lies before it and after it stays.
-					if (other.span.start < start)
-					{
-						Piece before = other;
-						before.span.length = std::min(other.span.end(), start) - other.span.start;
-						covered.push_back(before);
-					}
-					if (other.span.end() > start + length)
-					{
-						Piece after = other;
-						after.span.start = std::max(other.span.start, start + length);
-						after.span.length = other.span.end() - after.span.start;
-						covered.push_back(after);
-					}
-				}
-				covered.push_back(piece);
-				pieces[lanes[track]] = std::move(covered);
+					piece.waves.push_back({event.at("id").get<uint64_t>(), lanes[track], piece.span, file->first,
+						waveRate, file->second->at("channels").get<int>(), event.at("offset").get<int64_t>()});
+				cover(lanes[track], std::move(piece));
 			}
 
 			// The snap point counts while it is inside the event.
@@ -987,12 +1105,18 @@ namespace gnubase::ui
 					{piece.span.start, piece.span.length, piece.name, piece.id, piece.mute});
 				if (piece.mute)
 					m_mutedPieces.emplace_back(lane, piece.span);
-				if (piece.wave.media == 0)
-					continue;
-				EventWaveforms::Event wave = piece.wave;
-				wave.offset += std::llround((piece.span.start - wave.time.start) * wave.sampleRate);
-				wave.time = piece.span;
-				waves.push_back(wave);
+				m_pieces[piece.id].push_back(piece.span);
+				for (EventWaveforms::Event wave : piece.waves)
+				{
+					const double from = std::max(wave.time.start, piece.span.start);
+					const double to = std::min(wave.time.end(), piece.span.end());
+					if (to <= from)
+						continue;
+					wave.offset += std::llround((from - wave.time.start) * wave.sampleRate);
+					wave.time.start = from;
+					wave.time.length = to - from;
+					waves.push_back(wave);
+				}
 			}
 		// The takes being recorded, over their tracks' lanes, until recording.added or recording.failed ends them.
 		if (m_recording.is_object() && m_recording.value("tracks", Json::array()).is_array())
@@ -1052,7 +1176,7 @@ namespace gnubase::ui
 			const auto position = part.at("position").get<int64_t>();
 			const double start = seconds(position, linear[track]);
 			const double end = seconds(position + part.at("length").get<int64_t>(), linear[track]);
-			addEvent(part, start, end);
+			addEvent(part, start, end, true, true);
 			if (part.value("globalTranspose", std::string()) == "independent")
 				m_independent.insert(part.at("id").get<uint64_t>());
 			// What it holds, in seconds (#1313): notes and the other events at their ticks from the part's start.
@@ -1060,7 +1184,10 @@ namespace gnubase::ui
 			contents.id = part.at("id").get<uint64_t>();
 			contents.muted = part.value("mute", false);
 			if (const auto map = drumTracks.find(track); map != drumTracks.end())
+			{
 				contents.drumRows = drumRows[map->second];
+				contents.percussion = notations[map->second];
+			}
 			const auto from = m_time.tempo.toTicks(start);
 			const std::string partRootKey = part.value("rootKey", std::string());
 			contents.keySignature = keySignatureForRoot(partRootKey.empty() ? projectRootKey : partRootKey);
@@ -1117,10 +1244,19 @@ namespace gnubase::ui
 		for (PartContents::Lane& lane : m_trackContents)
 			std::stable_sort(lane.parts.begin(), lane.parts.end(),
 				[](const PartContents::Part& a, const PartContents::Part& b) { return a.start < b.start; });
+		// The folder parts (#2910): the blocks joined.
+		m_folderParts.clear();
+		for (auto& [lane, inside] : folderEvents)
+			for (engine::FolderPart& part : engine::joinFolderParts(std::move(inside)))
+				m_folderParts.push_back({lane, static_cast<double>(part.start) / m_time.sampleRate,
+					static_cast<double>(part.end) / m_time.sampleRate, std::move(part.events)});
 		// Events that are gone leave the selection.
+		std::set<uint64_t> there;
+		for (const Shown* shown : selectable())
+			there.insert(shown->id);
 		std::vector<uint64_t> selection;
 		for (const uint64_t id : m_selection)
-			if (std::any_of(m_events.begin(), m_events.end(), [id](const Shown& shown) { return shown.id == id; }))
+			if (there.count(id) != 0)
 				selection.push_back(id);
 		m_selection = std::move(selection);
 		if (!std::binary_search(m_selection.begin(), m_selection.end(), m_curveEvent))
@@ -1148,7 +1284,8 @@ namespace gnubase::ui
 		for (size_t i = 0; i < lanes.size(); ++i)
 		{
 			// Only the track's own lane holds its in-place editor (#131), not its lanes (#99).
-			double height = m_laneAutomation[i] != 0 ? g_trackHeight : trackHeight(m_laneTracks[i]);
+			double height =
+				m_laneAutomation[i] != 0 ? automationHeight(m_laneAutomation[i]) : trackHeight(m_laneTracks[i]);
 			if (m_laneTakes[i] >= 0)
 				height = ownHeight(m_laneTracks[i]);
 			lanes[i].height = static_cast<float>(height * m_view.trackZoom);
@@ -1164,7 +1301,50 @@ namespace gnubase::ui
 		for (const auto& [lane, piece] : m_mutedPieces)
 			if (lane < muted.size())
 				muted[lane].events.push_back({piece.start, piece.length});
+		// Shows a selected event on a lane, and a repeat drag's copies after the selection, back to back; from the
+		// first copy on, only those.
 		const std::optional<TimeSpan> repeated = m_drag == Drag::Repeat ? selectionBlock() : std::nullopt;
+		const int copies = repeated ? m_repeatCount : 0;
+		const double step = repeated.value_or(TimeSpan{}).length;
+		const auto show = [&selected, copies, step](size_t lane, const TimeSpan& span, int first = 0)
+		{
+			for (int copy = first; copy <= copies; ++copy)
+				selected[lane].events.push_back({span.start + (copy * step), span.length});
+		};
+		// Folder parts whose events are all selected, where a drag moves them, and of the others the selected events
+		// that a folded folder hides, so that no selection is invisible; they stay on their folder's lane.
+		if (!m_selection.empty() && !m_folderParts.empty())
+		{
+			std::map<uint64_t, TimeSpan> moved;
+			std::map<uint64_t, size_t> hidden; // the lane of the folder that shows them
+			for (const Shown* shown : selectedEvents())
+			{
+				moved[shown->id] = movedSpan(*shown);
+				if (shown->track != m_laneTracks[shown->lane])
+					hidden[shown->id] = shown->lane;
+			}
+			for (const FolderPart& part : m_folderParts)
+			{
+				if (part.lane >= selected.size())
+					continue;
+				if (!std::includes(m_selection.begin(), m_selection.end(), part.events.begin(), part.events.end()))
+				{
+					for (const uint64_t id : part.events)
+						if (const auto found = hidden.find(id); found != hidden.end() && found->second == part.lane)
+							show(part.lane, moved.at(id));
+					continue;
+				}
+				TimeSpan whole = moved.at(part.events.front());
+				for (const uint64_t id : part.events)
+				{
+					const TimeSpan& each = moved.at(id);
+					const double end = std::max(whole.end(), each.end());
+					whole.start = std::min(whole.start, each.start);
+					whole.length = end - whole.start;
+				}
+				show(part.lane, whole);
+			}
+		}
 		for (const Shown& shown : m_events)
 		{
 			if (shown.mute && !shown.onTrackLane)
@@ -1176,12 +1356,13 @@ namespace gnubase::ui
 			if (std::binary_search(m_selection.begin(), m_selection.end(), shown.id) && lane >= 0 &&
 				lane < static_cast<int64_t>(selected.size()))
 			{
-				const TimeSpan moved = movedSpan(shown);
-				selected[static_cast<size_t>(lane)].events.push_back({moved.start, moved.length});
-				// A repeat drag shows its copies after the selection, back to back.
-				for (int copy = 1; repeated && copy <= m_repeatCount; ++copy)
-					selected[static_cast<size_t>(lane)].events.push_back(
-						{moved.start + (copy * repeated->length), moved.length});
+				// On its track's lane where it shows, but where a drag moves it, whole.
+				const auto at = static_cast<size_t>(lane);
+				const bool whole = !shown.onTrackLane || (m_drag == Drag::Events && m_dragMoved);
+				if (const auto pieces = m_pieces.find(shown.id); !whole && pieces != m_pieces.end())
+					for (const TimeSpan& piece : pieces->second)
+						selected[at].events.push_back({piece.start, piece.length});
+				show(at, movedSpan(shown), whole ? 0 : 1);
 			}
 		}
 		for (std::vector<EventLanes::Lane>* overlay : {&muted, &selected, &snapPoints})
@@ -1225,6 +1406,7 @@ namespace gnubase::ui
 		setCursor(status.at("position").get<int64_t>());
 		m_left = status.value("left", m_left);
 		m_right = status.value("right", m_right);
+		m_cycle = status.value("cycle", m_cycle);
 		m_punch = {status.value("punchInPosition", m_punch[0]), status.value("punchOutPosition", m_punch[1])};
 		m_punchLocked = status.value("lockPunchToLocators", m_punchLocked);
 		const bool playing = status.at("playing").get<bool>();
@@ -1300,6 +1482,30 @@ namespace gnubase::ui
 			handle->SetClass("hidden", m_punchLocked);
 			const double seconds = static_cast<double>(m_punch.at(i)) / m_time.sampleRate;
 			handle->SetProperty(Rml::PropertyId::Left, dp((seconds - m_view.start) / m_view.scale));
+		}
+	}
+
+	void EventDisplay::placeLocators()
+	{
+		if (!alive())
+			return;
+		const auto x = [this](int64_t sample)
+		{ return ((static_cast<double>(sample) / m_time.sampleRate) - m_view.start) / m_view.scale; };
+		m_locatorHandles[0]->SetProperty(Rml::PropertyId::Left, dp(x(m_left)));
+		m_locatorHandles[1]->SetProperty(Rml::PropertyId::Left, dp(x(m_right)));
+		// Only as far as the view, since a range far wider than it loses its edges in a float.
+		const double left = std::clamp(x(std::min(m_left, m_right)), -1.0, width() + 1.0);
+		const double right = std::clamp(x(std::max(m_left, m_right)), -1.0, width() + 1.0);
+		for (Rml::Element* range : {m_locatorRange, m_locatorArea})
+		{
+			range->SetProperty(Rml::PropertyId::Left, dp(left));
+			range->SetProperty(Rml::PropertyId::Width, dp(right - left));
+			range->SetClass("shown", m_left != m_right);
+		}
+		for (Rml::Element* element : {m_locatorRange, m_locatorArea, m_locatorHandles[0], m_locatorHandles[1]})
+		{
+			element->SetClass("cycle", m_cycle);
+			element->SetClass("reversed", m_right < m_left); // cycle mode skips the range
 		}
 	}
 
@@ -1388,6 +1594,51 @@ namespace gnubase::ui
 		setView(view);
 	}
 
+	void EventDisplay::zoomToSelection(bool vertically)
+	{
+		const std::optional<SelectionBounds> bounds = selectionBounds();
+		if (!bounds || bounds->end <= bounds->start || !(width() > 0.0))
+			return;
+		remember();
+		TimelineView view = m_view;
+		const double start = static_cast<double>(bounds->start) / m_time.sampleRate;
+		const double end = static_cast<double>(bounds->end) / m_time.sampleRate;
+		const double margin = (end - start) * g_selectionMargin;
+		view.start = std::max(start - margin, 0.0);
+		view.scale = std::clamp((end + margin - view.start) / width(), g_minScale, g_maxScale);
+		if (vertically)
+		{
+			// From the first to the last lane of the range's tracks or of the selected events.
+			double top = m_laneTops.back();
+			double bottom = 0.0;
+			const auto reach = [this, &top, &bottom](size_t lane)
+			{
+				top = std::min(top, m_laneTops[lane]);
+				bottom = std::max(bottom, m_laneTops[lane + 1]);
+			};
+			if (m_range && rangeHasLength())
+			{
+				for (size_t lane = 0; lane < m_laneTracks.size(); ++lane)
+					if (std::find(m_range->tracks.begin(), m_range->tracks.end(), m_laneTracks[lane]) !=
+						m_range->tracks.end())
+						reach(lane);
+			}
+			else
+			{
+				for (const Shown* shown : selectedEvents())
+					reach(shown->lane);
+			}
+			const double above = height() * g_selectionMargin;
+			if (bottom > top && height() > 0.0)
+			{
+				view.trackZoom = std::clamp(
+					m_view.trackZoom * (height() - (2.0 * above)) / (bottom - top), g_minTrackZoom, g_maxTrackZoom);
+				view.top = (top * view.trackZoom / m_view.trackZoom) - above;
+			}
+		}
+		setView(view);
+	}
+
 	bool EventDisplay::undoZoom()
 	{
 		if (m_undo.empty())
@@ -1465,6 +1716,7 @@ namespace gnubase::ui
 		setCursor(m_cursorSample);
 		placeStepCursor();
 		placePunchHandles();
+		placeLocators();
 		showRange();
 		placeAutomation();
 		placeCurveEditor();
@@ -1497,8 +1749,10 @@ namespace gnubase::ui
 			if (shown.lane + 1 >= m_laneTops.size())
 				continue;
 			std::string marks;
-			for (const auto& [ids, kind, icon] : {std::tuple{&m_independent, "independent", "part-independent"},
-					 std::tuple{&m_locked, "locked", "general-lock"}, std::tuple{&m_shared, "shared", "general-link"}})
+			for (const auto& [ids, kind, icon] : {std::tuple{&m_stretched, "stretched", "part-stretched"},
+					 std::tuple{&m_independent, "independent", "part-independent"},
+					 std::tuple{&m_grouped, "grouped", "part-grouped"}, std::tuple{&m_locked, "locked", "general-lock"},
+					 std::tuple{&m_shared, "shared", "general-link"}})
 				if (ids->count(shown.id) != 0)
 					marks += std::string(R"(<div class="part-mark )") + kind + R"(" part=")" +
 						std::to_string(shown.id) + R"("><svg class="icon" src="../icons/)" + icon + R"(.svg"/></div>)";
@@ -2165,9 +2419,11 @@ namespace gnubase::ui
 		m_mutedLanes = m_selectedLanes = m_folderLanes = nullptr;
 		m_fadeLines = nullptr;
 		m_partMarks = m_cuts = m_hitpoints = m_volumeReadout = m_dragInfo = nullptr;
-		m_automationArea = m_editor = m_curveEditor = nullptr;
+		m_automationArea = m_editor = m_scaleHandle = m_curveEditor = nullptr;
 		m_crossVertical = m_crossHorizontal = m_cursorLine = m_stepCursor = nullptr;
 		m_punchHandles = {};
+		m_locatorRange = m_locatorArea = nullptr;
+		m_locatorHandles = {};
 		m_toolbars.clear(); // the project window's toolbar goes with its document
 		m_toolbox = m_contextMenu = m_notification = m_refusal = nullptr;
 		m_alive.reset(); // the binding's answers that arrive later find it expired
@@ -2280,6 +2536,7 @@ namespace gnubase::ui
 			resizeKeysChanged();
 			break;
 		case Rml::EventId::Mouseup:
+			locatorUp();
 			areaUp(event);
 			m_drag = Drag::None;
 			showPointer();
@@ -2340,11 +2597,14 @@ namespace gnubase::ui
 			m_drag = in ? Drag::PunchIn : Drag::PunchOut;
 			m_dragTime = static_cast<double>(m_punch.at(in ? 0 : 1)) / m_time.sampleRate;
 		}
-		else if (&target == m_ruler)
+		else if (inside(&target, m_ruler) && y < m_ruler->GetAbsoluteTop() + (m_ruler->GetClientHeight() / 2.0F))
+		{
+			locatorDown(event, target);
+			return; // goes on, so that RmlUi's drag starts, whose dragend comes outside the window too
+		}
+		else if (inside(&target, m_ruler))
 		{
 			// The lower half moves the project cursor there, and zooms when dragged down or up.
-			if (y < m_ruler->GetAbsoluteTop() + (m_ruler->GetClientHeight() / 2.0F))
-				return;
 			m_dragAt = dpFrom(*m_ruler, x);
 			m_dragTime = m_view.start + (m_dragAt * m_view.scale);
 			m_drag = Drag::Ruler;
@@ -2388,6 +2648,92 @@ namespace gnubase::ui
 		event.StopPropagation();
 	}
 
+	void EventDisplay::locatorDown(Rml::Event& event, const Rml::Element& target)
+	{
+		m_drag = Drag::None;
+		m_dragMoved = false;
+		m_dragTime = std::max(m_view.start + (dpFrom(*m_ruler, m_dragX) * m_view.scale), 0.0);
+		const bool left = event.GetParameter<int>("ctrl_key", 0) != 0 || event.GetParameter<int>("meta_key", 0) != 0;
+		const bool right = event.GetParameter<int>("alt_key", 0) != 0;
+		if (left || right)
+		{
+			const int64_t to = positionSamples(snapped(m_dragTime), m_time.sampleRate);
+			Json locators = Json::object();
+			if (left)
+				locators["left"] = to;
+			if (right)
+				locators["right"] = to;
+			m_binding.send("transport.set", std::move(locators));
+			return;
+		}
+		m_pressLocators = m_wantedLocators = {m_left, m_right};
+		if (&target == m_locatorHandles[0] || &target == m_locatorHandles[1])
+		{
+			const bool isLeft = &target == m_locatorHandles[0];
+			m_drag = isLeft ? Drag::LocatorLeft : Drag::LocatorRight;
+			m_dragTime = static_cast<double>(isLeft ? m_left : m_right) / m_time.sampleRate;
+			return;
+		}
+		const int64_t at = positionSamples(m_dragTime, m_time.sampleRate);
+		m_drag =
+			at >= std::min(m_left, m_right) && at < std::max(m_left, m_right) ? Drag::LocatorMove : Drag::LocatorRange;
+	}
+
+	void EventDisplay::locatorMove(double dx)
+	{
+		if (!m_dragMoved && std::abs(dx) < g_locatorDragStart)
+			return;
+		m_dragMoved = true;
+		const auto snappedSamples = [this](double seconds, std::optional<double> from)
+		{ return positionSamples(std::max(0.0, snapped(seconds, from)), m_time.sampleRate); };
+		const double moved = dx * m_view.scale;
+		std::array<int64_t, 2> to = m_pressLocators;
+		if (m_drag == Drag::LocatorLeft)
+		{
+			to[0] = snappedSamples(m_dragTime + moved, m_dragTime);
+		}
+		else if (m_drag == Drag::LocatorRight)
+		{
+			to[1] = snappedSamples(m_dragTime + moved, m_dragTime);
+		}
+		else if (m_drag == Drag::LocatorRange)
+		{
+			const int64_t from = snappedSamples(m_dragTime, std::nullopt);
+			const int64_t end = snappedSamples(m_dragTime + moved, std::nullopt);
+			if (from == end) // no range yet
+				return;
+			to = {std::min(from, end), std::max(from, end)};
+		}
+		else
+		{
+			// The range keeps its length; its earlier end snaps.
+			const int64_t first = std::min(to[0], to[1]);
+			const double from = static_cast<double>(first) / m_time.sampleRate;
+			const int64_t shift = std::min(snappedSamples(from + moved, from) - first,
+				static_cast<int64_t>(time::g_maxPosition) - std::max(to[0], to[1]));
+			to[0] += shift;
+			to[1] += shift;
+		}
+		if (to == std::exchange(m_wantedLocators, to))
+			return;
+		Json locators = Json::object();
+		if (m_drag != Drag::LocatorRight)
+			locators["left"] = to[0];
+		if (m_drag != Drag::LocatorLeft)
+			locators["right"] = to[1];
+		m_binding.send("transport.set", std::move(locators));
+	}
+
+	void EventDisplay::locatorUp()
+	{
+		if (m_drag != Drag::LocatorLeft && m_drag != Drag::LocatorRight && m_drag != Drag::LocatorRange &&
+			m_drag != Drag::LocatorMove)
+			return;
+		if (std::exchange(m_drag, Drag::None) == Drag::LocatorMove && !m_dragMoved)
+			m_binding.send("transport.set", {{"cycle", !m_cycle}});
+		m_dragMoved = false;
+	}
+
 	void EventDisplay::mouseMove(Rml::Event& event)
 	{
 		if (m_drag == Drag::None)
@@ -2424,6 +2770,12 @@ namespace gnubase::ui
 					positionSamples(to, m_time.sampleRate)}});
 			return;
 		}
+		case Drag::LocatorLeft:
+		case Drag::LocatorRight:
+		case Drag::LocatorRange:
+		case Drag::LocatorMove:
+			locatorMove(dx);
+			return;
 		case Drag::OverviewMove:
 			view.start += seconds;
 			break;
@@ -2443,6 +2795,7 @@ namespace gnubase::ui
 		case Drag::Events:
 		case Drag::ResizeStart:
 		case Drag::ResizeEnd:
+		case Drag::Slip:
 		case Drag::Rectangle:
 		case Drag::Range:
 		case Drag::RangeMove:
@@ -2471,15 +2824,13 @@ namespace gnubase::ui
 
 	void EventDisplay::wheel(Rml::Event& event)
 	{
-		const auto lines = event.GetParameter<float>("wheel_delta_y", 0.0F);
+		const float lines = wheelLines(event);
 		const auto across = event.GetParameter<float>("wheel_delta_x", 0.0F);
 		const bool control = event.GetParameter<int>("ctrl_key", 0) != 0 || event.GetParameter<int>("meta_key", 0) != 0;
 		const bool shift = event.GetParameter<int>("shift_key", 0) != 0;
-		// Some systems turn the wheel with Shift into one across.
-		if (const float turned = lines != 0.0F || !shift ? lines : across; !control && m_wheelVolume &&
-			inside(event.GetTargetElement(), m_area) &&
+		if (!control && m_wheelVolume && inside(event.GetTargetElement(), m_area) &&
 			wheelVolume(dpFrom(*m_lanes, event.GetParameter<float>("mouse_x", 0.0F)),
-				(event.GetParameter<float>("mouse_y", 0.0F) - m_lanes->GetAbsoluteTop()) / dpRatio(), turned, shift))
+				(event.GetParameter<float>("mouse_y", 0.0F) - m_lanes->GetAbsoluteTop()) / dpRatio(), lines, shift))
 		{
 			event.StopPropagation();
 			return;

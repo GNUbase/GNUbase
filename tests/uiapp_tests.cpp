@@ -34,11 +34,13 @@
 #include <cstdint>
 #include <cstdlib>
 #include <filesystem>
+#include <functional>
 #include <future>
 #include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -456,6 +458,52 @@ TEST_CASE("the project window shows MIDI parts' notes as notation with Part Data
 		}));
 	app.shell().step(std::chrono::milliseconds(0));
 	test::UiApp::checkGolden("event-scores", app.screenshot("event-scores", {800, 300}));
+}
+
+TEST_CASE("the project window shows a drum map's notes as percussion notation with Part Data Mode Scores", "[ui]")
+{
+	// #1838 (reference manual p. 1237): the GM Map's score settings on a drum beat with a fill.
+	test::UiApp app({800, 300});
+	ui::EventDisplay& display = app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.call("project.set", {{"length", 30.0}});
+	const auto track = app.call("track.add", {{"type", "midi"}}).at("track").at("id").get<uint64_t>();
+	app.call("track.set", {{"track", track}, {"drumMap", app.call("project.get").at("drumMaps").at(0).at("id")}});
+	const Json part =
+		app.call("midiPart.add",
+			   {{"track", track}, {"position", 0}, {"length", 8 * time::g_ticksPerQuarter}, {"name", "Beat"}})
+			.at("part")
+			.at("id");
+	Json notes = Json::array();
+	const auto hit = [&notes](int eighth, int pitch, int length)
+	{
+		notes.push_back({{"position", eighth * time::g_ticksPerQuarter / 2},
+			{"length", length * time::g_ticksPerQuarter / 2}, {"pitch", pitch}, {"velocity", 0.8}});
+	};
+	for (int eighth = 0; eighth < 8; ++eighth)
+		hit(eighth, eighth == 7 ? 46 : 42, 1); // closed hi-hats and an open one
+	for (const int beat : {0, 2})
+	{
+		hit(beat * 2, 36, 2);
+		hit((beat * 2) + 2, 38, 2);
+	}
+	for (const auto& [eighth, pitch] : {std::pair<int, int>{8, 50}, {9, 48}, {10, 45}, {11, 41}, {12, 37}, {13, 56}})
+		hit(eighth, pitch, 1); // toms, a side stick and a cowbell
+	hit(14, 49, 4);            // a long crash
+	app.call("note.add", {{"part", part}, {"notes", notes}});
+	display.setTrackHeights({track}, 160.0);
+	app.call("settings.set", {{"values", {{"ui.partDataMode", "scores"}, {"editing.useDrumEditor", false}}}});
+	Rml::ElementDocument& document = *app.main().context().GetDocument(0);
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			auto* contents = dynamic_cast<ui::PartContents*>(document.QuerySelector(".event-area part-contents"));
+			return contents != nullptr && contents->lanes().size() == 1 && contents->lanes()[0].parts.size() == 1 &&
+				contents->lanes()[0].parts[0].scores && contents->lanes()[0].parts[0].percussion != nullptr &&
+				contents->lanes()[0].parts[0].notes.size() == 19;
+		}));
+	app.shell().step(std::chrono::milliseconds(0));
+	test::UiApp::checkGolden("event-drum-scores", app.screenshot("event-drum-scores", {800, 300}));
 }
 
 TEST_CASE("the project window shows the notes of parts on tracks with a drum map as drum symbols", "[ui]")
@@ -1366,6 +1414,215 @@ TEST_CASE("a right click on an event selects it for the context menu, unless it'
 	CHECK(display.selection() == std::vector<uint64_t>{first});
 }
 
+TEST_CASE("the context menu's To Front lists the overlapping events there, and U brings the selected one to the front "
+		  "(#2906)",
+	"[ui]")
+{
+	ProjectWindow window;
+	test::UiApp& app = window.app;
+	const ui::EventDisplay& display = window.display;
+	const Json track = app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track");
+	const Json media =
+		app.call("media.add", {{"path", "take.wav"}, {"sampleRate", 48000}, {"channels", 1}, {"length", 480000}})
+			.at("media");
+	const Json clip = app.call("clip.add", {{"media", media.at("id")}}).at("clip");
+	// From 1 to 3 and from 2 to 4 seconds, 100 to 300 and 200 to 400 dp: the second is in front.
+	const auto add = [&](int64_t position, const char* name)
+	{
+		const auto id =
+			app.call("audioEvent.add",
+				   {{"track", track.at("id")}, {"clip", clip.at("id")}, {"position", position}, {"length", 96000}})
+				.at("event")
+				.at("id")
+				.get<uint64_t>();
+		app.call("event.set", {{"events", {id}}, {"name", name}});
+		return id;
+	};
+	const uint64_t verse = add(48000, "Verse");
+	const uint64_t chorus = add(96000, "Chorus");
+	REQUIRE(app.waitUntil(
+		[&display]
+		{
+			const Json& events = display.project().value("audioEvents", Json::array());
+			return events.size() == 2 && events[1].at("name") == "Chorus";
+		}));
+	const Json lanes = element(app, "event-lanes.events").at("box");
+	const auto press = [&](int x, ui::MouseButton button)
+	{
+		app.ui().click(std::nullopt, {"", 0, ui::Point{lanes.at("x").get<int>() + x, lanes.at("y").get<int>() + 20}},
+			button, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+	};
+	// Whether the event is in front of the other one: by its place in the stack, then its rank there.
+	const auto front = [&app](uint64_t event)
+	{
+		const Json project = app.call("project.get");
+		std::pair<std::pair<uint64_t, int64_t>, uint64_t> highest;
+		for (const Json& each : project.at("audioEvents"))
+		{
+			const auto id = each.at("id").get<uint64_t>();
+			const auto place = each.at("front") != 0 ? each.at("front").get<uint64_t>() : id;
+			highest = std::max(highest, {{place, each.at("rank").get<int64_t>()}, id});
+		}
+		return highest.second == event;
+	};
+
+	// Only one event there: no submenu.
+	press(150, ui::MouseButton::Right);
+	REQUIRE(visible(app, "#event-display-menu"));
+	CHECK(!visible(app, "#to-front-submenu"));
+	app.ui().key(std::nullopt, "Escape");
+
+	press(250, ui::MouseButton::Right);
+	CHECK(display.selection() == std::vector<uint64_t>{chorus});
+	REQUIRE(visible(app, "#to-front-submenu"));
+	const Json items = app.ui().dom(std::nullopt, "#to-front-submenu menuitem", 0).at("elements");
+	REQUIRE(items.size() == 2);
+	CHECK(items[0].at("text") == "Chorus"); // the one in front first
+	app.ui().move(std::nullopt, selector("#to-front-submenu"));
+	click(app, menuItem(app, "#to-front-submenu > menu", "Verse"));
+	REQUIRE(app.waitUntil([&] { return front(verse); }));
+	CHECK(app.waitUntil([&] { return display.selection() == std::vector<uint64_t>{verse}; }));
+
+	// Events to Back in the menu, and U for Events to Front.
+	press(150, ui::MouseButton::Right);
+	click(app, selector("#event-display-menu > menuitem[command=edit.toBack]"));
+	REQUIRE(app.waitUntil([&] { return front(chorus); }));
+	app.ui().key(std::nullopt, "U");
+	CHECK(app.waitUntil([&] { return front(verse); }));
+	CHECK(count(app, "#move-submenu menuitem[command=edit.toFront]") == 1);
+	CHECK(count(app, "#move-submenu menuitem[command=edit.toBack]") == 1);
+}
+
+TEST_CASE("the context menu's To Front takes a grouped event and the takes of an edit group, and lists audio parts as "
+		  "they are stacked (#2906, #2908)",
+	"[ui]")
+{
+	ProjectWindow window;
+	test::UiApp& app = window.app;
+	ui::EventDisplay& display = window.display;
+	const Json media =
+		app.call("media.add", {{"path", "take.wav"}, {"sampleRate", 48000}, {"channels", 1}, {"length", 480000}})
+			.at("media");
+	const Json clip = app.call("clip.add", {{"media", media.at("id")}}).at("clip");
+	// On each of two tracks, a take "Verse" from 1 to 3 seconds and in front of it "Chorus" from 2 to 4 seconds, 200 to
+	// 400 dp, on lanes of their own.
+	std::vector<uint64_t> tracks;
+	std::vector<uint64_t> verses;
+	std::vector<uint64_t> choruses;
+	const auto add = [&](uint64_t track, int64_t position, int lane, const char* name)
+	{
+		const auto id = app.call("audioEvent.add",
+							   {{"track", track}, {"clip", clip.at("id")}, {"position", position}, {"length", 96000},
+								   {"lane", lane}})
+							.at("event")
+							.at("id")
+							.get<uint64_t>();
+		app.call("event.set", {{"events", {id}}, {"name", name}});
+		return id;
+	};
+	for (int i = 0; i < 2; ++i)
+	{
+		tracks.push_back(
+			app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id").get<uint64_t>());
+		verses.push_back(add(tracks.back(), 48000, 0, "Verse"));
+		choruses.push_back(add(tracks.back(), 96000, 1, "Chorus"));
+	}
+	const auto shows = [&display](const std::function<bool(const Json&)>& project)
+	{ return [&display, project] { return project(display.project()); }; };
+	// The event in front on a track.
+	const auto front = [&app](uint64_t track)
+	{
+		const Json project = app.call("project.get");
+		std::tuple<uint64_t, int64_t, uint64_t> highest;
+		for (const Json& each : project.at("audioEvents"))
+		{
+			const auto id = each.at("id").get<uint64_t>();
+			const auto place = each.at("front") != 0 ? each.at("front").get<uint64_t>() : id;
+			if (each.at("track") == track)
+				highest = std::max(highest, {place, each.at("rank").get<int64_t>(), id});
+		}
+		return std::get<2>(highest);
+	};
+	const Json lanes = element(app, "event-lanes.events").at("box");
+	// Opens the context menu y dp down where the events overlap; the submenu's names.
+	const auto openAt = [&](int y)
+	{
+		app.ui().click(std::nullopt, {"", 0, ui::Point{lanes.at("x").get<int>() + 250, lanes.at("y").get<int>() + y}},
+			ui::MouseButton::Right, 1, {});
+		app.shell().step(std::chrono::milliseconds(0));
+		REQUIRE(visible(app, "#to-front-submenu"));
+		std::vector<std::string> names;
+		const Json items = app.ui().dom(std::nullopt, "#to-front-submenu menuitem", 0).at("elements");
+		for (const Json& item : items)
+			names.push_back(item.at("text").get<std::string>());
+		return names;
+	};
+	const auto chooseVerse = [&app]
+	{
+		app.ui().move(std::nullopt, selector("#to-front-submenu"));
+		click(app, menuItem(app, "#to-front-submenu > menu", "Verse"));
+	};
+	using Names = std::vector<std::string>;
+
+	SECTION("a grouped event comes with its group")
+	{
+		app.call("event.group", {{"events", verses}});
+		REQUIRE(app.waitUntil(shows(
+			[](const Json& project) { return project.at("audioEvents").at(0).value("group", uint64_t{0}) != 0; })));
+		CHECK(openAt(20) == Names{"Chorus", "Verse"});
+		chooseVerse();
+		REQUIRE(app.waitUntil([&] { return front(tracks[0]) == verses[0]; }));
+		CHECK(front(tracks[1]) == verses[1]);
+		CHECK(app.waitUntil([&] { return display.selection() == verses; }));
+	}
+	SECTION("a take comes with those of its edit group while the tracks' lanes show")
+	{
+		const Json folder = app.call("track.add", {{"type", "folder"}, {"tracks", tracks}}).at("track").at("id");
+		app.call("track.set", {{"track", folder}, {"groupEditing", true}});
+		REQUIRE(app.waitUntil(
+			shows([](const Json& project) { return project.at("tracks").at(0).value("groupEditing", false); })));
+		for (const uint64_t track : tracks)
+			display.showLanes(track, true);
+		app.shell().step(std::chrono::milliseconds(0));
+		CHECK(openAt(60) == Names{"Chorus", "Verse"}); // the first track, under its folder
+		chooseVerse();
+		REQUIRE(app.waitUntil([&] { return front(tracks[0]) == verses[0]; }));
+		CHECK(front(tracks[1]) == verses[1]);
+	}
+	SECTION("audio parts, the one in front first")
+	{
+		for (const uint64_t event : {verses[0], choruses[0]})
+			app.call("event.toPart", {{"events", {event}}});
+		const Json made = app.call("project.get").at("audioParts");
+		REQUIRE(made.size() == 2);
+		for (const Json& part : made)
+			app.call("event.set",
+				{{"events", {part.at("id")}}, {"name", part.at("position") == 48000 ? "Verse" : "Chorus"}});
+		const auto named = [](const Json& project)
+		{
+			const Json& parts = project.at("audioParts");
+			return parts.size() == 2 && parts[0].at("name") == "Verse" && parts[1].at("name") == "Chorus";
+		};
+		REQUIRE(app.waitUntil(shows(named)));
+		CHECK(openAt(20) == Names{"Chorus", "Verse"});
+		chooseVerse();
+		REQUIRE(app.waitUntil([&] { return front(tracks[0]) == verses[0]; }));
+		const auto read = [&app, &display]
+		{ return app.waitUntil([&] { return display.project() == app.call("project.get"); }); };
+		REQUIRE(read());
+		CHECK(openAt(20) == Names{"Verse", "Chorus"});
+		click(app, selector("#event-display-menu > menuitem[command=edit.toBack]")); // the part under the mouse
+		REQUIRE(app.waitUntil([&] { return front(tracks[0]) == choruses[0]; }));
+		REQUIRE(read());
+		CHECK(openAt(20) == Names{"Chorus", "Verse"});
+		app.ui().key(std::nullopt, "Escape");
+		app.call("history.undo");
+		REQUIRE(read());
+		CHECK(openAt(20) == Names{"Verse", "Chorus"});
+	}
+}
+
 TEST_CASE("the context menu's range commands wait for a selection range, which a right click leaves alone", "[ui]")
 {
 	ProjectWindow window;
@@ -1485,11 +1742,11 @@ TEST_CASE("the Edit menu's Cut Time, Delete Time and Insert Silence wait for a r
 	{ return std::string("#edit-menu menuitem[command=\"edit.") + id + "\"]"; };
 	const auto disabled = [&app, &selectorOf](const char* id)
 	{ return element(app, selectorOf(id)).at("attributes").contains("disabled"); };
-	const auto run = [&app](const char* id)
+	const auto run = [&app](const char* id, const char* submenu = "#range-submenu")
 	{
 		click(app, selector("#menu-bar button[menu=edit-menu]"));
 		REQUIRE(visible(app, "#edit-menu"));
-		app.ui().move(std::nullopt, {"#range-submenu", 0, std::nullopt});
+		app.ui().move(std::nullopt, {submenu, 0, std::nullopt});
 		app.shell().step(std::chrono::milliseconds(0));
 		click(app, {std::string("#edit-menu menuitem[command=\"edit.") + id + "\"]", 0, std::nullopt});
 		app.shell().step(std::chrono::milliseconds(0));
@@ -1533,6 +1790,35 @@ TEST_CASE("the Edit menu's Cut Time, Delete Time and Insert Silence wait for a r
 	run("insertSilence");
 	const std::vector<std::pair<int64_t, int64_t>> inserted{{2 * q, q}, {(9 * q) / 2, 3 * q}};
 	REQUIRE(app.waitUntil([&parts, &inserted] { return parts() == inserted; }));
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&parts, &restored] { return parts() == restored; }));
+
+	// Fill Range from Clipboard puts what Cut Time copied into the range, Cut Head and Cut Tail take what is left and
+	// right of it (#2909).
+	using Parts = std::vector<std::pair<int64_t, int64_t>>;
+	REQUIRE(app.waitUntil([&disabled] { return !disabled("fillRange"); }));
+	run("fillRange");
+	const Parts filled{{2 * q, 4 * q}, {3 * q, (3 * q) / 2}};
+	REQUIRE(app.waitUntil([&parts, &filled] { return parts() == filled; }));
+	app.call("history.undo");
+	run("cutHead");
+	const Parts headless{{3 * q, 3 * q}};
+	REQUIRE(app.waitUntil([&parts, &headless] { return parts() == headless; }));
+	run("cutTail");
+	const Parts middle{{3 * q, (3 * q) / 2}};
+	REQUIRE(app.waitUntil([&parts, &middle] { return parts() == middle; }));
+	// The Select submenu's entries: the range's sides go to the cursor, which is at the project start, and All on
+	// Selected Tracks takes the selected track's part.
+	run("leftSelectionSideToCursor", "#select-submenu");
+	const auto range = [&display] { return display.range().value_or(ui::RangeSelection{-1, -1, {}}); };
+	CHECK(range().start == 0);
+	CHECK(range().end == 108000);
+	run("rightSelectionSideToCursor", "#select-submenu");
+	CHECK(range().end == 0);
+	CHECK(disabled("fillRange"));
+	click(app, selector("#track-list listitem .track-name"));
+	run("selectOnSelectedTracks", "#select-submenu");
+	CHECK(display.selection().size() == 1);
 }
 
 TEST_CASE("a tool chosen with a key command shows its name for a moment, unless the setting is off", "[ui]")

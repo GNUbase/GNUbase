@@ -42,11 +42,19 @@ namespace gnubase::ui
 		constexpr Button g_buttons[] = {
 			{"pool-import", "Import", "pool.import", true},
 			{"pool-new-folder", "New Folder", "poolFolder.add", false},
-			{"pool-remove-unused", "Remove Unused Media", "pool.removeUnused", false},
+			{"pool-remove-unused", "Remove Unused Media", "pool.removeUnusedMedia", true},
 			{"pool-find-missing", "Find Missing Files", "pool.findMissing", true},
 			{"pool-remove-missing", "Remove Missing Files", "media.removeMissing", false},
 			{"pool-conform", "Conform Files", "media.conform", false},
 		};
+
+		constexpr Rml::EventId g_events[] = {Rml::EventId::Click, Rml::EventId::Dblclick, Rml::EventId::Change,
+			Rml::EventId::Mousedown, Rml::EventId::Mouseup, Rml::EventId::Dragstart, Rml::EventId::Dragend,
+			Rml::EventId::Keydown};
+
+		// The rows of the pool's own folders, which can't be renamed or removed (reference manual p. 740).
+		constexpr const char* g_audioFolder = "f0";
+		constexpr const char* g_trashFolder = "t0";
 
 		constexpr const char* g_columns[] = {"used", "status", "info", "path"};
 
@@ -120,6 +128,15 @@ namespace gnubase::ui
 			return {};
 		}
 
+		// Whether an element is in a row's name field or Key list.
+		bool inField(const Rml::Element* element)
+		{
+			for (; element != nullptr && element->GetTagName() != "listitem"; element = element->GetParentNode())
+				if (element->GetTagName() == "input" || element->GetTagName() == "select")
+					return true;
+			return false;
+		}
+
 		// The Status column: Missing, or External for a file outside the project folder.
 		std::string status(const Json& clip)
 		{
@@ -148,6 +165,12 @@ namespace gnubase::ui
 				return "Clean Up Media Folders";
 			if (command == "pool.remove")
 				return "Delete";
+			if (command == "pool.trash")
+				return "Move to Trash";
+			if (command == "pool.removeUnused")
+				return "Remove Unused Media";
+			if (command == "media.emptyTrash")
+				return "Empty Trash";
 			for (const Button& button : g_buttons)
 				if (command == button.command)
 					return button.label;
@@ -239,8 +262,7 @@ namespace gnubase::ui
 		Rml::Element* root = element.GetFirstChild();
 		m_root = root->GetObserverPtr();
 		m_view = root->GetElementById("pool")->GetObserverPtr();
-		for (const Rml::EventId id : {Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Mousedown,
-				 Rml::EventId::Mouseup, Rml::EventId::Dragstart, Rml::EventId::Dragend, Rml::EventId::Keydown})
+		for (const Rml::EventId id : g_events)
 			root->AddEventListener(id, this);
 		root->AddEventListener(Rml::EventId::Blur, this, true); // blur and focus don't bubble
 		root->AddEventListener(Rml::EventId::Focus, this, true);
@@ -290,8 +312,7 @@ namespace gnubase::ui
 		}
 		if (!m_root)
 			return;
-		for (const Rml::EventId id : {Rml::EventId::Click, Rml::EventId::Change, Rml::EventId::Mousedown,
-				 Rml::EventId::Mouseup, Rml::EventId::Dragstart, Rml::EventId::Dragend, Rml::EventId::Keydown})
+		for (const Rml::EventId id : g_events)
 			m_root->RemoveEventListener(id, this);
 		m_root->RemoveEventListener(Rml::EventId::Blur, this, true);
 		m_root->RemoveEventListener(Rml::EventId::Focus, this, true);
@@ -301,13 +322,13 @@ namespace gnubase::ui
 	void PoolPanel::prepareArchive()
 	{
 		// The reference asks before it copies files from outside the project folder (reference manual p. 135). A
-		// project without a file has no folder to copy into: the engine says so.
+		// project that has none has no folder to copy into: the engine says so.
 		m_binding.send("project.location", Json::object(),
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& location)
 			{
 				if (alive.expired())
 					return;
-				if (!location.ok() || location.value.at("file").is_null())
+				if (!location.ok() || location.value.at("folder").is_null())
 				{
 					m_binding.send("media.prepareArchive");
 					return;
@@ -328,7 +349,7 @@ namespace gnubase::ui
 			});
 	}
 
-	Rml::ElementDocument* PoolPanel::ask(const char* file, std::function<void()> proceed)
+	Rml::ElementDocument* PoolPanel::ask(const char* file, std::function<void(const std::string& result)> proceed)
 	{
 		if (m_question || !m_root)
 			return nullptr; // asking already
@@ -350,7 +371,8 @@ namespace gnubase::ui
 
 	void PoolPanel::askPrepareArchive(int external, int missing)
 	{
-		Rml::ElementDocument* dialog = ask("prepare-archive.rml", [this] { m_binding.send("media.prepareArchive"); });
+		Rml::ElementDocument* dialog =
+			ask("prepare-archive.rml", [this](const std::string&) { m_binding.send("media.prepareArchive"); });
 		if (dialog == nullptr)
 			return;
 		if (Rml::Element* message = dialog->GetElementById("prepare-archive-message"))
@@ -385,7 +407,7 @@ namespace gnubase::ui
 				}
 				// Removing files from the disk can't be undone: it asks first.
 				Rml::ElementDocument* dialog = ask("cleanup.rml",
-					[this, files, alive]
+					[this, files, alive](const std::string&)
 					{
 						m_binding.send("media.cleanup", {{"files", files}},
 							[this, alive](const engine::Result& removed)
@@ -410,16 +432,99 @@ namespace gnubase::ui
 			});
 	}
 
+	void PoolPanel::removeUnused()
+	{
+		m_binding.send("pool.get", Json::object(),
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& pool)
+			{
+				if (alive.expired() || !pool.ok())
+					return;
+				std::set<uint64_t> clips;
+				for (const Json& clip : pool.value.at("clips"))
+					if (clip.at("used") == 0 && !clip.at("trash").get<bool>())
+						clips.insert(clip.at("id").get<uint64_t>());
+				if (clips.empty())
+				{
+					m_binding.send("pool.removeUnused"); // it says that there are none
+					return;
+				}
+				Rml::ElementDocument* dialog = ask("remove-clips.rml",
+					[this, clips, alive](const std::string& result)
+					{
+						if (result != "trash")
+						{
+							m_binding.send("pool.removeUnused");
+							return;
+						}
+						m_binding.send("pool.trash", {{"clips", clips}},
+							[this, alive](const engine::Result& moved)
+							{
+								if (!alive.expired())
+									report("pool.trash", moved);
+							});
+					});
+				if (dialog == nullptr)
+					return;
+				if (Rml::Element* message = dialog->GetElementById("remove-clips-message"))
+					message->SetInnerRML(encode(m_strings.plural("pool.removeUnusedQuestion", clips.size())));
+			});
+	}
+
+	void PoolPanel::emptyTrash()
+	{
+		m_binding.send("media.emptyTrash", {{"dryRun", true}},
+			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& listed)
+			{
+				if (alive.expired())
+					return;
+				if (!listed.ok())
+				{
+					report("media.emptyTrash", listed);
+					return;
+				}
+				const Json& clips = listed.value.at("clips");
+				if (clips.empty())
+				{
+					showMessage(
+						m_strings.text(listed.value.at("kept").empty() ? "pool.trashEmpty" : "pool.trashUsed"), false);
+					return;
+				}
+				// Only the clips it shows: what another client moves there meanwhile stays.
+				Rml::ElementDocument* dialog = ask("empty-trash.rml",
+					[this, clips, alive](const std::string&)
+					{
+						m_binding.send("media.emptyTrash", {{"clips", clips}},
+							[this, alive](const engine::Result& emptied)
+							{
+								if (!alive.expired())
+									report("media.emptyTrash", emptied);
+							});
+					});
+				if (dialog == nullptr)
+					return;
+				const Json& files = listed.value.at("files");
+				if (Rml::Element* message = dialog->GetElementById("empty-trash-message"))
+					message->SetInnerRML(encode(m_strings.plural("pool.emptyTrashQuestion", files.size(),
+						{{"size", megabytes(m_strings, listed.value.at("size").get<uint64_t>())}})));
+				std::string rml;
+				for (const Json& file : files)
+					rml += R"(<div data-i18n-user="">)" + encode(file.get<std::string>()) + "</div>";
+				if (Rml::Element* list = dialog->GetElementById("empty-trash-files"))
+					list->SetInnerRML(rml);
+			});
+	}
+
 	void PoolPanel::ProcessEvent(Rml::Event& event)
 	{
 		if (event.GetType() == g_dialogCloseEvent && m_question && event.GetCurrentElement() == m_question.get())
 		{
 			m_question->RemoveEventListener(g_dialogCloseEvent, this);
 			m_question.reset();
-			const std::function<void()> proceed = std::move(m_proceed);
+			const std::function<void(const std::string&)> proceed = std::move(m_proceed);
 			m_proceed = nullptr;
-			if (event.GetParameter<Rml::String>("result", "") == "ok" && proceed)
-				proceed();
+			const auto result = event.GetParameter<Rml::String>("result", "");
+			if (!result.empty() && result != "cancel" && proceed)
+				proceed(result);
 			return;
 		}
 		Rml::Element* target = event.GetTargetElement();
@@ -483,6 +588,14 @@ namespace gnubase::ui
 			else
 				m_collapsed.insert(value);
 		}
+		else if (event == Rml::EventId::Dblclick)
+		{
+			const std::string value = rowValue(target);
+			if (inField(target) || value.empty() || value[0] != 'c' || !m_clipOpen)
+				return;
+			if (!m_clipOpen(idOf(value)))
+				showMessage(m_strings.text("pool.openUnused"), false);
+		}
 		else if (event == Rml::EventId::Mousedown)
 		{
 			// Clips dragged onto a folder: the selected ones if the mouse went down on one of them, not on its name.
@@ -504,7 +617,7 @@ namespace gnubase::ui
 			// on is still :active, which RmlUi clears when the button goes up.
 			const std::string value = rowValue(target);
 			if (!m_dragged.empty() && m_pressed && m_pressed->IsPseudoClassSet("active") && !value.empty() &&
-				value[0] == 'f')
+				value[0] != 'c')
 				drop(value);
 			m_dragged.clear();
 		}
@@ -564,6 +677,25 @@ namespace gnubase::ui
 		{
 			text = "Removed " + counted(value.at("clips").size(), "clip") + " and " +
 				counted(value.at("media").size(), "file") + " from the pool.";
+		}
+		else if (command == "pool.trash")
+		{
+			text = m_strings.plural("pool.trashed", value.at("clips").size());
+			if (const size_t events = value.at("events").size(); events > 0)
+				text += " " + m_strings.plural("pool.trashedEvents", events);
+		}
+		else if (command == "media.emptyTrash")
+		{
+			text = m_strings.plural("pool.trashEmptied", value.at("files").size(),
+				{{"size", megabytes(m_strings, value.at("size").get<uint64_t>())}});
+			const Json& failed = value.at("failed");
+			std::string names;
+			for (const Json& file : failed)
+				names += (names.empty() ? "" : ", ") + file.get<std::string>();
+			if (!failed.empty())
+				text += " " + m_strings.text("pool.trashFailed", {{"files", names}});
+			showMessage(text, !failed.empty());
+			return;
 		}
 		else if (command == "pool.remove")
 		{
@@ -693,7 +825,8 @@ namespace gnubase::ui
 	bool PoolPanel::canRemove() const
 	{
 		const std::vector<std::string> selected = selection();
-		return std::any_of(selected.begin(), selected.end(), [](const std::string& value) { return value != "f0"; });
+		return std::any_of(selected.begin(), selected.end(),
+			[](const std::string& value) { return value != g_audioFolder && value != g_trashFolder; });
 	}
 
 	void PoolPanel::removeSelected()
@@ -703,35 +836,96 @@ namespace gnubase::ui
 		std::set<uint64_t> clips;
 		std::set<uint64_t> folders;
 		for (const std::string& value : selection())
-			if (value != "f0") // the Audio folder stays (reference manual p. 740)
+			if (value != g_audioFolder && value != g_trashFolder)
 				(value[0] == 'c' ? clips : folders).insert(idOf(value));
+		remove(clips, folders, false);
+	}
+
+	void PoolPanel::remove(const std::set<uint64_t>& clips, const std::set<uint64_t>& folders, bool toTrash)
+	{
 		int events = 0;
 		bool played = false; // by a sampler track or drum pad: the engine refuses that and says which
+		bool trashed = true; // they are in the Trash already
 		for (const Json& clip : m_pool.value("clips", Json::array()))
 			if (clips.count(clip.at("id").get<uint64_t>()) != 0)
 			{
 				events += clip.at("audioEvents").get<int>();
 				played = played || clip.at("used") > clip.at("audioEvents");
+				trashed = trashed && clip.at("trash").get<bool>();
 			}
-		const auto remove = [this, clips, folders](bool withEvents)
+		const auto send = [this, clips, folders](const std::string& command, bool withEvents)
 		{
-			m_binding.send("pool.remove", {{"clips", clips}, {"folders", folders}, {"withEvents", withEvents}},
-				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+			m_binding.send(command, {{"clips", clips}, {"folders", folders}, {"withEvents", withEvents}},
+				[this, command, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 				{
 					if (!alive.expired())
-						report("pool.remove", result);
+						report(command, result);
 				});
 		};
-		if (events == 0 || played)
+		// The drag into the Trash answered already where unused clips go, and there is nothing to ask about folders.
+		if (played || (events == 0 && (toTrash || trashed)))
 		{
-			remove(false);
+			send(toTrash ? "pool.trash" : "pool.remove", false);
 			return;
 		}
-		Rml::ElementDocument* dialog = ask("remove-clips.rml", [remove] { remove(true); });
+		Rml::ElementDocument* dialog =
+			ask("remove-clips.rml", [send, withEvents = events > 0](const std::string& result)
+				{ send(result == "trash" ? "pool.trash" : "pool.remove", withEvents); });
 		if (dialog == nullptr)
 			return;
+		if (Rml::Element* button = dialog->GetElementById("remove-clips-remove"); toTrash && button != nullptr)
+			button->GetParentNode()->RemoveChild(button);
 		if (Rml::Element* message = dialog->GetElementById("remove-clips-message"))
-			message->SetInnerRML(encode(m_strings.plural("pool.removeQuestion", static_cast<uint64_t>(events))));
+			message->SetInnerRML(
+				encode(events > 0 ? m_strings.plural("pool.removeQuestion", static_cast<uint64_t>(events))
+								  : m_strings.plural("pool.removeClipsQuestion", clips.size())));
+	}
+
+	void PoolPanel::reveal(std::vector<uint64_t> clips)
+	{
+		m_reveal = std::move(clips);
+		poolChanged(); // the pool may not have been read yet, or not since the clips came
+	}
+
+	void PoolPanel::showRevealed()
+	{
+		if (m_reveal.empty() || !m_view)
+			return;
+		std::map<uint64_t, uint64_t> parents;
+		for (const Json& folder : m_pool.at("folders"))
+			parents[folder.at("id").get<uint64_t>()] = folder.at("parent").get<uint64_t>();
+		std::string value;
+		for (const Json& clip : m_pool.at("clips"))
+		{
+			const auto id = clip.at("id").get<uint64_t>();
+			if (std::find(m_reveal.begin(), m_reveal.end(), id) == m_reveal.end())
+				continue;
+			value += (value.empty() ? "c" : ",c") + std::to_string(id);
+			if (clip.at("trash").get<bool>())
+			{
+				m_collapsed.erase(g_trashFolder);
+				continue;
+			}
+			for (auto folder = clip.at("folder").get<uint64_t>(); folder != 0; folder = parents.at(folder))
+				m_collapsed.erase("f" + std::to_string(folder));
+			m_collapsed.erase(g_audioFolder);
+		}
+		m_reveal.clear();
+		Rml::Element* first = nullptr;
+		for (size_t i = 0; i < m_values.size(); ++i)
+		{
+			Rml::Element* row = m_view->GetChild(static_cast<int>(i));
+			if (m_values[i][0] != 'c' && m_collapsed.count(m_values[i]) == 0 && !row->HasAttribute("expanded"))
+				row->SetAttribute("expanded", "");
+			if (first == nullptr && m_values[i] == value.substr(0, value.find(',')))
+				first = row;
+		}
+		m_view->SetAttribute("value", value);
+		if (first != nullptr)
+		{
+			m_view->GetOwnerDocument()->UpdateDocument(); // the rows that unfolding shows need their places
+			first->ScrollIntoView(Rml::ScrollAlignment::Nearest);
+		}
 	}
 
 	std::vector<std::string> PoolPanel::selection() const
@@ -764,7 +958,7 @@ namespace gnubase::ui
 	{
 		struct Row
 		{
-			std::string value; // "f<id>" for a folder, "c<id>" for a clip; "f0" is the Audio folder
+			std::string value; // "f<id>" for a folder, "c<id>" for a clip; "f0" is the Audio, "t0" the Trash folder
 			int level = 0;
 			std::string name;
 			std::string used;
@@ -797,7 +991,8 @@ namespace gnubase::ui
 			return clip.value("rootKeysDiffer", false) ? g_differentRootKeys : clip.value("rootKey", std::string());
 		}
 
-		// The tree's rows: the Audio folder, then in each folder its folders and its clips.
+		// The tree's rows: the Audio folder, then in each folder its folders and its clips, and the Trash folder with
+		// its clips.
 		std::vector<Row> rows(const Json& pool)
 		{
 			// Folders first, then clips, each by name.
@@ -805,8 +1000,13 @@ namespace gnubase::ui
 			std::multimap<uint64_t, const Json*> clips;
 			for (const Json& folder : pool.at("folders"))
 				folders.emplace(folder.at("parent").get<uint64_t>(), &folder);
+			std::vector<const Json*> trash;
 			for (const Json& clip : pool.at("clips"))
-				clips.emplace(clip.at("folder").get<uint64_t>(), &clip);
+				if (clip.at("trash").get<bool>())
+					trash.push_back(&clip);
+				else
+					clips.emplace(clip.at("folder").get<uint64_t>(), &clip);
+			std::stable_sort(trash.begin(), trash.end(), beforeByName);
 			const auto sorted = [](const std::multimap<uint64_t, const Json*>& from, uint64_t parent)
 			{
 				const auto [first, last] = from.equal_range(parent);
@@ -817,7 +1017,16 @@ namespace gnubase::ui
 				return items;
 			};
 			std::vector<Row> result;
-			result.push_back({"f0", 0, "Audio", "", "", "", "", false, "", false, false});
+			result.push_back({g_audioFolder, 0, "Audio", "", "", "", "", false, "", false, false});
+			const auto addClip = [&result](const Json& clip, int level)
+			{
+				const int used = clip.at("used").get<int>();
+				result.push_back({"c" + std::to_string(clip.at("id").get<uint64_t>()), level,
+					clip.at("name").get<std::string>(), used == 0 ? "" : std::to_string(used), status(clip), info(clip),
+					clip.at("path").get<std::string>(), clip.at("missing").get<bool>(),
+					clip.value("rootKey", std::string()), clip.value("rootKeysDiffer", false),
+					clip.value("audioEvents", 0) > 0});
+			};
 			const std::function<void(uint64_t, int)> add = [&](uint64_t parent, int level)
 			{
 				for (const Json* folder : sorted(folders, parent))
@@ -828,17 +1037,12 @@ namespace gnubase::ui
 					add(id, level + 1);
 				}
 				for (const Json* clip : sorted(clips, parent))
-				{
-					const bool missing = clip->at("missing").get<bool>();
-					const int used = clip->at("used").get<int>();
-					result.push_back({"c" + std::to_string(clip->at("id").get<uint64_t>()), level,
-						clip->at("name").get<std::string>(), used == 0 ? "" : std::to_string(used), status(*clip),
-						info(*clip), clip->at("path").get<std::string>(), missing,
-						clip->value("rootKey", std::string()), clip->value("rootKeysDiffer", false),
-						clip->value("audioEvents", 0) > 0});
-				}
+					addClip(*clip, level);
 			};
 			add(0, 1);
+			result.push_back({g_trashFolder, 0, "Trash", "", "", "", "", false, "", false, false});
+			for (const Json* clip : trash)
+				addClip(*clip, 1);
 			return result;
 		}
 	}
@@ -854,16 +1058,21 @@ namespace gnubase::ui
 		values.reserve(all.size());
 		for (const Row& row : all)
 			values.push_back(row.value);
-		if (values != m_values)
+		// A clip can go into a folder without another place in the list.
+		bool changed = values != m_values;
+		for (size_t i = 0; i < all.size() && !changed; ++i)
+			changed = view->GetChild(static_cast<int>(i))->GetAttribute<int>("level", 0) != all[i].level;
+		if (changed)
 		{
 			std::string rml;
 			for (const Row& row : all)
 			{
-				const bool folder = row.value[0] == 'f';
+				const bool folder = row.value[0] != 'c';
 				rml += R"(<listitem value=")" + row.value + R"(" level=")" + std::to_string(row.level) + '"' +
 					(folder && m_collapsed.count(row.value) == 0 ? " expanded" : "") + R"( class=")" +
 					(folder ? "folder" : "clip") + R"("><span class="name">)" +
-					(row.value == "f0" ? encode(row.name) : R"(<input type="text"/>)") +
+					(row.value == g_audioFolder || row.value == g_trashFolder ? encode(row.name)
+																			  : R"(<input type="text"/>)") +
 					R"(</span><span class="used"/><span class="status"/><span class="key">)" +
 					(folder ? "" : R"(<select field="rootKey" title="Root Key"/>)") +
 					R"(</span><span class="info"/><span class="path"/></listitem>)";
@@ -913,6 +1122,7 @@ namespace gnubase::ui
 			if (line->GetInnerRML() != rml)
 				line->SetInnerRML(rml);
 		}
+		showRevealed();
 		// Answers arrive outside input handling: ask the window to update and draw.
 		if (Rml::Context* context = view->GetContext())
 			context->RequestNextUpdate(0);
@@ -1039,10 +1249,23 @@ namespace gnubase::ui
 
 	void PoolPanel::drop(const std::string& folder)
 	{
+		if (folder == g_trashFolder)
+		{
+			// Clips in it already stay.
+			std::set<uint64_t> clips;
+			for (const Json& clip : m_pool.value("clips", Json::array()))
+				if (const auto id = clip.at("id").get<uint64_t>(); !clip.at("trash").get<bool>() &&
+					std::find(m_dragged.begin(), m_dragged.end(), "c" + std::to_string(id)) != m_dragged.end())
+					clips.insert(id);
+			if (!clips.empty())
+				remove(clips, {}, true);
+			return;
+		}
 		const uint64_t target = idOf(folder);
 		Json commands = Json::array();
 		for (const std::string& clip : m_dragged)
-			commands.push_back({{"command", "clip.set"}, {"parameters", {{"clip", idOf(clip)}, {"folder", target}}}});
+			commands.push_back({{"command", "clip.set"},
+				{"parameters", {{"clip", idOf(clip)}, {"folder", target}, {"trash", false}}}});
 		if (commands.size() == 1)
 			send("Move", "clip.set", commands[0].at("parameters"));
 		else

@@ -290,7 +290,7 @@ namespace gnubase::engine
 					require(std::find(ids.begin(), ids.end(), id) == ids.end(), "duplicate audio event");
 					ids.push_back(id);
 					const AudioEvent& event = found->second;
-					require(!parameters.value("strip", true) || !event.lock,
+					require(!parameters.value("strip", true) || !isLocked(project, event),
 						"audio event " + std::to_string(id) + " is locked");
 					require(parameters.contains("start") == parameters.contains("end"), "give both start and end");
 					const Range range{
@@ -401,7 +401,7 @@ namespace gnubase::engine
 					std::vector<ObjectId> pieces = {id};
 					if (strip)
 					{
-						require(!event.lock, "audio event " + std::to_string(id) + " is locked");
+						require(!isLocked(project, event), "audio event " + std::to_string(id) + " is locked");
 						if (range.start > event.offset)
 							sections.insert(sections.begin(), {event.offset, range.start});
 						if (range.end < event.offset + event.length)
