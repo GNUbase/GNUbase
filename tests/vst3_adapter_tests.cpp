@@ -432,6 +432,20 @@ TEST_CASE("the VST3 adapter lists the audio module classes of a module", "[integ
 	CHECK_THROWS(pluginhost::makeVst3Format()->load("no such module.vst3"));
 }
 
+#ifdef _WIN32
+TEST_CASE("the system's message about a VST3 module that doesn't load becomes UTF-8", "[unit]")
+{
+	// As the SDK builds it: the path in UTF-8, then the message in the ANSI code page, here the Western European one.
+	const std::string path = "C:/Ger\xC3\xA4te/broken.vst3";
+	const std::string start = "LoadLibraryW failed for path " + path + ": ";
+	CHECK(pluginhost::moduleErrorToUtf8(start + "%1 ist keine zul\xE4ssige Win32-Anwendung.\r\n", path, 1252) ==
+		start + "%1 ist keine zul\xC3\xA4ssige Win32-Anwendung.\r\n");
+	CHECK(pluginhost::moduleErrorToUtf8("ung\xFCltig", path, 1252) == "ung\xC3\xBCltig");
+	CHECK(pluginhost::moduleErrorToUtf8("Calling 'InitDll' failed", path, 1252) == "Calling 'InitDll' failed");
+	CHECK(pluginhost::moduleErrorToUtf8({}, path, 1252).empty());
+}
+#endif
+
 TEST_CASE("a VST3 plugin's buses, parameters and units become ports and parameter infos", "[integration]")
 {
 	Vst3Fixture fixture;

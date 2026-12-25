@@ -2469,6 +2469,9 @@ namespace gnubase::engine
 		// (reference manual p. 1234). Neither in the file nor part of undo; the revision counts their changes.
 		std::map<ObjectId, InstrumentNoteNames> instrumentNoteNames;
 		uint64_t noteNamesRevision = 0;
+		// The names of the plugin instruments by their ids, as a file has them, for those that aren't installed here
+		// (#2933); a channel has only the id. Not part of undo.
+		std::map<std::string, std::string> instrumentNames;
 		std::map<ObjectId, LinkGroup> linkGroups;
 		Arranger arranger;
 		// Arranger mode, its jump mode and the active chain (0: the first one): settings saved with the project, not

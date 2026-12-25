@@ -345,7 +345,7 @@ namespace gnubase::pluginhost::vst3
 		plugin::HostContextMenu* m_hostContextMenu = nullptr;
 
 		ComponentHandler m_handler{*this};
-		Editor m_editor;
+		Editor m_editor{m_handler};
 		vst::IPtr<vst::Vst::IComponent> m_component;
 		vst::IPtr<vst::Vst::IAudioProcessor> m_processor;
 		vst::IPtr<vst::Vst::IEditController> m_controller;

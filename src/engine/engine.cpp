@@ -210,6 +210,7 @@ namespace gnubase::engine
 		midi::registerDeviceCommands(*this);
 		midi::registerControllerNameCommands(*this);
 		m_project->setSlotStatus([this](ObjectId slot) { return m_audio->slotStatus(slot); });
+		m_project->setPluginProblems([this] { return m_audio->pluginProblems(); });
 		m_project->setSlotLatency([this](ObjectId slot) { return m_audio->slotLatency(slot); });
 		m_project->setSlotParameterText({[this](ObjectId slot, uint32_t parameter, double value)
 			{

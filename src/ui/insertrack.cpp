@@ -171,29 +171,30 @@ namespace gnubase::ui
 		: m_binding(binding), m_strings(strings), m_stepOwner(std::move(stepOwner)),
 		  m_effectMenuId(idPrefix + "-effect-menu"), m_insertMenuId(idPrefix + "-insert-menu"),
 		  m_presetMenuId(idPrefix + "-preset-menu"), m_chainMenuId(idPrefix + "-chain-menu"),
-		  m_root(root.GetObserverPtr()), m_showAgain(std::move(showAgain)), m_reset(binding.on("project.reset",
-																				[this](const engine::Event&)
-																				{
-																					m_openPanels.clear();
-																					m_openEditors.clear();
-																					m_editorJobs.clear();
-																					m_effectMenuChannel = 0;
-																					m_effectMenuSlot = -1;
-																					m_presetSlot = 0;
-																					m_presetPlugin.clear();
-																					m_presets = Json::array();
-																					m_presetRequest = 0;
-																					m_chainPresets = Json::array();
-																					m_chainChannel = 0;
-																					m_menuChannel = 0;
-																					m_menuSlot = -1;
-																					m_dragDivider = -1;
-																					m_dragChannel = 0;
-																					m_dragContainer = nullptr;
-																					m_parametersKey.clear();
-																					m_parameters.clear();
-																					m_slotStatuses.clear();
-																				})),
+		  m_root(root.GetObserverPtr()), m_showAgain(std::move(showAgain)),
+		  m_problems(binding, strings, [this] { this->showAgain(); }), m_reset(binding.on("project.reset",
+																		   [this](const engine::Event&)
+																		   {
+																			   m_openPanels.clear();
+																			   m_openEditors.clear();
+																			   m_editorJobs.clear();
+																			   m_effectMenuChannel = 0;
+																			   m_effectMenuSlot = -1;
+																			   m_presetSlot = 0;
+																			   m_presetPlugin.clear();
+																			   m_presets = Json::array();
+																			   m_presetRequest = 0;
+																			   m_chainPresets = Json::array();
+																			   m_chainChannel = 0;
+																			   m_menuChannel = 0;
+																			   m_menuSlot = -1;
+																			   m_dragDivider = -1;
+																			   m_dragChannel = 0;
+																			   m_dragContainer = nullptr;
+																			   m_parametersKey.clear();
+																			   m_parameters.clear();
+																			   m_slotStatuses.clear();
+																		   })),
 		  m_settingsChanged(binding.on("settings.changed",
 			  [this](const engine::Event& event)
 			  {
@@ -658,8 +659,14 @@ namespace gnubase::ui
 			setClass(*box, "open", loaded && m_openPanels.count(slot->at("id").get<uint64_t>()) != 0);
 			const bool split = loaded && slot->contains("split");
 			setClass(*box, "split", split);
+			const Json* problem = loaded
+				? m_problems.find(slot->at("id").get<uint64_t>(), slot->at("plugin").get<std::string>())
+				: nullptr;
+			setClass(*box, "not-loaded", problem != nullptr);
 			if (Rml::Element* nameButton = box->QuerySelector(".insert-name"))
 			{
+				setAttribute(*nameButton, "title",
+					problem != nullptr ? m_problems.tip(*problem) : m_strings.text("inserts.nameTip"));
 				const std::string shown = loaded ? R"(<span data-i18n-user="">)" +
 						Rml::StringUtilities::EncodeRml(slot->at("name").get<std::string>()) + "</span>"
 												 : std::to_string(index + 1);
