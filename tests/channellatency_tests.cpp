@@ -19,6 +19,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -76,6 +77,14 @@ namespace
 		FAIL("no " << type << " source");
 	}
 
+	// What a LowLatencyPlugin does when the engine switches its mode, and how often it did.
+	struct Switching
+	{
+		std::atomic<bool> takesOn{true};
+		std::atomic<bool> takesOff{true};
+		std::atomic<int> calls{0};
+	};
+
 	// A plugin with a low-latency mode (plugin::LowLatency): 100 samples of latency, 50 in the mode -- still above a
 	// 0 ms threshold, so a rebuild must keep it playing, not drop it from the graph.
 	class LowLatencyPlugin final : public gnubase::plugin::Plugin,
@@ -83,7 +92,10 @@ namespace
 								   public gnubase::plugin::LowLatency
 	{
 	public:
-		LowLatencyPlugin() { m_descriptor.id = "test:lowlatency"; }
+		explicit LowLatencyPlugin(Switching& switching) : m_switching(switching)
+		{
+			m_descriptor.id = "test:lowlatency";
+		}
 
 		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
 		bool init() override { return true; }
@@ -104,12 +116,16 @@ namespace
 		uint32_t latency() const override { return m_low ? 50 : 100; }
 		bool setLowLatency(bool enabled) override
 		{
+			++m_switching.calls;
+			if (!(enabled ? m_switching.takesOn : m_switching.takesOff))
+				return false;
 			m_low = enabled;
 			return true;
 		}
 		bool lowLatency() const override { return m_low; }
 
 	private:
+		Switching& m_switching;
 		gnubase::plugin::Descriptor m_descriptor;
 		bool m_low = false;
 	};
@@ -265,14 +281,15 @@ TEST_CASE("latency constraining disregards effect channels, and applies to group
 
 TEST_CASE("the low-latency switch leaves the graph, switches the plugin and switches it back", "[unit]")
 {
+	Switching switching;
 	plugins::HostManager jobs;
 	LowLatencyPlugin* made = nullptr;
 	plugins::SlotInstances slots(
 		jobs, [] {}, [](uint64_t /*generation*/) { return true; },
-		[&made](const std::string& /*plugin*/, uint32_t /*channels*/,
+		[&made, &switching](const std::string& /*plugin*/, uint32_t /*channels*/,
 			gnubase::plugin::Host& /*host*/) -> std::unique_ptr<gnubase::plugin::Plugin>
 		{
-			auto plugin = std::make_unique<LowLatencyPlugin>();
+			auto plugin = std::make_unique<LowLatencyPlugin>(switching);
 			made = plugin.get();
 			return plugin;
 		});
@@ -323,6 +340,89 @@ TEST_CASE("the low-latency switch leaves the graph, switches the plugin and swit
 	CHECK(!slots.lowLatency(1));
 	CHECK(constrainDecision(100, 0, true, slots.lowLatency(1)) == Constrained::LowLatency); // would switch again
 	CHECK(slots.hasLowLatency(1)); // the plugin still has the mode
+}
+
+TEST_CASE("latency constraining turns off a plugin that refuses its low-latency mode, and asks it once each time",
+	"[integration]")
+{
+	Switching switching;
+	switching.takesOn = false;
+	Engine engine;
+	Client client(engine);
+	engine.setRenderPluginFactory([&switching](const std::string& /*plugin*/, uint32_t /*channels*/,
+									  gnubase::plugin::Host& /*host*/) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{ return std::make_unique<LowLatencyPlugin>(switching); });
+	gnubase::plugin::Descriptor descriptor;
+	descriptor.id = "test:lowlatency";
+	descriptor.format = "test";
+	descriptor.name = "Low Latency";
+	descriptor.vendor = "GNUbase";
+	descriptor.features = {"audio-effect"};
+	engine.pluginManager().noteLoaded({descriptor.id, "", descriptor.vendor}, descriptor);
+	const ObjectId channel = audioTrack(client);
+	const ObjectId slot = insert(client, channel, "test:lowlatency");
+	waitForPlugin(client, slot, "active");
+	run(client, "channel.set", {{"channel", channel}, {"recordEnable", true}});
+
+	const auto constrain = [&client](bool on)
+	{ run(client, "settings.set", {{"key", "audio.constrainLatency"}, {"value", on}}); };
+	Json source;
+	// Waits until the plugin was asked this often and runs again, then builds the graph some more times, which must not
+	// ask it again.
+	const auto settled = [&](int calls)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + gnubase::test::g_waitTimeout;
+		while (switching.calls < calls && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(1));
+		for (int i = 0; i < 3; ++i)
+			waitForPlugin(client, slot, "active"); // ends with audio.updatePlugins
+		CHECK(switching.calls == calls);
+		source = sourceOf(latencyOf(client, channel), "insert");
+		INFO(source.dump());
+		CHECK(source.at("hasLowLatency") == true);
+	};
+
+	// It refuses the mode, so it is turned off like a plugin without one.
+	constrain(true);
+	settled(1);
+	CHECK(source.at("off") == true);
+	CHECK(source.at("lowLatency") == false);
+	CHECK(source.at("latency") == 0);
+
+	// Released, it plays again as it was; there is no mode to switch back.
+	constrain(false);
+	settled(1);
+	CHECK(source.at("off") == false);
+	CHECK(source.at("lowLatency") == false);
+	CHECK(source.at("latency") == 100);
+
+	// Constrained again, it is asked again, and this time takes the mode.
+	switching.takesOn = true;
+	constrain(true);
+	settled(2);
+	CHECK(source.at("off") == false);
+	CHECK(source.at("lowLatency") == true);
+	CHECK(source.at("latency") == 50);
+
+	// It refuses to leave the mode: it keeps playing in it, and is reported so.
+	switching.takesOff = false;
+	constrain(false);
+	settled(3);
+	CHECK(source.at("off") == false);
+	CHECK(source.at("lowLatency") == true);
+	CHECK(source.at("latency") == 50);
+
+	// Constrained, it is in the mode already; released again, it is asked again.
+	constrain(true);
+	settled(3);
+	CHECK(source.at("off") == false);
+	CHECK(source.at("lowLatency") == true);
+	switching.takesOff = true;
+	constrain(false);
+	settled(4);
+	CHECK(source.at("off") == false);
+	CHECK(source.at("lowLatency") == false);
+	CHECK(source.at("latency") == 100);
 }
 
 #ifndef GNUBASE_NO_TEST_PLUGINS

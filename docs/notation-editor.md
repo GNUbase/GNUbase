@@ -40,8 +40,11 @@ describes, MusicXML import and export, what GNUbase has already, and what to bui
 
 ## What GNUbase has
 
-- **Notes** with a voice (soprano to bass), articulations, a lyric syllable and mute ([lyrics.md](features/lyrics.md),
-  [articulation-maps.md](features/articulation-maps.md)). They stay the only copy of the music.
+- **Notes** with articulations, a lyric syllable and mute ([lyrics.md](features/lyrics.md),
+  [articulation-maps.md](features/articulation-maps.md)). They stay the only copy of the music. A note's `voice`, soprano
+  to bass, is not a notation voice: it is the voice of a chord's voicing that Assign Voices to Notes gives the note
+  ([chord-track.md](features/chord-track.md)). The transcription works out notation voices on its own and doesn't read
+  it.
 - **The project's** time signatures, tempo, markers, chord track and root keys, which the score shows and doesn't store
   again.
 - **Drum maps' score settings**: instrument type, display note, notehead, voice, technique
@@ -53,8 +56,8 @@ describes, MusicXML import and export, what GNUbase has already, and what to bui
 - **The shared MIDI editor frame**: selection, tools, step input, quantize panel, transpose, info line, lower zone and
   own window ([midi-editors.md](features/midi-editors.md)).
 
-What is missing: key signatures (a root key has no mode and doesn't change along the project), staves, clefs, display
-quantize, notation items, layouts, a music font.
+What is missing: key signatures (a root key has no mode and doesn't change along the project), staves, clefs, notation
+voices, display quantize, notation items, layouts, a music font.
 
 ## Design
 
@@ -78,8 +81,9 @@ flowchart LR
   direction; group beams. The same input gives the same score, so golden text files test it.
 - **What the project stores**, beyond the notes: per track the instrument type, staves, clef, transposition, display
   quantize and interpretation; per project the key signatures; and score events at a position on a track (clef, display
-  quantize, dynamics, text and so on). Per note only what the user overrides: spelling, staff, voice, hidden, notehead,
-  grace note. They go into GNUbase's own entry of the DAWproject file, as DAWproject has nothing for them.
+  quantize, dynamics, text and so on). Per note only what the user overrides: spelling, staff, notation voice (a field of
+  its own, apart from the note's `voice`), hidden, notehead, grace note. They go into GNUbase's own entry of the
+  DAWproject file, as DAWproject has nothing for them.
 - **Commands** are `score.*`, with the note commands as they are: a pitch dragged in the score is a `note.set`.
   `score.get` returns the transcription of a range, which MCP, Lua and tests use.
 - **Layout and drawing** are the UI's. One canvas element draws a system from glyphs of the music font and lines, like

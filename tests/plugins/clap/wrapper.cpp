@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Turns a test plugin (common/testplugin.h) into a CLAP plugin: the entry point, a factory with one plugin, and the
 // audio-ports, configurable-audio-ports, audio-ports-activation, note-ports, note-name, remote-controls, context-menu,
-// params, state, latency, tail, render, voice-info and gui extensions. Linked into every .clap test plugin.
+// params, state, latency, tail, render, voice-info and gui extensions, and GNUbase's low-latency one. Linked into every
+// .clap test plugin.
 #include "../common/testplugin.h"
 #include "plugin/clap/lowlatency.h"
 

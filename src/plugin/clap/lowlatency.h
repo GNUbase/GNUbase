@@ -19,7 +19,10 @@ extern "C"
 	typedef struct clap_plugin_gnubase_low_latency
 	{
 		/* Turns the mode on or off and returns whether the plugin did so. The host reads the latency again after the
-		   next activate().
+		   next activate(). A plugin that returns false stays in the mode it was in. If it refused to turn the mode on,
+		   the host turns the plugin off, like one without this extension, until the latency is no longer constrained:
+		   the audio passes it unchanged. If it refused to turn the mode off, it keeps playing in the mode. The host
+		   doesn't repeat a refused call; it asks again the next time it constrains or releases the plugin's latency.
 		   [main-thread & !active] */
 		bool(CLAP_ABI* set)(const clap_plugin_t* plugin, bool enabled);
 

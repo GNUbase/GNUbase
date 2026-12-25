@@ -317,14 +317,18 @@ namespace gnubase::engine::plugins
 		void retire(uint64_t generation);
 		// [command thread] Turns a slot's plugin's low-latency mode (plugin::LowLatency) on or off, for latency
 		// constraining (#119): the plugin leaves the graph, is deactivated, switched and activated again on the job
-		// thread, so that its latency is read anew, and the graph is built again after. Does nothing while the plugin
-		// is leaving or already has the mode, or for a plugin without the extension.
+		// thread, so that its latency is read anew, and the graph is built again after. A plugin that refuses stays in
+		// the mode it is in and is not asked again until the other mode was wanted in between. Does nothing while the
+		// plugin is leaving or a job is on it, or if it is in that mode.
 		void setLowLatency(uint64_t slot, bool enabled);
-		// [command thread] Whether latency constraining switched the slot's plugin to its low-latency mode, and
-		// whether its plugin has the mode at all (plugin::LowLatency); both false for no slot or while its plugin
-		// isn't made.
+		// [command thread] Whether the slot's plugin is in its low-latency mode, which latency constraining switched it
+		// to, and whether its plugin has the mode at all (plugin::LowLatency); both false for no slot or while its
+		// plugin isn't made.
 		bool lowLatency(uint64_t slot) const;
 		bool hasLowLatency(uint64_t slot) const;
+		// [command thread] Whether the slot's plugin, now in the graph (processor), refused the low-latency mode that
+		// setLowLatency last asked it for: constraining turns it off like one without the mode.
+		bool refusedLowLatency(uint64_t slot) const;
 		// [any thread, real-time safe] The audio thread started another graph, or the device stopped: plugins waiting
 		// to leave a graph check retired again. Never blocks.
 		void wake() const noexcept;
