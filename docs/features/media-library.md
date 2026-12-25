@@ -1,0 +1,67 @@
+# Media library
+
+The media library (#196, reference manual pp. 761-807) is the database behind the
+[media rack](media-rack.md): the audio and MIDI files in the folders that the user had scanned, with their attributes.
+It belongs to the user, not to a project. The code is `src/engine/media/medialibrary.{h,cpp}`; the `mediaLibrary.*`
+commands are all of it, so MCP and Lua can scan, search and tag files as the rack does.
+
+## Folders and scans
+
+- `mediaLibrary.scan` with `folder` scans a folder with its subfolders and keeps it among the library's folders; one
+  inside a folder that is scanned already is only scanned again, and a new one takes the place of those inside it.
+  Without `folder` it scans all of them again (Refresh Views, p. 777). It returns a job
+  ([architecture.md](../architecture.md)): a second scan of the same folders returns the one that runs. The job finds
+  the media files by their extensions, reads the length, sample rate and channels of audio files and the length and
+  first tempo of MIDI files, and leaves out hidden files and folders (names that begin with a dot, among them the
+  `._` files that macOS writes on foreign drives) and files that can't be read, which its result counts as
+  `unreadable`. Files whose size and modification time are the library's aren't opened again.
+- The library changes once the scan is done, in one step, through the engine-internal command `mediaLibrary.finishScan`,
+  which emits `mediaLibrary.changed`. A cancelled scan changes nothing, and a folder taken out meanwhile brings no files.
+- A file leaves the library only when a scan of its folder finds it gone. The files of a folder or drive that isn't
+  there now stay, with their attributes. A changed file keeps the attributes the user gave it.
+- `mediaLibrary.removeFolder` takes one of the library's folders out with its files and their attributes; the disk stays
+  as it is.
+- `mediaLibrary.addFavorite` (pp. 770-771) keeps a folder under a name and scans it, `mediaLibrary.removeFavorite`
+  forgets the favorite but keeps the folder scanned. `mediaLibrary.get` lists the folders and favorites.
+- `mediaLibrary.browse` shows what a folder on the disk holds, scanned or not, and without `folder` where to start: the
+  favorites, the user's own folder and the drives (Windows) or the root folder and where drives are mounted.
+
+## Attributes
+
+`mediaLibrary.setAttributes` gives files `category`, `subCategory`, `style`, `subStyle`, `character`, `key`, `author` and
+`comment` as text, a `rating` from 1 to 5 and a `tempo` in BPM (pp. 796-798); null or an empty text takes one away. The
+names are those that sound presets have attributes under (`instrument.savePreset`). They are kept in the library, not
+written into the files. A MIDI file shows its own first tempo until the user gives it another.
+
+## Search
+
+`mediaLibrary.search` returns the files that fit, sorted by name, at most `limit` of `total`:
+
+- `text` (pp. 782-783, `TextSearch`) looks at the file's name and its attributes, in any case (ASCII letters). Words
+  must all be there, as parts of words too; `and` or `+`, `or` or a comma, `not` or `-`, parentheses, and quotation marks
+  around several words or a name with a hyphen. `and` binds before `or`. An operator without anything after it doesn't
+  count, so that a search works while it is typed.
+- `folder`, `types` (`audio`, `midi`) and `filters`, each an attribute with the values that fit (the Attribute Filter,
+  pp. 793-794): files must fit every filter with one of its values.
+- `count` names attributes whose values the result counts in `counts`, for the filter's columns: what the text, the
+  folder, the types and the other attributes' filters leave, so that further values of a filtered attribute can be seen.
+
+## Where it is kept
+
+In `medialibrary.json` in the settings folder, a versioned `settings::Store` as the other libraries ([settings.md](settings.md)),
+which several GNUbase processes can share. The file is written whole after each change and a search goes through all
+files, which is quick enough for some ten thousand; a much larger library needs a real database.
+
+## Not yet
+
+In #196: attributes written into the files and read from them, with write protection and pending tags (p. 799); user
+attributes (p. 800); the logical filter (pp. 791-793); volume databases on external drives (pp. 804-806); a scan that
+waits while the project plays or records (p. 807); presets, projects, video files, patterns and MIDI loops as media
+types (p. 781).
+
+## Checks
+
+`tests/medialibrary_tests.cpp`: text searches with every operator, half typed ones too; scans of new, changed, removed,
+hidden and unreadable files, the library read again by another engine; a folder that isn't there; folders inside each
+other, taken out, also while they are scanned, and a cancelled scan (`test::HeldJob`); searches by text, folder, type and
+attributes with their counts and limit; attributes set and taken away, all or none; favorites and browsing.

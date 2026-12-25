@@ -1268,6 +1268,35 @@ TEST_CASE("scrubbing a media file goes by its frames at its own sample rate", "[
 	CHECK(wrong == 0);
 }
 
+TEST_CASE("auditioning a file outside the project plays it without adding it", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Song song(64);
+	const std::string file = writeRamp(dir, "outside", 2, 4000);
+	const Json before = run(song.client, "project.get");
+	const Json playing = {{"track", 0}, {"media", 0}, {"clip", 0}, {"mode", "play"}, {"file", file}};
+	CHECK(run(song.client, "audition.start", {{"file", file}, {"position", 500}, {"end", 900}, {"level", 0.5}}) ==
+		playing);
+	run(song.client, "audio.render", {{"frames", 500}});
+	// It ended at its end.
+	CHECK(run(song.client, "audition.stop") == Json{{"track", 0}, {"media", 0}, {"clip", 0}, {"mode", "off"}});
+	for (int channel = 0; channel < 2; ++channel)
+	{
+		const std::vector<float> output = song.capture(channel, 500);
+		size_t wrong = 0;
+		for (int64_t i = 0; i < 500; ++i)
+			wrong += output[static_cast<size_t>(i)] != (i < 400 ? ramp(500 + i, channel) * 0.5f : 0.0f) ? 1 : 0;
+		CHECK(wrong == 0);
+	}
+	CHECK(run(song.client, "project.get") == before);
+
+	CHECK_FALSE(song.client.call("audition.start", {{"file", file + ".gone"}, {"position", 0}}).ok());
+	CHECK_THAT(song.client.call("audition.start", {{"file", file}, {"position", 4001}}).error,
+		ContainsSubstring("position must be 0 to 4000"));
+	CHECK_THAT(song.client.call("audition.start", {{"file", file}, {"media", 1}, {"position", 0}}).error,
+		ContainsSubstring("a track, a media file or a clip"));
+}
+
 TEST_CASE("auditioning a clip plays its media file with the clip's fades", "[integration]")
 {
 	// The sample editor's play and scrub tools play its clip (reference manual p. 630), with its fades.

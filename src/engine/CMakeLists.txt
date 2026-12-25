@@ -373,6 +373,7 @@ add_library(gnubase-engine STATIC
 	media/audiocd.cpp media/audiocd.h
 	media/backup.cpp media/backup.h
 	media/diskspace.cpp media/diskspace.h
+	media/medialibrary.cpp media/medialibrary.h
 	metronome/clicks.h
 	metronome/metronome.cpp metronome/metronome.h
 	metronome/metronomecommands.cpp metronome/metronomecommands.h

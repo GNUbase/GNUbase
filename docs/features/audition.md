@@ -41,6 +41,9 @@ Crossfade and Play Fade In buttons audition the crossfade's parts on its track t
   fades at its start and end, as the sample editor's play and scrub tools and its Play back Slice play it. The
   result's `clip` is the clip and its `media` the clip's media file, so that a client tells a clip with its fades
   from its media file without them.
+- **A file outside the project** (#196): `file`, a path, instead of `track`, `media` or `clip` plays an audio file that
+  needn't be the project's, as the [media rack](media-rack.md)'s previewer does (reference manual p. 784); `position` and
+  `end` are its sample frames. The status then has `file`, and the project stays as it is.
 - **Auditioning.** The pool panel's Audition button and Space local preview play the selected clip with
   `audition.start` (`clip`, `position` 0 and `end` at its length) and stop it with `audition.stop` ([pool.md](pool.md),
   reference manual pp. 743, 753, 1616).

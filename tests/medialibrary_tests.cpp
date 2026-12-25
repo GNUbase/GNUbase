@@ -1,0 +1,333 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The media library (#196, docs/features/media-library.md): scanning folders for media files, the favorites, browsing
+// the disk, text search, attribute filters and the attributes the user gives files.
+#include "engine/audiofile/audiofile.h"
+#include "engine/engine.h"
+#include "engine/media/medialibrary.h"
+#include "engine/midifile/smf.h"
+#include "platform/audio/device.h"
+#include "testutils/heldjob.h"
+#include "testutils/testutils.h"
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <algorithm>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <string>
+#include <vector>
+
+using namespace gnubase::engine;
+namespace test = gnubase::test;
+namespace fs = std::filesystem;
+using Catch::Matchers::ContainsSubstring;
+
+namespace
+{
+	Json run(Client& client, const std::string& command, Json parameters = Json::object())
+	{
+		const Result result = client.call(command, std::move(parameters));
+		INFO(command << " failed: " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	}
+
+	void writeAudio(const fs::path& path, int64_t frames, int channels = 1)
+	{
+		fs::create_directories(path.parent_path());
+		WriteOptions options;
+		options.sampleRate = 48000.0;
+		options.channels = channels;
+		const auto writer = AudioFileWriter::create(path.u8string(), options);
+		const std::vector<float> samples(static_cast<size_t>(frames) * static_cast<size_t>(channels), 0.25f);
+		writer->write(samples.data(), static_cast<size_t>(frames));
+		writer->close();
+	}
+
+	// Two quarter notes at 60 BPM, then two at 120: 3 seconds.
+	void writeMidi(const fs::path& path)
+	{
+		fs::create_directories(path.parent_path());
+		midifile::File file;
+		file.tracks.resize(1);
+		file.tracks[0].events = {midifile::metaEvent(0, midifile::g_metaTempo, {0x0F, 0x42, 0x40}),
+			midifile::metaEvent(960, midifile::g_metaTempo, {0x07, 0xA1, 0x20})};
+		file.tracks[0].end = 1920;
+		midifile::save(file, path.u8string());
+	}
+
+	void writeText(const fs::path& path)
+	{
+		fs::create_directories(path.parent_path());
+		std::ofstream(path) << "no media";
+	}
+
+	struct Library
+	{
+		test::TempDir dir;
+		fs::path loops = dir.path() / "loops";
+		fs::path settings = dir.path() / "settings";
+		Engine engine{gnubase::audio::makeBackends(), settings};
+		Client client{engine};
+
+		Library()
+		{
+			writeAudio(loops / "Drums 01.wav", 48000);
+			writeAudio(loops / "Snare-Rim.wav", 24000, 2);
+			writeAudio(loops / "deep" / "Bass.wav", 4800);
+			writeMidi(loops / "deep" / "Groove.mid");
+			writeText(loops / "notes.txt");
+			writeText(loops / "broken.wav");
+			writeAudio(loops / "._Drums 01.wav", 10);
+			writeAudio(loops / ".hidden" / "Secret.wav", 10);
+		}
+
+		std::string path(const fs::path& file) const { return (loops / file).u8string(); }
+
+		Json scanned(const Json& started)
+		{
+			const Json job = test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
+			INFO(job.dump());
+			REQUIRE(job.at("state") == "done");
+			return job.at("result");
+		}
+
+		Json scan(const fs::path& folder)
+		{
+			return scanned(run(client, "mediaLibrary.scan", {{"folder", folder.u8string()}}));
+		}
+
+		std::vector<std::string> names(const Json& search = Json::object())
+		{
+			std::vector<std::string> found;
+			const Json result = run(client, "mediaLibrary.search", search);
+			for (const Json& file : result.at("files"))
+				found.push_back(file.at("name").get<std::string>());
+			return found;
+		}
+
+		void tag(const std::vector<std::string>& files, const Json& attributes)
+		{
+			run(client, "mediaLibrary.setAttributes", {{"files", files}, {"attributes", attributes}});
+		}
+	};
+
+	using Names = std::vector<std::string>;
+}
+
+TEST_CASE("a text search combines words with and, or, not, parentheses and quotation marks", "[unit]")
+{
+	const auto fits = [](const std::string& search, const std::string& text)
+	{ return TextSearch(search).matches(text); };
+	CHECK(fits("", "anything"));
+	CHECK(fits("DRUM", "drumloop"));
+	CHECK(fits("drum loop", "loop of drums"));
+	CHECK_FALSE(fits("drum loop", "drums"));
+	CHECK(fits("drum and loop", "drumloop"));
+	CHECK_FALSE(fits("drum + loop", "drum"));
+	CHECK(fits("drum or bass", "bass"));
+	CHECK(fits("drum, bass", "drum"));
+	CHECK_FALSE(fits("drum, bass", "piano"));
+	CHECK_FALSE(fits("not drum", "drum"));
+	CHECK(fits("-drum", "bass"));
+	CHECK(fits("loop -drum", "bass loop"));
+	CHECK_FALSE(fits("snare-rim", "snare-rim")); // the hyphen is "not" (reference manual p. 783)
+	CHECK(fits("\"snare-rim\"", "a snare-rim"));
+	CHECK_FALSE(fits("\"loop of\"", "of loop"));
+	// "and" binds before "or", unless parentheses say otherwise.
+	CHECK(fits("a or b and c", "a"));
+	CHECK_FALSE(fits("(a or b) + c", "a"));
+	CHECK(fits("(a or b) + c", "bc"));
+	CHECK_FALSE(fits("not (a or b)", "b"));
+	CHECK(fits("not not a", "a"));
+	// Half typed searches: what has nothing after it doesn't count.
+	CHECK(fits("a or", "a"));
+	CHECK(fits("a -", "a"));
+	CHECK(fits("a and (", "a"));
+	CHECK(fits("()", "x"));
+	CHECK(fits("\"a", "a"));
+	CHECK_FALSE(fits(") a", "b"));
+}
+
+TEST_CASE("scanning a folder puts its media files into the library and keeps them", "[integration]")
+{
+	Library library;
+	CHECK(library.scan(library.loops) == Json{{"added", 4}, {"changed", 0}, {"removed", 0}, {"unreadable", 1}});
+	CHECK(library.names() == Names{"Bass.wav", "Drums 01.wav", "Groove.mid", "Snare-Rim.wav"});
+	const Json files = run(library.client, "mediaLibrary.search").at("files");
+	CHECK(files.at(3).at("path") == library.path("Snare-Rim.wav"));
+	CHECK(files.at(3).at("type") == "audio");
+	CHECK(files.at(3).at("length") == 0.5);
+	CHECK(files.at(3).at("channels") == 2);
+	CHECK(files.at(3).at("sampleRate") == 48000.0);
+	CHECK(files.at(2).at("type") == "midi");
+	CHECK(files.at(2).at("length") == 3.0);
+	CHECK(files.at(2).at("attributes") == Json{{"tempo", 60.0}});
+
+	// Nothing changed; then a file is new, one changed and one is gone. Attributes stay.
+	library.tag({library.path("Drums 01.wav"), library.path("Snare-Rim.wav")}, {{"category", "Drums"}});
+	CHECK(library.scan(library.loops) == Json{{"added", 0}, {"changed", 0}, {"removed", 0}, {"unreadable", 1}});
+	writeAudio(library.loops / "New.wav", 100);
+	writeAudio(library.loops / "Snare-Rim.wav", 96000);
+	fs::remove(library.loops / "deep" / "Bass.wav");
+	CHECK(library.scanned(run(library.client, "mediaLibrary.scan")) ==
+		Json{{"added", 1}, {"changed", 1}, {"removed", 1}, {"unreadable", 1}});
+	CHECK(library.names() == Names{"Drums 01.wav", "Groove.mid", "New.wav", "Snare-Rim.wav"});
+	const Json snare = run(library.client, "mediaLibrary.search", {{"text", "rim"}}).at("files").at(0);
+	CHECK(snare.at("length") == 2.0);
+	CHECK(snare.at("attributes") == Json{{"category", "Drums"}});
+
+	// Another engine with the same settings folder reads the library.
+	Engine other(gnubase::audio::makeBackends(), library.settings);
+	Client client(other);
+	CHECK(run(client, "mediaLibrary.get").at("folders") == Json::array({library.loops.u8string()}));
+	CHECK(run(client, "mediaLibrary.search", {{"text", "category"}}).at("total") == 0);
+	CHECK(run(client, "mediaLibrary.search", {{"text", "drums"}}).at("total") == 2);
+}
+
+TEST_CASE("the files of a folder that isn't there now stay in the library", "[integration]")
+{
+	Library library;
+	library.scan(library.loops);
+	const fs::path away = library.dir.path() / "away";
+	fs::rename(library.loops, away);
+	CHECK(library.scanned(run(library.client, "mediaLibrary.scan")).at("removed") == 0);
+	CHECK(library.names().size() == 4);
+	CHECK_THAT(library.client.call("mediaLibrary.scan", {{"folder", library.loops.u8string()}}).error,
+		ContainsSubstring("there is no folder"));
+	fs::rename(away, library.loops);
+}
+
+TEST_CASE("scanned folders: one inside another, taking one out, and a cancelled scan", "[integration]")
+{
+	Library library;
+	const Json folders = Json::array({library.loops.u8string()});
+	library.scan(library.loops / "deep");
+	library.scan(library.loops);
+	CHECK(run(library.client, "mediaLibrary.get").at("folders") == folders);
+	library.scan(library.loops / "deep");
+	CHECK(run(library.client, "mediaLibrary.get").at("folders") == folders);
+	CHECK(run(library.client, "mediaLibrary.get").at("files") == 4);
+
+	CHECK_THAT(library.client.call("mediaLibrary.removeFolder", {{"folder", library.path("deep")}}).error,
+		ContainsSubstring("isn't one of the library's folders"));
+	run(library.client, "mediaLibrary.removeFolder", {{"folder", library.loops.u8string()}});
+	CHECK(run(library.client, "mediaLibrary.get").at("files") == 0);
+	CHECK(fs::exists(library.loops / "Drums 01.wav"));
+
+	// A folder taken out while its scan runs brings no files.
+	{
+		test::HeldJob held(library.engine, "mediaLibrary.scan");
+		const Json started = run(library.client, "mediaLibrary.scan", {{"folder", library.loops.u8string()}});
+		REQUIRE(held.waitUntilHeld());
+		CHECK(run(library.client, "mediaLibrary.scan", {{"folder", library.loops.u8string()}}).at("job").at("id") ==
+			started.at("job").at("id"));
+		run(library.client, "mediaLibrary.removeFolder", {{"folder", library.loops.u8string()}});
+		CHECK(held.release());
+		CHECK(library.scanned(started).at("added") == 0);
+	}
+	{
+		test::HeldJob held(library.engine, "mediaLibrary.scan");
+		const Json started = run(library.client, "mediaLibrary.scan", {{"folder", library.loops.u8string()}});
+		REQUIRE(held.waitUntilHeld());
+		run(library.client, "job.cancel", {{"job", started.at("job").at("id")}});
+		CHECK(held.release());
+		CHECK(test::waitForJob(library.client, started.at("job").at("id").get<uint64_t>()).at("state") == "cancelled");
+	}
+	CHECK(library.names().empty());
+
+	CHECK_THAT(library.client.call("mediaLibrary.scan", {{"folder", "loops"}}).error,
+		ContainsSubstring("must be an absolute path"));
+	CHECK_THAT(
+		library.client.call("mediaLibrary.finishScan", {{"files", Json::object()}, {"removed", Json::array()}}).error,
+		ContainsSubstring("only a scan"));
+}
+
+TEST_CASE("searching the library by text, folder, type and attributes", "[integration]")
+{
+	Library library;
+	library.scan(library.loops);
+	const std::string drums = library.path("Drums 01.wav");
+	const std::string snare = library.path("Snare-Rim.wav");
+	const std::string bass = library.path(fs::path("deep") / "Bass.wav");
+	library.tag({drums, snare}, {{"category", "Drum&Percussion"}, {"rating", 4}});
+	library.tag({drums}, {{"style", "Funk"}, {"tempo", 120}});
+	library.tag({bass}, {{"category", "Bass"}, {"style", "Funk"}, {"rating", 5}});
+
+	CHECK(library.names({{"text", "drum"}}) == Names{"Drums 01.wav", "Snare-Rim.wav"}); // the name or an attribute
+	CHECK(library.names({{"text", "funk -drum"}}) == Names{"Bass.wav"});
+	CHECK(library.names({{"text", "120"}}) == Names{"Drums 01.wav"});
+	CHECK(library.names({{"folder", library.path("deep")}}) == Names{"Bass.wav", "Groove.mid"});
+	CHECK(library.names({{"types", {"midi"}}}) == Names{"Groove.mid"});
+
+	const Json filtered = run(library.client, "mediaLibrary.search",
+		{{"filters", {{{"attribute", "category"}, {"values", {"Bass"}}}}}, {"count", {"category", "style", "rating"}}});
+	REQUIRE(filtered.at("total") == 1);
+	CHECK(filtered.at("files").at(0).at("name") == "Bass.wav");
+	// The filtered attribute still counts all its values, the others only what is left.
+	CHECK(filtered.at("counts").at("category") ==
+		Json{{{"value", "Bass"}, {"count", 1}}, {{"value", "Drum&Percussion"}, {"count", 2}}});
+	CHECK(filtered.at("counts").at("rating") == Json::array({{{"value", 5}, {"count", 1}}}));
+	CHECK(library.names({{"filters",
+			  {{{"attribute", "category"}, {"values", {"Bass", "Drum&Percussion"}}},
+				  {{"attribute", "style"}, {"values", {"Funk"}}}}}}) == Names{"Bass.wav", "Drums 01.wav"});
+
+	const Json limited = run(library.client, "mediaLibrary.search", {{"limit", 1}});
+	CHECK(limited.at("files").size() == 1);
+	CHECK(limited.at("total") == 4);
+
+	// Attributes go with null or an empty text; the others stay. The MIDI file's own tempo comes back.
+	const std::string groove = library.path(fs::path("deep") / "Groove.mid");
+	library.tag({groove}, {{"tempo", 90}});
+	library.tag({groove, drums}, {{"tempo", nullptr}, {"style", ""}});
+	const Json files = run(library.client, "mediaLibrary.search").at("files");
+	CHECK(files.at(1).at("attributes") == Json{{"category", "Drum&Percussion"}, {"rating", 4}});
+	CHECK(files.at(2).at("attributes") == Json{{"tempo", 60.0}});
+	CHECK_THAT(
+		library.client
+			.call("mediaLibrary.setAttributes", {{"files", {drums, "nowhere.wav"}}, {"attributes", {{"rating", 1}}}})
+			.error,
+		ContainsSubstring("isn't in the media library"));
+	CHECK(run(library.client, "mediaLibrary.search").at("files") == files); // all or none
+	CHECK_FALSE(
+		library.client.call("mediaLibrary.setAttributes", {{"files", {drums}}, {"attributes", {{"rating", 6}}}}).ok());
+}
+
+TEST_CASE("favorites are scanned folders with a name, and browsing shows the disk", "[integration]")
+{
+	Library library;
+	const std::string loops = library.loops.u8string();
+	Json browsed = run(library.client, "mediaLibrary.browse", {{"folder", loops}});
+	CHECK(browsed.at("folder") == loops);
+	CHECK(browsed.at("parent") == library.dir.path().lexically_normal().u8string());
+	CHECK(
+		browsed.at("folders") == Json::array({{{"name", "deep"}, {"path", library.path("deep")}, {"scanned", false}}}));
+	REQUIRE(browsed.at("files").size() == 3); // broken.wav too: browsing doesn't open the files
+	CHECK(browsed.at("files").at(1).at("name") == "Drums 01.wav");
+	CHECK(browsed.at("files").at(1).at("inLibrary") == false);
+
+	const Json added = run(library.client, "mediaLibrary.addFavorite", {{"folder", loops}});
+	CHECK(added.at("favorite") == Json{{"name", "loops"}, {"folder", loops}});
+	library.scanned(added);
+	browsed = run(library.client, "mediaLibrary.browse", {{"folder", loops}});
+	CHECK(browsed.at("scanned") == true);
+	CHECK(browsed.at("folders").at(0).at("scanned") == true);
+	CHECK(browsed.at("files").at(1).at("inLibrary") == true);
+	CHECK(browsed.at("files").at(1).at("length") == 1.0);
+
+	library.scanned(run(library.client, "mediaLibrary.addFavorite", {{"folder", loops}, {"name", "My Loops"}}));
+	CHECK(run(library.client, "mediaLibrary.get").at("favorites") ==
+		Json::array({{{"name", "My Loops"}, {"folder", loops}}}));
+	Json start = run(library.client, "mediaLibrary.browse");
+	CHECK(start.at("folder").is_null());
+	CHECK(start.at("folders").at(0) == Json{{"name", "My Loops"}, {"path", loops}, {"scanned", true}});
+	run(library.client, "mediaLibrary.removeFavorite", {{"folder", loops}});
+	CHECK(run(library.client, "mediaLibrary.get").at("favorites").empty());
+	CHECK(library.names().size() == 4);
+	CHECK_FALSE(library.client.call("mediaLibrary.removeFavorite", {{"folder", loops}}).ok());
+
+	start = run(library.client, "mediaLibrary.browse");
+	CHECK_FALSE(start.at("folders").empty());
+}

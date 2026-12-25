@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The media rack in the app (#196, docs/features/media-rack.md, reference manual pp. 761-804): its panel, the commands
+// that show it, and what its items do in the project window.
+#include "app/appui.h"
+#include "ui/mediarack.h"
+#include "ui/widgetutils.h"
+
+#include <RmlUi/Core/Context.h>
+#include <RmlUi/Core/ElementDocument.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <set>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace gnubase::app
+{
+	using engine::Json;
+	using Kind = ui::MediaItem::Kind;
+
+	namespace
+	{
+		std::vector<std::filesystem::path> filesOf(const std::vector<ui::MediaItem>& items)
+		{
+			std::vector<std::filesystem::path> files;
+			for (const ui::MediaItem& item : items)
+				if (item.kind == Kind::File)
+					files.push_back(std::filesystem::u8path(item.id));
+			return files;
+		}
+	}
+
+	void AppUi::addMediaRack()
+	{
+		m_docking.add({"media", "Media", "project", "right", [this](Rml::Element& element)
+			{
+				ui::MediaRack::Actions actions;
+				actions.insert = [this](const std::vector<ui::MediaItem>& items) { insertMedia(items); };
+				actions.drop = [this](const std::vector<ui::MediaItem>& items, float x, float y)
+				{ dropMedia(items, x, y); };
+				actions.chooseFolder = [this](std::function<void(const std::string&)> chosen)
+				{
+					const ui::Window* window = m_docking.windowOf("media");
+					ui::FileDialog dialog;
+					dialog.kind = ui::FileDialogKind::Folder;
+					dialog.title = m_strings.text("mediaRack.addFavorite");
+					dialog.parent = (window != nullptr ? *window : m_main).id();
+					m_shell.showFileDialog(dialog,
+						[chosen = std::move(chosen)](const ui::FileDialogResult& result)
+						{
+							if (!result.files.empty())
+								chosen(result.files.front().u8string());
+						});
+				};
+				actions.editAttributes = [this](const std::vector<ui::MediaItem>& items)
+				{ editMediaAttributes(items); };
+				auto rack = std::make_shared<ui::MediaRack>(m_binding, m_strings, element, std::move(actions));
+				m_mediaRack = rack;
+				return rack;
+			}});
+		// Moving a panel destroys its old view, so after the key or menu event.
+		for (const bool floating : {false, true})
+			m_keys.add({floating ? "window.mediaBrowser" : "window.mediaRack",
+				floating ? "Shows the media rack in a window of its own." : "Shows the media rack in the right zone.",
+				[this, floating](ui::Window& /*window*/, Rml::Element* /*zone*/)
+				{
+					m_shell.post(
+						[this, floating]
+						{
+							m_docking.setFloating("media", floating);
+							m_docking.open("media");
+						});
+				}});
+		m_keys.bind({"F5", "window.mediaBrowser"}); // as the reference's window (reference manual p. 772)
+	}
+
+	std::function<void(const engine::Result&)> AppUi::mediaDone()
+	{
+		return [this](const engine::Result& result)
+		{
+			if (!result.ok())
+				m_files.showError(m_main.id(), result.error);
+		};
+	}
+
+	void AppUi::addMediaPlugin(const ui::MediaItem& item)
+	{
+		if (item.kind == Kind::Instrument)
+		{
+			m_binding.send(
+				"track.add", {{"type", "instrument"}, {"instrument", item.id}, {"name", item.name}}, mediaDone());
+			return;
+		}
+		// An effect track with the effect as its first insert (p. 770): one undo step, though the insert needs the new
+		// track's channel, so two transactions with a merge key.
+		const std::string merge = "media rack effect track " + std::to_string(++m_mediaEffectTracks);
+		const auto step = [this, merge](
+							  const char* command, Json parameters, std::function<void(const engine::Result&)> done)
+		{
+			m_binding.send("history.transaction",
+				{{"description", "Add effect track"}, {"merge", merge},
+					{"commands", Json::array({{{"command", command}, {"parameters", std::move(parameters)}}})}},
+				std::move(done));
+		};
+		step("track.add", {{"type", "effect"}, {"name", item.name}},
+			[this, step, plugin = item.id](const engine::Result& added)
+			{
+				if (!added.ok())
+					m_files.showError(m_main.id(), added.error);
+				else
+					step("plugin.insert",
+						{{"channel", added.value.at("results").at(0).at("track").at("channel")}, {"plugin", plugin}},
+						mediaDone());
+			});
+	}
+
+	void AppUi::insertMedia(const std::vector<ui::MediaItem>& items)
+	{
+		if (!m_eventDisplay)
+			return;
+		if (const std::vector<std::filesystem::path> files = filesOf(items); !files.empty())
+		{
+			std::vector<std::string> paths;
+			paths.reserve(files.size());
+			for (const std::filesystem::path& file : files)
+				paths.push_back(file.u8string());
+			m_eventDisplay->insertFiles(paths);
+		}
+		for (const ui::MediaItem& item : items)
+			if (item.kind == Kind::TrackPreset)
+				m_binding.send("track.addFromPreset", {{"name", item.id}}, mediaDone());
+			else if (item.kind == Kind::Instrument || item.kind == Kind::Effect)
+				addMediaPlugin(item);
+	}
+
+	void AppUi::dropMedia(const std::vector<ui::MediaItem>& items, float x, float y)
+	{
+		if (!m_eventDisplay)
+			return;
+		Rml::Vector2f at{x, y};
+		const auto outside = [](const ui::Window& window, Rml::Vector2f point)
+		{
+			const ui::Size size = window.pixelSize();
+			return point.x < 0.0F || point.y < 0.0F || point.x >= static_cast<float>(size.width) ||
+				point.y >= static_cast<float>(size.height);
+		};
+		if (const ui::Window* floating = m_docking.windowOf("media");
+			floating != nullptr && floating->id() != m_main.id())
+		{
+			const std::optional<Rml::Vector2f> point = m_shell.windowPoint(floating->id(), m_main.id(), x, y);
+			if (!outside(*floating, at) || !point)
+				return;
+			at = *point;
+		}
+		if (outside(m_main, at))
+			return;
+		// Files go where the system's file manager would drop them: tracks, the sampler panel, drum pads and so on.
+		if (const std::vector<std::filesystem::path> files = filesOf(items); !files.empty())
+			ui::dropFiles(m_main, {static_cast<int>(at.x), static_cast<int>(at.y)}, files);
+
+		// What the rest is dropped on: the track list or the event display, and a track there if any.
+		bool list = false;
+		bool display = false;
+		uint64_t track = 0;
+		for (const Rml::Element* on = m_main.context().GetElementAtPoint(at); on != nullptr; on = on->GetParentNode())
+		{
+			list = list || on->GetId() == "track-list";
+			display = display || on->GetId() == "event-display";
+			if (track == 0 && on->GetTagName() == "listitem" && on->HasAttribute("type"))
+				track = static_cast<uint64_t>(on->GetAttribute<double>("value", 0.0));
+		}
+		if (!list && !display)
+			return;
+		if (display)
+		{
+			const auto over = m_eventDisplay->trackAt(at.x, at.y);
+			track = over ? over->first : 0;
+		}
+		uint64_t channel = 0;
+		for (const Json& each : m_eventDisplay->project().value("tracks", Json::array()))
+			if (each.at("id") == track && each.at("type") != "midi")
+				channel = each.at("channel").get<uint64_t>();
+		for (const ui::MediaItem& item : items)
+			if (item.kind == Kind::TrackPreset && track != 0)
+				m_binding.send("track.loadPreset", {{"name", item.id}, {"tracks", Json::array({track})}}, mediaDone());
+			else if (item.kind == Kind::TrackPreset)
+				m_binding.send("track.addFromPreset", {{"name", item.id}}, mediaDone());
+			// On the track list an effect makes a track of its own (p. 770), on a track's lane it is an insert.
+			else if (item.kind == Kind::Effect && display && channel != 0)
+				m_binding.send("plugin.insert", {{"channel", channel}, {"plugin", item.id}}, mediaDone());
+			else if (item.kind == Kind::Instrument || item.kind == Kind::Effect)
+				addMediaPlugin(item);
+	}
+
+	void AppUi::editMediaAttributes(const std::vector<ui::MediaItem>& items)
+	{
+		std::string files;
+		std::set<std::string> names;
+		for (const ui::MediaItem& item : items)
+		{
+			files += (files.empty() ? "" : "\n") + item.id;
+			for (const auto& attribute : item.attributes.items())
+				names.insert(attribute.key());
+		}
+		// The values that all the files share, and the names of those that differ.
+		std::vector<std::pair<std::string, std::string>> attributes{{"files", files}};
+		std::string different;
+		for (const std::string& name : names)
+		{
+			const Json first = items.front().attributes.value(name, Json());
+			if (std::any_of(items.begin(), items.end(),
+					[&](const ui::MediaItem& item) { return item.attributes.value(name, Json()) != first; }))
+				different += (different.empty() ? "" : ",") + name;
+			else
+				attributes.emplace_back(
+					name, first.is_string() ? first.get<std::string>() : ui::widgets::format(first.get<float>()));
+		}
+		attributes.emplace_back("different", different);
+		if (auto* open = dynamic_cast<Rml::ElementDocument*>(m_mediaAttributes.get());
+			open != nullptr && open->GetParentNode() != nullptr)
+			open->Close(); // it is about other files
+		ui::Window* window = m_docking.windowOf("media");
+		openOnce(window != nullptr ? *window : m_main, "media-attributes.rml", m_mediaAttributes, attributes);
+	}
+}

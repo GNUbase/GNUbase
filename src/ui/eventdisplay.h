@@ -489,6 +489,9 @@ namespace gnubase::ui
 		// project cursor), and with midi.importSinglePart into one part, on the MIDI or instrument track whose lane
 		// or track list row they are dropped on if any.
 		void importMidi(const std::vector<std::string>& files, bool newProject = false);
+		// The media rack's Insert into Project (#196, reference manual p. 801): imports the files onto new tracks at
+		// the project cursor, as files dropped beside the lanes.
+		void insertFiles(const std::vector<std::string>& files);
 
 		// The commands that key commands bind to, by id: zoom.in, zoom.out, zoom.inVertically, zoom.outVertically,
 		// zoom.full, zoom.toSelection, zoom.toSelectionHorizontally, zoom.undo, zoom.redo and view.autoScroll (on or

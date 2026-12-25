@@ -2112,6 +2112,18 @@
 	{
 		color: #c92d42;
 	}
+	.media-list span.detail
+	{
+		color: #566273;
+	}
+	.media-list listitem.folder.scanned span.name
+	{
+		color: #0969da;
+	}
+	.media-message.error
+	{
+		color: #c92d42;
+	}
 	.history tr.undone, .history tr.undone input.text
 	{
 		color: #566273;

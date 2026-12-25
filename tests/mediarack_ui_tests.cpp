@@ -1,0 +1,465 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The media rack (#196, docs/features/media-rack.md) in the app's project window, driven with ui::Automation as MCP's
+// UI tools drive it. The OS's folder dialog is left out, since tests can't answer it: favorites come from the engine's
+// command. tests/medialibrary_tests.cpp checks the engine's media library.
+#include "engine/audiofile/audiofile.h"
+#include "engine/midifile/smf.h"
+#include "testutils/pseudoaudit.h"
+#include "testutils/testutils.h"
+#include "ui/automation.h"
+#include "ui/docking.h"
+#include "ui/eventdisplay.h"
+#include "uiapp.h"
+
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <filesystem>
+#include <optional>
+#include <string>
+#include <vector>
+
+using namespace gnubase;
+using engine::Json;
+namespace fs = std::filesystem;
+
+namespace
+{
+	using Names = std::vector<std::string>;
+
+	void writeAudio(const fs::path& file, int64_t frames)
+	{
+		fs::create_directories(file.parent_path());
+		engine::WriteOptions options;
+		options.sampleRate = 48000.0;
+		options.channels = 1;
+		const auto writer = engine::AudioFileWriter::create(file.u8string(), options);
+		const std::vector<float> samples(static_cast<size_t>(frames), 0.25F);
+		writer->write(samples.data(), samples.size());
+		writer->close();
+	}
+
+	struct Fixture
+	{
+		test::TempDir dir;
+		fs::path loops = dir.path() / "loops";
+		test::UiApp app;
+		ui::EventDisplay& display;
+
+		explicit Fixture(bool pseudo = false) : app({1000, 680}, pseudo), display(app.appUi().showProject())
+		{
+			writeAudio(loops / "Bass.wav", 48000);
+			writeAudio(loops / "Drums.wav", 96000);
+			writeAudio(loops / "deep" / "Snare.wav", 4800);
+			engine::midifile::File midi;
+			midi.tracks.resize(1);
+			midi.tracks[0].events = {
+				engine::midifile::channelEvent(0, 0x90, 60, 100), engine::midifile::channelEvent(480, 0x80, 60, 0)};
+			midi.tracks[0].end = 480;
+			engine::midifile::save(midi, (loops / "Groove.mid").u8string());
+			app.keys().run("window.mediaRack", Json::object(), app.main(), nullptr);
+			REQUIRE(wait("#media-tile-library"));
+		}
+
+		std::string path(const char* name) const { return (loops / name).u8string(); }
+
+		Json elements(const std::string& selector, std::optional<ui::WindowId> window = std::nullopt)
+		{
+			Json shown = Json::array();
+			const Json found = app.ui().dom(window, selector, 0);
+			for (const Json& each : found.at("elements"))
+				if (each.value("visible", true))
+					shown.push_back(each);
+			return shown;
+		}
+
+		bool wait(const std::string& selector)
+		{
+			return app.waitUntil([&] { return !elements(selector).empty(); });
+		}
+
+		void click(const std::string& selector, int count = 1, ui::MouseButton button = ui::MouseButton::Left,
+			const std::vector<std::string>& modifiers = {})
+		{
+			app.ui().click(std::nullopt, {selector, 0, std::nullopt}, button, count, modifiers);
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		Names rows()
+		{
+			Names names;
+			for (const Json& name : elements("#media-list listitem span.name"))
+				names.push_back(name.value("text", ""));
+			return names;
+		}
+
+		bool shows(const Names& names)
+		{
+			const bool shown = app.waitUntil([&] { return rows() == names; });
+			if (!shown)
+				UNSCOPED_INFO(Json(rows()).dump());
+			return shown;
+		}
+
+		// The row with the name.
+		std::string row(const std::string& name)
+		{
+			const Names all = rows();
+			const auto found = std::find(all.begin(), all.end(), name);
+			REQUIRE(found != all.end());
+			return "#media-list listitem[value='" + std::to_string(found - all.begin()) + "'] span.name";
+		}
+
+		void page(const std::string& tile)
+		{
+			if (elements("#media-tile-" + tile).empty())
+				click("#media-home");
+			REQUIRE(wait("#media-tile-" + tile));
+			click("#media-tile-" + tile);
+		}
+
+		void addFavorite()
+		{
+			const Json added =
+				app.call("mediaLibrary.addFavorite", {{"folder", loops.u8string()}, {"name", "My Loops"}});
+			REQUIRE(app.waitUntil([&]
+				{ return app.call("job.get", {{"job", added.at("job").at("id")}}).at("job").at("state") == "done"; }));
+		}
+
+		void openFavorite()
+		{
+			page("favorites");
+			REQUIRE(wait("button.media-tile.favorite"));
+			click("button.media-tile.favorite");
+			REQUIRE(shows({"Bass.wav", "Drums.wav", "Groove.mid", "Snare.wav"}));
+		}
+
+		Json project() { return app.call("project.get"); }
+
+		std::string trackType(size_t index)
+		{
+			const Json tracks = project().at("tracks");
+			return index < tracks.size() ? tracks[index].at("type").get<std::string>() : std::string();
+		}
+
+		uint64_t addTrack(const std::string& type)
+		{
+			const size_t lanes = display.laneTracks().size();
+			const auto track = app.call("track.add", {{"type", type}}).at("track").at("id").get<uint64_t>();
+			REQUIRE(app.waitUntil([&] { return display.laneTracks().size() == lanes + 1; }));
+			app.shell().step(std::chrono::milliseconds(0));
+			return track;
+		}
+
+		// A point in the event lanes, in dp from their top left corner.
+		ui::Target lanes(int x, int y)
+		{
+			const Json box = elements("event-lanes.events").at(0).at("box");
+			return {"", 0, ui::Point{box.at("x").get<int>() + x, box.at("y").get<int>() + y}};
+		}
+
+		void drag(const std::string& name, const ui::Target& to)
+		{
+			app.ui().drag(std::nullopt, {row(name), 0, std::nullopt}, to);
+		}
+
+		Json insertsOf(uint64_t track)
+		{
+			const Json shown = project();
+			for (const Json& each : shown.at("tracks"))
+				if (each.at("id") == track)
+					return app.call("plugin.list", {{"channel", each.at("channel")}}).at("slots");
+			return Json::array();
+		}
+	};
+}
+
+TEST_CASE("the media rack finds the files of a favorite folder by text, type and attributes", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.openFavorite();
+	CHECK(f.elements("#media-place")[0].at("text") == "My Loops");
+	CHECK(f.elements("#media-message")[0].at("text") == "4 files");
+	CHECK(f.elements("#media-list listitem span.detail")[1].at("text") == "2 s");
+
+	f.click("#media-search");
+	f.app.ui().text(std::nullopt, "bass or snare");
+	CHECK(f.shows({"Bass.wav", "Snare.wav"}));
+	f.click("#media-search-reset");
+	CHECK(f.shows({"Bass.wav", "Drums.wav", "Groove.mid", "Snare.wav"}));
+
+	f.app.call("mediaLibrary.setAttributes",
+		{{"files", {f.path("Drums.wav"), f.path("Bass.wav")}}, {"attributes", {{"style", "Funk"}}}});
+	const auto options = [&f] { return f.elements("#media-filter-style").at(0).at("options"); };
+	REQUIRE(f.app.waitUntil([&] { return options().size() == 2; })); // the rack follows other clients
+	CHECK(options()[1].at("text") == "Funk (2)");
+	f.click("#media-filter-style");
+	f.app.ui().key(std::nullopt, "Down");
+	f.click("#media-filter-style");
+	CHECK(f.shows({"Bass.wav", "Drums.wav"}));
+	f.click("#media-filter-reset");
+	CHECK(f.shows({"Bass.wav", "Drums.wav", "Groove.mid", "Snare.wav"}));
+
+	// Back goes where the rack was; a search on the Home page is for the whole library.
+	f.click("#media-back");
+	REQUIRE(f.wait("button.media-tile.favorite"));
+	f.click("#media-home");
+	REQUIRE(f.wait("#media-tile-library"));
+	f.click("#media-search");
+	f.app.ui().text(std::nullopt, "groove");
+	CHECK(f.shows({"Groove.mid"}));
+
+	// Remove Favorite in the tile's menu; the folder stays in the library.
+	f.click("#media-home");
+	f.page("favorites");
+	REQUIRE(f.wait("button.media-tile.favorite"));
+	f.click("button.media-tile.favorite", 1, ui::MouseButton::Right);
+	f.click("#media-remove-favorite");
+	CHECK(f.app.waitUntil([&f] { return f.elements("button.media-tile.favorite").empty(); }));
+	CHECK(f.app.call("mediaLibrary.get").at("files") == 4);
+}
+
+TEST_CASE("the media rack edits the attributes of the selected files", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.app.call("mediaLibrary.setAttributes",
+		{{"files", {f.path("Bass.wav")}}, {"attributes", {{"category", "Bass"}, {"comment", "old"}}}});
+	f.app.call("mediaLibrary.setAttributes",
+		{{"files", {f.path("Drums.wav")}}, {"attributes", {{"category", "Drums"}, {"comment", "old"}}}});
+	f.openFavorite();
+	f.click(f.row("Bass.wav"));
+	f.click(f.row("Drums.wav"), 1, ui::MouseButton::Left, {"ctrl"});
+	f.click(f.row("Drums.wav"), 1, ui::MouseButton::Right);
+	f.click("#media-edit-attributes");
+	REQUIRE(f.wait("#media-attributes-dialog"));
+	const auto value = [&f](const std::string& name)
+	{ return f.elements("#media-attribute-" + name).at(0).at("attributes").value("value", ""); };
+	CHECK(value("comment") == "old");
+	CHECK(value("category").empty()); // the files' differ
+	f.click("#media-attribute-tempo");
+	f.app.ui().text(std::nullopt, "fast");
+	f.click("#media-attributes-save");
+	CHECK(f.elements("#media-attributes-message")[0].at("text") == "The tempo must be a number.");
+	f.click("#media-attribute-tempo", 2);
+	f.app.ui().text(std::nullopt, "120.5");
+	f.click("#media-attributes-save");
+	REQUIRE(f.app.waitUntil([&f] { return f.elements("#media-attributes-dialog").empty(); }));
+	const Json files = f.app.call("mediaLibrary.search", {{"text", "old"}}).at("files");
+	REQUIRE(files.size() == 2);
+	CHECK(files[0].at("attributes") == Json{{"category", "Bass"}, {"comment", "old"}, {"tempo", 120.5}});
+	CHECK(files[1].at("attributes") == Json{{"category", "Drums"}, {"comment", "old"}, {"tempo", 120.5}});
+	CHECK(f.app.waitUntil(
+		[&f] { return f.elements("#media-list listitem span.detail")[1].at("text") == "2 s, 120.5 BPM"; }));
+}
+
+TEST_CASE("the media rack's file browser shows the disk and scans folders", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.app.call("mediaLibrary.removeFolder", {{"folder", f.loops.u8string()}});
+	f.page("browser");
+	REQUIRE(f.app.waitUntil([&f] { return !f.rows().empty(); }));
+	CHECK(f.rows().front() == "My Loops"); // the favorites come first
+	f.click(f.row("My Loops"), 2);
+	REQUIRE(f.shows({"deep", "Bass.wav", "Drums.wav", "Groove.mid"}));
+	CHECK(f.elements("#media-scan.checked").empty());
+	CHECK(f.elements("#media-list listitem.scanned").empty());
+	f.click("#media-scan");
+	CHECK(f.app.waitUntil([&f] { return f.app.call("mediaLibrary.get").at("files") == 4; }));
+	CHECK(f.wait("#media-scan.checked"));
+	CHECK(f.wait("#media-list listitem.scanned"));
+
+	f.click(f.row("deep"), 2);
+	REQUIRE(f.shows({"Snare.wav"}));
+	f.click("#media-up");
+	REQUIRE(f.shows({"deep", "Bass.wav", "Drums.wav", "Groove.mid"}));
+	f.click("#media-scan");
+	CHECK(f.app.waitUntil([&f] { return f.app.call("mediaLibrary.get").at("files") == 0; }));
+	f.click(f.row("deep"));
+	f.click("#media-add-favorite"); // the folder selected
+	CHECK(f.app.waitUntil([&f] { return f.app.call("mediaLibrary.get").at("favorites").size() == 2; }));
+}
+
+TEST_CASE("the media rack previews audio files, by hand and once they are selected", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.openFavorite();
+	CHECK_FALSE(f.elements("#media-play:disabled").empty());
+	f.click(f.row("Groove.mid"));
+	CHECK_FALSE(f.elements("#media-play:disabled").empty()); // no preview for MIDI files yet
+	f.click("#media-loop");                                  // so that the preview goes on until it is stopped
+	f.click(f.row("Drums.wav"));
+	const auto started = [&f]
+	{
+		Names files;
+		const Json log = f.app.call("engine.commandLog");
+		for (const Json& entry : log.at("commands"))
+			if (entry.at("command") == "audition.start")
+				files.push_back(entry.at("parameters").at("file").get<std::string>());
+		return files;
+	};
+	CHECK(started().empty());
+	f.click("#media-play");
+	REQUIRE(f.wait("#media-play.checked"));
+	CHECK(started() == Names{f.path("Drums.wav")});
+	f.click("#media-play");
+	CHECK(f.app.waitUntil([&f] { return f.elements("#media-play.checked").empty(); }));
+	f.click(f.row("Drums.wav"));
+	f.app.ui().key(std::nullopt, "Space");
+	CHECK(f.wait("#media-play.checked"));
+
+	f.click("#media-auto-play");
+	f.click(f.row("Bass.wav"));
+	CHECK(f.app.waitUntil([&] { return started().back() == f.path("Bass.wav"); }));
+	CHECK(f.app.call("settings.get", {{"key", "ui.mediaPreview"}}).at("value") ==
+		Json{{"loop", true}, {"autoPlay", true}, {"level", 1.0}});
+	CHECK(f.project().at("media").empty());
+}
+
+TEST_CASE("media files go into the project with a double click and by drag and drop", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.app.call("settings.set", {{"key", "editing.onImportAudio"}, {"value", "useSettings"}});
+	const uint64_t track = f.addTrack("audio");
+	f.openFavorite();
+	f.click(f.row("Bass.wav"), 2); // a new track at the project cursor
+	REQUIRE(f.app.waitUntil([&f] { return f.project().at("audioEvents").size() == 1; }));
+	CHECK(f.project().at("tracks").size() == 2);
+	f.click(f.row("Groove.mid"));
+	f.click(f.row("Groove.mid"), 1, ui::MouseButton::Right);
+	f.click("#media-insert");
+	REQUIRE(f.app.waitUntil([&f] { return f.project().at("midiParts").size() == 1; }));
+
+	f.drag("Drums.wav", f.lanes(80, 10));
+	REQUIRE(f.app.waitUntil([&f] { return f.project().at("audioEvents").size() == 2; }));
+	const Json events = f.project().at("audioEvents");
+	const auto dropped =
+		std::find_if(events.begin(), events.end(), [&](const Json& event) { return event.at("track") == track; });
+	REQUIRE(dropped != events.end());
+	CHECK(dropped->at("position").get<int64_t>() > 0);
+	// Let go over the rack itself, nothing happens.
+	const size_t steps = f.app.call("history.get").at("steps").size();
+	f.drag("Drums.wav", {f.row("Bass.wav"), 0, std::nullopt});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	CHECK(f.app.call("history.get").at("steps").size() == steps);
+}
+
+TEST_CASE("instruments and effects go into the project from the media rack", "[ui]")
+{
+	Fixture f;
+	const uint64_t audio = f.addTrack("audio");
+	f.page("instruments");
+	REQUIRE(f.app.waitUntil([&f] { return !f.rows().empty(); }));
+	const std::string instrument = f.rows().front();
+	f.click(f.row(instrument), 2);
+	REQUIRE(f.app.waitUntil([&f] { return f.trackType(1) == "instrument"; }));
+	CHECK(f.project().at("tracks")[1].at("name") == instrument);
+
+	f.page("effects");
+	REQUIRE(f.app.waitUntil([&] { return !f.rows().empty() && f.rows().front() != instrument; }));
+	f.click("#media-search");
+	f.app.ui().text(std::nullopt, "delay");
+	REQUIRE(f.app.waitUntil([&f] { return f.rows().size() == 1; }));
+	const std::string effect = f.rows().front();
+	// Onto a track's lane it is an insert, onto the track list an effect track, in one undo step.
+	f.drag(effect, f.lanes(80, 10));
+	REQUIRE(f.app.waitUntil([&] { return f.insertsOf(audio).size() == 1; }));
+	const size_t steps = f.app.call("history.get").at("steps").size();
+	f.drag(effect, {"#track-list", 0, std::nullopt});
+	REQUIRE(f.app.waitUntil(
+		[&]
+		{
+			const Json tracks = f.project().at("tracks");
+			return tracks.size() == 3 && f.insertsOf(tracks[2].at("id").get<uint64_t>()).size() == 1;
+		}));
+	CHECK(f.trackType(2) == "effect");
+	CHECK(f.app.call("history.get").at("steps").size() == steps + 1);
+}
+
+TEST_CASE("track presets add tracks or give a track their sound from the media rack", "[ui]")
+{
+	Fixture f;
+	const uint64_t track = f.addTrack("audio");
+	const auto volume = [&f](size_t index)
+	{
+		const Json project = f.project();
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("id") == project.at("tracks").at(index).at("channel"))
+				return channel.at("volume").get<double>();
+		return 0.0;
+	};
+	const Json channel = f.project().at("tracks")[0].at("channel");
+	f.app.call("channel.set", {{"channel", channel}, {"volume", -12.0}});
+	f.app.call("track.savePreset", {{"tracks", {track}}, {"name", "Quiet"}});
+	f.app.call("channel.set", {{"channel", channel}, {"volume", 0.0}});
+	f.page("trackPresets");
+	REQUIRE(f.shows({"Quiet"}));
+	f.drag("Quiet", f.lanes(80, 10));
+	CHECK(f.app.waitUntil([&] { return volume(0) == -12.0; }));
+	CHECK(f.project().at("tracks").size() == 1);
+	f.click(f.row("Quiet"), 2);
+	REQUIRE(f.app.waitUntil([&f] { return f.project().at("tracks").size() == 2; }));
+	CHECK(volume(1) == -12.0);
+}
+
+TEST_CASE("F5 shows the media rack in a window of its own, from which files drag into the project", "[ui]")
+{
+	Fixture f;
+	f.addFavorite();
+	f.app.call("settings.set", {{"key", "editing.onImportAudio"}, {"value", "useSettings"}});
+	const uint64_t track = f.addTrack("audio");
+	f.app.ui().key(f.app.main().id(), "F5");
+	const auto window = [&f]
+	{
+		const ui::Window* found = f.app.appUi().docking().windowOf("media");
+		return found == nullptr ? ui::WindowId{0} : found->id();
+	};
+	REQUIRE(f.app.waitUntil([&] { return window() != 0 && !f.elements("#media-tile-library", window()).empty(); }));
+	f.app.ui().click(window(), {"#media-tile-library", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#media-list listitem", window()).size() == 4; }));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const Json box = f.app.ui().dom(f.app.main().id(), "event-lanes.events", 0).at("elements").at(0).at("box");
+	f.app.dragAcross(window(), {"#media-list listitem[value='0'] span.name", 0, std::nullopt}, f.app.main().id(),
+		{box.at("x").get<int>() + 80, box.at("y").get<int>() + 10});
+	REQUIRE(f.app.waitUntil([&f] { return f.project().at("audioEvents").size() == 1; }));
+	CHECK(f.project().at("audioEvents")[0].at("track") == track);
+
+	f.app.keys().run("window.mediaRack", Json::object(), f.app.main(), nullptr);
+	CHECK(f.app.waitUntil([&] { return window() == 0 && !f.elements("#media-tile-library").empty(); }));
+}
+
+TEST_CASE("the media rack and its attributes dialog are translated in pseudo mode", "[ui]")
+{
+	Fixture f(true);
+	f.addFavorite();
+	const auto audit = [&f](const std::string& selector)
+	{
+		INFO(selector);
+		const Json tree = f.app.ui().dom(std::nullopt, selector, 20).at("elements");
+		REQUIRE(tree.size() == 1);
+		INFO(tree.dump(1));
+		CHECK(test::translatedTree(tree[0]));
+	};
+	audit("#media-rack");
+	for (const char* page : {"library", "favorites", "browser", "instruments", "effects", "trackPresets"})
+	{
+		INFO(page);
+		f.page(page);
+		f.app.shell().step(std::chrono::milliseconds(0));
+		audit("#media-rack");
+	}
+	f.openFavorite();
+	audit("#media-rack");
+	f.click(f.row("Bass.wav"));
+	f.click(f.row("Bass.wav"), 1, ui::MouseButton::Right);
+	audit("#media-list-menu");
+	f.click("#media-edit-attributes");
+	REQUIRE(f.wait("#media-attributes-dialog"));
+	audit("#media-attributes-dialog");
+}

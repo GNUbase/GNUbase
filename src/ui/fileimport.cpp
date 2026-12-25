@@ -78,6 +78,14 @@ namespace gnubase::ui
 		startImport(files, std::move(import));
 	}
 
+	void EventDisplay::insertFiles(const std::vector<std::string>& files)
+	{
+		Import import;
+		import.dropped = true;
+		import.sample = std::max<int64_t>(m_cursorSample, 0);
+		startImport(files, std::move(import));
+	}
+
 	void EventDisplay::startImport(const std::vector<std::string>& files, Import import)
 	{
 		std::vector<std::string> audio;
