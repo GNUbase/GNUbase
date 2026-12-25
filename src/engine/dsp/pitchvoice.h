@@ -13,10 +13,12 @@ namespace gnubase::engine::dsp
 {
 	using Channels = std::vector<std::vector<float>>;
 
-	// Flattens the pitch of each note towards its middle pitch by amount, 0 (as it is) to 1 (no vibrato), by playing
-	// the note's audio that much faster or slower as its pitch moves.
+	// Flattens the steady pitch of each note towards its middle pitch by amount, 0 (as it is) to 1 (no vibrato), by
+	// playing the note's audio that much faster or slower as its pitch moves. Slides between notes stay as they are.
+	// checkCancelled, if given, runs now and then.
 	Channels reduceVibrato(const Channels& audio, const analysis::PitchCurve& curve,
-		const std::vector<analysis::PitchSegment>& notes, double amount);
+		const std::vector<analysis::PitchSegment>& notes, double amount,
+		const std::function<void()>& checkCancelled = {});
 
 	struct ShiftedNote
 	{

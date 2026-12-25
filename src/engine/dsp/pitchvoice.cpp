@@ -40,7 +40,7 @@ namespace gnubase::engine::dsp
 	}
 
 	Channels reduceVibrato(const Channels& audio, const analysis::PitchCurve& curve,
-		const std::vector<analysis::PitchSegment>& notes, double amount)
+		const std::vector<analysis::PitchSegment>& notes, double amount, const std::function<void()>& checkCancelled)
 	{
 		Channels result = audio;
 		if (amount <= 0.0)
@@ -51,18 +51,22 @@ namespace gnubase::engine::dsp
 			// Where each sample of the flattened note comes from: on through the note, slower where it is sharp.
 			positions.clear();
 			double position = 0.0;
-			for (int64_t i = note.start; i < note.end; ++i)
+			for (int64_t i = note.steadyStart; i < note.steadyEnd; ++i)
 			{
 				positions.push_back(position);
-				const double pitch = curve.at(static_cast<double>(note.start) + position);
+				const double pitch = curve.at(static_cast<double>(note.steadyStart) + position);
 				position += pitch == 0.0 ? 1.0 : std::exp2(-amount * (pitch - note.pitch) / 12.0);
 			}
-			// The note ends where it did.
-			const double scale = static_cast<double>(note.end - note.start) / position;
+			// The steady part ends where it did.
+			const double scale = static_cast<double>(note.steadyEnd - note.steadyStart) / position;
 			for (size_t c = 0; c < audio.size(); ++c)
 				for (size_t i = 0; i < positions.size(); ++i)
-					result[c][static_cast<size_t>(note.start) + i] =
-						between(audio[c], static_cast<double>(note.start) + (positions[i] * scale));
+				{
+					if (checkCancelled && i % 4096 == 0)
+						checkCancelled();
+					result[c][static_cast<size_t>(note.steadyStart) + i] =
+						between(audio[c], static_cast<double>(note.steadyStart) + (positions[i] * scale));
+				}
 		}
 		return result;
 	}

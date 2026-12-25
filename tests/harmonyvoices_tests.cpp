@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
+#include <stdexcept>
 #include <string>
 #include <vector>
 
@@ -35,6 +36,7 @@ namespace
 		double pitch = 0.0; // a MIDI note, 0 for a pause
 		double seconds = 0.5;
 		double vibrato = 0.0; // semitones either way, 5.5 times a second
+		double from = 0.0;    // the MIDI note it slides from, 0 for none
 	};
 
 	// Tones with ten harmonics, one after the other without a gap in the phase, as a voice sings a line.
@@ -47,7 +49,9 @@ namespace
 			const auto frames = static_cast<int>(std::lround(tone.seconds * rate));
 			for (int i = 0; i < frames; ++i)
 			{
-				const double pitch = tone.pitch + (tone.vibrato * std::sin(2.0 * g_pi * 5.5 * i / rate));
+				const double slide = tone.from > 0.0 ? (1.0 + std::cos(g_pi * i / frames)) / 2.0 : 0.0; // 1 to 0
+				const double pitch = tone.pitch + (slide * (tone.from - tone.pitch)) +
+					(tone.vibrato * std::sin(2.0 * g_pi * 5.5 * i / rate));
 				phase += 440.0 * std::exp2((pitch - 69.0) / 12.0) / rate;
 				double sample = 0.0;
 				for (int k = 1; tone.pitch > 0.0 && k <= 10; ++k)
@@ -230,6 +234,53 @@ TEST_CASE("a sung line splits into its notes, vibrato and all", "[unit]")
 	CHECK(notes[0].end == notes[1].start); // legato: no gap
 }
 
+TEST_CASE("notes with a slide between them meet in it, and all of it is shifted", "[unit]")
+{
+	for (const Tone& slide : {Tone{64.0, 0.12, 0.0, 60.0}, Tone{67.0, 0.15, 0.0, 60.0}, Tone{60.0, 0.2, 0.0, 72.0}})
+	{
+		INFO(slide.from << " to " << slide.pitch);
+		const std::vector<float> audio = sing({{slide.from, 0.5}, slide, {slide.pitch, 0.5}});
+		const engine::analysis::PitchCurve curve = engine::analysis::pitchCurve(audio, g_rate);
+		const auto notes = engine::analysis::pitchSegments(curve, static_cast<int64_t>(audio.size()));
+		REQUIRE(notes.size() == 2);
+		CHECK(notes[0].pitch == Approx(slide.from).margin(0.1));
+		CHECK(notes[1].pitch == Approx(slide.pitch).margin(0.1));
+		CHECK(notes[0].end == notes[1].start);
+		CHECK(static_cast<double>(notes[0].end) / g_rate == Approx(0.5 + (slide.seconds / 2.0)).margin(0.03));
+		CHECK(notes[0].steadyEnd < notes[0].end);
+		CHECK(notes[1].steadyStart > notes[1].start);
+
+		// Reducing the vibrato leaves the slide and the notes' pitches alone.
+		const std::vector<float> flat = engine::dsp::reduceVibrato({audio}, curve, notes, 1.0).front();
+		CHECK(std::equal(audio.begin() + notes[0].steadyEnd, audio.begin() + notes[1].steadyStart,
+			flat.begin() + notes[0].steadyEnd));
+		CHECK(pitchAt(flat, 0.25) == Approx(slide.from).margin(0.1));
+
+		const std::vector<float> shifted = engine::dsp::shiftNotes(
+			{audio}, g_rate, {{notes[0].start, notes[0].end, -7.0}, {notes[1].start, notes[1].end, -6.0}})
+											   .front();
+		const engine::analysis::PitchCurve moved = engine::analysis::pitchCurve(shifted, g_rate);
+		REQUIRE(moved.notes.size() == curve.notes.size());
+		double least = 100.0; // how far the pitch is from the original's at least, where there is one
+		for (size_t i = 0; i < curve.notes.size(); ++i)
+			if (curve.notes[i] != 0.0 && moved.notes[i] != 0.0)
+				least = std::min(least, std::abs(curve.notes[i] - moved.notes[i]));
+		CHECK(least > 4.0);
+	}
+}
+
+TEST_CASE("a sound that slides all the way is one note", "[unit]")
+{
+	const std::vector<float> audio = sing({{0.0, 0.1}, {67.0, 0.12, 0.0, 60.0}, {0.0, 0.1}});
+	const auto notes = engine::analysis::pitchSegments(
+		engine::analysis::pitchCurve(audio, g_rate), static_cast<int64_t>(audio.size()));
+	REQUIRE(!notes.empty());
+	CHECK(static_cast<double>(notes.front().start) / g_rate == Approx(0.1).margin(0.03));
+	CHECK(static_cast<double>(notes.back().end) / g_rate == Approx(0.22).margin(0.03));
+	for (size_t i = 1; i < notes.size(); ++i)
+		CHECK(notes[i].start == notes[i - 1].end);
+}
+
 TEST_CASE("reducing vibrato flattens a note and keeps its place", "[unit]")
 {
 	const std::vector<float> audio = sing({{0.0, 0.1}, {64.0, 1.0, 0.7}, {0.0, 0.1}});
@@ -245,6 +296,15 @@ TEST_CASE("reducing vibrato flattens a note and keeps its place", "[unit]")
 	CHECK(flat.size() == audio.size());
 	CHECK(deviation(flat, 0.2, 1.0, 64.0) < 0.2);
 	CHECK(std::equal(audio.begin(), audio.begin() + notes[0].start, flat.begin()));
+
+	// It can be cancelled in the middle of a note.
+	int calls = 0;
+	const auto cancel = [&calls]
+	{
+		if (++calls == 5)
+			throw std::runtime_error("cancelled");
+	};
+	CHECK_THROWS_AS(engine::dsp::reduceVibrato({audio}, curve, notes, 1.0, cancel), std::runtime_error);
 }
 
 TEST_CASE("shifting notes moves them alone", "[unit]")
@@ -340,6 +400,52 @@ TEST_CASE("harmony voices follow the voices of the chord track's voicings", "[in
 	CHECK(pitchAt(f.played(plain.at("events").at(0)), 1.5, 44100.0) == Approx(67.0).margin(0.1));
 }
 
+TEST_CASE("harmony voices take the fixed intervals under an undefined chord", "[integration]")
+{
+	Fixture f(sing({{62.0, 1.0}, {64.0, 1.0}})); // from 1 s and 2 s, beats 2 and 4
+	f.call("chord.add", {{"position", 0}, {"chord", "C"}});
+	f.call("chord.add", {{"position", 4 * time::g_ticksPerQuarter}, {"chord", "X"}});
+	const Json lowest = f.call("chord.get").at("events").at(0).at("pitches").front();
+	const Json made = f.generate();
+	const std::vector<double> semitones = {3.0, -3.0, -6.0, -9.0};
+	for (size_t voice = 0; voice < 4; ++voice)
+	{
+		INFO(voice);
+		CHECK(pitchAt(f.played(made.at("events").at(voice)), 1.5) == Approx(64.0 + semitones[voice]).margin(0.1));
+	}
+	CHECK(pitchAt(f.played(made.at("events").at(3)), 0.5) == Approx(lowest.get<int>()).margin(0.1));
+}
+
+TEST_CASE("harmony voices follow Shift Chords", "[integration]")
+{
+	Fixture f(sing({{62.0, 1.0}, {64.0, 1.0}})); // the second note from 2 s, beat 4
+	f.call("chord.add", {{"position", 0}, {"chord", "C"}});
+	f.call("chord.add", {{"position", (4 * time::g_ticksPerQuarter) + (time::g_ticksPerQuarter / 2)}, {"chord", "F"}});
+	const Json chords = f.call("chord.get").at("events");
+	REQUIRE(chords.at(0).at("pitches").back() != chords.at(1).at("pitches").back());
+	for (const size_t chord : {size_t{0}, size_t{1}})
+	{
+		INFO(chord);
+		if (chord == 1)
+			f.call("chord.setTrack", {{"shiftChords", -time::g_ticksPerQuarter / 2}});
+		const Json made = f.generate({{"voices", 1}});
+		CHECK(pitchAt(f.played(made.at("events").at(0)), 1.5) ==
+			Approx(chords.at(chord).at("pitches").back().get<int>()).margin(0.1));
+	}
+}
+
+TEST_CASE("a note that the singer slides to takes the chord where its pitch is reached", "[integration]")
+{
+	Fixture f(sing({{62.0, 0.8}, {72.0, 0.2, 0.0, 62.0}, {72.0, 1.0}})); // the slide ends at 2 s, beat 4
+	f.call("chord.add", {{"position", 0}, {"chord", "C"}});
+	f.call("chord.add", {{"position", 4 * time::g_ticksPerQuarter}, {"chord", "F"}});
+	const Json chords = f.call("chord.get").at("events");
+	REQUIRE(chords.at(0).at("pitches").back() != chords.at(1).at("pitches").back());
+	const std::vector<float> audio = f.played(f.generate({{"voices", 1}}).at("events").at(0));
+	CHECK(pitchAt(audio, 0.4) == Approx(chords.at(0).at("pitches").back().get<int>()).margin(0.1));
+	CHECK(pitchAt(audio, 1.5) == Approx(chords.at(1).at("pitches").back().get<int>()).margin(0.1));
+}
+
 TEST_CASE("harmony voices of a stretched event follow the chords where its notes play", "[integration]")
 {
 	Fixture f(sing({{62.0, 0.5}, {64.0, 0.5}}));
@@ -377,6 +483,12 @@ TEST_CASE("generating harmony voices refuses what doesn't fit", "[integration]")
 	CHECK_FALSE(f.fails({{"event", f.event}, {"reduceVibrato", 101}}).empty());
 	f.call("event.toPart", {{"events", {f.event}}});
 	CHECK_THAT(f.fails({{"event", f.event}}), ContainsSubstring("audio part"));
+
+	Fixture frozen(sing({{60.0, 0.3}}));
+	frozen.call("audio.setDevice", {{"blockSize", 64}});
+	const Json freeze = frozen.call("track.freeze", {{"tracks", {frozen.track}}, {"tail", 0}});
+	REQUIRE(test::waitForJob(frozen.client, freeze.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	CHECK_THAT(frozen.fails({{"event", frozen.event}}), ContainsSubstring("frozen"));
 
 	Fixture silent(std::vector<float>(24000));
 	const Json before = silent.call("project.get");

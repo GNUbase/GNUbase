@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstddef>
 #include <iterator>
+#include <utility>
 
 namespace gnubase::engine::analysis
 {
@@ -21,7 +22,7 @@ namespace gnubase::engine::analysis
 		// ponytail: notes shorter than about 90 ms go to their neighbours; #183's segment editing needs finer ones.
 		constexpr size_t g_medianHops = 18;
 		constexpr double g_newNote = 0.6;    // semitones from the note's pitch where another one starts
-		constexpr size_t g_shortestHops = 8; // shorter notes are left out
+		constexpr size_t g_shortestHops = 8; // shorter ones go to the notes next to them
 
 		double median(std::vector<double> values)
 		{
@@ -120,13 +121,13 @@ namespace gnubase::engine::analysis
 		std::vector<PitchSegment> segments;
 		const auto sampleOf = [&](size_t index)
 		{ return std::min(length, static_cast<int64_t>(std::llround(static_cast<double>(index) * curve.hop))); };
-		const auto add = [&](size_t first, size_t last)
+		// A note from first to last whose own pitch lasts from steady to steadyEnd.
+		const auto add = [&](size_t first, size_t last, size_t steady, size_t steadyEnd)
 		{
-			if (last - first < g_shortestHops)
-				return;
 			const auto begin = curve.notes.begin();
 			segments.push_back({sampleOf(first), sampleOf(last),
-				median({begin + static_cast<std::ptrdiff_t>(first), begin + static_cast<std::ptrdiff_t>(last)})});
+				median({begin + static_cast<std::ptrdiff_t>(steady), begin + static_cast<std::ptrdiff_t>(steadyEnd)}),
+				sampleOf(steady), sampleOf(steadyEnd)});
 		};
 		for (size_t from = 0; from < curve.notes.size();)
 		{
@@ -139,6 +140,12 @@ namespace gnubase::engine::analysis
 			const auto count = static_cast<size_t>(std::distance(begin, std::find(begin, curve.notes.end(), 0.0)));
 			// The pitch without vibrato: the median around each value, at the ends of a sound the one next to them.
 			const size_t width = std::min(count, (2 * g_medianHops) + 1);
+			std::vector<std::pair<size_t, size_t>> steady; // where the pitch stays long enough for a note
+			const auto stays = [&](size_t first, size_t last)
+			{
+				if (last - first >= g_shortestHops)
+					steady.emplace_back(from + first, from + last);
+			};
 			size_t start = 0;
 			double sum = 0.0;
 			for (size_t i = 0; i < count; ++i)
@@ -148,13 +155,26 @@ namespace gnubase::engine::analysis
 					{begin + static_cast<std::ptrdiff_t>(low), begin + static_cast<std::ptrdiff_t>(low + width)});
 				if (i > start && std::abs(pitch - (sum / static_cast<double>(i - start))) > g_newNote)
 				{
-					add(from + start, from + i);
+					stays(start, i);
 					start = i;
 					sum = 0.0;
 				}
 				sum += pitch;
 			}
-			add(from + start, from + count);
+			stays(start, count);
+			// A sound that slides all the way is one note.
+			if (steady.empty() && count >= g_shortestHops)
+				steady.emplace_back(from, from + count);
+			// What is between two notes of a sound, such as a slide, belongs half to each, and its ends to the notes
+			// there.
+			size_t first = from;
+			for (size_t i = 0; i < steady.size(); ++i)
+			{
+				const auto [begins, ends] = steady[i];
+				const size_t last = i + 1 < steady.size() ? (ends + steady[i + 1].first) / 2 : from + count;
+				add(first, last, begins, ends);
+				first = last;
+			}
 			from += count;
 		}
 		// A sound's pitch shows only once a window is full of it, so a note next to a pause starts a little earlier

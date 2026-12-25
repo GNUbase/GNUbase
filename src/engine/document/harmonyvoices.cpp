@@ -100,9 +100,9 @@ namespace gnubase::engine
 		// that the singer's intonation stays; without a chord there by the voice's own interval.
 		double shiftOf(const Task& task, int voice, const analysis::PitchSegment& note)
 		{
-			// A singer may start a note a little before the chord it belongs to.
-			const double at = static_cast<double>(task.start) + static_cast<double>(note.start) +
-				std::min(task.media.sampleRate * 0.05, static_cast<double>(note.end - note.start) / 2.0);
+			// A singer may start a note a little before the chord it belongs to, and slide to it even earlier.
+			const double at = static_cast<double>(task.start) + static_cast<double>(note.steadyStart) +
+				std::min(task.media.sampleRate * 0.05, static_cast<double>(note.steadyEnd - note.steadyStart) / 2.0);
 			const midi::Harmony* harmony = nullptr;
 			for (const auto& [from, chord] : task.chords)
 				if (from <= at)
@@ -176,7 +176,7 @@ namespace gnubase::engine
 			const analysis::PitchCurve curve = analysis::pitchCurve(mono, task.media.sampleRate, checkCancelled);
 			const std::vector<analysis::PitchSegment> notes = analysis::pitchSegments(curve, task.end - task.start);
 			require(!notes.empty(), "no notes found in the audio event: harmony voices need monophonic audio");
-			audio = dsp::reduceVibrato(audio, curve, notes, task.reduceVibrato);
+			audio = dsp::reduceVibrato(audio, curve, notes, task.reduceVibrato, checkCancelled);
 			job.progress(0.1, task.media.path);
 
 			Files files;

@@ -12,9 +12,11 @@ voice's pitches, on new tracks.
    mixed, every 5 ms between 50 and 1200 Hz with the YIN method (de Cheveigné and Kawahara, 2002), on the audio averaged
    down to about 12 kHz. Silence, breath, consonants and chords have no pitch. `pitchSegments` makes notes of the curve: a
    note ends where the pitch does, or where the median of the pitch over 185 ms, which vibrato hardly moves, goes more
-   than 0.6 semitones from the note's. Audio without any note fails the job.
+   than 0.6 semitones from the note's. What is too short for a note, such as the parts of a slide, belongs to the notes
+   next to it: two notes with a slide between them meet in its middle. Audio without any note fails the job.
 2. **Reduce Vibrato Strength** (`dsp::reduceVibrato`) plays each note's audio a little faster or slower as its pitch moves
-   around its middle, so that 100 % leaves a nearly level pitch. The note starts and ends where it did.
+   around its middle, so that 100 % leaves a nearly level pitch. The note starts and ends where it did, and the slides
+   from and to other notes stay as they are.
 3. **Moving the notes** (`dsp::shiftNotes`), once per voice: Rubber Band Library's offline mode shifts each note with its
    formants kept ([time-stretch.md](../time-stretch.md)), and 6 ms crossfades join it to what is around it. Notes that
    follow each other without a gap and move alike are shifted as one. What is between the notes stays as it is, sample for
@@ -35,8 +37,8 @@ voice's pitches, on new tracks.
 
 With chord events on the chord track ([chord-track.md](chord-track.md)), a note moves to its voice's pitch in the voicing
 of the chord playing at the note's start, as Single Voice maps the notes of MIDI tracks, with the chord track's voicing
-settings and Shift Chords. The chord counts that plays 50 ms after the note's start, or in the middle of a shorter note,
-so that a note sung a little early belongs to its chord. The note's place on the timeline follows the clip's warp. Notes
+settings and Shift Chords. The chord counts that plays 50 ms after the note reaches its pitch, or in the middle of a
+shorter note, so that a note sung a little early or slid to belongs to its chord. The note's place on the timeline follows the clip's warp. Notes
 move by whole semitones, which keeps the singer's intonation. Before the first chord event, under an undefined chord and
 while the chord track is muted, the intervals without a chord track count.
 
@@ -69,12 +71,13 @@ The dialog stays open while the job runs, shows how far it is, and closes when i
 ## Checks
 
 `tests/harmonyvoices_tests.cpp`: the pitch curve over the voice's range and at two sample rates, no notes in silence and
-noise, a line with legato, a pause and vibrato split into its notes, vibrato halved and removed, notes shifted alone with
-the rest kept sample for sample, the four voices without a chord track with their tracks, names, channel settings and one
-undo step, the voices over a chord progression on a stereo file of another sample rate and with a muted chord track, over
-a stretched clip, over the part of a clip that an event plays, tracks with versions, the refusals, and jobs that are
-cancelled or that the project changes under. `tests/harmonyvoices_ui_tests.cpp`: the menu item and its dialog, its options
-in the command, what it keeps, the sample editor afterwards, a failure's message and Cancel.
+noise, a line with legato, a pause and vibrato split into its notes, slides between notes and alone, vibrato halved,
+removed and cancelled, notes shifted alone with the rest kept sample for sample, the four voices without a chord track
+with their tracks, names, channel settings and one undo step, the voices over a chord progression on a stereo file of
+another sample rate and with a muted chord track, under an undefined chord, with Shift Chords and with a slide into the
+next chord, over a stretched clip, over the part of a clip that an event plays, tracks with versions, the refusals, and
+jobs that are cancelled or that the project changes under. `tests/harmonyvoices_ui_tests.cpp`: the menu item and its
+dialog, its options in the command, what it keeps, the sample editor afterwards, a failure's message and Cancel.
 `tests/localizeddialogs_ui_tests.cpp` audits the dialog in pseudo mode.
 
 ## Not yet
@@ -86,3 +89,5 @@ in the command, what it keeps, the sample editor afterwards, a failure's message
   the original (p. 691).
 - Notes shorter than about 90 ms go to their neighbours, and a note held over a chord change keeps the pitch of the chord
   it starts in.
+- A slide too fast to have a pitch, such as an octave in 100 ms, keeps up to about 40 ms of the original in its middle, as
+  a consonant does.

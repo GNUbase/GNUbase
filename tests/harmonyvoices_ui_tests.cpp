@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Audio > Generate Harmony Voices (#184, docs/features/harmony-voices.md) in the app's UI, driven with ui::Automation
 // as MCP's UI tools drive them. tests/harmonyvoices_tests.cpp checks the command itself.
+#include "engine/analysis/pitch.h"
 #include "testutils/heldjob.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
@@ -10,8 +11,10 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <optional>
@@ -24,6 +27,17 @@ using engine::Json;
 namespace
 {
 	constexpr const char* g_command = "audio.generateHarmonyVoices";
+	constexpr int g_frames = 48000;
+
+	// How far the pitch of a file moves up and down in the middle of it, in semitones.
+	double pitchRange(const std::string& path)
+	{
+		const engine::analysis::PitchCurve curve =
+			engine::analysis::pitchCurve(test::readWav(std::filesystem::u8path(path)).samples, 48000.0);
+		const auto quarter = static_cast<std::ptrdiff_t>(curve.notes.size() / 4);
+		const auto [low, high] = std::minmax_element(curve.notes.begin() + quarter, curve.notes.end() - quarter);
+		return *high - *low;
+	}
 
 	struct Fixture
 	{
@@ -32,19 +46,24 @@ namespace
 			track = app.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
 		}
 
+		// A tone of 1 s with a vibrato of 0.7 semitones either way.
 		uint64_t addEvent(const std::string& name, float level, int64_t position)
 		{
 			test::Audio audio;
-			for (int i = 0; i < 9600; ++i)
-				audio.samples.push_back(
-					level * static_cast<float>(std::sin(2.0 * 3.14159265358979 * 220.0 * i / 48000.0)));
+			double phase = 0.0;
+			for (int i = 0; i < g_frames; ++i)
+			{
+				const double vibrato = 0.7 * std::sin(2.0 * 3.14159265358979 * 5.5 * i / 48000.0);
+				phase += 2.0 * 3.14159265358979 * 220.0 * std::exp2(vibrato / 12.0) / 48000.0;
+				audio.samples.push_back(level * static_cast<float>(std::sin(phase)));
+			}
 			const std::filesystem::path file = dir.path() / (name + ".wav");
 			test::writeWav(file, audio);
 			const Json media = app.call("media.add", {{"path", file.u8string()}}).at("media").at("id");
 			const Json clip = app.call("clip.add", {{"media", media}, {"name", name}}).at("clip").at("id");
 			const auto id =
 				app.call("audioEvent.add",
-					   {{"track", track}, {"clip", clip}, {"position", position}, {"offset", 0}, {"length", 9600}})
+					   {{"track", track}, {"clip", clip}, {"position", position}, {"offset", 0}, {"length", g_frames}})
 					.at("event")
 					.at("id")
 					.get<uint64_t>();
@@ -72,6 +91,17 @@ namespace
 		void waitClosed()
 		{
 			REQUIRE(app.waitUntil([&] { return elements("#harmony-voices").empty(); }));
+		}
+
+		// The file that an audio event of project.get plays.
+		std::string mediaPath(const Json& event)
+		{
+			const Json project = app.call("project.get");
+			for (const Json& clip : project.at("clips"))
+				for (const Json& media : project.at("media"))
+					if (clip.at("id") == event.at("clip") && media.at("id") == clip.at("media"))
+						return media.at("path").get<std::string>();
+			FAIL("no file for the event");
 		}
 
 		size_t tracks() { return app.call("project.get").at("tracks").size(); }
@@ -102,6 +132,10 @@ TEST_CASE("Audio > Generate Harmony Voices makes the voices that its dialog asks
 	f.app.ui().key(std::nullopt, "Up");
 	f.app.ui().key(std::nullopt, "Up");
 	f.click("#harmony-voices-count");
+	f.app.ui().click(std::nullopt, {"#harmony-voices-vibrato", 0, std::nullopt}, ui::MouseButton::Left, 2, {});
+	f.app.ui().key(std::nullopt, "Mod+A");
+	f.app.ui().text(std::nullopt, "100");
+	f.app.ui().key(std::nullopt, "Enter");
 	f.click("#harmony-voices-open");
 	f.click("#harmony-voices-ok");
 	f.waitClosed();
@@ -109,6 +143,8 @@ TEST_CASE("Audio > Generate Harmony Voices makes the voices that its dialog asks
 	const Json project = f.app.call("project.get");
 	const Json voice = project.at("audioEvents").at(2);
 	CHECK(voice.at("track") != f.track);
+	CHECK(pitchRange((f.dir.path() / "lead.wav").u8string()) > 1.2);
+	CHECK(pitchRange(f.mediaPath(voice)) < 0.4); // without its vibrato
 	REQUIRE(f.app.waitUntil([&] { return f.app.call("sampleEditor.get").at("event") == voice.at("id"); }));
 	f.app.call("history.undo");
 	CHECK(f.tracks() == 1);
@@ -118,6 +154,8 @@ TEST_CASE("Audio > Generate Harmony Voices makes the voices that its dialog asks
 	f.display.select({event});
 	f.open();
 	CHECK(f.elements("#harmony-voices-count").at(0).at("attributes").at("value") == "2");
+	const Json strength = f.elements("#harmony-voices-vibrato").at(0).at("attributes").at("value");
+	CHECK(std::stod(strength.is_string() ? strength.get<std::string>() : strength.dump()) == 100.0);
 	CHECK(f.elements("#harmony-voices-open").at(0).at("attributes").contains("checked"));
 	f.click("#harmony-voices-cancel");
 	f.waitClosed();

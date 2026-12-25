@@ -31,9 +31,12 @@ namespace gnubase::engine::analysis
 		int64_t start = 0;
 		int64_t end = 0; // after its last sample
 		double pitch = 0.0;
+		// The samples in it where the pitch stays around that, without the slides from and to other notes.
+		int64_t steadyStart = 0;
+		int64_t steadyEnd = 0;
 	};
 
 	// The notes of a pitch curve over length samples, in order: a note ends where the pitch does, or where it moves to
-	// another note. Vibrato stays within its note.
+	// another note. Vibrato stays within its note, and two notes with a slide between them meet in its middle.
 	std::vector<PitchSegment> pitchSegments(const PitchCurve& curve, int64_t length);
 }
