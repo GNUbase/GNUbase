@@ -86,8 +86,9 @@ on: the plan's reported value changes without the channel's lanes going out agai
 As the plugin's parameter no longer has the value sent last, also where the own value is the same, the player sends the
 moved one again whenever the plugin's `settingsSerial` says so: after a state or preset load, during which it sends none
 (so the preset's own values are read), after the plugin changed the parameter itself or got its set value, and to an
-instance made again after its host crashed. A processor that only reports the value it was given changes nothing
-(`PluginSlot::reportParameterChanges`). When a plugin has its values read again (`HostParams::rescanParams`), a modulated
+instance made again after its host crashed. A processor that only reports the values a block gave it changes nothing, but
+the plugin's own change back to an earlier one, as by a mod wheel mapped to the parameter, does
+(`PluginSlot::repeatsGiven`). When a plugin has its values read again (`HostParams::rescanParams`), a modulated
 parameter is where the signal moved it, so it keeps its own value: a plugin that changes one and tells it in no other way
 isn't followed. The A/B bank that `plugin.compare` leaves, and the one `plugin.applyCompare` fills, get the own values of
 modulated and automated parameters beside the live state, as a saved project does.

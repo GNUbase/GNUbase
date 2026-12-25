@@ -261,7 +261,10 @@ namespace gnubase::engine::plugins
 			// Audio thread: the calls whose values went out, and the gesture each parameter has open, or 0.
 			uint64_t seenChanges = 0;
 			std::vector<uint64_t> openGestures;
-			std::vector<double> given; // the last value each parameter got from an event, or NaN
+			// The value each parameter has as far as the slot knows: the last one that it got or that the plugin
+			// reported. NaN until an event gives it one, and again after the plugin's values changed otherwise.
+			std::vector<double> given;
+			std::vector<int64_t> ownAt; // the steady time of the last value that the plugin reported as its own, or -1
 		};
 
 		std::vector<plugin::AudioPortInfo> readOutputs() const;
@@ -290,6 +293,9 @@ namespace gnubase::engine::plugins
 		// block, or without a context those of a flush, which didn't play. Leaves out gestures of parameters the slot
 		// doesn't know. Real-time safe.
 		void reportParameterChanges(const graph::ProcessContext* context) noexcept;
+		// Whether a value reported for the parameter with that index in the held table, in a block or flush that began
+		// at blockStart, is one the plugin was given, not a change of its own. Real-time safe.
+		bool repeatsGiven(const plugin::Event& event, uint32_t index, int64_t blockStart) const noexcept;
 		// Queues a change for the engine. A gesture's end that doesn't fit waits for the next block, with every change
 		// after it. Returns whether the change is on its way. Real-time safe.
 		bool report(const ParameterChange& change) noexcept;
@@ -331,6 +337,7 @@ namespace gnubase::engine::plugins
 		std::atomic<plugin::ProcessMode> m_mode{plugin::ProcessMode::Realtime};
 		std::atomic<bool> m_failed{false};
 		std::atomic<uint64_t> m_settings{0}; // see settingsSerial
+		std::atomic<bool> m_reread{false};   // the plugin's values were read again: ParameterTable::given is outdated
 		std::atomic<bool> m_loading{false};  // see load
 
 		// Allocated in prepare, used by the audio thread.
