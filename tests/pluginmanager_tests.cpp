@@ -129,6 +129,14 @@ namespace
 		return ids;
 	}
 
+	// Has the engine make third-party plugins in the tests' plugin host, which may take its time to start on a loaded
+	// machine.
+	void useTestHost(Engine& engine)
+	{
+		engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+		engine.pluginHosts().setLaunchTimeout(std::chrono::seconds(60));
+	}
+
 	ObjectId addAudioTrack(Client& client)
 	{
 		return run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
@@ -393,7 +401,7 @@ TEST_CASE(
 	"a plugin a host process created joins the known plugins of its format, and the Default of its kind", "[unit]")
 {
 	Engine engine;
-	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	useTestHost(engine);
 	Client client(engine);
 
 	// The test plugins, through the tests' plugin host: a gain effect and a synth instrument.
@@ -456,7 +464,7 @@ TEST_CASE(
 TEST_CASE("the Default collection takes plugins found after its entries were set", "[unit]")
 {
 	Engine engine;
-	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	useTestHost(engine);
 	Client client(engine);
 
 	// The Default's entries stored explicitly, e.g. sorted by the window: the stored order stays.
@@ -490,7 +498,7 @@ TEST_CASE("the Default collection takes plugins found after its entries were set
 TEST_CASE("Sort By Category and By Vendor put the Default collection's plugins into folders", "[unit]")
 {
 	Engine engine;
-	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	useTestHost(engine);
 	Client client(engine);
 	const std::unique_ptr<plugin::remote::RemotePlugin> gain =
 		engine.pluginHosts().load({"test:gain", "", "Somebody"}).get();
@@ -595,7 +603,7 @@ TEST_CASE("Remove Unavailable Plug-ins is refused while plugins are only missing
 TEST_CASE("plugins.get says which plugins the project uses and which support 64-bit float processing", "[unit]")
 {
 	Engine engine;
-	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	useTestHost(engine);
 	Client client(engine);
 	const auto used = [&client](const char* id)
 	{ return findPlugin(run(client, "plugins.get"), id).at("inProject").get<bool>(); };

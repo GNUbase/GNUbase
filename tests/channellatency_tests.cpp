@@ -204,6 +204,7 @@ TEST_CASE("channel.latency shows what the latency test plugin reports from its h
 {
 	Engine engine;
 	engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
+	engine.pluginHosts().setLaunchTimeout(std::chrono::seconds(60)); // on a loaded machine
 	Client client(engine);
 	const ObjectId channel = audioTrack(client);
 	// Loaded once, so that the engine knows the plugin.

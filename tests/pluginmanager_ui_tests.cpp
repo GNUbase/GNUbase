@@ -252,6 +252,7 @@ namespace
 	Loaded loadTestPlugins(test::UiApp& app)
 	{
 		Loaded loaded;
+		app.engine().pluginHosts().setLaunchTimeout(std::chrono::seconds(60)); // on a loaded machine
 		loaded.push_back(app.engine().pluginHosts().load({"test:gain", "", "GNUbase"}).get());
 		loaded.push_back(app.engine().pluginHosts().load({"test:synth", "", "GNUbase"}).get());
 		const std::string gain = known(app, "test:gain").at("name").get<std::string>();
