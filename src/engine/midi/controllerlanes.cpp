@@ -457,7 +457,7 @@ namespace gnubase::engine::midi
 			time::Ticks foundStart = 0;
 			for (auto& [id, part] : project.midiParts)
 			{
-				if (part.lock)
+				if (isLocked(project, part))
 					continue;
 				const time::Ticks start = time::toTicks(part.position, project.tempo, project.sampleRate);
 				if (at >= start && at < start + lengthInTicks(project, part) &&

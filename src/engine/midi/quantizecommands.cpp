@@ -486,7 +486,7 @@ namespace gnubase::engine::midi
 			for (const ObjectId id : events)
 			{
 				AudioEvent& event = project.audioEvents.at(id);
-				const bool reset = resetEventQuantize(event);
+				const bool reset = resetEventQuantize(project, event);
 				// An original crossfade from an event removed since has nothing to come from (#1566).
 				if (reset && event.crossfade.from != 0 && project.audioEvents.count(event.crossfade.from) == 0)
 					event.crossfade = Crossfade();
@@ -500,7 +500,7 @@ namespace gnubase::engine::midi
 					context.emit("audioEvent.changed", {{"event", toJson(event)}});
 				}
 				Clip& clip = project.clips.at(event.clip);
-				if (!event.lock && resetWarpQuantize(clip))
+				if (!isLocked(project, event) && resetWarpQuantize(clip))
 				{
 					clips.push_back(clip.id);
 					context.emit("clip.changed", {{"clip", toJson(project, clip)}});

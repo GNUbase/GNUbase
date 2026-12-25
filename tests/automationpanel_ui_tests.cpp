@@ -7,6 +7,7 @@
 #include "uiapp.h"
 
 #include "engine/engine.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/docking.h"
 #include "ui/tracklist.h"
@@ -70,7 +71,7 @@ namespace
 	// right zone.
 	struct Panel
 	{
-		Panel()
+		explicit Panel(bool pseudoLocalized = false) : app({1200, 700}, pseudoLocalized)
 		{
 			app.appUi().showProject();
 			app.setDpRatio(1.0F);
@@ -92,7 +93,7 @@ namespace
 			throw std::runtime_error("no track " + std::to_string(track));
 		}
 
-		test::UiApp app{ui::Size{1200, 700}};
+		test::UiApp app;
 		uint64_t track = 0;
 	};
 }
@@ -728,4 +729,24 @@ TEST_CASE("the automation panel's R, W and Suspend buttons act on all tracks (pp
 	// Another client's change shows.
 	f.app.call("automation.set", {{"suspendWrite", {"eq"}}});
 	REQUIRE(f.app.waitUntil([&] { return isChecked(suspend("suspendWrite", "eq")); }));
+}
+
+TEST_CASE("the automation panel's pages are translated in pseudo mode", "[ui]")
+{
+	Panel f(true);
+	const auto audit = [&](const std::string& selector)
+	{
+		const Json found = f.app.ui().dom(std::nullopt, selector, 32).at("elements");
+		REQUIRE(found.size() == 1);
+		INFO(selector << ": " << found.dump());
+		CHECK(found.at(0).at("visible") == true);
+		CHECK(test::translatedTree(found.at(0)));
+	};
+	audit(".automation-tabs");
+	audit(".automation-page.operations");
+	click(f.app, ".automation-tab[page=\"settings\"]");
+	REQUIRE(f.app.waitUntil([&] { return visible(f.app, ".automation-page.settings"); }));
+	audit(".automation-page.settings");
+	for (const char* setting : {"lastTouchedParameter", "freezeTrim"})
+		CHECK(test::selectOptions(f.app, std::string(".automation-panel select[setting=") + setting + "]").size() == 3);
 }

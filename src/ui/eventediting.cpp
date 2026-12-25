@@ -162,7 +162,7 @@ namespace gnubase::ui
 
 	std::optional<SelectionBounds> EventDisplay::selectionBounds() const
 	{
-		if (m_range)
+		if (m_range && (rangeHasLength() || m_selection.empty()))
 			return SelectionBounds{m_range->start, m_range->end, m_range->tracks};
 		std::optional<double> start;
 		double end = 0.0;
@@ -443,7 +443,10 @@ namespace gnubase::ui
 	{
 		m_selection = withEditGroups(std::move(events));
 		if (!m_selection.empty())
+		{
 			m_selectedPoints.clear(); // events or automation points (#121); setLanes shows it
+			m_automationRange.reset();
+		}
 		if (!std::binary_search(m_selection.begin(), m_selection.end(), m_curveEvent))
 			m_curvePoints.clear(); // the selected curve points go with their event
 		setLanes();
@@ -1148,17 +1151,8 @@ namespace gnubase::ui
 			{"edit.locatorsToSelection",
 				[this]
 				{
-					bool any = false;
-					double start = 0.0;
-					double end = 0.0;
-					for (const Shown* shown : selectedEvents())
-					{
-						start = any ? std::min(start, shown->start) : shown->start;
-						end = any ? std::max(end, shown->end) : shown->end;
-						any = true;
-					}
-					if (any)
-						m_binding.send("transport.set", {{"left", samples(start)}, {"right", samples(end)}});
+					if (const std::optional<SelectionBounds> bounds = selectionBounds(); bounds && hasSelection())
+						m_binding.send("transport.set", {{"left", bounds->start}, {"right", bounds->end}});
 				}},
 			{"edit.selectFromStartToCursor",
 				[this] { selectWhere([this](const Shown& shown) { return shown.end <= m_cursor; }); }},
@@ -1244,6 +1238,12 @@ namespace gnubase::ui
 		if (action == "edit.paste" || action == "edit.pasteTime" || action == "edit.pasteAtOrigin" ||
 			action == "edit.pasteRelative")
 			return m_copied;
+		if (action == "zoom.toSelection" || action == "zoom.toSelectionHorizontally")
+			return hasSelection();
+		if (action == "zoom.undo")
+			return !m_undo.empty();
+		if (action == "zoom.redo")
+			return !m_redo.empty();
 		if (action == "edit.fillRange" && !m_copied)
 			return false;
 		if (action == "edit.cut" || action == "edit.copy")
@@ -1646,7 +1646,7 @@ namespace gnubase::ui
 		const bool constrained = restricts(event);
 		if (m_drag == Drag::Automation)
 		{
-			automationMove(m_pressX + dx, m_pressY + dy);
+			automationMove(m_pressX + dx, m_pressY + dy, held(event, "shift_key"));
 			return;
 		}
 		if (m_drag == Drag::Volume)
@@ -1782,8 +1782,16 @@ namespace gnubase::ui
 
 	// A drag of events released outside the window, where RmlUi sends no mouseup: the event area's RmlUi drag ends
 	// with dragend instead. The event is not moved; another window under the mouse may take it (onDropEventElsewhere).
+	// A drag of the locators, the ruler's, ends there too: they stay where it brought them.
 	void EventDisplay::dragEndedOutside(Rml::Event& event)
 	{
+		if (m_drag == Drag::LocatorLeft || m_drag == Drag::LocatorRight || m_drag == Drag::LocatorRange ||
+			m_drag == Drag::LocatorMove)
+		{
+			m_drag = Drag::None;
+			m_dragMoved = false;
+			return;
+		}
 		if (m_drag != Drag::Events)
 			return;
 		const Rml::Context* context = m_root.get() == nullptr ? nullptr : m_root->GetContext();

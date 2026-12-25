@@ -34,6 +34,8 @@ namespace Rml
 // The list editor (#130, reference manual pp. 1243-1258): docs/features/list-editor.md describes it.
 namespace gnubase::ui
 {
+	class StringTable;
+
 	// Fills an element of a MidiEditor with the list editor: its toolbar (tools, Insert Event Type, Length Quantize,
 	// Insert Velocity, the Nudge section with its settings menu and buttons, the Snap On/Off and Snap Type, the
 	// Quantize section, Event Colors, Show/Hide Value Display, Set up Window Layout), the filters bar, and a row per
@@ -51,11 +53,11 @@ namespace gnubase::ui
 	// (editor.set selection and controllerSelection), and every edit goes to the engine as note.* and controller.*
 	// commands, those of several parts in one history.transaction. The auditioning column points at the event at the
 	// project cursor, which playbackPosition (Engine::playbackPosition) gives while playing. Use it on the UI thread;
-	// the binding must outlive it.
+	// the binding and the strings must outlive it.
 	class ListEditor final : private Rml::EventListener
 	{
 	public:
-		ListEditor(EngineBinding& binding, Rml::Element& root, std::string view,
+		ListEditor(EngineBinding& binding, const StringTable& strings, Rml::Element& root, std::string view,
 			std::function<int64_t()> playbackPosition = {},
 			std::function<void(const std::string&, Rml::Element*)> runCommand = {});
 		~ListEditor() override;
@@ -271,6 +273,7 @@ namespace gnubase::ui
 		void toggleMute(const std::set<std::pair<uint64_t, uint64_t>>& rows);
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings; // for the toolbar's quantize section; the rest is still English (#52)
 		UserFramesSetting m_userFrames;
 		ControllerNames m_names; // the names of MIDI controllers, which rows of controllers show (#1870)
 		Rml::ObserverPtr<Rml::Element> m_root;

@@ -310,12 +310,16 @@ namespace gnubase::ui
 	}
 
 	// As editor.set's showTracks refuses them (p. 1151): a track hidden in the project window, by itself or in a
-	// hidden folder, or one that holds locked events or parts, also in a track inside it.
+	// hidden folder, or one that is locked or holds locked events or parts, also in a track inside it.
 	bool MidiEditor::showable(uint64_t id) const
 	{
 		if (hiddenInProject(id))
 			return false;
 		const std::vector<uint64_t> tracks = inside(id);
+		for (const uint64_t each : tracks)
+			if (const Json* found = track(each); found != nullptr && found->value("lock", false))
+				if (const Json& type = found->at("type"); type == "audio" || type == "instrument" || type == "midi")
+					return false; // others have no events to lock
 		for (const char* kind : {"midiParts", "audioParts", "audioEvents"})
 			for (const Json& item : m_project.value(kind, Json::array()))
 				if (item.value("lock", false) &&
@@ -432,7 +436,8 @@ namespace gnubase::ui
 		if (shown == "list")
 		{
 			added->SetClass("list-editor", true);
-			m_list = std::make_unique<ListEditor>(m_binding, *added, m_name, m_playbackPosition, m_commandRunner);
+			m_list =
+				std::make_unique<ListEditor>(m_binding, m_strings, *added, m_name, m_playbackPosition, m_commandRunner);
 		}
 		else if (shown == "pattern")
 		{
