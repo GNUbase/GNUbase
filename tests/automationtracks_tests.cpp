@@ -13,9 +13,11 @@
 #include "ui/enginebinding.h"
 #include "ui/eventdisplay.h"
 #include "ui/markers.h"
+#include "ui/rmlui.h"
 #include "ui/signaturetrack.h"
 #include "ui/tracklist.h"
 
+#include <RmlUi/Core/Core.h>
 #include <RmlUi/Core/Element.h>
 
 #include <catch2/catch_approx.hpp>
@@ -2524,8 +2526,13 @@ TEST_CASE("a mixer channel or an added track selected deselects automation track
 		"#lower-zone .mixer-channel[channel=" + added.at("channel").at("id").dump() + "] .mixer-channel-name";
 	REQUIRE(f.app.waitUntil([&] { return way != "mixer" || elements(f.app, strip).size() == 1; }));
 	ui::TrackList& list = *f.app.appUi().trackList();
+	auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
+	REQUIRE(clock != nullptr);
+	clock->freeze(true);
+	const std::shared_ptr<void> thaw(nullptr, [clock](void*) { clock->freeze(false); });
 	const auto selectOther = [&]
 	{
+		clock->advance(1.0); // no double click with the one before, which would rename the track
 		if (way == "row")
 			f.click(row(other) + " .track-name");
 		else if (way == "mixer")
