@@ -203,7 +203,7 @@ TEST_CASE("modes and presets have names", "[unit]")
 		REQUIRE(mode.has_value());
 		CHECK(toString(mode.value_or(StretchMode::Offline)) == name);
 	}
-	CHECK(stretchPresetNames().size() == 8);
+	CHECK(stretchPresetNames().size() == 10);
 	CHECK(stretchPresetNames().front() == "quality");
 	CHECK(stretchModeNames() == std::vector<std::string>{"realtime", "offline"});
 	CHECK_FALSE(stretchPresetFromString("unknown").has_value());
