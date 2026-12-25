@@ -187,6 +187,7 @@ add_executable(gnubase-tests
 	mixersnapshots_ui_tests.cpp
 	mixerviews_tests.cpp
 	mixerwindow_tests.cpp
+	modulators_tests.cpp
 	monitoring_tests.cpp
 	mpeinput_tests.cpp
 	multicore_tests.cpp

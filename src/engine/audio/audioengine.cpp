@@ -1964,8 +1964,7 @@ namespace gnubase::engine
 				}
 			if (channel.layerOf >= 0)
 			{
-				sequence->layerSource =
-					sequencers.at(snapshot.channels[static_cast<size_t>(channel.layerOf)].id);
+				sequence->layerSource = sequencers.at(snapshot.channels[static_cast<size_t>(channel.layerOf)].id);
 				sequence->layer = channel.layer;
 			}
 			sequencer->setSequence(std::move(sequence), m_blocks);

@@ -1475,6 +1475,11 @@ namespace gnubase::engine
 		}
 	}
 
+	AutomationTarget channelTarget(const Project& project, const Channel& channel, const Json& json)
+	{
+		return findParameter(project, channel, target(json)).target;
+	}
+
 	bool assignDefaultQuickControls(const ProjectModel& model, const Project& project, Track& track)
 	{
 		const Channel* played = instrumentChannelOf(project, track);

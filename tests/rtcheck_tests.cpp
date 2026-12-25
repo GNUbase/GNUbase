@@ -1750,3 +1750,44 @@ TEST_CASE(
 	run("audio.render", {{"frames", 960}});
 	CHECK(g_violations == 0);
 }
+
+TEST_CASE("modulators added, connected, changed and removed while they play pass the RT checker", "[integration]")
+{
+	using gnubase::engine::Json;
+	gnubase::engine::Engine engine;
+	gnubase::engine::Client client(engine);
+	const auto run = [&client](const std::string& command, const Json& parameters)
+	{
+		const gnubase::engine::Result result = client.call(command, parameters);
+		INFO(command << ": " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	};
+	const Json track = run("track.add", {{"type", "audio"}}).at("track");
+	const Json slot =
+		run("plugin.insert", {{"channel", track.at("channel")}, {"plugin", "builtin:gainPan"}}).at("slot").at("id");
+	run("audio.setDevice", {{"blockSize", 512}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	run("transport.play", Json::object());
+
+	const RecordViolations record;
+	run("audio.render", {{"frames", 4800}});
+	Json modulator;
+	const Json types = run("modulator.types", Json::object()).at("types");
+	for (size_t i = 0; i < 8; ++i)
+	{
+		modulator =
+			run("modulator.add", {{"track", track.at("id")}, {"type", types.at(i).at("id")}}).at("modulator").at("id");
+		run("modulator.connect", {{"modulator", modulator}, {"target", {{"type", "volume"}}}, {"depth", 0.1}});
+		run("modulator.connect",
+			{{"modulator", modulator}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 0}}},
+				{"depth", 0.1}, {"bipolar", true}});
+		run("audio.render", {{"frames", 2048}});
+	}
+	run("plugin.remove", {{"slot", slot}});
+	run("audio.render", {{"frames", 4800}});
+	run("modulator.remove", {{"track", track.at("id")}});
+	run("audio.render", {{"frames", 4800}});
+	run("history.undo", Json::object());
+	run("audio.render", {{"frames", 960}});
+	CHECK(g_violations == 0);
+}

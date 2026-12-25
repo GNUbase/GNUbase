@@ -248,6 +248,10 @@ namespace gnubase::engine
 	class Jobs;
 	struct ChordPadRemote; // chordpads.cpp: what the remote's input and chordPads.listen keep
 
+	// The target of a channel's parameter that a command names, as parameter.list has it. Throws a CommandError for one
+	// the channel doesn't have.
+	AutomationTarget channelTarget(const Project& project, const Channel& channel, const Json& json);
+
 	// For the descriptions of the remote controls' input commands (ProjectModel::remoteMovement).
 	constexpr const char* g_remoteMovementText =
 		"One movement is one undo step, also of several controls at once and of the track and global quick controls' "

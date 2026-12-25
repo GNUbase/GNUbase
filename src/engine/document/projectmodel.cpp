@@ -22,6 +22,7 @@
 #include "engine/document/layered.h"
 #include "engine/document/linkgroups.h"
 #include "engine/document/mixerviews.h"
+#include "engine/document/modulators.h"
 #include "engine/document/offlineprocessing.h"
 #include "engine/document/projectrules.h"
 #include "engine/document/renderinplace.h"
@@ -2589,6 +2590,12 @@ namespace gnubase::engine
 				return channel == channels.end() ? 0 : copied.channels.at(channel->second).track;
 			};
 			const bool layered = copyLayered(copied, project, trackCopy);
+			const bool modulated = copyModulators(copied, project, trackCopy,
+				[&slots](ObjectId original) -> ObjectId
+				{
+					const auto slot = slots.find(original);
+					return slot == slots.end() ? 0 : slot->second;
+				});
 			for (auto& [name, data] : added)
 			{
 				if (name == "track.added" && data.at("track").at("channel") != 0)
@@ -2599,6 +2606,8 @@ namespace gnubase::engine
 			}
 			if (layered)
 				context.emit("layered.changed", Json{{"layered", layeredJson(project)}});
+			if (modulated)
+				context.emit("modulators.changed", Json{{"modulators", modulatorsJson(project)}});
 			return {{"track", toJson(project.trackById.at(copy))}};
 		}
 
@@ -2673,6 +2682,8 @@ namespace gnubase::engine
 					context.emit("chordPads.changed", chordPadsJson(project));
 				if (layeredTrackRemoved(project, removed))
 					context.emit("layered.changed", Json{{"layered", layeredJson(project)}});
+				if (modulatorTrackRemoved(project, removed))
+					context.emit("modulators.changed", Json{{"modulators", modulatorsJson(project)}});
 				if (gone.channel != 0)
 					for (const ObjectId slot : project.channels.at(gone.channel).slots)
 					{
@@ -5296,6 +5307,8 @@ namespace gnubase::engine
 					context.emit("chordPads.changed", chordPadsJson(project));
 				if (current.layered != previous.layered)
 					context.emit("layered.changed", Json{{"layered", layeredJson(project)}});
+				if (current.modulators != previous.modulators)
+					context.emit("modulators.changed", Json{{"modulators", modulatorsJson(project)}});
 				// The arranger and transpose events are settings, so undo and redo announce them here, as the commands
 				// that change them do (#896).
 				if (!(current.arranger == previous.arranger))
@@ -8786,6 +8799,7 @@ namespace gnubase::engine
 		registerSamplerCommands(*this, engine);
 		registerDrumCommands(*this, engine);
 		registerLayeredCommands(*this, engine);
+		registerModulatorCommands(*this, engine);
 		registerHitpointCommands(*this, engine, jobs);
 		registerWarpCommands(engine);
 		registerTimeWarpCommands(*this, engine);

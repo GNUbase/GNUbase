@@ -2454,8 +2454,7 @@ namespace gnubase::engine
 				const bool passes =
 					layerPasses(layer, event.key, midi::velocityToMidi1(event.velocity), event.channel % 16) &&
 					key >= 0 && key <= 127;
-				const auto next =
-					passes ? static_cast<uint16_t>((int{event.channel % 16} * 128) + key) : nowhere;
+				const auto next = passes ? static_cast<uint16_t>((int{event.channel % 16} * 128) + key) : nowhere;
 				// Played again before its note-off, through another filter: the first one ends.
 				if (target != nowhere && target != next)
 				{

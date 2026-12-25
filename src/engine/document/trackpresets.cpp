@@ -12,6 +12,7 @@
 #include "engine/document/document.h"
 #include "engine/document/drumtrack.h"
 #include "engine/document/layered.h"
+#include "engine/document/modulators.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/samplertrack.h"
 #include "engine/document/serialize.h"
@@ -267,6 +268,9 @@ namespace gnubase::engine
 
 			// The copy of each track copied, by its id in from.
 			const std::map<ObjectId, ObjectId>& copies() const { return m_copies; }
+
+			// The copy of each plugin slot copied, by its id in from.
+			const std::map<ObjectId, ObjectId>& slots() const { return m_slots; }
 
 			// The media files that were added, not the project's that the copies share.
 			const std::vector<ObjectId>& addedMedia() const { return m_addedMedia; }
@@ -710,6 +714,8 @@ namespace gnubase::engine
 				};
 			};
 			copyLayered(from, to, copyIn(copier.copies()));
+			if (options.settings)
+				copyModulators(from, to, copyIn(copier.copies()), copyIn(copier.slots()));
 			if (to.activeMarkerTrack == 0) // as a new marker track is
 				for (const ObjectId copy : copies)
 					if (to.trackById.at(copy).type == TrackType::Marker)
@@ -1146,6 +1152,11 @@ namespace gnubase::engine
 				// The copy's quick controls, which the copier moved to the inserts the track has now (p. 243).
 				track.quickControls = source.quickControls;
 				track.quickControlTracks = {};
+				// Its modulators, too.
+				keepIf(project.modulators, [id](const Modulator& modulator) { return modulator.track != id; });
+				for (Modulator& modulator : project.modulators)
+					if (modulator.track == copy)
+						modulator.track = id;
 			}
 			// Without automation, importing events or settings resets the track's (the note on Automation, p. 204).
 			if (options.automation || options.events || options.settings)
@@ -1652,7 +1663,8 @@ namespace gnubase::engine
 				"device, the MIDI channel (channel.set midiChannel), the instrument with its parameters "
 				"and a drum machine's pads, the color, and the quick control assignments (quickControl.list, p. 243; "
 				"not those of other tracks' parameters). The folder of a layered instrument (layered.list) saves the "
-				"whole instrument: its folder, source and layers with their filters. Presets are DAWproject files in the folder Track "
+				"whole instrument: its folder, source and layers with their filters. Presets are DAWproject files in "
+				"the folder Track "
 				"Presets in the user settings' folder, with the media files of a sampler's and drum pads' samples in "
 				"them; a file that is missing is referred to where it was (missing). keep: of the MIDI tracks' MIDI "
 				"channel and "
@@ -1819,7 +1831,8 @@ namespace gnubase::engine
 				"gets the sound of the preset's top track, and so on. A preset with an instrument is refused for a "
 				"return that plays another instrument's output (instrument.setOutputActive). Faders above the "
 				"project's fader top come down "
-				"to it. A layered instrument's preset is refused: track.addFromPreset adds it. A sampler's sample and a drum machine's pads with their names and samples come along, their "
+				"to it. A layered instrument's preset is refused: track.addFromPreset adds it. A sampler's sample and "
+				"a drum machine's pads with their names and samples come along, their "
 				"clips into the pool unless it has the same ones, their files shared with the project's that have the "
 				"same audio, and the lanes of a drum track's patterns take the "
 				"pads' names. Emits track.changed, channel.changed, plugin.removed, plugin.added, media.added, "

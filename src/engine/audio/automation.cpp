@@ -591,6 +591,87 @@ namespace gnubase::engine
 		}
 	}
 
+	namespace
+	{
+		// The channel's modulators, and those of the lanes that they move.
+		ModulationPlan modulationPlan(const RenderChannel& channel, const std::vector<PlayedLane>& lanes)
+		{
+			ModulationPlan plan;
+			for (const RenderModulator& render : channel.modulators)
+			{
+				const Modulator& modulator = render.modulator;
+				PlayedModulator played;
+				played.id = modulator.id;
+				played.type = modulatorType(modulator.type).value_or(ModulatorType::Lfo);
+				played.nodes = modulator.nodes;
+				played.triggers = render.triggers;
+				// The types without a Sync Mode have a Note, but for Random, which has a speed.
+				played.values.at(ModulatorParameter::SyncMode) = played.type == ModulatorType::Random ? 0.0 : 1.0;
+				for (const processors::ParameterInfo& parameter :
+					modulatorTypes().at(static_cast<size_t>(played.type)).parameters)
+				{
+					const auto set = modulator.parameters.find(parameter.id);
+					played.values.at(parameter.id) =
+						set == modulator.parameters.end() ? parameter.defaultValue : set->second;
+				}
+				plan.modulators.push_back(std::move(played));
+			}
+			for (size_t i = 0; i < channel.modulators.size(); ++i)
+				for (const ModulatorConnection& connection : channel.modulators[i].modulator.connections)
+				{
+					ModulationLink link;
+					link.modulator = i;
+					link.amount = connection.depth;
+					link.bipolar = connection.bipolar;
+					link.parameter = connection.target.parameter;
+					if (connection.modulator != 0)
+					{
+						const auto other = std::find_if(plan.modulators.begin(), plan.modulators.end(),
+							[&connection](const PlayedModulator& each) { return each.id == connection.modulator; });
+						if (other == plan.modulators.end())
+							continue; // bypassed
+						const processors::ParameterInfo* parameter = processors::findParameter(
+							modulatorTypes().at(static_cast<size_t>(other->type)), link.parameter);
+						if (parameter == nullptr)
+							continue;
+						link.modulated = static_cast<size_t>(other - plan.modulators.begin());
+						link.minimum = parameter->minimum;
+						link.maximum = parameter->maximum;
+						plan.links.push_back(link);
+						continue;
+					}
+					// A lane that isn't there, as an instrument's while its track is frozen, waits.
+					const auto lane = std::find_if(lanes.begin(), lanes.end(),
+						[&connection](const PlayedLane& each) { return each.target == connection.target; });
+					if (lane == lanes.end())
+						continue;
+					ModulationTarget target;
+					if (lane->kind == Kind::Plugin)
+						target.route = ModulationRoute::Plugin;
+					else if (lane->kind == Kind::Instrument)
+						target.route = ModulationRoute::Source;
+					target.parameter = lane->parameter;
+					target.slot = lane->target.slot;
+					target.value = lane->staticValue;
+					target.minimum = lane->minimum;
+					target.maximum = lane->maximum;
+					target.glides = lane->glides();
+					target.reported = lane->reported;
+					const auto same = std::find_if(plan.targets.begin(), plan.targets.end(),
+						[&target](const ModulationTarget& each)
+						{
+							return each.route == target.route && each.parameter == target.parameter &&
+								each.slot == target.slot;
+						});
+					link.target = static_cast<int>(same - plan.targets.begin());
+					if (same == plan.targets.end())
+						plan.targets.push_back(target);
+					plan.links.push_back(link);
+				}
+			return plan;
+		}
+	}
+
 	std::set<uint32_t> automatedInstrumentParameters(const RenderChannel& channel)
 	{
 		std::set<uint32_t> ids;
@@ -819,6 +900,7 @@ namespace gnubase::engine
 						AutomationShape::Step, 0.0, !hasStatic});
 			}
 		}
+		automation->modulation = modulationPlan(channel, lanes);
 		// The program first, so the instrument has the patch before the controllers. No automation lane targets it.
 		if (channel.program)
 			lanes.insert(lanes.begin(),
@@ -918,9 +1000,13 @@ namespace gnubase::engine
 			if (other != nullptr && (other->silent || other->revision <= heard))
 				other = nullptr;
 		automation->content = automation->instrument == old.instrument && automation->lanes == old.lanes &&
-				automation->silent == old.silent && automation->readingSends == old.readingSends
+				automation->silent == old.silent && automation->readingSends == old.readingSends &&
+				automation->modulation == old.modulation
 			? old.content
 			: automation->revision;
+		automation->modulator = old.modulator;
+		if (automation->modulator == nullptr && !automation->modulation.modulators.empty())
+			automation->modulator = std::make_shared<ModulationPlayer>();
 		const auto revisioned = [](const PlayedLane& lane)
 		{ return lane.kind == Kind::Program || lane.kind == Kind::Midi; };
 		for (size_t i = 0; i < automation->lanes.size(); ++i)
@@ -978,6 +1064,16 @@ namespace gnubase::engine
 		m_automation.publish(std::move(automation), blocks);
 	}
 
+	void AutomationPlayer::modulate(const graph::TransportBlock& transport, uint32_t frames, double sampleRate,
+		const std::vector<ObjectId>& slots, graph::EventBuffer& source, graph::EventBuffer& fader,
+		graph::EventBuffer& plugins) noexcept
+	{
+		const ChannelAutomation& automation = m_automation.acquire(transport.generation);
+		if (automation.modulator)
+			automation.modulator->process(automation.modulation, automation.content, m_fresh, transport, frames,
+				sampleRate, slots, source, fader, plugins);
+	}
+
 	void AutomationPlayer::play(const graph::TransportBlock& transport, const std::vector<const void*>& processors,
 		const std::vector<ObjectId>& slots, graph::EventBuffer& source, graph::EventBuffer& fader,
 		graph::EventBuffer& plugins, uint32_t smoothing, graph::EventBuffer* sentAgain, ObjectId midiOutput,
@@ -990,7 +1086,8 @@ namespace gnubase::engine
 		if (sentAgain != nullptr)
 			sentAgain->clear();
 		// The first values of a new channel don't glide, not even mute's.
-		const uint32_t declick = m_played == 0 ? 0 : smoothing;
+		m_fresh = m_played == 0;
+		const uint32_t declick = m_fresh ? 0 : smoothing;
 		// Where a lane's events go: a plugin lane's are keyed by its slot's index in the program that plays, and go
 		// nowhere when that program doesn't have its slot (yet, or any more).
 		const auto outputs = [&](const PlayedLane& lane) noexcept -> std::optional<Outputs>
@@ -1571,6 +1668,8 @@ namespace gnubase::engine
 		m_state->automation.play(context.transport, m_processors, m_slots, m_sourceEvents, m_faderEvents,
 			m_state->pluginEvents, m_smoothing, m_sentAgain.capacity() > 0 ? &m_sentAgain : nullptr, m_midiOutput,
 			m_sendLevels && m_chaseSendLevels, m_delays, m_chaser && m_chaser->keepsControls());
+		m_state->automation.modulate(context.transport, context.frames, m_sampleRate, m_slots, m_sourceEvents,
+			m_faderEvents, m_state->pluginEvents);
 		if (context.frames != 0)
 			m_chaseSendLevels = false;
 		// The source runs before every send node and direct routing switch, including when inserts separate it from

@@ -611,9 +611,9 @@ namespace gnubase::engine
 		bool m_chasePending = false; // the last block left a chase still to send (ChaseScratch::sent < count)
 		std::array<uint32_t, 2 * g_notes> m_chasedNotes{}; // while chasing: the notes to start, as indices into notes
 		graph::EventBuffer m_input;
-		graph::EventBuffer m_direct;                      // see direct
-		graph::EventBuffer m_playedInput;                 // see playedInput
-		const MidiSequencer* m_layerSource = nullptr;     // whose input m_layerPlayed and m_layerDirect hold
+		graph::EventBuffer m_direct;                  // see direct
+		graph::EventBuffer m_playedInput;             // see playedInput
+		const MidiSequencer* m_layerSource = nullptr; // whose input m_layerPlayed and m_layerDirect hold
 		LayerHolds m_layerPlayed;
 		LayerHolds m_layerDirect;
 		std::shared_ptr<graph::EventBuffer> m_stripChase; // see stripChase

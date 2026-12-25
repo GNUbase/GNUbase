@@ -7,6 +7,7 @@
 #include "engine/document/chordpads.h"
 #include "engine/document/chordtrack.h"
 #include "engine/document/layered.h"
+#include "engine/document/modulators.h"
 #include "engine/document/serialize.h"
 #include "engine/document/stripparameters.h"
 #include "engine/document/warp.h"
@@ -2067,8 +2068,8 @@ namespace gnubase::engine
 				continue;
 			for (const InstrumentLayer& layer : layered.layers)
 			{
-				RenderChannel& render = snapshot->channels[static_cast<size_t>(
-					channelIndex.at(project.trackById.at(layer.track).channel))];
+				RenderChannel& render =
+					snapshot->channels[static_cast<size_t>(channelIndex.at(project.trackById.at(layer.track).channel))];
 				render.layerOf = from;
 				render.layer = layer;
 			}
@@ -2332,6 +2333,26 @@ namespace gnubase::engine
 					if (controller.part >= 0)
 						controller.part = moved[static_cast<size_t>(controller.part)];
 			mergeControllerAutomation(project, channel);
+		}
+		for (const Modulator& modulator : project.modulators)
+		{
+			if (modulator.bypass)
+				continue;
+			RenderModulator render{modulator, {}};
+			std::vector<ModulatorConnection>& connections = render.modulator.connections;
+			connections.erase(std::remove_if(connections.begin(), connections.end(),
+								  [](const ModulatorConnection& connection) { return connection.bypass; }),
+				connections.end());
+			const auto mode = modulator.parameters.find(ModulatorParameter::Retriggering);
+			if (mode != modulator.parameters.end() && mode->second == static_cast<double>(RetriggerMode::Midi))
+			{
+				const ObjectId trigger = modulator.trigger != 0 ? modulator.trigger : modulator.track;
+				for (const RenderNote& note : snapshot->channels[static_cast<size_t>(trackChannel.at(trigger))].notes)
+					if (!note.keySwitch)
+						render.triggers.push_back(note.start);
+			}
+			snapshot->channels[static_cast<size_t>(trackChannel.at(modulator.track))].modulators.push_back(
+				std::move(render));
 		}
 		return snapshot;
 	}

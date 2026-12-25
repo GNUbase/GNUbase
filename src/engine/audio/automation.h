@@ -3,6 +3,7 @@
 
 #include "engine/audio/heardagain.h"
 #include "engine/audio/meters.h"
+#include "engine/audio/modulation.h"
 #include "engine/audio/stripsections.h"
 #include "engine/audio/transporthistory.h"
 #include "engine/audio/transportjumps.h"
@@ -135,11 +136,16 @@ namespace gnubase::engine
 		// A MIDI track that its mute button mutes (RenderChannel::muted): its instrument leaves it out of its chase in
 		// the blocks that play this automation (AutomationPlayer::buttonMuted). The mute lane's static value has it.
 		bool buttonMuted = false;
+		// The track's modulators and the lanes they move, and what plays them, kept from the automation before
+		// (AutomationPlayer::setAutomation): none until a channel has modulators.
+		ModulationPlan modulation;
+		std::shared_ptr<ModulationPlayer> modulator;
 
 		bool sameContent(const ChannelAutomation& other) const
 		{
 			return instrument == other.instrument && lanes == other.lanes && readingSends == other.readingSends &&
-				silent == other.silent && quiet == other.quiet && buttonMuted == other.buttonMuted;
+				silent == other.silent && quiet == other.quiet && buttonMuted == other.buttonMuted &&
+				modulation == other.modulation;
 		}
 	};
 
@@ -238,6 +244,11 @@ namespace gnubase::engine
 			graph::EventBuffer& plugins, uint32_t smoothing = 0, graph::EventBuffer* sentAgain = nullptr,
 			ObjectId midiOutput = 0, bool chaseSendLevels = false, const AutomationDelays& delays = {},
 			bool keepsControls = false) noexcept;
+		// Audio thread, after play with the same events: the track's modulators move the values of the parameters they
+		// are connected to.
+		void modulate(const graph::TransportBlock& transport, uint32_t frames, double sampleRate,
+			const std::vector<ObjectId>& slots, graph::EventBuffer& source, graph::EventBuffer& fader,
+			graph::EventBuffer& plugins) noexcept;
 		// Audio thread, before a block's play: a MIDI reset in it put the pedals, modulation and pitch bend to rest,
 		// which a stop's or a locate's values in that block don't undo.
 		void midiReset() noexcept { m_midiReset = true; }
@@ -245,6 +256,7 @@ namespace gnubase::engine
 	private:
 		rt::GenerationPublisher<ChannelAutomation> m_automation;
 		std::bitset<g_sendControls> m_readingSends; // audio thread, from the automation actually playing
+		bool m_fresh = true;                        // audio thread: the last block played was the first one
 		uint64_t m_revision = 0;                    // command thread: the last revision given
 		// Command thread: the program lanes and the MIDI lanes, with their revisions, of the automation that isn't
 		// silent and that the audio thread may have played last while the track was heard (m_heardPlayed), or may still

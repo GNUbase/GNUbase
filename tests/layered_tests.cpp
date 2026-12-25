@@ -442,17 +442,16 @@ TEST_CASE("a track preset and a track archive keep a whole layered instrument", 
 	Engine engine(gnubase::audio::makeBackends(), dir.path());
 	Client client(engine);
 	const auto source = run(client, "track.add", {{"type", "midi"}}).at("track").at("id").get<ObjectId>();
-	const auto folder = run(client, "layered.create", {{"name", "Pad"}, {"source", source}})
-							.at("folder")
-							.at("id")
-							.get<ObjectId>();
+	const auto folder =
+		run(client, "layered.create", {{"name", "Pad"}, {"source", source}}).at("folder").at("id").get<ObjectId>();
 	run(client, "layered.addLayer", {{"folder", folder}, {"instrument", "testSynth"}, {"keyLow", 60}});
 	run(client, "layered.addLayer", {{"folder", folder}, {"instrument", "noteProbe"}, {"transpose", -12}});
 	const auto part = run(client, "midiPart.add", {{"track", source}, {"position", 0}, {"length", g_beatTicks}})
 						  .at("part")
 						  .at("id")
 						  .get<ObjectId>();
-	run(client, "note.add", {{"part", part}, {"notes", {{{"position", 0}, {"length", 1000}, {"pitch", 60}, {"velocity", 0.5}}}}});
+	run(client, "note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", 1000}, {"pitch", 60}, {"velocity", 0.5}}}}});
 	const auto filters = [](const Json& layered)
 	{
 		std::vector<std::pair<int, int>> result;

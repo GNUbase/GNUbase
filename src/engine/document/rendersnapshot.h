@@ -325,6 +325,13 @@ namespace gnubase::engine
 	};
 
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
+	// A modulator that plays (#187), with its connections that aren't bypassed.
+	struct RenderModulator
+	{
+		Modulator modulator;
+		std::vector<int64_t> triggers; // the starts of the notes that retrigger it, sorted; empty unless they do
+	};
+
 	struct RenderChannel
 	{
 		ObjectId id = 0;
@@ -420,6 +427,7 @@ namespace gnubase::engine
 		// filter, or -1 for none, also while the source's mute button or its disabled track silences the layers.
 		int layerOf = -1;
 		InstrumentLayer layer;
+		std::vector<RenderModulator> modulators; // in the order they run
 		// Muted, silenced by another channel's solo, or on a disabled track: outputs silence. A quiet MIDI channel
 		// has no notes or controllers, and a disabled track no events or parts.
 		bool silent = false;

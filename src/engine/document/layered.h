@@ -58,8 +58,8 @@ namespace gnubase::engine
 	// The folders, sources and layer tracks of the layered instruments.
 	std::set<ObjectId> layeredTracks(const Project& project);
 
-	// After tracks of from were copied into to (which may be the same project): the layered instruments whose folder and
-	// source were both copied are there again with the copies of their layers. copyOf returns a track's copy, or 0.
+	// After tracks of from were copied into to (which may be the same project): the layered instruments whose folder
+	// and source were both copied are there again with the copies of their layers. copyOf returns a track's copy, or 0.
 	// Whether there were any.
 	bool copyLayered(const Project& from, Project& to, const std::function<ObjectId(ObjectId)>& copyOf);
 

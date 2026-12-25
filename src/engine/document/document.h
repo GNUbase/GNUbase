@@ -1402,6 +1402,12 @@ namespace gnubase::engine
 		ObjectId slot = 0;      // Plugin: the slot
 	};
 
+	inline bool operator==(const AutomationTarget& a, const AutomationTarget& b)
+	{
+		return std::tie(a.type, a.parameter, a.slot, a.number, a.channel) ==
+			std::tie(b.type, b.parameter, b.slot, b.number, b.channel);
+	}
+
 	// A track has at most this many quick controls (reference manual p. 1007).
 	inline constexpr size_t g_maxQuickControls = 8;
 
@@ -2424,6 +2430,61 @@ namespace gnubase::engine
 		}
 	};
 
+	// A node of a shaper's envelope (ModulatorType::Shaper): curve, -1 to 1, bends the segment after it.
+	struct ModulatorNode
+	{
+		double position = 0.0; // 0 to 1
+		double value = 0.0;    // 0 to 1
+		double curve = 0.0;
+
+		bool operator==(const ModulatorNode& other) const
+		{
+			return std::tie(position, value, curve) == std::tie(other.position, other.value, other.curve);
+		}
+	};
+
+	// What a modulator moves: a parameter of its track's channel, or with modulator one of that modulator of the track,
+	// target's parameter (a ModulatorParameter) alone.
+	struct ModulatorConnection
+	{
+		ObjectId id = 0;
+		AutomationTarget target;
+		ObjectId modulator = 0;
+		double depth = 0.0;   // -1 to 1, of the parameter's range
+		bool bipolar = false; // the signal goes from -1 to 1 instead of 0 to 1
+		bool bypass = false;
+
+		bool operator==(const ModulatorConnection& other) const
+		{
+			return target == other.target &&
+				std::tie(id, modulator, depth, bipolar, bypass) ==
+				std::tie(other.id, other.modulator, other.depth, other.bipolar, other.bypass);
+		}
+	};
+
+	// A modulator (#187, docs/features/modulators.md) of a track with an audio channel.
+	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
+	struct Modulator
+	{
+		ObjectId id = 0;
+		ObjectId track = 0;
+		std::string type; // modulatorTypes()
+		std::string name;
+		bool bypass = false;
+		std::map<uint32_t, double>
+			parameters;                   // the values set, by ModulatorParameter; the others are at their defaults
+		std::vector<ModulatorNode> nodes; // a shaper's, by position
+		ObjectId trigger = 0; // the MIDI or instrument track whose notes retrigger it, or 0 for its own track
+		std::vector<ModulatorConnection> connections;
+
+		bool operator==(const Modulator& other) const
+		{
+			return std::tie(id, track, type, name, bypass, parameters, nodes, trigger, connections) ==
+				std::tie(other.id, other.track, other.type, other.name, other.bypass, other.parameters, other.nodes,
+					other.trigger, other.connections);
+		}
+	};
+
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
 	struct Project
 	{
@@ -2484,6 +2545,7 @@ namespace gnubase::engine
 		std::map<ObjectId, ArticulationMap> articulationMaps; // (#175)
 		std::map<ObjectId, Pattern> patterns;                 // the pattern editor's (#181)
 		std::vector<LayeredInstrument> layered;               // the layered instruments (#1854)
+		std::vector<Modulator> modulators;                    // the tracks', each track's in their order (#187)
 		// The project input transformer's modules, which the MIDI and instrument tracks whose input transformer is in
 		// project mode share (#178).
 		midi::InputTransformerModules inputTransformer;
@@ -3128,12 +3190,6 @@ namespace gnubase::engine
 				b.velocityFromKeyboard, b.flats, b.sectionKeys, b.subsectionKeys, b.subsectionSections,
 				b.subsectionOffsets, b.sectionPlay, b.latchPads, b.spread, b.mutedSections, b.playerKeys,
 				b.controlSources, b.controlNumbers);
-	}
-
-	inline bool operator==(const AutomationTarget& a, const AutomationTarget& b)
-	{
-		return std::tie(a.type, a.parameter, a.slot, a.number, a.channel) ==
-			std::tie(b.type, b.parameter, b.slot, b.number, b.channel);
 	}
 
 	inline bool operator==(const AutomationPoint& a, const AutomationPoint& b)
