@@ -317,7 +317,7 @@ TEST_CASE("a loop's repeats start only with what stays in effect and isn't set a
 	{
 		std::vector<std::pair<int64_t, Json>> events;
 		for (const Json& event : f.stored())
-			events.emplace_back(event.at("position").get<int64_t>() / g_quarter, event.at(field));
+			events.emplace_back(event.at("position").get<int64_t>() / g_quarter, event.value(field, Json()));
 		return events;
 	};
 	using Written = std::vector<std::pair<int64_t, Json>>;
@@ -374,9 +374,9 @@ TEST_CASE("a loop's repeats start only with what stays in effect and isn't set a
 		ramp["curve"] = "ramp";
 		f.call("controller.add", {{"part", f.part}, {"controllers", {control(0, 1, 0), ramp, control(2, 1, 50)}}});
 		repeated();
+		const Json step; // not written
 		CHECK(written("curve") ==
-			Written{{0, "step"}, {1, "ramp"}, {2, "step"}, {3, "step"}, {4, "step"}, {5, "step"}, {6, "step"},
-				{7, "step"}});
+			Written{{0, step}, {1, "ramp"}, {2, step}, {3, step}, {4, step}, {5, step}, {6, step}, {7, step}});
 	}
 }
 
