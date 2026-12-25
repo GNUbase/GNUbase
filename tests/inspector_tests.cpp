@@ -2791,7 +2791,8 @@ TEST_CASE("the toolbar shows the sections it has room for, the last before the s
 			docking.moveSection("project", "toolbar", "rootKey", "tools");
 			docking.moveSection("project", "toolbar", "trackVisibility", "autoScroll");
 			const std::vector<std::string> inside = docking.sections("project", "toolbar");
-			REQUIRE(inside.at(1) == "rootKey");
+			// After Constrain Delay Compensation, hidden by default, and quantize.
+			REQUIRE(inside.at(2) == "rootKey");
 			checkToolbarRoom(window, inside, reference);
 		}
 	}
