@@ -1883,12 +1883,16 @@ TEST_CASE("the Studio Setup dialog has no untranslated text in pseudo mode", "[u
 		INFO(elements.dump());
 		CHECK(test::translatedTree(elements[0]));
 	};
-	for (const char* page : {"#devices-device", "#devices-midi", "#devices-mpe", "#devices-remote"})
+	for (const char* page :
+		{"#devices-device", "#devices-midi", "#devices-mpe", "#devices-remote", "#devices-generic-remote"})
 	{
 		INFO(page);
 		click(app, window, page);
 		auditDialog();
 	}
+	click(app, window, "#devices-generic-remote");
+	click(app, window, "#generic-add");
+	auditDialog();
 	click(app, window, "#devices-system");
 	typeText(app, window, "#record-shift", "soon");
 	click(app, window, "#ok");

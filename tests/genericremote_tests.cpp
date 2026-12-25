@@ -15,8 +15,10 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <fstream>
 #include <memory>
 #include <string>
+#include <utility>
 #include <variant>
 #include <vector>
 
@@ -61,14 +63,56 @@ namespace
 		bool pickup = false, int maxValue = 127)
 	{
 		return {{"name", status + std::to_string(address)}, {"status", status}, {"channel", 0}, {"address", address},
-			{"maxValue", maxValue}, {"receive", receive}, {"relative", relative}, {"pickup", pickup}};
+			{"maxValue", maxValue}, {"receive", receive}, {"transmit", false}, {"relative", relative},
+			{"pickup", pickup}};
 	}
 
 	Json parameterAssignment(const Json& channel, const std::string& type, bool pushButton = false, bool toggle = false)
 	{
 		return {{"target", {{"type", "parameter"}, {"channel", channel}, {"target", {{"type", type}}}}},
-			{"pushButton", pushButton}, {"toggle", toggle}};
+			{"pushButton", pushButton}, {"toggle", toggle}, {"notAutomated", false}};
 	}
+
+	Json transmitting(Json control)
+	{
+		control["transmit"] = true;
+		return control;
+	}
+
+	using Bytes = std::vector<int>;
+
+	// An engine with the dummy MIDI ports Keys and Lights, and what it sent to Lights.
+	struct Device
+	{
+		Device()
+		{
+			auto dummy = std::make_unique<gnubase::midi::DummyBackend>();
+			backend = dummy.get();
+			backend->addLoopback("Keys");
+			backend->addLoopback("Lights");
+			std::vector<std::unique_ptr<gnubase::midi::Backend>> midi;
+			midi.push_back(std::move(dummy));
+			engine = std::make_unique<Engine>(gnubase::audio::makeBackends(), "", std::move(midi));
+			client = std::make_unique<Client>(*engine);
+			listen();
+		}
+
+		void listen()
+		{
+			input = backend->openInput("Lights",
+				[this](const gnubase::audio::MidiMessage& message, gnubase::HostTime /*time*/)
+				{ received.emplace_back(message.bytes.begin(), message.bytes.begin() + message.size); });
+		}
+
+		// The messages since the last call. The command that sent them has answered, so they are all there.
+		std::vector<Bytes> sent() { return std::exchange(received, {}); }
+
+		gnubase::midi::DummyBackend* backend = nullptr;
+		std::vector<Bytes> received; // written on the command thread, read once it has answered
+		std::unique_ptr<Engine> engine;
+		std::unique_ptr<Client> client;
+		std::unique_ptr<gnubase::midi::Input> input;
+	};
 
 	Json commandAssignment(const std::string& command, const Json& parameters)
 	{
@@ -574,4 +618,266 @@ TEST_CASE(
 	input(client, Json::array({message(0xB0, 0, 1, 0)}));
 	CHECK(panOf(client, a) == Approx(1.0));
 	CHECK(panOf(client, b) == Approx(-1.0));
+}
+
+TEST_CASE("a control with Transmit shows its parameter's value on the device's MIDI output", "[integration]")
+{
+	Device device;
+	Client& client = *device.client;
+	const TestTrack track = addTrack(client);
+	const TestTrack other = addTrack(client);
+	const Json mute = parameterAssignment(nullptr, "mute", true, true);
+	const Json pan = parameterAssignment(track.position, "pan");
+	Json bend = transmitting(control("pitchBend", 0, true, false, false, 16383));
+	bend["channel"] = 2;
+	setup(client,
+		Json::array({transmitting(control("cc", 7)), transmitting(control("noteOn", 36)), bend, control("cc", 9),
+			transmitting(control("nrpn", 300, true, false, false, 16383))}),
+		Json::array({pan, mute, pan, pan, pan}), "dummy/in/Keys");
+	CHECK(device.sent().empty()); // no output yet
+
+	// The output gets where every control with Transmit stands, 0 for the focused track's while there is none.
+	run(client, "genericRemote.set", {{"output", "dummy/out/Lights"}});
+	CHECK(device.sent() ==
+		std::vector<Bytes>{
+			{0xB0, 7, 64}, {0x90, 36, 0}, {0xE2, 0, 64}, {0xB0, 99, 2}, {0xB0, 98, 44}, {0xB0, 6, 64}, {0xB0, 38, 0}});
+
+	// A change from anywhere goes to the controls that show the parameter, and what doesn't change sends nothing.
+	run(client, "parameter.set", {{"channel", track.channel}, {"target", {{"type", "pan"}}}, {"value", 1.0}});
+	CHECK(device.sent() ==
+		std::vector<Bytes>{
+			{0xB0, 7, 127}, {0xE2, 127, 127}, {0xB0, 99, 2}, {0xB0, 98, 44}, {0xB0, 6, 127}, {0xB0, 38, 127}});
+	run(client, "parameter.set", {{"channel", other.channel}, {"target", {{"type", "pan"}}}, {"value", 1.0}});
+	CHECK(device.sent().empty());
+
+	// The control that moved has the value already; undo takes it back.
+	input(client, Json::array({message(0xB0, 0, 7, 0)}));
+	CHECK(
+		device.sent() == std::vector<Bytes>{{0xE2, 0, 0}, {0xB0, 99, 2}, {0xB0, 98, 44}, {0xB0, 6, 0}, {0xB0, 38, 0}});
+	run(client, "history.undo");
+	CHECK(device.sent().front() == Bytes{0xB0, 7, 127});
+
+	// A button lights with the switch it toggles, and follows the focused track.
+	run(client, "genericRemote.focus", {{"track", other.track}});
+	input(client, Json::array({message(0x90, 0, 36, 127), message(0x80, 0, 36, 0)}));
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 36, 127}});
+	run(client, "genericRemote.focus", {{"track", track.track}});
+	CHECK(device.sent() == std::vector<Bytes>{{0x90, 36, 0}});
+
+	// The device unplugged and back gets everything again.
+	device.input.reset();
+	device.backend->removeLoopback("Lights");
+	run(client, "midi.refresh");
+	device.backend->addLoopback("Lights");
+	device.listen();
+	run(client, "midi.refresh");
+	CHECK(device.sent().size() == 7);
+}
+
+TEST_CASE("the generic remote's feedback follows what the automation plays", "[integration]")
+{
+	Device device;
+	Client& client = *device.client;
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const TestTrack track = addTrack(client);
+	setup(client, Json::array({transmitting(control("cc", 7))}),
+		Json::array({parameterAssignment(track.position, "pan")}));
+	run(client, "genericRemote.set", {{"output", "dummy/out/Lights"}});
+	CHECK(device.sent() == std::vector<Bytes>{{0xB0, 7, 64}});
+	const Json lane = run(client, "automationLane.add", {{"track", track.track}, {"target", {{"type", "pan"}}}});
+	run(client, "automationPoint.add",
+		{{"lane", lane.at("lane").at("id")}, {"points", {{{"position", 0}, {"value", -1.0}}}}});
+	CHECK(device.sent() == std::vector<Bytes>{{0xB0, 7, 0}});
+	CHECK(panOf(client, track) == Approx(0.0)); // the static value stays
+}
+
+TEST_CASE("a smart switch switches back when its button was held for the delay", "[unit]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	const TestTrack track = addTrack(client);
+	setup(client, Json::array({control("noteOn", 36)}),
+		Json::array({parameterAssignment(track.position, "mute", true, true)}));
+	const Json down = Json::array({message(0x90, 0, 36, 127)});
+	const Json up = Json::array({message(0x80, 0, 36, 0)});
+	const auto muted = [&] { return parameterOf(client, track, "mute").at("value").get<double>() == 1.0; };
+
+	// Without a delay the button latches however long it is held.
+	inputAt(client, 0.0, down);
+	inputAt(client, 5000.0, up);
+	CHECK(muted());
+	run(client, "genericRemote.set", {{"smartSwitchDelay", 300}});
+	inputAt(client, 10000.0, down);
+	CHECK(!muted());
+	inputAt(client, 10299.0, up);
+	CHECK(!muted());
+	inputAt(client, 20000.0, down);
+	CHECK(muted());
+	inputAt(client, 20300.0, up);
+	CHECK(!muted());
+	inputAt(client, 30000.0, up); // a release without its press does nothing
+	CHECK(!muted());
+}
+
+TEST_CASE("Enable Auto Select gives the track of the control that moved the focus", "[unit]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	const TestTrack first = addTrack(client);
+	const TestTrack second = addTrack(client);
+	setup(client, Json::array({control("cc", 1), control("cc", 2), control("cc", 3)}),
+		Json::array({parameterAssignment(first.position, "pan"), parameterAssignment(second.position, "pan"),
+			parameterAssignment(nullptr, "pan")}));
+	input(client, Json::array({message(0xB0, 0, 1, 0)}));
+	CHECK(run(client, "genericRemote.setup").at("track").is_null());
+
+	run(client, "genericRemote.set", {{"autoSelect", true}});
+	while (client.poll())
+	{
+	}
+	input(client, Json::array({message(0xB0, 0, 2, 0), message(0xB0, 0, 3, 127)}));
+	CHECK(run(client, "genericRemote.setup").at("track") == second.track);
+	CHECK(panOf(client, second) == Approx(1.0)); // the Selected assignment follows at once
+	CHECK(panOf(client, first) == Approx(-1.0));
+	std::vector<Json> selected;
+	while (const auto next = client.poll())
+		if (const auto* event = std::get_if<Event>(&*next);
+			event != nullptr && event->name == "genericRemote.autoSelected")
+			selected.push_back(event->data);
+	CHECK(selected == std::vector<Json>{{{"track", second.track}}});
+}
+
+TEST_CASE("a Not Automated assignment changes its parameter without writing automation", "[unit]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}});
+	const TestTrack track = addTrack(client);
+	run(client, "track.set", {{"track", track.track}, {"writeAutomation", true}});
+	Json quiet = parameterAssignment(track.position, "pan");
+	quiet["notAutomated"] = true;
+	setup(client, Json::array({control("cc", 1), control("cc", 2)}),
+		Json::array({quiet, parameterAssignment(track.position, "pan")}));
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 64}});
+	const auto lanes = [&] { return run(client, "project.get").at("automation").size(); };
+	const size_t before = lanes();
+	input(client, Json::array({message(0xB0, 0, 1, 127)}));
+	CHECK(panOf(client, track) == Approx(1.0));
+	CHECK(lanes() == before);
+	input(client, Json::array({message(0xB0, 0, 2, 0)}));
+	CHECK(lanes() == before + 1);
+}
+
+TEST_CASE("assignments reach the global quick controls and the commands of the user interface", "[unit]")
+{
+	Engine engine(gnubase::audio::makeBackends());
+	Client client(engine);
+	const Json synth = run(client, "track.add", {{"type", "instrument"}, {"instrument", "testSynth"}});
+	const Json quick = {{"target", {{"type", "quickControl"}, {"slot", 0}}}, {"pushButton", false}, {"toggle", false}};
+	const Json zoom = {
+		{"target", {{"type", "uiCommand"}, {"command", "view.zoomIn"}}}, {"pushButton", true}, {"toggle", false}};
+	setup(client, Json::array({control("cc", 1), control("cc", 2)}), Json::array({quick, zoom}));
+	const auto level = [&]
+	{
+		const Json slot =
+			run(client, "quickControl.globalList", {{"track", synth.at("track").at("id")}}).at("quickControls")[0];
+		return (slot.at("value").get<double>() - slot.at("minimum").get<double>()) /
+			(slot.at("maximum").get<double>() - slot.at("minimum").get<double>());
+	};
+	const double before = level();
+	input(client, Json::array({message(0xB0, 0, 1, 0)}));
+	CHECK(level() == Approx(before)); // no instrument has the focus
+	run(client, "quickControl.globalRemoteFocus", {{"track", synth.at("track").at("id")}});
+	input(client, Json::array({message(0xB0, 0, 1, 0)}));
+	CHECK(level() == Approx(0.0));
+	input(client, Json::array({message(0xB0, 0, 1, 127)}));
+	CHECK(level() == Approx(1.0));
+
+	while (client.poll())
+	{
+	}
+	input(client, Json::array({message(0xB0, 0, 2, 127), message(0xB0, 0, 2, 0)}));
+	std::vector<Json> commands;
+	while (const auto next = client.poll())
+		if (const auto* event = std::get_if<Event>(&*next);
+			event != nullptr && event->name == "genericRemote.uiCommand")
+			commands.push_back(event->data);
+	CHECK(commands == std::vector<Json>{{{"control", 1}, {"command", "view.zoomIn"}, {"parameters", Json::object()}}});
+
+	CHECK_THAT(reject(client, "genericRemote.set",
+				   {{"banks",
+					   Json::array({Json{{"name", "x"},
+						   {"assignments",
+							   Json::array({Json{{"target", {{"type", "quickControl"}}}, {"pushButton", false},
+												{"toggle", false}},
+								   nullptr})}}})}}),
+		ContainsSubstring("slot"));
+}
+
+TEST_CASE("the generic remote's setup file brings its controls and banks back", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	Json quiet = parameterAssignment(3, "pan", false, true);
+	quiet["notAutomated"] = true;
+	const Json controls = Json::array(
+		{transmitting(control("cc", 7)), control("nrpn", 300, false, true, true, 16383), control("noteOn", 36)});
+	const Json banks =
+		Json::array({Json{{"name", "Faders <1>"},
+						 {"assignments", Json::array({quiet, nullptr, parameterAssignment(nullptr, "mute")})}},
+			Json{{"name", "Bank 2"}, {"assignments", Json::array({nullptr, nullptr, nullptr})}}});
+	run(client, "genericRemote.set",
+		{{"input", "dummy/in/Keys"}, {"controls", controls}, {"banks", banks}, {"bank", 1}});
+	const std::string file = (dir.path() / "remote.xml").u8string();
+	run(client, "genericRemote.export", {{"path", file}});
+
+	run(client, "genericRemote.set",
+		{{"input", "dummy/in/Other"}, {"controls", Json::array()},
+			{"banks", Json::array({Json{{"name", "Empty"}, {"assignments", Json::array()}}})}, {"bank", 0}});
+	const Json imported = run(client, "genericRemote.import", {{"path", file}});
+	CHECK(imported.at("controls") == controls);
+	CHECK(imported.at("banks") == banks);
+	CHECK(imported.at("bank") == 0);
+	CHECK(imported.at("input") == "dummy/in/Other"); // the ports are this machine's
+
+	// A file that isn't a setup, or whose values don't fit, changes nothing.
+	const auto write = [&](const std::string& text)
+	{
+		std::ofstream out(dir.path() / "broken.xml", std::ios::binary);
+		out << text;
+	};
+	const std::string broken = (dir.path() / "broken.xml").u8string();
+	CHECK_THAT(reject(client, "genericRemote.import", {{"path", broken}}), ContainsSubstring("open"));
+	write("<MidiDevices/>");
+	CHECK_THAT(reject(client, "genericRemote.import", {{"path", broken}}), ContainsSubstring("setup"));
+	write(
+		R"(<GenericRemote><Control name="a" status="sysex" channel="0" address="1" maxValue="127"/></GenericRemote>)");
+	reject(client, "genericRemote.import", {{"path", broken}});
+	write(R"(<GenericRemote><Bank name="a"><Assignment target="{"/></Bank></GenericRemote>)");
+	CHECK_THAT(reject(client, "genericRemote.import", {{"path", broken}}), ContainsSubstring("assignment"));
+	CHECK(run(client, "genericRemote.setup").at("banks") == banks);
+}
+
+TEST_CASE("a setup saved before the MIDI output and the new flags loads with them off", "[unit]")
+{
+	const gnubase::test::TempDir dir;
+	{
+		std::ofstream out(dir.path() / "generic-remote.json", std::ios::binary);
+		out << R"({"version": 1, "values": {"genericRemote.setup": {"input": "dummy/in/Keys", "bank": 0,
+			"controls": [{"name": "Fader", "status": "cc", "channel": 0, "address": 7, "maxValue": 127,
+				"receive": true, "relative": false, "pickup": false}],
+			"banks": [{"name": "Bank 1", "assignments": [{"target": {"type": "parameter", "channel": 0,
+				"target": {"type": "pan"}}, "pushButton": false, "toggle": false}]}]}}})";
+	}
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	const Json loaded = run(client, "genericRemote.setup");
+	CHECK(loaded.at("output") == "");
+	CHECK(loaded.at("autoSelect") == false);
+	CHECK(loaded.at("smartSwitchDelay") == 0);
+	REQUIRE(loaded.at("controls").size() == 1);
+	CHECK(loaded.at("controls")[0].at("transmit") == false);
+	CHECK(loaded.at("banks")[0].at("assignments")[0].at("notAutomated") == false);
 }

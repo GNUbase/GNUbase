@@ -2109,6 +2109,7 @@ namespace gnubase::app
 		m_binding.send("automation.values");
 
 		watchLockRecord();
+		followGenericRemote();
 		// The status line's remaining record time changes as the disk fills up, also by other programs.
 		m_shell.every(std::chrono::seconds(1), [this] { updateStatusLines(); });
 	}
@@ -4483,6 +4484,55 @@ namespace gnubase::app
 				if (!result.files.empty() && resets == m_resets)
 					chosen(result.files.front());
 			});
+	}
+
+	void AppUi::chooseDocumentFile(ui::FileDialog dialog, const std::string& document, const std::string& event)
+	{
+		dialog.parent = callingWindow().id();
+		const bool save = dialog.kind == ui::FileDialogKind::Save;
+		m_shell.showFileDialog(dialog,
+			[this, save, document, event, id = dialog.parent, extension = "." + dialog.filters.front().extensions](
+				const ui::FileDialogResult& result)
+			{
+				if (!result.error.empty())
+					logging::warning("The file dialog failed: {}", result.error);
+				const ui::Window* window = m_shell.find(id);
+				Rml::ElementDocument* found =
+					window != nullptr && !result.files.empty() ? window->context().GetDocument(document) : nullptr;
+				if (found == nullptr)
+					return;
+				std::filesystem::path file = result.files.front();
+				if (save && file.extension().empty())
+					file += extension;
+				found->SetAttribute("file", file.u8string());
+				found->DispatchEvent(event, Rml::Dictionary());
+			});
+	}
+
+	void AppUi::followGenericRemote()
+	{
+		m_genericRemote.push_back(m_binding.on("genericRemote.uiCommand",
+			[this](const engine::Event& event)
+			{
+				const auto command = event.data.at("command").get<std::string>();
+				const engine::Json& parameters = event.data.at("parameters");
+				try
+				{
+					m_keys.check(command, parameters);
+					if (m_keys.canRun(command, m_main, nullptr))
+						m_keys.run(command, parameters, m_main, nullptr);
+				}
+				catch (const std::exception& error)
+				{
+					logging::warning("The generic remote can't run {}: {}", command, error.what());
+				}
+			}));
+		m_genericRemote.push_back(m_binding.on("genericRemote.autoSelected",
+			[this](const engine::Event& event)
+			{
+				if (m_trackList)
+					m_trackList->select({event.data.at("track").get<uint64_t>()});
+			}));
 	}
 
 	void AppUi::choosePicture(const Rml::Element& from, uint64_t track)

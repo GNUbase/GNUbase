@@ -40,15 +40,17 @@ MCP and Lua scripts can do all it does.
     zones together 14, the lower zone the rest, which the page shows after Apply. Apply builds the page again from the
     engine, still showing the input that was selected.
   - *Track Quick Controls* (#195, reference manual pp. 1088–1089): the track quick controls' remote control page
-    ([quick-controls.md](quick-controls.md)): the MIDI Input list (None and every input port), Pick-up Mode, Learn and
-    the 8 slots' Control Name, MIDI Status, Channel and Address (`quickControl.remote`, `setRemote`, `learnRemote` and
-    `remoteChanged`); choosing a slot with Learn on sends `quickControl.learnRemote`, a learned control shows in its
-    row, Apply and OK send the MIDI Input and Pick-up Mode with `quickControl.setRemote`, and closing the dialog stops
-    learning.
+    ([quick-controls.md](quick-controls.md)): the MIDI Input and MIDI Output lists (None and every port), Pick-up Mode,
+    Learn and the 8 slots' Control Name, MIDI Status, Channel and Address (`quickControl.remote`, `setRemote`,
+    `learnRemote` and `remoteChanged`); choosing a slot with Learn on sends `quickControl.learnRemote`, a learned
+    control shows in its row, Apply and OK send the MIDI Input, MIDI Output and Pick-up Mode with
+    `quickControl.setRemote`, and closing the dialog stops learning.
   - *Global Quick Controls* (#195, reference manual p. 1090): the same page for the global (VST) quick controls
     ([quick-controls.md](quick-controls.md)), with `quickControl.globalRemote`, `setGlobalRemote`, `learnGlobalRemote`
-    and `globalRemoteChanged`; its MIDI Input and Pick-up Mode are sent with `quickControl.setGlobalRemote`, and
-    closing the dialog stops its learning too.
+    and `globalRemoteChanged`; its MIDI Input, MIDI Output and Pick-up Mode are sent with
+    `quickControl.setGlobalRemote`, and closing the dialog stops its learning too.
+  - *Generic Remote* (#194, reference manual pp. 1081, 1091–1095): the generic remote's ports, options, controls and
+    banks of assignments ([generic-remote.md](generic-remote.md)).
 - **Apply, OK, Cancel.** The pages keep what the user changes until Apply or OK sends it; Cancel and Escape drop it.
   Only what changed is sent: another driver with `audio.setDevice` (the old device's page doesn't apply to the new
   one, so the reference's "Switch" is this Apply) with `remember`, so the app opens it again when it starts, and
@@ -96,11 +98,10 @@ MCP and Lua scripts can do all it does.
   posts, which sends `midi.changed` with it. Until the ports are first listed, changed port settings send no
   `midi.changed`. The settings schema validator checks `additionalProperties` given as a schema, so a broken value in
   the file falls back to the default (no port settings) instead of reaching the ports.
-- **Not yet:** the Remote Devices page for the generic remote ([generic-remote.md](generic-remote.md)), the
-  reference's other remote devices (#194, [quick-controls.md](quick-controls.md)), the time display and remote control
-  devices, the Audio Settings dialog that repeats the audio pages, releasing the driver while GNUbase is in the
-  background, processing precision, the extra processing buffer and power scheme options, disk preload and the MIDI
-  input and output monitors.
+- **Not yet:** the reference's other remote devices (#194, [quick-controls.md](quick-controls.md)), the time display and
+  remote control devices, the Audio Settings dialog that repeats the audio pages, releasing the driver while GNUbase is
+  in the background, processing precision, the extra processing buffer and power scheme options, disk preload and the
+  MIDI input and output monitors.
 - **Tests:** `tests/studiosetup_tests.cpp` opens the dialog through its UI command on the dummy device and a dummy MIDI
   keyboard and drives it with `ui::Automation`: it shows the driver, the device's settings and its ports; a new sample
   rate, a renamed and a hidden port and a renamed MIDI input that leaves all MIDI inputs reach the engine with OK,

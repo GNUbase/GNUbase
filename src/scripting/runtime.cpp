@@ -171,6 +171,10 @@ namespace gnubase::scripting
 				}
 				return object;
 			}
+			case LUA_TLIGHTUSERDATA: // gnubase.null
+				if (lua_touserdata(state, index) == nullptr)
+					return nullptr;
+				[[fallthrough]];
 			default:
 				throw std::runtime_error(std::string("a ") + luaL_typename(state, index) + " can't be sent to GNUbase");
 			}
@@ -311,6 +315,10 @@ namespace gnubase::scripting
 			lua_pushcclosure(state, function, 1);
 			lua_setfield(state, -2, name);
 		}
+		// A null in a list, where nil would leave a hole: gnubase.quickControl.setRemote{controls = {gnubase.null,
+		// ...}}.
+		lua_pushlightuserdata(state, nullptr);
+		lua_setfield(state, -2, "null");
 		for (const engine::CommandInfo& info : engine.commands())
 		{
 			m_parameters[info.name] = info.parameters;

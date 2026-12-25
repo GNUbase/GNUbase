@@ -472,6 +472,12 @@ namespace gnubase::app
 		// The OS's file dialog for objects of the project: chosen gets the file unless a project.reset came while it
 		// was open, as the ids it acts on are the old project's then (#1586, #1648).
 		void chooseProjectFile(const ui::FileDialog& dialog, std::function<void(const std::filesystem::path&)> chosen);
+		// The OS's file dialog for the document of the calling window whose body has this id: it gets the file in its
+		// attribute file, with the first filter's extension if a file to save has none, and then the event.
+		void chooseDocumentFile(ui::FileDialog dialog, const std::string& document, const std::string& event);
+		// What the generic remote's assignments do in the user interface (docs/features/generic-remote.md): run its
+		// commands in the main window and, with Enable Auto Select, select the track of a control that moved.
+		void followGenericRemote();
 		// The OS's file dialog for a track's picture in the mixer, in the window of the element, then track.set.
 		void choosePicture(const Rml::Element& from, uint64_t track);
 		// The drum map of the active track of an editor (window, else lower), then the OS's file dialog to save it in
@@ -705,6 +711,7 @@ namespace gnubase::app
 		std::weak_ptr<ui::DrumMachinePanel> m_drums;          // so too
 		std::vector<ui::Subscription> m_poolResults;          // what the pool commands did, for the pool
 		std::vector<ui::Subscription> m_lockRecord;           // stops refused while recording is locked
+		std::vector<ui::Subscription> m_genericRemote;        // followGenericRemote
 		Rml::ObserverPtr<Rml::Element> m_lockRecordDialog;    // the open lock record dialog's document
 		Rml::ObserverPtr<Rml::Element> m_autoFades;           // the open auto fades dialog's document
 		Rml::ObserverPtr<Rml::Element> m_missingFiles;        // the open Resolve Missing Files dialog's document
