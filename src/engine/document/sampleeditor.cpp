@@ -8,6 +8,7 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/resampler.h"
 #include "engine/document/channelformat.h"
+#include "engine/document/clipframes.h"
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
@@ -18,7 +19,6 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
-#include <map>
 #include <memory>
 #include <string>
 #include <system_error>
@@ -375,154 +375,29 @@ namespace gnubase::engine
 			require(context.internal(), "only a Process job can apply its result");
 			require(context.call("project.revision").at("revision") == parameters.at("revision"),
 				"project changed meanwhile; process again");
-			AudioEvent& selected = project.audioEvents.at(parameters.at("event").get<ObjectId>());
+			const AudioEvent& selected = project.audioEvents.at(parameters.at("event").get<ObjectId>());
 			const ObjectId original = selected.clip;
 			const bool all = parameters.value("sharedCopies", std::string("all")) == "all";
 			checkProcess(project, selected, all);
-			Clip clip = project.clips.at(original);
-			ProcessRange range{parameters.at("start").get<time::Samples>(), parameters.at("end").get<time::Samples>(),
-				parameters.at("inserted").get<time::Samples>()};
+			const ProcessRange range{parameters.at("start").get<time::Samples>(),
+				parameters.at("end").get<time::Samples>(), parameters.at("inserted").get<time::Samples>()};
 			const Json& file = parameters.at("media");
 			MediaFile media{project.newId(), file.at("path").get<std::string>(), file.at("sampleRate").get<double>(),
 				file.at("channels").get<int>(), file.at("length").get<time::Samples>()};
-			if (parameters.at("operation") == "draw")
-				range = {media.length, media.length, 0}; // Sample replacement keeps every frame's position.
-			std::map<ObjectId, std::pair<time::Samples, time::Samples>> fadeEdges;
-			forEveryAudioEvent(project,
-				[&](const AudioEvent& event)
-				{
-					if (event.clip != original || (!all && event.id != selected.id))
-						return;
-					const EventSpan span = eventSpan(project, event);
-					const auto frame = [&](double samples)
-					{
-						return event.offset +
-							std::clamp<time::Samples>(
-								std::llround(eventFrames(project, event, samples)), 0, event.length);
-					};
-					fadeEdges[event.id] = {range.move(frame(static_cast<double>(event.fadeIn.length) * span.ratio)),
-						range.move(frame(eventSamples(project, event, static_cast<double>(event.length)) -
-							(static_cast<double>(event.fadeOut.length) * span.ratio)))};
-				});
 			project.media[media.id] = media;
 			context.emit("media.added", {{"media", toJson(media)}});
-			project.replacedMedia.insert(clip.media);
-			clip.media = media.id;
-			if (parameters.at("operation") != "draw")
-				processWarp(clip.warp, range, media.length);
-			if (!all)
-			{
-				clip.id = project.newId();
-				selected.clip = clip.id;
-				for (ClipRegion& region : clip.regions)
-					region.id = project.newId();
-			}
-			for (ClipRegion& region : clip.regions)
-			{
-				region.start = range.move(region.start);
-				region.end = range.move(region.end);
-			}
-			clip.regions.erase(std::remove_if(clip.regions.begin(), clip.regions.end(),
-								   [](const ClipRegion& region) { return region.start >= region.end; }),
-				clip.regions.end());
-			std::sort(clip.regions.begin(), clip.regions.end(), [](const ClipRegion& a, const ClipRegion& b)
-				{ return std::tie(a.start, a.id) < std::tie(b.start, b.id); });
-			clip.hitpoints.erase(std::remove_if(clip.hitpoints.begin(), clip.hitpoints.end(), [&](const Hitpoint& point)
-									 { return point.position >= range.start && point.position < range.end; }),
-				clip.hitpoints.end());
-			for (Hitpoint& point : clip.hitpoints)
-				point.position =
-					point.position == range.start ? range.start + range.inserted : range.move(point.position);
-			const time::Samples oldLength = project.media.at(project.clips.at(original).media).length;
-			clip.fadeIn.length = range.move(clip.fadeIn.length);
-			clip.fadeOut.length = media.length - range.move(oldLength - clip.fadeOut.length);
-			if (clip.snapPoint.has_value())
-				clip.snapPoint = std::min(range.move(*clip.snapPoint), std::max<time::Samples>(0, media.length - 1));
-			project.clips[clip.id] = clip;
-			context.emit(all ? "clip.changed" : "clip.added", {{"clip", toJson(project, clip)}});
-			std::vector<ObjectId> removed;
-			forEveryEventAndPart(
-				project,
-				[&](AudioEvent& event, bool active)
+			const FrameMove move{[range](time::Samples frame) { return range.move(frame); },
+				[range](time::Samples frame) { return range.moveAnchor(frame); },
+				[range](time::Samples frame) { return range.contains(frame); }};
+			const bool draw = parameters.at("operation") == "draw"; // replacing samples keeps every frame's place
+			const ObjectId clip = replaceClipMedia(project, model, context,
+				{original, all ? 0 : selected.id, media.id, draw ? nullptr : &move},
+				[&](Clip& changed)
 				{
-					if (event.clip != clip.id)
-						return;
-					const auto end = range.move(event.offset + event.length);
-					event.offset = range.move(event.offset);
-					event.length = end - event.offset;
-					if (event.length == 0)
-						removed.push_back(event.id);
-					const auto room = event.length > 0 ? fadeRoom(project, event) : 0;
-					if (parameters.at("operation") != "draw")
-					{
-						const auto [fadeInEnd, fadeOutStart] = fadeEdges.at(event.id);
-						const double ratio = project.sampleRate / media.sampleRate;
-						const auto played = [&](time::Samples frame)
-						{
-							return frame == end
-								? room
-								: std::llround(
-									  eventSamples(project, event, static_cast<double>(frame - event.offset)) / ratio);
-						};
-						event.fadeIn.length = std::clamp<time::Samples>(played(fadeInEnd), 0, room);
-						event.fadeOut.length =
-							std::clamp<time::Samples>(room - played(fadeOutStart), 0, room - event.fadeIn.length);
-					}
-					event.crossfade.length = std::min(event.crossfade.length, room);
-					for (VolumePoint& point : event.volumeCurve)
-						point.position = std::min(range.move(point.position), media.length);
-					if (event.snapPoint)
-						event.snapPoint =
-							std::clamp(range.move(*event.snapPoint), event.offset, std::max(event.offset, end - 1));
-					event.quantizeOrigin.reset();
-					event.sliceOrigin.reset();
-					event.slicedFrom = 0;
-					require(eventSpan(project, event).end <= time::g_maxPosition,
-						"the edited event exceeds the project end");
-					if (active && event.length > 0)
-						context.emit("audioEvent.changed", {{"event", toJson(event)}});
-				},
-				[](const auto&, bool) {}, [](const auto&, bool) {});
-			for (const ObjectId id : removed)
-				if (project.audioEvents.count(id) != 0)
-					model.runEdit("event.remove", project, {{"events", {id}}}, context);
-			for (auto& [id, track] : project.trackById)
-			{
-				bool changed = false;
-				for (TrackVersion& version : track.versions)
-				{
-					for (const AudioEvent& event : version.audioEvents)
-						changed = changed || event.clip == clip.id;
-					version.audioEvents.erase(std::remove_if(version.audioEvents.begin(), version.audioEvents.end(),
-												  [](const AudioEvent& event) { return event.length == 0; }),
-						version.audioEvents.end());
-				}
-				if (changed)
-					context.emit("track.changed", {{"track", toJson(track)}});
-			}
-			std::map<ObjectId, time::Samples> lengths;
-			forEveryAudioEvent(project,
-				[&](const AudioEvent& event)
-				{
-					if (event.clip == clip.id)
-						lengths[event.id] = fadeRoom(project, event);
+					if (!draw)
+						processWarp(changed.warp, range, media.length);
 				});
-			forEveryEventAndPart(
-				project,
-				[&](AudioEvent& event, bool active)
-				{
-					const auto before = event.crossfade.outLength;
-					if (const auto from = lengths.find(event.crossfade.from); from != lengths.end())
-						event.crossfade.outLength = std::min(event.crossfade.outLength, from->second);
-					if (std::find(removed.begin(), removed.end(), event.crossfade.from) != removed.end())
-					{
-						event.crossfade = Crossfade();
-					}
-					if (active && before != event.crossfade.outLength)
-						context.emit("audioEvent.changed", {{"event", toJson(event)}});
-				},
-				[](const auto&, bool) {}, [](const auto&, bool) {});
-			return {{"clip", clip.id}, {"media", media.id}, {"length", media.length}};
+			return {{"clip", clip}, {"media", media.id}, {"length", media.length}};
 		}
 
 		void registerProcessCommands(ProjectModel& model, Engine& engine)

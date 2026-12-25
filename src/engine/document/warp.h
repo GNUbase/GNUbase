@@ -5,6 +5,7 @@
 #include "engine/dsp/warp.h"
 #include "engine/schema.h"
 
+#include <functional>
 #include <map>
 #include <optional>
 #include <vector>
@@ -117,6 +118,12 @@ namespace gnubase::engine
 		double most = 1.0;
 	};
 	StretchRoom stretchRoom(const Project& project, const AudioEvent& event);
+
+	// Moves a clip's warp with its audio, whose frames an edit took to at(frame), linear between breaks, frames of the
+	// clip before the edit, when it was oldLength frames long and at length frames now: its markers, and its grid. The
+	// grid's tempo changes with the audio at the clip's end, and beats around the breaks are edited to where they went.
+	void moveWarp(ClipWarp& warp, const std::function<double(double)>& at, const std::vector<double>& breaks,
+		time::Samples oldLength, time::Samples length, double sampleRate);
 
 	// The beat of a clip's definition grid that a clip frame plays at, following its warp markers: beat 0 at its grid
 	// start, whole beats where its definition puts them. For a clip in musical mode (#753).

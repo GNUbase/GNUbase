@@ -134,8 +134,10 @@ namespace gnubase::engine
 	Slot readSlot(const Json& item);
 	Json toJson(const MediaFile& media);
 	// A clip's offline process (#141) with its settings as an object, and back.
+	// A position in frames that may be between two of them: a whole number where it is one.
+	Json frameJson(double frame);
 	Json toJson(const OfflineProcess& process);
-	OfflineProcess offlineProcessFromJson(const Json& json, time::Samples clipLength);
+	OfflineProcess offlineProcessFromJson(const Json& json, time::Samples sourceLength);
 	Json toJson(const ClipRegion& region);
 	Json toJson(const Project& project, const Clip& clip);
 	Json toJson(const ClipWarp& warp);

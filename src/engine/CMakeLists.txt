@@ -304,6 +304,7 @@ add_library(gnubase-engine STATIC
 	document/channelsettings.cpp document/channelsettings.h
 	document/chordpads.cpp document/chordpads.h
 	document/chordtrack.cpp document/chordtrack.h
+	document/clipframes.cpp document/clipframes.h
 	document/document.cpp document/document.h
 	document/drumtrack.cpp document/drumtrack.h
 	document/editors.cpp document/editors.h

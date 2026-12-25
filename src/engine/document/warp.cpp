@@ -520,6 +520,71 @@ namespace gnubase::engine
 			std::max(clip.warp.stretch, dsp::g_maxRealtimeRatio / longest * (1.0 - inside))};
 	}
 
+	void moveWarp(ClipWarp& warp, const std::function<double(double)>& at, const std::vector<double>& breaks,
+		time::Samples oldLength, time::Samples length, double sampleRate)
+	{
+		const auto moved = [&at](time::Samples frame)
+		{ return static_cast<time::Samples>(std::llround(at(static_cast<double>(frame)))); };
+		// Shorter audio can bring anchors together: only those that still come one after the other stay.
+		WarpMarker before;
+		std::vector<WarpMarker> markers;
+		for (const WarpMarker& marker : warp.markers)
+		{
+			const WarpMarker next{moved(marker.position), moved(marker.target)};
+			if (next.position <= before.position || next.target <= before.target || next.position >= length ||
+				next.target >= length)
+				continue;
+			markers.push_back(next);
+			before = next;
+		}
+		warp.markers = std::move(markers);
+		warp.quantizeOrigin.reset();
+		warp.created.clear();
+		if (warp.tempo <= 0.0)
+		{
+			warp.gridStart = std::clamp<time::Samples>(moved(warp.gridStart), 0, length - 1);
+			return;
+		}
+		const Definition grid(warp, warp.tempo, sampleRate);
+		std::map<int64_t, double> beats; // to their frames before the edit
+		for (const BeatEdit& edit : warp.beats)
+			beats[edit.beat] = static_cast<double>(edit.frame);
+		const auto oldEnd = static_cast<double>(oldLength);
+		auto last = static_cast<double>(warp.gridStart);
+		for (const double frame : breaks)
+		{
+			if (frame <= static_cast<double>(warp.gridStart) || frame >= oldEnd)
+				continue;
+			last = std::max(last, frame);
+			const double beat = grid.beatAt(frame);
+			for (const double whole : {std::floor(beat + 1e-6), std::ceil(beat - 1e-6)})
+				if (whole > 0.0 && grid.frameAt(whole) < oldEnd)
+					beats.emplace(static_cast<int64_t>(whole), grid.frameAt(whole));
+		}
+		if (last < oldEnd)
+			warp.tempo = std::clamp(warp.tempo * (oldEnd - last) / (at(oldEnd) - at(last)), 1.0, g_maxTempo);
+		warp.gridStart = std::clamp<time::Samples>(moved(warp.gridStart), 0, length - 1);
+		warp.beats.clear();
+		time::Samples previous = warp.gridStart;
+		for (const auto& [beat, frame] : beats)
+			if (const auto next = static_cast<time::Samples>(std::llround(at(frame))); next > previous && next < length)
+			{
+				warp.beats.push_back({beat, next});
+				previous = next;
+			}
+		// Beats back where the tempo puts them, as when the process that moved them goes, are no edited ones.
+		ClipWarp plain = warp;
+		plain.beats.clear();
+		const Definition even(plain, warp.tempo, sampleRate);
+		if (std::all_of(warp.beats.begin(), warp.beats.end(),
+				[&even](const BeatEdit& edit)
+				{
+					return std::abs(even.frameAt(static_cast<double>(edit.beat)) - static_cast<double>(edit.frame)) <=
+						1.0;
+				}))
+			warp.beats.clear();
+	}
+
 	double definitionBeatAt(const Project& project, const Clip& clip, double frame)
 	{
 		const MediaFile& media = mediaOf(project, clip);

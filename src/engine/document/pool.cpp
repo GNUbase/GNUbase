@@ -10,6 +10,7 @@
 #include "engine/dawproject/dawproject.h"
 #include "engine/document/channelformat.h"
 #include "engine/document/document.h"
+#include "engine/document/offlineprocessing.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/document/warp.h"
@@ -241,18 +242,22 @@ namespace gnubase::engine
 				clip.regions.end());
 			std::sort(clip.regions.begin(), clip.regions.end(), [](const ClipRegion& a, const ClipRegion& b)
 				{ return a.start != b.start ? a.start < b.start : a.id < b.id; });
+		}
+
+		// The processes of a clip whose source file changed: their sections and envelope points are in its frames.
+		void rescaleProcesses(Clip& clip, const Rescale& rescale)
+		{
+			const auto moved = [&rescale](double frame) { return std::round(frame * rescale.ratio); };
+			const auto length = static_cast<double>(rescale.length);
 			for (OfflineProcess& process : clip.processes)
 			{
-				process.start = std::clamp(rescale(process.start), time::Samples{0}, rescale.length - 1);
-				process.end = std::clamp(rescale(process.end), process.start + 1, rescale.length);
+				process.start = std::clamp(moved(process.start), 0.0, length - 1.0);
+				process.end = std::clamp(moved(process.end), process.start + 1.0, length);
 				if (process.type != "envelope")
 					continue;
 				Json settings = Json::parse(process.settings);
 				for (Json& point : settings.at("points"))
-				{
-					point["position"] = std::clamp(
-						rescale(point.at("position").get<time::Samples>()), time::Samples{0}, rescale.length);
-				}
+					point["position"] = frameJson(std::clamp(moved(point.at("position").get<double>()), 0.0, length));
 				process.settings = settings.dump();
 			}
 		}
@@ -308,22 +313,20 @@ namespace gnubase::engine
 		{
 			const auto rescaleOf = [&project, &rescales](ObjectId clip) -> const Rescale*
 			{
-				const Clip& found = project.clips.at(clip);
-				if (found.sourceMedia != 0)
-				{
-					const auto source = rescales.find(found.sourceMedia);
-					if (source != rescales.end())
-						return &source->second;
-				}
-				const auto media = rescales.find(found.media);
+				const auto media = rescales.find(project.clips.at(clip).media);
 				return media == rescales.end() ? nullptr : &media->second;
 			};
 			for (auto& [id, clip] : project.clips)
-				if (const Rescale* rescale = rescaleOf(id))
-				{
+			{
+				const Rescale* rescale = rescaleOf(id);
+				const auto source = rescales.find(clip.sourceMedia);
+				if (rescale != nullptr)
 					rescaleClip(clip, *rescale);
+				if (source != rescales.end())
+					rescaleProcesses(clip, source->second);
+				if (rescale != nullptr || source != rescales.end())
 					context.emit("clip.changed", {{"clip", toJson(project, clip)}});
-				}
+			}
 			// Crossfades' outLength is in the frames of the event they come from, so read those before changing.
 			// Inactive track versions' events play the media too.
 			std::map<ObjectId, const Rescale*> eventRescales;
@@ -617,8 +620,8 @@ namespace gnubase::engine
 				context.emit("media.changed", {{"media", toJson(media)}});
 				relinked.push_back(id);
 			}
-			requireProcessedSourcesMatch(project);
 			rescaleUses(project, context, rescales);
+			requireProcessedSourcesMatch(project);
 			return Json{{"relinked", std::move(relinked)}, {"skipped", std::move(skipped)}};
 		}
 
@@ -848,9 +851,9 @@ namespace gnubase::engine
 			const auto media = project.media.find(clip.media);
 			require(source != project.media.end() && media != project.media.end(),
 				"clip " + idText(id) + " has offline processing without its source and rendered media files");
-			require(source->second.length == media->second.length,
+			require(OfflineFrames(clip.processes, source->second.length).fits(media->second.length),
 				"media file " + idText(clip.sourceMedia) + " is the source of processed clip " + idText(id) +
-					" and must be as long as its rendered media file " + idText(clip.media));
+					" and must be as long as before, as its rendered media file " + idText(clip.media) + " is");
 			require(source->second.sampleRate == media->second.sampleRate,
 				"media file " + idText(clip.sourceMedia) + " is the source of processed clip " + idText(id) +
 					" and must have the same sample rate as its rendered media file " + idText(clip.media));

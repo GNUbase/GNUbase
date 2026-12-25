@@ -410,9 +410,6 @@ TEST_CASE("offline processing refuses what doesn't fit", "[integration]")
 	CHECK_THAT(f.fails("clip.addProcess", with({{"end", g_frames + 1}})), ContainsSubstring("0 to 9600"));
 	CHECK_THAT(f.fails("clip.addProcess", with({{"index", 1}})), ContainsSubstring("index must be"));
 	CHECK_THAT(f.fails("clip.addProcess", {{"clip", f.clip}, {"type", "stereoFlip"}}), ContainsSubstring("stereo"));
-	CHECK_THAT(f.fails("clip.addProcess",
-				   {{"clip", f.clip}, {"type", "pitchShift"}, {"settings", {{"timeCorrection", false}}}}),
-		ContainsSubstring("time correction"));
 	CHECK_THAT(
 		f.fails("clip.addProcess", {{"clip", f.clip}, {"type", "envelope"}, {"settings", {{"points", Json::array()}}}}),
 		ContainsSubstring("needs points"));
@@ -943,4 +940,249 @@ TEST_CASE(
 	REQUIRE(parts.size() == 2);
 	for (const Json& each : parts)
 		CHECK(each.at("lock") == (each.at("id") == copy));
+}
+
+TEST_CASE("processes that change the length: the audio, the clip and its event get longer or shorter", "[integration]")
+{
+	const test::Audio audio = sine(g_frames);
+	Fixture f(audio);
+	const Json eventBefore = f.item("audioEvents", f.event);
+
+	SECTION("resample to a higher rate plays slower and lower")
+	{
+		f.add("resample", {{"difference", 100.0}});
+		const test::Audio out = f.played();
+		REQUIRE(out.frames() == 2 * g_frames);
+		// 440 Hz at half the speed: 220 Hz.
+		for (int frame = 2000; frame < 2400; ++frame)
+			CHECK(out.samples.at(static_cast<size_t>(frame)) ==
+				Catch::Approx(0.5 * std::sin(2.0 * 3.14159265358979 * 220.0 * frame / 48000.0)).margin(0.001));
+	}
+	SECTION("time stretch keeps the pitch")
+	{
+		f.add("timeStretch", {{"ratio", 200.0}});
+		const test::Audio out = f.played();
+		REQUIRE(out.frames() == 2 * g_frames);
+		int rising = 0;
+		for (size_t i = 4801; i < 14401; ++i)
+			rising += out.samples[i - 1] < 0.0F && out.samples[i] >= 0.0F ? 1 : 0;
+		CHECK(rising == Catch::Approx(88).margin(2)); // 440 Hz over 0.2 s
+	}
+	SECTION("a pitch shift without time correction is a change of speed")
+	{
+		f.add("pitchShift", {{"semitones", 12}, {"timeCorrection", false}});
+		const test::Audio out = f.played();
+		REQUIRE(out.frames() == g_frames / 2);
+		for (int frame = 2000; frame < 2200; ++frame)
+			CHECK(out.samples.at(static_cast<size_t>(frame)) ==
+				Catch::Approx(0.5 * std::sin(2.0 * 3.14159265358979 * 880.0 * frame / 48000.0)).margin(0.001));
+	}
+
+	const auto length = static_cast<int64_t>(f.played().frames());
+	CHECK(f.item("media", f.clipJson().at("media").get<int64_t>()).at("length") == length);
+	CHECK(f.item("audioEvents", f.event).at("offset") == 0);
+	CHECK(f.item("audioEvents", f.event).at("length") == length);
+
+	// Without the process, the audio is the original bit for bit and the event is as long as before.
+	f.run("clip.removeProcess", {{"clip", f.clip}, {"all", true}});
+	CHECK(f.clipJson().at("media") == f.original);
+	CHECK(f.played().samples == audio.samples);
+	CHECK(f.item("audioEvents", f.event) == eventBefore);
+	f.call("history.undo");
+	CHECK(f.item("audioEvents", f.event).at("length") == length);
+	f.call("history.undo");
+	CHECK(f.item("audioEvents", f.event) == eventBefore);
+}
+
+TEST_CASE("what lies on a clip follows a section that a process makes longer", "[integration]")
+{
+	Fixture f(ramp());
+	const auto addEvent = [&f](int64_t offset, int64_t length)
+	{
+		return f
+			.call("audioEvent.add",
+				{{"track", f.track}, {"clip", f.clip}, {"position", 96000}, {"offset", offset}, {"length", length}})
+			.at("event")
+			.at("id")
+			.get<int64_t>();
+	};
+	const int64_t before = addEvent(0, 1000);
+	const int64_t section = addEvent(2000, 2000);
+	const int64_t across = addEvent(3000, 2000);
+	const int64_t after = addEvent(5000, 4600);
+	f.call("audioEvent.setFades", {{"event", section}, {"fadeIn", {{"length", 500}}}, {"fadeOut", {{"length", 200}}}});
+	f.call("audioEvent.setVolumeCurve",
+		{{"event", across},
+			{"points", {{{"position", 3500}, {"volume", -6.0}}, {{"position", 4500}, {"volume", 0.0}}}}});
+	f.call("event.setSnapPoint", {{"events", {after}}, {"position", 97000}});
+	for (const int64_t position : {1000, 3000, 6000})
+		f.call("clip.addHitpoint", {{"clip", f.clip}, {"position", position}});
+	f.call("clip.addRegion", {{"clip", f.clip}, {"start", 2500}, {"end", 6000}});
+	f.call("clip.addWarpMarker", {{"clip", f.clip}, {"position", 5000}, {"target", 5000}});
+	const Json clipBefore = f.clipJson();
+
+	f.add("timeStretch", {{"ratio", 200.0}}, {{"start", 2000}, {"end", 4000}});
+	REQUIRE(f.played().frames() == g_frames + 2000);
+	const auto plays = [&f](int64_t id, int64_t offset, int64_t length)
+	{
+		const Json event = f.item("audioEvents", id);
+		INFO(event.dump());
+		CHECK(event.at("offset") == offset);
+		CHECK(event.at("length") == length);
+	};
+	plays(before, 0, 1000);
+	plays(section, 2000, 4000);
+	plays(across, 4000, 3000);
+	plays(after, 7000, 4600);
+	const Json stretched = f.item("audioEvents", section);
+	CHECK(stretched.at("fadeIn").at("length") == 1000);
+	CHECK(stretched.at("fadeOut").at("length") == 400);
+	const Json curve = f.item("audioEvents", across).at("volumeCurve");
+	CHECK(curve.at(0).at("position") == 5000);
+	CHECK(curve.at(1).at("position") == 6500);
+	CHECK(f.item("audioEvents", after).at("snapPoint") == 8000);
+	const Json clip = f.clipJson();
+	CHECK(clip.at("hitpoints").at(0).at("position") == 1000);
+	CHECK(clip.at("hitpoints").at(1).at("position") == 4000);
+	CHECK(clip.at("hitpoints").at(2).at("position") == 8000);
+	CHECK(clip.at("regions").at(0).at("start") == 3000);
+	CHECK(clip.at("regions").at(0).at("end") == 8000);
+	CHECK(clip.at("warp").at("markers").at(0).at("position") == 7000);
+	CHECK(clip.at("warp").at("markers").at(0).at("target") == 7000);
+
+	// Bypassing the process takes everything back, as it is the process that moved it.
+	f.run("clip.setProcess", {{"clip", f.clip}, {"process", f.processId(0)}, {"bypass", true}});
+	plays(section, 2000, 2000);
+	plays(across, 3000, 2000);
+	const Json bypassed = f.clipJson();
+	CHECK(bypassed.at("hitpoints") == clipBefore.at("hitpoints"));
+	CHECK(bypassed.at("regions") == clipBefore.at("regions"));
+	CHECK(bypassed.at("warp") == clipBefore.at("warp"));
+}
+
+TEST_CASE("an event of a stretched clip that becomes tiny keeps a frame", "[integration]")
+{
+	Fixture f(ramp());
+	const int64_t tiny = f.call("audioEvent.add",
+							  {{"track", f.track}, {"clip", f.clip}, {"position", 0}, {"offset", 9598}, {"length", 2}})
+							 .at("event")
+							 .at("id")
+							 .get<int64_t>();
+	f.add("timeStretch", {{"ratio", 10.0}});
+	REQUIRE(f.played().frames() == g_frames / 10);
+	CHECK(f.item("audioEvents", tiny).at("offset") == 959);
+	CHECK(f.item("audioEvents", tiny).at("length") == 1);
+}
+
+TEST_CASE(
+	"a section on a stretched clip is of the audio that is there, whatever the stretch does later", "[integration]")
+{
+	const test::Audio audio = ramp();
+	Fixture f(audio);
+	f.add("resample", {{"difference", 100.0}}, {{"start", 0}, {"end", 1000}});
+	// In the clip's frames as it plays now: once behind the longer section, once inside it, where a frame is half one
+	// of the source.
+	f.add("silence", Json::object(), {{"start", 3000}, {"end", 4000}});
+	f.add("silence", Json::object(), {{"start", 501}, {"end", 504}});
+	const Json clip = f.clipJson();
+	CHECK(clip.at("processes").at(1).at("start") == 2000);
+	CHECK(clip.at("processes").at(1).at("end") == 3000);
+	CHECK(clip.at("processes").at(2).at("start") == 250.5);
+	const auto silent = [](const test::Audio& out, size_t start, size_t end)
+	{
+		CHECK(out.samples.at(start - 1) != 0.0F);
+		CHECK(std::all_of(out.samples.begin() + static_cast<std::ptrdiff_t>(start),
+			out.samples.begin() + static_cast<std::ptrdiff_t>(end), [](float sample) { return sample == 0.0F; }));
+		CHECK(out.samples.at(end) != 0.0F);
+	};
+	silent(f.played(), 3000, 4000);
+	silent(f.played(), 501, 504);
+
+	// The stretch goes, or comes after the others: they still work on the same audio.
+	f.run("clip.moveProcess", {{"clip", f.clip}, {"process", f.processId(0)}, {"index", 2}});
+	REQUIRE(f.played().frames() == g_frames + 1000);
+	silent(f.played(), 3000, 4000);
+	f.run("clip.removeProcess", {{"clip", f.clip}, {"process", f.processId(2)}});
+	REQUIRE(f.played().frames() == g_frames);
+	silent(f.played(), 2000, 3000);
+}
+
+TEST_CASE("a clip's definition grid follows a process that changes its length", "[integration]")
+{
+	const test::Audio audio = sine(96000); // 2 s: four beats at 120 BPM
+	Fixture f(audio);
+	f.call("clip.setWarp", {{"clip", f.clip}, {"tempo", 120.0}});
+
+	// The whole clip: another tempo.
+	f.add("timeStretch", {{"ratio", 50.0}});
+	CHECK(f.clipJson().at("warp").at("tempo") == Catch::Approx(240.0));
+	CHECK(f.clipJson().at("warp").at("beats").empty());
+	f.run("clip.removeProcess", {{"clip", f.clip}, {"all", true}});
+	CHECK(f.clipJson().at("warp").at("tempo") == Catch::Approx(120.0));
+
+	// Its second beat: the beats around it are where the audio went, and the tempo goes on after them.
+	f.add("resample", {{"difference", 50.0}}, {{"start", 24000}, {"end", 48000}});
+	const Json warp = f.clipJson().at("warp");
+	CHECK(warp.at("tempo") == Catch::Approx(120.0));
+	REQUIRE(warp.at("beats").size() == 2);
+	CHECK(warp.at("beats").at(0) == Json{{"beat", 1}, {"frame", 24000}});
+	CHECK(warp.at("beats").at(1) == Json{{"beat", 2}, {"frame", 60000}});
+}
+
+TEST_CASE("a stretched clip is saved with its processes, and one event can get a stretched version", "[integration]")
+{
+	Fixture f(ramp());
+	const int64_t other = f.share();
+	const Json result = f.run("clip.addProcess",
+		{{"event", other}, {"sharedCopies", "newVersion"}, {"type", "timeStretch"}, {"settings", {{"ratio", 150.0}}}});
+	const auto version = result.at("clip").get<int64_t>();
+	REQUIRE(version != f.clip);
+	CHECK(f.playedBy(version).frames() == g_frames * 3 / 2);
+	CHECK(f.item("audioEvents", other).at("length") == g_frames * 3 / 2);
+	CHECK(f.item("audioEvents", f.event).at("length") == g_frames);
+	CHECK(f.clipJson().at("processes").empty());
+
+	const Json before = f.item("clips", version);
+	const std::string file = (f.dir.path() / "stretched.dawproject").u8string();
+	f.call("project.save", {{"path", file}, {"embedMedia", false}});
+	f.call("project.new");
+	f.call("project.load", {{"path", file}});
+	CHECK(f.item("clips", version) == before);
+	f.run("clip.removeProcess", {{"clip", version}, {"all", true}});
+	CHECK(f.playedBy(version).samples == ramp().samples);
+	CHECK(f.item("audioEvents", other).at("length") == g_frames);
+}
+
+TEST_CASE("conforming a stretched clip keeps its stretch", "[integration]")
+{
+	test::Audio audio = ramp();
+	audio.sampleRate = 44100;
+	audio.samples.resize(8821);
+	Fixture f(audio);
+	f.add("timeStretch", {{"ratio", 33.0}}, {{"start", 1000}, {"end", 5000}});
+	f.add("gain", {{"gain", -6.0}}, {{"start", 2320}, {"end", 6141}});
+	f.run("media.conform", Json::object());
+	const auto length = f.item("media", f.clipJson().at("media").get<int64_t>()).at("length").get<int64_t>();
+	CHECK(f.item("audioEvents", f.event).at("length") == length);
+	// The files are rounded to whole frames each: loading takes that frame of difference.
+	const std::string file = (f.dir.path() / "conformed.dawproject").u8string();
+	f.call("project.save", {{"path", file}, {"embedMedia", false}});
+	f.call("project.new");
+	const Json loaded = f.call("project.load", {{"path", file}});
+	REQUIRE(f.clipJson().at("processes").size() == 2);
+	CHECK(f.clipJson().at("processes").at(1).at("end") == 9601);
+	f.run("clip.removeProcess", {{"clip", f.clip}, {"process", f.processId(0)}});
+	CHECK(f.played().frames() == 9601);
+	CHECK(f.item("audioEvents", f.event).at("length") == 9601);
+}
+
+TEST_CASE("settings of the processes that change the length are checked", "[integration]")
+{
+	Fixture f(ramp());
+	const auto refused = [&f](const std::string& type, const Json& settings)
+	{ return f.fails("clip.addProcess", {{"clip", f.clip}, {"type", type}, {"settings", settings}}); };
+	CHECK_THAT(refused("resample", {{"difference", -95}}), ContainsSubstring("difference must be a number"));
+	CHECK_THAT(refused("timeStretch", {{"ratio", 1001}}), ContainsSubstring("ratio must be a number"));
+	CHECK_THAT(refused("timeStretch", {{"preset", "best"}}), ContainsSubstring("preset must be one of"));
+	CHECK_THAT(refused("resample", {{"ratio", 100}}), ContainsSubstring("resample has no setting ratio"));
 }

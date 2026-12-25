@@ -844,15 +844,17 @@ namespace gnubase::engine
 
 	// One built-in audio process of a clip's offline processing (#141, docs/features/offline-processing.md, reference
 	// manual pp. 575-598): its type (gain, normalize, reverse, silence, fadeIn, fadeOut, invertPhase, dcOffset,
-	// envelope, stereoFlip or pitchShift), whether it is bypassed, the section of the clip it works on in clip frames,
-	// and its own settings as JSON text, as the commands checked them.
+	// envelope, stereoFlip, pitchShift, resample or timeStretch), whether it is bypassed, the section it works on, and
+	// its own settings as JSON text, as the commands checked them. The section, and an envelope's points, are in frames
+	// of the source file, so that they stay on the same audio while processes before it change the clip's length; they
+	// can be between two frames where the audio is stretched (OfflineFrames).
 	struct OfflineProcess
 	{
 		ObjectId id = 0;
 		std::string type;
 		bool bypass = false;
-		time::Samples start = 0;
-		time::Samples end = 0;
+		double start = 0.0;
+		double end = 0.0;
 		std::string settings = "{}";
 	};
 

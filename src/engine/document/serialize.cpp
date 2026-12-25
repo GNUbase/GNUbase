@@ -1156,16 +1156,22 @@ namespace gnubase::engine
 		return {{"id", region.id}, {"name", region.name}, {"start", region.start}, {"end", region.end}};
 	}
 
-	Json toJson(const OfflineProcess& process)
+	Json frameJson(double frame)
 	{
-		return {{"id", process.id}, {"type", process.type}, {"bypass", process.bypass}, {"start", process.start},
-			{"end", process.end}, {"settings", Json::parse(process.settings)}};
+		return frame == std::floor(frame) ? Json(static_cast<time::Samples>(frame)) : Json(frame);
 	}
 
-	OfflineProcess offlineProcessFromJson(const Json& json, time::Samples clipLength)
+	Json toJson(const OfflineProcess& process)
+	{
+		return {{"id", process.id}, {"type", process.type}, {"bypass", process.bypass},
+			{"start", frameJson(process.start)}, {"end", frameJson(process.end)},
+			{"settings", Json::parse(process.settings)}};
+	}
+
+	OfflineProcess offlineProcessFromJson(const Json& json, time::Samples sourceLength)
 	{
 		return {json.value("id", ObjectId{0}), json.at("type").get<std::string>(), json.value("bypass", false),
-			json.value("start", time::Samples{0}), json.value("end", clipLength),
+			json.value("start", 0.0), json.value("end", static_cast<double>(sourceLength)),
 			json.value("settings", Json::object()).dump()};
 	}
 
@@ -1185,9 +1191,19 @@ namespace gnubase::engine
 					{"locked", hitpoint.locked}, {"disabled", hitpoint.disabled}, {"active", active[i]}});
 		}
 		const HitpointFilter& filter = clip.hitpointFilter;
+		// Where each process's section is in the clip as it plays now is for clients too.
 		Json processes = Json::array();
-		for (const OfflineProcess& process : clip.processes)
-			processes.push_back(toJson(process));
+		if (const auto source = project.media.find(clip.sourceMedia); source != project.media.end())
+		{
+			const OfflineFrames frames(clip.processes, source->second.length);
+			for (const OfflineProcess& process : clip.processes)
+			{
+				Json json = toJson(process);
+				json["clipStart"] = std::llround(frames.fromSource(process.start));
+				json["clipEnd"] = std::llround(frames.fromSource(process.end));
+				processes.push_back(std::move(json));
+			}
+		}
 		return {{"id", clip.id}, {"name", clip.name}, {"media", clip.media}, {"sourceMedia", clip.sourceMedia},
 			{"processes", std::move(processes)}, {"fadeIn", toJson(clip.fadeIn)}, {"fadeOut", toJson(clip.fadeOut)},
 			{"folder", clip.folder}, {"trash", clip.trash},
@@ -3550,8 +3566,8 @@ namespace gnubase::engine
 		}
 
 		// A clip's offline processing (#141) from the project file; files from before it have none. Processes whose
-		// source file isn't in the project or isn't as long as the clip, those of a type this version doesn't know,
-		// those that aren't sections of the clip and those whose settings don't fit the source are left out, each
+		// source file isn't in the project or doesn't make a clip of this length, those of a type this version doesn't
+		// know, those that aren't sections of the source and those whose settings don't fit it are left out, each
 		// with a warning: the clip plays its media as it is.
 		void readOfflineProcessing(const Project& project, Clip& clip, const Json& item, time::Samples length,
 			std::vector<std::string>* warnings)
@@ -3570,18 +3586,13 @@ namespace gnubase::engine
 				warn("offline processing was dropped: its source media file is missing");
 				return;
 			}
-			if (source->second.length != length)
-			{
-				warn("offline processing was dropped: its source media file " + std::to_string(source->first) + " is " +
-					std::to_string(source->second.length) + " frames, not the clip's " + std::to_string(length));
-				return;
-			}
+			const time::Samples sourceLength = source->second.length;
 			for (const Json& process : processes)
 			{
 				OfflineProcess read;
 				try
 				{
-					read = offlineProcessFromJson(process, length);
+					read = offlineProcessFromJson(process, sourceLength);
 				}
 				catch (const std::exception& error)
 				{
@@ -3593,7 +3604,7 @@ namespace gnubase::engine
 					warn("offline process " + read.type + " was dropped: unknown type");
 					continue;
 				}
-				if (read.start < 0 || read.start >= read.end || read.end > length)
+				if (read.start < 0.0 || read.start >= read.end || read.end > static_cast<double>(sourceLength))
 				{
 					warn("offline process " + read.type + " was dropped: its section is not within the clip");
 					continue;
@@ -3601,7 +3612,7 @@ namespace gnubase::engine
 				try
 				{
 					read.settings =
-						normalizedOfflineSettings(read.type, read.settings, source->second.channels, length);
+						normalizedOfflineSettings(read.type, read.settings, source->second.channels, sourceLength);
 				}
 				catch (const std::exception& error)
 				{
@@ -3610,8 +3621,17 @@ namespace gnubase::engine
 				}
 				clip.processes.push_back(std::move(read));
 			}
-			if (!clip.processes.empty())
-				clip.sourceMedia = source->first;
+			if (clip.processes.empty())
+				return;
+			if (!OfflineFrames(clip.processes, sourceLength).fits(length))
+			{
+				clip.processes.clear();
+				warn("offline processing was dropped: with its source media file " + std::to_string(source->first) +
+					" of " + std::to_string(sourceLength) + " frames, it doesn't make the clip's " +
+					std::to_string(length));
+				return;
+			}
+			clip.sourceMedia = source->first;
 		}
 
 		// The highest id of any object in the project, offline processes included; without a counter, ids continue
