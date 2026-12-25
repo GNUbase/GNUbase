@@ -69,11 +69,7 @@ namespace gnubase::engine
 			int& lane() const { return pick(&AudioEvent::lane, &AudioPart::lane, &MidiPart::lane); }
 			ObjectId& group() const { return pick(&AudioEvent::group, &AudioPart::group, &MidiPart::group); }
 			// By its own Lock or its track's.
-			bool locked(const Project& project) const
-			{
-				const auto owner = project.trackById.find(track());
-				return lock() || (owner != project.trackById.end() && owner->second.lock);
-			}
+			bool locked(const Project& project) const { return lock() || trackLocked(project, track()); }
 			time::Position& position() const
 			{
 				return pick(&AudioEvent::position, &AudioPart::position, &MidiPart::position);
@@ -5233,7 +5229,8 @@ namespace gnubase::engine
 					"Selected Events do (reference manual pp. 276-277, 293, 1595). Locked events stay whole and are "
 					"set only when they lie wholly in the range. whole true splits nothing and sets every event and "
 					"part the range reaches into, whole, as Mute Source Events of a range does with that preference "
-					"off (p. 1476). Returns the events it set.",
+					"off (p. 1476). Those on locked tracks (track.set lock) stay as they are; a range that reaches "
+					"only such ones is refused. Returns the events it set.",
 				schema(withSet, {}), eventsResult(), false},
 			"Change events",
 			[this](Project& project, CommandContext& context)
@@ -5246,15 +5243,24 @@ namespace gnubase::engine
 				if (!whole)
 					splitRange(project, context);
 				Json set = Json::array();
+				std::string locked; // the name of a locked track the range reaches
 				for (const Item& item : itemsOn(project, range.tracks, true))
 				{
 					const time::Samples start = samples(project, item.position());
 					const time::Samples end = samples(project, endOf(project, item));
-					if (whole ? start < range.end && end > range.start
+					const bool reached = start < range.end && end > range.start;
+					if (trackLocked(project, item.track()))
+					{
+						if (reached)
+							locked = project.trackById.at(item.track()).name;
+						continue;
+					}
+					if (whole ? reached
 							  : after(project, item, range.start) && !after(project, item, range.end) &&
-								(!item.locked(project) || (start >= range.start && end <= range.end)))
+								(!item.lock() || (start >= range.start && end <= range.end)))
 						set.push_back(item.id());
 				}
+				require(!set.empty() || locked.empty(), locked + " is locked");
 				if (set.empty())
 					return Json{{"events", set}};
 				Json changes = {{"events", set}};

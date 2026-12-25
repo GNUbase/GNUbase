@@ -5,11 +5,14 @@
 #include "engine/document/document.h"
 #include "engine/engine.h"
 #include "engine/time/tempomap.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <cmath>
+#include <cstddef>
 #include <cstdint>
 #include <filesystem>
 #include <string>
@@ -29,17 +32,17 @@ namespace
 
 	// Two audio tracks, vox and guitar, in samples, and two MIDI tracks, keys and bass, in ticks. vox has two
 	// overlapping events and an audio part, keys two parts with notes, the first with a controller event too; guitar
-	// and bass have one each.
+	// and bass have one each. The clip's file is needed only by commands that read audio.
 	struct Fixture
 	{
-		Fixture()
+		explicit Fixture(const std::string& file = "take.wav")
 		{
 			vox = track("audio", "linear", "Vox");
 			guitar = track("audio", "linear", "Guitar");
 			keys = track("midi", "musical", "Keys");
 			bass = track("midi", "musical", "Bass");
-			const Json media = call(
-				"media.add", {{"path", "take.wav"}, {"sampleRate", 48000}, {"channels", 1}, {"length", 10 * g_second}});
+			const Json media =
+				call("media.add", {{"path", file}, {"sampleRate", 48000}, {"channels", 1}, {"length", 10 * g_second}});
 			clip = call("clip.add", {{"media", media.at("media").at("id")}}).at("clip").at("id").get<int64_t>();
 			first = event(vox, g_second);
 			second = event(vox, (5 * g_second) / 2);
@@ -139,6 +142,30 @@ namespace
 			return all;
 		}
 
+		// An edit that changes vox or keys while they are unlocked is refused while they are locked and changes
+		// nothing then, on other tracks either.
+		void refusesLocked(const std::string& command, const Json& parameters)
+		{
+			INFO(command << " " << parameters.dump());
+			const Json before = contents();
+			const auto steps = call("history.get").at("position").get<int64_t>();
+			const Json result = call(command, parameters);
+			if (result.contains("job"))
+				CHECK(
+					gnubase::test::waitForJob(client, result.at("job").at("id").get<uint64_t>()).at("state") == "done");
+			CHECK(contents() != before);
+			const auto made = call("history.get").at("position").get<int64_t>() - steps;
+			REQUIRE(made > 0);
+			call("history.undo", {{"steps", made}});
+			REQUIRE(contents() == before);
+
+			lock(true, {vox, keys});
+			const Json project = call("project.get");
+			CHECK_THAT(fails(command, parameters), ContainsSubstring("locked"));
+			CHECK(call("project.get") == project);
+			call("history.undo");
+		}
+
 		Engine engine;
 		Client client{engine};
 		int64_t vox = 0;
@@ -165,6 +192,21 @@ TEST_CASE("a locked track refuses every command that would change its events", "
 	f.call("project.set", {{"rootKey", "D"}}); // for transpose.assignRootKey
 	f.call("range.copy", {{"start", g_second}, {"end", 2 * g_second}, {"tracks", {f.guitar, f.bass}}});
 	f.call("note.copy", {{"copies", {{{"part", f.part}, {"notes", {f.note}}}}}});
+	const int64_t third = f.event(f.vox, 6 * g_second); // after a gap
+	const Json nextNote = f.parts(f.keys).at(0).at("notes").at(1).at("id");
+	const Json project = f.call("project.get");
+	for (const Json& track : project.at("tracks"))
+		if (track.at("id") == f.keys)
+			f.call("channel.set", {{"channel", track.at("channel")}, {"modifiers", {{"transpose", 1}}}});
+	const Json pattern = f.call("pattern.add", {{"track", f.keys}}).at("pattern").at("id");
+	// keys has a second version with copies of its parts; the first one is active.
+	const Json version =
+		f.call("trackVersion.duplicate", {{"tracks", {f.keys}}}).at("tracks").at(0).at("activeVersion");
+	f.call("trackVersion.activate", {{"tracks", {f.keys}}, {"version", 1}});
+	f.call("event.group", {{"events", {f.free, f.second, f.next}}});
+	const Json allNotes = {{"function", "delete"},
+		{"filters", {{{"target", "type"}, {"condition", "equal"}, {"parameter1", "note"}, {"parameter2", 0}}}},
+		{"actions", Json::array()}};
 	const Json newNote = {{"position", 0}, {"length", 1000}, {"pitch", 50}, {"velocity", 0.5}};
 	const std::vector<std::pair<std::string, Json>> commands = {
 		// Adding and moving onto it, from another track too.
@@ -189,6 +231,13 @@ TEST_CASE("a locked track refuses every command that would change its events", "
 		{"event.set", {{"events", {f.first, f.part}}, {"mute", true}}},
 		{"event.set", {{"events", {f.part}}, {"lock", true}}},
 		{"event.toFront", {{"events", {f.first}}}},
+		{"event.toBack", {{"events", {f.second}}}},
+		{"event.slip", {{"events", {f.first}}, {"delta", 100}}},
+		{"event.group", {{"events", {f.first, f.part}}}},
+		{"event.ungroup", {{"events", {f.free}}}}, // the others of its group are on locked tracks
+		{"event.move", {{"events", {f.free}}, {"delta", 100}, {"wholeGroups", true}}},
+		{"event.comp", {{"track", f.vox}, {"lane", 0}, {"start", g_second / 2}, {"end", 5 * g_second}}},
+		{"event.closeGaps", {{"events", {f.second, third}}}},
 		{"event.crossfade", {{"events", {f.first, f.second}}}},
 		{"event.toPart", {{"events", {f.first, f.second}}}},
 		{"event.dissolvePart", {{"events", {f.audioPart}}}},
@@ -209,17 +258,34 @@ TEST_CASE("a locked track refuses every command that would change its events", "
 		{"note.set", {{"part", f.part}, {"notes", {{{"id", f.note}, {"pitch", 40}}}}}},
 		{"note.remove", {{"part", f.part}, {"notes", {f.note}}}},
 		{"note.paste", {{"part", f.part}, {"position", 0}}},
+		{"note.move", {{"part", f.part}, {"notes", {f.note}}, {"target", f.freePart}, {"semitones", 1}}},
+		{"note.move",
+			{{"part", f.freePart}, {"notes", {f.parts(f.bass).at(0).at("notes").at(0).at("id")}}, {"target", f.part},
+				{"semitones", 1}}},
+		{"note.split", {{"part", f.part}, {"notes", {f.note}}, {"position", 1000 + (g_quarter / 4)}}},
+		{"note.glue", {{"part", f.part}, {"note", f.note}, {"next", nextNote}}},
 		{"controller.add", {{"part", f.part}, {"controllers", {{{"position", 10}, {"number", 1}, {"value", 0.1}}}}}},
 		{"controller.set", {{"part", f.part}, {"controllers", {{{"id", f.controller}, {"value", 0.1}}}}}},
 		{"controller.remove", {{"part", f.part}, {"controllers", {f.controller}}}},
+		{"controller.transform",
+			{{"part", f.part}, {"controllers", {f.controller}}, {"mode", "moveVertical"}, {"from", 0}, {"to", 100},
+				{"delta", 0.2}}},
 		{"quantize.apply", {{"part", f.part}}},
 		{"midi.dissolve", {{"parts", {f.part}}, {"by", "pitch"}}},
+		{"midi.merge", {{"tracks", {f.bass}}, {"destination", f.keys}, {"start", 0}, {"end", 4 * g_second}}},
+		{"midi.bounce", {{"parts", {f.part, f.next}}}},
+		{"midi.applyRules", {{"parts", {f.part}}, {"rules", allNotes}}},
+		{"midi.freezeModifiers", {{"tracks", {f.keys}}}},
 		{"pattern.add", {{"track", f.keys}}},
+		{"pattern.set", {{"pattern", pattern}, {"name", "Verse"}}},
 		// Ranges.
 		{"range.volumeCurve", {{"start", g_second}, {"end", 2 * g_second}, {"tracks", {f.vox}}, {"volume", -3.0}}},
+		{"range.fades", {{"start", (3 * g_second) / 2}, {"end", 2 * g_second}, {"tracks", {f.vox}}, {"fade", "in"}}},
+		{"range.fill", {{"start", 7 * g_second}, {"end", 9 * g_second}, {"track", f.vox}}},
 		// The whole track.
 		{"trackVersion.add", {{"tracks", {f.vox}}}},
 		{"trackVersion.duplicate", {{"tracks", {f.keys}}}},
+		{"trackVersion.activate", {{"tracks", {f.keys}}, {"version", version}}},
 		{"track.remove", {{"track", f.vox}}},
 		{"track.remove", {{"track", f.keys}}},
 		{"recording.add",
@@ -233,45 +299,108 @@ TEST_CASE("a locked track refuses every command that would change its events", "
 					{{{"command", "event.move"}, {"parameters", {{"events", {f.free}}, {"delta", 100}}}},
 						{{"command", "event.move"}, {"parameters", {{"events", {f.first}}, {"delta", 100}}}}}}}},
 	};
-	const Json before = f.contents();
 	for (const auto& [command, parameters] : commands)
-	{
-		INFO(command << " " << parameters.dump());
-		const auto steps = f.call("history.get").at("position").get<int64_t>();
-		f.call(command, parameters); // it does change the track while it is unlocked
-		CHECK(f.contents() != before);
-		const auto made = f.call("history.get").at("position").get<int64_t>() - steps;
-		REQUIRE(made > 0);
-		f.call("history.undo", {{"steps", made}});
-		REQUIRE(f.contents() == before);
+		f.refusesLocked(command, parameters);
+}
 
-		f.lock(true, {f.vox, f.keys});
-		const Json project = f.call("project.get");
-		CHECK_THAT(f.fails(command, parameters), ContainsSubstring("locked"));
-		CHECK(f.call("project.get") == project); // nothing of it happened, on other tracks either
-		f.call("history.undo");
-	}
+TEST_CASE("the pieces of a split event on a locked track keep their order in the stack", "[unit]")
+{
+	// They share their event's place, so that sending one to the back changes only their ranks.
+	Fixture f;
+	const Json piece = f.call("event.split", {{"events", {f.first}}, {"positions", {2 * g_second}}}).at("events").at(0);
+	f.refusesLocked("event.toBack", {{"events", {piece}}});
+
+	// Splitting a piece on another track ranks those of the same event anew, in the order they had.
+	f.call("event.split", {{"events", {piece}}, {"positions", {(5 * g_second) / 2}}});
+	f.call("event.move", {{"events", {f.first}}, {"delta", 0}, {"track", f.guitar}});
+	f.lock(true, {f.vox});
+	const Json before = f.itemsOn("audioEvents", f.vox);
+	f.call("event.split", {{"events", {f.first}}, {"positions", {(3 * g_second) / 2}}});
+	const Json after = f.itemsOn("audioEvents", f.vox);
+	CHECK(after.size() == before.size());
+	CHECK(after != before); // the ranks
+}
+
+TEST_CASE("a locked track refuses the commands that read its events' audio", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	gnubase::test::Audio audio; // a tone but for silence from second 3 on, in the middle of what the events play
+	audio.samples.resize(static_cast<size_t>(10 * g_second));
+	for (size_t i = 0; i < static_cast<size_t>(3 * g_second); ++i)
+		audio.samples[i] = static_cast<float>(0.5 * std::sin(static_cast<double>(i) * 0.13));
+	const std::filesystem::path file = dir.path() / "take.wav";
+	gnubase::test::writeWav(file, audio);
+	Fixture f(file.u8string());
+	f.call("project.save", {{"path", (dir.path() / "locked.dawproject").u8string()}});
+	f.refusesLocked("event.stripSilence", {{"events", {f.first}}});
+	f.call("clip.setWarp", {{"clip", f.clip}, {"tempo", 110}, {"musical", true}});
+	f.refusesLocked("event.flatten", {{"events", {f.first}}});
 }
 
 TEST_CASE("edits of several tracks leave a locked one alone", "[unit]")
 {
 	Fixture f;
+	// Both audio tracks have the same: two overlapping events and, later on, two that crossfade, one off the grid on a
+	// lower lane and one that was quantized. Both MIDI tracks have a part at the last bar, that on keys starting later.
+	const int64_t late = 20 * g_second;
+	const int64_t freeNext = f.event(f.guitar, (5 * g_second) / 2);
+	std::vector<int64_t> offGrid;
+	std::vector<int64_t> quantized;
+	for (const int64_t track : {f.vox, f.guitar})
+	{
+		f.call("event.crossfade", {{"events", {f.event(track, late), f.event(track, late + g_second)}}});
+		offGrid.push_back(f.event(track, (late * 3 / 2) + 1000));
+		quantized.push_back(f.event(track, (late * 2) + 1000));
+	}
+	f.call("event.set", {{"events", offGrid}, {"lane", 2}});
+	f.call("quantize.apply", {{"events", quantized}});
+	f.call("clip.setHitpoints", // in the middle of what every event plays
+		{{"clip", f.clip}, {"hitpoints", {{{"position", 3 * g_second}, {"peak", 0.0}, {"intensity", 1.0}}}}});
+	f.midiPart(f.bass, 8 * g_bar);
+	f.midiPart(f.keys, (8 * g_bar) + g_quarter);
+	f.call("controller.copy", {{"copies", {{{"part", f.part}, {"controllers", {f.controller}}}}}});
 	f.lock(true, {f.vox, f.keys});
 	const Json before = f.contents();
 	const Json free = f.itemsOn("audioEvents", f.guitar);
 	const Json freeParts = f.parts(f.bass);
 	const Json range = {{"start", (3 * g_second) / 2}, {"end", (5 * g_second) / 2}};
-	const auto in = [&range](const Json& more)
+	const Json covering = {{"start", 0}, {"end", 5 * g_second}};               // the locked events whole
+	const Json crossfades = {{"start", late}, {"end", late + (4 * g_second)}}; // and those that crossfade
+	const auto with = [](Json parameters, const Json& more)
 	{
-		Json parameters = range;
 		parameters.update(more);
 		return parameters;
 	};
+	const auto rules = [](const char* function, const Json& actions)
+	{
+		return Json{{"rules",
+			{{"function", function},
+				{"filters", {{{"target", "position"}, {"condition", "bigger"}, {"parameter1", 0}, {"parameter2", 0}}}},
+				{"actions", actions}}}};
+	};
 	// Every one of them reaches both locked tracks' events, and changes the unlocked ones.
-	const std::vector<std::pair<std::string, Json>> commands = {{"range.delete", in({{"time", true}})},
+	const std::vector<std::pair<std::string, Json>> commands = {{"range.delete", with(range, {{"time", true}})},
 		{"range.delete", range}, {"range.cut", range}, {"range.split", range}, {"range.crop", range},
-		{"range.insertSilence", range}, {"range.set", in({{"mute", true}})},
-		{"event.split", {{"positions", {(5 * g_second) / 2}}}}};
+		{"range.insertSilence", range}, {"range.set", with(range, {{"mute", true}})},
+		{"range.set", with(covering, {{"mute", true}})}, {"range.set", with(covering, {{"invertPhase", true}})},
+		{"range.set", with(covering, {{"mute", true}, {"whole", true}})},
+		{"range.set", with(range, {{"mute", true}, {"whole", true}})},
+		{"range.volumeCurve", with(covering, {{"volume", -3.0}})}, {"range.fades", with(range, {{"fade", "in"}})},
+		{"range.fades", with(range, {{"fade", "out"}})}, {"range.fades", with(range, {{"fade", "adjust"}})},
+		{"range.fades", with(covering, {{"fade", "crossfade"}})},
+		{"range.fades", with(crossfades, {{"fade", "adjust"}})},
+		{"range.fades", with(crossfades, {{"fade", "remove"}})},
+		{"track.cleanUpLanes", {{"tracks", {f.vox, f.guitar}}}}, {"event.split", {{"positions", {(5 * g_second) / 2}}}},
+		{"quantize.apply", {{"events", offGrid}}}, {"quantize.reset", {{"events", quantized}}},
+		{"quantize.slice", {{"events", {f.first, f.free}}}},
+		{"quantize.crossfade", {{"events", {f.first, f.second, f.free, freeNext}}}},
+		{"event.fromHitpoints", {{"event", f.free}, {"create", "slices"}}},
+		{"project.applyRules", rules("delete", Json::array())},
+		{"project.applyRules",
+			rules(
+				"transform", {{{"target", "position"}, {"operation", "add"}, {"parameter1", 240}, {"parameter2", 0}}})},
+		{"controller.paste",
+			{{"lane", {{"type", "controller"}, {"number", 7}}}, {"position", (8 * g_bar) + (2 * g_quarter)}}}};
 	for (const auto& [command, parameters] : commands)
 	{
 		INFO(command << " " << parameters.dump());
@@ -279,6 +408,21 @@ TEST_CASE("edits of several tracks leave a locked one alone", "[unit]")
 		CHECK(f.contents() == before);
 		CHECK((Json(f.itemsOn("audioEvents", f.guitar)) != free || Json(f.parts(f.bass)) != freeParts));
 		f.call("history.undo");
+	}
+
+	// With nothing but a locked track to change they are refused.
+	const Json vox = {{"tracks", {f.vox}}};
+	const std::vector<std::pair<std::string, Json>> refused = {
+		{"range.set", with(range, {{"mute", true}, {"tracks", {f.vox}}})},
+		{"range.set", with(covering, {{"mute", true}, {"tracks", {f.vox}}})},
+		{"range.volumeCurve", with(covering, vox)}, {"range.fades", with(with(range, vox), {{"fade", "in"}})},
+		{"range.fades", with(with(covering, vox), {{"fade", "crossfade"}})},
+		{"range.fades", with(with(crossfades, vox), {{"fade", "remove"}})}, {"track.cleanUpLanes", vox}};
+	for (const auto& [command, parameters] : refused)
+	{
+		INFO(command << " " << parameters.dump());
+		CHECK_THAT(f.fails(command, parameters), ContainsSubstring("Vox is locked"));
+		CHECK(f.contents() == before);
 	}
 }
 

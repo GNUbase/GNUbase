@@ -651,7 +651,7 @@ namespace gnubase::engine
 		}
 
 		// The Visibility tab can't show a track hidden in the project window, or a track or folder that is locked or
-		// holds locked tracks, events or parts (p. 1151).
+		// holds locked tracks, events or parts (p. 1151). A group or effect track has no events to lock.
 		void requireShowable(const Project& project, ObjectId track, const std::vector<ObjectId>& hidden)
 		{
 			const std::string name = "track " + std::to_string(track);
@@ -670,8 +670,8 @@ namespace gnubase::engine
 				return std::any_of(items.begin(), items.end(),
 					[&inside](const auto& item) { return item.second.lock && inside(item.second.track); });
 			};
-			require(std::none_of(project.trackById.begin(), project.trackById.end(),
-						[&inside](const auto& entry) { return entry.second.lock && inside(entry.first); }),
+			require(std::none_of(project.trackById.begin(), project.trackById.end(), [&inside](const auto& entry)
+						{ return entry.second.lock && hasVersions(entry.second.type) && inside(entry.first); }),
 				name + " is locked or holds a locked track");
 			require(!locked(project.midiParts) && !locked(project.audioParts) && !locked(project.audioEvents),
 				name + " holds locked events or parts");

@@ -2588,12 +2588,14 @@ namespace gnubase::engine
 	// tempo track's events or the time signature events refuse to then (#729, #1956, #2859).
 	bool trackLocked(const Project& project, TrackType type);
 
+	// Whether a track's Lock is on (reference manual pp. 171-180, #2929).
+	bool trackLocked(const Project& project, ObjectId track);
+
 	// Whether an audio event or a part is protected from editing: by its own Lock (reference manual p. 276) or by its
-	// track's (pp. 171-180, #2929).
+	// track's (trackLocked).
 	template <typename T> bool isLocked(const Project& project, const T& item)
 	{
-		const auto track = project.trackById.find(item.track);
-		return item.lock || (track != project.trackById.end() && track->second.lock);
+		return item.lock || trackLocked(project, item.track);
 	}
 
 	// The longest project's end in a time base: g_maxPosition samples, or longestProjectTicks ticks. Commands keep

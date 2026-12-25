@@ -384,7 +384,13 @@ namespace gnubase::engine
 			Json removed = Json::array();
 			Json trimmed = Json::array();
 			bool closed = false;
-			for (const ObjectId track : laneTracks(project, context.parameters()))
+			std::vector<ObjectId> tracks = laneTracks(project, context.parameters());
+			const std::string name = project.trackById.at(tracks.front()).name;
+			tracks.erase(std::remove_if(tracks.begin(), tracks.end(),
+							 [&project](ObjectId track) { return trackLocked(project, track); }),
+				tracks.end());
+			require(!tracks.empty(), name + " is locked");
+			for (const ObjectId track : tracks)
 			{
 				const std::vector<Trim> trims = project.trackById.at(track).type == TrackType::Audio
 					? audioTrims(model, project, track, mutedLikeDeleted)
@@ -555,6 +561,7 @@ namespace gnubase::engine
 				"it would cut into a fade or an event played through the time stretcher. On instrument and MIDI tracks "
 				"go the stretches of muted parts under unmuted ones on other lanes, as unmuted parts play together. "
 				"Locked events and parts stay. The lanes with something on them then close up from the first lane on. "
+				"Locked tracks (track.set lock) stay as they are; the command is refused when all of them are. "
 				"Returns the events and "
 				"parts removed and those trimmed, by the ids they had.",
 				tracks, result({"removed", "trimmed"}), false},

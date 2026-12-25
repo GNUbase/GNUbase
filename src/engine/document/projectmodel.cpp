@@ -6507,7 +6507,31 @@ namespace gnubase::engine
 		bool holdsLockedTrack(const Project& project)
 		{
 			return std::any_of(project.trackById.begin(), project.trackById.end(),
-				[](const auto& entry) { return entry.second.lock; });
+				[](const auto& entry) { return entry.second.lock && hasVersions(entry.second.type); });
+		}
+
+		// What requireLockedKept reads of the project before an edit, without the other tracks' notes (#426).
+		Project lockedOf(const Project& project)
+		{
+			Project copy;
+			copy.tempo = project.tempo;
+			copy.sampleRate = project.sampleRate;
+			copy.clips = project.clips;
+			copy.media = project.media;
+			for (const auto& [id, track] : project.trackById)
+				if (track.lock && hasVersions(track.type))
+					copy.trackById.emplace(id, track);
+			const auto take = [&copy](const auto& items, auto& taken)
+			{
+				for (const auto& [id, item] : items)
+					if (copy.trackById.count(item.track) != 0)
+						taken.emplace(id, item);
+			};
+			take(project.audioEvents, copy.audioEvents);
+			take(project.audioParts, copy.audioParts);
+			take(project.midiParts, copy.midiParts);
+			take(project.patterns, copy.patterns);
+			return copy;
 		}
 
 		// Whether an edit left the inactive versions of a locked track as they were; their names may change. A track
@@ -6580,6 +6604,26 @@ namespace gnubase::engine
 					b.rank = a.rank;
 					return a == b || (a.clip == b.clip && rate(before, a) != rate(after, b));
 				});
+			// Splitting a piece on another track may rank a split's pieces anew (event.split), but not in another
+			// order.
+			const auto stacked = [&locked](const Project& project)
+			{
+				std::vector<std::tuple<ObjectId, int64_t, ObjectId>> keys;
+				for (const auto& [id, event] : project.audioEvents)
+					if (locked.count(event.track) != 0)
+						keys.push_back(stackKey(event));
+				std::sort(keys.begin(), keys.end());
+				std::vector<ObjectId> order;
+				order.reserve(keys.size());
+				for (const auto& key : keys)
+					order.push_back(std::get<2>(key));
+				return order;
+			};
+			const std::vector<ObjectId> order = stacked(before);
+			const std::vector<ObjectId> now = stacked(after);
+			if (const auto moved = std::mismatch(order.begin(), order.end(), now.begin(), now.end()).first;
+				moved != order.end())
+				throw CommandError(before.trackById.at(before.audioEvents.at(*moved).track).name + " is locked");
 			compare(before.audioParts, after.audioParts,
 				[](const AudioPart& a, AudioPart b)
 				{
@@ -7148,10 +7192,11 @@ namespace gnubase::engine
 			{
 				// Each command's edit reaches the other shared copies before the next command runs, so that edits of
 				// several copies of a group all stay and a command sees what an earlier one did to another copy. Only
-				// shared parts are compared, so only they are copied, not every note of every part (#426).
+				// shared parts and locked tracks are compared, so only they are copied, not every note of every part
+				// (#426).
 				const SharedParts parts = sharedPartsOf(project);
 				const std::optional<Project> before =
-					holdsLockedTrack(project) ? std::optional<Project>(project) : std::nullopt;
+					holdsLockedTrack(project) ? std::optional<Project>(lockedOf(project)) : std::nullopt;
 				results.push_back(edit->second.handler(project, inner));
 				syncSharedParts(parts, project, inner);
 				if (before)

@@ -318,7 +318,8 @@ namespace gnubase::ui
 		const std::vector<uint64_t> tracks = inside(id);
 		for (const uint64_t each : tracks)
 			if (const Json* found = track(each); found != nullptr && found->value("lock", false))
-				return false;
+				if (const Json& type = found->at("type"); type == "audio" || type == "instrument" || type == "midi")
+					return false; // others have no events to lock
 		for (const char* kind : {"midiParts", "audioParts", "audioEvents"})
 			for (const Json& item : m_project.value(kind, Json::array()))
 				if (item.value("lock", false) &&

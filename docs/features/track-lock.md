@@ -17,10 +17,13 @@ patterns or track versions, whichever command it is:
   range edits, `event.split` without `events`, Quantize or the project rules, treat every event of a locked track as
   locked: `isLocked` in `document.h` asks for the event's or part's own lock and its track's. Edits of several tracks so
   change the others and leave the locked one as it is, and commands that name a locked event are refused.
+- **`range.set`, `range.volumeCurve`, `range.fades` and `track.cleanUpLanes`**, which do change locked events, leave
+  those of a locked track alone too (`trackLocked`). They are refused when only locked tracks have something to change.
 - **Every other command** is refused with "*track* is locked" and changes nothing. `ProjectModel` compares the locked
   tracks' contents before and after each edit (`requireLockedKept` in `projectmodel.cpp`), also after every command of a
-  transaction, so a command written later is covered too. That includes moving or pasting onto the track, removing the
-  track with its events, switching its version, muting its events, and editing a shared copy on another track.
+  transaction, for which only the locked tracks' contents are copied, so a command written later is covered too. That
+  includes moving or pasting onto the track, removing the track with its events, switching its version, muting its
+  events, grouping them, sending them to the back, and editing a shared copy on another track.
 
 What only follows something else still changes: positions and lengths with the tempo, the sample rate, the track's time
 base or a media file relinked at another sample rate. The track's settings, channel and automation stay editable, its

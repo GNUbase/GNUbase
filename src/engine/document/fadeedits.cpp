@@ -515,14 +515,23 @@ namespace gnubase::engine
 				tracks = parameters.at("tracks").get<std::vector<ObjectId>>();
 			const auto onTracks = [&tracks](const AudioEvent& event)
 			{ return tracks.empty() || std::find(tracks.begin(), tracks.end(), event.track) != tracks.end(); };
+			std::string locked; // the name of a locked track whose events the edit leaves alone
+			const auto leave = [&project, &locked](const AudioEvent& event)
+			{
+				const bool on = trackLocked(project, event.track);
+				if (on)
+					locked = project.trackById.at(event.track).name;
+				return on;
+			};
 			Json events = Json::array();
 			if (kind == "crossfade")
 			{
 				std::vector<ObjectId> crossing;
 				for (const auto& [id, event] : project.audioEvents)
 					if (const EventSpan span = eventSpan(project, event);
-						onTracks(event) && start < span.end && end > span.start)
+						onTracks(event) && start < span.end && end > span.start && !leave(event))
 						crossing.push_back(id);
+				require(!crossing.empty() || locked.empty(), locked + " is locked");
 				require(!crossing.empty(), "no audio event on the range's tracks crosses the range");
 				return crossfade(project, model, crossing, context, std::pair{start, end});
 			}
@@ -531,6 +540,8 @@ namespace gnubase::engine
 			std::set<ObjectId> crossfaded;
 			for (AudioEvent* to : crossfadesIn(project, tracks, start, end))
 			{
+				if (leave(*to))
+					continue;
 				const AudioEvent& from = project.audioEvents.at(to->crossfade.from);
 				if (kind == "remove")
 				{
@@ -550,6 +561,7 @@ namespace gnubase::engine
 			}
 			if (kind == "remove")
 			{
+				require(!events.empty() || locked.empty(), locked + " is locked");
 				require(!events.empty(), "no crossfade plays in the range");
 				return {{"events", events}};
 			}
@@ -572,7 +584,7 @@ namespace gnubase::engine
 				// Adjust sets only the fades at the edges the range crosses, both when it is inside the event.
 				const bool inSet = fadeIn && (coversStart || kind == "in" || !coversEnd);
 				const bool outSet = fadeOut && (coversEnd || kind == "out" || !coversStart);
-				if (!inSet && !outSet)
+				if ((!inSet && !outSet) || leave(event))
 					continue;
 				if (inSet)
 					in.length = std::min(frames(coversStart ? end - span.start : start - span.start), length);
@@ -591,6 +603,7 @@ namespace gnubase::engine
 				changed(event, context);
 				events.push_back(id);
 			}
+			require(!events.empty() || locked.empty(), locked + " is locked");
 			require(!events.empty(), "no audio event on the range's tracks crosses the range");
 			return {{"events", events}};
 		}
@@ -1008,7 +1021,8 @@ namespace gnubase::engine
 				"whose clips do, unlocked and in the same part and lane, are lengthened over a range that reaches "
 				"across where they meet), with the crossfades fitted to the range as adjust does it; a range that "
 				"touches no overlap is refused. remove (Remove Fades): the crossfades that play "
-				"within the range. Returns the events changed, for crossfade and remove those that fade in.",
+				"within the range. Events on locked tracks (track.set lock) stay as they are; a range with nothing "
+				"else to change is refused. Returns the events changed, for crossfade and remove those that fade in.",
 				object({{"start", integer}, {"end", integer}, {"tracks", ids},
 						   {"fade", {{"type", "string"}, {"enum", {"in", "out", "adjust", "crossfade", "remove"}}}}},
 					{"start", "end", "fade"}),
