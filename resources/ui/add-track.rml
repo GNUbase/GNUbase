@@ -466,7 +466,17 @@
 			local ok, result = pcall(gnubase.history.transaction, {description = "Add Track", commands = commands})
 			if not ok then
 				document:GetElementById("add-track-message").inner_rml = escape(result)
-			elseif document:GetElementById("keep-open"):HasAttribute("checked") then
+				return
+			end
+			-- The new tracks are selected, but not an effect track for a send: the channel whose send it is stays.
+			if dialog.send == nil then
+				local added = {}
+				for i, each in ipairs(result.results) do
+					added[i] = each.track.id
+				end
+				gnubase.ui.selectAddedTracks{tracks = added}
+			end
+			if document:GetElementById("keep-open"):HasAttribute("checked") then
 				if dialog.below ~= nil and not track.projectFolder then
 					dialog.below = result.results[count].track.id
 				end
@@ -483,7 +493,7 @@
 	<dialog id="add-track-dialog">
 		<div class="dialog-titlebar" data-i18n="addTrack.title"/>
 		<div class="content">
-			<listview id="track-types" value="audio" onchange="AddTrack.show(document, element:GetAttribute('value'))">
+			<listview id="track-types" value="audio" data-i18n-label="addTrack.type" onchange="AddTrack.show(document, element:GetAttribute('value'))">
 				<listitem id="type-audio" value="audio" class="selected" data-i18n="addTrack.typeAudio"/>
 				<listitem id="type-instrument" value="instrument" data-i18n="addTrack.typeInstrument"/>
 				<listitem id="type-sampler" value="sampler" data-i18n="addTrack.typeSampler"/>

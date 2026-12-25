@@ -321,6 +321,9 @@ namespace gnubase::ui
 			// track's Programs choose its instrument's programs (p. 194).
 			if (control == "program")
 				return type == "midi" || type == "instrument";
+			// Edit Instrument and Instrument (reference manual p. 194).
+			if (control == "editInstrument" || control == "instrument")
+				return type == "instrument";
 			if (control == "midiChannel" || control == "output")
 				return type == "midi";
 			// Edit In-Place (reference manual pp. 194, 1261).
@@ -333,35 +336,6 @@ namespace gnubase::ui
 			if (control == "timeBase" || control == "lock")
 				return type == "audio" || type == "instrument" || type == "midi" || type == "group" || type == "effect";
 			return true;
-		}
-
-		// An instrument track's Programs (reference manual p. 194): No Program, then the programs of its instrument by
-		// name, as processor.list lists them in `processors` (by id), with the value: the program whose values the
-		// channel's instrument parameters have, the others at their defaults, or "none".
-		std::pair<widgets::Options, std::string> instrumentPrograms(const Json& processors, const Json& channel)
-		{
-			std::pair<widgets::Options, std::string> result{{{"none", "No Program"}}, "none"};
-			const auto processor = processors.find(channel.value("instrument", std::string()));
-			if (processor == processors.end())
-				return result;
-			const auto values = [&processor](const Json& set)
-			{
-				std::map<uint64_t, double> all;
-				for (const Json& parameter : processor->at("parameters"))
-					all[parameter.at("id").get<uint64_t>()] = parameter.at("default").get<double>();
-				for (const Json& value : set)
-					all[value.at("parameter").get<uint64_t>()] = value.at("value").get<double>();
-				return all;
-			};
-			const std::map<uint64_t, double> current = values(channel.value("instrumentParameters", Json::array()));
-			for (const Json& program : processor->at("programs"))
-			{
-				const auto name = program.at("name").get<std::string>();
-				result.first.emplace_back(name, name);
-				if (result.second == "none" && values(program.at("values")) == current)
-					result.second = name;
-			}
-			return result;
 		}
 
 		// The tooltip of a control that isn't one of the simple buttons in buttonRml.
@@ -421,6 +395,8 @@ namespace gnubase::ui
 				return strings.text("trackControls.control.editInPlace");
 			if (control == "latencyCompensation")
 				return strings.text("trackControls.control.latencyCompensation");
+			if (control == "editInstrument")
+				return strings.text("trackControls.control.editInstrument");
 			throw std::out_of_range("no track control " + control);
 		}
 
@@ -501,6 +477,9 @@ namespace gnubase::ui
 			if (control == "program")
 				return R"(<select class="program" control="program" title=")" +
 					encode(strings.text("trackControls.control.program")) + R"("/>)";
+			if (control == "instrument")
+				return R"(<select class="instrument" control="instrument" title=")" +
+					encode(strings.text("trackControls.control.instrument")) + R"("/>)";
 			if (control == "volume")
 				return R"(<slider class="volume" control="volume" title=")" +
 					encode(strings.text("trackControls.control.volume")) +
@@ -543,6 +522,7 @@ namespace gnubase::ui
 				{"activateMarkerTrack", {"", true}}, {"groupEditing", {"", true}},
 				{"channelConfiguration", {"2", false}},
 				{"editInPlace", {R"(<svg class="icon" src="../icons/tool-draw.svg"/>)", false}},
+				{"editInstrument", {R"(<svg class="icon" src="../icons/track-instrument.svg"/>)", false}},
 				{"latencyCompensation", {"", true}}};
 			const Look& look = looks.at(control);
 			const std::string title = encode(controlTitle(strings, control));
@@ -571,6 +551,16 @@ namespace gnubase::ui
 		{
 			if (element.IsClassSet(name) != set)
 				element.SetClass(name, set);
+		}
+
+		void setDisabled(Rml::Element& element, bool disabled)
+		{
+			if (disabled == element.HasAttribute("disabled"))
+				return;
+			if (disabled)
+				element.SetAttribute("disabled", "");
+			else
+				element.RemoveAttribute("disabled");
 		}
 
 		void setWidth(Rml::Element* element, double width)
@@ -624,8 +614,9 @@ namespace gnubase::ui
 																			  if (alive())
 																				  showState();
 																		  }),
-		  m_stepOwner(binding.stepOwner("track list")), m_outputStep(binding.stepOwner("track list output")),
-		  m_root(root.GetObserverPtr()), m_document(root.GetOwnerDocument())
+		  m_instruments(binding, [this] { showState(); }), m_stepOwner(binding.stepOwner("track list")),
+		  m_outputStep(binding.stepOwner("track list output")), m_root(root.GetObserverPtr()),
+		  m_document(root.GetOwnerDocument())
 	{
 		Rml::ElementPtr rows = root.GetOwnerDocument()->CreateElement("div");
 		rows->SetClass("track-rows", true);
@@ -1022,7 +1013,6 @@ namespace gnubase::ui
 					if (version.at("id") == id)
 						same.push_back(track.at("id").get<uint64_t>());
 			select(same);
-			showVersions();
 		};
 		m_versionMenu = m_document->GetElementById("track-versions-list");
 		if (m_versionMenu != nullptr)
@@ -1202,16 +1192,6 @@ namespace gnubase::ui
 				if (!alive.expired() && result.ok() && !m_portsKnown)
 					readOutputPorts(result.value);
 			});
-		// The instruments' programs, for an instrument track's Programs (reference manual p. 194).
-		m_binding.send("processor.list", Json::object(),
-			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
-			{
-				if (alive.expired() || !result.ok())
-					return;
-				for (const Json& processor : result.value.at("processors"))
-					m_processors[processor.at("id").get<std::string>()] = processor;
-				showState();
-			});
 		m_binding.send("settings.get", {{"key", "ui.trackControls"}},
 			[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
 			{
@@ -1370,6 +1350,7 @@ namespace gnubase::ui
 				if (m_selectedLanes.erase(lane) != 0)
 					m_selectedLanes.insert(by);
 			});
+		m_display.onTracksImported([this](const std::vector<uint64_t>& tracks) { selectAdded(tracks); });
 		layout();
 	}
 
@@ -1378,6 +1359,7 @@ namespace gnubase::ui
 		m_display.onLayout({});
 		m_display.onAddTrack({});
 		m_display.useLaneSelection({}, {}, {});
+		m_display.onTracksImported({});
 		if (auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_removeDialog.get()))
 		{
 			// Nothing removes the tracks any more: the dialog goes too.
@@ -1471,6 +1453,7 @@ namespace gnubase::ui
 
 	void TrackList::select(const std::vector<uint64_t>& tracks)
 	{
+		m_added.clear();
 		if (!alive())
 			return;
 		std::string value;
@@ -1479,6 +1462,39 @@ namespace gnubase::ui
 		m_view->SetAttribute("value", value);
 		if (Rml::Context* context = m_view->GetContext())
 			context->RequestNextUpdate(0);
+		showVersions();
+		if (m_onSelected)
+			m_onSelected();
+	}
+
+	void TrackList::selectAdded(const std::vector<uint64_t>& tracks)
+	{
+		m_added = tracks;
+		showAdded();
+	}
+
+	void TrackList::showAdded()
+	{
+		if (m_added.empty() ||
+			!std::all_of(m_added.begin(), m_added.end(), [this](uint64_t track) { return m_index.count(track) != 0; }))
+			return;
+		const std::vector<uint64_t> tracks = std::exchange(m_added, {});
+		std::set<uint64_t> folders = m_folded;
+		for (const uint64_t track : tracks)
+			for (uint64_t parent = m_tracks[m_index.at(track)].parent; parent != 0;
+				parent = m_tracks[m_index.at(parent)].parent)
+				folders.erase(parent);
+		if (folders != m_folded)
+			fold(std::move(folders));
+		select(tracks);
+		reveal(tracks.back());
+		reveal(tracks.front()); // the first one shows also when they don't all fit
+	}
+
+	bool TrackList::shows(uint64_t track) const
+	{
+		const Rml::Element* row = rowElement(track);
+		return row != nullptr && !row->IsClassSet("filtered");
 	}
 
 	void TrackList::setFolded(uint64_t folder, bool folded)
@@ -1708,6 +1724,7 @@ namespace gnubase::ui
 		}
 		place();
 		m_layingOut = false;
+		showAdded();
 	}
 
 	void TrackList::build()
@@ -2104,12 +2121,24 @@ namespace gnubase::ui
 					m_showingOutput = false;
 					continue;
 				}
+				const bool frozen = !track.value("frozen", Json()).is_null(); // offers no other sound
+				if (name == "editInstrument" || name == "instrument")
+				{
+					const std::string loaded =
+						channel != nullptr ? channel->value("instrument", std::string()) : std::string();
+					if (name == "instrument")
+						widgets::fill(*button,
+							m_instruments.instruments(m_strings.text("addTrack.noInstrument"), loaded), loaded);
+					setDisabled(*button, name == "instrument" ? frozen : loaded.empty());
+					continue;
+				}
 				if (name == "program")
 				{
 					if (channel != nullptr && row.type == "instrument")
 					{
-						const auto [programs, program] = instrumentPrograms(m_processors, *channel);
+						const auto [programs, program] = m_instruments.programs(*channel);
 						widgets::fill(*button, programs, program);
+						setDisabled(*button, frozen);
 					}
 					else if (channel != nullptr)
 					{
@@ -3063,6 +3092,7 @@ namespace gnubase::ui
 				midiChannelChange(*target, event.GetParameter<Rml::String>("value", ""));
 				outputChange(*target, event.GetParameter<Rml::String>("value", ""));
 				programChange(*target, event.GetParameter<Rml::String>("value", ""));
+				instrumentChange(*target, event.GetParameter<Rml::String>("value", ""));
 				markerChange(*target, event.GetParameter<Rml::String>("value", ""));
 				if (m_signatureOptionPressed)
 					signatureOption(*target, event.GetParameter<Rml::String>("value", ""));
@@ -3085,9 +3115,12 @@ namespace gnubase::ui
 			}
 			else if (target == m_view)
 			{
+				m_added.clear(); // the user selected something else
 				if (const std::vector<uint64_t> tracks = selectedRows(); !tracks.empty())
 					reveal(tracks.front());
 				showVersions();
+				if (m_onSelected)
+					m_onSelected();
 			}
 			break;
 		default:
@@ -3135,7 +3168,7 @@ namespace gnubase::ui
 		Rml::Element& button, const Row& row, const std::string& name, bool exclusive, bool defeat, bool shift)
 	{
 		if (name == "currentTempo" || name == "tempoType" || name == "midiChannel" || name == "program" ||
-			name == "output" || name == "signatureOptions" || markerMenu(name))
+			name == "instrument" || name == "output" || name == "signatureOptions" || markerMenu(name))
 		{
 			// Signature Track Options chooses the option it closes on, with this click or Enter, which clicks it.
 			if (auto* list = dynamic_cast<Rml::ElementFormControlSelect*>(&button);
@@ -3169,6 +3202,12 @@ namespace gnubase::ui
 		{
 			if (row.channel != 0)
 				m_binding.send("channel.switchMonoStereo", {{"channel", row.channel}});
+			return;
+		}
+		if (name == "editInstrument")
+		{
+			if (m_onEditInstrument)
+				m_onEditInstrument(row.channel);
 			return;
 		}
 		if (name == "arrangerEditor")
@@ -3518,7 +3557,7 @@ namespace gnubase::ui
 			return;
 		if (row->type == "instrument")
 		{
-			const std::string current = instrumentPrograms(m_processors, *channel).second;
+			const std::string current = m_instruments.programs(*channel).second;
 			if (value == "none" && current != "none")
 			{
 				// No Program loads nothing, so the list shows the program the instrument still has. SetSelection, as
@@ -3539,6 +3578,23 @@ namespace gnubase::ui
 			return;
 		patch["channel"] = row->channel;
 		m_binding.send("channel.set", patch);
+	}
+
+	void TrackList::instrumentChange(Rml::Element& control, const std::string& value)
+	{
+		const Row* row = rowOf(&control);
+		if (row == nullptr || control.GetAttribute<Rml::String>("control", "") != "instrument")
+			return;
+		if (const Json* channel = channelOf(*row);
+			channel != nullptr && channel->value("instrument", std::string()) != value)
+			m_binding.send("channel.set", {{"channel", row->channel}, {"instrument", value}},
+				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				{
+					if (alive.expired() || result.ok())
+						return;
+					logging::warning("Changing a track's instrument failed: {}", result.error);
+					showState(); // the instrument it still has
+				});
 	}
 
 	void TrackList::rulerChange(Rml::Element& control, const std::string& value)
@@ -4165,7 +4221,12 @@ namespace gnubase::ui
 		}
 		if (!midiInputNone)
 		{
-			m_binding.send("track.add", parameters);
+			m_binding.send("track.add", parameters,
+				[this, alive = std::weak_ptr<bool>(m_alive)](const engine::Result& result)
+				{
+					if (!alive.expired() && result.ok())
+						selectAdded({result.value.at("track").at("id").get<uint64_t>()});
+				});
 			return;
 		}
 		// track.add doesn't take midiInput, so a channel.set for the new channel follows it (reference manual p. 198:
@@ -4179,6 +4240,7 @@ namespace gnubase::ui
 			{
 				if (alive.expired() || !result.ok())
 					return;
+				selectAdded({result.value.at("results").at(0).at("track").at("id").get<uint64_t>()});
 				const Json set = {{"command", "channel.set"},
 					{"parameters",
 						{{"channel", result.value.at("results").at(0).at("channel").at("id")}, {"midiInput", "none"}}}};
