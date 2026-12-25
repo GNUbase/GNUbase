@@ -713,6 +713,8 @@ namespace gnubase::ui
 			std::vector<CurvePoint> after;  // at end: the curve goes on from them
 			bool newBefore = false;         // whether before is only needed once the first point's value changes
 			bool newAfter = false;
+			// The curve of the bent point before the range up to a new edge, with that point's index in the lane.
+			std::optional<std::pair<size_t, double>> bend;
 		};
 
 		// An audio event or a MIDI part as the display shows it.
@@ -1357,10 +1359,11 @@ namespace gnubase::ui
 		std::vector<CurvePoint> movedTrim(const AutomationView& lane, double y) const;
 		// Sends the commands as one undo step; read turns on reading the lane first, as tools do on a click.
 		void automationEdit(const std::string& description, const AutomationView& lane, engine::Json commands);
-		// Replaces the lane's points from start to end, seconds, with these (seconds and display values).
+		// Replaces the lane's points from start to end, seconds, with these (seconds and display values), after the
+		// commands, in their undo step.
 		void replacePoints(const AutomationView& lane, double start, double end, const std::vector<CurvePoint>& points,
-			const std::string& description = "Draw Automation");
-		// The automation track that showed a lane shows another one: with the same height.
+			const std::string& description = "Draw Automation", engine::Json commands = engine::Json::array());
+		// The automation track that showed a lane shows another one: with the same height, also when it is the default.
 		void keepAutomationHeight(uint64_t from, uint64_t to);
 		void showPointSelection();
 		std::vector<uint64_t> openLanes(uint64_t track) const; // the lanes a track shows, that still exist

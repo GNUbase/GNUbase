@@ -125,7 +125,7 @@ places a point and where a moved point lands ([snap.md](snap.md)); Ctrl with Alt
 
 | Tool | Click | Drag |
 |---|---|---|
-| Object Selection | On a point: selects it, on one of several selected points only it (Ctrl or Shift: adds or removes it); elsewhere, but on a Bézier handle (below), adds a point and ends the selection (Ctrl or Shift: keeps it) | With Alt, off the points and the event editor: draws as the Draw tool (p. 873). Else: A selected point moves the selection in time and value, and a continuous selection replaces the points where it lands (pp. 877-878), none when the times stay, so a jump's other point does; one with unselected points in it stops at the other points (p. 878); with the keys held at the press, Ctrl: across or up and down only, Ctrl with Alt or Shift: unsnapped. From an empty spot a rectangle selects the points in it (Ctrl or Shift: adds them) |
+| Object Selection | On a point: selects it, on one of several selected points only it (Ctrl or Shift: adds or removes it); elsewhere, but on a Bézier handle (below), adds a point and ends the selection (Ctrl or Shift: keeps it) | With Alt, off the points and the event editor: draws as the Draw tool (p. 873). Else: A selected point moves the selection in time and value, and a continuous selection replaces the points where it lands (pp. 877-878), none when the times stay, so a jump's other point does; one with unselected points in it stops at the other points (p. 878), one tick or sample before one that would play on the other side of it there, as points at one position play in the order of their ids; with the keys held at the press, Ctrl: across or up and down only, Ctrl with Alt or Shift: unsnapped. From an empty spot a rectangle selects the points in it (Ctrl or Shift: adds them) |
 | Draw | Adds a point | Draws a curve: the points drawn, reduced to those that stray more than 2 dp from the line between their neighbours (p. 873), replace the points in its range |
 | Line | | Replaces the points in its range with a line, a parabola (fast at first when drawn rightwards), or a sine, triangle or square wave between the start's and the end's value with periods of the grid as zoom adapts it, or with Shift held one as long as the drag, in multiples of the grid, which stays when Shift goes up (p. 874); not on step curves |
 | Erase | Removes the point | |
@@ -161,6 +161,11 @@ places a point and where a moved point lands ([snap.md](snap.md)); Ctrl with Alt
     and lies on the curve, and one more where the edge's value changes, so that the curve outside keeps its values: the
     whole edit is one undo step (`automationPoint.remove` and `automationPoint.add`), and selecting a range alone adds
     nothing. An edge in a gap gets no point.
+  - An edge has the value that plays there: on volume, send level and pre gain lanes ramps go straight in gain, not in
+    dB. A bent segment that an edge cuts keeps its bend, each part with its share of the `curve`, also the point before
+    the range (`automationPoint.set` in the same undo step).
+  - A range that starts before the lane's first point ramps from its start, so that tilting it makes a fade. A trim
+    curve jumps from 0 at its first point: with that point in the range it gets one at 0 in front of it.
   - Selecting points, events, markers or a range of tracks ends it, and choosing another tool selects its points.
 - **Automation event editor** (p. 876): with two or more points of one ramp curve selected, or a range on it, a box
   around them. Its smart controls, whose math the volume curve editor shares (`EventDisplay::reshaped`,
@@ -171,6 +176,8 @@ places a point and where a moved point lands ([snap.md](snap.md)); Ctrl with Alt
   - the right border's middle scales vertically around the automation track's middle (absolute center), with Alt around
     the middle between the lowest and the highest point (relative center);
   - the bottom border stretches in time from the box's left.
+
+  The borders reach 6 dp to either side, but a press on the automation track next to the box's is that one's.
 - **Copying automation to other tracks** (pp. 878–879) selects automation tracks in the track list and copies
   their automation, or that of tracks, between the locators: [copy-automation.md](copy-automation.md).
 - **Other tools.** The zoom and play tools work on automation tracks as on the track's own lane: the play tool
@@ -225,10 +232,13 @@ Plugin Editor, and automation of the channel strip's sections (#658).
   click to reset, none on the lane's own curve with Trim on, on a step, a level line or a short segment.
   A range on an automation track: over its lane only, Delete with and without virgin territory, what ends it, and
   another tool selecting its points; the event editor on it adding points at the edges, none where the value stays, at
-  points there, in a gap, and without Stretch. Compressing with Alt and scaling around both centers; the scaling handle
+  points there, in a gap, and without Stretch, the curve outside keeping its values on bent segments and on ramps of
+  volume and send level, tilting before the first point and on a trim curve, and a press just above its automation track
+  that is the next one's. Compressing with Alt and scaling around both centers; the scaling handle
   at the top, its drag and its click; Alt drawing with the Object Selection tool; Shift setting the line tool's period;
-  a selection with an unselected point in it stopping at the other points; and an automation track's own height, dragged
-  in the track list, kept when its lane is added and with another parameter.
+  a selection with an unselected point in it stopping at the other points, before one that would play on the other side
+  of it; and an automation track's own height, dragged in the track list, kept when its lane is added and with another
+  parameter, also the default one, and gone with a new project.
   With Trim on for all or for the track: the trim curve in the middle, the lane's points left as they are; a click, a
   point's drag with the played curve following, Delete, the line, draw and erase tools and the Bézier handle on it; a
   point past the edge that keeps its value; a drag of the whole curve with and without a point at the start; a pan

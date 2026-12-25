@@ -2267,15 +2267,63 @@ namespace
 
 		int yOf(double decibels) { return y(volume, (decibels + 60.0) / 66.0); }
 
-		// The lane's points as seconds and dB, once there are count of them.
-		std::vector<std::pair<double, double>> points(size_t count)
+		// Shows another parameter's lane, with these points as automationPoint.add takes them, on the automation track.
+		void showLane(const Json& target, const Json& added)
 		{
-			REQUIRE(app.waitUntil([&] { return Automation::lane(volume).at("points").size() == count; }));
+			const Json shown = app.call("automationLane.add", {{"track", track}, {"target", target}}).at("lane");
+			app.call("automationPoint.add", {{"lane", shown.at("id")}, {"points", added}});
+			settle(shown.at("id"));
+			display.setAutomationTarget(lane, shown.at("target"));
+			app.shell().step(std::chrono::milliseconds(0));
+			volume = shown.at("id");
+			lane = volume.get<uint64_t>();
+			REQUIRE(display.laneAutomation().at(1) == lane);
+		}
+
+		// Selects the range of these seconds.
+		void selectRange(double from, double to)
+		{
+			display.setTool(ui::Tool::RangeSelection);
+			display.setAutomationRange(ui::AutomationRange{lane, std::llround(from * 48000), std::llround(to * 48000)});
+			app.shell().step(std::chrono::milliseconds(0));
+		}
+
+		// Drags the editor's upper left or right corner up by 60 dp, 19.8 dB.
+		void tilt(bool left)
+		{
+			const std::array<int, 4> box = editor();
+			const int corner = left ? box[0] + 3 : box[2] - 3;
+			drag(corner, box[1] + 1, corner, box[1] - 59);
+		}
+
+		// The dB that a volume or send level lane plays, whose ramps are straight in gain.
+		double played(double seconds)
+		{
+			std::vector<engine::RenderAutomationPoint> gains;
+			const Json shown = Automation::lane(volume);
+			for (const Json& point : shown.at("points"))
+			{
+				engine::RenderAutomationPoint gain{
+					point.at("position").get<int64_t>(), engine::volumeGain(point.at("value").get<double>())};
+				if (point.at("shape") == "step")
+					gain.shape = engine::AutomationShape::Step;
+				else if (point.at("shape") == "curve")
+					gain.shape = engine::AutomationShape::Curve;
+				gain.curve = point.value("curve", 0.0);
+				gains.push_back(gain);
+			}
+			return 20.0 * std::log10(engine::automationValue(gains, std::llround(seconds * 48000.0)));
+		}
+
+		// The lane's points as seconds and dB, or its trim curve's, once there are count of them.
+		std::vector<std::pair<double, double>> points(size_t count, const char* curve = "points")
+		{
+			REQUIRE(app.waitUntil([&] { return Automation::lane(volume).at(curve).size() == count; }));
 			settle(volume);
 			app.shell().step(std::chrono::milliseconds(0));
 			std::vector<std::pair<double, double>> found;
 			const Json shown = Automation::lane(volume);
-			for (const Json& point : shown.at("points"))
+			for (const Json& point : shown.at(curve))
 				found.emplace_back(point.at("position").get<double>() / 48000.0, point.at("value").get<double>());
 			return found;
 		}
@@ -2568,6 +2616,11 @@ TEST_CASE("a selection with unselected automation points in it stops at the othe
 	checkPoints(f.points(4), {{2.0, -40.0}, {2.0, -40.0}, {4.0, -40.0}, {5.0, -40.0}});
 	f.app.call("history.undo");
 	checkPoints(f.points(4), {{1.0, -40.0}, {2.0, -40.0}, {3.0, -40.0}, {5.0, -40.0}});
+	f.drag(f.x(3.0), f.yOf(-40.0), f.x(1.5), f.yOf(-40.0), {"ctrl"});
+	f.edited(before);
+	checkPoints(f.points(4), {{0.0, -40.0}, {2.0, -40.0}, {2.0, -40.0}, {5.0, -40.0}});
+	f.app.call("history.undo");
+	checkPoints(f.points(4), {{1.0, -40.0}, {2.0, -40.0}, {3.0, -40.0}, {5.0, -40.0}});
 
 	// With the one between selected too it goes past, replacing the last point.
 	f.clickAt(f.x(2.0), f.yOf(-40.0), {"ctrl"});
@@ -2602,9 +2655,239 @@ TEST_CASE("an automation track has a height of its own, dragged at its row's low
 	f.app.shell().step(std::chrono::milliseconds(0));
 	CHECK(f.box(f.display.laneAutomation()[1]).at("height").get<int>() == 100);
 
-	// Not lower than the lowest track, and a new project starts anew.
+	// Not lower than the lowest track.
 	const Json now = elements(f.app, ".automation-row").at(0).at("box");
 	const int lower = now.at("y").get<int>() + now.at("height").get<int>() - 2;
 	f.drag(x, lower, x, lower - 95);
 	CHECK(f.display.automationHeight(f.display.laneAutomation()[1]) == ui::g_minTrackHeight);
+
+	// A new project starts anew, also a track and lane with the old ones' ids.
+	f.app.call("project.new");
+	REQUIRE(f.app.waitUntil([&] { return f.display.laneAutomation().empty(); }));
+	CHECK(f.display.automationHeight(added.get<uint64_t>()) == ui::g_trackHeight);
+}
+
+TEST_CASE("an automation track without a height of its own keeps the default with a lane that had one", "[ui]")
+{
+	Automation f;
+	const Json volume = f.show();
+	const Json pan = f.app.call("automationLane.add", {{"track", f.track}, {"target", {{"type", "pan"}}}}).at("lane");
+	f.settle(pan.at("id"));
+	const auto lane = pan.at("id").get<uint64_t>();
+	f.display.setAutomationHeight(lane, 100.0);
+	f.display.setAutomationTarget(volume.get<uint64_t>(), pan.at("target"));
+	f.app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(f.display.laneAutomation().at(1) == lane);
+	CHECK(f.display.automationHeight(lane) == ui::g_trackHeight);
+	CHECK(f.box(pan.at("id")).at("height").get<int>() == static_cast<int>(ui::g_trackHeight));
+}
+
+TEST_CASE("a press on the automation track above a range's is that one's, not the event editor's", "[ui]")
+{
+	TallVolume f({{1.0, -27.0}, {3.0, -10.0}});
+	const Json pan = f.app.call("automationLane.add", {{"track", f.track}, {"target", {{"type", "pan"}}}}).at("lane");
+	f.app.call("automationPoint.add",
+		{{"lane", pan.at("id")},
+			{"points", {{{"position", 48000}, {"value", 0.95}}, {{"position", 144000}, {"value", 0.95}}}}});
+	f.settle(pan.at("id"));
+	f.click(".automation-row .automation-append");
+	REQUIRE(f.app.waitUntil([&] { return f.display.laneAutomation().size() == 3; }));
+	const auto lane = pan.at("id").get<uint64_t>();
+	REQUIRE(f.display.laneAutomation()[2] == lane);
+	f.display.setTool(ui::Tool::RangeSelection);
+	f.display.setAutomationRange(ui::AutomationRange{lane, 72000, 120000});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const std::array<int, 4> box = f.editor();
+	const int top = f.box(pan.at("id")).at("y").get<int>();
+	REQUIRE(box[1] == Approx(top).margin(1)); // cut off there
+	const Json volume = f.Automation::lane(f.volume);
+	const size_t steps = f.steps();
+
+	// Below the top the border is the editor's, above it a new range starts on the lane there.
+	const int third = box[0] + ((box[2] - box[0]) / 3);
+	f.drag(third, top - 3, third + 20, top - 33);
+	CHECK(f.steps() == steps);
+	CHECK(f.Automation::lane(f.volume) == volume);
+	CHECK(f.display.automationRange().value_or(ui::AutomationRange{}).lane == f.lane);
+	f.display.setAutomationRange(ui::AutomationRange{lane, 72000, 120000});
+	f.app.shell().step(std::chrono::milliseconds(0));
+	f.drag(third, top + 3, third, top + 13);
+	REQUIRE(f.app.waitUntil([&] { return f.Automation::lane(pan.at("id")).at("points").size() == 6; }));
+	CHECK(f.Automation::lane(f.volume) == volume);
+}
+
+TEST_CASE("the curve outside an edited automation range keeps its values on ramps and bent segments", "[ui]")
+{
+	const auto [target, curve] = GENERATE(std::pair<std::string, double>{"volume", 0.0},
+		std::pair<std::string, double>{"volume", 0.5}, std::pair<std::string, double>{"sendLevel", -0.8});
+	CAPTURE(target, curve);
+	const char* shape = curve == 0.0 ? "linear" : "curve";
+	Json points = Json::array({{{"position", 48000}, {"value", -50.0}, {"shape", shape}},
+		{{"position", 5 * 48000}, {"value", 0.0}, {"shape", shape}},
+		{{"position", 7 * 48000}, {"value", -30.0}, {"shape", shape}}});
+	if (curve != 0.0)
+		for (Json& point : points)
+			point["curve"] = curve;
+	TallVolume f({});
+	if (target == "volume")
+	{
+		f.app.call("automationPoint.add", {{"lane", f.volume}, {"points", points}});
+		f.settle(f.volume);
+		f.app.shell().step(std::chrono::milliseconds(0));
+	}
+	else
+	{
+		f.showLane({{"type", "sendLevel"}, {"number", 1}}, points);
+	}
+	const size_t steps = f.steps();
+	for (const double rangeEnd : {3.0, 6.0}) // in the first segment and in the next one
+	{
+		CAPTURE(rangeEnd);
+		std::vector<double> times;
+		for (int i = 0; i <= 48; ++i)
+			if (const double at = 1.0 + (i / 8.0); at < 2.0 || at > rangeEnd)
+				times.push_back(at);
+		std::vector<double> before;
+		before.reserve(times.size());
+		for (const double at : times)
+			before.push_back(f.played(at));
+		const Json was = f.Automation::lane(f.volume).at("points");
+		const double inside = f.played(2.5);
+
+		// The top border moves the range down by 30 dp; the preview has the bend of the part before the range too.
+		f.selectRange(2.0, rangeEnd);
+		const std::array<int, 4> box = f.editor();
+		const int third = box[0] + ((box[2] - box[0]) / 3);
+		const ui::Target press{"", 0, ui::Point{third, box[1] + 1}};
+		const ui::Target to{"", 0, ui::Point{third, box[1] + 31}};
+		f.app.ui().press(std::nullopt, press, ui::MouseButton::Left);
+		f.app.ui().move(std::nullopt, to);
+		f.app.shell().step(std::chrono::milliseconds(0));
+		CHECK(f.curve("automation-curve", f.volume).at(0).curve == Approx(curve / 4.0));
+		f.app.ui().release(std::nullopt, to, ui::MouseButton::Left);
+		f.edited(was);
+		CHECK(f.steps() == steps + 1);
+		CHECK(f.played(2.5) < inside - 3.0);
+		for (size_t i = 0; i < times.size(); ++i)
+		{
+			INFO("at " << times[i]);
+			CHECK(f.played(times[i]) == Approx(before[i]).margin(0.01));
+		}
+		f.app.call("history.undo");
+		REQUIRE(f.app.waitUntil([&] { return f.Automation::lane(f.volume).at("points") == was; }));
+		f.settle(f.volume);
+		f.app.shell().step(std::chrono::milliseconds(0));
+	}
+}
+
+TEST_CASE("a range before an automation lane's first point tilts", "[ui]")
+{
+	TallVolume f({{4.0, -27.0}});
+	const auto undo = [&]
+	{
+		f.app.call("history.undo");
+		f.points(1);
+	};
+	f.selectRange(1.0, 2.0);
+	f.tilt(false);
+	checkPoints(f.points(4), {{1.0, -27.0}, {2.0, -7.2}, {2.0, -27.0}, {4.0, -27.0}});
+	CHECK(f.Automation::lane(f.volume).at("points")[0].at("shape") == "linear");
+	undo();
+	f.tilt(true);
+	checkPoints(f.points(4), {{1.0, -27.0}, {1.0, -7.2}, {2.0, -27.0}, {4.0, -27.0}});
+	CHECK(f.Automation::lane(f.volume).at("points")[1].at("shape") == "linear");
+	undo();
+
+	// With the first point in the range.
+	f.selectRange(3.0, 5.0);
+	f.tilt(true);
+	checkPoints(f.points(4), {{3.0, -27.0}, {3.0, -7.2}, {4.0, -17.1}, {5.0, -27.0}});
+	CHECK(f.Automation::lane(f.volume).at("points")[1].at("shape") == "linear");
+}
+
+TEST_CASE("a range of a trim curve tilts from the 0 dB before its first point", "[ui]")
+{
+	TallVolume f({{1.0, -27.0}});
+	f.app.call("automation.set", {{"trim", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.display.editsTrim(f.lane); }));
+	const auto trim = [&](const std::vector<std::pair<double, double>>& points)
+	{
+		Json list = Json::array();
+		for (const auto& [seconds, value] : points)
+			list.push_back({{"position", std::llround(seconds * 48000.0)}, {"value", value}});
+		f.app.call("automationLane.set", {{"lane", f.volume}, {"trim", list}});
+		f.settle(f.volume);
+		f.app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto shape = [&](size_t point) { return f.Automation::lane(f.volume).at("trim")[point].at("shape"); };
+
+	// Without points.
+	f.selectRange(1.0, 2.0);
+	f.tilt(false);
+	checkPoints(f.points(3, "trim"), {{1.0, 0.0}, {2.0, 19.8}, {2.0, 0.0}});
+	CHECK(shape(0) == "linear");
+	trim({});
+	f.tilt(true);
+	checkPoints(f.points(3, "trim"), {{1.0, 0.0}, {1.0, 19.8}, {2.0, 0.0}});
+	CHECK(shape(1) == "linear");
+
+	// Before the first point, to which the trim curve stays at 0.
+	trim({{4.0, 10.0}});
+	f.tilt(false);
+	checkPoints(f.points(4, "trim"), {{1.0, 0.0}, {2.0, 19.8}, {2.0, 0.0}, {4.0, 10.0}});
+	CHECK(shape(0) == "linear");
+	CHECK(shape(2) == "step");
+
+	// With the first point in the range, and at its end: the jump from 0 stays.
+	trim({{2.0, 10.0}});
+	f.selectRange(1.0, 3.0);
+	f.tilt(true);
+	checkPoints(f.points(5, "trim"), {{1.0, 0.0}, {1.0, 19.8}, {2.0, 9.9}, {2.0, 19.9}, {3.0, 10.0}});
+	CHECK(shape(1) == "linear");
+	trim({{2.0, 10.0}});
+	f.selectRange(1.0, 2.0);
+	f.tilt(true);
+	checkPoints(f.points(4, "trim"), {{1.0, 0.0}, {1.0, 19.8}, {2.0, 0.0}, {2.0, 10.0}});
+}
+
+TEST_CASE(
+	"a selection with unselected automation points in it stops before one that would play on its other side", "[ui]")
+{
+	const bool musical = GENERATE(false, true);
+	const bool leftwards = GENERATE(true, false);
+	CAPTURE(musical, leftwards);
+	TallVolume f({});
+	int64_t second = 48000;
+	if (musical)
+	{
+		f.app.call("track.set", {{"track", f.track}, {"timeBase", "musical"}});
+		second = 2 * time::g_ticksPerQuarter; // at 120 bpm
+	}
+	// The outer points come first, or the one between them, so that the ids are the other way round than the points
+	// where the moved one gets to it.
+	const auto add = [&](double seconds)
+	{
+		f.app.call("automationPoint.add",
+			{{"lane", f.volume},
+				{"points", {{{"position", std::llround(seconds * static_cast<double>(second))}, {"value", -40.0}}}}});
+	};
+	for (const double at : leftwards ? std::vector<double>{1.5, 3.0, 2.0} : std::vector<double>{2.5, 1.5, 3.0})
+		add(at);
+	f.settle(f.volume);
+	f.app.shell().step(std::chrono::milliseconds(0));
+	const Json before = f.Automation::lane(f.volume).at("points");
+	f.clickAt(f.x(1.5), f.yOf(-40.0));
+	f.clickAt(f.x(3.0), f.yOf(-40.0), {"ctrl"});
+	f.drag(f.x(3.0), f.yOf(-40.0), f.x(leftwards ? 1.6 : 4.9), f.yOf(-40.0), {"ctrl"});
+	f.edited(before);
+	const Json after = f.Automation::lane(f.volume).at("points");
+	REQUIRE(after.size() == 3);
+	for (size_t i = 0; i < 3; ++i)
+		CHECK(after[i].at("id") == before[i].at("id"));
+	CHECK(after[1].at("position") == before[1].at("position"));
+	const auto between = before[1].at("position").get<int64_t>();
+	if (leftwards)
+		CHECK(after[2].at("position") == between + 1);
+	else
+		CHECK(after[0].at("position") == between - 1);
 }
