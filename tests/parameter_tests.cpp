@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/dawproject/dawproject.h"
 #include "engine/document/serialize.h"
+#include "engine/document/stripparameters.h"
 #include "engine/engine.h"
 #include "engine/processors/builtin.h"
 #include "engine/processors/gainpan.h"
@@ -650,6 +651,36 @@ TEST_CASE("automationLane.targets lists what a track's automation tracks can sho
 	CHECK(targets[1].at("lane") == lane);
 	CHECK(targets.back().at("target").at("slot") == gain);
 	CHECK(targets.back().at("group") == processors::findBuiltinPlugin("builtin:gainPan")->name);
+
+	// The parameter groups and the sets of the automation panel's Show options (reference manual p. 893).
+	const auto set = [&](const std::string& name, const std::string& group) -> int
+	{
+		for (const Json& each : targets)
+			if (each.at("name") == name)
+				return each.at("parameterGroup") == group ? each.at("parameterSet").get<int>() : -1;
+		return -2;
+	};
+	CHECK(set("Volume", "volume") == 0);
+	CHECK(set("Mute", "mute") == 0);
+	CHECK(set("Pan", "pan") == 1);
+	CHECK(set("Pan right", "pan") == 2);
+	CHECK(set("Send 16 on", "sends") == 16);
+	const auto strip = [&](uint32_t id) -> Json
+	{
+		for (const Json& each : targets)
+			if (each.at("target") == Json{{"type", "strip"}, {"parameter", id}})
+				return {each.at("parameterGroup"), each.at("parameterSet")};
+		return nullptr;
+	};
+	CHECK(strip(StripParameter::PreGain) == Json{"others", 0});
+	CHECK(strip(StripParameter::EqBypass) == Json{"eq", 1});
+	CHECK(strip(StripParameter::band(1, StripParameter::BandGain)) == Json{"eq", 1});
+	CHECK(strip(StripParameter::band(4, StripParameter::BandQ)) == Json{"eq", 4});
+	CHECK(strip(StripParameter::GateOn) == Json{"dynamics", 1});
+	CHECK(strip(StripParameter::CompressorMakeup) == Json{"dynamics", 2});
+	CHECK(strip(StripParameter::LimiterRelease) == Json{"dynamics", 3});
+	CHECK(targets.back().at("parameterGroup") == "inserts");
+	CHECK(targets.back().at("parameterSet") == 1);
 
 	// MIDI and instrument tracks also have pitch bend, channel pressure, the 128 controllers and the 128 pitches' poly
 	// pressure, from 0 to 1; a MIDI track has its mute first.

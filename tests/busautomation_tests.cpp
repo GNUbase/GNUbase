@@ -120,7 +120,7 @@ TEST_CASE("a bus's strip parameters have lanes owned by the bus", "[unit]")
 	CHECK_THAT(reject(output.client, "automationLane.add", {{"bus", output.bus}, {"target", preGain()}}),
 		ContainsSubstring("already has this automation lane"));
 	CHECK_THAT(reject(output.client, "automationLane.add", {{"bus", output.bus}, {"target", {{"type", "volume"}}}}),
-		ContainsSubstring("strip parameters only"));
+		ContainsSubstring("direct routing switches only"));
 	CHECK_THAT(reject(output.client, "automationLane.add", {{"bus", output.bus}, {"target", {{"type", "strip"}}}}),
 		ContainsSubstring("parameter"));
 	CHECK_THAT(
@@ -144,7 +144,7 @@ TEST_CASE("a bus's strip parameters have lanes owned by the bus", "[unit]")
 	CHECK(targets.at(0).at("group") == "Pre");
 	CHECK(targets.at(0).at("lane") == lane);
 	CHECK(targets.at(1).at("lane") == 0);
-	CHECK(targets.back().at("group") == "Strip");
+	CHECK(targets.at(targets.size() - 9).at("group") == "Strip"); // then the eight direct routing switches
 
 	// Undo and redo take the lane with its points.
 	run(output.client, "history.undo", {{"steps", 2}});
@@ -545,4 +545,205 @@ TEST_CASE("a bus's row has a height in the track layout, saved with the project"
 	REQUIRE(heights.size() == 1);
 	CHECK(heights.at(0).at("track") == output.bus);
 	CHECK(heights.at(0).at("height") == 80.0);
+}
+
+namespace
+{
+	// An output bus with a second pair of ports in its direct routing slot 2 (reference manual pp. 492-493), on a
+	// device with four outputs.
+	struct Switched : Output
+	{
+		Switched()
+		{
+			run(client, "audio.setDevice",
+				{{"sampleRate", 48000.0}, {"blockSize", 64}, {"outputChannels", 4}, {"captureSeconds", 60},
+					{"input", {{"processor", "sine"}, {"parameters", {{"Frequency", 1000.0}, {"Level", 0.5}}}}}});
+			set({{"routes",
+				{{{"slot", 2}, {"format", "stereo"}, {"ports", {"Output 3", "Output 4"}}, {"active", false}}}}});
+		}
+
+		void set(const Json& routing) { run(client, "bus.set", {{"bus", bus}, {"directRouting", routing}}); }
+
+		static Json route(int number) { return {{"type", "directRoute"}, {"number", number}}; }
+
+		// A lane of the switch of a slot that is on or off from the start and switches at a sample.
+		void switchAt(int number, double before, int64_t sample)
+		{
+			run(client, "automationPoint.add",
+				{{"lane", lane(route(number))},
+					{"points",
+						{{{"position", 0}, {"value", before}, {"shape", "step"}},
+							{{"position", gnubase::test::ticks(sample)}, {"value", 1.0 - before},
+								{"shape", "step"}}}}});
+		}
+
+		// Which of the two pairs of ports play in the last half of the next frames.
+		std::pair<bool, bool> plays(int64_t frames)
+		{
+			const auto start = run(client, "audio.analyze", {{"channels", {0}}}).at("frames").get<int64_t>();
+			run(client, "audio.render", {{"frames", frames}});
+			const Json channels = run(client, "audio.analyze",
+				{{"channels", {0, 2}}, {"start", start + (frames / 2)}, {"frames", frames - (frames / 2)}})
+									  .at("channels");
+			return {channels.at(0).at("peak").get<double>() > 0.1, channels.at(1).at("peak").get<double>() > 0.1};
+		}
+
+		std::vector<double> values(int number)
+		{
+			std::vector<double> list;
+			const Json all = lanes();
+			for (const Json& each : all)
+				if (each.at("target").value("type", "") == "directRoute" && each.at("target").at("number") == number)
+					for (const Json& point : each.at("points"))
+						list.push_back(point.at("value").get<double>());
+			return list;
+		}
+	};
+}
+
+TEST_CASE("an output bus's direct routing switches have lanes, which switch its ports as they play", "[unit]")
+{
+	// Reference manual p. 493.
+	Switched f;
+	const Json targets = run(f.client, "automationLane.targets", {{"bus", f.bus}}).at("targets");
+	CHECK(std::count_if(targets.begin(), targets.end(),
+			  [](const Json& each) { return each.at("target").at("type") == "directRoute"; }) == 8);
+	CHECK(targets.back().at("name") == "Direct routing 8");
+	CHECK(targets.back().at("group") == "Direct Routing");
+	CHECK(f.plays(960) == std::pair{true, false});
+
+	// The lanes play over what the bus has set, without Summing Mode too, and a stop at the start goes back.
+	f.switchAt(1, 1.0, 7200);
+	f.switchAt(2, 0.0, 7200);
+	run(f.client, "transport.locate", {{"position", 0}});
+	run(f.client, "transport.play");
+	CHECK(f.plays(4800) == std::pair{true, false});
+	CHECK(f.plays(9600) == std::pair{false, true});
+	run(f.client, "transport.locate", {{"position", 0}});
+	CHECK(f.plays(2400) == std::pair{true, false});
+	run(f.client, "transport.stop");
+
+	// Without reading, the set ones.
+	const Json lanes = f.lanes();
+	for (const Json& lane : lanes)
+		run(f.client, "automationLane.set", {{"lane", lane.at("id")}, {"read", false}});
+	f.set({{"routes", {{{"slot", 2}, {"active", true}}}}});
+	CHECK(f.plays(960) == std::pair{false, true});
+
+	// The lanes are saved with the project.
+	const gnubase::test::TempDir dir;
+	const std::string path = (dir.path() / "switches.dawproject").u8string();
+	run(f.client, "project.save", {{"path", path}});
+	run(f.client, "project.new");
+	run(f.client, "project.load", {{"path", path}});
+	CHECK(run(f.client, "project.get").at("automation").size() == 2);
+
+	// Only a top-level output bus has the switches.
+	const Json busses = run(f.client, "project.get").at("busses");
+	for (const Json& bus : busses)
+		if (bus.at("direction") == "input")
+			CHECK_THAT(reject(f.client, "automationLane.add", {{"bus", bus.at("id")}, {"target", Switched::route(1)}}),
+				ContainsSubstring("top-level output bus"));
+	CHECK_THAT(reject(f.client, "automationLane.add", {{"bus", f.bus}, {"target", Switched::route(9)}}),
+		ContainsSubstring("target.number"));
+}
+
+TEST_CASE(
+	"switching an output bus's direct routing while it writes automation records both halves of the switch", "[unit]")
+{
+	// Reference manual p. 493.
+	Switched f;
+	run(f.client, "bus.set", {{"bus", f.bus}, {"writeAutomation", true}});
+	run(f.client, "transport.play");
+	CHECK(f.plays(4800) == std::pair{true, false});
+	f.set({{"routes", {{{"slot", 2}, {"active", true}}}}});
+	CHECK(f.plays(4800) == std::pair{false, true});
+	run(f.client, "transport.stop");
+	REQUIRE(!f.values(1).empty());
+	REQUIRE(!f.values(2).empty());
+	CHECK(f.values(1).front() == 1.0);
+	CHECK(f.values(1).back() == 0.0);
+	CHECK(f.values(2).front() == 0.0);
+	CHECK(f.values(2).back() == 1.0);
+
+	// It plays back where it was made.
+	run(f.client, "bus.set", {{"bus", f.bus}, {"writeAutomation", false}});
+	run(f.client, "transport.locate", {{"position", 0}});
+	run(f.client, "transport.play");
+	CHECK(f.plays(3840) == std::pair{true, false});
+	CHECK(f.plays(4800) == std::pair{false, true});
+}
+
+TEST_CASE("an output bus's direct routing switch lanes are copied and pasted, not onto an input bus", "[unit]")
+{
+	// Reference manual pp. 878-879.
+	Switched f;
+	f.switchAt(2, 0.0, 7200);
+	const ObjectId lane = f.lanes().at(0).at("id").get<ObjectId>();
+	const auto addBus = [&f](const char* direction)
+	{
+		return run(f.client, "bus.add", {{"direction", direction}, {"format", "stereo"}})
+			.at("bus")
+			.at("id")
+			.get<ObjectId>();
+	};
+	const auto lanesOf = [&f](ObjectId bus)
+	{ return run(f.client, "automationLane.list", {{"bus", bus}}).at("lanes"); };
+	const auto switchedOnAt = [&lanesOf](ObjectId bus, int64_t sample)
+	{
+		const Points points = BusLane::pointsOf(lanesOf(bus).at(0));
+		return std::count(points.begin(), points.end(), BusLane::at(sample, 1.0)) == 1;
+	};
+	CHECK(run(f.client, "automation.copy", {{"start", 0}, {"end", 24000}, {"tracks", {f.bus}}}).at("lanes") == 1);
+
+	// Later onto its own bus, as Paste Automation of All Tracks does and onto its lane.
+	CHECK(run(f.client, "automation.paste", {{"start", 48000}, {"end", 72000}}).at("lanes") == Json::array({lane}));
+	CHECK(switchedOnAt(f.bus, 55200));
+	CHECK(run(f.client, "automation.paste", {{"start", 96000}, {"end", 120000}, {"lanes", {lane}}}).at("lanes") ==
+		Json::array({lane}));
+	CHECK(switchedOnAt(f.bus, 103200));
+
+	// Onto a second output bus, which gets a lane.
+	const ObjectId output = addBus("output");
+	CHECK(run(f.client, "automation.paste", {{"start", 0}, {"end", 24000}, {"tracks", {output}}}).at("lanes").size() ==
+		1);
+	REQUIRE(lanesOf(output).size() == 1);
+	CHECK(lanesOf(output).at(0).at("target") == Switched::route(2));
+	CHECK(switchedOnAt(output, 7200));
+
+	// An input bus has no switches.
+	const ObjectId input = addBus("input");
+	CHECK(run(f.client, "automation.paste", {{"start", 0}, {"end", 24000}, {"tracks", {input}}}).at("lanes").empty());
+	CHECK(lanesOf(input).empty());
+}
+
+TEST_CASE("the test signal and the main meter follow an output bus's switch lanes", "[unit]")
+{
+	// docs/features/routing.md; only the test signal sounds, no input.
+	Switched f;
+	run(f.client, "audio.setDevice",
+		{{"sampleRate", 48000.0}, {"blockSize", 64}, {"outputChannels", 4}, {"captureSeconds", 60}});
+	f.switchAt(1, 1.0, 9600);
+	f.switchAt(2, 0.0, 9600);
+	run(f.client, "transport.locate", {{"position", 0}});
+	run(f.client, "transport.play");
+	run(f.client, "audio.testSignal", {{"enabled", true}});
+	const auto mainPeak = [&f] { return run(f.client, "meter.get").at("main").at("peak").at(0).get<double>(); };
+	const auto plays = [&f](int64_t frames)
+	{
+		const auto start = run(f.client, "audio.analyze", {{"channels", {0}}}).at("frames").get<int64_t>();
+		run(f.client, "audio.render", {{"frames", frames}});
+		const Json channels = run(f.client, "audio.analyze",
+			{{"channels", {0, 2}}, {"start", start + (frames / 2)}, {"frames", frames - (frames / 2)}})
+								  .at("channels");
+		return std::pair{channels.at(0).at("peak").get<double>(), channels.at(1).at("peak").get<double>()};
+	};
+	const auto before = plays(7200);
+	CHECK_THAT(before.first, WithinAbs(0.1, 0.001));
+	CHECK(before.second == 0.0);
+	CHECK_THAT(mainPeak(), WithinAbs(-20.0, 0.1));
+	const auto after = plays(19200);
+	CHECK(after.first == 0.0);
+	CHECK_THAT(after.second, WithinAbs(0.1, 0.001));
+	CHECK_THAT(mainPeak(), WithinAbs(-20.0, 0.1)); // of the pair that plays now
 }

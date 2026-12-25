@@ -346,8 +346,8 @@ mode, and checks the channel settings window's title.
   `tests/instrumentrack_ui_tests.cpp` audits the empty rack, one with a loaded and an empty entry, and its menus in
   pseudo mode.
 - **Automation panel.** `ui::AutomationPanel` takes both of its pages from the table (`automationPanel.*` and
-  `automationMode.*`); the tooltips of the Fill and Suspend buttons name their option or parameter group as an argument.
-  `tests/automationpanel_ui_tests.cpp` audits the pages in pseudo mode.
+  `automationMode.*`); the tooltips of the Fill, Suspend and Show buttons name their option or parameter group as an
+  argument. `tests/automationpanel_ui_tests.cpp` audits the pages in pseudo mode.
 - **Tests.** `tests/stringtable_tests.cpp` covers English lookup, empty text, repeated and reordered arguments,
   Unicode and markup characters in arguments, single-pass substitution, zero/one/many and the maximum count,
   pseudo-localized plain and plural messages, toggling back to English, missing ids, incorrect lookup kinds, missing and
