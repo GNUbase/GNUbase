@@ -107,6 +107,66 @@ namespace
 		return dsp::gainToDb(peak);
 	}
 
+	// How much a chain with these values changes a tone's level once it has settled, in dB.
+	template <typename Chain> double toneGain(double frequency, double level, const Values& values)
+	{
+		const Samples input = sine(24000, frequency, level);
+		Chain chain;
+		return peakDb(play(chain, input, values), 19200, 24000) - peakDb(input, 19200, 24000);
+	}
+
+	// Checks the compressor whose threshold has this id, followed by its ratio, attack, release and makeup, in a chain
+	// with nothing else on: constant levels below, above and below the threshold again show the gain without ripple.
+	template <typename Chain> void checkCompressor(uint32_t threshold, Values values)
+	{
+		values.insert(values.end(),
+			{{threshold, -20.0}, {threshold + 1, 4.0}, {threshold + 2, 50.0}, {threshold + 3, 500.0},
+				{threshold + 4, 6.0}});
+		Samples input(96000, 0.01f);
+		std::fill(input.begin() + 24000, input.begin() + 72000, 1.0f);
+		Chain chain;
+		const Samples output = play(chain, input, values);
+		const auto gainAt = [&](size_t frame)
+		{ return peakDb(output, frame, frame + 1) - peakDb(input, frame, frame + 1); };
+		const double left = std::exp(-1.0); // of a change after its attack or release time
+		CHECK_THAT(gainAt(23999), WithinAbs(6.0, 0.05));
+		CHECK_THAT(gainAt(24000 + 2400), WithinAbs(6.0 - (15.0 * (1.0 - left)), 0.05));
+		CHECK_THAT(gainAt(71999), WithinAbs(6.0 - 15.0, 0.05));
+		CHECK_THAT(gainAt(72000 + 23999), WithinAbs(6.0 - (15.0 * left), 0.05));
+	}
+
+	// Checks the equalizer in a chain with these sections.
+	template <typename Chain> void checkEqualizer(const std::vector<uint32_t>& sections)
+	{
+		// The tones lie where the bands at their default frequencies would raise them by half as much, or not at all.
+		constexpr std::array<double, 3> tones = {100.0, 1000.0, 8000.0};
+		constexpr std::array<uint32_t, 3> gains = {Chain::LowGain, Chain::MidGain, Chain::HighGain};
+		const Values frequencies = {{Chain::EqOn, 1.0}, {Chain::LowFrequency, 200.0}, {Chain::MidFrequency, 1000.0},
+			{Chain::MidQ, 4.0}, {Chain::HighFrequency, 4000.0}};
+		for (size_t band = 0; band < gains.size(); ++band)
+		{
+			Values values = onlyWith(sections, frequencies);
+			values.emplace_back(gains.at(band), 12.0);
+			for (size_t tone = 0; tone < tones.size(); ++tone)
+			{
+				INFO("band " << band << ", tone " << tone);
+				const double gain = toneGain<Chain>(tones.at(tone), 0.1, values);
+				if (tone == band)
+					CHECK_THAT(gain, WithinAbs(12.0, 1.5));
+				else
+					CHECK_THAT(gain, WithinAbs(0.0, 0.5));
+			}
+		}
+		const auto besideMid = [&](double q)
+		{
+			return toneGain<Chain>(1500.0, 0.1,
+				onlyWith(sections,
+					{{Chain::EqOn, 1.0}, {Chain::MidFrequency, 1000.0}, {Chain::MidGain, 12.0}, {Chain::MidQ, q}}));
+		};
+		CHECK(besideMid(0.5) > 9.0);
+		CHECK(besideMid(8.0) < 2.0);
+	}
+
 	// Adds a sound of a tone that falls in pitch and level, and noise that falls in level, from a frame on.
 	void hit(Samples& samples, size_t at, double frequency, double tone, double noise, double seconds)
 	{
@@ -244,6 +304,48 @@ TEST_CASE("a chain with all of its sections off, or a drum chain without mix, pa
 	CHECK(play(vocals, loop, onlyWith(vocalSections(), {})) == loop);
 }
 
+TEST_CASE("the chains' compressors follow their threshold, ratio, attack, release and makeup", "[unit]")
+{
+	checkCompressor<DrumChain>(
+		DrumChain::CompressorThreshold, onlyWith(drumSections(), {{DrumChain::CompressorOn, 1.0}}));
+	checkCompressor<DrumChain>(DrumChain::ParallelThreshold,
+		onlyWith(drumSections(), {{DrumChain::ParallelOn, 1.0}, {DrumChain::ParallelMix, 100.0}}));
+	checkCompressor<VoiceChain>(
+		VoiceChain::CompressorThreshold, onlyWith(vocalSections(), {{VoiceChain::CompressorOn, 1.0}}));
+}
+
+TEST_CASE("the chains' equalizers raise the tones at their bands", "[unit]")
+{
+	checkEqualizer<DrumChain>(drumSections());
+	checkEqualizer<VoiceChain>(vocalSections());
+}
+
+TEST_CASE("the voice chain's low cut lowers tones below its frequency", "[unit]")
+{
+	const Values values =
+		onlyWith(vocalSections(), {{VoiceChain::LowCutOn, 1.0}, {VoiceChain::LowCutFrequency, 400.0}});
+	CHECK_THAT(toneGain<VoiceChain>(100.0, 0.5, values), WithinAbs(-24.0, 0.5)); // two octaves of 12 dB
+	CHECK_THAT(toneGain<VoiceChain>(4000.0, 0.5, values), WithinAbs(0.0, 0.2));
+}
+
+TEST_CASE("the drum chain's mix blends the input with its sections, and both chains have an output gain", "[unit]")
+{
+	// The compressor's makeup alone, on a tone far below its threshold.
+	const auto mixed = [](double mix, double output)
+	{
+		return toneGain<DrumChain>(1000.0, 0.01,
+			onlyWith(drumSections(),
+				{{DrumChain::CompressorOn, 1.0}, {DrumChain::CompressorThreshold, 0.0},
+					{DrumChain::CompressorMakeup, 12.0}, {DrumChain::Mix, mix}, {DrumChain::Output, output}}));
+	};
+	const double half = dsp::gainToDb((1.0 + dsp::dbToGain(12.0)) / 2.0);
+	CHECK_THAT(mixed(100.0, 0.0), WithinAbs(12.0, 0.01));
+	CHECK_THAT(mixed(50.0, 0.0), WithinAbs(half, 0.01));
+	CHECK_THAT(mixed(50.0, -9.0), WithinAbs(half - 9.0, 0.01));
+	CHECK_THAT(toneGain<VoiceChain>(1000.0, 0.01, onlyWith(vocalSections(), {{VoiceChain::Output, -9.0}})),
+		WithinAbs(-9.0, 0.01));
+}
+
 TEST_CASE("the drum chain's transient shaper changes attacks and sustain, whatever the level", "[unit]")
 {
 	// A tone that starts at once and rings out.
@@ -338,7 +440,6 @@ TEST_CASE("the voice chain's sends add echoes and reverb to the voice for as lon
 	CHECK(peakDb(echoed, 14400, 144000) < -200.0);
 
 	VoiceChain reverb;
-	values.front() = {VoiceChain::DelayOn, 0.0};
 	values.at(vocalSections().size()) = {VoiceChain::ReverbOn, 1.0};
 	const Samples reverberated = play(reverb, input, values);
 	const size_t end = 4800 + static_cast<size_t>(reverb.tail());
