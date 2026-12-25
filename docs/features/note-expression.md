@@ -180,12 +180,13 @@ the plugin formats need it, come the last value of each of its expressions since
 included, except where a point at the position itself plays there. In `midi.capture` they come before the note-on, as a
 note's initial values do. Without note chasing neither the note nor its expression plays. A note's poly pressure points
 go with it the same way. The other MIDI expressions are messages for the whole channel, so of each message the
-channel's latest point since the note's start counts, also one of another note. Control changes and pitch bends follow
+channel's latest point since the note's start counts, also one of another note; where several notes sound on a
+channel, it comes once, with the first of them that it counts for. Control changes and pitch bends follow
 their own chase settings too (`midi.chaseControllers`, `midi.chasePitchBend`), and data entry and the parameter numbers
 aren't chased, as with controller events. Where the track's parts changed the same message after the point, the point
-isn't sent. A note whose expression doesn't fit into the block's events any more starts with it in the next block. The
-command thread indexes the points by note pitch or channel and expression (`MidiSequence::chasedExpressions`), so the
-audio thread finds each value by binary search.
+isn't sent. A note whose expression doesn't fit into the sequencer's events of a block any more starts with it in the
+next block. The command thread indexes the points by note pitch or channel and expression
+(`MidiSequence::chasedExpressions`), so the audio thread finds each value by binary search.
 
 **Through the MIDI effects** (#1516). The arpeggiator and the chord generator play a note's common expressions and poly
 pressure on the notes they make of it, as the transformer does ([midi-effects.md](midi-effects.md)). The other MIDI
@@ -305,9 +306,11 @@ loading cutting them there.
 
 `tests/expressionchase_tests.cpp` checks the expression a jump into notes sends, for several block sizes: its values and
 order, a point at the position, an earlier note of the same pitch, no note chasing, the MIDI expressions with another
-note's points, the part's own events and the chase settings, drum sounds on outputs of their own, and a full block. It
-also checks a start, a locate and a cycle jump in the engine, the MIDI effects' notes with the expression they come
-with, and a chased note through a chord generator and an arpeggiator with one and four processing threads.
+note's points, the part's own events and the chase settings, drum sounds on outputs of their own, a full block, and
+50 notes with 20 control changes of their channel. It also checks a start, a locate and a cycle jump in the engine, the
+MIDI effects' notes with the expression they come with, the pitches that chords share, and chased notes through chord
+generators and arpeggiators, of two MIDI tracks into one instrument and of another instrument track, with one and four
+processing threads.
 
 `tests/noteexpression_tests.cpp` also checks every MIDI controller and the three other MIDI expression kinds through
 `note.add`, `note.set`, `note.replaceExpression`, undo and a saved project; atomic rejection of invalid points and
@@ -348,4 +351,7 @@ builder keeps all 131 MIDI kinds and ignores unknown kinds and points for keys w
   than 48, and per-note expression in DAWproject's own note content (#1516).
 - After a jump, the control changes and pitch bends that the points of notes that have ended left on their channel, and
   a MIDI expression of a note against a later event of the same message on another track that plays to its
-  instrument.
+  instrument, or in an automation lane of its track: the chased value comes after the lane's and wins until the lane's
+  next point. A later event of the parts always keeps the point from being chased, but isn't always chased itself:
+  channel and poly pressure never are, and with `midi.chaseBeyondParts` off only the events of the parts under the
+  position. Then neither value is sent.

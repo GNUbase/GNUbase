@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <iterator>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -278,6 +279,26 @@ TEST_CASE("a chased note that doesn't fit with its expression comes with it in t
 		Lines{"0 on 60.0", "0 x1 60.0 = 0.25", "0 x2 60.0 = 1", "64 on 64.0", "64 x1 64.0 = 0.75", "64 x2 64.0 = 2"});
 }
 
+TEST_CASE("a jump into many notes sends their channel's messages once, all in one block", "[unit]")
+{
+	// 50 notes, one after another and all sounding, and 20 control changes: a message per note would fill a block.
+	std::vector<RenderNote> notes;
+	std::vector<RenderExpression> points;
+	for (int i = 0; i < 50; ++i)
+		notes.push_back(note(i, 1000, 30 + i));
+	for (int i = 0; i < 20; ++i)
+		points.push_back(point(10, 40, control(40 + i), 1.0));
+	points.push_back(point(20, 40, NoteExpression::Tuning, 1.0));
+	Blocks blocks(sequencer(notes, points), 64);
+	const Lines lines = blocks.play(500, 128);
+	REQUIRE(lines.size() == 50 + 20 + 1);
+	CHECK(std::all_of(lines.begin(), lines.end(), [](const std::string& line) { return line.rfind("0 ", 0) == 0; }));
+	CHECK(std::count(lines.begin(), lines.end(), "0 cc 40.0 = 127") == 1);
+	CHECK(std::count(lines.begin(), lines.end(), "0 x2 40.0 = 1") == 1);
+	// Each jump sends them again.
+	CHECK(blocks.play(600, 64).size() == 50 + lines.size());
+}
+
 namespace
 {
 	ProcessEvent played(Type type, uint32_t offset, int key)
@@ -381,6 +402,42 @@ TEST_CASE("the arpeggiator leaves out a step that doesn't fit with its expressio
 	CHECK(out.empty());
 }
 
+TEST_CASE(
+	"a pitch that chords share takes the expression of one key that holds it, and no new key changes it", "[unit]")
+{
+	const uint32_t blockSize = GENERATE(1U, 64U, 1000U);
+	INFO("block size " << blockSize);
+	SECTION("C pressed again while E holds 64, its own root")
+	{
+		const Lines lines = through("chordGenerator", {},
+			{played(Type::NoteOn, 0, 60), tuned(0, 60, 1.0), played(Type::NoteOn, 100, 64), tuned(100, 64, 2.0),
+				played(Type::NoteOff, 400, 60), played(Type::NoteOn, 500, 60), tuned(500, 60, 0.0), tuned(600, 60, 3.0),
+				tuned(700, 64, 4.0)},
+			1000, blockSize);
+		// E's bend stands still when C goes: 64 gets it there.
+		CHECK(lines ==
+			Lines{"0 on 60.0", "0 on 64.0", "0 on 67.0", "0 x2 60.0 = 1", "0 x2 64.0 = 1", "0 x2 67.0 = 1",
+				"100 on 68.0", "100 on 71.0", "100 x2 68.0 = 2", "100 x2 71.0 = 2", "400 off 60.0", "400 x2 64.0 = 2",
+				"400 off 67.0", "500 on 60.0", "500 on 67.0", "500 x2 60.0 = 0", "500 x2 67.0 = 0", "600 x2 60.0 = 3",
+				"600 x2 67.0 = 3", "700 x2 64.0 = 4", "700 x2 68.0 = 4", "700 x2 71.0 = 4"});
+	}
+	SECTION("of two keys that hold it still, the nearest one below")
+	{
+		// C, E flat and G major share 67. What the next key never had goes back to its default.
+		Lines lines = through("chordGenerator", {},
+			{played(Type::NoteOn, 0, 60), tuned(0, 60, 1.0), played(Type::NoteOn, 0, 63), tuned(0, 63, 2.0),
+				played(Type::NoteOn, 0, 67), pressed(0, 67, 100), played(Type::NoteOff, 400, 60),
+				played(Type::NoteOff, 500, 67)},
+			1000, blockSize);
+		lines.erase(std::remove_if(lines.begin(), lines.end(),
+						[](const std::string& line) { return line.find(" 67.0") == std::string::npos; }),
+			lines.end());
+		CHECK(lines ==
+			Lines{"0 on 67.0", "0 x2 67.0 = 1", "400 x2 67.0 = 0", "400 poly 67.0 = 100", "500 poly 67.0 = 0",
+				"500 x2 67.0 = 2"});
+	}
+}
+
 TEST_CASE("a chord's notes have the expression of the note it is for, a shared one that of the first", "[unit]")
 {
 	const uint32_t blockSize = GENERATE(1U, 64U, 1000U);
@@ -392,13 +449,14 @@ TEST_CASE("a chord's notes have the expression of the note it is for, a shared o
 			pressed(200, 60, 100), tuned(300, 50, 9.0), played(Type::NoteOff, 400, 60), tuned(500, 60, 3.0),
 			tuned(600, 64, 4.0), played(Type::NoteOff, 700, 64), tuned(800, 64, 5.0)},
 		1000, blockSize);
-	// At 500 the first chord fades; at 600 the shared note follows the chord that holds it still, which fades at 800.
+	// At 500 the first chord fades; the shared note went to the chord that holds it still, which fades at 800.
 	CHECK(lines ==
 		Lines{"0 on 60.0", "0 on 64.0", "0 on 67.0", "0 x2 60.0 = 1", "0 x2 64.0 = 1", "0 x2 67.0 = 1", "100 on 68.0",
 			"100 on 71.0", "100 x2 68.0 = 2", "100 x2 71.0 = 2", "200 poly 60.0 = 100", "200 poly 64.0 = 100",
-			"200 poly 67.0 = 100", "300 x2 50.0 = 9", "400 off 60.0", "400 off 67.0", "500 x2 60.0 = 3",
-			"500 x2 67.0 = 3", "600 x2 64.0 = 4", "600 x2 68.0 = 4", "600 x2 71.0 = 4", "700 off 64.0", "700 off 68.0",
-			"700 off 71.0", "800 x2 68.0 = 5", "800 x2 71.0 = 5"});
+			"200 poly 67.0 = 100", "300 x2 50.0 = 9", "400 off 60.0", "400 poly 64.0 = 0", "400 x2 64.0 = 2",
+			"400 off 67.0", "500 x2 60.0 = 3", "500 x2 67.0 = 3", "600 x2 64.0 = 4", "600 x2 68.0 = 4",
+			"600 x2 71.0 = 4", "700 off 64.0", "700 off 68.0", "700 off 71.0", "800 x2 64.0 = 5", "800 x2 68.0 = 5",
+			"800 x2 71.0 = 5"});
 }
 
 TEST_CASE("the transformer deletes a note's expression with the note", "[unit]")
@@ -443,32 +501,40 @@ namespace
 			channel = added.at("channel").at("id").get<ObjectId>();
 			run(client, "channel.set", {{"channel", channel}, {"instrument", "noteProbe"}});
 			track = added.at("track").at("id").get<ObjectId>();
-			part = run(client, "midiPart.add", {{"track", track}, {"position", 0}, {"length", 4 * g_beatTicks}})
-					   .at("part")
-					   .at("id")
-					   .get<ObjectId>();
+			part = addPart(track, 60, late);
+			run(client, "midi.capture", {{"start", true}});
+		}
+
+		ObjectId addPart(ObjectId onTrack, int pitch, int64_t late = 0)
+		{
+			const auto added =
+				run(client, "midiPart.add", {{"track", onTrack}, {"position", 0}, {"length", 4 * g_beatTicks}})
+					.at("part")
+					.at("id")
+					.get<ObjectId>();
 			Json points = Json::array();
 			for (int i = 0; i < 40; ++i)
 				points.push_back({{"type", "tuning"}, {"position", ticksOf((int64_t{i} * 1000) + (i > 0 ? late : 0))},
 					{"value", i}});
 			points.push_back({{"type", "brightness"}, {"position", ticksOf(500)}, {"value", 1.0}});
 			run(client, "note.add",
-				{{"part", part},
+				{{"part", added},
 					{"notes",
-						{{{"position", 0}, {"length", 2 * g_beatTicks}, {"pitch", 60}, {"velocity", 0.5},
+						{{{"position", 0}, {"length", 2 * g_beatTicks}, {"pitch", pitch}, {"velocity", 0.5},
 							{"channel", 3}, {"expressions", points}}}}});
-			run(client, "midi.capture", {{"start", true}});
+			return added;
 		}
 
-		// What the instrument played since the last call, as MIDI 1.0: a line per message, its frame counted from the
-		// first message and its bytes, a bend as its semitones.
+		// What the instruments played since the last call, one after another, as MIDI 1.0: a line per message, its
+		// frame counted from the first message and its bytes, a bend as its semitones.
 		std::string captured()
 		{
-			std::string text;
+			std::map<ObjectId, std::string> texts;
 			const Json capture = run(client, "midi.capture");
 			int64_t first = -1;
 			for (const Json& each : capture.at("captured"))
 			{
+				std::string& text = texts[each.at("channel").get<ObjectId>()];
 				const auto position = each.at("position").get<int64_t>();
 				first = first < 0 ? position : first;
 				const auto bytes = each.at("bytes").get<std::vector<int>>();
@@ -484,7 +550,10 @@ namespace
 				}
 				text += "\n";
 			}
-			return text;
+			std::string all;
+			for (const auto& [instrument, text] : texts)
+				all += text;
+			return all;
 		}
 
 		void render(int64_t frames) { run(client, "audio.render", {{"frames", frames}}); }
@@ -529,10 +598,21 @@ TEST_CASE("expression chased into MIDI effects plays the same for any number of 
 {
 	const auto playedWith = [](int threads)
 	{
+		// The song's instrument track, and two MIDI tracks that play to another one, each with its own effects.
 		Song song(64, threads);
-		run(song.client, "channel.set",
-			{{"channel", song.channel},
-				{"midiInserts", {{"slots", {{{"effect", "chordGenerator"}}, {{"effect", "arpeggiator"}}}}}}});
+		const Json chord = {{"effect", "chordGenerator"}};
+		const Json arpeggio = {{"effect", "arpeggiator"}};
+		run(song.client, "channel.set", {{"channel", song.channel}, {"midiInserts", {{"slots", {chord, arpeggio}}}}});
+		const auto output = run(song.client, "track.add", {{"type", "instrument"}}).at("channel").at("id");
+		run(song.client, "channel.set", {{"channel", output}, {"instrument", "noteProbe"}});
+		for (const int pitch : {48, 77})
+		{
+			const Json midi = run(song.client, "track.add", {{"type", "midi"}});
+			song.addPart(midi.at("track").at("id").get<ObjectId>(), pitch);
+			run(song.client, "channel.set",
+				{{"channel", midi.at("channel").at("id")}, {"output", output},
+					{"midiInserts", {{"slots", {pitch == 48 ? chord : arpeggio}}}}});
+		}
 		run(song.client, "transport.locate", {{"position", 5500}});
 		run(song.client, "transport.play");
 		song.render(8000);
@@ -543,6 +623,8 @@ TEST_CASE("expression chased into MIDI effects plays the same for any number of 
 	// The chord's root, then its third a sixteenth later, with the bend that the held note has by then.
 	CHECK(one.find("0:bend 5\n0:179 74 127 \n0:147 60 64 \n") != std::string::npos);
 	CHECK(one.find("6000:bend 11\n6000:179 74 127 \n6000:147 64 64 \n") != std::string::npos);
+	CHECK(one.find(":147 55 64 \n") != std::string::npos);     // the first MIDI track's chord
+	CHECK(one.find("6000:147 77 64 \n") != std::string::npos); // the second one's arpeggio
 	CHECK(playedWith(4) == one);
 }
 

@@ -693,6 +693,7 @@ namespace gnubase::engine
 		sequence->chaseScratch.chased.resize(kinds);
 		sequence->chaseScratch.order.resize(kinds);
 		sequence->chaseScratch.resent.resize(kinds);
+		sequence->chaseScratch.expressed.resize(sequence->expressionLanes.size());
 
 		// An effect that stops playing loses its state: one that plays again starts afresh, and so does one that
 		// moves above or below the divider or to another output, or a send whose events come from elsewhere (the
@@ -1817,11 +1818,16 @@ namespace gnubase::engine
 		return true;
 	}
 
-	void MidiSequencer::chaseExpression(const MidiSequence& sequence, const RenderNote& note, int64_t position,
-		uint8_t chase, uint32_t offset, graph::EventBuffer& out) noexcept
+	size_t MidiSequencer::chaseExpression(const MidiSequence& sequence, const RenderNote& note, int64_t position,
+		uint8_t chase, uint32_t offset, graph::EventBuffer* out) noexcept
 	{
+		size_t count = 0;
 		const auto send = [&](const ChaseLane& lane) noexcept
 		{
+			uint8_t& sent =
+				sequence.chaseScratch.expressed[static_cast<size_t>(&lane - sequence.expressionLanes.data())];
+			if (sent != 0) // a channel's message, with an earlier note
+				return;
 			const auto first = sequence.chasedExpressions.begin() + lane.first;
 			const auto last = sequence.chasedExpressions.begin() + lane.last;
 			const auto found = std::lower_bound(
@@ -1836,17 +1842,22 @@ namespace gnubase::engine
 			if ((event.type == graph::ProcessEvent::Type::Controller && (chase & g_chaseControllers) == 0) ||
 				(event.type == graph::ProcessEvent::Type::PitchBend && (chase & g_chasePitchBend) == 0))
 				return;
+			++count;
+			if (out == nullptr)
+				return;
 			event.output = note.output;
-			out.add(event);
+			out->add(event);
+			sent = 1;
 		};
 		const auto [first, last] = lanesOf(sequence, note, note.pitch);
 		std::for_each(first, last, send);
 		if (note.pitch % 128 == 0) // the channel's are among them
-			return;
+			return count;
 		const auto [channelFirst, channelLast] = lanesOf(sequence, note, 0);
 		for (const ChaseLane* lane = channelFirst; lane != channelLast; ++lane)
 			if (isChannelWide(sequence.chasedExpressions[lane->first].type))
 				send(*lane);
+		return count;
 	}
 
 	bool MidiSequencer::chaseNotes(
@@ -1864,6 +1875,9 @@ namespace gnubase::engine
 				m_chasedNotes[count++] = static_cast<uint32_t>(note - sequence.notes.data());
 		}
 		std::sort(m_chasedNotes.begin(), m_chasedNotes.begin() + static_cast<std::ptrdiff_t>(count));
+		std::vector<uint8_t>& sent = sequence.chaseScratch.expressed;
+		std::fill(sent.begin(), sent.end(), uint8_t{0});
+		const uint8_t chase = m_chase.load(std::memory_order_relaxed);
 		for (size_t i = 0; i < count; ++i)
 		{
 			RenderNote note = sequence.notes[m_chasedNotes[i]];
@@ -1877,19 +1891,12 @@ namespace gnubase::engine
 			if (note.output == 0 ? sounds(index) : routedIndex(index, note.output) < 2 * g_notes)
 				continue; // chased in an earlier block
 			// The note comes with its whole expression or in a later block.
-			size_t lanes = 0;
-			if (sounding && !sequence.expressionLanes.empty())
-			{
-				const auto [first, last] = lanesOf(sequence, note, note.pitch);
-				const auto [channelFirst, channelLast] = lanesOf(sequence, note, 0);
-				lanes = static_cast<size_t>((last - first) + (channelLast - channelFirst));
-				if (lanes > 0 && out.size() + lanes + 1 > out.capacity())
-					return false;
-			}
-			if (!noteOn(note, offset, out))
+			const size_t expressed =
+				sounding && !sent.empty() ? chaseExpression(sequence, note, position, chase, offset, nullptr) : 0;
+			if ((expressed > 0 && out.size() + expressed + 1 > out.capacity()) || !noteOn(note, offset, out))
 				return false;
-			if (lanes > 0)
-				chaseExpression(sequence, note, position, m_chase.load(std::memory_order_relaxed), offset, out);
+			if (expressed > 0)
+				chaseExpression(sequence, note, position, chase, offset, &out);
 		}
 		return true;
 	}

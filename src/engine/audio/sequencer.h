@@ -72,6 +72,7 @@ namespace gnubase::engine
 		std::vector<ChasedController> chased; // by kind
 		std::vector<uint32_t> order;          // while finding: touched kinds; then chased kinds by time
 		std::vector<uint8_t> resent;          // while chasing tracks heard again: the kinds their channels sent
+		std::vector<uint8_t> expressed;       // while chasing notes: whether an expression lane's value was sent
 		size_t count = 0;                     // order's first count kinds were found, by time
 		size_t sent = 0;                      // order's first sent were sent
 		size_t touched = 0;                   // while finding, order's first touched kinds are those chased holds
@@ -565,9 +566,10 @@ namespace gnubase::engine
 		static bool sendChased(const MidiSequence& sequence, uint32_t offset, graph::EventBuffer& out) noexcept;
 		// Sends a chased note's expression, after its note-on: of each kind the last point since the note's start, if
 		// none plays at the position and no event of the track's parts has changed it since (#1516). MIDI expressions
-		// that a whole channel shares may be another note's. Control changes and pitch bends as chase has them.
-		static void chaseExpression(const MidiSequence& sequence, const RenderNote& note, int64_t position,
-			uint8_t chase, uint32_t offset, graph::EventBuffer& out) noexcept;
+		// that a whole channel shares may be another note's, and come with the first note that has them. Control
+		// changes and pitch bends as chase has them. Returns how many events that is; without out it only counts.
+		static size_t chaseExpression(const MidiSequence& sequence, const RenderNote& note, int64_t position,
+			uint8_t chase, uint32_t offset, graph::EventBuffer* out) noexcept;
 		// Starts the notes that sound at a position; false if the buffer was full before it started them all.
 		bool chaseNotes(
 			const MidiSequence& sequence, int64_t position, uint32_t offset, graph::EventBuffer& out) noexcept;

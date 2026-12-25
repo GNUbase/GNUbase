@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/processors/midieffects.h"
 
+#include "engine/document/document.h"
 #include "engine/midi/midivalues.h"
 #include "engine/time/tempomap.h"
 
@@ -8,6 +9,7 @@
 #include <cctype>
 #include <cmath>
 #include <functional>
+#include <optional>
 #include <stdexcept>
 #include <tuple>
 #include <utility>
@@ -196,6 +198,12 @@ namespace gnubase::engine::processors
 			*same = event;
 		else if (m_count < m_events.size())
 			m_events.at(m_count++) = event;
+	}
+
+	bool HeldExpression::has(const graph::ProcessEvent& event) const noexcept
+	{
+		return std::any_of(begin(), end(), [&event](const graph::ProcessEvent& kept)
+			{ return kept.type == event.type && kept.parameter == event.parameter; });
 	}
 
 	Arpeggiator::Arpeggiator() : MidiEffect("arpeggiator")
@@ -415,6 +423,15 @@ namespace gnubase::engine::processors
 		m_lastChord.fill(g_none);
 		m_sounding.fill(0);
 		m_follows.fill(g_nobody);
+		m_held.fill(HeldKey{});
+	}
+
+	ChordGenerator::HeldKey* ChordGenerator::held(uint16_t index) noexcept
+	{
+		HeldKey* const last = m_held.data() + m_held.size();
+		HeldKey* const found =
+			std::find_if(m_held.data(), last, [index](const HeldKey& key) { return key.index == index; });
+		return found != last ? found : nullptr;
 	}
 
 	void ChordGenerator::handle(const graph::ProcessEvent& event, const graph::ProcessContext& context) noexcept
@@ -430,6 +447,8 @@ namespace gnubase::engine::processors
 		}
 		if (expresses(event) && m_lastChord[index] != g_none)
 		{
+			if (HeldKey* const key = held(index))
+				key->expression.keep(event);
 			express(index, event, context.eventsOut);
 			return;
 		}
@@ -442,6 +461,8 @@ namespace gnubase::engine::processors
 			release(index, event, context.eventsOut);
 		m_chordOf[index] = m_chord;
 		m_lastChord[index] = m_chord;
+		if (HeldKey* const place = held(g_nobody))
+			*place = {index, {}};
 		for (const uint8_t interval : g_chords[m_chord])
 		{
 			if (interval == g_end)
@@ -467,16 +488,57 @@ namespace gnubase::engine::processors
 				break;
 			if (event.key + interval > 127)
 				continue;
-			const auto note = static_cast<uint16_t>(index + interval);
-			const bool shared = m_follows[note] == g_nobody && m_sounding[note] > 0 && m_chordOf[index] != g_none;
-			if (m_follows[note] == index || shared)
+			if (const auto note = static_cast<uint16_t>(index + interval); m_follows[note] == index)
 				out.add(movedTo(event, note));
+		}
+	}
+
+	void ChordGenerator::handOver(uint16_t note, uint16_t from, uint32_t offset, graph::EventBuffer& out) noexcept
+	{
+		for (int interval = 0; interval <= 12 && interval <= note % 128; ++interval)
+		{
+			const auto key = static_cast<uint16_t>(note - interval);
+			if (m_chordOf[key] == g_none)
+				continue;
+			const std::array<uint8_t, 4>& chord = g_chords[m_chordOf[key]];
+			if (std::find(chord.begin(), chord.end(), interval) == chord.end())
+				continue;
+			m_follows[note] = key;
+			const HeldKey* const next = held(key);
+			if (next == nullptr)
+				return; // not kept: the pitch stays as it is until the key's expression changes
+			const auto send = [&](graph::ProcessEvent event) noexcept
+			{
+				event.offset = offset;
+				out.add(movedTo(event, note));
+			};
+			if (const HeldKey* const before = held(from))
+				for (graph::ProcessEvent event : before->expression)
+				{
+					if (next->expression.has(event))
+						continue;
+					event.value = 0;
+					if (event.type == Type::NoteExpression)
+					{
+						const std::optional<double> value = event.parameter < g_expressionNames.size()
+							? defaultExpression(static_cast<plugin::NoteExpression>(event.parameter))
+							: std::nullopt;
+						if (!value)
+							continue;
+						event.parameterValue = *value;
+					}
+					send(event);
+				}
+			std::for_each(next->expression.begin(), next->expression.end(), send);
+			return;
 		}
 	}
 
 	void ChordGenerator::release(uint16_t index, const graph::ProcessEvent& event, graph::EventBuffer& out) noexcept
 	{
-		for (const uint8_t interval : g_chords[m_chordOf[index]])
+		const std::array<uint8_t, 4>& chord = g_chords[m_chordOf[index]];
+		m_chordOf[index] = g_none;
+		for (const uint8_t interval : chord)
 		{
 			if (interval == g_end)
 				break;
@@ -487,12 +549,13 @@ namespace gnubase::engine::processors
 				continue;
 			--m_sounding[note];
 			if (m_sounding[note] > 0 && m_follows[note] == index)
-				m_follows[note] = g_nobody;
+				handOver(note, index, event.offset, out);
 			if (m_sounding[note] == 0)
 				out.addEnd(noteEvent(Type::NoteOff, note, event.type == Type::NoteOff ? event.velocity : 0,
 					event.offset, event.drumSound, event.output));
 		}
-		m_chordOf[index] = g_none;
+		if (HeldKey* const key = held(index))
+			key->index = g_nobody;
 	}
 
 	namespace

@@ -54,6 +54,8 @@ namespace gnubase::engine::processors
 	public:
 		void clear() noexcept { m_count = 0; }
 		void keep(const graph::ProcessEvent& event) noexcept;
+		// Whether it has a value of the kind of expression that event changes.
+		bool has(const graph::ProcessEvent& event) const noexcept;
 		size_t size() const { return m_count; }
 		const graph::ProcessEvent* begin() const { return m_events.data(); }
 		const graph::ProcessEvent* end() const { return m_events.data() + m_count; }
@@ -141,9 +143,9 @@ namespace gnubase::engine::processors
 
 	// Plays a chord for every note: the note and the intervals of the chord chosen above it. Where the chords of two
 	// notes share a pitch, it plays once and ends with the last of them. A note's expression and poly pressure go to
-	// its chord's notes, also after its note-off while they fade; a shared pitch follows the note that started it until
-	// that one's note-off, then the others that hold it. The expression of a key whose note-on didn't come here passes,
-	// and so do other events.
+	// its chord's notes, also after its note-off while they fade. A shared pitch follows one key at a time: the one
+	// that started it until its note-off, then the nearest one at or below it whose chord holds it, whose expression it
+	// gets there. The expression of a key whose note-on didn't come here passes, and so do other events.
 	class ChordGenerator final : public MidiEffect
 	{
 	public:
@@ -151,6 +153,8 @@ namespace gnubase::engine::processors
 		{
 			Chord,
 		};
+
+		static constexpr size_t g_held = 16; // held keys whose expression it keeps for a shared pitch's next key
 
 		ChordGenerator();
 		void setParameter(uint32_t id, double value) noexcept override;
@@ -163,6 +167,17 @@ namespace gnubase::engine::processors
 		static constexpr uint8_t g_none = 0xFF;
 		static constexpr uint16_t g_nobody = 0xFFFF;
 
+		struct HeldKey
+		{
+			uint16_t index = g_nobody;
+			HeldExpression expression{};
+		};
+
+		// The place of a held key, or with g_nobody a free one; null if there is none.
+		HeldKey* held(uint16_t index) noexcept;
+		// Makes a sounding note follow the next key that holds it, after its key from, and sends that key's
+		// expression; what only from expressed goes back to its default.
+		void handOver(uint16_t note, uint16_t from, uint32_t offset, graph::EventBuffer& out) noexcept;
 		// Sends the expression or poly pressure of the note index to the notes of its chord that follow it.
 		void express(uint16_t index, const graph::ProcessEvent& event, graph::EventBuffer& out) const noexcept;
 		void release(uint16_t index, const graph::ProcessEvent& event, graph::EventBuffer& out) noexcept;
@@ -172,6 +187,7 @@ namespace gnubase::engine::processors
 		std::array<uint8_t, g_notes> m_lastChord{}; // as m_chordOf, but it stays after the note-off
 		std::array<uint16_t, g_notes> m_sounding{}; // per note out, how many chords hold it
 		std::array<uint16_t, g_notes> m_follows{};  // per note out, the note whose expression it has, or g_nobody
+		std::array<HeldKey, g_held> m_held{};
 	};
 
 	// Rules to apply to events (midi/logical.h), as views of their lines, so that they can be made on the audio thread.
