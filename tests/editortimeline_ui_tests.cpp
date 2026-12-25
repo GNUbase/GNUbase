@@ -166,6 +166,24 @@ namespace
 			step();
 		}
 
+		// Drags from the ticks in the ruler's lower half down by the pixels, which zooms in, or up, which zooms out.
+		void dragDown(double ticks, int pixels)
+		{
+			const ui::Target from = ruler(ticks, 0.75);
+			ui::Point to = from.point.value_or(ui::Point{});
+			to.y += pixels;
+			drag(from, {"", 0, to});
+		}
+
+		// Runs a command on the editor, as a menu bar's item does.
+		void run(const std::string& command)
+		{
+			ui::Window* shownIn = window ? app.shell().find(*window) : nullptr;
+			REQUIRE(shownIn != nullptr);
+			app.keys().run(command, Json::object(), *shownIn, element("[focuszone=keyEditor]"));
+			step();
+		}
+
 		// Zooms the note display in by 2 around the ticks, with the zoom tool.
 		void zoomIn(double ticks)
 		{
@@ -448,21 +466,14 @@ TEST_CASE("the ruler lies on the notes' axis in the editor's time format, and it
 		}));
 
 	// A drag down zooms in, around the press; the notes and the lanes stay on the ruler's axis.
-	const auto dragDown = [&](double ticks, int pixels)
-	{
-		const ui::Target from = f.ruler(ticks, 0.75);
-		ui::Point to = from.point.value_or(ui::Point{});
-		to.y += pixels;
-		f.drag(from, {"", 0, to});
-	};
-	dragDown(g_quarter, 40);
+	f.dragDown(g_quarter, 40);
 	CHECK(f.shown().second - f.shown().first == Approx(g_bar).margin(2));
 	CHECK(aligned(ids[0], g_quarter));
 	CHECK(axis());
 	f.app.ui().wheel(f.window, of(".key-editor-body"), 0.0F, 3.0F, {"shift"});
 	f.step();
 	CHECK(aligned(ids[1], g_bar));
-	dragDown(f.shown().first + g_quarter, -80);
+	f.dragDown(f.shown().first + g_quarter, -80);
 	CHECK(f.shown() == std::pair<double, double>{0.0, 2.0 * g_bar});
 
 	// The bars follow the signature: the ruler labels bar 2 where the note on the fourth quarter starts.
@@ -493,6 +504,48 @@ TEST_CASE("the ruler lies on the notes' axis in the editor's time format, and it
 		REQUIRE(f.app.waitUntil([&] { return format() == each; }));
 		CHECK(f.elements(item).at(0).at("attributes").contains("checked"));
 	}
+}
+
+TEST_CASE("a zoom by a drag in the ruler is one step of the editor's zoom history", "[ui]")
+{
+	// Reference manual pp. 101, 104.
+	const std::string content = GENERATE(as<std::string>(), "key", "drum");
+	INFO(content);
+	Fixture f(content);
+	const std::pair<double, double> whole = f.shown();
+
+	// The only zoom; a click in the ruler is none.
+	f.dragDown(g_quarter, 40);
+	CHECK(f.shown() != whole);
+	f.click(f.ruler(g_quarter, 0.75));
+	f.run("zoom.undo");
+	CHECK(f.shown() == whole);
+
+	// After another zoom, each goes back and forward by itself.
+	f.run("zoom.in");
+	const std::pair<double, double> zoomed = f.shown();
+	CHECK(zoomed != whole);
+	f.dragDown((zoomed.first + zoomed.second) / 2.0, 30);
+	const std::pair<double, double> dragged = f.shown();
+	CHECK(dragged != zoomed);
+	f.run("zoom.undo");
+	CHECK(f.shown() == zoomed);
+	f.run("zoom.undo");
+	CHECK(f.shown() == whole);
+	f.run("zoom.redo");
+	CHECK(f.shown() == zoomed);
+	f.run("zoom.redo");
+	CHECK(f.shown() == dragged);
+
+	// A drag leaves nothing to redo.
+	f.run("zoom.undo");
+	f.dragDown((zoomed.first + zoomed.second) / 2.0, 20);
+	const std::pair<double, double> again = f.shown();
+	CHECK(again != zoomed);
+	f.run("zoom.redo");
+	CHECK(f.shown() == again);
+	f.run("zoom.undo");
+	CHECK(f.shown() == zoomed);
 }
 
 TEST_CASE("the ruler's upper half shows and sets the locators and cycle mode", "[ui]")

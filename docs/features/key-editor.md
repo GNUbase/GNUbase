@@ -182,8 +182,8 @@ snaps, still to the quantize grid (p. 1261).
 
 H and G (`zoom.in`, `zoom.out`) zoom the time axis by 2 around the project cursor, or around the middle of what shows
 while the cursor isn't in it, Shift+F (`zoom.full`) shows everything, and Ctrl (Cmd) with the wheel zooms around the
-mouse, 1.25 per line (pp. 101, 1133, #2898). These and the Zoom tool's clicks are the steps of the editor's own zoom
-history (`zoom.undo`, `zoom.redo`); scrolling is none.
+mouse, 1.25 per line (pp. 101, 1133, #2898). These, the Zoom tool's clicks and each drag in the ruler's lower half, as
+one step, are the steps of the editor's own zoom history (`zoom.undo`, `zoom.redo`); scrolling is none.
 
 The time axis has its furniture in `src/ui/keyeditortimeline.cpp`:
 
@@ -405,11 +405,11 @@ notes at their edges, pp. 287-288) and the info line's Range Start, Range End an
 - `tests/editortimeline_ui_tests.cpp`: which lines a stretch has, across a signature change, zoomed out and inside a bar;
   the lines at the notes on bars, beats and grid steps in the note display and on the Velocity lane, zoomed, scrolled,
   with another grid and signature, and per sound in the drum editor; the drumstick and the draw tool on the lanes in 7/8
-  with a grid of quarters; the ruler on the notes' and the lanes' axis, its
-  click, zoom drag, bar numbers and time format menu in both editors; each gesture on the locators, cycle mode, a
-  reversed range and following the transport; the project cursor in both editors, after a tempo change, zoomed, scrolled
-  and during playback, Auto-Scroll off, in both modes, suspended by a press in the note display and on a lane, with F
-  and after a restart; the part borders dragged and undone, a note drawn in the added stretch, a locked part, the other
+  with a grid of quarters; the ruler on the notes' and the lanes' axis, its click, zoom drag, also as one step of the
+  zoom history, bar numbers and time format menu in both editors; each gesture on the locators, cycle mode, a reversed
+  range and following the transport; the project cursor in both editors, after a tempo change, zoomed, scrolled and
+  during playback, Auto-Scroll off, in both modes, suspended by a press in the note display and on a lane, with F and
+  after a restart; the part borders dragged and undone, a note drawn in the added stretch, a locked part, the other
   parts' notes grayed out, a flag at the left edge, and the list editor's; a golden image of all of it.
   `tests/inplaceeditor_ui_tests.cpp` has the in-place editor's lines across a tempo change.
 - `tests/midieditorkeys_ui_tests.cpp`: the project window's commands in the key, drum, in-place and list editor, in the

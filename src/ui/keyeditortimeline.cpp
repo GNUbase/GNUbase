@@ -106,7 +106,7 @@ namespace gnubase::ui
 		m_ruler = std::make_unique<EditorRuler>(m_binding, *row, "key-ruler-format-menu" + m_menuSuffix,
 			EditorRuler::Handlers{[this](double ticks) { return snapToProject(ticks); },
 				[this](double ticks, double fraction, double length) { showRange(ticks, fraction, length); },
-				[this] { placeLocators(); }});
+				[this](int64_t from, int64_t length) { recordZoom({from, length}); }, [this] { placeLocators(); }});
 		Rml::ElementPtr flags = root.GetOwnerDocument()->CreateElement("div");
 		flags->SetClassNames("part-border-flags");
 		m_borders = std::make_unique<PartBorders>(m_binding, *row->AppendChild(std::move(flags)), *lines,

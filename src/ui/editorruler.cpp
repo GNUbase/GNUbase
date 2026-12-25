@@ -198,6 +198,7 @@ namespace gnubase::ui
 			return; // the button or a part border
 		m_pressedAt = ticksAt(event);
 		m_pressedY = event.GetParameter("mouse_y", 0.0F);
+		m_pressedFrom = m_from;
 		m_pressedLength = m_to - m_from;
 		const time::Samples position = samples(std::max<int64_t>(m_handlers.snap(m_pressedAt), 0));
 		const float middle =
@@ -265,7 +266,8 @@ namespace gnubase::ui
 
 	void EditorRuler::release()
 	{
-		m_gesture = Gesture::None;
+		if (std::exchange(m_gesture, Gesture::None) == Gesture::Zoom)
+			m_handlers.zoomed(m_pressedFrom, m_pressedLength);
 		if (!std::exchange(m_dragging, false))
 			return;
 		engine::Json changes = engine::Json::object();

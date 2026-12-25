@@ -427,6 +427,8 @@ namespace gnubase::ui
 		void zoomAround(double factor, double ticks, double fraction);
 		// showRange as a step of the zoom history, which scrolling isn't, as in the other editors.
 		void zoomStep(double ticks, double fraction, double length);
+		// Adds the stretch shown before a zoom, from where and how long, to the zoom history, if another one shows now.
+		void recordZoom(const std::pair<int64_t, int64_t>& before);
 		// Whether the editor has the tool: the drum editor and an in-place editor leave some out.
 		bool hasTool(KeyTool tool) const;
 		// Whether Snap is on: the editor's own (p. 1141), or in an in-place editor the project window's (p. 1261).

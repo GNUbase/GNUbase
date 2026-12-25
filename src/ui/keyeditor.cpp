@@ -1294,6 +1294,11 @@ namespace gnubase::ui
 	{
 		const std::pair<int64_t, int64_t> before{m_from, m_to - m_from};
 		showRange(ticks, fraction, length);
+		recordZoom(before);
+	}
+
+	void KeyEditor::recordZoom(const std::pair<int64_t, int64_t>& before)
+	{
 		if (before == std::pair<int64_t, int64_t>{m_from, m_to - m_from})
 			return;
 		m_zoomUndo.push_back(before);

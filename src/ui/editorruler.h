@@ -38,6 +38,8 @@ namespace gnubase::ui
 			std::function<int64_t(double ticks)> snap; // where a position goes, with the project's Snap on or off
 			// Shows a stretch length ticks long, with the ticks at the fraction of the width.
 			std::function<void(double ticks, double fraction, double length)> zoom;
+			// A drag that zoomed was released: from where and how long the stretch was at its press.
+			std::function<void(int64_t from, int64_t length)> zoomed;
 			std::function<void()> moved; // the locators or cycle mode changed, also while a drag goes on
 		};
 
@@ -98,7 +100,8 @@ namespace gnubase::ui
 		std::pair<int64_t, int64_t> m_dragged; // where the drag has the locators
 		double m_pressedAt = 0.0;              // project ticks
 		float m_pressedY = 0.0F;
-		int64_t m_pressedLength = 0;                                  // the stretch shown at the press
+		int64_t m_pressedFrom = 0; // the stretch shown at the press
+		int64_t m_pressedLength = 0;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true); // for answers that come after it went
 		Subscription m_changed;
 	};
