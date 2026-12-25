@@ -7011,6 +7011,7 @@ namespace gnubase::engine
 				const AutomationUserSettings automationSettings = m_automationSettings;
 				const std::shared_ptr<const RangeClipboard> clipboard = m_clipboard;        // and range.cut this
 				const std::shared_ptr<const LaneClipboard> laneClipboard = m_laneClipboard; // and controller.cut this
+				const std::shared_ptr<const AutomationPointClipboard> points = m_pointClipboard; // automationPoint.cut
 				Json result;
 				std::optional<ProjectChange> change; // computed here only for the render locks, else by record (#1850)
 				m_liveSettings.reset();
@@ -7047,6 +7048,7 @@ namespace gnubase::engine
 					m_automationSettings = automationSettings;
 					m_clipboard = clipboard;
 					m_laneClipboard = laneClipboard;
+					m_pointClipboard = points;
 					tieUnfrozenFiles(0);
 					takeBackRenames();
 					throw;

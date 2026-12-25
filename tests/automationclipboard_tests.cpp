@@ -498,6 +498,58 @@ TEST_CASE("automationPoint.duplicate puts changed copies of points in place of t
 		ContainsSubstring("no automation point"));
 }
 
+TEST_CASE("automationPoint.cut in a failed history.transaction leaves the points' clipboard as it was", "[unit]")
+{
+	Clipboard f;
+	const ObjectId track = f.addTrack();
+	const ObjectId volume = f.addLane(track, volumeTarget(), {point(0, -6.0), point(1000, -5.0), point(2000, -4.0)});
+	f.copy(volume, f.ids(volume, 0, 0));
+	std::atomic<int> copied = 0;
+	const Listener listener(f.engine,
+		[&](const Event& event)
+		{
+			if (event.name == "automationPoint.copied")
+				++copied;
+		});
+	Json commands = Json::array();
+	commands.push_back({{"command", "automationPoint.cut"}, {"parameters", lanes({{{"lane", volume}}})}});
+	commands.push_back({{"command", "automationPoint.remove"}, {"parameters", {{"lane", 999999}, {"points", {1}}}}});
+	CHECK_THAT(f.reject("history.transaction", {{"description", "Cut"}, {"commands", commands}}),
+		ContainsSubstring("no automation lane"));
+	CHECK(copied == 0); // so what listens keeps what was copied last too, as the display's Paste does
+	f.run("automationPoint.paste", {{"position", 5000}});
+	CHECK(f.points(volume) == Points{{0, -6.0}, {1000, -5.0}, {2000, -4.0}, {5000, -6.0}});
+}
+
+TEST_CASE("automationPoint.cut refused while its track is being rendered leaves the clipboard as it was", "[unit]")
+{
+	const gnubase::test::TempDir folder;
+	Clipboard f;
+	f.run("audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"captureSeconds", 1}});
+	const ObjectId track =
+		f.run("track.add", {{"type", "instrument"}, {"timeBase", "linear"}, {"instrument", "testSynth"}})
+			.at("track")
+			.at("id")
+			.get<ObjectId>();
+	const Json part = f.run("midiPart.add", {{"track", track}, {"position", 0}, {"length", 48000}}).at("part").at("id");
+	f.run("note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", 480}, {"pitch", 60}, {"velocity", 0.8}}}}});
+	const ObjectId volume = f.addLane(track, volumeTarget(), {point(0, -6.0), point(1000, -5.0), point(2000, -4.0)});
+	f.run("project.save", {{"path", (folder.path() / "project.dawproject").u8string()}});
+	f.copy(volume, f.ids(volume, 0, 0));
+	const Json finished = gnubase::test::whileHeld(f.engine, f.client, "track.renderInPlace",
+		{{"tracks", {track}}, {"processing", "completeSignalPath"}, {"tail", 0}},
+		[&](uint64_t)
+		{
+			CHECK_THAT(
+				f.reject("automationPoint.cut", lanes({{{"lane", volume}}})), ContainsSubstring("being rendered"));
+		});
+	INFO(finished.dump());
+	REQUIRE(finished.at("state") == "done");
+	f.run("automationPoint.paste", {{"position", 5000}});
+	CHECK(f.points(volume) == Points{{0, -6.0}, {1000, -5.0}, {2000, -4.0}, {5000, -6.0}});
+}
+
 TEST_CASE("automationPoint.cut with a range copies its points and cuts the curve out as automation.delete", "[unit]")
 {
 	Clipboard f;
