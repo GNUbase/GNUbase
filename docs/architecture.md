@@ -399,3 +399,5 @@ How GNUbase sets RmlUi up for its documents (#49, `src/ui/rmlui.h`).
 |---|---|
 | Plugin editor windows and their header | #69 |
 | Remaining plugin API questions ([plugin-api.md](plugin-api.md#open-questions)) | #67, #70, #72 |
+| Scope of the notation editor ([notation-editor.md](notation-editor.md#for-the-maintainer-to-decide)) | proposed in #204 |
+| Which project formats to import ([project-import.md](project-import.md#proposed-tickets)) | proposed in #203 |
