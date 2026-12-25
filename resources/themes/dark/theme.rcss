@@ -2075,6 +2075,10 @@
 	{
 		background-color: #5ea7b3;
 	}
+	.insert.drop-target .insert-name
+	{
+		color: #5ea7b3;
+	}
 	menuitem svg.effect-favorite
 	{
 		color: #b7bbc0;

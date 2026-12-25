@@ -169,6 +169,21 @@ namespace gnubase::engine
 			return shown;
 		}
 
+		// Switches an output bus's hardware slots as its lanes play them; one without ports is off.
+		void playSwitches(const Played& played, HardwareRouting& routing)
+		{
+			for (const auto& [target, value] : played)
+			{
+				if (target.type != AutomationTargetType::DirectRoute || target.number < 1 ||
+					target.number > g_maxDirectRoutes)
+					continue;
+				const bool on =
+					value >= 0.5 && (target.number == 1 || !routing.destinations[target.number - 2U].ports.empty());
+				const auto bit = static_cast<uint8_t>(1U << (target.number - 1U));
+				routing.actives = static_cast<uint8_t>(on ? routing.actives | bit : routing.actives & ~bit);
+			}
+		}
+
 		void append(Json& channels, const char* key, ObjectId id, const Played& played, Json shown)
 		{
 			Json values = Json::array();
@@ -227,8 +242,18 @@ namespace gnubase::engine
 			Played values;
 			for (const RenderAutomationLane& lane : bus.automation)
 				play(values, lane, at);
-			if (!values.empty())
-				append(channels, "bus", bus.id, values, shownKeys(values, bus.sections, nullptr, 0));
+			if (values.empty())
+				continue;
+			Json shown = shownKeys(values, bus.sections, nullptr, 0);
+			if (automatesDirectRoutes(bus.automation))
+				for (const Bus& each : m_project.busses)
+					if (each.id == bus.id)
+					{
+						Bus switched = each;
+						playSwitches(values, switched.directRouting);
+						shown["directRouting"] = toJson(switched).at("directRouting");
+					}
+			append(channels, "bus", bus.id, values, std::move(shown));
 		}
 		return channels;
 	}

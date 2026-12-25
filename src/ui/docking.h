@@ -37,6 +37,10 @@ namespace gnubase::ui
 	inline constexpr const char* g_sectionsAddedEvent = "sectionsadded";
 	void sectionsAdded(Rml::Element& element);
 
+	// The markup of a setup pane, a menu with this id, of the set's sections, for code that builds one (see setup=
+	// below): Save Preset with the presets, Show All, Reset All and the sections.
+	std::string setupPaneRml(const std::string& id, const std::string& set);
+
 	// What a docking window can show in a zone's tab group or in a window of its own, e.g. the mixer.
 	struct Panel
 	{

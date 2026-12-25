@@ -555,6 +555,14 @@ namespace gnubase::ui
 		element.DispatchEvent(g_sectionsAddedEvent, {});
 	}
 
+	std::string setupPaneRml(const std::string& id, const std::string& set)
+	{
+		return R"(<menu id=")" + id + R"(" class="setup-pane"><div setup-presets=")" + set +
+			R"("/><button setup-preset-save=")" + set + R"(">Save Preset</button><button setup-all=")" + set +
+			R"(">Show All</button><button setup-reset=")" + set + R"(">Reset All</button><div setup=")" + set +
+			R"("/></menu>)";
+	}
+
 	void Docking::arrangeSections(Rml::Element& element)
 	{
 		// An element made for the document, or taken out of it, has none (Element::SetParent).
