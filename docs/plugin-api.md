@@ -111,7 +111,7 @@ The extensions of the draft (`src/plugin/extensions.h`):
 | `Latency`, `HostLatency` | both | the plugin's latency and its changes |
 | `Tail`, `HostTail` | both | how long the plugin sounds after its input went quiet, and its changes |
 | `Render` | plugin | the plugin depends on real time, so offline and prefetch blocks must come in real time |
-| `NoteNames` | plugin | names of keys, e.g. a drum kit; an instrument's are its sounds in the drum editor (p. 1234) |
+| `NoteNames`, `HostNoteNames` | both | names of keys, e.g. a drum kit; an instrument's are its sounds in the drum editor (p. 1234); the names changed |
 | `KeySwitches` | plugin | GNUbase extension, see "GNUbase extensions" |
 | `NoteExpressions` | plugin | the per-note expressions the plugin plays on a note port's channel, common ones and its own, with their names, units, ranges, defaults, steps and flags (bipolar, one-shot, absolute) |
 | `Voices`, `HostVoices` | both | how many voices the plugin plays and can play, for per-note modulators (pp. 1049–1077); its changes |
@@ -346,7 +346,7 @@ What the proxy does with each call, and what crosses the process boundary:
 | ports, note ports and parameter infos after a rescan | control connection | fetched again (`Describe`) when the plugin asks for a rescan, by `RemotePlugin::refresh` as a job; the cache is replaced: parameter infos when their ids stay the same or the plugin is inactive, ports while inactive |
 | `saveState`, `loadState`, presets | control connection | jobs on the host manager's job thread; a message larger than a ring message goes in parts, up to 256 MiB |
 | `gui*` | control connection | the windows live in the host process; the editor commands run them as jobs |
-| `requestRestart`, `rescan*`, `latencyChanged`, `tailChanged`, `voiceInfoChanged`, `markStateDirty`, `guiRequestResize`, `guiClosed`, `guiKeyUnhandled`, host context menus | control connection, host process to engine | notifications, or requests the engine answers; a restart request reaches the engine's `Host` at once, the others with `RemotePlugin::refresh` (#64 has restart, rescans, latency, tail and state dirty) |
+| `requestRestart`, `rescan*`, `latencyChanged`, `tailChanged`, `voiceInfoChanged`, `noteNamesChanged`, `markStateDirty`, `guiRequestResize`, `guiClosed`, `guiKeyUnhandled`, host context menus | control connection, host process to engine | notifications, or requests the engine answers; a restart request reaches the engine's `Host` at once, the others with `RemotePlugin::refresh` (#64 has restart, rescans, latency, tail and state dirty) |
 | `trackInfo`, `trackInfoChanged` | control connection, engine to host process | the engine sends the channel's info with the plugin's creation and pushes changes; the stub caches it for `HostTrackInfo` and calls the plugin's `TrackInfoListener` |
 | `requestCallback`, timers, file descriptors, LV2 workers | none | served in the host process |
 | output events (values, gestures, MIDI, note ends) | audio connection | with the block's stream frame |
@@ -427,6 +427,7 @@ The tables name each format's own functions and flags. Where a format has no equ
 | MIDI output | output events | output event bus | MIDI output callback / block | output atom port | `audioMasterProcessEvents` |
 | `HostNotePorts` | `note-ports.rescan` | `restartComponent(kIoChanged)` | property listeners | none | `audioMasterIOChanged` |
 | `NoteNames` | `note-name` | `IUnitInfo` program pitch names | none | none | none |
+| `HostNoteNames` | `note-name.changed` | `IUnitHandler::notifyProgramListChange`, passed on as a parameter rescan, after which the engine reads the names again | none | none | none |
 | `KeySwitches` | none | `IKeyswitchController`: each key switch's title and `keyswitchMin` | none | none | none |
 | `NoteExpressions` | none | `INoteExpressionController`: predefined types as the common expressions in the wrapper's units, others as the plugin's own with normalized values, no text types and no MIDI 2.0 note-on or note-off attributes | none | none | none |
 

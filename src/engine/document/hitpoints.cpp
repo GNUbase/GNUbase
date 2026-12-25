@@ -614,7 +614,8 @@ namespace gnubase::engine
 						require(found != project.audioEvents.end(), "no audio event " + std::to_string(id));
 						require(seen.insert(id).second, "duplicate audio event");
 						const AudioEvent& event = found->second;
-						require(!event.lock && (event.part == 0 || !project.audioParts.at(event.part).lock),
+						require(
+							!isLocked(project, event) && (event.part == 0 || !project.audioParts.at(event.part).lock),
 							"audio event or part is locked");
 						require(!project.trackById.at(event.track).frozen, "audio track is frozen");
 						events.push_back(id);
@@ -695,7 +696,8 @@ namespace gnubase::engine
 						require(found != project.audioEvents.end(), "no audio event " + std::to_string(id));
 						require(seen.insert(id).second, "duplicate audio event");
 						const AudioEvent& event = found->second;
-						require(!event.lock && (event.part == 0 || !project.audioParts.at(event.part).lock),
+						require(
+							!isLocked(project, event) && (event.part == 0 || !project.audioParts.at(event.part).lock),
 							"audio event or part is locked");
 						events.push_back(event);
 					}
@@ -1138,13 +1140,13 @@ namespace gnubase::engine
 
 				if (create == "slices" || create == "events")
 				{
-					require(!event.lock, "audio event " + std::to_string(id) + " is locked");
+					require(!isLocked(project, event), "audio event " + std::to_string(id) + " is locked");
 					require(points.size() > 1 || points.front()->position > event.offset,
 						"audio event " + std::to_string(id) + " has no hitpoints inside it to cut it at");
 					std::vector<ObjectId> cut = {id};
 					if (create == "slices")
 						for (const auto& [other, each] : project.audioEvents)
-							if (other != id && each.clip == clip.id && !each.lock)
+							if (other != id && each.clip == clip.id && !isLocked(project, each))
 								cut.push_back(other);
 					Json made = Json::array();
 					for (const ObjectId each : cut)
