@@ -2127,14 +2127,14 @@ namespace gnubase::engine
 		std::map<ObjectId, ChordFollower> followers;
 		const auto follower = [&](ObjectId track) -> const ChordFollower&
 		{ return followers.try_emplace(track, project, track).first->second; };
-		// A part as it plays: a pattern event (#181), made in pattern, its pattern's notes instead of its own.
+		// A pattern event (#181) plays its pattern's notes instead of its own; none for other parts.
 		// ponytail: pattern events that overlap on a track all play, not only the topmost (p. 935).
-		const auto notesOf = [&project](const MidiPart& part, MidiPart& pattern) -> const MidiPart&
+		const auto patternOf = [&project](const MidiPart& part) -> std::optional<MidiPart>
 		{
 			if (project.patterns.count(part.pattern) == 0)
-				return part;
-			pattern = part;
-			pattern.notes = midi::playedNotes(project, part);
+				return std::nullopt;
+			std::optional<MidiPart> pattern = part;
+			pattern->notes = midi::playedNotes(project, part);
 			return pattern;
 		};
 		std::map<ObjectId, std::vector<SlotNote>> slotNotes; // by track
@@ -2143,8 +2143,8 @@ namespace gnubase::engine
 			RenderChannel& channel = snapshot->channels[static_cast<size_t>(trackChannel.at(part.track))];
 			if (part.mute || !plays(part.track) || (midiSoloed && !soloed(project, id)))
 				continue;
-			MidiPart pattern;
-			const MidiPart& compiled = notesOf(part, pattern);
+			const std::optional<MidiPart> pattern = patternOf(part);
+			const MidiPart& compiled = pattern.has_value() ? *pattern : part;
 			// The layers of a layered instrument whose source holds the part play it too (#1854), unless the source's
 			// own mute button mutes it: a layer's own mute and solo are its channel's.
 			if (!channel.muted)
@@ -2349,16 +2349,17 @@ namespace gnubase::engine
 			{
 				if (!absent || part.mute || (midiSoloed && !soloed(project, partId)))
 					continue;
-				MidiPart pattern;
+				const std::optional<MidiPart> pattern = patternOf(part);
+				const MidiPart& compiled = pattern.has_value() ? *pattern : part;
 				if (part.track == id)
-					compilePart(project, partId, notesOf(part, pattern), follower(id), played, nullptr);
+					compilePart(project, partId, compiled, follower(id), played, nullptr);
 				const RenderChannel& from = snapshot->channels[static_cast<size_t>(trackChannel.at(part.track))];
 				for (const LayeredInstrument& layered : project.layered)
 					if (layered.source == part.track && plays(part.track) && !from.muted)
 						for (const InstrumentLayer& layer : layered.layers)
 							if (layer.track == id)
-								compilePart(project, partId, notesOf(part, pattern), follower(part.track), played,
-									nullptr, &layer, &from.modifiers);
+								compilePart(project, partId, compiled, follower(part.track), played, nullptr, &layer,
+									&from.modifiers);
 			}
 			std::vector<int64_t> starts;
 			for (const RenderNote& note : absent ? played.notes : channel.notes)
