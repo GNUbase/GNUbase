@@ -412,7 +412,7 @@ notes at their edges, pp. 287-288) and the info line's Range Start, Range End an
   less than a drag, cycle mode, a reversed range and following the transport; the project cursor in both editors, after
   a tempo change, zoomed, scrolled and during playback, Auto-Scroll off, in both modes, suspended by a press in the note
   display and on a lane, with F and after a restart; the part borders dragged and undone, a note drawn in the added
-  stretch, a locked part, the other parts' notes grayed out, a flag at the left edge, and the list editor's; a golden
+  stretch, a locked part and track, the other parts' notes grayed out, a flag at the left edge, and the list editor's; a golden
   image of all of it.
   `tests/inplaceeditor_ui_tests.cpp` has the in-place editor's lines across a tempo change.
 - `tests/midieditorkeys_ui_tests.cpp`: the project window's commands in the key, drum, in-place and list editor, in the

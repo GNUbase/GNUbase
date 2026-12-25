@@ -67,16 +67,20 @@ namespace gnubase::ui
 					continue;
 				const auto position = part.at("position").get<int64_t>();
 				m_part = {part.at("id").get<uint64_t>(), position, position + part.at("length").get<int64_t>()};
+				locked = part.value("lock", false);
 				for (const engine::Json& track : project.at("tracks"))
-					if (track.at("id") == part.at("track") &&
-						track.value("timeBase", std::string("musical")) == "linear")
+				{
+					if (track.at("id") != part.at("track"))
+						continue;
+					locked = locked || track.value("lock", false); // a track's Lock locks its parts (p. 276)
+					if (track.value("timeBase", std::string("musical")) == "linear")
 					{
 						const TimeContext time = projectTime(project);
 						m_part->start = time.tempo.toTicks(m_part->start, time.sampleRate);
 						m_part->end = time.tempo.toTicks(m_part->end, time.sampleRate);
 					}
+				}
 				name = Rml::StringUtilities::EncodeRml(part.at("name").get<std::string>());
-				locked = part.value("lock", false);
 			}
 		if (!m_part)
 			m_dragging = false;

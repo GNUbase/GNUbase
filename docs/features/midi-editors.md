@@ -109,7 +109,7 @@ sends `editor.*` commands.
   list editor's ruler, a line below each (`.part-border-line`) and the time outside them dimmed (`.part-outside`). The key
   and drum editors also gray out the other parts' notes ([key-editor.md](key-editor.md)). A drag
   of a flag resizes the part with `event.resize`, as the project window does, snapped as the editor's notes, one undo step
-  when it is released; a locked part's flags are `.locked` and take no drag. The editors show some room after the last
+  when it is released; the flags of a locked part or track are `.locked` and take no drag. The editors show some room after the last
   part meanwhile, so that its end can be dragged to the right.
 - **Visibility tab**: a click on the check shows or hides the track's parts, with Shift exclusively; on a rectangle it
   shows them all (p. 1151). The tracks in a folder are indented under it, and a click on the folder's name or its

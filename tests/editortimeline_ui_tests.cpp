@@ -725,9 +725,12 @@ TEST_CASE("the project cursor lies over the notes and the lanes, and Auto-Scroll
 	CHECK(f.app.call("history.get").at("steps").size() == 2); // the track and the part: a view changes no project
 }
 
-TEST_CASE("the project cursor stays at its time over the notes and the lanes when the tempo changes", "[ui]")
+TEST_CASE("the project cursor stays at its beat over the notes and the lanes when the tempo changes", "[ui]")
 {
+	// The transport keeps its musical position (#2881). A linear part spans half as many bars at half the tempo, which
+	// shows that the editor has the new one.
 	Fixture f;
+	f.app.call("track.set", {{"track", f.track}, {"timeBase", "linear"}});
 	const auto at = [&](double beats)
 	{
 		const double x = f.across(beats * g_quarter);
@@ -737,9 +740,11 @@ TEST_CASE("the project cursor stays at its time over the notes and the lanes whe
 	f.app.call("transport.locate", {{"position", 3 * g_beatSamples}});
 	REQUIRE(f.app.waitUntil([&] { return at(3); }));
 	f.app.call("project.set", {{"tempo", 60.0}});
-	REQUIRE(f.app.waitUntil([&] { return at(1.5); }));
+	CHECK(f.transport().at("position") == 6 * g_beatSamples);
+	REQUIRE(f.app.waitUntil([&] { return f.shown().second == g_bar && at(3); }));
 	f.app.call("history.undo");
-	REQUIRE(f.app.waitUntil([&] { return at(3); }));
+	CHECK(f.transport().at("position") == 3 * g_beatSamples);
+	REQUIRE(f.app.waitUntil([&] { return f.shown().second == 2.0 * g_bar && at(3); }));
 }
 
 TEST_CASE("auto-scroll is as it was after GNUbase starts again", "[ui]")
@@ -857,6 +862,12 @@ TEST_CASE("Show Part Borders shows the active part's ends, and a drag of one res
 	// A locked part keeps its size.
 	f.app.call("editor.set", {{"editor", "window"}, {"showPartBorders", true}});
 	f.app.call("event.set", {{"events", {f.part}}, {"lock", true}});
+	REQUIRE(f.app.waitUntil([&] { return f.has(".part-border[edge=end]", "locked"); }));
+
+	// So does one on a locked track.
+	f.app.call("event.set", {{"events", {f.part}}, {"lock", false}});
+	REQUIRE(f.app.waitUntil([&] { return !f.has(".part-border[edge=end]", "locked"); }));
+	f.app.call("track.set", {{"track", f.track}, {"lock", true}});
 	REQUIRE(f.app.waitUntil([&] { return f.has(".part-border[edge=end]", "locked"); }));
 }
 
