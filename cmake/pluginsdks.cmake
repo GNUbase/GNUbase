@@ -53,3 +53,41 @@ if(APPLE)
 elseif(WIN32)
 	target_link_libraries(vst3-hosting PUBLIC ole32 shell32)
 endif()
+
+# lilv, which finds, describes and loads LV2 plugins, and what it is made of: LV2's headers, zix (utilities), serd and
+# sord (Turtle and its statements) and sratom (state as Turtle). For the plugin host's LV2 adapter, on Linux only, where
+# LV2 is at home. Their build system is Meson; the sources need no configuration.
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+	find_package(Threads REQUIRED)
+	set(lv2Libraries lilv serd sord sratom zix)
+	foreach(library IN LISTS lv2Libraries ITEMS lv2)
+		if(NOT EXISTS "${PROJECT_SOURCE_DIR}/ext/${library}/COPYING")
+			message(FATAL_ERROR "${library} is missing. Fetch it with\n  git submodule update --init ext/${library}")
+		endif()
+	endforeach()
+	set(ext ${PROJECT_SOURCE_DIR}/ext)
+	file(GLOB lv2Sources ${ext}/lilv/src/*.c ${ext}/zix/src/*.c ${ext}/zix/src/posix/*.c)
+	add_library(lilv STATIC
+		${lv2Sources}
+		${ext}/serd/src/base64.c
+		${ext}/serd/src/byte_source.c
+		${ext}/serd/src/env.c
+		${ext}/serd/src/n3.c
+		${ext}/serd/src/node.c
+		${ext}/serd/src/read_utf8.c
+		${ext}/serd/src/reader.c
+		${ext}/serd/src/string.c
+		${ext}/serd/src/system.c
+		${ext}/serd/src/uri.c
+		${ext}/serd/src/writer.c
+		${ext}/sord/src/sord.c
+		${ext}/sord/src/syntax.c
+		${ext}/sratom/src/sratom.c)
+	target_include_directories(lilv SYSTEM PUBLIC ${ext}/lilv/include ${ext}/lv2/include)
+	target_include_directories(lilv PRIVATE
+		${ext}/serd/include ${ext}/sord/include ${ext}/sratom/include ${ext}/zix/include)
+	# As their own builds: C99, with the C library's functions beyond it.
+	set_target_properties(lilv PROPERTIES C_STANDARD 99 C_EXTENSIONS OFF POSITION_INDEPENDENT_CODE ON)
+	target_compile_definitions(lilv PRIVATE _GNU_SOURCE PUBLIC LILV_STATIC)
+	target_link_libraries(lilv PRIVATE Threads::Threads ${CMAKE_DL_LIBS} m)
+endif()

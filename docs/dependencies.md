@@ -62,6 +62,12 @@ Used unchanged, pinned to an upstream release tag.
 | `ext/lua` | [lua/lua](https://github.com/lua/lua) (the Lua team's repository) | `v5.4.9` |
 | `ext/lunasvg` | [sammycage/lunasvg](https://github.com/sammycage/lunasvg) | commit `470e78e`, `v3.5.0` and its fixes since, among them the build option that keeps SVGs from reading files |
 | `ext/clap` | [free-audio/clap](https://github.com/free-audio/clap) | `1.2.10` |
+| `ext/lilv` | [lv2/lilv](https://github.com/lv2/lilv) | `v0.28.0` |
+| `ext/lv2` | [lv2/lv2](https://github.com/lv2/lv2) | `v1.18.10` |
+| `ext/serd` | [drobilla/serd](https://github.com/drobilla/serd) | `v0.32.10` |
+| `ext/sord` | [drobilla/sord](https://github.com/drobilla/sord) | `v0.16.22` |
+| `ext/sratom` | [lv2/sratom](https://github.com/lv2/sratom) | `v0.6.22` |
+| `ext/zix` | [drobilla/zix](https://github.com/drobilla/zix) | `v0.8.2` |
 | `ext/asio` | [GNUbase/asio](https://github.com/GNUbase/asio), a mirror of [audiosdk/asio](https://github.com/audiosdk/asio), a copy of the ASIO SDK's download | commit `496a076` (SDK 2.3.4) |
 
 The ASIO SDK is only published as a download on its vendor's website, which has no git repository; `ext/asio` is GNUbase's mirror of a third party's copy of that download, with one commit and no tags, so the pinned commit can't disappear. GNUbase uses only its headers (`ext/asio/common`), and only on Windows. Its files name the vendor, which GNUbase's own files never do, so the SDK stays in its submodule and is never copied into the tree.
@@ -70,7 +76,9 @@ libvorbis 1.3.7 leaks 3 KB for every 5.1 file it writes: it sets up the LFE chan
 
 LAME is developed in [Subversion](https://sourceforge.net/p/lame/svn/), which a git submodule can't point at, and its git mirror ends in 2020, before release 4. The pinned commit's `libmp3lame` is the same as in the Subversion tag `RELEASE__3_100`.
 
-`ext/json`, `ext/flac`, `ext/ogg`, `ext/vorbis`, `ext/lame`, `ext/cpp-httplib` and `ext/lua` are shallow submodules (`shallow = true` in `.gitmodules`): their full history is large and never needed. dr_libs tags each library separately, so the pin is the newest tag whose commit has the newest release of all three; stb has no tags, so it is pinned to a commit. Lua is compiled as C++ (see the top-level `CMakeLists.txt`), so a Lua error unwinds C++ code with an exception and destructors run; include its C headers (`lua.h`, `lauxlib.h`, `lualib.h`), not `lua.hpp`. In the JSON library, implicit conversions are off (`JSON_ImplicitConversions`), so values are read with `get<T>()`.
+lilv and what it needs build with Meson upstream. `cmake/pluginsdks.cmake` compiles their sources into one static library instead, on Linux only; they find out about the system in their headers and need no configuration.
+
+`ext/json`, `ext/flac`, `ext/ogg`, `ext/vorbis`, `ext/lame`, `ext/cpp-httplib`, `ext/lua`, and `ext/lilv` with the five below it are shallow submodules (`shallow = true` in `.gitmodules`): their full history is large and never needed. dr_libs tags each library separately, so the pin is the newest tag whose commit has the newest release of all three; stb has no tags, so it is pinned to a commit. Lua is compiled as C++ (see the top-level `CMakeLists.txt`), so a Lua error unwinds C++ code with an exception and destructors run; include its C headers (`lua.h`, `lauxlib.h`, `lualib.h`), not `lua.hpp`. In the JSON library, implicit conversions are off (`JSON_ImplicitConversions`), so values are read with `get<T>()`.
 
 To update one, check out the new tag inside the submodule and commit the new submodule commit:
 

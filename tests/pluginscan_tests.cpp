@@ -479,8 +479,13 @@ TEST_CASE("plugin folders include the OS standard folders, CLAP_PATH and plugins
 	CHECK(has(macos, std::filesystem::path("/opt/clap")));
 	CHECK(has(macos, std::filesystem::path("/opt/mine")));
 
-	const std::vector<std::filesystem::path> linux = plugins::pluginFolders(
-		Os::Linux, environment({{"HOME", "/home/ann"}, {"CLAP_PATH", "/opt/clap"}}), Json::array({"/opt/mine"}));
+	const std::vector<std::filesystem::path> linux = plugins::pluginFolders(Os::Linux,
+		environment({{"HOME", "/home/ann"}, {"CLAP_PATH", "/opt/clap"}, {"LV2_PATH", "/opt/a:/opt/b"}}),
+		Json::array({"/opt/mine"}));
+	CHECK(has(linux, std::filesystem::path("/usr/lib/lv2")));
+	CHECK(has(linux, std::filesystem::path("/home/ann/.lv2")));
+	CHECK(has(linux, std::filesystem::path("/opt/a")));
+	CHECK(has(linux, std::filesystem::path("/opt/b")));
 	CHECK(has(linux, std::filesystem::path("/home/ann/.clap")));
 	CHECK(has(linux, std::filesystem::path("/home/ann/.vst3")));
 	CHECK(has(linux, std::filesystem::path("/usr/lib/clap")));

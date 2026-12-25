@@ -359,11 +359,12 @@ namespace gnubase::engine::plugins
 			return cache;
 		}
 
-		// The plugin files in the folders: .clap files or bundles and .vst3 modules or bundles, recursively, sorted.
+		// The plugin files in the folders: .clap files or bundles, .vst3 modules or bundles and on Linux .lv2 bundles,
+		// recursively, sorted.
 		// A bundle is one plugin file, so its contents aren't searched.
 		std::vector<std::string> collectPluginFiles(const std::vector<std::filesystem::path>& folders)
 		{
-			std::set<std::string> files;
+			std::set<std::string> found;
 			for (const std::filesystem::path& folder : folders)
 			{
 				std::error_code error;
@@ -378,17 +379,18 @@ namespace gnubase::engine::plugins
 					std::string extension = path.extension().u8string();
 					std::transform(extension.begin(), extension.end(), extension.begin(),
 						[](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-					if (extension != ".clap" && extension != ".vst3")
+					const bool lv2 = extension == ".lv2" && files::currentOs() == files::Os::Linux;
+					if (extension != ".clap" && extension != ".vst3" && !lv2)
 						continue;
 					std::error_code typeError;
 					const bool bundle = it->is_directory(typeError);
 					if (bundle)
 						it.disable_recursion_pending();
-					if (bundle || it->is_regular_file(typeError))
-						files.insert(path.u8string());
+					if (bundle || (!lv2 && it->is_regular_file(typeError)))
+						found.insert(path.u8string());
 				}
 			}
-			return {files.begin(), files.end()};
+			return {found.begin(), found.end()};
 		}
 	}
 
@@ -443,16 +445,22 @@ namespace gnubase::engine::plugins
 				folders.emplace_back("/usr/lib/vst3");
 				folders.emplace_back("/usr/lib32/clap");
 				folders.emplace_back("/usr/lib32/vst3");
+				for (const char* const libraries : {"/usr/lib", "/usr/lib64", "/usr/lib32", "/usr/local/lib"})
+					folders.push_back(std::filesystem::path(libraries) / "lv2");
 				folders.emplace_back("/usr/local/lib/vst3");
 				if (const std::optional<std::filesystem::path> home = variable("HOME"))
 				{
 					folders.push_back(*home / ".clap");
 					folders.push_back(*home / ".vst3");
+					folders.push_back(*home / ".lv2");
 				}
 			}
-			if (const std::optional<std::filesystem::path> clapPath = variable("CLAP_PATH"))
+			for (const char* const name : {"CLAP_PATH", "LV2_PATH"})
 			{
-				const std::string list = clapPath->u8string();
+				const std::optional<std::filesystem::path> value = variable(name);
+				if (!value || (os != files::Os::Linux && std::string_view(name) == "LV2_PATH"))
+					continue;
+				const std::string list = value->u8string();
 				const char separator = os == files::Os::Windows ? ';' : ':';
 				size_t start = 0;
 				while (start <= list.size())
@@ -1127,9 +1135,10 @@ namespace gnubase::engine::plugins
 			{"plugins.scan", 3,
 				"Scans plugin files for their plugins (reference manual pp. 999, 1002): each file in a plugin host "
 				"process of its own, with timeout milliseconds to wait for it. With paths, scans those files; without "
-				"paths, scans the standard CLAP and VST3 folders of the OS, the folders in the CLAP_PATH environment "
-				"variable and those in the plugins.folders user setting, recursively for .clap and .vst3 files and "
-				"bundles; a scan of them also runs when GNUbase starts, unless third-party plugins are deactivated, "
+				"paths, scans the standard CLAP, VST3 and, on Linux, LV2 folders of the OS, the folders in the "
+				"CLAP_PATH and LV2_PATH environment variables and those in the plugins.folders user setting, "
+				"recursively for .clap and .vst3 files and bundles and .lv2 bundles; a scan of them also runs when "
+				"GNUbase starts, unless third-party plugins are deactivated, "
 				"and leaves out the files that failed a scan and did not change since (one that hung with a timeout "
 				"below the default is tried again). "
 				"The scan runs on the plugin scan thread, so the command returns at once with started: true and "

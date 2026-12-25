@@ -26,9 +26,9 @@ process creates a plugin and when a scan found it, and `removed` with the ids of
 
 `plugins.scan` takes `timeout`, how many milliseconds each file's plugins get to load once its host process has started
 (30000 by default; starting the host has the time any plugin host has), and optionally `paths`, the plugin files to
-scan. With `paths` it scans those files; without them it scans the standard CLAP and VST3 folders of the operating
-system, those of 32-bit plugins included, the folders in the `CLAP_PATH` environment variable and the folders in the `plugins.folders` user setting,
-recursively, taking every `.clap` and `.vst3` file and bundle as one plugin file. A scan of those folders also runs when
+scan. With `paths` it scans those files; without them it scans the standard CLAP, VST3 and, on Linux, LV2 folders of the
+operating system, those of 32-bit plugins included, the folders in the `CLAP_PATH` and `LV2_PATH` environment variables and the folders in the `plugins.folders` user setting,
+recursively, taking every `.clap` and `.vst3` file and bundle and every `.lv2` bundle as one plugin file. A scan of those folders also runs when
 GNUbase starts, unless third-party plugins are deactivated (the safe start mode's `--no-third-party-plugins`, reference
 manual p. 1586), and stays quiet when it finds no files. `plugins.scan` starts the scan on the plugin scan thread and
 returns at once with `started: true`, so the command thread never waits for a host process, and plugin loads on the
@@ -155,8 +155,8 @@ Studio > Plug-in Manager (`window.pluginManager`, `resources/ui/plugin-manager.r
 Not yet: drag and drop in the collections (the buttons do the same), Sort By Category and By Vendor, Remove Unavailable
 Plug-ins from All Collections, the display options that need the project or the scan (plugins used in the active
 project, 64-bit float processing, hiding the plugins of the active collection), the plug-in report, the VST 2 path
-settings, and the information window of system components (pp. 572-574). The AU, LV2 and FST adapters do not exist
-yet, so only CLAP and VST3 files can be scanned.
+settings, and the information window of system components (pp. 572-574). The AU and FST adapters do not exist
+yet, so only CLAP, VST3 and, on Linux, LV2 files can be scanned.
 
 ## Tests
 

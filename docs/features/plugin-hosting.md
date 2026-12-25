@@ -121,6 +121,10 @@ The CLAP adapter (`src/pluginhost/clap`, #67) maps CLAP plugins onto the plugin 
 [clap-adapter.md](clap-adapter.md) has the full mapping, including that of `clap.gui` to the `Gui` and `HostGui`
 extensions, and [plugin-editor-windows.md](plugin-editor-windows.md) the windows the editors open in.
 
+## LV2 adapter
+
+The LV2 adapter (`src/pluginhost/lv2`, #149) runs LV2 plugins on Linux; [lv2-adapter.md](lv2-adapter.md) has the mapping.
+
 ## Default hosting mode
 
 The default hosting mode is `perVendor`. The deterministic counts are identical in every mode, so they give no reason

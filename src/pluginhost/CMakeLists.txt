@@ -26,6 +26,20 @@ target_link_libraries(gnubase-pluginhost-clap PUBLIC gnubase-plugin gnubase-plat
 target_compile_definitions(gnubase-pluginhost-clap PRIVATE GNUBASE_VERSION="${PROJECT_VERSION}")
 gnubase_target_defaults(gnubase-pluginhost-clap)
 
+# The LV2 adapter (lv2/lv2format.h), on Linux: the only code that talks to LV2 plugins, through lilv.
+if(TARGET lilv)
+	add_library(gnubase-pluginhost-lv2 STATIC
+		lv2/lv2format.cpp lv2/lv2format.h
+		lv2/lv2plugin.cpp lv2/lv2plugin.h
+		lv2/lv2ui.cpp lv2/lv2ui.h
+		lv2/lv2world.cpp lv2/lv2world.h
+		lv2/lv2worker.cpp lv2/lv2worker.h)
+	target_include_directories(gnubase-pluginhost-lv2 PUBLIC ${PROJECT_SOURCE_DIR}/src)
+	target_link_libraries(gnubase-pluginhost-lv2 PUBLIC gnubase-plugin gnubase-platform gnubase-ipc lilv
+		PRIVATE gnubase-pluginhost-clap ${CMAKE_DL_LIBS})
+	gnubase_target_defaults(gnubase-pluginhost-lv2)
+endif()
+
 # Everything of the plugin host process except main: the control loop and the format adapters. The tests build a
 # host of their own from it with a test format added (tests/pluginhost).
 add_library(gnubase-pluginhost-core STATIC
@@ -34,6 +48,9 @@ add_library(gnubase-pluginhost-core STATIC
 	host.cpp host.h)
 target_link_libraries(gnubase-pluginhost-core PUBLIC gnubase-plugin-remote gnubase-platform gnubase-pluginhost-clap
 	gnubase-pluginhost-vst3)
+if(TARGET gnubase-pluginhost-lv2)
+	target_link_libraries(gnubase-pluginhost-core PUBLIC gnubase-pluginhost-lv2)
+endif()
 if(APPLE)
 	target_link_libraries(gnubase-pluginhost-core PRIVATE "-framework CoreFoundation")
 endif()

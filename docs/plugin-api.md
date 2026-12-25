@@ -456,7 +456,7 @@ The tables name each format's own functions and flags. Where a format has no equ
 | `Latency` | `latency` | `getLatencySamples` | `Latency` (seconds) | latency output port | `initialDelay` |
 | `Tail` | `tail` | `getTailSamples` | `TailTime` (seconds) | none: infinite | `effGetTailSize` |
 | `HostTail` | `tail.changed` | none: read again after every restart | `TailTime` property listener | none | none |
-| `Render` | `render.has_hard_realtime_requirement` | none | none | `lv2:hardRTCapable` (inverted) | none |
+| `Render` | `render.has_hard_realtime_requirement` | none | none | `lv2:isLive` | none |
 | `HostTrackInfo`, `TrackInfoListener` | `track-info`, the plugin's `changed` | `IInfoListener::setChannelContextInfos`, called again on changes | `ContextName` | none | none |
 | `Voices`, `HostVoices` | `voice-info`, `voice-info.changed` | none | none | none | none |
 | `ContextMenu` | `context-menu` (plugin side) | none | none | none | none |
