@@ -613,6 +613,7 @@ namespace gnubase::engine
 	void AudioEngine::startDevice()
 	{
 		m_midi.clear(); // input that waited while no device ran is stale
+		m_link.restartClock();
 		startCueing();
 		try
 		{
@@ -5296,7 +5297,7 @@ namespace gnubase::engine
 		return true;
 	}
 
-	void AudioEngine::play(time::Samples from, time::Samples stopAt)
+	HostTime AudioEngine::play(time::Samples from, time::Samples stopAt)
 	{
 		const ArrangerPlan& plan = *m_snapshots.latest().arranger;
 		const bool arranged = plan.plays() && !m_linear;
@@ -5321,7 +5322,7 @@ namespace gnubase::engine
 				{
 					sent(m_transport.arrange(ArrangerState(), false)); // past the chain: on linearly from here
 				}
-				return;
+				return 0;
 			}
 		}
 		// In arranger mode playback outside the chain's events starts at the chain's start: where play starts (the
@@ -5361,14 +5362,20 @@ namespace gnubase::engine
 			waitForSamples(g_startWait);
 			resetExportMaximaOnStart();
 		}
-		const bool starts = !m_transport.playing();
-		const HostTime at = starts ? linkStart(m_transport.startPosition(from)) : 0;
+		const HostTime at = m_transport.playing() ? 0 : linkStart(m_transport.startPosition(from));
 		sent(m_transport.play(from, stopAt, at));
+		return at;
+	}
+
+	void AudioEngine::startPlayback(time::Samples from, time::Samples stopAt)
+	{
+		const bool starts = !m_transport.playing();
+		const HostTime at = play(from, stopAt);
 		if (starts)
 			m_link.started(at);
 	}
 
-	HostTime AudioEngine::linkStart(time::Samples position, time::Samples countIn) const
+	HostTime AudioEngine::linkStart(time::Samples position, HostTime counted) const
 	{
 		if (!m_device || !m_device->running())
 			return 0;
@@ -5377,17 +5384,25 @@ namespace gnubase::engine
 		const audio::DeviceFormat& format = m_device->format();
 		const auto nanoseconds = [&format](double frames) { return std::llround(frames * 1e9 / format.sampleRate); };
 		constexpr HostTime margin = 10000000; // 10 ms
-		const HostTime counted = nanoseconds(static_cast<double>(countIn));
-		const HostTime at = m_link.startAt(position,
+		return m_link.startAt(position,
 			hostTime() + margin + counted +
 				nanoseconds((3.0 * format.blockSize) + m_outputLatency.load(std::memory_order_relaxed)));
-		return at != 0 ? at - counted : 0;
+	}
+
+	HostTime AudioEngine::sendRecord(const graph::CountIn& countIn)
+	{
+		const HostTime counted =
+			m_device ? std::llround(static_cast<double>(countIn.length) * 1e9 / m_device->format().sampleRate) : 0;
+		const HostTime at = linkStart(m_transport.startPosition(), counted);
+		sent(m_transport.record(true, countIn, at != 0 ? at - counted : 0));
+		return at == 0 && counted > 0 ? hostTime() + counted : at;
 	}
 
 	void AudioEngine::stop()
 	{
+		const bool played = m_transport.playing();
 		sent(m_transport.stop());
-		m_link.stopped();
+		m_link.stopped(played);
 	}
 
 	graph::CountIn AudioEngine::countInFrom(time::Samples start, time::Samples recordStart) const
@@ -5449,7 +5464,7 @@ namespace gnubase::engine
 		// Not cued here as from stop: the cue thread follows the count-in's new start (countInStart). A count-in that
 		// ended on the audio thread before the command thread saw it plays on, and the audio thread ignores this
 		// request (Transport::apply); a cue as from stop would take the voices of the streams that play (#747).
-		sent(m_transport.record(true, countInAt(m_transport.startPosition())));
+		m_link.startMoved(sendRecord(countInAt(m_transport.startPosition())));
 	}
 
 	void AudioEngine::record(bool on)
@@ -5472,13 +5487,15 @@ namespace gnubase::engine
 				waitForSamples(g_startWait);
 			resetExportMaximaOnStart();
 		}
-		const bool starts = on && !m_transport.playing();
-		const HostTime at = starts ? linkStart(m_transport.startPosition(), countIn.length) : 0;
-		sent(m_transport.record(on, countIn, at));
-		if (starts)
-			m_link.started(at);
-		else if (!m_transport.playing()) // off during a count-in
-			m_link.stopped();
+		const bool played = m_transport.playing();
+		if (on && !played)
+		{
+			m_link.started(sendRecord(countIn));
+			return;
+		}
+		sent(m_transport.record(on));
+		if (played && !m_transport.playing()) // off during a count-in
+			m_link.stopped(true);
 	}
 
 	void AudioEngine::setTransportSettings(const TransportSettings& settings)
@@ -5876,7 +5893,10 @@ namespace gnubase::engine
 				throw;
 			}
 		}
-		sent(m_transport.locate(position));
+		// A start that Link's peers still hold back waits for the new position's place in the bar.
+		const HostTime at = m_transport.playing() && !m_transport.countingIn() ? linkStart(position) : 0;
+		sent(m_transport.locate(position, at));
+		m_link.startMoved(at);
 		if (m_transport.countingIn()) // again, so that it ends on the bar line where playback now starts
 			restartCountIn();
 	}
@@ -6079,7 +6099,7 @@ namespace gnubase::engine
 				settings.cycle = true;
 				setTransportSettings(settings);
 			}
-			play(from, stopAt);
+			startPlayback(from, stopAt);
 		}
 		catch (...)
 		{
@@ -6122,7 +6142,7 @@ namespace gnubase::engine
 			"mode a start outside the chain's events starts at the chain's first step instead. While playing it does "
 			"nothing, except that it ends a Repeat Forever loop: playback then goes on with the next chain step, or "
 			"past the chain if the looping step is the last one.",
-			nullptr, [this](const Json&) { play(); });
+			nullptr, [this](const Json&) { startPlayback(); });
 		// Lock Record: a recording doesn't stop or punch out by these commands unless that is confirmed. Also one that
 		// the audio thread punched in on its own and the command thread hasn't taken over yet (recordingNow).
 		const auto unlocked = [this](const Json& parameters, bool punchOut)
@@ -6223,7 +6243,7 @@ namespace gnubase::engine
 				}
 				else
 				{
-					play();
+					startPlayback();
 				}
 			});
 		command("transport.locate",

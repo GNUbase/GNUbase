@@ -44,8 +44,10 @@ namespace gnubase::engine
 		// the block's first frame, for the bar at that position. along is where playback is as the moves count it: the
 		// position, or the time along the arranger chain. Returns where playback has to go on, counted as along is, or
 		// CuedChase::g_keep: to the nearest place with the session's phase once it is off by more than the tolerance.
-		// After a tempo change that is near the beat playback had come to, not near the time.
-		time::Samples follow(time::Samples position, time::Samples along, uint32_t frames, double sessionPhase,
+		// After a tempo change that is near the beat playback had come to, not near the time. A move that would leave
+		// range (Transport::moveRange) waits: in a cycle for the next lap.
+		time::Samples follow(time::Samples position, time::Samples along,
+			const std::pair<time::Samples, time::Samples>& range, uint32_t frames, double sessionPhase,
 			const time::TempoMap& tempo, const time::SignatureMap& signatures, double sampleRate) noexcept;
 
 		void reset() noexcept; // playback stopped, or nothing is to be followed
@@ -81,9 +83,14 @@ namespace gnubase::engine
 		// Before playback that starts at a position goes to the audio thread, which hears nothing before earliest: when
 		// it has to start to be in phase with the peers, or 0 for at once.
 		HostTime startAt(time::Samples position, HostTime earliest) const;
-		// After the transport took it, at (or 0) as startAt said; and after a stop.
+		// After playback that a command asked for: at is when it starts, 0 for at once. Renders don't tell.
 		void started(HostTime at);
-		void stopped();
+		// After a locate or a new count-in gave a start that was still to come another time.
+		void startMoved(HostTime at);
+		// After a command's stop; played says whether playback or a count-in ran.
+		void stopped(bool played);
+		// Before the audio device starts: its positions count on, but the time it stood isn't in them.
+		void restartClock() { m_blocks = 0.0; }
 
 		// The audio thread, before the transport plays the block: holds a start until its time and moves playback that
 		// is out of the peers' phase, unless it records or externalSync moves it. latency is the output latency in
@@ -101,8 +108,9 @@ namespace gnubase::engine
 		Json status() const;
 		void update(CommandContext& context);
 		void announce(CommandContext& context);
-		void postUpdate();            // any thread: one link.update for all the changes until it runs
-		void followTempo(double bpm); // posts tempo.follow
+		void postUpdate();             // any thread: one link.update for all the changes until it runs
+		void followTempo(double bpm);  // posts tempo.follow
+		void tellPlaying(HostTime at); // the session starts
 
 		Engine* m_engine = nullptr;
 		std::function<bool()> m_playing;
@@ -114,6 +122,8 @@ namespace gnubase::engine
 
 		// Command thread.
 		bool m_sessionPlaying = false; // the session's start/stop state that was last sent or followed
+		HostTime m_playingAt = 0;      // when that start is or was, if this side sent it
+		bool m_peerActs = false;       // the transport starts or stops because a peer did
 		HostTime m_remoteStart = 0;    // while the transport starts because a peer did: when that was
 		time::TempoMap m_tempo{120.0}; // the project's, as sync last saw it
 		time::SignatureMap m_signatures;

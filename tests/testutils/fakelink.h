@@ -3,6 +3,7 @@
 
 #include "engine/audio/linksession.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cmath>
 #include <functional>
@@ -14,7 +15,8 @@
 namespace gnubase::test
 {
 	// A Link network in memory: the sessions made by its factory() find each other as soon as they are switched on, and
-	// the first one's tempo and beats hold. It must outlive them.
+	// the first one's tempo and beats hold. As with Link, tempos are 20 to 999 BPM, and a session that switches
+	// start/stop sync on later learns of the others' state with their next start or stop. It must outlive the sessions.
 	class FakeLinkNetwork
 	{
 	public:
@@ -49,6 +51,8 @@ namespace gnubase::test
 						m_own = m_network.m_shared;
 					else if (m_network.m_enabled == 0)
 						m_network.m_shared = m_own;
+					else if (startStopSync)
+						takeStart(m_network.m_shared.state);
 					m_enabled = enabled;
 					m_network.m_enabled += enabled ? 1 : -1;
 				}
@@ -58,14 +62,16 @@ namespace gnubase::test
 			State state() const override
 			{
 				const std::scoped_lock lock(m_network.m_mutex);
-				State state = m_startStopSync ? shared().state : m_own.state;
+				State state = m_own.state;
 				state.tempo = shared().state.tempo;
 				return state;
 			}
 
 			void setTempo(double bpm, HostTime at) override
 			{
-				change([&](Shared& shared) { shared.setTempo(bpm, at); });
+				const double taken = std::clamp(bpm, 20.0, 999.0);
+				if (taken != state().tempo) // no change calls nobody
+					change([&](Shared& shared) { shared.setTempo(taken, at); });
 			}
 
 			void setPlaying(bool playing, HostTime at) override
@@ -75,6 +81,11 @@ namespace gnubase::test
 					{
 						shared.state.playing = playing;
 						shared.state.playingAt = at;
+						takeStart(shared.state);
+						if (m_enabled)
+							for (const auto& [session, changed] : m_network.m_changed)
+								if (session->m_enabled && session->m_startStopSync)
+									session->takeStart(shared.state);
 					});
 			}
 
@@ -124,6 +135,12 @@ namespace gnubase::test
 				}
 			};
 
+			void takeStart(const State& state)
+			{
+				m_own.state.playing = state.playing;
+				m_own.state.playingAt = state.playingAt;
+			}
+
 			const Shared& shared() const { return m_enabled ? m_network.m_shared : m_own; }
 
 			template <typename Change> void change(Change apply)
@@ -171,6 +188,6 @@ namespace gnubase::test
 		std::atomic<int> m_phasesSet{0};
 		int m_enabled = 0;
 		Session::Shared m_shared;
-		std::map<const Session*, std::function<void()>> m_changed;
+		std::map<Session*, std::function<void()>> m_changed;
 	};
 }

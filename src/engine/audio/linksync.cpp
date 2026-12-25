@@ -16,6 +16,9 @@ namespace gnubase::engine
 	namespace
 	{
 		constexpr double g_ticksPerBeat = time::g_ticksPerQuarter;
+		// Seconds between a block's time and the smoothed clock that jitter doesn't explain: the device stood, or the
+		// computer slept.
+		constexpr double g_clockGap = 0.1;
 
 		// The microseconds per beat that Link sends for a tempo.
 		int64_t beatMicros(double bpm) noexcept
@@ -64,9 +67,9 @@ namespace gnubase::engine
 		m_running = false;
 	}
 
-	time::Samples LinkFollower::follow(time::Samples position, time::Samples along, uint32_t frames,
-		double sessionPhase, const time::TempoMap& tempo, const time::SignatureMap& signatures,
-		double sampleRate) noexcept
+	time::Samples LinkFollower::follow(time::Samples position, time::Samples along,
+		const std::pair<time::Samples, time::Samples>& range, uint32_t frames, double sessionPhase,
+		const time::TempoMap& tempo, const time::SignatureMap& signatures, double sampleRate) noexcept
 	{
 		m_chase.takeAnswers();
 		const time::Ticks at = tempo.toTicks(position, sampleRate);
@@ -81,6 +84,11 @@ namespace gnubase::engine
 			const time::Samples to = tempo.toSamples(movedBy(beat, off, bar.quantum), sampleRate);
 			m_shift = std::abs(static_cast<double>(to - position)) > g_tolerance * sampleRate ? to - position
 																							  : time::Samples{0};
+			// CuedChase moves playback half a second from now, up to a block later.
+			// ponytail: a cycle shorter than that and the shift is never moved; it would need a target in a later lap.
+			const time::Samples target = position + m_shift + std::llround(sampleRate / 2.0);
+			if (target < range.first || target + frames >= range.second)
+				m_shift = 0;
 		}
 		m_running = true;
 		m_bpm = bpm;
@@ -92,11 +100,13 @@ namespace gnubase::engine
 			return CuedChase::g_keep;
 		}
 		const time::Samples to = m_chase.move(along + m_shift, frames, sampleRate);
-		if (to != CuedChase::g_keep)
-		{
-			m_next = to + frames;
-			m_shift = 0;
-		}
+		if (to == CuedChase::g_keep)
+			return to;
+		m_shift = 0;
+		// The cue may have come late, or the range changed meanwhile.
+		if (const time::Samples target = position + (to - along); target < range.first || target >= range.second)
+			return CuedChase::g_keep;
+		m_next = to + frames;
 		return to;
 	}
 
@@ -157,11 +167,19 @@ namespace gnubase::engine
 		const double session = m_session->state().tempo;
 		// The session's tempo that the project just took, or one a new project has to take from the peers.
 		const bool follows = m_followed != 0.0 ? m_bpm == m_followed : joins && m_session->peers() > 0;
-		if (follows && !sameLinkTempo(m_bpm, session))
+		const bool same = sameLinkTempo(m_bpm, session);
+		if (follows && !same)
+		{
 			postUpdate(); // which runs once this tempo.follow is through
-		else if (!follows && !sameLinkTempo(m_bpm, session))
+			return;
+		}
+		if (!same)
+		{
 			m_session->setTempo(m_bpm, hostTime());
-		if (!follows && m_tempo.points().size() > 1)
+			if (!sameLinkTempo(m_session->state().tempo, m_bpm)) // below Link's 20 BPM: the project takes those
+				postUpdate();
+		}
+		if (m_tempo.points().size() > 1)
 			followTempo(m_bpm);
 	}
 
@@ -175,17 +193,31 @@ namespace gnubase::engine
 
 	void LinkSync::started(HostTime at)
 	{
-		if (!m_enabled || !m_startStopSync || m_sessionPlaying)
-			return;
-		m_sessionPlaying = true;
-		m_session->setPlaying(true, at != 0 ? at : hostTime());
+		if (m_enabled && m_startStopSync && !m_sessionPlaying)
+			tellPlaying(at != 0 ? at : hostTime());
 	}
 
-	void LinkSync::stopped()
+	void LinkSync::startMoved(HostTime at)
 	{
-		if (!m_enabled || !m_startStopSync || !m_sessionPlaying)
+		if (at != 0 && m_enabled && m_startStopSync && m_sessionPlaying && m_playingAt > hostTime())
+			tellPlaying(at);
+	}
+
+	void LinkSync::tellPlaying(HostTime at)
+	{
+		m_sessionPlaying = true;
+		m_playingAt = at;
+		m_session->setPlaying(true, at);
+	}
+
+	void LinkSync::stopped(bool played)
+	{
+		// The peers may play without m_sessionPlaying: Link doesn't tell while start/stop sync is off, nor when it is
+		// switched on.
+		if (!m_enabled || !m_startStopSync || m_peerActs || !(played || m_sessionPlaying))
 			return;
 		m_sessionPlaying = false;
+		m_playingAt = 0;
 		m_session->setPlaying(false, hostTime());
 	}
 
@@ -222,8 +254,10 @@ namespace gnubase::engine
 			if (m_startStopSync && state.playing != m_sessionPlaying)
 			{
 				m_sessionPlaying = state.playing;
+				m_playingAt = 0;
 				if (state.playing != m_playing())
 				{
+					m_peerActs = true;
 					m_remoteStart = state.playing ? state.playingAt : 0;
 					try
 					{
@@ -234,6 +268,7 @@ namespace gnubase::engine
 						logging::warning("The transport doesn't follow the Link session: {}", error.what());
 					}
 					m_remoteStart = 0;
+					m_peerActs = false;
 				}
 			}
 		}
@@ -312,12 +347,16 @@ namespace gnubase::engine
 		}
 		// When the block's first frame is heard: by the device's clock, which runs evenly, at the mean offset between
 		// it and the times the blocks came. The mean follows the drift between the two clocks.
-		if (block.position < m_position) // a newly opened device counts its frames from 0 again
-			m_blocks = 0.0;
-		m_position = block.position;
 		const double deviceTime = static_cast<double>(block.position) / deviceRate;
-		m_blocks = std::min(m_blocks + 1.0, 200.0);
 		const double offset = (static_cast<double>(block.time) * 1e-9) - deviceTime;
+		// A newly opened device counts its frames from 0 again.
+		if (m_blocks == 0.0 || block.position < m_position || std::abs(offset - m_offset) > g_clockGap)
+		{
+			m_blocks = 0.0;
+			m_follower.reset(); // a move that waits was for the time before
+		}
+		m_position = block.position;
+		m_blocks = std::min(m_blocks + 1.0, 200.0);
 		m_offset = m_blocks == 1.0 ? offset : m_offset + ((offset - m_offset) / m_blocks);
 		const HostTime heard = std::llround((deviceTime + m_offset + (latency / deviceRate)) * 1e9);
 		if (startAt != 0)
@@ -361,9 +400,9 @@ namespace gnubase::engine
 			}
 			along = *time;
 		}
-		const time::Samples to =
-			m_follower.follow(position, along, block.frames, session, tempo, signatures, sampleRate);
+		const time::Samples to = m_follower.follow(position, along, transport.moveRange(chain != nullptr), block.frames,
+			session, tempo, signatures, sampleRate);
 		if (to != CuedChase::g_keep)
-			transport.chaseAlong(to, chain);
+			transport.moveAlong(to, chain);
 	}
 }

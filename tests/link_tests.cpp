@@ -5,6 +5,7 @@
 #include "engine/audio/transport.h"
 #include "engine/engine.h"
 #include "testutils/fakelink.h"
+#include "testutils/heldjob.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_approx.hpp>
@@ -46,6 +47,8 @@ namespace
 		const Result result = client.call(command, std::move(parameters));
 		INFO(command << ": " << result.error);
 		REQUIRE(result.ok());
+		if (command == "mixdown.export")
+			return gnubase::test::waitForJob(client, result.value.at("job").at("id").get<uint64_t>());
 		return result.value;
 	}
 
@@ -94,6 +97,9 @@ namespace
 				played = transport.advance(g_block);
 				if (played.playing && started < 0)
 					started = now + std::llround(played.segments[0].offset * 1e9 / g_rate) + heardAfter();
+				for (size_t s = 0; s < played.segmentCount && recordedFrom < 0; ++s)
+					if (played.segments[s].recording)
+						recordedFrom = played.segments[s].position;
 				if (const auto [target, sequence] = link.chase().target(); sequence != 0)
 					link.chase().acknowledge(sequence, target);
 				frame += g_block;
@@ -119,6 +125,7 @@ namespace
 		uint64_t frame = 0;
 		HostTime now = 100 * g_second;
 		HostTime started = -1; // when the first frame that played was heard
+		Samples recordedFrom = -1;
 		gnubase::engine::graph::TransportBlock played;
 		gnubase::audio::MidiBuffer midiIn;
 		gnubase::audio::MidiBuffer midiOut;
@@ -294,6 +301,149 @@ TEST_CASE("playback started with peers starts at the session's beat, to the samp
 		start + std::llround(static_cast<double>(player.now + player.heardAfter() - player.started) * g_rate / 1e9));
 }
 
+TEST_CASE("starts and playback stay in phase after the device stood or the computer slept", "[unit]")
+{
+	FakeLinkNetwork network;
+	const std::unique_ptr<LinkSession> peer = network.join(120.0);
+	Player player(network);
+	const bool plays = GENERATE(false, true);
+	if (plays)
+		REQUIRE(player.transport.play());
+	player.play(250);
+	player.now += 5 * g_second + 123456789; // the device's position counts on
+	if (plays)
+	{
+		player.play(100);
+		CHECK(std::abs(player.off(*peer)) < g_tolerance);
+		return;
+	}
+	const HostTime at = peer->nextPhase(0.0, player.now + (g_second / 10), 4.0);
+	REQUIRE(player.transport.play(-1, -1, at));
+	player.play(250);
+	CHECK(std::abs(player.started - at) < 30000);
+	CHECK(player.transport.position() ==
+		std::llround(static_cast<double>(player.now + player.heardAfter() - player.started) * g_rate / 1e9));
+}
+
+TEST_CASE("a move to the peers' phase keeps playback's start, end and record start", "[unit]")
+{
+	FakeLinkNetwork network;
+	const std::unique_ptr<LinkSession> peer = network.join(120.0);
+	Player player(network);
+	TransportSettings settings;
+	SECTION("the start that a stop returns to")
+	{
+		settings.returnToStart = true;
+		REQUIRE(player.transport.set(settings));
+		REQUIRE(player.transport.locate(48000));
+		REQUIRE(player.transport.play());
+		player.play(1);
+		REQUIRE(std::abs(player.off(*peer)) > g_tolerance);
+		player.play(100);
+		REQUIRE(std::abs(player.off(*peer)) < g_tolerance);
+		REQUIRE(player.transport.stop());
+		player.play(1);
+		CHECK(player.transport.position() == 48000);
+	}
+	SECTION("the end")
+	{
+		REQUIRE(player.transport.play(48000, 288000));
+		player.play(1);
+		REQUIRE(std::abs(player.off(*peer)) > g_tolerance);
+		player.play(100);
+		REQUIRE(std::abs(player.off(*peer)) < g_tolerance);
+		player.play(600);
+		CHECK_FALSE(player.played.playing);
+		CHECK(player.transport.position() == 288000);
+	}
+	SECTION("the record start after the pre-roll")
+	{
+		settings.preRoll = true;
+		settings.preRollAmount = 192000;
+		REQUIRE(player.transport.set(settings));
+		REQUIRE(player.transport.locate(240000));
+		REQUIRE(player.transport.record(true));
+		player.play(1);
+		REQUIRE(std::abs(player.off(*peer)) > g_tolerance);
+		player.play(100);
+		REQUIRE(std::abs(player.off(*peer)) < g_tolerance);
+		player.play(600);
+		CHECK(player.recordedFrom == 240000);
+	}
+	SECTION("the punch in, which it doesn't jump over")
+	{
+		settings.punchIn = true;
+		settings.lockPunchToLocators = false;
+		settings.punchInPosition = 196000;
+		REQUIRE(player.transport.set(settings));
+		REQUIRE(player.transport.play(156000)); // the move goes from about 180000 to about 217000
+		player.play(100);
+		CHECK(player.recordedFrom == 196000);
+	}
+}
+
+TEST_CASE("a move to the peers' phase stays in the cycle", "[unit]")
+{
+	FakeLinkNetwork network;
+	const std::unique_ptr<LinkSession> peer = network.join(120.0);
+	Player player(network);
+	TransportSettings settings;
+	settings.cycle = true;
+	settings.left = 48000;
+	settings.right = 144000; // a bar
+	REQUIRE(player.transport.set(settings));
+	REQUIRE(player.transport.locate(GENERATE(48000, 100000, 140000)));
+	REQUIRE(player.transport.play());
+	player.play(1);
+	REQUIRE(std::abs(player.off(*peer)) > g_tolerance);
+	for (int block = 0; block < 1000; ++block)
+	{
+		player.play(1);
+		REQUIRE(player.transport.position() >= settings.left);
+		REQUIRE(player.transport.position() < settings.right);
+	}
+	CHECK(std::abs(player.off(*peer)) < g_tolerance);
+}
+
+TEST_CASE("a locate before a held start and a new count-in give the start another time", "[unit]")
+{
+	FakeLinkNetwork network;
+	const std::unique_ptr<LinkSession> peer = network.join(120.0);
+	Player player(network);
+	const HostTime first = player.now + g_second;
+	const HostTime second = first + (g_second / 4);
+	SECTION("a recording without a count-in")
+	{
+		REQUIRE(player.transport.record(true, {}, first));
+		if (GENERATE(false, true)) // else the audio thread takes both with one block
+			player.play(10);
+		REQUIRE(player.transport.locate(12000, second));
+		player.play(200);
+		CHECK(player.recordedFrom == 12000);
+		CHECK(std::abs(player.started - second) < 30000);
+	}
+	SECTION("a count-in")
+	{
+		graph::CountIn countIn;
+		countIn.length = 24000;
+		REQUIRE(player.transport.record(true, countIn, first));
+		player.play(GENERATE(0, 10, 120));
+		REQUIRE(player.transport.locate(12000));
+		REQUIRE(player.transport.record(true, countIn, second + g_second));
+		player.play(400);
+		CHECK(player.recordedFrom == 12000);
+		CHECK(std::abs(player.started - (second + (3 * g_second / 2))) < 30000);
+	}
+	SECTION("playback that has started stays where the locate takes it")
+	{
+		REQUIRE(player.transport.play());
+		player.play(1);
+		REQUIRE(player.transport.locate(12000, second));
+		player.play(1);
+		CHECK(player.transport.position() == 12000 + g_block);
+	}
+}
+
 TEST_CASE("Link shares the project's tempo with its peers", "[integration]")
 {
 	FakeLinkNetwork network;
@@ -334,12 +484,41 @@ TEST_CASE("Link shares the project's tempo with its peers", "[integration]")
 	eventually(client, "project.get", tempoIs(87.3));
 	CHECK(peer->state().tempo == 87.3);
 
+	// Link has no tempo below 20 BPM: also when the session is there already, the project goes to it.
+	for (int i = 0; i < 2; ++i)
+	{
+		run(client, "project.set", {{"tempo", 10.0}});
+		eventually(client, "project.get", tempoIs(20.0));
+	}
+	CHECK(peer->state().tempo == 20.0);
+	run(client, "project.set", {{"tempo", 87.3}});
+
 	run(client, "link.set", {{"enabled", false}});
 	CHECK(peer->peers() == 0);
 	run(client, "project.set", {{"tempo", 70.0}});
 	CHECK(peer->state().tempo == 87.3);
 	const Result refused = client.call("tempo.follow", {{"bpm", 90}});
 	CHECK_FALSE(refused.ok());
+}
+
+TEST_CASE("a project opened with peers gives up its tempo track also when it starts at their tempo", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	const std::string file = (dir.path() / "track.dawproject").u8string();
+	FakeLinkNetwork network;
+	Engine engine;
+	engine.setLinkFactory(network.factory());
+	Client client(engine);
+	run(client, "tempo.add", {{"position", 4 * gnubase::time::g_ticksPerQuarter}, {"bpm", 150}});
+	run(client, "project.set", {{"tempo", 120.0}, {"tempoTrackActive", true}});
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.new");
+	const std::unique_ptr<LinkSession> peer = network.join(120.0);
+	run(client, "link.set", {{"enabled", true}});
+	run(client, "project.load", {{"path", file}});
+	const Json project = eventually(client, "project.get", tempoIs(120.0));
+	CHECK(project.at("tempoTrack").size() == 2);
+	CHECK(peer->state().tempo == 120.0);
 }
 
 TEST_CASE("Link starts and stops with its peers", "[integration]")
@@ -375,6 +554,64 @@ TEST_CASE("Link starts and stops with its peers", "[integration]")
 	peer->setPlaying(false, gnubase::hostTime());
 	run(client, "link.get");
 	CHECK(run(client, "transport.get").at("playing") == true);
+
+	// Switched on while both play: a stop here stops the peers, one that finds nothing playing doesn't.
+	peer->setPlaying(true, gnubase::hostTime());
+	run(client, "link.set", {{"startStopSync", true}});
+	run(client, "transport.stop");
+	CHECK_FALSE(peer->state().playing);
+	run(client, "link.set", {{"startStopSync", false}});
+	peer->setPlaying(true, gnubase::hostTime());
+	run(client, "link.set", {{"startStopSync", true}});
+	run(client, "transport.stop");
+	CHECK(peer->state().playing);
+}
+
+TEST_CASE("the peers start when playback does after a count-in", "[integration]")
+{
+	FakeLinkNetwork network;
+	Engine engine;
+	engine.setLinkFactory(network.factory());
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 256}});
+	run(client, "audio.start");
+	run(client, "project.set", {{"tempo", 20.0}});
+	run(client, "metronome.set", {{"countIn", {{"enabled", true}, {"bars", 4}}}}); // 48 s: it outlasts the test
+	run(client, "link.set", {{"enabled", true}, {"startStopSync", true}});
+	constexpr HostTime countIn = 48 * g_second;
+	const bool alone = GENERATE(true, false);
+	std::unique_ptr<LinkSession> peer = alone ? nullptr : network.join(20.0);
+	// When the session starts, as a peer hears of it.
+	const auto starts = [&]
+	{
+		if (alone)
+			peer = network.join(20.0);
+		const LinkSession::State state = peer->state();
+		CHECK(state.playing);
+		if (alone)
+			peer.reset();
+		return state.playingAt;
+	};
+	const HostTime before = gnubase::hostTime();
+	run(client, "transport.record");
+	REQUIRE(run(client, "transport.get").at("countingIn") == true);
+	const HostTime first = starts();
+	CHECK(first >= before + countIn);
+	CHECK(first <= gnubase::hostTime() + countIn + (alone ? 0 : 13 * g_second)); // up to a bar later with peers
+	// A beat and a half on: the count-in starts again.
+	const HostTime located = gnubase::hostTime();
+	run(client, "transport.locate", {{"position", 216000}});
+	const HostTime second = starts();
+	CHECK(second >= located + countIn);
+	if (peer != nullptr)
+	{
+		CHECK(std::abs(std::remainder(peer->phaseAt(first, 4.0), 4.0)) < 0.001);
+		CHECK(peer->phaseAt(second, 4.0) == Catch::Approx(1.5).margin(0.001));
+	}
+	run(client, "transport.record", {{"record", false}});
+	CHECK(run(client, "transport.get").at("playing") == false);
+	if (peer != nullptr)
+		CHECK_FALSE(peer->state().playing);
 }
 
 TEST_CASE("playback alone in its session gives a peer that joins its beats", "[integration]")
@@ -418,6 +655,46 @@ TEST_CASE("an offline render ignores Link", "[integration]")
 	const Json with = render(&network);
 	CHECK(with == render(nullptr));
 	CHECK(with != Json(std::vector<float>(96000, 0.0f)));
+}
+
+TEST_CASE("an export and a preview don't start the peers", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	FakeLinkNetwork network;
+	const std::unique_ptr<LinkSession> peer = network.join(120.0);
+	Engine engine;
+	engine.setLinkFactory(network.factory());
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 256}, {"inputChannels", 0}});
+	gnubase::test::Audio audio;
+	audio.channels = 2;
+	audio.samples.assign(9600, 0.25f);
+	gnubase::test::writeWav(dir.path() / "tone.wav", audio);
+	const Json media = run(client, "media.add", {{"path", (dir.path() / "tone.wav").u8string()}});
+	const Json clip = run(client, "clip.add", {{"media", media.at("media").at("id")}});
+	const Json track = run(client, "track.add", {{"type", "audio"}, {"channels", 2}});
+	run(client, "audioEvent.add",
+		{{"track", track.at("track").at("id")}, {"clip", clip.at("clip").at("id")}, {"position", 0}, {"offset", 0},
+			{"length", 4800}});
+	run(client, "transport.set", {{"left", 0}, {"right", 4800}});
+	run(client, "link.set", {{"enabled", true}, {"startStopSync", true}});
+	const auto starts = [&peer] { return peer->state().playingAt; };
+	const HostTime never = starts();
+	run(client, "audio.start");
+	const Json job = run(client, "mixdown.export", {{"folder", dir.path().u8string()}, {"name", "mix"}});
+	INFO(job.dump());
+	CHECK(job.at("state") == "done");
+	CHECK(starts() == never);
+	run(client, "project.createPreview");
+	CHECK(starts() == never);
+
+	// While it plays, which a preview goes on with: the peers play on.
+	run(client, "transport.play");
+	const HostTime started = starts();
+	CHECK(started != never);
+	run(client, "project.createPreview");
+	CHECK(peer->state().playing);
+	CHECK(starts() == started);
 }
 
 TEST_CASE("two sessions on the network share tempo, beats, start and stop", "[integration][realtime]")

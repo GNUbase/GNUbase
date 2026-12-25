@@ -182,11 +182,13 @@ namespace gnubase::engine
 		return true;
 	}
 
-	bool Transport::locate(time::Samples position)
+	bool Transport::locate(time::Samples position, HostTime startAt)
 	{
 		position =
 			std::clamp<time::Samples>(position, 0, g_maxPosition); // whoever asks: the audio thread can't overflow
-		if (!send({Request::Type::Locate, position, {}, m_locates + 1}))
+		Request request{Request::Type::Locate, position, {}, m_locates + 1};
+		request.startAt = startAt;
+		if (!send(request))
 			return false;
 		++m_locates;
 		m_sent.store(m_locates, position);
@@ -324,6 +326,46 @@ namespace gnubase::engine
 		chase(place.position, arrangerIdentity(*chain, state), chain->generation);
 	}
 
+	void Transport::moveAlong(time::Samples time, const ArrangerPlan* chain) noexcept
+	{
+		if (chain == nullptr)
+		{
+			m_position = time;
+			return;
+		}
+		const ArrangerPlace place = arrangerAtChainTime(*chain, time);
+		ArrangerState state = arrangerNow(*chain);
+		state.step = place.step;
+		state.repeat = place.repeat;
+		state.section = -1;
+		state.entering = false;
+		m_arranger = arrangerIdentity(*chain, state);
+		m_stateGeneration = chain->generation;
+		m_position = place.position;
+	}
+
+	std::pair<time::Samples, time::Samples> Transport::moveRange(bool arranged) const noexcept
+	{
+		std::pair<time::Samples, time::Samples> range{0, g_maxPosition};
+		const auto until = [this, &range](time::Samples point)
+		{
+			if (point > m_position)
+				range.second = std::min(range.second, point);
+		};
+		const bool cycles = !arranged && m_settings.cycle && m_settings.left != m_settings.right && m_stopAt < 0;
+		if (cycles && m_position < m_settings.right)
+		{
+			until(m_settings.right);
+			if (m_settings.left <= m_position)
+				range.first = m_settings.left;
+		}
+		until(m_recordAt);
+		until(m_stopAt);
+		if (m_settings.punchIn && !m_punchInHeld)
+			until(m_settings.punchInPoint());
+		return range;
+	}
+
 	ArrangerState Transport::arrangerNow(const ArrangerPlan& plan) const noexcept
 	{
 		// As advance finds it: a start or locate enters the chain at its position, a new plan finds its steps again.
@@ -366,6 +408,8 @@ namespace gnubase::engine
 		case Request::Type::Locate:
 			locateTo(request.position);
 			m_locate = request.locate;
+			if (request.startAt != 0 && m_playing && (m_hold > 0 || m_startAt != 0))
+				m_startAt = request.startAt;
 			m_stopAt = -1;
 			m_stopAtPostRoll = false;
 			if (m_recordAt >= 0) // waiting for the record start: it moves along, but not before the punch in
@@ -425,6 +469,7 @@ namespace gnubase::engine
 				{
 					m_countIn = request.countIn;
 					m_countedIn = 0;
+					m_startAt = request.startAt;
 				}
 				return;
 			}

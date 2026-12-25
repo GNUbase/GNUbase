@@ -609,12 +609,17 @@ namespace gnubase::engine
 		void locate(const Json& parameters);
 		void sent(bool accepted);                              // after a transport request
 		bool syncTransport(CommandContext* context = nullptr); // Transport::sync; whether anything changed
-		void play(time::Samples from = -1, time::Samples stopAt = -1);
-		void stop(); // as the user asked
+		// Returns linkStart's time. Renders play with it too, so it leaves the peers alone.
+		HostTime play(time::Samples from = -1, time::Samples stopAt = -1);
+		// As the user or a peer asked: Ableton Link's peers start and stop too.
+		void startPlayback(time::Samples from = -1, time::Samples stopAt = -1);
+		void stop();
 		void record(bool on);
 		// When playback sent now has to start for Ableton Link's peers (LinkSync::startAt), from position, after a
-		// count-in of that length; 0 for at once.
-		HostTime linkStart(time::Samples position, time::Samples countIn = 0) const;
+		// count-in that lasts counted; 0 for at once.
+		HostTime linkStart(time::Samples position, HostTime counted = 0) const;
+		// Records from stop, or starts the count-in again. Returns when playback starts, 0 for at once.
+		HostTime sendRecord(const graph::CountIn& countIn);
 		// Cues where a recording from stop starts playback and returns its count-in (length 0 for none).
 		graph::CountIn cueCountIn();
 		// The count-in of a recording whose playback starts at from (length 0 for none).

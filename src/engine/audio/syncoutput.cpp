@@ -52,6 +52,21 @@ namespace gnubase::engine
 						{"dropOutFrames", 10}, {"inhibitRestart", 0}, {"detectFrameRateChanges", false}}}};
 		}
 
+		// What is wrong with the ports of valid settings, all or some: one listed twice would get everything twice.
+		std::string portListedTwice(const Json& settings)
+		{
+			for (const char* kind : {"midiClock", "mtc"})
+			{
+				if (!settings.contains(kind) || !settings.at(kind).contains("ports"))
+					continue;
+				const Json& ports = settings.at(kind).at("ports");
+				for (auto port = ports.begin(); port != ports.end(); ++port)
+					if (std::find(ports.begin(), port, *port) != port)
+						return port->get<std::string>() + " is listed twice in " + kind + ".ports";
+			}
+			return {};
+		}
+
 		// The settings with those given changed.
 		Json changedBy(Json settings, const Json& changes)
 		{
@@ -275,15 +290,8 @@ namespace gnubase::engine
 			[this](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
-				for (const char* kind : {"midiClock", "mtc"})
-				{
-					if (!parameters.contains(kind) || !parameters.at(kind).contains("ports"))
-						continue;
-					const Json& ports = parameters.at(kind).at("ports");
-					for (auto port = ports.begin(); port != ports.end(); ++port)
-						if (std::find(ports.begin(), port, *port) != port)
-							throw CommandError(port->get<std::string>() + " is listed twice in " + kind + ".ports");
-				}
+				if (const std::string problem = portListedTwice(parameters); !problem.empty())
+					throw CommandError(problem);
 				m_engine->setSettings(context, {{"sync.setup", changedBy(m_settings, parameters)}});
 				return status();
 			});
@@ -319,7 +327,10 @@ namespace gnubase::engine
 
 	void SyncOutput::apply(const Json& setup, CommandContext* context)
 	{
-		if (const std::string problem = validate(setup, settingsSchema()); !problem.empty())
+		std::string problem = validate(setup, settingsSchema());
+		if (problem.empty())
+			problem = portListedTwice(setup);
+		if (!problem.empty())
 		{
 			logging::warning("The user setting sync.setup is left alone: {}", problem);
 			return;

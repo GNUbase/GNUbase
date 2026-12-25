@@ -1970,6 +1970,10 @@ TEST_CASE("the synchronization setup stays after a restart, without values that 
 	CHECK(run(client, "sync.get") == set);
 	run(client, "settings.set", {{"key", "sync.setup"}, {"value", {{"sources", {{"lockFrames", "many"}}}}}});
 	CHECK(run(client, "sync.get") == set);
+	run(client, "settings.set",
+		{{"key", "sync.setup"},
+			{"value", {{"midiClock", {{"ports", {"dummy/out/Synth", "dummy/out/Drums", "dummy/out/Synth"}}}}}}});
+	CHECK(run(client, "sync.get") == set);
 	run(client, "settings.reset", {{"key", "sync.setup"}});
 	CHECK(run(client, "sync.get").at("sources").at("lockFrames") == 2);
 }
