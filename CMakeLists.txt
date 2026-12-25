@@ -166,6 +166,25 @@ add_library(cpp-httplib INTERFACE)
 target_include_directories(cpp-httplib SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/ext/cpp-httplib)
 find_package(Threads REQUIRED)
 target_link_libraries(cpp-httplib INTERFACE Threads::Threads $<$<PLATFORM_ID:Windows>:ws2_32>)
+# Ableton Link, header-only, with the standalone Asio it bundles in a namespace of its own (not the ASIO audio driver SDK).
+# Link's own CMake files do the same with IMPORTED targets, whose headers would get GNUbase's warnings.
+if(NOT EXISTS "${PROJECT_SOURCE_DIR}/ext/link/modules/asio-standalone/include/asio.hpp")
+	message(FATAL_ERROR "Ableton Link is missing. Fetch it with\n  git submodule update --init --recursive ext/link")
+endif()
+add_library(ableton-link INTERFACE)
+target_include_directories(ableton-link SYSTEM INTERFACE
+	${PROJECT_SOURCE_DIR}/ext/link/include
+	${PROJECT_SOURCE_DIR}/ext/link/modules/asio-standalone/include)
+target_compile_definitions(ableton-link INTERFACE
+	ASIO_NO_TYPEID=1
+	ASIO_STANDALONE=1
+	ASIO_VERSION_NAMESPACE=link_asio
+	$<$<PLATFORM_ID:Darwin,Linux>:LINK_PLATFORM_UNIX=1>
+	$<$<PLATFORM_ID:Darwin>:LINK_PLATFORM_MACOSX=1>
+	$<$<PLATFORM_ID:Linux>:LINK_PLATFORM_LINUX=1>
+	"$<$<PLATFORM_ID:Windows>:LINK_PLATFORM_WINDOWS=1;INCL_EXTRA_HTON_FUNCTIONS=1;_WIN32_WINNT=0x0A00>")
+target_link_libraries(ableton-link INTERFACE Threads::Threads $<$<PLATFORM_ID:Linux>:atomic>
+	"$<$<PLATFORM_ID:Windows>:iphlpapi;ws2_32>")
 add_subdirectory(src/platform)
 add_subdirectory(src/ipc)
 add_subdirectory(src/plugin)

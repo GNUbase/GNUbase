@@ -465,6 +465,30 @@ namespace gnubase::test
 			throw std::runtime_error("cannot write " + path);
 	}
 
+	std::vector<uint8_t> fromBase64(const std::string& text)
+	{
+		const std::string alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+		std::vector<uint8_t> bytes;
+		uint32_t bits = 0;
+		uint32_t count = 0;
+		for (const char c : text)
+		{
+			if (c == '=')
+				break;
+			const size_t value = alphabet.find(c);
+			if (value == std::string::npos)
+				throw std::invalid_argument(std::string("not base64: ") + c);
+			bits = (bits << 6U) | static_cast<uint32_t>(value);
+			count += 6;
+			if (count >= 8)
+			{
+				count -= 8;
+				bytes.push_back(static_cast<uint8_t>(bits >> count));
+			}
+		}
+		return bytes;
+	}
+
 	std::optional<nlohmann::json> waitForEvent(engine::Client& client, const std::string& name,
 		const std::function<bool(const nlohmann::json&)>& match, std::chrono::milliseconds timeout)
 	{

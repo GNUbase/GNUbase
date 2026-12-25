@@ -98,3 +98,6 @@
 	path = ext/lv2
 	url = https://github.com/lv2/lv2.git
 	shallow = true
+[submodule "ext/link"]
+	path = ext/link
+	url = https://github.com/Ableton/link.git

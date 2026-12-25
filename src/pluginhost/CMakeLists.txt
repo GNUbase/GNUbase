@@ -53,6 +53,8 @@ if(TARGET gnubase-pluginhost-lv2)
 endif()
 if(APPLE)
 	target_link_libraries(gnubase-pluginhost-core PRIVATE "-framework CoreFoundation")
+elseif(WIN32)
+	target_link_libraries(gnubase-pluginhost-core PRIVATE dwmapi)
 endif()
 gnubase_target_defaults(gnubase-pluginhost-core)
 
