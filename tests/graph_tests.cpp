@@ -1053,8 +1053,9 @@ TEST_CASE("a channel keeps its delay lines when its post-fader slots are added, 
 							 const std::vector<ObjectId>& slots, size_t preFader, const CompiledGraph* previous)
 	{
 		RenderSnapshot snapshot;
-		snapshot.busses = {{1, BusDirection::Input, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}},
-			{2, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}}};
+		snapshot.busses = {
+			{1, BusDirection::Input, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}, {}},
+			{2, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}, {}}};
 		const RenderTarget bus{RenderTarget::Kind::Bus, 1};
 		const RenderTarget group{RenderTarget::Kind::Channel, 2};
 		RenderChannel t1;
