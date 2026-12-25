@@ -38,6 +38,10 @@ every plugin in the file in turn. A file whose plugins crash or hang while they 
 with `crashed` or `hung` as the reason, and the scan goes on with the next file. A file that times out or cannot be
 loaded for another reason goes on it with the host's error. The plugins a scan finds become known.
 
+A damaged file, or one that is no plugin, fails at once: on Windows the host turns off the system's message about it,
+which would hold up the scan until somebody closes it
+([plugin-hosting.md](plugin-hosting.md#system-messages-on-windows)).
+
 What a scan finds is cached in the `plugins.scanCache` user setting, by the file's path, modification time and size. A
 scan of a file whose path, modification time and size are the entry's skips its host process and reports `cached: true`;
 a new or changed file is scanned. A file that loads comes off the blocklist, as the scan for new and blocked plug-ins
@@ -78,7 +82,8 @@ plugin selectors, and the collections still hold it (the window's lists show it 
 takes `plugins` ids off the blocklist (pp. 1005–1006); each must be on it, and it starts a rescan of their files at
 once on the plugin job thread (p. 1005: the reference rescans the plug-in), forcing the scan past the cache, so the
 command returns at once and `plugins.scanned` follows: a file that still crashes, hangs or cannot be loaded goes back on the blocklist by
-its path, and one that loads comes off it and its plugins become known.
+its path, and one that loads comes off it and its plugins become known. The plugin's failures count from zero again
+([plugin-recovery.md](plugin-recovery.md)).
 
 Both are user settings: `plugins.hidden`, the hidden ids, and `plugins.blocklist`, the blocklisted plugins with their
 `id`, `path` and `reason`. A blocklisted plugin is installed but not loaded, so it is on the blocklist and out of the

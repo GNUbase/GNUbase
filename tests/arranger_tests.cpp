@@ -92,6 +92,55 @@ TEST_CASE("arranger playback plays the chain's steps and repeats at the exact sa
 	CHECK(state.step == -1); // after the chain: on from the end of its last event
 }
 
+TEST_CASE("the transport says whether the chain still comes to the punch in (#3019)", "[unit]")
+{
+	ArrangerPlan plan = abPlan();
+	Transport transport;
+	TransportSettings settings;
+	settings.lockPunchToLocators = false;
+	settings.punchIn = true;
+	const auto recordsAt = [&](Samples position, Samples punchIn, int32_t chosenStep = -1, int32_t chosenSection = -1)
+	{
+		settings.punchInPosition = punchIn;
+		REQUIRE(transport.set(settings));
+		REQUIRE(transport.locate(position));
+		REQUIRE(transport.play());
+		ArrangerState chosen;
+		chosen.step = chosenStep;
+		chosen.section = chosenSection;
+		REQUIRE(transport.arrange(chosen, true, &plan));
+		transport.advance(10, &plan);
+		const bool result = transport.recordsOrWill();
+		REQUIRE(transport.stop());
+		transport.advance(10, &plan);
+		return result;
+	};
+	plan.jump = ArrangerJump::End;
+	plan.steps = {{1, 1}, {0, 2}}; // B, A twice, then on from A's end
+	CHECK(recordsAt(2000, 2050));  // ahead in B
+	CHECK(recordsAt(2060, 1100));  // in A
+	CHECK(recordsAt(1200, 1100));  // in its second round
+	CHECK(recordsAt(2060, 2050));  // after the chain
+	CHECK(!recordsAt(2000, 900));
+	CHECK(!recordsAt(500, 100)); // outside the chain it plays linearly
+	CHECK(recordsAt(500, 700));
+
+	plan.steps = {{1, 1}, {0, 2, ArrangerRepeat::Pause}}; // stops after A
+	++plan.generation;
+	CHECK(recordsAt(2060, 1100));
+	CHECK(!recordsAt(2060, 2050));
+	CHECK(!recordsAt(2060, 3100));
+	plan.steps = {{1, 1, ArrangerRepeat::Forever}, {0, 1}};
+	++plan.generation;
+	CHECK(recordsAt(2060, 2050));
+	CHECK(!recordsAt(2060, 1100));
+
+	// A step or an event that was chosen.
+	CHECK(recordsAt(2060, 1100, 1));
+	CHECK(recordsAt(2060, 3100, -1, 2));
+	CHECK(!recordsAt(2060, 1100, -1, 2)); // C loops
+}
+
 TEST_CASE("arranger mode without a chain or switched off plays linearly and cycles as usual", "[unit]")
 {
 	ArrangerPlan plan = abPlan();

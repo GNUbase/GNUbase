@@ -114,6 +114,30 @@ namespace gnubase::engine
 			event.fadeOut = out;
 			Json result = {{"event", toJson(event)}};
 			context.emit("audioEvent.changed", result);
+			if (!parameters.value("wholeGroups", false) || event.group == 0 || project.inEditGroup(event.track))
+				return result;
+			// The other audio events of its group (#2908) get the same fades, as long in seconds, as far as they fit.
+			const auto rate = [&project](const AudioEvent& of)
+			{ return project.media.at(project.clips.at(of.clip).media).sampleRate; };
+			for (auto& [id, mate] : project.audioEvents)
+			{
+				if (mate.group != event.group || id == event.id || project.inEditGroup(mate.track))
+					continue;
+				const time::Samples room = fadeRoom(project, mate);
+				for (const auto& [key, own, other] : {std::tuple{"fadeIn", &AudioEvent::fadeIn, &AudioEvent::fadeOut},
+						 std::tuple{"fadeOut", &AudioEvent::fadeOut, &AudioEvent::fadeIn}})
+				{
+					if (!parameters.contains(key))
+						continue;
+					Fade changed = fade(parameters, key, mate.*own);
+					if (parameters.at(key).contains("length"))
+						changed.length = std::llround(static_cast<double>(changed.length) * rate(mate) / rate(event));
+					changed.length = std::clamp<time::Samples>(
+						changed.length, 0, std::max<time::Samples>(room - (mate.*other).length, 0));
+					mate.*own = changed;
+				}
+				context.emit("audioEvent.changed", {{"event", toJson(mate)}});
+			}
 			return result;
 		}
 
@@ -901,8 +925,12 @@ namespace gnubase::engine
 				"the shape. What isn't given stays. Together they fit into the event (on a warped event, into the "
 				"sample frames it plays for at the clip's sample rate); fades that no longer "
 				"fit, as a warped event's after a tempo change or a warp marker move, may still change if they don't "
-				"grow together. A crossfade replaces the fades at the ends it joins while it plays.",
-				object({{"event", id}, {"fadeIn", fade}, {"fadeOut", fade}}, {"event"}), result("event"), false},
+				"grow together. A crossfade replaces the fades at the ends it joins while it plays. With wholeGroups, "
+				"the other audio events of its group (event.group) get the same fades, as long in seconds, as far as "
+				"they fit.",
+				object({{"event", id}, {"fadeIn", fade}, {"fadeOut", fade}, {"wholeGroups", {{"type", "boolean"}}}},
+					{"event"}),
+				result("event"), false},
 			setEventFades);
 		add(engine,
 			{"clip.setFades", 1,

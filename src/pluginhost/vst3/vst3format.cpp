@@ -8,6 +8,10 @@
 #include "pluginterfaces/vst/ivstaudioprocessor.h"
 #include "public.sdk/source/vst/hosting/module.h"
 
+#ifdef _WIN32
+#include "platform/winutf8.h"
+#endif
+
 #include <algorithm>
 #include <cctype>
 #include <stdexcept>
@@ -125,7 +129,12 @@ namespace gnubase::pluginhost
 				std::string error;
 				VST3::Hosting::Module::Ptr module = VST3::Hosting::Module::create(path, error);
 				if (!module)
+				{
+#ifdef _WIN32
+					error = moduleErrorToUtf8(error, path, CP_ACP);
+#endif
 					throw std::runtime_error("cannot load the VST3 module " + path + ": " + error);
+				}
 				return std::make_unique<Vst3Factory>(std::move(module));
 			}
 		};
@@ -135,4 +144,13 @@ namespace gnubase::pluginhost
 	{
 		return std::make_unique<Vst3Format>();
 	}
+
+#ifdef _WIN32
+	std::string moduleErrorToUtf8(const std::string& error, const std::string& path, const unsigned codePage)
+	{
+		const size_t found = error.find(path);
+		const size_t message = found == std::string::npos ? 0 : found + path.size();
+		return error.substr(0, message) + utf8(wide(error.substr(message), codePage).c_str());
+	}
+#endif
 }
