@@ -339,13 +339,14 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   before it creates the project) and Open Hub When Closing Projects (`hub.openWhenClosingProjects`, on by default: Close
   Project opens the start screen, p. 125), and under Projects and User Locations the lists of the Projects page in one
   list: Recent Projects, Project Templates and each user location of `hub.userLocations`, in the order
-  `hub.projectsPageOrder` gives. Add User Location... asks for a folder in a folder dialog and adds it at the end, unless it is in the list
-  already, and selects it, Remove User Location takes the selected user location away, and Move Up and Move Down move
-  the selected row, which reorders the lists on the Projects page (pp. 124-125). OK sets them, `hub.projectsPageOrder`
-  and `hub.userLocations` in the rows' order, Cancel keeps them; either opens the start screen again, whose columns then
-  come in that order. Its title, headings, labels, buttons and fixed list names come from the string table (`hub.*`,
-  `start.*` and `common.*`), as do the titles of its Browse... and Add User Location... folder dialogs
-  ([localization.md](localization.md)); user locations stay user data in the list. Show Web Content has nothing to show.
+  `hub.projectsPageOrder` gives. Add User Location... asks for a folder in a folder dialog and adds it at the end,
+  unless it is in the list already, and selects it, Remove User Location takes the selected user location away, and
+  Move Up and Move Down move the selected row, which reorders the lists on the Projects page (pp. 124-125). OK sets
+  them, `hub.projectsPageOrder` and `hub.userLocations` in the rows' order, Cancel keeps them; either opens the start
+  screen again, whose columns then come in that order. Its title, headings, labels, buttons and fixed list names come
+  from the string table (`hub.*`, `start.*` and `common.*`), as do the titles of its Browse... and Add User Location...
+  folder dialogs ([localization.md](localization.md)); user locations stay user data in the list. Show Web Content has
+  nothing to show.
 - **The Project menu's Project Preview items** (reference manual pp. 132-133). Create sends `project.createPreview` and
   stays enabled whether or not Create when Closing Projects is on; Set Preview Start to Cursor
   sends `project.setPreviewStart` without a position; Remove sends `project.removePreview` and is disabled
@@ -411,8 +412,8 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 ## Not yet
 
 The reference's hub beyond the start screen, its project location, user locations, the Projects page's lists' order and
-sorting, template descriptions and categories, web content and Open Hub When Closing Projects; several open projects
-with Activate Project; the time of the last edit in auto save names.
+sorting, template descriptions and categories, and web content; several open projects with Activate Project; the time of
+the last edit in auto save names.
 
 Quit requests (#615): what the OS does with the question's window (the Dock's Quit with the main window minimized, a
 Linux session's logout) is not checked. The tests minimize the window and read SDL's window flags on Windows and macOS

@@ -44,13 +44,15 @@ media.
 
 - **Placement.** With `placement` `timecode` (Import at Timecode Position) each clip goes to its own timecode in the
   project: the same hours, minutes and seconds and the same part of a second in frames, whatever the two frame rates
-  are. With `absolute` (Import at Absolute Time) the timecode of the composition's start goes there and the clips keep
-  their distances in time, which differs only where one of the rates is pulled down. A composition's start is the first
+  are; in a drop-frame project, the labels it skips at the start of a minute become the first one there is. With
+  `absolute` (Import at Absolute Time) the timecode of the composition's start goes there and the clips keep their
+  distances in time, which differs only where one of the rates is pulled down. A composition's start is the first
   timecode of its timecode track; without one it is the project's start. A timecode before the project's start is
   refused. Where the events reach past the project's end, the project gets longer.
 - **Transitions** become crossfades between the two clips' events (`crossfade.set`) where the clips overlap: a dissolve
   is a linear equal gain one, a mixdown has the clips' own fades there (`equalGain` or `equalPower` when both are of the
-  same kind, else `custom`), and `equalPower` without any.
+  same kind, else `custom`), and `equalPower` without any. A dissolve between a clip and a filler is the clip's linear
+  fade in or fade out over the transition's length.
 - **Volume.** A clip in a Mono Audio Gain effect gets that gain as its event's volume, or as its volume curve where it
   changes; with `clipGainAsAutomation` (Import Clip Gain as Automation) as volume automation of the new track instead,
   with the events at 0 dB. The manual only says what the option does when it is on; without it the gain stays with the
@@ -93,7 +95,8 @@ time, or at the range's start, rounded to a frame.
 - `version` 1 writes an OMF 1.0 file, which has no clip names, fades, transitions and volumes (all "OMF 2.0 only" in the
   manual), so that crossfades are cuts there.
 - `quantizeToFrames` (Quantize Events to Frames) moves each clip to the nearest frame of the project's frame rate,
-  counted from the file's start; where a clip would then overlap the one before, what overlaps is cut off its start.
+  counted from the file's start; where a clip would then overlap the one before, what overlaps is cut off its start. A
+  crossfade's transition and fades fit the overlap that is then left, and without one it is a cut.
 
 Not exported: warping. Warped clips are written as if they played unwarped.
 

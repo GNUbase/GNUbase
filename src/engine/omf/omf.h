@@ -49,15 +49,15 @@ namespace gnubase::engine::omf
 		double length = 0.0;
 		double offset = 0.0; // into the media
 		size_t media = 0;    // in File::media
-		// Its fades (the source clip's FadeInLength and FadeOutLength), 0 for none, and whether they are fades of
-		// the power (FadeType LinearPower) rather than of the amplitude.
+		// Its fades (the source clip's FadeInLength and FadeOutLength, or a dissolve from or to a filler), 0 for none,
+		// and whether they are fades of the power (FadeType LinearPower) rather than of the amplitude.
 		double fadeIn = 0.0;
 		double fadeOut = 0.0;
 		bool fadeInPower = false;
 		bool fadeOutPower = false;
 		std::string name;            // of the mob it refers to, empty without one
 		std::vector<GainPoint> gain; // its volume (Mono Audio Gain), in straight lines; one point for a constant one
-		bool transition = false;     // a transition from the clip before overlaps it and this one
+		bool transition = false;     // a transition from the clip right before overlaps it and this one
 		bool dissolve = false;       // which fades them itself, instead of mixing them with their own fades
 	};
 

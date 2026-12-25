@@ -742,7 +742,10 @@ namespace gnubase::ui
 			[this](Window& window, Rml::Element*)
 			{ unlessUnsaved(window, [this, id = window.id()] { revert(id); }); }});
 		keys.enableWhen("file.revert", [this](Window&, Rml::Element*) { return !m_file.empty(); });
-		keys.add({"file.close", "Closes the project and opens the start screen.", [this](Window& window, Rml::Element*)
+		keys.add({"file.close",
+			"Closes the project and opens the start screen, unless Open Hub When Closing Projects is off in the Hub "
+			"Settings.",
+			[this](Window& window, Rml::Element*)
 			{ unlessUnsaved(window, [this, id = window.id()] { closeProject(id); }); }});
 		// The Project menu's Project Preview items (reference manual pp. 132-133): Create, Set Preview Start to Cursor,
 		// Remove, and Create when Closing Projects, which is the user setting of that name.

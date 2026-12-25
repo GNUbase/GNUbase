@@ -563,19 +563,44 @@ namespace gnubase::engine::omf
 				const double duration = length(segment, editRate);
 				if (is(segment, "SEQU"))
 				{
-					uint32_t transition = 0; // the one before the component
+					uint32_t transition = 0;   // the one before the component
+					bool endsWithClip = false; // the component before that
+					const double tolerance = 0.5 / editRate;
 					for (const uint32_t component : componentsOf(segment))
 					{
 						const size_t before = clips.size();
+						const double start = position;
 						walk(component, editRate, position, clips, depth + 1);
-						if (transition != 0 && before > 0 && clips.size() > before)
+						if (is(component, "TRAN"))
 						{
-							clips[before].transition = true;
-							clips[before].dissolve =
+							transition = component;
+							continue;
+						}
+						const bool found = clips.size() > before;
+						if (transition != 0)
+						{
+							const bool startsWithClip = found && clips[before].position <= start + tolerance;
+							const bool dissolve =
 								effectOf(reference(transition, "OMFI:TRAN:Effect")).find("Dissolve") !=
 								std::string::npos;
+							if (startsWithClip && endsWithClip)
+							{
+								clips[before].transition = true;
+								clips[before].dissolve = dissolve;
+							}
+							else if (dissolve && startsWithClip) // from a filler: a fade in
+							{
+								clips[before].fadeIn = length(transition, editRate);
+								clips[before].fadeInPower = false;
+							}
+							else if (dissolve && endsWithClip) // to a filler: a fade out
+							{
+								clips[before - 1].fadeOut = length(transition, editRate);
+								clips[before - 1].fadeOutPower = false;
+							}
 						}
-						transition = is(component, "TRAN") ? component : 0;
+						transition = 0;
+						endsWithClip = found && clips.back().position + clips.back().length >= position - tolerance;
 					}
 					return;
 				}

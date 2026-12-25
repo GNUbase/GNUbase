@@ -109,8 +109,12 @@ namespace gnubase::engine
 				static_cast<double>(start.frame) + (seconds * start.fps / (start.pullDown ? 1.001 : 1.0));
 			const auto whole = static_cast<int64_t>(std::floor(frame + 1e-6));
 			time::Timecode label = time::fromFrameNumber(whole, rate);
-			const double rest = (label.frames + (frame - static_cast<double>(whole))) / start.fps;
+			double rest = (label.frames + (frame - static_cast<double>(whole))) / start.fps;
 			label.frames = 0;
+			// Drop-frame rates skip a fifteenth of a second of labels at the start of each minute but every tenth:
+			// those times go to the first label there is.
+			if (projectRate.dropFrame && label.seconds == 0 && label.minutes % 10 != 0)
+				rest = std::max(rest, 1.0 / 15.0);
 			return time::toSeconds(label, projectRate) + (rest * (projectRate.pullDown ? 1.001 : 1.0));
 		}
 
@@ -135,8 +139,16 @@ namespace gnubase::engine
 				for (size_t p = 0; p < gain.size() && gain[p].time <= end; ++p)
 				{
 					const bool last = p + 1 == gain.size() || gain[p + 1].time > end;
+					// The line to a point after the next clip's start goes on up to there.
+					const bool cut = last && p + 1 < gain.size() && gain[p].time < end;
 					points.push_back({{"position", at(gain[p].time)}, {"value", decibels(gain[p].gain, most)},
-						{"shape", last ? "step" : "linear"}});
+						{"shape", last && !cut ? "step" : "linear"}});
+					if (cut)
+					{
+						const double part = (end - gain[p].time) / (gain[p + 1].time - gain[p].time);
+						const double there = gain[p].gain + ((gain[p + 1].gain - gain[p].gain) * part);
+						points.push_back({{"position", at(end)}, {"value", decibels(there, most)}, {"shape", "step"}});
+					}
 				}
 			}
 			return points;
@@ -307,7 +319,7 @@ namespace gnubase::engine
 						}
 						// The clip's fades in frames of the media, the fade in first where they don't both fit.
 						int64_t fadeIn = std::clamp<int64_t>(frames(clip.fadeIn, rate), 0, length);
-						int64_t fadeOut = std::clamp<int64_t>(frames(clip.fadeOut, rate), 0, length - fadeIn);
+						const int64_t fadeOut = std::clamp<int64_t>(frames(clip.fadeOut, rate), 0, length - fadeIn);
 						// A transition's are its crossfade's: the clip before overlaps this one's start.
 						if (clip.transition && previous != 0)
 						{
@@ -322,11 +334,12 @@ namespace gnubase::engine
 								crossfade.update({{"from", previous}, {"to", id}});
 								run("crossfade.set", crossfade);
 								fadeIn = 0;
+								if (beforeFade > 0)
+									run("audioEvent.setFades", {{"event", previous}, {"fadeOut", {{"length", 0}}}});
 							}
 						}
 						before = id;
-						if (i + 1 < track.clips.size() && track.clips[i + 1].transition)
-							beforeFade = std::exchange(fadeOut, 0);
+						beforeFade = fadeOut;
 						const auto fade = [](int64_t fadeLength, bool power)
 						{ return Json{{"length", fadeLength}, {"shape", power ? "equalPower" : "linear"}}; };
 						if (fadeIn > 0 || fadeOut > 0)
@@ -794,7 +807,7 @@ namespace gnubase::engine
 						const fs::path name = embed ? path.filename() : path.stem();
 						dataPath = createFreeFile(folder, fs::u8path(name.u8string() + ".wav"), inFolder);
 						(embed ? temporary.paths : copied).push_back(dataPath.u8string());
-						if (rewrite)
+						if (rewrite || sampleFormat) // convertSampleRate writes 32-bit float
 							writePart(media, dataPath, sampleFormat, from, to);
 						else
 							convertSampleRate(media.path, {dataPath.u8string()}, media.sampleRate);
@@ -980,17 +993,21 @@ namespace gnubase::engine
 					in.fadesIn = &crossfade;
 					crossfaded = overlapEnd;
 				}
+				// Quantize Events to Frames moves a clip to the nearest frame.
+				const auto positionOf = [&](time::Samples from) -> time::Samples
+				{
+					const time::Samples position = from - start;
+					return quantize ? std::llround(std::round(static_cast<double>(position) / frame) * frame)
+									: position;
+				};
 				std::vector<uint32_t> components;
 				time::Samples at = 0;
 				for (const Plays& each : plays)
 				{
 					const AudioEvent& event = *each.piece->event;
-					// Quantize Events to Frames moves the clip to the nearest frame, and cuts off what would then
-					// overlap the clip before.
+					// What would then overlap the clip before is cut off.
 					time::Samples from = each.from;
-					time::Samples position = from - start;
-					if (quantize)
-						position = std::llround(std::round(static_cast<double>(position) / frame) * frame);
+					time::Samples position = positionOf(from);
 					time::Samples overlap = std::max<time::Samples>(at - position, 0);
 					if (overlap > 0 && each.fadesIn == nullptr)
 					{
@@ -1029,24 +1046,30 @@ namespace gnubase::engine
 						mediaEnd =
 							std::clamp<int64_t>(std::llround(frameAt(each.to) + handles), mediaStart + 1, media.length);
 					}
-					// The fades at its ends: its own, or the crossfade's, whose length of 0 is all of the overlap.
-					const auto crossfadeOver = [&](time::Samples frames, FadeShape shape, time::Samples samples)
+					// The fades at its ends: its own, or the crossfade's, whose length of 0 is all of the overlap. They
+					// take the same part of the overlap that quantizing leaves as of the project's.
+					const auto crossfadeOver =
+						[&](time::Samples frames, FadeShape shape, time::Samples original, time::Samples left)
 					{
 						Fade fade;
 						fade.shape = shape;
+						const auto whole = static_cast<double>(original);
 						fade.length =
-							frames != 0 ? frames : std::llround(static_cast<double>(samples) / each.piece->ratio);
+							std::llround((frames != 0 ? static_cast<double>(frames) : whole / each.piece->ratio) *
+								static_cast<double>(left) / whole);
 						return fade;
 					};
 					Fade fadeIn;
 					if (each.fadesIn != nullptr)
-						fadeIn = crossfadeOver(each.fadesIn->length, each.fadesIn->shape, overlap);
+						fadeIn = crossfadeOver(
+							each.fadesIn->length, each.fadesIn->shape, (&each - 1)->to - each.from, overlap);
 					else if (fades && from == each.piece->eventStart && !crossfadeApplies(project, event))
 						fadeIn = event.fadeIn;
 					Fade fadeOut;
 					if (each.fadesOut != nullptr)
-						fadeOut = crossfadeOver(
-							each.fadesOut->outLength, each.fadesOut->outShape, each.to - (&each + 1)->from);
+						fadeOut = crossfadeOver(each.fadesOut->outLength, each.fadesOut->outShape,
+							each.to - (&each + 1)->from,
+							std::max<time::Samples>(position + length - positionOf((&each + 1)->from), 0));
 					else if (fades && each.to == each.piece->eventEnd && crossfadedOut.count(event.id) == 0)
 						fadeOut = event.fadeOut;
 					const uint32_t master = masterOf(poolClip, mediaStart, mediaEnd);
