@@ -46,8 +46,9 @@ cut at the longest project's end, and without points of expressions it doesn't k
 long after its end its points still play, while the instrument lets it fade: up to the part's end, and until another
 note starts on its key. The instrument gets them after the note-off, as it gets what an MPE device sends for a released
 note. Cutting a note leaves the release phase with the rest, gluing keeps that of the note that ends last, and
-stretching stretches it. Not played yet: the release phases of drum sounds that go to an output of their own, and Merge
-MIDI in Loop leaves out release phases.
+stretching stretches it. A jump of playback into a release phase, and a cycle lap whose play probability left the note
+out, play nothing of it. Not played yet: the release phases of drum sounds that go to an output of their own. Merge MIDI
+in Loop drops the release phase of the notes that go through MIDI effects and keeps that of the others.
 
 **Cutting and resizing.** Splitting a part with `splitNotes` (`event.split`) leaves the first piece of a cut note its
 points before the cut, and the rest gets the points from the cut on, moved back by the cut, with each expression's
@@ -323,7 +324,9 @@ builder keeps all 131 MIDI kinds and ignores unknown kinds and points for keys w
 - The toolbar switch that records expression for a selected note from MIDI input (pp. 1303, 1308), the dialog that sets
   which MIDI messages record as expression (pp. 1314-1315), and a release phase for the notes recorded while the sustain
   pedal is held (p. 1305).
-- A plugin's own expressions with their names and ranges (VST3 custom note expressions), CLAP and MIDI 2.0 per-note
-  controllers in the adapters, MPE output that allocates channels for notes that share one and a pitch range other
-  than 48, chasing expression after a jump into a note, per-note expression in DAWproject's own note content, and the
-  arpeggiator and chord generator moving the expression of the notes they play (#1516).
+- A plugin's own expressions in the engine and the UI: the wrapper lists them with their names and ranges
+  (`plugin::NoteExpressions`, [plugin-api.md](../plugin-api.md)), but no engine command reports them and a note's
+  `expressions` can't hold them. Per-note MIDI 2.0 packets from the engine to hosted plugins, and expressions that
+  hosted plugins send, which their slot drops. MPE output that allocates channels for notes that share one and a pitch
+  range other than 48, chasing expression after a jump into a note, per-note expression in DAWproject's own note content,
+  and the arpeggiator and chord generator moving the expression of the notes they play (#1516).

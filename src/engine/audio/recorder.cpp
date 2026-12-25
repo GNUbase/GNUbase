@@ -334,6 +334,7 @@ namespace gnubase::engine
 		m_channels = std::max(channels, 0);
 		m_maxFrames = maxFrames;
 		m_sending = false;
+		m_receiving.store(false, std::memory_order_relaxed);
 		m_midiSending = false;
 		m_chunks.clear();
 		m_midiChunks.clear();
@@ -533,6 +534,7 @@ namespace gnubase::engine
 			// Disarmed while recording: the disk thread ends the recording on a chunk that isn't recorded.
 			if (m_sending && send(block, 0, 0, -1))
 				m_sending = false;
+			m_receiving.store(m_sending, std::memory_order_release);
 			return;
 		}
 		// Runs of frames that are recorded at consecutive positions, or not recorded, one chunk each.
@@ -551,6 +553,9 @@ namespace gnubase::engine
 			start = i;
 			first = position;
 		}
+		// The next block's input goes on where this one's ended, the offset back.
+		m_receiving.store(
+			m_sending || played.recordedEnd() > deviceFrame + block.frames - offset, std::memory_order_release);
 	}
 
 	bool Recorder::send(

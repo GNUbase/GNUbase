@@ -675,6 +675,32 @@ namespace gnubase::plugin::remote
 			}
 			return true;
 		}
+		case Message::NoteExpressions:
+		{
+			auto* expressions = gnubase::plugin::extension<NoteExpressions>(plugin);
+			const uint32_t port = request.u32();
+			const uint32_t channel = request.u32();
+			if (expressions == nullptr || !request.ok())
+			{
+				error = "the plugin doesn't list its note expressions";
+				return false;
+			}
+			const std::vector<NoteExpressionInfo> list = expressions->noteExpressions(port, channel);
+			reply.u32(static_cast<uint32_t>(list.size()));
+			for (const NoteExpressionInfo& each : list)
+			{
+				reply.u32(each.id);
+				reply.string(each.name);
+				reply.string(each.shortName);
+				reply.string(each.unit);
+				reply.f64(each.minValue);
+				reply.f64(each.maxValue);
+				reply.f64(each.defaultValue);
+				reply.u32(each.stepCount);
+				reply.u32(each.flags);
+			}
+			return true;
+		}
 		case Message::NoteNames:
 		{
 			auto* noteNames = gnubase::plugin::extension<NoteNames>(plugin);

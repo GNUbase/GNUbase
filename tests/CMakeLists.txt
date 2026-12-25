@@ -103,6 +103,8 @@ add_executable(gnubase-tests
 	eventdisplay_tests.cpp
 	eventedit_tests.cpp
 	eventediting_tests.cpp
+	eventgroups_tests.cpp
+	eventslip_tests.cpp
 	exportqueue_tests.cpp
 	externaleffects_tests.cpp
 	fade_tests.cpp
@@ -357,6 +359,9 @@ if(GNUBASE_TEST_PLUGINS)
 	gnubase_target_defaults(gnubase-testpluginhost)
 	target_sources(gnubase-tests PRIVATE pluginhost_tests.cpp)
 	target_sources(gnubase-tests PRIVATE pluginhostcounts_tests.cpp)
+	if(WIN32)
+		target_sources(gnubase-tests PRIVATE pluginhostdialogs_tests.cpp)
+	endif()
 	target_sources(gnubase-tests PRIVATE editorframes_tests.cpp)
 	# The plugin notice's window tests (#65) reload test plugins in the tests' plugin host, so they are left out
 	# where the test plugins are, as in ui-macos.yml.

@@ -157,6 +157,23 @@ namespace
 			step();
 		}
 
+		// A drag with Alt, which copies, that Ctrl, pressed once it started, restricts: held at the press too, the two
+		// slip the content (#2905).
+		void restrictedCopy(double x, double y, double toX, double toY)
+		{
+			auto* clock = dynamic_cast<ui::SystemInterface*>(Rml::GetSystemInterface());
+			REQUIRE(clock != nullptr);
+			clock->freeze(true);
+			automation.press(std::nullopt, at(x, y), ui::MouseButton::Left, {"alt"});
+			clock->advance(1.0); // past the drag delay
+			automation.move(std::nullopt, at((x + toX) / 2.0, (y + toY) / 2.0), {"ctrl", "alt"});
+			automation.move(std::nullopt, at(toX, toY), {"ctrl", "alt"});
+			automation.release(std::nullopt, at(toX, toY), ui::MouseButton::Left, {"ctrl", "alt"});
+			clock->advance(1.0); // no double click with the next press
+			clock->freeze(false);
+			step();
+		}
+
 		Json parts() { return call("project.get").at("midiParts"); }
 		Json audioEvents() { return call("project.get").at("audioEvents"); }
 		Json audioParts() { return call("project.get").at("audioParts"); }
@@ -1989,9 +2006,14 @@ TEST_CASE("the mouse pointer shows what a press with the modifier keys held does
 	CHECK(pointer() == "objectSelection");
 	context.ProcessKeyUp(Rml::Input::KI_LMETA, 0);
 
+	// Ctrl and Alt, Slip Event Content's, over an event show where a drag moves its content (#2905).
+	moveTo(x == 200 ? 201 : 200, 60, Rml::Input::KM_CTRL | Rml::Input::KM_ALT);
+	CHECK(pointer() == "resize");
+
 	// The tool modifiers are the user's: with Split Event on Ctrl and Alt, Alt alone splits nothing, and the drag
 	// copies instead, Alt being the copy modifier's.
-	f.call("settings.set", {{"key", "ui.toolModifiers"}, {"value", {{"select.splitEvent", "ctrl+alt"}}}});
+	f.call("settings.set",
+		{{"key", "ui.toolModifiers"}, {"value", {{"select.splitEvent", "ctrl+alt"}, {"select.slipContent", ""}}}});
 	REQUIRE(f.waitUntil(
 		[&]
 		{
@@ -3116,7 +3138,7 @@ TEST_CASE("Ctrl and a drag moves or copies events only across or only up and dow
 	CHECK(f.parts()[0].at("position") == 4 * g_quarter);
 	// With Alt too, a copy two seconds later on the same track, though the mouse ends lower.
 	REQUIRE(f.waitUntil([&f] { return f.lanes("events")[2].events.size() == 1; })); // once the display shows it
-	f.drag(250, 100, 450, 130, {"ctrl", "alt"});
+	f.restrictedCopy(250, 100, 450, 130);
 	REQUIRE(f.waitUntil([&f] { return f.parts().size() == 2; }));
 	CHECK(f.parts()[1].at("position") == 8 * g_quarter);
 	CHECK(f.parts()[1].at("track") == midi.at("id"));
@@ -3125,15 +3147,15 @@ TEST_CASE("Ctrl and a drag moves or copies events only across or only up and dow
 	REQUIRE(f.waitUntil([&f] { return f.lanes("events")[2].events.size() == 2; }));
 	f.click(450, 100, {"ctrl"});
 	CHECK(f.display.selection().empty());
-	// Ctrl and Alt on an event that isn't selected copies it alone, as Alt does, rather than adding it.
+	// On an event that isn't selected, it copies that one alone.
 	f.display.select({f.event});
-	f.drag(300, 100, 500, 105, {"ctrl", "alt"});
+	f.restrictedCopy(300, 100, 500, 105);
 	REQUIRE(f.waitUntil([&f] { return f.parts().size() == 3; }));
 	CHECK(f.parts()[2].at("position") == 8 * g_quarter);
 	CHECK(f.audioEvents().size() == 1);
 }
 
-TEST_CASE("a Ctrl, Alt and a drag mostly up or down copies only onto a track it can land on", "[unit]")
+TEST_CASE("an Alt drag restricted with Ctrl mostly up or down copies only onto a track it can land on", "[unit]")
 {
 	Fixture f;
 	const Json below = f.call("track.add", {{"type", "midi"}}).at("track");
@@ -3144,7 +3166,7 @@ TEST_CASE("a Ctrl, Alt and a drag mostly up or down copies only onto a track it 
 	// Mostly down onto the MIDI track below: a copy at the same time, selected.
 	f.display.select({f.part});
 	f.step();
-	f.drag(150, 60, 160, 100, {"ctrl", "alt"});
+	f.restrictedCopy(150, 60, 160, 100);
 	REQUIRE(f.waitUntil([&f] { return f.parts().size() == 2; }));
 	CHECK(f.parts()[1].at("track") == below.at("id"));
 	CHECK(f.parts()[1].at("position") == 2 * g_quarter);
@@ -3154,14 +3176,14 @@ TEST_CASE("a Ctrl, Alt and a drag mostly up or down copies only onto a track it 
 	// Mostly down but staying on its own track: nothing, not a copy on top of the original.
 	f.display.select({f.part});
 	f.step();
-	f.drag(150, 60, 152, 65, {"ctrl", "alt"});
+	f.restrictedCopy(150, 60, 152, 65);
 	f.step();
 	CHECK(f.parts().size() == 2);
 	CHECK(steps() == before + 1);
 	CHECK(f.display.selection() == std::vector<uint64_t>{f.part});
 
 	// Mostly up onto the audio track: its type doesn't fit, so nothing.
-	f.drag(150, 60, 152, 20, {"ctrl", "alt"});
+	f.restrictedCopy(150, 60, 152, 20);
 	f.step();
 	CHECK(f.parts().size() == 2);
 	CHECK(steps() == before + 1);
@@ -3818,6 +3840,39 @@ TEST_CASE("Group Editing takes the events that a folded folder in the group hide
 	f.drag(225, 60, 325, 60);
 	REQUIRE(f.waitUntil([&f] { return f.object("audioEvents", f.event).at("position") == 144000; }));
 	CHECK(f.object("audioEvents", twin).at("position") == 144000);
+}
+
+TEST_CASE("a folder part brings the groups of the events it contains, and slips its contents (#2905, #2908)", "[unit]")
+{
+	FolderFixture f(true);
+	f.call("audioEvent.set", {{"event", f.event}, {"offset", 48000}});
+	f.call("snap.set", {{"on", false}});
+	f.call("event.group", {{"events", {f.part, f.outside}}});
+	REQUIRE(f.waitUntil(
+		[&f]
+		{
+			const Json& project = f.display.project();
+			return project.at("audioEvents")[0].at("offset") == 48000 && !f.display.snap().on &&
+				project.at("midiParts")[0].at("group") != 0;
+		}));
+
+	// The part below, on the second lane, is grouped with one in the folder part: they are selected and taken out
+	// together, although a folded folder hides the other.
+	const std::vector<uint64_t> all = {f.event, f.part, f.outside};
+	f.click(110, 20);
+	CHECK(f.display.selection() == all);
+	f.click(150, 60, {"ctrl"});
+	CHECK(f.display.selection() == std::vector<uint64_t>{f.event});
+	f.click(110, 20);
+	CHECK(f.display.selection() == all);
+
+	// Ctrl, Alt and a drag slips what it contains, in one undo step.
+	const size_t before = f.steps();
+	f.drag(150, 20, 170, 20, {"ctrl", "alt"});
+	REQUIRE(f.waitUntil([&f] { return f.object("audioEvents", f.event).at("offset") == 38400; }));
+	CHECK(f.object("audioEvents", f.event).at("position") == 96000);
+	CHECK(f.object("midiParts", f.part).at("position") == 2 * g_quarter);
+	CHECK(f.steps() == before + 1);
 }
 
 TEST_CASE("folder parts follow the folder data setting, nested folders and Select All", "[unit]")
@@ -6797,6 +6852,407 @@ TEST_CASE("locked events and shared copies show an icon in their upper right cor
 	REQUIRE(f.waitUntil([&] { return mark(audioPart, "shared") != nullptr && mark(audioCopy, "shared") != nullptr; }));
 	f.call("event.toRealCopy", {{"events", {audioCopy}}});
 	REQUIRE(f.waitUntil([&] { return mark(audioPart, "shared") == nullptr && mark(audioCopy, "shared") == nullptr; }));
+}
+
+TEST_CASE("Events to Front and to Back restack the selected events, and the display draws what plays (#2906)", "[unit]")
+{
+	Fixture f;
+	// A second event over the last half of the first: from 2.25 to 2.75 seconds, in front as added last.
+	const auto second = f.call("event.copy", {{"events", {f.event}}, {"delta", 12000}}).at("events")[0].get<uint64_t>();
+	const auto drawn = [&f](const char* lanes)
+	{
+		std::vector<std::pair<double, double>> spans;
+		for (const ui::TimeSpan& span : f.lanes(lanes)[0].events)
+			spans.emplace_back(span.start, span.end());
+		return spans;
+	};
+	using Spans = std::vector<std::pair<double, double>>;
+	REQUIRE(f.waitUntil([&] { return drawn("events") == Spans{{2.0, 2.25}, {2.25, 2.75}}; }));
+
+	// The first one selected shows only where it plays, on top of nothing.
+	f.display.select({f.event});
+	CHECK(drawn("selected-events") == Spans{{2.0, 2.25}});
+	f.run("edit.toFront");
+	REQUIRE(f.waitUntil([&] { return drawn("events") == Spans{{2.0, 2.5}, {2.5, 2.75}}; }));
+	CHECK(drawn("selected-events") == Spans{{2.0, 2.5}});
+	f.click(240, 20); // where they overlap, a click takes the one in front
+	CHECK(f.display.selection() == std::vector<uint64_t>{f.event});
+	f.run("edit.toBack");
+	REQUIRE(f.waitUntil([&] { return drawn("events") == Spans{{2.0, 2.25}, {2.25, 2.75}}; }));
+	f.click(240, 20);
+	CHECK(f.display.selection() == std::vector<uint64_t>{second});
+	f.call("history.undo");
+	REQUIRE(f.waitUntil([&] { return drawn("events") == Spans{{2.0, 2.5}, {2.5, 2.75}}; }));
+}
+
+TEST_CASE("audio parts are drawn and picked where their events are stacked (#2906)", "[unit]")
+{
+	Fixture f;
+	using Spans = std::vector<std::pair<double, double>>;
+	const auto drawn = [&f](const char* lanes)
+	{
+		Spans spans;
+		for (const ui::TimeSpan& span : f.lanes(lanes)[0].events)
+			spans.emplace_back(span.start, span.end());
+		return spans;
+	};
+	// The second one from 2.25 to 2.75 seconds, in front as added last; the first from 2 to 2.5.
+	const auto second = f.call("event.copy", {{"events", {f.event}}, {"delta", 12000}}).at("events")[0].get<uint64_t>();
+	const auto toPart = [&f](uint64_t event)
+	{ return f.call("event.toPart", {{"events", {event}}}).at("events")[0].get<uint64_t>(); };
+	const Spans secondInFront = {{2.0, 2.25}, {2.25, 2.75}};
+	const Spans firstInFront = {{2.0, 2.5}, {2.5, 2.75}};
+	// The first one's id, the second one's.
+	const auto restack = [&](uint64_t a, uint64_t b)
+	{
+		REQUIRE(f.waitUntil([&] { return drawn("events") == secondInFront; }));
+		f.click(240, 20); // where they overlap, a click takes the one in front
+		CHECK(f.display.selection() == std::vector<uint64_t>{b});
+		f.display.select({a});
+		CHECK(drawn("selected-events") == Spans{{2.0, 2.25}});
+		f.run("edit.toFront");
+		REQUIRE(f.waitUntil([&] { return drawn("events") == firstInFront; }));
+		CHECK(drawn("selected-events") == Spans{{2.0, 2.5}});
+		f.click(240, 20);
+		CHECK(f.display.selection() == std::vector<uint64_t>{a});
+		f.run("edit.toBack");
+		REQUIRE(f.waitUntil([&] { return drawn("events") == secondInFront; }));
+		f.click(240, 20);
+		CHECK(f.display.selection() == std::vector<uint64_t>{b});
+		f.call("history.undo");
+		REQUIRE(f.waitUntil([&] { return drawn("events") == firstInFront; }));
+		f.click(240, 20);
+		CHECK(f.display.selection() == std::vector<uint64_t>{a});
+	};
+	SECTION("two parts")
+	{
+		const uint64_t a = toPart(f.event);
+		const uint64_t b = toPart(second);
+		REQUIRE(f.waitUntil([&f] { return f.display.project().at("audioParts").size() == 2; }));
+		restack(a, b);
+	}
+	SECTION("a part over an event")
+	{
+		const uint64_t b = toPart(second);
+		REQUIRE(f.waitUntil([&f] { return f.display.project().at("audioParts").size() == 1; }));
+		restack(f.event, b);
+	}
+	SECTION("an event over a part")
+	{
+		const uint64_t a = toPart(f.event);
+		REQUIRE(f.waitUntil([&f] { return f.display.project().at("audioParts").size() == 1; }));
+		restack(a, second);
+	}
+	SECTION("a muted part plays nothing and hides nothing")
+	{
+		const uint64_t b = toPart(second);
+		f.call("event.set", {{"events", {b}}, {"mute", true}});
+		REQUIRE(f.waitUntil([&] { return drawn("events") == firstInFront; }));
+		CHECK(drawn("muted-events") == Spans{{2.5, 2.75}});
+	}
+}
+
+TEST_CASE("fades of a grouped event change those of its group, on hidden tracks too (#2908)", "[unit]")
+{
+	Fixture f;
+	const Json first = f.audioEvents()[0];
+	const Json track = f.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}}).at("track").at("id");
+	const auto add = [&](int64_t position, int64_t length)
+	{
+		return f
+			.call("audioEvent.add",
+				{{"track", track}, {"clip", first.at("clip")}, {"position", position}, {"length", length}})
+			.at("event")
+			.at("id")
+			.get<uint64_t>();
+	};
+	const uint64_t mate = add(96000, 48000);
+	const uint64_t brief = add(192000, 2400);
+	const uint64_t alone = add(240000, 48000);
+	f.call("event.group", {{"events", {f.event, mate, brief}}});
+	const auto length = [&f](uint64_t id, const char* fade)
+	{
+		for (const Json& event : f.audioEvents())
+			if (event.at("id") == id)
+				return fadeLength(event, fade);
+		return int64_t{-1};
+	};
+	const auto steps = [&f] { return f.call("history.get").at("steps").size(); };
+	REQUIRE(f.waitUntil([&f] { return f.lanes("events").size() == 3 && f.lanes("events")[2].events.size() == 3; }));
+
+	SECTION("the mouse wheel")
+	{
+		f.call("settings.set", {{"key", "editing.wheelEventVolumeAndFades"}, {"value", true}});
+		f.step();
+		const size_t before = steps();
+		f.automation.wheel(std::nullopt, f.at(210, 20), 0.0F, -1.0F, {"shift"});
+		REQUIRE(f.waitUntil([&] { return length(f.event, "fadeIn") == 4800; }));
+		CHECK(length(mate, "fadeIn") == 4800);
+		CHECK(length(brief, "fadeIn") == 2400); // as far as it fits
+		CHECK(length(alone, "fadeIn") == 0);
+		CHECK(steps() == before + 1);
+	}
+	SECTION("with the track hidden")
+	{
+		f.display.setHiddenTracks({track.get<uint64_t>()});
+		REQUIRE(f.waitUntil([&f] { return f.lanes("events").size() == 2; }));
+		f.display.select({f.event});
+		CHECK(f.display.selection() == std::vector<uint64_t>{f.event});
+		const size_t before = steps();
+		f.drag(200, 3, 210, 3); // the fade in's handle, a tenth of a second
+		REQUIRE(f.waitUntil([&] { return length(f.event, "fadeIn") == 4800; }));
+		CHECK(length(mate, "fadeIn") == 4800);
+		CHECK(length(brief, "fadeIn") == 2400);
+		CHECK(length(alone, "fadeIn") == 0);
+		CHECK(steps() == before + 1);
+
+		f.call("audioEvent.setFades", {{"event", brief}, {"fadeIn", {{"length", 0}}}});
+		f.run("audio.applyStandardFadeOut"); // 10 ms
+		REQUIRE(f.waitUntil([&] { return length(f.event, "fadeOut") == 480; }));
+		CHECK(length(mate, "fadeOut") == 480);
+		CHECK(length(alone, "fadeOut") == 0);
+		f.run("audio.removeFades");
+		REQUIRE(f.waitUntil([&] { return length(f.event, "fadeIn") == 0; }));
+		CHECK(length(mate, "fadeIn") == 0);
+		CHECK(length(mate, "fadeOut") == 0);
+	}
+	SECTION("not where Group Editing overrides the group")
+	{
+		const Json folder = f.call("track.add", {{"type", "folder"}, {"tracks", {track}}}).at("track").at("id");
+		f.call("track.set", {{"track", folder}, {"groupEditing", true}});
+		f.display.setHiddenTracks({track.get<uint64_t>()});
+		REQUIRE(f.waitUntil(
+			[&f]
+			{
+				const Json& tracks = f.display.project().at("tracks");
+				return std::any_of(
+					tracks.begin(), tracks.end(), [](const Json& each) { return each.value("groupEditing", false); });
+			}));
+		f.display.select({f.event});
+		f.run("audio.applyStandardFadeIn");
+		REQUIRE(f.waitUntil([&] { return length(f.event, "fadeIn") == 480; }));
+		CHECK(length(mate, "fadeIn") == 0);
+	}
+}
+
+TEST_CASE("grouped events are selected and edited together and show an icon (#2908)", "[unit]")
+{
+	Fixture f;
+	const auto mark = [&f](uint64_t id)
+	{ return f.document.QuerySelector(".part-mark.grouped[part=" + std::to_string(id) + "]"); };
+	const std::vector<uint64_t> both = {f.event, f.part};
+	CHECK(!f.display.canRun("edit.group"));
+	f.display.select({f.event});
+	CHECK(!f.display.canRun("edit.group")); // one event is no group
+	f.display.select(both);
+	CHECK(f.display.canRun("edit.group"));
+	CHECK(!f.display.canRun("edit.ungroup"));
+	f.run("edit.group");
+	REQUIRE(f.waitUntil([&] { return mark(f.event) != nullptr && mark(f.part) != nullptr; }));
+	const auto steps = [&f] { return f.call("history.get").at("steps").size(); };
+	const size_t before = steps();
+
+	// A click on one selects both, Ctrl and a click takes both out and adds both.
+	f.click(700, 60);
+	CHECK(f.display.selection().empty());
+	f.click(150, 60);
+	CHECK(f.display.selection() == both);
+	f.click(225, 20, {"ctrl"});
+	CHECK(f.display.selection().empty());
+	f.click(225, 20, {"ctrl"});
+	CHECK(f.display.selection() == both);
+
+	SECTION("a drag moves both, in one undo step")
+	{
+		f.click(700, 60);
+		f.drag(150, 60, 250, 60);
+		REQUIRE(f.waitUntil([&f] { return f.parts()[0].at("position") == 4 * g_quarter; }));
+		CHECK(f.audioEvents()[0].at("position") == 144000);
+		CHECK(steps() == before + 1);
+	}
+	SECTION("Alt and a drag copies both, onto other tracks too, as a group of their own")
+	{
+		f.call("track.add", {{"type", "audio"}, {"timeBase", "linear"}});
+		f.call("track.add", {{"type", "midi"}});
+		REQUIRE(f.waitUntil([&f] { return f.lanes("events").size() == 4; }));
+		const size_t tracks = steps();
+		f.drag(150, 60, 450, 140, {"alt"});
+		REQUIRE(f.waitUntil([&f] { return f.parts().size() == 2 && f.audioEvents().size() == 2; }));
+		CHECK(steps() == tracks + 1);
+		const Json project = f.call("project.get");
+		CHECK(f.parts()[1].at("track") == project.at("tracks")[3].at("id"));
+		CHECK(f.audioEvents()[1].at("track") == project.at("tracks")[2].at("id"));
+		CHECK(f.parts()[1].at("group") != 0);
+		CHECK(f.parts()[1].at("group") == f.audioEvents()[1].at("group"));
+		CHECK(f.parts()[1].at("group") != f.parts()[0].at("group"));
+	}
+	SECTION("Alt and a click splits both, the erase and mute tools edit both")
+	{
+		f.click(700, 60);
+		f.click(225, 60, {"alt"});
+		REQUIRE(f.waitUntil([&f] { return f.display.project().at("midiParts").size() == 2; }));
+		CHECK(f.audioEvents().size() == 2);
+		CHECK(f.parts()[1].at("group") == f.audioEvents()[1].at("group"));
+		f.call("history.undo");
+		REQUIRE(f.waitUntil([&f] { return f.display.project().at("midiParts").size() == 1; }));
+		f.display.setTool(ui::Tool::Mute);
+		f.click(225, 20);
+		REQUIRE(f.waitUntil([&f] { return f.parts()[0].at("mute") == true; }));
+		CHECK(f.audioEvents()[0].at("mute") == true);
+		f.display.setTool(ui::Tool::Erase);
+		f.click(225, 20);
+		REQUIRE(f.waitUntil([&f] { return f.parts().empty(); }));
+		CHECK(f.audioEvents().empty());
+	}
+	SECTION("a drag of an edge sizes both, and the preview shows it")
+	{
+		f.automation.press(std::nullopt, f.at(248, 35), ui::MouseButton::Left);
+		f.automation.move(std::nullopt, f.at(268, 35));
+		REQUIRE(f.waitUntil(
+			[&f]
+			{
+				const auto& part = f.lanes("selected-events")[1].events;
+				return part.size() == 1 && std::abs(part[0].end() - 3.2) < 1e-3;
+			}));
+		f.automation.release(std::nullopt, f.at(268, 35), ui::MouseButton::Left);
+		REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("length") == 33600; }));
+		CHECK(f.parts()[0].at("length") > 4 * g_quarter);
+		CHECK(steps() == before + 1);
+	}
+	SECTION("one on a hidden track moves too")
+	{
+		f.display.setHiddenTracks({f.parts()[0].at("track").get<uint64_t>()});
+		REQUIRE(f.waitUntil([&f] { return f.lanes("events").size() == 1; }));
+		f.drag(225, 20, 325, 20);
+		REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("position") == 144000; }));
+		CHECK(f.parts()[0].at("position") == 4 * g_quarter);
+	}
+	SECTION("ungrouped, each is on its own again")
+	{
+		CHECK(f.display.canRun("edit.ungroup"));
+		f.run("edit.ungroup");
+		REQUIRE(f.waitUntil([&] { return mark(f.event) == nullptr && mark(f.part) == nullptr; }));
+		f.click(700, 60);
+		f.click(150, 60);
+		CHECK(f.display.selection() == std::vector<uint64_t>{f.part});
+	}
+}
+
+TEST_CASE("Ctrl, Alt and a drag slips the content of the selected events under their borders (#2905)", "[unit]")
+{
+	Fixture f;
+	f.call("snap.set", {{"on", false}});
+	f.call("audioEvent.set", {{"event", f.event}, {"offset", 48000}});
+	f.call("note.add",
+		{{"part", f.part},
+			{"notes", {{{"position", g_quarter}, {"length", g_quarter}, {"pitch", 60}, {"velocity", 1.0}}}}});
+	REQUIRE(f.waitUntil(
+		[&f]
+		{
+			const Json& project = f.display.project();
+			return project.at("audioEvents")[0].at("offset") == 48000 &&
+				!project.at("midiParts")[0].at("notes").empty() && !f.display.snap().on;
+		}));
+	const auto steps = [&f] { return f.call("history.get").at("steps").size(); };
+	const size_t before = steps();
+	const std::vector<std::string> keys = {"ctrl", "alt"};
+	const auto* contents = dynamic_cast<ui::PartContents*>(f.document.QuerySelector("part-contents.part-contents"));
+	REQUIRE(contents != nullptr);
+	const auto drawnNote = [contents] { return contents->lanes()[1].parts.at(0).notes.at(0).start; };
+	REQUIRE(std::abs(drawnNote() - 1.5) < 1e-6);
+
+	// The part from 1 to 3 seconds, half a second to the right: its note shows where it goes while the mouse is down.
+	f.automation.press(std::nullopt, f.at(150, 60), ui::MouseButton::Left, keys);
+	f.automation.move(std::nullopt, f.at(200, 60), keys);
+	CHECK(f.waitUntil([&] { return std::abs(drawnNote() - 2.0) < 1e-6; }));
+	CHECK(f.lanes("selected-events")[1].events.at(0).start == 1.0);
+	CHECK(steps() == before);
+	f.automation.release(std::nullopt, f.at(200, 60), ui::MouseButton::Left, keys);
+	REQUIRE(f.waitUntil([&f] { return f.parts()[0].at("notes")[0].at("position") == 2 * g_quarter; }));
+	CHECK(f.parts()[0].at("position") == 2 * g_quarter);
+	CHECK(f.parts().size() == 1); // no copy
+	CHECK(steps() == before + 1);
+
+	// The audio event, as far as its clip goes: a second before it.
+	f.drag(225, 20, 245, 20, keys);
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("offset") == 38400; }));
+	CHECK(f.audioEvents()[0].at("position") == 96000);
+	f.drag(225, 20, 625, 20, keys);
+	REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("offset") == 0; }));
+
+	SECTION("with snap on, by whole grid steps")
+	{
+		f.call("snap.set", {{"on", true}, {"grid", "beat"}});
+		REQUIRE(f.waitUntil([&f] { return f.display.snap().on && f.display.snap().grid() == engine::GridType::Beat; }));
+		f.drag(225, 20, 155, 20, keys); // 0.7 seconds to the left, a beat
+		REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("offset") == 24000; }));
+		// A snap type without the grid leaves the distance as it is.
+		f.call("snap.set", {{"type", "events"}});
+		REQUIRE(f.waitUntil([&f] { return f.display.snap().type == engine::SnapType::Events; }));
+		f.drag(225, 20, 215, 20, keys);
+		REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("offset") == 28800; }));
+	}
+	SECTION("Escape cancels it, and a click only toggles the selection")
+	{
+		const size_t slipped = steps();
+		f.automation.press(std::nullopt, f.at(150, 60), ui::MouseButton::Left, keys);
+		f.automation.move(std::nullopt, f.at(100, 60), keys);
+		REQUIRE(f.waitUntil([&] { return std::abs(drawnNote() - 1.5) < 1e-6; }));
+		f.automation.key(std::nullopt, "Escape");
+		CHECK(f.waitUntil([&] { return std::abs(drawnNote() - 2.0) < 1e-6; }));
+		f.automation.release(std::nullopt, f.at(100, 60), ui::MouseButton::Left, keys);
+		f.display.select({f.part});
+		f.click(120, 60, keys);
+		CHECK(f.display.selection().empty());
+		CHECK(steps() == slipped);
+	}
+	SECTION("a locked event doesn't change")
+	{
+		f.call("event.set", {{"events", {f.event}}, {"lock", true}});
+		REQUIRE(f.waitUntil([&f] { return f.display.project().at("audioEvents")[0].at("lock") == true; }));
+		f.drag(225, 20, 205, 20, keys);
+		f.step();
+		CHECK(f.audioEvents()[0].at("offset") == 0);
+	}
+	SECTION("the commands slip by a step of the nudge grid")
+	{
+		f.call("snap.set", {{"grid", "beat"}});
+		REQUIRE(f.waitUntil([&f] { return f.display.snap().grid() == engine::GridType::Beat; }));
+		f.display.select({f.event, f.part});
+		f.run("edit.slipContentLeft");
+		REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("offset") == 24000; }));
+		CHECK(f.parts()[0].at("notes")[0].at("position") == g_quarter);
+		f.run("edit.slipContentRight");
+		REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("offset") == 0; }));
+	}
+	SECTION("with other keys from the settings")
+	{
+		f.call("settings.set", {{"key", "ui.toolModifiers"}, {"value", {{"select.slipContent", "ctrl+shift"}}}});
+		f.step();
+		f.drag(225, 20, 205, 20, {"ctrl", "shift"});
+		REQUIRE(f.waitUntil([&f] { return f.audioEvents()[0].at("offset") == 9600; }));
+	}
+}
+
+TEST_CASE("time-stretched audio events and parts show the waveform icon until they are unstretched (#2904)", "[unit]")
+{
+	Fixture f;
+	const auto mark = [&f](uint64_t id)
+	{ return f.document.QuerySelector(".part-mark.stretched[part=" + std::to_string(id) + "]"); };
+	const auto other = f.call("event.copy", {{"events", {f.event}}, {"delta", 96000}}).at("events")[0].get<uint64_t>();
+	REQUIRE(f.waitUntil([&f] { return f.display.project().at("audioEvents").size() == 2; }));
+	CHECK(mark(f.event) == nullptr);
+	f.call("event.resize", {{"events", {f.event}}, {"edge", "end"}, {"delta", 12000}, {"mode", "timeStretch"}});
+	REQUIRE(f.waitUntil([&] { return mark(f.event) != nullptr; }));
+	CHECK(mark(other) == nullptr); // it plays a clip of its own, unstretched
+
+	// An audio part with a stretched event (reference manual p. 266).
+	const auto part = f.call("event.toPart", {{"events", {f.event}}}).at("events")[0].get<uint64_t>();
+	REQUIRE(f.waitUntil([&] { return mark(part) != nullptr; }));
+	f.call("event.unstretch", {{"events", {f.event}}});
+	REQUIRE(f.waitUntil([&] { return mark(part) == nullptr; }));
+	f.call("history.undo");
+	REQUIRE(f.waitUntil([&] { return mark(part) != nullptr; }));
 }
 
 TEST_CASE("grid lines show the grid behind the events, and a line at an audio event's snap point while it is inside it",

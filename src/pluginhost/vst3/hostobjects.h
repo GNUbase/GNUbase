@@ -191,8 +191,8 @@ namespace gnubase::pluginhost::vst3
 		// [main] The popup closed: calls the chosen entry's target and lets go of all of them.
 		void menuClosed(uint32_t popup, bool chosen, uint32_t action) noexcept;
 		// [main] Lets go of the open popup's targets, so that a later choice is ignored: when another popup replaced
-		// it, and before the plugin terminates. A target may be called only while the plugin's view exists, so closing
-		// the editor must call this before it removes the view, once the adapter has editors (#69).
+		// it, before the plugin terminates, and before the editor removes its view (Editor), as a target may be called
+		// only while that exists.
 		void dropMenu() noexcept;
 
 	private:

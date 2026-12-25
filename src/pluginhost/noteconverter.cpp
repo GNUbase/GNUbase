@@ -15,7 +15,6 @@ namespace gnubase::pluginhost
 		using plugin::EventType;
 		using plugin::NoteExpression;
 
-		constexpr uint32_t g_bendRange = 48; // semitones: MPE's default for member channels
 		constexpr uint32_t g_midi2Voice = 0x4U;
 		constexpr uint32_t g_midi1Packet = 0x2U; // a MIDI 1.0 channel voice message in a packet
 
@@ -67,7 +66,7 @@ namespace gnubase::pluginhost
 		{
 			constexpr double center = 2147483648.0;
 			return static_cast<uint32_t>(
-				std::llround(std::clamp(center + (semitones / g_bendRange * center), 0.0, 4294967295.0)));
+				std::llround(std::clamp(center + (semitones / g_perNoteBendRange * center), 0.0, 4294967295.0)));
 		}
 
 		bool matches(int32_t wanted, int32_t actual) noexcept
@@ -84,6 +83,75 @@ namespace gnubase::pluginhost
 			if ((dialects & dialect) != 0)
 				return dialect;
 		return Dialect::Notes;
+	}
+
+	bool limitExpression(Event& event) noexcept
+	{
+		if (!std::isfinite(event.value))
+			return false;
+		if (event.expression > plugin::expressionId(NoteExpression::Pressure))
+			return true;
+		switch (static_cast<NoteExpression>(event.expression))
+		{
+		case NoteExpression::Volume:
+			event.value = std::clamp(event.value, 0.0, 4.0);
+			break;
+		case NoteExpression::Tuning:
+			event.value = std::clamp(event.value, -120.0, 120.0);
+			break;
+		default:
+			event.value = std::clamp(event.value, 0.0, 1.0);
+			break;
+		}
+		return true;
+	}
+
+	bool expressionFromPacket(const Event& packet, Event& expression) noexcept
+	{
+		const uint32_t word = packet.data[0];
+		if (packet.type != EventType::Midi2 || (word >> 28U) != g_midi2Voice)
+			return false;
+		const uint32_t status = (word >> 16U) & 0xF0U;
+		double value = packet.data[1] / 4294967295.0;
+		NoteExpression kind = NoteExpression::Tuning;
+		if (status == 0x60U) // per-note pitch bend, centered at 0x80000000
+		{
+			value = ((packet.data[1] / 2147483648.0) - 1.0) * g_perNoteBendRange;
+		}
+		else if (status == 0x00U) // registered per-note controller
+		{
+			switch (word & 0xFFU)
+			{
+			case 7: // MIDI's volume is the square root of a gain
+				kind = NoteExpression::Volume;
+				value *= value;
+				break;
+			case 10:
+				kind = NoteExpression::Pan;
+				break;
+			case 11:
+				kind = NoteExpression::Expression;
+				break;
+			case 74:
+				kind = NoteExpression::Brightness;
+				break;
+			case 77:
+				kind = NoteExpression::Vibrato;
+				break;
+			default:
+				return false;
+			}
+		}
+		else
+		{
+			return false;
+		}
+		expression = message(packet, EventType::NoteExpression);
+		expression.expression = plugin::expressionId(kind);
+		expression.channel = static_cast<int16_t>((word >> 16U) & 0x0FU);
+		expression.key = static_cast<int16_t>((word >> 8U) & 0x7FU);
+		expression.value = value;
+		return true;
 	}
 
 	void NoteConverter::reset() noexcept
@@ -161,7 +229,7 @@ namespace gnubase::pluginhost
 				if ((m_rangesSent & channelBit) == 0)
 				{
 					// Registered controller 0/7, the sensitivity of per-note pitch bend: semitones in the top 7 bits.
-					pushMidi2(event, 0x20, voice.midiChannel, 7, g_bendRange << 25U, out);
+					pushMidi2(event, 0x20, voice.midiChannel, 7, g_perNoteBendRange << 25U, out);
 					m_rangesSent |= channelBit;
 				}
 				// Per-note management, detach and reset: the key may still have the expression of its last note, whose
@@ -230,10 +298,10 @@ namespace gnubase::pluginhost
 		return best;
 	}
 
-	void NoteConverter::expression(const Event& event, plugin::EventList& out) const noexcept
+	void NoteConverter::expression(Event event, plugin::EventList& out) const noexcept
 	{
-		if (event.expression > plugin::expressionId(NoteExpression::Pressure))
-			return; // GNUbase's MIDI expressions and plugins' own
+		if (event.expression > plugin::expressionId(NoteExpression::Pressure) || !limitExpression(event))
+			return; // GNUbase's MIDI expressions, plugins' own, and values that are no numbers
 		const auto kind = static_cast<NoteExpression>(event.expression);
 		for (size_t i = 0; i < m_voiceCount; ++i)
 		{
@@ -390,6 +458,11 @@ namespace gnubase::pluginhost
 		}
 		if (type != g_midi2Voice)
 			return;
+		if (Event perNote; expressionFromPacket(event, perNote))
+		{
+			expression(perNote, out); // on the note's channel in MPE; MIDI 1.0 has no message for these
+			return;
+		}
 		std::array<audio::MidiMessage, 4> messages{};
 		const size_t count = midi::decodeMidi2Voice(event.data[0], event.data[1], messages);
 		for (size_t i = 0; i < count; ++i)
