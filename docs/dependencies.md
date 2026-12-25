@@ -62,6 +62,7 @@ Used unchanged, pinned to an upstream release tag.
 | `ext/lua` | [lua/lua](https://github.com/lua/lua) (the Lua team's repository) | `v5.4.9` |
 | `ext/lunasvg` | [sammycage/lunasvg](https://github.com/sammycage/lunasvg) | commit `470e78e`, `v3.5.0` and its fixes since, among them the build option that keeps SVGs from reading files |
 | `ext/clap` | [free-audio/clap](https://github.com/free-audio/clap) | `1.2.10` |
+| `ext/link` | [Ableton/link](https://github.com/Ableton/link) | `Link-4.1.1`, with the standalone Asio it pins as a submodule |
 | `ext/asio` | [GNUbase/asio](https://github.com/GNUbase/asio), a mirror of [audiosdk/asio](https://github.com/audiosdk/asio), a copy of the ASIO SDK's download | commit `496a076` (SDK 2.3.4) |
 
 The ASIO SDK is only published as a download on its vendor's website, which has no git repository; `ext/asio` is GNUbase's mirror of a third party's copy of that download, with one commit and no tags, so the pinned commit can't disappear. GNUbase uses only its headers (`ext/asio/common`), and only on Windows. Its files name the vendor, which GNUbase's own files never do, so the SDK stays in its submodule and is never copied into the tree.
@@ -87,7 +88,7 @@ git commit -m "Update Catch2 to v3.17.0"
 
 What installers and packages have to ship or depend on, beyond the C++ runtime:
 
-- **Linux: `libatomic.so.1`** (GCC's atomic library). Rubber Band asks whether `std::atomic<double>` is lock-free, which links `libatomic` where the compiler can't answer that inline, as Clang on Linux can't. `src/engine/CMakeLists.txt` adds it only when needed. Distribution packages depend on `libatomic1` (Debian, Ubuntu) or `libatomic` (Fedora); a self-contained bundle (AppImage, tarball) ships the library.
+- **Linux: `libatomic.so.1`** (GCC's atomic library). Rubber Band asks whether `std::atomic<double>` is lock-free, which links `libatomic` where the compiler can't answer that inline, as Clang on Linux can't. `src/engine/CMakeLists.txt` adds it only when needed. Ableton Link asks the same of its atomics, so on Linux it always links it. Distribution packages depend on `libatomic1` (Debian, Ubuntu) or `libatomic` (Fedora); a self-contained bundle (AppImage, tarball) ships the library.
 
 ## Cloning
 

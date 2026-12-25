@@ -87,7 +87,7 @@ namespace
 				master += frames;
 			}
 			block += frames;
-			const auto [target, sequence] = follower.cueTarget();
+			const auto [target, sequence] = follower.chase().target();
 			if (sequence != 0 && sequence != pushedSequence)
 			{
 				unanswered.emplace_back(target, sequence, block);
@@ -95,7 +95,7 @@ namespace
 			}
 			while (!unanswered.empty() && block - std::get<2>(unanswered.front()) >= cueDelay)
 			{
-				follower.acknowledgeCue(std::get<1>(unanswered.front()), std::get<0>(unanswered.front()));
+				follower.chase().acknowledge(std::get<1>(unanswered.front()), std::get<0>(unanswered.front()));
 				unanswered.pop_front();
 			}
 			return to;
@@ -169,7 +169,7 @@ TEST_CASE("the follower locks where the cue is when the cue side answers many bl
 	for (int i = 0; i < 30 && published == 0; ++i)
 	{
 		chase.step();
-		const auto [target, sequence] = chase.follower.cueTarget();
+		const auto [target, sequence] = chase.follower.chase().target();
 		if (sequence != 0)
 			published = target;
 	}
@@ -193,7 +193,7 @@ TEST_CASE("the follower publishes again where a jump back takes the timecode whi
 	for (int i = 0; i < 40 && published == 0; ++i) // a full timecode frame takes ~15 blocks to come in
 	{
 		chase.step();
-		const auto [target, sequence] = chase.follower.cueTarget();
+		const auto [target, sequence] = chase.follower.chase().target();
 		if (sequence != 0)
 		{
 			published = target;
@@ -207,7 +207,7 @@ TEST_CASE("the follower publishes again where a jump back takes the timecode whi
 	for (int i = 0; i < 40 && republished == 0; ++i)
 	{
 		chase.step();
-		const auto [target, sequence] = chase.follower.cueTarget();
+		const auto [target, sequence] = chase.follower.chase().target();
 		if (sequence != 0 && sequence != publishedSequence)
 			republished = target;
 	}
@@ -242,7 +242,7 @@ TEST_CASE(
 	for (int i = 0; i < 500 && to == SyncFollower::g_keep; ++i)
 	{
 		to = chase.step();
-		const auto [target, sequence] = chase.follower.cueTarget();
+		const auto [target, sequence] = chase.follower.chase().target();
 		if (sequence != 0)
 			published = target;
 	}
@@ -354,7 +354,9 @@ TEST_CASE("sync.set follows MIDI timecode that comes in at a MIDI input and stop
 	CHECK(transport.at("playing") == true);
 	// The last quarter frame was 10.08 s, a block before the block that started there, which played.
 	CHECK(transport.at("position") == 483840 + (8 * g_block));
+	CHECK(run(client, "sync.get").at("status") == Json{{"locked", true}, {"frameRate", "25"}});
 	run(client, "audio.render", {{"frames", g_block}}); // the timecode dropped out: playback stops
+	CHECK(run(client, "sync.get").at("status") == Json{{"locked", false}, {"frameRate", nullptr}});
 	transport = run(client, "transport.get");
 	CHECK(transport.at("playing") == false);
 	CHECK(transport.at("position") == 483840 + (8 * g_block)); // it stopped where the lock had played to

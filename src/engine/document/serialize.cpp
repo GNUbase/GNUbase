@@ -961,6 +961,8 @@ namespace gnubase::engine
 					{"active", (bus.directRouting.actives & (1u << slot)) != 0}});
 			}
 			json["directRouting"] = {{"summing", bus.directRouting.summing}, {"routes", std::move(routes)}};
+			json["slots"] = bus.slots;
+			json["preFaderSlots"] = bus.preFaderSlots;
 		}
 		return json;
 	}
@@ -1191,7 +1193,7 @@ namespace gnubase::engine
 		Json processes = Json::array();
 		for (const OfflineProcess& process : clip.processes)
 			processes.push_back(toJson(process));
-		return {{"id", clip.id}, {"name", clip.name}, {"media", clip.media}, {"sourceMedia", clip.sourceMedia},
+		Json result = {{"id", clip.id}, {"name", clip.name}, {"media", clip.media}, {"sourceMedia", clip.sourceMedia},
 			{"processes", std::move(processes)}, {"fadeIn", toJson(clip.fadeIn)}, {"fadeOut", toJson(clip.fadeOut)},
 			{"folder", clip.folder}, {"trash", clip.trash},
 			{"snapPoint", clip.snapPoint ? Json(*clip.snapPoint) : Json(nullptr)}, {"regions", std::move(regions)},
@@ -1201,6 +1203,11 @@ namespace gnubase::engine
 					{"minimumLength", filter.minimumLength}, {"beats", hitpointBeatsText(filter.beats)},
 					{"beatsTolerance", filter.beatsTolerance}}},
 			{"warp", toJson(clip.warp)}};
+		if (clip.fadedIn)
+			result["fadedIn"] = true;
+		if (clip.fadedOut)
+			result["fadedOut"] = true;
+		return result;
 	}
 
 	namespace
@@ -1391,6 +1398,8 @@ namespace gnubase::engine
 				points.push_back({{"type", g_pointExpressionNames.at(static_cast<size_t>(point.type))},
 					{"position", point.position}, {"value", point.value}});
 		}
+		if (note.releaseLength > 0)
+			json["releaseLength"] = note.releaseLength;
 		return json;
 	}
 
@@ -2950,7 +2959,8 @@ namespace gnubase::engine
 		Json colors = Json::array();
 		for (const auto& [type, color] : setup.colors)
 			colors.push_back({{"type", g_pointExpressionNames.at(static_cast<size_t>(type))}, {"color", color}});
-		return {{"bypass", setup.bypass}, {"inputs", std::move(inputs)}, {"hidden", std::move(hidden)},
+		return {{"bypass", setup.bypass}, {"recordMidi", setup.recordMidi}, {"overdub", setup.overdub},
+			{"latchBuffer", setup.latchBuffer}, {"inputs", std::move(inputs)}, {"hidden", std::move(hidden)},
 			{"colors", std::move(colors)}};
 	}
 
@@ -2960,6 +2970,9 @@ namespace gnubase::engine
 			throw std::invalid_argument("noteExpression must be an object");
 		NoteExpressionSetup setup = fallback;
 		read(json, "bypass", setup.bypass, "noteExpression");
+		read(json, "recordMidi", setup.recordMidi, "noteExpression");
+		read(json, "overdub", setup.overdub, "noteExpression");
+		read(json, "latchBuffer", setup.latchBuffer, "noteExpression");
 		// An expression by its name; unknown ones are refused, or left out when loading.
 		const auto expression = [loading](const Json& named, const char* where,
 									size_t count) -> std::optional<plugin::NoteExpression>
@@ -3413,6 +3426,7 @@ namespace gnubase::engine
 			note.mutedArticulations = mutedArticulationsFrom(Json::object(), note, noteName);
 			note.expressions = expressionsFromJson(n.value("expressions", Json::array()), noteName + " expressions",
 				std::numeric_limits<time::Ticks>::max(), true);
+			note.releaseLength = std::max<time::Ticks>(n.value("releaseLength", time::Ticks{0}), 0);
 			if (n.contains("lyric")) // projects from before #1860 have none
 				note.lyric = lyricFromJson(n.at("lyric"), noteName + " lyric");
 			return note;
@@ -3592,6 +3606,13 @@ namespace gnubase::engine
 				project.busses.back().writeAutomation = item.value("writeAutomation", false);
 				if (item.contains("directRouting"))
 					changeHardwareRouting(project.busses.back(), item.at("directRouting"));
+				if (const InsertChain chain = insertChain(project, project.busses.back().id)) // none before #2911
+				{
+					*chain.slots = item.value("slots", std::vector<ObjectId>());
+					if (item.contains("preFaderSlots"))
+						*chain.preFaderSlots = static_cast<size_t>(checkedInteger(item, "preFaderSlots",
+							static_cast<int64_t>(g_maxSlots), "bus " + std::to_string(project.busses.back().id)));
+				}
 			}
 			if (std::count_if(
 					project.busses.begin(), project.busses.end(), [](const Bus& bus) { return bus.mainMix; }) > 1)
@@ -3984,8 +4005,8 @@ namespace gnubase::engine
 		for (const Bus& bus : project.busses)
 			if (const std::string problem = busProblem(project, bus); !problem.empty())
 				throw std::invalid_argument("bus " + std::to_string(bus.id) + ": " + problem);
-		// Every slot is in the list of its channel, which has audio, once, and no channel lists more than it may. A
-		// VCA channel's go with its list.
+		// Every slot is in the list of its channel, which has audio, or output bus, once, and none lists more than it
+		// may. A VCA channel's go with its list.
 		for (const Json& item : json.value("slots", Json::array()))
 		{
 			Slot slot = slotFromJson(item);
@@ -3994,29 +4015,34 @@ namespace gnubase::engine
 				if (const auto track = project.trackById.find(channel->second.track);
 					track != project.trackById.end() && track->second.type == TrackType::Vca)
 					continue;
-			if (channel == project.channels.end() || channel->second.format == ChannelFormat::None)
-				throw std::invalid_argument("slot " + std::to_string(slot.id) + " is on no channel with audio");
+			if (!insertChain(project, slot.channel))
+				throw std::invalid_argument(
+					"slot " + std::to_string(slot.id) + " is on no channel with audio or output bus");
 			const ObjectId id = slot.id;
 			if (!project.slots.emplace(id, std::move(slot)).second)
 				throw std::invalid_argument("slot " + std::to_string(id) + " is there twice");
 		}
 		size_t listed = 0;
-		for (const auto& [id, channel] : project.channels)
+		const auto checkSlots = [&project, &listed](
+									const std::string& name, ObjectId id, const std::vector<ObjectId>& slots)
 		{
-			const std::string name = "channel " + std::to_string(id);
-			if (channel.slots.size() > g_maxSlots)
+			if (slots.size() > g_maxSlots)
 				throw std::invalid_argument(name + " has more than " + std::to_string(g_maxSlots) + " slots");
-			for (auto slot = channel.slots.begin(); slot != channel.slots.end(); ++slot)
+			for (auto slot = slots.begin(); slot != slots.end(); ++slot)
 			{
 				const auto found = project.slots.find(*slot);
 				if (found == project.slots.end() || found->second.channel != id ||
-					std::find(channel.slots.begin(), slot, *slot) != slot)
+					std::find(slots.begin(), slot, *slot) != slot)
 					throw std::invalid_argument(name + " lists slot " + std::to_string(*slot) + " that isn't its own");
 			}
-			listed += channel.slots.size();
-		}
+			listed += slots.size();
+		};
+		for (const auto& [id, channel] : project.channels)
+			checkSlots("channel " + std::to_string(id), id, channel.slots);
+		for (const Bus& bus : project.busses)
+			checkSlots("bus " + std::to_string(bus.id), bus.id, bus.slots);
 		if (listed != project.slots.size())
-			throw std::invalid_argument("a slot is in no channel's list");
+			throw std::invalid_argument("a slot is in no channel's or bus's list");
 		// The drum maps, whose sounds' instrument outputs count in the loop checks too, aren't read yet, so no route
 		// goes for one of those: with a route it would close a loop with, the sound doesn't play (compile).
 		disconnectBadOutputs(project);
@@ -4041,9 +4067,10 @@ namespace gnubase::engine
 		{
 			const auto left = project.channels.find(slot.splitLeft);
 			const auto right = project.channels.find(slot.splitRight);
-			const bool ok = slot.splitLeft != 0 && slot.splitRight != 0 && left != project.channels.end() &&
-				right != project.channels.end() && left->second.format == ChannelFormat::Mono &&
-				right->second.format == ChannelFormat::Mono && !routingLoops(project, slot.channel, slot.splitLeft) &&
+			const bool ok = slot.splitLeft != 0 && slot.splitRight != 0 && !isBus(project, slot.channel) &&
+				left != project.channels.end() && right != project.channels.end() &&
+				left->second.format == ChannelFormat::Mono && right->second.format == ChannelFormat::Mono &&
+				!routingLoops(project, slot.channel, slot.splitLeft) &&
 				!routingLoops(project, slot.channel, slot.splitRight);
 			if (!ok)
 			{
@@ -4162,7 +4189,7 @@ namespace gnubase::engine
 				fadeFromJson(item.value("fadeIn", Json::object())), fadeFromJson(item.value("fadeOut", Json::object())),
 				item.value("folder", ObjectId{0}), snapPoint, std::move(regions), std::move(hitpoints), hitpointFilter,
 				clipWarpFromJson(item.value("warp", Json::object())), 0, std::vector<OfflineProcess>(),
-				item.value("trash", false)};
+				item.value("trash", false), item.value("fadedIn", false), item.value("fadedOut", false)};
 			readOfflineProcessing(project, project.clips.at(id), item, length, warnings);
 		}
 		// A sampler or a drum pad whose clip isn't in the pool plays nothing.

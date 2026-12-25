@@ -9,6 +9,7 @@
 #include "engine/document/audioquantize.h"
 #include "engine/document/automationtrim.h"
 #include "engine/document/automationwrite.h"
+#include "engine/document/bounce.h"
 #include "engine/document/channelsettings.h"
 #include "engine/document/chordpads.h"
 #include "engine/document/chordtrack.h"
@@ -2086,6 +2087,9 @@ namespace gnubase::engine
 				project.busses.end());
 			for (auto lane = project.automation.begin(); lane != project.automation.end();)
 				lane = isGone(lane->second.bus) ? project.automation.erase(lane) : std::next(lane);
+			// An output bus's plugins go with it, as a track's do with its channel (#2911).
+			for (auto slot = project.slots.begin(); slot != project.slots.end();)
+				slot = isGone(slot->second.channel) ? project.slots.erase(slot) : std::next(slot);
 			for (auto& [id, channel] : project.channels)
 			{
 				const bool input = channel.input != 0 && isGone(channel.input);
@@ -3736,6 +3740,14 @@ namespace gnubase::engine
 				bus.ports = parameters.at("ports").get<std::vector<std::string>>();
 			if (parameters.contains("volume"))
 				bus.volume = std::clamp(parameters.at("volume").get<double>(), g_minChannelVolume, project.maxVolume);
+			if (parameters.contains("preFaderSlots"))
+			{
+				require(
+					static_cast<bool>(insertChain(project, bus.id)), "only a top-level output bus has preFaderSlots");
+				const auto count = parameters.at("preFaderSlots").get<int64_t>();
+				requireRange(count, 0, static_cast<int64_t>(g_maxSlots), "preFaderSlots");
+				bus.preFaderSlots = static_cast<size_t>(count);
+			}
 			if (parameters.contains("writeAutomation"))
 			{
 				bus.writeAutomation = parameters.at("writeAutomation").get<bool>();
@@ -4114,6 +4126,10 @@ namespace gnubase::engine
 			for (auto lane = project.automation.begin(); lane != project.automation.end();)
 				lane = std::find(old.begin(), old.end(), lane->second.bus) != old.end() ? project.automation.erase(lane)
 																						: std::next(lane);
+			// So do their plugins: presets keep no inserts.
+			for (auto slot = project.slots.begin(); slot != project.slots.end();)
+				slot = std::find(old.begin(), old.end(), slot->second.channel) != old.end() ? project.slots.erase(slot)
+																							: std::next(slot);
 			for (const Bus& bus : created)
 			{
 				const std::string problem = busProblem(project, bus);
@@ -4779,6 +4795,9 @@ namespace gnubase::engine
 					note.lyric = lyricFromJson(item.at("lyric"), name + ".lyric");
 				note.expressions = expressionsFromJson(
 					item.value("expressions", Json::array()), name + ".expressions", longestProjectTicks(project));
+				note.releaseLength = item.value("releaseLength", time::Ticks{0});
+				require(note.releaseLength >= 0, name + ".releaseLength must not be negative");
+				withinLongest(project, time::TimeBase::Musical, note.releaseLength, name + ".releaseLength");
 				notes.push_back(note);
 			}
 			Json added = Json::array();
@@ -5387,11 +5406,24 @@ namespace gnubase::engine
 			announceObjects(project, change.articulationMaps, direction, "articulationMap", "map", context);
 			announceObjects(project, change.patterns, direction, "pattern", "pattern", context);
 			// Slots as plugin.insert, plugin.remove and the other plugin.* commands announce them. Those of a channel
-			// that came or went are in its events.
-			std::set<ObjectId> channels; // that came or went
+			// or bus that came or went are in its events.
+			std::set<ObjectId> channels; // and busses, that came or went
 			for (const ObjectChange<Channel>& channel : change.channels)
 				if (!channel.before || !channel.after)
 					channels.insert(channel.id);
+			if (change.settingsBefore && change.settingsAfter)
+			{
+				const auto insertThoseNotIn = [&channels](
+												  const std::vector<Bus>& busses, const std::vector<Bus>& others)
+				{
+					for (const Bus& bus : busses)
+						if (std::none_of(
+								others.begin(), others.end(), [&bus](const Bus& other) { return other.id == bus.id; }))
+							channels.insert(bus.id);
+				};
+				insertThoseNotIn(change.settingsBefore->busses, change.settingsAfter->busses);
+				insertThoseNotIn(change.settingsAfter->busses, change.settingsBefore->busses);
+			}
 			for (const ObjectChange<Slot>& slot : change.slots)
 			{
 				const std::optional<Slot>& current = direction == Direction::Redo ? slot.after : slot.before;
@@ -5638,8 +5670,9 @@ namespace gnubase::engine
 		const Channel* const hosted = slot == project.slots.end() ? hostedInstrumentChannel(project, slotId) : nullptr;
 		if (slot == project.slots.end() && hosted == nullptr)
 			return std::nullopt; // the slot went before the posted changes ran
-		const auto channel = project.channels.find(hosted != nullptr ? hosted->id : slot->second.channel);
-		if (channel == project.channels.end())
+		const ObjectId owner = hosted != nullptr ? hosted->id : slot->second.channel;
+		const auto channel = project.channels.find(owner);
+		if (channel == project.channels.end() && !isBus(project, owner))
 			return std::nullopt;
 		// The lane's target: a hosted instrument's parameters are its track's instrument ones.
 		const AutomationTarget target{
@@ -5685,6 +5718,14 @@ namespace gnubase::engine
 							each.fromPlugin = true; // the plugin's own change: don't send it back
 						}
 				}
+		// The plugins on an output bus have no automation lanes to write (#2911).
+		if (channel == project.channels.end())
+		{
+			for (const Json& change : parameters.at("changes"))
+				if (change.value("record", true) && change.at("kind") == "begin")
+					touchParameter(project, owner, toJson(target), context);
+			return false;
+		}
 		bool wrote = false;
 		for (const Json& change : parameters.at("changes"))
 		{
@@ -6514,6 +6555,10 @@ namespace gnubase::engine
 					instances[slot.id] = {slot.plugin, channelCount(format), slot.state};
 				}
 			}
+			for (const Bus& bus : project.busses)
+				for (const ObjectId id : bus.slots)
+					if (const Slot& slot = project.slots.at(id); processors::findBuiltinPlugin(slot.plugin) == nullptr)
+						instances[id] = {slot.plugin, channelCount(bus.format), slot.state};
 			return instances;
 		}
 
@@ -7838,7 +7883,9 @@ namespace gnubase::engine
 			{"graph.get", 1,
 				"The project's audio processing graph: its nodes (busses, then channels in track order, then for each "
 				"channel with plugin slots a channelSource node with what plays on the channel, a pluginSlot node per "
-				"slot before the fader and, after the channel's node, one per slot after the fader, and while channels "
+				"slot before the fader and, after the channel's node, one per slot after the fader; an output bus with "
+				"plugin slots has a busSource node, its pluginSlot nodes with a busFader node before the first after "
+				"the fader, and its own node last; and while channels "
 				"listen a listen node per listening channel, which receives the channel's output and glides it in and "
 				"out, and a listenBus node that receives the listen nodes) with the nodes they receive audio and "
 				"events "
@@ -8162,13 +8209,17 @@ namespace gnubase::engine
 				"ports, active). Slot 1 mirrors its existing ports and format; other slots map hardware outputs "
 				"after the bus fader, with format conversion. [] clears an extra mapping. Activating a slot switches "
 				"to it unless summing; leaving summing keeps the lowest active slot, or slot 1 if none. "
+				"preFaderSlots says how many of a top-level output bus's insert slots (plugin.insert), from the top, "
+				"are "
+				"before its fader, as in channel.set. "
 				"Input bus processing is printed into recordings while graph capture has room; overflowing inputs "
 				"record their device ports without bus processing. Enabling the limiter adds 1 ms of look-ahead "
 				"latency.",
-				objectSchema({{"bus", idSchema}, {"name", stringSchema}, {"ports", portNames},
-								 {"mainMix", booleanSchema}, {"volume", numberSchema}, {"pre", sections[0]},
-								 {"eq", sections[1]}, {"strip", sections[2]}, {"directRouting", hardwareRouting},
-								 {"writeAutomation", booleanSchema}, {"released", booleanSchema}},
+				objectSchema(
+					{{"bus", idSchema}, {"name", stringSchema}, {"ports", portNames}, {"mainMix", booleanSchema},
+						{"volume", numberSchema}, {"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]},
+						{"directRouting", hardwareRouting}, {"writeAutomation", booleanSchema},
+						{"released", booleanSchema}, {"preFaderSlots", integerSchema}},
 					{"bus"}),
 				resultSchema({"bus"}), false},
 			[this](Project& project, CommandContext& context)
@@ -8193,7 +8244,8 @@ namespace gnubase::engine
 			});
 		add(engine,
 			{"bus.remove", 1,
-				"Removes a bus and its child busses; channels connected to them are disconnected. Removing the main "
+				"Removes a bus with its insert slots, and its child busses; channels connected to them are "
+				"disconnected. Removing the main "
 				"mix "
 				"makes the next output bus the main mix.",
 				objectSchema({{"bus", idSchema}}, {"bus"}), noResult, false},
@@ -8237,8 +8289,9 @@ namespace gnubase::engine
 			{"bus.applyPreset", 1,
 				"Replaces the project's busses of a direction with a preset's (see bus.presets). Channels that used "
 				"the old busses move to the new bus at the same place, or to none (inputs) or the main mix "
-				"(outputs). The automation lanes of the old busses are removed. Restores saved Pre, EQ and Strip "
-				"sections; old presets have them off. Returns the new busses.",
+				"(outputs). The automation lanes of the old busses are removed, and so are the insert effects of old "
+				"output busses (plugin.insert): presets keep none. Restores saved Pre, EQ and Strip sections; old "
+				"presets have them off. Returns the new busses.",
 				presetName,
 				{{"type", "object"}, {"properties", {{"busses", {{"type", "array"}}}}}, {"required", {"busses"}}},
 				false},
@@ -8247,7 +8300,8 @@ namespace gnubase::engine
 			{"bus.savePreset", 1,
 				"Saves the project's busses of a direction as a user preset, for every project (the user setting "
 				"audio.busPresets), replacing one of the same name. Includes parent and child Pre, EQ and Strip "
-				"settings. A preset named Default is applied to new projects.",
+				"settings, but not the insert effects of output busses. A preset named Default is applied to new "
+				"projects.",
 				presetName, noResult, false},
 			[this, &engine](CommandContext& context)
 			{
@@ -9121,7 +9175,7 @@ namespace gnubase::engine
 				{"probability", numberSchema}, {"velocityVariance", numberSchema}, {"voice", integerSchema},
 				{"mute", booleanSchema}, {"articulations", arraySchema(stringSchema)},
 				{"mutedArticulations", arraySchema(stringSchema)}, {"lyric", lyricSchema()},
-				{"expressions", expressionsSchema()}},
+				{"expressions", expressionsSchema()}, {"releaseLength", integerSchema}},
 			{"position", "length", "pitch", "velocity"});
 		add(engine,
 			{"note.add", 1,
@@ -9141,7 +9195,9 @@ namespace gnubase::engine
 				"the longest project's end, also past the note's end), type "
 				"volume (a linear gain 0-4), pan (0-1, 0.5 the center), tuning (semitones, -120 to 120), vibrato, "
 				"expression, brightness or pressure (0-1). MIDI kinds cc0-cc127, pitchBend, aftertouch and "
-				"polyPressure take values 0-1, with pitchBend centered at 0.5, and play as MIDI on the note's channel.",
+				"polyPressure take values 0-1, with pitchBend centered at 0.5, and play as MIDI on the note's channel. "
+				"releaseLength (default 0) is its release phase in ticks (reference manual p. 1313): for so long "
+				"after its end, its points still play while it fades.",
 				objectSchema({{"part", idSchema}, {"notes", arraySchema(note)}}, {"part", "notes"}),
 				{{"type", "object"}, {"properties", {{"notes", {{"type", "array"}}}}}, {"required", {"notes"}}}, false},
 			addNotes);
@@ -9249,6 +9305,7 @@ namespace gnubase::engine
 		registerEditorCommands(*this, engine);
 		registerSampleEditorCommands(*this, engine);
 		registerOfflineProcessingCommands(*this, engine);
+		registerBounceCommands(*this, engine);
 		registerSamplerCommands(*this, engine);
 		registerDrumCommands(*this, engine);
 		registerLayeredCommands(*this, engine);
