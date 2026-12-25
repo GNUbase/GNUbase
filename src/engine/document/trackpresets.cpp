@@ -701,6 +701,7 @@ namespace gnubase::engine
 				copies.push_back(copy);
 			}
 			copier.connect();
+			to.instrumentNames.insert(from.instrumentNames.begin(), from.instrumentNames.end());
 			if (to.activeMarkerTrack == 0) // as a new marker track is
 				for (const ObjectId copy : copies)
 					if (to.trackById.at(copy).type == TrackType::Marker)

@@ -184,10 +184,11 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   the track's output ends in, through its groups, as the bus plays the track alone: the track's fader and panner, its
   groups, its effect channels and the groups after them, before the bus's fader, in the bus's format, so a mono track
   gives a stereo track on a stereo bus. `completeSignalPathMasterFx` (Complete Signal Path + Master FX, pp. 1473, 1476)
-  also renders the master bus settings: the bus's fader, the only one an output bus has so far. The private render
+  also renders the master bus settings: the bus's fader, pre section, EQ and strip. The private render
   compiles the project with the track soloed alone, without solo defeat, so that the groups and effect channels play
-  only what it plays into them, and for `completeSignalPath` with the busses at 0 dB; the channels that solo silences
-  are left out of it ([mixdown.md](mixdown.md)). The new track has no settings of its own and plays into the bus, past
+  only what it plays into them, and for `completeSignalPath` with the busses at 0 dB without their sections and
+  automation; the channels that solo silences are left out of it, and side-chain sources of the track are heard only by
+  the plugins they key ([mixdown.md](mixdown.md)). The new track has no settings of its own and plays into the bus, past
   the groups and effect channels its file holds already (tested: the files are bit-identical to the main mix with the
   other tracks muted, at 0 dB and at the bus's fader). The notes that other tracks send into a rendered instrument
   through MIDI sends stay in it: a MIDI track that sends into a soloed one is heard, and an instrument track's MIDI send

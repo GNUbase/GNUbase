@@ -2184,6 +2184,44 @@ TEST_CASE("the inspector's record and monitor buttons switch those of MIDI and i
 	}
 }
 
+TEST_CASE("the inspector's Lock button switches the track's Lock", "[ui]")
+{
+	Window window;
+	const std::vector<std::pair<const char*, const char*>> types = {
+		{"audio", "Vox"}, {"instrument", "Synth"}, {"midi", "Keys"}, {"group", "Bus"}, {"effect", "Room"}};
+	std::vector<uint64_t> tracks;
+	tracks.reserve(types.size());
+	for (const auto& [type, name] : types)
+		tracks.push_back(window.addTrack({{"type", type}, {"name", name}}));
+	const uint64_t vca = window.addTrack({{"type", "vca"}, {"name", "Fader"}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == types.size() + 1; }));
+	const std::string button = ".inspector button[control=lock]";
+	const auto locked = [&window](uint64_t id)
+	{
+		const Json project = window.call("project.get");
+		for (const Json& track : project.at("tracks"))
+			if (track.at("id") == id)
+				return track.at("lock").get<bool>();
+		return false;
+	};
+	for (size_t i = 0; i < types.size(); ++i)
+	{
+		INFO(types[i].second);
+		window.list.select({tracks[i]});
+		REQUIRE(window.shows(".inspector textdisplay.inspector-name", types[i].second));
+		CHECK(!hasClass(window.app, button, "unavailable"));
+		CHECK(!hasClass(window.app, button, "checked"));
+		window.click(button);
+		REQUIRE(window.app.waitUntil([&] { return locked(tracks[i]); }));
+		REQUIRE(window.app.waitUntil([&] { return hasClass(window.app, button, "checked"); }));
+		window.call("track.set", {{"track", tracks[i]}, {"lock", false}});
+		REQUIRE(window.app.waitUntil([&] { return !hasClass(window.app, button, "checked"); }));
+	}
+	window.list.select({vca});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Fader"));
+	CHECK(hasClass(window.app, button, "unavailable"));
+}
+
 TEST_CASE("the inspector's latency compensation button switches that of MIDI and instrument tracks", "[ui]")
 {
 	Window window;

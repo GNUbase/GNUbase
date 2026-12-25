@@ -450,6 +450,11 @@ namespace gnubase::pluginhost::clap
 			ClapPlugin::host(host).rescanNotePorts(flags);
 		}
 
+		void hostNoteNamesChanged(const clap_host_t* host) noexcept
+		{
+			ClapPlugin::host(host).noteNamesChanged();
+		}
+
 		bool registerTimer(const clap_host_t* host, uint32_t periodMs, clap_id* timerId) noexcept
 		{
 			return timerId != nullptr && ClapPlugin::host(host).registerTimer(periodMs, *timerId);
@@ -549,6 +554,7 @@ namespace gnubase::pluginhost::clap
 		const clap_host_surround_t g_hostSurround = {surroundChanged};
 		const clap_host_ambisonic_t g_hostAmbisonic = {ambisonicChanged};
 		const clap_host_note_ports_t g_hostNotePorts = {supportedDialects, rescanNotePorts};
+		const clap_host_note_name_t g_hostNoteName = {hostNoteNamesChanged};
 		const clap_host_gui_t g_hostGui = {
 			guiResizeHintsChanged, guiRequestResize, guiRequestShow, guiRequestHide, hostGuiClosed};
 		const clap_host_context_menu_t g_hostContextMenu = {
@@ -688,6 +694,7 @@ namespace gnubase::pluginhost::clap
 		m_hostState = plugin::extension<plugin::HostState>(m_host);
 		m_hostAudioPorts = plugin::extension<plugin::HostAudioPorts>(m_host);
 		m_hostNotePorts = plugin::extension<plugin::HostNotePorts>(m_host);
+		m_hostNoteNames = plugin::extension<plugin::HostNoteNames>(m_host);
 		m_hostGui = plugin::extension<plugin::HostGui>(m_host);
 		m_hostContextMenu = plugin::extension<plugin::HostContextMenu>(m_host);
 		m_hostMenuPopup = plugin::extension<plugin::HostMenuPopup>(m_host);
@@ -873,6 +880,8 @@ namespace gnubase::pluginhost::clap
 			tailChanged();
 		if ((deferred & DeferredVoiceInfo) != 0)
 			voiceInfoChanged();
+		if ((deferred & DeferredNoteNames) != 0)
+			noteNamesChanged();
 		if ((deferred & DeferredDirty) != 0)
 			markStateDirty();
 		if (const uint64_t resize = m_guiResize.exchange(0, std::memory_order_acq_rel);
@@ -1924,7 +1933,7 @@ namespace gnubase::pluginhost::clap
 			{CLAP_EXT_AUDIO_PORTS, &g_hostAudioPorts}, {CLAP_EXT_SURROUND, &g_hostSurround},
 			{CLAP_EXT_SURROUND_COMPAT, &g_hostSurround}, {CLAP_EXT_AMBISONIC, &g_hostAmbisonic},
 			{CLAP_EXT_AMBISONIC_COMPAT, &g_hostAmbisonic}, {CLAP_EXT_NOTE_PORTS, &g_hostNotePorts},
-			{CLAP_EXT_GUI, &g_hostGui}, {CLAP_EXT_TIMER_SUPPORT, &g_hostTimers},
+			{CLAP_EXT_NOTE_NAME, &g_hostNoteName}, {CLAP_EXT_GUI, &g_hostGui}, {CLAP_EXT_TIMER_SUPPORT, &g_hostTimers},
 			{CLAP_EXT_PRESET_LOAD, &g_hostPresetLoad}, {CLAP_EXT_TRACK_INFO, &g_hostTrackInfo},
 			{CLAP_EXT_TRACK_INFO_COMPAT, &g_hostTrackInfo}, {CLAP_EXT_LOG, &g_hostLog}};
 		for (const auto& [name, extension] : extensions)
@@ -2110,6 +2119,14 @@ namespace gnubase::pluginhost::clap
 	}
 
 	// ---- Note names and remote controls ----
+
+	void ClapPlugin::noteNamesChanged() noexcept
+	{
+		if (!isMainThread())
+			defer(DeferredNoteNames);
+		else if (m_hostNoteNames != nullptr)
+			m_hostNoteNames->noteNamesChanged();
+	}
 
 	std::vector<plugin::NoteName> ClapPlugin::noteNames()
 	{
