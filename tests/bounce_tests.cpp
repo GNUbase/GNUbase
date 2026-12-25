@@ -581,6 +581,21 @@ TEST_CASE("a bounced file is in the project's root key and isn't transposed agai
 	CHECK(difference(s.mix(), mix) == 0.0f);
 }
 
+TEST_CASE("a project made in a folder bounces into it before its first save", "[integration]")
+{
+	Session s;
+	const gnubase::test::TempDir made;
+	s.run("project.new", {{"folder", made.path().u8string()}});
+	s.track = s.run("track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}})
+				  .at("track")
+				  .at("id")
+				  .get<ObjectId>();
+	const Json bounced = s.bounce({s.event(s.clip(), 1000)});
+	const std::string file = s.object("media", bounced.at("media").at(0)).at("path").get<std::string>();
+	CHECK(fs::equivalent(fs::u8path(file).parent_path(), made.path() / "Audio"));
+	CHECK(s.bouncedFiles() == 0); // none in the folder of the project before
+}
+
 TEST_CASE("event.bounce refuses what it can't bounce", "[unit]")
 {
 	Session s;
@@ -593,6 +608,9 @@ TEST_CASE("event.bounce refuses what it can't bounce", "[unit]")
 	s.run("event.set", {{"events", {event}}, {"lock", true}});
 	CHECK_THAT(refused({event}), ContainsSubstring("is locked"));
 	s.run("event.set", {{"events", {event}}, {"lock", false}});
+	s.run("track.set", {{"track", s.track}, {"lock", true}});
+	CHECK_THAT(refused({event}), ContainsSubstring("is locked"));
+	s.run("track.set", {{"track", s.track}, {"lock", false}});
 	const Json part = s.run("event.toPart", {{"events", {event}}}).at("events").at(0);
 	CHECK_THAT(refused({part, event}), ContainsSubstring("bounced as a whole"));
 	const Json empty =

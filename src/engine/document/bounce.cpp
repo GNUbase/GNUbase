@@ -263,7 +263,7 @@ namespace gnubase::engine
 				for (const ObjectId id : group.events)
 				{
 					const AudioEvent& event = project.audioEvents.at(id);
-					require(!event.lock, "event " + std::to_string(id) + " is locked");
+					require(!isLocked(project, event), "event " + std::to_string(id) + " is locked");
 					require(event.part == 0 || !project.audioParts.at(event.part).lock,
 						"audio part " + std::to_string(event.part) + " is locked");
 				}
@@ -609,7 +609,8 @@ namespace gnubase::engine
 				"the samples there can differ by rounding. "
 				"Muted events make a muted event with their audio; a muted event among others that play is silent. "
 				"replace false (the default) leaves the events alone. Refused for tracks that are disabled or "
-				"frozen, with replace for locked events and parts, and like mixdown.export without an audio device, "
+				"frozen, with replace for locked events, parts and tracks, and like mixdown.export without an audio "
+				"device, "
 				"while recording and while the device runs at another sample rate than the project. The original "
 				"files are never written. Returns a cancellable job; its result has the new events (none without "
 				"replace), media files and clips, in one order. One undo step. A failed or cancelled job removes its "
@@ -621,9 +622,7 @@ namespace gnubase::engine
 			[&model, &engine, running](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
-				const std::filesystem::path folder = model.file().empty()
-					? unsavedMediaFolder(engine.settingsDirectory())
-					: mediaFolderFor(std::filesystem::u8path(model.file()));
+				const std::filesystem::path folder = model.writeFolder();
 				require(!folder.empty(), "there is no folder to bounce into: save the project first");
 				const auto pending = std::make_shared<Pending>();
 				pending->replace = parameters.value("replace", false);

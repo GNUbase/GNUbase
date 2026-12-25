@@ -43,10 +43,10 @@ the channel out.
 - **Transposition.** The file has it. The new event's root key is the project's if its first event had one, and with
   transpose events it is independent of global transposition, so nothing is applied twice.
 
-The command is refused for disabled and frozen tracks, with `replace` for locked events and parts, and for whatever
-`mixdown.export` is refused for, such as no audio device. With `replace` the job fails if the project changed while it
-ran, as the other jobs that change events do. A failed or cancelled job removes its files. The job ends with the internal
-command `event.finishBounce`, the one undo step.
+The command is refused for disabled and frozen tracks, with `replace` for locked events, parts and tracks, and for
+whatever `mixdown.export` is refused for, such as no audio device. With `replace` the job fails if the project changed
+while it ran, as the other jobs that change events do. A failed or cancelled job removes its files. The job ends with
+the internal command `event.finishBounce`, the one undo step.
 
 ## In the UI
 
