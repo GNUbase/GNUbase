@@ -304,11 +304,14 @@ for the kit on the track's MIDI port and channel (p. 1238), GNUbase takes each k
   to their sound's snap, a note moved to another sound to that one's, and the step input cursor to the quantize grid;
   the object selection tool's double click and drag inserting and deleting several notes; the Drum Map Setup renaming a
   map, changing each setting of a sound with its Output pop-up, refusing a wrong snap, adding and removing maps,
-  following a map added elsewhere, and Save... and Load... through the file dialogs; the setup's per-sound Output
-  pop-ups listing Default, the instrument tracks and the MIDI output ports; the setup's Output pop-up in the lower left
-  listing the ports, and a click on a sound's pitch auditioning it in the setup on its own output or on that port for a
-  Default sound, the note before ending and the last one ending when the setup closes, each with the port, channel and
-  note its note-on sent, also after the sound changed meanwhile; the MIDI menu's Drum Map Setup and O-Note Conversion;
+  following a map added elsewhere, and Save... and Load... through the file dialogs; the setup's Score tab changing a
+  sound's display note, refusing a wrong one, and its notehead, voice, instrument type and technique, whose pop-ups
+  offer what `drumMap.set` takes; the setup's per-sound Output pop-ups listing Default, the instrument tracks and the
+  MIDI output ports; the setup's Output pop-up in the lower left listing the ports and keeping the chosen one when New
+  Map ends typing a name, and a click on a sound's pitch auditioning it in the setup on its own output or on that port
+  for a Default sound, the note before ending and the last one ending when the setup closes, each with the port, channel
+  and note its note-on sent, also after the sound changed meanwhile; the MIDI menu's Drum Map Setup and O-Note
+  Conversion;
   Show Drum Sounds with Events listing and gridding only the notes' sounds, the notes on their rows and the drumstick
   inserting on one, Solo Instrument's button, disabled and unlit without a map, and the Names menu's GM Default naming
   the list's sounds without a map and the key editor's keys, its Pad Names naming none without a drum machine, and its

@@ -119,11 +119,12 @@ build/windows-x64/bin/Release/gnubase-canvas-bench
   pixel shows the peaks of the columns it covers; own colors at `own-fill-opacity` and with `own-color-tint`, which
   outlines colored events also without a `stroke-color` and keeps them out of view past the build's edges, a scores
   part's noteheads, stems, staff, clef and ledger lines, hollow heads, flags and beams grouped by the time signature,
-  key spells with sharps, flats and double accidentals, and the treble and bass clefs chosen from its range, and
-  `event-inset` on events, waveforms and fade lines with their handles and volume controls, also in lanes too low for
-  it; a curve builds only the segments around the view; the ruler's decimal scale and its marks; an `end` fitting its
-  stretch into the element's width, also once it narrows; the default theme's Highlight Borders outline of selected
-  events (#1332, #1830).
+  key spells with sharps, flats and double accidentals, and the treble and bass clefs chosen from its range, a drum
+  map's notation with its display notes, noteheads, voices and technique marks on a percussion staff, and `event-inset`
+  on events, waveforms and fade lines with their handles and volume controls, also in lanes too low for it; a curve
+  builds only the segments around the view; the ruler's decimal scale and its marks; an `end` fitting its stretch into
+  the element's width, also once it narrows; the default theme's Highlight Borders outline of selected events (#1332,
+  #1830).
 - `tests/window_tests.cpp` draws all four through SDL_GPU at dp ratios 1 and 2 and checks their pixels: positions,
   outlines, clipping at the box, the waveform's full scale and silence, the curve's ramp, step and level, the ruler's
   ticks and labels, and scrolling.
@@ -132,4 +133,4 @@ build/windows-x64/bin/Release/gnubase-canvas-bench
   theme insets fade lines and marker events and dims muted events' notes and names (#1830, #1332).
 - `tests/uiapp_tests.cpp` compares the project window with golden images: `event-display.png` with an uncolored part,
   `event-colors.png` with a colored audio event and its waveform, colored parts plain, selected and muted, a part in
-  the theme's look, and parts' notes as notation in `event-scores.png`.
+  the theme's look, parts' notes as notation in `event-scores.png`, and a drum part's in `event-drum-scores.png`.

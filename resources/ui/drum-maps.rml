@@ -279,6 +279,9 @@
 			end
 		end
 
+		-- While rows and pop-ups are filled, they announce changes that aren't the user's.
+		local filling = false
+
 		-- The Output pop-up in the lower left corner (p. 1236), which a Default sound auditioned here plays on. It
 		-- starts on the editor's active track's MIDI output port when there is one, else on the first port.
 		local function fillAuditionOutput(document)
@@ -297,13 +300,12 @@
 				options[#options + 1] = '<option value="' .. escape(port[1]) .. '" data-i18n-user=""' ..
 					(port[1] == auditionOutput and " selected" or "") .. ">" .. escape(port[2]) .. "</option>"
 			end
+			filling = true
 			Element.As.ElementFormControlSelect(select):RemoveAll() -- inner_rml adds to a list's options
 			select.inner_rml = table.concat(options)
 			select:SetAttribute("value", auditionOutput)
+			filling = false
 		end
-
-		-- While rows are written, their check boxes announce changes that aren't the user's.
-		local filling = false
 
 		function dialog.show(document)
 			local list = {}
@@ -640,7 +642,9 @@
 		end
 
 		function dialog.auditionOutput(document, event)
-			auditionOutput = event.target_element:GetAttribute("value") or ""
+			if not filling then
+				auditionOutput = event.target_element:GetAttribute("value") or ""
+			end
 		end
 
 		function dialog.unload(document)

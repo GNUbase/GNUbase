@@ -246,8 +246,8 @@ namespace gnubase::ui
 			double position = 0.0;
 			double value = 0.0; // 0 to 1
 		};
-		// The notehead sets of a drum map's sounds, in the order of engine::midi::g_drumNoteheads: each has a hollow,
-		// ringed or bolder head for half and whole notes.
+		// The notehead sets of a drum map's sounds, in the order of engine::midi::g_drumNoteheads: each has a hollow
+		// or ringed head for half and whole notes.
 		enum class Notehead : uint8_t
 		{
 			Default,

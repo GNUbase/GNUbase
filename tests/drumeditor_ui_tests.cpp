@@ -660,6 +660,41 @@ TEST_CASE("the Drum Map Setup's Output pop-up and auditioning a sound in the set
 	CHECK(heard.at(3) == std::vector<int>({0x80, 52}));
 }
 
+TEST_CASE("the Drum Map Setup keeps the chosen Output port when New Map ends typing a map's name", "[ui]")
+{
+	Fixture f;
+	f.ports->addLoopback("Drums");
+	REQUIRE(f.app.waitUntil([&] { return f.app.call("midi.ports").at("ports").size() == 4; }));
+	f.click(of("#drum-map"));
+	f.click(of("#drum-map-menu menuitem[drum-map-action=setup]"));
+	const std::string popUp = "#drum-map-output";
+	REQUIRE(f.app.waitUntil([&] { return f.options(popUp).size() == 2; }));
+	REQUIRE(f.app.waitUntil([&] { return f.value("#drum-map-name") == "Kit"; }));
+	const auto second = f.options(popUp).at(1).at("value").get<std::string>();
+	f.choose(popUp, second);
+	REQUIRE(f.app.waitUntil([&] { return f.options(popUp).at(1).at("selected") == true; }));
+
+	// Without Enter: the press on New Map renames the map and the release adds one, before the next update.
+	f.click(of("#drum-map-name"));
+	f.app.ui().key(f.window, "Mod+A");
+	f.app.ui().text(f.window, "Rock Kit");
+	f.click(of("#drum-map-new"));
+	REQUIRE(f.app.waitUntil([&] { return f.elements("#drum-maps listitem").size() == 3; }));
+	REQUIRE(f.app.waitUntil([&] { return f.value("#drum-map-name") == "Empty Map"; }));
+	CHECK(f.drumMap().at("name") == "Rock Kit");
+	REQUIRE(f.options(popUp).size() == 2);
+	CHECK(f.options(popUp).at(1).at("value") == second);
+	CHECK(f.options(popUp).at(1).at("selected") == true);
+	CHECK(f.value(popUp) == second);
+
+	// A Default sound is auditioned on it.
+	size_t heard = 0;
+	const std::string id = second.substr(second.rfind('/') + 1);
+	auto input = f.ports->openInput(id, [&heard](const audio::MidiMessage&, HostTime) { ++heard; });
+	f.click(of(".sound-row[pitch=\"2\"] .pitch"));
+	CHECK(f.app.waitUntil([&] { return heard == 1; }));
+}
+
 TEST_CASE("the setup's audition ends the note as it started when its sound changes meanwhile", "[ui]")
 {
 	Fixture f;
