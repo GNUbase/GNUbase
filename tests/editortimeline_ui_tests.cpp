@@ -349,7 +349,15 @@ TEST_CASE(
 	f.app.call("quantize.set", {{"settings", {{"grid", "1/4"}}}});
 	f.app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "controller"}, {"number", 1}}}}});
 	const auto modulation = [&] { return f.elements(".controller-lane-type").at(0).at("text") == "Modulation (CC 1)"; };
-	REQUIRE(f.app.waitUntil([&] { return modulation() && f.lines(".key-editor-grid .grid-bars").size() == 3; }));
+	// The signature and the grid come with a read of the project, which can be later than the lane: bar 2 is where 7/8
+	// puts it, and no line but the beats' is left, as a quarter is on one.
+	const auto onGrid = [&]
+	{
+		const std::vector<double> bars = f.lines(".key-editor-grid .grid-bars");
+		return bars.size() == 3 && std::abs(bars[1] - f.across(3.5 * g_quarter)) <= 1.5 &&
+			f.lines(".key-editor-grid .grid-steps").empty();
+	};
+	REQUIRE(f.app.waitUntil([&] { return modulation() && onGrid(); }));
 	const auto positions = [&](const char* kind)
 	{
 		const Json part = f.partJson();
