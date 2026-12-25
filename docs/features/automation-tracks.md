@@ -77,7 +77,8 @@ the project or its undo history.
   Automation for the selected tracks, Show All Used Automation, Hide All Automation; `track.toggleAutomationSelected`,
   `track.showUsedAutomation`, `track.hideAllAutomation`; Show All Used Automation adds to the automation tracks that
   show, unused ones too). Showing a track's automation shows its lanes with points, or else its first lane, or else
-  its first parameter (volume on tracks with audio) without a lane. Append Automation Track shows the next parameter
+  its first parameter (volume on tracks with audio) without a lane. The automation panel's Show options show those of a parameter group on every track
+  ([automation-panel.md](automation-panel.md)). Append Automation Track shows the next parameter
   in `automationLane.targets`' order that no automation track shows, with its lane or without one. Selecting a track
   with the keys scrolls it into view with its automation tracks, as far as they fit (`TrackList::reveal`). A new or
   loaded project (`project.reset`) starts with none open and no points selected, since its tracks, lanes and points get
@@ -235,10 +236,9 @@ places a point and where a moved point lands ([snap.md](snap.md)); Ctrl with Alt
 
 ## Not yet
 
-The automation panel's Show options ([automation-panel.md](automation-panel.md)), the event editor on several automation
-tracks at once with Ctrl (p. 877) and a range across several of them, Duplicate and Repeat on points, the Fill
-options while the trim curve is edited by hand in stop mode (p. 888; a drag moves all of it whatever they say), Open
-Plugin Editor, and automation of the channel strip's sections (#658).
+The event editor on several automation tracks at once with Ctrl (p. 877) and a range across several of them, Duplicate
+and Repeat on points, the Fill options while the trim curve is edited by hand in stop mode (p. 888; a drag moves all of
+it whatever they say), Open Plugin Editor, and automation of the channel strip's sections (#658).
 
 ## Checks
 

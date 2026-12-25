@@ -1453,6 +1453,7 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         # A plugin that couldn't be loaded (#2933), in a slot and as an instrument
         (".insert.not-loaded .insert-name, .instrument-entry.not-loaded .instrument-type", {"color": c["warning"]}),
         (".insert-divider.at .insert-divider-line", {"background-color": c["accent"]}),
+        (".insert.drop-target .insert-name", {"color": c["accent"]}),
         # The insert slots' effect selector (#113): a favorite's star in the accent color, the others' dimmed
         ("menuitem svg.effect-favorite", {"color": c["textMuted"]}),
         ("menuitem.favorite svg.effect-favorite", {"color": c["accent"]}),

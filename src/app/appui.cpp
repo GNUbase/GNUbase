@@ -502,7 +502,7 @@ namespace gnubase::app
 		}
 
 		// The track list's commands (ui::TrackList::actions, docs/features/track-list.md) and their keys.
-		constexpr std::array<ProjectCommand, 43> g_trackCommands{{
+		constexpr std::array<ProjectCommand, 49> g_trackCommands{{
 			{"track.selectPrevious",
 				"Selects the track above the topmost selected track, and its first event while an event is selected "
 				"(unless ui.upDownSelectsTracksOnly).",
@@ -575,6 +575,31 @@ namespace gnubase::app
 				"Shows the automation tracks of the selected tracks, or hides them if every one shows them.", nullptr},
 			{"track.showUsedAutomation", "Shows the automation tracks with automation on every track.", nullptr},
 			{"track.hideAllAutomation", "Hides every automation track.", nullptr},
+			// The automation panel's Show options (reference manual p. 893, docs/features/automation-panel.md).
+			{"automation.showVolume",
+				"Shows the volume automation track on every track and hides the others; with Used Only of the "
+				"automation panel (ui.automationPanel's usedOnly) only those with automation.",
+				nullptr},
+			{"automation.showPan",
+				"Shows the pan automation tracks on every track, as automation.showVolume does; repeated, those of the "
+				"next set of parameters.",
+				nullptr},
+			{"automation.showEq",
+				"Shows the automation tracks of an equalizer band on every track, as automation.showVolume does; "
+				"repeated, those of the next band.",
+				nullptr},
+			{"automation.showDynamics",
+				"Shows the gate's automation tracks on every track, as automation.showVolume does; repeated, the "
+				"compressor's, then the limiter's.",
+				nullptr},
+			{"automation.showSends",
+				"Shows the automation tracks of a send on every track, as automation.showVolume does; repeated, those "
+				"of the next send.",
+				nullptr},
+			{"automation.showInserts",
+				"Shows the automation tracks of the first eight parameters of the first insert on every track, as "
+				"automation.showVolume does; repeated, those of the next eight, then of the next insert.",
+				nullptr},
 			// Deleting automation, the automation panel's Automation Functions menu (reference manual p. 889,
 			// docs/features/automation-panel.md).
 			{"automation.deleteAll", "Deletes all automation in the project.", nullptr},
