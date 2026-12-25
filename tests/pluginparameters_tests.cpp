@@ -2285,6 +2285,213 @@ TEST_CASE("a plugin's reported parameters are grouped by module in automation ta
 }
 
 #ifndef GNUBASE_NO_TEST_PLUGINS
+namespace
+{
+	// test:touch's parameters.
+	constexpr uint32_t g_touch = 1;
+	constexpr uint32_t g_touchValue = 2;
+	constexpr uint32_t g_touchHold = 4;
+	constexpr uint32_t g_touchTurn = 5;
+
+	// A hosted test:touch in a slot that plays. A block that sets its Hold is late until release() lets it go, however
+	// fast or slow the machine is.
+	struct LateTouch
+	{
+		static gnubase::plugin::remote::Deadlines deadlines()
+		{
+			gnubase::plugin::remote::Deadlines deadlines;
+			deadlines.realtimeMinimum = std::chrono::milliseconds(200);
+			deadlines.realtimeMaximum = std::chrono::milliseconds(200);
+			deadlines.hang = std::chrono::minutes(5);
+			deadlines.query = std::chrono::seconds(30);
+			return deadlines;
+		}
+
+		static plugins::HostManager::Options options()
+		{
+			plugins::HostManager::Options options;
+			options.executable = GNUBASE_PLUGINHOST;
+			options.deadlines = deadlines();
+			return options;
+		}
+
+		LateTouch() : manager(options())
+		{
+			auto created = manager.create({"test:touch", "", "GNUbase"});
+			REQUIRE(created->init());
+			remote = created.get();
+			slot = std::make_unique<plugins::PluginSlot>(std::move(created), 7, &queue);
+			REQUIRE(slot->activate(48000.0, 100));
+			player = std::make_unique<SlotPlayer>(*slot);
+			REQUIRE(playInTime().empty()); // its start isn't late then
+		}
+
+		void release(double hold) const
+		{
+			std::string text;
+			REQUIRE(remote->paramValueToText(g_touchHold, hold + 0.5, text));
+		}
+
+		double value() const
+		{
+			double value = -1.0;
+			remote->paramValue(g_touchValue, value);
+			return value;
+		}
+
+		// Plays until a block is answered in time, and returns the changes that came until then.
+		std::vector<plugins::ParameterChange> playInTime()
+		{
+			CHECK(until(
+				[this]
+				{
+					player->play();
+					return !slot->failed();
+				}));
+			return take(queue);
+		}
+
+		plugins::HostManager manager;
+		gnubase::rt::MpmcQueue<plugins::ParameterChange> queue{64};
+		std::unique_ptr<plugins::PluginSlot> slot;
+		std::unique_ptr<SlotPlayer> player;
+		gnubase::plugin::remote::RemotePlugin* remote = nullptr;
+	};
+}
+
+TEST_CASE("a late block's own value doesn't replace the newer one the next block set", "[integration]")
+{
+	LateTouch late;
+	late.player->play({{g_touch, 1.0}, {g_touchHold, 1.0}}); // begins a gesture and moves Value to 0.5
+	REQUIRE(late.slot->failed());
+	late.player->play({{g_touchValue, 0.75}}); // goes out while the plugin still has the first block
+	REQUIRE(late.slot->failed());
+	late.release(1.0);
+	const std::vector<plugins::ParameterChange> changes = late.playInTime();
+	REQUIRE(changes.size() == 1);
+	CHECK(changes[0].kind == Kind::GestureBegin);
+	CHECK(late.value() == 0.75);
+}
+
+TEST_CASE("all values a plugin sets in late blocks arrive in their order", "[integration]")
+{
+	LateTouch late;
+	std::vector<double> wanted;
+	SECTION("two in one block")
+	{
+		wanted = {0.4, 0.8};
+		late.player->play({{g_touchTurn, 0.8}, {g_touchHold, 1.0}});
+	}
+	SECTION("in two late blocks in a row")
+	{
+		wanted = {0.1, 0.2, 0.4, 0.8};
+		late.player->play({{g_touchTurn, 0.2}, {g_touchHold, 1.0}});
+		REQUIRE(late.slot->failed());
+		late.player->play({{g_touchTurn, 0.8}});
+	}
+	REQUIRE(late.slot->failed());
+	late.release(1.0);
+	std::vector<double> values;
+	for (const plugins::ParameterChange& change : late.playInTime())
+	{
+		CHECK(change.kind == Kind::Value);
+		CHECK(change.parameter == g_touchValue);
+		values.push_back(change.value);
+	}
+	CHECK(values == wanted);
+	CHECK(late.value() == 0.8);
+}
+
+TEST_CASE("the document gets the last value a plugin sets in late blocks", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	plugins::HostManager& hosts = engine.pluginHosts();
+	hosts.setExecutable(GNUBASE_PLUGINHOST);
+	hosts.setDeadlines(LateTouch::deadlines());
+	std::atomic<gnubase::plugin::remote::RemotePlugin*> remote{nullptr};
+	engine.setRenderPluginFactory(
+		[&hosts, &remote](const std::string& plugin, uint32_t /*channels*/,
+			gnubase::plugin::Host& host) -> std::unique_ptr<gnubase::plugin::Plugin>
+		{
+			if (plugin != "test:touch")
+				return nullptr;
+			auto made = hosts.loadHere(plugins::PluginRef{plugin, "", "GNUbase"}, &host);
+			remote = made.get();
+			return made;
+		});
+	const gnubase::test::TempDir dir;
+	const std::filesystem::path file = dir.path() / "touch.test";
+	std::ofstream(file, std::ios::binary | std::ios::trunc) << "plugin";
+	run(client, "plugins.scan", {{"paths", Json::array({file.u8string()})}, {"timeout", 30000}});
+	const std::optional<Json> scanned = gnubase::test::waitForEvent(client, "plugins.scanned");
+	REQUIRE(scanned.has_value());
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 100}, {"captureSeconds", 1}});
+	const ObjectId channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+	const Json slot = insert(client, channel, "test:touch");
+	waitForPlugin(client, slot, "active");
+	REQUIRE(until([&] { return !parameterOf(client, channel, "Value").is_null(); }));
+	REQUIRE(remote != nullptr);
+	const auto block = [&](const std::vector<std::pair<uint32_t, double>>& values)
+	{
+		for (const auto& [parameter, value] : values)
+			run(client, "parameter.set",
+				{{"channel", channel}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", parameter}}},
+					{"value", value}});
+		run(client, "audio.render", {{"frames", 100}});
+		return parameterOf(client, channel, "Value").at("value").get<double>();
+	};
+	CHECK(block({{g_touchTurn, 0.2}, {g_touchHold, 1.0}}) == 0.0);
+	CHECK(block({{g_touchTurn, 0.8}}) == 0.0);
+	std::string text;
+	REQUIRE(remote.load()->paramValueToText(g_touchHold, 1.5, text));
+	CHECK(until([&] { return block({}) == 0.8; }));
+}
+
+TEST_CASE("a reload keeps only the late changes of the crashed plugin that the new one has too", "[integration]")
+{
+	LateTouch late;
+	const bool saved = GENERATE(false, true);
+	INFO("saved " << saved);
+	std::vector<uint8_t> state;
+	if (saved)
+		REQUIRE(late.remote->saveState(state, gnubase::plugin::StateContext::Project));
+	late.player->play({{g_touch, 1.0}, {g_touchHold, 1.0}}); // begins a gesture and moves Value to 0.5
+	REQUIRE(late.slot->failed());
+	late.player->play({{g_touchHold, 2.0}});
+	late.release(1.0);
+	// The first block's answer comes while the second one is late, so what it carries waits for a block in time.
+	REQUIRE(until(
+		[&late]
+		{
+			if (late.value() != 0.5)
+				late.player->play();
+			return late.value() == 0.5;
+		}));
+	REQUIRE(late.slot->failed());
+	REQUIRE(take(late.queue).empty());
+
+	const uint64_t instance = late.manager.instanceOf(*late.remote);
+	REQUIRE(late.manager.kill(late.remote->host()->processId()));
+	REQUIRE(until([&late] { return late.remote->failure() != gnubase::plugin::remote::Failure::None; }));
+	REQUIRE(late.manager.reloadInstance(instance).empty());
+	late.manager.run([] {}).get();
+	REQUIRE(late.remote->failure() == gnubase::plugin::remote::Failure::None);
+
+	// The new instance has no gesture open. It has the value, unless it came back with the state from before it, whose
+	// Touch at 0 makes it end a gesture.
+	std::vector<double> values;
+	for (const plugins::ParameterChange& change : late.playInTime())
+	{
+		CHECK(change.kind != Kind::GestureBegin);
+		CHECK(change.gesture == 0);
+		if (change.kind == Kind::Value)
+			values.push_back(change.value);
+	}
+	CHECK(values == (saved ? std::vector<double>{} : std::vector<double>{0.5}));
+	CHECK(late.value() == (saved ? 0.0 : 0.5));
+}
+
 TEST_CASE("a hosted instrument's parameters are listed, set, undone and saved", "[integration]")
 {
 	Engine engine;

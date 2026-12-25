@@ -14,6 +14,14 @@
 
 namespace gnubase::engine
 {
+	bool Project::inEditGroup(ObjectId track) const
+	{
+		for (ObjectId id = track; id != 0; id = trackById.at(id).parent)
+			if (trackById.at(id).groupEditing)
+				return true;
+		return false;
+	}
+
 	ObjectId Project::newId()
 	{
 		if (nextId >= static_cast<ObjectId>(std::numeric_limits<int64_t>::max()))
@@ -166,6 +174,14 @@ namespace gnubase::engine
 			controller.quantizeOrigin->position += by;
 			controller.quantizeOrigin->movedTo += by;
 		}
+	}
+
+	void followNote(Controller& controller, const std::map<ObjectId, ObjectId>& newIds)
+	{
+		if (!controller.quantizeOrigin)
+			return;
+		if (const auto found = newIds.find(controller.quantizeOrigin->note); found != newIds.end())
+			controller.quantizeOrigin->note = found->second;
 	}
 
 	Project newProject()

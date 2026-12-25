@@ -1056,8 +1056,10 @@ namespace gnubase::engine
 				"output. processing: dry renders what plays on the channel, before its pre section and plugin slots, "
 				"and the new track gets the channel's slots and their pre-/post-fader divider, strip, fader, pan and "
 				"sends; channelSettings (the "
-				"default) renders after the slots and the strip, before the fader, and the new track gets the fader, "
-				"pan and sends; completeSignalPath renders the output bus that the track's output ends in, through "
+				"default) renders after the pre-fader slots and the strip, before the fader, and the new track gets "
+				"copies of the post-fader slots, the fader, pan and sends; completeSignalPath renders the output bus "
+				"that "
+				"the track's output ends in, through "
 				"groups, as it plays the track alone (soloed), with its groups and effect channels, before the bus's "
 				"fader, in the bus's format, and the new track plays into that bus without settings; "
 				"completeSignalPathMasterFx renders it after the bus's fader too. sourceTracks: keep (the default), "
@@ -1085,8 +1087,9 @@ namespace gnubase::engine
 				"of the earliest range to the end of the latest into one file on one new track, named name and "
 				"(Rendered), or Mixdown (Rendered), below the first track; it needs several tracks that play "
 				"through one output, oneEvent and no dry processing. With channelSettings it renders after the "
-				"panners, without the faders and mutes, and the new track gets no settings: centred at 0 dB. The "
-				"tracks' panners must put out one format, the file's.",
+				"panners, without the faders and mutes, and the new track gets no settings: centred at 0 dB. It is "
+				"refused then for a track with an active plugin in a post-fader slot that isn't bypassed, as one new "
+				"track can't take the slots of several. The tracks' panners must put out one format, the file's.",
 				{{"type", "object"}, {"additionalProperties", false},
 					{"properties",
 						{{"tracks", ids}, {"events", {{"type", "array"}, {"items", integer}, {"minItems", 1}}},
@@ -1197,6 +1200,16 @@ namespace gnubase::engine
 					// track.
 					require(mode != "dry" || !track.frozen, track.name + " is frozen: unfreeze it to render it dry");
 					require(!split || !track.frozen, track.name + " is frozen: unfreeze it to render events or parts");
+					// The file ends before the post-fader slots, and one new track can't take those of several.
+					const Channel& channel = project.channels.at(track.channel);
+					for (size_t s = channel.preFaderSlots; mixdown && !complete && s < channel.slots.size(); ++s)
+					{
+						const Slot& slot = project.slots.at(channel.slots[s]);
+						require(slot.bypass || !slot.active,
+							track.name + " has " + slot.name +
+								" in a post-fader slot, which a mixdown with channel settings leaves out: bypass it, "
+								"move it before the fader or render the complete signal path");
+					}
 					// The complete signal path goes through the mute; the render solos the track alone, so another
 					// track's solo doesn't silence it there.
 					const auto render = std::find_if(snapshot.channels.begin(), snapshot.channels.end(),
@@ -1470,13 +1483,23 @@ namespace gnubase::engine
 						channel.panBypass = from.panBypass;
 					}
 					std::vector<ObjectId> slots;
-					if (mode == "dry")
-					{
+					const bool dry = mode == "dry";
+					if (dry)
 						channel.sections = from.sections;
-						channel.preFaderSlots = from.preFaderSlots;
-						for (const ObjectId id : from.slots)
+					// The slots that aren't in the file: all of them, or with Channel Settings those after the fader.
+					const size_t firstSlot = dry ? 0 : std::min(from.preFaderSlots, from.slots.size());
+					if (!complete && render->mixdown.empty() && (dry || firstSlot < from.slots.size()))
+					{
+						channel.preFaderSlots = dry ? from.preFaderSlots : 0;
+						const std::vector<ObjectId> copied(
+							from.slots.begin() + static_cast<std::ptrdiff_t>(firstSlot), from.slots.end());
+						// With what a hosted plugin changed by itself, as track.duplicate copies them (#2937).
+						const plugins::SlotInstances::LiveStates states = liveStates(copied);
+						for (const ObjectId id : copied)
 						{
 							Slot slot = project.slots.at(id);
+							if (const auto live = states.find(id); live != states.end())
+								live->second.store(slot.plugin, slot.state, slot.parameters);
 							slot.id = project.newId();
 							slot.channel = channel.id;
 							// The copied slot's split output stays off: it was routed to another channel (#638), and

@@ -2286,12 +2286,21 @@ namespace gnubase::engine
 		}
 
 		// Copies a track with its channel, events, parts, markers and automation, and the tracks inside it, into the
-		// folder parent; returns the copy, not yet among parent's tracks. channels and slots map each copied channel
-		// and slot to its copy. The copied hosted plugins get the originals' states.
+		// folder parent; returns the copy, not yet among parent's tracks. channels, slots and groups map each copied
+		// channel, slot and group of events (#2908) to its copy. The copied hosted plugins get the originals' states.
 		ObjectId copyTrack(Project& project, ObjectId id, ObjectId parent, std::map<ObjectId, ObjectId>& channels,
-			std::map<ObjectId, ObjectId>& slots, const plugins::SlotInstances::LiveStates& states,
-			std::vector<std::pair<std::string, Json>>& added)
+			std::map<ObjectId, ObjectId>& slots, std::map<ObjectId, ObjectId>& groups,
+			const plugins::SlotInstances::LiveStates& states, std::vector<std::pair<std::string, Json>>& added)
 		{
+			const auto ownGroup = [&project, &groups](auto& copied)
+			{
+				if (copied.group == 0)
+					return;
+				const auto [group, isNew] = groups.try_emplace(copied.group, 0);
+				if (isNew)
+					group->second = project.newId();
+				copied.group = group->second;
+			};
 			Track copy = project.trackById.at(id);
 			copy.id = project.newId();
 			copy.parent = parent;
@@ -2314,7 +2323,12 @@ namespace gnubase::engine
 					patterns[patternId] = project.newId();
 				}
 			for (TrackVersion& version : copy.versions)
+			{
 				version = copyVersion(project, version, copy.id, patterns);
+				std::for_each(version.audioEvents.begin(), version.audioEvents.end(), ownGroup);
+				std::for_each(version.audioParts.begin(), version.audioParts.end(), ownGroup);
+				std::for_each(version.midiParts.begin(), version.midiParts.end(), ownGroup);
+			}
 			if (copy.channel != 0)
 			{
 				Channel channel = project.channels.at(copy.channel);
@@ -2364,6 +2378,7 @@ namespace gnubase::engine
 				audioParts[part.id] = project.newId();
 				part.id = audioParts.at(part.id);
 				part.track = copy.id;
+				ownGroup(part);
 				project.audioParts[part.id] = part;
 				added.emplace_back("audioPart.added", Json{{"part", toJson(part)}});
 			}
@@ -2387,6 +2402,7 @@ namespace gnubase::engine
 				event.id = events.at(event.id);
 				event.front = 0;
 				event.track = copy.id;
+				ownGroup(event);
 				remapCopiedEvent(event, events);
 				const auto part = audioParts.find(event.part);
 				event.part = part == audioParts.end() ? 0 : part->second;
@@ -2408,6 +2424,7 @@ namespace gnubase::engine
 			{
 				part.id = project.newId();
 				part.track = copy.id;
+				ownGroup(part);
 				if (const auto pattern = patterns.find(part.pattern); pattern != patterns.end())
 					part.pattern = pattern->second;
 				if (part.shared == 0) // a shared copy stays one, with the notes and controllers it shares
@@ -2458,7 +2475,7 @@ namespace gnubase::engine
 
 			const std::vector<ObjectId> children = project.trackById.at(id).children;
 			for (const ObjectId child : children)
-				copy.children.push_back(copyTrack(project, child, copy.id, channels, slots, states, added));
+				copy.children.push_back(copyTrack(project, child, copy.id, channels, slots, groups, states, added));
 			added[trackEvent].second["track"] = toJson(copy);
 			const ObjectId copyId = copy.id;
 			project.trackById[copyId] = std::move(copy);
@@ -2529,8 +2546,9 @@ namespace gnubase::engine
 			const ObjectId parent = track.parent;
 			std::map<ObjectId, ObjectId> channels;
 			std::map<ObjectId, ObjectId> slots;
+			std::map<ObjectId, ObjectId> groups;
 			std::vector<std::pair<std::string, Json>> added;
-			const ObjectId copy = copyTrack(project, id, parent, channels, slots, states, added);
+			const ObjectId copy = copyTrack(project, id, parent, channels, slots, groups, states, added);
 			std::map<ObjectId, ObjectId> targets = channels;
 			targets.insert(slots.begin(), slots.end()); // routes to a copied plugin's side-chain input (#74)
 			const std::vector<Bus> previous = project.busses;

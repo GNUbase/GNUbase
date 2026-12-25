@@ -1439,7 +1439,7 @@ TEST_CASE("the project window's remaining menus have no untranslated text in pse
 {
 	test::UiApp app({1024, 700}, true);
 	app.setDpRatio(0.7F);
-	app.appUi().showProject();
+	const ui::EventDisplay& display = app.appUi().showProject();
 	app.appUi().docking().setSectionHidden("project", "toolbar", "automationMode", false);
 	app.shell().step(std::chrono::milliseconds(0));
 
@@ -1452,14 +1452,17 @@ TEST_CASE("the project window's remaining menus have no untranslated text in pse
 	app.shell().step(std::chrono::milliseconds(0));
 	CHECK(auditVisibleMenu(app, "track-list-menu") == 2);
 
-	// The event display's context menu, with a right click in the lanes.
+	// The event display's context menu, with a right click in the lanes, on two parts that To Front lists.
+	for (int part = 0; part < 2; ++part)
+		app.call("audioPart.add", {{"track", track}, {"position", 0}, {"length", 100 * time::g_ticksPerQuarter}});
+	REQUIRE(app.waitUntil([&display] { return display.project().at("audioParts").size() == 2; }));
 	const Json lanes = app.ui().dom(std::nullopt, "event-lanes.events", 0).at("elements");
 	REQUIRE(lanes.size() == 1);
 	const Json box = lanes[0].at("box");
 	const ui::Point at{box.at("x").get<int>() + 100, box.at("y").get<int>() + 20};
 	app.ui().click(std::nullopt, {"", 0, at}, ui::MouseButton::Right, 1, {});
 	app.shell().step(std::chrono::milliseconds(0));
-	CHECK(auditVisibleMenu(app, "event-display-menu") == 2);
+	CHECK(auditVisibleMenu(app, "event-display-menu") == 3);
 
 	// The toolbar's pop-up menus.
 	CHECK(auditPopupMenu(app, "#global-automation-mode", "automation-mode-menu") == 0);

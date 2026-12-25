@@ -23,6 +23,14 @@ plugins meanwhile. That thread sleeps on a semaphore (`rt::Semaphore`) and check
 (`SlotInstances::wake`): by the audio thread when it starts a newer graph (a semaphore release, which never blocks),
 when the device stops, when another plugin is to leave, and when the slots close. Nothing polls.
 
+A preset or state loads into a plugin that stays in the graph. What the audio thread reads of the parameters (ids, set
+values that wait, open gestures) is therefore a `PluginSlot::ParameterTable`, whose parameter list never changes. Another
+list is another table: the main thread publishes it, and the audio thread takes it over at the start of a block, moves
+the open gestures by parameter id, ends those whose parameter the new list lacks (all of them if the plugin is inactive)
+and stores the serial number of the table it holds. The main thread frees only older tables, so the audio thread takes
+no lock and never sees a freed one. A hosted plugin's proxy takes over another parameter list only while the plugin is
+inactive, so during playback only plugins in the engine's process change it.
+
 ## Pre- and post-fader slots (#113)
 
 An audio channel's `preFaderSlots` (in `project.get`, 0 to 16, 16 by default: every slot before the fader) is the number
@@ -396,13 +404,13 @@ A slot's `state` and a channel's `instrumentState` are what the plugin was made 
 when GNUbase loads a preset, a bank or an FX chain. What a hosted plugin changes by itself, such as a patch chosen in its
 own editor, is in the plugin only. So these ask the plugin first: everything that writes the project or its tracks to a
 file (`ProjectModel::asSaved`: saves, new versions, auto saves, templates, backups, track presets, exported tracks,
-flattened arranger chains), `track.duplicate`, offline renders (`mixdown.export`, freezing, render in place), and plugin
+flattened arranger chains), `track.duplicate`, the slots that render in place copies onto its new track, offline renders (`mixdown.export`, freezing, render in place), and plugin
 and FX chain presets and copied plugin settings (see above).
 
 - `SlotInstances::saveStates` saves the state of the hosted plugins as one job on the plugin job thread, with the
   project context. The audio thread takes no part in it. A VST3 plugin whose component has no state, such as a simple
   meter, saves its parameters' values in its place (`presetfile.h`), so it isn't outdated and loses nothing.
-- Files, `track.duplicate` and offline renders, whose plugins are new instances, use what it returns. A render waits for
+- Files, copied tracks and slots, and offline renders, whose plugins are new instances, use what it returns. A render waits for
   it in its job, the commands on the command thread, for 10 seconds at most (`Deadlines::states`), which includes what
   the plugin job thread does first, such as loading another plugin.
 - They put it into their copy of the slot (`LiveState::store`), never into the project itself: the plugin isn't made

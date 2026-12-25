@@ -206,7 +206,8 @@ MIDI ports are OS abstractions in `src/platform/midi` (`port.h`), next to the au
 - A **MIDI backend** (`midi::Backend`) lists its ports (`PortInfo`: id, system name, input or output, whether the OS speaks MIDI 2.0 with it, and what the id stands for now) and opens them, and reports when ports appear or disappear. `midi::makeBackends()` returns the build's backends, the dummy backend last; the `Engine` constructor takes them. Windows MIDI is below, CoreMIDI in [features/coremidi.md](features/coremidi.md), the ALSA sequencer and JACK MIDI in [features/linux-midi.md](features/linux-midi.md).
 - Messages are MIDI 1.0 channel messages (`audio::MidiMessage`), with a MIDI 2.0 note-on attribute where the input
   carries one, stamped with host time. An open input calls its receiver on a driver thread, which may be a real-time one
-  (JACK's), so receivers neither block nor allocate; an output sends at a host time, or at once if that has passed.
+  (JACK's), so receivers neither block nor allocate; an output sends at a host time, or at once if that has passed,
+  and `flush` waits until what it was sent is out.
   Backends that speak MIDI 2.0 translate Universal MIDI Packets; MIDI 2.0 resolution inside the engine comes later.
 - The **dummy MIDI backend** (`midi::DummyBackend`) has loopbacks: an output and an input of the same name, optionally a
   MIDI 2.0 loopback (`midi2`), where what is sent arrives at once, stamped with the time it was sent at. Adding and
@@ -286,10 +287,10 @@ On the engine's side (`src/plugin/remote`, `src/engine/plugins`):
 
 - **`plugin::remote::RemotePlugin`**, the proxy, implements `plugin::Plugin` with the extensions `AudioPorts`,
   `ConfigurableAudioPorts`, `AudioPortsActivation`, `NotePorts`, `NoteNames`, `Params`, `State`, `Presets`, `Latency`,
-  `Tail`, `Render`, `KeySwitches`, `Voices`, `ContextMenu`, `RemoteControls`, `Gui` and `TrackInfoListener` by
+  `Tail`, `Render`, `KeySwitches`, `Voices`, `ContextMenu`, `RemoteControls`, `Gui`, `NoteExpressions` and `TrackInfoListener` by
   forwarding to its instance; it caches ports, note ports, parameter infos, latency, tail, the render requirement, the
   voice info and the remote control pages, and mirrors every parameter value from the events it sends and gets back.
-  Note names and key switches are asked each time, so they follow the loaded preset. A port switch while processing
+  Note names, key switches and note expressions are asked each time, so they follow the loaded preset. A port switch while processing
   goes with the next block on the audio connection. The proxy reads the ports again as soon as a layout request is
   applied, and keeps the last layout requested per port and the ports switched, to configure a new instance the same
   way after a move or a reload before it activates. The engine's track info goes with the plugin's creation, so the

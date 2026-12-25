@@ -88,34 +88,51 @@ namespace gnubase::engine::plugins
 			void* extension(std::string_view /*id*/) override { return nullptr; }
 		};
 
-		// [plugin job thread] Makes a slot's plugin and activates it if the slot wants it active. A plugin id that
-		// isn't built in and for which the factory knows no plugin falls back to the remote factory, which runs it in
-		// a plugin host process (#73, #282).
+		struct Created
+		{
+			std::unique_ptr<plugin::Plugin> plugin; // initialized
+			bool failed = false;                    // there is one, but it doesn't initialize
+		};
+
+		Created initialized(std::unique_ptr<plugin::Plugin> plugin)
+		{
+			if (!plugin || plugin->init())
+				return {std::move(plugin), false};
+			return {nullptr, true};
+		}
+
+		// [plugin job thread] Creates and initializes a plugin. An id that isn't built in falls back, without a
+		// factory of its own, to the remote factory, which runs it in a plugin host process (#73, #282). Built-in ids
+		// stay local, so an audio slot that names a built-in MIDI effect stays unavailable instead of being sent to a
+		// host process.
+		Created create(const SlotInstances::Factory& factory, const SlotInstances::RemoteFactory& remote,
+			const std::string& id, uint32_t channels, plugin::Host& host)
+		{
+			std::unique_ptr<plugin::Plugin> plugin =
+				factory ? factory(id, channels, host) : makeBuiltin(id, channels, host);
+			if (!plugin && !factory && remote && id.rfind("builtin:", 0) != 0)
+				return {remote(id, host), false}; // HostManager::loadHere has initialized it
+			return initialized(std::move(plugin));
+		}
+
+		// [plugin job thread] Makes a slot's plugin and activates it if the slot wants it active.
 		Made make(const SlotInstances::Factory& factory, const SlotInstances::RemoteFactory& remote, plugin::Host& host,
 			const RenderSlot& wanted, uint32_t channels, double sampleRate, uint32_t maxFrames,
 			plugin::ProcessMode mode, rt::MpmcQueue<ParameterChange>* changes, const ExternalEffectSetup* external)
 		{
-			std::unique_ptr<plugin::Plugin> plugin;
-			const std::optional<std::string> effect = externalEffectName(wanted.plugin);
-			if (effect && external != nullptr)
-				plugin = std::make_unique<ExternalEffect>(*effect, *external, channels);
-			else if (!effect)
-				plugin = factory ? factory(wanted.plugin, channels, host) : makeBuiltin(wanted.plugin, channels, host);
-			// The remote factory (HostManager::loadHere) creates the plugin already initialized; initializing it
-			// again would make a second instance in the host process and orphan the first, whose listener then
-			// points at a proxy that is freed once the slot goes (#73). Built-in ids stay local, so an audio slot
-			// that names a built-in MIDI effect stays unavailable instead of being sent to a host process.
-			const bool fromRemote = !plugin && !effect && !factory && remote && wanted.plugin.rfind("builtin:", 0) != 0;
-			if (fromRemote)
-				plugin = remote(wanted.plugin, host);
-			if (!plugin)
-				return {nullptr, "unavailable"};
-			if (!fromRemote && !plugin->init())
+			Created created;
+			if (const std::optional<std::string> effect = externalEffectName(wanted.plugin); !effect)
+				created = create(factory, remote, wanted.plugin, channels, host);
+			else if (external != nullptr)
+				created = initialized(std::make_unique<ExternalEffect>(*effect, *external, channels));
+			if (created.failed)
 			{
 				logging::warning("Plugin slot {}: {} doesn't initialize", wanted.id, wanted.plugin);
 				return {nullptr, "failed"};
 			}
-			auto processor = std::make_shared<PluginSlot>(std::move(plugin), wanted.id, changes);
+			if (!created.plugin)
+				return {nullptr, "unavailable"};
+			auto processor = std::make_shared<PluginSlot>(std::move(created.plugin), wanted.id, changes);
 			if (wanted.state && !processor->loadState(*wanted.state))
 				logging::warning("Plugin slot {}: {} doesn't take its saved state", wanted.id, wanted.plugin);
 			processor->setParameters(setParameters(wanted));
@@ -335,7 +352,8 @@ namespace gnubase::engine::plugins
 					set({current, "inactive"});
 					break;
 				case Action::Reactivate:
-					current->deactivate();
+					if (current->active() || sampleRate <= 0.0) // else its reload may have activated it already
+						current->deactivate();
 					set({current, sampleRate > 0.0 && current->activate(sampleRate, maxFrames) ? "active" : "failed"});
 					break;
 				case Action::LowLatency:
@@ -1354,28 +1372,12 @@ namespace gnubase::engine::plugins
 						{
 							const auto [factory, remote] = shared->factories();
 							DiscoverHost host;
-							std::unique_ptr<plugin::Plugin> created;
-							if (factory)
-							{
-								created = factory(plugin, 2, host);
-							}
-							else
-							{
-								created = makeBuiltin(plugin, 2, host);
-								if (!created && remote)
-									created = remote(plugin, host);
-							}
-							if (created && !created->init())
-							{
+							const Created created = create(factory, remote, plugin, 2, host);
+							if (created.failed)
 								logging::warning("Plugin presets: {} doesn't initialize", plugin);
-								created = nullptr;
-							}
-							if (created)
-							{
-								if (auto* presets = plugin::extension<plugin::Presets>(*created))
+							if (created.plugin)
+								if (auto* presets = plugin::extension<plugin::Presets>(*created.plugin))
 									result = presets->presets();
-								created = nullptr;
-							}
 						}
 					}
 					catch (const std::exception& error)
