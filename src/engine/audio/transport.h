@@ -249,7 +249,8 @@ namespace gnubase::engine
 		// for chaseAlong.
 		void moveAlong(time::Samples time, const ArrangerPlan* chain) noexcept;
 		// Audio thread: the positions, from first to before second, that moveAlong can take playback to without leaving
-		// the cycle, unless arranged, or jumping over its end or where recording starts.
+		// the cycle or going back into it, unless arranged, or jumping over its end, where recording starts or a punch
+		// in.
 		std::pair<time::Samples, time::Samples> moveRange(bool arranged) const noexcept;
 		// Audio thread, before advance: where arranger playback is in plan as advance finds it.
 		ArrangerState arrangerNow(const ArrangerPlan& plan) const noexcept;

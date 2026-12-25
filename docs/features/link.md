@@ -49,7 +49,8 @@ playback position, in quarter notes.
 - A move is no locate (`Transport::moveAlong`): Return to Start Position on Stop still goes back to where playback
   started, and a playback's end, a post-roll and a record start or punch in ahead stay where they are. A move that would
   jump over one of them, or out of the cycle, waits: in a cycle for the next lap. So a cycle that is shorter than the half
-  second a move takes to cue is never moved.
+  second a move takes to cue is never moved. Nor does a move go back over the right locator or the punch in once playback
+  is behind it: it waits until it ends up behind that point.
 - Playback isn't moved while it records, and not while it follows MIDI timecode, which then decides where it is.
 - **Alone** in the session, playback starts at once and is never moved. The session takes over its beats instead, so a
   peer that joins finds them, and playback goes on without a jump.
@@ -80,13 +81,14 @@ the session (rule 6): they play the project at its tempo.
 
 ## Tests
 
-`tests/link_tests.cpp`, with a network in memory (`tests/testutils/fakelink.h`): the phase in bars of several signatures;
-readable tempos; a held start, a stop during it and a count-in before it, at their exact frames; playback out of phase,
-drifting by 200 ppm, located, retimed, recording and alone, in blocks at exact host times; moves in a cycle, a pre-roll
-and a playback with an end; a start with peers to the sample, also after the clock jumped or a locate. With an engine: the
-tempo both ways, undo, a tempo track, a new project, a tempo that Link doesn't take; start and stop both ways, without
-start/stop sync and with it switched on later, after a count-in; the beats of playback alone; an offline render that is the
-same with Link as without, and an export and a preview that don't start the peers.
+`tests/link_tests.cpp`, with a network in memory (`tests/testutils/fakelink.h`): the phase in bars of several
+signatures; readable tempos; a held start, a stop during it and a count-in before it, at their exact frames; playback
+out of phase, drifting by 200 ppm, located, retimed, recording and alone, in blocks at exact host times; moves in a
+cycle, behind one and behind a punch in, in a pre-roll and in a playback with an end; a start with peers to the sample,
+also after the clock jumped or a locate. With an engine: the tempo both ways, undo, a tempo track, a new project, a
+tempo that Link doesn't take; start and stop both ways, without start/stop sync and with it switched on later, after a
+count-in; the beats of playback alone; an offline render that is the same with Link as without, and an export and a
+preview that don't start the peers.
 Two real sessions find each other on the network and share all of it. That test skips when they don't, as where multicast
 is blocked, and on Windows runs only in CI or with `GNUBASE_NETWORK_TESTS=1`, because it opens the firewall's question.
 `tests/rtcheck_tests.cpp` reads a real session's phase and follows one under the RT checker, and

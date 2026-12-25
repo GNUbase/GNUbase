@@ -405,6 +405,44 @@ TEST_CASE("a move to the peers' phase stays in the cycle", "[unit]")
 	CHECK(std::abs(player.off(*peer)) < g_tolerance);
 }
 
+TEST_CASE("a move to the peers' phase doesn't go back over a point that playback has passed", "[unit]")
+{
+	FakeLinkNetwork network;
+	const std::unique_ptr<LinkSession> peer = network.join(120.0);
+	Player player(network);
+	REQUIRE(player.transport.play());
+	player.play(100);
+	// A place that the session is three quarters of a second behind: more than the half second until a move.
+	const Samples point = 960000 + std::llround(peer->phaseAt(player.now + player.heardAfter(), 4.0) * 24000.0) + 36000;
+	Samples from = point;
+	TransportSettings settings;
+	SECTION("the right locator, behind which playback has left the cycle")
+	{
+		settings.cycle = true;
+		settings.left = point - 96000;
+		settings.right = point;
+		from += GENERATE(0, 100);
+	}
+	SECTION("the punch in")
+	{
+		settings.punchIn = true;
+		settings.lockPunchToLocators = false;
+		settings.punchInPosition = point;
+		from += 1;
+	}
+	REQUIRE(player.transport.set(settings));
+	REQUIRE(player.transport.locate(from));
+	player.play(1);
+	REQUIRE(player.off(*peer) < -0.7);
+	for (int block = 0; block < 300; ++block)
+	{
+		player.play(1);
+		REQUIRE(player.transport.position() >= point);
+	}
+	CHECK(player.recordedFrom == -1);
+	CHECK(std::abs(player.off(*peer)) < g_tolerance);
+}
+
 TEST_CASE("a locate before a held start and a new count-in give the start another time", "[unit]")
 {
 	FakeLinkNetwork network;

@@ -352,17 +352,25 @@ namespace gnubase::engine
 			if (point > m_position)
 				range.second = std::min(range.second, point);
 		};
-		const bool cycles = !arranged && m_settings.cycle && m_settings.left != m_settings.right && m_stopAt < 0;
-		if (cycles && m_position < m_settings.right)
+		const auto from = [this, &range](time::Samples point)
 		{
+			if (point <= m_position)
+				range.first = std::max(range.first, point);
+		};
+		const bool cycles = !arranged && m_settings.cycle && m_settings.left != m_settings.right && m_stopAt < 0;
+		if (cycles)
+		{
+			from(m_settings.left);
+			from(m_settings.right); // behind it playback has left the cycle
 			until(m_settings.right);
-			if (m_settings.left <= m_position)
-				range.first = m_settings.left;
 		}
 		until(m_recordAt);
 		until(m_stopAt);
 		if (m_settings.punchIn && !m_punchInHeld)
+		{
 			until(m_settings.punchInPoint());
+			from(m_settings.punchInPoint() + 1); // back over it playback would punch in
+		}
 		return range;
 	}
 
