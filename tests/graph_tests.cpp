@@ -1101,7 +1101,8 @@ TEST_CASE("a channel keeps its delay lines when its post-fader slots are added, 
 		CAPTURE(step);
 		std::unique_ptr<CompiledGraph> next = compile(steps[step].first, steps[step].second, playing.get());
 		playing = std::move(next);
-		for (uint32_t start = position; position < start + 64;)
+		const uint32_t end = position + 64;
+		while (position < end)
 		{
 			for (uint32_t i = 0; i < frames; ++i)
 				for (int c = 0; c < 2; ++c)
