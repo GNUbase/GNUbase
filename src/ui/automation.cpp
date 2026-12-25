@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ui/automation.h"
 
+#include "ui/elementinfo.h"
 #include "ui/keycommands.h"
 #include "ui/rmlui.h"
 
@@ -20,6 +21,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <map>
 #include <sstream>
 
 namespace gnubase::ui
@@ -34,47 +36,10 @@ namespace gnubase::ui
 		// drag only after a delay (the event display's drag delay) becomes one.
 		constexpr double g_dragHold = 1.0; // seconds
 
-		// Text as it shows with white-space: normal: runs of white space as one space, none at the ends.
-		std::string collapsed(const std::string& text)
-		{
-			std::string result;
-			bool space = false;
-			for (const char c : text)
-			{
-				if (std::isspace(static_cast<unsigned char>(c)) != 0)
-				{
-					space = !result.empty();
-					continue;
-				}
-				if (space)
-					result += ' ';
-				space = false;
-				result += c;
-			}
-			return result;
-		}
-
-		// The text of the element and its descendants.
-		void collectText(Rml::Element& element, std::string& text)
-		{
-			if (const auto* node = rmlui_dynamic_cast<Rml::ElementText*>(&element))
-				text += node->GetText() + ' ';
-			for (int i = 0; i < element.GetNumChildren(); ++i)
-				collectText(*element.GetChild(i), text);
-		}
-
 		bool visible(Rml::Element& element)
 		{
 			const Rml::Vector2f size = element.GetBox().GetSize(Rml::BoxArea::Border);
 			return element.IsVisible(true) && size.x > 0.0F && size.y > 0.0F;
-		}
-
-		Rect box(Rml::Element& element)
-		{
-			const Rml::Vector2f offset = element.GetAbsoluteOffset(Rml::BoxArea::Border);
-			const Rml::Vector2f size = element.GetBox().GetSize(Rml::BoxArea::Border);
-			return {static_cast<int>(std::lround(offset.x)), static_cast<int>(std::lround(offset.y)),
-				static_cast<int>(std::lround(size.x)), static_cast<int>(std::lround(size.y))};
 		}
 
 		// The pixels RmlUi's hit test gives the element: those whose centre is in its box, so a pixel whose centre is
@@ -117,10 +82,8 @@ namespace gnubase::ui
 				for (int i = 0; i < select->GetNumOptions(); ++i)
 				{
 					Rml::Element& option = *select->GetOption(i);
-					std::string text;
-					collectText(option, text);
-					Json entry = {{"value", option.GetAttribute<Rml::String>("value", "")}, {"text", collapsed(text)},
-						{"selected", i == select->GetSelection()}};
+					Json entry = {{"value", option.GetAttribute<Rml::String>("value", "")},
+						{"text", elementText(option)}, {"selected", i == select->GetSelection()}};
 					if (option.HasAttribute("data-i18n-user"))
 						entry["userData"] = true;
 					options.push_back(std::move(entry));
@@ -130,15 +93,13 @@ namespace gnubase::ui
 			if (const Rml::StringList pseudoClasses = element.GetActivePseudoClasses(); !pseudoClasses.empty())
 				result["pseudoClasses"] = pseudoClasses;
 			result["visible"] = visible(element);
-			const Rect bounds = box(element);
+			const Rect bounds = borderBox(element);
 			result["box"] = {{"x", bounds.x}, {"y", bounds.y}, {"width", bounds.width}, {"height", bounds.height}};
 
 			if (depth == 0)
 			{
-				std::string text;
-				collectText(element, text);
-				if (!collapsed(text).empty())
-					result["text"] = collapsed(text);
+				if (std::string text = elementText(element); !text.empty())
+					result["text"] = std::move(text);
 				return result;
 			}
 			Json children = Json::array();
@@ -408,7 +369,7 @@ namespace gnubase::ui
 		if (element.empty())
 			return *image;
 
-		const Rect bounds = box(targetElement(shown, element));
+		const Rect bounds = borderBox(targetElement(shown, element));
 		const int left = std::clamp(bounds.x, 0, image->width);
 		const int top = std::clamp(bounds.y, 0, image->height);
 		const int right = std::clamp(bounds.x + bounds.width, left, image->width);
@@ -567,6 +528,28 @@ namespace gnubase::ui
 		m_shell.inputHandled();
 		shown.requestRender();
 		return {{"focus", nodeOrNull(context.GetFocusElement())}};
+	}
+
+	Json Automation::accessibility(std::optional<WindowId> window)
+	{
+		Window& shown = resolve(window);
+		return {{"window", toJson(m_accessibility.tree(updated(shown)))}};
+	}
+
+	Json Automation::act(std::optional<WindowId> window, uint64_t node, const std::string& action)
+	{
+		static const std::map<std::string, AccessibleAction> actions = {{"press", AccessibleAction::Press},
+			{"focus", AccessibleAction::Focus}, {"increment", AccessibleAction::Increment},
+			{"decrement", AccessibleAction::Decrement}};
+		const auto found = actions.find(action);
+		if (found == actions.end())
+			throw std::invalid_argument("action is press, focus, increment or decrement, not " + action);
+		Window& shown = resolve(window);
+		if (!m_accessibility.perform(updated(shown), node, found->second))
+			throw std::invalid_argument(
+				"there is no node " + std::to_string(node) + " in the window that can " + action + " now");
+		m_shell.inputHandled();
+		return Json::object();
 	}
 
 	Json Automation::arrange(std::optional<WindowId> window, const std::string& action)
