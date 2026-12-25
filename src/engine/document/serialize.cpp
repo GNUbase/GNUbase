@@ -3393,8 +3393,7 @@ namespace gnubase::engine
 			// The pitchbend lane's semitones grid (#737), files from before it have the defaults.
 			track.pitchbendGrid = pitchbendGridFromJson(item, track.id);
 			track.groupEditing = track.type == TrackType::Folder && item.value("groupEditing", false); // #1579
-			track.lock = (track.type == TrackType::Signature || track.type == TrackType::Tempo) &&
-				item.value("lock", false); // #729, #2859
+			track.lock = canLock(track.type) && item.value("lock", false); // #729, #2859, #2929
 			track.showClickPatterns =
 				track.type == TrackType::Signature && item.value("showClickPatterns", false);   // #101
 			track.writeAutomation = track.channel != 0 && item.value("writeAutomation", false); // #122
@@ -4422,6 +4421,11 @@ namespace gnubase::engine
 		project.automationSettings = automationSettingsFrom(json.value("automationSettings", Json::object()));
 		// Files from before #2502 have none: the defaults, MIDI part and Replace 1.
 		project.ccAutomation = ccAutomationSettingsFrom(json.value("ccAutomation", Json::object()));
+		// Files from before #2933 have no names of the plugin instruments.
+		if (const auto names = json.find("instrumentNames"); names != json.end() && names->is_object())
+			for (const auto& [plugin, name] : names->items())
+				if (name.is_string())
+					project.instrumentNames[plugin] = name.get<std::string>();
 		// Track presets that keep both, and projects, have none.
 		if (const Json keeps = json.value("presetKeeps", Json()); keeps == "channel" || keeps == "patch")
 			project.presetKeeps = keeps.get<std::string>();

@@ -210,6 +210,7 @@ namespace gnubase::engine
 		midi::registerDeviceCommands(*this);
 		midi::registerControllerNameCommands(*this);
 		m_project->setSlotStatus([this](ObjectId slot) { return m_audio->slotStatus(slot); });
+		m_project->setPluginProblems([this] { return m_audio->pluginProblems(); });
 		m_project->setSlotLatency([this](ObjectId slot) { return m_audio->slotLatency(slot); });
 		m_project->setSlotParameterText({[this](ObjectId slot, uint32_t parameter, double value)
 			{
@@ -305,9 +306,12 @@ namespace gnubase::engine
 				if (!track.enabled || channel == project.channels.end())
 					continue;
 				const bool notes = track.type == TrackType::Midi || track.type == TrackType::Instrument;
-				if (!channel->second.recordEnable)
+				const bool locked = channel->second.recordEnable && track.lock; // nothing is added to it (#2929)
+				if (locked)
+					setup.locked.push_back(track.name);
+				if (!channel->second.recordEnable || locked)
 				{
-					if (notes && chords && channel->second.monitor)
+					if (notes && chords && (locked || channel->second.monitor))
 						setup.midiTracks.push_back({id, track.channel, true, {}});
 					continue;
 				}

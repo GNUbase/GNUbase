@@ -1463,8 +1463,8 @@ namespace gnubase::engine
 		int activeVersion = 1; // the ID of the active version
 		// Folders: Group Editing mode (reference manual p. 274, #1579). Last, so that Track{...} can leave it out.
 		bool groupEditing = false;
-		// The tempo and signature tracks: Lock (reference manual pp. 162-163), while no command changes the tempo
-		// track's events or the time signature events.
+		// Tracks that canLock allows: Lock (reference manual pp. 162-163, 171-180), while no command changes the
+		// track's events and parts, the tempo track's events or the time signature events.
 		bool lock = false;
 		// The signature track: Show Click Patterns (p. 163), while the lane shows each event's click pattern.
 		bool showClickPatterns = false;
@@ -1498,6 +1498,14 @@ namespace gnubase::engine
 	inline bool hasVersions(TrackType type)
 	{
 		return type == TrackType::Audio || type == TrackType::Instrument || type == TrackType::Midi;
+	}
+
+	// Whether tracks of a type have a Lock: those with events, group and effect tracks (reference manual pp. 162-163,
+	// 171-180, #2929). The transpose track's is TransposeTrack::lock.
+	inline bool canLock(TrackType type)
+	{
+		return hasVersions(type) || type == TrackType::Group || type == TrackType::Effect ||
+			type == TrackType::Signature || type == TrackType::Tempo;
 	}
 
 	// A track's versions, with its first one if it has none of its own yet.
@@ -2469,6 +2477,9 @@ namespace gnubase::engine
 		// (reference manual p. 1234). Neither in the file nor part of undo; the revision counts their changes.
 		std::map<ObjectId, InstrumentNoteNames> instrumentNoteNames;
 		uint64_t noteNamesRevision = 0;
+		// The names of the plugin instruments by their ids, as a file has them, for those that aren't installed here
+		// (#2933); a channel has only the id. Not part of undo.
+		std::map<std::string, std::string> instrumentNames;
 		std::map<ObjectId, LinkGroup> linkGroups;
 		Arranger arranger;
 		// Arranger mode, its jump mode and the active chain (0: the first one): settings saved with the project, not
@@ -2579,6 +2590,16 @@ namespace gnubase::engine
 	// Whether the tempo or signature track's Lock is on (reference manual pp. 162-163): commands that would change the
 	// tempo track's events or the time signature events refuse to then (#729, #1956, #2859).
 	bool trackLocked(const Project& project, TrackType type);
+
+	// Whether a track's Lock is on (reference manual pp. 171-180, #2929).
+	bool trackLocked(const Project& project, ObjectId track);
+
+	// Whether an audio event or a part is protected from editing: by its own Lock (reference manual p. 276) or by its
+	// track's (trackLocked).
+	template <typename T> bool isLocked(const Project& project, const T& item)
+	{
+		return item.lock || trackLocked(project, item.track);
+	}
 
 	// The longest project's end in a time base: g_maxPosition samples, or longestProjectTicks ticks. Commands keep
 	// event, part and note positions and lengths and media lengths within it, and so does loading a project, so that
