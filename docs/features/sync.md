@@ -91,7 +91,8 @@ clocks or none for a while; so is a start time or frame rate change for MTC.
 
 ## Not yet
 
-- The Sources page's other timecode sources: LTC, the ASIO positioning protocol and system link; MTC's full-frame
+- The Sources page's other timecode sources: LTC and the ASIO positioning protocol; system link isn't planned
+  ([network-sync.md](../network-sync.md)). MTC's full-frame
   message (SysEx), which positions a stopped receiver; the notification that Auto-Detect Frame Rate Changes gives.
 - The Machine Control page and the MMC Master Panel: MMC and MTC's full-frame message are SysEx, which the MIDI
   ports don't send yet. With it, external sync sends the transport commands (locate, play, stop, record) to the machine
