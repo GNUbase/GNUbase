@@ -231,7 +231,7 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
 | Back up Project... | `file.backup` | | a folder dialog, then the Back up Project Options dialog, then `project.backup` into it ([backup.md](backup.md)) |
 | Save as Template... | `file.saveTemplate` | | the Save as Template dialog (`save-template.rml`) for the name, then `project.saveTemplate` |
 | Save New Version | `file.saveNewVersion` | Mod+Alt+S | `project.saveNewVersion`, or Save As for a project without a file |
-| Close Project | `file.close` | Mod+W | `project.close`, then the start screen in the main window |
+| Close Project | `file.close` | Mod+W | `project.close`, then the start screen in the main window, unless Open Hub When Closing Projects (the user setting `hub.openWhenClosingProjects`) is off |
 | Revert | `file.revert` | | `project.revert`, after asking about new files; disabled while the project has no file |
 | Quit | `file.quit` | Mod+Q | quits GNUbase |
 
@@ -336,16 +336,16 @@ and `projectfiles.cpp` (the rest); none of them is an undo step.
   Folder Name, Display File Paths and Template Descriptions (`hub.showFilePaths`: the projects show their file and the
   templates their description under their name) and Show Project Location on Projects' Page (`hub.showProjectLocation`:
   the start screen shows the three Project Location fields too, and what they hold becomes the settings as it closes,
-  before it creates the project), and under Projects and User Locations the lists of the Projects page in one list:
-  Recent Projects, Project Templates and each user location of `hub.userLocations`, in the order `hub.projectsPageOrder`
-  gives. Add User Location... asks for a folder in a folder dialog and adds it at the end, unless it is in the list
+  before it creates the project) and Open Hub When Closing Projects (`hub.openWhenClosingProjects`, on by default: Close
+  Project opens the start screen, p. 125), and under Projects and User Locations the lists of the Projects page in one
+  list: Recent Projects, Project Templates and each user location of `hub.userLocations`, in the order
+  `hub.projectsPageOrder` gives. Add User Location... asks for a folder in a folder dialog and adds it at the end, unless it is in the list
   already, and selects it, Remove User Location takes the selected user location away, and Move Up and Move Down move
   the selected row, which reorders the lists on the Projects page (pp. 124-125). OK sets them, `hub.projectsPageOrder`
   and `hub.userLocations` in the rows' order, Cancel keeps them; either opens the start screen again, whose columns then
   come in that order. Its title, headings, labels, buttons and fixed list names come from the string table (`hub.*`,
   `start.*` and `common.*`), as do the titles of its Browse... and Add User Location... folder dialogs
-  ([localization.md](localization.md)); user locations stay user data in the list. Show Web Content has nothing to show,
-  and Open Hub When Closing Projects is not there yet (#200).
+  ([localization.md](localization.md)); user locations stay user data in the list. Show Web Content has nothing to show.
 - **The Project menu's Project Preview items** (reference manual pp. 132-133). Create sends `project.createPreview` and
   stays enabled whether or not Create when Closing Projects is on; Set Preview Start to Cursor
   sends `project.setPreviewStart` without a position; Remove sends `project.removePreview` and is disabled

@@ -967,6 +967,7 @@
 	"hub.listsOnProjectsPage": "Lists on the Projects Page",
 	"hub.moveDown": "Move Down",
 	"hub.moveUp": "Move Up",
+	"hub.openWhenClosing": "Open Hub When Closing Projects",
 	"hub.projectLocation": "Project Location",
 	"hub.projectTemplates": "Project Templates",
 	"hub.projectsAndUserLocations": "Projects and User Locations",

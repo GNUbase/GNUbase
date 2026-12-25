@@ -96,9 +96,10 @@ namespace gnubase::ui
 			const char* key;
 			bool checkbox;
 		};
-		constexpr std::array<HubField, 5> g_hubFields = {{{"hub-use-default", "hub.useDefaultLocation", true},
+		constexpr std::array<HubField, 6> g_hubFields = {{{"hub-use-default", "hub.useDefaultLocation", true},
 			{"hub-default-location", "hub.defaultLocation", false}, {"hub-folder-name", "hub.projectFolderName", false},
-			{"hub-show-paths", "hub.showFilePaths", true}, {"hub-show-location", "hub.showProjectLocation", true}}};
+			{"hub-show-paths", "hub.showFilePaths", true}, {"hub-show-location", "hub.showProjectLocation", true},
+			{"hub-open-when-closing", "hub.openWhenClosingProjects", true}}};
 
 		// The hub.* settings of a settings.list result, by key.
 		Json hubSettings(const Json& list)
@@ -2455,6 +2456,13 @@ namespace gnubase::ui
 					{
 						if (revision.ok())
 							m_startProject = revision.value.at("project");
+					});
+				// Open Hub When Closing Projects (reference manual p. 125).
+				m_binding.send("settings.get", {{"key", "hub.openWhenClosingProjects"}},
+					[this](const engine::Result& setting)
+					{
+						if (setting.ok() && !setting.value.at("value").get<bool>())
+							return;
 						// In the main window, as the window that asked may go with the project, like an editor's.
 						if (Window* main = mainWindow(); main != nullptr && !m_quitting)
 						{
