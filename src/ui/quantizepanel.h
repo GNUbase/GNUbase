@@ -20,6 +20,8 @@ namespace Rml
 
 namespace gnubase::ui
 {
+	class StringTable;
+
 	// The quantize panel (#132, reference manual pp. 372-378, docs/features/quantize.md), or the project window
 	// toolbar's quantize section (p. 368), in an element. Both show the project's quantize settings (quantize.get,
 	// quantize.changed) and the quantize presets (quantize.presets, quantize.presetsChanged), whichever client changes
@@ -37,7 +39,7 @@ namespace gnubase::ui
 	// they quantize what it quantizes. With Auto Apply on, every change of the settings quantizes again (p. 375),
 	// whichever client made it (quantize.changed): through autoApply with the gesture of the panel's value field that
 	// made it, or 0, so that a drag can be one undo step, or without autoApply by running edit.quantize. Open Quantize
-	// Panel runs window.quantizePanel. Use it on the UI thread; the binding must outlive it.
+	// Panel runs window.quantizePanel. Use it on the UI thread; the binding and the strings must outlive it.
 	//
 	// prefix gives the ids of the toolbar's section a prefix of their own, for a second toolbar section in a document
 	// that already has one, such as the list editor's (empty for the usual ones: "quantize" for the panel,
@@ -60,7 +62,7 @@ namespace gnubase::ui
 			Toolbar,
 		};
 
-		QuantizePanel(EngineBinding& binding, Rml::Element& element, Layout layout,
+		QuantizePanel(EngineBinding& binding, const StringTable& strings, Rml::Element& element, Layout layout,
 			std::function<void(const std::string&)> run,
 			std::function<void(const std::string&, engine::Json)> audio = {},
 			std::function<void(int gesture)> autoApply = {}, const std::string& prefix = {});
@@ -100,6 +102,7 @@ namespace gnubase::ui
 		Rml::Element* find(const std::string& id) const;
 
 		EngineBinding& m_binding;
+		const StringTable& m_strings;
 		Rml::ObserverPtr<Rml::Element> m_root;
 		std::vector<Rml::ObserverPtr<Rml::Element>> m_menus; // in the document's body
 		Layout m_layout;

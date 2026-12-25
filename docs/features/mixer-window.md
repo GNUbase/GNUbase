@@ -79,8 +79,9 @@ and busses that `channel.changed` and `bus.changed` or `bus.volume.changed` brin
 only their strips, the Deactivate All buttons and the channel settings window's Go to Output, so that a drag follows
 the mouse however many tracks the project has (#1881). A
 control's last step answered, its strip shows the engine's value; a refused one reads the project again. Faders,
-panners, mute buttons, send levels and switches and the strip sections' controls show what automation plays at the
-cursor (`automation.values`, [automation.md](automation.md), #2874) in place of the static values.
+panners, mute buttons, send levels and switches, direct routing switches and the strip sections' controls show what
+automation plays at the cursor (`automation.values`, [automation.md](automation.md), #2874) in place of the static
+values.
 
 ```
 .mixer
@@ -108,7 +109,8 @@ cursor (`automation.values`, [automation.md](automation.md), #2874) in place of 
       .mixer-routing[section=routing]   Routing (mixers only): select[param=input] (audio tracks), select[param=output], hidden by default
       .mixer-pre, .mixer-eq, .mixer-strip   Pre, Equalizer and Strip (audio channels), hidden by default (channel-strip.md)
       .mixer-inserts[section=inserts]   Inserts (audio channels), hidden by default: the shared insert rack
-                                        (.insert rows, plugin-slots.md)
+                                        (.insert rows, plugin-slots.md) below .mixer-inserts-header,
+                                        contextmenu #mixer-chain-menu (FX chain presets)
       .mixer-sends[section=sends]       Sends (audio channels), hidden by default (routing.md)
       .mixer-cue-sends[section=cueSends]   Cue Sends (audio channels; mixer windows and channel settings only), hidden
                                         by default (control-room.md)
@@ -125,8 +127,9 @@ cursor (`automation.values`, [automation.md](automation.md), #2874) in place of 
 ```
 
 - **Inserts** (p. 477, [plugin-slots.md](plugin-slots.md)): the shared `ui::InsertRack` rack in the audio channels'
-  strips, hidden by default until Set up Window Layout shows it. Its menus are `#mixer-effect-menu` and
-  `#mixer-insert-menu`.
+  strips, hidden by default until Set up Window Layout shows it. Its menus are `#mixer-effect-menu`,
+  `#mixer-insert-menu`, `#mixer-preset-menu` and, on the section's header (`.mixer-inserts-header`, p. 478),
+  `#mixer-chain-menu` with the FX chain presets.
 - **Channels** (p. 438): the input busses first, then the channels of the tracks from top to bottom (audio,
   instrument, MIDI, group and effect tracks, and folders with a group channel), then the output busses, as in the
   reference, where input and output channels have fixed places. MIDI channels have mute and solo but no fader; busses

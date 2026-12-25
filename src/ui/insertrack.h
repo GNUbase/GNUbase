@@ -3,6 +3,7 @@
 
 #include "engine/engine.h"
 #include "ui/enginebinding.h"
+#include "ui/pluginproblems.h"
 
 #include <RmlUi/Core/EventListener.h>
 #include <RmlUi/Core/ObserverPtr.h>
@@ -26,7 +27,7 @@ namespace Rml
 // the effect selector for an empty slot or the control panel for a loaded one, its edit button, which opens and closes
 // a hosted plugin's own editor window (#69), the split row, and the slot's context menu; a loaded slot's control panel
 // has the Preset Management pop-up, the previous and next program buttons and the A/B settings switch and apply buttons
-// at its top. A .section-header inside the rack's container gets the FX chain preset menu. The effect selector
+// at its top. The Inserts header in the rack's container gets the FX chain preset menu. The effect selector
 // #<prefix>-effect-menu, preset menu #<prefix>-preset-menu, slot context menu #<prefix>-insert-menu and FX chain menu
 // #<prefix>-chain-menu are in the document's body. Use it on the UI thread; the binding, the strings and the root must
 // outlive it.
@@ -161,6 +162,7 @@ namespace gnubase::ui
 		std::map<uint64_t, std::string> m_parametersKey; // per channel, the hosted slots parameter.list is for
 		std::map<uint64_t, engine::Json> m_parameters;   // per channel, parameter.list's parameters
 		std::map<uint64_t, std::string> m_slotStatuses;  // per slot, the status plugin.changed reported last
+		PluginProblems m_problems;
 		bool m_showing = false; // while show sets the controls, whose changes aren't the user's
 		Subscription m_reset;
 		Subscription m_settingsChanged;

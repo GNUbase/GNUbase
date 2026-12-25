@@ -6,16 +6,19 @@
 #include "engine/engine.h"
 #include "engine/graph/graph.h"
 #include "engine/midi/midivalues.h"
+#include "platform/audio/device.h"
 #include "testutils/testutils.h"
 
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
 #include <functional>
+#include <map>
 #include <memory>
 #include <string>
 #include <utility>
@@ -158,6 +161,177 @@ TEST_CASE("pan laws attenuate the center and keep the sides at 0 dB", "[unit]")
 		CHECK((left * left) + (right * right) == Approx(1.0));
 	}
 	CHECK(panLawFromName("-2dB") == std::nullopt);
+}
+
+namespace
+{
+	ObjectId idIn(const Json& result, const char* object)
+	{
+		return result.at(object).at("id").get<ObjectId>();
+	}
+
+	// A project at +12 dB with every kind of level above +6 dB (#2956): an audio track's fader, send, cue send, volume
+	// and send level lanes, the main mix and a side-chain source of an insert.
+	class LoudProject
+	{
+	public:
+		LoudProject() : engine(gnubase::audio::makeBackends(), dir.path() / "settings"), client(engine)
+		{
+			run(client, "project.set", {{"maxVolume", 12.0}});
+			run(client, "cue.add");
+			const Json effect = run(client, "track.add", {{"type", "effect"}, {"name", "FX"}});
+			const Json audio = run(client, "track.add", {{"type", "audio"}, {"name", "Loud"}, {"timeBase", "linear"}});
+			track = idIn(audio, "track");
+			run(client, "channel.set",
+				{{"channel", audio.at("channel").at("id")}, {"volume", 10.0}, {"pre", {{"gain", 4.0}}},
+					{"sends", {{{"send", 1}, {"destination", effect.at("channel").at("id")}, {"level", 10.0}}}},
+					{"cueSends", {{{"cue", 1}, {"on", true}, {"level", 10.0}}}}});
+			for (const Json& target : {Json{{"type", "volume"}}, Json{{"type", "sendLevel"}, {"number", 1}}})
+			{
+				const ObjectId lane =
+					idIn(run(client, "automationLane.add", {{"track", track}, {"target", target}}), "lane");
+				run(client, "automationPoint.add",
+					{{"lane", lane},
+						{"points", {{{"position", 0}, {"value", 9.0}}, {{"position", 24000}, {"value", -3.0}}}}});
+			}
+			const Json project = run(client, "project.get");
+			for (const Json& bus : project.at("busses"))
+				if (bus.at("mainMix") == true)
+					run(client, "bus.set", {{"bus", bus.at("id")}, {"volume", 12.0}});
+			const ObjectId slot = idIn(run(client, "plugin.insert",
+										   {{"channel", effect.at("channel").at("id")}, {"plugin", "builtin:gainPan"}}),
+				"slot");
+			run(client, "plugin.set",
+				{{"slot", slot},
+					{"sideChain", Json::array({{{"channel", audio.at("channel").at("id")}, {"level", 10.0}}})}});
+		}
+
+		// The highest of the project's levels, of each kind.
+		static std::vector<double> highest(const Json& project)
+		{
+			std::vector<double> levels(6, -1000.0);
+			const auto count = [&levels](size_t kind, const Json& level)
+			{ levels[kind] = std::max(levels[kind], level.get<double>()); };
+			for (const Json& bus : project.at("busses"))
+				count(0, bus.at("volume"));
+			for (const Json& channel : project.at("channels"))
+			{
+				if (channel.contains("volume"))
+					count(1, channel.at("volume"));
+				for (const Json& send : channel.value("sends", Json::array()))
+					count(2, send.at("level"));
+				for (const Json& send : channel.value("cueSends", Json::array()))
+					count(3, send.at("level"));
+			}
+			for (const Json& lane : project.at("automation"))
+				for (const Json& point : lane.at("points"))
+					count(4, point.at("value"));
+			for (const Json& slot : project.at("slots"))
+				for (const Json& source : slot.value("sideChain", Json::array()))
+					count(5, source.at("level"));
+			return levels;
+		}
+
+		// Saves the project and opens it again: nothing of it changed.
+		void checkReopens()
+		{
+			const std::string file = (dir.path() / "Reopened.dawproject").u8string();
+			const Json before = run(client, "project.get");
+			run(client, "project.save", {{"path", file}});
+			run(client, "project.new");
+			CHECK(run(client, "project.load", {{"path", file}}).at("warnings") == Json::array());
+			CHECK(run(client, "project.get") == before);
+		}
+
+		gnubase::test::TempDir dir;
+		Engine engine;
+		Client client;
+		ObjectId track = 0;
+	};
+}
+
+TEST_CASE("a lower maximum volume brings every level down to it, and pasted automation stays below it", "[integration]")
+{
+	LoudProject loud;
+	Client& client = loud.client;
+	const std::vector<double> before = {12.0, 10.0, 10.0, 10.0, 9.0, 10.0};
+	const std::vector<double> lowered(6, 6.0);
+	REQUIRE(LoudProject::highest(run(client, "project.get")) == before);
+	const bool range = GENERATE(true, false);
+	CAPTURE(range);
+	if (range)
+		run(client, "range.copy", {{"start", 0}, {"end", 48000}, {"tracks", {loud.track}}});
+	else
+		run(client, "automation.copy", {{"tracks", {loud.track}}, {"start", 0}, {"end", 48000}});
+
+	run(client, "project.set", {{"maxVolume", 6.0}});
+	CHECK(LoudProject::highest(run(client, "project.get")) == lowered);
+	run(client, "history.undo"); // one step
+	CHECK(LoudProject::highest(run(client, "project.get")) == before);
+	run(client, "history.redo");
+
+	if (range)
+		run(client, "range.paste", {{"position", 96000}});
+	else
+		run(client, "automation.paste", {{"tracks", {loud.track}}, {"start", 96000}, {"end", 144000}});
+	const Json pasted = run(client, "project.get");
+	CHECK(LoudProject::highest(pasted) == lowered);
+	for (const Json& lane : pasted.at("automation"))
+	{
+		const Json& points = lane.at("points");
+		CHECK(std::any_of(points.begin(), points.end(),
+			[](const Json& point) { return point.at("position") == 96000 && point.at("value") == 6.0; }));
+	}
+	loud.checkReopens();
+}
+
+TEST_CASE("tracks from a louder project come in below the maximum volume", "[integration]")
+{
+	LoudProject loud;
+	Client& client = loud.client;
+	const std::string archive = (loud.dir.path() / "Loud.dawproject").u8string();
+	run(client, "track.export", {{"tracks", {loud.track}}, {"path", archive}});
+	run(client, "track.savePreset", {{"tracks", {loud.track}}, {"name", "Loud"}});
+	run(client, "project.new");
+	const bool preset = GENERATE(true, false);
+	CAPTURE(preset);
+	if (preset)
+		run(client, "track.addFromPreset", {{"name", "Loud"}});
+	else
+		run(client, "track.import", {{"path", archive}});
+	const std::vector<double> levels = LoudProject::highest(run(client, "project.get"));
+	CHECK(levels[1] == 6.0);
+	CHECK(levels[2] == 6.0);
+	CHECK(levels[3] == 6.0);
+	if (!preset)
+		CHECK(levels[4] == 6.0);
+	loud.checkReopens();
+}
+
+TEST_CASE(
+	"a project file with levels above its maximum volume loads whole, with them lowered and warnings", "[integration]")
+{
+	LoudProject loud;
+	Client& client = loud.client;
+	const std::string file = (loud.dir.path() / "Loud.dawproject").u8string();
+	run(client, "project.save", {{"path", file}});
+	run(client, "project.set", {{"maxVolume", 6.0}});
+	const Json expected = run(client, "project.get");
+
+	// As a file saved before the levels came down with the maximum.
+	std::map<std::string, std::string> entries = gnubase::test::readZip(file);
+	Json extension = Json::parse(entries.at("gnubase.json"));
+	extension.at("project")["maxVolume"] = 6.0;
+	entries["gnubase.json"] = extension.dump();
+	gnubase::test::writeZip(file, entries);
+	const Json warnings = run(client, "project.load", {{"path", file}}).at("warnings");
+	CHECK(run(client, "project.get") == expected);
+	INFO(warnings.dump(1));
+	CHECK(warnings.size() == 7); // one per level and lane
+	for (const char* text : {"bus", "volume was set from 10 to 6 dB", "send 1 level", "cue send 1 level",
+			 "automation lane", "side-chain level"})
+		CHECK_THAT(warnings.dump(), ContainsSubstring(text));
+	CHECK(run(client, "project.save").at("original").is_null()); // nothing was lost
 }
 
 TEST_CASE("a channel's volume scales its output; the project's maximum volume clamps it", "[integration]")

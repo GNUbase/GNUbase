@@ -172,7 +172,7 @@ namespace gnubase::ui
 			0, std::max<int64_t>(0, audio.fadeRoom - other));
 		if (length != own)
 			send("Change fades", "audioEvent.setFades",
-				{{"event", shown->id}, {in ? "fadeIn" : "fadeOut", {{"length", length}}}},
+				{{"event", shown->id}, {in ? "fadeIn" : "fadeOut", {{"length", length}}}, {"wholeGroups", true}},
 				{{in ? "fadeIn" : "fadeOut", length}});
 		return true;
 	}

@@ -655,6 +655,54 @@
 	{
 		background-color: #ff8c8c;
 	}
+	.event-display .locator-range
+	{
+		background-color: #c8c8c859;
+	}
+	.event-display .locator-area
+	{
+		background-color: #c8c8c81f;
+	}
+	.event-display .locator-handle
+	{
+		border-color: #c8c8c8;
+	}
+	.event-display .locator-range.cycle
+	{
+		background-color: #ffff0059;
+	}
+	.event-display .locator-area.cycle
+	{
+		background-color: #ffff001f;
+	}
+	.event-display .locator-handle.cycle
+	{
+		border-color: #ffff00;
+	}
+	.event-display .locator-range.reversed
+	{
+		background-color: #996a0059;
+	}
+	.event-display .locator-area.reversed
+	{
+		background-color: #996a001f;
+	}
+	.event-display .locator-handle.reversed
+	{
+		border-color: #996a00;
+	}
+	.event-display .locator-range.cycle.reversed
+	{
+		background-color: #ffb00059;
+	}
+	.event-display .locator-area.cycle.reversed
+	{
+		background-color: #ffb0001f;
+	}
+	.event-display .locator-handle.cycle.reversed
+	{
+		border-color: #ffb000;
+	}
 	.event-display .step-input-cursor, .event-display .step-input-handle
 	{
 		background-color: #ffff00;
@@ -2014,6 +2062,10 @@
 	.insert.post-fader
 	{
 		color: #c8c8c8;
+	}
+	.insert.not-loaded .insert-name, .instrument-entry.not-loaded .instrument-type
+	{
+		color: #ffb000;
 	}
 	.insert-divider.at .insert-divider-line
 	{

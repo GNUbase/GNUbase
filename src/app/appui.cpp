@@ -13,6 +13,7 @@
 #include "ui/inspector.h"
 #include "ui/instrumentrack.h"
 #include "ui/keyeditor.h"
+#include "ui/listeditor.h"
 #include "ui/localization.h"
 #include "ui/meterpanel.h"
 #include "ui/poolpanel.h"
@@ -50,36 +51,36 @@ namespace gnubase::app
 {
 	namespace
 	{
-		// Listens to the mixer snapshot recall's warning (resources/ui/mixer-snapshot-warning.rml, reference manual
-		// p. 454): Recall runs recall, Cancel and Escape nothing.
-		class SnapshotWarning final : public Rml::EventListener
+		// Listens to a dialog's end: the button with the result runs run, Cancel and Escape nothing.
+		class DialogAnswer final : public Rml::EventListener
 		{
 		public:
-			SnapshotWarning(Rml::ElementDocument& dialog, std::function<void()> recall)
-				: m_dialog(dialog.GetObserverPtr()), m_recall(std::move(recall))
+			DialogAnswer(Rml::ElementDocument& dialog, std::string result, std::function<void()> run)
+				: m_dialog(dialog.GetObserverPtr()), m_result(std::move(result)), m_run(std::move(run))
 			{
 				dialog.AddEventListener(ui::g_dialogCloseEvent, this);
 			}
-			~SnapshotWarning() override
+			~DialogAnswer() override
 			{
 				if (Rml::Element* dialog = m_dialog.get())
 					dialog->RemoveEventListener(ui::g_dialogCloseEvent, this);
 			}
-			SnapshotWarning(const SnapshotWarning&) = delete;
-			SnapshotWarning& operator=(const SnapshotWarning&) = delete;
-			SnapshotWarning(SnapshotWarning&&) = delete;
-			SnapshotWarning& operator=(SnapshotWarning&&) = delete;
+			DialogAnswer(const DialogAnswer&) = delete;
+			DialogAnswer& operator=(const DialogAnswer&) = delete;
+			DialogAnswer(DialogAnswer&&) = delete;
+			DialogAnswer& operator=(DialogAnswer&&) = delete;
 
 			void ProcessEvent(Rml::Event& event) override
 			{
 				if (event.GetType() == ui::g_dialogCloseEvent &&
-					event.GetParameter<Rml::String>("result", "") == "recall")
-					m_recall();
+					event.GetParameter<Rml::String>("result", "") == m_result)
+					m_run();
 			}
 
 		private:
 			Rml::ObserverPtr<Rml::Element> m_dialog;
-			std::function<void()> m_recall;
+			std::string m_result;
+			std::function<void()> m_run;
 		};
 
 		// Listens to the failed plugins' notice (resources/ui/plugin-failed.rml, #65): Reload reloads every plugin the
@@ -244,19 +245,24 @@ namespace gnubase::app
 			const char* keys;
 		};
 
-		constexpr std::array<ProjectCommand, 108> g_projectCommands{{
-			{"zoom.in", "Zooms the project window, or the focused audio part or sample editor, in.", "H"},
-			{"zoom.out", "Zooms the project window, or the focused audio part or sample editor, out.", "G"},
+		constexpr std::array<ProjectCommand, 122> g_projectCommands{{
+			{"zoom.in", "Zooms the project window, or the focused key, drum, audio part or sample editor, in.", "H"},
+			{"zoom.out", "Zooms the project window, or the focused key, drum, audio part or sample editor, out.", "G"},
 			{"zoom.inVertically", "Makes the project window's tracks taller.", "Shift+H"},
 			{"zoom.outVertically", "Makes the project window's tracks lower.", "Shift+G"},
 			{"zoom.full",
-				"Shows the whole project in the project window, or the whole range of the focused audio part or sample "
-				"editor.",
+				"Shows the whole project in the project window, or the whole range of the focused key, drum, audio "
+				"part or sample editor.",
 				"Shift+F"},
-			{"zoom.undo", "Undoes the last zoom of the project window or the focused audio part or sample editor.",
+			{"zoom.toSelection", "Zooms the project window so that the selection fills it, across and down.", "Alt+S"},
+			{"zoom.toSelectionHorizontally", "Zooms the project window so that the selection fills it across.",
+				nullptr},
+			{"zoom.undo",
+				"Undoes the last zoom of the project window or the focused key, drum, audio part or sample editor.",
 				nullptr},
 			{"zoom.redo",
-				"Redoes the last undone zoom of the project window or the focused audio part or sample editor.",
+				"Redoes the last undone zoom of the project window or the focused key, drum, audio part or sample "
+				"editor.",
 				nullptr},
 			{"view.autoScroll", "Switches the project window's auto-scroll on or off.", "F"},
 			// Nudge Cursor Left and Right (reference manual p. 300), bound everywhere with the transport's keys.
@@ -271,6 +277,8 @@ namespace gnubase::app
 			{"edit.unmute", "Unmutes the selected events.", "Shift+U"},
 			{"edit.lock", "Locks the selected events.", "Mod+Shift+L"},
 			{"edit.unlock", "Unlocks the selected events.", "Mod+Shift+U"},
+			{"edit.group", "Groups the selected events, so that they are edited together.", "Mod+G"},
+			{"edit.ungroup", "Dissolves the groups of the selected events.", "Mod+U"},
 			{"edit.splitAtCursor", "Splits the selected events, or all there, at the project cursor.", "Alt+X"},
 			{"edit.splitLoop", "Splits the selected events, or all there, at the locators.", nullptr},
 			{"edit.glue", "Glues the selected events together.", nullptr},
@@ -331,6 +339,10 @@ namespace gnubase::app
 			// Audio parts (docs/features/audio-parts.md).
 			{"audio.eventsToPart", "Puts the selected audio events into an audio part.", nullptr},
 			{"audio.dissolvePart", "Makes the events of the selected audio parts events of their own.", nullptr},
+			{"edit.slipContentLeft",
+				"Moves the content of the selected events left under their borders by a grid step.", nullptr},
+			{"edit.slipContentRight",
+				"Moves the content of the selected events right under their borders by a grid step.", nullptr},
 			{"edit.nudgeLeft", "Moves the selected events, or the selection range without its contents, left.",
 				"Mod+Left"},
 			{"edit.nudgeRight", "Moves the selected events, or the selection range without its contents, right.",
@@ -352,22 +364,28 @@ namespace gnubase::app
 				"Moves the selected events, or what lies in the selection range, onto the selected track and the "
 				"tracks after it.",
 				nullptr},
+			{"edit.toFront", "Brings the selected events in front of those they overlap.", "U"},
+			{"edit.toBack", "Sends the selected events behind those they overlap.", nullptr},
 			{"edit.nudgeContentsLeft", "Moves what lies in the selection range, or else the selected events, left.",
 				nullptr},
 			{"edit.nudgeContentsRight", "Moves what lies in the selection range, or else the selected events, right.",
 				nullptr},
-			{"edit.selectAll", "Selects every event in the project window.", "Mod+A"},
+			{"edit.selectAll", "Selects every event in the project window or the focused MIDI editor.", "Mod+A"},
 			{"edit.selectNone", "Selects no events.", "Mod+Shift+A"},
 			{"edit.invertSelection", "Selects the events that aren't selected, and no others.", "Mod+Alt+I"},
 			{"edit.selectInLoop", "Selects the events between the locators.", nullptr},
 			{"edit.selectFromStartToCursor", "Selects the events that end before the project cursor.", nullptr},
 			{"edit.selectFromCursorToEnd", "Selects the events that start after the project cursor.", nullptr},
-			{"edit.selectUnderCursor", "Selects the events at the project cursor.", nullptr},
+			{"edit.selectUnderCursor", "Selects the events at the project cursor on the selected tracks.", nullptr},
+			{"edit.selectOnSelectedTracks", "Selects every event on the selected tracks.", nullptr},
+			{"edit.leftSelectionSideToCursor", "Moves the start of the selection range to the project cursor.",
+				nullptr},
+			{"edit.rightSelectionSideToCursor", "Moves the end of the selection range to the project cursor.", nullptr},
 			// Left and Right (reference manual p. 253); Up and Down are the track list's track.selectPrevious and
 			// track.selectNext (p. 218).
 			{"edit.selectPrevious", "Selects the event before the selected one on its track.", "Left"},
 			{"edit.selectNext", "Selects the event after the selected one on its track.", "Right"},
-			{"edit.locatorsToSelection", "Sets the locators around the selected events.", "P"},
+			{"edit.locatorsToSelection", "Sets the locators around the selection range or the selected events.", "P"},
 			// Range editing (docs/features/range-editing.md), with the reference's keys (manual pp. 1562-1563).
 			{"edit.cut", "Cuts the selection range, or else the selected events, to the clipboard.", "Mod+X"},
 			{"edit.copy", "Copies the selection range, or else the selected events, to the clipboard.", "Mod+C"},
@@ -382,28 +400,52 @@ namespace gnubase::app
 			{"edit.splitRange", "Splits the events at the selection range's edges.", "Shift+X"},
 			{"edit.cropRange", "Crops the events that cross the selection range's edges to it.", nullptr},
 			{"edit.globalCopy", "Copies everything between the locators to the clipboard.", nullptr},
+			{"edit.fillRange", "Fills the selection range with copies of the clipboard.", nullptr},
+			{"edit.cutHead",
+				"Deletes everything before the selection range on its tracks, or before the project cursor.", nullptr},
+			{"edit.cutTail", "Deletes everything after the selection range on its tracks, or after the project cursor.",
+				nullptr},
 			// Snap and grid (docs/features/snap.md).
-			{"edit.snap", "Switches snap on or off.", "J"},
+			{"edit.snap", "Switches the project's snap, or the focused key or drum editor's own, on or off.", "J"},
 			{"edit.snapPointToCursor", "Sets the snap point of the selected audio events at the project cursor.",
 				nullptr},
 			// The tools (docs/features/tools.md), with the reference's keys (manual p. 1569).
-			{"tool.objectSelection", "Chooses the object selection tool in the project window.", "1"},
-			{"tool.rangeSelection", "Chooses the range selection tool in the project window.", "2"},
-			{"tool.split", "Chooses the split tool in the project window.", "3"},
-			{"tool.glue", "Chooses the glue tool in the project window.", "4"},
-			{"tool.erase", "Chooses the erase tool in the project window.", "5"},
-			{"tool.zoom", "Chooses the zoom tool in the project window.", "6"},
-			{"tool.mute", "Chooses the mute tool in the project window.", "7"},
-			{"tool.draw", "Chooses the draw tool in the project window.", "8"},
+			{"tool.objectSelection",
+				"Chooses the object selection tool in the project window or the focused key or drum editor.", "1"},
+			{"tool.rangeSelection",
+				"Chooses the range selection tool in the project window or the focused key or drum editor.", "2"},
+			{"tool.split", "Chooses the split tool in the project window or the focused key or drum editor.", "3"},
+			{"tool.glue", "Chooses the glue tool in the project window or the focused key or drum editor.", "4"},
+			{"tool.erase", "Chooses the erase tool in the project window or the focused key or drum editor.", "5"},
+			{"tool.zoom", "Chooses the zoom tool in the project window or the focused key or drum editor.", "6"},
+			{"tool.mute", "Chooses the mute tool in the project window or the focused key or drum editor.", "7"},
+			{"tool.draw", "Chooses the draw tool in the project window or the focused key or drum editor.", "8"},
 			{"tool.play", "Chooses the play tool in the project window.", "9"},
-			{"tool.line", "Chooses the line tool in the project window.", nullptr},
+			{"tool.line", "Chooses the line tool in the project window or the focused key or drum editor.", nullptr},
 			{"tool.comp", "Chooses the comp tool in the project window.", nullptr},
-			{"tool.timeWarp", "Chooses the time warp tool in the project window.", nullptr},
+			{"tool.timeWarp", "Chooses the time warp tool in the project window or the focused key or drum editor.",
+				nullptr},
 			{"tool.color", "Chooses the color tool in the project window.", nullptr},
-			{"tool.previous", "Chooses the project window's previous tool.", "F9"},
-			{"tool.next", "Chooses the project window's next tool.", "F10"},
+			{"tool.previous", "Chooses the previous tool of the project window or the focused key or drum editor.",
+				"F9"},
+			{"tool.next", "Chooses the next tool of the project window or the focused key or drum editor.", "F10"},
 			{"tool.combineSelectionTools", "Switches combining the selection tools on or off.", "Alt+Shift+1"},
 		}};
+
+		// Whether a project command's keys work in the zone of a key editor (also drum and in-place) or of a list
+		// editor too, where the command acts on the editor (AppUi::editorCommand, #2896, #2897, #2898): Left and Right
+		// in a key editor are the step input's, and the list editor has its zoom and tools in its toolbar only.
+		bool bindInEditor(const std::string& id, bool list)
+		{
+			if (id == "edit.selectAll" || id == "edit.selectNone" || id == "edit.invertSelection" ||
+				id == "edit.duplicate" || id == "edit.repeat" || id == "edit.snap" ||
+				ui::AudioPartEditor::nudgeAction(id))
+				return true;
+			if (list)
+				return id == "edit.selectPrevious" || id == "edit.selectNext";
+			return id == "edit.mute" || id == "edit.unmute" || ui::AudioPartEditor::zoomAction(id) ||
+				(id.rfind("tool.", 0) == 0 && id != "tool.combineSelectionTools");
+		}
 
 		// The transport controls' displays that the enter.* commands edit, with the reference's keys (manual
 		// pp. 311-312, 1570).
@@ -456,7 +498,7 @@ namespace gnubase::app
 		}
 
 		// The track list's commands (ui::TrackList::actions, docs/features/track-list.md) and their keys.
-		constexpr std::array<ProjectCommand, 40> g_trackCommands{{
+		constexpr std::array<ProjectCommand, 42> g_trackCommands{{
 			{"track.selectPrevious",
 				"Selects the track above the topmost selected track, and its first event while an event is selected "
 				"(unless ui.upDownSelectsTracksOnly).",
@@ -560,6 +602,10 @@ namespace gnubase::app
 			// Lanes (docs/features/comping.md).
 			{"track.toggleLanesSelected",
 				"Shows the lanes of the selected tracks, or hides them if every one shows them.", nullptr},
+			{"track.cleanUpLanesSelected",
+				"Removes what other takes hide on the lanes of the selected tracks and closes their empty lanes.",
+				nullptr},
+			{"track.createFromLanesSelected", "Makes a new track of each lane of the selected tracks.", nullptr},
 		}};
 
 		// The track version commands (docs/features/track-versions.md), their own key command category as in the
@@ -775,6 +821,7 @@ namespace gnubase::app
 						  document->Close();
 				  m_projectDialogs.clear();
 				  ++m_resets;
+				  m_pluginsTried = false;
 				  showMissingFiles();
 				  showMissingPorts();
 			  })),
@@ -788,7 +835,8 @@ namespace gnubase::app
 			  { showAudioFallback(event.data.at("failed"), event.data.at("device")); })),
 		  m_audioChangedEvent(
 			  m_binding.on("audio.changed", [this](const engine::Event& event) { followAudioDevice(event.data); })),
-		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui")
+		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui"),
+		  m_pluginProblems(m_binding, m_strings, [this] { showPluginProblems(); })
 	{
 		m_strings.setPseudoLocalized(pseudoLocalized);
 		m_files.setProjectSetupOpener([this](ui::Window& window) { openProjectSetup(window); });
@@ -928,6 +976,7 @@ namespace gnubase::app
 				followSelection();
 				if (const std::shared_ptr<ui::InstrumentRack> rack = m_instrumentRack.lock())
 					rack->selectionChanged(m_trackList ? m_trackList->selection() : std::vector<uint64_t>());
+				tellMixdownSelection();
 				// The inspector and the sampler panel show the first selected track.
 				if (m_eventDisplay)
 				{
@@ -1372,6 +1421,84 @@ namespace gnubase::app
 				if (const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock())
 					pool->cleanup();
 			}});
+		addPoolCommands();
+	}
+
+	void AppUi::addPoolCommands()
+	{
+		m_keys.add({"pool.removeUnusedMedia",
+			"Removes the clips that nothing uses from the pool or moves them to its Trash, after asking in the pool, "
+			"which opens for it.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{
+				m_docking.open("pool");
+				if (const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock())
+					pool->removeUnused();
+			}});
+		m_keys.add({"pool.emptyTrash",
+			"Deletes the files of the clips in the pool's Trash from the disk, after asking in the pool, which opens "
+			"for it.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{
+				m_docking.open("pool");
+				if (const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock())
+					pool->emptyTrash();
+			}});
+		m_keys.add({"pool.selectInProject", "Selects the events that play the pool's selected clips.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/)
+			{
+				const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock();
+				if (!pool || !m_eventDisplay)
+					return;
+				// An event inside an audio part can't be selected in the project window: its part is.
+				std::vector<uint64_t> events;
+				for (const engine::Json* event : m_eventDisplay->eventsPlaying(pool->selectedClips()))
+				{
+					const auto part = event->value("part", uint64_t{0});
+					events.push_back(part != 0 ? part : event->at("id").get<uint64_t>());
+				}
+				if (events.empty())
+					pool->showMessage(m_strings.text("pool.notInProject"), false);
+				else
+					m_eventDisplay->select(std::move(events));
+			}});
+		m_keys.enableWhen("pool.selectInProject",
+			[this](ui::Window&, Rml::Element*)
+			{
+				const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock();
+				return pool != nullptr && !pool->selectedClips().empty();
+			});
+		m_keys.add({"audio.findSelectedInPool", "Shows the clips of the selected audio events in the pool.",
+			[this](ui::Window& /*window*/, Rml::Element* zone)
+			{
+				std::vector<uint64_t> clips = clipsOfSelection(zone);
+				if (clips.empty())
+					return;
+				m_docking.open("pool");
+				if (const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock())
+					pool->reveal(std::move(clips));
+			}});
+		m_keys.enableWhen("audio.findSelectedInPool",
+			[this](ui::Window&, Rml::Element* zone) { return !clipsOfSelection(zone).empty(); });
+	}
+
+	std::vector<uint64_t> AppUi::clipsOfSelection(Rml::Element* zone)
+	{
+		std::vector<uint64_t> clips;
+		if (!m_eventDisplay || !m_eventDisplay->project().is_object())
+			return clips;
+		const ui::AudioPartEditor* editor = audioPartEditorOf(zone);
+		const std::vector<uint64_t>& selection = editor != nullptr ? editor->selection() : m_eventDisplay->selection();
+		if (selection.empty())
+			return clips; // the main menu asks in every frame
+		const std::set<uint64_t> selected(selection.begin(), selection.end());
+		std::set<uint64_t> found;
+		for (const engine::Json& event : m_eventDisplay->project().at("audioEvents"))
+			if (selected.count(event.at("id").get<uint64_t>()) != 0 ||
+				(editor == nullptr && selected.count(event.value("part", uint64_t{0})) != 0))
+				found.insert(event.at("clip").get<uint64_t>());
+		clips.assign(found.begin(), found.end());
+		return clips;
 	}
 
 	void AppUi::setupFileCommands()
@@ -1758,7 +1885,8 @@ namespace gnubase::app
 			{
 				return engine::Json{{"tracks", m_trackList ? m_trackList->selection() : std::vector<uint64_t>{}},
 					{"events", m_eventDisplay ? m_eventDisplay->selection() : std::vector<uint64_t>{}},
-					{"markers", m_markerLines ? m_markerLines->selection() : std::vector<uint64_t>{}}};
+					{"markers", m_markerLines ? m_markerLines->selection() : std::vector<uint64_t>{}},
+					{"channels", mixerSelection()}};
 			});
 		m_lua.addFunction("ui.selectInProject",
 			[this](const engine::Json& parameters)
@@ -1810,9 +1938,14 @@ namespace gnubase::app
 		addOpenProjectFunction();
 		for (const ProjectCommand& command : g_projectCommands)
 		{
+			// Left and Right play the note they select with Acoustic Feedback while they are held.
+			std::function<void()> release;
+			if (std::string_view(command.id) == "edit.selectPrevious" ||
+				std::string_view(command.id) == "edit.selectNext")
+				release = [this] { stopEditorSounds(); };
 			m_keys.add({command.id, command.description,
 				[this, id = std::string(command.id)](ui::Window& window, Rml::Element* zone)
-				{ runProjectCommand(id, window, zone); }});
+				{ runProjectCommand(id, window, zone); }, release});
 			// Those that only edit the selection range wait for one, and paste for something copied
 			// (EventDisplay::canRun).
 			m_keys.enableWhen(command.id, [this, id = std::string(command.id)](ui::Window& window, Rml::Element* zone)
@@ -1820,10 +1953,12 @@ namespace gnubase::app
 			if (command.keys != nullptr)
 			{
 				m_keys.bind({command.keys, command.id, engine::Json::object(), "project"});
-				// Mute and Unmute also run from the key editor's focus zone, so their keys work in the editor window
-				// too (#2342); the handler and enableWhen above act on the focused key editor's selected notes.
-				if (std::string(command.id) == "edit.mute" || std::string(command.id) == "edit.unmute")
-					m_keys.bind({command.keys, command.id, engine::Json::object(), "keyEditor"});
+				// In the MIDI editors' zones too, also in the editor window, which has no zone of the project window's
+				// around them; the handler and enableWhen above act on the focused editor.
+				for (const bool list : {false, true})
+					if (bindInEditor(command.id, list))
+						m_keys.bind(
+							{command.keys, command.id, engine::Json::object(), list ? "listEditor" : "keyEditor"});
 				// The nudge keys and Snap On/Off work in the audio part editor too (pp. 62, 105, 1567): the nudge
 				// commands act on its selected events (runProjectCommand), Snap On/Off on the project.
 				if (ui::AudioPartEditor::nudgeAction(command.id) || ui::AudioPartEditor::zoomAction(command.id) ||
@@ -1965,21 +2100,15 @@ namespace gnubase::app
 			});
 		// Play Project Range acts on the project window's current selection.
 		m_keys.enableWhen("transport.playProjectRange",
-			[this](ui::Window&, Rml::Element*)
-			{
-				return m_eventDisplay != nullptr &&
-					(!m_eventDisplay->selection().empty() ||
-						(m_eventDisplay->range().has_value() &&
-							m_eventDisplay->range()->end > m_eventDisplay->range()->start));
-			});
+			[this](ui::Window&, Rml::Element*) { return m_eventDisplay != nullptr && m_eventDisplay->hasSelection(); });
 
-		// Use Pre-roll and Use Post-roll show whether they are on (#583).
+		// Use Pre-roll and Use Post-roll (#583) and Return to Start Position on Stop show whether they are on.
 		m_keys.checkWhen("transport.toggle",
 			[this](const engine::Json& parameters)
 			{
 				const std::string setting = parameters.value("setting", "");
-				return (setting == "preRoll" || setting == "postRoll") && m_transport.is_object() &&
-					m_transport.value(setting, false);
+				return (setting == "preRoll" || setting == "postRoll" || setting == "returnToStart") &&
+					m_transport.is_object() && m_transport.value(setting, false);
 			});
 
 		// Undo and Redo in the menus while the history has a step to undo or redo.
@@ -2115,6 +2244,39 @@ namespace gnubase::app
 								m_binding.send("transport.locate", {{"target", next ? "projectEnd" : "projectStart"}});
 						});
 				}});
+		// Locate Selection Start and End, and Locate Next and Previous Event on the selected tracks (reference manual
+		// p. 302), with the reference's keys (p. 1571).
+		for (const bool start : {true, false})
+		{
+			const char* id = start ? "locate.selectionStart" : "locate.selectionEnd";
+			m_keys.add({id,
+				start ? "Moves the project cursor to the start of the selection range or the selected events."
+					  : "Moves the project cursor to the end of the selection range or the selected events.",
+				[this, start](ui::Window&, Rml::Element*)
+				{
+					if (m_eventDisplay != nullptr && m_eventDisplay->hasSelection())
+						m_binding.send("transport.locate", {{"target", start ? "selectionStart" : "selectionEnd"}});
+				}});
+			m_keys.enableWhen(id, [this](ui::Window&, Rml::Element*)
+				{ return m_eventDisplay != nullptr && m_eventDisplay->hasSelection(); });
+		}
+		m_keys.bind({"L", "locate.selectionStart"});
+		for (const bool next : {true, false})
+		{
+			const char* id = next ? "locate.nextEvent" : "locate.previousEvent";
+			m_keys.add({id,
+				next ? "Moves the project cursor to the next start or end of an event on the selected tracks."
+					 : "Moves the project cursor to the previous start or end of an event on the selected tracks.",
+				[this, next](ui::Window&, Rml::Element*)
+				{
+					if (m_trackList && !m_trackList->selection().empty())
+						m_binding.send(
+							next ? "event.locateNext" : "event.locatePrevious", {{"tracks", m_trackList->selection()}});
+				}});
+			m_keys.enableWhen(
+				id, [this](ui::Window&, Rml::Element*) { return m_trackList && !m_trackList->selection().empty(); });
+			m_keys.bind({next ? "N" : "B", id});
+		}
 		for (const EnterCommand& command : g_enterCommands)
 		{
 			m_keys.add({command.id, command.description,
@@ -2180,6 +2342,16 @@ namespace gnubase::app
 					[this] { return m_docking.showing("pool"); });
 				pool->onClipDrop([this](const std::vector<uint64_t>& clips, float x, float y, bool shift)
 					{ dropPoolClips(clips, x, y, shift); });
+				pool->onClipOpen(
+					[this](uint64_t clip)
+					{
+						const auto events =
+							m_eventDisplay ? m_eventDisplay->eventsPlaying({clip}) : std::vector<const engine::Json*>();
+						if (events.empty())
+							return false;
+						openSampleEditor(events.front()->at("id").get<uint64_t>());
+						return true;
+					});
 				m_pool = pool;
 				return pool;
 			}});
@@ -2257,7 +2429,7 @@ namespace gnubase::app
 		// configurations of its menu, in the toolbar's own window's document.
 		if (!floating->quantize)
 			if (Rml::Element* quantize = document->GetElementById("toolbar-quantize"))
-				floating->quantize = std::make_unique<ui::QuantizePanel>(m_binding, *quantize,
+				floating->quantize = std::make_unique<ui::QuantizePanel>(m_binding, m_strings, *quantize,
 					ui::QuantizePanel::Layout::Toolbar, [this](const std::string& command)
 					{ m_keys.run(command, engine::Json::object(), m_main, nullptr); });
 		if (!floating->colorMenu)
@@ -2491,8 +2663,9 @@ namespace gnubase::app
 				Rml::ElementDocument& dialog =
 					openDialog(found != nullptr ? *found : m_main, "mixer-snapshot-warning.rml");
 				m_snapshotWarning = dialog.GetObserverPtr();
-				m_snapshotWarningListener = std::make_unique<SnapshotWarning>(
-					dialog, [this, parameters] { m_binding.send("mixer.recallSnapshot", parameters); });
+				// The warning is resources/ui/mixer-snapshot-warning.rml (reference manual p. 454).
+				m_snapshotWarningListener = std::make_unique<DialogAnswer>(
+					dialog, "recall", [this, parameters] { m_binding.send("mixer.recallSnapshot", parameters); });
 			});
 	}
 
@@ -2556,6 +2729,46 @@ namespace gnubase::app
 			else
 				reload->SetAttribute("disabled", "");
 		}
+	}
+
+	void AppUi::showPluginProblems()
+	{
+		if (m_pluginsTried || !m_pluginProblems.settled())
+			return;
+		m_pluginsTried = true;
+		if (m_pluginProblems.plugins().empty())
+			return;
+		// A line for each plugin and reason, with the tracks that use it, each once.
+		struct Line
+		{
+			const engine::Json* problem = nullptr;
+			std::set<uint64_t> tracks;
+			std::string names;
+		};
+		std::vector<Line> lines;
+		for (const engine::Json& problem : m_pluginProblems.plugins())
+		{
+			const auto track = problem.at("track").get<uint64_t>();
+			const auto name = problem.at("trackName").get<std::string>();
+			const auto same = std::find_if(lines.begin(), lines.end(),
+				[&problem](const auto& line)
+				{
+					return line.problem->at("plugin") == problem.at("plugin") &&
+						line.problem->at("reason") == problem.at("reason") &&
+						line.problem->at("error") == problem.at("error");
+				});
+			if (same == lines.end())
+				lines.push_back({&problem, {track}, name});
+			else if (same->tracks.insert(track).second)
+				same->names += ", " + name;
+		}
+		std::string message = m_strings.text("plugin.notLoaded.intro");
+		for (const Line& line : lines)
+			message += "\n" +
+				m_strings.text("plugin.notLoaded.line",
+					{{"name", line.problem->at("name").get<std::string>()}, {"tracks", line.names},
+						{"reason", m_pluginProblems.reason(*line.problem)}});
+		m_files.showNotice(m_main.id(), "notices.pluginsNotLoaded", message);
 	}
 
 	void AppUi::reloadFailedPlugins()
@@ -2971,7 +3184,8 @@ namespace gnubase::app
 		// Imports into the project window that the engine refuses say why, as the project file commands do (#1976).
 		m_eventDisplay->onImportFailed([this](const std::string& error) { m_files.showError(m_main.id(), error); });
 		// A double click on a part opens it where the preference says (p. 1603).
-		m_eventDisplay->onOpenEditor([this](uint64_t part) { openEditor(doubleClickEditor(), {part}); });
+		m_eventDisplay->onOpenEditor(
+			[this](const std::vector<uint64_t>& parts) { openEditor(doubleClickEditor(), parts); });
 		m_eventDisplay->onOpenSampleEditor([this](uint64_t event) { openSampleEditor(event); });
 		// An audio event dragged onto the sampler panel loads into its sampler track (p. 710).
 		const auto isAudioEvent = [this](uint64_t event)
@@ -3005,7 +3219,7 @@ namespace gnubase::app
 					floating->quantize->showHitpointTracks(hitpointTracks());
 			});
 		if (Rml::Element* quantize = document.GetElementById("toolbar-quantize"))
-			m_toolbarQuantize = std::make_unique<ui::QuantizePanel>(m_binding, *quantize,
+			m_toolbarQuantize = std::make_unique<ui::QuantizePanel>(m_binding, m_strings, *quantize,
 				ui::QuantizePanel::Layout::Toolbar,
 				[this](const std::string& command) { m_keys.run(command, engine::Json::object(), m_main, nullptr); });
 		m_statusLine = std::make_unique<ui::StatusLine>(m_binding, m_strings, document);
@@ -3759,7 +3973,7 @@ namespace gnubase::app
 		m_keys.bind({"Mod+E", "editor.openClose", engine::Json::object(), "project"});
 		m_keys.bind({"Return", "editor.openClose", engine::Json::object(), "project"});
 		// The MIDI menu's Open Key Editor (reference manual p. 1189), Open Drum Editor (p. 1221) and Open List Editor
-		// (Mod+G, p. 1243): the selected MIDI parts in the editor window, with that editor.
+		// (p. 1243): the selected MIDI parts in the editor window, with that editor.
 		const auto editsMidi = [this] // whether the editor window shows MIDI parts
 		{
 			const auto view = m_editorViews.find("window");
@@ -3876,7 +4090,6 @@ namespace gnubase::app
 					if (ui::MidiEditor* editor = midiEditorOf(window, zone))
 						editor->activatePart(next);
 				}});
-		m_keys.bind({"Mod+G", "editor.openList", engine::Json::object(), "project"});
 	}
 
 	ui::MidiEditor* AppUi::midiEditorOf(ui::Window& window, Rml::Element* zone)
@@ -4004,7 +4217,7 @@ namespace gnubase::app
 		// The quantize functions of the sample editor's toolbar (p. 367), on the event it edits (quantizeTarget).
 		if (Rml::Element* quantize = document->GetElementById("toolbar-quantize"))
 			m_sampleEditor.quantize =
-				std::make_unique<ui::QuantizePanel>(m_binding, *quantize, ui::QuantizePanel::Layout::Toolbar,
+				std::make_unique<ui::QuantizePanel>(m_binding, m_strings, *quantize, ui::QuantizePanel::Layout::Toolbar,
 					[this](const std::string& command)
 					{
 						if (ui::Window* window = m_shell.find(m_sampleEditor.window))
@@ -4134,6 +4347,29 @@ namespace gnubase::app
 				if (!result.ok())
 					logging::warning("The {} editor didn't close: {}", editor, result.error);
 			});
+	}
+
+	std::set<uint64_t> AppUi::mixerSelection()
+	{
+		std::set<uint64_t> channels;
+		if (const ui::Mixer* lower = lowerZoneMixer())
+			channels = lower->selection();
+		for (const MixerWindow& shown : m_mixers)
+			if (shown.mixer)
+				channels.insert(shown.mixer->selection().begin(), shown.mixer->selection().end());
+		return channels;
+	}
+
+	void AppUi::tellMixdownSelection()
+	{
+		std::pair selection{m_trackList ? m_trackList->selection() : std::vector<uint64_t>(), mixerSelection()};
+		if (selection == m_mixdownSelection)
+			return;
+		m_mixdownSelection = std::move(selection);
+		for (const ui::Window* window : m_shell.windows())
+			for (int i = 0; i < window->context().GetNumDocuments(); ++i)
+				if (Rml::Element* dialog = window->context().GetDocument(i)->GetElementById("export-mixdown-dialog"))
+					dialog->DispatchEvent("projectselection", {});
 	}
 
 	void AppUi::followSelection()
@@ -4493,7 +4729,7 @@ namespace gnubase::app
 
 	std::shared_ptr<void> AppUi::createAutomationPanel(Rml::Element& element)
 	{
-		return std::make_shared<ui::AutomationPanel>(m_binding, m_projectReads, element,
+		return std::make_shared<ui::AutomationPanel>(m_binding, m_projectReads, m_strings, element,
 			[this](const std::string& command) { m_keys.run(command, engine::Json::object(), m_main, nullptr); });
 	}
 
@@ -4895,6 +5131,24 @@ namespace gnubase::app
 		return *document;
 	}
 
+	void AppUi::openRepeatEvents(ui::Window& window, Rml::Element& zone)
+	{
+		Rml::ElementDocument& dialog = openOnce(window, "repeat-events.rml", m_repeatEvents);
+		// The events of a part have no shared copies.
+		if (Rml::Element* shared = dialog.GetElementById("repeat-shared-row"))
+			shared->SetClass("hidden", true);
+		m_repeatEventsListener = std::make_unique<DialogAnswer>(dialog, "ok",
+			[this, zone = zone.GetObserverPtr()]
+			{
+				const Rml::Element* count = m_repeatEvents ? m_repeatEvents->QuerySelector("#repeat-count") : nullptr;
+				const auto copies = std::lround(count != nullptr ? count->GetAttribute<float>("value", 1.0F) : 1.0F);
+				if (ui::KeyEditor* keys = keyEditorOf(zone.get()))
+					keys->repeatSelected(copies);
+				else if (ui::ListEditor* list = listEditorOf(zone.get()))
+					list->repeatSelected(copies);
+			});
+	}
+
 	void AppUi::runProjectCommand(const std::string& id, ui::Window& window, Rml::Element* zone)
 	{
 		if (runAudioFunction(id, window, zone))
@@ -4902,6 +5156,12 @@ namespace gnubase::app
 		if (window.id() == m_sampleEditor.window && m_sampleEditor.editor && ui::SampleEditor::isProcessCommand(id))
 		{
 			m_sampleEditor.editor->process(id.substr(5));
+			return;
+		}
+		if (const std::optional<EditorCommand> command = editorCommand(id, window, zone))
+		{
+			if (command->enabled)
+				command->run();
 			return;
 		}
 		// In the pool, Delete removes its selected clips and folders, never the project's events (#2885).
@@ -4995,13 +5255,15 @@ namespace gnubase::app
 			const auto pool = m_pool.lock();
 			return pool && !pool->analysisClips().empty();
 		}
+		if (window.id() == m_sampleEditor.window && m_sampleEditor.editor && ui::SampleEditor::isProcessCommand(id))
+			return m_sampleEditor.editor->canProcess();
+		if (const std::optional<EditorCommand> command = editorCommand(id, window, zone))
+			return command->enabled;
 		if (id == "edit.delete" && poolAudioTarget(window, zone))
 		{
 			const auto pool = m_pool.lock();
 			return pool && pool->canRemove();
 		}
-		if (window.id() == m_sampleEditor.window && m_sampleEditor.editor && ui::SampleEditor::isProcessCommand(id))
-			return m_sampleEditor.editor->canProcess();
 		if (id == "midi.calculateTempo")
 			return !midiTargetParts(window, zone).empty();
 		if (id == "edit.delete")

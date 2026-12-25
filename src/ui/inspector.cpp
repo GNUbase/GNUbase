@@ -1069,9 +1069,12 @@ namespace gnubase::ui
 		const std::set<std::string>& moved = m_binding.moved(m_channel.at("id").get<uint64_t>());
 		const auto any = [&moved](std::initializer_list<const char*> keys)
 		{ return std::any_of(keys.begin(), keys.end(), [&moved](const char* key) { return moved.count(key) != 0; }); };
-		if (moved.empty())
+		const bool quick = m_binding.movedSlots(m_quickControls); // maybe of another track's channel
+		if (moved.empty() && !quick)
 			return;
 		m_showing = true; // the controls send a change when their value is set
+		if (quick)
+			showQuickControls();
 		if (any({"volume", "pan", "mute"}))
 			showLevels();
 		if (any({"sends"}))
@@ -2339,7 +2342,8 @@ namespace gnubase::ui
 		for (size_t slot = 0; slot < engine::g_maxQuickControls; ++slot)
 		{
 			const std::string prefix = "quickControl-" + std::to_string(slot);
-			const Json item = slot < m_quickControls.size() ? m_quickControls.at(slot) : Json::object();
+			const Json item =
+				m_binding.playingSlot(slot < m_quickControls.size() ? m_quickControls.at(slot) : Json::object());
 			const Json target = item.value("target", Json());
 			Options choices = assignments;
 			// Another track's parameter (p. 1012) shows with that track's name.
@@ -2590,16 +2594,15 @@ namespace gnubase::ui
 			return;
 		}
 		// The value: an option's name as text for a stepped parameter with options, a number for the others.
-		Json parameters = {{"track", m_track}, {"slot", slot}};
-		if (control.GetTagName() == "select")
-			parameters["text"] = event.GetParameter<Rml::String>("value", "");
-		else
-			parameters["value"] = event.GetParameter<float>("value", 0.0F);
+		Json steps = quickControlStep(current,
+			control.GetTagName() == "select" ? Json(event.GetParameter<Rml::String>("value", ""))
+											 : Json(event.GetParameter<float>("value", 0.0F)));
+		if (steps.empty())
+			return;
 		// A drag, wheel turns or a held arrow key on the value: one undo step.
 		const int gesture = event.GetParameter<int>("gesture", 0);
-		const Json step = {{"command", "quickControl.set"}, {"parameters", parameters}};
 		sendFieldStep(gesture, stepKey(m_stepOwner, m_channel.at("id"), name), event.GetParameter<float>("value", 0.0F),
-			"Change Quick Control", Json::array({step}));
+			"Change Quick Control", std::move(steps));
 	}
 
 	std::vector<Inspector::QuickLane> Inspector::quickLanes() const

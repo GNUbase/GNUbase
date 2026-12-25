@@ -268,6 +268,8 @@ add_library(gnubase-engine STATIC
 	audio/miditap.cpp audio/miditap.h
 	audio/mixdown.cpp
 	audio/mixdown.h
+	audio/mixdownchunks.cpp
+	audio/mixdownchunks.h
 	audio/mixdownfiles.h
 	audio/performance.cpp audio/performance.h
 	audio/playback.cpp audio/playback.h
@@ -311,14 +313,17 @@ add_library(gnubase-engine STATIC
 	document/exportqueue.cpp
 	document/exportqueue.h
 	document/fadeedits.cpp
+	document/folderparts.cpp document/folderparts.h
 	document/history.cpp document/history.h
 	document/hitpoints.cpp document/hitpoints.h
+	document/lanes.cpp document/lanes.h
 	document/latencycommands.cpp document/latencycommands.h
 	document/layered.cpp document/layered.h
 	document/linkgroups.cpp document/linkgroups.h
 	document/markers.cpp
 	document/midiedits.cpp
 	document/midifilecommands.cpp
+	document/mixdownresult.cpp document/mixdownresult.h
 	document/mixerfunctions.cpp document/mixerfunctions.h
 	document/mixersnapshots.cpp document/mixersnapshots.h
 	document/mixerviews.cpp document/mixerviews.h
@@ -328,6 +333,7 @@ add_library(gnubase-engine STATIC
 	document/omfcommands.cpp document/omfcommands.h
 	document/parameters.cpp
 	document/pool.cpp
+	document/poolfiles.cpp
 	document/projectfiles.cpp
 	document/slotcommands.cpp
 	document/projectmodel.cpp document/projectmodel.h

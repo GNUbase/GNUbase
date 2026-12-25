@@ -185,8 +185,8 @@ The Definition section's rulers, Grid Resolution and the bars and beats fields, 
 display (the engine has them: `clip.adjustGrid`); the Warping Algorithm pop-up and the Flatten dialog's preset (the
 engine takes `preset`); Swing; Stretch to Project Tempo; Free Warp snapping to
 hitpoints, warp markers and zero crossings, several markers removed by a rectangle, and Free Warp for several clips at
-once (the project window's time warp tool has Free Warp, [time-warp.md](time-warp.md)); the note and warp icons on
-events and the pool's Musical Mode column; the tempo of loops with embedded tempo on import; the sample editor's
+once (the project window's time warp tool has Free Warp, [time-warp.md](time-warp.md)); the note icon on events in
+musical mode and the pool's Musical Mode column; the tempo of loops with embedded tempo on import; the sample editor's
 positions following the warp (they show the unwarped clip), and the project window's waveform of a warped event
 following its warp within the event (it is stretched evenly), with the event's snap point, which it draws where the even
 stretch puts it while the engine snaps to it through the warp; event fades keep their length in clip frames; auditioning

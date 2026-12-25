@@ -2649,6 +2649,43 @@ TEST_CASE("a size set before a window is attached isn't stored as a zone's", "[u
 	CHECK(docking.layout().at("windows").at("project").at("sizes").at("trackList") == 333.0);
 }
 
+TEST_CASE("the context menu cleans up the selected tracks' lanes and makes tracks of them", "[ui]")
+{
+	Tracks tracks;
+	const uint64_t midi = tracks.add({{"type", "midi"}, {"name", "Bass"}});
+	const auto part = [&tracks, midi](int lane, bool mute)
+	{
+		const Json id =
+			tracks.app.call("midiPart.add", {{"track", midi}, {"position", 0}, {"length", 1920 * 896}, {"lane", lane}})
+				.at("part")
+				.at("id");
+		tracks.app.call("event.set", {{"events", {id}}, {"mute", mute}});
+		return id.get<uint64_t>();
+	};
+	part(0, true);
+	const uint64_t played = part(1, false);
+	const uint64_t too = part(3, false);
+	tracks.rows(1);
+	tracks.rightClick(midi);
+	tracks.menuOpen();
+	tracks.choose("track.cleanUpLanesSelected");
+	REQUIRE(tracks.app.waitUntil([&] { return tracks.app.call("project.get").at("midiParts").size() == 2; }));
+	CHECK(tracks.find("midiParts", played).at("lane") == 0);
+	CHECK(tracks.find("midiParts", too).at("lane") == 1);
+
+	tracks.rightClick(midi);
+	tracks.menuOpen();
+	tracks.choose("track.createFromLanesSelected");
+	tracks.rows(3);
+	const std::vector<uint64_t> order = tracks.order();
+	CHECK(order.front() == midi);
+	CHECK(tracks.track(order.at(1)).at("name") == "Bass Lane 1");
+	CHECK(tracks.find("midiParts", played).at("track") == order.at(1));
+	CHECK(tracks.find("midiParts", too).at("track") == order.at(2));
+	tracks.app.call("history.undo");
+	tracks.rows(1);
+}
+
 TEST_CASE("folder tracks: new folders for the selected tracks, group channels and data blocks", "[ui]")
 {
 	Tracks tracks;

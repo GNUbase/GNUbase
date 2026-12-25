@@ -285,6 +285,16 @@ namespace gnubase::ui
 			return *value;
 		}
 
+		// Whether automation can play a strip control's value: of a send its level and switches, of a direct routing
+		// slot its switch. The rest of them, such as the destinations, is always the channel's own.
+		bool plays(const std::string& param)
+		{
+			const auto ends = [&param](const char* end) { return gnubase::text::endsWith(param, end); };
+			if (param.rfind("sends.", 0) == 0)
+				return ends(".level") || ends(".on") || ends(".preFader");
+			return param.rfind("directRouting.", 0) != 0 || ends(".active");
+		}
+
 		// Shows a value on a strip's control with param.
 		void showParam(Rml::Element& control, const std::string& param, const Json& value)
 		{
@@ -2243,7 +2253,7 @@ namespace gnubase::ui
 		for (size_t slot = 0; slot < engine::g_maxQuickControls; ++slot)
 		{
 			const std::string number = std::to_string(slot);
-			const Json item = slot < slots.size() ? slots.at(slot) : Json::object();
+			const Json item = m_binding.playingSlot(slot < slots.size() ? slots.at(slot) : Json::object());
 			const Json target = item.value("target", Json());
 			// A slot another track's parameter went into shows with that track's name: the track's own list doesn't
 			// have the parameter (reference manual p. 1012).
@@ -2405,17 +2415,16 @@ namespace gnubase::ui
 			return;
 		}
 		// The value: an option's name as text for a stepped parameter with options, a number for the others.
-		Json parameters = {{"track", channel->track}, {"slot", slot}};
-		if (control.GetTagName() == "select")
-			parameters["text"] = event.GetParameter<Rml::String>("value", "");
-		else
-			parameters["value"] = event.GetParameter<float>("value", 0.0F);
+		Json steps = quickControlStep(current,
+			control.GetTagName() == "select" ? Json(event.GetParameter<Rml::String>("value", ""))
+											 : Json(event.GetParameter<float>("value", 0.0F)));
+		if (steps.empty())
+			return;
 		// A drag, wheel turns or a held arrow key on the value: one undo step.
 		const int gesture = event.GetParameter<int>("gesture", 0);
-		const Json step = {{"command", "quickControl.set"}, {"parameters", parameters}};
 		const std::string what = stepKey(m_stepOwner, channel->id, name);
 		const uint64_t track = channel->track;
-		m_binding.sendStep(gesture, what, "Change Quick Control", Json::array({step}),
+		m_binding.sendStep(gesture, what, "Change Quick Control", std::move(steps),
 			[this, alive = std::weak_ptr<bool>(m_alive), track, what](const engine::Result& result)
 			{
 				if (alive.expired())
@@ -2528,7 +2537,9 @@ namespace gnubase::ui
 					"</div>";
 			rml += sectionsRml(audio || channel->bus != nullptr, m_kind == MixerKind::ChannelSettings, audio,
 				m_kind != MixerKind::LowerZone, m_strings.text("inserts.title"),
-				audio ? m_insertRack->rowsRml() : std::string());
+				audio ? R"(<div class="mixer-inserts-header">)" + encode(m_strings.text("inserts.title")) + "</div>" +
+						m_insertRack->rowsRml()
+					  : std::string());
 			// The Quick Controls section of a track's channel (reference manual p. 495); busses have none.
 			if (m_kind != MixerKind::ChannelSettings && channel->track != 0)
 				rml += quickControlsRml(m_strings);
@@ -2919,15 +2930,19 @@ namespace gnubase::ui
 			{
 				const std::string param = attribute(*control, "param");
 				const std::string key = param.substr(0, param.find('.'));
-				// Of a send, automation plays the level and the switches; the others may be the channel's
-				// (updateStrip).
-				const bool plays = key != "sends" || gnubase::text::endsWith(param, ".level") ||
-					gnubase::text::endsWith(param, ".on") || gnubase::text::endsWith(param, ".preFader");
-				if (moved.count(key) != 0 && plays && !m_binding.sending(stepKey(m_stepOwner, channel.id, param)))
+				if (moved.count(key) != 0 && plays(param) &&
+					!m_binding.sending(stepKey(m_stepOwner, channel.id, param)))
 					showParam(*control, param, paramValue(m_binding.playing(*json, key), param));
 			}
 			m_updating = false;
 		}
+		// A quick control's parameter may be another track's (reference manual p. 1012).
+		for (const auto& [track, slots] : m_quickControls)
+			if (m_binding.movedSlots(slots))
+			{
+				shown = true;
+				showQuickControls(track);
+			}
 		if (const Rml::Element* strips = m_strips.get(); shown && strips != nullptr && strips->GetContext() != nullptr)
 			strips->GetContext()->RequestNextUpdate(0);
 	}
@@ -3087,7 +3102,8 @@ namespace gnubase::ui
 			}
 			if (control->HasAttribute("value") && m_binding.sending(stepKey(m_stepOwner, channel.id, param)))
 				continue; // the control is ahead of the engine
-			Json value = paramValue(m_binding.playing(json, param.substr(0, param.find('.'))), param);
+			Json value =
+				paramValue(plays(param) ? m_binding.playing(json, param.substr(0, param.find('.'))) : json, param);
 			if (param.rfind("sends.", 0) == 0)
 			{
 				const std::vector<std::string> keys = paramPath(param);

@@ -1101,6 +1101,18 @@ TEST_CASE("instrument.setSideChain routes side-chain sources into a hosted instr
 	REQUIRE(loaded != nullptr);
 	CHECK(loaded->at("instrumentSideChain") == sources);
 
+	// A lower maximum volume brings its level down, as a file that has it higher does (#2956).
+	run(client, "project.set", {{"maxVolume", 12.0}});
+	run(client, "instrument.setSideChain",
+		{{"channel", destination.channel},
+			{"sideChain", Json::array({{{"channel", source.channel}, {"level", 10.0}}})}});
+	Json loud = run(client, "project.get");
+	run(client, "project.set", {{"maxVolume", 6.0}});
+	const Json loweredProject = run(client, "project.get");
+	CHECK(channelJson(loweredProject, destination.channel)->at("instrumentSideChain")[0].at("level") == 6.0);
+	loud["maxVolume"] = 6.0;
+	CHECK(toJson(projectFromJson(loud)).at("channels") == toJson(projectFromJson(loweredProject)).at("channels"));
+
 	// The loop check knows the side-chain edge.
 	CHECK_THAT(reject(client, "channel.set", {{"channel", destination.channel}, {"output", source.channel}}),
 		ContainsSubstring("would make a loop"));

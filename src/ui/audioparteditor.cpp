@@ -9,6 +9,7 @@
 #include "ui/quantizepanel.h"
 #include "ui/timeformat.h"
 #include "ui/toolbox.h"
+#include "ui/wheel.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
 
@@ -253,7 +254,7 @@ namespace gnubase::ui
 		// quantizes what the editor's zone says (the editor's selected events).
 		if (Rml::Element* quantize = root.QuerySelector(".ape-quantize"))
 			m_quantizePanel = std::make_unique<QuantizePanel>(
-				m_binding, *quantize, QuantizePanel::Layout::Toolbar,
+				m_binding, m_strings, *quantize, QuantizePanel::Layout::Toolbar,
 				[this](const std::string& command)
 				{
 					if (m_runCommand)
@@ -889,9 +890,7 @@ namespace gnubase::ui
 		// The plain wheel scrolls the lanes vertically.
 		if ((!overDisplay && !overRuler) || (!control && !shift) || display == nullptr)
 			return;
-		const auto lines = event.GetParameter("wheel_delta_y", 0.0F);
-		// Some systems turn the wheel with Shift into one across.
-		const float turned = lines != 0.0F || !shift ? lines : event.GetParameter("wheel_delta_x", 0.0F);
+		const float turned = wheelLines(event);
 		const double length = m_zoom.length();
 		if (control)
 		{

@@ -102,11 +102,11 @@ They emit `drumMap.added`, `drumMap.changed` and `drumMap.removed` with the map 
   (Show Note Length On/Off, p. 1227) and `gridType` (Grid Type, p. 1227): `quantize` (Use Quantize), `zoom` (Adapt to
   Zoom, a note value the editor's zoom chooses), or `drumMap` (Use Snap from Drum Map), each note snapping to its
   sound's snap.
-- **A plugin's names** are read on the plugin job thread when its instance is made, when it loads a preset or a state
-  and when it reports changed parameters, and reach the engine with `plugin.parameters`; open editors then announce
-  their views (`editor.changed`). They are neither saved nor part of undo. A kit changed in the plugin's own editor
-  without a parameter rescan shows from the next of these: the wrapper has no note-name change notification yet. A key's
-  first name counts, whatever port and channel it is for.
+- **A plugin's names** are read on the plugin job thread when its instance is made, when it loads a preset or a state,
+  when it reports changed parameters and when it reports changed names (`HostNoteNames`), such as those of a kit chosen
+  in its own editor. They reach the engine with `plugin.parameters`; open editors then announce their views
+  (`editor.changed`). They are neither saved nor part of undo. A key's first name counts, whatever port and channel it is
+  for.
 - **Sound names** (p. 1239): every editor view has `soundNames`, the names of its active track's drum sounds by pitch:
   its map's, else by its name list (`track.set nameList`): General MIDI's with GM Default, with the pads' names those of
   the instrument's sounds as for `soundsInUse`, the drum machine's as the pattern editor names them
@@ -178,13 +178,15 @@ content is `drum`. It is the key editor ([key-editor.md](key-editor.md)) with th
   also when it is released outside the editor. A click that hardly moves deletes only the note clicked, not the
   doubles and close flams under the mouse. The object selection tool's double click does the same: in the empty grid
   it inserts, with a drag to the right at every step of the grid; on a note it deletes it, with a drag to the right
-  and Snap on (Ctrl/Cmd not held) the sound's notes up to the release. A move goes from row to row in the list's
-  order. While a drag inserts (p. 1241), up or down changes the new notes' velocity by one step of 127 per dp counted
-  from 4 dp once the mouse went up or down that far, so that a click that slips keeps Insert Velocity and every value
-  past it can be reached, and `.key-editor-velocity` shows it beside the notes; with Alt up or down changes their
-  pitch to the sound under the mouse instead, whose length (with Drum-Map Link) and grid (with Use Snap from Drum Map)
-  they then take; with Shift a drag moves the note along the grid instead of repeating it; with Snap off (Ctrl/Cmd at
-  the press) and Show Note Length it changes the note's length.
+  and Snap on (which Ctrl/Cmd switches over) the sound's notes up to the release. A move goes from row to row in the
+  list's order, and with Alt (Opt) held at the press it copies the notes there (p. 1141, #2897). Duplicate, Repeat,
+  the nudges, Select, the zoom and tool keys and Snap work as in the key editor ([key-editor.md](key-editor.md),
+  [key-commands.md](key-commands.md)). While a drag inserts (p. 1241), up or down changes the new notes' velocity by
+  one step of 127 per dp counted from 4 dp once the mouse went up or down that far, so that a click that slips keeps
+  Insert Velocity and every value past it can be reached, and `.key-editor-velocity` shows it beside the notes; with
+  Alt up or down changes their pitch to the sound under the mouse instead, whose length (with Drum-Map Link) and grid
+  (with Use Snap from Drum Map) they then take; with Shift a drag moves the note along the grid instead of repeating
+  it; with Snap off (or Ctrl/Cmd at the press while it is on) and Show Note Length it changes the note's length.
 - **Map menu** (pp. 1234, 1236, 1239). Choosing a map, or No Drum Map, sends `track.set` for the active track. New Map
   and New Copy add a map that becomes the track's, in one undo step (`drumMap.add track`); Remove removes the track's
   map; Create Drum Map from Instrument adds the map of the sounds of the instrument the track plays and gives the

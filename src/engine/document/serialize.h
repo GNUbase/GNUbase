@@ -95,6 +95,8 @@ namespace gnubase::engine
 	void changeHardwareRouting(Bus& bus, const Json& json);
 	Json toJson(const Track& track);
 	Json toJson(const Channel& channel);
+	// A channel's directRouting object, with these switches on (bit 0 for slot 1).
+	Json directRoutingJson(const Channel& channel, uint8_t actives);
 	Json toJson(const Send& send);
 	void readSendPanning(Send& send, const Json& json);
 	Json toJson(const CueMix& cue);
@@ -222,9 +224,10 @@ namespace gnubase::engine
 
 	// The inverse of toJson(const Project&). Ids continue at nextId if the JSON has it, or else after the highest
 	// id. Throws std::exception for JSON that isn't such a project, and std::invalid_argument for automation that
-	// the automation commands wouldn't make: on no track or a track it doesn't fit, with target numbers out of
-	// range, or with points whose position, value or curve isn't a finite number in its range. Direct routing slots
-	// that repeat an earlier slot's destination are dropped, keeping the first; if warnings is given, each repair
-	// is appended there.
+	// the automation commands wouldn't make: on no track or bus, with an unknown target, or with points whose
+	// position, value or curve isn't a finite number in its range. A lane for a target that its track lacks, or for a
+	// send or direct routing slot whose number is out of range, is left out (#2954). Direct routing slots that repeat
+	// an earlier slot's destination are dropped, keeping the first, and levels beyond the faders' range come to its
+	// end (#2956). If warnings is given, each repair is appended there.
 	Project projectFromJson(const Json& json, std::vector<std::string>* warnings = nullptr);
 }

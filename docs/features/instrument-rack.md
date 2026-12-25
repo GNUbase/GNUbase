@@ -41,11 +41,12 @@ the cached project before the next one is read, so reused channel ids cannot kee
 
 Track Quick Controls on each slot expands eight existing track quick-control assignments, initially collapsed to keep
 compact rack windows usable. Assign parameters with the inspector or `quickControl.assign`; the rack reads them through
-`quickControl.list` and edits assigned values through `quickControl.set`. Unassigned or unavailable parameters show No
-Parameter. Continuous values use a value field and parameters with named options use a selector. A wheel or drag gesture
-is one undo step. Value replies update controls in place, keeping a gesture ahead of earlier replies. Channel-only steps
-query expanded slots without reading the full project. Closing the section stops these queries. These are track
-assignments, shared with the inspector, rather than a separate bank of global instrument quick controls.
+`quickControl.list` and edits assigned values with `parameter.set` on the slot's channel. Unassigned or unavailable
+parameters show No Parameter. Continuous values use a value field and parameters with named options use a selector. A
+wheel or drag gesture is one undo step. Value replies update controls in place, keeping a gesture ahead of earlier
+replies. Channel-only steps query expanded slots without reading the full project. Closing the section stops these
+queries. These are track assignments, shared with the inspector, rather than a separate bank of global instrument quick
+controls.
 
 Each loaded instrument also has its own up to 8 global (VST) quick controls (reference manual pp. 985–986,
 1089–1090), which the user doesn't assign: `quickControl.globalList` lists the instrument's defaults. A focus button
@@ -73,8 +74,9 @@ from `plugins.get`) has the text, in any case, and the headers with a kept instr
 separators show only without a search. Plug-in Collections and Options lists the instrument collections and activates
 the one chosen (`plugins.collectionActivate`); for the Default collection, Sort By Category and Sort By Vendor group
 its instruments under a header per category or vendor, and choosing the checked one again turns sorting off. Sorting
-is local to each rack window. The selector follows `plugins.changed`, also while it is closed. The tree's Expand and
-Collapse are left out: its folders and groups are flat headers.
+is local to each rack window. The selector follows `plugins.changed`, also while it is closed; while it is open, its
+search field keeps the focus and the text (`ui::fillSearchMenu`, as in the insert rack's effect selector). The tree's
+Expand and Collapse are left out: its folders and groups are flat headers.
 
 ## Adding tracks
 
@@ -323,9 +325,8 @@ and Default work on user presets, with `plugin.renamePreset`, `plugin.removePres
 ## Remaining work
 
 The engine now records parameter edits for existing write-enabled lanes. Enabling instrument Write without an existing
-lane and creating lanes on first write remain, as does automation recording through the rack's `quickControl.set`
-controls, which currently set static values. The automation engine, its write modes and the automation panel are outside
-this slice; #122, #123 and #195 remain open with partial work merged.
+lane and creating lanes on first write remain. The automation engine, its write modes and the automation panel are
+outside this slice; #122, #123 and #195 remain open with partial work merged.
 
 Third-party instruments are offered in the instrument selector and the add track and Add Rack Instrument dialogs, and
 the engine hosts plugin instruments in `channel.set`, `track.add` and `instrument.createRack` (#73), with their
