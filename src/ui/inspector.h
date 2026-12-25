@@ -5,6 +5,7 @@
 #include "ui/clickpatterneditor.h"
 #include "ui/controllernames.h"
 #include "ui/enginebinding.h"
+#include "ui/instrumentchoices.h"
 #include "ui/mixer.h"
 
 #include <RmlUi/Core/EventListener.h>
@@ -83,6 +84,8 @@ namespace gnubase::ui
 		// What the basics section's Freeze Channel button (reference manual pp. 220, 991-993) runs for the track
 		// shown, the active one of the selected tracks (p. 220): opens the freeze or unfreeze options.
 		void setFreezeChannel(std::function<void(uint64_t track)> freeze) { m_freezeChannel = std::move(freeze); }
+		// What Edit Instrument beside an instrument track's instrument runs: opens the panel of the channel's.
+		void setEditInstrument(std::function<void(uint64_t channel)> edit) { m_editInstrument = std::move(edit); }
 		// Opens Add Effect Track to Send for the selected tracks, in the element's window.
 		void setAddEffectTrack(std::function<void(Rml::Element&, const std::vector<uint64_t>&, int)> add)
 		{
@@ -101,6 +104,9 @@ namespace gnubase::ui
 		void showSends();
 		// The volume, the pan and the mute button, as the automation plays them if it does.
 		void showLevels();
+		// The Basics section's Read and Write Automation of the track shown, and a click on one of them.
+		void showAutomation(const engine::Json& track);
+		void switchAutomation(const Rml::Element& button);
 		// What the last automation.values moved.
 		void showPlaying();
 		void showChannelStrip(const engine::Json& channel);
@@ -238,6 +244,7 @@ namespace gnubase::ui
 		std::function<void()> m_openArranger;
 		std::function<void(uint64_t track, bool save)> m_inputAssignmentFile;
 		std::function<void(uint64_t track)> m_freezeChannel;
+		std::function<void(uint64_t channel)> m_editInstrument;
 		std::function<void(Rml::Element&, const std::vector<uint64_t>&, int)> m_addEffectTrack;
 		double m_defaultSendLevel = 0.0;
 		bool m_sendLevelKnown = false;
@@ -333,6 +340,9 @@ namespace gnubase::ui
 		ClickPatternEditor m_clickEditor{m_binding, m_strings};
 		std::string m_signatureRows; // the Signature Track section's rows, rebuilt only when they change
 		std::unique_ptr<InsertRack> m_insertRack;
+		InstrumentChoices m_instruments{m_binding, [this] { m_stale = true; }}; // an instrument track's lists
+		std::set<uint64_t> m_writing; // the automation lanes write passes run on (automation.writing)
+		std::vector<Subscription> m_writingChanged;
 		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
 	};
 }

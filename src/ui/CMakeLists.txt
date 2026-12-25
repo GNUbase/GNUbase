@@ -88,6 +88,8 @@ add_library(gnubase-ui STATIC
 	insertrack.h
 	inspector.cpp
 	inspector.h
+	instrumentchoices.cpp
+	instrumentchoices.h
 	instrumentrack.cpp
 	instrumentrack.h
 	keycommands.cpp

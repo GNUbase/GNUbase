@@ -1631,7 +1631,10 @@ TEST_CASE("the mixdown dialog lists only the channels selected in the mixer or t
 	REQUIRE(app.waitUntil([&] { return listed(lead); }));
 	CHECK(!listed(channel));
 	clickStrip(main);
-	REQUIRE(app.waitUntil([&] { return listed(main) && !listed(lead); }));
+	// A bus has no track, so the click leaves the track that the last one selected in the project window: both show.
+	REQUIRE(app.waitUntil([&] { return listed(main); }));
+	CHECK(listed(lead));
+	CHECK(!listed(channel));
 	type(app, "#mixdown-channel-search", "nothing");
 	REQUIRE(app.waitUntil([&] { return !listed(main); }));
 	type(app, "#mixdown-channel-search", "");

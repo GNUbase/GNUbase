@@ -11,12 +11,14 @@
 #include "platform/rt/triplebuffer.h"
 
 #include <array>
+#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <utility>
 
 namespace gnubase::engine
 {
+	class CommandContext;
 	class Engine;
 	class MidiPorts;
 	class Transport;
@@ -77,7 +79,7 @@ namespace gnubase::engine
 
 	// The project synchronization setup (reference manual pp. 1507-1511): sync.get and sync.set, the generator that
 	// sends the destinations' messages to the MIDI output ports, and the follower of incoming MIDI timecode that the
-	// Sources page sets up. The settings last while the engine runs.
+	// Sources page sets up. The settings are the user setting sync.setup.
 	class SyncOutput
 	{
 	public:
@@ -85,6 +87,11 @@ namespace gnubase::engine
 
 		// Registers sync.get and sync.set; the ports open through midi.
 		void registerCommands(Engine& engine, MidiPorts& midi);
+		// Command thread: the user setting sync.setup, all settings or some; the others get their defaults. Emits
+		// sync.changed if they changed.
+		void apply(const Json& setup, CommandContext* context);
+		// The cue thread, regularly: has the command thread announce that playback locked to the timecode or lost it.
+		void poll();
 
 		// Audio thread, after the graph processed the block: makes its messages and queues them for the ports, at
 		// time, the host time of the block's first frame, plus their frame at the device's sample rate.
@@ -101,16 +108,13 @@ namespace gnubase::engine
 			Transport& transport, double sampleRate, time::FrameRate rate, double startTime,
 			const ArrangerPlan* plan) noexcept;
 
-		// Any thread but the audio thread: the start or move the follower waits on, as {where it will move playback,
-		// the publication's sequence number}, with sequence 0 while it waits for none (#2318). The cue thread and the
-		// offline render loop cue there, so that the audio tracks' disk streams are ready where playback lands.
-		std::pair<time::Samples, uint64_t> cueTarget() const { return m_follower.cueTarget(); }
-		// The cue thread, or the offline render loop, after it cued the published target and its voices are buffered:
-		// tells the follower, which moves playback once the timecode reaches the cued target.
-		void acknowledgeCue(uint64_t sequence, time::Samples position) noexcept
-		{
-			m_follower.acknowledgeCue(sequence, position);
-		}
+		// The start or move the follower waits on (#2318): the cue thread and the offline render loop cue its target,
+		// so that the audio tracks' disk streams are ready where playback lands, and answer it.
+		CuedChase& chase() { return m_follower.chase(); }
+		// Command thread, after every command: the project's frame rate.
+		void setProjectRate(time::FrameRate rate) { m_projectRate = rate; }
+		// Audio thread: whether playback follows MIDI timecode, as of the last block.
+		bool following() const { return m_following; }
 
 	private:
 		// What the audio thread needs of the settings: the output slots (MidiPorts::outputSlot), the options and
@@ -126,7 +130,14 @@ namespace gnubase::engine
 			FollowOptions followOptions;
 		};
 
-		Json m_settings; // command thread: as sync.get returns them
+		Json status() const; // the settings with the status, as sync.get returns them
+
+		Engine* m_engine = nullptr;
+		MidiPorts* m_midi = nullptr;
+		Json m_settings;               // command thread
+		time::FrameRate m_projectRate; // command thread: for the name of the timecode's
+		std::atomic<int> m_locked{-1}; // written by the audio thread: SyncFollower::lockedCode()
+		int m_polled = -1;             // cue thread: as it last saw that
 		rt::TripleBuffer<Config> m_config;
 		SyncGenerator m_generator;
 		SyncFollower m_follower;
