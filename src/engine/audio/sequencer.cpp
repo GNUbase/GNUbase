@@ -2238,7 +2238,7 @@ namespace gnubase::engine
 	void MidiSequencer::playOverdubbed(
 		const graph::ProcessEvent& event, uint32_t offset, graph::EventBuffer& out) noexcept
 	{
-		if (event.parameter >= g_pointExpressionNames.size()) // a reset of the latch buffer
+		if (event.parameter == g_latchReset)
 			return;
 		for (size_t i = 0; i < m_soundingCount; ++i)
 		{
