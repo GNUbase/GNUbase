@@ -141,7 +141,7 @@ namespace
 	// Opens the dialog through its UI command, as Edit > Preferences does.
 	void openDialog(test::UiApp& app)
 	{
-		app.keys().run("window.preferences", Json::object(), app.main(), nullptr);
+		app.keys().run("dialog.preferences", Json::object(), app.main(), nullptr);
 		REQUIRE(app.waitUntil([&app] { return open(app); }));
 		app.shell().step(std::chrono::milliseconds(0));
 	}
@@ -240,6 +240,11 @@ TEST_CASE("Select Channel/Track on Solo is a preference, off by default", "[unit
 	CHECK(setting(client, "ui.selectOnSolo") == false);
 	CHECK(run(client, "settings.set", {{"key", "ui.selectOnSolo"}, {"value", true}}).at("value") == true);
 	CHECK(setting(client, "ui.selectOnSolo") == true);
+	// Sync Selection in Project Window and Mixer (p. 1600) and Track Selection Follows Event Selection (p. 1596).
+	CHECK(entryOf(list, "ui.syncSelection").at("preference") == true);
+	CHECK(setting(client, "ui.syncSelection") == true);
+	CHECK(entryOf(list, "ui.trackSelectionFollowsEvents").at("preference") == true);
+	CHECK(setting(client, "ui.trackSelectionFollowsEvents") == false);
 }
 
 TEST_CASE("ASIO Latency Compensation Active by Default is a preference, on by default and saved", "[unit]")
@@ -818,7 +823,8 @@ TEST_CASE("the preferences dialog saves, chooses, renames and deletes preference
 	CHECK(app.call("settings.get", {{"key", "preferences.presets"}}).at("value").at("General") ==
 		Json({{"editing.maxUndoSteps", 0}, {"project.autoSave", true}, {"project.autoSaveFiles", 8},
 			{"project.autoSaveInterval", 15}, {"project.embedMedia", false},
-			{"project.openLastProjectOnStartup", false}, {"project.runSetupOnCreateNewProject", false}}));
+			{"project.openLastProjectOnStartup", false}, {"project.runSetupOnCreateNewProject", false},
+			{"ui.language", "en"}}));
 	click(app, "#preferences-cancel");
 	CHECK(closed(app));
 	CHECK(app.call("settings.get", {{"key", "project.autoSaveFiles"}}).at("value") == 5);
@@ -848,7 +854,8 @@ TEST_CASE("the preferences dialog saves, chooses, renames and deletes preference
 		Json({{"General",
 			{{"editing.maxUndoSteps", 0}, {"project.autoSave", true}, {"project.autoSaveFiles", 8},
 				{"project.autoSaveInterval", 15}, {"project.embedMedia", false},
-				{"project.openLastProjectOnStartup", false}, {"project.runSetupOnCreateNewProject", false}}}}));
+				{"project.openLastProjectOnStartup", false}, {"project.runSetupOnCreateNewProject", false},
+				{"ui.language", "en"}}}}));
 	CHECK(element(app, "#preferences-preset").at("value") == "");
 
 	// Delete without a chosen preset says why and leaves the name field alone.

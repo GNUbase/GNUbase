@@ -2,6 +2,7 @@
 // The markers window (ui/markers.h): the active marker track's markers in a table, to locate, edit, add and remove.
 #include "ui/markers.h"
 #include "ui/stringtable.h"
+#include "ui/textcase.h"
 #include "ui/widgets.h"
 
 #include <RmlUi/Core/Context.h>
@@ -85,51 +86,6 @@ namespace gnubase::ui
 			return std::find(g_columns.begin(), g_columns.end(), name) != g_columns.end();
 		}
 
-		// A letter in lower case: those of ASCII, Latin-1, Latin Extended-A, Greek and Cyrillic, which have capital and
-		// small forms in pairs (no locale is needed). Anything else stays.
-		char32_t lowerCase(char32_t c)
-		{
-			const bool pairs = (c >= 0x100 && c <= 0x137 && c != 0x130) || (c >= 0x14A && c <= 0x177);
-			const bool oddPairs = (c >= 0x139 && c <= 0x148) || (c >= 0x179 && c <= 0x17E);
-			if ((c >= 'A' && c <= 'Z') || (c >= 0xC0 && c <= 0xDE && c != 0xD7) || (c >= 0x391 && c <= 0x3A9) ||
-				(c >= 0x410 && c <= 0x42F))
-				return c + 0x20;
-			if (c >= 0x400 && c <= 0x40F)
-				return c + 0x50;
-			if (c == 0x178)
-				return 0xFF;
-			return (pairs && (c % 2) == 0) || (oddPairs && (c % 2) == 1) ? c + 1 : c;
-		}
-
-		// The code points of a UTF-8 text in lower case, to compare descriptions without regard to case; bytes that
-		// aren't UTF-8 count as the characters they stand for in Latin-1.
-		std::u32string lower(const std::string& value)
-		{
-			std::u32string folded;
-			for (size_t i = 0; i < value.size();)
-			{
-				const auto lead = static_cast<unsigned char>(value[i]);
-				size_t length = 1;
-				if (lead >= 0xF0)
-					length = 4;
-				else if (lead >= 0xE0)
-					length = 3;
-				else if (lead >= 0xC0)
-					length = 2;
-				char32_t c = length == 1 ? lead : (lead & (0xFFU >> (length + 1)));
-				size_t used = 1;
-				for (; used < length && i + used < value.size() &&
-					(static_cast<unsigned char>(value[i + used]) & 0xC0U) == 0x80U;
-					++used)
-					c = (c << 6) | (static_cast<unsigned char>(value[i + used]) & 0x3FU);
-				if (used != length)
-					c = lead; // not a whole sequence
-				folded.push_back(lowerCase(c));
-				i += used == length ? length : 1;
-			}
-			return folded;
-		}
-
 		// The order of two markers in a column, as -1, 0 or 1.
 		int compare(const std::string& column, const MarkerItem& a, const MarkerItem& b)
 		{
@@ -148,7 +104,7 @@ namespace gnubase::ui
 			if (column == "length")
 				return order(a.end - a.start, b.end - b.start);
 			if (column == "description")
-				return order(lower(a.name), lower(b.name));
+				return order(lowerCase(a.name), lowerCase(b.name));
 			return order(a.start, b.start);
 		}
 

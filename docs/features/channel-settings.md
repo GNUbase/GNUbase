@@ -45,7 +45,7 @@ and the notepad too with Set up Window Layout, which keeps the window's own layo
 .mixer.channel-settings
   .toolbar.mixer-toolbar
     #settings-previous, #settings-next   Go to Previous and Next Mixer Channel: the tracks' channels in the mixer's order; disabled at the ends
-    .settings-name                       the channel's name
+    textdisplay.settings-name            the channel's name, which a double click renames (mixer-window.md)
     #settings-output                     Go to Output: the name of the bus or channel it plays into; goes to a group or effect channel
     #settings-functions                  the Functions menu #settings-functions-menu
     #mixer-layout                        Set up Window Layout

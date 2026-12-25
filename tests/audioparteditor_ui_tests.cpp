@@ -3443,8 +3443,11 @@ TEST_CASE("the audio part editor's Activate Part menu searches parts and key com
 	REQUIRE(f.app.waitUntil(
 		[&]
 		{
-			return f.app.keys().keysFor("editor.activateNextPart") == std::vector<std::string>{"Alt+F11"} &&
-				f.app.keys().keysFor("editor.activatePreviousPart") == std::vector<std::string>{"Alt+F12"};
+			// macOS shows Alt as Opt.
+			const auto shown = [](const char* keys)
+			{ return std::vector<std::string>{ui::keyName(ui::parseKeys(keys))}; };
+			return f.app.keys().keysFor("editor.activateNextPart") == shown("Alt+F11") &&
+				f.app.keys().keysFor("editor.activatePreviousPart") == shown("Alt+F12");
 		}));
 	// Chorus is active; the parts follow in the menu's order and go round at the ends.
 	const auto activate = [&](const std::string& keys, uint64_t expected)

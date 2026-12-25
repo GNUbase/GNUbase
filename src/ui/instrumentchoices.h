@@ -1,0 +1,61 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include "engine/schema.h"
+#include "ui/enginebinding.h"
+#include "ui/widgetutils.h"
+
+#include <functional>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <utility>
+
+// An instrument track's instrument and program lists, which the inspector and the track list share
+// (docs/features/instrument-rack.md).
+namespace gnubase::ui
+{
+	// An instrument that the selectors offer: the id channel.set takes for it, and its name.
+	struct OfferedInstrument
+	{
+		std::string id;
+		std::string name;
+	};
+
+	// The instrument that a collection's entry id names, from what plugins.get and processor.list (for built-in ones)
+	// say about it, each null if they don't list it: nothing for an effect, a hidden or a blocklisted plugin.
+	std::optional<OfferedInstrument> offeredInstrument(
+		const std::string& id, const engine::Json* plugin, const engine::Json* processor);
+
+	// The instruments and their programs as the engine lists them (processor.list, plugins.get), read again when the
+	// plugins change. Use it on the UI thread; the binding must outlive it.
+	class InstrumentChoices
+	{
+	public:
+		// changed runs after each read.
+		InstrumentChoices(EngineBinding& binding, std::function<void()> changed);
+
+		// The choices of an instrument list: none for No Instrument (value ""), the active instrument collection's
+		// offered instruments in its order, and the loaded one if they don't have it.
+		widgets::Options instruments(const std::string& none, const std::string& loaded) const;
+
+		// The choices of an instrument track's Programs (reference manual p. 194): No Program, then the programs of
+		// the channel's instrument by name, with the value: the program whose values the channel's instrument
+		// parameters have, the others at their defaults, or "none".
+		std::pair<widgets::Options, std::string> programs(const engine::Json& channel) const;
+
+	private:
+		void read();
+		void offer(); // fills m_offered
+
+		EngineBinding& m_binding;
+		std::function<void()> m_changed;
+		std::map<std::string, engine::Json> m_processors; // processor.list's, by id
+		std::map<std::string, engine::Json> m_plugins;    // plugins.get's, by id
+		engine::Json m_collections;                       // plugins.get's instrument collections
+		widgets::Options m_offered;
+		Subscription m_pluginsChanged;
+		std::shared_ptr<bool> m_alive = std::make_shared<bool>(true);
+	};
+}
