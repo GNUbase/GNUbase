@@ -708,7 +708,7 @@ the divider is after every slot.
 - `channel.copySettings`, mixer snapshots, `mixer.saveChannels` and the inserts that render in place copies to the new
   track in dry mode don't ask the plugin for its state: they copy the slot's stored one, without what the plugin changed
   by itself.
-- Editor windows on macOS and Linux, editors of VST3 plugins, editor headers, screenshots, input and key forwarding are
+- Editor windows on Linux, editor headers, screenshots, input and key forwarding are
   still #69's ([plugin-editor-windows.md](plugin-editor-windows.md)).
 - An instrument slot hosts a plugin instrument already (#73), with its parameters, state, presets, automation
   and further outputs wired; its A/B settings are not in this slice.

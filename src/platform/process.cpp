@@ -522,12 +522,12 @@ namespace gnubase::platform
 			posix_spawn(&pid, path.c_str(), &setup.actions, &setup.attributes, argv.data(), environment());
 		if (error != 0)
 		{
-			std::string what = "Cannot start " + path;
+			const char* hint = "";
 #ifdef __APPLE__
 			if (error == EBADARCH)
-				what += " (Intel programs need Rosetta: softwareupdate --install-rosetta)";
+				hint = " (Intel programs need Rosetta: softwareupdate --install-rosetta)";
 #endif
-			throw std::system_error(error, std::generic_category(), what);
+			throw std::system_error(error, std::generic_category(), "Cannot start " + path + hint);
 		}
 		process.m_id = static_cast<uint32_t>(pid);
 #endif

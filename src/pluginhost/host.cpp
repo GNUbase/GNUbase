@@ -70,8 +70,7 @@ namespace gnubase::pluginhost
 		while (m_exitCode < 0)
 		{
 			const ipc::WaitResult wait = m_control.waitForControl(g_poll);
-			EditorFrames::pump();
-			serve();
+			EditorFrames::pump([this] { serve(); });
 			if (m_exitCode >= 0)
 				break;
 

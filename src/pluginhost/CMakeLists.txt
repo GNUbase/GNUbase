@@ -40,10 +40,25 @@ if(TARGET lilv)
 	gnubase_target_defaults(gnubase-pluginhost-lv2)
 endif()
 
+# The Audio Unit adapter (au/auformat.h), on macOS: the only code that talks to Audio Units.
+if(APPLE)
+	add_library(gnubase-pluginhost-au STATIC
+		au/aueditor.h au/aueditor.mm
+		au/auformat.cpp au/auformat.h
+		au/auplugin.cpp au/auplugin.h
+		au/cfutil.h)
+	set_source_files_properties(au/aueditor.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+	target_include_directories(gnubase-pluginhost-au PUBLIC ${PROJECT_SOURCE_DIR}/src)
+	target_link_libraries(gnubase-pluginhost-au PUBLIC gnubase-plugin gnubase-platform
+		PRIVATE gnubase-pluginhost-clap "-framework AppKit" "-framework AudioToolbox" "-framework AudioUnit"
+			"-framework CoreFoundation" "-framework CoreMIDI")
+	gnubase_target_defaults(gnubase-pluginhost-au)
+endif()
+
 # Everything of the plugin host process except main: the control loop and the format adapters. The tests build a
 # host of their own from it with a test format added (tests/pluginhost).
 add_library(gnubase-pluginhost-core STATIC
-	editorframes.cpp editorframes.h
+	$<IF:$<PLATFORM_ID:Darwin>,editorframes.mm,editorframes.cpp> editorframes.h
 	formats.cpp formats.h
 	host.cpp host.h)
 target_link_libraries(gnubase-pluginhost-core PUBLIC gnubase-plugin-remote gnubase-platform gnubase-pluginhost-clap
@@ -52,7 +67,8 @@ if(TARGET gnubase-pluginhost-lv2)
 	target_link_libraries(gnubase-pluginhost-core PUBLIC gnubase-pluginhost-lv2)
 endif()
 if(APPLE)
-	target_link_libraries(gnubase-pluginhost-core PRIVATE "-framework CoreFoundation")
+	set_source_files_properties(editorframes.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+	target_link_libraries(gnubase-pluginhost-core PUBLIC gnubase-pluginhost-au PRIVATE "-framework AppKit")
 endif()
 gnubase_target_defaults(gnubase-pluginhost-core)
 

@@ -398,6 +398,13 @@ if(GNUBASE_TEST_PLUGINS)
 			"GNUBASE_LV2_ADAPTERTEST=\"${GNUBASE_LV2_ADAPTERTEST}\"")
 		add_dependencies(gnubase-tests gnubase-lv2-adaptertest)
 	endif()
+	# The Audio Unit adapter's tests, with the test plugins that are built as Audio Units, and the frames on macOS.
+	if(APPLE)
+		target_sources(gnubase-tests PRIVATE au_adapter_tests.mm)
+		set_source_files_properties(au_adapter_tests.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc COMPILE_DEFINITIONS
+			"GNUBASE_SHIPPED_PLUGINHOST=\"$<TARGET_FILE:gnubase-pluginhost>\"")
+		target_link_libraries(gnubase-tests PRIVATE gnubase-pluginhost-au "-framework AppKit")
+	endif()
 else()
 	target_compile_definitions(gnubase-tests PRIVATE GNUBASE_NO_TEST_PLUGINS)
 endif()

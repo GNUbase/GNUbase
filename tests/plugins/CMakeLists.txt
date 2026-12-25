@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
 # GNUbase's test plugins (README.md): every plugin as a CLAP plugin in <build>/plugins/<config>/clap and as a VST3
-# plugin in <build>/plugins/<config>/vst3, with each platform's layout. All of them are also linked into one static
+# plugin in <build>/plugins/<config>/vst3, with each platform's layout, and on macOS some of them as Audio Units in
+# <build>/plugins/<config>/au. All of them are also linked into one static
 # library for the test format of the tests' plugin host (tests/pluginhost/testformat.h).
 
 set(GNUBASE_TEST_PLUGINS analyzer gain synth latency paramstress crash hang stateblob sidechain sidechaininstrument)
@@ -128,6 +129,35 @@ foreach(name IN LISTS GNUBASE_TEST_PLUGINS)
 		endif()
 	endforeach()
 endforeach()
+
+# Audio Units: the plugins that the adapter's tests (au_adapter_tests.mm) and the bridges' tests load. Their wrapper is
+# compiled for each, as its Cocoa view needs a class name of its own in every bundle that one process loads.
+if(APPLE)
+	foreach(name gain latency sidechain stateblob synth)
+		set(target gnubase-test-${name}-au)
+		add_library(${target} MODULE au/wrapper.mm common/testplugin.cpp common/testplugin.h common/${name}.cpp)
+		string(SUBSTRING ${name} 0 4 auSubtype)
+		string(SUBSTRING ${name} 0 1 initial)
+		string(SUBSTRING ${name} 1 -1 rest)
+		string(TOUPPER ${initial} initial)
+		set(auName ${initial}${rest})
+		set(auType aufx)
+		if(name STREQUAL "synth")
+			set(auType aumu)
+		endif()
+		configure_file(au/Info.plist.in ${CMAKE_CURRENT_BINARY_DIR}/${target}.plist @ONLY)
+		set_source_files_properties(au/wrapper.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
+		target_compile_definitions(${target} PRIVATE GNUBASE_TEST_AU_VIEW=GNUbaseTest${auName}View)
+		target_link_libraries(${target} PRIVATE "-framework AppKit" "-framework AudioToolbox" "-framework AudioUnit"
+			"-framework CoreFoundation")
+		target_link_options(${target} PRIVATE "LINKER:-exported_symbol,_gnubaseTestAuFactory")
+		set_target_properties(${target} PROPERTIES OUTPUT_NAME gnubase-test-${name} PREFIX ""
+			BUNDLE TRUE BUNDLE_EXTENSION component
+			MACOSX_BUNDLE_INFO_PLIST ${CMAKE_CURRENT_BINARY_DIR}/${target}.plist
+			LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/plugins/$<CONFIG>/au")
+		list(APPEND pluginTargets ${target})
+	endforeach()
+endif()
 
 foreach(target IN LISTS pluginTargets ITEMS gnubase-testplugin-clap gnubase-testplugin-vst3)
 	set_target_properties(${target} PROPERTIES CXX_VISIBILITY_PRESET hidden VISIBILITY_INLINES_HIDDEN ON

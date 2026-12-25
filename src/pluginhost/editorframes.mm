@@ -1,0 +1,274 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The frames on macOS (docs/features/plugin-editor-windows.md): panels that float in front of GNUbase's windows while
+// GNUbase is the active application, and that take keys without making the host process the active one.
+#include "pluginhost/editorframes.h"
+
+#include <algorithm>
+#include <memory>
+#include <string>
+#include <unistd.h>
+#include <utility>
+#include <vector>
+
+#import <AppKit/AppKit.h>
+
+using gnubase::plugin::WindowApi;
+using gnubase::plugin::WindowHandle;
+using gnubase::plugin::remote::EditorFrame;
+using gnubase::plugin::remote::EditorFrameListener;
+
+namespace
+{
+	class MacFrame;
+}
+
+@interface GNUbaseEditorPanel : NSPanel
+@property(nonatomic) BOOL offscreen; // no monitor shows it, and AppKit doesn't move it onto one
+@end
+
+@implementation GNUbaseEditorPanel
+- (NSRect)constrainFrameRect:(NSRect)frame toScreen:(NSScreen*)screen
+{
+	return self.offscreen ? frame : [super constrainFrameRect:frame toScreen:screen];
+}
+@end
+
+@interface GNUbaseEditorPanelDelegate : NSObject <NSWindowDelegate>
+@property(nonatomic) MacFrame* frame;
+@end
+
+namespace
+{
+	constexpr CGFloat g_nowhere = -32000.0; // left of and below every monitor
+	constexpr int g_maxEvents = 1000;       // per pump, so that a flood can't keep the host from serving
+	constexpr NSTimeInterval g_servePeriod = 0.02;
+
+	bool g_visible = false;
+	pid_t g_engine = 0;
+	std::vector<MacFrame*> g_frames;
+
+	// Whether GNUbase or one of its plugin hosts, a bridge too, is the active application.
+	bool gnubaseActive()
+	{
+		NSRunningApplication* const active = NSWorkspace.sharedWorkspace.frontmostApplication;
+		if (active == nil || active.processIdentifier == g_engine || active.processIdentifier == getpid())
+			return true;
+		NSURL* const own = NSRunningApplication.currentApplication.executableURL;
+		NSURL* const other = active.executableURL;
+		return [other.lastPathComponent hasPrefix:@"gnubase-pluginhost"] &&
+			[other.URLByDeletingLastPathComponent isEqual:own.URLByDeletingLastPathComponent];
+	}
+
+	class MacFrame final : public EditorFrame
+	{
+	public:
+		MacFrame(const std::string& title, EditorFrameListener& listener)
+			: m_listener(listener), m_delegate([[GNUbaseEditorPanelDelegate alloc] init]),
+			  m_panel([[GNUbaseEditorPanel alloc] initWithContentRect:NSMakeRect(0, 0, 400, 300)
+															styleMask:g_style
+															  backing:NSBackingStoreBuffered
+																defer:NO])
+		{
+			m_panel.releasedWhenClosed = NO;
+			m_panel.hidesOnDeactivate = NO; // the host process is never the active application
+			m_panel.floatingPanel = YES;
+			m_panel.offscreen = !g_visible;
+			if (NSString* const text = [NSString stringWithUTF8String:title.c_str()]; text != nil)
+				m_panel.title = text;
+			m_delegate.frame = this;
+			m_panel.delegate = m_delegate;
+			if (g_visible)
+				[m_panel center];
+			else
+				[m_panel setFrameOrigin:NSMakePoint(g_nowhere, g_nowhere)];
+			g_frames.push_back(this);
+		}
+
+		~MacFrame() override
+		{
+			g_frames.erase(std::remove(g_frames.begin(), g_frames.end(), this), g_frames.end());
+			m_delegate.frame = nullptr;
+			m_panel.delegate = nil;
+			[m_panel orderOut:nil];
+			[m_panel close];
+		}
+
+		MacFrame(const MacFrame&) = delete;
+		MacFrame& operator=(const MacFrame&) = delete;
+		MacFrame(MacFrame&&) = delete;
+		MacFrame& operator=(MacFrame&&) = delete;
+
+		WindowHandle window() const override
+		{
+			return {WindowApi::Cocoa,
+				static_cast<uint64_t>(reinterpret_cast<uintptr_t>((__bridge void*)m_panel.contentView)), {}};
+		}
+
+		void setSize(uint32_t width, uint32_t height) override
+		{
+			// The title bar stays where it is: AppKit's origin is the lower left corner.
+			const NSRect old = m_panel.frame;
+			NSRect frame = [m_panel frameRectForContentRect:NSMakeRect(0, 0, width, height)];
+			frame.origin = NSMakePoint(NSMinX(old), NSMaxY(old) - NSHeight(frame));
+			const bool before = std::exchange(m_setting, true);
+			[m_panel setFrame:frame display:YES];
+			m_setting = before;
+		}
+
+		void setResizable(bool resizable) override
+		{
+			const NSSize content = m_panel.contentView.frame.size;
+			const bool before = std::exchange(m_setting, true);
+			m_panel.styleMask = resizable ? g_style | NSWindowStyleMaskResizable : g_style;
+			[m_panel setContentSize:content];
+			m_setting = before;
+		}
+
+		void show() override
+		{
+			m_shown = true;
+			order(!g_visible || gnubaseActive());
+		}
+
+		void hide() override
+		{
+			m_shown = false;
+			[m_panel orderOut:nil];
+		}
+
+		// Shows it while GNUbase is active, without taking the keyboard focus from it, and hides it otherwise.
+		void order(bool active)
+		{
+			if (!m_shown)
+				return;
+			if (active)
+				[m_panel orderFrontRegardless];
+			else
+				[m_panel orderOut:nil];
+		}
+
+		void closedByUser() { m_listener.frameClosed(); }
+
+		void resizedByUser()
+		{
+			const NSSize content = m_panel.contentView.frame.size;
+			if (!m_setting)
+				m_listener.frameResized(static_cast<uint32_t>(content.width), static_cast<uint32_t>(content.height));
+		}
+
+		// A size that the editor takes, for the one the user drags the window to.
+		NSSize adjust(NSSize outer) const
+		{
+			const NSRect content = [m_panel contentRectForFrameRect:NSMakeRect(0, 0, outer.width, outer.height)];
+			auto width = static_cast<uint32_t>(std::max(NSWidth(content), 1.0));
+			auto height = static_cast<uint32_t>(std::max(NSHeight(content), 1.0));
+			m_listener.frameAdjustSize(width, height);
+			return [m_panel frameRectForContentRect:NSMakeRect(0, 0, width, height)].size;
+		}
+
+	private:
+		static constexpr NSWindowStyleMask g_style =
+			NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | NSWindowStyleMaskNonactivatingPanel;
+
+		EditorFrameListener& m_listener;
+		GNUbaseEditorPanelDelegate* m_delegate;
+		GNUbaseEditorPanel* m_panel;
+		bool m_shown = false;
+		bool m_setting = false; // the size changes by a call, not by the user
+	};
+
+	// What the process needs for windows, once the first editor opens: a scan or a host without editors goes without.
+	void prepare(const std::function<void()>& serve)
+	{
+		static bool prepared = false;
+		if (std::exchange(prepared, true))
+			return;
+		[NSApplication sharedApplication];
+		[NSApp setActivationPolicy:NSApplicationActivationPolicyAccessory]; // no icon in the Dock, no menu bar
+		[NSApp finishLaunching];
+		// While the user drags a control, a border or has a menu or a dialog open, AppKit runs a loop of its own, often
+		// for seconds: the engine's requests are answered from a timer in it.
+		NSTimer* const timer = [NSTimer timerWithTimeInterval:g_servePeriod
+													  repeats:YES
+														block:^(NSTimer*) {
+														  serve();
+														}];
+		[NSRunLoop.mainRunLoop addTimer:timer forMode:NSEventTrackingRunLoopMode];
+		[NSRunLoop.mainRunLoop addTimer:timer forMode:NSModalPanelRunLoopMode];
+		if (g_visible)
+			[NSWorkspace.sharedWorkspace.notificationCenter
+				addObserverForName:NSWorkspaceDidActivateApplicationNotification
+							object:nil
+							 queue:nil
+						usingBlock:^(NSNotification*) {
+						  const bool active = gnubaseActive();
+						  for (MacFrame* const frame : g_frames)
+							  frame->order(active);
+						}];
+	}
+}
+
+@implementation GNUbaseEditorPanelDelegate
+- (BOOL)windowShouldClose:(NSWindow*)__unused sender
+{
+	if (self.frame != nullptr)
+		self.frame->closedByUser();
+	return NO; // its owner destroys it
+}
+- (NSSize)windowWillResize:(NSWindow*)__unused sender toSize:(NSSize)size
+{
+	return self.frame != nullptr ? self.frame->adjust(size) : size;
+}
+- (void)windowDidResize:(NSNotification*)__unused notification
+{
+	if (self.frame != nullptr)
+		self.frame->resizedByUser();
+}
+@end
+
+namespace gnubase::pluginhost
+{
+	EditorFrames::EditorFrames(bool visible, uint32_t engine, const std::function<void()>& serve)
+	{
+		g_visible = visible;
+		g_engine = static_cast<pid_t>(engine);
+		m_factory = [serve](WindowApi api, const std::string& title,
+						EditorFrameListener& listener) -> std::unique_ptr<EditorFrame>
+		{
+			if (api != WindowApi::Cocoa)
+				return nullptr;
+			@autoreleasepool
+			{
+				prepare(serve);
+				return std::make_unique<MacFrame>(title, listener);
+			}
+		};
+	}
+
+	EditorFrames::~EditorFrames() = default;
+
+	void EditorFrames::pump(const std::function<void()>& serve)
+	{
+		@autoreleasepool
+		{
+			// The main run loop, which also runs the main dispatch queue. Without waiting, and not for good if a plugin
+			// always has more, so that the host goes on serving.
+			constexpr int maxPasses = 100;
+			for (int i = 0; i < maxPasses; ++i)
+				if (CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.0, true) != kCFRunLoopRunHandledSource)
+					break;
+			for (int i = 0; NSApp != nil && i < g_maxEvents; ++i)
+			{
+				NSEvent* const event = [NSApp nextEventMatchingMask:NSEventMaskAny
+														  untilDate:nil
+															 inMode:NSDefaultRunLoopMode
+															dequeue:YES];
+				if (event == nil)
+					break;
+				[NSApp sendEvent:event];
+			}
+			[NSApp updateWindows];
+			serve();
+		}
+	}
+}

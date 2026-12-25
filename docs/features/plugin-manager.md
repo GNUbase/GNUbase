@@ -26,18 +26,20 @@ process creates a plugin and when a scan found it, and `removed` with the ids of
 
 `plugins.scan` takes `timeout`, how many milliseconds each file's plugins get to load once its host process has started
 (30000 by default; starting the host has the time any plugin host has), and optionally `paths`, the plugin files to
-scan. With `paths` it scans those files; without them it scans the standard CLAP, VST3 and, on Linux, LV2 folders of the
-operating system, those of 32-bit plugins included, the folders in the `CLAP_PATH` and `LV2_PATH` environment variables and the folders in the `plugins.folders` user setting,
-recursively, each folder once even if a link gives it a second path, taking every `.clap` and `.vst3` file and bundle and every `.lv2` bundle as one plugin file. A scan of those folders also runs when
-GNUbase starts, unless third-party plugins are deactivated (the safe start mode's `--no-third-party-plugins`, reference
-manual p. 1586), and stays quiet when it finds no files. `plugins.scan` starts the scan on the plugin scan thread and
-returns at once with `started: true`, so the command thread never waits for a host process, and plugin loads on the
-plugin job thread never wait for a scan while it runs. Each file loads in a short-lived plugin host process of its own,
-created by `PluginScanner` from `gnubase-pluginhost --scan` (docs/architecture.md), or from the bridge of the file's
-architecture ([plugin-bridges.md](plugin-bridges.md)), and the host creates and initializes
-every plugin in the file in turn. A file whose plugins crash or hang while they load goes on the blocklist by its path,
-with `crashed` or `hung` as the reason, and the scan goes on with the next file. A file that times out or cannot be
-loaded for another reason goes on it with the host's error. The plugins a scan finds become known.
+scan. With `paths` it scans those files; without them it scans the standard CLAP, VST3 and, on Linux, LV2 and, on macOS,
+Audio Unit folders of the operating system, those of 32-bit plugins included, the folders in the `CLAP_PATH` and
+`LV2_PATH` environment variables and the folders in the `plugins.folders` user setting, recursively, each folder once
+even if a link gives it a second path, taking every `.clap` and `.vst3` file and bundle and every `.lv2` bundle on Linux
+and `.component` bundle on macOS as one plugin file. A scan of those folders also runs when GNUbase starts, unless
+third-party plugins are deactivated (the safe start mode's `--no-third-party-plugins`, reference manual p. 1586), and
+stays quiet when it finds no files. `plugins.scan` starts the scan on the plugin scan thread and returns at once with
+`started: true`, so the command thread never waits for a host process, and plugin loads on the plugin job thread never
+wait for a scan while it runs. Each file loads in a short-lived plugin host process of its own, created by
+`PluginScanner` from `gnubase-pluginhost --scan` (docs/architecture.md), or from the bridge of the file's architecture
+([plugin-bridges.md](plugin-bridges.md)), and the host creates and initializes every plugin in the file in turn. A file
+whose plugins crash or hang while they load goes on the blocklist by its path, with `crashed` or `hung` as the reason,
+and the scan goes on with the next file. A file that times out or cannot be loaded for another reason goes on it with
+the host's error. The plugins a scan finds become known.
 
 A damaged file, or one that is no plugin, fails at once: on Windows the host turns off the system's message about it,
 which would hold up the scan until somebody closes it
@@ -155,8 +157,8 @@ Studio > Plug-in Manager (`window.pluginManager`, `resources/ui/plugin-manager.r
 Not yet: drag and drop in the collections (the buttons do the same), Sort By Category and By Vendor, Remove Unavailable
 Plug-ins from All Collections, the display options that need the project or the scan (plugins used in the active
 project, 64-bit float processing, hiding the plugins of the active collection), the plug-in report, the VST 2 path
-settings, and the information window of system components (pp. 572-574). The AU and FST adapters do not exist
-yet, so only CLAP, VST3 and, on Linux, LV2 files can be scanned.
+settings, and the information window of system components (pp. 572-574). The FST adapter does not exist
+yet, so only CLAP, VST3 and, on Linux, LV2 and, on macOS, Audio Unit files can be scanned.
 
 ## Tests
 

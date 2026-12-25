@@ -120,6 +120,13 @@ namespace gnubase::pluginhost::clap
 			return result;
 		}
 
+		// Embedded editors need a frame window of the host process, which it has on Windows and macOS so far
+		// (pluginhost/editorframes.h, #69).
+		bool hasFrame(plugin::WindowApi api) noexcept
+		{
+			return api == plugin::WindowApi::Win32 || api == plugin::WindowApi::Cocoa;
+		}
+
 		const char* clapWindowApi(plugin::WindowApi api) noexcept
 		{
 			switch (api)
@@ -2207,13 +2214,11 @@ namespace gnubase::pluginhost::clap
 
 	// ---- Editors ----
 
-	// Embedded editors need a frame window of the host process, which it has on Windows only so far
-	// (pluginhost/editorframes.h, #69).
 	bool ClapPlugin::guiIsApiSupported(plugin::WindowApi api, bool floating) const
 	{
 		if (m_gui == nullptr || m_gui->is_api_supported == nullptr)
 			return false;
-		if (!floating && api != plugin::WindowApi::Win32)
+		if (!floating && !hasFrame(api))
 			return false;
 		const char* name = clapWindowApi(api);
 		return name != nullptr && m_gui->is_api_supported(m_plugin, name, floating);
@@ -2223,7 +2228,7 @@ namespace gnubase::pluginhost::clap
 	{
 		if (m_gui == nullptr || m_gui->create == nullptr || m_guiCreated)
 			return false;
-		if (!floating && api != plugin::WindowApi::Win32)
+		if (!floating && !hasFrame(api))
 			return false;
 		const char* name = clapWindowApi(api);
 		if (name == nullptr)

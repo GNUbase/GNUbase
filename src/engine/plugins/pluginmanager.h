@@ -39,9 +39,10 @@ namespace gnubase::engine::plugins
 	class HostManager;
 	struct PluginRef;
 
-	// The folders that plugins.scan without paths scans: the standard CLAP, VST3 and, on Linux, LV2 folders of os, the
-	// folders in the CLAP_PATH and LV2_PATH environment variables and the folders in the plugins.folders setting. When
-	// the environment has g_noStandardPluginFoldersVariable set, only the setting's folders are left.
+	// The folders that plugins.scan without paths scans: the standard CLAP and VST3 folders of os, on Linux the LV2
+	// ones and on macOS the Audio Unit ones too, the folders in the CLAP_PATH and LV2_PATH environment variables and
+	// the folders in the plugins.folders setting. When the environment has g_noStandardPluginFoldersVariable set, only
+	// the setting's folders are left.
 	std::vector<std::filesystem::path> pluginFolders(
 		files::Os os, const files::Environment& environment, const Json& configured);
 	inline constexpr const char* g_noStandardPluginFoldersVariable = "GNUBASE_NO_STANDARD_PLUGIN_FOLDERS";

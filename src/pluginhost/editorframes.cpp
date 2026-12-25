@@ -325,7 +325,7 @@ namespace gnubase::pluginhost
 		UnregisterClassW(g_frameClass, GetModuleHandleW(nullptr));
 	}
 
-	void EditorFrames::pump()
+	void EditorFrames::pump(const std::function<void()>& serve)
 	{
 		MSG message = {};
 		for (int i = 0; i < g_maxMessages && PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE) != FALSE; ++i)
@@ -334,14 +334,11 @@ namespace gnubase::pluginhost
 			TranslateMessage(&message);
 			DispatchMessageW(&message);
 		}
+		serve();
 	}
 }
 
-#else
-
-#ifdef __APPLE__
-#include <CoreFoundation/CoreFoundation.h>
-#endif
+#else // macOS has its own in editorframes.mm
 
 namespace gnubase::pluginhost
 {
@@ -349,16 +346,9 @@ namespace gnubase::pluginhost
 	{
 	}
 	EditorFrames::~EditorFrames() = default;
-	void EditorFrames::pump()
+	void EditorFrames::pump(const std::function<void()>& serve)
 	{
-#ifdef __APPLE__
-		// The main run loop, which also runs the main dispatch queue. Without waiting, and not for good if a plugin
-		// always has more, so that the host goes on serving.
-		constexpr int maxPasses = 100;
-		for (int i = 0; i < maxPasses; ++i)
-			if (CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.0, true) != kCFRunLoopRunHandledSource)
-				break;
-#endif
+		serve();
 	}
 }
 

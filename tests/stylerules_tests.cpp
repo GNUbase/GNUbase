@@ -70,7 +70,7 @@ namespace
 	std::vector<std::string> styleViolations(const std::string& code, const std::set<std::string>& colors = {})
 	{
 		static const std::regex setProperty(
-			R"re(SetProperty\s*\(\s*(?:"([a-zA-Z-]+)"|(?:Rml::)?PropertyId::(\w+)|([^,)]*)))re");
+			R"re(\bSetProperty\s*\(\s*(?:"([a-zA-Z-]+)"|(?:Rml::)?PropertyId::(\w+)|([^,)]*)))re");
 		static const std::regex luaStyle(
 			R"re(\.style\s*(?:\.\s*([a-zA-Z_]+)|\[\s*["']([a-zA-Z-]+)["']\s*\])\s*=[^=])re");
 		static const std::regex styleAttribute(R"re(SetAttribute\s*\(\s*["']style["'])re");
@@ -158,6 +158,7 @@ TEST_CASE("the style check finds code that sets a style property, but allows geo
 	CHECK(styleViolations(R"code(event->SetProperty(Rml::PropertyId::Left, Rml::Property(x, Rml::Unit::DP));)code")
 			.empty());
 	CHECK(styleViolations(R"code(fader->SetProperty("transform", "translateY(12dp)");)code").empty());
+	CHECK(styleViolations("AudioUnitSetProperty(unit, id, scope, 0, &value, size);").empty()); // no element's
 	CHECK(styleViolations("knob.style.transform = 'rotate(45deg)'").empty());
 	CHECK(styleViolations("if element.style.color == 'red' then end").empty());
 	CHECK(styleViolations(R"code(element->SetClass("muted", true); element->SetPseudoClass("checked", true);)code")

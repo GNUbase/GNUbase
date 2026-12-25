@@ -58,13 +58,22 @@ namespace
 		return result;
 	}
 
+	// The formats of the test plugins that have a native build and one for each bridge.
+#ifdef __APPLE__
+	constexpr std::array g_formats{"clap", "vst3", "au"};
+#else
+	constexpr std::array g_formats{"clap", "vst3"};
+#endif
+
 	// The test plugin `name` of a format, built for a bridge, or for GNUbase itself with an empty one.
 	std::string testPlugin(const std::string& format, const std::string& name, const std::string& bridge = {})
 	{
 		std::string folder = bridge.empty() ? GNUBASE_TEST_PLUGINS_DIR : GNUBASE_BRIDGE_PLUGINS_DIR;
 		if (!bridge.empty())
 			folder.replace(folder.find('?'), 1, bridge);
-		return (std::filesystem::u8path(folder) / format / ("gnubase-test-" + name + "." + format)).u8string();
+		return (std::filesystem::u8path(folder) / format /
+			("gnubase-test-" + name + "." + (format == "au" ? "component" : format)))
+			.u8string();
 	}
 
 	void writeFile(const std::filesystem::path& file, const std::vector<unsigned char>& bytes)
@@ -276,7 +285,7 @@ TEST_CASE("a plugin file's architectures are read from its libraries", "[unit][b
 
 TEST_CASE("GNUbase's own plugin host runs a plugin that has a library for it", "[integration][bridge]")
 {
-	for (const std::string format : {"clap", "vst3"})
+	for (const std::string format : g_formats)
 	{
 		CAPTURE(format);
 		CHECK(plugins::bridgeFor(std::filesystem::u8path(testPlugin(format, "gain"))).empty());
@@ -309,7 +318,7 @@ TEST_CASE("a plugin for another architecture processes audio through its bridge 
 		SKIP("this build has no bridges");
 	for (const std::string& bridge : bridges())
 	{
-		for (const std::string format : {"clap", "vst3"})
+		for (const std::string format : g_formats)
 		{
 			CAPTURE(bridge, format);
 			const std::string bridgedPath = testPlugin(format, "gain", bridge);
@@ -353,7 +362,7 @@ TEST_CASE("a bridged plugin's state is that of its native build, and it moves wi
 		SKIP("this build has no bridges");
 	for (const std::string& bridge : bridges())
 	{
-		for (const std::string format : {"clap", "vst3"})
+		for (const std::string format : g_formats)
 		{
 			CAPTURE(bridge, format);
 			const std::string id = scannedId(testPlugin(format, "stateblob", bridge));
