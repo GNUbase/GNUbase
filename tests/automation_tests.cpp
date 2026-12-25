@@ -4881,6 +4881,37 @@ TEST_CASE("automation.delete in a range holds the curve's values at the edges, a
 			{0, -1.0, false}, {1000, -0.5, true}, {3000, 0.5, false}, {4000, 1.0, false}});
 }
 
+TEST_CASE("automation.delete takes lanes instead of tracks", "[unit]")
+{
+	Engine engine;
+	Client client(engine);
+	const ObjectId track = linearAudioTrack(client);
+	std::vector<ObjectId> lanes;
+	for (const char* target : {"pan", "volume"})
+	{
+		lanes.push_back(
+			idOf(run(client, "automationLane.add", {{"track", track}, {"target", {{"type", target}}}}), "lane"));
+		run(client, "automationPoint.add",
+			{{"lane", lanes.back()},
+				{"points", {{{"position", 0}, {"value", -1.0}}, {{"position", 4000}, {"value", 1.0}}}}});
+	}
+	const auto counts = [&]
+	{
+		std::vector<size_t> points;
+		const Json listed = run(client, "automationLane.list", {{"track", track}});
+		for (const Json& lane : listed.at("lanes"))
+			points.push_back(lane.at("points").size());
+		return points;
+	};
+	run(client, "automation.delete", {{"lanes", {lanes[0]}}, {"start", 1000}, {"end", 3000}});
+	CHECK(counts() == std::vector<size_t>{4, 2});
+	run(client, "automation.delete", {{"lanes", {lanes[0]}}});
+	CHECK(counts() == std::vector<size_t>{2});
+	CHECK_THAT(reject(client, "automation.delete", {{"lanes", {lanes[0]}}}), ContainsSubstring("no automation lane"));
+	CHECK_THAT(reject(client, "automation.delete", {{"lanes", {lanes[1]}}, {"tracks", {track}}}),
+		ContainsSubstring("tracks or lanes"));
+}
+
 TEST_CASE("channel.set records the fader's, pan's and mute button's parameters as last touched", "[unit]")
 {
 	Engine engine;

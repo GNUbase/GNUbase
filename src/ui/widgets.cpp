@@ -137,6 +137,15 @@ namespace gnubase::ui
 			if (select->GetValue() != value)
 				select->SetValue(value);
 		}
+
+		void markUserOptions(Rml::Element& element)
+		{
+			if (auto* list = rmlui_dynamic_cast<Rml::ElementFormControlSelect*>(&element))
+				for (int i = 0; i < list->GetNumOptions(); ++i)
+					if (Rml::Element* option = list->GetOption(i);
+						option != nullptr && !option->GetAttribute<Rml::String>("value", "").empty())
+						option->SetAttribute("data-i18n-user", "");
+		}
 	}
 
 	bool inside(const Rml::Element* element, const Rml::Element* ancestor)

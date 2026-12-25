@@ -28,7 +28,7 @@ namespace gnubase::engine
 		Json settingsSchema()
 		{
 			Json schema = mixdownParameters();
-			schema["required"] = {"folder", "name", "channels", "start", "end"};
+			schema["required"] = {"folder", "name", "channels"}; // and start and end without other ranges
 			auto& properties = schema["properties"];
 			properties["folder"]["minLength"] = 1;
 			properties["channels"]["minItems"] = 1;
@@ -51,7 +51,9 @@ namespace gnubase::engine
 
 		void checkChannels(const Json& settings, const RenderSnapshot& snapshot)
 		{
-			const auto point = settings.at("point").get<std::string>();
+			const std::string processing = settings.value("processing", std::string());
+			const auto point = processing == "dry" ? std::string("source") : settings.at("point").get<std::string>();
+			const bool complete = processing.rfind("completeSignalPath", 0) == 0; // the format is the output bus's
 			for (const Json& value : settings.at("channels"))
 			{
 				const auto id = value.get<ObjectId>();
@@ -76,9 +78,9 @@ namespace gnubase::engine
 				}
 				require(channelCount(format) > 0, "channel has no audio");
 				require(settings.at("format") != "mp3" || settings.at("channelMode") != "interleaved" ||
-						channelCount(format) <= 2,
+						channelCount(format) <= 2 || complete,
 					"MP3 files have at most two channels; choose another channelMode");
-				if (settings.at("channelMode") == "leftRight")
+				if (settings.at("channelMode") == "leftRight" && !complete)
 				{
 					const auto& layout = speakers(format);
 					require(layout.size() >= 2 && layout[0] == Speaker::L && layout[1] == Speaker::R,
@@ -90,7 +92,18 @@ namespace gnubase::engine
 		Json checkedSettings(Json settings, double projectRate, const RenderSnapshot* snapshot)
 		{
 			require(validate(settings, settingsSchema()).empty(), "invalid export queue settings");
-			require(settings.at("end").get<int64_t>() > settings.at("start").get<int64_t>(), "export range is empty");
+			if (settings.contains("cycleMarkers") || settings.contains("arrangerChains"))
+			{
+				settings.erase("start");
+				settings.erase("end");
+			}
+			else
+			{
+				require(settings.contains("start") && settings.contains("end"),
+					"an export queue entry needs start and end, cycleMarkers or arrangerChains");
+				require(
+					settings.at("end").get<int64_t>() > settings.at("start").get<int64_t>(), "export range is empty");
+			}
 			const auto channels = settings.at("channels").get<std::vector<ObjectId>>();
 			require(std::set<ObjectId>(channels.begin(), channels.end()).size() == channels.size(),
 				"export channels names a channel twice");
@@ -202,7 +215,8 @@ namespace gnubase::engine
 										   ". add appends, update replaces, remove erases "
 										   "the zero-based index, clear empties the queue. settings uses "
 										   "mixdown.export parameters, with explicit "
-										   "channels, start and end. Defaults are captured now, including the output "
+										   "channels, and start and end unless it has cycleMarkers or arrangerChains. "
+										   "Defaults are captured now, including the output "
 										   "sample rate. Checks settings "
 										   "and audio targets without requiring a device or writing files. Changes "
 										   "mark the project modified and "
