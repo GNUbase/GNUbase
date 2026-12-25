@@ -445,6 +445,8 @@ namespace gnubase::app
 		// quantizeTarget gives, and the dialogs of Transpose Setup, Merge MIDI in Loop, Dissolve Part and Restrict
 		// Polyphony (resources/ui/midi-function.rml).
 		void addMidiFunctions();
+		// File > Import > OMF and File > Export > OMF (#202, docs/features/omf.md, appomf.cpp).
+		void addOmf();
 		// The key editor (editor window, lower zone or in-place editor) whose focus zone is this element, null without
 		// one: the key commands keyEditor.* and edit.mute/edit.unmute act on it (appmidifunctions.cpp, #679, #2342).
 		ui::KeyEditor* keyEditorOf(Rml::Element* zone);
