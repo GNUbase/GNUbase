@@ -3322,6 +3322,19 @@ splitter.column .splitter-grip-horizontal
 	margin-bottom: 2dp;
 }
 
+.insert-panel .insert-preset-field
+{
+	display: block;
+	width: 100%;
+	box-sizing: border-box;
+	height: 20dp;
+	margin-bottom: 2dp;
+	padding: 2dp 8dp;
+	overflow: hidden;
+	white-space: nowrap;
+	text-align: left;
+}
+
 .insert-panel .insert-presets, .insert-panel .insert-ab, .insert-panel .insert-ab-apply,
 .insert-panel .insert-step
 {

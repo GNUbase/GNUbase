@@ -892,8 +892,7 @@ namespace gnubase::engine
 			if (!condition)
 				throw std::invalid_argument(message);
 		};
-		require(
-			bus.parent == 0 && bus.direction == BusDirection::Output, "direct routing needs a top-level output bus");
+		require(hasHardwareRouting(bus), "direct routing needs a top-level output bus");
 		HardwareRouting& routing = bus.directRouting;
 		routing.summing = json.value("summing", routing.summing);
 		for (const Json& item : json.value("routes", Json::array()))
@@ -2449,11 +2448,14 @@ namespace gnubase::engine
 			const bool onBus = lane.track == 0 && lane.bus != 0;
 			if (onBus)
 			{
-				if (std::none_of(project.busses.begin(), project.busses.end(),
-						[&lane](const Bus& bus) { return bus.id == lane.bus; }))
+				const auto bus = std::find_if(project.busses.begin(), project.busses.end(),
+					[&lane](const Bus& each) { return each.id == lane.bus; });
+				if (bus == project.busses.end())
 					throw std::invalid_argument(name + " is on no bus");
-				if (item.at("target").at("type") != "strip")
-					throw std::invalid_argument(name + " is on a bus but its target isn't a strip parameter");
+				if (const Json& type = item.at("target").at("type");
+					type != "strip" && !(type == "directRoute" && hasHardwareRouting(*bus)))
+					throw std::invalid_argument(name +
+						" is on a bus but its target isn't a strip parameter or one of its direct routing switches");
 			}
 			else if (found == project.trackById.end() || project.channels.count(found->second.channel) == 0)
 			{
@@ -2485,8 +2487,8 @@ namespace gnubase::engine
 					lane.target.number <= g_maxSends;
 				break;
 			case AutomationTargetType::DirectRoute:
-				fits = project.channels.at(track.channel).format != ChannelFormat::None && lane.target.number >= 1 &&
-					lane.target.number <= g_maxDirectRoutes;
+				fits = (onBus || project.channels.at(track.channel).format != ChannelFormat::None) &&
+					lane.target.number >= 1 && lane.target.number <= g_maxDirectRoutes;
 				break;
 			case AutomationTargetType::SendLevel:
 				fits = project.channels.at(track.channel).format != ChannelFormat::None && lane.target.number >= 1 &&

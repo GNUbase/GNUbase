@@ -1299,26 +1299,48 @@ namespace gnubase::engine
 			const RenderBus& bus = snapshot.busses[b];
 			if (bus.direction != BusDirection::Output || bus.parent >= 0 || bus.parentChannel != 0)
 				continue;
-			if ((bus.directRouting.actives & 1u) != 0)
-				hardware[b].push_back({static_cast<int>(b), ports[b], bus.mainMix, {}});
-			for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
+			// While lanes play its direct routing switches (reference manual p. 493), every configured slot has a node
+			// that its switch opens and closes, without a new graph.
+			std::shared_ptr<PreFaderTap> switches;
+			if (automatesDirectRoutes(bus.automation))
 			{
-				const HardwareRoute& route = bus.directRouting.destinations[slot - 1];
-				if ((bus.directRouting.actives & (1u << slot)) == 0 || route.ports.empty())
+				// The node that plays the bus's automation: with plugin slots its source node.
+				const auto source = std::find_if(desc.nodes.begin(), desc.nodes.end(), [&bus](const graph::NodeDesc& node)
+					{ return node.kind == graph::NodeKind::BusSource && node.object == bus.id; });
+				const graph::NodeDesc& first = source != desc.nodes.end() ? *source : desc.nodes[b];
+				if (auto* strip = dynamic_cast<BusStrip*>(first.processor.get()))
+					switches = strip->tapSwitches();
+			}
+			for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
+			{
+				if (!switches && (bus.directRouting.actives & (1u << slot)) == 0)
+					continue;
+				if (slot == 0 && !switches)
+				{
+					hardware[b].push_back({static_cast<int>(b), ports[b], bus.mainMix, {}, nullptr, 0});
+					continue;
+				}
+				const HardwareRoute* route = slot == 0 ? nullptr : &bus.directRouting.destinations[slot - 1];
+				if (route != nullptr && route->ports.empty())
 					continue;
 				graph::NodeDesc node;
 				node.kind = graph::NodeKind::Builtin;
-				node.format = route.format;
+				node.format = route != nullptr ? route->format : bus.format;
+				if (switches)
+					node.processor = std::make_shared<DirectRouteSwitch>(switches, slot);
 				const int index = static_cast<int>(desc.nodes.size());
 				desc.nodes.push_back(std::move(node));
 				desc.audio.push_back({static_cast<int>(b), index});
-				BusLink link{index, {}, bus.mainMix, {}};
-				for (const std::string& name : route.ports)
-				{
-					const auto found = std::find(m_outputPorts.begin(), m_outputPorts.end(), name);
-					link.ports.push_back(
-						found == m_outputPorts.end() ? -1 : static_cast<int>(found - m_outputPorts.begin()));
-				}
+				BusLink link{index, {}, bus.mainMix, {}, switches, static_cast<int>(g_directRouteControls + slot)};
+				if (route == nullptr)
+					link.ports = ports[b];
+				else
+					for (const std::string& name : route->ports)
+					{
+						const auto found = std::find(m_outputPorts.begin(), m_outputPorts.end(), name);
+						link.ports.push_back(
+							found == m_outputPorts.end() ? -1 : static_cast<int>(found - m_outputPorts.begin()));
+					}
 				hardware[b].push_back(std::move(link));
 			}
 		}
@@ -1442,7 +1464,7 @@ namespace gnubase::engine
 			if (snapshot.busses[b].mainMix)
 				program->mainOutput = static_cast<int>(program->outputs.size());
 			if (snapshot.busses[b].direction == BusDirection::Input)
-				program->inputs.push_back({static_cast<int>(b), std::move(ports[b]), false, {}});
+				program->inputs.push_back({static_cast<int>(b), std::move(ports[b]), false, {}, nullptr, 0});
 			else
 				for (BusLink& link : hardware[b])
 					program->outputs.push_back(std::move(link));
@@ -2571,8 +2593,9 @@ namespace gnubase::engine
 					static_cast<int>(n), strip};
 		}
 		// A bus plays what arrives. Its first node plays the automation of all of them, if it has slots.
-		for (const RenderBus& bus : snapshot.busses)
+		for (size_t b = 0; b < snapshot.busses.size(); ++b)
 		{
+			const RenderBus& bus = snapshot.busses[b];
 			const auto fader = busFaders.find(bus.id);
 			if (fader == busFaders.end())
 				continue;
@@ -2581,6 +2604,7 @@ namespace gnubase::engine
 			AutomationDelays delays;
 			delays.pre = graph.inputLatency(first.node);
 			delays.strip = graph.inputLatency(fader->second.node);
+			delays.fader = graph.pathLatency(static_cast<int>(b)); // the direct routing switches come after its own node
 			for (size_t slot = 0; slot < bus.slots.size() && slot < delays.slots.size(); ++slot)
 				if (const auto node = slotNodes.find(bus.slots[slot].id); node != slotNodes.end())
 					delays.slots.at(slot) = graph.inputLatency(node->second);
@@ -3120,7 +3144,8 @@ namespace gnubase::engine
 			int bus = channel.output.index;
 			while (snapshot.busses[static_cast<size_t>(bus)].parent >= 0)
 				bus = snapshot.busses[static_cast<size_t>(bus)].parent;
-			if (snapshot.busses[static_cast<size_t>(bus)].directRouting.actives != 1)
+			if (const RenderBus& output = snapshot.busses[static_cast<size_t>(bus)];
+				output.directRouting.actives != 1 || automatesDirectRoutes(output.automation))
 				return false; // hardware monitoring cannot follow switched or summed output-bus destinations
 			const bool mainOnly = channel.outputs.empty()
 				? channel.output.kind == RenderTarget::Kind::Bus
@@ -3534,6 +3559,8 @@ namespace gnubase::engine
 		{
 			if (!link.mainMix)
 				continue;
+			// An automated switch lets it through as it does the mix.
+			const float* on = link.switches ? link.switches->channel(link.control) : nullptr;
 			for (size_t c = 0; c < link.ports.size(); ++c)
 			{
 				const int port = link.ports[c];
@@ -3545,7 +3572,7 @@ namespace gnubase::engine
 					if (gain == 0.0f)
 						continue;
 					for (uint32_t i = 0; i < block.frames; ++i)
-						block.outputs[port][i] += program.monitorAudio[s][i] * gain;
+						block.outputs[port][i] += program.monitorAudio[s][i] * gain * (on != nullptr ? on[i] : 1.0f);
 				}
 			}
 		}
@@ -3596,7 +3623,16 @@ namespace gnubase::engine
 		}
 		else
 		{
-			for (const int port : program.mainPorts)
+			// While lanes switch the main mix's destinations, the first one on at the block's end.
+			const std::vector<int>* ports = &program.mainPorts;
+			if (block.frames != 0)
+				for (const BusLink& link : program.outputs)
+					if (link.mainMix && link.switches && link.switches->channel(link.control)[block.frames - 1] > 0.5f)
+					{
+						ports = &link.ports;
+						break;
+					}
+			for (const int port : *ports)
 				if (port >= 0 && port < m_device->format().outputChannels && count < g_maxMeterChannels)
 					channels[static_cast<size_t>(count++)] = block.outputs[port];
 		}

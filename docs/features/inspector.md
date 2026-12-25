@@ -191,7 +191,8 @@ no editor is displayed in the lower zone.
                                    button[control=inserts-0-active], button.insert-edit,
                                    .insert-split with button[control=inserts-0-split] and
                                    select[control=inserts-0-split-left] and [control=inserts-0-split-right] (disabled
-                                   while the split is off), and .insert-panel with .insert-presets,
+                                   while the split is off), and .insert-panel with .insert-preset-field,
+                                   .insert-presets,
                                    .insert-step[step=-1|1], .insert-ab and .insert-ab-apply at its top and
                                    [control=inserts-0-parameter-0] etc.; a right click on .section-header opens
                                    #inspector-chain-menu (.insert-chain-save, .insert-chain-loads with
@@ -354,7 +355,8 @@ no editor is displayed in the lower zone.
   ([plugin-slots.md](plugin-slots.md)), and the A/B settings switch (`.insert-ab`) shows the active bank (A or B) and
   sends `plugin.compare` to switch, one undo step each (pp. 565–566). Beside them are Load Previous and Load Next
   Program and Apply Current Settings to A and B; the slot's context menu copies and pastes its settings, and the
-  section header's menu saves, loads and deletes FX chain presets ([plugin-slots.md](plugin-slots.md)).
+  section header's menu saves, loads and deletes FX chain presets ([plugin-slots.md](plugin-slots.md)). The field
+  above them opens the preset browser.
 - **Pre-/post-fader insert slots** (pp. 477, 544, [plugin-slots.md](plugin-slots.md)): the rack divides the channel's
   slots at `preFaderSlots` with a line (.insert-divider.at at the gap it is at). Dragging the divider, or a loaded
   pre-fader slot's context menu Set as Last Pre-Fader Slot (.insert-menu-last-pre, disabled on a post-fader slot), sends

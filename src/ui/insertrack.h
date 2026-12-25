@@ -20,13 +20,14 @@
 namespace Rml
 {
 	class Element;
+	class ElementDocument;
 }
 
 // The Inserts rack shared by the inspector, the mixer strips and the channel settings window (#113,
 // docs/features/plugin-slots.md), for channels with audio and top-level output busses (#2913): one row per plugin slot
 // with its bypass and activate switches, its name, which opens the effect selector for an empty slot or the control
 // panel for a loaded one, its edit button, which opens and closes a hosted plugin's own editor window (#69), the split
-// row, and the slot's context menu; a loaded slot's control panel has the Preset Management pop-up, the previous and
+// row, and the slot's context menu; a loaded slot's control panel has the preset browser field, the Preset Management pop-up, the previous and
 // next program buttons and the A/B settings switch and apply buttons at its top. A loaded slot's name is dragged to
 // another slot under the same root to move the effect there, with Alt to copy it (#2914). The Inserts header in the
 // rack's container gets the FX chain preset menu. The effect selector
@@ -90,8 +91,15 @@ namespace gnubase::ui
 		void openChainMenu(uint64_t channel);
 		void fillChainMenu();
 		void chainMenuClick(Rml::Element& target);
-		// Names a preset of slot's plugin, or, with a channel, an FX chain preset of that channel's inserts.
-		void openPresetDialog(uint64_t slot, uint64_t chainChannel = 0);
+		// Names a preset of slot's plugin, which asDefault also makes its default preset, or, with a channel, an FX
+		// chain preset of that channel's inserts.
+		void openPresetDialog(uint64_t slot, uint64_t chainChannel = 0, bool asDefault = false);
+		// The document next to the rack's one, not shown yet, or null. The strings title, unless null, names it.
+		Rml::ElementDocument* loadDialog(const char* file, const char* title);
+		void openPresetBrowser(uint64_t slot); // instrument-presets.rml for the slot
+		// Asks for the preset the slot loaded last, for the field of its control panel, if that is open and it isn't
+		// known.
+		void wantPresetName(uint64_t slot);
 		// The slot of the rack row that element is in, or null.
 		const engine::Json* slotOf(const Rml::Element& element) const;
 		void closedPresetDialog(Rml::Event& event);
@@ -164,6 +172,10 @@ namespace gnubase::ui
 		engine::Json m_presets = engine::Json::array();
 		uint64_t m_presetRequest = 0;
 		uint64_t m_presetDialogSlot = 0;
+		bool m_presetDialogDefault = false;
+		Rml::ObserverPtr<Rml::Element> m_presetBrowser;
+		std::map<uint64_t, std::string> m_presetNames; // per slot, the preset it loaded last, empty for none
+		bool m_altClick = false;                       // the click being handled holds Alt, for the change it makes
 		uint64_t m_menuChannel = 0;
 		uint64_t m_menuTrack = 0;
 		int m_menuSlot = -1;
