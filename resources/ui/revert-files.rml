@@ -1,8 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- Asks what happens to the audio files recorded or created since the last save when the project is reverted
-     (docs/features/project-files.md, reference manual p. 135): ui::ProjectFiles opens it after the unsaved changes
-     question if there are such files (project.newFiles), and reverts if it closes with Delete (the result delete) or
-     Keep (keep). -->
+     (docs/features/project-files.md, reference manual p. 135), or to those of a project that was never saved when it
+     goes, under another title and question: ui::ProjectFiles opens it after the unsaved changes question if there are
+     such files (project.newFiles), and goes on if it closes with Delete (the result delete) or Keep (keep). -->
 <rml>
 <head>
 	<title>Revert</title>
@@ -43,8 +43,8 @@
 </head>
 <body data-i18n-help="help.dialog.revertFiles" data-i18n-document-title="menu.file.revert">
 	<dialog id="revert-files-dialog">
-		<div class="dialog-titlebar" data-i18n="menu.file.revert"/>
-		<div class="row" data-i18n="files.newFilesQuestion"/>
+		<div id="revert-files-title" class="dialog-titlebar" data-i18n="menu.file.revert"/>
+		<div id="revert-files-question" class="row" data-i18n="files.newFilesQuestion"/>
 		<div class="row" id="revert-files-list"/>
 		<div class="row buttons">
 			<button result="cancel" data-i18n="common.cancel"/>

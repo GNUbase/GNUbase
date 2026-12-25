@@ -2004,6 +2004,35 @@ namespace gnubase::engine
 		return time::TempoMap(tempo);
 	}
 
+	Json toJson(const TransportState& state)
+	{
+		return {{"cursor", state.cursor}, {"left", state.left}, {"right", state.right}, {"cycle", state.cycle},
+			{"lockPunchToLocators", state.lockPunchToLocators}, {"punchInPosition", state.punchInPosition},
+			{"punchOutPosition", state.punchOutPosition}, {"punchIn", state.punchIn}, {"punchOut", state.punchOut},
+			{"preRoll", state.preRoll}, {"preRollSeconds", state.preRollSeconds}, {"postRoll", state.postRoll},
+			{"postRollSeconds", state.postRollSeconds}};
+	}
+
+	TransportState transportStateFrom(const Json& json)
+	{
+		// The transport clamps the positions and amounts to what it takes.
+		TransportState state;
+		state.cursor = json.value("cursor", state.cursor);
+		state.left = json.value("left", state.left);
+		state.right = json.value("right", state.right);
+		state.cycle = json.value("cycle", state.cycle);
+		state.lockPunchToLocators = json.value("lockPunchToLocators", state.lockPunchToLocators);
+		state.punchInPosition = json.value("punchInPosition", state.punchInPosition);
+		state.punchOutPosition = json.value("punchOutPosition", state.punchOutPosition);
+		state.punchIn = json.value("punchIn", state.punchIn);
+		state.punchOut = json.value("punchOut", state.punchOut);
+		state.preRoll = json.value("preRoll", state.preRoll);
+		state.preRollSeconds = json.value("preRollSeconds", state.preRollSeconds);
+		state.postRoll = json.value("postRoll", state.postRoll);
+		state.postRollSeconds = json.value("postRollSeconds", state.postRollSeconds);
+		return state;
+	}
+
 	Json toJson(const Project& project)
 	{
 		Json busses = Json::array();
@@ -4475,6 +4504,8 @@ namespace gnubase::engine
 		project.nudge =
 			nudgeSettingsFrom(json.value("nudge", Json::object()), NudgeSettings(), true); // before #2206: none
 		// Files from before project previews' start have none, and start from a middle section.
+		if (const auto transport = json.find("transport"); transport != json.end())
+			project.transport = transportStateFrom(*transport);
 		if (const auto start = json.find("previewStart"); start != json.end() && start->is_number_integer())
 			project.previewStart = std::clamp(start->get<time::Samples>(), time::Samples{0}, time::g_maxPosition);
 		const Json mixers = json.value("mixers", Json::object()); // files from before #106 have none

@@ -220,7 +220,9 @@ TEST_CASE("adding a marker without a marker track adds one", "[unit]")
 	CHECK(project.at("tracks").at(0).at("type") == "marker");
 	CHECK(project.at("activeMarkerTrack") == marker.at("track"));
 	const std::vector<std::string> names = eventNames(listener);
-	CHECK(names == std::vector<std::string>{"track.added", "marker.trackActivated", "marker.added", "history.changed"});
+	CHECK(names ==
+		std::vector<std::string>{
+			"track.added", "marker.trackActivated", "marker.added", "history.changed", "project.titleChanged"});
 
 	run(client, "history.undo"); // one step
 	CHECK(run(client, "project.get").at("tracks").empty());

@@ -91,8 +91,11 @@ namespace gnubase::ui
 		}
 
 		auto window = std::make_unique<Window>();
-		window->m_id = m_windows.createWindow(placed);
 		window->m_main = m_open.empty();
+		window->m_ownTitle = spec.title;
+		window->m_title = m_composeTitle ? m_composeTitle(spec.title, window->m_main) : spec.title;
+		placed.title = window->m_title;
+		window->m_id = m_windows.createWindow(placed);
 		window->m_contextName = "window-" + std::to_string(window->m_id);
 		try
 		{
@@ -122,6 +125,20 @@ namespace gnubase::ui
 		logging::info("Window {} opened: {}x{} pixels, dp ratio {}", opened.m_id, opened.m_pixelSize.width,
 			opened.m_pixelSize.height, opened.m_dpRatio);
 		return opened;
+	}
+
+	void Shell::setTitles(std::function<std::string(const std::string& own, bool main)> compose)
+	{
+		m_composeTitle = std::move(compose);
+		for (auto& [id, window] : m_open)
+		{
+			std::string title =
+				m_composeTitle ? m_composeTitle(window->m_ownTitle, window->m_main) : window->m_ownTitle;
+			if (title == window->m_title)
+				continue;
+			window->m_title = std::move(title);
+			m_windows.setTitle(id, window->m_title);
+		}
 	}
 
 	void Shell::close(WindowId id)

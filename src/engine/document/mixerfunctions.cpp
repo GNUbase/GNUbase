@@ -73,7 +73,7 @@ namespace gnubase::engine
 		// One channel's settings as mixer.saveChannels writes them: the fader, the pan, the pre section, the
 		// equalizer, the strip modules, the sends and the inserts with their plugins' settings, and its track's name
 		// to read. Not the input/output routing (reference manual p. 463), the buttons, the notes or the MIDI parts.
-		SnapshotChannel capture(const Project& project, ObjectId id)
+		SnapshotChannel capture(const Project& project, const plugins::SlotInstances::LiveStates& states, ObjectId id)
 		{
 			const Channel& channel = audioChannel(project, id);
 			SnapshotChannel saved;
@@ -87,7 +87,7 @@ namespace gnubase::engine
 			saved.sections = channel.sections;
 			saved.sends = channel.sends;
 			for (const ObjectId slot : channel.slots)
-				saved.slots.push_back(project.slots.at(slot));
+				saved.slots.push_back(liveSlot(project, states, slot));
 			saved.preFaderSlots = channel.preFaderSlots;
 			return saved;
 		}
@@ -408,9 +408,16 @@ namespace gnubase::engine
 				const auto channels = uniqueIds(context.parameters().at("channels"));
 				for (const ObjectId id : channels)
 					audioChannel(project, id); // refused before anything is written
+				std::vector<ObjectId> slots;
+				for (const ObjectId id : channels)
+				{
+					const Channel& channel = project.channels.at(id);
+					slots.insert(slots.end(), channel.slots.begin(), channel.slots.end());
+				}
+				const plugins::SlotInstances::LiveStates states = model.liveStates(slots);
 				Json list = Json::array();
 				for (const ObjectId id : channels)
-					list.push_back(savedJson(project, capture(project, id)));
+					list.push_back(savedJson(project, capture(project, states, id)));
 				const std::string path = context.parameters().at("path").get<std::string>();
 				const Json file = {{"format", g_fileFormat}, {"version", g_fileVersion}, {"channels", std::move(list)}};
 				try
