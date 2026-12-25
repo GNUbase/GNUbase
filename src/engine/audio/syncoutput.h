@@ -101,16 +101,11 @@ namespace gnubase::engine
 			Transport& transport, double sampleRate, time::FrameRate rate, double startTime,
 			const ArrangerPlan* plan) noexcept;
 
-		// Any thread but the audio thread: the start or move the follower waits on, as {where it will move playback,
-		// the publication's sequence number}, with sequence 0 while it waits for none (#2318). The cue thread and the
-		// offline render loop cue there, so that the audio tracks' disk streams are ready where playback lands.
-		std::pair<time::Samples, uint64_t> cueTarget() const { return m_follower.cueTarget(); }
-		// The cue thread, or the offline render loop, after it cued the published target and its voices are buffered:
-		// tells the follower, which moves playback once the timecode reaches the cued target.
-		void acknowledgeCue(uint64_t sequence, time::Samples position) noexcept
-		{
-			m_follower.acknowledgeCue(sequence, position);
-		}
+		// The start or move the follower waits on (#2318): the cue thread and the offline render loop cue its target,
+		// so that the audio tracks' disk streams are ready where playback lands, and answer it.
+		CuedChase& chase() { return m_follower.chase(); }
+		// Audio thread: whether playback follows MIDI timecode, as of the last block.
+		bool following() const { return m_following; }
 
 	private:
 		// What the audio thread needs of the settings: the output slots (MidiPorts::outputSlot), the options and

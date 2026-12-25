@@ -2092,6 +2092,27 @@ namespace gnubase::app
 					m_transport.value(setting, false);
 			});
 
+		// Ableton Link (#1853): the Transport menu's switches show what is on.
+		m_linkChanged.emplace(
+			m_binding.on("link.changed", [this](const engine::Event& event) { m_link = event.data; }));
+		m_binding.send("link.get", engine::Json::object(),
+			[this](const engine::Result& result)
+			{
+				if (result.ok())
+					m_link = result.value;
+			});
+		for (const auto& [command, description, setting] :
+			{std::tuple{"link.toggle", "Switches Ableton Link on or off.", "enabled"},
+				std::tuple{
+					"link.toggleStartStopSync", "Switches Ableton Link's start/stop sync on or off.", "startStopSync"}})
+		{
+			m_keys.add({command, description,
+				[this, key = std::string(setting)](ui::Window& /*window*/, Rml::Element* /*zone*/)
+				{ m_binding.send("link.set", {{key, !m_link.value(key, false)}}); }});
+			m_keys.checkWhen(
+				command, [this, key = std::string(setting)](const engine::Json&) { return m_link.value(key, false); });
+		}
+
 		// Undo and Redo in the menus while the history has a step to undo or redo.
 		m_keys.enableWhen("history.undo", [this](ui::Window&, Rml::Element*) { return m_canUndo; });
 		m_keys.enableWhen("history.redo", [this](ui::Window&, Rml::Element*) { return m_canRedo; });

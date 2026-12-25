@@ -122,13 +122,14 @@ namespace gnubase::engine
 		return applied < locates ? target : cursor;
 	}
 
-	bool Transport::play(time::Samples from, time::Samples stopAt)
+	bool Transport::play(time::Samples from, time::Samples stopAt, HostTime startAt)
 	{
 		const time::Samples start = playStart(from);
 		Request request;
 		request.type = Request::Type::Play;
 		request.position = from;
 		request.stopAt = stopAt >= 0 ? std::min(stopAt, g_maxPosition) : -1;
+		request.startAt = startAt;
 		if (!send(request))
 			return false;
 		if (!m_requestedPlaying)
@@ -148,11 +149,12 @@ namespace gnubase::engine
 		return true;
 	}
 
-	bool Transport::record(bool on, const graph::CountIn& countIn)
+	bool Transport::record(bool on, const graph::CountIn& countIn, HostTime startAt)
 	{
 		Request request{Request::Type::Record, 0, {}, 0};
 		request.record = on;
 		request.countIn = countIn;
+		request.startAt = startAt;
 		if (!send(request))
 			return false;
 		// What the audio thread will do, unless playback reaches a locator meanwhile; sync() corrects it.
@@ -281,6 +283,7 @@ namespace gnubase::engine
 
 	void Transport::chase(time::Samples position) noexcept
 	{
+		m_hold = 0;
 		m_stopAt = -1;
 		m_stopAtPostRoll = false;
 		if (position >= 0)
@@ -307,6 +310,20 @@ namespace gnubase::engine
 		m_stateGeneration = generation;
 	}
 
+	void Transport::chaseAlong(time::Samples time, const ArrangerPlan* chain) noexcept
+	{
+		if (chain == nullptr || time < 0)
+		{
+			chase(time);
+			return;
+		}
+		const ArrangerPlace place = arrangerAtChainTime(*chain, time);
+		ArrangerState state;
+		state.step = place.step;
+		state.repeat = place.repeat;
+		chase(place.position, arrangerIdentity(*chain, state), chain->generation);
+	}
+
 	ArrangerState Transport::arrangerNow(const ArrangerPlan& plan) const noexcept
 	{
 		// As advance finds it: a start or locate enters the chain at its position, a new plan finds its steps again.
@@ -323,12 +340,17 @@ namespace gnubase::engine
 		{
 		case Request::Type::Play:
 			if (!m_playing && !m_countingIn)
+			{
 				start(request.position, request.stopAt);
+				m_startAt = request.startAt;
+			}
 			return;
 		case Request::Type::Stop:
 			if (m_playing || m_countingIn)
 				++m_stoppedRequests;
 			m_countingIn = false;
+			m_startAt = 0;
+			m_hold = 0;
 			m_inPreRoll = false; // playback isn't rolling in anymore
 			if (!m_playing)
 				return;
@@ -384,7 +406,11 @@ namespace gnubase::engine
 			if (!request.record)
 			{
 				if (m_countingIn)
+				{
 					++m_stoppedRequests;
+					m_startAt = 0;
+					m_hold = 0;
+				}
 				m_recording = false;
 				m_recordAt = -1;
 				m_countingIn = false;
@@ -411,11 +437,13 @@ namespace gnubase::engine
 				m_countingIn = true;
 				m_countIn = request.countIn;
 				m_countedIn = 0;
+				m_startAt = request.startAt;
 				return;
 			}
 			if (!m_playing)
 			{
 				startRecording();
+				m_startAt = request.startAt;
 				return;
 			}
 			// With punch in before the punch in position, the punch in starts recording; it waits there as from stop,
@@ -445,6 +473,10 @@ namespace gnubase::engine
 			const time::Samples start = startWithoutPreRoll(m_settings, m_position, selectionStart());
 			countInStart = withPreRoll(m_settings, start);
 			recording = recordStart(m_settings, start, countInStart) == countInStart;
+		}
+		else if (m_playing && m_hold > 0)
+		{
+			countInStart = m_position;
 		}
 		m_countInStart.store(countInStart, std::memory_order_release);
 		if (m_arranger != m_publishedArranger || m_stateGeneration != m_publishedGeneration)
@@ -543,7 +575,12 @@ namespace gnubase::engine
 		m_block.countInFrames = 0;
 		m_block.click = m_settings.metronome;
 		uint32_t offset = 0;
-		if (m_countingIn)
+		if (m_countingIn && m_hold >= frames)
+		{
+			m_hold -= frames;
+			offset = frames;
+		}
+		else if (m_countingIn)
 		{
 			offset = static_cast<uint32_t>(std::min<time::Samples>(frames, m_countIn.length - m_countedIn));
 			m_block.countInFrames = offset;
@@ -556,6 +593,12 @@ namespace gnubase::engine
 				startRecording();
 				m_block.position = m_position;
 			}
+		}
+		if (m_playing && m_hold > 0)
+		{
+			const auto held = static_cast<uint32_t>(std::min<time::Samples>(m_hold, frames - offset));
+			m_hold -= held;
+			offset += held;
 		}
 		m_block.playing = m_playing && offset < frames;
 		if (!m_block.playing)

@@ -327,17 +327,7 @@ namespace gnubase::engine
 				arrangerChainTime(*chain, transport.arrangerNow(*chain), position).value_or(-time::g_maxPosition);
 		const time::Samples to = m_follower.follow(timecode, blockStart, frames, latency, transport.playingNow(),
 			position, sampleRate, rate, startTime, config.followOptions);
-		if (to == SyncFollower::g_keep)
-			return;
-		if (chain == nullptr || to < 0)
-		{
-			transport.chase(to);
-			return;
-		}
-		const ArrangerPlace place = arrangerAtChainTime(*chain, to);
-		ArrangerState state;
-		state.step = place.step;
-		state.repeat = place.repeat;
-		transport.chase(place.position, arrangerIdentity(*chain, state), chain->generation);
+		if (to != SyncFollower::g_keep)
+			transport.chaseAlong(to, chain);
 	}
 }

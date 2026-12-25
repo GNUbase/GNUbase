@@ -458,10 +458,12 @@ namespace gnubase::engine
 						valuesTaken = now;
 						m_engine->post("automation.syncValues");
 					}
+					m_link.poll();
 					Playback::Cue cue;
 					cue.window = static_cast<time::Samples>(g_cueSeconds * m_device->format().sampleRate);
 					std::pair<uint64_t, time::Samples> chaseAnswer{
 						0, 0}; // the chase cued under the lock, answered after it
+					CuedChase* chase = nullptr;
 					{
 						// Held while it cues, and taken by cueStart before it announces a start, so that a cue made
 						// before a start doesn't come after its exact cue. The state is only read under m_cueMutex, so
@@ -518,10 +520,12 @@ namespace gnubase::engine
 						// A generation neither kept plan has: skip this pass, the next one catches up (#885).
 						if (plan != nullptr)
 							m_playback.cue(cue);
-						// External sync's start or move (#2318): while the follower waits for its cue, cue
-						// where it will move playback. The wait for the voices and the answer go after the
+						// External sync's or Ableton Link's start or move (#2318): while the follower waits for its
+						// cue, cue where it will move playback. The wait for the voices and the answer go after the
 						// lock's scope below, so that a start on the command thread doesn't wait for them.
-						const auto [chaseTarget, chaseSequence] = m_sync.cueTarget();
+						CuedChase& link = m_link.chase();
+						chase = link.target().second != 0 ? &link : &m_sync.chase();
+						const auto [chaseTarget, chaseSequence] = chase->target();
 						if (chaseSequence != 0 && plan != nullptr)
 						{
 							Playback::Cue follow = cue;
@@ -535,7 +539,7 @@ namespace gnubase::engine
 					if (chaseAnswer.first != 0)
 					{
 						m_playback.waitUntilBuffered(g_followCueWait);
-						m_sync.acknowledgeCue(chaseAnswer.first, chaseAnswer.second);
+						chase->acknowledge(chaseAnswer.first, chaseAnswer.second);
 					}
 					m_audition.cue(cue.window, true);
 					postAuditionEnd();
@@ -748,6 +752,8 @@ namespace gnubase::engine
 	{
 		// Block by block, each after its streams are positioned and buffered: the same output every time. Between
 		// blocks nothing reads the streams, so the cue is as for a stopped transport: exactly at the cursor.
+		m_offline = true;
+		const std::unique_ptr<bool, void (*)(bool*)> online(&m_offline, [](bool* offline) { *offline = false; });
 		const audio::DeviceFormat& format = m_device->format();
 		// Another device's blocks: silent inputs and outputs of its format, at the positions it would play next.
 		const auto channels =
@@ -814,14 +820,14 @@ namespace gnubase::engine
 			cue(countInStart >= 0 ? countInStart : m_transport.position(), false, block, false);
 			// External sync's start or move (#2318): cue where the follower will move playback, so that the block
 			// it lands on plays with voices, not silence; answer it once they are buffered, before the block.
-			const auto [chaseTarget, chaseSequence] = m_sync.cueTarget();
+			const auto [chaseTarget, chaseSequence] = m_sync.chase().target();
 			if (chaseSequence != 0)
 				cue(chaseTarget, true, block, false, chaseTarget, -1, true, true);
 			m_audition.cue(block, false);
 			m_playback.waitUntilBuffered(g_offlineWait);
 			m_audition.waitUntilBuffered(g_offlineWait);
 			if (chaseSequence != 0)
-				m_sync.acknowledgeCue(chaseSequence, chaseTarget);
+				m_sync.chase().acknowledge(chaseSequence, chaseTarget);
 			// And for the recorder's disk thread: a recording made offline loses no input (#531).
 			if (!m_recorder.waitForChunks(g_offlineWait))
 				logging::warning("The render didn't wait any longer for the recorder: input to record may be lost");
@@ -904,6 +910,7 @@ namespace gnubase::engine
 				constrainLatency() != m_constrainLatency || constrainThreshold() != m_constrainThreshold))
 			rebuild();
 		updateRecorder();
+		m_link.sync(m_snapshots.latest(), m_transport.position());
 	}
 
 	void AudioEngine::updateRecorder()
@@ -1253,6 +1260,7 @@ namespace gnubase::engine
 		program->externalSlots = std::move(external);
 		delayAutomation(snapshot, desc, program->graph);
 		program->tempo = snapshot.tempo;
+		program->signatures = snapshot.signatures;
 		program->arranger = snapshot.arranger;
 		rotatePlans(
 			snapshot.arranger); // the cue thread walks the plan the transport's state means, not just the new one
@@ -3129,6 +3137,9 @@ namespace gnubase::engine
 		m_sync.follow(m_midi.timecode(), static_cast<int64_t>(block.position), block.frames,
 			m_outputLatency.load(std::memory_order_relaxed), m_transport, program.sampleRate, program.frameRate,
 			program.startTime, arranger);
+		if (!m_offline)
+			m_link.process(block, format.sampleRate, m_outputLatency.load(std::memory_order_relaxed), m_transport,
+				program.tempo, program.signatures, program.sampleRate, arranger, m_sync.following());
 		graph::TransportBlock transport = m_transport.advance(block.frames, arranger);
 		const bool midiPlaying = transport.playing || transport.countInFrames != 0;
 		const bool reset = m_midiReset.exchange(false, std::memory_order_acq_rel);
@@ -5149,6 +5160,7 @@ namespace gnubase::engine
 		registerArrangerCommands(engine);
 		m_midi.registerCommands(engine);
 		m_sync.registerCommands(engine, m_midi);
+		m_link.registerCommands(engine, [this] { return m_transport.playing(); });
 		registerMidiTapCommands(engine);
 		registerAuditionCommands(engine);
 		registerExternalEffectCommands(engine);
@@ -5256,7 +5268,33 @@ namespace gnubase::engine
 			// Only starting playback waits for the samplers' samples, not locating or a count-in (#1180).
 			waitForSamples(g_startWait);
 		}
-		sent(m_transport.play(from, stopAt));
+		const bool starts = !m_transport.playing();
+		const HostTime at = starts ? linkStart(m_transport.startPosition(from)) : 0;
+		sent(m_transport.play(from, stopAt, at));
+		if (starts)
+			m_link.started(at);
+	}
+
+	HostTime AudioEngine::linkStart(time::Samples position, time::Samples countIn) const
+	{
+		if (!m_device || !m_device->running())
+			return 0;
+		// The audio thread takes the start with its next block, which may be nearly due: a few blocks from now it can
+		// still start on time.
+		const audio::DeviceFormat& format = m_device->format();
+		const auto nanoseconds = [&format](double frames) { return std::llround(frames * 1e9 / format.sampleRate); };
+		constexpr HostTime margin = 10000000; // 10 ms
+		const HostTime counted = nanoseconds(static_cast<double>(countIn));
+		const HostTime at = m_link.startAt(position,
+			hostTime() + margin + counted +
+				nanoseconds((3.0 * format.blockSize) + m_outputLatency.load(std::memory_order_relaxed)));
+		return at != 0 ? at - counted : 0;
+	}
+
+	void AudioEngine::stop()
+	{
+		sent(m_transport.stop());
+		m_link.stopped();
 	}
 
 	graph::CountIn AudioEngine::countInFrom(time::Samples start, time::Samples recordStart) const
@@ -5336,7 +5374,13 @@ namespace gnubase::engine
 			if (m_device && countIn.length == 0)
 				waitForSamples(g_startWait);
 		}
-		sent(m_transport.record(on, countIn));
+		const bool starts = on && !m_transport.playing();
+		const HostTime at = starts ? linkStart(m_transport.startPosition(), countIn.length) : 0;
+		sent(m_transport.record(on, countIn, at));
+		if (starts)
+			m_link.started(at);
+		else if (!m_transport.playing()) // off during a count-in
+			m_link.stopped();
 	}
 
 	void AudioEngine::setTransportSettings(const TransportSettings& settings)
@@ -5985,7 +6029,7 @@ namespace gnubase::engine
 			[this, unlocked](const Json& parameters)
 			{
 				unlocked(parameters, false);
-				sent(m_transport.stop());
+				stop();
 			});
 		command("transport.record",
 			"Starts recording (record true, the default): playback starts as with transport.play if it stood, and "
@@ -6052,7 +6096,7 @@ namespace gnubase::engine
 				if (m_transport.playing())
 				{
 					unlocked(parameters, false);
-					sent(m_transport.stop());
+					stop();
 				}
 				else
 				{

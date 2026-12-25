@@ -1154,6 +1154,14 @@ namespace gnubase::engine::settings
 					"its "
 					"values.",
 					Json{{"type", "object"}}, Json::object()},
+				{"link.enabled",
+					"Ableton Link: this project, other applications and other devices on the local network play at one "
+					"tempo with their bars aligned (see link.set).",
+					Json{{"type", "boolean"}}, false},
+				{"link.startStopSync",
+					"Start Stop Sync: with Ableton Link on, starting and stopping playback here starts and stops the "
+					"peers that share it too, and the other way round (see link.set).",
+					Json{{"type", "boolean"}}, false},
 				{"meter.resetOnStart",
 					"Reset on Start: the loudness meter, and the main mix's peak and RMS maxima, start over when "
 					"playback starts (see meter.get).",

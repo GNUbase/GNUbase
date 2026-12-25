@@ -149,6 +149,7 @@ namespace gnubase::ui
 		void requestProject();
 		void requestQuantize();
 		void requestMetronome();
+		void followLink(const engine::Json& link); // link.get
 		time::TimeSignature clickSignature() const;
 		std::vector<int> clickAccents(time::TimeSignature signature) const;
 		// The bar of the signature event in force at the cursor, when it has a click pattern of its own (reference
@@ -231,6 +232,8 @@ namespace gnubase::ui
 		bool m_tempoTrackActive = false;
 		bool m_autoQuantize = false; // quantize.get's autoQuantize
 		bool m_countIn = false;      // metronome.get's countIn.enabled
+		bool m_link = false;         // link.get's enabled
+		uint64_t m_linkPeers = 0;    // and its peers
 		engine::Json m_clickPatterns = engine::Json::array();
 		ClickPatternEditor m_clickEditor{m_binding, m_strings};
 		std::vector<double> m_taps;     // when Tap was clicked, by RmlUi's clock, in seconds

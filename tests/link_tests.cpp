@@ -1,0 +1,460 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Ableton Link (#1853, docs/features/link.md): the project's tempo, the beats and the transport's start and stop shared
+// with peers. All but the last test use a network in memory (testutils/fakelink.h).
+#include "engine/audio/linksync.h"
+#include "engine/audio/transport.h"
+#include "engine/engine.h"
+#include "testutils/fakelink.h"
+#include "testutils/testutils.h"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
+
+#include <chrono>
+#include <cmath>
+#include <cstdlib>
+#include <functional>
+#include <memory>
+#include <string>
+#include <thread>
+#include <utility>
+#include <vector>
+
+using namespace gnubase::engine;
+using gnubase::HostTime;
+using gnubase::test::FakeLinkNetwork;
+using gnubase::time::Samples;
+using gnubase::time::SignatureMap;
+using gnubase::time::TempoMap;
+
+namespace
+{
+	constexpr uint32_t g_block = 480; // 10 ms
+	constexpr double g_rate = 48000.0;
+	constexpr HostTime g_second = 1000000000;
+	constexpr double g_tolerance = LinkFollower::g_tolerance + 0.0005; // seconds; and the audio blocks' rounding
+
+	Json run(Client& client, const std::string& command, Json parameters = Json::object())
+	{
+		Result result = client.call(command, std::move(parameters));
+		INFO(command << ": " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	}
+
+	// Waits until a query's answer passes: what a peer did reaches the project over several commands.
+	Json eventually(Client& client, const std::string& query, const std::function<bool(const Json&)>& passes)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + g_callTimeout;
+		Json answer = run(client, query);
+		while (!passes(answer) && std::chrono::steady_clock::now() < deadline)
+		{
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+			answer = run(client, query);
+		}
+		INFO(query << ": " << answer.dump());
+		REQUIRE(passes(answer));
+		return answer;
+	}
+
+	std::function<bool(const Json&)> playingIs(bool playing)
+	{
+		return [playing](const Json& transport) { return transport.at("playing") == playing; };
+	}
+
+	std::function<bool(const Json&)> tempoIs(double bpm)
+	{
+		return [bpm](const Json& project)
+		{ return project.at("fixedTempo") == bpm && !project.at("tempoTrackActive"); };
+	}
+
+	// A transport that a LinkSync keeps with a session, in blocks at exact host times, as the audio thread runs them.
+	struct Player
+	{
+		explicit Player(FakeLinkNetwork& network, double bpm = 120.0) : tempo(bpm)
+		{
+			link.setFactory(network.factory());
+			link.apply(true, true);
+		}
+
+		// Plays blocks; the cue side answers after each one. drift is how much faster the audio clock runs.
+		void play(int blocks, double drift = 0.0)
+		{
+			for (int i = 0; i < blocks; ++i)
+			{
+				const gnubase::audio::DeviceBlock block{nullptr, nullptr, g_block, frame, now, midiIn, midiOut};
+				link.process(block, g_rate, latency, transport, tempo, signatures, g_rate, nullptr, false);
+				played = transport.advance(g_block);
+				if (played.playing && started < 0)
+					started = now + std::llround(played.segments[0].offset * 1e9 / g_rate) + heardAfter();
+				if (const auto [target, sequence] = link.chase().target(); sequence != 0)
+					link.chase().acknowledge(sequence, target);
+				frame += g_block;
+				now += std::llround(g_block * 1e9 / g_rate / (1.0 + drift));
+			}
+		}
+
+		HostTime heardAfter() const { return std::llround(latency * 1e9 / g_rate); }
+
+		// How far the next block is heard from the session's beat, in seconds.
+		double off(const LinkSession& session) const
+		{
+			const BarPhase bar = barPhase(tempo.toTicks(transport.position(), g_rate), signatures);
+			return std::remainder(session.phaseAt(now + heardAfter(), bar.quantum) - bar.phase, bar.quantum) * 60.0 /
+				tempo.bpmAt(0);
+		}
+
+		LinkSync link;
+		Transport transport;
+		TempoMap tempo;
+		SignatureMap signatures;
+		uint32_t latency = 960;
+		uint64_t frame = 0;
+		HostTime now = 100 * g_second;
+		HostTime started = -1; // when the first frame that played was heard
+		gnubase::engine::graph::TransportBlock played;
+		gnubase::audio::MidiBuffer midiIn;
+		gnubase::audio::MidiBuffer midiOut;
+	};
+}
+
+TEST_CASE("a phase in a bar counts quarter notes in the bar's signature", "[unit]")
+{
+	const SignatureMap signatures({{0, {4, 4}}, {2, {7, 8}}});
+	constexpr gnubase::time::Ticks quarter = gnubase::time::g_ticksPerQuarter;
+	CHECK(barPhase(5 * quarter, signatures).phase == 1.0);
+	CHECK(barPhase(5 * quarter, signatures).quantum == 4.0);
+	CHECK(barPhase((8 * quarter) + (4 * quarter), signatures).phase == 0.5);
+	CHECK(barPhase(8 * quarter, signatures).quantum == 3.5);
+}
+
+TEST_CASE("a Link tempo gets the fewest decimals that mean the same to Link", "[unit]")
+{
+	for (const double bpm : {120.0, 120.5, 128.123, 33.3, 999.0})
+	{
+		const double sent = 60e6 / std::llround(60e6 / bpm); // as a peer sends it, in microseconds per beat
+		CHECK(sameLinkTempo(sent, bpm));
+		CHECK(readableLinkTempo(sent) == Catch::Approx(bpm).margin(0.001));
+	}
+	CHECK(readableLinkTempo(60e6 / std::llround(60e6 / 120.5)) == 120.5);
+	CHECK_FALSE(sameLinkTempo(120.0, 120.01));
+}
+
+TEST_CASE("a held start plays its first frame after the hold", "[unit]")
+{
+	const uint32_t hold = GENERATE(0U, 100U, 480U, 1100U);
+	Transport transport;
+	REQUIRE(transport.locate(5000));
+	REQUIRE(transport.play(-1, -1, 42));
+	transport.update();
+	CHECK(transport.takeStartAt() == 42);
+	CHECK(transport.takeStartAt() == 0);
+	transport.hold(hold);
+	CHECK(transport.playing());
+	uint32_t silent = 0;
+	const graph::TransportBlock* block = &transport.advance(g_block);
+	while (!block->playing)
+	{
+		silent += g_block;
+		CHECK(transport.position() == 5000);
+		if (transport.holding())
+			CHECK(transport.countInStart() == 5000); // the place to cue
+		block = &transport.advance(g_block);
+	}
+	REQUIRE(block->segmentCount == 1);
+	CHECK(silent + block->segments[0].offset == hold);
+	CHECK(block->segments[0].position == 5000);
+	CHECK(block->segments[0].frames == g_block - block->segments[0].offset);
+	CHECK_FALSE(transport.holding());
+}
+
+TEST_CASE("a stop ends a held start, and a count-in waits so that playback starts on time", "[unit]")
+{
+	Transport transport;
+	REQUIRE(transport.play(-1, -1, 42));
+	transport.update();
+	transport.hold(1000);
+	REQUIRE(transport.stop());
+	CHECK_FALSE(transport.advance(g_block).playing);
+	CHECK_FALSE(transport.holding());
+	REQUIRE(transport.play());
+	CHECK(transport.advance(g_block).playing);
+	REQUIRE(transport.stop());
+
+	graph::CountIn countIn;
+	countIn.length = 960;
+	REQUIRE(transport.record(true, countIn, 42));
+	transport.update();
+	CHECK(transport.takeStartAt() == 42);
+	transport.hold(1000); // two whole blocks before the count-in, 40 frames after it
+	uint32_t frame = 0;
+	const graph::TransportBlock* block = &transport.advance(g_block);
+	CHECK(block->countInFrames == 0);
+	while (!block->playing)
+	{
+		frame += g_block;
+		REQUIRE(frame < 10000);
+		block = &transport.advance(g_block);
+	}
+	CHECK(frame + block->segments[0].offset == 1960);
+	CHECK(block->segments[0].recording);
+}
+
+TEST_CASE("playback out of the peers' phase moves to it and stays there while the clocks drift", "[unit]")
+{
+	FakeLinkNetwork network;
+	const std::unique_ptr<LinkSession> peer = network.join(120.0);
+	Player player(network);
+	if (GENERATE(false, true))
+		player.signatures = SignatureMap(gnubase::time::TimeSignature{7, 8});
+	peer->setTempo(120.0, player.now);
+	REQUIRE(player.transport.locate(48000));
+	REQUIRE(player.transport.play());
+	player.play(1);
+	REQUIRE(player.played.playing);
+	const double before = std::abs(player.off(*peer));
+	player.play(100);
+	CHECK(std::abs(player.off(*peer)) < g_tolerance);
+	CHECK(before > g_tolerance); // it wasn't there by chance
+
+	// 200 ppm: 12 ms a minute.
+	double worst = 0.0;
+	for (int second = 0; second < 60; ++second)
+	{
+		player.play(100, 0.0002);
+		worst = std::max(worst, std::abs(player.off(*peer)));
+	}
+	CHECK(worst < g_tolerance + 0.001); // while the move waits for its cue
+}
+
+TEST_CASE("a locate and a tempo change while playing keep the peers' phase", "[unit]")
+{
+	FakeLinkNetwork network;
+	const std::unique_ptr<LinkSession> peer = network.join(120.0);
+	Player player(network);
+	REQUIRE(player.transport.play());
+	player.play(100);
+	REQUIRE(std::abs(player.off(*peer)) < g_tolerance);
+
+	REQUIRE(player.transport.locate(1234567));
+	player.play(100);
+	CHECK(std::abs(player.off(*peer)) < g_tolerance);
+
+	// Playback goes on from the beat it had come to, not from the time.
+	const double beat = player.tempo.toTicksExact(static_cast<double>(player.transport.position()) / g_rate) /
+		gnubase::time::g_ticksPerQuarter;
+	peer->setTempo(90.0, player.now + player.heardAfter());
+	player.tempo = TempoMap(90.0);
+	player.play(100);
+	CHECK(std::abs(player.off(*peer)) < g_tolerance);
+	const double after = player.tempo.toTicksExact(static_cast<double>(player.transport.position()) / g_rate) /
+		gnubase::time::g_ticksPerQuarter;
+	CHECK(after - beat == Catch::Approx(1.5).margin(0.02)); // a second at 90 BPM
+}
+
+TEST_CASE("a recording isn't moved, and alone playback gives the session its beats", "[unit]")
+{
+	FakeLinkNetwork network;
+	Player player(network);
+	REQUIRE(player.transport.locate(10000));
+	REQUIRE(player.transport.play());
+	player.play(10);
+	CHECK(player.transport.position() == 10000 + (10 * g_block)); // nothing to follow
+	const std::unique_ptr<LinkSession> peer = network.join(120.0);
+	REQUIRE(std::abs(player.off(*peer)) > g_tolerance);
+	REQUIRE(player.transport.record(true));
+	player.play(100);
+	CHECK(player.transport.position() == 10000 + (110 * g_block));
+	REQUIRE(player.transport.record(false));
+	player.play(100);
+	CHECK(std::abs(player.off(*peer)) < g_tolerance);
+}
+
+TEST_CASE("playback started with peers starts at the session's beat, to the sample", "[unit]")
+{
+	FakeLinkNetwork network;
+	const std::unique_ptr<LinkSession> peer = network.join(120.0);
+	Player player(network);
+	player.play(200);
+	const Samples start = GENERATE(0, 24000, 60123);
+	REQUIRE(player.transport.locate(start));
+	const HostTime at = peer->nextPhase(
+		barPhase(player.tempo.toTicks(start, g_rate), player.signatures).phase, player.now + (g_second / 10), 4.0);
+	REQUIRE(player.transport.play(-1, -1, at));
+	player.play(250);
+	CHECK(std::abs(player.started - at) < 30000); // 30 us: a sample is 21 us
+	CHECK(player.transport.position() ==
+		start + std::llround(static_cast<double>(player.now + player.heardAfter() - player.started) * g_rate / 1e9));
+}
+
+TEST_CASE("Link shares the project's tempo with its peers", "[integration]")
+{
+	FakeLinkNetwork network;
+	Engine engine;
+	engine.setLinkFactory(network.factory());
+	Client client(engine);
+	CHECK(run(client, "link.get") ==
+		Json{{"enabled", false}, {"startStopSync", false}, {"peers", 0}, {"tempo", nullptr}});
+
+	// Alone, the project keeps its tempo; a tempo track goes back to a fixed tempo.
+	run(client, "tempo.add", {{"position", 4 * gnubase::time::g_ticksPerQuarter}, {"bpm", 150}});
+	run(client, "project.set", {{"tempo", 101.5}, {"tempoTrackActive", true}});
+	run(client, "link.set", {{"enabled", true}});
+	Json project = eventually(client, "project.get", tempoIs(run(client, "link.get").at("tempo").get<double>()));
+	CHECK(project.at("tempoTrack").size() == 2);
+	run(client, "project.set", {{"tempo", 98.5}});
+	CHECK(run(client, "link.get").at("tempo") == 98.5);
+	CHECK(run(client, "settings.get", {{"key", "link.enabled"}}).at("value") == true);
+
+	// A peer joins and changes the tempo: no undo step.
+	const std::unique_ptr<LinkSession> peer = network.join(140.0);
+	CHECK(peer->state().tempo == 98.5);
+	eventually(client, "link.get", [](const Json& link) { return link.at("peers") == 1; });
+	const size_t steps = run(client, "history.get").at("steps").size();
+	for (const double tempo : {99.0, 111.25, 87.3})
+		peer->setTempo(60e6 / std::llround(60e6 / tempo), gnubase::hostTime());
+	eventually(client, "project.get", tempoIs(87.3));
+	CHECK(run(client, "history.get").at("steps").size() == steps);
+
+	// The project's changes go to the peer, undo's too.
+	run(client, "project.set", {{"tempo", 133.0}});
+	CHECK(peer->state().tempo == 133.0);
+	run(client, "history.undo");
+	CHECK(peer->state().tempo == 87.3);
+
+	// A project opened with peers takes the session's tempo.
+	run(client, "project.new");
+	eventually(client, "project.get", tempoIs(87.3));
+	CHECK(peer->state().tempo == 87.3);
+
+	run(client, "link.set", {{"enabled", false}});
+	CHECK(peer->peers() == 0);
+	run(client, "project.set", {{"tempo", 70.0}});
+	CHECK(peer->state().tempo == 87.3);
+	const Result refused = client.call("tempo.follow", {{"bpm", 90}});
+	CHECK_FALSE(refused.ok());
+}
+
+TEST_CASE("Link starts and stops with its peers", "[integration]")
+{
+	FakeLinkNetwork network;
+	Engine engine;
+	engine.setLinkFactory(network.factory());
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 256}});
+	run(client, "audio.start");
+	const std::unique_ptr<LinkSession> peer = network.join(120.0);
+	run(client, "link.set", {{"enabled", true}, {"startStopSync", true}});
+
+	run(client, "transport.play");
+	CHECK(peer->state().playing);
+	CHECK(peer->state().playingAt > gnubase::hostTime() - (10 * g_second));
+	run(client, "transport.stop");
+	CHECK_FALSE(peer->state().playing);
+
+	peer->setPlaying(true, gnubase::hostTime());
+	eventually(client, "transport.get", playingIs(true));
+	const Samples position = run(client, "transport.get").at("position").get<Samples>();
+	eventually(client, "transport.get",
+		[position](const Json& transport) { return transport.at("position").get<Samples>() > position; });
+	peer->setPlaying(false, gnubase::hostTime());
+	eventually(client, "transport.get", playingIs(false));
+
+	// Without start/stop sync neither side takes the other along.
+	run(client, "link.set", {{"startStopSync", false}});
+	run(client, "transport.play");
+	CHECK_FALSE(peer->state().playing);
+	peer->setPlaying(true, gnubase::hostTime());
+	peer->setPlaying(false, gnubase::hostTime());
+	run(client, "link.get");
+	CHECK(run(client, "transport.get").at("playing") == true);
+}
+
+TEST_CASE("playback alone in its session gives a peer that joins its beats", "[integration]")
+{
+	FakeLinkNetwork network;
+	Engine engine;
+	engine.setLinkFactory(network.factory());
+	Client client(engine);
+	run(client, "audio.setDevice", {{"blockSize", 256}});
+	run(client, "audio.start");
+	run(client, "link.set", {{"enabled", true}});
+	run(client, "transport.locate", {{"position", 13000}});
+	run(client, "transport.play");
+	const auto deadline = std::chrono::steady_clock::now() + g_callTimeout;
+	while (network.phasesSet() == 0 && std::chrono::steady_clock::now() < deadline)
+		std::this_thread::sleep_for(std::chrono::milliseconds(5));
+	CHECK(network.phasesSet() > 0);
+}
+
+TEST_CASE("an offline render ignores Link", "[integration]")
+{
+	const auto render = [](FakeLinkNetwork* network)
+	{
+		Engine engine;
+		if (network != nullptr)
+			engine.setLinkFactory(network->factory());
+		Client client(engine);
+		run(client, "audio.setDevice", {{"captureSeconds", 3}});
+		run(client, "project.set", {{"tempo", 97.0}});
+		run(client, "transport.set", {{"metronome", true}});
+		if (network != nullptr)
+			run(client, "link.set", {{"enabled", true}, {"startStopSync", true}});
+		run(client, "transport.locate", {{"position", 12345}});
+		run(client, "transport.play");
+		run(client, "audio.render", {{"frames", 96000}});
+		CHECK(run(client, "transport.get").at("position") == 12345 + 96000);
+		return run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 96000}}).at("samples");
+	};
+	FakeLinkNetwork network;
+	const std::unique_ptr<LinkSession> peer = network.join(97.0);
+	const Json with = render(&network);
+	CHECK(with == render(nullptr));
+	CHECK(with != Json(std::vector<float>(96000, 0.0f)));
+}
+
+TEST_CASE("two sessions on the network share tempo, beats, start and stop", "[integration][realtime]")
+{
+#ifdef _WIN32
+	// Listening on the network opens the firewall's question on a user's desktop.
+	if (std::getenv("CI") == nullptr && std::getenv("GNUBASE_NETWORK_TESTS") == nullptr)
+		SKIP("set GNUBASE_NETWORK_TESTS=1 to use the network");
+#endif
+	const auto wait = [](const std::function<bool()>& condition)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+		while (!condition() && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::sleep_for(std::chrono::milliseconds(5));
+		return condition();
+	};
+	const std::unique_ptr<LinkSession> a = makeLinkSession(121.0, [] {});
+	const std::unique_ptr<LinkSession> b = makeLinkSession(84.0, [] {});
+	a->enable(true, true);
+	b->enable(true, true);
+	if (!wait([&] { return a->peers() == 1 && b->peers() == 1; }))
+		SKIP("the sessions don't find each other, or others: " << a->peers() << " and " << b->peers()
+															   << " peers; is multicast blocked?");
+	CHECK(wait([&] { return sameLinkTempo(a->state().tempo, b->state().tempo); }));
+	a->setTempo(133.5, gnubase::hostTime());
+	CHECK(wait([&] { return readableLinkTempo(b->state().tempo) == 133.5; }));
+	b->setTempo(90.0, gnubase::hostTime());
+	CHECK(wait([&] { return readableLinkTempo(a->state().tempo) == 90.0; }));
+	const auto apart = [&]
+	{
+		const HostTime now = gnubase::hostTime();
+		return std::abs(std::remainder(a->phaseAt(now, 4.0) - b->phaseAt(now, 4.0), 4.0)) * 60.0 / 90.0;
+	};
+	CHECK(wait([&] { return apart() < LinkFollower::g_tolerance; }));
+	a->setPlaying(true, gnubase::hostTime());
+	CHECK(wait([&] { return b->state().playing; }));
+	b->setPlaying(false, gnubase::hostTime());
+	CHECK(wait([&] { return !a->state().playing; }));
+	const HostTime now = gnubase::hostTime();
+	const HostTime next = a->nextPhase(1.5, now, 4.0);
+	CHECK(next >= now - 1000000);
+	CHECK(a->phaseAt(next, 4.0) == Catch::Approx(1.5).margin(0.001));
+	// More peers than the two would have made the checks meaningless: another test run on this network.
+	if (a->peers() != 1)
+		SKIP("another Link session joined");
+}

@@ -4,6 +4,7 @@
 #include "engine/audio/audition.h"
 #include "engine/audio/automation.h"
 #include "engine/audio/externaleffects.h"
+#include "engine/audio/linksync.h"
 #include "engine/audio/meters.h"
 #include "engine/audio/midiports.h"
 #include "engine/audio/miditap.h"
@@ -119,6 +120,8 @@ namespace gnubase::engine
 
 		// Command thread: the user setting audio.stopAfterPunchOut, for the transport.
 		void setStopAfterPunchOut(bool stop);
+		// Command thread: Ableton Link, for its user settings and tests.
+		LinkSync& link() { return m_link; }
 		// The user setting meter.resetOnStart.
 		void setMeterResetOnStart(bool reset) { m_meterResetOnStart.store(reset, std::memory_order_relaxed); }
 		// The user settings meter.measureLoudness and meter.holdOnStop.
@@ -387,6 +390,7 @@ namespace gnubase::engine
 			std::vector<BusLink> outputs;
 			std::vector<ExternalEffect*> externalSlots;   // the external effects in the graph's slots, in node order
 			time::TempoMap tempo{120.0};                  // the project's, for the tempo in each transport block
+			time::SignatureMap signatures;                // the project's, for Ableton Link's bars
 			std::shared_ptr<const ArrangerPlan> arranger; // what arranger mode plays
 			double sampleRate = 48000.0;                  // the project's: transport positions are in its samples
 			time::FrameRate frameRate = time::g_fps25;    // the project's, and its start time, for MIDI timecode
@@ -576,7 +580,11 @@ namespace gnubase::engine
 		void sent(bool accepted);                              // after a transport request
 		bool syncTransport(CommandContext* context = nullptr); // Transport::sync; whether anything changed
 		void play(time::Samples from = -1, time::Samples stopAt = -1);
+		void stop(); // as the user asked
 		void record(bool on);
+		// When playback sent now has to start for Ableton Link's peers (LinkSync::startAt), from position, after a
+		// count-in of that length; 0 for at once.
+		HostTime linkStart(time::Samples position, time::Samples countIn = 0) const;
 		// Cues where a recording from stop starts playback and returns its count-in (length 0 for none).
 		graph::CountIn cueCountIn();
 		// The count-in of a recording whose playback starts at from (length 0 for none).
@@ -982,6 +990,8 @@ namespace gnubase::engine
 		bool m_linear = false;
 		MidiPorts m_midi;
 		SyncOutput m_sync; // MIDI clock and timecode to the ports
+		LinkSync m_link;
+		bool m_offline = false; // render() makes the blocks, which don't follow Link; set only while the device stands
 		// The block's events from all MIDI inputs: MIDI thru (MidiTap::thru), the recorder.
 		graph::EventBuffer m_midiInput;
 		PortInputs m_portInputs;           // and from the single ports that tracks play
