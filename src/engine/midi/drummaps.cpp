@@ -9,6 +9,7 @@
 #include "engine/document/projectmodel.h"
 #include "engine/document/serialize.h"
 #include "engine/engine.h"
+#include "engine/midi/drumscore.h"
 
 #include <pugixml.hpp>
 
@@ -55,6 +56,7 @@ namespace gnubase::engine::midi
 				const auto index = static_cast<size_t>(pitch);
 				map.sounds.at(index).iNote = static_cast<uint8_t>(pitch);
 				map.sounds.at(index).oNote = static_cast<uint8_t>(pitch);
+				map.sounds.at(index).score.displayNote = static_cast<uint8_t>(pitch);
 				map.order.at(index) = static_cast<uint8_t>(pitch);
 			}
 			return map;
@@ -124,7 +126,8 @@ namespace gnubase::engine::midi
 		}
 
 		// Create Drum Map from Instrument (p. 1238): a map named after the instrument's track, with the sounds it plays
-		// (instrumentSounds), named as it names them, on their own notes at the top of the list.
+		// (instrumentSounds), named as it names them, on their own notes at the top of the list, with the score
+		// settings of their names, or of General MIDI's sound on the note for a name that says none.
 		Json mapFromInstrument(Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
@@ -138,6 +141,7 @@ namespace gnubase::engine::midi
 			if (!instrument)
 				throw CommandError("track " + std::to_string(id) + " plays no instrument that tells its sounds");
 			require(!instrument->names.empty(), "the instrument of track " + std::to_string(id) + " has no sounds");
+			const DrumMap gm = gmDrumMap();
 			DrumMap map = emptyDrumMap();
 			map.name = project.trackById.at(instrument->track).name;
 			size_t row = 0;
@@ -145,6 +149,9 @@ namespace gnubase::engine::midi
 			{
 				if (!name.empty()) // else it keeps its Empty Map name
 					map.sounds.at(static_cast<size_t>(pitch)).name = name;
+				setDrumScore(map, pitch);
+				if (DrumScore& score = map.sounds.at(static_cast<size_t>(pitch)).score; score.instrumentType == "none")
+					score = gm.sounds.at(static_cast<size_t>(pitch)).score;
 				map.order.at(row++) = static_cast<uint8_t>(pitch);
 			}
 			for (int pitch = 0; pitch < g_drumSounds; ++pitch)
@@ -245,7 +252,10 @@ namespace gnubase::engine::midi
 		DrumMap map = identityMap();
 		map.name = "GM Map";
 		for (size_t i = 0; i < g_gmSounds.size(); ++i)
+		{
 			map.sounds.at(static_cast<size_t>(g_firstGmSound) + i).name = g_gmSounds.at(i);
+			setDrumScore(map, g_firstGmSound + static_cast<int>(i));
+		}
 		for (DrumSound& sound : map.sounds)
 			sound.channel = g_gmChannel;
 		return map;
@@ -290,8 +300,8 @@ namespace gnubase::engine::midi
 	}
 
 	// <DrumMap> with the name, the snap values the sounds use (Quantize: Grid, the note value's denominator, and
-	// Type 0 straight, 1 triplet, 2 dotted), the sounds by pitch (Map), the drum sound list's order and the outputs
-	// the sounds' PortIndex names, the first being the track's (Default).
+	// Type 0 straight, 1 triplet, 2 dotted), the sounds by pitch (Map; the score settings by their names), the drum
+	// sound list's order and the outputs the sounds' PortIndex names, the first being the track's (Default).
 	std::string writeDrumMapFile(const DrumMap& map)
 	{
 		pugi::xml_document document;
@@ -326,6 +336,11 @@ namespace gnubase::engine::midi
 				std::to_string(std::find(snaps.begin(), snaps.end(), sound.snap) - snaps.begin()));
 			addValue(item, "int", "PortIndex",
 				std::to_string(std::find(outputs.begin(), outputs.end(), sound.output) - outputs.begin()));
+			addValue(item, "int", "DisplayNote", std::to_string(sound.score.displayNote));
+			addValue(item, "string", "Notehead", sound.score.notehead);
+			addValue(item, "string", "Voice", sound.score.voice);
+			addValue(item, "string", "InstrumentType", sound.score.instrumentType);
+			addValue(item, "string", "Technique", sound.score.technique);
 		}
 		pugi::xml_node order = addList(root, "Order", "int");
 		for (const uint8_t pitch : map.order)
@@ -366,7 +381,7 @@ namespace gnubase::engine::midi
 		{
 			if (pitch >= map.sounds.size())
 				break;
-			DrumSound& sound = map.sounds.at(pitch++);
+			DrumSound& sound = map.sounds.at(pitch);
 			const auto note = [&item](const char* name, uint8_t fallback)
 			{
 				const int value = named(item, "int", name).attribute("value").as_int(fallback);
@@ -383,6 +398,19 @@ namespace gnubase::engine::midi
 				sound.snap = snaps[snap];
 			const auto port = static_cast<size_t>(named(item, "int", "PortIndex").attribute("value").as_int(0));
 			sound.output = port > 0 && port < outputs.size() ? outputs[port] : "";
+			// A file from before the score settings has the settings its sounds' names say, as an older project does.
+			setDrumScore(map, static_cast<int>(pitch++));
+			sound.score.displayNote = note("DisplayNote", sound.score.displayNote);
+			const auto choose = [&item](const char* name, const auto& names, std::string& value)
+			{
+				const std::string chosen = named(item, "string", name).attribute("value").as_string();
+				if (std::find(names.begin(), names.end(), chosen) != names.end())
+					value = chosen;
+			};
+			choose("Notehead", g_drumNoteheads, sound.score.notehead);
+			choose("Voice", g_drumVoices, sound.score.voice);
+			choose("InstrumentType", g_drumInstrumentTypes, sound.score.instrumentType);
+			choose("Technique", g_drumTechniques, sound.score.technique);
 		}
 		// An order that isn't each pitch once leaves the pitch order.
 		std::vector<int> order;
@@ -405,11 +433,14 @@ namespace gnubase::engine::midi
 	{
 		const Json idSchema = {{"type", "integer"}};
 		const Json stringSchema = {{"type", "string"}};
+		const auto choice = [](const auto& names) { return Json{{"type", "string"}, {"enum", names}}; };
 		const Json soundSchema = {{"type", "object"}, {"additionalProperties", false}, {"required", {"pitch"}},
 			{"properties",
 				{{"pitch", idSchema}, {"name", stringSchema}, {"snap", stringSchema}, {"mute", {{"type", "boolean"}}},
 					{"iNote", idSchema}, {"oNote", idSchema}, {"channel", {{"type", {"integer", "null"}}}},
-					{"output", stringSchema}}}};
+					{"output", stringSchema}, {"displayNote", idSchema}, {"notehead", choice(g_drumNoteheads)},
+					{"voice", choice(g_drumVoices)}, {"instrumentType", choice(g_drumInstrumentTypes)},
+					{"technique", choice(g_drumTechniques)}}}};
 		const Json settings = {{"name", stringSchema}, {"sounds", {{"type", "array"}, {"items", soundSchema}}},
 			{"order", {{"type", "array"}, {"items", idSchema}}}};
 		const Json mapResult = {
@@ -423,8 +454,13 @@ namespace gnubase::engine::midi
 			"0-15, the MIDI channel it plays on, or null (or -1) for Any, the note's own; output, what the sound plays "
 			"on instead of the track's output, or empty for the track's (Default): a MIDI output port by its key as "
 			"channel.set midiPort takes it (backend/out/id), or an instrument track's channel as its decimal id, as "
-			"channel.set output takes it. The map is {id, name, sounds: [{pitch, name, "
-			"snap, mute, iNote, oNote, channel, output}], order}, as project.get lists the project's drumMaps; "
+			"channel.set output takes it. The score settings say how the Scores part data mode shows the sound's notes "
+			"(p. 1237): displayNote, the pitch whose place on a treble staff they have; notehead, the notehead set; "
+			"voice, whose stems and beams the notes share: up1 and up2 stem up, down1 and down2 stem down; "
+			"instrumentType, the percussion instrument, or none, which leaves the notes out; technique, the playing "
+			"technique. The map is {id, name, sounds: [{pitch, name, snap, mute, iNote, oNote, channel, output, "
+			"displayNote, notehead, voice, instrumentType, technique}], order}, as project.get lists the project's "
+			"drumMaps; "
 			"tracks use one with track.set drumMap. drumMap.audition plays one of its sounds on its output, or on a "
 			"given port when it is Default.";
 		const auto object = [](Json properties, std::vector<std::string> required)
@@ -450,8 +486,9 @@ namespace gnubase::engine::midi
 				"Create Drum Map from Instrument (reference manual p. 1238): adds a drum map for the sounds of the "
 				"instrument that track plays, its own or the one a MIDI track plays to: a sound for each pad of the "
 				"built-in drum machine that plays something, or for each key a plugin instrument names, named as "
-				"there and on its own note, at the top of the drum sound list, then the other pitches as Empty Map "
-				"has them. The map is named after the instrument's track. With use true, track then uses it, in the "
+				"there and on its own note, with the score settings of its name or else of General MIDI's sound "
+				"on the note, at the top of the drum sound list, then the other pitches as Empty Map has them. The map "
+				"is named after the instrument's track. With use true, track then uses it, in the "
 				"same undo step. Refused for tracks "
 				"without such an instrument. Emits drumMap.added, track.changed with use, and returns the map.",
 				object({{"track", idSchema}, {"use", {{"type", "boolean"}}}}, {"track"}), mapResult, false},
@@ -480,7 +517,8 @@ namespace gnubase::engine::midi
 		model.addEdit(engine,
 			{"drumMap.import", 1,
 				"Loads a drum map file (.drm, p. 1236), as drumMap.export saves it, into the project as a new drum "
-				"map. Settings the file doesn't have are Empty Map's. Emits drumMap.added and returns the map.",
+				"map. Settings the file doesn't have are Empty Map's, the score settings those of the sounds' names. "
+				"Emits drumMap.added and returns the map.",
 				object({{"path", stringSchema}}, {"path"}), mapResult, false},
 			"Load drum map", importMap);
 	}

@@ -1895,10 +1895,17 @@ TEST_CASE("Import Options copies the imported media into the project folder, con
 	REQUIRE(archiveTracks[0].at("name") == "Low");
 	const std::string lowRow = "#import-source-" + std::to_string(archiveTracks[0].at("id").get<ObjectId>());
 
-	app.call("project.new"); // at 48 kHz
 	const fs::path song = dir.path() / "song" / "Song.dawproject";
-	fs::create_directories(song.parent_path());
-	app.call("project.save", {{"path", song.u8string()}, {"embedMedia", false}});
+	if (GENERATE(true, false))
+	{
+		app.call("project.new"); // at 48 kHz
+		fs::create_directories(song.parent_path());
+		app.call("project.save", {{"path", song.u8string()}, {"embedMedia", false}});
+	}
+	else // it has a project folder without a file too
+	{
+		app.call("project.new", {{"folder", song.parent_path().u8string()}});
+	}
 	app.keys().run("file.importTracks", Json::object(), app.main(), nullptr);
 	answer(app, archive);
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#track-import-dialog"); }));
@@ -2286,6 +2293,9 @@ TEST_CASE("the track preset dialog saves, loads and adds track presets", "[ui]")
 	REQUIRE(app.waitUntil([&app] { return app.call("project.get").at("tracks").size() == 4; }));
 	CHECK(outline(app.call("project.get")) ==
 		std::vector<std::string>{"Vocals:audio", "Keys:midi", "Other:audio", "Keys:midi"});
+	// The new track is selected (#2920).
+	const auto added = app.call("project.get").at("tracks").back().at("id").get<ObjectId>();
+	CHECK(app.waitUntil([&] { return app.appUi().trackList()->selection() == std::vector<ObjectId>{added}; }));
 }
 
 TEST_CASE("the track preset dialog renames and removes user track presets", "[ui]")

@@ -5,6 +5,7 @@
 #include "engine/document/renderinplace.h"
 #include "engine/audiofile/audiofile.h"
 #include "engine/document/channelformat.h"
+#include "engine/document/channelsettings.h"
 #include "engine/document/document.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/rendersnapshot.h"
@@ -13,6 +14,9 @@
 #include "engine/jobs/jobs.h"
 #include "engine/media/backup.h"
 #include "engine/time/tempomap.h"
+#include "platform/files.h"
+#include "platform/log.h"
+
 #include <atomic>
 #include <set>
 
@@ -87,6 +91,41 @@ namespace gnubase::engine
 			return output ||
 				std::any_of(channel.midiSendOutputs.begin(), channel.midiSendOutputs.end(), [&](int target)
 					{ return target >= 0 && snapshot.channels.at(static_cast<size_t>(target)).id == instrument; });
+		}
+
+		// The tracks that play into a side-chain input of a channel's plugins (#3008), as a source, by a route or a
+		// send, or through other channels: a render of some of the channel's events still needs what they play.
+		// ponytail: one that also plays the channel's instrument isn't among them, as its parts are what is selected;
+		// its other parts don't reach the side-chain then.
+		std::set<ObjectId> keyTracks(const Project& project, const RenderSnapshot& snapshot, ObjectId channel)
+		{
+			std::set<ObjectId> keys; // the channels that play into one directly
+			const auto addSources = [&keys](const std::vector<SideChainSource>& sources)
+			{
+				for (const SideChainSource& source : sources)
+					keys.insert(source.channel);
+			};
+			const Channel& rendered = project.channels.at(channel);
+			addSources(rendered.instrumentSideChain);
+			for (const ObjectId slot : rendered.slots)
+				addSources(project.slots.at(slot).sideChain);
+			const auto into = [&project, channel](ObjectId destination)
+			{ return routedObject(project, destination) == channel && isSideChainDestination(project, destination); };
+			for (const auto& [id, other] : project.channels)
+				if (other.format != ChannelFormat::None &&
+					(into(other.output) ||
+						std::any_of(
+							other.directRouting.destinations.begin(), other.directRouting.destinations.end(), into) ||
+						std::any_of(other.sends.begin(), other.sends.end(),
+							[&into](const Send& send) { return send.on && into(send.destination); })))
+					keys.insert(id);
+			std::set<ObjectId> tracks;
+			for (const RenderChannel& from : snapshot.channels)
+				if (from.id != channel && !feedsInstrument(snapshot, from, channel) &&
+					std::any_of(keys.begin(), keys.end(),
+						[&project, &from](ObjectId key) { return routingLoops(project, key, from.id); }))
+					tracks.insert(from.track);
+			return tracks;
 		}
 
 		// Event and part boundaries, rather than note boundaries, define separate files and adjacent blocks.
@@ -450,6 +489,13 @@ namespace gnubase::engine
 			return ids;
 		}
 
+		// Where the slots begin that aren't in the file, so that the new track gets copies: dry has none in it, Channel
+		// Settings those before the fader.
+		size_t firstCopiedSlot(const Channel& channel, const std::string& processing)
+		{
+			return processing == "dry" ? 0 : std::min(channel.preFaderSlots, channel.slots.size());
+		}
+
 		// A file name from a track's name.
 		std::string fileNameOf(const Track& track)
 		{
@@ -585,6 +631,9 @@ namespace gnubase::engine
 		// events at its edges (range.set).
 		bool splitSourceEvents = false;
 		uint64_t job = 0;
+		// What the hosted inserts that the new tracks get (firstCopiedSlot) held at the command. A save while it
+		// renders replaces what the instances saved last.
+		plugins::SlotInstances::LiveStates states;
 		std::atomic<bool> ready{false};
 	};
 
@@ -937,6 +986,7 @@ namespace gnubase::engine
 		{ return track && track->frozen && track->frozen->path == path; };
 		const std::vector<HistoryStep>& steps = m_history.steps();
 		std::vector<UnfrozenFile> pending;
+		std::vector<fs::path> unused;
 		for (UnfrozenFile& file : m_unfrozenFiles)
 		{
 			// Its step can still be undone or redone: the file waits for it.
@@ -960,11 +1010,48 @@ namespace gnubase::engine
 				for (const HistoryStep& step : steps)
 					for (const ObjectChange<Track>& change : step.change.tracks)
 						used = used || frozenWith(change.before, file.path) || frozenWith(change.after, file.path);
-			std::error_code error;
 			if (file.done && !used)
-				fs::remove(fs::u8path(file.path), error); // a file that is gone already, or held open, stays so
+				unused.push_back(fs::u8path(file.path));
 		}
 		m_unfrozenFiles = std::move(pending);
+		if (unused.empty())
+			return;
+		// The project's file as last saved, another version of it or an auto save may still refer to them, and so may
+		// the project files next to the folder a file is in, of a project that was then saved in another folder.
+		std::set<fs::path> folders;
+		if (!projectFolder().empty())
+			folders.insert(projectFolder());
+		for (const fs::path& file : unused)
+		{
+			fs::path folder = file.parent_path().parent_path(); // of Freeze, or of freeze in "<name> media"
+			const std::string name = folder.filename().u8string();
+			const std::string extracted = " media";
+			if (name.size() > extracted.size() &&
+				name.compare(name.size() - extracted.size(), extracted.size(), extracted) == 0)
+				folder = folder.parent_path();
+			folders.insert(std::move(folder));
+		}
+		std::set<files::FileIdentity> referred;
+		try
+		{
+			std::set<fs::path> projectFiles;
+			for (const fs::path& folder : folders)
+				for (fs::path& file : projectFilesIn(folder))
+					projectFiles.insert(std::move(file));
+			std::error_code error;
+			if (const fs::path file = fs::u8path(m_file); !m_file.empty() && (fs::exists(file, error) || error))
+				projectFiles.insert(file); // whatever its extension is
+			referred = filesReferredBy({projectFiles.begin(), projectFiles.end()});
+		}
+		catch (const CommandError& error)
+		{
+			logging::warning("The freeze files of unfrozen tracks stay: {}", error.what());
+			return;
+		}
+		std::error_code error;
+		for (const fs::path& file : unused)
+			if (const auto identity = files::fileIdentity(file); identity && referred.count(*identity) == 0)
+				fs::remove(file, error); // a file that is held open stays
 	}
 
 	void ProjectModel::tieUnfrozenFiles(uint64_t step)
@@ -987,8 +1074,7 @@ namespace gnubase::engine
 		// without a file into the folder its recordings go to; without that folder there is none (#2001).
 		const auto freezeFolder = [this]
 		{
-			const fs::path folder = m_file.empty() ? unsavedMediaFolder(m_settingsDirectory)
-												   : fs::absolute(fs::u8path(m_file)).parent_path();
+			const fs::path folder = projectFolder().empty() ? unsavedMediaFolder(m_settingsDirectory) : projectFolder();
 			require(!folder.empty(), "there is no folder for the freeze files: save the project first");
 			return folder / "Freeze";
 		};
@@ -1354,8 +1440,7 @@ namespace gnubase::engine
 				if (parameters.contains("folder"))
 					folder = fs::u8path(parameters.at("folder").get<std::string>());
 				else
-					folder =
-						m_file.empty() ? unsavedMediaFolder(m_settingsDirectory) : mediaFolderFor(fs::u8path(m_file));
+					folder = writeFolder();
 				require(!folder.empty(), "there is no folder to render into: save the project first");
 				auto render = std::make_shared<TrackRender>();
 				render->parameters = parameters;
@@ -1411,11 +1496,27 @@ namespace gnubase::engine
 								mixdown ? std::string("float32")
 										: parameters.value("sampleFormat", std::string("float32"))}};
 						if (split)
+						{
 							request["renderEvents"] = group.events;
+							request["keyTracks"] = keyTracks(project, snapshot, track.channel);
+						}
 						if (complete)
 							request.update(left);
 						render->work.push_back(engine.prepareMixdown(request, complete ? alone : unsoloed.project));
 					}
+				}
+				// The new tracks' plugins are as they are now, not when the render is done.
+				if (!complete && !mixdown)
+				{
+					std::vector<ObjectId> slots;
+					for (const ObjectId id : tracks)
+					{
+						const Channel& channel = project.channels.at(project.trackById.at(id).channel);
+						const size_t first = firstCopiedSlot(channel, mode);
+						slots.insert(slots.end(), channel.slots.begin() + static_cast<std::ptrdiff_t>(first),
+							channel.slots.end());
+					}
+					render->states = liveStates(slots);
 				}
 				return startTrackRender(engine, render, context);
 			});
@@ -1572,20 +1673,15 @@ namespace gnubase::engine
 					const bool dry = mode == "dry";
 					if (dry)
 						channel.sections = from.sections;
-					// The slots that aren't in the file: all of them, or with Channel Settings those after the fader.
-					const size_t firstSlot = dry ? 0 : std::min(from.preFaderSlots, from.slots.size());
+					const size_t firstSlot = firstCopiedSlot(from, mode);
 					if (!complete && render->mixdown.empty() && (dry || firstSlot < from.slots.size()))
 					{
 						channel.preFaderSlots = dry ? from.preFaderSlots : 0;
 						const std::vector<ObjectId> copied(
 							from.slots.begin() + static_cast<std::ptrdiff_t>(firstSlot), from.slots.end());
-						// With what a hosted plugin changed by itself, as track.duplicate copies them (#2937).
-						const plugins::SlotInstances::LiveStates states = liveStates(copied);
 						for (const ObjectId id : copied)
 						{
-							Slot slot = project.slots.at(id);
-							if (const auto live = states.find(id); live != states.end())
-								live->second.store(slot.plugin, slot.state, slot.parameters);
+							Slot slot = liveSlot(project, render->states, id);
 							slot.id = project.newId();
 							slot.channel = channel.id;
 							// The copied slot's split output stays off: it was routed to another channel (#638), and

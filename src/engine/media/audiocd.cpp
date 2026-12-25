@@ -291,12 +291,6 @@ namespace gnubase::engine
 
 	void registerAudioCdCommands(Engine& engine, Jobs& jobs, const ProjectModel& project, const CdDrives& drives)
 	{
-		// Where the tracks are copied without another folder.
-		const auto defaultFolder = [&engine, &project]
-		{
-			return project.file().empty() ? unsavedMediaFolder(engine.settingsDirectory())
-										  : mediaFolderFor(fs::u8path(project.file()));
-		};
 		const Json integer = {{"type", "integer"}};
 		const Json text = {{"type", "string"}};
 		const Json boolean = {{"type", "boolean"}};
@@ -316,12 +310,12 @@ namespace gnubase::engine
 							{"folder", text}}},
 					{"required", {"drives", "folder"}}},
 				true},
-			[&drives, defaultFolder](CommandContext&)
+			[&drives, &project](CommandContext&)
 			{
 				Json list = Json::array();
 				for (const std::shared_ptr<cd::Drive>& drive : drives())
 					list.push_back({{"id", drive->id()}});
-				return Json{{"drives", std::move(list)}, {"folder", defaultFolder().u8string()}};
+				return Json{{"drives", std::move(list)}, {"folder", project.writeFolder().u8string()}};
 			});
 
 		engine.registerCommand({"audioCd.eject", 1, "Opens the tray of drive (an id from audioCd.drives).",
@@ -400,7 +394,7 @@ namespace gnubase::engine
 							{"copyOnly", boolean}, {"speed", {{"type", "integer"}, {"minimum", 0}, {"maximum", 100}}}}},
 					{"required", {"drive", "tracks"}}},
 				{{"type", "object"}, {"properties", {{"job", jobSchema}}}, {"required", {"job"}}}, false},
-			[&jobs, &project, &drives, defaultFolder](CommandContext& context)
+			[&jobs, &project, &drives](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
 				auto drive = findDrive(drives, parameters.at("drive").get<std::string>());
@@ -426,9 +420,11 @@ namespace gnubase::engine
 					copies.push_back({track->start + (start / cd::g_framesPerSector), start % cd::g_framesPerSector,
 						end - start, std::move(name)});
 				}
-				const fs::path folder = parameters.contains("folder")
-					? fs::u8path(parameters.at("folder").get<std::string>())
-					: defaultFolder();
+				fs::path folder;
+				if (parameters.contains("folder"))
+					folder = fs::u8path(parameters.at("folder").get<std::string>());
+				else
+					folder = project.writeFolder();
 				require(!folder.empty(), "there is no folder to copy the tracks into: give one, or save the project");
 				Json import = {{"position", parameters.value("position", int64_t{0})},
 					{"clipsOnly", parameters.value("clipsOnly", false)}};

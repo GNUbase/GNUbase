@@ -396,6 +396,26 @@ TEST_CASE("an export through an external effect is refused instead of leaving it
 	CHECK(gnubase::test::waitForJob(rig.client, job.at("id").get<uint64_t>()).at("state") == "done");
 }
 
+TEST_CASE("an export refuses at once a complete signal path through an external effect", "[integration]")
+{
+	Rig rig;
+	rig.addEffect("Reverb");
+	const ObjectId dry = rig.addTrack();
+	const ObjectId wet = rig.addTrack();
+	const ObjectId group =
+		run(rig.client, "track.add", {{"type", "group"}, {"channels", 2}}).at("channel").at("id").get<ObjectId>();
+	run(rig.client, "channel.set", {{"channel", wet}, {"output", group}});
+	rig.insert(group, "Reverb");
+	Json request = {{"folder", (rig.dir.path() / "out").u8string()}, {"name", "mix"}, {"start", 0}, {"end", 480},
+		{"processing", "completeSignalPath"}, {"channels", {dry, wet}}};
+	const Result refused = rig.client.call("mixdown.export", request);
+	CHECK(!refused.ok());
+	CHECK_THAT(refused.error, ContainsSubstring("external effect"));
+	request["channels"] = Json::array({dry});
+	const Json job = run(rig.client, "mixdown.export", request).at("job");
+	CHECK(gnubase::test::waitForJob(rig.client, job.at("id").get<uint64_t>()).at("state") == "done");
+}
+
 TEST_CASE("a project preview through an external effect is refused instead of leaving it out", "[integration]")
 {
 	Rig rig;
