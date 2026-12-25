@@ -951,6 +951,57 @@ TEST_CASE("the studio setup dialog's Generic Remote page sets up controls, banks
 	CHECK(app.call("genericRemote.setup") == saved);
 }
 
+TEST_CASE("the Generic Remote page keeps what isn't applied yet when a number is wrong", "[ui]")
+{
+	test::UiApp app({900, 640}, keyboard());
+	openDialog(app);
+	click(app, "#devices-generic-remote");
+	const Json before = app.call("genericRemote.setup");
+	pick(app, "generic-input", "dummy - Keys");
+	type(app, "#generic-smart-switch", 0, "\"soon\"");
+	click(app, "#generic-auto-select");
+	click(app, "#generic-add");
+	click(app, "#generic-add");
+	pick(app, "generic-device", "Command");
+	pick(app, "generic-category", "window");
+	pick(app, "generic-action", "studioSetup");
+	type(app, "#generic-control-address", 0, "high");
+	const std::vector<std::string> control = {"Control 2", "Controller", "1", "high", "127", "Receive"};
+	const std::vector<std::string> assignment = {"Control 2", "Command", "window", "studioSetup", "Push Button"};
+
+	// OK, Apply and Reset show the pages again, and this one still has everything.
+	for (const char* button : {"#ok", "#apply", "#reset-device"})
+	{
+		INFO(button);
+		click(app, button);
+		CHECK(app.call("genericRemote.setup") == before);
+		click(app, "#devices-generic-remote");
+		CHECK(selected(app, "generic-input") == "dummy - Keys");
+		CHECK(element(app, "#generic-smart-switch").at("value") == "\"soon\"");
+		CHECK(element(app, "#generic-auto-select").at("attributes").contains("checked"));
+		REQUIRE(elements(app, "#generic-controls tr").size() == 2);
+		CHECK(cells(app, "generic-controls", 2) == control);
+		CHECK(cells(app, "generic-assignments", 2) == assignment);
+	}
+
+	// With the numbers corrected, OK saves it all, the user interface's command as uiCommand.
+	type(app, "#generic-smart-switch", 0, "300");
+	type(app, "#generic-control-address", 0, "74");
+	click(app, "#ok");
+	CHECK(closed(app));
+	const Json saved = app.call("genericRemote.setup");
+	INFO(saved.dump());
+	CHECK(saved.at("input") == "dummy/in/Keys");
+	CHECK(saved.at("smartSwitchDelay") == 300);
+	CHECK(saved.at("autoSelect") == true);
+	REQUIRE(saved.at("controls").size() == 2);
+	CHECK(saved.at("controls")[1].at("address") == 74);
+	CHECK(saved.at("banks")[0].at("assignments") ==
+		Json::array({nullptr,
+			Json{{"target", {{"type", "uiCommand"}, {"command", "window.studioSetup"}, {"parameters", Json::object()}}},
+				{"pushButton", true}, {"toggle", false}, {"notAutomated", false}}}));
+}
+
 TEST_CASE("the Generic Remote page learns a control and imports and exports setup files", "[ui]")
 {
 	std::vector<std::unique_ptr<midi::Backend>> backends = keyboard();

@@ -57,7 +57,8 @@ MCP and Lua scripts can do all it does.
   running if the old one ran ([audio-devices.md](audio-devices.md), #712), the device's settings with `audio.set`, ports with `audio.setPort`
   and `midi.setPort`. Multi-processing changes while the device stands, so the dialog stops a running device for it
   and starts it again. Apply reads everything again from the engine and shows the errors of commands that failed; OK
-  closes the dialog unless one failed. While a fallback plays because the device chosen last couldn't be used, at
+  closes the dialog unless one failed. A Generic Remote page that the engine doesn't have yet, e.g. because of a wrong
+  number, stays as the user left it. While a fallback plays because the device chosen last couldn't be used, at
   startup or when another driver was picked (`failed` in `audio.get`), the message line says which, why and what plays
   instead: the dummy device, or the backend's default device with the fallback device `default`
   ([audio-devices.md](audio-devices.md)). The driver list then shows the fallback's driver. Apply or OK with that

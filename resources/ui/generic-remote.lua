@@ -378,18 +378,9 @@ local function button(id, action, text)
 		"</button>"
 end
 
--- Shows the engine's setup, dropping what the page changed.
-function remote.show(document, state)
-	remote.state, remote.dirty = state, false
-	local count = #state.controls
-	for _, bank in ipairs(state.banks) do
-		-- An unassigned control is false here, as nil would leave holes, and null in the engine's setup.
-		local list = {}
-		for index = 1, count do
-			list[index] = bank.assignments[index] or false
-		end
-		bank.assignments = list
-	end
+-- Builds the page from its copy of the setup.
+local function showPage(document)
+	local state = remote.state
 	remote.channels = {}
 	for _, track in ipairs(gnubase.project.get().tracks) do
 		if (track.channel or 0) ~= 0 then
@@ -397,14 +388,15 @@ function remote.show(document, state)
 		end
 	end
 	local change = ' onchange="StudioSetup.generic.optionChanged(document)"'
+	remote.building = true
 	document:GetElementById("page-generic-remote").inner_rml = field(gnubase.ui.translate{id="studioSetup.midiInput"},
 		widgets.portSelect("generic-input", state.input, true, change)) ..
 		field(gnubase.ui.translate{id="studioSetup.midiOutput"},
 			widgets.portSelect("generic-output", state.output, false, change)) ..
 		'<div class="remote-row"><span class="label">' ..
 		escape(gnubase.ui.translate{id="studioSetup.smartSwitchDelay"}) ..
-		'</span><input type="text" id="generic-smart-switch" value="' .. state.smartSwitchDelay .. '"' .. change ..
-		"/>" .. checkbox('id="generic-auto-select"' .. change, state.autoSelect) .. '<span class="flag">' ..
+		'</span><input type="text" id="generic-smart-switch" value="' .. escape(state.smartSwitchDelay) .. '"' ..
+		change .. "/>" .. checkbox('id="generic-auto-select"' .. change, state.autoSelect) .. '<span class="flag">' ..
 		escape(gnubase.ui.translate{id="studioSetup.autoSelect"}) .. "</span></div>" ..
 		'<div class="remote-row">' ..
 		button("import", "chooseImport(document)", gnubase.ui.translate{id="studioSetup.import"}) ..
@@ -429,11 +421,33 @@ function remote.show(document, state)
 			gnubase.ui.translate{id="studioSetup.channelCategory"}, gnubase.ui.translate{id="studioSetup.valueAction"},
 			gnubase.ui.translate{id="studioSetup.flags"}) ..
 		'<tbody id="generic-assignments"/></table></div><div id="generic-assignment-fields"/>'
+	remote.building = false
 	showTables(document)
 end
 
+-- Shows the engine's setup, dropping what the page changed.
+function remote.show(document, state)
+	remote.state, remote.dirty = state, false
+	local count = #state.controls
+	for _, bank in ipairs(state.banks) do
+		-- An unassigned control is false here, as nil would leave holes, and null in the engine's setup.
+		local list = {}
+		for index = 1, count do
+			list[index] = bank.assignments[index] or false
+		end
+		bank.assignments = list
+	end
+	showPage(document)
+end
+
+-- The dialog loads its pages again after Apply, Reset and an OK that failed: what the engine doesn't have yet, e.g.
+-- because of a wrong number, stays on the page.
 function remote.load(document)
-	remote.show(document, gnubase.genericRemote.setup())
+	if remote.dirty then
+		showPage(document)
+	else
+		remote.show(document, gnubase.genericRemote.setup())
+	end
 end
 
 -- The ports and options as the page has them; an option the fields don't show yet stays as it is.
@@ -452,8 +466,8 @@ local function changed(document)
 end
 
 function remote.optionChanged(document)
-	if document == nil then
-		return -- a field that shows its first value while the page is built
+	if document == nil or remote.building then
+		return -- a field that shows its first value while the page is built and other fields may be missing
 	end
 	local before = keyOf(remote.state)
 	readOptions(document)

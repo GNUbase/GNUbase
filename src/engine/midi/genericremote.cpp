@@ -965,7 +965,10 @@ namespace gnubase::engine::midi
 								if (channel != project.channels.end() && channel->second.track != remote->track &&
 									project.trackById.count(channel->second.track) != 0)
 								{
-									focusTrack(*remote, channel->second.track);
+									// Selected changes before this one belong to the track selected until now.
+									const ObjectId track = channel->second.track;
+									flush();
+									focusTrack(*remote, track);
 									context.emit("genericRemote.changed", stateOf(*remote));
 									context.emit("genericRemote.autoSelected", {{"track", remote->track}});
 								}

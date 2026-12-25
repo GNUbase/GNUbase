@@ -745,6 +745,12 @@ TEST_CASE("Enable Auto Select gives the track of the control that moved the focu
 			event != nullptr && event->name == "genericRemote.autoSelected")
 			selected.push_back(event->data);
 	CHECK(selected == std::vector<Json>{{{"track", second.track}}});
+
+	// A Selected change before the one that moves the focus still belongs to the track that was selected.
+	input(client, Json::array({message(0xB0, 0, 3, 0), message(0xB0, 0, 1, 127)}));
+	CHECK(run(client, "genericRemote.setup").at("track") == first.track);
+	CHECK(panOf(client, second) == Approx(-1.0));
+	CHECK(panOf(client, first) == Approx(1.0));
 }
 
 TEST_CASE("a Not Automated assignment changes its parameter without writing automation", "[unit]")
