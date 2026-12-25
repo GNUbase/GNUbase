@@ -1068,7 +1068,7 @@ namespace gnubase::engine
 		};
 		std::map<PluginPresetKey, PluginPresetEntry> m_pluginPresets;
 		void startPresetDiscovery(const PluginPresetKey& key);
-		std::map<ObjectId, int> m_sourceNodes;  // rebuild: per channel and VCA fader
+		std::map<ObjectId, int> m_sourceNodes;  // rebuild: per channel, VCA fader and bus with slots
 		Transport m_transport;                  // advanced by the audio thread
 		time::TempoMap m_transportTempo{120.0}; // what its positions are in, with the sample rate; command thread
 		double m_transportRate = 0.0;           // 0 before the first sync

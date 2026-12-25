@@ -5135,3 +5135,44 @@ TEST_CASE("the inspector's Freeze Channel button freezes and unfreezes the shown
 	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Keys"));
 	REQUIRE(window.app.waitUntil([&] { return !disabled("record") && !disabled("monitor"); }));
 }
+
+TEST_CASE("dragging an insert in the inspector reorders the channel's slots, and with Alt copies one", "[ui]")
+{
+	Window window;
+	const uint64_t audio = window.addTrack({{"type", "audio"}, {"name", "Vox"}});
+	REQUIRE(window.app.waitUntil([&] { return window.display.project().at("tracks").size() == 1; }));
+	window.list.select({audio});
+	REQUIRE(window.shows(".inspector textdisplay.inspector-name", "Vox"));
+	const Json channel = window.channel(audio).at("id");
+	const auto insert = [&](const char* plugin)
+	{ return window.call("plugin.insert", {{"channel", channel}, {"plugin", plugin}}).at("slot").at("id"); };
+	const Json gain = insert("builtin:gainPan");
+	const Json eq = insert("builtin:eq");
+	const auto name = [](int slot)
+	{ return ".inspector [section=inserts] .insert[slot=" + std::to_string(slot) + "] .insert-name"; };
+	const auto shows = [&](int slot, const char* effect)
+	{ return window.app.waitUntil([&] { return element(window.app, name(slot)).at("text") == effect; }); };
+	REQUIRE(shows(1, "Parametric EQ"));
+	const auto drag = [&](int from, int to, const std::vector<std::string>& modifiers = {})
+	{
+		window.app.ui().drag(std::nullopt, {name(from), 0, std::nullopt}, {name(to), 0, std::nullopt}, modifiers);
+		window.app.shell().step(std::chrono::milliseconds(0));
+	};
+	const auto slots = [&] { return window.channel(audio).at("slots"); };
+
+	// Past the last effect it becomes the last one.
+	drag(0, 3);
+	REQUIRE(window.app.waitUntil([&] { return slots() == Json::array({eq, gain}); }));
+	REQUIRE(shows(0, "Parametric EQ"));
+	window.call("history.undo");
+	REQUIRE(window.app.waitUntil([&] { return slots() == Json::array({gain, eq}); }));
+	REQUIRE(shows(1, "Parametric EQ"));
+
+	drag(1, 0, {"Alt"});
+	REQUIRE(window.app.waitUntil([&] { return slots().size() == 3; }));
+	CHECK(slots().at(1) == gain);
+	CHECK(slots().at(2) == eq);
+	REQUIRE(shows(0, "Parametric EQ"));
+	window.call("history.undo");
+	REQUIRE(window.app.waitUntil([&] { return slots() == Json::array({gain, eq}); }));
+}
