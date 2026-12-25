@@ -647,6 +647,26 @@ TEST_CASE("an Audio Unit runs in a plugin host process, with its editor in a fra
 	CHECK(eventually([&] { return hasWindow(320, 200); }));
 	CHECK(gui.guiSetSize(640, 400));
 	CHECK(eventually([&] { return hasWindow(640, 400); }));
+
+	// Its picture, on no monitor: rows from the top, in sRGB.
+	const auto& screenshot = ext<plugin::GuiCapture>(*remote);
+	plugin::EditorImage image;
+	std::string error;
+	REQUIRE(screenshot.guiCapture(image, error));
+	REQUIRE(image.width == 640);
+	REQUIRE(image.height == 400);
+	const auto pixel = [&image](size_t x, size_t y)
+	{
+		const uint8_t* const at = &image.pixels[((y * image.width) + x) * 4];
+		return std::array<uint8_t, 4>{at[0], at[1], at[2], at[3]};
+	};
+	CHECK(pixel(10, 10) == std::array<uint8_t, 4>{255, 128, 0, 255});
+	CHECK(pixel(630, 10) == std::array<uint8_t, 4>{255, 128, 0, 255});
+	CHECK(pixel(630, 390) == std::array<uint8_t, 4>{0, 64, 255, 255});
+	REQUIRE(gui.guiHide());
+	CHECK(!screenshot.guiCapture(image, error));
+	CHECK(error == "the plugin's editor is hidden or can't be captured");
+
 	gui.guiDestroy();
 	CHECK(eventually([&] { return !hasWindow(640, 400); }));
 	CHECK(remote->failure() == plugin::remote::Failure::None);

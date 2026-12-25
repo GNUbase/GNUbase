@@ -62,6 +62,7 @@ Used unchanged, pinned to an upstream release tag.
 | `ext/lua` | [lua/lua](https://github.com/lua/lua) (the Lua team's repository) | `v5.4.9` |
 | `ext/lunasvg` | [sammycage/lunasvg](https://github.com/sammycage/lunasvg) | commit `470e78e`, `v3.5.0` and its fixes since, among them the build option that keeps SVGs from reading files |
 | `ext/clap` | [free-audio/clap](https://github.com/free-audio/clap) | `1.2.10` |
+| `ext/link` | [Ableton/link](https://github.com/Ableton/link) | `Link-4.1.1`, with the standalone Asio it pins as a submodule |
 | `ext/lilv` | [lv2/lilv](https://github.com/lv2/lilv) | `v0.28.0` |
 | `ext/lv2` | [lv2/lv2](https://github.com/lv2/lv2) | `v1.18.10` |
 | `ext/serd` | [drobilla/serd](https://github.com/drobilla/serd) | `v0.32.10` |
@@ -95,7 +96,7 @@ git commit -m "Update Catch2 to v3.17.0"
 
 What installers and packages have to ship or depend on, beyond the C++ runtime:
 
-- **Linux: `libatomic.so.1`** (GCC's atomic library). Rubber Band asks whether `std::atomic<double>` is lock-free, which links `libatomic` where the compiler can't answer that inline, as Clang on Linux can't. `src/engine/CMakeLists.txt` adds it only when needed. Distribution packages depend on `libatomic1` (Debian, Ubuntu) or `libatomic` (Fedora); a self-contained bundle (AppImage, tarball) ships the library.
+- **Linux: `libatomic.so.1`** (GCC's atomic library). Rubber Band asks whether `std::atomic<double>` is lock-free, which links `libatomic` where the compiler can't answer that inline, as Clang on Linux can't. `src/engine/CMakeLists.txt` adds it only when needed. Ableton Link asks the same of its atomics, so on Linux it always links it. Distribution packages depend on `libatomic1` (Debian, Ubuntu) or `libatomic` (Fedora); a self-contained bundle (AppImage, tarball) ships the library.
 
 ## Cloning
 

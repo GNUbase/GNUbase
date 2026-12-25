@@ -189,6 +189,11 @@ namespace gnubase::engine
 	// part copies of its events, and a copy without others is no longer shared.
 	void syncSharedParts(const SharedParts& before, Project& project, CommandContext& context);
 
+	// Removes audio events and parts, as event.remove does, for a command that puts others in their place
+	// (eventedits.cpp): unlike a nested event.remove, it leaves the shared copies of the part they are in to the sync
+	// after that command.
+	void removeEvents(Project& project, const std::vector<ObjectId>& events, CommandContext& context);
+
 	// After a rewrite of every position, such as a new time base or sample rate, which rounds each one by itself
 	// (eventedits.cpp): the shared audio copies an inactive version of the track holds become alike again, as
 	// syncSharedParts makes those that play, each copy's events where the first copy's are from its start (#2148).
@@ -520,13 +525,15 @@ namespace gnubase::engine
 		};
 		void setSlotPresets(SlotPresets presets) { m_slotPresets = std::move(presets); }
 		// The audio engine's plugin editor operations, wired here (AudioEngine::openSlotEditor,
-		// closeSlotEditor and resizeSlotEditor). The engine always wires them; each runs on the plugin job thread.
+		// closeSlotEditor, resizeSlotEditor and captureSlotEditor). The engine always wires them; each runs on the
+		// plugin job thread.
 		struct SlotEditors
 		{
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, bool floating, double scale)> open;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot)> close;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, uint32_t width, uint32_t height)> resize;
 			std::function<uint64_t(ObjectId slot)> generation;
+			std::function<std::future<plugins::SlotInstances::EditorCapture>(ObjectId slot)> capture;
 		};
 		void setSlotEditors(SlotEditors editors) { m_slotEditors = std::move(editors); }
 		// Called in track.add, channel.set and instrument.createRack, also inside history.transaction, for each

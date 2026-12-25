@@ -617,6 +617,24 @@ namespace gnubase::plugin::remote
 			reply.u8(result ? 1 : 0);
 			return true;
 		}
+		case Message::GuiCapture:
+		{
+			EditorImage image;
+			if (!m_frame || !m_framed)
+			{
+				error = "the plugin's editor has no frame window to take a picture of";
+				return false;
+			}
+			if (!m_frame->capture(image))
+			{
+				error = "the plugin's editor is hidden or can't be captured";
+				return false;
+			}
+			reply.u32(image.width);
+			reply.u32(image.height);
+			reply.bytes(image.pixels.data(), image.pixels.size());
+			return true;
+		}
 		case Message::ParamToText:
 		{
 			const auto* params = gnubase::plugin::extension<Params>(plugin);

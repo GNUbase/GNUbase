@@ -21,7 +21,7 @@
 
 // The view: a click on it is a user's drag of the first parameter to its maximum, and a right click doubles its width.
 // Its toolTip counts the changes of that parameter that it hears of, and its accessibilityHelp says what the unit last
-// asked the host's transport.
+// asked the host's transport. It is orange, and blue in its lower right quarter.
 @interface GNUBASE_TEST_AU_VIEW : NSView <AUCocoaUIBase>
 @end
 
@@ -619,6 +619,15 @@ namespace gnubase::testplugins
 		},
 		(__bridge void*)self, CFRunLoopGetMain(), kCFRunLoopCommonModes, 0.0F, &_listener);
 	AUListenerAddParameter(_listener, (__bridge void*)self, &_parameter);
+}
+
+- (void)drawRect:(NSRect)__unused dirty
+{
+	const NSRect all = self.bounds;
+	[[NSColor colorWithSRGBRed:1.0 green:128.0 / 255.0 blue:0.0 alpha:1.0] setFill];
+	NSRectFill(all);
+	[[NSColor colorWithSRGBRed:0.0 green:64.0 / 255.0 blue:1.0 alpha:1.0] setFill];
+	NSRectFill(NSMakeRect(NSMidX(all), 0, NSWidth(all) / 2, NSHeight(all) / 2));
 }
 
 - (void)dealloc

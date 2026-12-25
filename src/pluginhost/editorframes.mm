@@ -136,6 +136,48 @@ namespace
 			[m_panel orderOut:nil];
 		}
 
+		// Also while another application is active and the frame is hidden for that. One pixel per point.
+		bool capture(gnubase::plugin::EditorImage& image) override
+		{
+			NSView* const content = m_panel.contentView;
+			const auto width = static_cast<NSInteger>(NSWidth(content.bounds));
+			const auto height = static_cast<NSInteger>(NSHeight(content.bounds));
+			if (!m_shown || width <= 0 || height <= 0)
+				return false;
+			NSBitmapImageRep* const bitmap = [[[NSBitmapImageRep alloc]
+				initWithBitmapDataPlanes:nullptr
+							  pixelsWide:width
+							  pixelsHigh:height
+						   bitsPerSample:8
+						 samplesPerPixel:4
+								hasAlpha:YES
+								isPlanar:NO
+						  colorSpaceName:NSCalibratedRGBColorSpace
+							 bytesPerRow:width * 4
+							bitsPerPixel:32] bitmapImageRepByRetaggingWithColorSpace:NSColorSpace.sRGBColorSpace];
+			if (bitmap == nil)
+				return false;
+			// The window's background, for views that don't fill their area.
+			[NSGraphicsContext saveGraphicsState];
+			NSGraphicsContext.currentContext = [NSGraphicsContext graphicsContextWithBitmapImageRep:bitmap];
+			[m_panel.backgroundColor setFill];
+			NSRectFill(NSMakeRect(0, 0, width, height));
+			[NSGraphicsContext restoreGraphicsState];
+			[content cacheDisplayInRect:content.bounds toBitmapImageRep:bitmap];
+
+			image.width = static_cast<uint32_t>(width);
+			image.height = static_cast<uint32_t>(height);
+			image.pixels.clear();
+			for (NSInteger y = 0; y < height; ++y)
+			{
+				const unsigned char* const row = bitmap.bitmapData + (y * bitmap.bytesPerRow);
+				image.pixels.insert(image.pixels.end(), row, row + (width * 4));
+			}
+			for (size_t i = 3; i < image.pixels.size(); i += 4)
+				image.pixels[i] = 255;
+			return true;
+		}
+
 		// Shows it while GNUbase is active, without taking the keyboard focus from it, and hides it otherwise.
 		void order(bool active)
 		{
