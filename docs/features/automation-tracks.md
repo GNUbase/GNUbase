@@ -166,6 +166,8 @@ places a point and where a moved point lands ([snap.md](snap.md)); Ctrl with Alt
     the range (`automationPoint.set` in the same undo step).
   - A range that starts before the lane's first point ramps from its start, so that tilting it makes a fade. A trim
     curve jumps from 0 at its first point: with that point in the range it gets one at 0 in front of it.
+  - A step point in the range whose next point there has the same value becomes a linear one with the edit: it holds the
+    curve level as before, but tilts. Steps between different values stay.
   - Selecting points, events, markers or a range of tracks ends it, and choosing another tool selects its points.
 - **Automation event editor** (p. 876): with two or more points of one ramp curve selected, or a range on it, a box
   around them. Its smart controls, whose math the volume curve editor shares (`EventDisplay::reshaped`,
@@ -233,8 +235,8 @@ Plugin Editor, and automation of the channel strip's sections (#658).
   A range on an automation track: over its lane only, Delete with and without virgin territory, what ends it, and
   another tool selecting its points; the event editor on it adding points at the edges, none where the value stays, at
   points there, in a gap, and without Stretch, the curve outside keeping its values on bent segments and on ramps of
-  volume and send level, tilting before the first point and on a trim curve, and a press just above its automation track
-  that is the next one's. Compressing with Alt and scaling around both centers; the scaling handle
+  volume and send level, tilting before the first point, on a trim curve and where step points hold the curve level, and
+  a press just above its automation track that is the next one's. Compressing with Alt and scaling around both centers; the scaling handle
   at the top, its drag and its click; Alt drawing with the Object Selection tool; Shift setting the line tool's period;
   a selection with an unselected point in it stopping at the other points, before one that would play on the other side
   of it; and an automation track's own height, dragged in the track list, kept when its lane is added and with another

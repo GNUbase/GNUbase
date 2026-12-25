@@ -2805,6 +2805,81 @@ TEST_CASE("a range before an automation lane's first point tilts", "[ui]")
 	CHECK(f.Automation::lane(f.volume).at("points")[1].at("shape") == "linear");
 }
 
+TEST_CASE("an automation range tilts where step points hold the curve level", "[ui]")
+{
+	TallVolume f({});
+	const auto set = [&](const Json& points)
+	{
+		Json old = Json::array();
+		const Json lane = f.Automation::lane(f.volume);
+		for (const Json& point : lane.at("points"))
+			old.push_back(point.at("id"));
+		if (!old.empty())
+			f.app.call("automationPoint.remove", {{"lane", f.volume}, {"points", old}});
+		f.app.call("automationPoint.add", {{"lane", f.volume}, {"points", points}});
+		f.points(points.size());
+	};
+	const auto shape = [&](size_t point) { return f.Automation::lane(f.volume).at("points")[point].at("shape"); };
+	const auto step = [](double seconds, double value) -> Json
+	{ return {{"position", std::llround(seconds * 48000.0)}, {"value", value}, {"shape", "step"}}; };
+
+	SECTION("from a step point at the project's start")
+	{
+		const Json points = Json::array({step(0.0, -27.0), step(4.0, -27.0)});
+		set(points);
+		f.selectRange(0.0, 2.0);
+		f.tilt(false);
+		checkPoints(f.points(4), {{0.0, -27.0}, {2.0, -7.2}, {2.0, -27.0}, {4.0, -27.0}});
+		CHECK(shape(0) == "linear");
+		CHECK(shape(2) == "step");
+		set(points);
+		f.tilt(true);
+		checkPoints(f.points(3), {{0.0, -7.2}, {2.0, -27.0}, {4.0, -27.0}});
+		CHECK(shape(0) == "linear");
+	}
+	SECTION("right after a range that was tilted before the first point")
+	{
+		set(Json::array({step(4.0, -27.0)}));
+		f.selectRange(1.0, 2.0);
+		f.tilt(false);
+		f.points(4);
+		f.selectRange(2.0, 3.0);
+		f.tilt(false);
+		checkPoints(f.points(6), {{1.0, -27.0}, {2.0, -7.2}, {2.0, -27.0}, {3.0, -7.2}, {3.0, -27.0}, {4.0, -27.0}});
+		CHECK(shape(2) == "linear");
+		CHECK(shape(4) == "step");
+		f.app.call("history.undo");
+		f.points(4);
+		f.tilt(true);
+		checkPoints(f.points(5), {{1.0, -27.0}, {2.0, -7.2}, {2.0, -7.2}, {3.0, -27.0}, {4.0, -27.0}});
+		CHECK(shape(2) == "linear");
+	}
+	SECTION("over a last point that is a step")
+	{
+		const Json points = Json::array({step(1.0, -27.0), step(3.0, -27.0)});
+		set(points);
+		f.selectRange(2.0, 5.0);
+		f.tilt(false);
+		checkPoints(f.points(5), {{1.0, -27.0}, {2.0, -27.0}, {3.0, -20.4}, {5.0, -7.2}, {5.0, -27.0}});
+		CHECK(shape(0) == "step"); // outside the range
+		CHECK(shape(1) == "linear");
+		CHECK(shape(2) == "linear");
+		set(points);
+		f.tilt(true);
+		checkPoints(f.points(5), {{1.0, -27.0}, {2.0, -27.0}, {2.0, -7.2}, {3.0, -13.8}, {5.0, -27.0}});
+		CHECK(shape(2) == "linear");
+		CHECK(shape(3) == "linear");
+	}
+	SECTION("a step between different values stays one")
+	{
+		set(Json::array({step(1.0, -40.0), step(3.0, -27.0)}));
+		f.selectRange(1.0, 3.0);
+		f.tilt(false);
+		checkPoints(f.points(3), {{1.0, -40.0}, {3.0, -7.2}, {3.0, -27.0}});
+		CHECK(shape(0) == "step");
+	}
+}
+
 TEST_CASE("a range of a trim curve tilts from the 0 dB before its first point", "[ui]")
 {
 	TallVolume f({{1.0, -27.0}});
@@ -2848,6 +2923,17 @@ TEST_CASE("a range of a trim curve tilts from the 0 dB before its first point", 
 	f.selectRange(1.0, 2.0);
 	f.tilt(true);
 	checkPoints(f.points(4, "trim"), {{1.0, 0.0}, {1.0, 19.8}, {2.0, 0.0}, {2.0, 10.0}});
+
+	// From the step point at the project's start that dragging the whole trim curve adds.
+	f.app.call("automationLane.set",
+		{{"lane", f.volume},
+			{"trim",
+				{{{"position", 0}, {"value", 5.0}, {"shape", "step"}}, {{"position", 4 * 48000}, {"value", 5.0}}}}});
+	f.points(2, "trim");
+	f.selectRange(0.0, 2.0);
+	f.tilt(false);
+	checkPoints(f.points(4, "trim"), {{0.0, 5.0}, {2.0, 24.8}, {2.0, 5.0}, {4.0, 5.0}});
+	CHECK(shape(0) == "linear");
 }
 
 TEST_CASE(

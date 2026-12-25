@@ -1531,6 +1531,12 @@ namespace gnubase::ui
 		range.points.insert(range.points.end(), inside.begin(), inside.end());
 		if (ends)
 			range.points.push_back(*ends);
+		// A step to a point of the same value plays as a line, which an edit can tilt. An edge's value may differ from
+		// its neighbour's by rounding, as valueBetween() goes through the gain.
+		for (size_t i = 0; i + 1 < range.points.size(); ++i)
+			if (CurvePoint& point = range.points[i]; point.shape == engine::AutomationShape::Step &&
+				!point.terminator && std::abs(point.value - range.points[i + 1].value) < 1e-9)
+				point.shape = engine::AutomationShape::Linear;
 		return range;
 	}
 
