@@ -2328,7 +2328,7 @@ TEST_CASE("a MIDI editor's solo silences the other tracks' MIDI in every export 
 		part = run(client, "midiPart.add", {{"track", tracks.back()}, {"position", 0}, {"length", 4000}})
 				   .at("part")
 				   .at("id");
-		const int64_t length = 2000 * 2 * gnubase::time::g_ticksPerQuarter / 48000; // 2000 samples at 120 bpm
+		const int64_t length = gnubase::time::g_ticksPerQuarter / 12; // 2000 samples at 120 bpm
 		run(client, "note.add",
 			{{"part", part}, {"notes", {{{"position", 0}, {"length", length}, {"pitch", 60}, {"velocity", 0.9}}}}});
 	}
