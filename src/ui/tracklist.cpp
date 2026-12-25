@@ -4299,6 +4299,8 @@ namespace gnubase::ui
 			select({row->id});
 		if (event.GetParameter<int>("button", 0) != 0)
 			return;
+		if (automationHeightDown(target, event.GetParameter<float>("mouse_y", 0.0F)))
+			return;
 		for (const Rml::Element* part = target; part != nullptr && part->GetTagName() != "listitem";
 			part = part->GetParentNode())
 			if (part->HasAttribute("control") || part->GetTagName() == "input" || part->IsClassSet("tree-toggle") ||
@@ -4326,12 +4328,40 @@ namespace gnubase::ui
 		}
 	}
 
+	bool TrackList::automationHeightDown(Rml::Element* target, float y)
+	{
+		Rml::Element* row = target;
+		while (row != nullptr && row != m_view && !row->IsClassSet("automation-row"))
+		{
+			if (row->GetTagName() == "button")
+				return false;
+			row = row->GetParentNode();
+		}
+		if (row == nullptr || row == m_view ||
+			(row->GetAbsoluteTop() + row->GetBox().GetSize(Rml::BoxArea::Border).y - y) / dpRatio() > g_edge)
+			return false;
+		m_drag = Drag::AutomationHeight;
+		m_dragLane = laneAt(row);
+		m_dragY = y;
+		m_dragHeight = m_display.automationHeight(m_dragLane);
+		return true;
+	}
+
 	void TrackList::mouseMove(Rml::Event& event)
 	{
 		if (m_drag == Drag::None)
 			return;
 		const auto y = event.GetParameter<float>("mouse_y", 0.0F);
 		const double dy = (y - m_dragY) / dpRatio();
+		if (m_drag == Drag::AutomationHeight)
+		{
+			// Until the button goes up, also in another window (as a track's, below).
+			if (!m_root->IsPseudoClassSet("active"))
+				m_drag = Drag::None;
+			else
+				m_display.setAutomationHeight(m_dragLane, m_dragHeight + (dy / m_display.view().trackZoom));
+			return;
+		}
 		if (m_drag == Drag::Height)
 		{
 			// The list learns that the button went up, e.g. in another window where no mouseup reaches it, from RmlUi

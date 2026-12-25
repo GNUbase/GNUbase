@@ -53,6 +53,38 @@ namespace gnubase::engine::plugins
 			return processors::findBuiltinPlugin(slot.plugin) != nullptr ? none : slot.parameters;
 		}
 
+		// The parameters whose set value the plugin changed itself since.
+		std::set<uint32_t> ownParameters(const RenderSlot& slot)
+		{
+			std::set<uint32_t> own;
+			for (const RenderPluginParameter& parameter : slot.parameterInfos)
+				if (parameter.fromPlugin && slot.parameters.count(parameter.id) != 0)
+					own.insert(parameter.id);
+			return own;
+		}
+
+		// What a slot's new plugin gets on top of its state: the values set, or what the plugin made of them since.
+		std::map<uint32_t, double> startParameters(const RenderSlot& slot)
+		{
+			std::map<uint32_t, double> values = setParameters(slot);
+			for (const RenderPluginParameter& parameter : slot.parameterInfos)
+				if (const auto set = values.find(parameter.id); set != values.end() && parameter.fromPlugin)
+					set->second = parameter.value;
+			return values;
+		}
+
+		// The values of a built-in plugin whose slot is off, and which so gets none from the automation; else none.
+		std::map<uint32_t, double> inactiveParameters(const RenderSlot& slot)
+		{
+			std::map<uint32_t, double> values;
+			if (const processors::BuiltinInfo* info =
+					slot.active ? nullptr : processors::findBuiltinPlugin(slot.plugin))
+				for (const processors::ParameterInfo& parameter : info->parameters)
+					values[parameter.id] =
+						processors::BuiltinPlugin::staticValue(parameter, slot.parameters, slot.state.get());
+			return values;
+		}
+
 		// The built-in audio plugins only: the factory also makes the MIDI effects, which have no audio output and
 		// belong in the MIDI slots, so a slot that names one (e.g. from a project file) is unavailable.
 		std::unique_ptr<plugin::Plugin> makeBuiltin(const std::string& plugin, uint32_t channels, plugin::Host& host)
@@ -135,7 +167,7 @@ namespace gnubase::engine::plugins
 			auto processor = std::make_shared<PluginSlot>(std::move(created.plugin), wanted.id, changes);
 			if (wanted.state && !processor->loadState(*wanted.state))
 				logging::warning("Plugin slot {}: {} doesn't take its saved state", wanted.id, wanted.plugin);
-			processor->setParameters(setParameters(wanted));
+			processor->setParameters(startParameters(wanted));
 			processor->setBypass(wanted.bypass);
 			processor->setOutputs(wanted.outputs);
 			processor->setProcessMode(mode); // which activate passes on to the plugin
@@ -234,6 +266,7 @@ namespace gnubase::engine::plugins
 		bool lowLatency = false;         // the low-latency mode Action::LowLatency switches to
 		double triedRate = 0.0;          // what it was last activated for: a plugin that failed isn't tried again
 		uint32_t triedFrames = 0;
+		std::map<uint32_t, double> inactive; // inactiveParameters, for the jobs that save its state
 
 		void set(Made made)
 		{
@@ -705,6 +738,7 @@ namespace gnubase::engine::plugins
 				instance->host = std::make_shared<EngineHost>(m_shared, instance->restart, instance);
 				instance->triedRate = sampleRate;
 				instance->triedFrames = maxFrames;
+				instance->inactive = inactiveParameters(slot);
 				start(instance, want);
 				continue;
 			}
@@ -716,12 +750,15 @@ namespace gnubase::engine::plugins
 				processor = instance->processor;
 				status = instance->status;
 			}
-			if (status == "loading" || !processor)
+			instance->inactive = inactiveParameters(slot);
+			if (!processor)
 				continue; // a job is on it, or there is no plugin
-			const bool valuesChanged = processor->setParameters(setParameters(slot));
+			const bool valuesChanged = processor->setParameters(setParameters(slot), ownParameters(slot));
+			if (valuesChanged && !slot.active)
+				postFlush(*m_shared, instance); // no block takes the values to the plugin once it is inactive
+			if (status == "loading")
+				continue; // a job is on it
 			processor->setBypass(slot.bypass);
-			if (valuesChanged && status == "inactive")
-				postFlush(*m_shared, instance); // no block takes the values to the plugin
 			// Other output ports: the plugin switches them only while inactive.
 			const bool outputs = processor->setOutputs(slot.outputs);
 			const bool restart = instance->restart->exchange(false) || outputs;
@@ -875,6 +912,24 @@ namespace gnubase::engine::plugins
 			found->second->state = std::move(state);
 	}
 
+	void SlotInstances::restoreState(uint64_t slot, std::shared_ptr<const std::vector<uint8_t>> before)
+	{
+		const auto found = m_instances.find(slot);
+		if (found == m_instances.end())
+			return;
+		static_cast<void>(m_shared->jobs.run(
+			[shared = m_shared, instance = found->second, before = std::move(before)]
+			{
+				const std::shared_ptr<PluginSlot> processor = shared->closing ? nullptr : instance->currentProcessor();
+				if (!processor || !processor->restoreState(*before))
+					return;
+				static_cast<void>(instance->readNoteNames());
+				// The plugin's own rescan may have come while the load's job still held it back.
+				instance->rescans.fetch_or(plugin::HostParams::Values, std::memory_order_release);
+				shared->changed();
+			}));
+	}
+
 	SlotInstances::PendingLoad SlotInstances::load(uint64_t slot, std::function<bool(PluginSlot&)> action)
 	{
 		auto promise = std::make_shared<std::promise<PresetResult>>();
@@ -895,13 +950,15 @@ namespace gnubase::engine::plugins
 		try
 		{
 			static_cast<void>(shared->jobs.run(
-				[shared, instance, promise, action = std::move(action)]
+				[shared, instance, promise, inactive = instance->inactive, action = std::move(action)]
 				{
 					try
 					{
 						PresetResult result;
 						const std::shared_ptr<PluginSlot> processor =
 							shared->closing ? nullptr : instance->currentProcessor();
+						if (processor)
+							processor->giveParameters(inactive);
 						if (processor && !processor->saveState(result.before, plugin::StateContext::Project))
 							result.before.clear();
 						if (processor && action(*processor))
@@ -945,7 +1002,7 @@ namespace gnubase::engine::plugins
 		try
 		{
 			static_cast<void>(shared->jobs.run(
-				[shared, instance, promise, context]
+				[shared, instance, promise, context, inactive = instance->inactive]
 				{
 					try
 					{
@@ -953,7 +1010,10 @@ namespace gnubase::engine::plugins
 						const std::shared_ptr<PluginSlot> processor =
 							shared->closing ? nullptr : instance->currentProcessor();
 						if (processor)
+						{
+							processor->giveParameters(inactive);
 							result.ok = processor->saveState(result.data, context);
+						}
 						promise->set_value(std::move(result));
 					}
 					catch (...)

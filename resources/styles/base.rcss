@@ -980,6 +980,23 @@ meter .meter-peak
 	display: block;
 }
 
+/* The handle at the top of an automation track that scales a curve segment vertically (reference manual p. 877). Code
+   puts it over the segment's middle and sets the state class .shown. */
+.event-display .automation-scale
+{
+	position: absolute;
+	display: none;
+	width: 24dp;
+	height: 5dp;
+	margin-left: -12dp;
+	pointer-events: none;
+}
+
+.event-display .automation-scale.shown
+{
+	display: block;
+}
+
 /* The volume curve editor around the selected curve points (docs/features/volume-curves.md, reference manual p. 400).
    Code sets where it is and the state class .shown. */
 .event-display .volume-curve-editor

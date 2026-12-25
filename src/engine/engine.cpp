@@ -235,6 +235,8 @@ namespace gnubase::engine
 			[this](ObjectId slot) { return m_audio->slotGeneration(slot); },
 			[this](ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> state)
 			{ m_audio->adoptSlotState(slot, std::move(state)); },
+			[this](ObjectId slot, std::shared_ptr<const std::vector<uint8_t>> before)
+			{ m_audio->restoreSlotState(slot, std::move(before)); },
 			[this](const std::optional<std::vector<ObjectId>>& slots) { return m_audio->saveSlotStates(slots); }});
 		m_audio->setPluginStateChanged([this] { m_project->pluginStateChanged(); });
 		m_project->setSlotEditors({[this](ObjectId slot, bool floating, double scale)
@@ -251,6 +253,8 @@ namespace gnubase::engine
 				{ m_audio->playPreview(std::move(samples), channels, sampleRate, std::move(file)); },
 				[this] { m_audio->stopPreview(); }, [this] { return m_audio->previewPlaying(); },
 				[this] { return m_audio->previewFile(); }});
+		m_project->setTransportState([this] { return m_audio->transportState(); },
+			[this](const TransportState& state) { m_audio->restoreTransport(state); });
 		m_audio->setSlotDescriber(
 			[this](ObjectId slot) { return m_project->describeSlot(m_project->project(), slot); });
 		// The controllers that record-enabled tracks that write automation received from their MIDI input, for
@@ -272,9 +276,9 @@ namespace gnubase::engine
 			{ m_project->beginSelectionSolo(tracks, context); },
 			[this](CommandContext& context) { m_project->restoreSelectionSolo(context); });
 		m_project->setRecords([this] { return m_audio->records(); });
-		const auto recordSetup = [this, recordings = unsavedMediaFolder(settingsDirectory)]
+		const auto recordSetup = [this]
 		{
-			// Into the project's media folder, or for an unsaved project a folder of the user's.
+			// Into the project's media folder, or for a project without a project folder one of the user's.
 			const Project& project = m_project->project();
 			RecordSetup setup;
 			setup.project = m_project->openedRevision();
@@ -293,8 +297,7 @@ namespace gnubase::engine
 				setup.format.text = text;
 			if (m_settings->get(settings::g_audioWaveOver4GB) == "split")
 				setup.format.rf64 = Rf64::Never;
-			const std::string& file = m_project->file();
-			setup.folder = file.empty() ? recordings : mediaFolderFor(std::filesystem::u8path(file));
+			setup.folder = m_project->writeFolder();
 			// With the chord track record-enabled, MIDI and instrument tracks that only monitor play in chord events
 			// too (reference manual p. 1345).
 			const bool chords = project.chords.recordEnable &&
@@ -342,7 +345,7 @@ namespace gnubase::engine
 				"audio tracks can record before the disk with the record folder is full, at the project's "
 				"sample rate and record bit depth; null while no track would record. With the space "
 				"available there in bytes, the channels that would record and the record folder: the "
-				"project's media folder Audio, or for an unsaved project a folder of the user's. The disk "
+				"project's media folder Audio, or for a project without a project folder one of the user's. The disk "
 				"is measured off the command thread: each question starts a measurement unless one runs and "
 				"answers with the folder's last one at once; only while the folder has none yet does it "
 				"wait up to a quarter of a second for it, and both are null while there is none.",
@@ -475,6 +478,7 @@ namespace gnubase::engine
 		m_audio->setChase(chase);
 		m_audio->setMidiResetOnStop(m_settings->get(settings::g_midiResetOnStop));
 		m_audio->setStopAfterPunchOut(m_settings->get(settings::g_audioStopAfterPunchOut));
+		m_audio->applyTransportModes();
 		m_audio->setMeterResetOnStart(m_settings->get(settings::g_meterResetOnStart));
 		m_audio->setMeterLoudness(
 			m_settings->get(settings::g_meterMeasureLoudness), m_settings->get(settings::g_meterHoldOnStop));
@@ -767,6 +771,8 @@ namespace gnubase::engine
 				throw CommandError(problem);
 			Json value = command->handler(context);
 			m_audio->sync(); // a changed project gets a new processing graph
+			if (Json transport = m_audio->takeTransportMove(); !transport.is_null())
+				context.emit("transport.changed", std::move(transport));
 			for (const plugins::SlotInstances::EditorEvent& event : m_audio->takeSlotEditorEvents())
 			{
 				switch (event.kind)
@@ -794,6 +800,8 @@ namespace gnubase::engine
 			if (const std::string problem = validate(value, command->info.result, "result"); !problem.empty())
 				throw CommandError(request.command + " returned an invalid result: " + problem);
 			result.value = std::move(value);
+			if (!query)
+				m_project->announceTitle(context);
 		}
 		catch (const std::exception& error)
 		{

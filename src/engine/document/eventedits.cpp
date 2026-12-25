@@ -2907,13 +2907,13 @@ namespace gnubase::engine
 			return lanes;
 		}
 
-		// Cuts the automation on a range's tracks out of it; with close (Delete Time) it closes the gap by that, as the
-		// events after the range move back.
-		void cutAutomationIn(
-			Project& project, const Range& range, const std::optional<Gap>& close, CommandContext& context)
+		// Cuts the automation on a range's tracks out of it, with lanes only of those; with close (Delete Time) it
+		// closes the gap by that, as the events after the range move back.
+		void cutAutomationIn(Project& project, const Range& range, const std::optional<Gap>& close,
+			CommandContext& context, const std::optional<std::set<ObjectId>>& lanes = std::nullopt)
 		{
 			for (auto& [id, lane] : project.automation)
-				if (inRange(range, lane))
+				if (inRange(range, lane) && (!lanes || lanes->count(id) != 0))
 				{
 					const time::TimeBase base = automationTimeBase(project, lane);
 					freezeTrimBeforeEdit(project, lane, context); // the trim curve is automation of the range too
@@ -2926,18 +2926,26 @@ namespace gnubase::engine
 		// automation.delete (the automation panel's Automation Functions menu, reference manual p. 889): with a
 		// range, the automation in it is cut out as range.delete cuts it, the curve outside keeping its values at
 		// the range's edges, and with virgin territory the range becoming a gap; without a range, the lanes of the
-		// tracks go whole.
+		// tracks go whole. With lanes, of those lanes only, as a range selected on an automation track (p. 881).
 		Json deleteAutomation(Project& project, CommandContext& context)
 		{
 			const Json& parameters = context.parameters();
+			std::optional<std::set<ObjectId>> lanes;
+			if (parameters.contains("lanes"))
+			{
+				require(!parameters.contains("tracks"), "give tracks or lanes, not both");
+				lanes = parameters.at("lanes").get<std::set<ObjectId>>();
+				for (const ObjectId id : *lanes)
+					require(project.automation.count(id) != 0, "no automation lane " + std::to_string(id));
+			}
 			if (parameters.contains("start") || parameters.contains("end"))
 			{
-				cutAutomationIn(project, rangeFrom(project, context, false), std::nullopt, context);
+				cutAutomationIn(project, rangeFrom(project, context, false), std::nullopt, context, lanes);
 				return Json::object();
 			}
 			for (const ObjectId owner : automationOwners(project, parameters))
 				for (auto lane = project.automation.begin(); lane != project.automation.end();)
-					if (automationOwner(lane->second) == owner)
+					if (automationOwner(lane->second) == owner && (!lanes || lanes->count(lane->first) != 0))
 					{
 						context.emit("automationLane.removed", {{"lane", lane->first}});
 						lane = project.automation.erase(lane);
@@ -5341,16 +5349,17 @@ namespace gnubase::engine
 			{"automation.delete", 1,
 				"Deletes automation (the automation panel's Automation Functions menu, reference manual p. 889), one "
 				"undo step. With start and end (project samples, default the locators), the automation in the range "
-				"of the lanes of tracks (ids of tracks and of input and output busses, default every one) is cut out "
-				"as range.delete cuts it: its points, "
+				"of the lanes of tracks (ids of tracks and of input and output busses, default every one) or of lanes "
+				"(ids of automation lanes, instead of tracks) is cut out as range.delete cuts it: its points, "
 				"and the curve between two points that goes across it, the automation outside keeping its curve, "
 				"the value it arrives at the start with holding up to the end; with virgin territory (automation.set) "
 				"the range becomes a gap instead, the point at its start a terminator. Without start and end, the "
-				"lanes themselves of those tracks go with their points (Delete All Automation in Project, Delete "
+				"lanes themselves go with their points (Delete All Automation in Project, Delete "
 				"Automation of Selected Tracks, Delete Automation in Range). A range that deletes nothing changes "
 				"nothing and leaves no undo step.",
 				schema(
-					{{"tracks", {{"type", "array"}, {"items", integer()}}}, {"start", integer()}, {"end", integer()}},
+					{{"tracks", {{"type", "array"}, {"items", integer()}}},
+						{"lanes", {{"type", "array"}, {"items", integer()}}}, {"start", integer()}, {"end", integer()}},
 					{}),
 				Json::object(), false},
 			deleteAutomation);
@@ -5667,8 +5676,8 @@ namespace gnubase::engine
 				fs::path folder;
 				if (parameters.contains("folder"))
 					folder = fs::u8path(parameters.at("folder").get<std::string>());
-				else if (!m_file.empty())
-					folder = fs::u8path(m_file).parent_path();
+				else if (!projectFolder().empty())
+					folder = projectFolder();
 				else
 					folder = m_settingsDirectory;
 				require(!folder.empty(), "the project has no file yet: give folder for the new projects");
