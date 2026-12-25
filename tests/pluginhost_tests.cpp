@@ -33,6 +33,7 @@
 #include <cstring>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <iterator>
 #include <limits>
@@ -161,7 +162,12 @@ namespace
 				++valueRescans;
 		}
 		void requestParamFlush() override { ++flushRequests; }
-		void rescanNotePorts(uint32_t what) override { notePortRescans.fetch_or(what); }
+		void rescanNotePorts(uint32_t what) override
+		{
+			notePortRescans.fetch_or(what);
+			if (onNotePortRescan)
+				onNotePortRescan();
+		}
 		void rescanAudioPorts() override { ++audioPortRescans; }
 		void voiceInfoChanged() override { ++voiceChanges; }
 		bool trackInfo(plugin::TrackInfo& info) const override
@@ -178,6 +184,7 @@ namespace
 		std::atomic<int> flushRequests{0};
 		std::atomic<uint32_t> paramRescans{0};
 		std::atomic<uint32_t> notePortRescans{0};
+		std::function<void()> onNotePortRescan; // [job thread]
 		std::atomic<int> audioPortRescans{0};
 		std::atomic<int> voiceChanges{0};
 		plugin::TrackInfo track;
@@ -3025,6 +3032,37 @@ TEST_CASE("a reloaded crash or hang plugin comes back with its last saved state"
 		CHECK(eventually([&] { return !silent(graph.render(input)); }));
 		CHECK(proxy->failure() == plugin::remote::Failure::None);
 	}
+}
+
+TEST_CASE("a plugin that failed while a job fetched its changes is reloaded once the job is done", "[integration]")
+{
+	plugins::HostManager manager(patientOptions());
+	EngineHost engineHost;
+	const std::unique_ptr<plugin::remote::RemotePlugin> remote =
+		manager.load({"test:stall", "", "GNUbase"}, &engineHost).get();
+	REQUIRE(remote);
+	const uint64_t instance = manager.instanceOf(*remote);
+
+	// The job that passes the plugin's rescan on to the engine lasts until the test releases it. If the test ends
+	// early, the promise goes before the plugin, which releases the job too.
+	std::promise<void> release;
+	manager
+		.run([&engineHost, released = release.get_future().share()]
+			{ engineHost.onNotePortRescan = [released] { released.wait(); }; })
+		.get();
+	flush(*remote, {paramEvent(g_notePorts, plugin::HostNotePorts::Names)});
+	REQUIRE(eventually([&] { return engineHost.notePortRescans.load() != 0; }));
+
+	REQUIRE(manager.kill(remote->host()->processId()));
+	REQUIRE(eventually([&] { return remote->failure() != plugin::remote::Failure::None; }));
+	CHECK(manager.reloadInstance(instance).empty());
+	CHECK(manager.reloadInstance(instance).empty()); // the first one brings it back, so this one does nothing
+	release.set_value();
+	manager.run([] {}).get();
+	const std::vector<plugins::PluginRecovery> recoveries = manager.takeRecoveries();
+	REQUIRE(recoveries.size() == 1);
+	CHECK(recoveries[0].recovered);
+	CHECK(remote->failure() == plugin::remote::Failure::None);
 }
 
 TEST_CASE("a plugin that fails twice is put on the blocklist", "[integration]")
