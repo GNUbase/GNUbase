@@ -3,8 +3,10 @@
 
 #include "plugin/extensions.h"
 #include "plugin/plugin.h"
+#include "pluginhost/ara/aradocument.h"
 #include "pluginhost/noteconverter.h"
 
+#include <ARA_API/ARACLAP.h>
 #include <clap/clap.h>
 
 #include <atomic>
@@ -75,7 +77,8 @@ namespace gnubase::pluginhost::clap
 							 public plugin::Gui,
 							 public plugin::Timers,
 							 public plugin::FileDescriptors,
-							 public plugin::TrackInfoListener
+							 public plugin::TrackInfoListener,
+							 public plugin::RandomAccess
 	{
 	public:
 		// [main] The thread it is created on is its main thread. Creates the CLAP plugin, which init() initializes.
@@ -153,6 +156,9 @@ namespace gnubase::pluginhost::clap
 		bool guiSetTransient(const plugin::WindowHandle& owner) override;
 		bool guiShow() override;
 		bool guiHide() override;
+		// RandomAccess: the plugin's ARA extension
+		bool openAudioSource(const plugin::AudioSource& source) override;
+
 		// Timers, FileDescriptors: the host process's main thread calls these for what the plugin registered.
 		void timerFired(uint32_t timerId) noexcept override;
 		void fileDescriptorReady(int fd, uint32_t flags) noexcept override;
@@ -295,6 +301,8 @@ namespace gnubase::pluginhost::clap
 		const clap_plugin_timer_support_t* m_timerSupport = nullptr;
 		const clap_plugin_posix_fd_support_t* m_fdSupport = nullptr;
 		const clap_plugin_track_info_t* m_trackInfo = nullptr;
+		const clap_ara_plugin_extension_t* m_ara = nullptr;
+		std::unique_ptr<ara::Document> m_araDocument; // once openAudioSource gave the plugin its audio
 
 		// Parameter ids and their cookies, sorted by id: read on the main thread after init and after a rescan of all
 		// parameters, which happens only while the plugin is inactive.

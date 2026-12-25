@@ -258,12 +258,13 @@ namespace gnubase::plugin::remote
 	{
 		PluginInfo info;
 		info.descriptor = plugin.descriptor();
-		for (const std::string_view id : {AudioPorts::extensionId(), ConfigurableAudioPorts::extensionId(),
-				 AudioPortsActivation::extensionId(), NotePorts::extensionId(), NoteNames::extensionId(),
-				 Params::extensionId(), State::extensionId(), Presets::extensionId(), Latency::extensionId(),
-				 Tail::extensionId(), Render::extensionId(), KeySwitches::extensionId(), Voices::extensionId(),
-				 ContextMenu::extensionId(), RemoteControls::extensionId(), Gui::extensionId(),
-				 TrackInfoListener::extensionId(), LowLatency::extensionId(), NoteExpressions::extensionId()})
+		for (const std::string_view id :
+			{AudioPorts::extensionId(), ConfigurableAudioPorts::extensionId(), AudioPortsActivation::extensionId(),
+				NotePorts::extensionId(), NoteNames::extensionId(), Params::extensionId(), State::extensionId(),
+				Presets::extensionId(), Latency::extensionId(), Tail::extensionId(), Render::extensionId(),
+				KeySwitches::extensionId(), Voices::extensionId(), ContextMenu::extensionId(),
+				RemoteControls::extensionId(), Gui::extensionId(), TrackInfoListener::extensionId(),
+				LowLatency::extensionId(), NoteExpressions::extensionId(), RandomAccess::extensionId()})
 		{
 			if (plugin.extension(id) != nullptr)
 				info.extensions.emplace_back(id);
@@ -560,6 +561,29 @@ namespace gnubase::plugin::remote
 			return false;
 		}
 		return true;
+	}
+
+	void write(Writer& writer, const AudioSource& source)
+	{
+		writer.string(source.id);
+		writer.string(source.name);
+		writer.string(source.path);
+		writer.f64(source.sampleRate);
+		writer.u32(source.channelCount);
+		writer.u64(source.frames);
+	}
+
+	bool read(Reader& reader, AudioSource& source)
+	{
+		source.id = reader.string();
+		source.name = reader.string();
+		source.path = reader.string();
+		source.sampleRate = reader.f64();
+		source.channelCount = reader.u32();
+		source.frames = reader.u64();
+		// Comparisons with a value that is no number are false.
+		return reader.ok() && source.sampleRate >= 1.0 && source.sampleRate <= 10'000'000.0 &&
+			source.channelCount >= 1 && source.channelCount <= 64;
 	}
 
 	void write(Writer& writer, const WindowHandle& handle)

@@ -28,6 +28,7 @@ GNUbase is licensed under the GPL-3.0-or-later, so everything that goes into it 
 | [Lua](https://www.lua.org) | `ext/lua` | scripting | yes, linked statically | MIT | the end of `ext/lua/lua.h` |
 | [cpp-httplib](https://github.com/yhirose/cpp-httplib) | `ext/cpp-httplib` | the MCP server's HTTP transport | yes, header-only | MIT | `ext/cpp-httplib/LICENSE` |
 | [CLAP](https://github.com/free-audio/clap) | `ext/clap` | the CLAP plugin interface, for the CLAP adapter of the plugin host and the test plugins | yes, in `gnubase-pluginhost`; header-only | MIT | `ext/clap/LICENSE` |
+| [ARA API](https://github.com/Celemony/ARA_API) and [ARA Library](https://github.com/Celemony/ARA_Library) 2.3.0 | `ext/ara` | the ARA 2 plugin interfaces and their C++ host classes, for plugins that edit audio clips ([features/extensions.md](features/extensions.md)); the plugin classes, for the ARA test plugin | yes, in `gnubase-pluginhost`, linked statically: the interfaces and the host classes | Apache-2.0 | `ext/ara/ARA_API/LICENSE.txt`, `ext/ara/ARA_Library/LICENSE.txt` |
 | [VST3 SDK](https://github.com/GNUbase/vst3sdk) | `ext/vst3sdk` (GNUbase mirror, [dependencies.md](dependencies.md#vst3-sdk)) | the VST3 plugin interfaces, for the VST3 adapter of the plugin host and the test plugins; the module loader and host classes, for the adapter | yes, in `gnubase-pluginhost`, linked statically (the interfaces and parts of `public.sdk`) | MIT | `ext/vst3sdk/LICENSE.txt` |
 | [ASIO SDK](https://github.com/GNUbase/asio) 2.3.4 | `ext/asio` (GNUbase mirror, [dependencies.md](dependencies.md)) | the ASIO audio backend | Windows only: its headers | GPL-3.0-only, the open option of its dual license (the other is proprietary) | `ext/asio/LICENSE.txt` |
 | [Catch2](https://github.com/catchorg/Catch2) | `ext/Catch2` | tests | no, only test programs | BSL-1.0 | `ext/Catch2/LICENSE.txt` |
@@ -56,6 +57,7 @@ The JSON library's repository also contains files under Apache-2.0, BSD-3-Clause
 ## Why these licenses are compatible
 
 - **zlib, MIT, BSD-3-Clause and BSL-1.0** are permissive licenses that the Free Software Foundation lists as GPL-compatible.
+- **Apache-2.0** is compatible with version 3 of the GPL, though not with version 2.
 - **Unlicense and MIT-0** put the code in the public domain or allow everything without conditions, so they are compatible with any license.
 - **GPL-3.0** is GNUbase's own license; HIDAPI is used under it or under BSD-3-Clause.
 - **GPL-2.0-or-later** lets Rubber Band Library and FAAD2 be used under the GPL-3.0, GNUbase's license. Its authors also sell it under a commercial license, which GNUbase doesn't need.

@@ -21,6 +21,10 @@
 #include <stdexcept>
 #include <string>
 
+// The ids of ARA's VST3 interfaces.
+DEF_CLASS_IID(ARA::IPlugInEntryPoint)
+DEF_CLASS_IID(ARA::IPlugInEntryPoint2)
+
 namespace gnubase::pluginhost::vst3
 {
 	namespace
@@ -337,6 +341,9 @@ namespace gnubase::pluginhost::vst3
 		if (m_active)
 			stopComponent();   // without reading buses the plugin asked to change: it goes now
 		m_editor.disconnect(); // the view goes before its controller, and an open menu's targets before the view
+		m_araDocument = nullptr;
+		m_ara = nullptr;
+		m_araEntry = nullptr;
 		if (m_componentConnection != nullptr && m_controllerConnection != nullptr)
 		{
 			m_componentConnection->disconnect(m_controllerConnection);
@@ -410,15 +417,8 @@ namespace gnubase::pluginhost::vst3
 			terminate();
 			return false;
 		}
-		// Asked once between initialize and activation, as VST3 requires; a component without the interface wants
-		// all the context the host has.
-		m_hasContextRequirements = false;
-		m_contextRequirements = 0;
-		if (const vst::IPtr<ContextNeed> requirements = vst::U::cast<ContextNeed>(m_processor))
-		{
-			m_contextRequirements = requirements->getProcessContextRequirements();
-			m_hasContextRequirements = true;
-		}
+		m_ara = vst::U::cast<ARA::IPlugInEntryPoint>(m_component);
+		m_araEntry = vst::U::cast<ARA::IPlugInEntryPoint2>(m_component);
 		if (m_separateController)
 		{
 			m_componentConnection = vst::U::cast<vst::Vst::IConnectionPoint>(m_component);
@@ -653,6 +653,15 @@ namespace gnubase::pluginhost::vst3
 			return false;
 		if (m_active)
 			return true;
+		// Asked once between initialize and activation, as VST3 requires, and as late as this because ARA
+		// binds the component before; a component without the interface wants all the context the host has.
+		m_hasContextRequirements = false;
+		m_contextRequirements = 0;
+		if (const vst::IPtr<ContextNeed> requirements = vst::U::cast<ContextNeed>(m_processor))
+		{
+			m_contextRequirements = requirements->getProcessContextRequirements();
+			m_hasContextRequirements = true;
+		}
 		vst::Vst::ProcessSetup setup{
 			vstProcessMode(m_mode), vst::Vst::kSample32, static_cast<vst::int32>(maxFrames), sampleRate};
 		if (!succeeded(m_processor->setupProcessing(setup)))
@@ -819,6 +828,8 @@ namespace gnubase::pluginhost::vst3
 			return nullptr;
 		if (id == plugin::TrackInfoListener::extensionId() && m_infoListener == nullptr)
 			return nullptr;
+		if (id == plugin::RandomAccess::extensionId() && (m_ara == nullptr || m_araEntry == nullptr))
+			return nullptr;
 		if (id == plugin::MenuPopup::extensionId() && !m_handler.canPopUpMenu())
 			return nullptr;
 		// Whether the controller has a view shows when the host asks for its window kinds: creating one here to find
@@ -833,7 +844,7 @@ namespace gnubase::pluginhost::vst3
 		return plugin::provide<plugin::AudioPorts, plugin::ConfigurableAudioPorts, plugin::AudioPortsActivation,
 			plugin::NotePorts, plugin::Params, plugin::State, plugin::Presets, plugin::Latency, plugin::Tail,
 			plugin::NoteNames, plugin::KeySwitches, plugin::NoteExpressions, plugin::TrackInfoListener,
-			plugin::MenuPopup>(this, id);
+			plugin::MenuPopup, plugin::RandomAccess>(this, id);
 	}
 
 	void Vst3Plugin::sendTrackInfo()
@@ -874,6 +885,11 @@ namespace gnubase::pluginhost::vst3
 		while (m_deferred.tryPop(call))
 			runDeferred(call);
 		updateController();
+		if (m_araDocument)
+		{
+			m_araDocument->update();
+			m_host.requestCallback(); // again with the next pass of the host's main loop
+		}
 	}
 
 	void Vst3Plugin::updateController()
@@ -2173,10 +2189,29 @@ namespace gnubase::pluginhost::vst3
 
 	// ---- State and presets ----
 
+	bool Vst3Plugin::openAudioSource(const plugin::AudioSource& source)
+	{
+		if (!m_initialized || m_active || m_ara == nullptr || m_araEntry == nullptr || m_araDocument)
+			return false;
+		const ARA::ARAFactory* factory = m_ara->getFactory();
+		if (factory == nullptr)
+			return false;
+		m_araDocument = ara::Document::open(
+			*factory, source, [this](auto controller, auto known, auto assigned)
+			{ return m_araEntry->bindToDocumentControllerWithRoles(controller, known, assigned); },
+			[this] { stateDirty(); });
+		m_host.requestCallback();
+		return m_araDocument != nullptr;
+	}
+
+	// With an audio source, the state is the plugin's edits of it: what else the plugin saves is for its use as an
+	// insert effect.
 	bool Vst3Plugin::saveState(std::vector<uint8_t>& data, plugin::StateContext /*context*/)
 	{
 		if (!m_initialized)
 			return false;
+		if (m_araDocument)
+			return m_araDocument->save(data);
 		giveWaitingValues(); // the state is the processor's
 		updateController();  // whose values may be all that is saved
 		MemoryStream component;
@@ -2203,6 +2238,8 @@ namespace gnubase::pluginhost::vst3
 
 	bool Vst3Plugin::loadState(const uint8_t* data, size_t size, plugin::StateContext /*context*/)
 	{
+		if (m_araDocument)
+			return m_araDocument->load(data, size);
 		PresetFile preset;
 		if (!m_initialized || !readPresetFile(data, size, preset) ||
 			!sameClassId(preset.classId, classIdText(m_classId)))

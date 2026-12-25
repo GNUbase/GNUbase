@@ -16,6 +16,7 @@
 #include <map>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -104,9 +105,9 @@ namespace gnubase::plugin::remote
 	// changed and passes it on to the engine's host extensions.
 	//
 	// Extensions: AudioPorts, ConfigurableAudioPorts, AudioPortsActivation, NotePorts, NoteNames, Params, State,
-	// Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, RemoteControls, Gui, LowLatency and
-	// NoteExpressions, for the ids the remote plugin has, and TrackInfoListener for the engine. The others come with
-	// their tickets.
+	// Presets, Latency, Tail, Render, KeySwitches, Voices, ContextMenu, RemoteControls, Gui, LowLatency,
+	// NoteExpressions and RandomAccess, for the ids the remote plugin has, and TrackInfoListener for the engine. The
+	// others come with their tickets.
 	class RemotePlugin final : public Plugin,
 							   public AudioPorts,
 							   public ConfigurableAudioPorts,
@@ -127,7 +128,8 @@ namespace gnubase::plugin::remote
 							   public Gui,
 							   public TrackInfoListener,
 							   public LowLatency,
-							   public NoteExpressions
+							   public NoteExpressions,
+							   public RandomAccess
 	{
 	public:
 		// The plugin `id` in the file `path`, to create in `host` on init(). `engineHost` is what the plugin asks of
@@ -234,6 +236,9 @@ namespace gnubase::plugin::remote
 		// NoteExpressions: asks the instance each time too.
 		std::vector<NoteExpressionInfo> noteExpressions(uint32_t port, uint32_t channel) override;
 
+		// RandomAccess: a move or a reload gives the new instance the same audio.
+		bool openAudioSource(const AudioSource& source) override;
+
 		// [main] The host process the instance runs in.
 		std::shared_ptr<HostConnection> host() const;
 		const std::string& path() const { return m_path; }
@@ -315,6 +320,7 @@ namespace gnubase::plugin::remote
 		static HostConnection::Reply call(
 			Binding& binding, Message type, const std::vector<uint8_t>& body, std::chrono::milliseconds timeout);
 		bool create(Binding& binding, PluginInfo& info, std::string& error);
+		bool openIn(Binding& binding, const AudioSource& source, std::string& error) const;
 		bool describeIn(Binding& binding, PluginInfo& info, std::string& error) const;
 		bool activateIn(Binding& binding, PluginInfo& info, std::string& error);
 		bool applyMode(Binding& binding, std::chrono::milliseconds timeout); // under m_callMutex
@@ -423,6 +429,8 @@ namespace gnubase::plugin::remote
 		// The port layouts the engine configured, the last request per port, replayed on a new instance after a move
 		// or a reload. Under m_callMutex.
 		std::vector<AudioPortRequest> m_portRequests;
+		// The audio the engine opened (openAudioSource), which every instance gets when it is created.
+		std::optional<AudioSource> m_audioSource;
 		// The ports the engine switched, also replayed: 0 never switched, 1 off, 2 on. Inputs first, then outputs.
 		// Written on the main thread and, while the plugin processes, on the audio thread.
 		std::array<std::atomic<uint8_t>, size_t{2} * g_maxPorts> m_portActive{};

@@ -3,16 +3,18 @@
 # plugin in <build>/plugins/<config>/vst3, with each platform's layout. All of them are also linked into one static
 # library for the test format of the tests' plugin host (tests/pluginhost/testformat.h).
 
-set(GNUBASE_TEST_PLUGINS analyzer gain synth latency paramstress crash hang stateblob sidechain sidechaininstrument)
+set(GNUBASE_TEST_PLUGINS analyzer gain synth latency paramstress crash hang stateblob sidechain sidechaininstrument ara)
 set(GNUBASE_TEST_PLUGINS_DIR "${CMAKE_BINARY_DIR}/plugins/$<CONFIG>" PARENT_SCOPE)
 
 # The format-independent part and each format's wrapper, compiled once and linked into every plugin. Object libraries,
 # because nothing in a plugin's own code refers to the wrapper's entry points, so a static library would drop them.
 add_library(gnubase-testplugin-clap OBJECT common/testplugin.cpp common/testplugin.h clap/wrapper.cpp)
 target_link_libraries(gnubase-testplugin-clap PUBLIC clap-sdk)
+target_include_directories(gnubase-testplugin-clap SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/ext/ara)
 add_library(gnubase-testplugin-vst3 OBJECT common/testplugin.cpp common/testplugin.h vst3/wrapper.cpp)
 target_link_libraries(gnubase-testplugin-vst3 PUBLIC vst3-sdk)
 target_include_directories(gnubase-testplugin-vst3 PRIVATE ${PROJECT_SOURCE_DIR}/src)
+target_include_directories(gnubase-testplugin-vst3 SYSTEM PRIVATE ${PROJECT_SOURCE_DIR}/ext/ara)
 
 # The VST3 bundle's architecture folder on Windows and Linux (Contents/<architecture>/), as the VST3 format names it.
 if(WIN32)
@@ -106,6 +108,10 @@ foreach(name IN LISTS GNUBASE_TEST_PLUGINS)
 		set_target_properties(${vst3Target} PROPERTIES LIBRARY_OUTPUT_DIRECTORY
 			"${CMAKE_BINARY_DIR}/plugins/$<CONFIG>/vst3/gnubase-test-${name}.vst3/Contents/${vst3Architecture}")
 	endif()
+	if(name STREQUAL "ara")
+		target_link_libraries(${clapTarget} PRIVATE ara-plugin)
+		target_link_libraries(${vst3Target} PRIVATE ara-plugin)
+	endif()
 	list(APPEND pluginTargets ${clapTarget} ${vst3Target})
 
 	foreach(format clap vst3)
@@ -135,8 +141,11 @@ add_custom_target(gnubase-test-plugins DEPENDS ${pluginTargets})
 
 # The static library: each plugin's pluginDescriptor() and createPlugin() get the plugin's name as a prefix, e.g.
 # gainPluginDescriptor(), so they don't collide in one program.
+# The ARA plugin is left out: only the formats' adapters use ARA.
 set(staticObjects "")
-foreach(name IN LISTS GNUBASE_TEST_PLUGINS)
+set(staticPlugins ${GNUBASE_TEST_PLUGINS})
+list(REMOVE_ITEM staticPlugins ara)
+foreach(name IN LISTS staticPlugins)
 	set(target gnubase-test-${name}-static)
 	add_library(${target} OBJECT common/${name}.cpp)
 	target_compile_definitions(${target} PRIVATE pluginDescriptor=${name}PluginDescriptor

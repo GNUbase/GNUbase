@@ -842,4 +842,34 @@ namespace gnubase::plugin
 	protected:
 		~LowLatency() = default;
 	};
+
+	// The audio that a plugin edits as a whole: a file the host process can read.
+	struct AudioSource
+	{
+		std::string id;   // stable, as the plugin's saved edits refer to it
+		std::string name; // for the user
+		std::string path; // a WAV file
+		double sampleRate = 0.0;
+		uint32_t channelCount = 0;
+		uint64_t frames = 0;
+	};
+
+	// The descriptor feature of plugins with RandomAccess, which is CLAP's name for ARA.
+	inline constexpr std::string_view g_randomAccessFeature = "ara:supported";
+
+	// Random access to audio (docs/features/extensions.md, reference manual pp. 703-709): instead of hearing its input,
+	// the plugin reads an audio file whole, edits it in its editor and plays the edited audio, frame n of the file at
+	// the transport position n. ARA 2 plugins have it.
+	class RandomAccess
+	{
+	public:
+		static constexpr std::string_view extensionId() { return "gnubase.random-access"; }
+
+		// [main, inactive] Gives the plugin its audio, before its first activation, state or editor and only once. From
+		// then on State saves and loads the plugin's edits of it, and HostState::markStateDirty says that they changed.
+		virtual bool openAudioSource(const AudioSource& source) = 0;
+
+	protected:
+		~RandomAccess() = default;
+	};
 }

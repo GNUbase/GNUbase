@@ -116,6 +116,7 @@ namespace gnubase::testplugins
 		const float* const* sidechain = nullptr;
 		uint32_t sidechainChannels = 0;
 		uint32_t frames = 0;
+		int64_t position = 0; // of the first frame in the project, in samples, for the ARA test plugin
 		const EventInput* events = nullptr;
 		EventOutput* outEvents = nullptr;
 	};
@@ -128,6 +129,8 @@ namespace gnubase::testplugins
 		bool instrument = false; // an instrument has a note input and no audio input
 		bool analyzer = false;   // an analyzer has the analyzer feature alone, without audio-effect
 		bool sidechain = false;  // has a side-chain input port
+		// The ARA test plugin's ARA::ARAFactory; the others have none.
+		const void* (*araFactory)() = nullptr;
 	};
 
 	constexpr uint32_t g_channels = 2; // every test plugin has stereo ports
@@ -182,6 +185,14 @@ namespace gnubase::testplugins
 		virtual bool loadPreset(std::string_view /*key*/) { return false; }
 		// Main thread: called when the host answered requestCallback. The test format's wrappers call it.
 		virtual void onMainThread() {}
+		// Main thread: the host shows the editor (CLAP only).
+		virtual void editorShown() {}
+		// Main thread: binds the ARA test plugin to an ARA document controller; returns its
+		// ARA::ARAPlugInExtensionInstance.
+		virtual const void* bindToAra(void* /*controller*/, int32_t /*knownRoles*/, int32_t /*assignedRoles*/)
+		{
+			return nullptr;
+		}
 
 	protected:
 		// Renders frames [from, to) of the block.

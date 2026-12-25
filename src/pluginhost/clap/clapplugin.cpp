@@ -679,6 +679,7 @@ namespace gnubase::pluginhost::clap
 			stopProcessing();
 		deactivate();
 		guiDestroy();
+		m_araDocument = nullptr;
 		m_plugin->destroy(m_plugin);
 	}
 
@@ -745,6 +746,9 @@ namespace gnubase::pluginhost::clap
 		m_trackInfo = static_cast<const clap_plugin_track_info_t*>(find(CLAP_EXT_TRACK_INFO));
 		if (m_trackInfo == nullptr)
 			m_trackInfo = static_cast<const clap_plugin_track_info_t*>(find(CLAP_EXT_TRACK_INFO_COMPAT));
+		m_ara = static_cast<const clap_ara_plugin_extension_t*>(find(CLAP_EXT_ARA_PLUGINEXTENSION));
+		if (m_ara == nullptr)
+			m_ara = static_cast<const clap_ara_plugin_extension_t*>(find(CLAP_EXT_ARA_PLUGINEXTENSION_COMPAT));
 		m_timerSupport = static_cast<const clap_plugin_timer_support_t*>(find(CLAP_EXT_TIMER_SUPPORT));
 #ifndef _WIN32
 		m_fdSupport = static_cast<const clap_plugin_posix_fd_support_t*>(find(CLAP_EXT_POSIX_FD_SUPPORT));
@@ -837,7 +841,8 @@ namespace gnubase::pluginhost::clap
 				(m_portActivation == nullptr || m_portActivation->set_active == nullptr)) ||
 			(id == plugin::NotePorts::extensionId() && m_notePorts == nullptr) ||
 			(id == plugin::Params::extensionId() && m_params == nullptr) ||
-			(id == plugin::State::extensionId() && m_state == nullptr && m_stateContext == nullptr) ||
+			(id == plugin::State::extensionId() && m_state == nullptr && m_stateContext == nullptr &&
+				m_ara == nullptr) ||
 			(id == plugin::Presets::extensionId() && m_module->presetDiscoveryFactory() == nullptr &&
 				m_presetLoad == nullptr) ||
 			(id == plugin::Latency::extensionId() && m_latency == nullptr) ||
@@ -853,6 +858,7 @@ namespace gnubase::pluginhost::clap
 			(id == plugin::Gui::extensionId() && m_gui == nullptr) ||
 			(id == plugin::Timers::extensionId() && m_timerSupport == nullptr) ||
 			(id == plugin::FileDescriptors::extensionId() && m_fdSupport == nullptr) ||
+			(id == plugin::RandomAccess::extensionId() && m_ara == nullptr) ||
 			(id == plugin::TrackInfoListener::extensionId() &&
 				(m_trackInfo == nullptr || m_trackInfo->changed == nullptr));
 		if (missing)
@@ -860,8 +866,8 @@ namespace gnubase::pluginhost::clap
 		return plugin::provide<plugin::AudioPorts, plugin::ConfigurableAudioPorts, plugin::AudioPortsActivation,
 			plugin::NotePorts, plugin::Params, plugin::State, plugin::Presets, plugin::Latency, plugin::Tail,
 			plugin::Voices, plugin::Render, plugin::NoteNames, plugin::RemoteControls, plugin::ContextMenu,
-			plugin::MenuPopup, plugin::Gui, plugin::Timers, plugin::FileDescriptors, plugin::TrackInfoListener>(
-			this, id);
+			plugin::MenuPopup, plugin::Gui, plugin::Timers, plugin::FileDescriptors, plugin::TrackInfoListener,
+			plugin::RandomAccess>(this, id);
 	}
 
 	void ClapPlugin::onMainThread()
@@ -896,6 +902,11 @@ namespace gnubase::pluginhost::clap
 			m_hostGui->guiClosed(closed == uint8_t{2});
 		if (m_initialized && m_callback.exchange(false, std::memory_order_acq_rel))
 			m_plugin->on_main_thread(m_plugin);
+		if (m_araDocument)
+		{
+			m_araDocument->update();
+			m_host.requestCallback(); // again with the next pass of the host's main loop
+		}
 	}
 
 	// ---- Processing ----
@@ -1520,8 +1531,27 @@ namespace gnubase::pluginhost::clap
 
 	// ---- State, latency, tail, rendering ----
 
+	bool ClapPlugin::openAudioSource(const plugin::AudioSource& source)
+	{
+		if (!m_initialized || m_active || m_ara == nullptr || m_araDocument)
+			return false;
+		const ARA::ARAFactory* factory = m_ara->get_factory(m_plugin);
+		if (factory == nullptr)
+			return false;
+		m_araDocument = ara::Document::open(
+			*factory, source, [this](auto controller, auto known, auto assigned)
+			{ return m_ara->bind_to_document_controller(m_plugin, controller, known, assigned); },
+			[this] { markStateDirty(); });
+		m_host.requestCallback();
+		return m_araDocument != nullptr;
+	}
+
+	// With an audio source, the state is the plugin's edits of it: what else the plugin saves is for its use as an
+	// insert effect.
 	bool ClapPlugin::saveState(std::vector<uint8_t>& data, plugin::StateContext context)
 	{
+		if (m_araDocument)
+			return m_araDocument->save(data);
 		data.clear();
 		const clap_ostream_t stream{&data, writeState};
 		if (m_stateContext != nullptr)
@@ -1531,6 +1561,8 @@ namespace gnubase::pluginhost::clap
 
 	bool ClapPlugin::loadState(const uint8_t* data, size_t size, plugin::StateContext context)
 	{
+		if (m_araDocument)
+			return m_araDocument->load(data, size);
 		StateReader reader{data, size, 0};
 		const clap_istream_t stream{&reader, readState};
 		if (m_stateContext != nullptr)

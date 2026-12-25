@@ -137,6 +137,28 @@ if(NOT EXISTS "${PROJECT_SOURCE_DIR}/ext/clap/include/clap/clap.h")
 endif()
 add_library(clap-sdk INTERFACE)
 target_include_directories(clap-sdk SYSTEM INTERFACE ${PROJECT_SOURCE_DIR}/ext/clap/include)
+# The ARA SDK (Audio Random Access, docs/features/extensions.md): its interfaces and the C++ classes for its host side,
+# for the plugin host, and with the ARA test plugin those for a plugin's side, which check every call of the host.
+set(ara "${PROJECT_SOURCE_DIR}/ext/ara")
+if(NOT EXISTS "${ara}/ARA_API/ARAInterface.h" OR NOT EXISTS "${ara}/ARA_Library/Dispatch/ARAHostDispatch.h")
+	message(FATAL_ERROR "The ARA SDK is missing. Fetch it with\n"
+		"  git submodule update --init ext/ara/ARA_API ext/ara/ARA_Library")
+endif()
+add_library(ara-host STATIC ${ara}/ARA_Library/Dispatch/ARAHostDispatch.cpp)
+target_compile_definitions(ara-host PUBLIC ARA_ENABLE_DEBUG_OUTPUT=0 ARA_ENABLE_INTERNAL_ASSERTS=0
+	ARA_VALIDATE_API_CALLS=0)
+add_library(ara-plugin STATIC EXCLUDE_FROM_ALL
+	${ara}/ARA_Library/Debug/ARADebug.c
+	${ara}/ARA_Library/Dispatch/ARAPlugInDispatch.cpp
+	${ara}/ARA_Library/PlugIn/ARAPlug.cpp
+	${ara}/ARA_Library/Utilities/ARAChannelFormat.cpp)
+target_compile_definitions(ara-plugin PUBLIC ARA_ENABLE_DEBUG_OUTPUT=0 ARA_ENABLE_INTERNAL_ASSERTS=0
+	ARA_VALIDATE_API_CALLS=1)
+foreach(library ara-host ara-plugin)
+	target_include_directories(${library} SYSTEM PUBLIC ${ara})
+	set_target_properties(${library} PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden
+		CXX_VISIBILITY_PRESET hidden)
+endforeach()
 # The VST3 SDK's interfaces, header-only: GNUbase implements and calls the interfaces itself. The SDK's C++ namespace
 # is read from its header and passed as GNUBASE_VST3_NS, so GNUbase code refers to it only through the alias in
 # src/pluginhost/vst3/vst3ns.h (docs/dependencies.md). The plugin host's VST3 adapter needs it in every build.
