@@ -301,7 +301,9 @@ namespace gnubase::ui
 		for (Rml::Element* element : all(time ? "[time=" + field + "]" : "[field=" + field + "]"))
 			if (element->IsVisible(true) && (!time || attribute(*element, "format", "primary") == "primary"))
 			{
+				// A whole double click: a value field, such as the tempo, starts editing with the click that ends it.
 				element->DispatchEvent(Rml::EventId::Dblclick, Rml::Dictionary());
+				element->DispatchEvent(Rml::EventId::Click, Rml::Dictionary());
 				return true;
 			}
 		return false;
