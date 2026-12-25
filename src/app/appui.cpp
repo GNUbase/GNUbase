@@ -821,6 +821,7 @@ namespace gnubase::app
 			  { showAudioFallback(event.data.at("failed"), event.data.at("device")); })),
 		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui")
 	{
+		chooseLanguage(resources / "strings");
 		m_strings.setPseudoLocalized(pseudoLocalized);
 		m_files.setProjectSetupOpener([this](ui::Window& window) { openSettingsDialog(window, "projectSetup"); });
 		ui::registerLocalization(m_rmlui, m_strings);

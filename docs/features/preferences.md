@@ -66,7 +66,9 @@ presets to preferences and clients can tell them from the settings that have a p
   - General: Auto Save, Auto Save Interval, Maximum Number of Auto Save Files (`project.autoSave*`), Maximum Undo
     Steps (`editing.maxUndoSteps`, [edit-history.md](edit-history.md), p. 112), Run Setup on Create New Project
     (`project.runSetupOnCreateNewProject`, [project-setup.md](project-setup.md), p. 128), Open Last Project on Startup
-    (`project.openLastProjectOnStartup`, [project-files.md](project-files.md), p. 1609).
+    (`project.openLastProjectOnStartup`, [project-files.md](project-files.md), p. 1609), Language (`ui.language`,
+    [localization.md](localization.md), p. 1608), which lists the translations there are and takes effect after a
+    restart.
   - MIDI: Chase Events for notes, controllers, program changes and pitch bend, and Chase not limited to Part Boundaries
     (`midi.chase*`); Reset on Stop (`midi.resetOnStop`, [midi-output.md](midi-output.md), p. 1610), which resets
     instruments and open MIDI ports when playback stops; Never Reset Chased Controllers

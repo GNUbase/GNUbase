@@ -1850,6 +1850,10 @@ namespace gnubase::engine::settings
 					"one version: Show Version Name in Track List in the Track Versions pop-up menu (reference manual "
 					"p. 231).",
 					Json{{"type", "boolean"}}, true},
+				{"ui.language",
+					"The language of the UI: a file name in resources/strings without .json, such as en or de. A "
+					"change takes effect the next time GNUbase starts.",
+					Json{{"type", "string"}}, "en", true},
 				{"ui.theme", "The theme's folder name in resources/themes.", Json{{"type", "string"}}, "gnubase", true},
 				{"ui.timeDisplay",
 					"The time display window's options: beatCountOnly shows only the beat in its bar, size is the "

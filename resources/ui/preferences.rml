@@ -454,7 +454,9 @@
 				{key = "project.runSetupOnCreateNewProject",
 					label = gnubase.ui.translate{id="preferences.runSetupOnCreateNewProject"}},
 				{key = "project.openLastProjectOnStartup",
-					label = gnubase.ui.translate{id="preferences.openLastProjectOnStartup"}}}},
+					label = gnubase.ui.translate{id="preferences.openLastProjectOnStartup"}},
+				{key = "ui.language", label = gnubase.ui.translate{id="preferences.language"},
+					choices = "languages"}}},
 			{id = "midi", name = pageMidi, items = {
 				{key = "midi.resetOnStop", label = gnubase.ui.translate{id="preferences.resetOnStop"}},
 				{key = "midi.neverResetChasedControllers",
@@ -641,6 +643,11 @@
 					choices = {}
 					for _, theme in ipairs(prefs.themes) do
 						choices[#choices + 1] = {theme.id, theme.name, true}
+					end
+				elseif choices == "languages" then
+					choices = {}
+					for _, language in ipairs(prefs.languages) do
+						choices[#choices + 1] = {language.id, language.name, true}
 					end
 				end
 				if item.number then
@@ -1166,6 +1173,7 @@
 			end
 			prefs.toolDefaults = gnubase.ui.toolModifierDefaults().modifiers
 			prefs.themes = gnubase.ui.themes().themes
+			prefs.languages = gnubase.ui.languages().languages
 			prefs.values = {}
 			for key, value in pairs(prefs.saved) do
 				prefs.values[key] = value

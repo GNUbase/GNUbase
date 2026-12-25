@@ -804,7 +804,11 @@ namespace gnubase::app
 		// Runs run, which runs Lua, as one undo step named action (history.join); prints its error.
 		void runAsOneStep(const std::string& action, const std::function<std::optional<std::string>()>& run);
 		void toggleScriptConsole();
+		// The UI's language (docs/features/localization.md, "Translations"): the user setting ui.language when the app
+		// starts, before any text shows. strings is the folder with the string tables.
+		void chooseLanguage(const std::filesystem::path& strings);
 		void addLocalizationFunctions();
+		std::vector<ui::Language> m_languages;
 
 		void addSettingsWindow();
 		void toggleSettings();

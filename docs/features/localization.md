@@ -1,6 +1,6 @@
 The localization foundation (#52, M04) lives in `src/ui/stringtable.h`. It is UI code: the headless engine keeps its
 command names, schemas and data independent of the language in which the UI presents them. The table supports English
-lookup, named arguments, plural selection and pseudo-localized lookup. The UI loads it at startup and exposes it to RML,
+lookup, translations, named arguments, plural selection and pseudo-localized lookup. The UI loads it at startup and exposes it to RML,
 Lua and C++; the script console, the tempo, signature and bar dialogs, the project file and pool dialogs, the track and
 bus dialogs, the export and render dialogs, the mixer dialogs, the recording and click dialogs, the project and event
 color setup dialogs, the start screen, the transport controls and time display, the Windows dialog, the preferences and
@@ -11,9 +11,39 @@ migrated. The rest of the UI follows in later slices of #52.
 - **Catalog.** `resources/strings/en.json` is the English string table, containing common actions, script-console
   messages, a counted track selection message and the text of the migrated dialogs. It is a nonempty JSON object with
   stable ids such as `common.save`. A value is either a string or an object with exactly two string members, `one` and
-  `other`. No other languages or plural rules are included. `ui::StringTable` reads and validates the whole catalog at
+  `other`. `ui::StringTable` reads and validates the whole catalog at
   construction. Missing files, malformed JSON, duplicate keys, empty ids and invalid entries are errors that name the
   catalog; entry validation also names the message id.
+- **Translations** (#172). A translation is a catalog of its own next to the English one, named after the language, such
+  as `resources/strings/de.json`, with some or all of the English ids. Its message `language.name` is what the language
+  calls itself. The user setting `ui.language` (`en` by default), Language on the General page of the preferences
+  (reference manual p. 1608), names it. As in the reference, a change takes effect the next time GNUbase starts:
+  `app::AppUi::chooseLanguage` puts the translation's messages in place of the English ones (`StringTable::translate`)
+  before any text shows. What a translation lacks stays English, and so does an entry that doesn't fit, one with other
+  arguments than the English message, for example, with a warning in the log. A language without a file is English.
+  Pseudo mode changes the translated messages. Engine errors, undo step names, command descriptions and the UI that
+  isn't migrated yet (above) are English in every language. There is a German translation of the menus, the toolbar, the
+  transport, the start screen, the project files' questions, Add Track, the workspaces and the settings window.
+- **Translating.** Contributors need no build, only an installed GNUbase and Python:
+  1. `python tools/translations.py fr` makes `resources/strings/fr.json`, or brings an existing one up to date: it puts
+     the messages in the English order, removes those that English no longer has, and prints the ones not translated
+     yet as JSON.
+  2. Translate printed messages and paste them into the file, `language.name` first. Any part is useful: the rest stays
+     English. Keep the names in braces, such as `{name}`, as they are, but put them where the language needs them, and
+     keep the dots at the end of menu items that open a dialog. A message that is the same in both languages goes in
+     too, so that it counts as translated. Texts are plain text, not markup.
+  3. Run the tool again, which sorts the new messages in.
+  4. Try it: put the file into the `resources/strings` folder of GNUbase, choose the language in the preferences and
+     start GNUbase again. `--pseudo-localize` shows without a translation where longer texts don't fit.
+  5. Open a pull request with the file. `tests/stringtable_tests.cpp` checks every shipped translation: valid messages
+     with the English arguments, in the English order.
+
+  When a change adds English messages, translations catch up later; one that removes messages or changes their
+  arguments runs the tool for each language, or the test says which entries don't fit any more. A message whose meaning changes gets a
+  new id, so that no old translation says something else. Plural messages have the forms `one` (exactly 1) and `other`,
+  as English and German do. A language that needs other forms or another rule, such as French, whose `one` counts 0 too,
+  or Polish with its `few`, needs them in `StringTable::plural` first. A script that the fonts lack needs a font
+  ([fonts.md](fonts.md)).
 - **Lookup.** `strings.text("common.save")` returns plain UTF-8 text. Callers must encode it when inserting it into
   RML, as they must with any user text; the table contains text, never markup. An unknown id returns that id unchanged,
   including in pseudo mode, and logs one warning per id for the lifetime of the table, shared between plain and plural
