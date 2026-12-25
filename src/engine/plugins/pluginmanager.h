@@ -109,10 +109,13 @@ namespace gnubase::engine::plugins
 			plugin::Descriptor descriptor;
 			std::string path;
 			std::optional<FileStamp> stamp;
-			bool cached = false; // from the scan cache at startup; no scan has looked at its file yet
+			bool cached = false;  // from the scan cache at startup; no scan has looked at its file yet
+			bool bridged = false; // the file needs a plugin bridge (bridgeFor)
 		};
 
 		std::optional<Known> lookup(const std::string& id) const;
+		// noteLoaded for a file whose need for a bridge the caller knows already.
+		bool noteLoaded(const PluginRef& ref, const plugin::Descriptor& descriptor, bool bridged);
 		// [startup] Makes the plugins of the scan cache known whose files are still in the folders.
 		void loadCache(const std::vector<std::filesystem::path>& folders);
 		// [command thread] A scan is done with a file and found these plugins in it: those known from the cache are

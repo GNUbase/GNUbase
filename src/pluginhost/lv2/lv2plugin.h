@@ -136,6 +136,7 @@ namespace gnubase::pluginhost::lv2
 			plugin::ParamInfo info;
 			bool parameter = false;
 			bool inverted = false;                                  // lv2:enabled, which is the opposite of a bypass
+			std::optional<double> missed;                           // keepEvents(): the parameter's last value
 			std::vector<std::pair<float, std::string>> scalePoints; // sorted by value
 			float value = 0.0f;
 			std::atomic<float> shown{0.0f};
@@ -174,7 +175,7 @@ namespace gnubase::pluginhost::lv2
 		};
 
 		// While a call that must not come at the same time as run() is in it, the other side stays out: the audio
-		// thread skips its block, the main thread waits for the block's end.
+		// thread skips its block and keeps what its events change, the main thread waits for the block's end.
 		class Gate
 		{
 		public:
@@ -208,12 +209,20 @@ namespace gnubase::pluginhost::lv2
 		using Snapshot = std::unique_ptr<LilvState, void (*)(LilvState*)>;
 		Snapshot capture(uint32_t flags);
 		void restore(const LilvState* state);
+		void activateInstance();
+		void deactivateInstance();
 		void restoreValue(std::string_view symbol, const void* value, uint32_t size, uint32_t type) noexcept;
 		void editorChanged(uint32_t port, const EditorValue& edit) noexcept;
 
 		// [audio]
 		void takeEdits(plugin::EventList& out) noexcept;
+		// The input that a parameter change is for, or null for another event.
+		Port* changedPort(const plugin::Event& event) noexcept;
 		void applyParam(const plugin::Event& event) noexcept;
+		// For a block that the gate keeps out of the plugin: the next one that runs starts with applyMissed(), and ends
+		// the notes if the block had any events for them.
+		void keepEvents(const plugin::EventList& events) noexcept;
+		void applyMissed() noexcept;
 		void runBlock(const plugin::Process& process, uint32_t start, uint32_t end) noexcept;
 		void run(uint32_t frames) noexcept;
 		void beginAtoms() noexcept;
@@ -268,10 +277,11 @@ namespace gnubase::pluginhost::lv2
 
 		std::vector<float> m_silence;
 		std::vector<float> m_scratch;
-		plugin::EventList m_converted{NoteConverter::g_maxOutputs + 1, 0};
+		plugin::EventList m_converted{NoteConverter::g_maxOutputs, 0, 0}; // no reserve: MIDI's note-offs are no ends
 		plugin::Transport m_transport; // as the plugin last heard it, moved on by what it played since
 		bool m_transportKnown = false;
 		bool m_silenceNotes = false; // reset() asked for it
+		bool m_missed = false;       // some port has a missed value
 
 		// Between the main thread's editor and the audio thread. A message's type is the port's index + 1.
 		static constexpr uint32_t g_editorRing = 1U << 17U; // bytes

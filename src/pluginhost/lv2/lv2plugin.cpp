@@ -233,9 +233,9 @@ namespace gnubase::pluginhost::lv2
 	Lv2Plugin::~Lv2Plugin()
 	{
 		m_ui.guiDestroy();
-		if (m_active)
-			lilv_instance_deactivate(m_instance.get());
 		m_worker.attach(nullptr);
+		if (m_active)
+			deactivateInstance();
 	}
 
 	void Lv2Plugin::readPorts()
@@ -675,21 +675,61 @@ namespace gnubase::pluginhost::lv2
 		port.shown.store(port.value, std::memory_order_relaxed);
 	}
 
-	void Lv2Plugin::applyParam(const plugin::Event& event) noexcept
+	Lv2Plugin::Port* Lv2Plugin::changedPort(const plugin::Event& event) noexcept
 	{
 		if (event.space != plugin::g_coreEventSpace || event.type != plugin::EventType::ParamValue)
-			return;
+			return nullptr;
 		const auto found =
 			std::lower_bound(m_paramPorts.begin(), m_paramPorts.end(), std::pair(event.param, uint32_t{0}));
-		if (found != m_paramPorts.end() && found->first == event.param && m_ports[found->second].input)
-			setPort(m_ports[found->second], event.value);
+		if (found == m_paramPorts.end() || found->first != event.param || !m_ports[found->second].input)
+			return nullptr;
+		return &m_ports[found->second];
+	}
+
+	void Lv2Plugin::applyParam(const plugin::Event& event) noexcept
+	{
+		if (Port* const port = changedPort(event); port != nullptr)
+			setPort(*port, event.value);
+	}
+
+	void Lv2Plugin::keepEvents(const plugin::EventList& events) noexcept
+	{
+		bool notes = false;
+		for (const plugin::Event& event : events)
+		{
+			if (Port* const port = changedPort(event); port != nullptr)
+			{
+				port->missed = event.value;
+				m_missed = true;
+			}
+			else if (event.space == plugin::g_coreEventSpace)
+			{
+				notes = notes || event.type <= plugin::EventType::NoteExpression ||
+					event.type == plugin::EventType::Midi || event.type == plugin::EventType::Midi2;
+			}
+		}
+		if (notes)
+			reset();
+	}
+
+	void Lv2Plugin::applyMissed() noexcept
+	{
+		if (!std::exchange(m_missed, false))
+			return;
+		for (const uint32_t index : m_params)
+			if (const std::optional<double> missed = std::exchange(m_ports[index].missed, std::nullopt);
+				missed.has_value())
+				setPort(m_ports[index], *missed);
 	}
 
 	void Lv2Plugin::flushParams(const plugin::EventList& in, plugin::EventList& out) noexcept
 	{
-		// Only a state that is being restored keeps this out, and that sets every parameter.
 		if (!m_gate.tryEnter())
+		{
+			keepEvents(in);
 			return;
+		}
+		applyMissed();
 		for (const plugin::Event& event : in)
 			applyParam(event);
 		takeEdits(out);
@@ -795,20 +835,33 @@ namespace gnubase::pluginhost::lv2
 		m_transportKnown = false;
 		if (m_latencyPort.has_value())
 			measureLatency(maxFrames);
-		lilv_instance_activate(m_instance.get());
+		activateInstance();
 		m_active = true;
 		return true;
+	}
+
+	// LV2 allows no other call for an instance meanwhile, so not the worker's either.
+	void Lv2Plugin::activateInstance()
+	{
+		const std::scoped_lock lock(m_worker.busy());
+		lilv_instance_activate(m_instance.get());
+	}
+
+	void Lv2Plugin::deactivateInstance()
+	{
+		const std::scoped_lock lock(m_worker.busy());
+		lilv_instance_deactivate(m_instance.get());
 	}
 
 	void Lv2Plugin::measureLatency(uint32_t maxFrames)
 	{
 		// A plugin only says its latency in run(): a silent block, and then it starts afresh.
-		lilv_instance_activate(m_instance.get());
+		activateInstance();
 		connect();
 		beginAtoms();
 		endAtoms();
 		run(maxFrames);
-		lilv_instance_deactivate(m_instance.get());
+		deactivateInstance();
 	}
 
 	void Lv2Plugin::deactivate()
@@ -816,8 +869,9 @@ namespace gnubase::pluginhost::lv2
 		if (!m_active)
 			return;
 		m_processing = false;
-		lilv_instance_deactivate(m_instance.get());
+		deactivateInstance();
 		m_active = false;
+		applyMissed(); // before another state or instance comes
 	}
 
 	bool Lv2Plugin::startProcessing() noexcept
@@ -852,10 +906,12 @@ namespace gnubase::pluginhost::lv2
 			for (uint32_t i = 0; i < process.audioOutputCount; ++i)
 				for (uint32_t c = 0; c < process.audioOutputs[i].channelCount; ++c)
 					std::fill_n(process.audioOutputs[i].channels[c], process.frames, 0.0f);
+			keepEvents(process.eventsIn);
 			return plugin::ProcessStatus::Continue;
 		}
 		if (m_freeWheelingPort.has_value())
 			m_ports[*m_freeWheelingPort].value = process.mode == plugin::ProcessMode::Offline ? 1.0f : 0.0f;
+		applyMissed();
 		takeEdits(process.eventsOut);
 
 		const plugin::EventList& events = process.eventsIn;
@@ -1227,6 +1283,8 @@ namespace gnubase::pluginhost::lv2
 		const std::scoped_lock lock(m_worker.busy());
 		m_gate.enter();
 		lilv_state_restore(state, m_instance.get(), setValue, this, 0, features.data());
+		// The state is only complete with the work's answers, and it may be saved before the next run().
+		m_worker.deliver();
 		m_gate.leave();
 	}
 

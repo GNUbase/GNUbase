@@ -27,8 +27,8 @@ and runs in the x64 bridge.
   gets on the blocklist like any other. A scan without paths also searches the 32-bit programs' folder on Windows
   (`%CommonProgramFiles(x86)%\CLAP` and `\VST3`) and `/usr/lib32/clap` and `/usr/lib32/vst3` on Linux.
 - **The same plugin twice.** Both builds of a plugin have one id. The native file is the one the plugin manager keeps,
-  whichever it finds first, so a project made with the 32-bit build opens with the native one once that is installed;
-  their states are the same.
+  whichever it finds first, with its name and version, so a project made with the 32-bit build opens with the native one
+  once that is installed; their states are the same.
 - **Hosting modes.** `HostManager` groups the plugins as the hosting mode says, but a process has one architecture: the
   groups of a bridge have its name behind them, e.g. `vendor:ACME (x86)` in `pluginhost.get`. Moving, reloading, crash
   recovery and deadlines are those of every plugin host.

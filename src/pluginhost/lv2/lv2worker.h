@@ -61,11 +61,11 @@ namespace gnubase::pluginhost::lv2
 		// [main, not processing] Finishes what is queued first.
 		void setOffline(bool offline);
 
-		// [audio] After run(): hands the plugin the answers that are in.
+		// [audio] After run(), or [main] while run() can't come: hands the plugin the answers that are in.
 		void deliver() noexcept;
 
-		// Held by the thread while it works: the main thread takes it for calls that must not come at the same time,
-		// such as restoring the state.
+		// Held by the thread while it works: the main thread takes it for calls that must not come at the same time:
+		// activating, deactivating and restoring the state.
 		std::mutex& busy() { return m_busy; }
 
 	private:

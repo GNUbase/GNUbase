@@ -21,6 +21,7 @@
 #include <map>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <thread>
 #include <variant>
 #include <vector>
@@ -500,6 +501,29 @@ TEST_CASE("plugin folders include the OS standard folders, CLAP_PATH and plugins
 			{{plugins::g_noStandardPluginFoldersVariable, "1"}, {"HOME", "/home/ann"}, {"CLAP_PATH", "/opt/clap"}}),
 		Json::array({"/opt/mine"}));
 	CHECK(isolated == std::vector<std::filesystem::path>{std::filesystem::path("/opt/mine")});
+}
+
+TEST_CASE("a plugin folder that is a link to another one is not scanned again", "[unit]")
+{
+	const test::TempDir dir;
+	const std::filesystem::path folder = dir.path() / "lib";
+	const std::filesystem::path link = dir.path() / "lib64"; // as Arch Linux's /usr/lib64
+	std::filesystem::create_directories(folder / "lv2");
+	std::filesystem::create_directories(dir.path() / "other");
+	std::error_code error;
+	std::filesystem::create_directory_symlink(folder, link, error);
+	if (error)
+		SKIP("this account can't make symbolic links: " + error.message()); // Windows without developer mode
+	const auto none = [](const char* name) -> std::optional<std::filesystem::path>
+	{
+		if (std::string_view(name) != plugins::g_noStandardPluginFoldersVariable)
+			return std::nullopt;
+		return std::filesystem::path("1");
+	};
+	const std::vector<std::filesystem::path> folders = plugins::pluginFolders(files::Os::Linux, none,
+		Json::array({(folder / "lv2").u8string(), (link / "lv2").u8string(), (dir.path() / "other").u8string(),
+			(dir.path() / "missing").u8string()}));
+	CHECK(folders == std::vector<std::filesystem::path>{folder / "lv2", dir.path() / "other", dir.path() / "missing"});
 }
 
 TEST_CASE("plugins.scan without paths scans the folders of the plugins.folders setting", "[integration]")

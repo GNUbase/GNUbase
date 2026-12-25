@@ -37,7 +37,11 @@ or a power-of-two length, which GNUbase's blocks aren't.
 - **Sample rate.** An LV2 plugin is made for one sample rate and a longest block. Activating it at another rate or with
   longer blocks makes a new instance, which gets the old one's state; an open editor closes.
 - **Restoring a state** must not come at the same time as `run()`. Meanwhile the audio thread doesn't wait but gives
-  silence, and the main thread waits for the end of the running block. Saving a state needs neither.
+  silence, and the main thread waits for the end of the running block. The parameter changes of such a block come into
+  effect on top of the state in the next block that runs, and if it had notes or MIDI, every note ends there, as in a
+  reset. What the plugin's worker answers reaches it before the restore ends, so the state can be saved right after.
+  Saving a state needs none of this.
+- **Activating and deactivating** wait for the worker, since LV2 allows no other call for the instance meanwhile.
 - **Reset.** LV2 has none that an audio thread may call. The adapter sends all sound off and all notes off to every MIDI
   input; an effect's delay lines keep what they hold.
 - **Libraries** stay loaded until the host process ends. Some can't be loaded a second time, among them Calf's, whose
@@ -62,8 +66,9 @@ reports that the editor can't be shown until it has.
 ## Tests
 
 `tests/lv2_adapter_tests.cpp` runs the bundle in `tests/lv2adapter` in process and through a plugin host process: the
-list of plugins, ports and parameters, sub-blocks, side-chain, bypass, MIDI and transport, the worker in real time and
-offline, state at another sample rate, presets, latency, and an editor that opens no window. "the installed LV2 plugins
+list of plugins, ports and parameters, sub-blocks, side-chain, bypass, MIDI and transport, the audio thread under the RT
+checker, the worker in real time and offline, state at another sample rate, blocks that come during a restore, presets,
+latency, and an editor that opens no window. "the installed LV2 plugins
 load, process, keep their state and load their presets" does so with every bundle in the folder that
 `GNUBASE_TEST_LV2_FOLDER` names, each in a host process, and is skipped without it. CI's `linux-x64-gcc` job installs
 the x42 and Calf plugins and sets it to `/usr/lib/lv2`.

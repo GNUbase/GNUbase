@@ -15,10 +15,12 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstring>
 #include <memory>
 #include <string_view>
+#include <thread>
 
 namespace gnubase::lv2test
 {
@@ -33,10 +35,11 @@ namespace gnubase::lv2test
 		}
 
 		// ---- The effect: gain times the input plus the side-chain; the gain is what the port says for a whole run().
+		// It sends the atoms it gets back.
 
 		struct Effect
 		{
-			std::array<float*, 14> ports{};
+			std::array<float*, g_ports> ports{};
 		};
 
 		LV2_Handle makeEffect(const LV2_Descriptor* /*descriptor*/, double /*rate*/, const char* /*bundle*/,
@@ -60,14 +63,21 @@ namespace gnubase::lv2test
 			*ports[11] = *ports[9];
 			*ports[12] = level;
 			*ports[13] = *ports[10];
+			const auto* const in = reinterpret_cast<const LV2_Atom*>(ports[14]);
+			auto* const out = reinterpret_cast<LV2_Atom*>(ports[15]);
+			if (in->size <= out->size)
+				std::memcpy(out, in, sizeof(LV2_Atom) + in->size);
 		}
 
 		// ---- The synth: its output is the velocity of the note that sounds, from the note's frame on. It sends its
 		// MIDI on, an octave higher, and "loads a sample" in the worker, which gives twice the sample's number.
 
+		Hooks g_hooks;
+
 		struct Synth
 		{
-			std::array<void*, 8> ports{};
+			std::array<void*, 9> ports{};
+			std::atomic<int> exclusive{0}; // the calls that must not come at the same time and run now
 			LV2_URID_Map* map = nullptr;
 			LV2_Worker_Schedule* worker = nullptr;
 			LV2_Atom_Forge forge{};
@@ -83,6 +93,26 @@ namespace gnubase::lv2test
 			int32_t loaded = 0; // the sample whose data is here
 
 			float& control(size_t port) const { return *static_cast<float*>(ports[port]); }
+		};
+
+		// One of the calls that must not come at the same time for an instance; it takes as long as the test wants.
+		class Exclusive
+		{
+		public:
+			explicit Exclusive(LV2_Handle instance) : m_running(static_cast<Synth*>(instance)->exclusive)
+			{
+				if (m_running.fetch_add(1) != 0)
+					g_hooks.overlapped = true;
+				std::this_thread::sleep_for(std::chrono::milliseconds(g_hooks.pause));
+			}
+			~Exclusive() { m_running.fetch_sub(1); }
+			Exclusive(const Exclusive&) = delete;
+			Exclusive& operator=(const Exclusive&) = delete;
+			Exclusive(Exclusive&&) = delete;
+			Exclusive& operator=(Exclusive&&) = delete;
+
+		private:
+			std::atomic<int>& m_running;
 		};
 
 		LV2_Handle makeSynth(const LV2_Descriptor* /*descriptor*/, double rate, const char* /*bundle*/,
@@ -124,11 +154,17 @@ namespace gnubase::lv2test
 				const auto frame = static_cast<uint32_t>(event->time.frames);
 				std::fill(out + done, out + frame, synth.amplitude);
 				done = frame;
-				if (event->body.type == synth.midi)
+				const auto* const bytes = reinterpret_cast<const uint8_t*>(event) + sizeof(LV2_Atom_Event);
+				if (event->body.type == synth.midi && bytes[0] == 0xF0)
+				{
+					lv2_atom_forge_frame_time(&synth.forge, event->time.frames);
+					lv2_atom_forge_atom(&synth.forge, event->body.size, synth.midi);
+					lv2_atom_forge_write(&synth.forge, bytes, event->body.size);
+				}
+				else if (event->body.type == synth.midi)
 				{
 					std::array<uint8_t, 3> message{};
-					std::memcpy(message.data(), reinterpret_cast<const uint8_t*>(event) + sizeof(LV2_Atom_Event),
-						std::min<size_t>(event->body.size, message.size()));
+					std::memcpy(message.data(), bytes, std::min<size_t>(event->body.size, message.size()));
 					if ((message[0] & 0xF0) == 0x90)
 						synth.amplitude = static_cast<float>(message[2]) / 127.0f;
 					else if ((message[0] & 0xF0) == 0x80 || (message[0] & 0xF0) == 0xB0)
@@ -162,11 +198,17 @@ namespace gnubase::lv2test
 			synth.control(5) = synth.tempo;
 			synth.control(6) = synth.positions;
 			synth.control(7) = synth.rate;
+			synth.control(8) = 0.0f;
 		}
 
-		LV2_Worker_Status work(LV2_Handle /*instance*/, LV2_Worker_Respond_Function respond,
+		LV2_Worker_Status work(LV2_Handle instance, LV2_Worker_Respond_Function respond,
 			LV2_Worker_Respond_Handle handle, uint32_t size, const void* data)
 		{
+			g_hooks.working = true;
+			{
+				const Exclusive call(instance);
+			}
+			g_hooks.working = false;
 			int32_t sample = 0;
 			if (size != sizeof(sample))
 				return LV2_WORKER_ERR_UNKNOWN;
@@ -189,11 +231,15 @@ namespace gnubase::lv2test
 				LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE);
 		}
 
-		// Asks for work with the state's own feature, whose answer comes with the next run().
+		// Asks for work with the state's own feature, which gives the data.
 		LV2_State_Status restore(LV2_Handle instance, LV2_State_Retrieve_Function retrieve, LV2_State_Handle handle,
 			uint32_t /*flags*/, const LV2_Feature* const* features)
 		{
 			const auto& synth = *static_cast<Synth*>(instance);
+			g_hooks.restoring = true;
+			while (g_hooks.holdRestore)
+				std::this_thread::yield();
+			g_hooks.restoring = false;
 			size_t size = 0;
 			uint32_t type = 0;
 			uint32_t flags = 0;
@@ -230,6 +276,7 @@ namespace gnubase::lv2test
 			editor->write = write;
 			editor->controller = controller;
 			editor->parent = reinterpret_cast<uintptr_t>(featureData(features, LV2_UI__parent));
+			editor->map = static_cast<const LV2_URID_Map*>(featureData(features, LV2_URID__map));
 			editor->touch = static_cast<const LV2UI_Touch*>(featureData(features, LV2_UI__touch));
 			const auto* const map = static_cast<const LV2UI_Port_Map*>(featureData(features, LV2_UI__portMap));
 			editor->gainPort = map->port_index(map->handle, "gain");
@@ -248,8 +295,18 @@ namespace gnubase::lv2test
 
 		void portEvent(LV2UI_Handle handle, uint32_t port, uint32_t size, uint32_t format, const void* buffer)
 		{
+			auto& editor = *static_cast<Editor*>(handle);
 			if (format == 0 && size == sizeof(float) && port < g_ports)
-				std::memcpy(&static_cast<Editor*>(handle)->values[port], buffer, sizeof(float));
+			{
+				std::memcpy(&editor.values[port], buffer, sizeof(float));
+			}
+			else if (format != 0)
+			{
+				const auto* const bytes = static_cast<const uint8_t*>(buffer);
+				editor.atom.assign(bytes, bytes + size);
+				editor.atomPort = port;
+				editor.atomFormat = format;
+			}
 		}
 
 		const void* editorExtension(const char* uri)
@@ -287,9 +344,10 @@ extern "C"
 				 [](LV2_Handle instance) { const std::unique_ptr<Effect> effect(static_cast<Effect*>(instance)); },
 				 [](const char*) -> const void* { return nullptr; }},
 				{"urn:gnubase:test:synth", makeSynth, [](LV2_Handle instance, uint32_t port, void* data)
-					{ static_cast<Synth*>(instance)->ports[port] = data; }, nullptr, runSynth, nullptr,
-					[](LV2_Handle instance) { const std::unique_ptr<Synth> synth(static_cast<Synth*>(instance)); },
-					synthExtension}}};
+					{ static_cast<Synth*>(instance)->ports[port] = data; },
+					[](LV2_Handle instance) { const Exclusive call(instance); }, runSynth,
+					[](LV2_Handle instance) { const Exclusive call(instance); }, [](LV2_Handle instance)
+					{ const std::unique_ptr<Synth> synth(static_cast<Synth*>(instance)); }, synthExtension}}};
 		return index < descriptors.size() ? &descriptors[index] : nullptr;
 	}
 
@@ -304,6 +362,11 @@ extern "C"
 	__attribute__((visibility("default"))) gnubase::lv2test::Editor* gnubaseTestEditor()
 	{
 		return gnubase::lv2test::g_editor;
+	}
+
+	__attribute__((visibility("default"))) gnubase::lv2test::Hooks* gnubaseTestHooks()
+	{
+		return &gnubase::lv2test::g_hooks;
 	}
 }
 // NOLINTEND(readability-identifier-naming)

@@ -5,6 +5,7 @@
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginscanner.h"
 #include "lv2adapter/adaptertest.h"
+#include "platform/rt/realtime.h"
 #include "plugin/extensions.h"
 #include "plugin/remote/proxy.h"
 #include "pluginhost/lv2/lv2format.h"
@@ -12,12 +13,16 @@
 
 #include <catch2/catch_test_macros.hpp>
 
+#include <lv2/atom/atom.h>
+
 #include <dlfcn.h>
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <map>
 #include <memory>
@@ -139,6 +144,38 @@ namespace
 		return event;
 	}
 
+	// A function that the test bundle's library exports. The adapter has loaded it, and keeps it.
+	template <typename Function> Function exported(const char* name)
+	{
+		void* const library = dlopen((std::filesystem::path(GNUBASE_LV2_ADAPTERTEST) / "adaptertest.so").c_str(),
+			RTLD_NOW | RTLD_LOCAL | RTLD_NOLOAD);
+		REQUIRE(library != nullptr);
+		const auto function = reinterpret_cast<Function>(dlsym(library, name));
+		dlclose(library);
+		REQUIRE(function != nullptr);
+		return function;
+	}
+
+	lv2test::Hooks& hooks()
+	{
+		return *exported<lv2test::Hooks* (*)()>("gnubaseTestHooks")();
+	}
+
+	bool waitFor(const std::atomic<bool>& flag)
+	{
+		const auto deadline = std::chrono::steady_clock::now() + test::g_waitTimeout;
+		while (!flag && std::chrono::steady_clock::now() < deadline)
+			std::this_thread::yield();
+		return flag;
+	}
+
+	std::atomic<int> g_violations{0};
+
+	void countViolation(const char* /*what*/) noexcept
+	{
+		++g_violations;
+	}
+
 	// Buffers for every port of a plugin, and the events and the transport of a block.
 	class Block
 	{
@@ -163,7 +200,9 @@ namespace
 			const std::vector<plugin::TransportSegment>& transport = {plugin::TransportSegment()},
 			plugin::ProcessMode mode = plugin::ProcessMode::Offline)
 		{
-			plugin::EventList in(events.size() + 8);
+			plugin::EventList in(events.size() + 1, sysex.size(), 0);
+			if (!sysex.empty())
+				REQUIRE(in.pushSysex(0, 0, sysex.data(), static_cast<uint32_t>(sysex.size())));
 			for (const plugin::Event& event : events)
 				REQUIRE(in.push(event));
 			std::vector<plugin::AudioBuffer> inputBuffers = buffers(inputs);
@@ -174,6 +213,9 @@ namespace
 				static_cast<uint32_t>(outputBuffers.size()), in, out, transport.data(),
 				static_cast<uint32_t>(transport.size())};
 			m_time += g_frames;
+			if (!realtime)
+				return m_plugin.process(process);
+			const rt::ScopedRealtimeContext context;
 			return m_plugin.process(process);
 		}
 
@@ -185,6 +227,8 @@ namespace
 		std::vector<Port> inputs;
 		std::vector<Port> outputs;
 		plugin::EventList out{1024, 65536};
+		std::vector<uint8_t> sysex; // a system exclusive message at the start of the blocks
+		bool realtime = false;      // for the RT checker
 
 	private:
 		static std::vector<plugin::AudioBuffer> buffers(std::vector<Port>& ports)
@@ -436,6 +480,60 @@ TEST_CASE(
 	instrument.reset();
 	block.process();
 	CHECK(out[g_frames - 1] == 0.0f);
+
+	// System exclusive messages go in and come out whole.
+	block.sysex = {0xF0, 0x7D, 1, 2, 3, 4, 5, 0xF7};
+	block.process();
+	std::vector<uint8_t> received;
+	for (const plugin::Event& event : block.out)
+		if (event.type == EventType::Sysex)
+			received.assign(block.out.bytes(event), block.out.bytes(event) + event.data[1]);
+	CHECK(received == block.sysex);
+	block.sysex.clear();
+
+	// One note-off may end every voice.
+	std::vector<plugin::Event> chord;
+	chord.reserve(128);
+	for (int16_t key = 0; key < 128; ++key)
+		chord.push_back(note(EventType::NoteOn, 0, key, 1.0));
+	block.process(chord);
+	plugin::Event all = note(EventType::NoteOff, 0, -1, 0.0);
+	all.channel = -1;
+	block.process({all});
+	CHECK(std::count_if(block.out.begin(), block.out.end(), [](const plugin::Event& event)
+			  { return event.type == EventType::Midi && (event.data[0] & 0xF0U) == 0x80U; }) == 128);
+	Fixture::stop(*synth);
+}
+
+TEST_CASE(
+	"an LV2 plugin processes notes, parameter changes, transport changes and work without allocating", "[integration]")
+{
+	Fixture fixture;
+	const auto synth = fixture.create(g_synth);
+	Fixture::start(*synth, 48000.0, plugin::ProcessMode::Realtime);
+	Block block(*synth);
+	block.realtime = true;
+	auto& params = ext<plugin::Params>(*synth);
+	plugin::EventList flushIn(4);
+	plugin::EventList flushOut(4);
+	const rt::ViolationHandler previous = rt::setViolationHandler(&countViolation);
+	g_violations = 0;
+	for (int i = 1; i <= 4; ++i)
+	{
+		// Each sample number is a request to the worker.
+		CHECK(block.process({note(plugin::EventType::NoteOn, 0, 60, 1.0), paramEvent(*synth, "Sample", 2.0 * i, 40),
+								note(plugin::EventType::NoteOff, 200, 60, 0.0)},
+				  {playing(0, i * int64_t{1000}, 120.0), playing(64, 0, 90.0 + i)},
+				  plugin::ProcessMode::Realtime) == plugin::ProcessStatus::Continue);
+		flushIn.clear();
+		REQUIRE(flushIn.push(paramEvent(*synth, "Sample", (2.0 * i) + 1.0)));
+		const rt::ScopedRealtimeContext context;
+		params.flushParams(flushIn, flushOut);
+	}
+	rt::setViolationHandler(previous);
+	CHECK(g_violations.load() == 0);
+	CHECK(valueOf(*synth, "Sample") == 9.0);
+	CHECK(valueOf(*synth, "Tempo") == 94.0);
 	Fixture::stop(*synth);
 }
 
@@ -462,6 +560,94 @@ TEST_CASE("an LV2 plugin's work runs at once offline and on its thread in real t
 	Fixture::stop(*synth);
 }
 
+TEST_CASE("an LV2 plugin is not activated or deactivated while its worker works", "[integration]")
+{
+	Fixture fixture;
+	auto synth = fixture.create(g_synth);
+	const auto start = [&synth] { Fixture::start(*synth, 48000.0, plugin::ProcessMode::Realtime); };
+	const auto startWork = [&synth](double sample)
+	{
+		Block(*synth).process(
+			{paramEvent(*synth, "Sample", sample)}, {plugin::TransportSegment()}, plugin::ProcessMode::Realtime);
+		REQUIRE(waitFor(hooks().working));
+	};
+	plugin::EventList in(2);
+	plugin::EventList out(2);
+	REQUIRE(in.push(paramEvent(*synth, "Sample", 5.0)));
+	ext<plugin::Params>(*synth).flushParams(in, out);
+	hooks().pause = 20;
+
+	start(); // asks for the sample in the block that measures the latency
+	CHECK(!hooks().overlapped.exchange(false));
+	startWork(6.0);
+	Fixture::stop(*synth);
+	CHECK(!hooks().overlapped.exchange(false));
+	start();
+	startWork(7.0);
+	synth = nullptr;
+	CHECK(!hooks().overlapped.exchange(false));
+	hooks().pause = 0;
+}
+
+TEST_CASE(
+	"an LV2 plugin gets the parameter changes and ends the notes of blocks that came while its state was restored",
+	"[integration]")
+{
+	Fixture fixture;
+	const auto synth = fixture.create(g_synth);
+	auto& presets = ext<plugin::Presets>(*synth);
+	const plugin::PresetInfo preset = presets.presets().at(0); // sets no parameter
+	Fixture::start(*synth);
+	Block block(*synth);
+	const std::vector<float>& out = block.outputs[0].channels[0];
+	const auto duringRestore = [&](const auto& call)
+	{
+		hooks().holdRestore = true;
+		std::atomic<bool> loaded{false};
+		std::thread loading([&] { loaded = presets.loadPreset(preset); });
+		const bool restoring = waitFor(hooks().restoring);
+		if (restoring)
+			call();
+		hooks().holdRestore = false;
+		loading.join();
+		CHECK(restoring);
+		CHECK(loaded.load());
+	};
+
+	block.process({note(plugin::EventType::NoteOn, 0, 60, 1.0)});
+	CHECK(out[g_frames - 1] == 1.0f);
+	duringRestore([&] { block.process(); });
+	CHECK(out[g_frames - 1] == 0.0f);
+	block.process();
+	CHECK(out[g_frames - 1] == 1.0f); // nothing for the note was lost
+	duringRestore(
+		[&]
+		{
+			block.process({note(plugin::EventType::NoteOff, 5, 60, 0.0), paramEvent(*synth, "Sample", 8.0, 7),
+				paramEvent(*synth, "Sample", 9.0, 100)});
+		});
+	block.process();
+	CHECK(out[0] == 0.0f);
+	CHECK(out[g_frames - 1] == 0.0f);
+	CHECK(valueOf(*synth, "Sample") == 9.0);
+
+	const auto flush = [&](double sample)
+	{
+		plugin::EventList in(2);
+		plugin::EventList none(2);
+		REQUIRE(in.push(paramEvent(*synth, "Sample", sample)));
+		ext<plugin::Params>(*synth).flushParams(in, none);
+	};
+	duringRestore([&] { flush(11.0); });
+	block.process();
+	CHECK(valueOf(*synth, "Sample") == 11.0);
+
+	// Without another block, the change is there once the plugin is inactive.
+	duringRestore([&] { flush(12.0); });
+	Fixture::stop(*synth);
+	CHECK(valueOf(*synth, "Sample") == 12.0);
+}
+
 TEST_CASE("an LV2 plugin's state has its controls and its own data, also at another sample rate", "[integration]")
 {
 	Fixture fixture;
@@ -477,13 +663,15 @@ TEST_CASE("an LV2 plugin's state has its controls and its own data, also at anot
 	const auto other = fixture.create(g_synth);
 	loadState(*other, state);
 	CHECK(valueOf(*other, "Sample") == 21.0);
-	CHECK(stateOf(*other) != state); // the sample's data comes with the next block
+	CHECK(stateOf(*other) == state); // with the sample's data, which comes from the worker
 	// Another sample rate makes a new instance, which gets the state.
 	Fixture::start(*other, 96000.0);
 	Block otherBlock(*other);
+	CHECK(stateOf(*other) == state);
 	otherBlock.process();
 	CHECK(valueOf(*other, "Sample Rate") == 96000.0);
 	CHECK(valueOf(*other, "Sample") == 21.0);
+	CHECK(valueOf(*other, "Loaded") == 42.0);
 	// Loading while it processes is safe too.
 	loadState(*other, state);
 	otherBlock.process();
@@ -519,12 +707,15 @@ TEST_CASE("an LV2 plugin's presets are listed and loaded", "[integration]")
 	const auto synth = fixture.create(g_synth);
 	auto& synthPresets = ext<plugin::Presets>(*synth);
 	REQUIRE(synthPresets.presets().size() == 1);
+	// Its default state comes first, with state:loadDefaultState.
+	Fixture::start(*synth);
+	Block(*synth).process();
+	CHECK(valueOf(*synth, "Loaded") == 2.0);
+	Fixture::stop(*synth);
 	CHECK(!synthPresets.loadPreset(found[0])); // the effect's
 	REQUIRE(synthPresets.loadPreset(synthPresets.presets()[0]));
-	Fixture::start(*synth);
-	Block block(*synth);
-	block.process();
-	block.process();
+	Fixture::start(*synth, 96000.0); // a new instance, which gets the preset too
+	Block(*synth).process();
 	CHECK(valueOf(*synth, "Loaded") == 6.0); // 7 / 2 * 2
 	Fixture::stop(*synth);
 }
@@ -567,12 +758,7 @@ TEST_CASE("an LV2 editor lives in its parent window and exchanges values with it
 	REQUIRE(gui.guiSetParent({plugin::WindowApi::X11, 4711, {}}));
 	CHECK(gui.guiShow());
 
-	// The library is loaded: its editor is the one the adapter made.
-	void* const library = dlopen((std::filesystem::path(GNUBASE_LV2_ADAPTERTEST) / "adaptertest.so").c_str(),
-		RTLD_NOW | RTLD_LOCAL | RTLD_NOLOAD);
-	REQUIRE(library != nullptr);
-	const auto current = reinterpret_cast<lv2test::Editor* (*)()>(dlsym(library, "gnubaseTestEditor"));
-	REQUIRE(current != nullptr);
+	const auto current = exported<lv2test::Editor* (*)()>("gnubaseTestEditor");
 	lv2test::Editor* const editor = current();
 	REQUIRE(editor != nullptr);
 	CHECK(editor->parent == 4711);
@@ -613,6 +799,22 @@ TEST_CASE("an LV2 editor lives in its parent window and exchanges values with it
 	CHECK(editor->values[5] == 2.0f);
 	CHECK(editor->values[12] == 2.0f); // the level
 
+	// Atoms go to the plugin, which sends them back.
+	const auto urid = [editor](const char* uri) { return editor->map->map(editor->map->handle, uri); };
+	const uint32_t transfer = urid(LV2_ATOM__eventTransfer);
+	const LV2_Atom_Int message{{sizeof(int32_t), urid(LV2_ATOM__Int)}, 42};
+	editor->write(editor->controller, 14, sizeof(LV2_Atom), transfer, &message); // cut off
+	block.process();
+	timers.timerFired(fixture.host.timer);
+	CHECK(editor->atom.empty());
+	editor->write(editor->controller, 14, sizeof(message), transfer, &message);
+	block.process();
+	timers.timerFired(fixture.host.timer);
+	CHECK(editor->atomPort == 15);
+	CHECK(editor->atomFormat == transfer);
+	REQUIRE(editor->atom.size() == sizeof(message));
+	CHECK(std::memcmp(editor->atom.data(), &message, sizeof(message)) == 0);
+
 	// The user closes the editor.
 	editor->closing = true;
 	timers.timerFired(fixture.host.timer);
@@ -628,7 +830,6 @@ TEST_CASE("an LV2 editor lives in its parent window and exchanges values with it
 	CHECK(current() == nullptr);
 	CHECK(fixture.host.closed == 2);
 	Fixture::stop(*effect);
-	dlclose(library);
 }
 
 TEST_CASE("LV2 plugins are scanned and run in plugin host processes", "[integration]")

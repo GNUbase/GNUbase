@@ -28,7 +28,7 @@ process creates a plugin and when a scan found it, and `removed` with the ids of
 (30000 by default; starting the host has the time any plugin host has), and optionally `paths`, the plugin files to
 scan. With `paths` it scans those files; without them it scans the standard CLAP, VST3 and, on Linux, LV2 folders of the
 operating system, those of 32-bit plugins included, the folders in the `CLAP_PATH` and `LV2_PATH` environment variables and the folders in the `plugins.folders` user setting,
-recursively, taking every `.clap` and `.vst3` file and bundle and every `.lv2` bundle as one plugin file. A scan of those folders also runs when
+recursively, each folder once even if a link gives it a second path, taking every `.clap` and `.vst3` file and bundle and every `.lv2` bundle as one plugin file. A scan of those folders also runs when
 GNUbase starts, unless third-party plugins are deactivated (the safe start mode's `--no-third-party-plugins`, reference
 manual p. 1586), and stays quiet when it finds no files. `plugins.scan` starts the scan on the plugin scan thread and
 returns at once with `started: true`, so the command thread never waits for a host process, and plugin loads on the
@@ -45,7 +45,7 @@ which would hold up the scan until somebody closes it
 
 What a scan finds is cached in the `plugins.scanCache` user setting, by the file's path, modification time and size. A
 scan of a file whose path, modification time and size are the entry's skips its host process and reports `cached: true`;
-a new or changed file is scanned. A file that loads comes off the blocklist, as the scan for new and blocked plug-ins
+a new or changed file is scanned. The entry of a file that runs in a bridge has `bridged: true`. A file that loads comes off the blocklist, as the scan for new and blocked plug-ins
 does, and the scan announces that with `plugins.changed`. Only the scan's own entry goes, the one whose `id` is the
 file's path: a plugin that is on the list because it failed while it ran stays there through every scan, and so through
 a restart, until `plugins.reactivate`, since loading says nothing about how it runs.

@@ -5,7 +5,9 @@
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/plugins/pluginbinary.h"
+#include "engine/plugins/pluginmanager.h"
 #include "engine/plugins/pluginscanner.h"
+#include "engine/settings/usersettings.h"
 #include "plugin/events.h"
 #include "plugin/extensions.h"
 #include "plugin/remote/hostconnection.h"
@@ -316,6 +318,62 @@ TEST_CASE("a bridged plugin's state is that of its native build, and it moves wi
 	}
 }
 
+TEST_CASE(
+	"a plugin's native file replaces what the plugin manager knows of its file for a bridge", "[integration][bridge]")
+{
+	const test::TempDir folder;
+	const std::filesystem::path oldFile = folder.path() / "plugins" / "old.clap";
+	writeFile(oldFile, windowsLibrary(0x014C));
+	if (plugins::bridgeFor(oldFile).empty())
+		SKIP("no bridges on this system");
+	const std::string native = (folder.path() / "new.clap").u8string();
+	writeFile(std::filesystem::u8path(native), {'n', 'o', 'n', 'e'}); // no bridge's
+
+	plugin::Descriptor descriptor;
+	descriptor.id = "clap:acme";
+	descriptor.format = "clap";
+	descriptor.formatId = "acme";
+	descriptor.name = "Acme (32 bit)";
+	descriptor.version = "1.0";
+	plugin::Descriptor newer = descriptor;
+	newer.name = "Acme";
+	newer.version = "2.0";
+	const auto check = [&](Engine& engine)
+	{
+		Client client(engine);
+		plugins::PluginManager& manager = engine.pluginManager();
+		CHECK(!manager.noteLoaded({newer.id, native, ""}, newer));
+		CHECK(!manager.noteLoaded({descriptor.id, oldFile.u8string(), ""}, descriptor)); // the native one stays
+		const Json info = client.call("plugins.info", {{"plugin", descriptor.id}}).value;
+		CHECK(info.at("path") == native);
+		CHECK(info.at("name") == "Acme");
+		CHECK(info.at("version") == "2.0");
+	};
+	{
+		Engine engine;
+		CHECK(engine.pluginManager().noteLoaded({descriptor.id, oldFile.u8string(), ""}, descriptor));
+		check(engine);
+	}
+	// The same when the scan cache knows the bridge's file.
+	const std::filesystem::path settingsFolder = folder.path() / "settings";
+	{
+		settings::Store store(settings::userFormat(), settingsFolder);
+		REQUIRE(store.set("plugins.folders", Json::array({oldFile.parent_path().u8string()})));
+		REQUIRE(store.set("plugins.scanCache",
+			Json::array({{{"path", oldFile.u8string()},
+				{"modified",
+					static_cast<int64_t>(std::filesystem::last_write_time(oldFile).time_since_epoch().count())},
+				{"size", static_cast<uint64_t>(std::filesystem::file_size(oldFile))}, {"format", "clap"},
+				{"bridged", true},
+				{"plugins",
+					Json::array({{{"id", descriptor.id}, {"format", "clap"}, {"formatId", "acme"},
+						{"name", descriptor.name}, {"vendor", ""}, {"version", "1.0"}}})}}})));
+	}
+	Engine engine(audio::makeBackends(), settingsFolder);
+	REQUIRE(engine.pluginManager().ref(descriptor.id).has_value());
+	check(engine);
+}
+
 TEST_CASE("the plugin manager prefers a plugin's native file to its file for a bridge", "[integration][bridge]")
 {
 	if (bridges().empty())
@@ -335,6 +393,7 @@ TEST_CASE("the plugin manager prefers a plugin's native file to its file for a b
 	const std::string bridged = testPlugin("clap", "gain", bridge);
 	const std::string native = testPlugin("clap", "gain");
 	CHECK(pathAfterScan(bridged) == bridged);
+	CHECK(client.call("settings.get", {{"key", "plugins.scanCache"}}).value.at("value").at(0).value("bridged", false));
 	CHECK(pathAfterScan(native) == native);
 	CHECK(pathAfterScan(bridged) == native);
 }

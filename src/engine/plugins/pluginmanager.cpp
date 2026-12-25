@@ -24,6 +24,7 @@
 #include <optional>
 #include <set>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -292,8 +293,15 @@ namespace gnubase::engine::plugins
 			return result;
 		}
 
-		// What the cache found in this file with that stamp, or nothing.
-		std::optional<plugin::remote::ScanResult> cachedScan(
+		// Whether an entry of the scan cache is for a file that needs a plugin bridge.
+		bool isBridged(const Json& entry)
+		{
+			const auto bridged = entry.find("bridged");
+			return bridged != entry.end() && bridged->is_boolean() && bridged->get<bool>();
+		}
+
+		// What the cache found in this file with that stamp, and whether the file needs a bridge, or nothing.
+		std::optional<std::pair<plugin::remote::ScanResult, bool>> cachedScan(
 			const Json& cache, const std::string& path, const FileStamp& stamp)
 		{
 			if (!cache.is_array())
@@ -301,7 +309,7 @@ namespace gnubase::engine::plugins
 			for (const Json& entry : cache)
 				if (isEntryFor(entry, path, stamp))
 					if (std::optional<plugin::remote::ScanResult> result = scanResultFromJson(entry))
-						return result;
+						return std::pair(std::move(*result), isBridged(entry));
 			return std::nullopt;
 		}
 
@@ -316,8 +324,8 @@ namespace gnubase::engine::plugins
 				});
 		}
 
-		Json withScanCache(
-			Json cache, const std::string& path, const FileStamp& stamp, const plugin::remote::ScanResult& result)
+		Json withScanCache(Json cache, const std::string& path, const FileStamp& stamp,
+			const plugin::remote::ScanResult& result, bool bridged)
 		{
 			if (!cache.is_array())
 				cache = Json::array();
@@ -326,6 +334,8 @@ namespace gnubase::engine::plugins
 				plugins.push_back(descriptorJson(descriptor));
 			Json entry = {{"path", path}, {"modified", stamp.modified}, {"size", stamp.size}, {"format", result.format},
 				{"plugins", std::move(plugins)}};
+			if (bridged)
+				entry["bridged"] = true;
 			for (Json& cached : cache)
 			{
 				if (!cached.is_object())
@@ -479,7 +489,17 @@ namespace gnubase::engine::plugins
 			for (const Json& entry : configured)
 				if (entry.is_string() && !entry.get<std::string>().empty())
 					folders.push_back(std::filesystem::u8path(entry.get<std::string>()));
-		return folders;
+		// Two paths may be one folder: Arch Linux's /usr/lib64 is a link to /usr/lib.
+		std::vector<std::filesystem::path> different;
+		for (std::filesystem::path& folder : folders)
+			if (std::none_of(different.begin(), different.end(),
+					[&folder](const std::filesystem::path& other)
+					{
+						std::error_code error;
+						return std::filesystem::equivalent(folder, other, error);
+					}))
+				different.push_back(std::move(folder));
+		return different;
 	}
 
 	struct PluginManager::PendingScans
@@ -495,6 +515,7 @@ namespace gnubase::engine::plugins
 			bool hasStamp = false; // stamp holds the file's modification time and size
 			FileStamp stamp;
 			bool cached = false;
+			bool bridged = false; // it needs a plugin bridge
 		};
 
 		// A file that a scan is done with, or that the scan itself is done (no file), waiting for the command thread.
@@ -531,9 +552,9 @@ namespace gnubase::engine::plugins
 				}
 				if (useCache && stamp)
 				{
-					if (const auto hit = cachedScan(cache, path, *stamp))
+					if (auto hit = cachedScan(cache, path, *stamp))
 					{
-						file.result = *hit;
+						std::tie(file.result, file.bridged) = std::move(*hit);
 						file.found = true;
 						file.cached = true;
 					}
@@ -547,6 +568,7 @@ namespace gnubase::engine::plugins
 					{
 						file.result = *scanned.found;
 						file.found = true;
+						file.bridged = scanned.bridged;
 					}
 					else
 					{
@@ -631,15 +653,20 @@ namespace gnubase::engine::plugins
 
 	bool PluginManager::noteLoaded(const PluginRef& ref, const plugin::Descriptor& descriptor)
 	{
+		return noteLoaded(ref, descriptor, !bridgeFor(std::filesystem::u8path(ref.path)).empty());
+	}
+
+	bool PluginManager::noteLoaded(const PluginRef& ref, const plugin::Descriptor& descriptor, bool bridged)
+	{
+		const Known loaded{descriptor, ref.path, {}, false, bridged};
 		const std::scoped_lock lock(m_mutex);
-		const auto [it, inserted] = m_known.try_emplace(ref.id, Known{descriptor, ref.path, {}, false});
+		const auto [it, inserted] = m_known.try_emplace(ref.id, loaded);
 		Known& known = it->second;
 		// The scan's entry had no file yet; or it is of the plugin's file for another architecture, which needs a
-		// bridge (bridgeFor), and this one doesn't.
-		const auto bridged = [](const std::string& path) { return !bridgeFor(std::filesystem::u8path(path)).empty(); };
+		// bridge, and this one doesn't. The two may be different versions.
 		if (!inserted && !ref.path.empty() && known.path != ref.path &&
-			(known.path.empty() || (bridged(known.path) && !bridged(ref.path))))
-			known.path = ref.path;
+			(known.path.empty() || (known.bridged && !bridged)))
+			known = loaded;
 		return inserted;
 	}
 
@@ -883,7 +910,8 @@ namespace gnubase::engine::plugins
 			{
 				const std::scoped_lock lock(m_mutex);
 				for (const plugin::Descriptor& descriptor : result->plugins)
-					m_known.try_emplace(descriptor.id, Known{descriptor, path->get<std::string>(), stamp, true});
+					m_known.try_emplace(
+						descriptor.id, Known{descriptor, path->get<std::string>(), stamp, true, isBridged(entry)});
 			}
 		}
 	}
@@ -1015,7 +1043,7 @@ namespace gnubase::engine::plugins
 				Json ids = Json::array();
 				for (const plugin::Descriptor& descriptor : file.result.plugins)
 				{
-					if (noteLoaded(PluginRef{descriptor.id, file.path, descriptor.vendor}, descriptor))
+					if (noteLoaded(PluginRef{descriptor.id, file.path, descriptor.vendor}, descriptor, file.bridged))
 					{
 						added.push_back(descriptor.id);
 						found = true;
@@ -1035,7 +1063,7 @@ namespace gnubase::engine::plugins
 				unblocklistFile(context, file.path);
 				if (!file.cached && file.hasStamp)
 				{
-					cache = withScanCache(std::move(cache), file.path, file.stamp, file.result);
+					cache = withScanCache(std::move(cache), file.path, file.stamp, file.result, file.bridged);
 					cacheChanged = true;
 				}
 			}

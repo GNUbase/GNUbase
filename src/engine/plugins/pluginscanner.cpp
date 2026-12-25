@@ -24,10 +24,11 @@ namespace gnubase::engine::plugins
 		options.logFile = "gnubase-plugin-scan.log";
 		options.scanPath = path;
 
+		const std::string bridge = bridgeFor(std::filesystem::u8path(path));
 		std::shared_ptr<remote::HostConnection> host;
 		try
 		{
-			options.executable = hostExecutable(m_executable, bridgeFor(std::filesystem::u8path(path)));
+			options.executable = hostExecutable(m_executable, bridge);
 			host = remote::HostConnection::launch(options);
 		}
 		catch (const remote::LaunchError& error)
@@ -57,6 +58,6 @@ namespace gnubase::engine::plugins
 		remote::ScanResult result;
 		if (!remote::readScanResult(reader, result))
 			return {std::nullopt, "the plugin host sent an invalid scan result"};
-		return {std::move(result), {}};
+		return {std::move(result), {}, false, !bridge.empty()};
 	}
 }

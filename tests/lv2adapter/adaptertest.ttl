@@ -54,13 +54,18 @@
 		[ a lv2:OutputPort , lv2:ControlPort ; lv2:index 12 ; lv2:symbol "level" ; lv2:name "Level" ;
 			lv2:minimum 0.0 ; lv2:maximum 4.0 ] ,
 		[ a lv2:OutputPort , lv2:ControlPort ; lv2:index 13 ; lv2:symbol "offline" ; lv2:name "Offline" ;
-			lv2:minimum 0 ; lv2:maximum 1 ; lv2:portProperty lv2:toggled ] .
+			lv2:minimum 0 ; lv2:maximum 1 ; lv2:portProperty lv2:toggled ] ,
+		[ a lv2:InputPort , atom:AtomPort ; lv2:index 14 ; lv2:symbol "messages" ; lv2:name "Messages" ;
+			atom:bufferType atom:Sequence ] ,
+		[ a lv2:OutputPort , atom:AtomPort ; lv2:index 15 ; lv2:symbol "replies" ; lv2:name "Replies" ;
+			atom:bufferType atom:Sequence ] .
 
 <urn:gnubase:test:synth>
 	a lv2:Plugin , lv2:InstrumentPlugin ;
 	doap:name "Adapter Test Synth" ;
-	lv2:requiredFeature urid:map , work:schedule ;
+	lv2:requiredFeature urid:map , work:schedule , state:loadDefaultState ;
 	lv2:extensionData state:interface , work:interface ;
+	state:state [ <urn:gnubase:test:loaded> 2 ] ;
 	lv2:port
 		[ a lv2:InputPort , atom:AtomPort ; lv2:index 0 ; lv2:symbol "events" ; lv2:name "Events" ;
 			atom:bufferType atom:Sequence ; atom:supports midi:MidiEvent , time:Position ] ,
@@ -76,7 +81,10 @@
 		[ a lv2:OutputPort , lv2:ControlPort ; lv2:index 6 ; lv2:symbol "positions" ; lv2:name "Positions" ;
 			lv2:minimum 0 ; lv2:maximum 1000 ] ,
 		[ a lv2:OutputPort , lv2:ControlPort ; lv2:index 7 ; lv2:symbol "rate" ; lv2:name "Sample Rate" ;
-			lv2:minimum 0 ; lv2:maximum 1000000 ] .
+			lv2:minimum 0 ; lv2:maximum 1000000 ] ,
+		[ a lv2:OutputPort , lv2:ControlPort ; lv2:index 8 ; lv2:symbol "latency" ; lv2:name "Latency" ;
+			lv2:minimum 0 ; lv2:maximum 1000 ; lv2:portProperty lv2:reportsLatency , lv2:integer ;
+			lv2:designation lv2:latency ] .
 
 <urn:gnubase:test:demanding>
 	a lv2:Plugin ;
