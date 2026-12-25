@@ -510,10 +510,11 @@ namespace gnubase::plugin::remote
 	void RemotePlugin::asked(Question question)
 	{
 		{
-			// The host's main thread asks one question at a time, so there are more only if the host misbehaves.
+			// The host's main thread asks one question at a time, so when there are more, the plugin has given up on
+			// the oldest while the job thread was busy, or the host misbehaves.
 			const std::scoped_lock lock(m_mutex);
 			if (m_questions.size() >= g_maxQuestions)
-				return;
+				m_questions.erase(m_questions.begin());
 			m_questions.push_back(std::move(question));
 		}
 		wake();
