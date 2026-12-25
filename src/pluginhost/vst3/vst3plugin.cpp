@@ -335,9 +335,8 @@ namespace gnubase::pluginhost::vst3
 	void Vst3Plugin::terminate()
 	{
 		if (m_active)
-			stopComponent(); // without reading buses the plugin asked to change: it goes now
-		m_handler.dropMenu();
-		m_editor.disconnect(); // the view goes before its controller
+			stopComponent();   // without reading buses the plugin asked to change: it goes now
+		m_editor.disconnect(); // the view goes before its controller, and an open menu's targets before the view
 		if (m_componentConnection != nullptr && m_controllerConnection != nullptr)
 		{
 			m_componentConnection->disconnect(m_controllerConnection);
