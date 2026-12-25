@@ -4156,7 +4156,7 @@ namespace gnubase::engine
 			return {{"busses", std::move(result)}};
 		}
 
-		// mediaFolder is where media are copied to with copy, or empty if the project has no file yet.
+		// mediaFolder is where media are copied to with copy, or empty if the project has no project folder yet.
 		Json addMedia(Project& project, CommandContext& context, const std::filesystem::path& mediaFolder)
 		{
 			const Json& parameters = context.parameters();
@@ -4164,8 +4164,7 @@ namespace gnubase::engine
 			media.path = parameters.at("path").get<std::string>();
 			require(!media.path.empty(), "path must not be empty");
 			const bool copy = parameters.value("copy", false);
-			require(!copy || !mediaFolder.empty(),
-				"save the project first: media are copied into the folder of its project file");
+			require(!copy || !mediaFolder.empty(), "save the project first: media are copied into its project folder");
 			const auto given = std::count_if(g_mediaProperties.begin(), g_mediaProperties.end(),
 				[&parameters](const char* name) { return parameters.contains(name); });
 			require(given == 0 || given == 3,
@@ -6331,6 +6330,8 @@ namespace gnubase::engine
 	{
 		Project project = m_project;
 		useSaved(project, outdated);
+		if (m_transportState)
+			project.transport = m_transportState();
 		return project;
 	}
 
@@ -7554,21 +7555,26 @@ namespace gnubase::engine
 				"Media files, frozen tracks' freeze files and track "
 				"pictures are copied into it unless embedMedia is false; then the file refers to them where they are, "
 				"relative to itself if they are in its folder. A media or freeze file that is missing is referred to "
-				"by its absolute path, so that the file has no copy of it: the result lists them (missing). A media "
-				"file "
+				"by its absolute path, so that the file has no copy of it: the result lists them (missing); without "
+				"embedMedia only if the save replaces a file with copies of media in it. A media file "
 				"that a sample editor edit or offline processing replaced on a clip, and that no clip uses any more, "
 				"is "
 				"left out of the file and of the copies below. A missing "
 				"picture is referred to where it was (by its absolute path while embedding) and isn't listed in "
 				"missing. The file becomes the first of the recent "
 				"projects (project.recent). The files a project records, converts on import, renders, flattens and "
-				"freezes while it has no file go into one folder outside any project; the save after that copies "
-				"those still in it into the project's media and Freeze folders as a job, returned as job (null "
+				"freezes while it has no file go into one folder outside any project, or into the folder project.new "
+				"made it in; the save after that copies "
+				"those still in it, unless its file is in that folder, and without embedMedia also the samples that "
+				"loaded track presets extracted into the settings folder, "
+				"into the project's media and Freeze folders as a job, returned as job (null "
 				"without one, and while an earlier save's copies still run) with the result media.prepareArchive's "
-				"job has, and points the media and frozen tracks at the copies as an undo step of its own, which "
-				"the next save keeps. A file whose GNUbase data project.load couldn't read isn't lost: the first save "
-				"over it keeps a copy of it next to it, named \"<name> original\", and returns the copy's path as "
-				"original (null otherwise); without the copy the save fails.",
+				"job has, and points the media and frozen tracks at the copies as an undo step of its own. Without "
+				"embedMedia, the job then points the saved file at the copies too (project.saved again), and the "
+				"project counts as saved if nothing else changed meanwhile. A file whose GNUbase data "
+				"project.load couldn't read isn't lost: the first save over it keeps a copy of it next to it, named "
+				"\"<name> original\", and returns the copy's path as original (null otherwise); without the copy the "
+				"save fails.",
 				objectSchema({{"path", stringSchema}, {"embedMedia", booleanSchema}}),
 				objectSchema({{"missing", {{"type", "array"}, {"items", stringSchema}}},
 								 {"outdatedPlugins", {{"type", "array"}, {"items", integerSchema}}}, {"job", saveJob},
@@ -7578,48 +7584,15 @@ namespace gnubase::engine
 			[this, &jobs](CommandContext& context)
 			{
 				const Json& parameters = context.parameters();
-				DawProjectSaveOptions options;
-				options.embedMedia = parameters.value("embedMedia", true);
-				options.preview = m_preview;
-				std::string original;
+				const bool embedMedia = parameters.value("embedMedia", true);
 				require(
 					parameters.contains("path") || !m_file.empty(), "the project has no file yet: save it with a path");
-				const std::string path = parameters.value("path", m_file);
-				std::vector<std::string> missing;
 				std::vector<ObjectId> outdated;
-				try
-				{
-					original = keepUnreadFile(std::filesystem::u8path(path));
-					missing = saveDawProject(asSaved(&outdated), path, options);
-				}
-				catch (const std::exception& error)
-				{
-					// The file is as it was, so its copy goes again.
-					std::error_code ignored;
-					if (!original.empty())
-						std::filesystem::remove(std::filesystem::u8path(original), ignored);
-					throw CommandError(error.what());
-				}
-				saved(std::filesystem::absolute(std::filesystem::u8path(path)).u8string(), outdated, context);
-				// What the project recorded and converted while it had no file goes into its media folder (reference
-				// manual p. 360), as media.prepareArchive does it: once, so a save while the copies run starts none
-				// (the next one copies what is left), and not from a project folder inside that folder.
-				std::vector<MediaCopy> recordings;
-				if (const std::filesystem::path unsaved = unsavedMediaFolder(m_settingsDirectory);
-					!unsaved.empty() && !jobs.runs("project.save") && !isInside(m_file, unsaved))
-				{
-					const std::set<ObjectId> superseded = m_project.supersededMedia();
-					for (const auto& [id, media] : m_project.media)
-						if (superseded.count(id) == 0 && isInside(media.path, unsaved))
-							recordings.push_back({id, media.path, {}, {}});
-					addFreezeCopies(m_project, unsaved, true, recordings);
-				}
-				Json job = nullptr;
-				if (!recordings.empty())
-					job = startMediaCopy(jobs, "project.save", std::move(recordings),
-						mediaFolderFor(std::filesystem::u8path(m_file)), "Copy recordings into the project",
-						m_openedRevision);
-				return Json{{"missing", missing}, {"outdatedPlugins", outdated}, {"job", std::move(job)},
+				std::string original;
+				const std::vector<std::string> missing =
+					writeProject(parameters.value("path", m_file), embedMedia, outdated, original, context);
+				return Json{{"missing", missing}, {"outdatedPlugins", outdated},
+					{"job", startGathering(jobs, embedMedia)},
 					{"original", original.empty() ? Json() : Json(original)}};
 			});
 		addControl(engine,
@@ -7674,7 +7647,7 @@ namespace gnubase::engine
 				{
 					logging::warning("The preview of {} isn't read: {}", path, error.what());
 				}
-				opened(std::move(project), std::filesystem::absolute(file).u8string(), context, warnings, unread);
+				opened(std::move(project), std::filesystem::absolute(file).u8string(), context, {}, warnings, unread);
 				m_preview = std::move(preview);
 				return Json{{"warnings", m_loadWarnings}};
 			});
@@ -7686,13 +7659,25 @@ namespace gnubase::engine
 				"settings editing.defaultCcAutomation, or with template, a copy "
 				"of the project template of that name (see project.templates), and clears the undo history. The "
 				"busses of the project it replaces become the last used bus configuration, also with a template. The "
-				"new project has no file until it is saved. What couldn't be loaded from a template as it was saved is "
-				"in the warnings of project.reset and project.location, as for project.load. Empty projects copy the "
-				"user's per-signature click pattern defaults (metronome.setDefaultPattern). Refused while a job reads "
-				"or writes files or a recording runs, as project.load is.",
-				objectSchema({{"template", stringSchema}}), noResult, false},
+				"new project has no file until it is saved. folder is its project folder, which is made if it isn't "
+				"there: recordings, imports, renders and freeze files go into it from the start, before the project is "
+				"saved, and project.close can delete them; without it they go into the user settings' folder until "
+				"the project is saved. What couldn't be loaded from a template as it was saved is in the warnings of "
+				"project.reset and project.location, as for project.load. Empty projects copy the user's per-signature "
+				"click "
+				"pattern defaults (metronome.setDefaultPattern). Refused while a job reads or writes files or a "
+				"recording runs, as project.load is.",
+				objectSchema({{"template", stringSchema}, {"folder", stringSchema}}), noResult, false},
 			[this, &engine](CommandContext& context)
 			{
+				std::filesystem::path folder;
+				if (const std::string given = context.parameters().value("folder", std::string()); !given.empty())
+				{
+					folder = std::filesystem::absolute(std::filesystem::u8path(given)).lexically_normal();
+					std::error_code error;
+					std::filesystem::create_directories(folder, error);
+					require(!error, "the project folder " + given + " can't be made: " + error.message());
+				}
 				// The busses of the project this one replaces are the last used configuration (reference manual p. 44):
 				// a new empty project gets them unless a Default preset says otherwise, and they hold after a restart.
 				// A New from a template keeps them too, though the template's own busses are what it opens.
@@ -7711,7 +7696,7 @@ namespace gnubase::engine
 				{
 					std::vector<std::string> warnings;
 					Project project = loadTemplate(context.parameters().at("template").get<std::string>(), warnings);
-					opened(std::move(project), {}, context, warnings);
+					opened(std::move(project), {}, context, folder, warnings);
 					return Json::object();
 				}
 				Project project = newProject();
@@ -7751,7 +7736,7 @@ namespace gnubase::engine
 							"The {} bus preset Default isn't applied: {}", directionName(direction), error.what());
 					}
 				}
-				opened(std::move(project), {}, context);
+				opened(std::move(project), {}, context, folder);
 				return Json::object();
 			});
 		const Json colorSet =
@@ -8604,8 +8589,8 @@ namespace gnubase::engine
 			{"media.add", 1,
 				"Adds an audio file. Its sample rate, channel count and length in sample frames (at most 2^48) are "
 				"read from the file, or taken as given, for a file that is still being recorded. With copy, a file "
-				"from outside the project folder is also copied into its media folder (see project.location); the "
-				"project must have been saved. The copy runs as a job, returned as job (null without one), with the "
+				"from outside the project folder is also copied into its media folder (see project.location), "
+				"which the project must have. The copy runs as a job, returned as job (null without one), with the "
 				"result that media.prepareArchive's job has: the media file is added at once where it is, and when the "
 				"copy is done it is pointed at the copy as an undo step of its own.",
 				objectSchema({{"path", stringSchema}, {"sampleRate", numberSchema}, {"channels", integerSchema},
@@ -8617,8 +8602,7 @@ namespace gnubase::engine
 				false},
 			[this, &jobs](Project& project, CommandContext& context)
 			{
-				const std::filesystem::path mediaFolder =
-					m_file.empty() ? std::filesystem::path() : mediaFolderFor(std::filesystem::u8path(m_file));
+				const std::filesystem::path mediaFolder = this->mediaFolder();
 				Json result = addMedia(project, context, mediaFolder);
 				result["job"] = nullptr;
 				const MediaFile& media = project.media.at(result.at("media").at("id").get<ObjectId>());
@@ -8962,7 +8946,7 @@ namespace gnubase::engine
 		registerAudioFunctionCommands(*this, engine, jobs);
 		registerHistoryCommands(engine);
 		registerMediaFolderCommands(engine, jobs);
-		registerProjectFileCommands(engine);
+		registerProjectFileCommands(engine, jobs);
 	}
 
 	void ProjectModel::registerAutomationCommands(Engine& engine)
@@ -9750,9 +9734,11 @@ namespace gnubase::engine
 
 		add(engine,
 			{"project.location", 1,
-				"Where the project is: its project file (set by project.save and project.load), the folder of that "
-				"file, and the media folder in it where media.add with copy and media.prepareArchive put audio files, "
-				"all null for a project that has no file yet; and name, which project.backup names the backup by "
+				"Where the project is: its project file (set by project.save and project.load), or null for a project "
+				"that has none yet; its project folder, that of the file or for a project without one the folder that "
+				"project.new made it in, and the media folder in it, where recordings, imports, media.add with copy "
+				"and media.prepareArchive put audio files, both null without one; and name, which project.backup names "
+				"the backup by "
 				"default: the project file's name without the .dawproject extension, or else the project's name, "
 				"either made a name that files can have on every platform; and autoSaveOf, for a project opened from "
 				"an auto save (see project.autoSave) of a project file, that file, next to the folder Auto Saves and "
@@ -9767,14 +9753,10 @@ namespace gnubase::engine
 				true},
 			[this](Project&, CommandContext&)
 			{
-				if (m_file.empty())
-					return Json{{"file", nullptr}, {"folder", nullptr}, {"mediaFolder", nullptr},
-						{"name", backupName()}, {"autoSaveOf", m_autoSaveOf.empty() ? Json() : Json(m_autoSaveOf)},
-						{"warnings", m_loadWarnings}};
-				const std::filesystem::path file = std::filesystem::u8path(m_file);
-				return Json{{"file", m_file}, {"folder", file.parent_path().u8string()},
-					{"mediaFolder", mediaFolderFor(file).u8string()}, {"name", backupName()}, {"autoSaveOf", nullptr},
-					{"warnings", m_loadWarnings}};
+				const auto orNull = [](const std::string& path) { return path.empty() ? Json() : Json(path); };
+				return Json{{"file", orNull(m_file)}, {"folder", orNull(projectFolder().u8string())},
+					{"mediaFolder", orNull(mediaFolder().u8string())}, {"name", backupName()},
+					{"autoSaveOf", orNull(m_autoSaveOf)}, {"warnings", m_loadWarnings}};
 			});
 
 		const Json integerSchema = {{"type", "integer"}};
@@ -9790,16 +9772,16 @@ namespace gnubase::engine
 				"track.relinkPicture). The job lists copied ({media or tracks, from, to}) and missing ({media or "
 				"tracks, path}), with picture: true on picture entries. Unreadable files keep their paths. Media and "
 				"tracks whose paths changed meanwhile keep their new paths and are listed as changed and "
-				"changedTracks (unique track ids). The project must have been saved; save it again without embedding "
+				"changedTracks (unique track ids). The project must have a project folder; save it again without "
+				"embedding "
 				"to keep the new paths. media limits copying to those media files, without freeze files or pictures, "
 				"such as the ones track.import added (Copy to Active Project Folder, reference manual p. 205).",
 				objectSchema({{"media", {{"type", "array"}, {"items", integerSchema}}}}),
 				objectSchema({{"job", Jobs::schema()}}, {"job"}), false},
 			[this, &jobs](CommandContext& context)
 			{
-				require(
-					!m_file.empty(), "save the project first: media are copied into the folder of its project file");
-				const std::filesystem::path file = std::filesystem::u8path(m_file);
+				const std::filesystem::path folder = projectFolder();
+				require(!folder.empty(), "save the project first: media are copied into its project folder");
 				const Json& parameters = context.parameters();
 				for (const Json& id : parameters.value("media", Json::array()))
 					require(m_project.media.count(id.get<ObjectId>()) != 0, "no media file " + id.dump());
@@ -9812,16 +9794,16 @@ namespace gnubase::engine
 				};
 				std::vector<MediaCopy> files;
 				for (const auto& [id, media] : m_project.media)
-					if (chosen(id) && !isInside(media.path, file.parent_path()))
+					if (chosen(id) && !isInside(media.path, folder))
 						files.push_back({id, media.path, {}, {}});
 				if (!parameters.contains("media"))
 				{
-					addFreezeCopies(m_project, file.parent_path(), false, files);
-					addPictureCopies(m_project, file.parent_path(), false, files);
+					addFreezeCopies(m_project, folder, false, files);
+					addPictureCopies(m_project, folder, false, files);
 				}
 				return Json{{"job",
-					startMediaCopy(jobs, "media.prepareArchive", std::move(files), mediaFolderFor(file),
-						"Prepare archive", m_openedRevision)}};
+					startMediaCopy(jobs, "media.prepareArchive", std::move(files), mediaFolder(), "Prepare archive",
+						m_openedRevision)}};
 			});
 		const Json pictureEntry = objectSchema(
 			{{"track", integerSchema}, {"from", stringSchema}, {"path", stringSchema}}, {"track", "from", "path"});
@@ -9878,7 +9860,8 @@ namespace gnubase::engine
 				"whether the project changed since it was last saved, loaded or started; undoing back to the saved "
 				"state still counts as a change, and so does a hosted plugin that says its state changed, which "
 				"doesn't advance the revision. project identifies the open project: the revision at which it was "
-				"loaded or started, so it changes only when another project is opened.",
+				"loaded or started, so it changes only when another project is opened. project.titleChanged "
+				"announces a change of modified, with the project's name (see project.location).",
 				objectSchema(Json::object()),
 				objectSchema({{"revision", integerSchema}, {"modified", booleanSchema}, {"project", integerSchema}},
 					{"revision", "modified", "project"}),
@@ -9958,8 +9941,8 @@ namespace gnubase::engine
 				options.removeUnused = parameters.value("removeUnused", false);
 				options.currentVersionsOnly = parameters.value("currentVersionsOnly", false);
 				options.skipVideo = parameters.value("skipVideo", false);
-				if (!m_file.empty() && !parameters.value("skipMixdown", false))
-					options.mixdownFolder = (std::filesystem::u8path(m_file).parent_path() / "Mixdown").u8string();
+				if (!projectFolder().empty() && !parameters.value("skipMixdown", false))
+					options.mixdownFolder = (projectFolder() / "Mixdown").u8string();
 				const bool activate = parameters.value("activate", false);
 
 				// Opening the backup replaces the project, so only if it is still as it was backed up.

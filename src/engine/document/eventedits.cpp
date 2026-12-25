@@ -5676,8 +5676,8 @@ namespace gnubase::engine
 				fs::path folder;
 				if (parameters.contains("folder"))
 					folder = fs::u8path(parameters.at("folder").get<std::string>());
-				else if (!m_file.empty())
-					folder = fs::u8path(m_file).parent_path();
+				else if (!projectFolder().empty())
+					folder = projectFolder();
 				else
 					folder = m_settingsDirectory;
 				require(!folder.empty(), "the project has no file yet: give folder for the new projects");
