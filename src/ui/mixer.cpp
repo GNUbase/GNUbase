@@ -2725,8 +2725,11 @@ namespace gnubase::ui
 			{
 				float& bar = bars.at(module);
 				const std::optional<float>& reduction = reductions.at(module);
-				bar = reduction ? std::max({*reduction, bar - static_cast<float>(fallen), 0.0F}) : 0.0F;
-				values.push_back(widgets::format(std::min(bar / g_fullReduction, 1.0F) * 100.0F, 1) + "%");
+				// A stronger reduction than the scale has falls from the scale's end too.
+				bar = reduction
+					? std::clamp(std::max(*reduction, bar - static_cast<float>(fallen)), 0.0F, g_fullReduction)
+					: 0.0F;
+				values.push_back(widgets::format(bar / g_fullReduction * 100.0F, 1) + "%");
 			}
 			shown.push_back(std::move(values));
 		}

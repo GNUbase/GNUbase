@@ -110,7 +110,13 @@ namespace gnubase::engine
 	class ReductionMeter
 	{
 	public:
-		// Audio thread: each module's strongest reduction in a block, in dB, below 0 for a module that is off.
+		// As LevelMeter::startAfter.
+		void startAfter(uint64_t frames) noexcept { m_startAfter = frames; }
+
+		// Audio thread, once a block before process: how many of its first frames the meter leaves out (startAfter).
+		uint32_t leaveOut(uint32_t frames) noexcept;
+		// Audio thread: each module's strongest reduction in a block's other frames, in dB, below 0 for a module that
+		// is off, and how many frames those are.
 		void process(
 			const std::array<float, StripModuleCount>& reductions, uint32_t frames, double sampleRate) noexcept;
 
@@ -122,6 +128,7 @@ namespace gnubase::engine
 	private:
 		static constexpr float g_off = -1.0f;
 
+		uint64_t m_startAfter = 0;                      // audio thread: the frames still to leave out
 		std::array<float, StripModuleCount> m_window{}; // audio thread: the strongest so far in the current 100 ms
 		uint32_t m_windowFrames = 0;
 		std::array<std::atomic<float>, StripModuleCount> m_published{g_off, g_off, g_off};

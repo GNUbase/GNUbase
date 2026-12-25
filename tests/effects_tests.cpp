@@ -1049,6 +1049,39 @@ TEST_CASE("the effect cores decay to exact silence without subnormal numbers", "
 	check(reverb, "reverb");
 }
 
+TEST_CASE("the dynamics measure their reduction from a frame within the block on", "[unit]")
+{
+	// Their fastest settings, and a block that needs a reduction only in its first half.
+	const auto measured = [](auto& core, float first, float second, uint32_t from)
+	{
+		core.prepare(48000.0, 4800);
+		std::vector<float> block(4800, first);
+		std::fill(block.begin() + 2400, block.end(), second);
+		float* audio = block.data();
+		core.process(&audio, 1, 0, 4800, from);
+	};
+	dsp::Gate gate;
+	gate.setParameter(dsp::Gate::Range, -80.0);
+	measured(gate, 0.0F, 0.5F, 0);
+	CHECK_THAT(dsp::gainToDb(gate.lowestGain()), WithinAbs(-80.0, 0.01));
+	measured(gate, 0.0F, 0.5F, 3600);
+	CHECK_THAT(dsp::gainToDb(gate.lowestGain()), WithinAbs(0.0, 0.01));
+	dsp::Compressor compressor;
+	compressor.setParameter(dsp::Compressor::Attack, 0.1);
+	compressor.setParameter(dsp::Compressor::Release, 10.0);
+	measured(compressor, 1.0F, 0.0F, 0);
+	CHECK_THAT(compressor.strongestReduction(), WithinAbs(-15.0, 0.01)); // 20 dB over the threshold at 4:1
+	measured(compressor, 1.0F, 0.0F, 4799);
+	CHECK(compressor.strongestReduction() > -0.2);
+	dsp::Limiter limiter;
+	limiter.setParameter(dsp::Limiter::Ceiling, -20.0);
+	limiter.setParameter(dsp::Limiter::Release, 1.0);
+	measured(limiter, 1.0F, 0.0F, 0);
+	CHECK_THAT(dsp::gainToDb(limiter.lowestGain()), WithinAbs(-20.0, 0.01));
+	measured(limiter, 1.0F, 0.0F, 3600);
+	CHECK_THAT(dsp::gainToDb(limiter.lowestGain()), WithinAbs(0.0, 0.01));
+}
+
 TEST_CASE("the limiter brings low sines down with its gain, not with its final clamp", "[unit]")
 {
 	// A low tone far over the ceiling: its level falls for milliseconds at a time, which the look-ahead minimum has to

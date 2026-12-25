@@ -2677,6 +2677,60 @@ TEST_CASE("Update Display leaves out what the export plays before its range", "[
 	CHECK(frame.levels.at(1).rmsMax[0] <= frame.levels.at(1).peakMax[0]);
 }
 
+TEST_CASE("Update Display leaves the gain reduction before the range out", "[integration]")
+{
+	Session project;
+	const std::string position = GENERATE("postPanner", "input");
+	CAPTURE(position);
+	run(project.client, "settings.set", {{"key", "meter.position"}, {"value", position}});
+	// Only the loud passage before the range reaches the first channel's compressor and limiter, which are back at
+	// rest when the range starts, less than the 100 ms of meter.get's values after it. The second channel's limiter
+	// works in the range alone.
+	const ObjectId loud = project.addTrack("Loud", 10000);
+	const ObjectId burst = project.addTrack("Burst", 20000, 2000);
+	run(project.client, "channel.set",
+		{{"channel", loud},
+			{"strip",
+				{{"compressor", {{"on", true}, {"threshold", -30.0}, {"ratio", 20.0}, {"release", 10.0}}},
+					{"limiter", {{"on", true}, {"threshold", -30.0}, {"release", 1.0}}}}}});
+	run(project.client, "channel.set",
+		{{"channel", burst}, {"strip", {{"limiter", {{"on", true}, {"threshold", -30.0}}}}}});
+	Client reader(project.engine);
+	std::array<float, 3> shown{};      // the frame's: the loud channel's compressor and limiter, the burst's limiter
+	std::array<float, 3> shownValue{}; // meter.get's
+	const auto keep = [](float& strongest, float value) { strongest = std::max(strongest, value); };
+	project.engine.setJobProgressHook(
+		[&](uint64_t, const std::string&)
+		{
+			MeterFrame frame;
+			frame.channels = {loud, burst};
+			project.engine.readMeters(frame);
+			keep(shown[0], frame.reductions.at(0)[CompressorModule].value_or(0.0F));
+			keep(shown[1], frame.reductions.at(0)[LimiterModule].value_or(0.0F));
+			keep(shown[2], frame.reductions.at(1)[LimiterModule].value_or(0.0F));
+			// No REQUIRE in the hook, which runs on the job's thread.
+			const Result got = reader.call("meter.get", {{"channels", {loud, burst}}});
+			if (!got.ok())
+				return;
+			const auto value = [&got](size_t channel, const char* module)
+			{
+				const Json& reduction = got.value.at("channels").at(channel).at("gainReduction").at(module);
+				return reduction.is_null() ? 0.0F : reduction.get<float>();
+			};
+			keep(shownValue[0], value(0, "compressor"));
+			keep(shownValue[1], value(0, "limiter"));
+			keep(shownValue[2], value(1, "limiter"));
+		});
+	project.exportMixdown({{"start", 20000}, {"end", 30000}, {"updateDisplay", true}});
+	project.engine.setJobProgressHook({});
+	for (const std::array<float, 3>& strongest : {shown, shownValue})
+	{
+		CHECK(strongest[0] < 0.1F);
+		CHECK(strongest[1] < 0.1F);
+		CHECK(strongest[2] > 10.0F);
+	}
+}
+
 TEST_CASE("Update Display starts each meter where the range reaches it behind the path's latency", "[integration]")
 {
 	Session project;

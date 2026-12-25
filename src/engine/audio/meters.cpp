@@ -252,6 +252,11 @@ namespace gnubase::engine
 		m_rmsResets.fetch_add(1, std::memory_order_release);
 	}
 
+	uint32_t ReductionMeter::leaveOut(uint32_t frames) noexcept
+	{
+		return engine::leaveOut(m_startAfter, frames);
+	}
+
 	void ReductionMeter::process(
 		const std::array<float, StripModuleCount>& reductions, uint32_t frames, double sampleRate) noexcept
 	{

@@ -76,7 +76,7 @@ namespace gnubase::engine::dsp
 		m_holdFrames = static_cast<uint64_t>(std::llround(m_holdMs / 1000.0 * m_sampleRate));
 	}
 
-	void Gate::process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept
+	void Gate::process(float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom) noexcept
 	{
 		const int count = std::min(channels, g_maxChannels);
 		const double threshold = m_threshold * m_threshold;
@@ -96,7 +96,8 @@ namespace gnubase::engine::dsp
 			}
 			const double target = open ? 1.0 : m_range;
 			m_gain = follow(m_gain, target, target > m_gain ? m_attack : m_release);
-			m_lowestGain = std::min(m_lowestGain, m_gain);
+			if (i >= measureFrom)
+				m_lowestGain = std::min(m_lowestGain, m_gain);
 			const auto gain = static_cast<float>(m_gain);
 			for (int c = 0; c < count; ++c)
 				audio[c][i] = flushDenormal(audio[c][i] * gain);
@@ -173,7 +174,8 @@ namespace gnubase::engine::dsp
 		m_makeup.set(m_makeupDb, !m_fresh);
 	}
 
-	void Compressor::process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept
+	void Compressor::process(
+		float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom) noexcept
 	{
 		const int count = std::min(channels, g_maxChannels);
 		m_fresh = m_fresh && begin == end;
@@ -189,7 +191,8 @@ namespace gnubase::engine::dsp
 			const double levelDb = 10.0 * std::log10(std::max(square, 1e-30));
 			const double target = curve(levelDb, m_thresholdDb, m_ratio, m_kneeDb) - levelDb;
 			m_reduction = flushDenormal(follow(m_reduction, target, target < m_reduction ? m_attack : m_release));
-			m_strongestReduction = std::min(m_strongestReduction, m_reduction);
+			if (i >= measureFrom)
+				m_strongestReduction = std::min(m_strongestReduction, m_reduction);
 			const auto gain = static_cast<float>(dbToGain(m_reduction + m_makeup.next()));
 			for (int c = 0; c < count; ++c)
 				audio[c][i] = flushDenormal(audio[c][i] * gain);
@@ -252,7 +255,8 @@ namespace gnubase::engine::dsp
 		m_release = smoothingCoefficient(m_releaseMs / 1000.0, m_sampleRate);
 	}
 
-	void Limiter::process(float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept
+	void Limiter::process(
+		float* const* audio, int channels, uint32_t begin, uint32_t end, uint32_t measureFrom) noexcept
 	{
 		if (m_lookahead == 0) // not prepared
 			return;
@@ -299,7 +303,8 @@ namespace gnubase::engine::dsp
 			}
 			const auto gain = static_cast<float>(m_sum / window);
 			m_gain = gain;
-			m_lowestGain = std::min(m_lowestGain, m_gain);
+			if (i >= measureFrom)
+				m_lowestGain = std::min(m_lowestGain, m_gain);
 
 			for (int c = 0; c < count; ++c)
 			{

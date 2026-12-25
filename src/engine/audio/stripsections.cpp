@@ -249,19 +249,19 @@ namespace gnubase::engine
 		m_eq.core.glideChanges();
 	}
 
-	template <typename Core> void StripSections::crossfade(
-		Core& core, ParameterRamp& wet, float* const* audio, int channels, uint32_t begin, uint32_t end) noexcept
+	template <typename Core> void StripSections::crossfade(Core& core, ParameterRamp& wet, float* const* audio,
+		int channels, uint32_t begin, uint32_t end, uint32_t measureFrom) noexcept
 	{
 		if (wet.length == 0)
 		{
 			if (wet.value != 0.0)
-				core.process(audio, channels, begin, end);
+				core.process(audio, channels, begin, end, measureFrom);
 			return;
 		}
 		const int count = std::min(channels, dsp::g_maxChannels);
 		for (int c = 0; c < count; ++c)
 			std::copy(audio[c] + begin, audio[c] + end, m_dry.begin() + (static_cast<std::ptrdiff_t>(c) * m_maxFrames));
-		core.process(audio, channels, begin, end);
+		core.process(audio, channels, begin, end, measureFrom);
 		for (uint32_t i = begin; i < end; ++i)
 		{
 			const auto amount = static_cast<float>(wet.next());
@@ -304,7 +304,8 @@ namespace gnubase::engine
 	void StripSections::processPost(
 		const graph::EventBuffer& events, bool lookAhead, float* const* audio, int channels, uint32_t frames) noexcept
 	{
-		std::array<float, StripModuleCount> reductions{}; // the strongest in the block, in dB
+		const uint32_t measureFrom = m_reductions.leaveOut(frames);
+		std::array<float, StripModuleCount> reductions{}; // the strongest in the block from there on, in dB
 		const auto reduced = [&reductions](StripModule module, double decibels)
 		{ reductions.at(module) = std::max(reductions.at(module), static_cast<float>(-decibels)); };
 		play(events, false, frames,
@@ -312,8 +313,8 @@ namespace gnubase::engine
 			{
 				applyPost();
 				const ChannelSections& settings = m_values;
-				crossfade(m_gate, m_gateWet, audio, channels, begin, end);
-				crossfade(m_compressor, m_compressorWet, audio, channels, begin, end);
+				crossfade(m_gate, m_gateWet, audio, channels, begin, end, measureFrom);
+				crossfade(m_compressor, m_compressorWet, audio, channels, begin, end, measureFrom);
 				if (settings.gate.on)
 					reduced(GateModule, dsp::gainToDb(m_gate.lowestGain()));
 				if (settings.compressor.on)
@@ -327,7 +328,7 @@ namespace gnubase::engine
 					if (!m_limiterRuns)
 						m_limiter.reset();
 					m_limiter.setBypass(!settings.limiter.on);
-					m_limiter.process(audio, channels, begin, end);
+					m_limiter.process(audio, channels, begin, end, measureFrom);
 					if (settings.limiter.on)
 						reduced(LimiterModule, dsp::gainToDb(m_limiter.lowestGain()));
 				}
@@ -339,6 +340,6 @@ namespace gnubase::engine
 		for (size_t i = 0; i < on.size(); ++i)
 			if (!on[i])
 				reductions[i] = -1.0f;
-		m_reductions.process(reductions, frames, m_sampleRate);
+		m_reductions.process(reductions, frames - measureFrom, m_sampleRate);
 	}
 }

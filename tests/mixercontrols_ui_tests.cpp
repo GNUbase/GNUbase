@@ -560,3 +560,21 @@ TEST_CASE("the strip's gain reduction bars move while playing and clear when a m
 	CHECK(plays("gate", 0.0));
 	CHECK(plays("limiter", 0.0));
 }
+
+TEST_CASE("a gate's gain reduction bar falls from the end of its scale as soon as the gate opens", "[ui]")
+{
+	Settings f;
+	// At 1 dB per second, a bar that fell from the closed gate's 80 dB would stay full for 50 s.
+	f.app.call("settings.set", {{"key", "meter.fallback"}, {"value", 1.0}});
+	const auto width = [&f](const std::string& selector)
+	{
+		f.app.call("audio.render", {{"frames", 4800}});
+		return f.element(".mixer-reduction[module=gate]" + selector).at("box").at("width").get<double>();
+	};
+	const double full = width("");
+	// The input's sine is at -6 dB.
+	f.set({{"strip", {{"gate", {{"on", true}, {"threshold", -1.0}, {"range", -80.0}}}}}});
+	REQUIRE(f.app.waitUntil([&] { return width(" .mixer-reduction-bar") == Approx(full).margin(1.5); }));
+	f.set({{"strip", {{"gate", {{"threshold", -40.0}}}}}});
+	CHECK(f.app.waitUntil([&] { return width(" .mixer-reduction-bar") < full * 0.95; }, std::chrono::seconds(25)));
+}

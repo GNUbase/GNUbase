@@ -1437,9 +1437,13 @@ namespace gnubase::engine
 							int node = graph.find(id);
 							if (node < 0)
 								node = sourceNode(id); // a VCA fader's meter
-							if (node >= 0)
-								state->meter.startAfter(
-									lead + (input ? graph.inputLatency(node) : graph.pathLatency(node)));
+							if (node < 0)
+								continue;
+							state->meter.startAfter(
+								lead + (input ? graph.inputLatency(node) : graph.pathLatency(node)));
+							// Behind the limiter's look-ahead whatever the meters' position, so that its gain for what
+							// comes before the range stays out.
+							state->sections.reductions().startAfter(lead + graph.pathLatency(node));
 						}
 						if (input) // a channel's source and inserts come before its strip's node or in it
 							for (const RenderChannel& channel : renderedSnapshot.channels)
