@@ -54,7 +54,7 @@ namespace gnubase::app
 		m_docking.add({"quantize", "Quantize", "project", "right", [this](Rml::Element& element)
 			{
 				auto panel = std::make_shared<ui::QuantizePanel>(
-					m_binding, element, ui::QuantizePanel::Layout::Panel,
+					m_binding, m_strings, element, ui::QuantizePanel::Layout::Panel,
 					[this](const std::string& command)
 					{
 						ui::Window* window = m_docking.windowOf("quantize");

@@ -212,7 +212,18 @@ TEST_CASE("the export queue validates audio channels and render points", "[integ
 	settings["channels"] = Json::array({mono});
 	settings["channelMode"] = "leftRight";
 	CHECK_THAT(f.fails("mixdown.queueAdd", {{"settings", settings}}), ContainsSubstring("left and right"));
+	// Dry is a render point too, and a mono channel's complete signal path has its output bus's format.
+	settings = f.settings();
+	settings["processing"] = "dry";
+	CHECK_THAT(f.fails("mixdown.queueAdd", {{"settings", settings}}), ContainsSubstring("bus"));
+	settings["channels"] =
+		Json::array({f.call("track.add", {{"type", "audio"}, {"format", "mono"}}).at("channel").at("id")});
+	settings["channelMode"] = "leftRight";
+	CHECK_THAT(f.fails("mixdown.queueAdd", {{"settings", settings}}), ContainsSubstring("left and right"));
 	CHECK(f.entries().empty());
+	settings["processing"] = "completeSignalPath";
+	f.add(settings);
+	CHECK(f.entries().size() == 1);
 }
 
 TEST_CASE("the export queue is saved with the project and survives unrelated undo", "[integration]")
