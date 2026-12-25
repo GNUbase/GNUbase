@@ -314,7 +314,8 @@ namespace gnubase::ui
 		};
 		std::string rml = R"(<input type="text" class="insert-search" placeholder=")" +
 			localizedText(m_strings, "inserts.search") + R"("/><menuitem class="instrument-none">)" +
-			localizedText(m_strings, "instrumentRack.noInstrument") + "</menuitem><menuseparator/>";
+			localizedText(m_strings, "instrumentRack.noInstrument") + "</menuitem>";
+		std::string offered; // the active collection's instruments
 		const Json* collection = activeCollection(m_plugins, "instrument");
 		const bool isDefault = collection != nullptr && collection->at("default") == true;
 		if (collection != nullptr && isDefault && !m_sort.empty())
@@ -336,12 +337,14 @@ namespace gnubase::ui
 						add(id.get<std::string>());
 			for (const auto& [group, items] : groups)
 				if (!items.empty())
-					rml += collectionHeaderRml("instrument", group) + items;
+					offered += collectionHeaderRml("instrument", group) + items;
 		}
 		else if (collection != nullptr)
 		{
-			rml += collectionRml(*collection, "instrument", item);
+			offered = collectionRml(*collection, "instrument", item);
 		}
+		if (!offered.empty())
+			rml += "<menuseparator/>" + offered;
 		rml += R"(<menuseparator/><menuitem submenu="collections"><span>)" +
 			localizedText(m_strings, "instrumentRack.collections") + "</span><menu>";
 		for (const Json& each : state.at("collections"))

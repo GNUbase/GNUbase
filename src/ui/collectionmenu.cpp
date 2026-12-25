@@ -31,24 +31,31 @@ namespace gnubase::ui
 		const Json& collection, const std::string& kind, const std::function<std::string(const std::string& id)>& item)
 	{
 		std::string rml;
+		bool separate = false; // a separator entry since the last item: written once an item follows
+		bool inFolder = false; // the last item is a folder's
 		for (const Json& entry : collection.at("entries"))
 		{
-			if (entry.at("type") == "plugin")
+			if (entry.at("type") == "separator")
 			{
-				rml += item(entry.at("id").get<std::string>());
+				separate = true;
+				continue;
 			}
-			else if (entry.at("type") == "separator")
-			{
-				rml += R"(<menuseparator class=")" + kind + R"(-separator"/>)";
-			}
-			else
-			{
-				std::string items;
+			const bool folder = entry.at("type") == "folder";
+			std::string items;
+			if (folder)
 				for (const Json& id : entry.at("plugins"))
 					items += item(id.get<std::string>());
-				if (!items.empty())
-					rml += collectionHeaderRml(kind, entry.at("name").get<std::string>()) + items;
-			}
+			else
+				items = item(entry.at("id").get<std::string>());
+			if (items.empty())
+				continue;
+			if (!rml.empty() && (separate || (inFolder && !folder)))
+				rml += R"(<menuseparator class=")" + kind + R"(-separator"/>)";
+			if (folder)
+				rml += collectionHeaderRml(kind, entry.at("name").get<std::string>());
+			rml += items;
+			separate = false;
+			inFolder = folder;
 		}
 		return rml;
 	}

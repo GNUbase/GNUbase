@@ -522,7 +522,9 @@ text come from the string table (`inserts.*`), with plugin, parameter and track 
 The effect selector lists the active effect collection in its order, with its folders as headers and its separators
 (`src/ui/collectionmenu.h`, which the instrument selector uses too). A folder without an effect to show has no header, a
 favorite is listed under Favorites instead of its place in the collection, and the external effects follow the
-collection. A search keeps the folder headers with a found effect under them and hides the collection's separators.
+collection. A separator also marks the end of a folder before an effect that follows it, such as the effects that the
+Default collection's entries don't name. Separators show only between two things to list, one at a time. A search keeps
+the folder headers with a found effect under them and hides the collection's separators.
 
 A click on an effect's star gives the focus back to the selector's search field.
 
@@ -612,7 +614,8 @@ no line, and the drop does nothing.
   searches it, marks it as a favorite, inserts it, leaves it out while hidden or outside the active effect collection,
   and lists it again, and that the edit button opens and closes a hosted effect's own editor, or the control panel when
   its host process is gone. The effect selector shows a collection's order, folders and separators, also the Default's
-  folders, with and without a search, and gets the search field's focus back after a click on a star.
+  folders and the effects after them, with and without a search, and no separator without something to separate. A click
+  on a star gives the focus back to its search field.
 - `tests/pluginproblems_tests.cpp` loads a project whose effect and instrument aren't installed, reads `plugin.problems`
   before and after a device opens, while a scan runs and after it, and checks that saving and `track.import` keep their
   states, names and automation, and each reason. `tests/pluginproblems_ui_tests.cpp` checks the notice, also in pseudo

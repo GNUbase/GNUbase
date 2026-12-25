@@ -1229,6 +1229,7 @@ TEST_CASE("the instrument selector searches the offered instruments and chooses 
 			{"entries",
 				Json::array({{{"type", "folder"}, {"name", "Synths"}, {"plugins", {"builtin:testSynth"}}},
 					{{"type", "separator"}},
+					{{"type", "folder"}, {"name", "Gone"}, {"plugins", {"clap:gone"}}}, // nothing to offer: no header
 					{{"type", "folder"}, {"name", "Probes"}, {"plugins", {"builtin:noteProbe"}}}})}});
 	const auto headers = [&]
 	{
@@ -1260,6 +1261,24 @@ TEST_CASE("the instrument selector searches the offered instruments and chooses 
 	REQUIRE(app.waitUntil([&] { return shown("noteProbe") && shown("testSynth"); }));
 	CHECK(headers() == std::vector<std::string>{"Synths", "Probes"});
 	CHECK(separatorShown());
+
+	// An instrument right after a folder isn't part of it: a separator is between them, and a search for the instrument
+	// hides the folder's header. No instrument to offer leaves one separator between the selector's own items.
+	app.call("plugins.collectionSetEntries",
+		{{"kind", "instrument"}, {"name", "Few & <far>"},
+			{"entries",
+				Json::array({{{"type", "folder"}, {"name", "Synths"}, {"plugins", {"builtin:testSynth"}}},
+					{{"type", "plugin"}, {"id", "builtin:noteProbe"}}})}});
+	REQUIRE(app.waitUntil([&] { return headers() == std::vector<std::string>{"Synths"}; }));
+	CHECK(separatorShown());
+	app.ui().text(std::nullopt, "probe");
+	REQUIRE(app.waitUntil([&] { return shown("noteProbe") && !shown("testSynth"); }));
+	CHECK(headers().empty());
+	CHECK(elements(app, menu + " > menuseparator").size() == 3);
+	app.call("plugins.collectionSetEntries",
+		{{"kind", "instrument"}, {"name", "Few & <far>"}, {"entries", Json::array({{{"type", "separator"}}})}});
+	REQUIRE(app.waitUntil([&] { return elements(app, item("noteProbe")).empty(); }));
+	CHECK(elements(app, menu + " > menuseparator").size() == 1);
 	app.ui().key(std::nullopt, "Escape");
 	option(R"(.instrument-collection[collection="Default"])");
 	REQUIRE(app.waitUntil([&]

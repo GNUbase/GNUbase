@@ -24,7 +24,8 @@ namespace gnubase::ui
 	std::string collectionHeaderRml(const std::string& kind, const std::string& name);
 
 	// The menu RML of the collection's entries. item makes a plugin's menu item from its id, or an empty string for a
-	// plugin the selector doesn't offer; a folder without an item is left out.
+	// plugin the selector doesn't offer; a folder without an item is left out. A folder's end shows as a separator
+	// before a plugin that follows it. Separators are only between items, one at a time: none at the start or the end.
 	std::string collectionRml(const engine::Json& collection, const std::string& kind,
 		const std::function<std::string(const std::string& id)>& item);
 
