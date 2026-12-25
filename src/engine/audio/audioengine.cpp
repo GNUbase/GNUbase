@@ -1305,8 +1305,9 @@ namespace gnubase::engine
 			if (automatesDirectRoutes(bus.automation))
 			{
 				// The node that plays the bus's automation: with plugin slots its source node.
-				const auto source = std::find_if(desc.nodes.begin(), desc.nodes.end(), [&bus](const graph::NodeDesc& node)
-					{ return node.kind == graph::NodeKind::BusSource && node.object == bus.id; });
+				const auto source =
+					std::find_if(desc.nodes.begin(), desc.nodes.end(), [&bus](const graph::NodeDesc& node)
+						{ return node.kind == graph::NodeKind::BusSource && node.object == bus.id; });
 				const graph::NodeDesc& first = source != desc.nodes.end() ? *source : desc.nodes[b];
 				if (auto* strip = dynamic_cast<BusStrip*>(first.processor.get()))
 					switches = strip->tapSwitches();
@@ -2604,7 +2605,8 @@ namespace gnubase::engine
 			AutomationDelays delays;
 			delays.pre = graph.inputLatency(first.node);
 			delays.strip = graph.inputLatency(fader->second.node);
-			delays.fader = graph.pathLatency(static_cast<int>(b)); // the direct routing switches come after its own node
+			delays.fader =
+				graph.pathLatency(static_cast<int>(b)); // the direct routing switches come after its own node
 			for (size_t slot = 0; slot < bus.slots.size() && slot < delays.slots.size(); ++slot)
 				if (const auto node = slotNodes.find(bus.slots[slot].id); node != slotNodes.end())
 					delays.slots.at(slot) = graph.inputLatency(node->second);
