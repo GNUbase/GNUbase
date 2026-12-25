@@ -284,6 +284,8 @@ TEST_CASE("a jump into many notes sends their channel's messages once, all in on
 	// 50 notes, one after another and all sounding, and 20 control changes: a message per note would fill a block.
 	std::vector<RenderNote> notes;
 	std::vector<RenderExpression> points;
+	notes.reserve(50);
+	points.reserve(21);
 	for (int i = 0; i < 50; ++i)
 		notes.push_back(note(i, 1000, 30 + i));
 	for (int i = 0; i < 20; ++i)
