@@ -106,7 +106,7 @@ is `.combined`) two knobs for `panLeft` and `panRight`. A right click on a stere
 `#mixer-panner-menu` with Stereo Balance Panner and Stereo Combined Panner, checked by the channel's `panner`;
 choosing sends `channel.set` `panner` as one undo step, and the strip switches between the balance knob and the
 combined panner's knobs. Mono channels and MIDI pan have no such menu. A channel whose routing gives it no panner
-(`pannerFor`: mono into mono, destinations wider than stereo, no output) is `.no-panner`, which hides the panner and
+(`pannerFor`: mono into mono, channels wider than stereo, no output) is `.no-panner`, which hides the panner and
 keeps its place, so the faders line up. A MIDI channel's panner is a knob for MIDI pan (`midiPan`, 0 to 127, 64 by
 default, none until set; the knob sends whole numbers), without pan bypass. Every control has a `param` attribute, the
 path of its value in the channel's JSON (`pre.lowCut.on`, `eq.bands.3.gain`): toggle buttons for the switches, knobs

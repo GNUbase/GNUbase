@@ -2,6 +2,7 @@
 #include "engine/audio/meters.h"
 #include "engine/audio/transport.h"
 #include "engine/audiofile/diskstream.h"
+#include "engine/document/surroundpan.h"
 #include "engine/engine.h"
 #include "engine/graph/graph.h"
 #include "engine/metronome/metronome.h"
@@ -424,8 +425,8 @@ TEST_CASE("the meters measure at every RMS resolution and sample rate without al
 	std::vector<float> signal(4096);
 	for (size_t i = 0; i < signal.size(); ++i)
 		signal[i] = (i % 7 == 0) ? 0.9f : -0.3f;
-	const std::array<const float*, g_maxMeterChannels> audio{signal.data(), signal.data(), signal.data(), signal.data(),
-		signal.data(), signal.data(), signal.data(), signal.data()};
+	std::array<const float*, g_maxMeterChannels> audio{};
+	audio.fill(signal.data());
 	const RecordViolations record;
 	for (const double rate : {44100.0, 96000.0})
 	{

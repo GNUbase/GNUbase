@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "engine/document/channelformat.h"
+#include "engine/document/surroundpan.h"
 
 #include <algorithm>
 #include <cmath>
@@ -16,6 +17,15 @@ namespace gnubase::engine
 			const char* name;
 			std::vector<Speaker> speakers;
 		};
+
+		// The first components of Ambisonics.
+		std::vector<Speaker> ambisonics(int components)
+		{
+			std::vector<Speaker> result;
+			for (int i = 0; i < components; ++i)
+				result.push_back(static_cast<Speaker>(static_cast<int>(Speaker::Acn0) + i));
+			return result;
+		}
 
 		const std::vector<FormatInfo>& formats()
 		{
@@ -38,6 +48,21 @@ namespace gnubase::engine
 				{ChannelFormat::Music60, "6.0 music", {S::L, S::R, S::Ls, S::Rs, S::Sl, S::Sr}},
 				{ChannelFormat::Surround70, "7.0", {S::L, S::R, S::C, S::Ls, S::Rs, S::Sl, S::Sr}},
 				{ChannelFormat::Surround71, "7.1", {S::L, S::R, S::C, S::Lfe, S::Ls, S::Rs, S::Sl, S::Sr}},
+				{ChannelFormat::Surround502, "5.0.2", {S::L, S::R, S::C, S::Ls, S::Rs, S::Tsl, S::Tsr}},
+				{ChannelFormat::Surround512, "5.1.2", {S::L, S::R, S::C, S::Lfe, S::Ls, S::Rs, S::Tsl, S::Tsr}},
+				{ChannelFormat::Surround504, "5.0.4", {S::L, S::R, S::C, S::Ls, S::Rs, S::Tfl, S::Tfr, S::Tbl, S::Tbr}},
+				{ChannelFormat::Surround514, "5.1.4",
+					{S::L, S::R, S::C, S::Lfe, S::Ls, S::Rs, S::Tfl, S::Tfr, S::Tbl, S::Tbr}},
+				{ChannelFormat::Surround702, "7.0.2", {S::L, S::R, S::C, S::Ls, S::Rs, S::Sl, S::Sr, S::Tsl, S::Tsr}},
+				{ChannelFormat::Surround712, "7.1.2",
+					{S::L, S::R, S::C, S::Lfe, S::Ls, S::Rs, S::Sl, S::Sr, S::Tsl, S::Tsr}},
+				{ChannelFormat::Surround704, "7.0.4",
+					{S::L, S::R, S::C, S::Ls, S::Rs, S::Sl, S::Sr, S::Tfl, S::Tfr, S::Tbl, S::Tbr}},
+				{ChannelFormat::Surround714, "7.1.4",
+					{S::L, S::R, S::C, S::Lfe, S::Ls, S::Rs, S::Sl, S::Sr, S::Tfl, S::Tfr, S::Tbl, S::Tbr}},
+				{ChannelFormat::Ambisonics1, "1OA", ambisonics(4)},
+				{ChannelFormat::Ambisonics2, "2OA", ambisonics(9)},
+				{ChannelFormat::Ambisonics3, "3OA", ambisonics(16)},
 			};
 			return table;
 		}
@@ -71,7 +96,9 @@ namespace gnubase::engine
 
 	const char* speakerName(Speaker speaker)
 	{
-		constexpr const char* names[] = {"M", "L", "R", "C", "LFE", "Ls", "Rs", "Cs", "Sl", "Sr"};
+		constexpr const char* names[] = {"M", "L", "R", "C", "LFE", "Ls", "Rs", "Cs", "Sl", "Sr", "Tfl", "Tfr", "Tbl",
+			"Tbr", "Tsl", "Tsr", "ACN0", "ACN1", "ACN2", "ACN3", "ACN4", "ACN5", "ACN6", "ACN7", "ACN8", "ACN9",
+			"ACN10", "ACN11", "ACN12", "ACN13", "ACN14", "ACN15"};
 		return names[static_cast<size_t>(speaker)];
 	}
 
@@ -120,6 +147,13 @@ namespace gnubase::engine
 		return static_cast<int>(speakers(format).size());
 	}
 
+	int ambisonicsOrder(ChannelFormat format)
+	{
+		return format < ChannelFormat::Ambisonics1
+			? 0
+			: 1 + static_cast<int>(format) - static_cast<int>(ChannelFormat::Ambisonics1);
+	}
+
 	ChannelFormat defaultFormat(int channels)
 	{
 		constexpr ChannelFormat byCount[] = {ChannelFormat::None, ChannelFormat::Mono, ChannelFormat::Stereo,
@@ -135,6 +169,8 @@ namespace gnubase::engine
 		std::vector<float> gains(source.size() * target.size(), 0.0f);
 		if (gains.empty())
 			return gains;
+		if (ambisonicsOrder(from) > 0 || ambisonicsOrder(to) > 0)
+			return ambisonicsGains(from, to);
 
 		// What each speaker carries, as gains of the source channels. Speakers the destination lacks fold into
 		// others, in this order, until only the destination's are left: a fold only adds speakers that come later
@@ -162,6 +198,17 @@ namespace gnubase::engine
 			}
 		};
 		using S = Speaker;
+		if (has(target, S::Tfl))
+		{
+			fold(S::Tsl, {{S::Tfl, minus3}, {S::Tbl, minus3}});
+			fold(S::Tsr, {{S::Tfr, minus3}, {S::Tbr, minus3}});
+		}
+		for (const auto& [top, side] : {std::pair{S::Tfl, S::Tsl}, std::pair{S::Tbl, S::Tsl}, std::pair{S::Tfr, S::Tsr},
+				 std::pair{S::Tbr, S::Tsr}})
+			fold(top, {{side, minus3}});
+		const double minus1Point5 = std::pow(10.0, -1.5 / 20.0);
+		fold(S::Tsl, {{S::Sl, minus1Point5}});
+		fold(S::Tsr, {{S::Sr, minus1Point5}});
 		fold(S::Sl, {{S::L, minus3}, {S::Ls, minus3}});
 		fold(S::Sr, {{S::R, minus3}, {S::Rs, minus3}});
 		fold(S::Cs, {{S::Ls, minus3}, {S::Rs, minus3}});
@@ -228,8 +275,10 @@ namespace gnubase::engine
 		return {left, right};
 	}
 
-	ChannelFormat pannerOutput(Panner panner)
+	ChannelFormat pannerOutput(Panner panner, ChannelFormat destination)
 	{
+		if (panner == Panner::Surround)
+			return destination;
 		return panner == Panner::Mono ? ChannelFormat::Stereo : ChannelFormat::None;
 	}
 
@@ -240,6 +289,14 @@ namespace gnubase::engine
 		if (channel == ChannelFormat::Stereo &&
 			(destination == ChannelFormat::Stereo || destination == ChannelFormat::Mono))
 			return Panner::Stereo;
+		if ((channel == ChannelFormat::Mono || channel == ChannelFormat::Stereo) && channelCount(destination) > 2)
+			return Panner::Surround;
 		return Panner::None;
+	}
+
+	Panner sendPannerFor(ChannelFormat channel, ChannelFormat destination)
+	{
+		const Panner panner = pannerFor(channel, destination);
+		return panner == Panner::Surround ? Panner::None : panner;
 	}
 }

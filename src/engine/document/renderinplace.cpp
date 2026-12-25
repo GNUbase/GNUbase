@@ -10,6 +10,7 @@
 #include "engine/document/projectmodel.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/serialize.h"
+#include "engine/document/stripparameters.h"
 #include "engine/engine.h"
 #include "engine/jobs/jobs.h"
 #include "engine/media/backup.h"
@@ -701,7 +702,7 @@ namespace gnubase::engine
 				for (const char* key : {"volume", "sends", "mute"})
 					channel.erase(key);
 				if (!panned)
-					for (const char* key : {"pan", "panner", "panLeft", "panRight", "panBypass"})
+					for (const char* key : {"pan", "panner", "panLeft", "panRight", "panBypass", "surround"})
 						channel.erase(key);
 			}
 			if (render.freeze)
@@ -722,7 +723,8 @@ namespace gnubase::engine
 				{
 					const auto type = lane.target.type;
 					const bool pan = type == AutomationTargetType::Pan || type == AutomationTargetType::PanLeft ||
-						type == AutomationTargetType::PanRight;
+						type == AutomationTargetType::PanRight ||
+						(type == AutomationTargetType::Strip && isSurroundPan(lane.target.parameter));
 					const bool fader =
 						type == AutomationTargetType::Volume || type == AutomationTargetType::Mute || (pan && !panned);
 					if (!preFader || track.type == TrackType::Midi || !fader)
@@ -1350,8 +1352,7 @@ namespace gnubase::engine
 							[id](const RenderChannel& candidate) { return candidate.track == id; });
 						if (channel == channels.end())
 							return ChannelFormat::None;
-						const ChannelFormat panned = pannerOutput(channel->panner);
-						return panned == ChannelFormat::None ? channel->format : panned;
+						return channelOutputFormat(*channel);
 					};
 					for (const ObjectId id : tracks)
 						require(completePath(parameters) || format(id) == format(tracks.front()),
@@ -1668,11 +1669,16 @@ namespace gnubase::engine
 						channel.panLeft = from.panLeft;
 						channel.panRight = from.panRight;
 						channel.panBypass = from.panBypass;
+						channel.sections.surround = from.sections.surround;
 					}
 					std::vector<ObjectId> slots;
 					const bool dry = mode == "dry";
 					if (dry)
+					{
+						const SurroundPan surround = channel.sections.surround;
 						channel.sections = from.sections;
+						channel.sections.surround = surround; // as the pan above
+					}
 					const size_t firstSlot = firstCopiedSlot(from, mode);
 					if (!complete && render->mixdown.empty() && (dry || firstSlot < from.slots.size()))
 					{

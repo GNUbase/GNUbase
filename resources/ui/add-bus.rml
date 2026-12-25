@@ -9,7 +9,9 @@
 		local dialog = AddBus
 		local counts = {mono = 1, stereo = 2, LRC = 3, LRS = 3, ["LRC+LFE"] = 4, ["LRS+LFE"] = 4,
 			LRCS = 4, ["LRCS+LFE"] = 5, quadro = 4, ["quadro+LFE"] = 5, ["5.0"] = 5, ["5.1"] = 6,
-			["6.0 cine"] = 6, ["6.0 music"] = 6, ["7.0"] = 7, ["7.1"] = 8}
+			["6.0 cine"] = 6, ["6.0 music"] = 6, ["7.0"] = 7, ["7.1"] = 8,
+			["5.0.2"] = 7, ["5.1.2"] = 8, ["5.0.4"] = 9, ["5.1.4"] = 10, ["7.0.2"] = 9, ["7.1.2"] = 10,
+			["7.0.4"] = 11, ["7.1.4"] = 12, ["1OA"] = 4, ["2OA"] = 9, ["3OA"] = 16}
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
 		end

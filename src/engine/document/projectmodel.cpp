@@ -195,9 +195,9 @@ namespace gnubase::engine
 			return {{"type", "array"}, {"items", std::move(items)}};
 		}
 
-		// channel.set and bus.set's pre, eq and strip, with each field's type and range
-		// (docs/features/channel-strip.md).
-		std::array<Json, 3> sectionSchemas()
+		// channel.set and bus.set's pre, eq and strip, and channel.set's surround, with each field's type and range
+		// (docs/features/channel-strip.md, docs/features/surround.md).
+		std::array<Json, 4> sectionSchemas()
 		{
 			const Json on = {{"type", "boolean"}};
 			const auto range = [](double low, double high)
@@ -212,6 +212,11 @@ namespace gnubase::engine
 					{"type", enumSchema({"bell", "lowShelf", "lowCut", "highShelf", "highCut"})},
 					{"frequency", range(20.0, 20000.0)}, {"gain", range(-24.0, 24.0)}, {"q", range(0.1, 12.0)}},
 				{"band"});
+			Json surround = Json::object();
+			for (const processors::ParameterInfo& info : stripParameters())
+				if (isSurroundPan(info.id))
+					surround[g_surroundFields[info.id - StripParameter::SurroundFront].key] =
+						range(info.minimum, info.maximum);
 			return {objectSchema(
 						{{"gain", range(-24.0, 24.0)}, {"phase", on}, {"lowCut", cut(20.0)}, {"highCut", cut(50.0)}}),
 				objectSchema({{"bypass", on}, {"bands", arraySchema(std::move(band))}}),
@@ -225,7 +230,8 @@ namespace gnubase::engine
 								{"makeup", range(0.0, 24.0)}})},
 						{"limiter",
 							objectSchema(
-								{{"on", on}, {"threshold", range(-30.0, 0.0)}, {"release", range(1.0, 1000.0)}})}})};
+								{{"on", on}, {"threshold", range(-30.0, 0.0)}, {"release", range(1.0, 1000.0)}})}}),
+				objectSchema(std::move(surround))};
 		}
 
 		// An object schema that also allows null.
@@ -1039,7 +1045,8 @@ namespace gnubase::engine
 			for (const auto& [key, value] : json.items())
 				require(key == "type" || key == "parameter", "target." + key + " doesn't apply to a bus's lane");
 			require(json.contains("parameter") && isParameterId(json.at("parameter")) &&
-					findStripParameter(json.at("parameter").get<uint32_t>()) != nullptr,
+					findStripParameter(json.at("parameter").get<uint32_t>()) != nullptr &&
+					!isSurroundPan(json.at("parameter").get<uint32_t>()),
 				"the bus's strip has no parameter " + json.value("parameter", Json()).dump() + " (see parameter.list)");
 			target.type = AutomationTargetType::Strip;
 			target.parameter = json.at("parameter").get<uint32_t>();
@@ -2951,12 +2958,7 @@ namespace gnubase::engine
 		{
 			for (const processors::ParameterInfo& info : stripParameters())
 			{
-				std::string of = "strip";
-				if (isPreSection(info.id))
-					of = "pre";
-				else if (info.id < StripParameter::GateOn)
-					of = "eq";
-				if (section != of)
+				if (section != stripKey(info.id))
 					continue;
 				const double moved = stripValue(after, info.id) - stripValue(before, info.id);
 				if (moved == 0.0)
@@ -3082,12 +3084,13 @@ namespace gnubase::engine
 					else
 						to.midiPan = std::clamp(*to.midiPan + *channel.midiPan - *before.midiPan, 0, 127);
 				}
-			for (const char* key : {"pre", "eq", "strip", "sends"})
+			for (const char* key : {"pre", "eq", "strip", "surround", "sends"})
 			{
 				if (!parameters.contains(key))
 					continue;
 				const bool pre = std::string(key) == "pre";
-				for (const ObjectId other : pre ? quick : targets(key))
+				// The surround panner links with the pan.
+				for (const ObjectId other : pre ? quick : targets(std::string(key) == "surround" ? "pan" : key))
 				{
 					// A MIDI or VCA channel has no equalizers, dynamics or sends: its unused ones stay as they are.
 					if (project.channels.at(other).format == ChannelFormat::None)
@@ -3401,9 +3404,11 @@ namespace gnubase::engine
 				changed.preFaderSlots = static_cast<size_t>(count);
 			}
 			changed.notes = parameters.value("notes", changed.notes);
-			if (parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip"))
+			if (parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip") ||
+				parameters.contains("surround"))
 			{
-				require(changed.format != ChannelFormat::None, "a MIDI channel has no pre, eq or strip section");
+				require(changed.format != ChannelFormat::None,
+					"a MIDI channel has no pre, eq or strip section and no surround panner");
 				try
 				{
 					changed.sections = sectionsFromJson(parameters, changed.sections);
@@ -3972,7 +3977,7 @@ namespace gnubase::engine
 						Json entry = {{"name", child.name}, {"format", formatName(child.format)},
 							{"parentChannels", child.parentChannels}, {"volume", child.volume}};
 						if (!(child.sections == ChannelSections{}))
-							entry.update(toJson(child.sections));
+							entry.update(toJson(child.sections, true));
 						children.push_back(std::move(entry));
 					}
 				Json entry = {{"name", bus.name}, {"format", formatName(bus.format)}, {"ports", bus.ports},
@@ -3980,7 +3985,7 @@ namespace gnubase::engine
 				if (bus.direction == BusDirection::Output)
 					entry["directRouting"] = toJson(bus).at("directRouting");
 				if (!(bus.sections == ChannelSections{}))
-					entry.update(toJson(bus.sections));
+					entry.update(toJson(bus.sections, true));
 				if (mainMix)
 					entry["mainMix"] = bus.mainMix;
 				busses.push_back(std::move(entry));
@@ -5484,7 +5489,8 @@ namespace gnubase::engine
 		const ChannelSections& before, const ChannelSections& after, const Json& transport)
 	{
 		const Json& parameters = context.parameters();
-		if (!(parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip")))
+		if (!(parameters.contains("pre") || parameters.contains("eq") || parameters.contains("strip") ||
+				parameters.contains("surround")))
 			return;
 		// The parameters that the command names come out the same whatever they were.
 		ChannelSections low;
@@ -5756,10 +5762,11 @@ namespace gnubase::engine
 						const auto number = send.at("send").get<uint8_t>();
 						releaseAutomationLane(project, context, track->first, {type, 0, number, 0, 0});
 					}
-		// The pre, eq and strip keys release the lanes of their sections' parameters; named, they are controls even
-		// without lanes, so they never release every control of the channel; nor do sends without these.
+		// The pre, eq, strip and surround keys release the lanes of their sections' parameters; named, they are
+		// controls even without lanes, so they never release every control of the channel; nor do sends without these.
 		any = any || parameters.contains("sends") || parameters.contains("pre") || parameters.contains("eq") ||
-			parameters.contains("strip") || parameters.contains("directRouting"); // its switches are never held
+			parameters.contains("strip") || parameters.contains("surround") ||
+			parameters.contains("directRouting"); // its switches are never held
 		for (const auto& [id, lane] : project.automation)
 			if (lane.track == track->first && lane.target.type == AutomationTargetType::Strip &&
 				parameters.contains(stripKey(lane.target.parameter)))
@@ -6449,20 +6456,8 @@ namespace gnubase::engine
 		// into first (compile).
 		ChannelFormat postFaderFormat(const Project& project, const Channel& channel)
 		{
-			ObjectId output = channel.output;
-			for (size_t slot = 1; output == 0 && slot < g_maxDirectRoutes; ++slot)
-				if (((channel.directRouting.actives >> slot) & 1) != 0)
-					output = channel.directRouting.destinations[slot - 1];
-			ChannelFormat width = ChannelFormat::None;
-			if (const auto bus = std::find_if(project.busses.begin(), project.busses.end(),
-					[output](const Bus& each) { return each.id == output; });
-				bus != project.busses.end())
-				width = bus->format;
-			else if (const auto played = project.channels.find(routedObject(project, output));
-				played != project.channels.end())
-				width = played->second.format;
-			const ChannelFormat panned =
-				width == ChannelFormat::None ? ChannelFormat::None : pannerOutput(pannerFor(channel.format, width));
+			const ChannelFormat width = destinationFormat(project, channel);
+			const ChannelFormat panned = pannerOutput(pannerFor(channel.format, width), width);
 			return panned == ChannelFormat::None ? channel.format : panned;
 		}
 
@@ -8094,7 +8089,7 @@ namespace gnubase::engine
 					{"parentChannels", arraySchema(integerSchema)}}),
 				resultSchema({"bus"}), false},
 			addBus);
-		const std::array<Json, 3> sections = sectionSchemas();
+		const std::array<Json, 4> sections = sectionSchemas();
 		const Json sendsSchema =
 			arraySchema(objectSchema({{"send", integerSchema}, {"destination", idSchema}, {"on", booleanSchema},
 										 {"level", numberSchema}, {"preFader", booleanSchema}, {"pan", numberSchema},
@@ -8548,7 +8543,13 @@ namespace gnubase::engine
 				"destination has the balance panner (panner balance, the default: pan turns down the other side) or "
 				"the combined panner (panner combined: panLeft and panRight place its left and right channel, by "
 				"default -1 and 1). panBypass plays mono channels at the center and stereo ones hard left and right. "
-				"Destinations wider than stereo have no panner yet. Automation of volume, pan, panLeft and panRight "
+				"On a surround, 3D or Ambisonics destination mono and stereo channels have the surround panner: pan "
+				"and surround's front (-1 rear to 1 front, default 1) and height (0 ear level, 1 the top speakers, "
+				"below 0 only in Ambisonics) place the channel in the room, width (0 to 100 %) and rotation (degrees) "
+				"a stereo channel's sides around that; centerDistribution and front-, side-, rear- and "
+				"heightDivergence (0 to 100 %) spread it over more speakers, lfe is the LFE channel's level and "
+				"sourceSize how diffuse the source is in Ambisonics. Wider channels are converted. Automation of "
+				"volume, pan, panLeft and panRight "
 				"overrides them while it plays; changes glide over 5 ms. MIDI channels have no audio: midiVolume "
 				"and midiPan (0 to 127, 64 is the center pan, null for none, the default) are sent to the "
 				"instrument as MIDI volume (CC 7) and pan (CC 10) on its midiChannel, whenever they change and when "
@@ -8718,8 +8719,8 @@ namespace gnubase::engine
 						{"exclusive", booleanSchema}, {"soloDefeat", booleanSchema}, {"listen", booleanSchema},
 						{"notes", stringSchema}, {"linked", booleanSchema}, {"absolute", booleanSchema},
 						{"quickLink", arraySchema(idSchema)}, {"released", booleanSchema}, {"pre", sections[0]},
-						{"eq", sections[1]}, {"strip", sections[2]}, {"modifiers", {{"type", "object"}}},
-						{"midiInserts", {{"type", "object"}}},
+						{"eq", sections[1]}, {"strip", sections[2]}, {"surround", sections[3]},
+						{"modifiers", {{"type", "object"}}}, {"midiInserts", {{"type", "object"}}},
 						{"midiSends",
 							{{"type", "object"},
 								{"properties",
@@ -8736,7 +8737,8 @@ namespace gnubase::engine
 						{"from",
 							objectSchema({{"volume", numberSchema}, {"pan", numberSchema}, {"panLeft", numberSchema},
 								{"panRight", numberSchema}, {"midiPan", integerSchema}, {"sends", sendsSchema},
-								{"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]}})},
+								{"pre", sections[0]}, {"eq", sections[1]}, {"strip", sections[2]},
+								{"surround", sections[3]}})},
 						{"cueSends",
 							arraySchema(
 								objectSchema({{"cue", integerSchema}, {"on", booleanSchema}, {"level", numberSchema},

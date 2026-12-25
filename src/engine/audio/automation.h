@@ -7,6 +7,7 @@
 #include "engine/audio/transporthistory.h"
 #include "engine/audio/transportjumps.h"
 #include "engine/document/rendersnapshot.h"
+#include "engine/document/stripparameters.h"
 #include "engine/graph/graph.h"
 #include "engine/graph/processor.h"
 #include "platform/rt/snapshotpublisher.h"
@@ -100,8 +101,8 @@ namespace gnubase::engine
 		bool hostedInstrument = false;
 
 		bool operator==(const PlayedLane& other) const;
-		// Whether its target glides along ramps, frame by frame: the fader's parameters and the pre gain. The others
-		// get the value of every g_automationInterval frame.
+		// Whether its target glides along ramps, frame by frame: the fader's parameters, the surround panner's and the
+		// pre gain. The others get the value of every g_automationInterval frame.
 		bool glides() const;
 	};
 
@@ -285,13 +286,14 @@ namespace gnubase::engine
 	};
 
 	// How a channel's fader pans, fixed for one graph: the panner its routing gives it (pannerFor), a stereo
-	// channel's panner, pan bypass and the project's pan law.
+	// channel's panner, pan bypass, the project's pan law and what the panner puts out.
 	struct Panning
 	{
 		Panner panner = Panner::None;
 		StereoPanner stereo = StereoPanner::Balance;
 		bool bypass = false;
 		PanLaw law = PanLaw::Minus3;
+		ChannelFormat output = ChannelFormat::None; // the panner's output if it is wider (RenderChannel::panned)
 	};
 
 	class PreFaderTap;
@@ -308,8 +310,9 @@ namespace gnubase::engine
 	// A channel's fader: a linear gain, then its panner. A mono channel on a stereo destination is placed with the
 	// pan law and becomes stereo; a stereo channel has a balance as in the built-in gainPan (the side panned away from
 	// is lowered, the center is unity gain) or the combined panner, which places its left and its right channel each
-	// with the pan law. Bypassed, mono plays at the center and stereo hard left and right. Every value glides along
-	// ramps sample by sample, so automation ramps have no steps.
+	// with the pan law. On wider and Ambisonics destinations the surround panner places mono and stereo channels in the
+	// destination's format (surroundGains). Bypassed, mono plays at the center and stereo hard left and right. Every
+	// value glides along ramps sample by sample, so automation ramps have no steps.
 	class ChannelFader
 	{
 	public:
@@ -341,7 +344,8 @@ namespace gnubase::engine
 		Ramp m_pan;
 		Ramp m_panLeft;
 		Ramp m_panRight;
-		Ramp m_audible; // 1 - mute
+		Ramp m_audible;                                       // 1 - mute
+		std::array<Ramp, g_surroundFields.size()> m_surround; // the surround panner's settings (g_stripEvents)
 	};
 
 	// A note per MIDI channel and pitch, as channel * 128 + pitch.

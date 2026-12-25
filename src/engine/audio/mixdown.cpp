@@ -178,6 +178,10 @@ namespace gnubase::engine
 			for (const Speaker speaker : order)
 				if (const auto found = std::find(layout.begin(), layout.end(), speaker); found != layout.end())
 					result.push_back(static_cast<int>(found - layout.begin()));
+			// Vorbis knows no top speakers or Ambisonics.
+			for (size_t c = 0; c < layout.size(); ++c)
+				if (std::find(order.begin(), order.end(), layout[c]) == order.end())
+					result.push_back(static_cast<int>(c));
 			return result;
 		}
 
@@ -789,7 +793,7 @@ namespace gnubase::engine
 			for (const RenderChannel& channel : snapshot.channels)
 				if (channel.id == object)
 				{
-					const ChannelFormat panned = pannerOutput(channel.panner);
+					const ChannelFormat panned = channel.panned;
 					if ((point == "output" || point == "panner") && panned != ChannelFormat::None)
 						return panned;
 					return channel.format;
@@ -1269,7 +1273,7 @@ namespace gnubase::engine
 						[&target](const RenderChannel& candidate) { return candidate.id == target.object; });
 					require(channel != channels.end(), target.name + " is a bus: only channels render from a point");
 					// After the panner, in the format it makes: a mono channel's stereo on a stereo output.
-					const ChannelFormat panned = pannerOutput(channel->panner);
+					const ChannelFormat panned = channel->panned;
 					target.sourceChannels = channelCount(
 						*point == RenderPoint::Panner && panned != ChannelFormat::None ? panned : channel->format);
 					// Every split file reads the same tap, which is filled only once per rendered channel.

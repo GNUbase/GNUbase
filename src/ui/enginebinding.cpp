@@ -120,7 +120,7 @@ namespace gnubase::ui
 		{
 			const std::string& key = value.key();
 			const bool level = key == "volume" || key == "pan" || key == "panLeft" || key == "panRight" ||
-				key == "midiVolume" || key == "midiPan" || key == "sends" || key == "cueSends";
+				key == "surround" || key == "midiVolume" || key == "midiPan" || key == "sends" || key == "cueSends";
 			if (!level && before.value(key, engine::Json()) != value.value())
 				return false;
 		}
@@ -256,7 +256,7 @@ namespace gnubase::ui
 			const bool written = command == "parameter.set" ||
 				(command == "bus.set" && names({"pre", "eq", "strip"})) ||
 				(command == "channel.set" &&
-					names({"volume", "pan", "panLeft", "panRight", "mute", "sends", "pre", "eq", "strip"}));
+					names({"volume", "pan", "panLeft", "panRight", "mute", "sends", "pre", "eq", "strip", "surround"}));
 			return written ? &parameters : nullptr;
 		}
 
@@ -501,7 +501,8 @@ namespace gnubase::ui
 		}
 		const Json& shown = found->second.at("shown");
 		Json from = Json::object();
-		for (const char* key : {"volume", "pan", "panLeft", "panRight", "midiPan", "sends", "pre", "eq", "strip"})
+		for (const char* key :
+			{"volume", "pan", "panLeft", "panRight", "midiPan", "sends", "pre", "eq", "strip", "surround"})
 			if (parameters.contains(key) && shown.contains(key))
 				from[key] = named(shown.at(key), parameters.at(key));
 		if (from.empty())

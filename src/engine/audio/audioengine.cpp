@@ -1115,8 +1115,7 @@ namespace gnubase::engine
 				const RenderChannel& played = snapshot.channels[static_cast<size_t>(channel.inputMix.index)];
 				source.node = static_cast<int>(snapshot.busses.size() + static_cast<size_t>(channel.inputMix.index));
 				channels = channelCount(played.format);
-				if (const ChannelFormat panned = pannerOutput(played.panner); panned != ChannelFormat::None)
-					channels = std::max(channels, channelCount(panned));
+				channels = std::max(channels, channelCount(played.panned));
 			}
 			const auto shared = std::find_if(sources.begin(), sources.end(),
 				[&source](const RecordSource& previous) { return previous.node == source.node; });
@@ -2629,7 +2628,8 @@ namespace gnubase::engine
 				automation->generation = m_generation;
 				state->automation.setAutomation(std::move(automation), m_blocks);
 			}
-			const Panning panning{channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw};
+			const Panning panning{
+				channel.panner, channel.stereoPanner, channel.panBypass, snapshot.panLaw, channel.panned};
 			// The limiter's look-ahead counts while it is on or its automation could turn it on.
 			const bool lookAhead = channel.sections.limiter.on ||
 				std::any_of(channel.automation.begin(), channel.automation.end(),
@@ -2794,7 +2794,7 @@ namespace gnubase::engine
 					const ChannelFormat target = send.node.bus >= 0
 						? snapshot.busses[static_cast<size_t>(send.node.bus)].format
 						: snapshot.channels[static_cast<size_t>(send.node.destination)].format;
-					state->sendPanners[send.number][send.slot].settings.panner = pannerFor(channel.format, target);
+					state->sendPanners[send.number][send.slot].settings.panner = sendPannerFor(channel.format, target);
 					addSend(send.number, send.slot, 0.0f, send.node.preFader, false);
 				}
 			for (const RenderCueSend& cue : channel.cueSends)

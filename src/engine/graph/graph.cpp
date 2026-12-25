@@ -73,8 +73,7 @@ namespace gnubase::engine::graph
 		}
 		const int firstChannel = static_cast<int>(snapshot.busses.size());
 		for (const RenderChannel& channel : snapshot.channels)
-			graph.nodes.push_back(
-				{NodeKind::Channel, channel.id, channel.format, nullptr, pannerOutput(channel.panner)});
+			graph.nodes.push_back({NodeKind::Channel, channel.id, channel.format, nullptr, channel.panned});
 		graph.centerGain = panGains(snapshot.panLaw, 0.0).first;
 		for (size_t i = 0; i < snapshot.busses.size(); ++i)
 		{
@@ -290,7 +289,7 @@ namespace gnubase::engine::graph
 			const RenderChannel& channel = snapshot.channels[i];
 			const int from = firstChannel + static_cast<int>(i); // the channel node, after the pre-fader slots
 			const int out = outputNode[i];                       // after the post-fader slots too
-			const ChannelFormat output = pannerOutput(channel.panner);
+			const ChannelFormat output = channel.panned;
 			const auto addSend = [&](int destination, int bus, uint32_t identity, ObjectId sideChain)
 			{
 				const int node = static_cast<int>(graph.nodes.size());
@@ -331,8 +330,7 @@ namespace gnubase::engine::graph
 			{
 				if (cue.destination < 0 || cue.destination >= static_cast<int>(snapshot.busses.size()))
 					continue;
-				const ChannelFormat format =
-					pannerOutput(cue.panner) == ChannelFormat::Stereo ? ChannelFormat::Stereo : channel.format;
+				const ChannelFormat format = cue.panner == Panner::Mono ? ChannelFormat::Stereo : channel.format;
 				const int node = static_cast<int>(graph.nodes.size());
 				graph.nodes.push_back({NodeKind::CueSend, channel.id, format, nullptr, ChannelFormat::None,
 					static_cast<uint32_t>(cue.slot)});
@@ -440,7 +438,7 @@ namespace gnubase::engine::graph
 				const RenderChannel& channel = snapshot.channels[i];
 				if (!listens(channel) || outputNode[i] < 0)
 					continue;
-				const ChannelFormat output = pannerOutput(channel.panner);
+				const ChannelFormat output = channel.panned;
 				nodes.push_back(static_cast<int>(graph.nodes.size()));
 				graph.nodes.push_back(
 					{NodeKind::Listen, channel.id, output == ChannelFormat::None ? channel.format : output, nullptr});

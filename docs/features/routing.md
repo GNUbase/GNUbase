@@ -144,7 +144,7 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   changes older projects with post-fader inserts: those inserts no longer feed their sends. The dry path is unchanged.
   Each send applies its own panner and gain; linked panners read the channel pan values from a separate buffer written
   by the fader every block, without re-sending automation or instrument events. Mono panning produces stereo; stereo
-  offers balance or combined panning. Other formats await the surround panner (#188). Conversion into the destination
+  offers balance or combined panning. Sends to wider destinations have no panner yet: their audio is converted. Conversion into the destination
   format occurs when the destination sums its inputs, in fixed node order. Independent pan changes glide over 5 ms,
   retaining their ramps across graph rebuilds.
 - **Gains.** `SendStrip` scales the audio by the send's gain from the render snapshot (0 while it is off), gliding from

@@ -73,7 +73,7 @@ namespace gnubase::engine
 						[id](const RenderChannel& item) { return item.id == id; });
 					require(channel != snapshot.channels.end(), "there is no audio channel " + std::to_string(id));
 					format = channel->format;
-					const auto panned = pannerOutput(channel->panner);
+					const ChannelFormat panned = channel->panned;
 					if ((point == "output" || point == "panner") && panned != ChannelFormat::None)
 						format = panned;
 				}

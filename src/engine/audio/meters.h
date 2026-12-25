@@ -16,7 +16,7 @@
 // reads once a frame (the UI) reads them. Any thread reads.
 namespace gnubase::engine
 {
-	inline constexpr int g_maxMeterChannels = 8;
+	inline constexpr int g_maxMeterChannels = 16;
 
 	// A meter's reading per channel, in linear sample values: 0 for silence.
 	struct LevelReading
