@@ -1062,15 +1062,6 @@ namespace gnubase::engine
 			return at > samples(project, start) && at < samples(project, {start.base, end});
 		}
 
-		// Points a controller that quantizing moved with a note at the note's new id, if newIds has one, by the old.
-		void followNote(Controller& controller, const std::map<ObjectId, ObjectId>& newIds)
-		{
-			if (!controller.quantizeOrigin)
-				return;
-			if (const auto found = newIds.find(controller.quantizeOrigin->note); found != newIds.end())
-				controller.quantizeOrigin->note = found->second;
-		}
-
 		// Splits an item at a position in samples and returns the new item after it, or nothing if the position
 		// isn't inside it.
 		Item splitAt(Project& project, const Item& item, time::Samples at, bool splitNotes, CommandContext& context)
@@ -2359,6 +2350,29 @@ namespace gnubase::engine
 				if (contains(tracks, part.track) && (locked || !part.lock))
 					items.push_back({nullptr, &part});
 			return items;
+		}
+
+		// event.locateNext and event.locatePrevious.
+		Json locateEvent(Project& project, CommandContext& context, bool next)
+		{
+			const auto tracks = context.parameters().at("tracks").get<std::vector<ObjectId>>();
+			for (const ObjectId track : tracks)
+				require(project.trackById.count(track) != 0, "no track " + std::to_string(track));
+			const auto cursor = context.call("transport.get").at("position").get<time::Samples>();
+			std::optional<std::pair<time::Samples, ObjectId>> target;
+			for (const Item& item : itemsOn(project, tracks, true))
+				for (const time::Position& edge : {item.position(), endOf(project, item)})
+				{
+					// An event may end past the largest position, where the cursor can't go.
+					const time::Samples at = std::min(samples(project, edge), time::g_maxPosition);
+					if (next ? at > cursor && (!target || at < target->first)
+							 : at < cursor && (!target || at > target->first))
+						target = std::make_pair(at, item.id());
+				}
+			if (!target)
+				return {{"event", nullptr}, {"position", cursor}};
+			context.call("transport.locate", {{"position", target->first}});
+			return {{"event", target->second}, {"position", target->first}};
 		}
 
 		// A position in project samples in a time base, to compare with positions there.
@@ -5167,6 +5181,22 @@ namespace gnubase::engine
 				"Returns the events.",
 				schema({{"events", events()}}, {"events"}), eventsResult(), false},
 			"Convert to Real Copy", toRealCopy);
+
+		// Locate Next and Previous Event (reference manual p. 302).
+		for (const bool next : {true, false})
+			addControl(engine,
+				{next ? "event.locateNext" : "event.locatePrevious", 1,
+					next ? "Moves the project cursor to the next start or end after it of an audio event or part or a "
+						   "MIDI part on tracks (ids, at least one), such as the selected ones (N, reference manual "
+						   "p. 302). Without one the cursor stays and event is null. Returns the event and the cursor "
+						   "in samples."
+						 : "Moves the project cursor to the previous start or end before it of an audio event or part "
+						   "or a MIDI part on tracks (B, reference manual p. 302), like event.locateNext.",
+					schema({{"tracks", {{"type", "array"}, {"items", integer()}, {"minItems", 1}}}}, {"tracks"}),
+					schema(
+						{{"event", {{"type", {"integer", "null"}}}}, {"position", integer()}}, {"event", "position"}),
+					false},
+				[this, next](CommandContext& context) { return locateEvent(m_project, context, next); });
 
 		registerRangeEditCommands(engine);
 	}

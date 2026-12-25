@@ -60,6 +60,10 @@ namespace gnubase::ui::widgets
 	// same list from the change that this one sends is dropped.
 	void fill(Rml::Element& element, const Options& options, const std::string& value);
 
+	// Marks a drop-down list's options that have a value as user data, such as names, which the pseudo-localization
+	// audit skips (docs/features/localization.md); an entry without one, such as "None", stays a fixed text.
+	void markUserOptions(Rml::Element& element);
+
 	// Hands events to a function: a widget listens with a member, since an element can't be its own listener
 	// without a second base class. Listeners must go before the elements they listen to, so a widget removes them in
 	// its destructor.

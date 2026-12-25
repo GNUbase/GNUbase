@@ -175,6 +175,7 @@ namespace gnubase::pluginhost::clap
 		void markStateDirty() noexcept;
 		void rescanAudioPorts(uint32_t flags) noexcept;
 		void rescanNotePorts(uint32_t flags) noexcept;
+		void noteNamesChanged() noexcept;
 		void presetLoaded() noexcept;
 		void presetError() noexcept {}
 		// The CLAP host extensions take the clap_host_t; the adapter passes the registration to its host's extensions.
@@ -219,6 +220,7 @@ namespace gnubase::pluginhost::clap
 			DeferredGuiShow = 8,
 			DeferredGuiHide = 16,
 			DeferredVoiceInfo = 32,
+			DeferredNoteNames = 64,
 		};
 
 		// A note input port: whether it takes MIDI 2.0 packets, and what turns its notes into MIDI if it takes no
@@ -259,6 +261,7 @@ namespace gnubase::pluginhost::clap
 		plugin::HostState* m_hostState = nullptr;
 		plugin::HostAudioPorts* m_hostAudioPorts = nullptr;
 		plugin::HostNotePorts* m_hostNotePorts = nullptr;
+		plugin::HostNoteNames* m_hostNoteNames = nullptr;
 		plugin::HostGui* m_hostGui = nullptr;
 		plugin::HostContextMenu* m_hostContextMenu = nullptr;
 		plugin::HostMenuPopup* m_hostMenuPopup = nullptr;

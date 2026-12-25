@@ -2469,6 +2469,9 @@ namespace gnubase::engine
 		// (reference manual p. 1234). Neither in the file nor part of undo; the revision counts their changes.
 		std::map<ObjectId, InstrumentNoteNames> instrumentNoteNames;
 		uint64_t noteNamesRevision = 0;
+		// The names of the plugin instruments by their ids, as a file has them, for those that aren't installed here
+		// (#2933); a channel has only the id. Not part of undo.
+		std::map<std::string, std::string> instrumentNames;
 		std::map<ObjectId, LinkGroup> linkGroups;
 		Arranger arranger;
 		// Arranger mode, its jump mode and the active chain (0: the first one): settings saved with the project, not
@@ -2647,6 +2650,8 @@ namespace gnubase::engine
 	// (#2957).
 	void moveWithOrigin(Note& note, time::Ticks by);
 	void moveWithOrigin(Controller& controller, time::Ticks by);
+	// Points a controller that quantizing moved with a note at the note's new id, if newIds has one, by the old.
+	void followNote(Controller& controller, const std::map<ObjectId, ObjectId>& newIds);
 
 	// What is wrong with a bus of the project, or empty: its number of ports, a child bus's parent and channels.
 	std::string busProblem(const Project& project, const Bus& bus);

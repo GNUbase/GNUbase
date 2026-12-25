@@ -67,6 +67,16 @@ namespace gnubase::engine
 		}
 	}
 
+	void keepMaxima(LevelReading& reading, const LevelReading& other)
+	{
+		reading.channels = std::max(reading.channels, other.channels);
+		for (size_t c = 0; c < reading.peakMax.size(); ++c)
+		{
+			reading.peakMax[c] = std::max(reading.peakMax[c], other.peakMax[c]);
+			reading.rmsMax[c] = std::max(reading.rmsMax[c], other.rmsMax[c]);
+		}
+	}
+
 	void AudioEngine::readMeters(MeterFrame& frame)
 	{
 		frame.levels.resize(frame.channels.size());
@@ -98,6 +108,41 @@ namespace gnubase::engine
 		}
 		frame.main = m_mainMeter.readFrame();
 		frame.loudness = m_loudness.readFrame();
+
+		const std::scoped_lock lock(m_exportMeters.mutex);
+		if (m_exportMeters.renderer != nullptr)
+		{
+			MeterFrame& exported = m_exportMeters.frame;
+			exported.channels = frame.channels;
+			m_exportMeters.renderer->readMeters(exported);
+			for (size_t i = 0; i < frame.channels.size(); ++i)
+				if (exported.levels[i].channels > 0)
+				{
+					frame.levels[i] = exported.levels[i];
+					frame.midi[i] = exported.midi[i];
+					frame.reductions[i] = exported.reductions[i];
+				}
+			if (m_exportMeters.main)
+			{
+				frame.main = exported.main;
+				frame.loudness = exported.loudness;
+			}
+		}
+		for (size_t i = 0; i < frame.channels.size(); ++i)
+			if (const auto kept = m_exportMeters.maxima.find(frame.channels[i]); kept != m_exportMeters.maxima.end())
+				keepMaxima(frame.levels[i], kept->second);
+		keepMaxima(frame.main, m_exportMeters.mainMaxima);
+		for (size_t c = 0; c < m_exportMeters.truePeakHold.size(); ++c)
+			frame.loudness.truePeakHold[c] = std::max(frame.loudness.truePeakHold[c], m_exportMeters.truePeakHold[c]);
+	}
+
+	void AudioEngine::resetExportMaximaOnStart()
+	{
+		if (!m_meterResetOnStart.load(std::memory_order_relaxed))
+			return;
+		const std::scoped_lock lock(m_exportMeters.mutex);
+		m_exportMeters.mainMaxima = {};
+		m_exportMeters.truePeakHold = {};
 	}
 
 	void AudioEngine::registerMeterCommands(Engine& engine)
@@ -137,7 +182,10 @@ namespace gnubase::engine
 				"plays, with blocks from where playback started, and go on across audio.reset at the same sample "
 				"rate; null until there is a value. The user setting meter.resetOnStart starts the loudness meter "
 				"and the main mix's maxima over when playback starts; with meter.measureLoudness off playback "
-				"measures nothing, and with meter.holdOnStop off the measurement starts over when playback stops.",
+				"measures nothing, and with meter.holdOnStop off the measurement starts over when playback stops. "
+				"While a mixdown with updateDisplay or realTime renders, the channels it plays, and the main mix if it "
+				"plays it, have the mixdown's levels and gain reduction; peakMax, rmsMax and truePeakHold keep its "
+				"maxima afterwards.",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "properties": {
 					"channels": {"type": "array", "items": {"type": "integer"}}}})"),
 				meterSchema(), true},
@@ -171,22 +219,47 @@ namespace gnubase::engine
 					for (const RenderBus& bus : m_snapshots.latest().busses)
 						wanted.push_back(bus.id);
 				}
+				const std::scoped_lock lock(m_exportMeters.mutex);
+				// The live channel, and in its place an export's, if that has measured it.
+				const auto read =
+					[](AudioEngine& engine, ObjectId id, LevelReading& level, bool& midi, ReductionReading& reductions)
+				{
+					const std::scoped_lock states(engine.m_channelStatesMutex);
+					const auto state = engine.m_channelStates.find(id);
+					if (state == engine.m_channelStates.end())
+						return;
+					const LevelReading reading = state->second->meter.read();
+					if (reading.channels == 0 && level.channels > 0)
+						return;
+					level = reading;
+					midi = state->second->midiActivity.load(std::memory_order_relaxed);
+					reductions = state->second->sections.reductions().read();
+				};
 				Json channels = Json::array();
 				for (const ObjectId id : wanted)
 				{
-					const auto state = m_channelStates.find(id);
-					Json reading =
-						levels(state != m_channelStates.end() ? state->second->meter.read() : LevelReading{});
+					LevelReading level;
+					bool midi = false;
+					ReductionReading reductions;
+					read(*this, id, level, midi, reductions);
+					if (m_exportMeters.renderer != nullptr)
+						read(*m_exportMeters.renderer, id, level, midi, reductions);
+					if (const auto kept = m_exportMeters.maxima.find(id); kept != m_exportMeters.maxima.end())
+						keepMaxima(level, kept->second);
+					Json reading = levels(level);
 					reading["channel"] = id;
-					reading["midiActivity"] =
-						state != m_channelStates.end() && state->second->midiActivity.load(std::memory_order_relaxed);
-					reading["gainReduction"] =
-						gainReduction(state != m_channelStates.end() ? state->second->sections.reductions().read()
-																	 : ReductionReading{});
+					reading["midiActivity"] = midi;
+					reading["gainReduction"] = gainReduction(reductions);
 					channels.push_back(std::move(reading));
 				}
-				const LoudnessReading measured = m_loudness.read();
-				Json main = levels(m_mainMeter.read());
+				const AudioEngine& mixed =
+					m_exportMeters.renderer != nullptr && m_exportMeters.main ? *m_exportMeters.renderer : *this;
+				LoudnessReading measured = mixed.m_loudness.read();
+				for (size_t c = 0; c < measured.truePeakHold.size(); ++c)
+					measured.truePeakHold[c] = std::max(measured.truePeakHold[c], m_exportMeters.truePeakHold[c]);
+				LevelReading mainLevel = mixed.m_mainMeter.read();
+				keepMaxima(mainLevel, m_exportMeters.mainMaxima);
+				Json main = levels(mainLevel);
 				main["truePeak"] = decibels(measured.truePeak, measured.channels);
 				main["truePeakMax"] = decibels(measured.truePeakMax, measured.channels);
 				main["truePeakHold"] = decibels(measured.truePeakHold, measured.channels);
@@ -215,17 +288,33 @@ namespace gnubase::engine
 			{
 				const std::string meters = context.parameters().value("meters", std::string());
 				const bool all = meters.empty();
+				const std::scoped_lock lock(m_exportMeters.mutex);
+				for (AudioEngine* engine : {this, m_exportMeters.renderer})
+				{
+					if (engine == nullptr)
+						continue;
+					const std::scoped_lock states(engine->m_channelStatesMutex);
+					if (all || meters == "channels")
+						for (const auto& [id, state] : engine->m_channelStates)
+							state->meter.reset();
+					if (all || meters == "main")
+						engine->m_mainMeter.reset();
+					if (meters == "mainRmsMax")
+						engine->m_mainMeter.resetRms();
+					if (all || meters == "main" || meters == "mainTruePeakHold")
+						engine->m_loudness.resetTruePeakHold();
+					if (all || meters == "loudness")
+						engine->m_loudness.reset();
+				}
 				if (all || meters == "channels")
-					for (const auto& [id, state] : m_channelStates)
-						state->meter.reset();
+					for (auto& [id, kept] : m_exportMeters.maxima)
+						kept = {};
 				if (all || meters == "main")
-					m_mainMeter.reset();
+					m_exportMeters.mainMaxima = {};
 				if (meters == "mainRmsMax")
-					m_mainMeter.resetRms();
+					m_exportMeters.mainMaxima.rmsMax = {};
 				if (all || meters == "main" || meters == "mainTruePeakHold")
-					m_loudness.resetTruePeakHold();
-				if (all || meters == "loudness")
-					m_loudness.reset();
+					m_exportMeters.truePeakHold = {};
 				context.emit("meter.reset", meters.empty() ? Json::object() : Json{{"meters", meters}});
 				return Json::object();
 			});

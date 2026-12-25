@@ -220,6 +220,8 @@ namespace gnubase::ui
 
 		// The ids of the channels the strips show, in order.
 		std::vector<uint64_t> shown() const { return m_shown; }
+		// The selected channels and busses.
+		const std::set<uint64_t>& selection() const { return m_selected; }
 
 		// The channel settings window's: shows the track's channel, or nothing for a track without one.
 		void showTrack(uint64_t track);

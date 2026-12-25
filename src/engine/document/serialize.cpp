@@ -1020,6 +1020,18 @@ namespace gnubase::engine
 			{"channels", channelCount(cue.format)}, {"ports", cue.ports}};
 	}
 
+	Json directRoutingJson(const Channel& channel, uint8_t actives)
+	{
+		Json routes = Json::array();
+		if (channel.format != ChannelFormat::None)
+			for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
+				routes.push_back(
+					{{"destination", slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1]},
+						{"active", ((actives >> slot) & 1) != 0}});
+		return {{"summing", channel.format != ChannelFormat::None && channel.directRouting.summing},
+			{"routes", std::move(routes)}};
+	}
+
 	Json toJson(const Channel& channel)
 	{
 		const auto list = [](const std::map<uint32_t, double>& values)
@@ -1068,16 +1080,7 @@ namespace gnubase::engine
 					{"preFader", send.preFader}});
 			}
 		json["cueSends"] = std::move(cueSends);
-		Json routes = Json::array();
-		if (channel.format != ChannelFormat::None)
-		{
-			routes.push_back({{"destination", channel.output}, {"active", (channel.directRouting.actives & 1) != 0}});
-			for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
-				routes.push_back({{"destination", channel.directRouting.destinations[slot - 1]},
-					{"active", ((channel.directRouting.actives >> slot) & 1) != 0}});
-		}
-		json["directRouting"] = {
-			{"summing", channel.format != ChannelFormat::None && channel.directRouting.summing}, {"routes", routes}};
+		json["directRouting"] = directRoutingJson(channel, channel.directRouting.actives);
 		Json pads = Json::array();
 		for (const auto& [pad, drum] : channel.pads)
 			pads.push_back({{"pad", pad}, {"name", drum.name}, {"sample", drum.sample}, {"sound", drum.sound},
@@ -4419,6 +4422,11 @@ namespace gnubase::engine
 		project.automationSettings = automationSettingsFrom(json.value("automationSettings", Json::object()));
 		// Files from before #2502 have none: the defaults, MIDI part and Replace 1.
 		project.ccAutomation = ccAutomationSettingsFrom(json.value("ccAutomation", Json::object()));
+		// Files from before #2933 have no names of the plugin instruments.
+		if (const auto names = json.find("instrumentNames"); names != json.end() && names->is_object())
+			for (const auto& [plugin, name] : names->items())
+				if (name.is_string())
+					project.instrumentNames[plugin] = name.get<std::string>();
 		// Track presets that keep both, and projects, have none.
 		if (const Json keeps = json.value("presetKeeps", Json()); keeps == "channel" || keeps == "patch")
 			project.presetKeeps = keeps.get<std::string>();

@@ -176,6 +176,14 @@ namespace gnubase::engine
 		}
 	}
 
+	void followNote(Controller& controller, const std::map<ObjectId, ObjectId>& newIds)
+	{
+		if (!controller.quantizeOrigin)
+			return;
+		if (const auto found = newIds.find(controller.quantizeOrigin->note); found != newIds.end())
+			controller.quantizeOrigin->note = found->second;
+	}
+
 	Project newProject()
 	{
 		Project project;

@@ -306,6 +306,16 @@ namespace gnubase::ui
 			return *value;
 		}
 
+		// Whether automation can play a strip control's value: of a send its level and switches, of a direct routing
+		// slot its switch. The rest of them, such as the destinations, is always the channel's own.
+		bool plays(const std::string& param)
+		{
+			const auto ends = [&param](const char* end) { return gnubase::text::endsWith(param, end); };
+			if (param.rfind("sends.", 0) == 0)
+				return ends(".level") || ends(".on") || ends(".preFader");
+			return param.rfind("directRouting.", 0) != 0 || ends(".active");
+		}
+
 		// Shows a value on a strip's control with param.
 		void showParam(Rml::Element& control, const std::string& param, const Json& value)
 		{
@@ -2991,11 +3001,8 @@ namespace gnubase::ui
 			{
 				const std::string param = attribute(*control, "param");
 				const std::string key = param.substr(0, param.find('.'));
-				// Of a send, automation plays the level and the switches; the others may be the channel's
-				// (updateStrip).
-				const bool plays = key != "sends" || gnubase::text::endsWith(param, ".level") ||
-					gnubase::text::endsWith(param, ".on") || gnubase::text::endsWith(param, ".preFader");
-				if (moved.count(key) != 0 && plays && !m_binding.sending(stepKey(m_stepOwner, channel.id, param)))
+				if (moved.count(key) != 0 && plays(param) &&
+					!m_binding.sending(stepKey(m_stepOwner, channel.id, param)))
 					showParam(*control, param, paramValue(m_binding.playing(*json, key), param));
 			}
 			m_updating = false;
@@ -3166,7 +3173,8 @@ namespace gnubase::ui
 			}
 			if (control->HasAttribute("value") && m_binding.sending(stepKey(m_stepOwner, channel.id, param)))
 				continue; // the control is ahead of the engine
-			Json value = paramValue(m_binding.playing(json, param.substr(0, param.find('.'))), param);
+			Json value =
+				paramValue(plays(param) ? m_binding.playing(json, param.substr(0, param.find('.'))) : json, param);
 			if (param.rfind("sends.", 0) == 0)
 			{
 				const std::vector<std::string> keys = paramPath(param);
