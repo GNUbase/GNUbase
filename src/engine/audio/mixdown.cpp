@@ -988,6 +988,22 @@ namespace gnubase::engine
 			for (RenderChannel& channel : result.channels)
 				if (silent.count(channel.track) != 0)
 					channel.audioEvents.clear(); // also a freeze file's
+			// event.bounce's events play where they do among the events that stay, and leave the auto fades out at the
+			// range's start or end where the bounced event has them.
+			const Json places = request.value("places", Json::object());
+			for (RenderChannel& channel : result.channels)
+				for (RenderAudioEvent& event : channel.audioEvents)
+				{
+					const auto found = places.find(std::to_string(event.id));
+					if (found == places.end())
+						continue;
+					const auto [start, end, frame] = found->get<std::array<time::Samples, 3>>();
+					event.place = RenderPlace{start, end, frame};
+					if (request.value("liveStart", false) && start == request.at("start"))
+						event.fadedIn = true;
+					if (request.value("liveEnd", false) && end == request.at("end"))
+						event.fadedOut = true;
+				}
 			return result;
 		}
 

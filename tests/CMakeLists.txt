@@ -63,6 +63,8 @@ add_executable(gnubase-tests
 	automationvalues_tests.cpp
 	automationwrite_tests.cpp
 	backup_tests.cpp
+	bounce_tests.cpp
+	bounce_ui_tests.cpp
 	bus_tests.cpp
 	busautomation_tests.cpp
 	businserts_tests.cpp

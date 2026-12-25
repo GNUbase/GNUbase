@@ -554,6 +554,8 @@
 		<menuseparator/>
 		<menuitem command="audio.eventsToPart" data-i18n="menu.audio.eventsToPart">Events to Part</menuitem>
 		<menuitem command="audio.dissolvePart" data-i18n="menu.audio.dissolvePart">Dissolve Part</menuitem>
+		<!-- New files from the selected events and parts (reference manual p. 246, docs/features/bounce-selection.md) -->
+		<menuitem command="audio.bounceSelection" data-i18n="menu.audio.bounceSelection">Bounce Selection...</menuitem>
 		<menuseparator/>
 		<!-- Offline processing (reference manual pp. 575-595, docs/features/offline-processing.md) -->
 		<menuitem data-i18n-help="help.audioProcesses" help-link="offline-processing.md" id="audio-processes-submenu"><span data-i18n="menu.audio.processes">Processes</span>
