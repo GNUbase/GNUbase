@@ -55,7 +55,7 @@
 			left: 3dp;
 			top: 0;
 			height: 84dp;
-			width: 1dp;
+			width: 2dp;
 		}
 
 		#tempo-detection-message
@@ -292,7 +292,7 @@
 			<button id="tempo-detection-reset" onclick="TempoDetection.reset(document)" title="Reset the analysis result" data-i18n-title="tempoDetection.resetTip" data-i18n="tempoDetection.reset">Reset</button>
 		</div>
 		<div class="row buttons">
-			<div id="tempo-detection-message"/>
+			<div id="tempo-detection-message" data-i18n-user=""/>
 			<button result="cancel" data-i18n="common.close">Close</button>
 		</div>
 	</dialog>
