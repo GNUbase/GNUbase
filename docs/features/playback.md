@@ -86,8 +86,10 @@ The transport, and how audio, MIDI and instrument tracks play. The processing gr
     move; plugin delay compensation is separate and comes on top.
   - **At the project's start** nothing plays earlier: audio that would is cut and plays on from there, notes start there
     with their length and expression, as with a sound slot's Attack Compensation, which adds to the delay, and of the
-    controllers the last of each kind goes out, but every parameter number and data entry (CC 6, 38 and 96 to 101), so
-    that RPN and NRPN sequences keep their meaning.
+    controllers the last of each kind goes out, but every SysEx event, parameter number and data entry (CC 6, 38 and 96
+    to 101), so that RPN and NRPN sequences keep their meaning. Notes of one pitch held there play in the order of their
+    times. There is no limit on what goes out: a block takes 1024 events, so more than that before the start, say a
+    dense curve of data entries, fill the first block, which then skips the notes at the project's start.
   - **Starts, locates and cycle jumps** find the events where they play. A note that a negative delay moved before the
     left locator is chased like one that starts there, and notes just after the right locator play before the jump. A
     note that then ends before the left locator doesn't sound in the cycle, and with note chasing off

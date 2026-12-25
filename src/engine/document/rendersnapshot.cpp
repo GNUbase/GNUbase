@@ -526,13 +526,16 @@ namespace gnubase::engine
 				// Attack Compensation (p. 1271) and a negative delay start the note earlier, with its expression, but
 				// not before the project's start.
 				const time::Samples noteStart = toSamples(project, start + position);
-				const time::Samples early =
-					std::min((slot != nullptr ? milliseconds(project, slot->attack) : 0) - delay, noteStart);
+				const time::Samples wanted = (slot != nullptr ? milliseconds(project, slot->attack) : 0) - delay;
+				const time::Samples early = std::min(wanted, noteStart);
 				channel.notes.push_back({noteStart - early, toSamples(project, noteEnd) - early, pitch, velocity,
 					played, false, 0, soundOutput(channel, sound)});
 				RenderNote& rendered = channel.notes.back();
 				if (delay < 0 && rendered.start == 0) // the part goes on while the notes held at the start play
+				{
 					channel.midiParts.back().end = std::max(channel.midiParts.back().end, rendered.end);
+					rendered.held = wanted - early;
+				}
 				if (slot != nullptr)
 				{
 					const midi::NoteAttribute attribute = midi::slotAttribute(*slot);
@@ -2344,8 +2347,8 @@ namespace gnubase::engine
 				std::stable_sort(notes->begin(), notes->end(),
 					[](const RenderNote& a, const RenderNote& b)
 					{
-						return std::make_tuple(a.start, !a.keySwitch, a.keySwitch ? 0 : a.pitch) <
-							std::make_tuple(b.start, !b.keySwitch, b.keySwitch ? 0 : b.pitch);
+						return std::make_tuple(a.start, !a.keySwitch, a.keySwitch ? 0 : a.pitch, -a.held) <
+							std::make_tuple(b.start, !b.keySwitch, b.keySwitch ? 0 : b.pitch, -b.held);
 					});
 			for (std::vector<RenderController>* controllers : {&channel.controllers, &channel.preControllers})
 				std::stable_sort(controllers->begin(), controllers->end(),

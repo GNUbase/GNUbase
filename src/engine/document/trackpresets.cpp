@@ -1123,6 +1123,8 @@ namespace gnubase::engine
 					disconnectSideChain(project, inner, old.id);
 				channel.id = old.id;
 				channel.track = id;
+				if (lockedByFreeze(project, old)) // the freeze file has the track's
+					channel.delay = old.delay;
 				channel.mute = old.mute;
 				channel.solo = old.solo;
 				channel.listen = old.listen;

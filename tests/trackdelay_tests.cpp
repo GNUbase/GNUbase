@@ -694,6 +694,27 @@ TEST_CASE("a note that a delay moves to the project start keeps its expression",
 	CHECK(expressions() == written);
 }
 
+TEST_CASE(
+	"notes of one pitch that a delay holds at the project start play in the order of their times", "[integration]")
+{
+	const bool parts = GENERATE(false, true);
+	INFO("two parts " << parts);
+	Song song;
+	const Added probe = song.add("instrument", {{"instrument", "noteProbe"}});
+	// The long note comes later, but is drawn first.
+	const ObjectId later = song.addPart(probe, 0);
+	song.addNote(later, 500, 5300, 60);
+	song.addNote(parts ? song.addPart(probe, 0) : later, 0, 500, 60);
+	song.delay(probe, -20.0);
+	const std::vector<RenderNote> notes = song.rendered(probe).notes;
+	REQUIRE(notes.size() == 2);
+	CHECK(notes[0].end == 500);
+	CHECK(notes[1].end == 4800);
+	const std::vector<float> played = song.play(0, 9600);
+	CHECK(played[4799] == 1.0F);
+	CHECK(played[4800] == 0.0F);
+}
+
 TEST_CASE("Attack Compensation and a delay add up before the project start holds a note", "[integration]")
 {
 	const double ms = GENERATE(100.0, 30.0, -20.0);
@@ -722,7 +743,8 @@ TEST_CASE("render in place mutes the source events that a delay plays in the ran
 {
 	const double ms = GENERATE(10.0, -10.0);
 	const bool split = GENERATE(true, false);
-	INFO("delay " << ms << ", split " << split);
+	const bool frozen = GENERATE(false, true); // its freeze file has the delay
+	INFO("delay " << ms << ", split " << split << ", frozen " << frozen);
 	const auto delay = static_cast<int64_t>(ms) * g_ms;
 	Song song;
 	run(song.client, "settings.set", {{"key", "editing.rangeToolSplitsPartlySelectedEvents"}, {"value", split}});
@@ -742,9 +764,13 @@ TEST_CASE("render in place mutes the source events that a delay plays in the ran
 	song.delay(audio, ms);
 	const auto mix = [&] { return song.exported("mixdown.export", {{"start", 0}, {"end", 12000}}); };
 	const std::vector<float> live = mix();
+	if (frozen)
+		run(song.client, "track.freeze", {{"tracks", {audio.track}}, {"tail", 0}});
 	run(song.client, "track.renderInPlace",
 		{{"tracks", {audio.track, undelayed.track}}, {"start", 2000}, {"end", 4000}, {"tail", 0},
 			{"sourceEvents", "mute"}});
+	if (frozen)
+		run(song.client, "track.unfreeze", {{"tracks", {audio.track}}});
 	CHECK(firstDifference(mix(), live) == -1);
 }
 
@@ -833,4 +859,20 @@ TEST_CASE("a track preset has the delay, which a frozen track keeps", "[integrat
 	run(client, "track.freeze", {{"tracks", {to.track}}, {"tail", 0}});
 	run(client, "track.loadPreset", {{"tracks", {to.track}}, {"name", "Late"}});
 	CHECK(delayOf(to.track) == 3.0);
+
+	// So do the settings of an imported track.
+	const std::string archive = (settings.path() / "late.dawproject").u8string();
+	run(client, "track.export", {{"path", archive}, {"tracks", {from.track}}});
+	const auto import = [&]
+	{
+		const Json source = run(client, "track.importSources", {{"path", archive}}).at("tracks").at(0).at("id");
+		run(client, "track.import",
+			{{"path", archive}, {"tracks", {source}}, {"events", false}, {"automation", false},
+				{"destinations", {{{"source", source}, {"track", to.track}}}}});
+	};
+	import();
+	CHECK(delayOf(to.track) == 3.0);
+	run(client, "track.unfreeze", {{"tracks", {to.track}}});
+	import();
+	CHECK(delayOf(to.track) == 12.5);
 }

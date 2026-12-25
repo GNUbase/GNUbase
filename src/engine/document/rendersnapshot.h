@@ -162,6 +162,9 @@ namespace gnubase::engine
 		// 16-bit data, type 0 for none.
 		uint8_t attributeType = 0;
 		uint16_t attributeData = 0;
+		// How far before the project's start a negative track delay would play the note, which plays there instead:
+		// notes of one pitch held there keep the order of their times.
+		time::Samples held = 0;
 		// Audio thread: whether the note plays on a cycle pass, and with what velocity. Pass 0 is the first, so a
 		// note drawing probability and velocity variance anew on each cycle lap changes between passes.
 		bool playsOn(uint64_t pass, uint16_t& playedVelocity) const noexcept;

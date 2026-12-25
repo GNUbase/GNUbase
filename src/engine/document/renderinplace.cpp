@@ -125,10 +125,16 @@ namespace gnubase::engine
 					events.push_back({start, end, {id}});
 			};
 			std::map<ObjectId, time::Samples> inputs; // the tracks whose parts play here, with their delays
+			// Where the parts end on their own tracks (partEnds): layers play them with delays of their own.
+			std::map<ObjectId, time::Samples> ends;
 			for (const auto& channel : snapshot.channels)
 			{
 				if (channel.track == track.id || feedsInstrument(snapshot, channel, track.channel))
 					inputs[channel.track] = channel.delay;
+				for (const RenderPart& part : channel.midiParts)
+					if (const auto own = project.midiParts.find(part.id);
+						own != project.midiParts.end() && own->second.track == channel.track)
+						ends[part.id] = part.end;
 				if (channel.track != track.id)
 					continue;
 				for (const auto& event : channel.audioEvents)
@@ -141,7 +147,6 @@ namespace gnubase::engine
 								static_cast<time::Samples>(std::llround(static_cast<double>(event.length) * ratio)));
 					}
 			}
-			const std::map<ObjectId, time::Samples> ends = partEnds(snapshot);
 			const auto parts = [&](const auto& collection)
 			{
 				for (const auto& [id, part] : collection)
@@ -1245,7 +1250,8 @@ namespace gnubase::engine
 						[&track](const RenderChannel& channel) { return channel.id == track.channel; });
 					require(!complete || render == snapshot.channels.end() || !render->muted,
 						track.name + " is muted: unmute it to render its complete signal path");
-					delays[render == snapshot.channels.end() ? 0 : render->delay].push_back(id);
+					// From the project, as a frozen track's freeze file has the delay, but its RenderChannel none.
+					delays[std::llround(channel.delay * project.sampleRate / 1000.0)].push_back(id);
 					require(!complete || signalPath(project, track.channel).bus != 0,
 						track.name + " plays into no output bus: route it to one to render its complete signal path");
 					if (split)
