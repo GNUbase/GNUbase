@@ -2581,6 +2581,14 @@ namespace gnubase::engine
 			}
 			std::vector<ObjectId>& list = siblings(project, parent);
 			list.insert(std::next(std::find(list.begin(), list.end(), id)), copy);
+			// A layered instrument's folder with its source inside is a layered instrument again (#1854).
+			const Project& copied = project;
+			const auto trackCopy = [&copied, &channels](ObjectId original) -> ObjectId
+			{
+				const auto channel = channels.find(copied.trackById.at(original).channel);
+				return channel == channels.end() ? 0 : copied.channels.at(channel->second).track;
+			};
+			const bool layered = copyLayered(copied, project, trackCopy);
 			for (auto& [name, data] : added)
 			{
 				if (name == "track.added" && data.at("track").at("channel") != 0)
@@ -2589,6 +2597,8 @@ namespace gnubase::engine
 					data = chordJson(project);
 				context.emit(name, data);
 			}
+			if (layered)
+				context.emit("layered.changed", Json{{"layered", layeredJson(project)}});
 			return {{"track", toJson(project.trackById.at(copy))}};
 		}
 

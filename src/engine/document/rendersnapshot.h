@@ -416,6 +416,10 @@ namespace gnubase::engine
 		// play the chord pads (#1089).
 		bool padThru = false;
 		int padPlayer = -1; // the chord pads' player whose track it is, or -1 for the selected one
+		// A layered instrument's layer (#1854): the index of its source's channel, whose input it plays through layer's
+		// filter, or -1 for none, also while the source's mute button or its disabled track silences the layers.
+		int layerOf = -1;
+		InstrumentLayer layer;
 		// Muted, silenced by another channel's solo, or on a disabled track: outputs silence. A quiet MIDI channel
 		// has no notes or controllers, and a disabled track no events or parts.
 		bool silent = false;

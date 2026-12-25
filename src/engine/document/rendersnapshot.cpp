@@ -2059,6 +2059,20 @@ namespace gnubase::engine
 					feeds[static_cast<size_t>(from->second)].push_back(static_cast<size_t>(to->second));
 			}
 		markSilent(project, std::move(feeds), unsilenced, *snapshot);
+		// They play what is played into the source too, unless its mute button or its disabled track silences them.
+		for (const LayeredInstrument& layered : project.layered)
+		{
+			const int from = channelIndex.at(project.trackById.at(layered.source).channel);
+			if (snapshot->channels[static_cast<size_t>(from)].muted || !project.trackById.at(layered.source).enabled)
+				continue;
+			for (const InstrumentLayer& layer : layered.layers)
+			{
+				RenderChannel& render = snapshot->channels[static_cast<size_t>(
+					channelIndex.at(project.trackById.at(layer.track).channel))];
+				render.layerOf = from;
+				render.layer = layer;
+			}
+		}
 
 		// A frozen track's events and parts don't play: its freeze file does.
 		const auto plays = [&project](ObjectId track)

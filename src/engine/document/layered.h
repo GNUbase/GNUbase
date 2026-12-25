@@ -5,6 +5,7 @@
 #include "engine/engine.h"
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <set>
 
@@ -51,8 +52,16 @@ namespace gnubase::engine
 	// Whether anything changed.
 	bool layeredTrackRemoved(Project& project, ObjectId track);
 
+	// Whether a track is the folder of a layered instrument.
+	bool isLayeredFolder(const Project& project, ObjectId track);
+
 	// The folders, sources and layer tracks of the layered instruments.
 	std::set<ObjectId> layeredTracks(const Project& project);
+
+	// After tracks of from were copied into to (which may be the same project): the layered instruments whose folder and
+	// source were both copied are there again with the copies of their layers. copyOf returns a track's copy, or 0.
+	// Whether there were any.
+	bool copyLayered(const Project& from, Project& to, const std::function<ObjectId(ObjectId)>& copyOf);
 
 	// The project with every layer track holding copies of the source's parts, as the layer plays them, for the
 	// DAWproject file: other applications don't know layers.

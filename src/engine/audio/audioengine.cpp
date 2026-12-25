@@ -1962,6 +1962,12 @@ namespace gnubase::engine
 						sequence->liveSources.push_back(
 							{sequencers.at(source.id)->liveControls(), !sends || source.type == TrackType::Midi});
 				}
+			if (channel.layerOf >= 0)
+			{
+				sequence->layerSource =
+					sequencers.at(snapshot.channels[static_cast<size_t>(channel.layerOf)].id);
+				sequence->layer = channel.layer;
+			}
 			sequencer->setSequence(std::move(sequence), m_blocks);
 			sequencer->setChase(m_chase);
 			// A track keeps its input transformer once it had rules, so the notes they changed end where they sound.
@@ -2159,6 +2165,10 @@ namespace gnubase::engine
 					m_releases.push_back(
 						{id, key.first, old.channel, nullptr, tap, nullptr, key.second, generation, nullptr, 0});
 		}
+
+		for (graph::NodeDesc& node : desc.nodes)
+			if (node.kind == graph::NodeKind::LayerInput)
+				node.processor = std::make_shared<OrderingNode>();
 
 		// The drum sounds' ways to other instrument tracks, in the order of their nodes (graph::describe). A sound
 		// keeps its way while it plays to the same instrument; one that goes leaves its notes to end there.

@@ -303,6 +303,29 @@ namespace gnubase::engine
 		return changed;
 	}
 
+	bool copyLayered(const Project& from, Project& to, const std::function<ObjectId(ObjectId)>& copyOf)
+	{
+		std::vector<LayeredInstrument> copies;
+		for (const LayeredInstrument& layered : from.layered)
+		{
+			LayeredInstrument copy{copyOf(layered.folder), copyOf(layered.source), {}};
+			if (copy.folder == 0 || copy.source == 0)
+				continue;
+			for (InstrumentLayer layer : layered.layers)
+				if (layer.track = copyOf(layer.track); layer.track != 0)
+					copy.layers.push_back(layer);
+			copies.push_back(std::move(copy));
+		}
+		to.layered.insert(to.layered.end(), copies.begin(), copies.end());
+		return !copies.empty();
+	}
+
+	bool isLayeredFolder(const Project& project, ObjectId track)
+	{
+		return std::any_of(project.layered.begin(), project.layered.end(),
+			[track](const LayeredInstrument& layered) { return layered.folder == track; });
+	}
+
 	std::set<ObjectId> layeredTracks(const Project& project)
 	{
 		std::set<ObjectId> tracks;

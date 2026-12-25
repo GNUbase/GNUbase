@@ -14,6 +14,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <map>
@@ -332,6 +333,158 @@ TEST_CASE("changing a filter while notes and a pedal are held leaves no note or 
 			CHECK(count == 0);
 		CHECK(pedal == 0);
 	}
+}
+
+namespace
+{
+	// The captured messages since the last capture as {position, status, data 1}, of one channel. A note-on of velocity
+	// 0 counts as a note-off.
+	std::vector<std::array<int, 3>> captured(const Json& messages, ObjectId channel)
+	{
+		std::vector<std::array<int, 3>> result;
+		for (const Json& message : messages)
+			if (message.at("channel") == channel)
+			{
+				const std::vector<int> bytes = message.at("bytes").get<std::vector<int>>();
+				const bool ends = (bytes[0] & 0xF0) == 0x90 && bytes.at(2) == 0;
+				result.push_back({message.at("position").get<int>(), ends ? bytes[0] - 0x10 : bytes[0], bytes.at(1)});
+			}
+		return result;
+	}
+}
+
+TEST_CASE("what is played into the source reaches the layers whose filter passes it, and ends where it went", "[unit]")
+{
+	using Messages = std::vector<std::array<int, 3>>;
+	Stack stack({}, 0);
+	const ObjectId low = stack.addLayer({{"keyHigh", 59}});
+	const ObjectId high = stack.addLayer({{"keyLow", 60}, {"transpose", 12}, {"channels", {1}}});
+	const ObjectId source = stack.channelOf(stack.source);
+	// The filter sees the key as the source's modifiers play it, two semitones up; the layer's own come after it.
+	run(stack.client, "channel.set", {{"channel", source}, {"modifiers", {{"transpose", 2}}}});
+	run(stack.client, "channel.set", {{"channel", stack.channelOf(low)}, {"modifiers", {{"transpose", 1}}}});
+	run(stack.client, "midi.capture", {{"start", true}});
+	uint64_t position = run(stack.client, "audio.get").at("position").get<uint64_t>();
+	const uint64_t start = position;
+	const auto play = [&](std::vector<std::vector<int>> messages, bool direct = false)
+	{
+		Json list = Json::array();
+		for (std::vector<int>& bytes : messages)
+			list.push_back({{"position", position + 10}, {"bytes", std::move(bytes)}});
+		run(stack.client, "midi.inject", {{"channel", source}, {"messages", list}, {"direct", direct}});
+		run(stack.client, "audio.render", {{"frames", 64}});
+		position += 64;
+		return run(stack.client, "midi.capture").at("captured");
+	};
+	const auto at = [start](int block) { return static_cast<int>(start) + (block * 64) + 10; };
+
+	Json heard = play({{0x90, 40, 100}, {0x90, 58, 100}, {0x91, 70, 100}, {0xB0, 64, 127}});
+	CHECK(captured(heard, stack.channelOf(low)) == Messages{{at(0), 0x90, 43}, {at(0), 0xB0, 64}});
+	CHECK(captured(heard, stack.channelOf(high)) == Messages{{at(0), 0x90, 72}, {at(0), 0xB0, 64}});
+	// A filter that no longer passes them, and another transposition, leave the held notes and the pedal to their ends.
+	run(stack.client, "layered.setLayer", {{"folder", stack.folder}, {"track", low}, {"keyLow", 50}});
+	run(stack.client, "layered.setLayer",
+		{{"folder", stack.folder}, {"track", high}, {"transpose", 0}, {"channels", {2}}});
+	heard = play({{0x80, 40, 0}, {0x80, 58, 0}, {0xB0, 64, 0}});
+	CHECK(captured(heard, stack.channelOf(low)) == Messages{{at(1), 0x80, 43}, {at(1), 0xB0, 64}});
+	CHECK(captured(heard, stack.channelOf(high)) == Messages{{at(1), 0x80, 72}, {at(1), 0xB0, 64}});
+
+	// What is played straight to the source's instrument, as an editor's acoustic feedback, passes the filters too.
+	heard = play({{0x91, 70, 100}, {0x90, 52, 100}}, true);
+	CHECK(captured(heard, stack.channelOf(low)) == Messages{{at(2), 0x90, 52}});
+	CHECK(captured(heard, stack.channelOf(high)) == Messages{{at(2), 0x91, 70}});
+	play({{0x81, 70, 0}, {0x80, 52, 0}}, true);
+
+	// The source's mute button, and a layer that leaves, end what is held.
+	play({{0x91, 80, 100}, {0x90, 50, 100}});
+	SECTION("the source is muted")
+	{
+		run(stack.client, "channel.set", {{"channel", source}, {"mute", true}});
+	}
+	SECTION("the layers leave")
+	{
+		for (const ObjectId layer : {low, high})
+			run(stack.client, "layered.removeLayer", {{"folder", stack.folder}, {"track", layer}, {"keepTrack", true}});
+	}
+	heard = play({{0x90, 55, 100}});
+	const int block = static_cast<int>(start) + (5 * 64);
+	CHECK(captured(heard, stack.channelOf(low)) == Messages{{block, 0x80, 53}});
+	CHECK(captured(heard, stack.channelOf(high)) == Messages{{block, 0x81, 82}});
+}
+
+TEST_CASE("track.duplicate of a layered instrument's folder makes another one", "[unit]")
+{
+	Stack stack({{40, 0.5, 0}, {80, 0.5, 0}}, 0);
+	stack.addLayer({{"keyHigh", 59}});
+	stack.addLayer({{"keyLow", 60}, {"transpose", 12}});
+	const ObjectId copy =
+		run(stack.client, "track.duplicate", {{"track", stack.folder}}).at("track").at("id").get<ObjectId>();
+	const Json layered = run(stack.client, "layered.list").at("layered");
+	REQUIRE(layered.size() == 2);
+	CHECK(layered.at(1).at("folder") == copy);
+	CHECK(layered.at(1).at("source") != stack.source);
+	REQUIRE(layered.at(1).at("layers").size() == 2);
+	CHECK(layered.at(1).at("layers").at(0).at("keyHigh") == 59);
+	// It plays the copy of the part.
+	CHECK(Stack::pitches(stack.notes(layered.at(1).at("layers").at(1).at("track").get<ObjectId>())) ==
+		std::vector<int>{92});
+	run(stack.client, "history.undo");
+	CHECK(run(stack.client, "layered.list").at("layered").size() == 1);
+	// A layer alone is an ordinary track again.
+	run(stack.client, "track.duplicate", {{"track", stack.list().at("layers").at(0).at("track")}});
+	CHECK(run(stack.client, "layered.list").at("layered").size() == 1);
+	CHECK(stack.list().at("layers").size() == 2);
+}
+
+TEST_CASE("a track preset and a track archive keep a whole layered instrument", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine(gnubase::audio::makeBackends(), dir.path());
+	Client client(engine);
+	const auto source = run(client, "track.add", {{"type", "midi"}}).at("track").at("id").get<ObjectId>();
+	const auto folder = run(client, "layered.create", {{"name", "Pad"}, {"source", source}})
+							.at("folder")
+							.at("id")
+							.get<ObjectId>();
+	run(client, "layered.addLayer", {{"folder", folder}, {"instrument", "testSynth"}, {"keyLow", 60}});
+	run(client, "layered.addLayer", {{"folder", folder}, {"instrument", "noteProbe"}, {"transpose", -12}});
+	const auto part = run(client, "midiPart.add", {{"track", source}, {"position", 0}, {"length", g_beatTicks}})
+						  .at("part")
+						  .at("id")
+						  .get<ObjectId>();
+	run(client, "note.add", {{"part", part}, {"notes", {{{"position", 0}, {"length", 1000}, {"pitch", 60}, {"velocity", 0.5}}}}});
+	const auto filters = [](const Json& layered)
+	{
+		std::vector<std::pair<int, int>> result;
+		for (const Json& layer : layered.at("layers"))
+			result.emplace_back(layer.at("keyLow").get<int>(), layer.at("transpose").get<int>());
+		return result;
+	};
+	const std::vector<std::pair<int, int>> expected = {{60, 0}, {0, -12}};
+
+	// The preset takes the source along, which is outside the folder, without its part.
+	run(client, "track.savePreset", {{"tracks", {folder}}, {"name", "Stack"}});
+	CHECK_THAT(reject(client, "track.loadPreset", {{"tracks", {folder}}, {"name", "Stack"}}),
+		ContainsSubstring("layered instrument"));
+	run(client, "track.addFromPreset", {{"name", "Stack"}});
+	Json layered = run(client, "layered.list").at("layered");
+	REQUIRE(layered.size() == 2);
+	CHECK(filters(layered.at(1)) == expected);
+	CHECK(run(client, "project.get").at("midiParts").size() == 1);
+	run(client, "history.undo");
+	CHECK(run(client, "layered.list").at("layered").size() == 1);
+
+	const std::string archive = (dir.path() / "stack.dawproject").u8string();
+	run(client, "track.export", {{"tracks", {source, folder}}, {"path", archive}});
+	run(client, "project.new");
+	run(client, "track.import", {{"path", archive}});
+	layered = run(client, "layered.list").at("layered");
+	REQUIRE(layered.size() == 1);
+	CHECK(filters(layered.at(0)) == expected);
+	// Once, on the source: the layers play it from there.
+	const Json parts = run(client, "project.get").at("midiParts");
+	REQUIRE(parts.size() == 1);
+	CHECK(parts.at(0).at("track") == layered.at(0).at("source"));
 }
 
 TEST_CASE("a layer's complete signal path holds the notes of the source's part", "[integration]")
