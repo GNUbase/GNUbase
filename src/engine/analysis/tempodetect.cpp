@@ -92,8 +92,9 @@ namespace gnubase::engine::analysis
 			if (envelope.size() <= shortest + 2)
 				return {};
 			std::vector<double> lags; // the tempos to choose from, evenly spaced as the ear hears them
-			for (double lag = static_cast<double>(shortest); lag <= static_cast<double>(longest); lag *= g_tempoStep)
-				lags.push_back(lag);
+			lags.push_back(static_cast<double>(shortest));
+			while (lags.back() * g_tempoStep <= static_cast<double>(longest))
+				lags.push_back(lags.back() * g_tempoStep);
 			std::vector<double> preference;
 			std::vector<size_t> widths; // how far around a tempo counts, in frames of lag, as playing wavers
 			for (const double lag : lags)

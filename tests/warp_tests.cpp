@@ -221,7 +221,7 @@ TEST_CASE("a warp reader plays clicks where its map puts them", "[unit]")
 	CHECK(engine::dsp::warpTarget(map, 36000.0) == 60000.0);
 	CHECK(engine::dsp::warpSource(map, 60000.0) == 36000.0);
 	CHECK(engine::dsp::warpTarget(map, 60000.0) == 84000.0); // the last segment goes on
-	engine::dsp::WarpReader reader(engine::AudioFileReader::open(file), map, {engine::dsp::StretchPreset::Quality});
+	engine::dsp::WarpReader reader(engine::AudioFileReader::open(file), map, {});
 	REQUIRE(reader.info().frames == 72000);
 	std::vector<float> output(72000);
 	size_t done = 0;
@@ -241,8 +241,7 @@ TEST_CASE("a warp reader plays clicks where its map puts them", "[unit]")
 	std::vector<float> placed(40000, 0.0F);
 	placed.insert(placed.end(), after.begin(), after.end());
 	checkClicks(placed, {54000.0, 66000.0});
-	CHECK_THROWS(engine::dsp::WarpReader(
-		engine::AudioFileReader::open(file), {{0.0, 0.0}}, {engine::dsp::StretchPreset::Quality}));
+	CHECK_THROWS(engine::dsp::WarpReader(engine::AudioFileReader::open(file), {{0.0, 0.0}}, {}));
 }
 
 TEST_CASE("a warp reader shifts the pitch where its pitch map says", "[unit]")
@@ -252,8 +251,7 @@ TEST_CASE("a warp reader shifts the pitch where its pitch map says", "[unit]")
 	test::writeWav(file, sine(96000));
 	// As long as the file, an octave up from frame 48000 (#1368).
 	const std::vector<engine::dsp::WarpPoint> map{{0.0, 0.0}, {96000.0, 96000.0}};
-	engine::dsp::WarpReader reader(
-		engine::AudioFileReader::open(file), map, {engine::dsp::StretchPreset::Quality}, {{0.0, 0.0}, {48000.0, 12.0}});
+	engine::dsp::WarpReader reader(engine::AudioFileReader::open(file), map, {}, {{0.0, 0.0}, {48000.0, 12.0}});
 	REQUIRE(reader.info().frames == 96000);
 	std::vector<float> output(96000);
 	REQUIRE(reader.read(output.data(), output.size()) == output.size());
@@ -276,8 +274,7 @@ TEST_CASE("a warp reader plays clicks after a pitch point where its map puts the
 	const std::string file = (dir.path() / "clicks.wav").u8string();
 	test::writeWav(file, clicks({6000, 18000, 30000, 42000}, 48000));
 	const std::vector<engine::dsp::WarpPoint> map{{0.0, 0.0}, {48000.0, 48000.0}};
-	engine::dsp::WarpReader reader(
-		engine::AudioFileReader::open(file), map, {engine::dsp::StretchPreset::Quality}, {{24000.0, semitones}});
+	engine::dsp::WarpReader reader(engine::AudioFileReader::open(file), map, {}, {{24000.0, semitones}});
 	std::vector<float> output(48000);
 	size_t done = 0;
 	while (done < output.size())
@@ -317,8 +314,7 @@ TEST_CASE("a warp reader crossfades where it starts over, without a step", "[uni
 	const test::TempDir dir;
 	const std::string file = (dir.path() / "sine.wav").u8string();
 	test::writeWav(file, sine(96000));
-	engine::dsp::WarpReader reader(
-		engine::AudioFileReader::open(file), each.map, {engine::dsp::StretchPreset::Quality}, each.pitch);
+	engine::dsp::WarpReader reader(engine::AudioFileReader::open(file), each.map, {}, each.pitch);
 	std::vector<float> output(96000);
 	size_t done = 0;
 	while (done < output.size())
@@ -723,7 +719,7 @@ TEST_CASE("the spectral presets stretch an event up to 100 times as it plays", "
 		run(client, "event.resize",
 			{{"events", {loop.event}}, {"edge", "end"}, {"delta", delta}, {"mode", "timeStretch"}});
 	};
-	resize(24000 * 19); // 20 times as long
+	resize(int64_t{24000} * 19); // 20 times as long
 	Json warp = warpOf(client, loop.clip);
 	CHECK(warp.at("stretch") == 20.0);
 	CHECK(warp.at("window") == 60.0);

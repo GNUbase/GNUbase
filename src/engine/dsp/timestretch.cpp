@@ -218,10 +218,12 @@ namespace gnubase::engine::dsp
 		check(std::abs(settings.formantShift) <= g_maxFormantShift, "the formant shift must be within 24 semitones");
 		const StretchLimits range = m_impl->limits = stretchLimits(settings.preset, settings.mode);
 		const bool narrow = range.minRatio == g_minRealtimeRatio;
-		check(settings.ratio >= range.minRatio && settings.ratio <= range.maxRatio,
-			isSpectral(settings.preset) ? "the stretch ratio must be between 0.1 and 100"
-				: narrow                ? "the stretch ratio must be between 0.25 and 4 in real time"
-										: "the stretch ratio must be between 0.1 and 10");
+		const char* ratios = "the stretch ratio must be between 0.1 and 10";
+		if (isSpectral(settings.preset))
+			ratios = "the stretch ratio must be between 0.1 and 100";
+		else if (narrow)
+			ratios = "the stretch ratio must be between 0.25 and 4 in real time";
+		check(settings.ratio >= range.minRatio && settings.ratio <= range.maxRatio, ratios);
 		check(std::abs(settings.semitones + (settings.cents / 100.0)) <= range.maxSemitones,
 			narrow ? "the pitch shift must be within 24 semitones in real time"
 				   : "the pitch shift must be within 48 semitones");
@@ -368,7 +370,7 @@ namespace gnubase::engine::dsp
 	{
 		rt::assertNotRealtime("TimeStretcher::reset");
 		if (m_impl->spectral)
-			m_impl->spectral->reset();
+			(*m_impl->spectral).reset();
 		else
 			(*m_impl->stretcher).reset();
 		m_impl->started = false;

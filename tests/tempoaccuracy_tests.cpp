@@ -342,6 +342,7 @@ TEST_CASE("beat tracking goes on from the beats kept", "[unit]")
 	using engine::analysis::Pulse;
 	// Eighths, all as loud: which of them are the beats is for the listener to say.
 	std::vector<Pulse> pulses;
+	pulses.reserve(80);
 	for (int i = 0; i < 80; ++i)
 		pulses.push_back({0.5 + (i * 0.3), 1.0});
 	const std::vector<double> found = detectBeats(pulses, 25.0);

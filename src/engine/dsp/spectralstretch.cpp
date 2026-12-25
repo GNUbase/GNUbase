@@ -45,9 +45,10 @@ namespace gnubase::engine::dsp
 		const double amount = std::clamp(settings.smear, 0.0, 100.0) / 100.0;
 		// The time to decay grows with the square of the amount; at the end nothing decays.
 		const double seconds = g_longestHold * amount * amount;
-		m_hold = amount >= 1.0 ? 1.0
-			: seconds > 0.0    ? std::pow(10.0, -3.0 * static_cast<double>(m_hop) / (seconds * sampleRate))
-							   : 0.0;
+		if (amount >= 1.0)
+			m_hold = 1.0;
+		else if (seconds > 0.0)
+			m_hold = std::pow(10.0, -3.0 * static_cast<double>(m_hop) / (seconds * sampleRate));
 		for (Channel& channel : m_channels)
 		{
 			// From a start pad before where the output is to one after it, and what makes a block of output at the

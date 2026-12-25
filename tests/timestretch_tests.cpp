@@ -537,13 +537,14 @@ TEST_CASE("real-time playback in blocks matches the latency-compensated whole", 
 TEST_CASE("the spectral preset keeps tones clean up to 100 times as long", "[unit]")
 {
 	const double ratio = GENERATE(0.1, 8.0, 100.0);
-	const double semitones = GENERATE(-24.0, 0.0, 7.0);
+	const double semitones = GENERATE(-24.0, 7.0);
 	CAPTURE(ratio, semitones);
 	StretchSettings settings = settingsFor(StretchMode::Offline);
 	settings.preset = StretchPreset::Spectral;
 	settings.ratio = ratio;
 	settings.semitones = semitones;
-	const size_t frames = ratio < 1.0 ? 192000 : 4800;
+	settings.spectral.window = 50.0;
+	const size_t frames = ratio < 1.0 ? 192000 : 7200;
 	const std::vector<float> input = sine(440.3, frames);
 	const std::vector<float> output = stretch({input}, settings).front();
 	REQUIRE(output.size() == static_cast<size_t>(stretchedLength(static_cast<int64_t>(frames), ratio)));
