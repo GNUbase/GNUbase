@@ -2344,6 +2344,9 @@ namespace gnubase::engine
 				glide({unpanned.data(), measured, context.frames, events, m_faderOut, context.transport}, measured,
 					unpannedGain, target);
 		}
+		if (m_render && m_renderPoint == RenderPoint::Fader)
+			for (int c = 0; c < std::min(measured, m_render->channels()); ++c)
+				std::memcpy(m_render->channel(c), m_unpanned->channel(c), context.frames * sizeof(float));
 		if (m_meterPosition == MeterPosition::PostPanner)
 			m_state->meter.process(context.audio, outputs, context.frames, m_sampleRate);
 		else if (m_meterPosition == MeterPosition::PostFader && measured > 0)

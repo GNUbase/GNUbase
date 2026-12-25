@@ -210,51 +210,6 @@ namespace gnubase::engine
 			}
 		}
 
-		// The upstream closure of the selected outputs, including sends, MIDI routes and child busses. A channel that
-		// isn't heard (another one's solo, a disabled track) plays silence into it: it is left out, and its plugins
-		// aren't made, unless it sends notes into it (a MIDI send, which plays while it is quiet).
-		std::set<ObjectId> upstreamObjects(const RenderSnapshot& snapshot, const std::vector<ObjectId>& targets)
-		{
-			std::set<ObjectId> quiet;
-			for (const RenderChannel& channel : snapshot.channels)
-				if (channel.quiet && std::find(targets.begin(), targets.end(), channel.id) == targets.end())
-					quiet.insert(channel.id);
-			const graph::GraphDesc graph = graph::describe(snapshot);
-			std::vector<std::vector<std::pair<int, bool>>> inputs(graph.nodes.size()); // node, through events
-			for (const auto* edges : {&graph.audio, &graph.events})
-				for (const auto& edge : *edges)
-					inputs.at(static_cast<size_t>(edge.to)).emplace_back(edge.from, edges == &graph.events);
-			std::vector<bool> needed(graph.nodes.size(), false);
-			std::vector<std::pair<size_t, bool>> pending;
-			for (size_t i = 0; i < snapshot.busses.size() + snapshot.channels.size(); ++i)
-				if (std::find(targets.begin(), targets.end(), graph.nodes[i].object) != targets.end())
-					pending.emplace_back(i, false);
-			// A kept channel's split slots need their two destinations, also quiet ones: without them the slot would
-			// count as not split and play into its own channel.
-			std::map<ObjectId, std::vector<size_t>> splits;
-			for (const RenderChannel& channel : snapshot.channels)
-				for (const RenderSlot& slot : channel.slots)
-					if (splitOutput(slot))
-						for (const int destination : {slot.splitLeft, slot.splitRight})
-							splits[channel.id].push_back(snapshot.busses.size() + static_cast<size_t>(destination));
-			std::set<ObjectId> objects;
-			while (!pending.empty())
-			{
-				const auto [node, events] = pending.back();
-				pending.pop_back();
-				if (needed[node] || (!events && quiet.count(graph.nodes[node].object) != 0))
-					continue;
-				needed[node] = true;
-				objects.insert(graph.nodes[node].object);
-				if (const auto split = splits.find(graph.nodes[node].object); split != splits.end())
-					for (const size_t destination : split->second)
-						pending.emplace_back(destination, true);
-				for (const auto& [input, through] : inputs[node])
-					pending.emplace_back(static_cast<size_t>(input), through);
-			}
-			return objects;
-		}
-
 		// Keep what upstreamObjects finds. Formats and panners are already compiled, so removing a downstream
 		// destination cannot change them.
 		RenderSnapshot renderSnapshot(const RenderSnapshot& snapshot, const std::vector<ObjectId>& targets)
@@ -1460,6 +1415,7 @@ namespace gnubase::engine
 									graph.pathLatency(channelNode) - std::min(graph.pathLatency(channelNode), sections);
 								break;
 							case RenderPoint::Strip:
+							case RenderPoint::Fader:
 							case RenderPoint::Panner:
 								latency = graph.pathLatency(channelNode);
 								break;
@@ -1729,6 +1685,8 @@ namespace gnubase::engine
 				point = RenderPoint::Inserts;
 			else if (from == "strip")
 				point = RenderPoint::Strip;
+			else if (from == "fader")
+				point = RenderPoint::Fader;
 			else if (from == "panner")
 				point = RenderPoint::Panner;
 			const auto tail =
@@ -2309,8 +2267,56 @@ namespace gnubase::engine
 					"broadcastWave": {"type": "object", "additionalProperties": false, "properties": {
 						"description": {"type": "string"}, "author": {"type": "string"},
 						"reference": {"type": "string"}}},
-											"point": {"type": "string", "enum": ["output", "panner", "strip", "inserts", "source"]},
+											"point": {"type": "string", "enum": ["output", "panner", "fader", "strip", "inserts",
+												"source"]},
 											"tail": {"type": "number", "minimum": 0, "maximum": 60}}})");
+	}
+
+	std::set<ObjectId> upstreamObjects(const RenderSnapshot& snapshot, const std::vector<ObjectId>& targets)
+	{
+		std::set<ObjectId> quiet;
+		for (const RenderChannel& channel : snapshot.channels)
+			if (channel.quiet && std::find(targets.begin(), targets.end(), channel.id) == targets.end())
+				quiet.insert(channel.id);
+		const graph::GraphDesc graph = graph::describe(snapshot);
+		std::vector<std::vector<std::pair<int, bool>>> inputs(graph.nodes.size()); // node, through events
+		for (const auto* edges : {&graph.audio, &graph.events})
+			for (const auto& edge : *edges)
+				inputs.at(static_cast<size_t>(edge.to)).emplace_back(edge.from, edges == &graph.events);
+		std::vector<bool> needed(graph.nodes.size(), false);
+		std::vector<std::pair<size_t, bool>> pending;
+		for (size_t i = 0; i < snapshot.busses.size() + snapshot.channels.size(); ++i)
+			if (std::find(targets.begin(), targets.end(), graph.nodes[i].object) != targets.end())
+				pending.emplace_back(i, false);
+		// A kept channel's split slots need their two destinations, also quiet ones: without them the slot would
+		// count as not split and play into its own channel.
+		std::map<ObjectId, std::vector<size_t>> splits;
+		for (const RenderChannel& channel : snapshot.channels)
+			for (const RenderSlot& slot : channel.slots)
+				if (splitOutput(slot))
+					for (const int destination : {slot.splitLeft, slot.splitRight})
+						splits[channel.id].push_back(snapshot.busses.size() + static_cast<size_t>(destination));
+		std::set<ObjectId> objects;
+		while (!pending.empty())
+		{
+			const auto [node, events] = pending.back();
+			pending.pop_back();
+			if (needed[node] || (!events && quiet.count(graph.nodes[node].object) != 0))
+				continue;
+			needed[node] = true;
+			objects.insert(graph.nodes[node].object);
+			if (const auto split = splits.find(graph.nodes[node].object); split != splits.end())
+				for (const size_t destination : split->second)
+					pending.emplace_back(destination, true);
+			for (const auto& [input, through] : inputs[node])
+				pending.emplace_back(static_cast<size_t>(input), through);
+		}
+		return objects;
+	}
+
+	std::string objectName(const Json& project, ObjectId object)
+	{
+		return nameOf(project, object).value_or("");
 	}
 
 	void checkMixdownFormat(const Json& parameters, double projectRate)
@@ -2380,7 +2386,8 @@ namespace gnubase::engine
 				"and RIGHT. point renders channels from inside their strip instead of after "
 				"the fader and panner (output, the default), in the channel's format, as render in place and freeze "
 				"do: source is what plays on the channel, before its pre section and plugin slots; inserts is after "
-				"the slots, before the strip's other sections; strip is after those, before the fader; panner is after "
+				"the slots, before the strip's other sections; strip is after those, before the fader; fader is after "
+				"the fader and the mute, before the panner; panner is after "
 				"the panner, in the format it makes, without the fader and the mute. Each file skips the latency of "
 				"its path (the plugin slots, strip look-ahead and longest path into its node, or with point the "
 				"latency up to that point), so it starts at start and lines up with the project timeline. tail "

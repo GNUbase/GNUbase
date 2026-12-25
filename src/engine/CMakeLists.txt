@@ -253,6 +253,8 @@ add_library(gnubase-engine STATIC
 	analysis/onsets.cpp analysis/onsets.h
 	analysis/statistics.cpp analysis/statistics.h
 	analysis/tempodetect.cpp analysis/tempodetect.h
+	audio/admdocument.cpp audio/admdocument.h
+	audio/admexport.cpp
 	audio/analysiscommands.cpp
 	audio/arranger.cpp audio/arranger.h
 	audio/audioengine.cpp audio/audioengine.h
@@ -347,9 +349,9 @@ add_library(gnubase-engine STATIC
 	document/signature.cpp
 	document/snap.cpp document/snap.h
 	document/stripparameters.cpp document/stripparameters.h
+	document/surroundpan.cpp document/surroundpan.h
 	document/tempo.cpp
 	document/timewarp.cpp document/timewarp.h
-	document/surroundpan.cpp document/surroundpan.h
 	document/trackpresets.cpp document/trackpresets.h
 	document/trackversions.cpp document/trackversions.h
 	document/trackvisibility.cpp document/trackvisibility.h
@@ -417,9 +419,9 @@ add_library(gnubase-engine STATIC
 	plugins/pluginscanner.cpp plugins/pluginscanner.h
 	plugins/pluginslot.cpp plugins/pluginslot.h
 	plugins/slotinstances.cpp plugins/slotinstances.h
+	processors/ambisonics.cpp processors/ambisonics.h
 	processors/builtin.cpp processors/builtin.h
 	processors/builtinplugin.cpp processors/builtinplugin.h
-	processors/ambisonics.cpp processors/ambisonics.h
 	processors/drummachine.cpp processors/drummachine.h
 	processors/effects.h
 	processors/gainpan.cpp processors/gainpan.h

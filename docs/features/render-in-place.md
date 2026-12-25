@@ -56,6 +56,8 @@ changes on the audio thread otherwise, and no graph but the export's has a tap.
   plugin slots: in the strip that runs the source, the source node's on a channel with slots.
 - `inserts`: after the slots, before the strip's other sections (gate, compressor, EQ, limiter).
 - `strip`: after those, before the fader: where pre-fader sends take the audio.
+- `fader`: after the fader and the mute, before the panner: where post-fader sends take the audio (`adm.export`'s
+  objects, [object-audio.md](object-audio.md)).
 - `panner`: after the panner, without the fader and the mute (a mixdown with Channel Settings): the fader node's
   `ChannelFader` pans a copy of the strip's audio into the tap with the panner's gains alone, frame by frame as it pans
   the channel, so pan automation plays in it too.

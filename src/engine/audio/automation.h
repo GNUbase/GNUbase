@@ -544,12 +544,14 @@ namespace gnubase::engine
 
 	// Where mixdown.export's point takes a channel's audio from inside its strip (docs/features/render-in-place.md):
 	// what its source plays, before the pre section and the plugin slots; after the slots, before the strip's other
-	// sections; after those, before the fader; or after the panner, without the fader and the mute.
+	// sections; after those, before the fader; after the fader and the mute, before the panner; or after the panner,
+	// without the fader and the mute.
 	enum class RenderPoint : uint8_t
 	{
 		Source,
 		Inserts,
 		Strip,
+		Fader,
 		Panner,
 	};
 
@@ -653,6 +655,8 @@ namespace gnubase::engine
 		{
 			m_render = std::move(tap);
 			m_renderPoint = point;
+			if (m_render && point == RenderPoint::Fader)
+				tapPostFader(m_render->channels());
 		}
 		// Command thread, before the graph compiles: where the strip measures the channel's meter; channels: the
 		// channel's own, which PostFader measures.

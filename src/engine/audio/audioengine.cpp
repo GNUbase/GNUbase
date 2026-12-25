@@ -5347,6 +5347,7 @@ namespace gnubase::engine
 			});
 		registerAnalysisCommands(engine);
 		registerMixdownCommands(engine);
+		registerAdmCommands(engine);
 		registerMeterCommands(engine);
 		registerTransportCommands(engine);
 		registerArrangerCommands(engine);

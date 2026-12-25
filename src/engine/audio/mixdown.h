@@ -1,15 +1,26 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "engine/document/rendersnapshot.h"
 #include "engine/schema.h"
 
 #include <cstdint>
+#include <set>
+#include <string>
+#include <vector>
 
 namespace gnubase::engine
 {
 	// Shared by mixdown.export and project-saved export queue definitions, on the command thread.
 	Json mixdownParameters();
 	void checkMixdownFormat(const Json& parameters, double projectRate);
+
+	// The upstream closure of the selected outputs, including sends, MIDI routes and child busses. A channel that isn't
+	// heard (another one's solo, a disabled track) plays silence into it: it is left out, and its plugins aren't made,
+	// unless it sends notes into it (a MIDI send, which plays while it is quiet).
+	std::set<ObjectId> upstreamObjects(const RenderSnapshot& snapshot, const std::vector<ObjectId>& targets);
+	// The name of a bus or of a channel's track in project.get's project, empty if there is none.
+	std::string objectName(const Json& project, ObjectId object);
 
 	// How much of what is before a real-time export's range renders in real time; the rest renders as fast as it can.
 	inline constexpr double g_realTimeLeadSeconds = 30.0;

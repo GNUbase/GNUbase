@@ -36,6 +36,7 @@ add_executable(gnubase-tests
 	accessibility_tests.cpp
 	accessibilitytree_ui_tests.cpp
 	addtrack_tests.cpp
+	adm_tests.cpp
 	analysis_tests.cpp
 	app_tests.cpp
 	appwindows_ui_tests.cpp
@@ -264,8 +265,8 @@ add_executable(gnubase-tests
 	streaming_tests.cpp
 	studiosetup_tests.cpp
 	stylerules_tests.cpp
-	svg_tests.cpp
 	surround_tests.cpp
+	svg_tests.cpp
 	syncinput_tests.cpp
 	tempo_tests.cpp
 	tempocontrols_ui_tests.cpp

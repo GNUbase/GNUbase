@@ -86,8 +86,8 @@ namespace gnubase::engine
 	{
 		// They work on a copy of the project and open its files as they get to them, so one that was renamed or
 		// deleted meanwhile would be silent in what they write, or missing.
-		for (const char* kind :
-			{"mixdown.export", "mixdown.quickExport", "mixdown.queueExport", "track.freeze", "track.renderInPlace"})
+		for (const char* kind : {"adm.export", "mixdown.export", "mixdown.quickExport", "mixdown.queueExport",
+				 "track.freeze", "track.renderInPlace"})
 			if (m_jobs != nullptr && m_jobs->runs(kind))
 				return kind;
 		return m_jobs != nullptr && m_jobs->runs("project.backup", backups) ? "project.backup" : "";

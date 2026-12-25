@@ -1,0 +1,301 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// ADM Broadcast Wave export (#189, docs/features/object-audio.md).
+#include "engine/audio/admdocument.h"
+#include "engine/audiofile/audiofile.h"
+#include "engine/document/stripparameters.h"
+#include "engine/engine.h"
+#include "testutils/heldjob.h"
+#include "testutils/testutils.h"
+
+#include <catch2/catch_approx.hpp>
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+#include <pugixml.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iterator>
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace gnubase::engine;
+using Catch::Approx;
+using Catch::Matchers::ContainsSubstring;
+
+namespace
+{
+	namespace fs = std::filesystem;
+
+	Json run(Client& client, const std::string& command, Json parameters = Json::object())
+	{
+		const Result result = client.call(command, std::move(parameters));
+		INFO(command << " failed: " << result.error);
+		REQUIRE(result.ok());
+		return result.value;
+	}
+
+	std::string reject(Client& client, Json parameters)
+	{
+		const Result result = client.call("adm.export", std::move(parameters));
+		INFO("adm.export succeeded: " << result.value.dump());
+		REQUIRE(!result.ok());
+		return result.error;
+	}
+
+	uint32_t number(const std::string& bytes, size_t at, size_t size)
+	{
+		uint32_t value = 0;
+		for (size_t i = 0; i < size; ++i)
+			value |= static_cast<uint32_t>(static_cast<uint8_t>(bytes.at(at + i))) << (8 * i);
+		return value;
+	}
+
+	// The chunks of a WAV file by their ids.
+	std::map<std::string, std::string> chunksOf(const fs::path& path)
+	{
+		std::ifstream file(path, std::ios::binary);
+		const std::string bytes{std::istreambuf_iterator<char>(file), std::istreambuf_iterator<char>()};
+		REQUIRE(bytes.substr(0, 4) == "RIFF");
+		std::map<std::string, std::string> chunks;
+		for (size_t at = 12; at + 8 <= bytes.size();)
+		{
+			const uint32_t size = number(bytes, at + 4, 4);
+			chunks[bytes.substr(at, 4)] = bytes.substr(at + 8, size);
+			at += 8 + size + (size % 2);
+		}
+		return chunks;
+	}
+
+	// A project with a 7.1.2 output bus, a 5.1 group channel as the bed with a track in it, and two tracks past it, a
+	// mono and a stereo one, each with a clip of a constant level.
+	struct Session
+	{
+		Session()
+		{
+			run(client, "audio.setDevice", {{"blockSize", 64}, {"inputChannels", 0}, {"outputChannels", 12}});
+			room =
+				idOf(run(client, "bus.add", {{"direction", "output"}, {"name", "Room"}, {"format", "7.1.2"}}), "bus");
+			bed = idOf(run(client, "track.add", {{"type", "group"}, {"name", "Bed"}, {"format", "5.1"}}), "channel");
+			run(client, "channel.set", {{"channel", bed}, {"output", room}});
+			add("Music", 1, 0.25f, bed);
+			voice = add("Voice", 1, 0.5f, room);
+			wide = add("Wide", 2, 0.125f, room);
+		}
+
+		static ObjectId idOf(const Json& result, const char* what) { return result.at(what).at("id").get<ObjectId>(); }
+
+		// A linear track with 1 s of a constant level on each channel, the right one's half of the left one's.
+		ObjectId add(const std::string& name, int channels, float level, ObjectId output)
+		{
+			gnubase::test::Audio audio;
+			audio.channels = channels;
+			for (int frame = 0; frame < 48000; ++frame)
+				for (int c = 0; c < channels; ++c)
+					audio.samples.push_back(c == 0 ? level : level / 2.0f);
+			const fs::path file = dir.path() / (name + ".wav");
+			gnubase::test::writeWav(file, audio);
+			const ObjectId media = idOf(run(client, "media.add", {{"path", file.u8string()}}), "media");
+			const ObjectId clip = idOf(run(client, "clip.add", {{"media", media}}), "clip");
+			const Json track = run(client, "track.add",
+				{{"type", "audio"}, {"name", name}, {"timeBase", "linear"}, {"channels", channels}});
+			run(client, "audioEvent.add",
+				{{"track", track.at("track").at("id")}, {"clip", clip}, {"position", 0}, {"offset", 0},
+					{"length", 48000}});
+			tracks[idOf(track, "channel")] = idOf(track, "track");
+			run(client, "channel.set", {{"channel", track.at("channel").at("id")}, {"output", output}});
+			return idOf(track, "channel");
+		}
+
+		Json exported(Json parameters)
+		{
+			parameters["path"] = path().u8string();
+			const Json job = run(client, "adm.export", std::move(parameters)).at("job");
+			const Json done = gnubase::test::waitForJob(client, job.at("id").get<uint64_t>());
+			INFO(done.dump());
+			REQUIRE(done.at("state") == "done");
+			return done.at("result");
+		}
+
+		fs::path path() const { return dir.path() / "mix.wav"; }
+
+		gnubase::test::TempDir dir;
+		Engine engine;
+		Client client{engine};
+		std::map<ObjectId, ObjectId> tracks; // by their channels
+		ObjectId room = 0;
+		ObjectId bed = 0;
+		ObjectId voice = 0;
+		ObjectId wide = 0;
+	};
+
+	double coordinate(const pugi::xml_node& block, const char* name)
+	{
+		const pugi::xml_node node = block.find_child_by_attribute("position", "coordinate", name);
+		REQUIRE(node);
+		return node.text().as_double();
+	}
+}
+
+TEST_CASE("ADM blocks that stand still join, and those that moved keep their ends", "[unit]")
+{
+	const RoomPosition a{0.0, 1.0, 0.0};
+	const RoomPosition b{1.0, 1.0, 0.0};
+	std::vector<adm::Block> blocks = {
+		{0, 10, a}, {10, 10, a}, {20, 10, b}, {30, 10, b}, {40, 10, b}, {50, 10, a}, {60, 5, a}};
+	adm::simplify(blocks);
+	std::vector<std::pair<int64_t, int64_t>> spans;
+	for (const adm::Block& block : blocks)
+		spans.emplace_back(block.start, block.length);
+	// The move from 20 to 30, then what stands, the move back from 50 to 60 and what stands there.
+	CHECK(spans == std::vector<std::pair<int64_t, int64_t>>{{0, 20}, {20, 10}, {30, 20}, {50, 10}, {60, 5}});
+}
+
+TEST_CASE("adm.export writes a bed and objects with their audio and their positions", "[integration]")
+{
+	Session session;
+	Client& client = session.client;
+	run(client, "channel.set",
+		{{"channel", session.voice}, {"volume", -6.0205999}, {"pan", -0.5},
+			{"surround", {{"front", 0.25}, {"height", 1.0}, {"lfe", 100.0}}}});
+	const Json result = session.exported({{"bed", session.bed},
+		{"objects", {{{"channel", session.voice}, {"name", "Speaker & Co."}}, {{"channel", session.wide}}}},
+		{"start", 4800}, {"end", 24000}});
+	CHECK(result.at("channels") == 9);
+	CHECK(result.at("objects") == 3);
+	CHECK(result.at("frames") == 19200);
+	CHECK(fs::path(result.at("path").get<std::string>()).filename() == "mix.wav");
+
+	// The audio: the mono track in the bed on C, then the objects after their faders, without their panners.
+	const std::unique_ptr<AudioFileReader> reader = AudioFileReader::open(session.path().u8string());
+	REQUIRE(reader->info().channels == 9);
+	CHECK(reader->info().frames == 19200);
+	CHECK(reader->info().sampleFormat == SampleFormat::Int24);
+	std::vector<float> samples(size_t{9} * 19200);
+	REQUIRE(reader->read(samples.data(), 19200) == 19200);
+	const std::vector<double> expected = {0.0, 0.0, 0.25, 0.0, 0.0, 0.0, 0.25, 0.125, 0.0625};
+	size_t wrong = 0;
+	for (size_t i = 0; i < samples.size(); ++i)
+		if (std::abs(samples[i] - expected[i % 9]) > 1e-5)
+			++wrong;
+	CHECK(wrong == 0);
+
+	const std::map<std::string, std::string> chunks = chunksOf(session.path());
+	const std::string& chna = chunks.at("chna");
+	REQUIRE(chna.size() == 4 + (9 * 40));
+	CHECK(number(chna, 0, 2) == 9);
+	CHECK(number(chna, 2, 2) == 9);
+	CHECK(chna.substr(6, 12) == "ATU_00000001");
+	CHECK(chna.substr(18, 14) == "AT_00011001_01");
+	CHECK(chna.substr(32, 11) == "AP_00011001");
+	const size_t object = 4 + (6 * 40);
+	CHECK(number(chna, object, 2) == 7);
+	CHECK(chna.substr(object + 2, 12) == "ATU_00000007");
+	CHECK(chna.substr(object + 14, 14) == "AT_00031001_01");
+	CHECK(chna.substr(object + 28, 11) == "AP_00031001");
+
+	pugi::xml_document document;
+	REQUIRE(document.load_string(chunks.at("axml").c_str()));
+	const pugi::xml_node format =
+		document.child("ebuCoreMain").child("coreMetadata").child("format").child("audioFormatExtended");
+	// Every reference names an element that is there.
+	std::vector<std::string> ids;
+	for (const pugi::xml_node& element : format.children())
+		for (const pugi::xml_attribute& attribute : element.attributes())
+			if (const std::string name = attribute.name(); name == "UID" || name == std::string(element.name()) + "ID")
+				ids.emplace_back(attribute.value());
+	for (const pugi::xml_node& element : format.children())
+		for (const pugi::xml_node& child : element.children())
+			if (std::string(child.name()).find("IDRef") != std::string::npos)
+			{
+				INFO(element.name() << " refers to " << child.text().get());
+				CHECK(std::count(ids.begin(), ids.end(), child.text().get()) == 1);
+			}
+	std::vector<std::string> names;
+	for (const pugi::xml_node& each : format.children("audioObject"))
+		names.emplace_back(each.attribute("audioObjectName").value());
+	CHECK(names == std::vector<std::string>{"Bed", "Speaker & Co.", "Wide L", "Wide R"});
+	std::vector<std::string> labels;
+	for (const pugi::xml_node& channel : format.children("audioChannelFormat"))
+		if (channel.child("audioBlockFormat").child("speakerLabel"))
+			labels.emplace_back(channel.child("audioBlockFormat").child("speakerLabel").text().get());
+	CHECK(labels == std::vector<std::string>{"M+030", "M-030", "M+000", "LFE1", "M+110", "M-110"});
+
+	const auto blockOf = [&format](const char* id)
+	{
+		return format.find_child_by_attribute("audioChannelFormat", "audioChannelFormatID", id)
+			.child("audioBlockFormat");
+	};
+	const pugi::xml_node voice = blockOf("AC_00031001");
+	CHECK(coordinate(voice, "X") == Approx(-0.5));
+	CHECK(coordinate(voice, "Y") == Approx(0.25));
+	CHECK(coordinate(voice, "Z") == Approx(1.0));
+	CHECK(voice.attribute("rtime").value() == std::string("00:00:00.00000"));
+	CHECK(voice.attribute("duration").value() == std::string("00:00:00.40000"));
+	CHECK(!voice.next_sibling("audioBlockFormat"));
+	CHECK(coordinate(blockOf("AC_00031002"), "X") == Approx(-1.0));
+	CHECK(coordinate(blockOf("AC_00031003"), "X") == Approx(1.0));
+}
+
+TEST_CASE("an object's position follows the panner's automation in blocks that meet", "[integration]")
+{
+	Session session;
+	const ObjectId lane =
+		Session::idOf(run(session.client, "automationLane.add",
+						  {{"track", session.tracks.at(session.voice)},
+							  {"target", {{"type", "strip"}, {"parameter", StripParameter::SurroundFront}}}}),
+			"lane");
+	run(session.client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 12000}, {"value", 1.0}}, {{"position", 24000}, {"value", -1.0}}}}});
+	session.exported({{"objects", {{{"channel", session.voice}}}}, {"start", 0}, {"end", 48000}});
+	pugi::xml_document document;
+	REQUIRE(document.load_string(chunksOf(session.path()).at("axml").c_str()));
+	const pugi::xml_node channel = document.child("ebuCoreMain")
+									   .child("coreMetadata")
+									   .child("format")
+									   .child("audioFormatExtended")
+									   .child("audioChannelFormat");
+	double at = 0.0;
+	int blocks = 0;
+	for (const pugi::xml_node& block : channel.children("audioBlockFormat"))
+	{
+		const auto seconds = [&block](const char* name)
+		{ return std::stod(std::string(block.attribute(name).value()).substr(6)); };
+		CHECK(seconds("rtime") == Approx(at).margin(1e-9));
+		at += seconds("duration");
+		// The block ends at its position: 1 up to a quarter of a second, -1 from half a second on.
+		CHECK(coordinate(block, "Y") == Approx(std::clamp(1.0 - ((at - 0.25) * 8.0), -1.0, 1.0)).margin(1e-5));
+		++blocks;
+	}
+	CHECK(at == Approx(1.0));
+	CHECK(blocks == 27); // it stands, 25 steps of 10 ms, it stands
+}
+
+TEST_CASE("adm.export refuses what an ADM file can't have", "[integration]")
+{
+	Session session;
+	Client& client = session.client;
+	const std::string path = session.path().u8string();
+	const Json objects = {{{"channel", session.voice}}};
+	CHECK_THAT(reject(client, {{"path", path}, {"start", 0}, {"end", 100}}), ContainsSubstring("give a bed"));
+	CHECK_THAT(reject(client, {{"path", path}, {"objects", objects}, {"start", 100}, {"end", 100}}),
+		ContainsSubstring("range is empty"));
+	CHECK_THAT(
+		reject(client, {{"path", path}, {"bed", session.room}, {"objects", objects}, {"start", 0}, {"end", 100}}),
+		ContainsSubstring("Voice plays into the bed"));
+	CHECK_THAT(reject(client, {{"path", path}, {"objects", {{{"channel", session.bed}}}}, {"start", 0}, {"end", 100}}),
+		ContainsSubstring("mono or stereo"));
+	CHECK_THAT(reject(client,
+				   {{"path", path}, {"objects", {{{"channel", session.voice}}, {{"channel", session.voice}}}},
+					   {"start", 0}, {"end", 100}}),
+		ContainsSubstring("twice"));
+	CHECK_THAT(reject(client, {{"path", path}, {"bed", 9999}, {"start", 0}, {"end", 100}}), ContainsSubstring("9999"));
+	run(client, "channel.set", {{"channel", session.bed}, {"format", "3OA"}});
+	CHECK_THAT(
+		reject(client, {{"path", path}, {"bed", session.bed}, {"start", 0}, {"end", 100}}), ContainsSubstring("3OA"));
+	CHECK(!fs::exists(session.path()));
+}

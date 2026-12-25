@@ -623,6 +623,9 @@ namespace gnubase::engine
 		void registerMeterCommands(Engine& engine);    // metercommands.cpp
 		void registerMixdownCommands(Engine& engine);  // mixdown.cpp
 		void registerQueueCommands(Engine& engine);    // exportqueue.cpp
+		void registerAdmCommands(Engine& engine);      // admexport.cpp
+		// adm.export's work: exportWork's renders of the bed and the objects, then one file of them.
+		Jobs::Work admWork(const Json& parameters, const Json& project);
 		void registerMidiTapCommands(Engine& engine);  // miditap.cpp
 		void registerAuditionCommands(Engine& engine); // audition.cpp
 		// Any thread but the audio thread: has the command thread end an audition whose end the audio thread reached
