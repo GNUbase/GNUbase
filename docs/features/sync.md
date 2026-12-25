@@ -7,9 +7,9 @@ synchronization setup, and follows incoming MTC, its Sources page (#197, referen
 ## Settings
 
 `sync.get` returns the destinations and sources, `sync.set` changes the fields it is given and emits `sync.changed` with all of
-them. Ports are keys as `channel.set` `midiPort` takes them (`backend/out/id`, [midi-output.md](midi-output.md)), up to
+them, and also when playback locks to the timecode or loses it (`status`, below). Ports are keys as `channel.set` `midiPort` takes them (`backend/out/id`, [midi-output.md](midi-output.md)), up to
 16 per kind, each port once in a list; they open as a track's port does and wait for a port that isn't connected. The
-settings last while the engine runs.
+settings are the user setting `sync.setup`, so they stay after a restart, external sync switched on included.
 
 - **MIDI Clock Destinations** (`midiClock.ports`). Where playback starts, or jumps while playing (a locate, a cycle,
   arranger mode), the ports get Stop (`FC`) if the clock ran, the Song Position Pointer (`F2`) of the next sixteenth
@@ -66,17 +66,31 @@ block's first frame where the timecode will be when that frame is heard: sample-
 master sends, as the tests check. Playback starts and stops on the audio thread (`Transport::chase`), and the command
 thread takes it over as it does a stop after a punch out.
 
-A start or a move doesn't happen where the audio tracks' disk streams aren't cued yet (#2318): while the follower has a
-lock or a correction to make, it publishes where it will move playback (`SyncFollower::cueTarget`) — a target about
-half a second ahead of the timecode, a whole number of blocks, kept fixed while the cue is pending. The cue thread —
-or the offline render loop, before each block — cues the streams there and answers once their voices are buffered
-(`acknowledgeCue`). The follower moves playback to the cued target in the block where the timecode reaches it, so that
-block plays from a voice waiting there instead of silence, counted as dropouts; until then the transport goes on as it
-is. If the answer comes after the timecode has passed the published target, the follower publishes a new one further
-ahead, doubling the horizon at each late answer up to the cue's two-second window, and resets it once following
-locks — a cue side that is always slower than the last horizon would never be answered in time. If the timecode
-jumps back, away from the published target, the follower publishes at the new place. A stop needs no cue and happens
-at once.
+A start or a move doesn't happen where the audio tracks' disk streams aren't cued yet (`CuedChase`, #2318, which
+[Ableton Link](link.md) uses too): while one waits, it publishes where it will take playback (`target`) — about half a
+second ahead of the timecode, a whole number of blocks, kept fixed. The cue thread — or the offline render loop, before
+each block — cues the streams there and answers once their voices are buffered (`acknowledge`). Playback moves in the
+block where the timecode reaches the target, so that block plays from a voice waiting there instead of silence, counted
+as dropouts; until then the transport goes on as it is. If the answer comes after the timecode has passed the target, a
+new one is published further ahead, doubling the horizon at each late answer up to the cue's two-second window — a cue
+side that is always slower than the last horizon would never be answered in time — until playback has moved. If the
+timecode jumps back, away from the target, a target is published at the new place. A stop needs no cue and happens at
+once.
+
+`status` in `sync.get` says whether playback is locked to the timecode (`locked`) and the frame rate it comes in at
+(`frameRate`, named as `project.set` `frameRate`, null while unlocked). The audio thread sets an atomic, and the cue
+thread has the command thread announce a change (`sync.update`).
+
+## In the UI
+
+- **The Project Synchronization Setup dialog** (`resources/ui/sync-setup.rml`, pp. 1507-1511): Transport > Project
+  Synchronization Setup (`window.syncSetup`), the transport bar's gear, or a Ctrl- or Cmd-click on its Sync. The pages
+  Sources and Destinations set what is above. Each change counts at once, and Transport Start/Stop tests the system. A
+  value the engine refuses goes back to the one before, with the reason below. A chosen port that isn't connected stays
+  in the lists.
+- **The transport bar's External Sync section**, hidden by default as the transport panel's is, has Sync (Activate
+  External Sync), the status and the gear. The status is Waiting until playback locks, then Lock and the frame rate
+  (p. 1514). Transport > Activate External Sync (`sync.toggleExternal`) is the same switch.
 
 ## Timing
 
@@ -99,8 +113,6 @@ clocks or none for a while; so is a start time or frame rate change for MTC.
   control destination and Play waits for the incoming timecode (reference manual p. 1513); here Play still starts
   playback on the internal clock.
 - MIDI Clock Follows Project Position and MIDI Timecode Follows Project Time switched off.
-- The Project Synchronization Setup dialog with its Transport Start/Stop, the transport bar's Sync button and sync
-  status, and keeping the settings in the user settings.
 
 ## Tests
 
@@ -123,4 +135,8 @@ a loopback under the RT checker: it locks, follows the cycle's jumps and stops w
 Always Send Start Message, at a cycle's jump, with Stop, in stop mode and after a faster and a slower tempo; MTC from
 one hour, from within a timecode across blocks, stopping and after a start time change; `sync.set` playing both to
 dummy loopback ports through the dummy device, at the frames' times, emitting `sync.changed` and refusing a port listed
-twice; and a port change while playing, which stops the old port and starts the new one with the song position.
+twice; the setup after a restart, and without values that don't fit; and a port change while playing, which stops the old port and starts the new one with the song position.
+
+`tests/syncsetup_ui_tests.cpp`: the dialog's sources and destinations, a refused number, Transport Start/Stop and what it
+shows when it opens again; the transport bar's Sync and its status while timecode comes in and drops out, Ctrl-click and
+the Transport menu's switch.

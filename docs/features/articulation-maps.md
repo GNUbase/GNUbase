@@ -53,7 +53,9 @@ removed).
   wrapper's `KeySwitches` extension ([plugin-api.md](../plugin-api.md#gnubase-extensions)): a name and a key each.
   Each becomes a direction of the first group and a sound slot with its name and that articulation, the key as its
   remote trigger and a note on the key at velocity 100 as its output mapping; a name that comes twice is one
-  direction. An instrument that reports none, or a track without one, is refused. Of the built-in instruments, only
+  direction. A plugin instrument is asked when the command runs, so they are those of the preset it has then, also
+  through its host process (#1988). An instrument that reports none or isn't running, or a track without one, is
+  refused. Of the built-in instruments, only
   the test synth has key switches, Sustain (C-2) and Staccato (C#-2), for the tests; they play like other notes.
 
 - **Renaming and removing articulations** (`articulationMap.set`). An articulation renamed at its place in the list
@@ -301,12 +303,9 @@ categories and Add Custom Articulation, articulation combinations beyond one per
 played into a track, which aren't known to end yet; the slot actions Rename and Reset Color (the slots' names and colors
 are typed or set through `articulationMap.set`), the keyboard preview and assigning triggers from a MIDI keyboard; the
 sound slot actions as a menu and Transpose All and Reassign All as dialogs of their own (they are rows of the setup);
-changing several maps' remote trigger mode and latch at once; Import Key Switches from the track's running instrument
-and from plugins, which waits for instrument tracks that host plugins (#73): the `KeySwitches` extension already reaches
-plugins in host processes and VST3's `IKeyswitchController` (#1988), but the import asks a new instance of the track's
-built-in instrument; the Add Map dialog with the map's name; importing the reference's own files and other applications'
-maps. MIDI 2.0 input attributes on Windows need the Windows MIDI Services backend switched on
-([windows-midi-services.md](windows-midi-services.md)).
+changing several maps' remote trigger mode and latch at once; the Add Map dialog with the map's name; importing the
+reference's own files and other applications' maps. MIDI 2.0 input attributes on Windows need the Windows MIDI Services
+backend switched on ([windows-midi-services.md](windows-midi-services.md)).
 
 ## Checks
 
@@ -394,18 +393,19 @@ maps. MIDI 2.0 input attributes on Windows need the Windows MIDI Services backen
   comes back, and pressed again after a setup edit put another one on into its group (#1744); a slot following the notes
   to their own channels in playback, as its add-ons do (#1718), and a chord across two channels keeping both channels'
   slots, and notes of two own channels whose slots share a channel of their own, alternating slots, sending their slot
-  and add-on there again each time (#1744). Import Key Switches (#1114): the directions and slots of the test synth's
-  key switches, one undo step, a MIDI track's instrument, the settings given changing the imported map, and the refusals
-  (an instrument without key switches, no track, a MIDI track that plays none). `tests/vst3_adapter_tests.cpp` checks
-  the key switches that the `KeySwitches` extension gives for the adapter test plugin's `IKeyswitchController`, which
-  follow the program it loaded and leave out a key outside 0-127, in the test process and through a plugin host process
-  after a program change, and no extension for a plugin without one (#1988). `tests/midi_tests.cpp` and
-  `tests/sequencing_tests.cpp` check the chased key switches, and `tests/sequencing_tests.cpp` a jump with the chase
-  limited to parts into a part that continues the slot of the part before it (#1521), and a MIDI track heard again there
-  after it was disabled (#1600); `tests/midi_tests.cpp` the sound slots' chase index with the chase limited to parts:
-  between parts and after them, a part's later event of the slot's kind and the slot's at one position, and a slot's
-  event at the position, playing and stopped (#1600); `tests/rtcheck_tests.cpp` plays remote triggers through the RT
-  checker.
+  and add-on there again each time (#1744). Import Key Switches (#1114): those of a test instrument in the test
+  process and through a plugin host process, before and after it loads another preset, also for a MIDI track playing it
+  (#1988); the directions and slots of the built-in test synth's key switches, one undo step, a MIDI track's
+  instrument, the settings given changing the imported map, and the refusals (an instrument without key switches, no
+  track, a MIDI track that plays none). `tests/vst3_adapter_tests.cpp` checks the key switches that the `KeySwitches`
+  extension gives for the adapter test plugin's `IKeyswitchController`, which follow the program it loaded and leave
+  out a key outside 0-127, in the test process and through a plugin host process after a program change, and no
+  extension for a plugin without one (#1988). `tests/midi_tests.cpp` and `tests/sequencing_tests.cpp` check the chased
+  key switches, and `tests/sequencing_tests.cpp` a jump with the chase limited to parts into a part that continues the
+  slot of the part before it (#1521), and a MIDI track heard again there after it was disabled (#1600);
+  `tests/midi_tests.cpp` the sound slots' chase index with the chase limited to parts: between parts and after them, a
+  part's later event of the slot's kind and the slot's at one position, and a slot's event at the position, playing and
+  stopped (#1600); `tests/rtcheck_tests.cpp` plays remote triggers through the RT checker.
 - `tests/articulationnames_tests.cpp` (`[unit]`): names joined and split at commas, a track's map and the names it
   doesn't have, the pop-up menus' items and an attribute toggled in place of its group's (`ui/articulationnames.h`).
 - `tests/articulationmaps_tests.cpp` also checks the MIDI 2.0 attribute output: its validation and refusal of bad

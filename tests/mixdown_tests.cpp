@@ -2753,7 +2753,8 @@ TEST_CASE("Update Display starts each meter where the range reaches it behind th
 	CAPTURE(position);
 	run(project.client, "settings.set", {{"key", "meter.position"}, {"value", position}});
 	// Loud up to the range's start, behind a limiter in an insert; a burst right at the start, on a channel whose
-	// strip has the look-ahead; and the main mix's limiter. The bursts alone are in the files.
+	// strip has the look-ahead; and the main mix's limiters, in an insert (#2911) and its strip. The bursts alone are
+	// in the files.
 	const ObjectId loud = project.addTrack("Loud", 2000);
 	const Json slot = run(project.client, "plugin.insert", {{"channel", loud}, {"plugin", "builtin:limiter"}});
 	gnubase::test::waitForPlugin(project.client, slot.at("slot").at("id"));
@@ -2769,6 +2770,8 @@ TEST_CASE("Update Display starts each meter where the range reaches it behind th
 	REQUIRE(main != busses.end());
 	const ObjectId mainMix = main->at("id").get<ObjectId>();
 	run(project.client, "bus.set", {{"bus", mainMix}, {"strip", limiter}});
+	const Json busSlot = run(project.client, "plugin.insert", {{"channel", mainMix}, {"plugin", "builtin:limiter"}});
+	gnubase::test::waitForPlugin(project.client, busSlot.at("slot").at("id"));
 	const auto vca = run(project.client, "track.add", {{"type", "vca"}}).at("channel").at("id").get<ObjectId>();
 	run(project.client, "linkGroup.add", {{"channels", {loud, start}}, {"vca", vca}});
 

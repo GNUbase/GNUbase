@@ -55,9 +55,11 @@ Connections use these commands ([routing.md](routing.md)).
   record their mapped device ports without bus processing, with a warning in the log ([recording.md](recording.md));
   they still produce takes. The sections' parameters have automation lanes owned by the bus (#2339): they play before
   the fader, `bus.set` writes them and the mixer's R and W switch them ([channel-strip.md](channel-strip.md)).
+- **Insert effects.** Top-level output busses have 16 insert slots for master effects (#2911, p. 545), before and after
+  the fader ([plugin-slots.md](plugin-slots.md)).
 - **Events.** `bus.added`, `bus.changed`, `bus.volume.changed`, `bus.sections.changed` and `bus.removed`, as for every
   document change: a step that changes only volume announces `bus.volume.changed`; sections, with or without volume,
-  announce `bus.sections.changed`; changes to names, ports or routing announce `bus.changed`. Section and volume events
+  announce `bus.sections.changed`; changes to names, ports, routing or insert slots announce `bus.changed`. Section and volume events
   carry the complete bus and update the mixer without full project reads. A new main mix changes two busses. The
   device's ports change with `audio.setDevice`, which emits `audio.changed`: clients ask `audio.ports` again then, and
   after `project.load`, to find missing ports.

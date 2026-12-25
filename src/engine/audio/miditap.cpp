@@ -273,6 +273,7 @@ namespace gnubase::engine
 		{
 			entry.second->input().clear();
 			entry.second->direct().clear();
+			entry.second->clearOverdubbed();
 		}
 		while (m_waitingCount < m_waiting.size() && m_injected.tryPop(m_waiting[m_waitingCount]))
 			++m_waitingCount;
