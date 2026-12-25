@@ -127,6 +127,8 @@ namespace
 
 	NoteExpression control(int number)
 	{
+		// The enumeration names only the first and the last control change of its range.
+		// NOLINTNEXTLINE(clang-analyzer-optin.core.EnumCastOutOfRange)
 		return static_cast<NoteExpression>(static_cast<int>(NoteExpression::MidiControlFirst) + number);
 	}
 
@@ -472,7 +474,9 @@ namespace
 				const auto bytes = each.at("bytes").get<std::vector<int>>();
 				text += std::to_string(position - first) + ":";
 				if (bytes[0] == 0xE3)
+				{
 					text += "bend " + std::to_string(((((bytes[2] * 128) + bytes[1] - 8192) * 48) + 4096) / 8192);
+				}
 				else
 				{
 					for (const int byte : bytes)
