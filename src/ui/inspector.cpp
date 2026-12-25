@@ -322,7 +322,7 @@ namespace gnubase::ui
 		// The Note Expression section (pp. 1300-1302, #1513): its bypass, a row per expression with its visibility
 		// (#2120) and its input's short name (the In column), of which a click selects one, that one's Parameter
 		// Details: its Parameter Color (#2120), a color of the project's color set, its input (Input), MIDI Learn, and
-		// its range (Max. Value and Min. Value), and the Global section's Show Additional Functions.
+		// its range (Max. Value and Min. Value), and the Global section's switches and Show Additional Functions.
 		std::string noteExpressionRml(const ControllerNames& names)
 		{
 			std::string rml = R"(<button class="section-header">Note Expression</button><div class="section-body">)"
@@ -353,8 +353,17 @@ namespace gnubase::ui
 				field += R"(. Value"/>)";
 				rml += row("expression-" + end, label, field);
 			}
+			// The Global section (p. 1302): Record MIDI as Note Exp., Overdub Note Exp. and Latch Buffer (#1515).
+			rml += R"(<div class="inspector-list-title">Global</div><div class="inspector-buttons">)"
+				   R"(<button type="toggle" class="toggle text" control="noteExpression-recordMidi")"
+				   R"( title="Record MIDI as Note Expression">MIDI</button>)"
+				   R"(<button type="toggle" class="toggle text" control="noteExpression-overdub")"
+				   R"( title="Overdub Note Expression">Overdub</button></div><div class="inspector-buttons">)"
+				   R"(<button type="toggle" class="toggle text" control="noteExpression-latchBuffer")"
+				   R"( title="Latch Buffer">Latch</button>)"
+				   R"(<button class="inspector-latch-reset" title="Reset Latch Buffer">Reset</button></div>)";
 			return rml +
-				R"(<div class="inspector-list-title">Global</div><div class="inspector-buttons">)"
+				R"(<div class="inspector-buttons">)"
 				R"(<button class="inspector-expression-functions" title="Show Additional Functions">)"
 				R"(Functions</button></div></div>)";
 		}
@@ -2407,8 +2416,10 @@ namespace gnubase::ui
 		}
 		const auto control = [this](const std::string& name)
 		{ return m_root->QuerySelector("[section=noteExpression] [control=noteExpression-" + name + "]"); };
-		for (const auto& [name, on] :
-			{std::make_pair("bypass", setup.at("bypass") == true), std::make_pair("learn", m_learning)})
+		for (const auto& [name, on] : {std::make_pair("bypass", setup.at("bypass") == true),
+				 std::make_pair("learn", m_learning), std::make_pair("recordMidi", setup.at("recordMidi") == true),
+				 std::make_pair("overdub", setup.at("overdub") == true),
+				 std::make_pair("latchBuffer", setup.at("latchBuffer") == true)})
 			if (Rml::Element* button = control(name))
 			{
 				if (on)
@@ -3437,6 +3448,8 @@ namespace gnubase::ui
 			if (target->IsClassSet("inspector-expression-functions") && m_expressionMenu)
 				openMenu(*m_expressionMenu.get(),
 					{target->GetAbsoluteLeft(), target->GetAbsoluteTop() + target->GetOffsetHeight()});
+			if (m_track != 0 && target->IsClassSet("inspector-latch-reset")) // p. 1308
+				m_binding.send("noteExpression.resetLatchBuffer", {{"track", m_track}}, whenRefused());
 			// Load and Save Input Assignment (pp. 1302, 1304) ask for the file.
 			if (m_track != 0 && m_inputAssignmentFile &&
 				(target->IsClassSet("expression-load-inputs") || target->IsClassSet("expression-save-inputs")))
@@ -3886,10 +3899,13 @@ namespace gnubase::ui
 		{
 			return; // the shared insert rack handles its own controls
 		}
-		if (name == "noteExpression-bypass")
+		if (name == "noteExpression-bypass" || name == "noteExpression-recordMidi" ||
+			name == "noteExpression-overdub" || name == "noteExpression-latchBuffer")
 		{
 			m_binding.send("noteExpression.set",
-				{{"track", m_track}, {"bypass", event.GetParameter<bool>("value", false)}}, whenRefused());
+				{{"track", m_track},
+					{name.substr(std::string("noteExpression-").size()), event.GetParameter<bool>("value", false)}},
+				whenRefused());
 			return;
 		}
 		if (name == "noteExpression-visible")

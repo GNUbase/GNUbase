@@ -905,6 +905,8 @@ namespace gnubase::engine
 				{
 					for (ExpressionPoint& point : note.expressions)
 						point.position = moved(note.position + point.position) - moved(note.position);
+					const time::Ticks end = note.position + note.length;
+					note.releaseLength = moved(end + note.releaseLength) - moved(end);
 					stretch(note.position, note.length);
 					if (note.origin)
 					{

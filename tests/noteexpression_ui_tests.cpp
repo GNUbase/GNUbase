@@ -687,3 +687,63 @@ TEST_CASE(
 	click("#inspector-expression-menu .expression-controller-setup");
 	REQUIRE(app.waitUntil([&] { return elements("#hidden-controllers > listitem.cc").size() == 2; }));
 }
+
+TEST_CASE("the inspector's Global section switches how a track records note expression", "[ui]")
+{
+	// #1515, reference manual pp. 1302, 1307-1308.
+	test::UiApp app({1200, 1000});
+	app.appUi().showProject();
+	app.setDpRatio(1.0F);
+	app.appUi().docking().open("inspector");
+	const auto track = app.call("track.add", {{"type", "midi"}, {"name", "Keys"}}).at("track").at("id").get<uint64_t>();
+	app.appUi().trackList()->select({track});
+	app.shell().step(std::chrono::milliseconds(0));
+	const std::string section = ".inspector [section=noteExpression] ";
+	const auto count = [&app](const std::string& selector)
+	{ return app.ui().dom(std::nullopt, selector, 0).at("elements").size(); };
+	const auto click = [&app](const std::string& selector)
+	{ app.ui().click(std::nullopt, {selector, 0, std::nullopt}, ui::MouseButton::Left, 1, {}); };
+	const auto setup = [&app]
+	{
+		const Json project = app.call("project.get");
+		for (const Json& channel : project.at("channels"))
+			if (channel.contains("noteExpression"))
+				return channel.at("noteExpression");
+		return Json();
+	};
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json name = app.ui().dom(std::nullopt, ".inspector textdisplay.inspector-name", 0).at("elements");
+			return !name.empty() && name.at(0).value("attributes", Json::object()).value("value", "") == "Keys";
+		}));
+	for (const char* other : {"basics", "routing", "modifiers", "midiInserts", "midiSends"})
+		click(".inspector [section=" + std::string(other) + "] .section-header");
+	app.shell().step(std::chrono::milliseconds(0));
+	for (const std::string name : {"recordMidi", "overdub", "latchBuffer"})
+	{
+		INFO(name);
+		std::string button = section;
+		button += "[control=noteExpression-";
+		button += name;
+		button += "]";
+		CHECK(count(button + ".checked") == 0);
+		click(button);
+		REQUIRE(app.waitUntil([&] { return setup().at(name) == true; }));
+		REQUIRE(app.waitUntil([&] { return count(button + ".checked") == 1; }));
+	}
+	click(section + ".inspector-latch-reset");
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const Json commands = app.call("engine.commandLog").at("commands");
+			return std::any_of(commands.begin(), commands.end(),
+				[](const Json& each) { return each.at("command") == "noteExpression.resetLatchBuffer"; });
+		}));
+	// Undo shows the switches as they were, and a click switches one off.
+	app.call("history.undo");
+	REQUIRE(app.waitUntil([&] { return count(section + "[control=noteExpression-latchBuffer].checked") == 0; }));
+	click(section + "[control=noteExpression-overdub]");
+	REQUIRE(app.waitUntil([&] { return setup().at("overdub") == false; }));
+	CHECK(setup().at("recordMidi") == true);
+}

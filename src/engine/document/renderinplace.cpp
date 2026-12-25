@@ -421,6 +421,7 @@ namespace gnubase::engine
 		// monitor it passes it on, and so does a hosted instrument it is a source of, on its returns too. The returns
 		// of the channel's own instrument (#73) are channels of their own, which solo would keep heard with it: they
 		// are disconnected. What the other tracks play themselves is left out by leftOutTracks.
+		// An output bus's inserts keep their side-chain sources: solo doesn't keep those heard.
 		// ponytail: a slot's split output keeps both sides if one of them plays into the channel.
 		void isolate(Project& project, ObjectId channel)
 		{
@@ -464,7 +465,8 @@ namespace gnubase::engine
 				destination = bus;
 			};
 			for (auto& [id, slot] : project.slots)
-				if (slot.channel != channel && path.count(slot.channel) == 0 && !leads(slot.channel))
+				if (slot.channel != channel && path.count(slot.channel) == 0 && !isBus(project, slot.channel) &&
+					!leads(slot.channel))
 					slot.sideChain.clear();
 			for (auto& [id, other] : project.channels)
 			{
@@ -631,6 +633,9 @@ namespace gnubase::engine
 				plain.insert(bus.id);
 				bus.volume = 0.0;
 				bus.sections = ChannelSections{};
+				for (const ObjectId slot : bus.slots)
+					project.slots.erase(slot);
+				bus.slots.clear();
 			}
 		for (auto lane = project.automation.begin(); lane != project.automation.end();)
 			lane = plain.count(lane->second.bus) != 0 ? project.automation.erase(lane) : std::next(lane);
@@ -678,8 +683,13 @@ namespace gnubase::engine
 		for (const char* key : {"sampleRate", "tempo", "panLaw", "rootKey", "transpose", "autoFades"})
 			if (whole.contains(key))
 				input[key] = whole.at(key);
-		if (complete) // the output bus the complete signal path ends in, its fader with + Master FX
+		if (complete) // the output bus the complete signal path ends in, its settings with + Master FX
+		{
 			input["busses"] = whole.at("busses");
+			for (const Bus& bus : project.busses)
+				for (const ObjectId slot : bus.slots)
+					input["slots"].push_back(toJson(project.slots.at(slot)));
+		}
 		std::set<ObjectId> tracks;
 		std::map<ObjectId, std::set<size_t>> ranges;
 		for (size_t i = 0; i < render.tracks.size(); ++i)
@@ -1511,8 +1521,8 @@ namespace gnubase::engine
 					render->sampleRate = project.sampleRate;
 				}
 				// The complete signal path renders the output bus with the track soloed alone, so that its groups and
-				// effect channels play only what it plays into them; without + Master FX at 0 dB, before the bus's
-				// settings (pp. 1472-1473).
+				// effect channels play only what it plays into them; without + Master FX at 0 dB and without its
+				// sections and inserts, before the bus's settings (pp. 1472-1473).
 				for (size_t i = 0; i < tracks.size(); ++i)
 				{
 					const Track& track = project.trackById.at(tracks[i]);

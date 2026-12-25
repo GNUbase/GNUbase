@@ -2810,17 +2810,17 @@ namespace gnubase::app
 		m_pluginsTried = true;
 		if (m_pluginProblems.plugins().empty())
 			return;
-		// A line for each plugin and reason, with the tracks that use it, each once.
+		// A line for each plugin and reason, with the tracks and output busses that use it, each once.
 		struct Line
 		{
 			const engine::Json* problem = nullptr;
-			std::set<uint64_t> tracks;
+			std::set<uint64_t> channels;
 			std::string names;
 		};
 		std::vector<Line> lines;
 		for (const engine::Json& problem : m_pluginProblems.plugins())
 		{
-			const auto track = problem.at("track").get<uint64_t>();
+			const auto channel = problem.at("channel").get<uint64_t>();
 			const auto name = problem.at("trackName").get<std::string>();
 			const auto same = std::find_if(lines.begin(), lines.end(),
 				[&problem](const auto& line)
@@ -2830,8 +2830,8 @@ namespace gnubase::app
 						line.problem->at("error") == problem.at("error");
 				});
 			if (same == lines.end())
-				lines.push_back({&problem, {track}, name});
-			else if (same->tracks.insert(track).second)
+				lines.push_back({&problem, {channel}, name});
+			else if (same->channels.insert(channel).second)
 				same->names += ", " + name;
 		}
 		std::string message = m_strings.text("plugin.notLoaded.intro");

@@ -529,6 +529,45 @@ TEST_CASE("track.export and track.import round-trip tracks with their events, se
 		ContainsSubstring("123456"));
 }
 
+TEST_CASE("track archives and presets leave out the inserts on the output busses", "[integration]")
+{
+	const test::TempDir dir;
+	const std::string archive = (dir.path() / "Vocals.dawproject").u8string();
+	Engine engine(gnubase::audio::makeBackends(), dir.path() / "settings");
+	Client client(engine);
+	const Added vocals = add(client, {{"type", "audio"}, {"name", "Vocals"}});
+	run(client, "plugin.insert", {{"channel", vocals.channel}, {"plugin", "builtin:eq"}});
+	const Json main = channelJson(client, vocals.channel).at("output");
+	run(client, "plugin.insert", {{"channel", main}, {"plugin", "builtin:limiter"}});
+	run(client, "bus.set", {{"bus", main}, {"preFaderSlots", 0}});
+	run(client, "track.savePreset", {{"tracks", {vocals.track}}, {"name", "Vox"}});
+	run(client, "track.export", {{"tracks", {vocals.track}}, {"path", archive}});
+
+	// Both bring the track with its own insert, and the project's bus keeps its one.
+	run(client, "track.import", {{"path", archive}});
+	run(client, "track.addFromPreset", {{"name", "Vox"}});
+	Json project = run(client, "project.get");
+	REQUIRE(project.at("channels").size() == 3);
+	for (const Json& channel : project.at("channels"))
+	{
+		CHECK(slotPlugins(project, channel) == std::vector<std::string>{"builtin:eq"});
+		CHECK(channel.at("output") == main);
+	}
+	const Json slots = run(client, "plugin.list", {{"channel", main}}).at("slots");
+	REQUIRE(slots.size() == 1);
+	CHECK(slots[0].at("plugin") == "builtin:limiter");
+
+	run(client, "project.load", {{"path", archive}});
+	project = run(client, "project.get");
+	CHECK(project.at("slots").size() == 1); // the track's
+	for (const Json& bus : project.at("busses"))
+		if (bus.at("direction") == "output")
+		{
+			CHECK(bus.at("slots").empty());
+			CHECK(bus.at("preFaderSlots") == 16);
+		}
+}
+
 TEST_CASE("track.import takes tracks from a project file", "[integration]")
 {
 	const test::TempDir dir;
