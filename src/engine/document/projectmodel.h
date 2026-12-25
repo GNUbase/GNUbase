@@ -562,6 +562,10 @@ namespace gnubase::engine
 		// doesn't answer has what it saved last, if anything, and is among outdated (asSaved).
 		plugins::SlotInstances::LiveStates liveStates(const std::optional<std::vector<ObjectId>>& slots = std::nullopt,
 			std::vector<ObjectId>* outdated = nullptr) const;
+		// The static values of the hosted plugins' parameters that automation lanes with points play or modulators
+		// move, by slot, a hosted instrument's by its channel's id: what the lanes' gaps play and what the parameters
+		// have without the lanes and the modulators. A live plugin's state has the values that these gave them last.
+		static std::map<ObjectId, std::map<uint32_t, double>> automatedStaticValues(const Project& project);
 
 		// Registers a query, or a command that changes the project. Such a command runs on the project, and if it
 		// fails the project is restored from a copy, so a failed command changes nothing. If it succeeds, what it

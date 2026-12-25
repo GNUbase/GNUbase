@@ -78,8 +78,19 @@ moves the same audio as without the latency.
 A track frozen with its inserts has the modulated pre section and pre-fader slots in its freeze file: their parameters
 aren't modulated again.
 
-When the last connection to a parameter goes, the new automation sends the parameter's own value again; one that only the
-plugin knew (`PlayedLane::reported`) gets back the value it had.
+When the last connection to a parameter goes, the new automation sends the parameter's own value again, and the player
+one that only the plugin knew (`PlayedLane::reported`).
+
+A value that a hosted plugin changes itself, with a preset or a knob in its editor, is what the modulator moves from then
+on: the plan's reported value changes without the channel's lanes going out again (`ModulationPlan::sameButReported`).
+As the plugin's parameter no longer has the value sent last, also where the own value is the same, the player sends the
+moved one again whenever the plugin's `settingsSerial` says so: after a state or preset load, during which it sends none
+(so the preset's own values are read), after the plugin changed the parameter itself or got its set value, and to an
+instance made again after its host crashed. A processor that only reports the value it was given changes nothing
+(`PluginSlot::reportParameterChanges`). When a plugin has its values read again (`HostParams::rescanParams`), a modulated
+parameter is where the signal moved it, so it keeps its own value: a plugin that changes one and tells it in no other way
+isn't followed. The A/B bank that `plugin.compare` leaves, and the one `plugin.applyCompare` fills, get the own values of
+modulated and automated parameters beside the live state, as a saved project does.
 
 As in the reference (p. 1049), modulation isn't written as automation.
 
@@ -98,5 +109,6 @@ hold, retrigger and notes, also around a cycle jump, modulators of modulators, d
 automated value, plugins that interpolate; renders of a modulated fader, which match for 1, 2 and 8 processing threads,
 send, drum pad, plugin parameter and pan, and behind latency; trigger tracks that are frozen, soloed out and muted, and
 freezes; every command with undo and redo; saving, loading, duplicating and importing. `tests/pluginstates_tests.cpp`
-saves and loads a hosted plugin while a modulator moves it. `tests/rtcheck_tests.cpp` adds, connects and removes
-modulators while they play.
+saves and loads a hosted plugin while a modulator moves it, and loads presets, turns its knob, switches its A/B settings
+and crashes its host meanwhile; `tests/pluginslots_tests.cpp` checks `settingsSerial`. `tests/rtcheck_tests.cpp` adds,
+connects and removes modulators while they play.

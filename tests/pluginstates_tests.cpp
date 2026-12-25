@@ -78,7 +78,8 @@ namespace
 		ObjectId channel = 0;
 		ObjectId slot = 0; // a hosted instrument's is its channel's id
 
-		explicit Session(bool asInstrument) : instrument(asInstrument)
+		explicit Session(bool asInstrument, const std::filesystem::path& settings = {})
+			: engine(gnubase::audio::makeBackends(), settings), instrument(asInstrument)
 		{
 			engine.pluginHosts().setExecutable(GNUBASE_PLUGINHOST);
 			setStatesDeadline(test::g_waitTimeout);
@@ -130,14 +131,19 @@ namespace
 			run(client, "audio.updatePlugins");
 		}
 
-		void choosePatch(ObjectId of)
+		void finish(const std::string& command, Json parameters)
 		{
-			const Json opening = run(client, "plugin.openEditor", {{"slot", of}});
-			const Json job = test::waitForJob(client, opening.at("job").at("id").get<uint64_t>());
+			const Json started = run(client, command, std::move(parameters));
+			const Json job = test::waitForJob(client, started.at("job").at("id").get<uint64_t>());
 			INFO(job.dump());
 			REQUIRE(job.at("state") == "done");
-			const Json closing = run(client, "plugin.closeEditor", {{"slot", of}});
-			REQUIRE(test::waitForJob(client, closing.at("job").at("id").get<uint64_t>()).at("state") == "done");
+		}
+
+		// Another patch, or the level's knob turned to 0.75, which the plugin tells.
+		void choosePatch(ObjectId of, bool turnLevel = false)
+		{
+			finish("plugin.openEditor", {{"slot", of}, {"floating", turnLevel}});
+			finish("plugin.closeEditor", {{"slot", of}});
 		}
 
 		Json level(ObjectId of) const
@@ -590,4 +596,146 @@ TEST_CASE("a hosted plugin's modulated parameter keeps the value it is moved aro
 	if (!instrument)
 		copied = run(client, "plugin.list", {{"channel", copied}}).at("slots").at(0).at("id").get<ObjectId>();
 	CHECK(savedIn(file, copied).parameters == std::map<uint32_t, double>{{1, value}});
+}
+
+TEST_CASE("a modulator moves a hosted plugin's parameter around the value the plugin changed itself", "[integration]")
+{
+	const bool instrument = GENERATE(false, true);
+	CAPTURE(instrument);
+	const test::TempDir dir;
+	Session session(instrument, dir.path() / "settings");
+	Client& client = session.client;
+	session.make();
+	const ObjectId slot = session.slot;
+	session.choosePatch(slot); // one patch: the output is the level
+	const auto level = [&]
+	{
+		return run(client, "parameter.get", {{"channel", session.channel}, {"target", session.ownLevel()}})
+			.at("parameter")
+			.at("value")
+			.get<double>();
+	};
+	int64_t rendered = 0;
+	const auto render = [&]
+	{
+		run(client, "audio.render", {{"frames", 256}});
+		rendered += 256;
+	};
+	const auto played = [&]
+	{
+		render(); // the audio thread tells what the plugin changed itself
+		render();
+		return run(client, "audio.capture", {{"channel", 0}, {"start", rendered - 1}, {"frames", 1}})
+			.at("samples")
+			.at(0)
+			.get<double>();
+	};
+	for (const auto& [name, value] : {std::pair("Low", 0.5), std::pair("High", 0.9)})
+	{
+		session.setLevel(value);
+		played();
+		session.finish("plugin.savePreset", {{"slot", slot}, {"name", name}});
+	}
+	const auto load = [&](const char* name)
+	{ session.finish("plugin.loadPreset", {{"slot", slot}, {"name", name}, {"source", "user"}}); };
+	load("Low");
+	const double unit = played() / 0.5; // what a level of 1 plays at
+	REQUIRE(unit > 0.01);
+
+	const Json macro =
+		run(client, "modulator.add", {{"track", session.track}, {"type", "macro"}, {"parameters", {{"value", 1.0}}}})
+			.at("modulator")
+			.at("id");
+	const auto connect = [&]
+	{
+		return run(client, "modulator.connect", {{"modulator", macro}, {"target", session.ownLevel()}, {"depth", -0.3}})
+			.at("connection")
+			.at("id");
+	};
+	Json connection = connect();
+	int exports = 0;
+	const auto movedFrom = [&](double value)
+	{
+		INFO("moved from " << value);
+		CHECK(played() / unit == Catch::Approx(value - 0.3));
+		CHECK(level() == Catch::Approx(value));
+		CHECK(session.exported(dir.path(), "moved" + std::to_string(++exports))[1000] / unit ==
+			Catch::Approx(value - 0.3));
+		// The export's saving, and the re-posted parameters, change nothing.
+		CHECK(level() == Catch::Approx(value));
+	};
+	const auto disconnected = [&](double value)
+	{
+		INFO("disconnected at " << value);
+		run(client, "modulator.disconnect", {{"connection", connection}});
+		CHECK(played() / unit == Catch::Approx(value));
+		CHECK(level() == Catch::Approx(value));
+		connection = connect();
+		movedFrom(value);
+	};
+	movedFrom(0.5);
+	load("Low"); // the value it has
+	movedFrom(0.5);
+	load("High");
+	movedFrom(0.9);
+	disconnected(0.9);
+	load("Low");
+	run(client, "history.undo");
+	session.settle();
+	movedFrom(0.9);
+
+	session.choosePatch(slot, true); // turns the level to 0.75
+	movedFrom(0.75);
+	session.choosePatch(slot, true); // and back to it from where the modulator has it
+	movedFrom(0.75);
+	disconnected(0.75);
+
+	// A value that changes while nothing plays, right before the connection goes.
+	load("High");
+	run(client, "modulator.disconnect", {{"connection", connection}});
+	CHECK(played() / unit == Catch::Approx(0.9));
+	connection = connect();
+
+	// The plugin's values read again have the parameter where the signal moved it.
+	run(client, "plugin.parameters",
+		{{"slots",
+			{{{"slot", slot}, {"rescan", true},
+				{"parameters",
+					{{{"id", 1}, {"name", "Level"}, {"module", ""}, {"unit", ""}, {"minimum", 0.0}, {"maximum", 1.0},
+						{"default", 0.5}, {"stepCount", 0}, {"stepped", false}, {"automatable", true},
+						{"hidden", false}, {"readOnly", false}, {"value", 0.6}}}}}}}});
+	movedFrom(0.9);
+
+	// Its instance made again after its host crashed.
+	const auto [process, instance] = session.instance();
+	REQUIRE(session.engine.pluginHosts().kill(process));
+	REQUIRE(eventually([id = process] { return !platform::processExists(id); }));
+	render();
+	run(client, "pluginhost.reload", {{"instance", instance}});
+	session.settle();
+	movedFrom(0.9);
+
+	if (instrument)
+		return;
+	const auto compare = [&] { session.finish("plugin.compare", {{"slot", slot}}); };
+	compare();
+	movedFrom(0.9);
+	session.choosePatch(slot, true);
+	movedFrom(0.75); // in B
+	compare();
+	movedFrom(0.9);
+	disconnected(0.9);
+	compare();
+	movedFrom(0.75);
+	// Left while modulated and back without the modulator.
+	run(client, "modulator.disconnect", {{"connection", connection}});
+	compare();
+	CHECK(level() == Catch::Approx(0.9));
+	CHECK(played() / unit == Catch::Approx(0.9));
+	connection = connect();
+	session.finish("plugin.applyCompare", {{"slot", slot}});
+	movedFrom(0.9);
+	compare();
+	movedFrom(0.9);
+	disconnected(0.9);
 }

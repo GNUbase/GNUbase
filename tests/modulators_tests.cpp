@@ -106,7 +106,12 @@ namespace
 
 		void process(const graph::TransportBlock& transport, uint32_t frames, bool fresh = false)
 		{
-			player.process(plan, revision, fresh, transport, frames, g_rate, {5, 7}, delays, source, fader, plugins);
+			ChannelAutomation played;
+			played.revision = revision;
+			played.modulation = plan;
+			played.lanes = lanes;
+			player.process(played, fresh, transport, frames, g_rate, {5, 7}, {nullptr, nullptr, &processor}, delays,
+				source, fader, plugins);
 		}
 
 		// The parameter's value at each frame of blocks as the fader or the plugin plays the events, the first block
@@ -152,7 +157,17 @@ namespace
 			automation.add(event);
 		}
 
+		// The plugin in slot 7.
+		struct Plugin : graph::Processor
+		{
+			void process(const graph::ProcessContext& /*context*/) noexcept override {}
+			uint64_t settingsSerial() const noexcept override { return serial; }
+			uint64_t serial = 1;
+		};
+
 		ModulationPlan plan;
+		std::vector<PlayedLane> lanes;
+		Plugin processor;
 		ModulationPlayer player;
 		AutomationDelays delays;
 		ParameterRamp ramp;
@@ -531,14 +546,64 @@ TEST_CASE("the signal moves the automation's value by its depth and polarity, wi
 	rig.automation.add(event);
 	checkValues(rig.run(2), {5.0, -1.0});
 	CHECK(rig.plugins[rig.plugins.size() - 1].offset == 70); // where the automation jumps
-	// A parameter whose value only the plugin knows gets it back when the connection goes.
-	rig.plan.targets[0].reported = true;
+}
+
+TEST_CASE("a value that only the plugin knows is what the signal moves, and goes back to it", "[unit]")
+{
+	Rig rig(ModulatorType::Macro, {{P::MacroValue, 0.5}});
+	rig.plan.links[0].amount = 0.2;
+	ModulationTarget& target = rig.plan.targets[0];
+	target.reported = true;
+	target.value = 0.3;
+	checkValues(rig.run(1), {0.4});
+	// The plugin changed it. Its lanes don't go out again for that.
+	const ModulationPlan before = rig.plan;
+	target.value = 0.6;
+	CHECK(!(rig.plan == before));
+	CHECK(rig.plan.sameButReported(before));
 	++rig.revision;
+	checkValues(rig.run(1), {0.7});
+	// With points, the lane's value stays the one that is moved.
+	target.automated = true;
+	CHECK(!rig.plan.sameButReported(before));
+	++rig.revision;
+	rig.automate(0, 0.1);
+	checkValues(rig.run(1), {0.2});
+	target.value = 0.8;
+	++rig.revision;
+	checkValues(rig.run(1), {0.2});
+	target.automated = false;
+	++rig.revision;
+	checkValues(rig.run(1), {0.9});
+
+	// Values that the plugin got otherwise, such as a state's: the same moved value goes out again, but none while the
+	// plugin loads.
 	rig.run(1);
+	CHECK(rig.plugins.empty());
+	++rig.processor.serial;
+	rig.run(1);
+	REQUIRE(rig.plugins.size() == 1);
+	CHECK(rig.plugins[0].parameterValue == Approx(0.9));
+	rig.processor.serial = 0;
+	rig.plan.links[0].amount = 0.1;
+	++rig.revision;
+	rig.run(4);
+	CHECK(rig.plugins.empty());
+	rig.processor.serial = 5;
+	checkValues(rig.run(1), {0.85});
+
+	// When the connection goes, the plugin gets what it has by now, also if the player never moved that.
+	PlayedLane lane{{AutomationTargetType::Plugin, 3, 0, 0, 7}, PlayedLane::Kind::Plugin, 3, 0.55, 0.0, 1.0, {}};
+	lane.reported = true;
+	PlayedLane other = lane;
+	other.target.slot = 5;
+	other.staticValue = 0.2;
+	rig.lanes = {other, lane};
 	rig.plan.links.clear();
 	rig.plan.targets.clear();
 	++rig.revision;
-	checkValues(rig.run(1), {-4.0});
+	checkValues(rig.run(1), {0.55});
+	CHECK(rig.plugins.size() == 1);
 }
 
 namespace

@@ -20,6 +20,7 @@ namespace gnubase::engine
 	inline constexpr uint32_t g_modulationInterval = 64;
 
 	struct AutomationDelays;
+	struct ChannelAutomation;
 
 	// Which of the automation's event buffers a parameter's events are in (AutomationPlayer::play).
 	enum class ModulationRoute : uint8_t
@@ -48,7 +49,8 @@ namespace gnubase::engine
 		double minimum = 0.0;
 		double maximum = 1.0;
 		bool glides = false;       // PlayedLane::glides
-		bool reported = false;     // PlayedLane::reported: no event has its static value, so the player sends it back
+		bool reported = false;     // PlayedLane::reported: without points no event has its value, but the player
+		bool automated = false;    // its lane has points
 		bool interpolates = false; // PlayedLane::interpolates: its events are breakpoints
 	};
 
@@ -73,6 +75,9 @@ namespace gnubase::engine
 		std::vector<ModulationLink> links;
 
 		bool operator==(const ModulationPlan& other) const;
+		// The same but for reported values: those come from the plugins, so the lanes don't go out again for them
+		// (PlayedLane::operator==).
+		bool sameButReported(const ModulationPlan& other) const;
 	};
 
 	// Audio thread; made on the command thread for a channel that has modulators, and kept while it does, so that they
@@ -84,11 +89,14 @@ namespace gnubase::engine
 
 		// Changes a block's automation events (AutomationPlayer::play): the ones of the plan's targets are the values
 		// that the modulation moves, and events with the moved values replace them, every g_modulationInterval frames.
-		// revision tells a new plan. slots and delays: as for AutomationPlayer::play; a target whose audio arrives late
-		// gets the signal of that many frames ago. fresh: the channel's first block, in which nothing glides, as the
-		// fader has no value yet.
-		void process(const ModulationPlan& plan, uint64_t revision, bool fresh, const graph::TransportBlock& transport,
-			uint32_t frames, double sampleRate, const std::vector<ObjectId>& slots, const AutomationDelays& delays,
+		// automation: what plays, with the plan; its revision tells a new one. slots and delays: as for
+		// AutomationPlayer::play; a target whose audio arrives late gets the signal of that many frames ago.
+		// processors: the source and the slots' plugins, in the order of slots, whose parameters get their moved values
+		// again when graph::Processor::settingsSerial says so. fresh: the channel's first block, in which nothing
+		// glides, as the fader has no value yet.
+		void process(const ChannelAutomation& automation, bool fresh, const graph::TransportBlock& transport,
+			uint32_t frames, double sampleRate, const std::vector<ObjectId>& slots,
+			const std::vector<const graph::Processor*>& processors, const AutomationDelays& delays,
 			graph::EventBuffer& source, graph::EventBuffer& fader, graph::EventBuffer& plugins) noexcept;
 
 	private:
@@ -120,7 +128,8 @@ namespace gnubase::engine
 			ModulationTarget target;
 			ParameterRamp base; // the value it is moved around
 			double sent = 0.0;
-			bool send = true; // the next value goes out also if it is the same
+			bool send = true;      // the next value goes out also if it is the same
+			uint64_t settings = 0; // its processor's settingsSerial; 0: it gets no values
 		};
 		struct Out
 		{
@@ -130,7 +139,8 @@ namespace gnubase::engine
 
 		using Buffers = std::array<graph::EventBuffer*, 3>; // by ModulationRoute
 
-		void take(const ModulationPlan& plan, const std::vector<ObjectId>& slots, const Buffers& buffers) noexcept;
+		void take(
+			const ChannelAutomation& automation, const std::vector<ObjectId>& slots, const Buffers& buffers) noexcept;
 		static double play(const PlayedModulator& modulator, const std::array<double, g_modulatorParameters>& values,
 			State& state, const graph::TransportBlock& transport, uint32_t at, int64_t position, uint32_t frames,
 			double sampleRate) noexcept;

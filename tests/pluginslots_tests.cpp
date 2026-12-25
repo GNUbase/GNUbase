@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <map>
 #include <memory>
@@ -892,6 +893,7 @@ namespace
 		std::atomic<size_t> changes{0};
 		std::atomic<size_t> mixedUp{0};    // changes whose value is another parameter's
 		std::array<double, 1300> values{}; // audio thread: the last value each id got
+		std::function<void()> whileLoading;
 
 		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
 		bool init() override { return true; }
@@ -971,6 +973,8 @@ namespace
 		{
 			if (preset.key == "short" || preset.key == "long")
 				m_long = preset.key == "long";
+			if (whileLoading)
+				whileLoading();
 			return true;
 		}
 
@@ -996,6 +1000,85 @@ namespace
 			values[id] = id + fraction;
 		return values;
 	}
+}
+
+TEST_CASE("a slot tells when its plugin's parameters may have other values than the events gave them", "[unit]")
+{
+	gnubase::rt::MpmcQueue<plugins::ParameterChange> changes{8};
+	auto made = std::make_unique<CountingPlugin>(2, true);
+	CountingPlugin& plugin = *made;
+	plugins::PluginSlot slot(std::move(made), 7, &changes);
+	REQUIRE(slot.activate(48000.0, 128));
+	uint64_t serial = slot.settingsSerial();
+	CHECK(serial != 0);
+	const auto changed = [&] { return std::exchange(serial, slot.settingsSerial()) != serial; };
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	const std::array<float*, 2> audio{left.data(), right.data()};
+	const auto process = [&](std::optional<double> value)
+	{
+		graph::EventBuffer in{4};
+		graph::EventBuffer out{4};
+		if (value)
+		{
+			graph::ProcessEvent event;
+			event.type = graph::ProcessEvent::Type::Parameter;
+			event.parameterValue = *value;
+			in.add(event);
+		}
+		slot.process({audio.data(), 2, 128, in, out, graph::TransportBlock{}});
+	};
+
+	// The plugin's own changes of a parameter without events, such as a meter's, don't count.
+	plugin.flood = 1;
+	process({});
+	plugins::ParameterChange change;
+	CHECK(changes.tryPop(change));
+	CHECK(!changed());
+	plugin.flood = 0;
+	process(0.5);
+	CHECK(!changed());
+	// It plays 0, not the value it got.
+	plugin.flood = 1;
+	process({});
+	CHECK(changes.tryPop(change));
+	CHECK(changed());
+	// A processor's report of the value it just got is no change of its own.
+	plugin.floodFlags = gnubase::plugin::Event::DontRecord;
+	process(0.0);
+	CHECK(!changes.tryPop(change));
+	CHECK(!changed());
+	plugin.floodFlags = 0;
+	process({});
+	CHECK(changes.tryPop(change)); // but one of its editor's knob is
+	CHECK(changed());
+	plugin.flood = 0;
+
+	slot.setParameters({{1, 0.25}});
+	CHECK(changed());
+	process({});
+	CHECK(changed());
+	slot.setParameters({{1, 0.25}});
+	process({});
+	CHECK(!changed());
+	// Asked again for its values: only if they are others.
+	slot.deactivate();
+	CHECK(slot.refreshParameters(gnubase::plugin::HostParams::Values));
+	CHECK(changed());
+	CHECK(slot.refreshParameters(gnubase::plugin::HostParams::Values));
+	CHECK(!changed());
+
+	auto listed = std::make_unique<PresetListPlugin>();
+	PresetListPlugin& list = *listed;
+	plugins::PluginSlot presets(std::move(listed), 7, &changes);
+	const uint64_t before = presets.settingsSerial();
+	CHECK(before != slot.settingsSerial());
+	uint64_t during = before;
+	list.whileLoading = [&] { during = presets.settingsSerial(); };
+	REQUIRE(presets.loadPreset(presetKey("same")));
+	CHECK(during == 0); // no modulator sends values that would replace the preset's
+	CHECK(presets.settingsSerial() != before);
+	CHECK(presets.settingsSerial() != 0);
 }
 
 TEST_CASE("presets load into a slot while the audio thread processes it", "[unit]")

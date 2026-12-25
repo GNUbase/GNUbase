@@ -119,6 +119,11 @@ namespace gnubase::engine::graph
 		// delay, a reverb's decay. UINT32_MAX for endless. Read off the audio thread, like latency.
 		virtual uint32_t tail() const { return 0; }
 
+		// Audio thread. Another number than before once its parameters may have got other values than those of the
+		// events it played, e.g. as a plugin loaded a state or its user turned a knob: a modulator sends its values
+		// again then (ModulationPlayer). 0 while a plugin loads them, when a modulator sends it none.
+		virtual uint64_t settingsSerial() const noexcept { return 1; }
+
 		// Audio thread. Forgets the past without reallocating: clears delay lines, filter states and voices. The
 		// parameters keep their values. For hosts that must not let earlier audio ring on, e.g. after a locate.
 		virtual void reset() noexcept {}

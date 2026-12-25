@@ -1858,6 +1858,9 @@ namespace gnubase::engine
 				require(liveBytes.has_value(), "live state isn't base64");
 				const auto live = std::make_shared<const std::vector<uint8_t>>(*liveBytes);
 				keepLiveSettings(project, slot.id, live);
+				// The live state has an automated or modulated parameter where its lane or signal moved it last, so the
+				// bank that is left gets the parameter's own value too.
+				const std::map<uint32_t, double> own = std::move(automatedStaticValues(project)[slot.id]);
 				const bool first = parameters.at("first").get<bool>();
 				if (first)
 				{
@@ -1906,6 +1909,8 @@ namespace gnubase::engine
 					if (m_slotPresets.adoptState)
 						m_slotPresets.adoptState(slot.id, slot.state);
 				}
+				for (const auto& [parameter, value] : own)
+					(*slot.otherParameters)[parameter] = value;
 				Json described = describe(project, slot, m_slotStatus);
 				context.emit("plugin.changed", {{"slot", described}});
 				return Json{{"slot", std::move(described)}};
@@ -1967,6 +1972,9 @@ namespace gnubase::engine
 				slot.otherState = slot.state;
 				slot.otherValues = reportedParameterValues(project, slot);
 				slot.otherParameters = slot.parameters;
+				const std::map<uint32_t, double> own = std::move(automatedStaticValues(project)[slot.id]);
+				for (const auto& [parameter, value] : own) // as when the banks switch
+					(*slot.otherParameters)[parameter] = value;
 				if (m_slotPresets.adoptState)
 					m_slotPresets.adoptState(slot.id, slot.state);
 				Json described = describe(project, slot, m_slotStatus);

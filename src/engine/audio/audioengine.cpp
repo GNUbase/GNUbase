@@ -2568,7 +2568,7 @@ namespace gnubase::engine
 			{
 				// Plugin slots between them: the source node plays the source and the automation, the slot nodes
 				// give their plugins their automation, the channel's node fades.
-				std::vector<const void*> plugins;
+				std::vector<const graph::Processor*> plugins;
 				std::vector<ObjectId> slotIds;
 				for (size_t index = 0; index < channel.slots.size(); ++index)
 				{

@@ -657,6 +657,7 @@ namespace gnubase::engine
 					target.maximum = lane->maximum;
 					target.glides = lane->glides();
 					target.reported = lane->reported;
+					target.automated = !lane->points.empty();
 					target.interpolates = playsBreakpoints(*lane);
 					const auto same = std::find_if(plan.targets.begin(), plan.targets.end(),
 						[&target](const ModulationTarget& each)
@@ -1010,7 +1011,7 @@ namespace gnubase::engine
 				other = nullptr;
 		automation->content = automation->instrument == old.instrument && automation->lanes == old.lanes &&
 				automation->silent == old.silent && automation->readingSends == old.readingSends &&
-				automation->modulation == old.modulation
+				automation->modulation.sameButReported(old.modulation)
 			? old.content
 			: automation->revision;
 		automation->modulator = old.modulator;
@@ -1074,13 +1075,13 @@ namespace gnubase::engine
 	}
 
 	void AutomationPlayer::modulate(const graph::TransportBlock& transport, uint32_t frames, double sampleRate,
-		const std::vector<ObjectId>& slots, graph::EventBuffer& source, graph::EventBuffer& fader,
-		graph::EventBuffer& plugins) noexcept
+		const std::vector<ObjectId>& slots, const std::vector<const graph::Processor*>& processors,
+		graph::EventBuffer& source, graph::EventBuffer& fader, graph::EventBuffer& plugins) noexcept
 	{
 		const ChannelAutomation& automation = m_automation.acquire(transport.generation);
 		if (automation.modulator)
-			automation.modulator->process(automation.modulation, automation.content, m_fresh, transport, frames,
-				sampleRate, slots, m_delays, source, fader, plugins);
+			automation.modulator->process(automation, m_fresh, transport, frames, sampleRate, slots, processors,
+				m_delays, source, fader, plugins);
 	}
 
 	void AutomationPlayer::play(const graph::TransportBlock& transport, const std::vector<const void*>& processors,
@@ -1408,13 +1409,14 @@ namespace gnubase::engine
 
 	ChannelStrip::ChannelStrip(std::shared_ptr<ChannelState> state, std::shared_ptr<graph::Processor> source,
 		Panning panning, std::optional<Monitoring> monitoring, bool silent, StripPart part, bool lookAhead,
-		std::vector<const void*> slots, std::vector<ObjectId> slotIds)
+		std::vector<const graph::Processor*> slots, std::vector<ObjectId> slotIds)
 		: m_state(std::move(state)), m_source(std::move(source)), m_panning(panning), m_monitoring(monitoring),
-		  m_silent(silent), m_part(part), m_lookAhead(lookAhead), m_processors(std::move(slots)),
+		  m_silent(silent), m_part(part), m_lookAhead(lookAhead), m_plugins(std::move(slots)),
 		  m_slots(std::move(slotIds)), m_sourceEvents(graph::g_maxEventsPerBlock),
 		  m_faderEvents(graph::g_maxEventsPerBlock), m_faderOut(graph::g_maxEventsPerBlock)
 	{
-		m_processors.insert(m_processors.begin(), m_source.get());
+		m_plugins.insert(m_plugins.begin(), m_source.get());
+		m_processors.assign(m_plugins.begin(), m_plugins.end());
 	}
 
 	BusStrip::BusStrip(std::shared_ptr<ChannelState> state, double volume, bool lookAhead, MeterPosition meterPosition)
@@ -1677,8 +1679,8 @@ namespace gnubase::engine
 		m_state->automation.play(context.transport, m_processors, m_slots, m_sourceEvents, m_faderEvents,
 			m_state->pluginEvents, m_smoothing, m_sentAgain.capacity() > 0 ? &m_sentAgain : nullptr, m_midiOutput,
 			m_sendLevels && m_chaseSendLevels, m_delays, m_chaser && m_chaser->keepsControls());
-		m_state->automation.modulate(context.transport, context.frames, m_sampleRate, m_slots, m_sourceEvents,
-			m_faderEvents, m_state->pluginEvents);
+		m_state->automation.modulate(context.transport, context.frames, m_sampleRate, m_slots, m_plugins,
+			m_sourceEvents, m_faderEvents, m_state->pluginEvents);
 		if (context.frames != 0)
 			m_chaseSendLevels = false;
 		// The source runs before every send node and direct routing switch, including when inserts separate it from

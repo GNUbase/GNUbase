@@ -236,11 +236,11 @@ namespace gnubase::engine
 		{
 			return std::tie(m.id, m.type, m.values, m.nodes, m.triggers);
 		}
-		// Not a reported value, which changes by itself (PlayedLane::operator==).
+		// Not a reported value (ModulationPlan::sameButReported).
 		auto fields(const ModulationTarget& t)
 		{
 			return std::tuple(t.route, t.parameter, t.slot, t.reported ? 0.0 : t.value, t.minimum, t.maximum, t.glides,
-				t.reported, t.interpolates);
+				t.reported, t.automated, t.interpolates);
 		}
 		auto fields(const ModulationLink& l)
 		{
@@ -262,6 +262,13 @@ namespace gnubase::engine
 
 	bool ModulationPlan::operator==(const ModulationPlan& other) const
 	{
+		return sameButReported(other) &&
+			std::equal(targets.begin(), targets.end(), other.targets.begin(), other.targets.end(),
+				[](const ModulationTarget& a, const ModulationTarget& b) { return a.value == b.value; });
+	}
+
+	bool ModulationPlan::sameButReported(const ModulationPlan& other) const
+	{
 		return same(modulators, other.modulators) && same(targets, other.targets) && same(links, other.links);
 	}
 
@@ -271,8 +278,9 @@ namespace gnubase::engine
 	}
 
 	void ModulationPlayer::take(
-		const ModulationPlan& plan, const std::vector<ObjectId>& slots, const Buffers& buffers) noexcept
+		const ChannelAutomation& automation, const std::vector<ObjectId>& slots, const Buffers& buffers) noexcept
 	{
+		const ModulationPlan& plan = automation.modulation;
 		// A modulator that stays keeps its place in m_states, where the steps have its outputs.
 		std::array<bool, g_maxModulators> taken{};
 		std::array<bool, g_maxModulators> kept{};
@@ -309,24 +317,37 @@ namespace gnubase::engine
 		{
 			Moved& moved = m_moved.at(i);
 			moved = {};
-			moved.base.set(plan.targets[i].value, 0);
-			for (size_t old = 0; old < count; ++old)
-				if (sameParameter(before.at(old).target, plan.targets[i]))
-					moved.base = before.at(old).base; // where its automation is
 			moved.target = plan.targets[i];
+			moved.base.set(moved.target.value, 0);
+			// The one that only the plugin knows, or where its automation is.
+			for (size_t old = 0; old < count && (!moved.target.reported || moved.target.automated); ++old)
+				if (sameParameter(before.at(old).target, moved.target))
+					moved.base = before.at(old).base;
 		}
 		// The new automation sends the values of the targets that aren't modulated any more, but not those that only
 		// the plugin knows.
+		std::array<bool, g_maxModulatorConnections> gone{};
+		bool any = false;
 		for (size_t i = 0; i < count; ++i)
 		{
 			const ModulationTarget& target = before.at(i).target;
-			const int key = slotKey(target, slots);
-			if (target.reported && key >= 0 &&
+			gone.at(i) = target.route != ModulationRoute::Fader &&
 				std::none_of(plan.targets.begin(), plan.targets.end(),
-					[&target](const ModulationTarget& each) { return sameParameter(each, target); }))
-				buffers.at(static_cast<size_t>(target.route))
-					->add(parameterEvent(target, key, 0, before.at(i).base.value, 0));
+					[&target](const ModulationTarget& each) { return sameParameter(each, target); });
+			any = any || gone.at(i);
 		}
+		if (!any)
+			return;
+		for (const PlayedLane& lane : automation.lanes)
+			for (size_t i = 0; i < count && lane.reported && lane.points.empty(); ++i)
+			{
+				const ModulationTarget& target = before.at(i).target;
+				const int key = slotKey(target, slots);
+				if (gone.at(i) && key >= 0 && lane.parameter == target.parameter && lane.target.slot == target.slot &&
+					(lane.kind == PlayedLane::Kind::Plugin) == (target.route == ModulationRoute::Plugin))
+					buffers.at(static_cast<size_t>(target.route))
+						->add(parameterEvent(target, key, 0, lane.staticValue, 0));
+			}
 	}
 
 	double ModulationPlayer::play(const PlayedModulator& modulator,
@@ -514,7 +535,7 @@ namespace gnubase::engine
 	void ModulationPlayer::put(size_t index, int key, uint32_t offset, double value, uint32_t ramp) noexcept
 	{
 		Moved& moved = m_moved.at(index);
-		moved.send = m_out.size() == m_out.capacity(); // then in the next block
+		moved.send = m_out.size() == m_out.capacity() || moved.settings == 0; // then in a later block
 		if (moved.send)
 			return;
 		moved.sent = value;
@@ -616,16 +637,17 @@ namespace gnubase::engine
 		moved.base.set(breakpointValue(events, target, key, moved.base.value, frames), 0);
 	}
 
-	void ModulationPlayer::process(const ModulationPlan& plan, uint64_t revision, bool fresh,
+	void ModulationPlayer::process(const ChannelAutomation& automation, bool fresh,
 		const graph::TransportBlock& transport, uint32_t frames, double sampleRate, const std::vector<ObjectId>& slots,
-		const AutomationDelays& delays, graph::EventBuffer& source, graph::EventBuffer& fader,
-		graph::EventBuffer& plugins) noexcept
+		const std::vector<const graph::Processor*>& processors, const AutomationDelays& delays,
+		graph::EventBuffer& source, graph::EventBuffer& fader, graph::EventBuffer& plugins) noexcept
 	{
+		const ModulationPlan& plan = automation.modulation;
 		const Buffers buffers = {&fader, &source, &plugins};
-		if (revision != m_revision)
+		if (automation.revision != m_revision)
 		{
-			m_revision = revision;
-			take(plan, slots, buffers);
+			m_revision = automation.revision;
+			take(automation, slots, buffers);
 		}
 		m_fresh = (m_fresh || fresh) && !plan.modulators.empty();
 		if (plan.modulators.empty())
@@ -640,6 +662,13 @@ namespace gnubase::engine
 			keys.at(t) = key;
 			if (key < 0)
 				continue; // the graph that plays doesn't have the plugin (yet, or any more)
+			// The plugin has other values than the ones sent, or is another one.
+			const size_t place = moved.target.route == ModulationRoute::Plugin ? static_cast<size_t>(key) + 1 : 0;
+			const graph::Processor* processor =
+				moved.target.route != ModulationRoute::Fader && place < processors.size() ? processors[place] : nullptr;
+			const uint64_t settings = processor != nullptr ? processor->settingsSerial() : 1;
+			moved.send = moved.send || settings != moved.settings;
+			moved.settings = settings;
 			const graph::EventBuffer& events = *buffers.at(static_cast<size_t>(moved.target.route));
 			const uint32_t delay = delayOf(delays, moved.target, key);
 			if (frames == 0)

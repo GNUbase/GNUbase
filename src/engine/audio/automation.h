@@ -245,10 +245,10 @@ namespace gnubase::engine
 			ObjectId midiOutput = 0, bool chaseSendLevels = false, const AutomationDelays& delays = {},
 			bool keepsControls = false) noexcept;
 		// Audio thread, after play with the same events: the track's modulators move the values of the parameters they
-		// are connected to.
+		// are connected to. processors: those of play (ModulationPlayer::process).
 		void modulate(const graph::TransportBlock& transport, uint32_t frames, double sampleRate,
-			const std::vector<ObjectId>& slots, graph::EventBuffer& source, graph::EventBuffer& fader,
-			graph::EventBuffer& plugins) noexcept;
+			const std::vector<ObjectId>& slots, const std::vector<const graph::Processor*>& processors,
+			graph::EventBuffer& source, graph::EventBuffer& fader, graph::EventBuffer& plugins) noexcept;
 		// Audio thread, before a block's play: a MIDI reset in it put the pedals, modulation and pitch bend to rest,
 		// which a stop's or a locate's values in that block don't undo.
 		void midiReset() noexcept { m_midiReset = true; }
@@ -620,11 +620,12 @@ namespace gnubase::engine
 	public:
 		// lookAhead: the strip's limiter is on or its automation plays, so its look-ahead counts in the latency (see
 		// StripSections). slots: the processors of the channel's slot nodes, top to bottom, none while a plugin isn't
-		// ready; only compared, so that new plugins get every automation value. slotIds: the slots' ids in the same
+		// ready, so that new plugins get every automation value and modulators follow what a plugin changes itself
+		// (graph::Processor::settingsSerial). slotIds: the slots' ids in the same
 		// order, those of this strip's program, whose SlotStrips have their index in it.
 		ChannelStrip(std::shared_ptr<ChannelState> state, std::shared_ptr<graph::Processor> source,
 			Panning panning = {}, std::optional<Monitoring> monitoring = std::nullopt, bool silent = false,
-			StripPart part = StripPart::Whole, bool lookAhead = false, std::vector<const void*> slots = {},
+			StripPart part = StripPart::Whole, bool lookAhead = false, std::vector<const graph::Processor*> slots = {},
 			std::vector<ObjectId> slotIds = {});
 
 		void process(const graph::ProcessContext& context) noexcept override;
@@ -742,9 +743,10 @@ namespace gnubase::engine
 		bool m_silent = false;
 		StripPart m_part = StripPart::Whole;
 		bool m_lookAhead = false;
-		std::vector<const void*> m_processors; // the source and the slots' plugins
-		std::vector<ObjectId> m_slots;         // the slots' ids
-		uint32_t m_smoothing = 0;              // g_faderSmoothing in frames
+		std::vector<const graph::Processor*> m_plugins; // the source and the slots' plugins
+		std::vector<const void*> m_processors;          // the same, for AutomationPlayer::play
+		std::vector<ObjectId> m_slots;                  // the slots' ids
+		uint32_t m_smoothing = 0;                       // g_faderSmoothing in frames
 		double m_sampleRate = 48000.0;
 		graph::EventBuffer m_sourceEvents;
 		graph::EventBuffer m_faderEvents;
