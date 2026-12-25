@@ -148,6 +148,7 @@ namespace gnubase::ui
 			add(*m_dragInfo, "div", row);
 		m_automationArea = &add(*m_area, "div", "automation-lanes");
 		m_editor = &add(*m_area, "div", "automation-editor");
+		m_scaleHandle = &add(*m_area, "div", "automation-scale");
 		m_curveEditor = &add(*m_area, "div", "volume-curve-editor");
 		m_rangeElement = &add(*m_area, "div", "range-selection");
 		m_rangeVolume = &add(*m_rangeElement, "div", "range-volume");
@@ -266,6 +267,7 @@ namespace gnubase::ui
 				// Nothing of the old project stays selected: Delete would remove what has those ids in the new one
 				// (#2960).
 				select({});
+				m_automationRange.reset();
 				setRange(std::nullopt);
 				if (auto* dialog = dynamic_cast<Rml::ElementDocument*>(m_dialog.get());
 					dialog != nullptr && m_dialogForObjects)
@@ -273,6 +275,7 @@ namespace gnubase::ui
 				// The old project's open automation tracks and selected points go too: the new one's get their ids
 				// again.
 				m_openAutomation.clear();
+				m_automationHeights.clear();
 				m_selectedPoints.clear();
 				m_targets.clear();
 				m_targetsKeys.clear();
@@ -766,7 +769,7 @@ namespace gnubase::ui
 				}
 			for (const uint64_t lane : openLanes(id))
 			{
-				m_tracks.push_back({static_cast<float>(g_trackHeight), {}});
+				m_tracks.push_back({static_cast<float>(automationHeight(lane)), {}});
 				m_laneTracks.push_back(id);
 				m_laneTypes.emplace_back("automation");
 				m_laneLinear.push_back(linear[id]);
@@ -1241,7 +1244,8 @@ namespace gnubase::ui
 		for (size_t i = 0; i < lanes.size(); ++i)
 		{
 			// Only the track's own lane holds its in-place editor (#131), not its lanes (#99).
-			double height = m_laneAutomation[i] != 0 ? g_trackHeight : trackHeight(m_laneTracks[i]);
+			double height =
+				m_laneAutomation[i] != 0 ? automationHeight(m_laneAutomation[i]) : trackHeight(m_laneTracks[i]);
 			if (m_laneTakes[i] >= 0)
 				height = ownHeight(m_laneTracks[i]);
 			lanes[i].height = static_cast<float>(height * m_view.trackZoom);
@@ -2375,7 +2379,7 @@ namespace gnubase::ui
 		m_mutedLanes = m_selectedLanes = m_folderLanes = nullptr;
 		m_fadeLines = nullptr;
 		m_partMarks = m_cuts = m_hitpoints = m_volumeReadout = m_dragInfo = nullptr;
-		m_automationArea = m_editor = m_curveEditor = nullptr;
+		m_automationArea = m_editor = m_scaleHandle = m_curveEditor = nullptr;
 		m_crossVertical = m_crossHorizontal = m_cursorLine = m_stepCursor = nullptr;
 		m_punchHandles = {};
 		m_locatorRange = m_locatorArea = nullptr;
