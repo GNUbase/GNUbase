@@ -238,7 +238,9 @@ parameter. `popup` asks GNUbase to show its own menu at the click (`hostContextM
 as the host's menu in [plugin-api.md](../plugin-api.md) covers. A plugin adds, reads and removes its own entries through
 the menu with its own target. While the menu holds plugin entries, `popup` goes to the host's `HostMenuPopup`, which
 shows them below GNUbase's own; the entries' actions are indices into the targets, since two targets may use the same
-tag. An entry without a target is shown disabled, and unpaired surrogates in a label become question marks.
+tag. An entry without a target is shown disabled, and unpaired surrogates in a label become question marks. The labels
+of GNUbase's own entries are cut after a whole character to the 127 UTF-16 units that VST3's strings have room for, with
+a question mark for each invalid byte.
 `src/pluginhost/popupitems.h`, shared with the CLAP adapter, prepares the entries for the host: a group end without a
 start is left out, a group left open is closed, and the menu is cut at 1024 items.
 
@@ -248,9 +250,9 @@ handler therefore holds the targets, which outlive the menu that the plugin rele
 popup closes, a new one replaces it (also one without plugin entries) or the plugin terminates. When the user chose one
 of the plugin's entries, its target runs with its tag (`MenuPopup::hostMenuClosed`).
 
-The SDK allows `executeMenuItem` only while the plugin's view exists. Closing the editor must therefore drop the targets,
-and a later choice is ignored. The adapter has no editors yet: #69 calls `ComponentHandler::dropMenu` for this before it
-removes the view.
+The SDK allows `executeMenuItem` only while the plugin's view exists. The adapter's `Editor` therefore drops the targets
+(`ComponentHandler::dropMenu`) before it removes the view, when the editor closes or moves to another window, and a
+later choice is ignored.
 
 On a host without `HostMenuPopup`, `popup` fails while the menu holds plugin entries, so the plugin can read the host's
 entries with `getItem` and show a menu of its own. Calls off the adapter's main thread fail, and a host without
@@ -260,4 +262,4 @@ The host's menu does not cross plugin host processes yet (#2741), as with the CL
 
 The tests in `tests/vst3_contextmenu_tests.cpp` cover the item mapping, actions, popups with and without plugin entries,
 labels, limits, the targets' lifetime, failures and the main-thread refusals on the component handler, and through the
-adapter test plugin and its parameter trigger the way to the host and back.
+adapter test plugin and its parameter trigger the way to the host and back, also when the editor closes meanwhile.
