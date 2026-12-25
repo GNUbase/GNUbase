@@ -653,9 +653,21 @@ TEST_CASE(
 		CHECK(finished.at("result").at("slot").at("id") == slotId);
 	};
 
+	const auto current = [&client, slotId]
+	{
+		std::vector<std::string> names;
+		const Json listed = run(client, "plugin.presets", {{"slot", slotId}});
+		for (const Json& preset : listed.at("presets"))
+			if (preset.at("current") == true)
+				names.push_back(preset.at("name").get<std::string>());
+		return names;
+	};
+	CHECK(current().empty());
+
 	const int position = run(client, "history.get").at("position").get<int>();
 	step(1);
 	CHECK(value() == 6.0);
+	CHECK(current() == std::vector<std::string>{"Bright"});
 	step(1);
 	CHECK(value() == 12.0);
 	step(1);
@@ -706,6 +718,13 @@ TEST_CASE(
 	REQUIRE(presetsReady(client, slotId, "test:gain").at("presets").size() == 4);
 	step(1);
 	CHECK(value() == -6.0); // the user preset after Quiet
+	CHECK(current() == std::vector<std::string>{"Warm"});
+	run(client, "plugin.renamePreset", {{"slot", slotId}, {"name", "Warm"}, {"newName", "Cosy"}});
+	CHECK(current() == std::vector<std::string>{"Cosy"}); // it stays the current one
+	step(-1);
+	CHECK(value() == -12.0);
+	step(1);
+	CHECK(current() == std::vector<std::string>{"Cosy"});
 	step(1);
 	CHECK(value() == 6.0); // and wraps around to Bright
 
@@ -891,6 +910,14 @@ TEST_CASE("a plugin's user default preset is set, cleared, listed and loaded int
 	CHECK(run(client, "settings.get", {{"key", "plugins.defaultPresets"}}).at("value") == Json::object());
 	const ObjectId afterRemoval = insert();
 	REQUIRE(until([&] { return value(afterRemoval) == 0.0; }));
+
+	// Save as Default Preset (reference manual p. 569) saves and sets it in one command.
+	const Json asDefault = run(client, "plugin.savePreset", {{"slot", source}, {"name", "Default"}, {"default", true}});
+	REQUIRE(gnubase::test::waitForJob(client, asDefault.at("job").at("id").get<uint64_t>()).at("state") == "done");
+	CHECK(
+		run(client, "settings.get", {{"key", "plugins.defaultPresets"}}).at("value") == Json{{"test:gain", "Default"}});
+	const ObjectId saved = insert();
+	REQUIRE(until([&] { return value(saved) == -6.0; }));
 }
 
 TEST_CASE("plugin.compare switches a slot between its A and B settings, which the project keeps", "[integration]")

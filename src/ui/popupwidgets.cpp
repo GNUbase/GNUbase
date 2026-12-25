@@ -781,7 +781,8 @@ namespace gnubase::ui
 		// clicks its button.primary (also from a text field, and from a value field with autofocus, after it takes the
 		// number typed) unless the focused control takes Enter, and a click on an element with a result attribute
 		// closes it with that result. Closing sends a close event with the parameter "result", then closes the
-		// document.
+		// document. In the settings window (a document with the class g_embeddedDialogClass) it stays where the style
+		// sheets put it: only Escape does something, sending g_dialogLeaveEvent.
 		class Dialog final : public Rml::Element
 		{
 		public:
@@ -838,6 +839,14 @@ namespace gnubase::ui
 					(field != nullptr && !mainField && field->IsClassSet("editing")))
 					return;
 				const auto key = event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN);
+				if (embedded())
+				{
+					if (key != Rml::Input::KI_ESCAPE)
+						return;
+					event.StopPropagation();
+					DispatchEvent(g_dialogLeaveEvent, Rml::Dictionary());
+					return;
+				}
 				if (key == Rml::Input::KI_ESCAPE)
 				{
 					event.StopPropagation();
@@ -868,7 +877,7 @@ namespace gnubase::ui
 			void OnResize() override
 			{
 				Rml::Element::OnResize();
-				if (GetContext() == nullptr)
+				if (GetContext() == nullptr || embedded())
 					return;
 				if (fitHeight(*this))
 					GetContext()->RequestNextUpdate(0.0); // laid out again, and then moved inside the window
@@ -890,6 +899,13 @@ namespace gnubase::ui
 			void OnUpdate() override
 			{
 				Rml::Element::OnUpdate();
+				if (embedded() && std::exchange(m_placed, false))
+				{
+					// The layout while the document loaded placed it.
+					RemoveProperty("left");
+					RemoveProperty("top");
+					SetClass("scrolls", false);
+				}
 				if (GetContext() == nullptr || !m_placed ||
 					std::exchange(m_window, GetContext()->GetDimensions()) == GetContext()->GetDimensions())
 					return;
@@ -901,6 +917,12 @@ namespace gnubase::ui
 			}
 
 		private:
+			bool embedded() const
+			{
+				const Rml::ElementDocument* document = GetOwnerDocument();
+				return document != nullptr && document->IsClassSet(g_embeddedDialogClass);
+			}
+
 			void listen(Rml::Event& event)
 			{
 				// Drags of the widgets inside, such as a fader or a fade display, come here too: RmlUi doesn't let

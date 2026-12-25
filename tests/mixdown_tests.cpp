@@ -202,14 +202,15 @@ namespace
 		ObjectId clip = 0;
 	};
 
-	// What an offline render of the main mix gives from start, interleaved.
-	std::vector<float> rendered(Session& project, int64_t start, int64_t frames)
+	// What an offline render of the main mix gives from start, interleaved. before: frames rendered before this one,
+	// which the capture starts with.
+	std::vector<float> rendered(Session& project, int64_t start, int64_t frames, int64_t before = 0)
 	{
 		run(project.client, "transport.locate", {{"position", start}});
 		run(project.client, "transport.play");
 		run(project.client, "audio.render", {{"frames", frames}});
 		run(project.client, "transport.stop");
-		const Json parameters = {{"start", 0}, {"frames", frames}};
+		const Json parameters = {{"start", before}, {"frames", frames}};
 		Json left = parameters;
 		left["channel"] = 0;
 		Json right = parameters;
@@ -1947,6 +1948,51 @@ TEST_CASE("a mixdown exports an arranger chain in the order of its steps", "[int
 		ContainsSubstring("has no steps"));
 }
 
+TEST_CASE("a mixdown exports a rack instrument and a folder's group channel with what feeds them", "[integration]")
+{
+	Session project;
+	const Json rack = run(project.client, "track.add",
+		{{"type", "rackInstrument"}, {"timeBase", "linear"}, {"instrument", "testSynth"}, {"name", "Rack"}});
+	const auto synth = rack.at("channel").at("id").get<ObjectId>();
+	const Json midi = run(project.client, "track.add", {{"type", "midi"}, {"timeBase", "linear"}, {"output", synth}});
+	const Json part =
+		run(project.client, "midiPart.add", {{"track", midi.at("track").at("id")}, {"position", 0}, {"length", 48000}})
+			.at("part")
+			.at("id");
+	run(project.client, "note.add",
+		{{"part", part},
+			{"notes",
+				{{{"position", 0}, {"length", gnubase::time::g_ticksPerQuarter / 8}, {"pitch", 60},
+					{"velocity", 0.8}}}}});
+	const Json folder = run(project.client, "track.add",
+		{{"type", "folder"}, {"groupChannel", true}, {"format", "stereo"}, {"name", "Drums"}});
+	const auto drums = folder.at("channel").at("id").get<ObjectId>();
+	run(project.client, "channel.set", {{"channel", drums}, {"volume", -4.0}});
+	run(project.client, "channel.set", {{"channel", project.addTrack("Kick", 200)}, {"output", drums}});
+
+	// What the main mix renders with only the channel in it.
+	int64_t captured = 0;
+	const auto alone = [&](ObjectId other)
+	{
+		run(project.client, "channel.set", {{"channel", other}, {"mute", true}});
+		run(project.client, "audio.render", {{"frames", 4096}}); // the mutes glide there
+		captured += 4096;
+		std::vector<float> samples = rendered(project, 0, 5000, captured);
+		captured += 5000;
+		run(project.client, "channel.set", {{"channel", other}, {"mute", false}});
+		REQUIRE(peakOf(samples) > 0.01F);
+		return samples;
+	};
+	const Json files =
+		project.exportMixdown({{"channels", {synth, drums}}, {"start", 0}, {"end", 5000}, {"sampleFormat", "float32"}})
+			.at("files");
+	REQUIRE(files.size() == 2);
+	CHECK(files.at(0).at("name") == "Rack");
+	CHECK(files.at(1).at("name") == "Drums");
+	CHECK(firstDifference(readFile(files.at(0).at("path").get<std::string>()).samples, alone(drums)) == -1);
+	CHECK(firstDifference(readFile(files.at(1).at("path").get<std::string>()).samples, alone(synth)) == -1);
+}
+
 TEST_CASE("a mixdown exports channels dry or with their complete signal path", "[integration]")
 {
 	Session project;
@@ -2073,6 +2119,71 @@ TEST_CASE("a mixdown exports channels dry or with their complete signal path", "
 	CHECK_THAT(reject(project.client, "mixdown.export", refused), ContainsSubstring("twice"));
 	refused["channels"] = Json::array({midi});
 	CHECK_THAT(reject(project.client, "mixdown.export", refused), ContainsSubstring("no audio"));
+}
+
+TEST_CASE("an export prepares its later renders from the project that it started with", "[integration]")
+{
+	Session project;
+	const ObjectId bass = project.addTrack("Bass", 0);
+	const ObjectId lead = project.addTrack("Lead", 500);
+	run(project.client, "track.add", {{"type", "arranger"}, {"timeBase", "linear"}});
+	const Json section = run(project.client, "arranger.add", {{"position", 1000}, {"end", 3000}}).at("event").at("id");
+	const Json chain = run(project.client, "arranger.addChain", {{"name", "Twice"}}).at("chain").at("id");
+	run(project.client, "arranger.setChain", {{"chain", chain}, {"steps", {{{"event", section}, {"repeats", 2}}}}});
+	const Json markers = run(project.client, "track.add", {{"type", "marker"}, {"timeBase", "linear"}});
+	const auto cycle = [&](int64_t position, int64_t end)
+	{
+		return run(project.client, "marker.add",
+			{{"track", markers.at("track").at("id")}, {"type", "cycle"}, {"position", position}, {"end", end}})
+			.at("marker")
+			.at("id");
+	};
+	const Json ranges = {cycle(0, 2000), cycle(3000, 5000)};
+	Json settings = {{"name", "x"}, {"channels", {bass, lead}}, {"sampleFormat", "float32"}};
+	const bool chained = GENERATE(false, true);
+	const char* processing = GENERATE("insertsAndStrip", "completeSignalPath");
+	const bool queued = GENERATE(false, true);
+	INFO((chained ? "arranger chain, " : "cycle markers, ") << processing << (queued ? ", queued" : ""));
+	settings["processing"] = processing;
+	settings[chained ? "arrangerChains" : "cycleMarkers"] = chained ? Json::array({chain}) : ranges;
+	const auto audio = [](const Json& files)
+	{
+		std::vector<std::vector<float>> samples;
+		for (const Json& file : files)
+			samples.push_back(readFile(file.at("path").get<std::string>()).samples);
+		return samples;
+	};
+	const std::vector<std::vector<float>> expected = audio(project.exportMixdown(settings).at("files"));
+	REQUIRE(expected.size() == (chained ? 2 : 4));
+	settings["folder"] = (project.folder.path() / "edited").u8string();
+	if (queued)
+		run(project.client, "mixdown.queueAdd", {{"settings", settings}});
+	// Its first render runs while another client edits, so all others are made after that.
+	Client remote(project.engine, "remote");
+	const Json job = gnubase::test::whileHeld(project.engine, project.client,
+		queued ? "mixdown.queueExport" : "mixdown.export", queued ? Json::object() : settings,
+		[&](uint64_t)
+		{
+			run(remote, "channel.set", {{"channel", bass}, {"volume", -20.0}});
+			run(remote, "arranger.set", {{"event", section}, {"end", 1500}});
+			run(remote, "track.remove", {{"track", markers.at("track").at("id")}});
+			const Json tracks = run(remote, "project.get").at("tracks");
+			for (const Json& track : tracks)
+				if (track.at("channel") == lead)
+					run(remote, "track.remove", {{"track", track.at("id")}});
+		});
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	const Json& result = job.at("result");
+	const std::vector<std::vector<float>> actual =
+		audio(queued ? result.at("entries").at(0).at("files") : result.at("files"));
+	REQUIRE(actual.size() == expected.size());
+	for (size_t i = 0; i < expected.size(); ++i)
+	{
+		INFO("file " << i);
+		CHECK(peakOf(expected[i]) > 0.0F);
+		CHECK(firstDifference(actual[i], expected[i]) == -1);
+	}
 }
 
 TEST_CASE("a mixdown keeps the split outputs of a slot when it leaves out a track above", "[integration]")

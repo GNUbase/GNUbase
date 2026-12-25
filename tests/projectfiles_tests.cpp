@@ -2055,7 +2055,7 @@ TEST_CASE("a failed auto save's error waits while other modal dialogs are open, 
 	// dialogs.
 	app.keys().run("project.autoFades", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#auto-fades"); }));
-	app.keys().run("window.studioSetup", Json::object(), app.main(), nullptr);
+	app.keys().run("dialog.studioSetup", Json::object(), app.main(), nullptr);
 	REQUIRE(app.waitUntil([&app] { return shown(app, "#studio-setup"); }));
 	app.engine().advanceClock(g_pastInterval);
 	handleEarlierEvents(app);

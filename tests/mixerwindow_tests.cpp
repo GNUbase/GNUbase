@@ -5093,10 +5093,16 @@ TEST_CASE(
 						.contains("checked");
 		}));
 
-	// Open Audio Connections opens them in the mixer's window.
+	// Open Audio Connections opens them in the settings window.
 	click(app, window, "#mixer-functions");
 	click(app, window, "#mixer-functions-menu menuitem[function=audioConnections]");
-	REQUIRE(app.waitUntil([&] { return elements(app, window, "#audio-connections").size() == 1; }));
+	REQUIRE(app.waitUntil(
+		[&]
+		{
+			const ui::WindowId settings = app.appUi().settingsWindow();
+			return app.shell().find(settings) != nullptr &&
+				app.ui().dom(settings, "#audio-connections", 0).at("elements").size() == 1;
+		}));
 }
 
 TEST_CASE("bus strip sections send bus.set and follow engine values", "[ui]")

@@ -13,6 +13,8 @@ target_compile_definitions(gnubase-ui-thirdparty PUBLIC RMLUI_SDL_VERSION_MAJOR=
 target_link_libraries(gnubase-ui-thirdparty PUBLIC RmlUi::RmlUi SDL3::SDL3)
 
 add_library(gnubase-ui STATIC
+	accessibility.cpp
+	accessibility.h
 	articulationnames.cpp
 	articulationnames.h
 	audioparteditor.cpp
@@ -46,6 +48,8 @@ add_library(gnubase-ui STATIC
 	docking.h
 	drummachinepanel.cpp
 	drummachinepanel.h
+	elementinfo.cpp
+	elementinfo.h
 	enginebinding.cpp
 	enginebinding.h
 	eventdisplay.cpp
@@ -148,6 +152,8 @@ add_library(gnubase-ui STATIC
 	stringtable.h
 	tempotrack.cpp
 	tempotrack.h
+	textcase.cpp
+	textcase.h
 	themes.cpp
 	themes.h
 	timeformat.cpp

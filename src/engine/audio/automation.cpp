@@ -830,14 +830,21 @@ namespace gnubase::engine
 
 	std::unique_ptr<ChannelAutomation> busAutomation(const RenderBus& bus)
 	{
-		// The channel's strip lanes are the bus's: it has no fader, panner, sends or slots to automate.
+		// The channel's strip lanes and direct routing switches are the bus's: it has no fader, panner, sends or slots
+		// to automate.
 		RenderChannel channel;
 		channel.format = bus.format;
 		channel.sections = bus.sections;
 		channel.automation = bus.automation;
+		for (int slot = 0; slot < static_cast<int>(g_maxDirectRoutes); ++slot)
+			channel.directRoutes.push_back({slot, {}, ((bus.directRouting.actives >> slot) & 1) != 0});
 		std::unique_ptr<ChannelAutomation> automation = channelAutomation(channel, 0.0);
 		automation->lanes.erase(std::remove_if(automation->lanes.begin(), automation->lanes.end(),
-									[](const PlayedLane& lane) { return lane.kind != PlayedLane::Kind::Strip; }),
+									[](const PlayedLane& lane)
+									{
+										return lane.kind != PlayedLane::Kind::Strip &&
+											lane.target.type != AutomationTargetType::DirectRoute;
+									}),
 			automation->lanes.end());
 		return automation;
 	}
@@ -1322,6 +1329,45 @@ namespace gnubase::engine
 		m_processors.insert(m_processors.begin(), m_source.get());
 	}
 
+	namespace
+	{
+		// Writes the block's send controls and direct routing switches, as the events change them, into tap. Without
+		// one the switches' values are still kept, so that the gates of a first switch lane start at what plays.
+		void playControls(
+			ChannelState& state, const graph::EventBuffer& events, PreFaderTap* tap, uint32_t frames) noexcept
+		{
+			uint32_t frame = 0;
+			const auto fill = [&](uint32_t until) noexcept
+			{
+				until = std::min(until, frames);
+				if (tap == nullptr || until <= frame)
+					return;
+				for (size_t number = 0; number < static_cast<size_t>(tap->channels()); ++number)
+				{
+					ParameterRamp& ramp = state.sendLevels[number];
+					float* values = tap->channel(static_cast<int>(number));
+					uint32_t at = frame;
+					while (at < until && ramp.length != 0)
+						values[at++] = static_cast<float>(ramp.next());
+					std::fill(values + at, values + until, static_cast<float>(ramp.value));
+				}
+				frame = until;
+			};
+			for (const graph::ProcessEvent& event : events)
+				if (event.type == graph::ProcessEvent::Type::Parameter && event.parameter >= g_sendEvents &&
+					event.parameter < g_sendEvents + g_sendControls && event.offset < frames)
+				{
+					fill(event.offset);
+					const size_t control = event.parameter - g_sendEvents;
+					if (tap != nullptr)
+						state.sendLevels[control].set(event.parameterValue, event.ramp);
+					else if (control >= g_directRouteControls)
+						state.sendLevels[control].set(event.parameterValue, 0);
+				}
+			fill(frames);
+		}
+	}
+
 	BusStrip::BusStrip(std::shared_ptr<ChannelState> state, double volume, bool lookAhead, MeterPosition meterPosition)
 		: m_state(std::move(state)), m_volume(volume), m_lookAhead(lookAhead), m_meterPosition(meterPosition),
 		  m_faderEvents(graph::g_maxEventsPerBlock), m_sourceEvents(graph::g_maxEventsPerBlock),
@@ -1334,6 +1380,8 @@ namespace gnubase::engine
 		m_state->sections.prepare(sampleRate, maxFrames);
 		m_sampleRate = sampleRate;
 		m_smoothing = static_cast<uint32_t>(std::llround(sampleRate * g_faderSmoothing));
+		if (m_switches)
+			m_switches->prepare(maxFrames);
 	}
 
 	void BusStrip::process(const graph::ProcessContext& context) noexcept
@@ -1350,7 +1398,10 @@ namespace gnubase::engine
 		m_pluginEvents.clear();
 		m_delays.frames = context.frames;
 		m_state->automation.play(context.transport, m_noProcessors, m_noSlots, m_sourceEvents, m_faderEvents,
-			m_pluginEvents, m_smoothing, nullptr, 0, false, m_delays);
+			m_pluginEvents, m_smoothing, nullptr, 0, m_switches && m_chaseSwitches, m_delays);
+		if (context.frames != 0)
+			m_chaseSwitches = false;
+		playControls(*m_state, m_faderEvents, m_switches.get(), context.frames);
 		m_state->sections.processPre(m_faderEvents, context.audio, context.channels, context.frames);
 		if (m_meterPosition == MeterPosition::Input)
 			m_state->meter.process(context.audio, context.channels, context.frames, m_sampleRate);
@@ -1585,37 +1636,8 @@ namespace gnubase::engine
 		if (context.frames != 0)
 			m_chaseSendLevels = false;
 		// The source runs before every send node and direct routing switch, including when inserts separate it from
-		// the fader. Without a tap the switches' values are still kept, so that the gates of a first switch lane start
-		// at what plays; a new tap chases the send controls (tapSendLevels).
-		uint32_t frame = 0;
-		const auto fill = [&](uint32_t until) noexcept
-		{
-			until = std::min(until, context.frames);
-			if (!m_sendLevels || until <= frame)
-				return;
-			for (size_t number = 0; number < static_cast<size_t>(m_sendLevels->channels()); ++number)
-			{
-				ParameterRamp& ramp = m_state->sendLevels[number];
-				float* values = m_sendLevels->channel(static_cast<int>(number));
-				uint32_t at = frame;
-				while (at < until && ramp.length != 0)
-					values[at++] = static_cast<float>(ramp.next());
-				std::fill(values + at, values + until, static_cast<float>(ramp.value));
-			}
-			frame = until;
-		};
-		for (const graph::ProcessEvent& event : m_faderEvents)
-			if (event.type == graph::ProcessEvent::Type::Parameter && event.parameter >= g_sendEvents &&
-				event.parameter < g_sendEvents + g_sendControls && event.offset < context.frames)
-			{
-				fill(event.offset);
-				const size_t control = event.parameter - g_sendEvents;
-				if (m_sendLevels)
-					m_state->sendLevels[control].set(event.parameterValue, event.ramp);
-				else if (control >= g_directRouteControls)
-					m_state->sendLevels[control].set(event.parameterValue, 0);
-			}
-		fill(context.frames);
+		// the fader. A new tap chases the send controls (tapSendLevels).
+		playControls(*m_state, m_faderEvents, m_sendLevels.get(), context.frames);
 
 		if (m_monitoring && context.frames > 0)
 		{

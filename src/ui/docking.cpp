@@ -555,6 +555,14 @@ namespace gnubase::ui
 		element.DispatchEvent(g_sectionsAddedEvent, {});
 	}
 
+	std::string setupPaneRml(const std::string& id, const std::string& set)
+	{
+		return R"(<menu id=")" + id + R"(" class="setup-pane"><div setup-presets=")" + set +
+			R"("/><button setup-preset-save=")" + set + R"(">Save Preset</button><button setup-all=")" + set +
+			R"(">Show All</button><button setup-reset=")" + set + R"(">Reset All</button><div setup=")" + set +
+			R"("/></menu>)";
+	}
+
 	void Docking::arrangeSections(Rml::Element& element)
 	{
 		// An element made for the document, or taken out of it, has none (Element::SetParent).
@@ -1569,6 +1577,23 @@ namespace gnubase::ui
 		if (entry.value("fittedWidth", Json()) == width)
 			return;
 		entry["fittedWidth"] = width;
+		m_unsaved = true;
+	}
+
+	std::string Docking::windowPage(const std::string& name) const
+	{
+		const Json* page = find(m_layout, {"windows", name, "page"});
+		return page != nullptr && page->is_string() ? page->get<std::string>() : std::string();
+	}
+
+	void Docking::setWindowPage(const std::string& name, const std::string& page)
+	{
+		Json& entry = m_layout["windows"][name];
+		if (!entry.is_object())
+			entry = Json::object();
+		if (entry.value("page", Json()) == page)
+			return;
+		entry["page"] = page;
 		m_unsaved = true;
 	}
 
