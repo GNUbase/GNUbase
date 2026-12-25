@@ -326,8 +326,13 @@ namespace gnubase::engine::plugins
 					return current->failed(); // meanwhile, such as a crash
 				if (data.empty())
 					return true;
-				LiveState saved{
-					plugin, base, std::make_shared<const std::vector<uint8_t>>(std::move(data)), std::move(delivered)};
+				// The same as last time stays the same buffer: every render of a command keeps the states it asked for
+				// until the last one is done, and they can be megabytes (#3055).
+				const std::optional<LiveState> last = savedLast();
+				LiveState::State blob = last && last->state && *last->state == data
+					? last->state
+					: std::make_shared<const std::vector<uint8_t>>(std::move(data));
+				LiveState saved{plugin, base, std::move(blob), std::move(delivered)};
 				const std::scoped_lock lock(mutex);
 				live = std::move(saved);
 				return true;

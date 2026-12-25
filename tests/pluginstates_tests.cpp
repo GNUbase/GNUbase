@@ -805,6 +805,66 @@ TEST_CASE("the inserts on a render's new track have what a plugin had when the r
 	CHECK(stateNow(session, dir, session.slot) == Bytes{'P', 1, 2, 25});
 }
 
+TEST_CASE("every file of a render in place has the plugin states of the command (#3055)", "[integration]")
+{
+	const bool instrument = GENERATE(false, true);
+	const std::string render = GENERATE(as<std::string>{}, "tracks", "separateEvents", "completeSignalPath");
+	CAPTURE(instrument, render);
+	const test::TempDir dir;
+	Session session(instrument);
+	Client& client = session.client;
+	session.make();
+	addContent(session, dir);
+	session.choosePatch(session.slot);
+	ObjectId last = session.slot; // the plugin of the last file
+	Json parameters = {{"tracks", {session.track}}, {"tail", 0}, {"folder", dir.path().u8string()}};
+	if (render == "separateEvents")
+	{
+		parameters["mode"] = render;
+		// The same again, a second later.
+		const Json project = run(client, "project.get");
+		const Json event = project.at(instrument ? "midiParts" : "audioEvents").at(0).at("id");
+		run(client, "event.duplicate", {{"events", {event}}});
+	}
+	else
+	{
+		const Json copy = run(client, "track.duplicate", {{"track", session.track}}).at("track");
+		session.settle();
+		parameters["tracks"].push_back(copy.at("id"));
+		const auto channel = copy.at("channel").get<ObjectId>();
+		last = instrument
+			? channel
+			: run(client, "plugin.list", {{"channel", channel}}).at("slots").at(0).at("id").get<ObjectId>();
+		if (render == "completeSignalPath")
+			parameters["processing"] = render;
+	}
+	const std::filesystem::path file = dir.path() / "song.dawproject";
+	const Json job = test::whileHeld(session.engine, client, "track.renderInPlace", parameters,
+		[&](uint64_t /*job*/)
+		{
+			session.choosePatch(last);
+			run(client, "project.save", {{"path", file.u8string()}}); // which asks the plugins for their states
+		});
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	REQUIRE(savedIn(file, last).state == Bytes{'P', 1, 2, 25});
+	std::vector<float> peaks;
+	const Json& rendered = job.at("result").at("media");
+	const Json project = run(client, "project.get");
+	for (const Json& media : project.at("media"))
+		if (std::find(rendered.begin(), rendered.end(), media.at("id")) != rendered.end())
+		{
+			const std::unique_ptr<AudioFileReader> reader = AudioFileReader::open(media.at("path").get<std::string>());
+			const auto frames = static_cast<size_t>(reader->info().frames);
+			std::vector<float> samples(frames * static_cast<size_t>(reader->info().channels));
+			REQUIRE(reader->read(samples.data(), frames) == frames);
+			peaks.push_back(*std::max_element(samples.begin(), samples.end()));
+		}
+	REQUIRE(peaks.size() == 2);
+	CHECK(peaks[0] > 0.01f);
+	CHECK(peaks[1] == Catch::Approx(peaks[0]));
+}
+
 TEST_CASE("an edit that a running render refuses leaves a hosted plugin as it is", "[integration]")
 {
 	const bool instrument = GENERATE(false, true);

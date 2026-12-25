@@ -383,8 +383,10 @@ and FX chain presets and copied plugin settings (see above).
   it in its job, the commands on the command thread, also `track.renderInPlace` for the slots that it copies onto its
   new track, so that a save while it renders doesn't change them. They wait for 10 seconds at most
   (`Deadlines::states`), which includes what the plugin job thread does first, such as loading another plugin. The
-  renders of one export or export queue all get what the plugins held when it started, whatever is saved while they
-  run.
+  renders of one export or export queue all get what the plugins held when it started, and the files of one render in
+  place or freeze what they held at the command, whatever is saved while they run (#3055): `PendingStates` keeps the
+  states that its own job saved, and for a plugin that didn't save then what it had saved last. A state with the same
+  bytes as the plugin's last one stays the same buffer, so many renders don't each hold a copy.
 - They put it into their copy of the slot (`LiveState::store`), never into the project itself: the plugin isn't made
   again, there is no undo step, and undo doesn't put an older state into a plugin that went on.
 - The values set with `parameter.set` that the plugin has are part of its state, so they are left out of the copy: the
@@ -539,7 +541,11 @@ the divider is after every slot.
   saved channels and a dry render's new track have what the plugin changed itself, and a recall keeps the slot and its
   automation; removed and undone plugins, those of frozen tracks and those of channels that change their format come
   back as they were, also in a project saved while the track is frozen. An edit or a preset load that a running render
-  refuses leaves the slot, the running plugin and what it changed itself as they were.
+  refuses leaves the slot, the running plugin and what it changed itself as they were. Every file of an export, an
+  export queue and a render in place (of two tracks, of separate events and with the complete signal path, #3055) has
+  the states from its start, though the plugin changes and the project is saved meanwhile.
+- `tests/pluginslots_tests.cpp`: the states saved for one caller stay as they are when the plugin saves others later,
+  also for a plugin that didn't save, and equal states are one buffer (#3055).
 - `tests/plugincommands_tests.cpp`: `plugin.set` `split` sets, announces (`plugin.changed` as `plugin.get` describes
   the slot), undoes and redoes it, and turns off with null; both sides to one channel; refused destinations (unknown,
   stereo, MIDI, the slot's own channel, a loop through the destination's audio or another slot's split, whichever end
