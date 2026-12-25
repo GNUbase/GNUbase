@@ -9,6 +9,7 @@
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <array>
 #include <cmath>
 #include <cstring>
@@ -753,8 +754,9 @@ TEST_CASE("a send keeps its delay line when another send of its channel gains a 
 	const auto snapshot = [preFader](bool firstSend)
 	{
 		RenderSnapshot snapshot;
-		snapshot.busses = {{1, BusDirection::Input, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}},
-			{2, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}}};
+		snapshot.busses = {
+			{1, BusDirection::Input, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}, {}},
+			{2, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}, {}}};
 		RenderChannel t1;
 		t1.id = 10;
 		t1.input = 0;                                       // from the input bus
@@ -875,6 +877,262 @@ TEST_CASE("a delay line whose compensation drops to zero fades out into the inpu
 				expected = old + ((expected - old) * ramp);
 			}
 			CHECK(after.audio(2)[0][i] == expected);
+		}
+	}
+}
+
+namespace
+{
+	// An input that reaches the output directly and through a silent processor with latency: the output is the direct
+	// path alone, as late as its delay line makes it. The input counts up, so an output sample tells its delay.
+	GraphDesc besideLatency(uint32_t latency, int channels = 1)
+	{
+		GraphDesc graph;
+		graph.nodes.push_back(node(NodeKind::InputBus, channels));
+		graph.nodes.push_back(node(NodeKind::PluginSlot, 1, std::make_shared<Latent>(latency)));
+		graph.nodes.push_back(node(NodeKind::OutputBus, 1));
+		graph.audio = {{0, 1}, {0, 2}, {1, 2}};
+		return graph;
+	}
+
+	float countedInput(uint32_t frame)
+	{
+		return static_cast<float>(frame + 1);
+	}
+
+	// Plays frames frames from position on, moves it past them, and returns the output's first channel.
+	std::vector<float> playCounted(const CompiledGraph& compiled, uint32_t& position, uint32_t frames)
+	{
+		for (int c = 0; c < compiled.outputChannels(0); ++c)
+			for (uint32_t i = 0; i < frames; ++i)
+				compiled.audio(0)[c][i] = countedInput(position + i);
+		compiled.process(frames);
+		position += frames;
+		return channel(compiled, 2, 0, frames);
+	}
+}
+
+TEST_CASE("a delay line that comes back after its fade starts empty and replays nothing", "[unit]")
+{
+	constexpr uint32_t frames = 16;
+	const uint32_t latency = GENERATE(5U, 8U, 12U); // shorter than the old line, the same, longer
+	const bool rebuiltBetween = GENERATE(false, true);
+	CAPTURE(latency, rebuiltBetween);
+	uint32_t position = 0;
+	const CompiledGraph before(besideLatency(8), g_sampleRate, g_maxFrames);
+	for (int block = 0; block < 4; ++block)
+		playCounted(before, position, frames);
+
+	const auto playsInput = [&position](const CompiledGraph& compiled)
+	{
+		const uint32_t start = position;
+		return playCounted(compiled, position, frames).front() == countedInput(start);
+	};
+	const CompiledGraph without(besideLatency(0), g_sampleRate, g_maxFrames, &before);
+	playCounted(without, position, frames); // the fade takes 8 of these frames
+	for (int block = 0; block < 4; ++block)
+		CHECK(playsInput(without));
+	const CompiledGraph again(besideLatency(0), g_sampleRate, g_maxFrames, &without);
+	if (rebuiltBetween)
+		CHECK(playsInput(again));
+
+	const uint32_t back = position;
+	const CompiledGraph after(besideLatency(latency), g_sampleRate, g_maxFrames, rebuiltBetween ? &again : &without);
+	for (int block = 0; block < 3; ++block)
+	{
+		const uint32_t start = position;
+		const std::vector<float> out = playCounted(after, position, frames);
+		for (uint32_t i = 0; i < frames; ++i)
+		{
+			CAPTURE(start + i - back);
+			CHECK(out[i] == (start + i < back + latency ? 0.0f : countedInput(start + i - latency)));
+		}
+	}
+}
+
+TEST_CASE("a delay line of a graph that never played isn't faded out", "[unit]")
+{
+	uint32_t position = 0;
+	const CompiledGraph before(besideLatency(0), g_sampleRate, g_maxFrames);
+	playCounted(before, position, 16);
+	const CompiledGraph skipped(besideLatency(8), g_sampleRate, g_maxFrames, &before);
+	const CompiledGraph after(besideLatency(0), g_sampleRate, g_maxFrames, &skipped);
+	const uint32_t start = position;
+	const std::vector<float> out = playCounted(after, position, 16);
+	for (uint32_t i = 0; i < 16; ++i)
+	{
+		CAPTURE(i);
+		CHECK(out[i] == countedInput(start + i));
+	}
+}
+
+TEST_CASE("a delay line that comes back or changes its length during a take-over plays no wrong audio", "[unit]")
+{
+	// Three graphs replace each other so quickly that the second is still holding or fading when the third comes.
+	// Whatever plays then is the input, never later than the longest of the delays and never earlier than the
+	// shortest, and at the end it has the third graph's delay.
+	struct Change
+	{
+		uint32_t first;
+		uint32_t second;
+		uint32_t third;
+	};
+	const Change change = GENERATE(Change{16, 0, 16}, Change{16, 0, 10}, Change{16, 0, 30}, // back during the fade
+		Change{16, 0, 0},                                                                   // still gone
+		Change{8, 40, 8}, Change{8, 40, 20}, Change{8, 40, 60}, Change{8, 40, 0}, Change{8, 40, 40},
+		Change{8, 40, 5},                                        // during the hold of a longer line, or its crossfade
+		Change{40, 8, 40}, Change{40, 8, 20}, Change{40, 8, 0}); // during the crossfade into a shorter one
+	const uint32_t frames = GENERATE(1U, 4U, 7U);
+	const uint32_t blocksBetween = GENERATE(1U, 3U, 9U);
+	CAPTURE(change.first, change.second, change.third, frames, blocksBetween);
+	uint32_t position = 0;
+	const CompiledGraph first(besideLatency(change.first), g_sampleRate, g_maxFrames);
+	while (position < 100)
+		playCounted(first, position, frames);
+	const CompiledGraph second(besideLatency(change.second), g_sampleRate, g_maxFrames, &first);
+	for (uint32_t block = 0; block < blocksBetween; ++block)
+		playCounted(second, position, frames);
+
+	// A fade that is over leaves nothing to take over: the new line starts empty, as the test above checks.
+	const bool gone = change.second == 0 && frames * blocksBetween >= change.first;
+	const uint32_t swap = position;
+	const CompiledGraph third(besideLatency(change.third), g_sampleRate, g_maxFrames, &second);
+	const auto [shortest, longest] = std::minmax({change.first, change.second, change.third});
+	while (position < swap + 300)
+	{
+		const uint32_t start = position;
+		const std::vector<float> out = playCounted(third, position, frames);
+		for (uint32_t i = 0; i < frames; ++i)
+		{
+			const uint32_t frame = start + i;
+			const float delay = countedInput(frame) - out[i];
+			CAPTURE(frame - swap, delay);
+			if (gone && frame < swap + change.third)
+			{
+				CHECK(out[i] == 0.0f);
+				continue;
+			}
+			CHECK(delay >= static_cast<float>(shortest) - 0.01f);
+			CHECK(delay <= static_cast<float>(longest) + 0.01f);
+			if (frame >= swap + 200)
+				CHECK(delay == static_cast<float>(change.third));
+		}
+	}
+}
+
+TEST_CASE("a delay line whose sender changes its channel count isn't faded out", "[unit]")
+{
+	// The old line has one channel, so the second one of the new sender has no samples in it.
+	uint32_t position = 0;
+	const CompiledGraph before(besideLatency(8), g_sampleRate, g_maxFrames);
+	for (int block = 0; block < 4; ++block)
+		playCounted(before, position, 16);
+	const CompiledGraph after(besideLatency(0, 2), g_sampleRate, g_maxFrames, &before);
+	const CompiledGraph reference(besideLatency(0, 2), g_sampleRate, g_maxFrames);
+	uint32_t same = position;
+	CHECK(playCounted(after, position, 16) == playCounted(reference, same, 16));
+}
+
+TEST_CASE("a channel keeps its delay lines when its post-fader slots are added, moved and removed", "[unit]")
+{
+	// T1 is delayed by the latency of a slot on the silent T2 where both arrive. T1's own slots pass its audio
+	// unchanged, so whatever happens to them the mix stays the input, late by the latency.
+	constexpr uint32_t latency = 21;
+	enum class Path : uint8_t
+	{
+		Bus,       // both play into the main mix
+		Channel,   // both play into a group channel
+		Direct,    // T1 plays into the main mix by its second direct route, whose automated switch has a node
+		SideChain, // T1 plays into the side-chain input of a slot
+		Slot,      // T1's slot 20 has T2 as its side-chain source, so its main input is delayed
+	};
+	const Path path = GENERATE(Path::Bus, Path::Channel, Path::Direct, Path::SideChain, Path::Slot);
+	const uint32_t frames = GENERATE(4U, 16U, 64U);
+	CAPTURE(static_cast<int>(path), frames);
+	const auto compile = [path, latency](
+							 const std::vector<ObjectId>& slots, size_t preFader, const CompiledGraph* previous)
+	{
+		RenderSnapshot snapshot;
+		snapshot.busses = {
+			{1, BusDirection::Input, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}, {}},
+			{2, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}, {}}};
+		const RenderTarget bus{RenderTarget::Kind::Bus, 1};
+		const RenderTarget group{RenderTarget::Kind::Channel, 2};
+		RenderChannel t1;
+		t1.id = 10;
+		t1.input = 0;
+		RenderChannel t2;
+		t2.id = 11;
+		RenderChannel r;
+		r.id = 12;
+		r.output = bus;
+		RenderSlot late;
+		late.id = 30;
+		t2.slots.push_back(late);
+		for (size_t i = 0; i < slots.size(); ++i)
+		{
+			RenderSlot slot;
+			slot.id = slots[i];
+			slot.preFader = i < preFader;
+			if (path == Path::Slot && slot.id == 20)
+				slot.sideChain.push_back({0, 1, 1.0f, false});
+			t1.slots.push_back(std::move(slot));
+		}
+		t1.output = path == Path::Channel ? group : bus;
+		t2.output = t1.output;
+		if (path == Path::Direct)
+		{
+			t1.directRoutes.push_back({1, bus, true});
+			t1.outputs.push_back(bus);
+			RenderAutomationLane lane;
+			lane.target.type = AutomationTargetType::DirectRoute;
+			t1.automation.push_back(std::move(lane));
+		}
+		if (path == Path::SideChain)
+		{
+			RenderSlot keyed;
+			keyed.id = 40;
+			r.slots.push_back(std::move(keyed));
+			t1.output = {RenderTarget::Kind::SideChain, 2, 40};
+			t2.output = group;
+		}
+		snapshot.channels = {t1, t2, r};
+		GraphDesc graph = describe(snapshot);
+		for (NodeDesc& desc : graph.nodes)
+			if (desc.kind == NodeKind::PluginSlot && desc.object == 30)
+				desc.processor = std::make_shared<Latent>(latency);
+			else if (desc.kind == NodeKind::PluginSlot && desc.object == 40)
+				desc.processor = std::make_shared<SideChainOutput>();
+		return std::make_unique<CompiledGraph>(graph, g_sampleRate, g_maxFrames, previous);
+	};
+
+	// The slots from top to bottom and how many of them are before the fader. Slot 20 always stays with Path::Slot.
+	using Slots = std::pair<std::vector<ObjectId>, size_t>;
+	std::vector<Slots> steps = {{{20}, 0}, {{20, 21}, 0}, {{21, 20}, 0}, {{20, 22, 23}, 0}, {{23, 24, 20}, 0},
+		{{24, 23, 20}, 1}, {{23, 20}, 2}, {{20, 23}, 1}, {{20}, 0}};
+	if (path != Path::Slot)
+		steps.insert(steps.end(), {{{}, 0}, {{21, 22}, 0}, {{}, 0}});
+	std::unique_ptr<CompiledGraph> playing;
+	uint32_t position = 0;
+	for (size_t step = 0; step < steps.size(); ++step)
+	{
+		CAPTURE(step);
+		std::unique_ptr<CompiledGraph> next = compile(steps[step].first, steps[step].second, playing.get());
+		playing = std::move(next);
+		const uint32_t end = position + 64;
+		while (position < end)
+		{
+			for (uint32_t i = 0; i < frames; ++i)
+				for (int c = 0; c < 2; ++c)
+					playing->audio(0)[c][i] = countedInput(position + i);
+			playing->process(frames);
+			for (int c = 0; c < 2; ++c)
+			{
+				const std::vector<float> out = channel(*playing, playing->find(2), c, frames);
+				for (uint32_t i = 0; i < frames; ++i)
+					CHECK(out[i] == (position + i < latency ? 0.0f : countedInput(position + i - latency)));
+			}
+			position += frames;
 		}
 	}
 }
@@ -1016,9 +1274,9 @@ TEST_CASE("output busses without latency keep the graph's path latency at zero",
 TEST_CASE("only an output bus without a parent bus or channel plays on the device", "[unit]")
 {
 	RenderSnapshot snapshot;
-	snapshot.busses = {{1, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}},
-		{2, BusDirection::Output, ChannelFormat::Stereo, {}, 0, {0, 1}, false, 0.0, 0, {}, {}, {}, {}},
-		{3, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}}};
+	snapshot.busses = {{1, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}, {}},
+		{2, BusDirection::Output, ChannelFormat::Stereo, {}, 0, {0, 1}, false, 0.0, 0, {}, {}, {}, {}, {}},
+		{3, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}, {}}};
 	snapshot.busses[2].parentChannel = 7; // a group's child bus; its parent channel is not in the snapshot
 	const GraphDesc graph = describe(snapshot);
 	REQUIRE(graph.nodes.size() == 3);
@@ -1031,8 +1289,8 @@ TEST_CASE("the graph of a render snapshot routes channels to busses, groups and 
 {
 	// Busses: stereo in, stereo out. Channels: audio track -> group -> out, MIDI track -> instrument -> out.
 	RenderSnapshot snapshot;
-	snapshot.busses = {{1, BusDirection::Input, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}},
-		{2, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}}};
+	snapshot.busses = {{1, BusDirection::Input, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}, {}},
+		{2, BusDirection::Output, ChannelFormat::Stereo, {}, -1, {}, false, 0.0, 0, {}, {}, {}, {}, {}}};
 	RenderChannel audio;
 	audio.id = 10;
 	audio.input = 0;

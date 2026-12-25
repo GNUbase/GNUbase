@@ -5,7 +5,7 @@
 	<script>
 		InstrumentPresets = {}
 		local browser = InstrumentPresets
-		local events = {"instrument.presetsChanged", "plugin.presetsChanged", "channel.changed", "track.removed",
+		local events = {"instrument.presetsChanged", "plugin.presetsChanged", "plugin.removed", "channel.changed", "track.removed",
 			"project.reset", "job.finished"}
 		local function escape(value)
 			return tostring(value):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"})
@@ -21,6 +21,11 @@
 			local span = '<span data-i18n-user="">' .. escape(table.concat(files, ", ")) .. "</span>"
 			local text = escape(gnubase.ui.translate{id="instrumentPresets.missingSamples", arguments={files="\x1f"}})
 			document:GetElementById("instrument-preset-message").inner_rml = text:gsub("\x1f", function() return span end)
+		end
+		-- What it is for: an instrument's channel (the attribute channel), whose id is also the slot of a hosted plugin,
+		-- or an insert slot (the attribute slot).
+		local function target(document)
+			return tonumber(document:GetAttribute("slot") or document:GetAttribute("channel"))
 		end
 		local function chosen(document)
 			return document:GetElementById("instrument-preset-list"):GetAttribute("value") or ""
@@ -67,15 +72,17 @@
 				return
 			end
 			st.refreshing = true
-			local channel = tonumber(document:GetAttribute("channel"))
-			local ok, listed = pcall(gnubase.instrument.presets, {channel = channel})
+			local insert = document:GetAttribute("slot") ~= nil
+			local ok, listed = pcall(insert and gnubase.plugin.get or gnubase.instrument.presets,
+				{[insert and "slot" or "channel"] = target(document)})
 			if not ok then
 				st.refreshing = false
 				userMessage(document, listed)
 				return
 			end
+			if insert then listed = {instrument = listed.slot.plugin} end
 			st.instrument, st.track, st.readOnly = listed.instrument, listed.track, listed.readOnly
-			local hostedOk, plugin = pcall(gnubase.plugin.presets, {slot = channel})
+			local hostedOk, plugin = pcall(gnubase.plugin.presets, {slot = target(document)})
 			local presets, pending
 			if hostedOk then
 				st.hosted = true
@@ -95,7 +102,8 @@
 				local value = presetValue(st, preset, index)
 				local added = select:Add(escape(preset.name), value)
 				select.options[added + 1].element:SetAttribute("data-i18n-user", "")
-				if value == selected then kept = true end
+				-- It opens with the preset that was loaded last.
+				if value == selected or (not st.listed and preset.current) then selected, kept = value, true end
 			end
 			if #presets == 0 then
 				select:Add(escape(gnubase.ui.translate{id=st.hosted and "instrumentPresets.noHostedPresets"
@@ -105,7 +113,7 @@
 			element:SetAttribute("value", kept and selected or first)
 			document:GetElementById("instrument-preset-label").inner_rml =
 				escape(gnubase.ui.translate{id=st.hosted and "instrumentPresets.preset" or "instrumentPresets.userPreset"})
-			st.refreshing = false
+			st.refreshing, st.listed = false, true
 			browser.selected(document)
 			if st.refreshAgain then
 				st.refreshAgain = false
@@ -157,7 +165,7 @@
 			if st.hosted then
 				local preset = chosenPreset(st, chosen(document))
 				if not preset or not library(document, gnubase.plugin.renamePreset,
-					{slot = tonumber(document:GetAttribute("channel")), name = preset.name, newName = newName},
+					{slot = target(document), name = preset.name, newName = newName},
 					gnubase.ui.translate{id="instrumentPresets.renamed"}) then return end
 				for index, each in ipairs(st.presets) do
 					if each.source == "user" and each.name == newName then
@@ -179,7 +187,7 @@
 			local preset = chosenPreset(st, chosen(document))
 			if not preset then return end
 			if st.hosted then
-				library(document, gnubase.plugin.removePreset, {slot = tonumber(document:GetAttribute("channel")),
+				library(document, gnubase.plugin.removePreset, {slot = target(document),
 					name = preset.name}, gnubase.ui.translate{id="instrumentPresets.removed"})
 				return
 			end
@@ -212,7 +220,11 @@
 					return
 				end
 				if event.name == "project.reset" or (event.name == "track.removed" and event.data.track == st.track)
-					or (event.name == "channel.changed" and event.data.channel.id == tonumber(document:GetAttribute("channel"))
+					or (event.name == "plugin.removed" and event.data.slot == target(document))
+					-- A removed track takes its insert slots along without plugin.removed.
+					or (event.name == "track.removed" and document:GetAttribute("slot") ~= nil
+						and not pcall(gnubase.plugin.get, {slot = target(document)}))
+					or (event.name == "channel.changed" and event.data.channel.id == target(document)
 						and event.data.channel.instrument ~= st.instrument) then
 					document:Close()
 					return
@@ -221,7 +233,7 @@
 					refresh(document)
 				elseif event.name == "plugin.presetsChanged" and st.hosted then
 					local data = event.data
-					if data.plugin == st.plugin or data.slot == tonumber(document:GetAttribute("channel")) then
+					if data.plugin == st.plugin or data.slot == target(document) then
 						refresh(document)
 					end
 				end
@@ -251,7 +263,7 @@
 		function browser.save(document)
 			local st = browser.current
 			if not st then return end
-			local channel = tonumber(document:GetAttribute("channel"))
+			local channel = target(document)
 			local name = document:GetElementById("instrument-preset-name"):GetAttribute("value") or ""
 			local attributes = {}
 			for _, attribute in ipairs(attributeNames) do
@@ -285,7 +297,7 @@
 		function browser.load(document)
 			local st = browser.current
 			if not st then return end
-			local channel = tonumber(document:GetAttribute("channel"))
+			local channel = target(document)
 			if st.hosted then
 				local preset = chosenPreset(st, chosen(document))
 				if not preset then return end

@@ -170,6 +170,9 @@ namespace gnubase::engine::plugins
 
 		// [main] Loads a state the plugin saved, e.g. from a project file, before it is activated.
 		bool loadState(const std::vector<uint8_t>& state, plugin::StateContext context = plugin::StateContext::Project);
+		// [main] Takes back the last loadState or loadPreset: loads the state the plugin had before it, which holds the
+		// values set that the plugin had then, so setParameters doesn't send these again.
+		bool restoreState(const std::vector<uint8_t>& before);
 		// [main] Saves the plugin's state with the context, e.g. for a preset file.
 		bool saveState(std::vector<uint8_t>& data, plugin::StateContext context);
 		// [main] Whether the plugin has a state to save.
@@ -180,16 +183,19 @@ namespace gnubase::engine::plugins
 		// [command thread] The values for the plugin's parameters, by parameter id: from the next block on, those
 		// that changed since the last call reach the plugin as parameter changes at the block's start, up to half a
 		// block's events per block and the rest in the blocks after it. A parameter
-		// that has no value any more goes back to its default; others keep what the plugin has, e.g. from its state.
-		// Values of parameters the plugin doesn't have are ignored. Returns whether a value changed.
-		bool setParameters(const std::map<uint32_t, double>& values);
+		// without a value, or that has none any more, keeps what the plugin has, e.g. from its state (#3029). own: the
+		// parameters that the plugin changed itself after their value was set, which it keeps until they are set again,
+		// also to the same value. Values of parameters the plugin doesn't have are ignored. Returns whether the plugin
+		// gets a value.
+		bool setParameters(const std::map<uint32_t, double>& values, const std::set<uint32_t>& own = {});
 		// [main] The values of setParameters that the plugin has, by parameter id, for whoever stores its state
 		// instead of them.
 		struct Delivered
 		{
 			double set = 0.0;
 			// The value the plugin reports, if its state may lack it: no block ran since a flush handed it over, and a
-			// VST3 plugin's processor, whose state it is, learns values in blocks only.
+			// VST3 plugin's processor, whose state it is, learns values in blocks only. The adapter gives it one before
+			// it saves, which a plugin that can't be activated doesn't get.
 			std::optional<double> reported;
 		};
 		// Those that still wait for a block are left out.
@@ -199,6 +205,9 @@ namespace gnubase::engine::plugins
 		// over with Params::flushParams, and reports what the plugin changed itself, e.g. in its editor. Does nothing
 		// while the plugin is active, as its next block does both.
 		void flushParameters();
+		// [main] While the plugin is inactive: hands it these values, by parameter id, whatever setParameters gave it.
+		// For a built-in plugin, which gets its values with the automation while it is active.
+		void giveParameters(const std::map<uint32_t, double>& values);
 
 		// [any] From the next block on, the slot outputs its input while the plugin keeps processing, crossfading over
 		// that block. The input is delayed by the plugin's latency, which the slot keeps reporting, so bypassing
@@ -294,8 +303,9 @@ namespace gnubase::engine::plugins
 		// Guards the parameter data up to m_published against capture, rescan and setParameters. The audio thread
 		// takes no lock: it reads only the table it holds, m_heldTable.
 		mutable std::mutex m_parameterDataMutex;
-		std::vector<double> m_defaults;           // by the plugin's parameter index
-		std::vector<std::optional<double>> m_set; // what setParameters set last, by the same index
+		std::vector<std::optional<double>> m_set; // what setParameters set last, by the plugin's parameter index
+		std::vector<bool> m_own;                  // the same index: the plugin changed it itself since
+		std::map<uint32_t, double> m_setBefore;   // what the plugin had of m_set before the last capture, by id
 		// The published tables that the audio thread may still use, oldest first; the last is the current one. The
 		// audio thread only ever moves on to newer tables, so those older than the one it holds are free to go.
 		std::vector<std::unique_ptr<ParameterTable>> m_tables;

@@ -8,10 +8,10 @@ themselves are in [channel-strip.md](channel-strip.md) and [routing.md](routing.
 ## In the engine
 
 -  **`channel.copySettings`** `{channel}` copies a channel's settings for `channel.pasteSettings`: the pre section, the
-  equalizer, the strip, the sends and the inserts (the plugin slots, with their plugins' parameters and state, and
-  `preFaderSlots`). Not the fader, the pan, the buttons, the routing or the notes. It has a clipboard of its own,
-  outside the project and its undo history (`src/engine/document/channelsettings.cpp`), like `automation.copy`'s; MIDI
-  and VCA channels have no settings to copy.
+  equalizer, the strip, the sends and the inserts (the plugin slots, with their plugins' parameters and state as they
+  are now, also what was changed in a hosted plugin's editor, and `preFaderSlots`). Not the fader, the pan, the
+  buttons, the routing or the notes. It has a clipboard of its own, outside the project and its undo history
+  (`src/engine/document/channelsettings.cpp`), like `automation.copy`'s; MIDI and VCA channels have no settings to copy.
 - **`channel.pasteSettings`** `{channels}` gives each channel what was copied, in one undo step (Paste Channel
   Settings): the copy as it was when it was copied, whatever the source does since. A channel's inserts are replaced by
   copies of the copied ones, and the automation of the plugins it had goes with them, as with `plugin.remove`. A send
@@ -45,7 +45,7 @@ and the notepad too with Set up Window Layout, which keeps the window's own layo
 .mixer.channel-settings
   .toolbar.mixer-toolbar
     #settings-previous, #settings-next   Go to Previous and Next Mixer Channel: the tracks' channels in the mixer's order; disabled at the ends
-    .settings-name                       the channel's name
+    textdisplay.settings-name            the channel's name, which a double click renames (mixer-window.md)
     #settings-output                     Go to Output: the name of the bus or channel it plays into; goes to a group or effect channel
     #settings-functions                  the Functions menu #settings-functions-menu
     #mixer-layout                        Set up Window Layout

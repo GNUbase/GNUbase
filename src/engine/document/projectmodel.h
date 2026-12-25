@@ -9,6 +9,8 @@
 #include "engine/document/history.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
+#include "engine/media/backup.h"
+#include "platform/files.h"
 #include "platform/rt/snapshotpublisher.h"
 #include "plugin/extensions.h"
 
@@ -123,6 +125,13 @@ namespace gnubase::engine
 	// The schema of an automation target as automationLane.add and automation.paste's targets take it
 	// (projectmodel.cpp).
 	Json automationTargetSchema();
+
+	// The files that the project files refer to without embedding them, of those that are there (pool.cpp). Throws
+	// CommandError if one can't be read.
+	std::set<files::FileIdentity> filesReferredBy(const std::vector<std::filesystem::path>& projectFiles);
+
+	// The project files in folder and the auto saves in its Auto Saves, which may refer to the media there (pool.cpp).
+	std::vector<std::filesystem::path> projectFilesIn(const std::filesystem::path& folder);
 
 	// After media files were pointed at shorter files (pool.cpp): trims the fades of their clips and the audio events
 	// that play them, in every track version, to their new lengths, which must be positive (media.relink, #506).
@@ -344,8 +353,25 @@ namespace gnubase::engine
 			m_project.exportQueue = std::move(entries);
 			++m_revision;
 		}
+		void setLastExport(std::string settings)
+		{
+			if (settings == m_project.lastExport)
+				return;
+			m_project.lastExport = std::move(settings);
+			++m_revision;
+		}
 		// The project file it was last saved as or loaded from, absolute; empty for none. Only on the command thread.
 		const std::string& file() const { return m_file; }
+		// The project folder: that of the project's file, or for a project without a file the one project.new made it
+		// in; empty for neither. The media folder Audio in it, empty without one. And where the project's new audio
+		// files go: into the media folder, or without one the unsaved media folder, which may be empty too. Only on
+		// the command thread.
+		std::filesystem::path projectFolder() const;
+		std::filesystem::path mediaFolder() const;
+		std::filesystem::path writeFolder() const;
+		// Announces project.titleChanged with the project's name, as project.location gives it, and whether it has
+		// unsaved changes, if either changed since the last announcement: Engine calls it after every command (#2932).
+		void announceTitle(CommandContext& context);
 		// Identifies the open project: the revision at which it was loaded or started (project.revision's project).
 		uint64_t openedRevision() const { return m_openedRevision; }
 
@@ -453,6 +479,14 @@ namespace gnubase::engine
 			std::function<bool()> playing;
 			std::function<std::string()> file;
 		};
+		// The audio engine's transport, as project files keep it (#2881): what a save writes, and what a project that
+		// opens gives it.
+		void setTransportState(
+			std::function<TransportState()> current, std::function<void(const TransportState& state)> restore)
+		{
+			m_transportState = std::move(current);
+			m_restoreTransport = std::move(restore);
+		}
 		void setPreviewRenderer(std::function<PreviewAudio(double seconds, std::optional<time::Samples> start)> render)
 		{
 			m_renderPreview = std::move(render);
@@ -478,19 +512,23 @@ namespace gnubase::engine
 			std::function<plugins::SlotInstances::PendingSave(ObjectId slot, plugin::StateContext context)> saveState;
 			std::function<uint64_t(ObjectId slot)> generation;
 			std::function<void(ObjectId, std::shared_ptr<const std::vector<uint8_t>>)> adoptState;
+			// Gives the slot's plugin the state back that it had before the last load.
+			std::function<void(ObjectId, std::shared_ptr<const std::vector<uint8_t>>)> restoreState;
 			// Of these slots, or of all.
 			std::function<plugins::SlotInstances::PendingStates(const std::optional<std::vector<ObjectId>>& slots)>
 				saveStates;
 		};
 		void setSlotPresets(SlotPresets presets) { m_slotPresets = std::move(presets); }
 		// The audio engine's plugin editor operations, wired here (AudioEngine::openSlotEditor,
-		// closeSlotEditor and resizeSlotEditor). The engine always wires them; each runs on the plugin job thread.
+		// closeSlotEditor, resizeSlotEditor and captureSlotEditor). The engine always wires them; each runs on the
+		// plugin job thread.
 		struct SlotEditors
 		{
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, bool floating, double scale)> open;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot)> close;
 			std::function<plugins::SlotInstances::PendingEditor(ObjectId slot, uint32_t width, uint32_t height)> resize;
 			std::function<uint64_t(ObjectId slot)> generation;
+			std::function<std::future<plugins::SlotInstances::EditorCapture>(ObjectId slot)> capture;
 		};
 		void setSlotEditors(SlotEditors editors) { m_slotEditors = std::move(editors); }
 		// Called in track.add, channel.set and instrument.createRack, also inside history.transaction, for each
@@ -501,11 +539,11 @@ namespace gnubase::engine
 		{
 			m_instrumentLoaded = std::move(loaded);
 		}
-		// The project as a file gets it: with what the hosted plugins hold now (#2937) and without a running selection
-		// solo (#2747). Waits for the plugins. The project itself stays as it is, so a plugin's state that a file gets
-		// is no undo step and makes no plugin again. outdated gets the slots, a hosted instrument's as its channel's
-		// id, whose plugin runs but didn't tell its state in time: the file may lack what they changed. Only on the
-		// command thread.
+		// The project as a file gets it: with what the hosted plugins hold now (#2937) and the transport's state
+		// (#2881), and without a running selection solo (#2747). Waits for the plugins. The project itself stays as it
+		// is, so a plugin's state that a file gets is no undo step and makes no plugin again. outdated gets the slots,
+		// a hosted instrument's as its channel's id, whose plugin runs but didn't tell its state in time: the file may
+		// lack what they changed. Only on the command thread.
 		Project asSaved(std::vector<ObjectId>* outdated = nullptr) const;
 		// A plugin changed its state by itself, so the project isn't as saved any more. Only on the command thread.
 		void pluginStateChanged() { m_savedRevision = m_autoSavedRevision = 0; } // no revision: the first is 1
@@ -534,6 +572,12 @@ namespace gnubase::engine
 		// A slot of the project as the plugin.* commands and their plugin.changed events describe it, with its index
 		// and status; null for no such slot. Only on the command thread.
 		Json describeSlot(const Project& project, ObjectId slot) const;
+		// What the hosted plugins of these slots, a hosted instrument's as its channel's id, or of all hold now, for
+		// what stores or copies them (LiveState::store). Waits for them, but not for good: one that doesn't answer has
+		// what it saved last, if anything, and is among outdated (asSaved). project: the one that has their automation
+		// lanes, if not the project now. Only on the command thread.
+		plugins::SlotInstances::LiveStates liveStates(const std::optional<std::vector<ObjectId>>& slots = std::nullopt,
+			std::vector<ObjectId>* outdated = nullptr, const Project* project = nullptr) const;
 		// The name of a plugin instrument: the plugin manager's, else the project file's, else the id.
 		std::string instrumentName(const std::string& plugin) const;
 		// Announces what changed from before to after with the events that redoing it would send, for an edit that
@@ -554,11 +598,18 @@ namespace gnubase::engine
 	private:
 		// Makes a copy of the project what asSaved returns.
 		void useSaved(Project& project, std::vector<ObjectId>* outdated = nullptr) const;
-		// What the hosted plugins of these slots, or of all, hold now. Waits for them, but not for good: one that
-		// doesn't answer has what it saved last, if anything, and is among outdated (asSaved).
-		plugins::SlotInstances::LiveStates liveStates(const std::optional<std::vector<ObjectId>>& slots = std::nullopt,
-			std::vector<ObjectId>* outdated = nullptr) const;
-
+		// As the public liveStates, with the static values of the parameters that automation lanes play, by slot.
+		using StaticValues = std::map<ObjectId, std::map<uint32_t, double>>;
+		plugins::SlotInstances::LiveStates liveStates(const std::optional<std::vector<ObjectId>>& slots,
+			StaticValues automated, std::vector<ObjectId>* outdated) const;
+		// After an edit that changed the project from before: keeps what the hosted plugins hold that it stops, as
+		// their slot went, their track was frozen or their channel got another format, in the project, for the plugins
+		// that are made anew, and returns it for before, for undo, once nothing refuses the edit any more (#3038).
+		plugins::SlotInstances::LiveStates keepStoppedPlugins(const Project& before, CommandContext& context);
+		// The same for a step that undo or redo applies: a plugin that goes with it comes back as it is now.
+		void applyStep(HistoryStep& step, Direction direction, CommandContext& context);
+		// Announces a slot, or a hosted instrument's channel, whose set values its plugin's state took over.
+		void announceStored(ObjectId id, CommandContext& context) const;
 		// Registers a query, or a command that changes the project. Such a command runs on the project, and if it
 		// fails the project is restored from a copy, so a failed command changes nothing. If it succeeds, what it
 		// changed becomes an undo step, named after the command (see g_actions in the .cpp) or, for a
@@ -605,18 +656,20 @@ namespace gnubase::engine
 		void registerEventEditCommands(Engine& engine);    // eventedits.cpp: event.*, parts and events (#85)
 		void registerRangeEditCommands(Engine& engine);    // eventedits.cpp: range.*, range editing (#88)
 		// projectfiles.cpp (#77): save new version, revert, auto save, recent projects and templates.
-		void registerProjectFileCommands(Engine& engine);
+		void registerProjectFileCommands(Engine& engine, Jobs& jobs);
 		// chordpads.cpp, the rest of chordPads.* by topic (#1585): the pads' chords, patterns and presets; step input
 		// and pads dragged onto tracks; and what plays the pads: the mouse, the remote's input and chordPads.listen.
 		void registerChordPadEditCommands(Engine& engine);
 		void registerChordPadStepCommands(Engine& engine);
 		void registerChordPadPlayCommands(Engine& engine, const std::shared_ptr<ChordPadRemote>& remote);
-		// After the project was replaced by a new or loaded one (from file, or none): clears the undo history,
-		// announces project.reset with the file, autoSaveOf and warnings (as project.location has them), counts as
-		// saved and adds the file to the recent projects. An auto save (a .bak in an Auto Saves folder) opens without a
-		// file instead, as unsaved and not a recent project. warnings and unread are loadDawProject's.
+		// After the project was replaced by a new or loaded one (from file, or none, then maybe in a project folder):
+		// clears the undo history, announces project.reset with the file, folder, autoSaveOf and warnings (as
+		// project.location has them), counts as saved and adds the file to the recent projects. An auto save (a .bak in
+		// an Auto Saves folder) opens without a file instead, as unsaved and not a recent project. warnings and unread
+		// are loadDawProject's.
 		void opened(Project project, const std::string& file, CommandContext& context,
-			const std::vector<std::string>& warnings = {}, bool unread = false);
+			const std::filesystem::path& folder = {}, const std::vector<std::string>& warnings = {},
+			bool unread = false);
 		// Before a save to target: if that is the project's file and its GNUbase data couldn't be read (m_fileUnread),
 		// copies the file to "<name> original.dawproject" next to it, or a free name like it, so that the save loses
 		// nothing. Returns the copy's path, empty for none. Throws std::runtime_error if it can't be copied.
@@ -624,9 +677,34 @@ namespace gnubase::engine
 		// After the project was saved as file: it is the project's file now and a recent project. Announces
 		// project.saved. With outdated plugins (asSaved) it stays modified and due for an auto save.
 		void saved(const std::string& file, const std::vector<ObjectId>& outdated, CommandContext& context);
+		// Saves the project as path (project.save and project.saveNewVersion) and returns the media and freeze files
+		// that are missing, in outdated the slots of outdated plugins (asSaved) and in original the copy of a file it
+		// couldn't read (keepUnreadFile). Without embedMedia, remembers the save if the file refers to media that are
+		// still to be gathered (mediaToGather). Throws CommandError.
+		std::vector<std::string> writeProject(const std::string& path, bool embedMedia, std::vector<ObjectId>& outdated,
+			std::string& original, CommandContext& context);
+		// The media, freeze files and track pictures in folder that the project uses; none for no folder.
+		std::vector<MediaCopy> mediaIn(const std::filesystem::path& folder) const;
+		// Of those in the project folder that project.new made it in, the ones that a save as file leaves behind.
+		std::vector<MediaCopy> mediaInNewFolder(const std::string& file) const;
+		// What a save as file gathers into its project folder: what the project got while it had no file (reference
+		// manual p. 360), in the unsaved media folder or, saved elsewhere, in the project folder it was made in; and
+		// without embedMedia the samples of track presets, which media.cleanup in another project would remove.
+		std::vector<MediaCopy> mediaToGather(const std::string& file, bool embedMedia) const;
+		// Starts the job that copies what the save just made gathers. Null if there is nothing or one runs already.
+		Json startGathering(Jobs& jobs, bool embedMedia);
+		// Points the project file that the last save wrote at the copies its job made (project.saveCopies). False if it
+		// was saved again or changed since.
+		bool saveCopies(const Json& files, uint64_t project, CommandContext& context);
 		// project.newFiles: those of the files brought in (noteNewFiles) that are in the project folder's Audio or
-		// Freeze folder and are no kept files, sorted. None for a project without a file.
+		// Freeze folder and are no kept files, sorted. None for a project without a project folder.
 		std::vector<std::string> newFiles() const;
+		// The new files, only those among files if given: what deleteNewFiles deletes for project.revert and
+		// project.close.
+		std::vector<std::string> chosenNewFiles(const Json& parameters) const;
+		// Deletes the files, but none that the open project uses, with their peak files; returns the files deleted and
+		// those that couldn't be removed (failed).
+		Json deleteNewFiles(const std::vector<std::string>& files) const;
 		// Remembers the media and freeze files that a recorded change brings into the project, if GNUbase wrote them
 		// (takeWrittenFile): a file that something else made is none of them. One written before the save or open is
 		// one only with a step the engine posted itself (internal), whose job or recorder may have written it.
@@ -635,7 +713,8 @@ namespace gnubase::engine
 		// project uses is kept.
 		void resetNewFiles();
 		// Makes what the project uses now no new files, as a template that refers to them is saved.
-		void keepUsedFiles();
+		void keepUsedFiles() { keepUsedFiles(m_project); }
+		void keepUsedFiles(const Project& project);
 		// Makes the file the first of the recent projects. False if the recent list couldn't be written.
 		bool remember(const std::string& file);
 		// The project of the template with this name. Throws CommandError if there is none or the name isn't a file
@@ -734,12 +813,16 @@ namespace gnubase::engine
 
 		Project m_project;
 		std::string m_file; // the project file it was last saved as or loaded from, absolute; empty for none
+		// The project folder that project.new made it in, absolute, until a save leaves no media there; empty for none.
+		std::filesystem::path m_newFolder;
 		// m_file holds GNUbase data that the project, opened from its project.xml, lacks (#2955).
 		bool m_fileUnread = false;
 		std::vector<std::string> m_loadWarnings; // project.load's, until the project is saved
 		// The project's preview, which project.save writes into the file; none if it has none.
 		std::optional<DawProjectPreview> m_preview;
 		std::function<PreviewAudio(double seconds, std::optional<time::Samples> start)> m_renderPreview;
+		std::function<TransportState()> m_transportState;
+		std::function<void(const TransportState& state)> m_restoreTransport;
 		PreviewPlayback m_previewPlayback;
 		History m_history;
 		std::map<std::string, Edit> m_edits; // the commands a transaction can run
@@ -758,6 +841,21 @@ namespace gnubase::engine
 		std::string m_autoSaveSeriesName;
 		// For a project opened from the auto save of a project file, that file (project.location's autoSaveOf).
 		std::string m_autoSaveOf;
+		// The last save, if its file refers to media that its job still copies into the project folder: what it wrote,
+		// for saveCopies to write again with the copies.
+		struct UngatheredSave
+		{
+			Project project;
+			DawProjectSaveOptions options;
+			std::string file;
+			std::filesystem::file_time_type written;
+			uint64_t opened = 0;   // the project (openedRevision)
+			uint64_t revision = 0; // its revision when it was saved
+		};
+		std::optional<UngatheredSave> m_ungathered;
+		// project.titleChanged's name and modified, as last announced; a listener starts from project.location and
+		// project.revision.
+		std::pair<std::string, bool> m_announcedTitle{"Untitled", false};
 		std::set<std::string> m_newFiles;            // brought in since the save or open (noteNewFiles), by path
 		std::set<std::string> m_keptFiles;           // no new files (keepUsedFiles), as fileKey names them
 		std::filesystem::path m_settingsDirectory;   // the user settings' folder, empty without one
@@ -835,9 +933,22 @@ namespace gnubase::engine
 		// command, named the slots the command switches, on those of them it switches on.
 		void writeDirectRouteSwitches(Project& project, CommandContext& context,
 			const std::map<ObjectId, uint8_t>& actives, uint8_t named, uint8_t on);
-		// The same for bus.set's pre, eq and strip keys (#2339): sections is the bus's before the command.
-		void writeChangedBusAutomation(
-			Project& project, CommandContext& context, const Json& parameters, const ChannelSections& sections);
+		// The switches of one owner, a track or a bus, whose slots are bits: the active ones before and after the
+		// command, those with a destination, and those the command names.
+		struct RouteSwitches
+		{
+			uint8_t before = 0;
+			uint8_t after = 0;
+			uint8_t configured = 0;
+			uint8_t named = 0;
+			bool summing = false;
+		};
+		void writeRouteSwitches(Project& project, CommandContext& context, ObjectId owner,
+			const RouteSwitches& switches, const Json& transport);
+		// The same for bus.set's pre, eq, strip and directRouting keys (#2339, #108): sections and actives are the
+		// bus's before the command.
+		void writeChangedBusAutomation(Project& project, CommandContext& context, const Json& parameters,
+			const ChannelSections& sections, uint8_t actives);
 		// Releases the lanes of the sections bus.set names, as releaseChangedChannelAutomation does.
 		void releaseChangedBusAutomation(Project& project, CommandContext& context, const Json& parameters);
 		// Writes the controller input that waited on the audio thread onto the controllers' automation tracks, at the
@@ -926,12 +1037,18 @@ namespace gnubase::engine
 		// The settings that the running plugin of a slot, or of a hosted instrument's channel, has right before a
 		// command replaces them, as its saved state: they go into the project and into what undoing the command
 		// restores, so that the plugin's own changes since GNUbase last stored its state aren't lost (#2986). A value
-		// set with parameter.set that the plugin changed itself since becomes the plugin's (#2973).
-		void keepLiveSettings(Project& project, ObjectId id, std::shared_ptr<const std::vector<uint8_t>> state);
+		// set with parameter.set that the plugin changed itself since becomes the plugin's (#2973). loaded: the plugin
+		// has loaded others already.
+		void keepLiveSettings(
+			Project& project, ObjectId id, std::shared_ptr<const std::vector<uint8_t>> state, bool loaded);
 		static void takeLiveSettings(
 			Project& project, ObjectId id, const std::shared_ptr<const std::vector<uint8_t>>& state);
+		// After a command that called keepLiveSettings failed and the project is as before: gives the running plugin
+		// the settings back that it had before it loaded others, without making it again.
+		void giveBackLiveSettings();
 		// What the command running gave keepLiveSettings, for its undo step.
 		std::optional<std::pair<ObjectId, std::shared_ptr<const std::vector<uint8_t>>>> m_liveSettings;
+		bool m_liveSettingsLoaded = false; // the plugin of m_liveSettings has loaded others already
 		std::function<Json(ObjectId slot)> m_slotLatency;
 		SlotPresets m_slotPresets;
 		SlotEditors m_slotEditors;

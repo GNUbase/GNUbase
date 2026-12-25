@@ -20,6 +20,7 @@ package) in the secret `OBS_RUNSERVICE_TOKEN`. Run it by hand from the Actions t
   (a folder `kuhbeat-stub` with a README), and `debian.rules` copies the real sources.
 - Every package installs the program, the plugin host and `resources/` into one folder (`/usr/lib/kuhbeat` or
   `/usr/lib64/kuhbeat`), as the program looks for both next to itself, with `/usr/bin/kuhbeat` linking to it, plus
-  a desktop entry and the program icon. The build checks that the program starts (`--version`).
+  a desktop entry, the MIME type of `*.dawproject` files (`kuhbeat-mime.xml`, `application/x-dawproject`), which the
+  entry opens, and the program icon. The build checks that the program starts (`--version`).
 
 Watching builds: `osc results home:Kuhbeat kuhbeat` and `osc remotebuildlog home:Kuhbeat kuhbeat <repository> x86_64`.

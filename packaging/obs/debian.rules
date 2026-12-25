@@ -30,5 +30,6 @@ override_dh_auto_install:
 	install -d debian/kuhbeat/usr/bin
 	ln -s /usr/lib/kuhbeat/gnubase debian/kuhbeat/usr/bin/kuhbeat
 	install -Dm644 $(OBS_SOURCES)/kuhbeat.desktop debian/kuhbeat/usr/share/applications/kuhbeat.desktop
+	install -Dm644 packaging/obs/kuhbeat-mime.xml debian/kuhbeat/usr/share/mime/packages/kuhbeat.xml
 	install -Dm644 art/icon/programicon.png debian/kuhbeat/usr/share/pixmaps/kuhbeat.png
 	desktop-file-validate debian/kuhbeat/usr/share/applications/kuhbeat.desktop
