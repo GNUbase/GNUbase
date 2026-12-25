@@ -272,10 +272,9 @@ doesn't have (#1580).
 
 ## Not yet
 
-The setup panes of the toolbar and the info line (p. 1575), which only the project window and the key, drum and in-place
-editors have so far ([docking.md](docking.md)); zooming with H and
-G; the zoom tool's rectangle and the zoom history; windows of their own for the key and list editors, which share the
-editor window.
+The setup panes of the toolbar and the info line (p. 1575), which the project window and the other editors have
+([docking.md](docking.md)); zooming with H and G; the zoom tool's rectangle and the zoom history; windows of their own
+for the key and list editors, which share the editor window.
 
 ## Checks
 

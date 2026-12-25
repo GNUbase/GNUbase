@@ -190,7 +190,7 @@ Visibility tab's checks with the check box skins.
 
 ## Not yet
 
-The list editor's setup panes of the toolbar and the info line (p. 1575), which the key, drum and in-place editors have
+The list editor's setup panes of the toolbar and the info line (p. 1575), which the other editors have
 ([docking.md](docking.md)); the event colors Voice and Scale/Chords, and the list editor's, the Part Editing
 Mode's effect on a selection rectangle and Show Part Borders, the independent track loop in the key and drum editors'
 rulers and status lines and for audio parts, the global tracks' events and

@@ -204,6 +204,12 @@ namespace gnubase::engine
 		bool writeAutomation = false;
 	};
 
+	// Whether the bus has direct routing slots to hardware ports (changeHardwareRouting): a top-level output bus.
+	inline bool hasHardwareRouting(const Bus& bus)
+	{
+		return bus.parent == 0 && bus.direction == BusDirection::Output;
+	}
+
 	inline bool operator==(const CutFilter& a, const CutFilter& b)
 	{
 		return std::tie(a.on, a.frequency, a.slope) == std::tie(b.on, b.frequency, b.slope);
@@ -1931,8 +1937,8 @@ namespace gnubase::engine
 	{
 		ObjectId id = 0;
 		ObjectId track = 0;
-		// Input and output busses have no track: their lanes (the strip's sections only) are on the bus, with track
-		// 0 (#2339). Exactly one of them is not 0.
+		// Input and output busses have no track: their lanes (the strip's sections and an output bus's direct
+		// routing switches) are on the bus, with track 0 (#2339, #108). Exactly one of them is not 0.
 		ObjectId bus = 0;
 		AutomationTarget target;
 		bool read = true;
@@ -2672,6 +2678,9 @@ namespace gnubase::engine
 		// Export queue definitions in order, as JSON text (settings and the range's projectSampleRate). Saved with
 		// the project, not part of musical undo. At most 20; no rendering progress is stored here.
 		std::vector<std::string> exportQueue;
+		// The settings of the last export as JSON text, without its range, or empty. Saved with the project, not part
+		// of undo.
+		std::string lastExport;
 
 		// The metronome and count-in (#101). Settings, not part of undo.
 		metronome::MetronomeSettings metronome;

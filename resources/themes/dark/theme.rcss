@@ -141,6 +141,15 @@
 	{
 		decorator: svg-ninepatch(list-item-selected.svg, 6 6 6 6);
 	}
+	.search-match
+	{
+		background-color: #344f55;
+	}
+	#settings-results .result-place
+	{
+		color: #b7bbc0;
+		font-size: 11dp;
+	}
 	.arranger-row.current
 	{
 		decorator: svg-ninepatch(list-item-selected.svg, 6 6 6 6);
@@ -2084,6 +2093,10 @@
 	.insert-divider.at .insert-divider-line
 	{
 		background-color: #5ea7b3;
+	}
+	.insert.drop-target .insert-name
+	{
+		color: #5ea7b3;
 	}
 	menuitem svg.effect-favorite
 	{
