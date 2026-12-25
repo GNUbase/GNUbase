@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The project setup dialog (#78, docs/features/project-setup.md, reference manual pp. 128-130): the project's start
      time and length, frame rate, time format and bar offset, sample rate, record bit depth and file type, pan law and
-     maximum volume. app::AppUi opens it (the UI command window.projectSetup). Its Lua reads the project when the
-     dialog loads and on OK sends what changed with project.set in a history.transaction, then starts media.conform's
+     maximum volume. app::AppUi shows it in the settings window (window.projectSetup), where every change applies at
+     once, or opens it as a dialog (dialog.projectSetup, docs/features/settings-window.md). Its Lua reads the project
+     when the dialog loads and on OK sends what changed with project.set in a history.transaction, then starts media.conform's
      job when the sample rate changes and Conform Audio Files is on, its undo step joining the dialog's; Cancel drops
      it. -->
 <rml>
@@ -240,6 +241,52 @@
 			setup.rateChanged(document)
 		end
 
+		-- What the controls show for a project, by id.
+		local function shownValues(project)
+			return {
+				["setup-start"] = timecode(project.startTime, project.frameRate),
+				["setup-length"] = timecode(project.length, project.frameRate),
+				["setup-frame-rate"] = project.frameRate,
+				["setup-time-format"] = project.timeFormat,
+				["setup-bar-offset"] = numberText(project.barOffset),
+				["setup-sample-rate"] = numberText(project.sampleRate),
+				["setup-bit-depth"] = project.recordBitDepth,
+				["setup-file-type"] = project.recordFileType,
+				["setup-pan-law"] = project.panLaw,
+				["setup-max-volume"] = numberText(project.maxVolume)
+			}
+		end
+
+		-- In the settings window: the project changed, here or elsewhere. The controls whose settings changed show them;
+		-- the others stay as they are, with what is being typed.
+		function setup.follow()
+			local document = setup.document
+			if document == nil or not document:IsClassSet("embedded-dialog") then
+				return
+			end
+			local project = gnubase.project.get()
+			local before, now = shownValues(setup.project), shownValues(project)
+			setup.project = project
+			setup.start, setup.length = now["setup-start"], now["setup-length"]
+			for id, value in pairs(now) do
+				if value ~= before[id] and value ~= valueOf(document, id) then
+					document:GetElementById(id):SetAttribute("value", value)
+					if valueOf(document, id) ~= value then
+						setup.load(document) -- a value its list lacks
+						return
+					end
+				end
+			end
+			setup.rateChanged(document)
+		end
+
+		function setup.open(document)
+			setup.document = document
+			setup.load(document)
+			gnubase.on("project.changed", setup.follow)
+			gnubase.on("project.reset", setup.reset)
+		end
+
 		-- What changed, as project.set's parameters, and the errors of fields that can't be read.
 		local function changes(document)
 			local project = setup.project
@@ -300,11 +347,11 @@
 			return false
 		end
 
-		-- OK: sends what changed as one undo step and closes, unless that failed. Reference manual p. 128: audio files
+		-- Sends what changed as one undo step. Returns the errors. Reference manual p. 128: audio files
 		-- must be converted to a new sample rate to play back properly. That runs as the pool's Conform Files job, so
 		-- the pool opens and shows how it goes; its undo step joins this one (a merge key) unless something else was
 		-- done meanwhile.
-		function setup.ok(document)
+		local function apply(document)
 			local changed, errors = changes(document)
 			local conform = changed.sampleRate ~= nil and
 				document:GetElementById("setup-conform"):HasAttribute("checked") and otherRates(changed.sampleRate)
@@ -321,15 +368,49 @@
 					gnubase.ui.command{command = "media.conform", parameters = {merge = merge}}
 				end
 			end
+			return errors
+		end
+
+		local function report(document, errors)
+			document:GetElementById("project-setup-message").inner_rml = escape(table.concat(errors, "; "))
+		end
+
+		-- OK: sends the changes and closes, unless that failed.
+		function setup.ok(document)
+			local errors = apply(document)
 			if #errors == 0 then
 				document:Close()
 			else
-				document:GetElementById("project-setup-message").inner_rml = escape(table.concat(errors, "; "))
+				report(document, errors)
+			end
+		end
+
+		-- In the settings window: a change is sent at once.
+		function setup.applyChanges(document)
+			report(document, apply(document))
+		end
+
+		-- Another project: nothing chosen or typed for the old one, such as a value it refused, goes into it.
+		function setup.reset()
+			if setup.document ~= nil and setup.document:IsClassSet("embedded-dialog") then
+				setup.load(setup.document)
+				report(setup.document, {})
+			end
+		end
+
+		function setup.close(document)
+			gnubase.off("project.changed", setup.follow)
+			gnubase.off("project.reset", setup.reset)
+			setup.document = nil
+			if document:IsClassSet("embedded-dialog") then
+				apply(document) -- text typed last
 			end
 		end
 	</script>
 </head>
-<body data-i18n-help="help.dialog.projectSetup" onload="ProjectSetup.load(document)" data-i18n-document-title="projectSetup.title">
+<body data-i18n-help="help.dialog.projectSetup" onload="ProjectSetup.open(document)"
+	onunload="ProjectSetup.close(document)" onapplychanges="ProjectSetup.applyChanges(document)"
+	data-i18n-document-title="projectSetup.title">
 	<dialog id="project-setup">
 		<div class="dialog-titlebar" data-i18n="projectSetup.title">Project Setup</div>
 		<div class="content">
@@ -338,8 +419,8 @@
 		</div>
 		<div class="row">
 			<div id="project-setup-message"/>
-			<button id="setup-cancel" result="cancel" data-i18n="common.cancel">Cancel</button>
-			<button id="setup-ok" class="primary" onclick="ProjectSetup.ok(document)" data-i18n="common.ok">OK</button>
+			<button id="setup-cancel" class="dialog-only" result="cancel" data-i18n="common.cancel">Cancel</button>
+			<button id="setup-ok" class="primary dialog-only" onclick="ProjectSetup.ok(document)" data-i18n="common.ok">OK</button>
 		</div>
 	</dialog>
 </body>

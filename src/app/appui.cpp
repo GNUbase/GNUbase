@@ -859,8 +859,9 @@ namespace gnubase::app
 		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui"),
 		  m_pluginProblems(m_binding, m_strings, [this] { showPluginProblems(); })
 	{
+		chooseLanguage(resources / "strings");
 		m_strings.setPseudoLocalized(pseudoLocalized);
-		m_files.setProjectSetupOpener([this](ui::Window& window) { openProjectSetup(window); });
+		m_files.setProjectSetupOpener([this](ui::Window& window) { openSettingsDialog(window, "projectSetup"); });
 		m_files.takeDrops();
 		ui::registerLocalization(m_rmlui, m_strings);
 		ui::registerWidgets(m_rmlui, m_strings, &m_keys);
@@ -877,6 +878,7 @@ namespace gnubase::app
 		setupTransportKeys();
 		addScripts();
 		addKeyCommandsDialog();
+		addSettingsWindow();
 		addWorkspaces();
 		// The windowed app opens the audio device before the UI exists, so a fallback at startup has no audio.fallback
 		// event for the binding to hear: show what audio.get says failed, if anything.
@@ -1512,8 +1514,8 @@ namespace gnubase::app
 	void AppUi::setupFileCommands()
 	{
 		addAudioConnections();
-		m_keys.add({"window.studioSetup", "Opens the studio setup dialog for the audio and MIDI devices.",
-			[this](ui::Window& window, Rml::Element* /*zone*/) { openStudioSetup(window); }});
+		m_keys.add({"window.studioSetup", "Opens the settings window on the studio setup: the audio and MIDI devices.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { openSettings("studioSetup"); }});
 		// Studio > Plug-in Manager (#117, docs/features/plugin-manager.md, reference manual pp. 999-1006).
 		m_keys.add({"window.pluginManager",
 			"Opens the plug-in manager, which lists the known plugins, hides them, reactivates blocklisted ones and "
@@ -1525,9 +1527,10 @@ namespace gnubase::app
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{ openOnce(window, "midi-devices.rml", m_midiDevices); }});
 		m_keys.add({"window.projectSetup",
-			"Opens the project setup dialog for the project's sample rate, record format, frame rate, start time, "
-			"length, time display, pan law and maximum volume.",
-			[this](ui::Window& window, Rml::Element* /*zone*/) { openProjectSetup(window); }});
+			"Opens the settings window on the project setup: the project's sample rate, record format, frame rate, "
+			"start "
+			"time, length, time display, pan law and maximum volume.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { openSettings("projectSetup"); }});
 		addMetronomeSetup();
 		// For the project setup dialog: a timecode at a project frame rate (see project.set), and the seconds of one
 		// typed (none for text that isn't one).
@@ -1550,9 +1553,8 @@ namespace gnubase::app
 				return seconds ? engine::Json{{"seconds", *seconds}} : engine::Json::object();
 			});
 		m_keys.add({"window.preferences",
-			"Opens the preferences dialog, which shows and changes the user's preferences, page by page, and their "
-			"presets.",
-			[this](ui::Window& window, Rml::Element* /*zone*/) { openPreferences(window); }});
+			"Opens the settings window on the user's preferences, page by page, with their presets.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { openSettings("preferences"); }});
 		// For the preferences dialog: the themes there are, each with the name the UI shows for it, and the tool
 		// modifiers that ui.toolModifiers overrides.
 		m_lua.addFunction("ui.themes",
@@ -2325,7 +2327,7 @@ namespace gnubase::app
 			return;
 		// Studio Setup's message line already says which device couldn't be used and what plays instead.
 		if (auto* setup = dynamic_cast<Rml::ElementDocument*>(m_studioSetup.get());
-			setup != nullptr && setup->GetParentNode() != nullptr)
+			setup != nullptr && setup->GetParentNode() != nullptr && setup->IsVisible())
 			return;
 		const std::string backend = failure.value("backend", std::string());
 		const std::string id = failure.value("device", std::string());
@@ -2349,7 +2351,7 @@ namespace gnubase::app
 		if (!error.empty())
 			logging::warning("{}: {}", title, error);
 		Rml::Element* document = m_keyDialog.get();
-		Rml::Element* message = document != nullptr && document->GetParentNode() != nullptr
+		Rml::Element* message = document != nullptr && document->GetParentNode() != nullptr && document->IsVisible()
 			? document->GetElementById("keycommands-message")
 			: nullptr;
 		if (message != nullptr)
@@ -2495,9 +2497,10 @@ namespace gnubase::app
 		// The key commands dialog (#161, docs/features/key-commands.md, reference manual pp. 1554-1559), which
 		// Edit > Key Commands opens.
 		m_keys.add({"window.keyCommands",
-			"Opens the key commands dialog, which assigns keys to commands, sets up macros and keeps key commands "
+			"Opens the settings window on the key commands, which assign keys to commands, with macros and key "
+			"commands "
 			"presets.",
-			[this](ui::Window& window, Rml::Element* /*zone*/) { openOnce(window, "key-commands.rml", m_keyDialog); }});
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { openSettings("keyCommands"); }});
 		// Its Import and Export: the OS's file dialog, then keyCommands.import or keyCommands.export.
 		for (const bool exporting : {false, true})
 			m_keys.add({exporting ? "keyCommands.exportFile" : "keyCommands.importFile",
@@ -3768,18 +3771,8 @@ namespace gnubase::app
 										{"send", std::to_string(send)}, {"below", std::to_string(track)}});
 						});
 		};
-		// The Functions menu's Open Audio Connections (p. 462), in the mixer's window, later in the step.
-		actions.openAudioConnections = [this](const Rml::Element& from)
-		{
-			for (const ui::Window* window : m_shell.windows())
-				if (&window->context() == from.GetContext())
-					m_shell.post(
-						[this, id = window->id()]
-						{
-							if (ui::Window* found = m_shell.find(id))
-								openOnce(*found, "audio-connections.rml", m_audioConnections);
-						});
-		};
+		// The Functions menu's Open Audio Connections (p. 462).
+		actions.openAudioConnections = [this](const Rml::Element& /*from*/) { openSettings("audioConnections"); };
 		// The Functions menu's Save Selected Channels and Load Selected Channels (pp. 462-463): the file dialog in the
 		// mixer's window, later in the step, outside the menu's click; done gets the file chosen, or an empty path when
 		// the dialog was cancelled or failed.
@@ -4921,9 +4914,8 @@ namespace gnubase::app
 
 	void AppUi::addAudioConnections()
 	{
-		m_keys.add({"window.audioConnections", "Opens the input and output bus connections.",
-			[this](ui::Window& window, Rml::Element*)
-			{ openOnce(window, "audio-connections.rml", m_audioConnections); }});
+		m_keys.add({"window.audioConnections", "Opens the settings window on the input and output bus connections.",
+			[this](ui::Window& /*window*/, Rml::Element*) { openSettings("audioConnections"); }});
 		m_keys.bind({"F4", "window.audioConnections"});
 		for (const bool input : {true, false})
 			m_keys.add({input ? "bus.addInput" : "bus.addOutput", "Opens the Add Bus dialog.",
@@ -4976,11 +4968,6 @@ namespace gnubase::app
 			});
 	}
 
-	Rml::ElementDocument& AppUi::openStudioSetup(ui::Window& window)
-	{
-		return openOnce(window, "studio-setup.rml", m_studioSetup);
-	}
-
 	void AppUi::addMetronomeSetup()
 	{
 		m_keys.add({"window.metronomeSetup", "Opens the metronome setup dialog for click destinations and count-in.",
@@ -5018,16 +5005,6 @@ namespace gnubase::app
 					});
 				return engine::Json::object();
 			});
-	}
-
-	Rml::ElementDocument& AppUi::openProjectSetup(ui::Window& window)
-	{
-		return openOnce(window, "project-setup.rml", m_projectSetup);
-	}
-
-	Rml::ElementDocument& AppUi::openPreferences(ui::Window& window)
-	{
-		return openOnce(window, "preferences.rml", m_preferences);
 	}
 
 	Rml::ElementDocument& AppUi::openOnce(ui::Window& window, const char* name, Rml::ObserverPtr<Rml::Element>& open,
