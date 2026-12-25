@@ -15,6 +15,8 @@
 
 namespace gnubase::pluginhost::vst3
 {
+	class ComponentHandler;
+
 	// The run loop a VST3 editor needs on Linux, where the OS has none that every toolkit shares: its timers and file
 	// descriptor watches become the host's (HostTimers, HostFileDescriptors), which call back here. Everything is on
 	// the main thread; a registration from another one is refused.
@@ -67,6 +69,9 @@ namespace gnubase::pluginhost::vst3
 	class Editor final : public vst::U::ImplementsNonDestroyable<vst::U::Directly<vst::IPlugFrame>>, public plugin::Gui
 	{
 	public:
+		// The controller's handler, which holds the targets of the host's menu that the view opened.
+		explicit Editor(ComponentHandler& handler) : m_handler(handler) {}
+
 		// [main] The plugin's controller and host, from Vst3Plugin::init.
 		void connect(vst::Vst::IEditController* controller, plugin::Host& host);
 		// [main] Closes the editor and forgets the controller, before it terminates.
@@ -94,9 +99,11 @@ namespace gnubase::pluginhost::vst3
 		bool guiHide() override { return m_attached; }
 
 	private:
+		// Takes the view out of its window. An open menu's targets go first: they may use the view.
 		void detach();
 		void hostKnows(uint32_t width, uint32_t height) const;
 
+		ComponentHandler& m_handler;
 		vst::IPtr<vst::Vst::IEditController> m_controller;
 		plugin::HostGui* m_hostGui = nullptr;
 		// Made by the first question about it (guiIsApiSupported) and kept for guiCreate, as views can be expensive.

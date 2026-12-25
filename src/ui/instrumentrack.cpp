@@ -3,6 +3,7 @@
 
 #include "platform/text.h"
 #include "ui/instrumentchoices.h"
+#include "ui/localization.h"
 #include "ui/widgets.h"
 #include "ui/widgetutils.h"
 
@@ -94,16 +95,17 @@ namespace gnubase::ui
 		: m_binding(binding), m_reads(reads), m_strings(strings), m_addTrack(std::move(addTrack)),
 		  m_addRack(std::move(addRack)), m_editInstrument(std::move(editInstrument)),
 		  m_selectTrack(std::move(selectTrack)), m_freezeInstrument(std::move(freezeInstrument)),
-		  m_presetInstrument(std::move(presetInstrument)), m_stepOwner(binding.stepOwner("instrument rack"))
+		  m_presetInstrument(std::move(presetInstrument)), m_stepOwner(binding.stepOwner("instrument rack")),
+		  m_problems(binding, strings, [this] { show(); })
 	{
 		const auto text = [this](const char* id) { return localizedText(m_strings, id); };
 		element.SetInnerRML(R"(<div id="instrument-rack" class="instrument-rack" contextmenu="instrument-rack-menu">)"
 							R"(<div class="toolbar">)"
-							R"(<button id="instrument-add-track">Add Track Instrument</button>)"
-							R"(<button id="instrument-add-rack">Add Rack Instrument</button>)"
-							R"(<button id="instrument-quick-all">Show All Track QCs</button>)"
-							R"(<select id="instrument-find" title="Find Instruments"/>)"
-							R"(<button id="instrument-global-all">)" +
+							R"(<button id="instrument-add-track">)" +
+			text("instrumentRack.addTrack") + R"(</button><button id="instrument-add-rack">)" +
+			text("instrumentRack.addRack") + R"(</button><button id="instrument-quick-all">)" +
+			text("instrumentRack.quickAllShow") + R"(</button><select id="instrument-find" title=")" +
+			text("instrumentRack.find") + R"("/><button id="instrument-global-all">)" +
 			text("quickControls.globalAllShow") + "</button>" +
 			R"(<button id="instrument-focus-prev" class="icon-only" title=")" +
 			text("quickControls.globalFocusPrevious") + R"(">&lt;</button>)" +
@@ -118,8 +120,8 @@ namespace gnubase::ui
 		if (Rml::ElementDocument* document = element.GetOwnerDocument())
 		{
 			const Rml::ElementPtr holder = document->CreateElement("div");
-			holder->SetInnerRML(R"(<menu id="instrument-rack-menu">)"
-								R"(<menuitem id="instrument-menu-add-rack">Add Rack Instrument</menuitem></menu>)");
+			holder->SetInnerRML(R"(<menu id="instrument-rack-menu"><menuitem id="instrument-menu-add-rack">)" +
+				text("instrumentRack.addRack") + "</menuitem></menu>");
 			Rml::Element* menu = document->AppendChild(holder->RemoveChild(holder->GetFirstChild()));
 			menu->AddEventListener(Rml::EventId::Click, this);
 			m_menu = menu->GetObserverPtr();
@@ -306,16 +308,17 @@ namespace gnubase::ui
 			return R"(<menuitem class="instrument-choice" instrument=")" +
 				Rml::StringUtilities::EncodeRml(offered->id) + R"(" match=")" +
 				Rml::StringUtilities::EncodeRml(text::asciiLower(match)) + R"(")" +
-				(offered->id == loaded ? " checked" : "") + ">" + Rml::StringUtilities::EncodeRml(offered->name) +
-				"</menuitem>";
+				(offered->id == loaded ? " checked" : "") + R"( data-i18n-user="">)" +
+				Rml::StringUtilities::EncodeRml(offered->name) + "</menuitem>";
 		};
 		const auto header = [](const std::string& name)
 		{
-			return R"(<menuitem class="instrument-group" disabled>)" + Rml::StringUtilities::EncodeRml(name) +
-				"</menuitem>";
+			return R"(<menuitem class="instrument-group" disabled data-i18n-user="">)" +
+				Rml::StringUtilities::EncodeRml(name) + "</menuitem>";
 		};
-		std::string rml = R"(<input type="text" class="insert-search" placeholder="Search"/>)"
-						  R"(<menuitem class="instrument-none">No Instrument</menuitem><menuseparator/>)";
+		std::string rml = R"(<input type="text" class="insert-search" placeholder=")" +
+			localizedText(m_strings, "inserts.search") + R"("/><menuitem class="instrument-none">)" +
+			localizedText(m_strings, "instrumentRack.noInstrument") + "</menuitem><menuseparator/>";
 		const Json* collection = nullptr;
 		for (const Json& each : state.at("collections"))
 			if (each.at("name") == active)
@@ -362,16 +365,18 @@ namespace gnubase::ui
 				}
 			}
 		}
-		rml += R"(<menuseparator/><menuitem submenu="collections">Plug-in Collections and Options<menu>)";
+		rml += R"(<menuseparator/><menuitem submenu="collections"><span>)" +
+			localizedText(m_strings, "instrumentRack.collections") + "</span><menu>";
 		for (const Json& each : state.at("collections"))
 			rml += R"(<menuitem class="instrument-collection" collection=")" +
 				Rml::StringUtilities::EncodeRml(each.at("name").get<std::string>()) + R"(")" +
-				(each.at("name") == active ? " checked" : "") + ">" +
+				(each.at("name") == active ? " checked" : "") + R"( data-i18n-user="">)" +
 				Rml::StringUtilities::EncodeRml(each.at("name").get<std::string>()) + "</menuitem>";
-		for (const auto& [sort, label] :
-			{std::pair{"category", "Sort By Category"}, std::pair{"vendor", "Sort By Vendor"}})
+		for (const auto& [sort, label] : {std::pair{"category", "instrumentRack.sortByCategory"},
+				 std::pair{"vendor", "instrumentRack.sortByVendor"}})
 			rml += std::string(R"(<menuitem class="instrument-sort-)") + sort + R"(")" +
-				(m_sort == sort ? " checked" : "") + (isDefault ? "" : " disabled") + ">" + label + "</menuitem>";
+				(m_sort == sort ? " checked" : "") + (isDefault ? "" : " disabled") + ">" +
+				localizedText(m_strings, label) + "</menuitem>";
 		fillSearchMenu(*m_selectorMenu.get(), rml + "</menu></menuitem>");
 	}
 
@@ -435,48 +440,66 @@ namespace gnubase::ui
 	{
 		std::string rml;
 		if (m_entries.empty())
-			rml = R"(<p id="instrument-rack-empty">No instruments loaded.</p>)";
-		for (const auto& [kind, title] : {std::pair{"track", "Track"}, std::pair{"rack", "Rack"}})
+			rml = R"(<p id="instrument-rack-empty">)" + localizedText(m_strings, "instrumentRack.empty") + "</p>";
+		for (const auto& [kind, title] :
+			{std::pair{"track", "instrumentRack.trackSection"}, std::pair{"rack", "instrumentRack.rackSection"}})
 		{
 			rml += std::string(R"(<div class="instrument-section" kind=")") + kind +
-				R"("><div class="instrument-section-title">)" + title + "</div>";
+				R"("><div class="instrument-section-title">)" + localizedText(m_strings, title) + "</div>";
 			for (const Json& entry : m_entries)
 			{
 				if (entry.at("kind") != kind)
 					continue;
 				const auto instrument = entry.at("instrument").get<std::string>();
-				const std::string instrumentName = displayName(instrument);
+				const Json* problem = m_problems.find(entry.at("channel").get<uint64_t>(), instrument);
+				const std::string instrumentName =
+					problem != nullptr ? problem->at("name").get<std::string>() : displayName(instrument);
 				rml += R"(<div class="instrument-entry)" +
-					std::string(entry.at("track") == m_located ? " located" : "") + R"(" id="instrument-)" +
+					std::string(entry.at("track") == m_located ? " located" : "") +
+					(problem != nullptr ? " not-loaded" : "") + R"(" id="instrument-)" +
 					std::to_string(entry.at("track").get<uint64_t>()) + R"(" kind=")" +
 					entry.at("kind").get<std::string>() + R"("><textdisplay class="display instrument-name" track=")" +
 					std::to_string(entry.at("track").get<uint64_t>()) + R"(" value=")" +
 					Rml::StringUtilities::EncodeRml(entry.at("name").get<std::string>()) +
-					R"("/><div class="instrument-type">)" +
-					Rml::StringUtilities::EncodeRml(instrument.empty() ? "No Instrument" : instrumentName) +
-					R"(</div><button class="instrument-selector" channel=")" + entry.at("channel").dump() +
-					R"(">Select Instrument</button><select class="instrument-program" channel=")" +
-					entry.at("channel").dump() + R"(" title="Factory Program"/><button class="instrument-active")" +
+					R"(" data-i18n-user=""/><div class="instrument-type")" +
+					(problem != nullptr
+							? R"( title=")" + Rml::StringUtilities::EncodeRml(m_problems.tip(*problem)) + "\""
+							: std::string()) +
+					(instrument.empty() ? ">" + localizedText(m_strings, "instrumentRack.noInstrument")
+										: R"( data-i18n-user="">)" + Rml::StringUtilities::EncodeRml(instrumentName)) +
+					R"(</div><button class="instrument-selector" channel=")" + entry.at("channel").dump() + R"(">)" +
+					localizedText(m_strings, "instrumentRack.select") +
+					R"(</button><select class="instrument-program" channel=")" + entry.at("channel").dump() +
+					R"(" title=")" + localizedText(m_strings, "instrumentRack.programTip") +
+					R"("/><button class="instrument-active")" +
 					std::string(entry.at("active").get<bool>() ? " checked" : "") +
 					std::string(instrument.empty() ? " disabled" : "") + R"( channel=")" + entry.at("channel").dump() +
-					R"(">Active</button><button class="instrument-ab")" +
-					std::string(instrument.empty() ? " disabled" : "") + R"( channel=")" + entry.at("channel").dump() +
-					R"(" title="Switch between A/B settings">)" + (entry.at("settingsB").get<bool>() ? "B" : "A") +
+					R"(">)" + localizedText(m_strings, "instrumentPanel.active") +
+					R"(</button><button class="instrument-ab")" + std::string(instrument.empty() ? " disabled" : "") +
+					R"( channel=")" + entry.at("channel").dump() + R"(" title=")" +
+					localizedText(m_strings, "instrumentPanel.abTip") + R"(">)" +
+					localizedText(m_strings,
+						entry.at("settingsB").get<bool>() ? "instrumentPanel.settingsB" : "instrumentPanel.settingsA") +
 					R"(</button><button class="instrument-edit")" + std::string(instrument.empty() ? " disabled" : "") +
-					R"( channel=")" + std::to_string(entry.at("channel").get<uint64_t>()) +
-					R"(">Edit Instrument</button><button class="instrument-presets")" +
+					R"( channel=")" + std::to_string(entry.at("channel").get<uint64_t>()) + R"(">)" +
+					localizedText(m_strings, "instrumentRack.edit") + R"(</button><button class="instrument-presets")" +
 					std::string(instrument.empty() ? " disabled" : "") + R"( channel=")" + entry.at("channel").dump() +
-					R"(">Presets</button><button class="instrument-freeze" track=")" + entry.at("track").dump() +
-					R"(")" + std::string(entry.at("frozen").get<bool>() ? " checked" : "") +
+					R"(">)" + localizedText(m_strings, "instrumentPanel.presets") +
+					R"(</button><button class="instrument-freeze" track=")" + entry.at("track").dump() + R"(")" +
+					std::string(entry.at("frozen").get<bool>() ? " checked" : "") +
 					std::string(instrument.empty() && !entry.at("frozen").get<bool>() ? " disabled" : "") +
-					R"( title="Freeze/Unfreeze Instrument">Freeze</button><button class="instrument-inputs" channel=")" +
-					entry.at("channel").dump() + R"("><span class="event-indicator instrument-received" channel=")" +
-					entry.at("channel").dump() +
-					R"("/>Input Options</button><button class="instrument-add-midi" channel=")" +
-					std::to_string(entry.at("channel").get<uint64_t>()) + R"(">Add MIDI Track</button>)";
+					R"( title=")" + localizedText(m_strings, "instrumentRack.freezeTip") + R"(">)" +
+					localizedText(m_strings, "instrumentRack.freeze") +
+					R"(</button><button class="instrument-inputs" channel=")" + entry.at("channel").dump() +
+					R"("><span class="event-indicator instrument-received" channel=")" + entry.at("channel").dump() +
+					R"("/>)" + localizedText(m_strings, "instrumentRack.inputOptions") +
+					R"(</button><button class="instrument-add-midi" channel=")" +
+					std::to_string(entry.at("channel").get<uint64_t>()) + R"(">)" +
+					localizedText(m_strings, "instrumentRack.addMidiTrack") + "</button>";
 				const auto track = entry.at("track").get<uint64_t>();
 				rml += R"(<button class="instrument-quick-toggle" track=")" + std::to_string(track) +
-					(m_expanded.count(track) != 0 ? R"(" checked>)" : R"(">)") + "Track Quick Controls</button>";
+					(m_expanded.count(track) != 0 ? R"(" checked>)" : R"(">)") +
+					localizedText(m_strings, "instrumentRack.trackQuickControls") + "</button>";
 				rml += R"(<div class="instrument-quick-controls">)";
 				if (m_expanded.count(track) != 0)
 					rml += quickRows();
@@ -539,14 +562,16 @@ namespace gnubase::ui
 		if (!m_view)
 			return;
 		m_showing = true;
-		widgets::Options choices = {{"", "Find Instruments"}};
-		for (const auto& [kind, title] : {std::pair{"track", "Track"}, std::pair{"rack", "Rack"}})
+		widgets::Options choices = {{"", m_strings.text("instrumentRack.find")}};
+		for (const auto& [kind, title] :
+			{std::pair{"track", "instrumentRack.findTrack"}, std::pair{"rack", "instrumentRack.findRack"}})
 			for (const Json& entry : m_entries)
 				if (entry.at("kind") == kind && !entry.at("instrument").get<std::string>().empty())
-					choices.emplace_back(
-						entry.at("track").dump(), std::string(title) + ": " + entry.at("name").get<std::string>());
+					choices.emplace_back(entry.at("track").dump(),
+						m_strings.text(title, {{"name", entry.at("name").get<std::string>()}}));
 		Rml::Element* find = m_view->QuerySelector("#instrument-find");
 		widgets::fill(*find, choices, m_located == 0 ? "" : std::to_string(m_located));
+		widgets::markUserOptions(*find);
 		Rml::Element* all = m_view->QuerySelector("#instrument-quick-all");
 		const bool expanded = !m_entries.empty() &&
 			std::all_of(m_entries.begin(), m_entries.end(),
@@ -555,7 +580,8 @@ namespace gnubase::ui
 			all->SetAttribute("checked", "");
 		else
 			all->RemoveAttribute("checked");
-		all->SetInnerRML(expanded ? "Hide All Track QCs" : "Show All Track QCs");
+		all->SetInnerRML(
+			localizedText(m_strings, expanded ? "instrumentRack.quickAllHide" : "instrumentRack.quickAllShow"));
 		if (choices.size() == 1)
 			find->SetAttribute("disabled", "");
 		else
@@ -642,7 +668,7 @@ namespace gnubase::ui
 				m_view->QuerySelector("#instrument-" + entry.at("track").dump() + " .instrument-program");
 			if (control == nullptr)
 				continue;
-			widgets::Options choices = {{"", "No Program"}};
+			widgets::Options choices = {{"", m_strings.text("instrumentPanel.noProgram")}};
 			std::string selected;
 			const auto processor = m_processorInfo.find(entry.at("instrument").get<std::string>());
 			const auto channel = channels.find(entry.at("channel").get<uint64_t>());
@@ -653,6 +679,7 @@ namespace gnubase::ui
 				selected = programOf(processor->second, *channel->second);
 			}
 			widgets::fill(*control, choices, selected);
+			widgets::markUserOptions(*control);
 			if (choices.size() == 1)
 				control->SetAttribute("disabled", "");
 			else
@@ -699,13 +726,16 @@ namespace gnubase::ui
 			if (row == nullptr)
 				continue;
 			std::string rml = "<span>" + std::to_string(slot + 1) + ". " +
-				Rml::StringUtilities::EncodeRml(item.value("name", "No Parameter")) + "</span>";
+				(item.contains("name") ? R"(<span data-i18n-user="">)" +
+							Rml::StringUtilities::EncodeRml(item.at("name").get<std::string>())
+									   : "<span>" + localizedText(m_strings, "quickControls.noParameter")) +
+				"</span></span>";
 			const bool assigned = item.contains("value");
 			const bool options = assigned && !item.at("options").empty();
 			if (assigned)
 			{
 				const std::string attributes = R"( class="instrument-quick-value" track=")" + std::to_string(track) +
-					R"(" slot=")" + std::to_string(slot) + R"(")";
+					R"(" slot=")" + std::to_string(slot) + R"(" data-i18n-user="")";
 				if (options)
 				{
 					rml += "<select" + attributes + "></select>";
@@ -1015,16 +1045,18 @@ namespace gnubase::ui
 					});
 			if (!direct && !send)
 				continue;
-			const std::string name = Rml::StringUtilities::EncodeRml(track.at("name").get<std::string>());
-			rml += R"(<menuitem class="instrument-input-select" track=")" + track.at("id").dump() + R"(">Select: )" +
-				name + "</menuitem>";
-			for (const char* flag : {"mute", "solo"})
+			const StringTable::Arguments name = {{"name", track.at("name").get<std::string>()}};
+			rml += R"(<menuitem class="instrument-input-select" track=")" + track.at("id").dump() + R"(">)" +
+				localizedRml(m_strings, "instrumentRack.inputSelect", name) + "</menuitem>";
+			for (const auto& [flag, label] :
+				{std::pair{"mute", "instrumentRack.inputMute"}, std::pair{"solo", "instrumentRack.inputSolo"}})
 				rml += std::string(R"(<menuitem class="instrument-input-)") + flag + R"(" channel=")" +
 					channel.at("id").dump() + R"(")" + (channel.at(flag).get<bool>() ? " checked" : "") + ">" +
-					(std::string(flag) == "mute" ? "Mute: " : "Solo: ") + name + "</menuitem>";
+					localizedRml(m_strings, label, name) + "</menuitem>";
 		}
 		if (rml.empty())
-			rml = R"(<menuitem class="instrument-input-empty" disabled>No MIDI inputs routed</menuitem>)";
+			rml = R"(<menuitem class="instrument-input-empty" disabled>)" +
+				localizedText(m_strings, "instrumentRack.noInputs") + "</menuitem>";
 		if (!m_outputs.empty())
 			rml += R"(<menuseparator/><menuitem class="instrument-group" disabled>)" +
 				localizedText(m_strings, "instrumentRack.activateOutputs") + "</menuitem>";

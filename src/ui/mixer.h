@@ -222,6 +222,8 @@ namespace gnubase::ui
 
 		// The ids of the channels the strips show, in order.
 		std::vector<uint64_t> shown() const { return m_shown; }
+		// The selected channels and busses.
+		const std::set<uint64_t>& selection() const { return m_selected; }
 
 		// Selects the channels of the tracks, as the project window's track selection asks (Sync Selection in Project
 		// Window and Mixer, reference manual p. 1600), without reporting it to MixerActions::selected. Tracks whose

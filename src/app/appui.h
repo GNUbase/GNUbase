@@ -23,6 +23,7 @@
 #include "ui/midievents.h"
 #include "ui/mixer.h"
 #include "ui/onscreenkeyboard.h"
+#include "ui/pluginproblems.h"
 #include "ui/poolpanel.h"
 #include "ui/projectfiles.h"
 #include "ui/quantizepanel.h"
@@ -379,6 +380,11 @@ namespace gnubase::app
 		// the change came from; and in a mixer that just opened. Only a bus's row selected leaves them as they are.
 		void syncMixers(const ui::Mixer* except = nullptr);
 		void syncNewMixer(ui::Mixer& mixer);
+		// The channels and busses selected in the lower zone's mixer and the mixer windows.
+		std::set<uint64_t> mixerSelection();
+		// Sends the open Export Audio Mixdown dialog the event projectselection when the tracks or channels selected
+		// change, for its Sync Selection to Channel/Track Selection (reference manual p. 1480).
+		void tellMixdownSelection();
 		// Opens the lower zone's editor with the project window's selected parts, if the engine says it is closed and
 		// the Editor tab still shows then.
 		void openLowerIfClosed();
@@ -684,7 +690,9 @@ namespace gnubase::app
 		ui::Subscription m_pluginReloadFailedEvent; // plugin.reloadFailed
 		ui::Subscription m_audioFallbackEvent;      // audio.fallback
 		ui::ProjectFiles m_files;                   // the File menu's project commands
-		std::unique_ptr<ui::MainMenu> m_menu;       // the project window's
+		ui::PluginProblems m_pluginProblems;
+		bool m_pluginsTried = false;          // the engine has tried to load all plugins of the project since it opened
+		std::unique_ptr<ui::MainMenu> m_menu; // the project window's
 		// The mixer and editor windows' reduced menus (#444).
 		std::map<ui::WindowId, std::unique_ptr<ui::MainMenu>> m_windowMenus;
 		Rml::ObserverPtr<Rml::Element> m_audioConnections;
@@ -749,12 +757,16 @@ namespace gnubase::app
 		};
 		std::vector<PluginFailureNoticeEntry> m_pluginFailures; // the instances the notice lists
 		void updatePluginFailedNotice();
+		// Lists the plugins that couldn't be loaded, once the engine tried all of a project that opened (#2933).
+		void showPluginProblems();
 		void reloadFailedPlugins();
 		MixerWindow m_channelSettings;                    // the first channel settings window
 		std::map<int, MixerWindow> m_moreChannelSettings; // the others, from 2 on, as Edit Channel Settings opened them
-		std::weak_ptr<ui::Mixer> m_lowerMixer;            // the docking system owns it while it is there
-		bool m_syncSelection = true;                      // the user setting ui.syncSelection
-		bool m_trackSelectionFollowsEvents = false;       // ui.trackSelectionFollowsEvents
+		// The last selection that the Export Audio Mixdown dialog was told of: tracks, and the mixers' channels.
+		std::pair<std::vector<uint64_t>, std::set<uint64_t>> m_mixdownSelection;
+		std::weak_ptr<ui::Mixer> m_lowerMixer;                    // the docking system owns it while it is there
+		bool m_syncSelection = true;                              // the user setting ui.syncSelection
+		bool m_trackSelectionFollowsEvents = false;               // ui.trackSelectionFollowsEvents
 		std::vector<ui::Subscription> m_selectionSettingsChanged; // settings.changed of the two
 		// The track selection the mixers took last; nothing before the first, after the setting changed and after
 		// tracks were selected, also the same ones again: a mixer may show a bus instead.
