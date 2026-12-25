@@ -499,7 +499,7 @@ TEST_CASE("the insert effect selector shows the active collection's order, folde
 	};
 	const Rows all = {"builtin:limiter", "Space & <time>", "builtin:reverb", "builtin:delay", "-", "Tone", "builtin:eq",
 		"-", "builtin:compressor"};
-	CHECK(shown() == all);
+	CHECK(app.waitUntil([&] { return shown() == all; }));
 	for (const Json& header : elements(app, window, menu + " .effect-group"))
 		CHECK(header.at("attributes").contains("disabled"));
 
