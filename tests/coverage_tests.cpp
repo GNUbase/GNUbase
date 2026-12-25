@@ -97,7 +97,7 @@ TEST_CASE("the MCP tool catalogue lists every tool with its arguments, and the r
 	CHECK(text.find("### track\n\n#### `track_add`\n\nEngine command `track.add`.") != std::string::npos);
 	CHECK(text.find("#### `script_run`\n\n") != std::string::npos); // tools that aren't engine commands too
 	CHECK(text.find("(Lua API reference: https://gnubase.github.io/GNUbase/lua.html)") != std::string::npos);
-	CHECK(text.find("### ui\n\n#### `ui_click`\n\n") != std::string::npos);
+	CHECK(text.find("### ui\n\n#### `ui_accessibility`\n\n") != std::string::npos);
 	CHECK(text.find("#### `project_get`\n\nEngine command `project.get`. Read-only.") != std::string::npos);
 	CHECK(text.find("#### `tempo_export`\n\nEngine command `tempo.export`.\n\n") != std::string::npos);
 	CHECK(text.find("- `type`: one of \"audio\" | \"instrument\"") != std::string::npos);

@@ -1,10 +1,11 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The preferences dialog (#162, docs/features/preferences.md, reference manual pp. 1593-1625): the user settings that
      are preferences, on the reference's pages, which the list on the left selects, and the preference presets.
-     app::AppUi opens it (the UI command window.preferences). Its Lua reads the settings with settings.list when the
+     app::AppUi shows it in the settings window (window.preferences) or opens it as a dialog (dialog.preferences,
+     docs/features/settings-window.md). Its Lua reads the settings with settings.list when the
      dialog loads, follows settings.changed while it is open, and changes them only through engine commands: Apply and
      OK send what changed with one settings.set, Cancel drops it, Defaults puts the page's preferences back to their
-     defaults in the dialog. A preset holds what the dialog shows (preferences.savePreset); choosing one puts its
+     defaults in the dialog; in the settings window every change applies at once. A preset holds what the dialog shows (preferences.savePreset); choosing one puts its
      values into the dialog. -->
 <rml>
 <head>
@@ -345,7 +346,10 @@
 					label = gnubase.ui.translate{id="preferences.recordSelectedMidi"}},
 				{key = "editing.recordSelectedAudio",
 					label = gnubase.ui.translate{id="preferences.recordSelectedAudio"}},
+				{key = "ui.trackSelectionFollowsEvents",
+					label = gnubase.ui.translate{id="preferences.trackSelectionFollowsEvents"}},
 				{key = "ui.selectOnSolo", label = gnubase.ui.translate{id="preferences.selectOnSolo"}},
+				{key = "ui.syncSelection", label = gnubase.ui.translate{id="preferences.syncSelection"}},
 				{key = "editing.dragDelay", label = gnubase.ui.translate{id="preferences.dragDelay"},
 					unit = gnubase.ui.translate{id="preferences.unitMs"}}}},
 			{id = "editing-audio", parent = pageEditing, name = pageAudio, items = {
@@ -460,7 +464,9 @@
 				{key = "project.runSetupOnCreateNewProject",
 					label = gnubase.ui.translate{id="preferences.runSetupOnCreateNewProject"}},
 				{key = "project.openLastProjectOnStartup",
-					label = gnubase.ui.translate{id="preferences.openLastProjectOnStartup"}}}},
+					label = gnubase.ui.translate{id="preferences.openLastProjectOnStartup"}},
+				{key = "ui.language", label = gnubase.ui.translate{id="preferences.language"},
+					choices = "languages"}}},
 			{id = "midi", name = pageMidi, items = {
 				{key = "midi.resetOnStop", label = gnubase.ui.translate{id="preferences.resetOnStop"}},
 				{key = "midi.neverResetChasedControllers",
@@ -648,6 +654,11 @@
 					for _, theme in ipairs(prefs.themes) do
 						choices[#choices + 1] = {theme.id, theme.name, true}
 					end
+				elseif choices == "languages" then
+					choices = {}
+					for _, language in ipairs(prefs.languages) do
+						choices[#choices + 1] = {language.id, language.name, true}
+					end
 				end
 				if item.number then
 					local texts = {}
@@ -730,7 +741,7 @@
 			ConfirmDialog = {title = gnubase.ui.translate{id="preferences.pageToolModifiers"},
 				message = gnubase.ui.translate{id="preferences.replaceModifiers", count=#others,
 					arguments={action=toolOf(action) .. ": " .. table.concat(names, ", "), keys=keysText(keys)}},
-				ok = gnubase.ui.translate{id="common.replace"},
+				ok = gnubase.ui.translate{id="common.replace"}, document = document,
 				onOk = function()
 					-- The action gets the keys, and the actions of its tool that had them are left without any.
 					local controls = modifierControls(document)
@@ -1164,6 +1175,7 @@
 		-- Reads the settings from the engine and fills the pages.
 		function prefs.load(document)
 			prefs.saved, prefs.defaults, prefs.schemas = {}, {}, {}
+			prefs.failed = "" -- what applyChanges reported last
 			prefs.colors = nil -- Metering - Appearance reads the handles again
 			for _, entry in ipairs(gnubase.settings.list().settings) do
 				prefs.saved[entry.key] = entry.value
@@ -1172,6 +1184,7 @@
 			end
 			prefs.toolDefaults = gnubase.ui.toolModifierDefaults().modifiers
 			prefs.themes = gnubase.ui.themes().themes
+			prefs.languages = gnubase.ui.languages().languages
 			prefs.values = {}
 			for key, value in pairs(prefs.saved) do
 				prefs.values[key] = value
@@ -1224,9 +1237,8 @@
 				for action, keys in pairs(prefs.values["ui.toolModifiers"] or {}) do
 					set[action] = keys
 				end
-				for _, control in ipairs(document:QuerySelectorAll("#page-" .. page.id .. " select.preference")) do
-					local action = tostring(control:GetAttribute("action"))
-					local keys = value(control)
+				-- What the actions have, not what a list shows while the question about its keys is open (p. 1602).
+				for action, keys in pairs(prefs.shown) do
 					if keys == (prefs.toolDefaults[action] or "") then
 						set[action] = nil
 					else
@@ -1250,16 +1262,21 @@
 				-- Empty lists stay out: an empty table would reach the engine as an object.
 				filter.types = #types > 0 and types or nil
 				filter.channels = #channels > 0 and channels or nil
-				filter.controllers = #prefs.filterControllers > 0 and prefs.filterControllers or nil
+				filter.controllers = #prefs.filterControllers > 0 and sorted(prefs.filterControllers) or nil
 				values["midi.recordFilter"] = filter
 			elseif page.custom == "meterColors" then
 				-- Each scale's handles in their levels' order; a scale whose handles all went draws the theme's meter
-				-- fill again, so its entry goes.
+				-- fill again, so its entry goes. They are copies: the page keeps its own order, which the selected
+				-- handle is a place in.
 				local scales = {}
 				for name, handles in pairs(colors(prefs.values)) do
 					if #handles > 0 then
-						table.sort(handles, function(left, right) return left.level > right.level end)
-						scales[name] = handles
+						local copied = {}
+						for _, handle in ipairs(handles) do
+							copied[#copied + 1] = {level = handle.level, lower = handle.lower, upper = handle.upper}
+						end
+						table.sort(copied, function(left, right) return left.level > right.level end)
+						scales[name] = copied
 					end
 				end
 				values["meter.colorHandles"] = scales
@@ -1319,7 +1336,11 @@
 			end
 			if next(changed) ~= nil then
 				local ok, problem = pcall(gnubase.settings.set, {values = changed})
-				if not ok then
+				if ok then
+					for key, sent in pairs(changed) do
+						prefs.saved[key], prefs.values[key] = sent, sent -- so follow knows this change as the page's own
+					end
+				else
 					errors[#errors + 1] = tostring(problem)
 				end
 			end
@@ -1333,6 +1354,17 @@
 				prefs.load(document)
 			end
 			report(document, errors)
+		end
+
+		-- In the settings window: a change is sent at once. The message line changes only when a failure begins, changes
+		-- or is over, as the click that applies may have reported something there itself, such as a preset's error.
+		function prefs.applyChanges(document)
+			local errors = apply(document)
+			local failed = table.concat(errors, "; ")
+			if failed ~= prefs.failed then
+				report(document, errors)
+				prefs.failed = failed
+			end
 		end
 
 		-- OK: sends the changes and closes, unless that failed.
@@ -1435,6 +1467,7 @@
 			if ok then
 				showPresets(document, chosen)
 				report(document, {})
+				prefs.failed = "" -- the next applyChanges says it again if it still fails
 			else
 				report(document, {tostring(problem)})
 			end
@@ -1481,8 +1514,24 @@
 			end
 		end
 
+		-- Shows the changed settings on a page. Only their controls are built again, so that text being typed into
+		-- another one stays, with the focus; the custom pages show a setting as a whole.
+		local function showChanged(document, page, changed)
+			if page.custom then
+				renderPage(document, page)
+				return
+			end
+			for _, item in ipairs(page.items) do
+				if item.key and prefs.schemas[item.key] and changed[item.key] ~= nil then
+					document:GetElementById(controlId(item.key)).parent_node.inner_rml =
+						itemRml(item, changed[item.key]):match('^<div class="field">(.*)</div>$')
+				end
+			end
+		end
+
 		-- A script or an MCP client changed settings while the dialog was open: the pages show what the engine has
-		-- now, and what the user changed in them and hasn't applied stays.
+		-- now, and what the user changed in them and hasn't applied stays. The page's own changes come here too: they
+		-- are what it has sent already.
 		function prefs.follow(event)
 			local document = prefs.document
 			if document == nil then
@@ -1490,31 +1539,36 @@
 			end
 			local changed = {}
 			for key, now in pairs((event.data or {}).values or {}) do
-				if prefs.schemas[key] then
+				if prefs.schemas[key] and differs(key, now, prefs.saved[key]) then
 					changed[key] = now
 				end
 			end
 			if next(changed) == nil then
 				return
 			end
-			for key, shown in pairs(read(document)) do
-				prefs.values[key] = shown
+			local shown = read(document)
+			for key, value in pairs(shown) do
+				prefs.values[key] = value
 			end
 			for key, now in pairs(changed) do
 				prefs.saved[key] = now
 				prefs.values[key] = now
 			end
-			if changed["meter.colorHandles"] ~= nil then
+			local handles = "meter.colorHandles"
+			if changed[handles] ~= nil and differs(handles, shown[handles], changed[handles]) then
 				prefs.colors = nil -- another client changed the handles: the page shows them, not what it had
 				prefs.colorSelected = nil
 			end
+			-- A page that shows the new values already keeps its controls and the focus.
 			for _, page in ipairs(pages) do
-				local shows = false
+				local stale = {}
 				for _, key in ipairs(keysOf(page)) do
-					shows = shows or changed[key] ~= nil
+					if changed[key] ~= nil and differs(key, shown[key], changed[key]) then
+						stale[key] = changed[key]
+					end
 				end
-				if shows then
-					renderPage(document, page)
+				if next(stale) ~= nil then
+					showChanged(document, page, stale)
 				end
 			end
 			if changed["preferences.presets"] ~= nil then
@@ -1574,6 +1628,7 @@
 			if event.parameters.button ~= 0 then
 				return
 			end
+			prefs.colorPressed = true
 			local area = document:GetElementById("meter-colors-meter")
 			if area == nil then
 				return
@@ -1618,9 +1673,13 @@
 			prefs.colorRender(document)
 		end
 
-		-- The drag is over.
-		function prefs.colorRelease()
+		-- The drag is over. Let go outside the meter, it is no click, which the settings window would hear of.
+		function prefs.colorRelease(document)
 			prefs.colorDrag = nil
+			if prefs.colorPressed and document:IsClassSet("embedded-dialog") then
+				prefs.applyChanges(document)
+			end
+			prefs.colorPressed = false
 		end
 
 		-- Up and Down move the selected handle, Shift five decibels at a time (p. 467).
@@ -1694,20 +1753,24 @@
 		end
 
 		-- The handler goes with the document: the next one that opens loads this script again.
-		function prefs.closed()
+		function prefs.closed(document)
 			prefs.document = nil
+			if document:IsClassSet("embedded-dialog") then
+				apply(document) -- text typed last
+			end
 			gnubase.off("settings.changed", prefs.follow)
 			prefs.subscribed = false
 		end
 	</script>
 </head>
-<body data-i18n-help="help.dialog.preferences" onload="Preferences.open(document)" onunload="Preferences.closed()"
-	onmousemove="Preferences.colorMove(document, event)" onmouseup="Preferences.colorRelease()"
+<body data-i18n-help="help.dialog.preferences" onload="Preferences.open(document)" onunload="Preferences.closed(document)"
+	onapplychanges="Preferences.applyChanges(document)"
+	onmousemove="Preferences.colorMove(document, event)" onmouseup="Preferences.colorRelease(document)"
 	data-i18n-document-title="preferences.title">
 	<dialog id="preferences">
 		<div class="dialog-titlebar" data-i18n="preferences.title"/>
 		<div class="content">
-			<listview id="preferences-pages" value="editing" onchange="Preferences.show(document, element:GetAttribute('value'))"/>
+			<listview id="preferences-pages" data-i18n-label="preferences.pages" value="editing" onchange="Preferences.show(document, element:GetAttribute('value'))"/>
 			<div id="preferences-page-area"/>
 		</div>
 		<div class="row">
@@ -1723,9 +1786,9 @@
 		<div class="row">
 			<div id="preferences-message"/>
 			<button id="preferences-defaults" onclick="Preferences.reset(document)" data-i18n="preferences.defaults"/>
-			<button id="preferences-apply" onclick="Preferences.apply(document)" data-i18n="preferences.apply"/>
-			<button id="preferences-cancel" result="cancel" data-i18n="common.cancel"/>
-			<button id="preferences-ok" class="primary" onclick="Preferences.ok(document)" data-i18n="common.ok"/>
+			<button id="preferences-apply" class="dialog-only" onclick="Preferences.apply(document)" data-i18n="preferences.apply"/>
+			<button id="preferences-cancel" class="dialog-only" result="cancel" data-i18n="common.cancel"/>
+			<button id="preferences-ok" class="primary dialog-only" onclick="Preferences.ok(document)" data-i18n="common.ok"/>
 		</div>
 	</dialog>
 </body>

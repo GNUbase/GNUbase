@@ -1,7 +1,7 @@
 # Screen readers on Windows
 
 Findings of the screen reader spike (#60, [accessibility.md](accessibility.md)): how Narrator, NVDA and JAWS can read
-and drive GNUbase's UI on Windows. Nothing here is implemented yet.
+and drive GNUbase's UI on Windows. The tree is there, the adapter is not ([accessibility.md](accessibility.md#the-accessibility-tree)).
 
 ## The OS's side
 

@@ -174,7 +174,7 @@ namespace
 	}
 }
 
-TEST_CASE("Studio > Studio Setup in the main menu opens the studio setup dialog", "[ui]")
+TEST_CASE("Studio > Studio Setup in the main menu opens the settings window on the studio setup", "[ui]")
 {
 	test::UiApp app({900, 640});
 	app.appUi().showProject();
@@ -184,7 +184,13 @@ TEST_CASE("Studio > Studio Setup in the main menu opens the studio setup dialog"
 	click(app, "#menu-bar button[menu=studio-menu]");
 	REQUIRE(shown(app, "#studio-menu"));
 	click(app, "menuitem[command=\"window.studioSetup\"]");
-	REQUIRE(app.waitUntil([&app] { return !elements(app, "#studio-setup").empty(); }));
+	REQUIRE(app.waitUntil(
+		[&app]
+		{
+			const ui::WindowId settings = app.appUi().settingsWindow();
+			return app.shell().find(settings) != nullptr &&
+				!app.ui().dom(settings, "#studio-setup", 0).at("elements").empty();
+		}));
 	CHECK(!shown(app, "#studio-menu")); // the click closed the menu
 }
 

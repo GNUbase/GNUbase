@@ -425,6 +425,16 @@ TEST_CASE("File > Import > Audio File puts the files on the selected audio track
 		CHECK(project.at("audioEvents").empty());
 	};
 
+	// The tracks an import added, those after the first three, become the selected ones (#2920) once the track list has
+	// them. Waited for before the undo takes them away: the next import takes the selection as it is then.
+	const auto addedSelected = [&app, list](const Json& project)
+	{
+		std::vector<uint64_t> added;
+		for (size_t i = 3; i < project.at("tracks").size(); ++i)
+			added.push_back(project.at("tracks")[i].at("id").get<uint64_t>());
+		return app.waitUntil([list, &added] { return list->selection() == added; });
+	};
+
 	// An audio track selected: the first file goes on it at the project cursor, the others on new tracks there, as
 	// one undo step.
 	list->select({drums});
@@ -437,9 +447,11 @@ TEST_CASE("File > Import > Audio File puts the files on the selected audio track
 	CHECK(project.at("audioEvents")[0].at("position") == ticks(48000));
 	CHECK(project.at("audioEvents")[1].at("track") == project.at("tracks")[3].at("id"));
 	CHECK(project.at("audioEvents")[1].at("position") == ticks(48000));
+	REQUIRE(addedSelected(project));
 	undo(3);
 
 	// With Import Files on One Track, all of them go on it, one after the other.
+	list->select({drums});
 	importAudio(app, {kick, snare}, true);
 	REQUIRE(app.waitUntil([&events] { return events().size() == 2; }));
 	project = app.call("project.get");
@@ -459,6 +471,7 @@ TEST_CASE("File > Import > Audio File puts the files on the selected audio track
 	REQUIRE(project.at("tracks").size() == 4);
 	CHECK(project.at("audioEvents")[0].at("track") == drums);
 	CHECK(project.at("audioEvents")[1].at("track") == project.at("tracks")[3].at("id"));
+	REQUIRE(addedSelected(project));
 	undo(3);
 
 	// The first selected track isn't an audio track: a new track, as with none selected.
@@ -468,6 +481,7 @@ TEST_CASE("File > Import > Audio File puts the files on the selected audio track
 	project = app.call("project.get");
 	REQUIRE(project.at("tracks").size() == 4);
 	CHECK(project.at("audioEvents")[0].at("track") == project.at("tracks")[3].at("id"));
+	REQUIRE(addedSelected(project));
 	undo(3);
 	list->select({});
 	importAudio(app, {kick, snare});
@@ -476,6 +490,7 @@ TEST_CASE("File > Import > Audio File puts the files on the selected audio track
 	REQUIRE(project.at("tracks").size() == 5);
 	CHECK(project.at("audioEvents")[0].at("track") == project.at("tracks")[3].at("id"));
 	CHECK(project.at("audioEvents")[1].at("track") == project.at("tracks")[4].at("id"));
+	REQUIRE(addedSelected(project));
 	undo(3);
 
 	// Split Channels puts every channel of a file with several on a new mono track of its own; a mono file still
@@ -490,6 +505,7 @@ TEST_CASE("File > Import > Audio File puts the files on the selected audio track
 	CHECK(project.at("audioEvents")[0].at("track") == project.at("tracks")[3].at("id"));
 	CHECK(project.at("audioEvents")[1].at("track") == project.at("tracks")[4].at("id"));
 	CHECK(project.at("audioEvents")[2].at("track") == drums);
+	REQUIRE(addedSelected(project));
 	undo(3);
 
 	// An audio track inside a folded folder stays selected and takes the file.
@@ -1049,7 +1065,7 @@ TEST_CASE("The preferences' Editing > Audio page sets On Import Audio Files and 
 	};
 	const auto openPreferences = [&app]
 	{
-		app.keys().run("window.preferences", Json::object(), app.main(), nullptr);
+		app.keys().run("dialog.preferences", Json::object(), app.main(), nullptr);
 		REQUIRE(app.waitUntil([&app] { return elements(app, "#preferences").size() == 1; }));
 		app.shell().step(std::chrono::milliseconds(0));
 		click(app, "#pages-editing-audio");
