@@ -17,7 +17,6 @@
 #include <cmath>
 #include <cstdint>
 #include <filesystem>
-#include <random>
 #include <string>
 #include <vector>
 
@@ -74,8 +73,9 @@ namespace
 	{
 		const engine::analysis::PitchCurve curve = engine::analysis::pitchCurve(audio, g_rate);
 		double most = 0.0;
-		for (double at = from; at < to; at += 0.005)
-			most = std::max(most, std::abs(curve.at(at * g_rate) - pitch));
+		const auto last = static_cast<size_t>(to * g_rate / curve.hop);
+		for (auto i = static_cast<size_t>(from * g_rate / curve.hop); i < last; ++i)
+			most = std::max(most, std::abs(curve.notes.at(i) - pitch));
 		return most;
 	}
 
@@ -201,10 +201,13 @@ TEST_CASE("silence and noise have no notes", "[unit]")
 	};
 	CHECK(notesOf({}).empty());
 	CHECK(notesOf(std::vector<float>(24000)).empty());
-	std::minstd_rand random(1); // NOLINT(cert-msc32-c,cert-msc51-cpp): the same noise in every run
 	std::vector<float> noise(24000);
+	uint32_t random = 1; // a linear congruential generator, so that every run hears the same noise
 	for (float& sample : noise)
-		sample = (static_cast<float>(random()) / static_cast<float>(std::minstd_rand::max())) - 0.5F;
+	{
+		random = (random * 1664525U) + 1013904223U;
+		sample = (static_cast<float>(random >> 16U) / 65536.0F) - 0.5F;
+	}
 	CHECK(notesOf(noise).empty());
 }
 
