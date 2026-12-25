@@ -82,6 +82,7 @@ namespace gnubase::engine
 			uint64_t job = 0;
 			std::vector<Bounce> bounces;
 			std::map<ObjectId, time::Samples> lengths; // of events that stay (lengthened)
+			std::map<ObjectId, int64_t> partLengths;   // of audio parts that stay (reach), in their time base's unit
 		};
 
 		time::Samples samples(const Project& project, const time::Position& position)
@@ -92,6 +93,24 @@ namespace gnubase::engine
 		time::Samples endOf(const Project& project, const AudioPart& part)
 		{
 			return samples(project, {part.position.base, part.position.value + part.length});
+		}
+
+		// Lets an audio part reach end if it ends before it, and notes its new length. Playback has the first piece of
+		// a split play up to the next one, also up to a clip frame past the end of its part (joinPieces in
+		// playback.cpp), but only while they play the same clip.
+		// ponytail: another event that the part cuts at its end plays on up to the new one too.
+		void reach(Project& project, ObjectId id, time::Samples end, std::map<ObjectId, int64_t>& lengths)
+		{
+			AudioPart& part = project.audioParts.at(id);
+			if (endOf(project, part) >= end)
+				return;
+			part.length =
+				time::rebase({time::TimeBase::Linear, end}, part.position.base, project.tempo, project.sampleRate)
+					.value -
+				part.position.value;
+			if (endOf(project, part) < end) // at a very slow tempo, a tick is longer than a sample
+				++part.length;
+			lengths[id] = part.length;
 		}
 
 		// The project without what the renders don't play: no events and parts yet, no solo, no automation, and no
@@ -149,9 +168,10 @@ namespace gnubase::engine
 
 		// The lengths, by id, of the events that stay and play up to a bounced piece of their split. Playback closes
 		// the gap that rounding to whole clip frames leaves between the pieces (joinPieces in playback.cpp), but not
-		// one before another clip, as the bounced event's is. So these events get the clip frames they lack.
+		// one before another clip, as the bounced event's is. So these events get the clip frames they lack, and the
+		// audio parts they are in reach as far (partLengths).
 		std::map<ObjectId, time::Samples> lengthened(Project rest, const std::vector<Group>& groups,
-			const std::map<ObjectId, Played>& played, bool mutedLikeDeleted)
+			const std::map<ObjectId, Played>& played, bool mutedLikeDeleted, std::map<ObjectId, int64_t>& partLengths)
 		{
 			std::vector<AudioEvent> bounced;
 			for (const Group& group : groups)
@@ -161,7 +181,6 @@ namespace gnubase::engine
 					rest.audioEvents.erase(id);
 				}
 			std::map<ObjectId, time::Samples> lengths;
-			std::map<ObjectId, Played> alone = playedBy(rest, mutedLikeDeleted);
 			for (auto& [id, event] : rest.audioEvents)
 			{
 				const auto before = played.find(id);
@@ -176,7 +195,11 @@ namespace gnubase::engine
 								next.offset == piece.offset + piece.length && played.at(next.id).place.start == end;
 						}))
 					continue;
+				// First the part, as no further frame moves the end of an event that its part cuts.
+				if (event.part != 0)
+					reach(rest, event.part, end, partLengths);
 				const time::Samples frames = rest.media.at(rest.clips.at(event.clip).media).length;
+				std::map<ObjectId, Played> alone = playedBy(rest, mutedLikeDeleted);
 				while (alone.at(id).place.end < end && event.offset + event.length < frames)
 				{
 					lengths[id] = ++event.length;
@@ -205,6 +228,9 @@ namespace gnubase::engine
 					if (value.part == id && played.count(event) != 0)
 						group.events.push_back(event);
 				require(!group.events.empty(), "audio part " + std::to_string(id) + " has no events that play");
+				// A piece of a split can play on past the part's end, up to the next piece (reach).
+				for (const ObjectId event : group.events)
+					group.end = std::max(group.end, played.at(event).place.end);
 				groups.push_back(std::move(group));
 			}
 			const auto order = [&](ObjectId id)
@@ -466,8 +492,14 @@ namespace gnubase::engine
 			const std::vector<Group> groups = groupsOf(project, ids, pending.replace, played);
 			for (const Group& group : groups)
 				pending.bounces.push_back(bounceOf(project, empty, group, played, folder));
-			if (pending.replace)
-				pending.lengths = lengthened(std::move(whole), groups, played, mutedLikeDeleted);
+			if (!pending.replace)
+				return;
+			// The part that an event stays in would cut the new one where it cuts the old one by its own length.
+			for (const Group& group : groups)
+				if (const ObjectId part = project.audioEvents.at(group.events.front()).part;
+					group.part == 0 && part != 0)
+					reach(whole, part, group.end, pending.partLengths);
+			pending.lengths = lengthened(std::move(whole), groups, played, mutedLikeDeleted, pending.partLengths);
 		}
 
 		// The job: renders the files, then puts them into the project on the command thread.
@@ -537,6 +569,12 @@ namespace gnubase::engine
 					context.emit("audioEvent.changed", {{"event", toJson(next->second)}});
 				}
 				events.push_back(event.id);
+			}
+			for (const auto& [id, length] : pending.partLengths)
+			{
+				AudioPart& part = project.audioParts.at(id);
+				part.length = length;
+				context.emit("audioPart.changed", {{"part", toJson(part)}});
 			}
 			for (const auto& [id, length] : pending.lengths)
 			{

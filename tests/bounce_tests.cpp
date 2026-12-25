@@ -340,6 +340,47 @@ TEST_CASE("the pieces of a split bounce as they play together at another sample 
 	}
 }
 
+TEST_CASE("a piece of a split in an audio part of its own bounces up to the next piece", "[integration]")
+{
+	Session s;
+	const std::string timeBase = GENERATE("linear", "musical");
+	// By its own length, and so by its part's end, the first piece ends at the split, a sample after it or a sample
+	// before it. Playback has it end at the split.
+	const int64_t at = GENERATE(1000, 1003, 1028);
+	const std::string bounced = GENERATE("last", "part", "event");
+	CAPTURE(timeBase, at, bounced);
+	s.run("track.set", {{"track", s.track}, {"timeBase", timeBase}});
+	const ObjectId first = s.event(s.clip(2, 44100), 0);
+	const Json last = s.run("event.split", {{"events", {first}}, {"positions", {at}}}).at("events").at(0);
+	const Json part = s.run("event.toPart", {{"events", {first}}}).at("events").at(0);
+	const Json before = s.run("project.get");
+	const std::vector<float> mix = s.mix();
+
+	if (bounced == "last")
+	{
+		s.bounce(Json::array({last}));
+		CHECK(difference(s.mix(), mix) == 0.0f);
+		// The piece that stays gets the clip frame it lacks, not the rest of the clip.
+		const Json length = s.object("audioEvents", first).at("length");
+		CHECK(length.get<int64_t>() - static_cast<int64_t>(std::floor(static_cast<double>(at) * 44100 / 48000)) <= 1);
+	}
+	else
+	{
+		// The piece that stays plays as it does without the other one.
+		s.run("event.remove", {{"events", {part}}});
+		const std::vector<float> alone = s.mix();
+		s.run("history.undo");
+		const Json added = s.bounce(Json::array({bounced == "part" ? part : Json(first)})).at("events").at(0);
+		CHECK(s.object("audioEvents", added).at("part") == (bounced == "part" ? Json(0) : part));
+		const std::vector<float> after = s.mix();
+		const auto split = static_cast<std::ptrdiff_t>(at * 2); // in the mix's samples
+		CHECK(std::equal(after.begin(), after.begin() + split, mix.begin()));
+		CHECK(std::equal(after.begin() + split, after.end(), alone.begin() + split, alone.end()));
+	}
+	s.run("history.undo");
+	CHECK(s.run("project.get") == before);
+}
+
 TEST_CASE("an event of another sample rate that its audio part cuts bounces up to the part's end", "[integration]")
 {
 	Session s;
