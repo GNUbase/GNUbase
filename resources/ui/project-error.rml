@@ -20,6 +20,15 @@
 			margin: 8dp 12dp 0 12dp;
 		}
 
+		/* A notice may list something, a line each. */
+		#project-error-message
+		{
+			display: block;
+			white-space: pre-line;
+			max-height: 400dp;
+			overflow-y: auto;
+		}
+
 		.buttons
 		{
 			justify-content: flex-end;

@@ -27,6 +27,14 @@ namespace gnubase::platform
 	// such signal, so plugin hosts check the engine's process when a wait times out (ProcessWatch).
 	void endWithParent(uint32_t parentId) noexcept;
 
+	// Windows: turns off the system's messages about serious errors, such as "Bad Image" for a file that is no library,
+	// for this process. The call that failed then returns its error at once; with the message it waits until somebody
+	// presses OK. Off for the process, whose threads and children take it over, and also for the calling thread, whose
+	// own error mode holds when a plugin changes the process's. A program that loads plugins calls it first, on the
+	// thread that loads them. Crashes are reported as before (platform/crashhandler.h). Does nothing elsewhere: no
+	// other system shows such messages.
+	void disableErrorDialogs() noexcept;
+
 	// Watches a process this one did not start, such as a plugin host watching the engine, to notice that it is gone.
 	// Holds the process on Windows, so its id cannot be reused meanwhile; on POSIX the parent is watched through
 	// getppid, any other process by its id. gone() makes one system call that does not block.

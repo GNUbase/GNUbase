@@ -21,6 +21,7 @@
 #include "engine/document/latencycommands.h"
 #include "engine/document/layered.h"
 #include "engine/document/linkgroups.h"
+#include "engine/document/mixdownresult.h"
 #include "engine/document/mixerviews.h"
 #include "engine/document/offlineprocessing.h"
 #include "engine/document/projectrules.h"
@@ -6324,6 +6325,11 @@ namespace gnubase::engine
 
 	void ProjectModel::useSaved(Project& project, std::vector<ObjectId>* outdated) const
 	{
+		std::map<std::string, std::string> names;
+		for (const auto& [id, channel] : project.channels)
+			if (isPluginId(channel.instrument) && processors::findBuiltin(channel.instrument) == nullptr)
+				names[channel.instrument] = instrumentName(channel.instrument);
+		project.instrumentNames = std::move(names);
 		if (m_selectionSoloActive)
 			for (const auto& [id, solo] : m_selectionSoloBefore)
 				if (const auto channel = project.channels.find(id); channel != project.channels.end())
@@ -8736,6 +8742,7 @@ namespace gnubase::engine
 		registerRecordingCommands(engine, jobs);
 		registerRenderCommands(engine);
 		registerExportQueueCommands(*this, engine);
+		registerMixdownResultCommand(*this, engine);
 		registerPoolCommands(engine, jobs);
 		registerFadeCommands(engine);
 		registerVolumeCurveCommands(*this, engine);
@@ -9222,8 +9229,8 @@ namespace gnubase::engine
 				"What the plugins of the slots reported of their parameters and their values when the engine made "
 				"them or re-read them after a rescan (docs/plugin-api.md, \"Parameters and automation\"), so that "
 				"parameter.list, automation lanes and their texts reach plugins that aren't built in. The engine posts "
-				"it when a plugin gets ready or asks for a rescan, or when a preset or state load changed the keys an "
-				"instrument names; it is not part of the project file or of undo. Each "
+				"it when a plugin gets ready or asks for a rescan, or when the keys an instrument names changed; it is "
+				"not part of the project file or of undo. Each "
 				"slot's list updates the metadata. A re-posted list keeps a parameter's value, which the plugin's own "
 				"reports update; a list with rescan true takes the plugin's freshly read values as its own, as its own "
 				"changes do, and doesn't send them back to the plugin. A parameter's interpolated says whether the "

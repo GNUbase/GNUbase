@@ -85,6 +85,10 @@ function mixdown.fileSettings(document)
 		settings.tags = {}
 		for _, key in ipairs(tagKeys) do settings.tags[key] = valueOf(document, "mixdown-tag-" .. key) end
 	end
+	if (settings.format == "wav" or settings.format == "aiff") and checked(document, "mixdown-ixml") then
+		settings.ixml = {tempo = checked(document, "mixdown-ixml-tempo"),
+			dualMono = checked(document, "mixdown-ixml-dual-mono")}
+	end
 	return settings
 end
 
@@ -115,6 +119,14 @@ function mixdown.formatChanged(document)
 	enable(document, "mixdown-no-extensible", wave)
 	enable(document, "mixdown-no-rf64", wave)
 	enable(document, "mixdown-flac-compression", format == "flac")
+	enable(document, "mixdown-marker-chunk", wave)
+	document:GetElementById("export-mixdown-dialog"):SetClass("markerChunk",
+		wave and checked(document, "mixdown-marker-chunk"))
+	local ixml = wave or format == "aiff"
+	enable(document, "mixdown-ixml", ixml)
+	for _, id in ipairs({"mixdown-ixml-tempo", "mixdown-ixml-dual-mono"}) do
+		enable(document, id, ixml and checked(document, "mixdown-ixml"))
+	end
 	for _, key in ipairs(broadcastKeys) do
 		enable(document, "mixdown-broadcast-" .. key, wave and checked(document, "mixdown-broadcast-wave"))
 	end
@@ -130,6 +142,9 @@ function mixdown.applyFormat(document, settings)
 	check(document, "mixdown-no-extensible", settings.waveExtensible == false)
 	check(document, "mixdown-no-rf64", settings.rf64 == false)
 	set(document, "mixdown-flac-compression", settings.flacCompression or 5)
+	check(document, "mixdown-ixml", settings.ixml ~= nil)
+	check(document, "mixdown-ixml-tempo", settings.ixml and settings.ixml.tempo)
+	check(document, "mixdown-ixml-dual-mono", settings.ixml and settings.ixml.dualMono)
 	set(document, "mixdown-mp3-bit-rate", settings.mp3BitRate or 128)
 	check(document, "mixdown-mp3-high-quality", settings.mp3HighQuality)
 	set(document, "mixdown-ogg-quality", settings.oggQuality or 3)
@@ -230,7 +245,8 @@ function mixdown.loadFormatOptions(document)
 		bitRates:Add(escape(mixdown.bitRateText(rate)), tostring(rate))
 		if rate == 128 then bitRates.selection = index end
 	end
-	for _, id in ipairs({"mixdown-format", "mixdown-broadcast-wave", "mixdown-mp3-high-quality", "mixdown-tags"}) do
+	for _, id in ipairs({"mixdown-format", "mixdown-broadcast-wave", "mixdown-marker-chunk", "mixdown-ixml",
+		"mixdown-mp3-high-quality", "mixdown-tags"}) do
 		document:GetElementById(id):SetAttribute("onchange", "ExportMixdown.formatChanged(document)")
 	end
 	mixdown.formatChanged(document)

@@ -253,5 +253,8 @@ TEST_CASE("the start mode, return to start and the record modes are kept over a 
 	// A change of the setting reaches the transport too.
 	run(session.client, "settings.set", {{"key", "transport.startMode"}, {"value", "cursor"}});
 	CHECK(run(session.client, "transport.get").at("startMode") == "cursor");
+	// Return to Start Position on Stop in the Transport menu toggles it.
+	run(session.client, "transport.toggle", {{"setting", "returnToStart"}});
+	CHECK(run(session.client, "settings.get", {{"key", "transport.returnToStart"}}).at("value") == false);
 	CHECK(test::waitForEvent(session.client, "transport.changed").has_value());
 }

@@ -3,6 +3,7 @@
 // Edit menu's quantize items on the project window's selected MIDI parts and on an editor's selected notes, the
 // quantize panel and the toolbar's quantize section. tests/quantize_tests.cpp checks the engine's side.
 #include "engine/time/tempomap.h"
+#include "testutils/pseudoaudit.h"
 #include "ui/automation.h"
 #include "ui/eventdisplay.h"
 #include "ui/keycommands.h"
@@ -729,4 +730,53 @@ TEST_CASE("the transport bar's MIDI Auto Quantize switches auto quantize and fol
 	REQUIRE(f.app.waitUntil([&] { return autoQuantize() && f.hasClass(button, "checked"); }));
 	f.app.call("project.new");
 	CHECK(f.app.waitUntil([&] { return !autoQuantize() && !f.hasClass(button, "checked"); }));
+}
+
+TEST_CASE("the quantize panel and its menus take their text from the string table", "[ui]")
+{
+	test::UiApp app({1024, 720}, true);
+	app.appUi().showProject();
+	app.call("quantize.savePreset", {{"name", "My Preset"}});
+	app.keys().run("window.quantizePanel", Json::object(), app.main(), nullptr);
+	const auto element = [&app](const std::string& selector)
+	{
+		const Json found = app.ui().dom(std::nullopt, selector, 32).at("elements");
+		return found.empty() ? Json() : found.at(0);
+	};
+	const auto text = [&app](const std::string& selector)
+	{
+		const Json found = app.ui().dom(std::nullopt, selector, 0).at("elements");
+		return found.empty() ? std::string() : found.at(0).value("text", std::string());
+	};
+	REQUIRE(app.waitUntil([&] { return text("#quantize-grid") == "1/16"; }));
+	// A max. move that is no note value shows as ticks, in the groove's settings; the grid's show without a groove.
+	app.call("quantize.set", {{"settings", {{"maxMove", 7}}}});
+	for (const char* menu : {"", "presets", "grid", "tuplet", "pre-quantize", "max-move"})
+	{
+		INFO("menu " << menu);
+		const std::string id = std::string("#quantize-") + menu;
+		if (*menu != '\0')
+		{
+			// The menus' items are audited where they are, as the groove's menus open only with a groove.
+			const Json opened = element(id + "-menu");
+			for (Json item : opened.at("children"))
+			{
+				item["visible"] = true;
+				INFO(item.dump());
+				CHECK(test::translatedTree(item));
+			}
+		}
+		else
+		{
+			const Json panel = element("#quantize-panel");
+			INFO(panel.dump());
+			CHECK(test::translatedTree(panel));
+		}
+	}
+	CHECK(app.waitUntil(
+		[&]
+		{
+			const std::string move = text("#quantize-max-move");
+			return move.find('7') != std::string::npos && test::translated(move);
+		}));
 }

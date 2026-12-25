@@ -20,17 +20,21 @@ The transport, and how audio, MIDI and instrument tracks play. The processing gr
 - **Start modes and Play Project Range** (#2695, reference manual pp. 301-303): `transport.set` `startMode` is `cursor`
   (the project cursor), `cycleStart` (the left locator), `selection` (the project window's selection start; refused and
   unchanged without one) or `selectionOrCycleStart` (the selection start, else the left locator); return to start
-  position on stop is `returnToStart`. The UI keeps the project window's selection current with
+  position on stop is `returnToStart`, which `transport.toggle` switches too. The UI keeps the project window's selection current with
   `transport.setSelection`: the selection range's start and end in project samples, else the selected events' earliest
-  start and latest end, and the tracks they are on. It changes no project, but it is a command, not a query: it is in
+  start and latest end, and the tracks they are on; a range of no length gives way to selected events. It changes no project, but it is a command, not a query: it is in
   `engine.commandLog`, which shows the selection a later `transport.playProjectRange` used, and MCP doesn't call it
   read-only. The UI binding sends it with `sendState`, which doesn't send a drag's waiting steps first.
+  `transport.locate` goes to the selection's bounds with the targets `selectionStart` and `selectionEnd`, refused
+  without one, and `event.locateNext` and `event.locatePrevious` go to the next or previous start or end of the audio
+  events and parts and MIDI parts on `tracks` (#2886, p. 302); without a further one the cursor stays and `event` is null.
   `transport.play` starts from the selected start mode less `preRoll`,
   and a play request can stop at a position, at its exact sample and through cycle mode. `transport.playProjectRange`
   runs Transport menu's Play Project Range commands for that selection: start at or stop at the selection bounds, play
   two seconds up to the selection start or end, play the selection, loop the selection (setting the locators and cycle),
   and the two solo variants, which temporarily solo the selection's tracks while playing and restore the channels' prior
-  solo states when playback stops, without an undo step. What writes the project to a file meanwhile (`project.save`,
+  solo states when playback stops, without an undo step. Those four are refused while the selection has no length, as
+  after a click with the range selection tool, and change nothing then. What writes the project to a file meanwhile (`project.save`,
   `project.saveNewVersion`, auto save, `project.saveTemplate`, `project.backup` and `arranger.flatten` into new projects) takes the solo states from before
   the playback, so a file never has the temporary solo. The selection pre-roll and post-roll items (p. 303) are still
   to come.
@@ -69,18 +73,19 @@ The transport, and how audio, MIDI and instrument tracks play. The processing gr
   `audio.render` does after rendering, since the cue thread ends without a last look. Each segment of the transport
   block says whether it records, so punches split segments like cycle jumps; `PlayedPositions` keeps it per frame for
   the recorder, and plugins get it as `plugin::Transport::Recording`.
-- **What the transport keeps** (#2881, reference manual pp. 313-319). The project file has the cursor, the locators, cycle,
-  the punch settings and the pre-roll and post-roll (`TransportState`, [project-files.md](project-files.md)); the start
-  mode, return to start position and the record modes are the user's, in the settings `transport.startMode`,
-  `transport.returnToStart`, `transport.audioRecordMode`, `transport.midiRecordMode` and `transport.midiCycleRecordMode`,
-  which `transport.set` writes and the transport follows. A new tempo map or sample rate keeps the cursor, the locators,
-  the punch points and where playback started and stops at their musical positions (`Transport::retime`), and
-  `transport.changed` announces it. The transport holds samples; a position on a grid of quarter notes down to 128ths and
-  their tuplets is taken for exactly that position (`time::gridTicks`), so a loop set on bar lines stays on them to the
-  sample, while a position off the grid may round by a sample at each change. The command thread sends the change with
-  the generation of the graph program that brings the new tempo, and the audio thread applies it, and what was sent
-  after it, in the block that first plays that program (`Transport::update`), so locators, cursor and events move
-  together. While recording the cursor stays where it is in samples, so that the take isn't torn; the locators move.
+- **What the transport keeps** (#2881, reference manual pp. 313-319). The project file has the cursor, the locators,
+  cycle, the punch settings and the pre-roll and post-roll (`TransportState`, [project-files.md](project-files.md)); the
+  start mode, return to start position and the record modes are the user's, in the settings `transport.startMode`,
+  `transport.returnToStart`, `transport.audioRecordMode`, `transport.midiRecordMode` and
+  `transport.midiCycleRecordMode`, which `transport.set` and `transport.toggle` write and the transport follows. A new
+  tempo map or sample rate keeps the cursor, the locators, the punch points and where playback started and stops at
+  their musical positions (`Transport::retime`), and `transport.changed` announces it. The transport holds samples; a
+  position on a grid of quarter notes down to 128ths and their tuplets is taken for exactly that position
+  (`time::gridTicks`), so a loop set on bar lines stays on them to the sample, while a position off the grid may round
+  by a sample at each change. The command thread sends the change with the generation of the graph program that brings
+  the new tempo, and the audio thread applies it, and what was sent after it, in the block that first plays that program
+  (`Transport::update`), so locators, cursor and events move together. While recording the cursor stays where it is in
+  samples, so that the take isn't torn; the locators move.
 - **Changes the audio thread makes on its own**, punching in and out and stopping after a punch out, reach the command thread through `Transport::sync`: once the audio thread has applied every request, it takes over whether the audio thread plays and records. The cue thread sees `Transport::changes` move and posts `transport.update`, which syncs and announces `transport.changed`; `audio.render` syncs when it's done. The cue thread takes its starting count before the device starts, so a change the audio thread makes before the thread first runs is announced too (#1886): a test holds the thread back at its start (`Engine::setCueStartHook`, `tests/testutils/heldcuethread.h`) until the audio thread has punched in (#1889).
 - **Audio tracks** play their audio events from disk streams (`Playback` and `TrackPlayer` in `src/engine/audio/playback.h`). When the graph is rebuilt, each audio track gets a **playlist**: its events in the project's samples, sorted and cut where they overlap. Where events overlap the one added last (the highest id) is in front; muted events don't play, and whether they hide what lies behind them follows `editing.treatMutedAudioLikeDeleted` ([comping.md](comping.md)): on, the default, a muted event hides nothing, and off, it keeps its place in the stack and silences what lies behind it. The playlist has **layers**: layer 0 holds what is in front, the layers behind it the parts of hidden events that still sound during a crossfade or an auto crossfade. A hidden event plays behind only where transitions active there join it to the event in front: where that is its partner in a transition, or is joined to its partner by further transitions, as when a third event takes the front during a crossfade. Along the way it takes the fades behind the front of each link, so what plays behind an event fades out and in with it; once they have faded it out, it stays silent until the event in front changes or a fade brings it in again from silence. An event placed over a crossfaded join hides both events as far as its own transitions reach. A track plays at most a few events at once. The audio thread renders each layer into a buffer of its own and adds the layers up front first, so a sum of several events is bit for bit the same for every block size. Each entry carries its **gain ramps** (fades, clip fades, crossfade halves) in the project's samples, built with the playlist, and the audio thread multiplies its samples by them sample by sample, without allocating; the curves are in `src/engine/audio/fades.h`. Mirrored ramps over the same range add up to exactly 1, so a crossfade between two halves of the same audio passes it through unchanged. A clip at another sample rate is converted by its disk stream, and its offset and length are scaled to the project's rate. A clip's channels go one to one to the track's channels, a mono clip goes to all of them, extra clip channels are left out; a mono track reaches a stereo bus through the graph's mono-to-stereo mix.
 - **Pieces of a split** (#2965) play as the event they were cut from. A split puts the piece after it at the split and cuts the clip at a whole frame, so with a clip at a lower sample rate than the project's the piece before ends up to half a clip frame before or after the split, and the clip's frame at the split rounds to a sample off. `makePlaylist` (`joinPieces`) ends each piece where the next one starts and lets that one go on from the frame the one before stops at, up to where the whole event ended, so one voice reads through all of them and they sound exactly as before. An event that its audio part cuts plays up to the part's end. A piece that is stretched or transposed (its own Transpose, a root key or a transpose event) has a stretcher of its own, which starts at the piece's start: there `joinPieces` only lets the piece before play on up to the next one, also where only one of the two is transposed. So the pieces meet without a gap, but the audio at the seam isn't the same to the sample.
