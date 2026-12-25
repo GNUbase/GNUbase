@@ -86,8 +86,12 @@ plugins and why they stopped. Failures that arrive while the notice is open coll
 ran several plugins gets one notice: Reload sends `pluginhost.reload` for every instance that isn't blocklisted.
 Reload has no `result` attribute, so the notice stays open while the reloads run and a `plugin.reloadFailed` shows its
 error in it; it reopens with the error if it was closed meanwhile. `plugin.recovered` drops that instance from the
-list, and closes the notice once none is left. A blocklisted plugin's line says so and isn't reloaded. The notice is the
-UI's only part in the recovery: it does everything through engine commands and events, like MCP and Lua scripts do.
+list, and closes the notice once none is left. An instance that is gone when Reload is clicked leaves the list the same
+way: its owner destroyed it meanwhile, such as the editor of an extension, which ends when its plugin crashes and starts
+the plugin again when it is opened ([extensions.md](extensions.md)). If the engine refuses a reload for another reason,
+the notice shows its error, as for `plugin.reloadFailed`. A blocklisted plugin's line says so and isn't reloaded. The
+notice is the UI's only part in the recovery: it does everything through engine commands and events, like MCP and Lua
+scripts do.
 
 ## Tests
 
@@ -114,8 +118,9 @@ UI's only part in the recovery: it does everything through engine commands and e
 - `tests/pluginrecovery_ui_tests.cpp`: the project window shows the notice for a failed plugin, Reload sends
   `pluginhost.reload`, the plugin recovers in a new host process and the notice closes, with the engine still running.
   "a failed reload's error stays in the plugin notice" makes the reload fail and checks that the error shows in the
-  open notice. "the plugin notice reloads every failed plugin of a crashed process at once" fails two co-hosted plugins
-  and checks that one Reload brings both back.
+  open notice. "the plugin notice drops a plugin that is gone when it is reloaded" destroys the failed plugin before
+  Reload is clicked and checks that the notice closes. "the plugin notice reloads every failed plugin of a crashed
+  process at once" fails two co-hosted plugins and checks that one Reload brings both back.
 - `tests/mcptools_tests.cpp`: an MCP client inserts the crash and hang test plugins into slots, sees `plugin.failed`
   with `crashed` or `hung` while GNUbase keeps running, and reloads each through `pluginhost.reload` with
   `plugin.recovered`; the crash plugin comes back with its saved state and processes again, while the hang plugin

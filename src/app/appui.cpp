@@ -2903,7 +2903,14 @@ namespace gnubase::app
 			instances.push_back(entry.instance);
 		}
 		for (const uint64_t instance : instances)
-			m_binding.send("pluginhost.reload", {{"instance", instance}});
+			m_binding.send("pluginhost.reload", {{"instance", instance}},
+				[this, instance](const engine::Result& result)
+				{
+					// An instance that is gone, such as that of an extension's editor, has nothing left to reload.
+					if (!result.ok())
+						pluginReloaded({{"instance", instance}, {"error", result.error}},
+							result.error == "no plugin instance " + std::to_string(instance));
+				});
 	}
 
 	void AppUi::pluginReloaded(const engine::Json& recovery, bool recovered)

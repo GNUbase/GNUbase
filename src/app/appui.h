@@ -590,8 +590,8 @@ namespace gnubase::app
 		// and adds a failure that arrives meanwhile to it. Its Reload sends pluginhost.reload for every instance that
 		// isn't blocklisted, with the last saved state the engine kept for it.
 		void showPluginFailed(const engine::Json& failure);
-		// The answer to pluginhost.reload: drops the instance from the notice on success and closes the notice once
-		// none is left, shows why it failed otherwise, reopening the notice if it was closed meanwhile.
+		// The answer to pluginhost.reload: drops the instance from the notice on success, or if it is gone, and closes
+		// the notice once none is left, shows why it failed otherwise, reopening the notice if it was closed meanwhile.
 		void pluginReloaded(const engine::Json& recovery, bool recovered);
 		// The articulation map setup (resources/ui/articulation-maps.rml, #175) for a MIDI or instrument track, or with
 		// 0 for the first one selected in the track list, if any; one at a time (openOnce).
