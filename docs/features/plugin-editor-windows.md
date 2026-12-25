@@ -25,8 +25,9 @@ made by `pluginhost::EditorFrames`), so that the plug-in's view and its parent a
 `plugin.openEditor` opens an embedded editor unless `floating` is set, and the other kind if the plug-in only has that
 one. A floating editor is a window of the plug-in's own, without a frame.
 
-The host has frames on **Windows** so far. On macOS and Linux the CLAP adapter reports that embedded editors aren't
-supported, so only plug-ins with floating editors open one.
+The host has frames on **Windows** so far, and an embedded VST3 editor opens in its plug-in's frame there
+([plugin-hosting.md](plugin-hosting.md#vst3-editor)). On macOS and Linux the CLAP adapter reports that embedded editors
+aren't supported, so only plug-ins with floating editors open one, and an embedded VST3 editor cannot show.
 
 ## Windows
 
@@ -81,6 +82,8 @@ Dispatching AppKit's events to windows comes with the frames.
 - `tests/mcptools_tests.cpp` takes the picture through MCP, as image content and as a file, right after asking for the
   editor, and checks why there is none of a closed or floating one.
 - `tests/clap_adapter_tests.cpp` checks the adapter's embedded editors.
+- `tests/vst3_editor_tests.cpp` (Windows) opens a VST3 editor in its host process's frame: the frame's size, the view's
+  resize request that resizes it, hiding and showing, and closing that destroys the frame.
 - `tests/inserts_ui_tests.cpp` checks the edit button.
 - `tests/pluginhost_tests.cpp` checks that work a plug-in posts to its main thread runs without an editor, on Windows
   and macOS. On Windows the test format refuses to load a plug-in file before COM is initialized, in scan hosts too.
@@ -89,7 +92,7 @@ Dispatching AppKit's events to windows comes with the frames.
 
 - A click on the slot name of a hosted plug-in opens its own editor (reference manual p. 563); today it opens the rack's
   control panel with the parameters.
-- Frames on macOS, X11 and Wayland, and editors of VST3 plug-ins (`IPlugView`).
+- Frames on macOS, X11 and Wayland.
 - Running key commands for the keys an editor didn't handle ([plugin-editor-keys.md](plugin-editor-keys.md)).
 - The editor header, sharp scaling on HiDPI monitors and the UI scale, minimizing with GNUbase, and hiding, showing and
   closing all plug-in windows (reference manual p. 566).
