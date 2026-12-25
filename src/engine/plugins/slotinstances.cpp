@@ -327,7 +327,9 @@ namespace gnubase::engine::plugins
 				if (data.empty())
 					return true;
 				// The same as last time stays the same buffer: every render of a command keeps the states it asked for
-				// until the last one is done, and they can be megabytes (#3055).
+				// until the last one is done, and they can be megabytes (#3055). SlotInstances::update makes a plugin
+				// again when its slot's state is another buffer, so code that puts a saved state back into the same
+				// slot must copy it to force a new instance.
 				const std::optional<LiveState> last = savedLast();
 				LiveState::State blob = last && last->state && *last->state == data
 					? last->state
