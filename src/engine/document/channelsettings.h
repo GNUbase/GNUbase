@@ -2,6 +2,7 @@
 #pragma once
 
 #include "engine/document/document.h"
+#include "engine/plugins/slotinstances.h"
 
 #include <vector>
 
@@ -21,6 +22,10 @@ namespace gnubase::engine
 	// or its hosted instrument's channel's (isSideChainDestination), as its side-chain sources go with it
 	// (channel.changed).
 	void disconnectSideChain(Project& project, CommandContext& context, ObjectId plugin);
+
+	// A copy of a slot with the state its hosted plugin has now (ProjectModel::liveStates), not the one it was made
+	// with (#3038).
+	Slot liveSlot(const Project& project, const plugins::SlotInstances::LiveStates& states, ObjectId slot);
 
 	// Replaces an audio channel's inserts by copies of slots, with new ids: the automation of the plugins it had goes
 	// with them (automationLane.removed, plugin.removed). The caller announces the channel and the new slots.

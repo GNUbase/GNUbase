@@ -350,11 +350,12 @@ namespace gnubase::engine::plugins
 	{
 		std::vector<PluginParameter> parameters;
 		static_cast<void>(readParameters(parameters));
-		std::vector<double> defaults;
-		defaults.reserve(parameters.size());
-		for (const PluginParameter& parameter : parameters)
-			defaults.push_back(parameter.info.defaultValue);
 		const std::scoped_lock dataLock(m_parameterDataMutex);
+		m_setBefore.clear();
+		for (size_t i = 0; i < m_set.size(); ++i)
+			if (const std::optional<double>& set = m_set[i];
+				set && !m_tables.back()->changed[i].load(std::memory_order_acquire))
+				m_setBefore[m_tables.back()->ids[i]] = *set;
 		if (!m_tables.empty() && sameIds(parameters))
 		{
 			// Values that wait for a block are from before the plugin loaded its own.
@@ -366,8 +367,8 @@ namespace gnubase::engine::plugins
 		{
 			publishTable(std::make_unique<ParameterTable>(parameters));
 		}
-		m_defaults = std::move(defaults);
 		m_set.assign(parameters.size(), std::nullopt);
+		m_own.assign(parameters.size(), false);
 		m_flushed.clear();
 		settingsChanged();
 		const std::scoped_lock lock(m_parameterMutex);
@@ -386,27 +387,11 @@ namespace gnubase::engine::plugins
 		ParameterTable& table = *m_tables.back();
 		if (sameIds(parameters))
 		{
-			bool changed = false;
 			for (size_t i = 0; i < parameters.size(); ++i)
-			{
-				// A set value that waits for a block is what the parameter will have, not what the plugin says yet,
-				// e.g. of the state it was just made with.
-				if (const std::optional<double>& set = m_set[i];
-					set && table.changed[i].load(std::memory_order_acquire))
-					parameters[i].value = *set;
-				const double defaultValue = parameters[i].info.defaultValue;
-				if (m_defaults[i] == defaultValue)
-					continue;
-				m_defaults[i] = defaultValue;
-				if (!m_active && !m_set[i].has_value())
-				{
-					table.targets[i].store(defaultValue, std::memory_order_relaxed);
-					table.changed[i].store(true, std::memory_order_release);
-					changed = true;
-				}
-			}
-			if (changed)
-				table.changes.fetch_add(1, std::memory_order_release);
+				// A value that waits for a block is what the parameter will have, not what the plugin says yet, e.g. of
+				// the state it was just made with.
+				if (table.changed[i].load(std::memory_order_acquire))
+					parameters[i].value = table.targets[i].load(std::memory_order_relaxed);
 			const std::scoped_lock parameterLock(m_parameterMutex);
 			// Not for the values it had already: it may ask again for each value it gets.
 			if (!std::equal(parameters.begin(), parameters.end(), m_parameters.begin(), m_parameters.end(),
@@ -422,21 +407,20 @@ namespace gnubase::engine::plugins
 			return false;
 		}
 		const size_t count = parameters.size();
-		std::vector<double> defaults;
 		std::vector<std::optional<double>> set(count);
-		defaults.reserve(count);
+		std::vector<bool> own(count);
 		auto fresh = std::make_unique<ParameterTable>(parameters);
 		bool pending = false;
 		for (size_t i = 0; i < count; ++i)
 		{
 			const PluginParameter& parameter = parameters[i];
-			defaults.push_back(parameter.info.defaultValue);
 			const auto old = std::lower_bound(
 				table.index.begin(), table.index.end(), std::pair<uint32_t, uint32_t>{parameter.info.id, 0});
 			if (old == table.index.end() || old->first != parameter.info.id)
 				continue;
 			const uint32_t from = old->second;
 			set[i] = m_set[from];
+			own[i] = m_own[from];
 			if (!set[i].has_value())
 				continue;
 			fresh->targets[i].store(table.targets[from].load(std::memory_order_relaxed), std::memory_order_relaxed);
@@ -447,8 +431,8 @@ namespace gnubase::engine::plugins
 		if (pending)
 			fresh->changes.store(1, std::memory_order_relaxed);
 		publishTable(std::move(fresh)); // which may free table
-		m_defaults = std::move(defaults);
 		m_set = std::move(set);
+		m_own = std::move(own);
 		const std::scoped_lock parameterLock(m_parameterMutex);
 		m_parameters = std::move(parameters);
 		return true;
@@ -526,6 +510,23 @@ namespace gnubase::engine::plugins
 		return extension != nullptr && load([&] { return extension->loadState(state.data(), state.size(), context); });
 	}
 
+	bool PluginSlot::restoreState(const std::vector<uint8_t>& before)
+	{
+		std::map<uint32_t, double> set;
+		{
+			const std::scoped_lock lock(m_parameterDataMutex);
+			set = m_setBefore;
+		}
+		if (!loadState(before))
+			return false;
+		const std::scoped_lock lock(m_parameterDataMutex);
+		const std::vector<uint32_t>& ids = m_tables.back()->ids;
+		for (size_t i = 0; i < ids.size(); ++i)
+			if (const auto value = set.find(ids[i]); value != set.end())
+				m_set[i] = value->second;
+		return true;
+	}
+
 	bool PluginSlot::saveState(std::vector<uint8_t>& data, plugin::StateContext context)
 	{
 		rt::assertNotRealtime("PluginSlot::saveState");
@@ -545,7 +546,7 @@ namespace gnubase::engine::plugins
 		return extension != nullptr && load([&] { return extension->loadPreset(preset); });
 	}
 
-	bool PluginSlot::setParameters(const std::map<uint32_t, double>& values)
+	bool PluginSlot::setParameters(const std::map<uint32_t, double>& values, const std::set<uint32_t>& own)
 	{
 		const std::scoped_lock lock(m_parameterDataMutex);
 		ParameterTable& table = *m_tables.back();
@@ -553,15 +554,21 @@ namespace gnubase::engine::plugins
 		for (size_t i = 0; i < table.ids.size(); ++i)
 		{
 			const auto value = values.find(table.ids[i]);
-			std::optional<double> wanted;
-			if (value != values.end())
-				wanted = value->second;
-			if (wanted == m_set[i])
+			if (value == values.end())
+			{
+				// The plugin keeps what it has. A value on its way still gets there: undo sets the one before.
+				m_set[i].reset();
+				m_own[i] = false;
 				continue;
-			// A value that went goes back to the default.
-			table.targets[i].store(wanted.value_or(m_defaults[i]), std::memory_order_relaxed);
+			}
+			const bool plugins = own.count(table.ids[i]) != 0;
+			const bool send = !plugins && (m_set[i] != value->second || m_own[i]);
+			m_set[i] = value->second;
+			m_own[i] = plugins;
+			if (!send)
+				continue;
+			table.targets[i].store(value->second, std::memory_order_relaxed);
 			table.changed[i].store(true, std::memory_order_release);
-			m_set[i] = wanted;
 			changed = true;
 		}
 		if (changed)
@@ -595,6 +602,37 @@ namespace gnubase::engine::plugins
 			reportParameterChanges(nullptr);
 		} while (
 			!m_eventsIn.empty() && m_heldTable->seenChanges != m_heldTable->changes.load(std::memory_order_acquire));
+	}
+
+	void PluginSlot::giveParameters(const std::map<uint32_t, double>& values)
+	{
+		rt::assertNotRealtime("PluginSlot::giveParameters");
+		auto* params = m_plugin && !m_active ? plugin::extension<plugin::Params>(*m_plugin) : nullptr;
+		if (params == nullptr)
+			return;
+		const auto flush = [this, params]
+		{
+			params->flushParams(m_eventsIn, m_eventsOut);
+			m_eventsIn.clear();
+			m_eventsOut.clear();
+		};
+		m_eventsIn.clear();
+		m_eventsOut.clear();
+		for (const auto& [parameter, value] : values)
+		{
+			plugin::Event event;
+			event.type = plugin::EventType::ParamValue;
+			event.port = -1;
+			event.channel = -1;
+			event.key = -1;
+			event.param = parameter;
+			event.value = value;
+			if (m_eventsIn.push(event))
+				continue;
+			flush();
+			m_eventsIn.push(event);
+		}
+		flush();
 	}
 
 	std::map<uint32_t, PluginSlot::Delivered> PluginSlot::deliveredParameters() const

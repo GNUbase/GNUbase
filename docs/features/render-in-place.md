@@ -102,8 +102,10 @@ sample a 24-bit file doesn't hold as silence, or at the range's end.
   another edit, the step keeps its files, also when that edit is an unfreeze with Keep Freeze Files. A file that a track
   of the project (a duplicate of the track, say) or of the history is still frozen with stays, and so does one that
   the project opened next is frozen with: a revert, or loading the same file again, reuses the freeze file extracted
-  from it (tested). A project file saved while the track was frozen keeps the file embedded, unless it was saved
-  without `embedMedia`.
+  from it (tested). A project file saved while the track was frozen keeps the file embedded, or saved without
+  `embedMedia` refers to it: then the file stays while the project's file does, or another project file or auto save in
+  the project folder or in the folder that the file's `Freeze` is in, as the original's after Save As into another
+  folder (#2882).
 - **Freeze files move with the project.** The project file refers to them as to its media files: `project.save` copies
   them into the file (into `freeze/`, extracted into the media folder when it loads) unless `embedMedia` is false, and
   then refers to them relative to itself if they are in its folder, so the project's folder can move. Each file goes in
@@ -169,11 +171,12 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   range. Selected events and separate/block modes require unfrozen tracks. Render in the Edit menu passes the event
   display's selection (see In the UI).
 - `processing` (p. 1472): `dry` renders at `source`, and the new track gets the channel's plugin slots (copies, with
-  their state and pre-/post-fader divider), strip sections, fader, pan and sends; `channelSettings` (the default)
-  renders at `strip`, and the new track gets the fader, pan and sends, and copies of the post-fader slots behind its
-  fader (#3023): the file ends before them, and in the file they would play before the new track's fader. They are copied
-  as `dry` copies slots, without a split output, side-chain connections and automation (tested, also for a frozen
-  track, whose post-fader slots its freeze file leaves out); `completeSignalPath` renders the output bus that
+  the state their plugins had when the render began and the pre-/post-fader divider), strip sections, fader, pan and
+  sends; `channelSettings` (the default) renders at `strip`, and the new track gets the fader, pan and sends, and
+  copies of the post-fader slots behind its fader (#3023): the file ends before them, and in the file they would play
+  before the new track's fader. They are copied as `dry` copies slots, without a split output, side-chain connections
+  and automation (tested, also for a frozen track, whose post-fader slots its freeze file leaves out);
+  `completeSignalPath` renders the output bus that
   the track's output ends in, through its groups, as the bus plays the track alone: the track's fader and panner, its
   groups, its effect channels and the groups after them, before the bus's fader, in the bus's format, so a mono track
   gives a stereo track on a stereo bus. `completeSignalPathMasterFx` (Complete Signal Path + Master FX, pp. 1473, 1476)
@@ -194,6 +197,13 @@ track below the track, named after it with "(Rendered)", in its folder, time bas
   through other channels or as a side-chain source, are in the file: those of its own parts and of the tracks that play
   it, MIDI tracks too, which solo silences live, also when `events` or `mode` selects the rendered track's events. The
   tracks that play it are locked with their parts (tested).
+- A side-chain source of the track's inserts or instrument (pp. 558, 996-997), also one that plays or sends into the
+  side-chain input (#74), adds to the file what the plugin makes of it, such as the ducking of a bass by a kick, and
+  nothing else (#3008): in a complete signal path render its own outputs and other sends aren't heard, so the kick plays
+  once when the rendered track is in the project. A render of some of the track's events (`events`, `mode`) keeps all
+  events and parts of the tracks that play into the side-chain input, directly or through other channels, whatever
+  `processing` is (tested with each). One exception: a track that also plays the rendered instrument with its notes
+  plays only the selected parts, into the side-chain too.
 - `sourceTracks` (p. 1473): `keep` (the default), `mute`, `disable` or `remove` the tracks it rendered.
   `hideSourceTracks` (p. 1473) hides them in the project window, unless they are removed, with `trackVisibility.set`,
   whose changes are settings, not undo steps: undoing the render leaves them hidden. `sourceEvents: mute` (p. 1476,

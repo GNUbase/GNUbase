@@ -62,9 +62,16 @@ namespace gnubase::engine
 		ChannelSections sections = {};
 		HardwareRouting directRouting = {};
 		bool cue = false; // a cue mix: output to its ports only, without the automatic ports and bus controls
-		// The strip parameters its lanes play: read-enabled and with points (#2339).
+		// The strip parameters and direct routing switches its lanes play: read-enabled and with points (#2339).
 		std::vector<RenderAutomationLane> automation;
 	};
+
+	// Whether the lanes switch direct routing destinations.
+	inline bool automatesDirectRoutes(const std::vector<RenderAutomationLane>& automation)
+	{
+		return std::any_of(automation.begin(), automation.end(),
+			[](const RenderAutomationLane& lane) { return lane.target.type == AutomationTargetType::DirectRoute; });
+	}
 
 	struct RenderMedia
 	{
@@ -459,9 +466,7 @@ namespace gnubase::engine
 	// (graph::NodeKind::DirectRoute) that the switches' curves open and close without a graph rebuild.
 	inline bool switchesDirectRoutes(const RenderChannel& channel)
 	{
-		return !channel.directRoutes.empty() &&
-			std::any_of(channel.automation.begin(), channel.automation.end(),
-				[](const RenderAutomationLane& lane) { return lane.target.type == AutomationTargetType::DirectRoute; });
+		return !channel.directRoutes.empty() && automatesDirectRoutes(channel.automation);
 	}
 
 	// What a channel node puts out: the channel's format, or stereo with a mono channel's panner onto a stereo

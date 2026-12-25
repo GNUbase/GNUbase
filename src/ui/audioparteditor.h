@@ -271,6 +271,7 @@ namespace gnubase::ui
 		std::optional<Subscription> m_projectChanged;
 		Rml::ObserverPtr<Rml::Element> m_formatMenu; // in the document, outside the editor's clipped zone
 		Rml::ObserverPtr<Rml::Element> m_nudgeMenu;
+		std::vector<Rml::ObserverPtr<Rml::Element>> m_setupPanes; // the toolbar's and the info line's
 		Rml::ObserverPtr<Rml::Element> m_snapTypeMenu;
 		Rml::ObserverPtr<Rml::Element> m_gridTypeMenu;
 		std::optional<engine::GridFormat> m_gridMenuFormat; // the grid type menu's format

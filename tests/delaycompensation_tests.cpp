@@ -194,6 +194,101 @@ TEST_CASE("a graph rebuilt while playing keeps the compensated path's delay line
 
 namespace
 {
+	// How the delayed track reaches the main mix.
+	enum class Delayed : uint8_t
+	{
+		Output, // by its output
+		Group,  // through a group channel
+		Send,   // by its output and a post-fader send to an effect channel
+		Routes, // by its output and a direct route to a group channel
+	};
+
+	// Two monitored tracks with the same sine, the second one through the limiter, so the first is delayed. With
+	// change, bypassed post-fader inserts are added, moved and removed on the first while the audio plays.
+	std::vector<float> renderAcrossPostFaderInserts(int threads, Delayed path, bool change)
+	{
+		constexpr int64_t block = 64;
+		constexpr int64_t blocks = 4; // between two changes: longer than the limiter's look-ahead
+		Engine engine;
+		Client client(engine);
+		run(client, "audio.setDevice",
+			{{"sampleRate", 48000.0}, {"blockSize", block}, {"captureSeconds", 1},
+				{"input", {{"processor", "sine"}, {"parameters", {{"Level", 0.5}}}}}});
+		const ObjectId track = addMonitoredTrack(client);
+		const ObjectId late = addMonitoredTrack(client);
+		run(client, "channel.set", {{"channel", track}, {"preFaderSlots", 0}});
+		insertLimiter(client, late);
+		if (path != Delayed::Output)
+		{
+			const ObjectId other = run(client, "track.add", {{"type", path == Delayed::Send ? "effect" : "group"}})
+									   .at("channel")
+									   .at("id")
+									   .get<ObjectId>();
+			if (path == Delayed::Send)
+				run(client, "channel.set",
+					{{"channel", track},
+						{"sends", Json::array({{{"send", 1}, {"destination", other}, {"on", true}, {"level", 0.0}}})}});
+			else if (path == Delayed::Routes)
+				run(client, "channel.set",
+					{{"channel", track},
+						{"directRouting",
+							{{"summing", true},
+								{"routes", Json::array({{{"slot", 2}, {"destination", other}, {"active", true}}})}}}});
+			else
+				run(client, "channel.set", {{"channel", track}, {"output", other}});
+			if (path != Delayed::Output)
+				run(client, "channel.set", {{"channel", late}, {"output", other}});
+		}
+		run(client, "audio.setProcessing", {{"threads", threads}});
+
+		std::array<ObjectId, 2> slots{};
+		const auto play = [&] { run(client, "audio.render", {{"frames", blocks * block}}); };
+		play();
+		for (ObjectId& slot : slots)
+		{
+			if (change)
+			{
+				slot = run(client, "plugin.insert", {{"channel", track}, {"plugin", "builtin:gainPan"}})
+						   .at("slot")
+						   .at("id")
+						   .get<ObjectId>();
+				run(client, "plugin.set", {{"slot", slot}, {"bypass", true}});
+				gnubase::test::waitForPlugin(client, slot);
+				CHECK(run(client, "plugin.get", {{"slot", slot}}).at("slot").at("preFader") == false);
+			}
+			play();
+		}
+		if (change)
+			run(client, "plugin.move", {{"slot", slots[0]}, {"index", 1}});
+		play();
+		for (const ObjectId slot : slots)
+		{
+			if (change)
+				run(client, "plugin.remove", {{"slot", slot}});
+			play();
+		}
+		return run(client, "audio.capture", {{"channel", 0}, {"start", 0}, {"frames", 6 * blocks * block}})
+			.at("samples")
+			.get<std::vector<float>>();
+	}
+}
+
+TEST_CASE("post-fader inserts changed on a delayed track while playing change no sample", "[integration]")
+{
+	for (const Delayed path : {Delayed::Output, Delayed::Group, Delayed::Send, Delayed::Routes})
+	{
+		const std::vector<float> reference = renderAcrossPostFaderInserts(1, path, false);
+		REQUIRE(!silent(reference, reference.size() / 2, reference.size()));
+		for (const int threads : {1, 8})
+		{
+			CAPTURE(static_cast<int>(path), threads);
+			CHECK(renderAcrossPostFaderInserts(threads, path, true) == reference);
+		}
+	}
+}
+
+namespace
+{
 	// A monitored track with the sine plays into the main mix, with a limiter in its slot if limiter is set; another
 	// one plays into a spare output bus on the device's third and fourth outputs. Returns both outputs.
 	std::array<std::vector<float>, 2> renderTwoOutputs(bool limiter, int threads)

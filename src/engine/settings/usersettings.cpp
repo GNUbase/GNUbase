@@ -133,7 +133,7 @@ namespace gnubase::engine::settings
 						{"sections", {{"type", "object"}, {"additionalProperties", sections}}},
 						{"sizes", {{"type", "object"}, {"additionalProperties", {{"type", "number"}, {"minimum", 0}}}}},
 						{"open", {{"type", "boolean"}}}, {"maximized", {{"type", "boolean"}}}, {"bounds", bounds},
-						{"monitor", text}, {"fittedWidth", size},
+						{"monitor", text}, {"fittedWidth", size}, {"page", text},
 						{"uiScale", {{"type", "number"}, {"exclusiveMinimum", 0}}}}}};
 			const Json panel = {{"type", "object"},
 				{"properties",
@@ -1570,6 +1570,12 @@ namespace gnubase::engine::settings
 					"preview and saves it with the project file, if the project has a file and no unsaved changes. "
 					"Opening another project, New Project and Quit make none.",
 					Json{{"type", "boolean"}}, false},
+				{"project.embedMedia",
+					"Copy Audio into Project Files: the File menu's Save, Save As and Save New Version write the media "
+					"files, freeze files and track pictures into the project file too, so that the one file has the "
+					"whole project, as for another application; off, the file refers to them (project.save's "
+					"embedMedia).",
+					Json{{"type", "boolean"}}, false, true},
 				{"project.openLastProjectOnStartup",
 					"Open Last Project on Startup (reference manual p. 1609): opens the most recent project of "
 					"project.recent when GNUbase starts without a project on the command line, if its file is still "
@@ -1619,6 +1625,23 @@ namespace gnubase::engine::settings
 								{"folder", {{"type", "string"}, {"minLength", 1}}},
 								{"mixdown", {{"type", "boolean"}}}}}},
 					Json::object()},
+				{"transport.audioRecordMode",
+					"The audio record mode, which transport.set audioRecordMode changes, so that it is there again "
+					"after a "
+					"restart, as the transport's other modes here.",
+					Json{{"type", "string"}, {"enum", {"keepHistory", "cycleHistoryReplace", "replace"}}},
+					"keepHistory"},
+				{"transport.midiRecordMode", "The MIDI record mode (transport.set midiRecordMode).",
+					Json{{"type", "string"}, {"enum", {"newParts", "merge", "replace"}}}, "newParts"},
+				{"transport.midiCycleRecordMode", "The MIDI cycle record mode (transport.set midiCycleRecordMode).",
+					Json{{"type", "string"}, {"enum", {"mix", "overwrite", "keepLast", "stacked", "mixStacked"}}},
+					"mix"},
+				{"transport.returnToStart",
+					"Whether the cursor returns to where playback started on stop (transport.set returnToStart).",
+					Json{{"type", "boolean"}}, false},
+				{"transport.startMode", "Where playback starts (transport.set startMode).",
+					Json{{"type", "string"}, {"enum", {"cursor", "cycleStart", "selection", "selectionOrCycleStart"}}},
+					"cursor"},
 				{"transport.cycleFollowsMarkers",
 					"Locating to a marker sets the left and right locators to it (marker.locate, marker.locateNext, "
 					"marker.locatePrevious): a cycle marker's range, or from a position marker to the next marker.",
@@ -1819,12 +1842,14 @@ namespace gnubase::engine::settings
 				{"ui.automationPanel",
 					"The automation panel's own state (reference manual pp. 882-883, "
 					"docs/features/automation-panel.md): "
-					"view, horizontal (default) or the more compact vertical, and page, operations (default) or "
-					"settings. What it leaves out has its default.",
+					"view, horizontal (default) or the more compact vertical, page, operations (default) or "
+					"settings, and usedOnly (default false), whether the Show options (p. 893) open only automation "
+					"tracks with automation. What it leaves out has its default.",
 					Json{{"type", "object"},
 						{"properties",
 							{{"view", {{"type", "string"}, {"enum", {"horizontal", "vertical"}}}},
-								{"page", {{"type", "string"}, {"enum", {"operations", "settings"}}}}}}},
+								{"page", {{"type", "string"}, {"enum", {"operations", "settings"}}}},
+								{"usedOnly", {{"type", "boolean"}}}}}},
 					Json{{"view", "horizontal"}, {"page", "operations"}}},
 				{"ui.chordPads",
 					"The chord pads zone's display settings (reference manual pp. 1390-1391): primary and secondary, "
@@ -1850,6 +1875,10 @@ namespace gnubase::engine::settings
 					"one version: Show Version Name in Track List in the Track Versions pop-up menu (reference manual "
 					"p. 231).",
 					Json{{"type", "boolean"}}, true},
+				{"ui.language",
+					"The language of the UI: a file name in resources/strings without .json, such as en or de. A "
+					"change takes effect the next time GNUbase starts.",
+					Json{{"type", "string"}}, "en", true},
 				{"ui.theme", "The theme's folder name in resources/themes.", Json{{"type", "string"}}, "gnubase", true},
 				{"ui.timeDisplay",
 					"The time display window's options: beatCountOnly shows only the beat in its bar, size is the "
