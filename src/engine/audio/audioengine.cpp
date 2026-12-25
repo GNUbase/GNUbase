@@ -5425,6 +5425,10 @@ namespace gnubase::engine
 		if (on && !m_transport.playing() && m_transport.settings().startMode == StartMode::Selection &&
 			m_selectionStart < 0)
 			throw CommandError("startMode selection needs a selection");
+		if (on && m_describeRecording)
+			if (const std::vector<std::string> locked = m_describeRecording().locked; !locked.empty())
+				throw CommandError(
+					locked.front() + " is locked: unlock it, or turn its record enable off, to start recording");
 		graph::CountIn countIn;
 		if (on && !m_transport.playing())
 		{
@@ -6106,7 +6110,8 @@ namespace gnubase::engine
 				sent(m_transport.stop());
 			});
 		command("transport.record",
-			"Starts recording (record true, the default): playback starts as with transport.play if it stood, and "
+			"Starts recording (record true, the default), refused while a record-enabled track is locked (track.set "
+			"lock): playback starts as with transport.play if it stood, and "
 			"recording where playback would start without the pre-roll; or recording punches in where it plays. With "
 			"punchIn before the punch in position, recording starts at the punch in position instead. From stop, with "
 			"the metronome's count-in on (metronome.set countIn), the metronome counts in first and playback starts at "

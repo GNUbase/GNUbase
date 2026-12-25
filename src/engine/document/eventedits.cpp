@@ -68,7 +68,8 @@ namespace gnubase::engine
 			std::string& name() const { return pick(&AudioEvent::name, &AudioPart::name, &MidiPart::name); }
 			int& lane() const { return pick(&AudioEvent::lane, &AudioPart::lane, &MidiPart::lane); }
 			ObjectId& group() const { return pick(&AudioEvent::group, &AudioPart::group, &MidiPart::group); }
-			bool locked() const { return lock(); }
+			// By its own Lock or its track's.
+			bool locked(const Project& project) const { return lock() || trackLocked(project, track()); }
 			time::Position& position() const
 			{
 				return pick(&AudioEvent::position, &AudioPart::position, &MidiPart::position);
@@ -216,7 +217,7 @@ namespace gnubase::engine
 				items.insert(items.end(), mates.begin(), mates.end());
 			}
 			for (const Item& item : items)
-				require(!editing || !item.locked(), "event " + std::to_string(item.id()) + " is locked");
+				require(!editing || !item.locked(project), "event " + std::to_string(item.id()) + " is locked");
 			return items;
 		}
 
@@ -1602,13 +1603,13 @@ namespace gnubase::engine
 			{
 				// An audio part's events split with it.
 				for (auto& [id, event] : project.audioEvents)
-					if (!event.lock && event.part == 0)
+					if (!isLocked(project, event) && event.part == 0)
 						items.push_back(audioItem(event));
 				for (auto& [id, part] : project.audioParts)
-					if (!part.lock)
+					if (!isLocked(project, part))
 						items.push_back(audioPartItem(part));
 				for (auto& [id, part] : project.midiParts)
-					if (!part.lock)
+					if (!isLocked(project, part))
 						items.push_back({nullptr, &part});
 			}
 			std::vector<Item> added;
@@ -1942,7 +1943,7 @@ namespace gnubase::engine
 			// the same call locks aren't locked yet.
 			if (const auto lane = parameters.find("lane"); lane != parameters.end())
 				for (const Item& item : items)
-					require(item.lane() == lane->get<int>() || !item.locked() || !parameters.value("lock", true),
+					require(item.lane() == lane->get<int>() || !item.locked(project) || !parameters.value("lock", true),
 						"event " + std::to_string(item.id()) + " is locked");
 			for (const Item& item : items)
 			{
@@ -2134,7 +2135,7 @@ namespace gnubase::engine
 				Json info = {{"id", item.id()}, {"kind", kind}, {"track", item.track()}, {"name", name},
 					{"start", start}, {"end", samples(project, end)}, {"length", samples(project, end) - start},
 					{"startTicks", ticks(project, item.position())}, {"endTicks", ticks(project, end)},
-					{"mute", item.mute()}, {"lock", item.locked()}, {"lane", item.lane()}, {"shared", shared},
+					{"mute", item.mute()}, {"lock", item.lock()}, {"lane", item.lane()}, {"shared", shared},
 					{"group", item.group()}, {"invertPhase", item.audio != nullptr && item.audio->invertPhase},
 					{"color", item.color().empty() ? Json() : Json(item.color())}};
 				result.push_back(std::move(info));
@@ -2200,7 +2201,7 @@ namespace gnubase::engine
 				}
 			const auto adjoin = [&project](const Item& before, const Item& after)
 			{
-				return !before.locked() && !after.locked() &&
+				return !before.locked(project) && !after.locked(project) &&
 					std::abs(samples(project, endOf(project, before)) - samples(project, after.position())) <= 1;
 			};
 			for (size_t i = first; i < last; ++i)
@@ -2341,13 +2342,13 @@ namespace gnubase::engine
 		{
 			std::vector<Item> items;
 			for (auto& [id, event] : project.audioEvents)
-				if (contains(tracks, event.track) && (locked || !event.lock) && event.part == 0)
+				if (contains(tracks, event.track) && (locked || !isLocked(project, event)) && event.part == 0)
 					items.push_back(audioItem(event));
 			for (auto& [id, part] : project.audioParts)
-				if (contains(tracks, part.track) && (locked || !part.lock))
+				if (contains(tracks, part.track) && (locked || !isLocked(project, part)))
 					items.push_back(audioPartItem(part));
 			for (auto& [id, part] : project.midiParts)
-				if (contains(tracks, part.track) && (locked || !part.lock))
+				if (contains(tracks, part.track) && (locked || !isLocked(project, part)))
 					items.push_back({nullptr, &part});
 			return items;
 		}
@@ -3540,7 +3541,7 @@ namespace gnubase::engine
 			std::vector<Item> taken;
 			for (const Item& item : within(project, {track}, start, end, true))
 				if (item.lane() == lane &&
-					(!item.locked() ||
+					(!item.locked(project) ||
 						(samples(project, item.position()) >= start && samples(project, endOf(project, item)) <= end)))
 					taken.push_back(item);
 			require(!taken.empty(), "lane " + std::to_string(lane) + " has nothing from start to end");
@@ -3656,7 +3657,7 @@ namespace gnubase::engine
 			for (const Item& item : items)
 			{
 				const ObjectId id = item.id();
-				if (item.locked())
+				if (item.locked(project))
 				{
 					left.push_back(item);
 					continue;
@@ -5267,7 +5268,8 @@ namespace gnubase::engine
 					"Selected Events do (reference manual pp. 276-277, 293, 1595). Locked events stay whole and are "
 					"set only when they lie wholly in the range. whole true splits nothing and sets every event and "
 					"part the range reaches into, whole, as Mute Source Events of a range does with that preference "
-					"off (p. 1476). Returns the events it set.",
+					"off (p. 1476). Those on locked tracks (track.set lock) stay as they are; a range that reaches "
+					"only such ones is refused. Returns the events it set.",
 				schema(withSet, {}), eventsResult(), false},
 			"Change events",
 			[this](Project& project, CommandContext& context)
@@ -5280,15 +5282,24 @@ namespace gnubase::engine
 				if (!whole)
 					splitRange(project, context);
 				Json set = Json::array();
+				std::string locked; // the name of a locked track the range reaches
 				for (const Item& item : itemsOn(project, range.tracks, true))
 				{
 					const time::Samples start = samples(project, item.position());
 					const time::Samples end = samples(project, endOf(project, item));
-					if (whole ? start < range.end && end > range.start
+					const bool reached = start < range.end && end > range.start;
+					if (trackLocked(project, item.track()))
+					{
+						if (reached)
+							locked = project.trackById.at(item.track()).name;
+						continue;
+					}
+					if (whole ? reached
 							  : after(project, item, range.start) && !after(project, item, range.end) &&
-								(!item.locked() || (start >= range.start && end <= range.end)))
+								(!item.lock() || (start >= range.start && end <= range.end)))
 						set.push_back(item.id());
 				}
+				require(!set.empty() || locked.empty(), locked + " is locked");
 				if (set.empty())
 					return Json{{"events", set}};
 				Json changes = {{"events", set}};
