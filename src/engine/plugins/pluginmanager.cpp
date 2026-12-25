@@ -1185,7 +1185,9 @@ namespace gnubase::engine::plugins
 				if (kindOf(known.descriptor) != kind || std::find(blocked.begin(), blocked.end(), id) != blocked.end())
 					continue;
 				std::string folder = byVendor ? known.descriptor.vendor : categoryOf(known.descriptor);
-				plugins.emplace(folder.empty() ? "Other" : std::move(folder), known.descriptor.name, id);
+				if (folder.empty())
+					folder = "Other";
+				plugins.emplace(std::move(folder), known.descriptor.name, id);
 			}
 		}
 		Json entries = Json::array();

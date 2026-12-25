@@ -2471,7 +2471,7 @@ TEST_CASE("the toolbar's setup pane shows, hides and orders its sections, with p
 	openPane();
 	window.click("#toolbar-setup [setup-reset]");
 	REQUIRE(window.app.waitUntil([&] { return !snapHidden(); }));
-	docking.moveSection("project", "toolbar", "quantize", "tools");
+	docking.moveSection("project", "toolbar", "quantize", defaults.front());
 	const std::vector<std::string> quantizeFirst = docking.sections("project", "toolbar");
 	REQUIRE(quantizeFirst.front() == "quantize");
 	atEdges(quantizeFirst);
@@ -2784,7 +2784,7 @@ TEST_CASE("the toolbar shows the sections it has room for, the last before the s
 				CHECK(shown.size() < defaults.size());
 
 			// Quantize first: its controls have no gap of their own before them.
-			docking.moveSection("project", "toolbar", "quantize", "tools");
+			docking.moveSection("project", "toolbar", "quantize", defaults.front());
 			checkToolbarRoom(window, docking.sections("project", "toolbar"), reference);
 
 			// The sections that go first in the default order, in places in the middle.
