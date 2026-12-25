@@ -13,11 +13,13 @@ elements, and mouse and keyboard input. [mcp.md](../mcp.md#ui-tools) is the guid
   it uses by value, since it may still run after the caller gave up. When the shell quits, work it hasn't run yet is
   dropped, and whoever waits for it gets an error at once.
 - **Drawing.** Other posted work draws every window, but automation's draws only what it asks for (#745): reads
-  (`ui_windows`, `ui_dom`, `ui_screenshot`, `ui_wait`) draw no window, since a screenshot draws offscreen, and input
+  (`ui_windows`, `ui_dom`, `ui_accessibility`, `ui_screenshot`, `ui_wait`) draw no window, since a screenshot draws offscreen, and input
   draws the window it goes to, as the window system's input does. What the input then changes elsewhere draws as it
   does for the user's: engine results and events, other posted work and file dialog answers draw every window. So a
   test can read a window through MCP and check that it stays idle.
-- **MCP tools.** `app::addUiTools` adds `ui_windows`, `ui_dom`, `ui_screenshot`, `ui_wait`, `ui_move`, `ui_click`,
+- **MCP tools.** `app::addUiTools` adds `ui_windows`, `ui_dom`, `ui_accessibility` and `ui_accessibility_action`, a
+  screen reader's view of a window and what it can do ([accessibility.md](accessibility.md#the-accessibility-tree)),
+  `ui_screenshot`, `ui_wait`, `ui_move`, `ui_click`,
   `ui_drag`, `ui_drop`, `ui_wheel`, `ui_key`, `ui_text`, `ui_close`, which asks to close a window or to quit as the
   OS does, `ui_window`, which activates, minimizes or restores a window as the Windows dialog does
   ([workspaces.md](workspaces.md)) or takes its keyboard focus away (`deactivate`, `KeyPress::focusLost`, #2143),

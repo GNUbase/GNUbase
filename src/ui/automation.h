@@ -2,10 +2,12 @@
 #pragma once
 
 #include "engine/schema.h"
+#include "ui/accessibility.h"
 #include "ui/renderer.h"
 #include "ui/shell.h"
 
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <future>
 #include <memory>
@@ -73,6 +75,15 @@ namespace gnubase::ui
 		// (all if it's negative). Text is a child
 		// {"text": ...}; an element whose children are left out has its text instead.
 		engine::Json dom(std::optional<WindowId> window, const std::string& selector, int depth);
+
+		// {"window": {...}}: what a screen reader gets of the window (ui/accessibility.h): its controls and texts as a
+		// tree of nodes with id, role, name, value, states, box and children (#1921).
+		engine::Json accessibility(std::optional<WindowId> window);
+
+		// Does to a node of that tree, by its id, what a screen reader can: "press", "focus", "increment" or
+		// "decrement". Returns an empty object; throws std::invalid_argument for a node that is gone, disabled or can't
+		// do that.
+		engine::Json act(std::optional<WindowId> window, uint64_t node, const std::string& action);
 
 		// The window as it looks, or the element's border box in it. The element must be visible.
 		Image screenshot(std::optional<WindowId> window, const Target& element);
@@ -153,6 +164,7 @@ namespace gnubase::ui
 		Window& resolve(std::optional<WindowId> window);
 
 		Shell& m_shell;
+		Accessibility m_accessibility;
 	};
 
 	// Runs task on the UI thread through Shell::postQuietly and returns what it returned, or throws what it threw: it

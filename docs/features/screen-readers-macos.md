@@ -1,7 +1,7 @@
 # Screen readers on macOS
 
 Findings of the screen reader spike (#60, [accessibility.md](accessibility.md)): how VoiceOver can read and drive
-GNUbase's UI on macOS. Nothing here is implemented yet.
+GNUbase's UI on macOS. The tree is there, the adapter is not ([accessibility.md](accessibility.md#the-accessibility-tree)).
 
 ## The OS's side
 

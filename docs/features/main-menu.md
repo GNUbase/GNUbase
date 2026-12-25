@@ -78,9 +78,11 @@ project window.
   shell's next step, so it does what it does in a window. Every window shares the menus, so their items run in the
   window with the keyboard focus, in its focus zone, as keys do, or in the project window without one, and are disabled
   while a modal dialog has the focus or a file dialog waits (`Shell::fileDialogs`). `showMacMenuBar`
-  (`src/ui/macmenubar.mm`) shows them in AppKit: GNUbase's key commands run the keys, so the menu bar takes a key only
-  while the application has no key window (`NSApp.keyWindow`), e.g. with all windows minimized. A key pressed in a file
-  dialog or the About panel is that window's and doesn't reach the project behind it. The application menu is SDL's
+  (`src/ui/macmenubar.mm`) shows them in AppKit: GNUbase's key commands run the keys, so the menu bar runs all items'
+  keys only while the application has no key window (`NSApp.keyWindow`), e.g. with all windows minimized. SDL sends no
+  key pressed in a window that isn't its own, such as a file dialog or the About panel, so there the menu bar runs the
+  application menu's keys, e.g. Cmd+Q, which a waiting file dialog disables, and closes the window with Cmd+W. All
+  other keys are that window's and don't reach the project behind it. The application menu is SDL's
   (About, Services, Hide, Hide Others, Show All) with GNUbase's Preferences and Quit, which are not in the Edit and File
   menus then; Quit, Cmd+Q, runs `file.quit`. SDL's own Window menu goes, whose Cmd+W and Cmd+M closed and minimized the
   window besides running GNUbase's commands. The windows' menu bars are hidden, the reduced ones too
@@ -130,8 +132,8 @@ Minimize, Zoom and Toggle Full Screen (Ctrl+Cmd+F), which SDL's Window menu had;
 ## Checks
 
 `tests/mainmenu_tests.cpp` drives the project window in the app's UI (`test::UiApp`, [ui-tests.md](ui-tests.md)) with
-`ui::Automation` clicks, as MCP's `ui_click` does: Studio > Studio Setup opens the studio setup dialog and closes the
-menu; items show their keys per platform; Transport > Locators > Go to Right Locator Position sends `transport.locate`
+`ui::Automation` clicks, as MCP's `ui_click` does: Studio > Studio Setup opens the settings window on the studio setup
+and closes the menu; items show their keys per platform; Transport > Locators > Go to Right Locator Position sends `transport.locate`
 with its parameters through the UI's client; Edit > Select > All and Edit > Delete run the event display's commands;
 Transport > Audio Record Mode and MIDI Record Mode set the modes and check the one set, also when another client set it;
 Transport > Rewind, Forward, Fast Rewind, Fast Forward and Nudge Cursor Left and Right step the cursor once; Undo and
@@ -158,5 +160,6 @@ every command their buttons run from Lua with `gnubase.ui.command`.
 For the OS's menu bar (#443): its items run in the window with the focus and in its focus zone, and
 `AppUi::useSystemMenuBar` hides the menu bars and Menu Bar in the layout menus and gives the menus, whose items are
 disabled while a modal dialog or a file dialog waits, on every platform; `tests/macmenubar_tests.mm` checks AppKit's
-menu bar on macOS: it has the project window's menus, choosing Studio > Studio Setup opens the dialog, Cmd+Q quits
-through `file.quit`, and with a panel as the key window, which isn't SDL's, the keys choose nothing.
+menu bar on macOS: it has the project window's menus, choosing Studio > Studio Setup opens the settings window on
+the studio setup, Cmd+Q quits through `file.quit`, and with a panel as the key window, which isn't SDL's, Cmd+Q still
+chooses Quit, Cmd+W closes the panel and other keys choose nothing.

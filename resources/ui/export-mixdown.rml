@@ -1,8 +1,9 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 <!-- The Export Audio Mixdown dialog (#115, docs/features/mixdown.md, reference manual pp. 1479-1485): app::AppUi opens
      it with File > Export > Audio Mixdown (the UI command file.exportMixdown). Its Lua lists the output busses and the
-     audio, instrument, group and effect channels, the main mix checked, and on Export sends mixdown.export for the
-     checked ones over the displayed sample range, initially the locator range, with the chosen file settings. The
+     audio, instrument, rack instrument, group, folder group and effect channels, the main mix checked, and on Export
+     sends mixdown.export for the checked ones over the displayed range, initially the locators', with the chosen file
+     settings, initially those of the project's last export. The
      queue section saves and restores export definitions through the queue API (reference manual pp. 1490-1494).
      The naming scheme panel builds mixdown.export's namingScheme (reference manual pp. 1486-1488) with its preview
      from mixdown.namingPreview. The background job shows progress with Cancel while editing remains available. -->
@@ -37,7 +38,9 @@
 			{"mono", gnubase.ui.translate{id="mixdown.channelMono"}},
 			{"leftRight", gnubase.ui.translate{id="mixdown.channelLeftRight"}},
 		}
-		local channelTypes = {audio = true, instrument = true, group = true, effect = true}
+		-- A folder track only with a group channel (track.channel).
+		local channelTypes = {audio = true, instrument = true, rackInstrument = true, folder = true, group = true,
+			effect = true}
 
 		local function choiceLabel(choices, value)
 			for _, choice in ipairs(choices) do
@@ -155,9 +158,9 @@
 					'<button id="mixdown-clear-paths" onclick="ExportMixdown.clearPaths(document)">' ..
 					escape(gnubase.ui.translate{id="common.clear"}) .. '</button></div>') ..
 				'<div class="section"></div>' ..
-				field(gnubase.ui.translate{id="mixdown.startSamples"},
+				field(gnubase.ui.translate{id="mixdown.start"},
 					'<input type="text" class="text" id="mixdown-start"/>') ..
-				field(gnubase.ui.translate{id="mixdown.endSamples"},
+				field(gnubase.ui.translate{id="mixdown.end"},
 					'<input type="text" class="text" id="mixdown-end"/>') ..
 				field(gnubase.ui.translate{id="mixdown.fileType"}, dropDown("mixdown-format", fileTypes, "wav")) ..
 				field(gnubase.ui.translate{id="mixdown.sampleRate"},

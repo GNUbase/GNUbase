@@ -225,10 +225,10 @@ TEST_CASE("the UI tools are listed, those that only read marked read-only", "[un
 	}
 	CHECK(unbounded.empty());
 	CHECK(unchecked.empty());
-	for (const char* name : {"ui_windows", "ui_dom", "ui_screenshot", "ui_wait"})
+	for (const char* name : {"ui_windows", "ui_dom", "ui_accessibility", "ui_screenshot", "ui_wait"})
 		CHECK(readOnly.value(name, false));
 	for (const char* name : {"ui_move", "ui_click", "ui_drag", "ui_drop", "ui_wheel", "ui_key", "ui_text", "ui_close",
-			 "ui_window", "ui_menu_bar", "ui_file_dialog"})
+			 "ui_window", "ui_menu_bar", "ui_file_dialog", "ui_accessibility_action"})
 		CHECK(readOnly.value(name, true) == false);
 }
 

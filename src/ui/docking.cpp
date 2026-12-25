@@ -1588,6 +1588,23 @@ namespace gnubase::ui
 		m_unsaved = true;
 	}
 
+	std::string Docking::windowPage(const std::string& name) const
+	{
+		const Json* page = find(m_layout, {"windows", name, "page"});
+		return page != nullptr && page->is_string() ? page->get<std::string>() : std::string();
+	}
+
+	void Docking::setWindowPage(const std::string& name, const std::string& page)
+	{
+		Json& entry = m_layout["windows"][name];
+		if (!entry.is_object())
+			entry = Json::object();
+		if (entry.value("page", Json()) == page)
+			return;
+		entry["page"] = page;
+		m_unsaved = true;
+	}
+
 	std::optional<float> Docking::boundsScale(const std::string& name) const
 	{
 		const Json* scale = find(m_layout, {"windows", name, "uiScale"});

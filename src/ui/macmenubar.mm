@@ -3,6 +3,8 @@
 
 #include "platform/log.h"
 
+#include <SDL3/SDL_keyboard.h>
+
 #import <Cocoa/Cocoa.h>
 
 #include <functional>
@@ -81,10 +83,11 @@ namespace
 {
 @public
 	SystemMenuBar bar;
-	BOOL windowHasKey; // the key equivalent being looked up is a window's
+	BOOL windowHasKey; // the key equivalent being looked up is one of SDL's windows'
 }
 @property(strong) NSMenuItem* preferences; // the application menu's
 @property(strong) NSMenuItem* quit;
+@property(strong) NSMenu* close; // has Close with Cmd+W, for windows that aren't SDL's; not shown
 @end
 
 @implementation GnubaseMenus
@@ -172,18 +175,28 @@ namespace
 	GnubaseMenus* menus = static_cast<GnubaseMenus*>(application.delegate);
 	if (menus == nil)
 		return NO;
-	if (NSApp.keyWindow == nil)
+	NSWindow* window = NSApp.keyWindow;
+	if (window == nil)
 	{
 		// AppKit looks the key up in the menus as they are.
 		for (NSMenuItem* title in self.itemArray)
 			[menus menuNeedsUpdate:title.submenu];
 		return [super performKeyEquivalent:event];
 	}
-	// The key is the window's, SDL's or not (a file dialog, the About panel). Hide and Hide Others are the OS's, though.
-	menus->windowHasKey = YES;
-	const BOOL used = [application performKeyEquivalent:event];
-	menus->windowHasKey = NO;
-	return used;
+	if (SDL_GetKeyboardFocus() != nullptr)
+	{
+		// SDL sends the key to its window, which runs its key command. Hide and Hide Others are the OS's, though.
+		menus->windowHasKey = YES;
+		const BOOL used = [application performKeyEquivalent:event];
+		menus->windowHasKey = NO;
+		return used;
+	}
+	// SDL sends no key to a window of the OS's (the About panel, a file dialog), so these run here.
+	[menus menuNeedsUpdate:application];
+	if ([application performKeyEquivalent:event])
+		return YES;
+	[menus.close itemAtIndex:0].target = window;
+	return [menus.close performKeyEquivalent:event];
 }
 
 @end
@@ -196,6 +209,8 @@ namespace gnubase::ui
 		{
 			GnubaseMenus* menus = [[GnubaseMenus alloc] init];
 			menus->bar = menuBar;
+			menus.close = [[NSMenu alloc] initWithTitle:@""];
+			[menus.close addItemWithTitle:@"Close" action:@selector(performClose:) keyEquivalent:@"w"];
 			NSMenu* before = NSApp.mainMenu;
 			NSMenu* servicesBefore = NSApp.servicesMenu;
 			NSMenu* shown = [[GnubaseMenuBar alloc] initWithTitle:@""];

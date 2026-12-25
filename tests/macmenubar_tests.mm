@@ -117,10 +117,14 @@ TEST_CASE("the macOS menu bar has the project window's menus and runs their item
 
 		choose(menuOf("Studio"), "Studio Setup...");
 		REQUIRE(app.waitUntil(
-			[&app] { return !app.ui().dom(std::nullopt, "#studio-setup", 0).at("elements").empty(); }));
-		app.ui().click(std::nullopt, {"#cancel", 0, std::nullopt}, ui::MouseButton::Left, 1, {});
-		REQUIRE(app.waitUntil(
-			[&app] { return app.ui().dom(std::nullopt, "#studio-setup", 0).at("elements").empty(); }));
+			[&app]
+			{
+				const ui::WindowId settings = app.appUi().settingsWindow();
+				return app.shell().find(settings) != nullptr &&
+					!app.ui().dom(settings, "#studio-setup", 0).at("elements").empty();
+			}));
+		app.ui().close(app.appUi().settingsWindow(), false);
+		REQUIRE(app.waitUntil([&app] { return app.shell().windows().size() == 1; }));
 
 		// The keys run through the menu bar as no window has the keyboard focus (the test's are hidden).
 		REQUIRE(app.shell().windowSystem().focusedWindow() == 0);
@@ -145,7 +149,7 @@ TEST_CASE("the macOS menu bar has the project window's menus and runs their item
 	CHECK(NSApp.mainMenu == before); // SDL's again
 }
 
-TEST_CASE("the macOS menu bar leaves the keys to the key window, also to one that isn't SDL's", "[ui]")
+TEST_CASE("with a key window that isn't SDL's, the macOS menu bar runs only Quit, Preferences and Cmd+W", "[ui]")
 {
 	const ui::SdlWindowSystem windows; // starts AppKit
 	if (!windows.hasSystemMenuBar())
@@ -164,16 +168,19 @@ TEST_CASE("the macOS menu bar leaves the keys to the key window, also to one tha
 	NSEvent* undo = keyDown([NSString stringWithCharacters:&f5 length:1],
 		NSEventModifierFlagCommand | NSEventModifierFlagShift | NSEventModifierFlagFunction);
 	NSEvent* quit = keyDown(@"q", NSEventModifierFlagCommand);
+	NSEvent* close = keyDown(@"w", NSEventModifierFlagCommand);
 	REQUIRE(NSApp.keyWindow == nil);
 	CHECK([NSApp.mainMenu performKeyEquivalent:undo] == YES);
 	CHECK([NSApp.mainMenu performKeyEquivalent:quit] == YES);
+	CHECK([NSApp.mainMenu performKeyEquivalent:close] == NO);
 	CHECK(chosen == std::vector<std::string>{"Undo", "Quit"});
 	chosen.clear();
 
 	// As a file dialog or the About panel. A panel that doesn't activate the application can be its key window while
 	// another application is active, as during a test run.
 	NSPanel* panel = [[NSPanel alloc] initWithContentRect:NSMakeRect(0, 0, 200, 100)
-												styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskNonactivatingPanel
+												styleMask:NSWindowStyleMaskTitled | NSWindowStyleMaskClosable |
+												NSWindowStyleMaskNonactivatingPanel
 												  backing:NSBackingStoreBuffered
 													defer:NO];
 	panel.releasedWhenClosed = NO;
@@ -185,12 +192,23 @@ TEST_CASE("the macOS menu bar leaves the keys to the key window, also to one tha
 		method_setImplementation(keyWindow, imp_implementationWithBlock(^NSWindow*(NSApplication*) { return panel; }));
 	const bool panelIsKey = NSApp.keyWindow == panel;
 	const bool sdlHasNone = windows.focusedWindow() == 0;
-	[NSApp.mainMenu performKeyEquivalent:undo];
-	[NSApp.mainMenu performKeyEquivalent:quit];
+	const bool undoUsed = [NSApp.mainMenu performKeyEquivalent:undo] == YES;
+	const std::vector<std::string> chosenWithUndo = chosen;
+	const bool quitUsed = [NSApp.mainMenu performKeyEquivalent:quit] == YES;
+	const bool shownBefore = panel.visible == YES;
+	const bool closeUsed = [NSApp.mainMenu performKeyEquivalent:close] == YES;
+	const bool shownAfter = panel.visible == YES;
 	method_setImplementation(keyWindow, before);
 	CHECK(panelIsKey);
 	CHECK(sdlHasNone);
-	CHECK(chosen.empty());
+	CHECK(!undoUsed);
+	CHECK(chosenWithUndo.empty());
+	CHECK(quitUsed);
+	CHECK(chosen == std::vector<std::string>{"Quit"});
+	CHECK(shownBefore);
+	CHECK(closeUsed);
+	CHECK(!shownAfter);
+	chosen.clear();
 	choose(menuOf("Edit"), "Undo"); // with the mouse
 	CHECK(chosen == std::vector<std::string>{"Undo"});
 	[panel close];

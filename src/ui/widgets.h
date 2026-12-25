@@ -21,6 +21,11 @@ namespace gnubase::ui
 	// attribute of what closed it.
 	inline constexpr const char* g_dialogCloseEvent = "close";
 
+	// The class of a <dialog>'s document that is a category of the settings window (docs/features/settings-window.md):
+	// the dialog fills the room there and stays, and Escape in it sends the event g_dialogLeaveEvent.
+	inline constexpr const char* g_embeddedDialogClass = "embedded-dialog";
+	inline constexpr const char* g_dialogLeaveEvent = "dialogleave";
+
 	// Closes the document's <dialog> with the result, as its buttons and Escape do: the close event with the result,
 	// then the document closes. Returns false, and does nothing, if the document has no <dialog> or it is closing
 	// already, so that a dialog never closes twice, e.g. when the app cancels it while the user's Escape closes it.
