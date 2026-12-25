@@ -78,6 +78,7 @@ namespace gnubase::ui
 			{"range.audioSegmentEditing", "ctrl+shift"},
 			{"range.selectFullVertical", "alt+shift"},
 			{"select.setCursorPosition", "alt+shift"},
+			{"select.slipContent", "ctrl+alt"},
 			{"select.splitEvent", "alt"},
 			{"sizeObjects.disableSnapping", "ctrl"},
 			{"split.splitRepeated", "alt"},

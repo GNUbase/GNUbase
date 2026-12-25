@@ -2254,12 +2254,14 @@ namespace gnubase::engine
 		};
 		for (uint16_t index = 0; index < MidiSequencer::g_notes; ++index)
 		{
-			if (!m_held[index] || m_ending[index] || !departed.holds(index) || m_sequencer->holds(index) ||
-				stays(index) ||
-				std::any_of(stayingSends.begin(), stayingSends.end(),
-					[index](const std::shared_ptr<MidiSendTap>& send) { return send->holds(index); }) ||
+			if (!departed.holds(index) || m_sequencer->holds(index) || stays(index) ||
 				std::any_of(stayingSounds.begin(), stayingSounds.end(),
 					[index](const std::shared_ptr<SoundTap>& sound) { return sound->holds(index); }))
+				continue;
+			m_others.notes[index] = false; // at most a send holds it now
+			if (!m_held[index] || m_ending[index] ||
+				std::any_of(stayingSends.begin(), stayingSends.end(),
+					[index](const std::shared_ptr<MidiSendTap>& send) { return send->holds(index); }))
 				continue;
 			m_ending[index] = true;
 			++m_endingCount;
@@ -2357,22 +2359,55 @@ namespace gnubase::engine
 			departed.forget();
 	}
 
-	MidiSendTap::MidiSendTap(std::shared_ptr<MidiSequencer> source, size_t slot)
-		: m_source(std::move(source)), m_slot(slot)
+	void MidiHolds::follow(const graph::ProcessEvent& event) noexcept
 	{
+		if (event.type == graph::ProcessEvent::Type::NoteOn || event.type == graph::ProcessEvent::Type::NoteOff)
+		{
+			notes[static_cast<size_t>(graph::noteKey(event))] = event.type == graph::ProcessEvent::Type::NoteOn;
+		}
+		else
+		{
+			graph::ProcessEvent at = event;
+			if (graph::endsNotes(event)) // pressed less than half, a pedal holds nothing
+				at.value = 0;
+			followControl(controls, at);
+		}
+	}
+
+	bool MidiHolds::holds(const graph::ProcessEvent& event) const noexcept
+	{
+		if (event.type == graph::ProcessEvent::Type::NoteOff)
+			return notes[static_cast<size_t>(graph::noteKey(event))];
+		const int control = controlIndex(event);
+		return control >= 0 && (controls.at(static_cast<size_t>(control)) & (1U << (event.channel & 15U))) != 0;
+	}
+
+	void MidiHolds::rest(const ControlBits& live) noexcept
+	{
+		for (size_t control = 0; control < controls.size(); ++control)
+			controls.at(control) = static_cast<uint16_t>(controls.at(control) & live.at(control));
+	}
+
+	MidiSendTap::MidiSendTap(std::shared_ptr<MidiSequencer> source, size_t slot, uint32_t id)
+		: m_source(std::move(source)), m_slot(slot), m_id(id)
+	{
+	}
+
+	ControlBits MidiSendTap::live() const noexcept
+	{
+		ControlBits bits{};
+		m_source->liveControls()->addTo(bits, true);
+		return bits;
 	}
 
 	void MidiSendTap::process(const graph::ProcessContext& context) noexcept
 	{
 		for (const graph::ProcessEvent& event : m_source->sendOutput(m_slot))
-		{
-			if (event.type != graph::ProcessEvent::Type::NoteOff ? !context.eventsOut.add(event)
-																 : !context.eventsOut.addEnd(event))
-				continue;
-			if (event.type == graph::ProcessEvent::Type::NoteOn || event.type == graph::ProcessEvent::Type::NoteOff)
-				m_held[((event.channel % 16) * 128) + (event.key % 128)] =
-					event.type == graph::ProcessEvent::Type::NoteOn;
-		}
+			if (event.type != graph::ProcessEvent::Type::NoteOff)
+				context.eventsOut.add(event);
+			else
+				context.eventsOut.addEnd(event);
+		context.eventsOut.comesFrom(m_id, false);
 	}
 
 	SoundTap::SoundTap(std::shared_ptr<const SoundPortEvents> source, uint32_t output)
@@ -2398,6 +2433,73 @@ namespace gnubase::engine
 		}
 	}
 
+	void InstrumentChannel::playsSends(
+		std::vector<std::shared_ptr<MidiSendTap>> sends, uint64_t generation, rt::BlockGenerations blocks)
+	{
+		auto next = std::make_unique<Sends>();
+		next->taps = std::move(sends);
+		next->generation = generation;
+		m_sends.publish(std::move(next), blocks);
+	}
+
+	void InstrumentChannel::followHolds(const graph::TransportBlock& transport) noexcept
+	{
+		const std::vector<std::shared_ptr<MidiSendTap>>& sends = m_sends.acquire(transport.generation).taps;
+		// Where ControlReset puts the controls back to rest, no source holds a pedal any more but MIDI input.
+		const auto rest = [this, &sends]() noexcept
+		{
+			if (m_sequencer->keepsControls())
+				return;
+			m_others.rest(m_sequencer->heldLive());
+			for (const std::shared_ptr<MidiSendTap>& send : sends)
+				send->held().rest(send->live());
+		};
+		if (!transport.playing)
+		{
+			const bool stops = m_jumps.playing();
+			if (stops) // every note ends
+			{
+				m_others.notes.fill(false);
+				for (const std::shared_ptr<MidiSendTap>& send : sends)
+					send->held().notes.fill(false);
+			}
+			if (m_jumps.stopped(transport.position) || stops)
+				rest();
+		}
+		size_t segment = 0;
+		const auto jumpsUntil = [this, &transport, &rest, &segment](uint32_t offset) noexcept
+		{
+			for (;
+				transport.playing && segment < transport.segmentCount && transport.segments[segment].offset <= offset;
+				++segment)
+				if (m_jumps.plays(transport.segments[segment]))
+					rest();
+		};
+		m_events.removeIf(
+			[this, &sends, &jumpsUntil](const graph::ProcessEvent& event) noexcept
+			{
+				jumpsUntil(event.offset);
+				if (resetsControls(event)) // for the whole instrument
+				{
+					followControl(m_others.controls, event);
+					for (const std::shared_ptr<MidiSendTap>& send : sends)
+						followControl(send->held().controls, event);
+					return false;
+				}
+				MidiHolds* source = &m_others;
+				if (event.send != 0)
+					for (const std::shared_ptr<MidiSendTap>& send : sends)
+						if (send->id() == event.send)
+							source = &send->held();
+				source->follow(event);
+				return event.endsSendOnly &&
+					(m_others.holds(event) ||
+						std::any_of(sends.begin(), sends.end(),
+							[&event](const std::shared_ptr<MidiSendTap>& send) { return send->held().holds(event); }));
+			});
+		jumpsUntil(UINT32_MAX);
+	}
+
 	void InstrumentChannel::process(const graph::ProcessContext& context) noexcept
 	{
 		m_events.clear();
@@ -2410,6 +2512,7 @@ namespace gnubase::engine
 			m_ending.fill(false);
 			m_endingCount = 0;
 			m_controls.clear();
+			m_others = {};
 			if (m_instrument)
 				(*m_instrument).reset();
 			for (uint8_t channel = 0; channel < 16; ++channel)
@@ -2438,6 +2541,8 @@ namespace gnubase::engine
 					sounds.events.add(event); // as large as m_events
 			m_events.removeIf(elsewhere);
 		}
+
+		followHolds(context.transport);
 
 		// At a stop every note ends, also those whose source can't end them any more.
 		if (m_playing && !context.transport.playing)

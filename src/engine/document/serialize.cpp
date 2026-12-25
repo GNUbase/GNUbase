@@ -1021,6 +1021,18 @@ namespace gnubase::engine
 			{"channels", channelCount(cue.format)}, {"ports", cue.ports}};
 	}
 
+	Json directRoutingJson(const Channel& channel, uint8_t actives)
+	{
+		Json routes = Json::array();
+		if (channel.format != ChannelFormat::None)
+			for (size_t slot = 0; slot < g_maxDirectRoutes; ++slot)
+				routes.push_back(
+					{{"destination", slot == 0 ? channel.output : channel.directRouting.destinations[slot - 1]},
+						{"active", ((actives >> slot) & 1) != 0}});
+		return {{"summing", channel.format != ChannelFormat::None && channel.directRouting.summing},
+			{"routes", std::move(routes)}};
+	}
+
 	Json toJson(const Channel& channel)
 	{
 		const auto list = [](const std::map<uint32_t, double>& values)
@@ -1069,16 +1081,7 @@ namespace gnubase::engine
 					{"preFader", send.preFader}});
 			}
 		json["cueSends"] = std::move(cueSends);
-		Json routes = Json::array();
-		if (channel.format != ChannelFormat::None)
-		{
-			routes.push_back({{"destination", channel.output}, {"active", (channel.directRouting.actives & 1) != 0}});
-			for (size_t slot = 1; slot < g_maxDirectRoutes; ++slot)
-				routes.push_back({{"destination", channel.directRouting.destinations[slot - 1]},
-					{"active", ((channel.directRouting.actives >> slot) & 1) != 0}});
-		}
-		json["directRouting"] = {
-			{"summing", channel.format != ChannelFormat::None && channel.directRouting.summing}, {"routes", routes}};
+		json["directRouting"] = directRoutingJson(channel, channel.directRouting.actives);
 		Json pads = Json::array();
 		for (const auto& [pad, drum] : channel.pads)
 			pads.push_back({{"pad", pad}, {"name", drum.name}, {"sample", drum.sample}, {"sound", drum.sound},
@@ -1281,7 +1284,7 @@ namespace gnubase::engine
 			{"color", colorJson(event.color)}, {"part", event.part}, {"lane", event.lane},
 			{"volumeCurve", toJson(event.volumeCurve)}, {"front", event.front}, {"rank", event.rank},
 			{"rootKey", rootKeyName(event.rootKey)}, {"globalTranspose", event.independent ? "independent" : "follow"},
-			{"transpose", event.transpose}};
+			{"transpose", event.transpose}, {"group", event.group}};
 		// Only an origin in the event's time base still counts (#145): one from before the track's time base changed
 		// is gone, as the event isn't where quantizing put it.
 		if (const auto& origin = event.quantizeOrigin; origin &&
@@ -1302,7 +1305,7 @@ namespace gnubase::engine
 	{
 		return {{"id", part.id}, {"track", part.track}, {"name", part.name}, {"position", part.position.value},
 			{"length", part.length}, {"mute", part.mute}, {"lock", part.lock}, {"color", colorJson(part.color)},
-			{"lane", part.lane}, {"shared", part.shared}};
+			{"lane", part.lane}, {"shared", part.shared}, {"group", part.group}};
 	}
 
 	Json toJson(const NoteLyric& lyric)
@@ -1500,7 +1503,7 @@ namespace gnubase::engine
 	{
 		Json json = {{"id", part.id}, {"track", part.track}, {"name", part.name}, {"position", part.position.value},
 			{"length", part.length}, {"mute", part.mute}, {"lock", part.lock}, {"shared", part.shared},
-			{"color", colorJson(part.color)}, {"lane", part.lane}, {"transpose", part.transpose},
+			{"group", part.group}, {"color", colorJson(part.color)}, {"lane", part.lane}, {"transpose", part.transpose},
 			{"velocity", part.velocity}, {"rootKey", rootKeyName(part.rootKey)},
 			{"globalTranspose", part.independent ? "independent" : "follow"}, {"pattern", part.pattern},
 			{"patternOffset", part.patternOffset}, {"notes", toJsonArray(part.notes)},
@@ -4177,6 +4180,7 @@ namespace gnubase::engine
 			event.rootKey = rootKeyFromName(item.value("rootKey", std::string())).value_or(-1);
 			event.independent = item.value("globalTranspose", std::string("follow")) == "independent";
 			event.transpose = std::clamp(item.value("transpose", 0), -24, 24); // nor from before #1555 a Transpose
+			event.group = item.value("group", ObjectId{0});                    // nor from before #2908 groups
 			if (const auto origin = item.find("quantizeOrigin"); origin != item.end()) // files from before #145
 				event.quantizeOrigin = EventQuantizeOrigin{
 					eventTimingFrom(origin->at("original"), event), eventTimingFrom(origin->at("quantized"), event)};
@@ -4205,6 +4209,7 @@ namespace gnubase::engine
 			part.color = eventColorFrom(item);
 			part.lane = std::max(0, item.value("lane", 0));
 			part.shared = item.value("shared", ObjectId{0});
+			part.group = item.value("group", ObjectId{0}); // files from before #2908 have no groups
 			return part;
 		};
 		for (const Json& item : json.value("audioParts", Json::array()))
@@ -4228,6 +4233,7 @@ namespace gnubase::engine
 			part.mute = item.value("mute", false);
 			part.lock = item.value("lock", false);
 			part.shared = item.value("shared", ObjectId{0});
+			part.group = item.value("group", ObjectId{0}); // files from before #2908 have no groups
 			part.color = eventColorFrom(item);
 			part.lane = std::max(0, item.value("lane", 0));
 			// Files from before #134 have neither.
@@ -4435,6 +4441,11 @@ namespace gnubase::engine
 		project.automationSettings = automationSettingsFrom(json.value("automationSettings", Json::object()));
 		// Files from before #2502 have none: the defaults, MIDI part and Replace 1.
 		project.ccAutomation = ccAutomationSettingsFrom(json.value("ccAutomation", Json::object()));
+		// Files from before #2933 have no names of the plugin instruments.
+		if (const auto names = json.find("instrumentNames"); names != json.end() && names->is_object())
+			for (const auto& [plugin, name] : names->items())
+				if (name.is_string())
+					project.instrumentNames[plugin] = name.get<std::string>();
 		// Track presets that keep both, and projects, have none.
 		if (const Json keeps = json.value("presetKeeps", Json()); keeps == "channel" || keeps == "patch")
 			project.presetKeeps = keeps.get<std::string>();

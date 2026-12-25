@@ -119,6 +119,36 @@
 	margin: 8dp 12dp 0 12dp;
 }
 
+#export-mixdown-dialog #mixdown-cycleMarkers,
+#export-mixdown-dialog #mixdown-arrangerChains,
+#export-mixdown-dialog #mixdown-markerChunk
+{
+	display: none;
+	max-height: 112dp;
+	overflow-y: auto;
+}
+
+#export-mixdown-dialog #mixdown-question,
+#export-mixdown-dialog #mixdown-ask-overwrite,
+#export-mixdown-dialog #mixdown-ask-unique
+{
+	display: none;
+}
+
+#export-mixdown-dialog.asking #mixdown-question
+{
+	display: block;
+}
+
+#export-mixdown-dialog.asking #mixdown-ask-overwrite,
+#export-mixdown-dialog.asking #mixdown-ask-unique
+{
+	display: inline-block;
+}
+
+#export-mixdown-dialog.cycleMarkers #mixdown-cycleMarkers,
+#export-mixdown-dialog.arrangerChains #mixdown-arrangerChains,
+#export-mixdown-dialog.markerChunk #mixdown-markerChunk,
 #export-mixdown-dialog.format-options-open #mixdown-format-options-panel,
 #export-mixdown-dialog.naming-open #mixdown-naming-panel
 {
@@ -166,4 +196,15 @@
 #export-mixdown-dialog .format-option-label
 {
 	margin-left: 6dp;
+}
+
+#export-mixdown-dialog .location-actions span + input
+{
+	margin-left: 12dp;
+}
+
+#export-mixdown-dialog .sub-option,
+#export-mixdown-dialog #mixdown-markerChunk
+{
+	margin-left: 24dp;
 }

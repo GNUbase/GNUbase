@@ -207,6 +207,10 @@ namespace gnubase::ui
 			{"C", "transport.toggle", {{"setting", "metronome"}}},
 			{"I", "transport.toggle", {{"setting", "punchIn"}}},
 			{"O", "transport.toggle", {{"setting", "punchOut"}}},
+			{"Alt+Space", "transport.playProjectRange", {{"action", "selection"}}},
+			{"Mod+Alt+Space", "transport.playProjectRange", {{"action", "selectionSolo"}}},
+			{"Alt+P", "transport.playProjectRange", {{"action", "loopSelection"}}},
+			{"Alt+Shift+P", "transport.playProjectRange", {{"action", "loopSelectionSolo"}}},
 			// Num- and Num+ (Rewind, Forward) wind while held: the app binds its own commands to them.
 			{"Shift+N", "marker.locateNext"},
 			{"Shift+B", "marker.locatePrevious"},

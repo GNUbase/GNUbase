@@ -161,6 +161,10 @@ namespace gnubase::engine
 	// The next turn after position (at at or after it) for playback in state. Real-time safe.
 	ArrangerTurn arrangerNext(const ArrangerPlan& plan, const ArrangerState& state, time::Samples position) noexcept;
 
+	// Whether playback in state at position gets to point, if nothing changes until then. Real-time safe.
+	bool arrangerReaches(
+		const ArrangerPlan& plan, const ArrangerState& state, time::Samples position, time::Samples point) noexcept;
+
 	// The state's event and rank fields filled in from plan, so a later plan finds its indices again (#885).
 	// Real-time safe.
 	ArrangerState arrangerIdentity(const ArrangerPlan& plan, const ArrangerState& state) noexcept;

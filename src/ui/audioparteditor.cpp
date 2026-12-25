@@ -254,7 +254,7 @@ namespace gnubase::ui
 		// quantizes what the editor's zone says (the editor's selected events).
 		if (Rml::Element* quantize = root.QuerySelector(".ape-quantize"))
 			m_quantizePanel = std::make_unique<QuantizePanel>(
-				m_binding, *quantize, QuantizePanel::Layout::Toolbar,
+				m_binding, m_strings, *quantize, QuantizePanel::Layout::Toolbar,
 				[this](const std::string& command)
 				{
 					if (m_runCommand)

@@ -114,11 +114,11 @@ They emit `drumMap.added`, `drumMap.changed` and `drumMap.removed` with the map 
   (Show Note Length On/Off, p. 1227) and `gridType` (Grid Type, p. 1227): `quantize` (Use Quantize), `zoom` (Adapt to
   Zoom, a note value the editor's zoom chooses), or `drumMap` (Use Snap from Drum Map), each note snapping to its
   sound's snap.
-- **A plugin's names** are read on the plugin job thread when its instance is made, when it loads a preset or a state
-  and when it reports changed parameters, and reach the engine with `plugin.parameters`; open editors then announce
-  their views (`editor.changed`). They are neither saved nor part of undo. A kit changed in the plugin's own editor
-  without a parameter rescan shows from the next of these: the wrapper has no note-name change notification yet. A key's
-  first name counts, whatever port and channel it is for.
+- **A plugin's names** are read on the plugin job thread when its instance is made, when it loads a preset or a state,
+  when it reports changed parameters and when it reports changed names (`HostNoteNames`), such as those of a kit chosen
+  in its own editor. They reach the engine with `plugin.parameters`; open editors then announce their views
+  (`editor.changed`). They are neither saved nor part of undo. A key's first name counts, whatever port and channel it is
+  for.
 - **Sound names** (p. 1239): every editor view has `soundNames`, the names of its active track's drum sounds by pitch:
   its map's, else by its name list (`track.set nameList`): General MIDI's with GM Default, with the pads' names those of
   the instrument's sounds as for `soundsInUse`, the drum machine's as the pattern editor names them
