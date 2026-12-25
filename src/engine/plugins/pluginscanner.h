@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "plugin/remote/hostconnection.h"
 #include "plugin/remote/protocol.h"
 
 #include <atomic>
@@ -26,8 +27,9 @@ namespace gnubase::engine::plugins
 			bool ok() const { return found.has_value(); }
 		};
 
-		// 'executable' is gnubase-pluginhost.
-		explicit PluginScanner(std::filesystem::path executable);
+		// 'executable' is gnubase-pluginhost; a host process may take launchTimeout to start and connect.
+		explicit PluginScanner(std::filesystem::path executable,
+			std::chrono::milliseconds launchTimeout = plugin::remote::LaunchOptions().timeout);
 
 		// [not real-time] Scans one file, waiting 'timeout' for the plugins to load. The host first gets the time any
 		// host has to start, so a slow start on a busy machine doesn't count against the plugins. A host that ended is
@@ -38,5 +40,6 @@ namespace gnubase::engine::plugins
 
 	private:
 		std::filesystem::path m_executable;
+		std::chrono::milliseconds m_launchTimeout;
 	};
 }

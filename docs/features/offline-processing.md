@@ -25,6 +25,9 @@ clip (below). Locked events or parts and frozen tracks that play the clip refuse
 own lock, part and track count. Processes keep the clip's length, so events, regions, hitpoints, fades and warp stay
 where they are.
 
+A clip's last process can be an extension, a plug-in that edits the clip in its own editor
+([extensions.md](extensions.md)); then the commands below but the last refuse the clip.
+
 | Command | What it does | Reference |
 |---|---|---|
 | `clip.addProcess` | Adds a process of a `type`, with its `settings`, the section `start` to `end` in clip frames (default: the whole clip) and the `index` it takes in the stack (default: the end) | pp. 580-581 |

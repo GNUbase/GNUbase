@@ -254,6 +254,7 @@ namespace gnubase::engine
 	// The project document, its commands, its undo history and its render snapshots. The commands run on the engine's
 	// command thread, the only thread that touches the document; every command that changes it records an undo step
 	// and publishes a new render snapshot for the audio thread.
+	class ExtensionEditors;
 	class Jobs;
 	struct ChordPadRemote; // chordpads.cpp: what the remote's input and chordPads.listen keep
 
@@ -374,6 +375,8 @@ namespace gnubase::engine
 		void announceTitle(CommandContext& context);
 		// Identifies the open project: the revision at which it was loaded or started (project.revision's project).
 		uint64_t openedRevision() const { return m_openedRevision; }
+		// The open editors of clips' extensions (#185), once the commands are registered.
+		ExtensionEditors& extensionEditors() { return *m_extensionEditors; }
 
 		rt::SnapshotPublisher<RenderSnapshot>& snapshots() { return m_snapshots; }
 
@@ -1064,5 +1067,6 @@ namespace gnubase::engine
 		bool m_selectionSoloActive = false;
 		std::function<void(CommandContext& context)> m_changeFollower;
 		rt::SnapshotPublisher<RenderSnapshot> m_snapshots;
+		std::unique_ptr<ExtensionEditors> m_extensionEditors; // last: it uses the project
 	};
 }
