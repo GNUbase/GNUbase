@@ -6,7 +6,7 @@
 #include <functional>
 #include <string>
 
-namespace Rml
+namespace Rml // NOLINT(readability-identifier-naming): RmlUi's namespace
 {
 	class Element;
 }

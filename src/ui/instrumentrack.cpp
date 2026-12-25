@@ -339,7 +339,9 @@ namespace gnubase::ui
 					rml += collectionHeaderRml("instrument", group) + items;
 		}
 		else if (collection != nullptr)
+		{
 			rml += collectionRml(*collection, "instrument", item);
+		}
 		rml += R"(<menuseparator/><menuitem submenu="collections"><span>)" +
 			localizedText(m_strings, "instrumentRack.collections") + "</span><menu>";
 		for (const Json& each : state.at("collections"))
