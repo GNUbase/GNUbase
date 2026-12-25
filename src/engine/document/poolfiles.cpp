@@ -96,7 +96,8 @@ namespace gnubase::engine
 	void ProjectModel::renameClipFile(Project& project, const Clip& clip, CommandContext& context)
 	{
 		MediaFile& media = project.media.at(clip.media);
-		if (m_file.empty() || !isInside(media.path, fs::u8path(m_file).parent_path()))
+		const fs::path folder = projectFolder();
+		if (folder.empty() || !isInside(media.path, folder))
 			return;
 		for (const auto& [id, other] : project.clips)
 			if (id != clip.id && (other.media == media.id || other.sourceMedia == media.id))
@@ -368,6 +369,7 @@ namespace gnubase::engine
 			return media;
 		};
 
+		const fs::path folder = projectFolder();
 		std::set<ObjectId> media = unusedMedia();
 		const std::set<files::FileIdentity> used = filesBesides(m_project, media);
 		std::set<files::FileIdentity> done;
@@ -381,8 +383,8 @@ namespace gnubase::engine
 			const fs::path file = fs::u8path(path);
 			const auto identity = files::fileIdentity(file);
 			// Files outside the project folder only leave the pool, and so do missing ones.
-			if (m_file.empty() || !isInside(path, fs::u8path(m_file).parent_path()) || !identity ||
-				used.count(*identity) != 0 || !done.insert(*identity).second)
+			if (folder.empty() || !isInside(path, folder) || !identity || used.count(*identity) != 0 ||
+				!done.insert(*identity).second)
 				continue;
 			std::error_code error;
 			const std::uintmax_t bytes = fs::file_size(file, error);
@@ -446,9 +448,10 @@ namespace gnubase::engine
 				"the "
 				"media files that no other clip uses from the pool, deletes those files with their peak files from the "
 				"disk, and clears the undo history, since undo can't bring files back. A file outside the project "
-				"folder, every one of a project without a file, or one that another media file, a freeze file or a "
-				"track picture is too, only leaves the pool. Clips in the Trash that audio events, also those of "
-				"inactive track versions, sampler tracks or drum pads play stay there (kept), and so do those with a "
+				"folder, every one of a project without a project folder (see project.location), or one that another "
+				"media file, a freeze file or a track picture is too, only leaves the pool. Clips in the Trash that "
+				"audio events, also those of inactive track versions, sampler tracks or drum pads play stay there "
+				"(kept), and so do those with a "
 				"file that couldn't be deleted (failed). Other projects, and this one's project file until it is "
 				"saved, may still refer to the files. With clips it empties the Trash of those only, as a client "
 				"passes "

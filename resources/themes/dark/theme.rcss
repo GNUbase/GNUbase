@@ -1170,6 +1170,10 @@
 		border-color: #7896bd;
 		background-color: #7896bd1a;
 	}
+	.event-display .automation-scale
+	{
+		background-color: #7896bd;
+	}
 	.event-display .volume-curve-editor
 	{
 		border-width: 1dp;

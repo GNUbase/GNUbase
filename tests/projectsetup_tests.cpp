@@ -11,6 +11,7 @@
 #include "ui/timeformat.h"
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
@@ -390,7 +391,15 @@ TEST_CASE("the project setup dialog conforms the audio files to a new sample rat
 	CHECK(closed(app));
 
 	// The pool's Conform Files job converts them once the sample rate is set; the pool opens to show it.
-	app.call("project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
+	if (GENERATE(true, false))
+	{
+		app.call("project.save", {{"path", (dir.path() / "song.dawproject").u8string()}});
+	}
+	else // a project made in a folder has one before it is saved
+	{
+		app.call("project.new", {{"folder", (dir.path() / "Song").u8string()}});
+		app.call("media.add", {{"path", wav.u8string()}});
+	}
 	openDialog(app);
 	choose(app, "#setup-sample-rate", -1);
 	click(app, "#setup-ok");

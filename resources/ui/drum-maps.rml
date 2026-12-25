@@ -6,7 +6,10 @@
      (gnubase.ui.saveDrumMap) and Load runs drumMap.load. The map's name and its sounds' settings, in the map's order,
      go to drumMap.set as they change, text fields with Enter or when they lose the focus: the name, the snap as a note
      value, mute, the I-note and O-note as a name such as C1 or a number, the channel as 1-16 or Any and the output as a
-     pop-up of the outputs: the instrument tracks and the MIDI output ports (Default for the track's). A change the
+     pop-up of the outputs: the instrument tracks and the MIDI output ports (Default for the track's). The Score tab has
+     the sounds' score settings (p. 1237, #1838): the display note as the notes, and the notehead, voice, instrument type
+     and technique as pop-ups of drum-map-score.lua's choices, which get their options when they get the focus: 128 rows
+     of them all would be thousands of elements. Only the tab that shows has its rows. A change the
      engine refuses shows its message and the
      field as it was. A click on a sound's pitch auditions it (drumMap.audition), on the sound's own output or, for a
      Default sound, on the Output pop-up in the lower left corner (p. 1236); the note that sounds ends as it started,
@@ -62,7 +65,12 @@
 			width: 260dp;
 		}
 
-		#drum-map-sounds
+		#drum-map tabset panel
+		{
+			padding-top: 8dp;
+		}
+
+		#drum-map-sounds, #drum-map-score
 		{
 			height: 400dp;
 			overflow-y: auto;
@@ -103,9 +111,19 @@
 			width: 40dp;
 		}
 
-		.sound-row .output
+		.sound-row .output, .sound-row .choice
 		{
 			width: 140dp;
+		}
+
+		.sound-row .voice
+		{
+			width: 122dp;
+		}
+
+		#drum-map-score .name, .score-head .name
+		{
+			width: 116dp;
 		}
 
 		.row
@@ -131,6 +149,7 @@
 			display: none;
 		}
 	</style>
+	<script src="drum-map-score.lua"/>
 	<script>
 		DrumMaps = {}
 		local dialog = DrumMaps
@@ -140,6 +159,8 @@
 		local outputPorts = {} -- the MIDI output ports of midi.ports: {key, name}, as a chooser lists them
 		local instruments = {} -- the project's instrument tracks: {channel id, name}, for the sounds' Output pop-ups
 		local auditionOutput = "" -- the Output pop-up's port, for a Default sound auditioned here (p. 1236)
+		local scoreTab = false -- whether the Score tab shows rather than Sounds
+		local scoreChoices = {} -- the score settings' choices by key: {value, label}
 		local sounding = nil -- the note-on's result {port, channel, note} of the auditioned note that is on, or nil
 
 		local function escape(text)
@@ -188,7 +209,7 @@
 
 		-- What a sound's field shows.
 		local function shown(sound, key)
-			if key == "iNote" or key == "oNote" then
+			if key == "iNote" or key == "oNote" or key == "displayNote" then
 				return pitchName(sound[key])
 			elseif key == "channel" then
 				return sound.channel == nil and gnubase.ui.translate{id="drumMaps.anyChannel"}
@@ -227,6 +248,24 @@
 				'" key="output" onchange="DrumMaps.change(document, event)">' .. table.concat(options) .. "</select>"
 		end
 
+		-- The options of a score setting's pop-up; only the chosen one until the pop-up gets the focus.
+		local function scoreOptions(key, value, all)
+			local options = {}
+			for _, choice in ipairs(scoreChoices[key]) do
+				if all or choice[1] == value then
+					options[#options + 1] = '<option value="' .. choice[1] .. '"' ..
+						(choice[1] == value and " selected" or "") .. ">" .. escape(choice[2]) .. "</option>"
+				end
+			end
+			return table.concat(options)
+		end
+
+		local function scoreSelect(pitch, key, value, class)
+			return '<select class="' .. class .. '" pitch="' .. pitch .. '" key="' .. key ..
+				'" onfocus="DrumMaps.offer(event)" onchange="DrumMaps.change(document, event)">' ..
+				scoreOptions(key, value, false) .. "</select>"
+		end
+
 		-- The MIDI output ports, for the sounds' Output choosers and the setup's Output pop-up.
 		local function readPorts()
 			outputPorts = {}
@@ -239,6 +278,9 @@
 				end
 			end
 		end
+
+		-- While rows and pop-ups are filled, they announce changes that aren't the user's.
+		local filling = false
 
 		-- The Output pop-up in the lower left corner (p. 1236), which a Default sound auditioned here plays on. It
 		-- starts on the editor's active track's MIDI output port when there is one, else on the first port.
@@ -258,12 +300,12 @@
 				options[#options + 1] = '<option value="' .. escape(port[1]) .. '" data-i18n-user=""' ..
 					(port[1] == auditionOutput and " selected" or "") .. ">" .. escape(port[2]) .. "</option>"
 			end
+			filling = true
+			Element.As.ElementFormControlSelect(select):RemoveAll() -- inner_rml adds to a list's options
 			select.inner_rml = table.concat(options)
 			select:SetAttribute("value", auditionOutput)
+			filling = false
 		end
-
-		-- While rows are written, their check boxes announce changes that aren't the user's.
-		local filling = false
 
 		function dialog.show(document)
 			local list = {}
@@ -285,21 +327,31 @@
 			local rows = {}
 			for _, pitch in ipairs(map.order) do
 				local sound = map.sounds[pitch + 1]
+				local settings
+				if scoreTab then
+					settings = field(pitch, "displayNote", shown(sound, "displayNote"), "note") ..
+						scoreSelect(pitch, "notehead", sound.notehead, "choice") ..
+						scoreSelect(pitch, "voice", sound.voice, "voice") ..
+						scoreSelect(pitch, "instrumentType", sound.instrumentType, "choice") ..
+						scoreSelect(pitch, "technique", sound.technique, "voice")
+				else
+					settings = field(pitch, "snap", sound.snap, "note") ..
+						'<input type="checkbox" class="checkbox mute" pitch="' .. pitch .. '" key="mute"' ..
+						(sound.mute and " checked" or "") .. ' onchange="DrumMaps.change(document, event)"/>' ..
+						field(pitch, "iNote", shown(sound, "iNote"), "note") ..
+						field(pitch, "oNote", shown(sound, "oNote"), "note") ..
+						field(pitch, "channel", shown(sound, "channel"), "note") ..
+						outputSelect(pitch, sound.output)
+				end
 				rows[#rows + 1] = '<div class="map-row sound-row" pitch="' .. pitch ..
 					'"><span class="pitch" pitch="' .. pitch ..
 					'" title="' .. escape(gnubase.ui.translate{id="drumMaps.audition"}) ..
 					'" data-i18n-user="" onclick="DrumMaps.audition(document, event)">' ..
-					pitchName(pitch) .. "</span>" .. field(pitch, "name", sound.name, "name") ..
-					field(pitch, "snap", sound.snap, "note") ..
-					'<input type="checkbox" class="checkbox mute" pitch="' .. pitch .. '" key="mute"' ..
-					(sound.mute and " checked" or "") .. ' onchange="DrumMaps.change(document, event)"/>' ..
-					field(pitch, "iNote", shown(sound, "iNote"), "note") ..
-					field(pitch, "oNote", shown(sound, "oNote"), "note") ..
-					field(pitch, "channel", shown(sound, "channel"), "note") ..
-					outputSelect(pitch, sound.output) .. "</div>"
+					pitchName(pitch) .. "</span>" .. field(pitch, "name", sound.name, "name") .. settings .. "</div>"
 			end
 			filling = true
-			document:GetElementById("drum-map-sounds").inner_rml = table.concat(rows)
+			document:GetElementById(scoreTab and "drum-map-score" or "drum-map-sounds").inner_rml = table.concat(rows)
+			document:GetElementById(scoreTab and "drum-map-sounds" or "drum-map-score").inner_rml = ""
 			filling = false
 		end
 
@@ -386,6 +438,8 @@
 
 		function dialog.open(document)
 			dialog.document = document
+			scoreTab = false
+			scoreChoices = DrumMapScoreChoices()
 			if not dialog.subscribed then
 				dialog.subscribed = true
 				for _, name in ipairs({"drumMap.added", "drumMap.changed", "drumMap.removed", "midi.changed",
@@ -418,6 +472,30 @@
 			dialog.show(document)
 		end
 
+		-- The Sounds or the Score tab shows.
+		function dialog.tab(document, event)
+			local score = event.parameters.tab_index == 2 -- Lua counts them from 1
+			if score ~= scoreTab then
+				scoreTab = score
+				dialog.show(document)
+			end
+		end
+
+		-- A score setting's pop-up gets the focus: now it needs all its options.
+		function dialog.offer(event)
+			local element = event.current_element
+			local map = current()
+			if map == nil then
+				return
+			end
+			local key = element:GetAttribute("key")
+			local pitch = tonumber(element:GetAttribute("pitch"))
+			filling = true
+			Element.As.ElementFormControlSelect(element):RemoveAll() -- inner_rml adds to a list's options
+			element.inner_rml = scoreOptions(key, map.sounds[pitch + 1][key], true)
+			filling = false
+		end
+
 		function dialog.select(document)
 			local value = tonumber(tostring(document:GetElementById("drum-maps"):GetAttribute("value") or ""))
 			if value ~= nil and value ~= selected and maps[value] ~= nil then
@@ -447,7 +525,7 @@
 		local function setting(key, text, element)
 			if key == "mute" then
 				return element:HasAttribute("checked")
-			elseif key == "iNote" or key == "oNote" then
+			elseif key == "iNote" or key == "oNote" or key == "displayNote" then
 				return parsePitch(text)
 			elseif key == "channel" then
 				local any = gnubase.ui.translate{id="drumMaps.anyChannel"}:lower()
@@ -485,7 +563,7 @@
 					return
 				end
 				text = element:GetAttribute("value") or ""
-				if text == (key == "output" and sound.output or shown(sound, key)) then
+				if text == shown(sound, key) then
 					return
 				end
 			end
@@ -502,6 +580,8 @@
 					field = gnubase.ui.translate{id="drumMaps.iNote"}
 				elseif key == "oNote" then
 					field = gnubase.ui.translate{id="drumMaps.oNote"}
+				elseif key == "displayNote" then
+					field = gnubase.ui.translate{id="drumMaps.displayNote"}
 				else
 					field = gnubase.ui.translate{id="drumMaps.channel"}
 				end
@@ -518,7 +598,7 @@
 				-- the rows here would take the options out from under the select while it dispatches this change, so
 				-- the drumMap.changed event shows them again.
 				filling = true
-				element:SetAttribute("value", ok and current().sounds[pitch + 1].output or sound.output)
+				element:SetAttribute("value", (ok and current().sounds[pitch + 1] or sound)[key])
 				filling = false
 			elseif not ok and key ~= "mute" then
 				element:SetAttribute("value", shown(sound, key))
@@ -562,7 +642,9 @@
 		end
 
 		function dialog.auditionOutput(document, event)
-			auditionOutput = event.target_element:GetAttribute("value") or ""
+			if not filling then
+				auditionOutput = event.target_element:GetAttribute("value") or ""
+			end
 		end
 
 		function dialog.unload(document)
@@ -621,16 +703,35 @@
 					<input type="text" class="text" id="drum-map-name" onchange="DrumMaps.rename(document, event)"
 						onblur="DrumMaps.rename(document, event)"/>
 				</div>
-				<div class="map-row sound-row">
-					<span class="pitch" data-i18n="drumMaps.pitch">Pitch</span><span class="name"
-						data-i18n="drumMaps.drumSound">Drum Sound</span><span class="note"
-						data-i18n="drumMaps.snap">Snap</span>
-					<span class="mute" data-i18n="drumMaps.mute">Mute</span><span class="note"
-						data-i18n="drumMaps.iNote">I-Note</span><span class="note" data-i18n="drumMaps.oNote">O-Note</span>
-					<span class="note" data-i18n="drumMaps.channel">Channel</span><span class="output"
-						data-i18n="drumMaps.output">Output</span>
-				</div>
-				<div id="drum-map-sounds"/>
+				<tabset ontabchange="DrumMaps.tab(document, event)">
+					<tab id="drum-map-sounds-tab" data-i18n="drumMaps.soundsTab">Sounds</tab>
+					<panel>
+						<div class="map-row sound-row">
+							<span class="pitch" data-i18n="drumMaps.pitch">Pitch</span><span class="name"
+								data-i18n="drumMaps.drumSound">Drum Sound</span><span class="note"
+								data-i18n="drumMaps.snap">Snap</span>
+							<span class="mute" data-i18n="drumMaps.mute">Mute</span><span class="note"
+								data-i18n="drumMaps.iNote">I-Note</span><span class="note"
+								data-i18n="drumMaps.oNote">O-Note</span>
+							<span class="note" data-i18n="drumMaps.channel">Channel</span><span class="output"
+								data-i18n="drumMaps.output">Output</span>
+						</div>
+						<div id="drum-map-sounds"/>
+					</panel>
+					<tab id="drum-map-score-tab" data-i18n="drumMaps.scoreTab">Score</tab>
+					<panel>
+						<div class="map-row sound-row score-head">
+							<span class="pitch" data-i18n="drumMaps.pitch">Pitch</span><span class="name"
+								data-i18n="drumMaps.drumSound">Drum Sound</span><span class="note"
+								data-i18n="drumMaps.displayNote">Display Note</span><span class="choice"
+								data-i18n="drumMaps.notehead">Noteheads</span><span class="voice"
+								data-i18n="drumMaps.voice">Voice</span><span class="choice"
+								data-i18n="drumMaps.instrumentType">Instrument Type</span><span class="voice"
+								data-i18n="drumMaps.technique">Technique</span>
+						</div>
+						<div id="drum-map-score"/>
+					</panel>
+				</tabset>
 			</div>
 		</div>
 		<div class="row">

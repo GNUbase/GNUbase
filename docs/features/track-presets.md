@@ -191,7 +191,8 @@ left and right locators, which is where Absolute Position puts what has them in 
 Settings, Automation and Import Position for New Tracks (Bottom of Track List without a selected track). The range
 fields are timecodes at the project's frame rate, which the dialog turns into `range` as samples at the project's sample
 rate from the file's start. Project Settings shows the file's and the project's file name, sample rate, frame rate and
-start. Copy to Active Project Folder (disabled while the project has no file) sends `media.prepareArchive` for the media
+start. Copy to Active Project Folder (disabled while the project has no project folder: neither a file nor a folder it
+was made in) sends `media.prepareArchive` for the media
 files the import added, and Convert Sample Rate (only with it, and only while one of the tracks imported, checked or
 going along with a checked folder, has a media file at another sample rate than the project's in what the import
 brings, whatever the file's own rate: the dialog unions those tracks' `mediaSampleRates`, p. 205, listed again for the
