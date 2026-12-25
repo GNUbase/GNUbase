@@ -9,6 +9,7 @@
 #include "engine/time/tempomap.h"
 #include "scripting/runtime.h"
 #include "testutils/commandholds.h"
+#include "testutils/fakelink.h"
 #include "testutils/fakeui.h"
 #include "ui/automation.h"
 #include "ui/canvas.h"
@@ -578,11 +579,11 @@ TEST_CASE(
 	REQUIRE(bar != nullptr);
 	const float right = bar->GetAbsoluteLeft() + bar->GetOffsetWidth();
 	const std::vector<std::string> order = app.appUi().docking().sections("project", "transport");
-	REQUIRE(order.size() == 13);
+	REQUIRE(order.size() == 15);
 	CHECK(order.front() == "constrainLatency"); // before the left divider, as in the reference manual, p. 306
 	CHECK(order.at(1) == "midiAutoQuantize");
 	CHECK(order.at(2) == "leftDivider");
-	CHECK(order.at(order.size() - 3) == "rightDivider");
+	CHECK(order.at(order.size() - 5) == "rightDivider");
 	const auto shown = [&app] { return app.shownSections("transport-bar"); };
 	const auto has = [](const std::vector<std::string>& list, const std::string& id)
 	{ return std::find(list.begin(), list.end(), id) != list.end(); };
@@ -663,7 +664,7 @@ TEST_CASE(
 	const ui::WindowId panel = app.appUi().transportPanel()->id();
 	CHECK(app.ui().dom(panel, "[divider]", 0).at("elements").empty());
 	CHECK(app.ui().dom(panel, "[setup-section=leftDivider]", 0).at("elements").empty());
-	CHECK(app.appUi().docking().sections("transportPanel", "transport").size() == 11);
+	CHECK(app.appUi().docking().sections("transportPanel", "transport").size() == 13);
 }
 
 TEST_CASE("a transport set saved before the dividers keeps them hidden in their places, and the bar still hides its "
@@ -688,7 +689,7 @@ TEST_CASE("a transport set saved before the dividers keeps them hidden in their 
 		CHECK(app.appUi().docking().sections("project", "transport") ==
 			std::vector<std::string>{"constrainLatency", "midiAutoQuantize", "leftDivider", "locators", "locatorRange",
 				"punchPoints", "transportControls", "timeDisplays", "prePostRoll", "tempoSignature", "rightDivider",
-				"click", "clickPattern"});
+				"externalSync", "link", "click", "clickPattern"});
 		const std::vector<std::string> shown = app.shownSections("transport-bar");
 		const auto has = [&shown](const std::string& id)
 		{ return std::find(shown.begin(), shown.end(), id) != shown.end(); };
@@ -2705,7 +2706,7 @@ TEST_CASE("setup panes show and hide the transport bar's and the transport panel
 	const Json layout = app.call("settings.get", {{"key", "ui.layout"}}).at("value");
 	CHECK(layout.at("windows").at("project").at("sections").at("transport").at("hidden") ==
 		Json::array({"constrainLatency", "midiAutoQuantize", "leftDivider", "locators", "punchPoints", "prePostRoll",
-			"rightDivider", "clickPattern"}));
+			"rightDivider", "externalSync", "link", "clickPattern"}));
 
 	// The transport panel has sections of its own.
 	app.ui().key(std::nullopt, "F2");
@@ -2790,7 +2791,7 @@ TEST_CASE("setup panes save and recall presets and reset their sections to the d
 	CHECK(saved.at(0).at("name") == "Compact");
 	CHECK(saved.at(0).at("hidden") ==
 		Json::array({"constrainLatency", "midiAutoQuantize", "leftDivider", "locators", "prePostRoll", "rightDivider",
-			"clickPattern"}));
+			"externalSync", "link", "clickPattern"}));
 	CHECK(saved.at(0).at("order").at(3) == "locators");
 	REQUIRE(app.waitUntil([&exists] { return exists("#transport-setup [setup-preset=Compact]"); }));
 
@@ -3390,4 +3391,41 @@ TEST_CASE("Constrain Delay Compensation on the toolbar and the transport bar swi
 	CHECK(shows(false));
 	app.call("settings.set", {{"key", "audio.constrainLatency"}, {"value", true}});
 	CHECK(shows(true));
+}
+
+TEST_CASE("the transport bar's Link section and the Transport menu switch Ableton Link and show its peers", "[ui]")
+{
+	test::FakeLinkNetwork network;
+	test::UiApp app({1920, 700});
+	app.engine().setLinkFactory(network.factory());
+	showBar(app);
+	CHECK(!visible(app, "#transport-bar [section=link]")); // hidden by default
+	app.appUi().docking().setSectionHidden("project", "transport", "link", false);
+	app.shell().step(std::chrono::milliseconds(0));
+	REQUIRE(visible(app, "#transport-bar #link"));
+	CHECK(shows(app, "#transport-bar #link") == "Link");
+	click(app, "#transport-bar #link");
+	REQUIRE(app.waitUntil([&app] { return app.call("link.get").at("enabled") == true; }));
+	CHECK(checked(app, "#transport-bar #link"));
+
+	auto first = network.join(120.0);
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#transport-bar #link") == "1 Link"; }));
+	{
+		const auto second = network.join(120.0);
+		REQUIRE(app.waitUntil([&app] { return shows(app, "#transport-bar #link") == "2 Links"; }));
+	}
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#transport-bar #link") == "1 Link"; }));
+
+	click(app, "#menu-bar button[menu=transport-menu]");
+	REQUIRE(visible(app, "#link-toggle"));
+	CHECK(checked(app, "#link-toggle"));
+	CHECK(!checked(app, "#link-start-stop"));
+	click(app, "#link-start-stop");
+	REQUIRE(app.waitUntil([&app] { return app.call("link.get").at("startStopSync") == true; }));
+	app.shell().step(std::chrono::milliseconds(0)); // the UI has heard of it before the menu opens
+	click(app, "#menu-bar button[menu=transport-menu]");
+	CHECK(checked(app, "#link-start-stop"));
+	click(app, "#link-toggle");
+	REQUIRE(app.waitUntil([&app] { return shows(app, "#transport-bar #link") == "Link"; }));
+	CHECK(!checked(app, "#transport-bar #link"));
 }

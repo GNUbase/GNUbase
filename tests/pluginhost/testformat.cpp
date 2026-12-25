@@ -1865,8 +1865,16 @@ namespace gnubase::testformat
 			// Render
 			bool hasHardRealtimeRequirement() const override { return m_hardRealtime; }
 
-			// KeySwitches: none, but the extension is there for the coverage tests.
-			std::vector<KeySwitch> keySwitches() override { return {}; }
+			// KeySwitches: the instruments', other ones with the Soft preset, so tests see whose they get. An effect
+			// has none, but the extension for the coverage tests.
+			std::vector<KeySwitch> keySwitches() override
+			{
+				if (!m_instrument)
+					return {};
+				if (m_brushKit)
+					return {KeySwitch{"Pizzicato", 26}};
+				return {KeySwitch{"Legato", 24}, KeySwitch{"Tremolo", 25}};
+			}
 
 			// NoteExpressions: a common one and one of its own that are right, among broken ones the proxy leaves out.
 			std::vector<NoteExpressionInfo> noteExpressions(uint32_t /*port*/, uint32_t /*channel*/) override
@@ -1923,10 +1931,27 @@ namespace gnubase::testformat
 
 		private:
 #ifdef _WIN32
-			// The view's window procedure. On WM_APP it runs a message loop until the view is gone, as Windows does
+			// The view's window procedure. It paints an orange area with a blue square in its bottom right corner, for
+			// tests of the editor's picture. On WM_APP it runs a message loop until the view is gone, as Windows does
 			// while the user moves a window; the property "loop" tells tests that it runs.
 			static LRESULT CALLBACK runLoop(HWND view, UINT message, WPARAM wParam, LPARAM lParam)
 			{
+				if (message == WM_PAINT)
+				{
+					PAINTSTRUCT paint = {};
+					const HDC context = BeginPaint(view, &paint);
+					RECT area = {};
+					GetClientRect(view, &area);
+					const auto fill = [context](const RECT& rectangle, COLORREF color)
+					{
+						SetDCBrushColor(context, color);
+						FillRect(context, &rectangle, static_cast<HBRUSH>(GetStockObject(DC_BRUSH)));
+					};
+					fill(area, RGB(255, 128, 0));
+					fill({area.right - 32, area.bottom - 32, area.right, area.bottom}, RGB(0, 64, 255));
+					EndPaint(view, &paint);
+					return 0;
+				}
 				if (message != WM_APP)
 					return DefWindowProcW(view, message, wParam, lParam);
 				SetPropW(view, L"loop", view);

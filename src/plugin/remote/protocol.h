@@ -67,6 +67,7 @@ namespace gnubase::plugin::remote
 		GuiHide = 35,             // Reply: 1 if the editor is hidden, 0 if not
 		SetLowLatency = 36,       // enabled; Reply: 1 if the plugin took the mode, 0 if not. Only while inactive
 		NoteExpressions = 37,     // port, channel; Reply: a count, then each NoteExpressionInfo
+		GuiCapture = 38,          // Reply: width, height and the pixels of the editor's frame (EditorImage)
 
 		// Host to engine.
 		Reply = 100,  // ok, error message, then what the request returns

@@ -24,6 +24,8 @@ are by attributes, which `TransportControls` follows:
 | Pre-roll & Post-roll | Activate Pre-roll, Pre-roll Amount, Activate Post-roll, Post-roll Amount (p. 318), hidden by default | `transport.toggle` `preRoll`, `postRoll`; `transport.set` `preRollAmount`, `postRollAmount` |
 | Tempo & Time Signature | Activate Tempo Track, tempo, Tap Tempo, Tap Tempo Mode, time signature | `project.set` `tempoTrackActive`, `tempo`, `signature`; `tempo.set`; `tempo.tap`, `transport.tapTempoMode` ([tempo-track.md](tempo-track.md)) |
 | Click & Count-in | Activate Metronome Click, Activate Count-in, Open Metronome Setup | `transport.toggle` `metronome`; `metronome.set` `countIn.enabled`; `window.metronomeSetup` ([metronome.md](metronome.md)) |
+| External Sync | Activate External Sync, its status, Open Synchronization Setup (p. 310), hidden by default | `sync.set` `sources.externalSync`; `window.syncSetup` ([sync.md](sync.md)) |
+| Ableton Link | the switch with the number of peers, hidden by default | `link.set` `enabled` ([link.md](link.md)) |
 | Click Pattern | optional signature and click-count field at the cursor | opens the compact pattern editor; `metronome.setPattern` and the pattern library ([metronome.md](metronome.md)) |
 
 The sections keep the width of their controls, and are centred in the strip, not packed to its left (#1322). Equal side
@@ -143,7 +145,7 @@ sections fit 1280 dp, a 1920-pixel display at 150 % (#1450).
 
 The transport bar's sections are the docking system's set of sections `transport` ([docking.md](docking.md)): MIDI Auto
 Quantize (hidden by default), Left Divider, Locators, Locator Range Duration, Punch Points, Transport Controls, Time
-Displays, Tempo & Time Signature, Right Divider and Click & Count-in; the panel's are the same without the dividers. A
+Displays, Tempo & Time Signature, Right Divider, External Sync and Ableton Link (both hidden by default) and Click & Count-in; the panel's are the same without the dividers. A
 right click on the transport bar opens its setup pane (the reference's Set up Transport Bar, p. 306), with Dock at Top,
 Dock at Bottom and Float in Window above it (#1322), then a toggle button per section that shows or hides it, Show All,
 Reset All and presets ([docking.md](docking.md)); on Tap Tempo it opens the Tap Tempo Mode menu instead. The bar is a
@@ -234,7 +236,7 @@ transport pop-up window.
 ## Not yet
 
 The sections that come with their features: the record modes (#96, #97), retrospective record, and the Transport menu's Pre-roll & Post-roll items that play around the selection (p. 303),
-external sync, the markers section (#91), input and output activity and the audio performance meter. Also: the time
+the markers section (#91), input and output activity and the audio performance meter. Also: the time
 display window's transparency (a studio setup page, p. 313).
 
 ## Checks

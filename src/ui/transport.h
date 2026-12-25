@@ -151,6 +151,8 @@ namespace gnubase::ui
 		void requestProject();
 		void requestQuantize();
 		void requestMetronome();
+		void followLink(const engine::Json& link); // link.get
+		void followSync(const engine::Json& sync); // sync.get
 		time::TimeSignature clickSignature() const;
 		std::vector<int> clickAccents(time::TimeSignature signature) const;
 		// The bar of the signature event in force at the cursor, when it has a click pattern of its own (reference
@@ -235,6 +237,10 @@ namespace gnubase::ui
 		bool m_countIn = false;               // metronome.get's countIn.enabled
 		bool m_constrainLatency = false;      // audio.constrainLatency
 		bool m_constrainLatencyKnown = false; // from settings.changed, which the first read must not undo
+		bool m_externalSync = false;          // sync.get's sources.externalSync
+		std::string m_syncRate;               // and its status.frameRate, empty while playback isn't locked
+		bool m_link = false;                  // link.get's enabled
+		uint64_t m_linkPeers = 0;             // and its peers
 		engine::Json m_clickPatterns = engine::Json::array();
 		ClickPatternEditor m_clickEditor{m_binding, m_strings};
 		std::vector<double> m_taps;     // when Tap was clicked, by RmlUi's clock, in seconds

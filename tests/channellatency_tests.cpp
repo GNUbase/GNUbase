@@ -17,6 +17,7 @@
 #include <catch2/matchers/catch_matchers_floating_point.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -313,6 +314,42 @@ TEST_CASE("latency constraining disregards effect channels, and applies to group
 	CHECK(sourceOf(latency, "insert").at("off").get<bool>());
 	CHECK(sourceOf(latency, "insert").at("latency") == 0);
 	CHECK(latency.at("total") == 0);
+}
+
+TEST_CASE("latency constraining turns off the inserts of output busses", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	audioTrack(client);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000.0}, {"captureSeconds", 60},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Level", 0.5}}}}}});
+	const auto main = run(client, "project.get").at("channels").at(0).at("output").get<ObjectId>();
+	const ObjectId slot = insert(client, main, "builtin:limiter");
+	waitForPlugin(client, slot, "active");
+	constexpr uint32_t ceiling = 1; // the limiter's ceiling in dB
+	run(client, "parameter.set",
+		{{"channel", main}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", ceiling}}},
+			{"value", -18.0}});
+	// The main mix's peak once the limiter has settled.
+	const auto peak = [&client]
+	{
+		constexpr int64_t frames = 9600;
+		run(client, "audio.render", {{"frames", 48000}});
+		const auto end = run(client, "audio.analyze", {{"channels", {0}}}).at("frames").get<int64_t>();
+		const Json captured =
+			run(client, "audio.capture", {{"channel", 0}, {"start", end - frames}, {"frames", frames}});
+		double highest = 0.0;
+		for (const double sample : captured.at("samples").get<std::vector<double>>())
+			highest = std::max(highest, std::abs(sample));
+		return highest;
+	};
+	const double limited = std::pow(10.0, -18.0 / 20.0);
+	CHECK_THAT(peak(), WithinAbs(limited, 0.01));
+	run(client, "settings.set", {{"key", "audio.constrainLatency"}, {"value", true}});
+	CHECK_THAT(peak(), WithinAbs(0.5, 0.01));
+	run(client, "settings.set", {{"key", "audio.constrainLatency"}, {"value", false}});
+	CHECK_THAT(peak(), WithinAbs(limited, 0.01));
 }
 
 TEST_CASE("the low-latency switch leaves the graph, switches the plugin and switches it back", "[unit]")

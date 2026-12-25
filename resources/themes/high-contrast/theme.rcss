@@ -2096,9 +2096,9 @@
 	{
 		background-color: #ffff00;
 	}
-	.insert.drop-target .insert-name
+	.insert-divider.drop .insert-divider-line
 	{
-		color: #ffff00;
+		background-color: #40ff80;
 	}
 	menuitem svg.effect-favorite
 	{

@@ -111,6 +111,9 @@ namespace gnubase::engine::plugins
 		// preset or a state, asked for a parameter rescan or said they changed (HostNoteNames); empty for no slot, an
 		// insert effect or a plugin that names none. Never asks the plugin.
 		std::vector<plugin::NoteName> noteNames(uint64_t slot) const;
+		// [command thread] The key switches of the preset the slot's plugin has loaded, asked now; none for no slot,
+		// while it runs another plugin than this or none, or for a plugin without the KeySwitches extension.
+		std::vector<plugin::KeySwitch> keySwitches(uint64_t slot, const std::string& plugin) const;
 		// [command thread] The slots whose plugin asked for a parameter rescan since the last call, with the
 		// HostParams::Rescan flags, and clears them.
 		std::map<uint64_t, uint32_t> takeRescans();
@@ -248,6 +251,14 @@ namespace gnubase::engine::plugins
 		PendingStates saveStates(const std::optional<std::vector<uint64_t>>& slots = std::nullopt) const;
 		// [command thread] Whether a plugin marked its state as changed (HostState) since the last call.
 		bool takeStateDirty();
+		// A picture of a slot's plugin editor, or why there is none.
+		struct EditorCapture
+		{
+			plugin::EditorImage image;
+			std::string error; // empty with an image
+		};
+		// [command thread] Starts taking it on the plugin job thread.
+		std::future<EditorCapture> captureEditor(uint64_t slot) const;
 		// [command thread] Starts opening, closing or resizing the slot's plugin editor on the plugin job thread.
 		PendingEditor openEditor(uint64_t slot, bool floating, double scale);
 		PendingEditor closeEditor(uint64_t slot);

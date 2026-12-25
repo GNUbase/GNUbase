@@ -85,28 +85,29 @@ How recorded input lines up with what played, and how input is heard while it is
   receives and by what plays into it: a channel's output by the channel, whichever of its nodes is the last one, so
   post-fader inserts added, moved and removed on a delayed channel leave its line alone (#3063), and so do inserts above
   one whose main input waits for its side chain; a send by its number, an automated direct route by its slot, and a
-  side-chain source by its place among its channel's. The receiving node still changes when a channel gets its first
-  insert or loses its last one, since inserts give it a source node: the lines of what plays into that channel then
-  start empty. What to take over is chosen on the audio thread at the swap: the new graph reads the state of the graph
-  that actually played, following any graphs compiled in between that never processed a block, and continues its hold,
-  crossfade and read position. A line whose compensation changed is shifted to the new length; a shorter line is also
-  crossfaded out of the old one over at most a block, and a longer one keeps playing the old delayed signal for the
-  whole growth before it crossfades. When a line's compensation drops to zero, its remaining samples crossfade into the
-  undelayed input over at most a block instead of jumping forward. The line keeps taking the input during that
-  crossfade, so compensation that comes back before its end finds it complete and plays delayed again at once. After the
-  crossfade the line is gone: compensation that comes back later, like that of a path that had none, starts with an
-  empty line, so the path is silent for its new delay and nothing from before plays (#3063). A length that changes again
-  while a longer line still holds the old delay goes on from that old delay; one that changes during a crossfade ends
-  the crossfade there. A line whose sender's channel count changes starts anew. The take-over happens on the audio
-  thread, copying into storage allocated at compile, so nothing allocates, locks or blocks; storage it replaces is freed
-  on the command thread with the graphs that used it. A plugin that reports a new latency asks for a restart as before:
-  the engine builds the graph again off the audio thread and reads the new latency, which sizes the delay lines anew;
-  tails are handled as they were. While `adjustRecordLatency` is on, a recording's path latency is taken into account:
-  the record offset includes the main mix's path latency, and the graph feeds of tracks that record a channel or an
-  output bus are read `path latency` frames earlier, as far as their path latency is below the record offset, so both
-  device input and downmix recordings line up.
+  side-chain source by its place among its channel's. A channel or output bus counts as the same receiving node with and
+  without inserts, although its first insert gives it a source node (#2911). The delay that keeps an output bus in step
+  with a later one sits in front of its first node, less the latency of its own inserts and strip, so changing its
+  inserts doesn't move it to another connection. What to take over is chosen on the audio thread at the swap: the new
+  graph reads the state of the graph that actually played, following any graphs compiled in between that never processed
+  a block, and continues its hold, crossfade and read position. A line whose compensation changed is shifted to the new
+  length; a shorter line is also crossfaded out of the old one over at most a block, and a longer one keeps playing the
+  old delayed signal for the whole growth before it crossfades. When a line's compensation drops to zero, its remaining
+  samples crossfade into the undelayed input over at most a block instead of jumping forward. The line keeps taking the
+  input during that crossfade, so compensation that comes back before its end finds it complete and plays delayed again
+  at once. After the crossfade the line is gone: compensation that comes back later, like that of a path that had none,
+  starts with an empty line, so the path is silent for its new delay and nothing from before plays (#3063). A length
+  that changes again while a longer line still holds the old delay goes on from that old delay; one that changes during
+  a crossfade ends the crossfade there. A line whose sender's channel count changes starts anew. The take-over happens
+  on the audio thread, copying into storage allocated at compile, so nothing allocates, locks or blocks; storage it
+  replaces is freed on the command thread with the graphs that used it. A plugin that reports a new latency asks for a
+  restart as before: the engine builds the graph again off the audio thread and reads the new latency, which sizes the
+  delay lines anew; tails are handled as they were. While `adjustRecordLatency` is on, a recording's path latency is
+  taken into account: the record offset includes the main mix's path latency, and the graph feeds of tracks that record
+  a channel or an output bus are read `path latency` frames earlier, as far as their path latency is below the record
+  offset, so both device input and downmix recordings line up.
   `tests/delaycompensation_tests.cpp` covers the delay lines, the output busses lining up with each other, the render
-  skipping and the rebuilds;
+  skipping and the rebuilds, also those from inserts added, moved and removed on an output bus while it plays;
   `tests/latency_tests.cpp` and `tests/recording_tests.cpp` cover recording with the option on and off.
 - **Automation behind latency** (#71). A channel's source node plays the automation for the whole channel, but the audio
   reaches what applies it later: the plugins in the lower slots, the strip's sections, the fader with the panner, the

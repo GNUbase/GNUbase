@@ -25,6 +25,7 @@ namespace gnubase::engine
 {
 	struct RenderSnapshot;
 	struct RenderChannel;
+	struct RenderPlace;
 
 	// A fade on a stretch of the timeline, in the project's samples: a fade in is silent before start and at full
 	// volume from end on, a fade out at full volume before start and silent from end on.
@@ -91,6 +92,10 @@ namespace gnubase::engine
 
 	// treatMutedLikeDeleted is the user setting editing.treatMutedAudioLikeDeleted (reference manual pp. 228, 1597).
 	Playlist makePlaylist(const RenderSnapshot& snapshot, const RenderChannel& channel, bool treatMutedLikeDeleted);
+
+	// Where makePlaylist has each event of a track play, by id, with the pieces of a split joined.
+	std::map<ObjectId, RenderPlace> eventPlaces(
+		const RenderSnapshot& snapshot, const RenderChannel& channel, bool treatMutedLikeDeleted);
 
 	// A playlist of only the given events of a track's playlist: each layer keeps the entries of those events, with
 	// the fades and crossfade curves the whole track's playlist built for them. For auditioning chosen events.
