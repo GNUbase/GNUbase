@@ -337,8 +337,7 @@ TEST_CASE("an extension's editor stays open though the closing of the one before
 
 	// The plugins' thread is busy, so the first editor's plugin is still there when the next editor is asked for.
 	std::promise<void> release;
-	const std::future<void> busy =
-		song.engine.pluginHosts().run([released = release.get_future().share()] { released.wait(); });
+	static_cast<void>(song.engine.pluginHosts().run([released = release.get_future().share()] { released.wait(); }));
 	song.call("history.undo", {{"steps", 2}});
 	CHECK(song.item("clips", song.clip).at("processes").empty());
 	CHECK(editors.closed == 1);
