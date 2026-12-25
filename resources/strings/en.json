@@ -2623,6 +2623,7 @@
 	"trackControls.control.instrument": "Instrument",
 	"trackControls.control.keepInOctave": "Keep Transpose in Octave Range",
 	"trackControls.control.latencyCompensation": "ASIO Latency Compensation",
+	"trackControls.control.lock": "Lock",
 	"trackControls.control.markerCycle": "Cycle",
 	"trackControls.control.markerLocate": "Locate",
 	"trackControls.control.markerZoom": "Zoom",

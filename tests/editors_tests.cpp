@@ -236,6 +236,20 @@ TEST_CASE("tracks hidden in the project window or holding locked parts can't sho
 	CHECK(ids(f.view("window").at("parts")) == std::vector<uint64_t>{bass1}); // nothing changed
 	view = f.call("editor.set", {{"editor", "window"}, {"showTracks", {pads}}});
 	CHECK(ids(view.at("parts")) == std::vector<uint64_t>{pads1, bass1});
+
+	// A locked track (#2929) neither, nor a folder that holds one.
+	f.call("event.set", {{"events", {keys1}}, {"lock", false}});
+	f.call("editor.set", {{"editor", "window"}, {"hideTracks", {pads}}});
+	f.call("track.set", {{"track", keys}, {"lock", true}});
+	for (const uint64_t track : {keys, folder})
+		CHECK_THAT(f.fails("editor.set", {{"editor", "window"}, {"showTracks", {track}}}), ContainsSubstring("locked"));
+	CHECK(ids(f.view("window").at("parts")) == std::vector<uint64_t>{bass1});
+	// The Lock of a group or effect track, which has no events, keeps nothing from showing.
+	f.call("track.set", {{"track", keys}, {"lock", false}});
+	for (const char* type : {"group", "effect"})
+		f.call("track.set", {{"track", f.track(type, folder)}, {"lock", true}});
+	view = f.call("editor.set", {{"editor", "window"}, {"showTracks", {folder}}});
+	CHECK(ids(view.at("parts")) == std::vector<uint64_t>{keys1, pads1, bass1});
 }
 
 TEST_CASE("an editor whose parts are all removed still takes settings that don't change its parts", "[unit]")

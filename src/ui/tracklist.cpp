@@ -332,8 +332,8 @@ namespace gnubase::ui
 			// ASIO Latency Compensation (reference manual p. 193): disabled where it does not apply.
 			if (control == "latencyCompensation")
 				return true;
-			// Switch Time Base (reference manual pp. 179-180, 229).
-			if (control == "timeBase")
+			// Switch Time Base (reference manual pp. 179-180, 229) and Lock (pp. 171-180).
+			if (control == "timeBase" || control == "lock")
 				return type == "audio" || type == "instrument" || type == "midi" || type == "group" || type == "effect";
 			return true;
 		}
@@ -357,6 +357,8 @@ namespace gnubase::ui
 				return strings.text("trackControls.control.trim");
 			if (control == "timeBase")
 				return strings.text("trackControls.control.timeBase");
+			if (control == "lock")
+				return strings.text("trackControls.control.lock");
 			if (control == "tempoTrack")
 				return strings.text("trackControls.control.tempoTrack");
 			if (control == "timeOffsetOn")
@@ -510,9 +512,10 @@ namespace gnubase::ui
 				{"read", {R"(<svg class="icon" src="../icons/track-read-automation.svg"/>)", false}},
 				{"write", {R"(<svg class="icon" src="../icons/track-write-automation.svg"/>)", false}},
 				{"trim", {R"(<svg class="icon" src="../icons/track-trim-automation.svg"/>)", false}},
-				{"timeBase", {"", true}}, {"tempoTrack", {"", true}}, {"timeOffsetOn", {"", true}},
-				{"transposeMute", {"", true}}, {"keepInOctave", {"", true}}, {"transposeLock", {"", true}},
-				{"signatureLock", {"", true}}, {"tempoLock", {"", true}},
+				{"lock", {R"(<svg class="icon" src="../icons/general-lock.svg"/>)", false}}, {"timeBase", {"", true}},
+				{"tempoTrack", {"", true}}, {"timeOffsetOn", {"", true}}, {"transposeMute", {"", true}},
+				{"keepInOctave", {"", true}}, {"transposeLock", {"", true}}, {"signatureLock", {"", true}},
+				{"tempoLock", {"", true}},
 				{"chordRecord", {R"(<svg class="icon" src="../icons/track-record-arm.svg"/>)", false}},
 				{"chordMute", {"", true}}, {"showScales", {"", true}}, {"arrangerMode", {"", true}},
 				{"arrangerEditor", {"", true}}, {"addPositionMarker", {"+", false}}, {"addCycleMarker", {"[+]", false}},
@@ -2154,7 +2157,7 @@ namespace gnubase::ui
 					on = track.value("timeOffsetOn", false);
 				else if (name == "groupEditing")
 					on = track.value("groupEditing", false);
-				else if (name == "signatureLock" || name == "tempoLock")
+				else if (name == "lock" || name == "signatureLock" || name == "tempoLock")
 					on = track.value("lock", false);
 				else if (name == "activateMarkerTrack")
 					on = markers.active == row.id;
@@ -3262,7 +3265,8 @@ namespace gnubase::ui
 			m_binding.send("arranger.setMode", {{"mode", !on}}, showClick(button, row.id, name, !on));
 			return;
 		}
-		if (name == "timeOffsetOn" || name == "groupEditing" || name == "signatureLock" || name == "tempoLock")
+		if (name == "timeOffsetOn" || name == "groupEditing" || name == "lock" || name == "signatureLock" ||
+			name == "tempoLock")
 		{
 			const std::string key = name == "signatureLock" || name == "tempoLock" ? "lock" : name;
 			m_binding.send("track.set", {{"track", row.id}, {key, !on}}, showClick(button, row.id, name, !on));

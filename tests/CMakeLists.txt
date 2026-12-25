@@ -279,6 +279,7 @@ add_executable(gnubase-tests
 	timewarp_ui_tests.cpp
 	tracklayout_tests.cpp
 	tracklist_tests.cpp
+	tracklock_tests.cpp
 	trackpresets_tests.cpp
 	trackselection_ui_tests.cpp
 	trackversions_tests.cpp

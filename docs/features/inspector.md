@@ -132,7 +132,8 @@ no editor is displayed in the lower zone.
                                    default color; only the default theme shows it (#1316, themes.md)
   textdisplay.inspector-name       the track's name: a double click renames it (track.set name)
   .inspector-sections[sections=inspector]
-    [section=basics]               mute, solo, read, write (.writing), listen, record, monitor, freeze, timeBase, editInPlace (button[control]),
+    [section=basics]               mute, solo, read, write (.writing), listen, record, monitor, freeze, timeBase, lock,
+                                    editInPlace (button[control]),
                                    button.inspector-retrospective (MIDI and instrument tracks, its pop-up menu
                                    #inspector-retrospective-menu); volume (dB), pan (-100 to 100), or on MIDI tracks
                                    midiVolume and midiPan (0 to 127)
@@ -229,7 +230,8 @@ no editor is displayed in the lower zone.
 - **Basics** (pp. 170–182): the channel's switches, fader and panner, sent with `channel.set` (`mute`, `solo`, `listen`,
   `recordEnable`, `monitor`, `volume`, `pan`; S and L as in the mixer, [solo-mute-listen.md](solo-mute-listen.md)), and
   Switch Time Base (pp. 179–181, 229) on audio, instrument, MIDI, group, effect and VCA fader tracks, checked when
-  linear (`track.set` `timeBase`, [time-base.md](time-base.md)). Edit In-Place (p. 1259) on MIDI and instrument tracks
+  linear (`track.set` `timeBase`, [time-base.md](time-base.md)). Lock on audio, instrument, MIDI, group and effect tracks
+  protects the track's events from editing (`track.set` `lock`, [track-lock.md](track-lock.md)). Edit In-Place (p. 1259) on MIDI and instrument tracks
   opens and closes the track's in-place editor, checked while it is open (`editor.inPlace`,
   [in-place-editor.md](in-place-editor.md)). Freeze Channel (pp. 220, 991–993) on audio and instrument tracks opens the
   Freeze Channel Options dialog for the shown track — the active one, whatever else is selected (p. 220) — or the
