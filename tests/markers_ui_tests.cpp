@@ -191,12 +191,13 @@ TEST_CASE("marker lines show the active marker track's markers, every track's or
 	// timeline.
 	// The grid lines on metronome clicks (reference manual p. 320) are grid lines too.
 	const Rml::Element& area = fixture.element(".event-area");
-	CHECK(area.GetChild(0)->IsClassSet("grid-lines"));
-	for (int accent = 1; accent <= 4; ++accent)
+	CHECK(area.GetChild(0)->IsClassSet("locator-area")); // the locator range, behind the grid lines
+	CHECK(area.GetChild(1)->IsClassSet("grid-lines"));
+	for (int accent = 2; accent <= 5; ++accent)
 		CHECK(area.GetChild(accent)->IsClassSet("grid-accents"));
-	CHECK(area.GetChild(5)->IsClassSet("marker-lines"));
-	CHECK(area.GetChild(6)->IsClassSet("folder-data"));
-	CHECK(area.GetChild(7)->IsClassSet("events"));
+	CHECK(area.GetChild(6)->IsClassSet("marker-lines"));
+	CHECK(area.GetChild(7)->IsClassSet("folder-data"));
+	CHECK(area.GetChild(8)->IsClassSet("events"));
 	const Rml::Element& lines = fixture.element("event-lanes.marker-lines");
 	CHECK(lines.GetAttribute<double>("scale", -1.0) == fixture.display.view().scale);
 	fixture.display.zoomIn();

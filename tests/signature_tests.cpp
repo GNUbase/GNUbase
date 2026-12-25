@@ -333,9 +333,9 @@ TEST_CASE("the signature track's lock keeps its time signature events as they ar
 	Engine engine;
 	Client client(engine);
 	const ObjectId track = addTrack(client, {{"type", "signature"}});
-	const ObjectId audio = addTrack(client, {{"type", "audio"}});
+	const ObjectId folder = addTrack(client, {{"type", "folder"}});
 	run(client, "signature.add", change(2, 7, 8));
-	CHECK_THAT(reject(client, "track.set", {{"track", audio}, {"lock", true}}), ContainsSubstring("signature track"));
+	CHECK_THAT(reject(client, "track.set", {{"track", folder}, {"lock", true}}), ContainsSubstring("signature track"));
 	CHECK(run(client, "track.set", {{"track", track}, {"lock", true}}).at("track").at("lock") == true);
 	const Json before = run(client, "project.get").at("signatures");
 	CHECK_THAT(reject(client, "signature.add", change(4, 3, 4)), ContainsSubstring("locked"));

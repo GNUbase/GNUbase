@@ -863,6 +863,14 @@ namespace gnubase::engine
 		return found != project.slots.end() ? describe(project, found->second, m_slotStatus) : Json();
 	}
 
+	std::string ProjectModel::instrumentName(const std::string& plugin) const
+	{
+		if (std::string name = m_pluginName ? m_pluginName(plugin) : std::string(); !name.empty())
+			return name;
+		const auto saved = m_project.instrumentNames.find(plugin);
+		return saved != m_project.instrumentNames.end() ? saved->second : plugin;
+	}
+
 	void ProjectModel::takeLiveSettings(
 		Project& project, ObjectId id, const std::shared_ptr<const std::vector<uint8_t>>& state)
 	{
@@ -933,7 +941,68 @@ namespace gnubase::engine
 		// plugin.insert also needs the plugin manager and host manager, for what the selectors offer and safe mode.
 		const plugins::PluginManager& manager = engine.pluginManager();
 		const plugins::HostManager& hosts = engine.pluginHosts();
+		m_pluginName = [&manager](const std::string& plugin)
+		{
+			const Json entry = manager.entry(plugin);
+			return entry.is_null() ? std::string() : entry.at("name").get<std::string>();
+		};
 
+		add(engine,
+			{"plugin.problems", 1,
+				"The plugins of the project that couldn't be loaded on this computer, in slots and as instruments: "
+				"each with its slot (a hosted instrument's is its channel's id), channel, track, trackName, plugin id, "
+				"name, whether it is the track's instrument, its status as the plugin.* commands report it "
+				"(\"failed\" or \"unavailable\") and the reason: \"missing\" (this computer doesn't have it, or no "
+				"plugin scan found it), \"safeMode\" (GNUbase started without third-party plugins), "
+				"\"externalEffect\" (no external effect of that name is set up) or \"failed\" (it couldn't be made or "
+				"activated), with the error if there is one. The project keeps such a plugin with its id, state and "
+				"automation. settled is false while plugins are still being loaded, a plugin scan may still find one "
+				"or the project has plugins but no audio device is open, as plugins load for a device. "
+				"plugin.problemsChanged tells when to ask "
+				"again: other plugins couldn't be loaded, or all have been tried (settled).",
+				objectSchema(Json::object()),
+				objectSchema(
+					{{"settled", {{"type", "boolean"}}},
+						{"plugins",
+							arraySchema(objectSchema(
+								{{"slot", idSchema}, {"channel", idSchema}, {"track", idSchema},
+									{"trackName", {{"type", "string"}}}, {"plugin", {{"type", "string"}}},
+									{"name", {{"type", "string"}}}, {"instrument", {{"type", "boolean"}}},
+									{"status", enumSchema({"failed", "unavailable"})},
+									{"reason", enumSchema({"missing", "safeMode", "externalEffect", "failed"})},
+									{"error", {{"type", "string"}}}},
+								{"slot", "channel", "track", "trackName", "plugin", "name", "instrument", "status",
+									"reason", "error"}))}},
+					{"settled", "plugins"}),
+				true},
+			[this](Project& project, CommandContext&)
+			{
+				Json result =
+					m_pluginProblems ? m_pluginProblems() : Json{{"settled", true}, {"plugins", Json::array()}};
+				Json known = Json::array();
+				for (Json& each : result.at("plugins"))
+				{
+					const auto id = each.at("slot").get<ObjectId>();
+					const auto slot = project.slots.find(id);
+					const bool instrument = slot == project.slots.end();
+					const auto channel = project.channels.find(instrument ? id : slot->second.channel);
+					if (channel == project.channels.end())
+						continue;
+					const auto track = project.trackById.find(channel->second.track);
+					const auto plugin = each.at("plugin").get<std::string>();
+					each["channel"] = channel->first;
+					each["track"] = channel->second.track;
+					each["trackName"] = track != project.trackById.end() ? track->second.name : std::string();
+					if (instrument)
+						each["name"] = instrumentName(plugin);
+					else
+						each["name"] = slot->second.name.empty() ? plugin : slot->second.name;
+					each["instrument"] = instrument;
+					known.push_back(std::move(each));
+				}
+				result["plugins"] = std::move(known);
+				return result;
+			});
 		add(engine,
 			{"plugin.insert", 1,
 				"Puts a plugin into a slot of a channel with audio (not a MIDI channel), at index or else below the "

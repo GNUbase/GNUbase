@@ -523,7 +523,7 @@ namespace gnubase::engine
 				"before it ends where playback stopped. It needs input from at least two laps. allInputs: Insert from "
 				"All MIDI Inputs (p. 354): inserts into the track what came in at all MIDI inputs, which a buffer of "
 				"its own keeps in the same way, whatever the tracks' MIDI inputs, monitor and record enable. Returns "
-				"what recording.add returns.",
+				"what recording.add returns. Refused for a locked track (track.set lock).",
 				Json::parse(R"({"type": "object", "additionalProperties": false, "required": ["track"],
 					"properties": {"track": {"type": "integer"}, "cycle": {"type": "boolean"},
 						"allInputs": {"type": "boolean"}}})"),
