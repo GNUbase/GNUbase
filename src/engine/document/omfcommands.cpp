@@ -786,13 +786,13 @@ namespace gnubase::engine
 					try
 					{
 						const fs::path& folder = embed ? outputFolder : mediaFolder;
-						std::set<std::string>& names = embed ? convertedNames : taken;
+						std::set<std::string>& inFolder = embed ? convertedNames : taken;
 						if (!embed)
 							fs::create_directories(folder);
-						if (names.empty())
-							names = takenNames(folder);
+						if (inFolder.empty())
+							inFolder = takenNames(folder);
 						const fs::path name = embed ? path.filename() : path.stem();
-						dataPath = createFreeFile(folder, fs::u8path(name.u8string() + ".wav"), names);
+						dataPath = createFreeFile(folder, fs::u8path(name.u8string() + ".wav"), inFolder);
 						(embed ? temporary.paths : copied).push_back(dataPath.u8string());
 						if (rewrite)
 							writePart(media, dataPath, sampleFormat, from, to);
@@ -1085,7 +1085,7 @@ namespace gnubase::engine
 			const std::string prefix = first ? "OMFI:" : "OMFI:HEAD:";
 			omf.set(head, prefix + "ByteOrder", "omfi:Int16", {'I', 'I'});
 			omf.timeStamp(head, prefix + "LastModified", now);
-			omf.set(head, prefix + "Version", "omfi:VersionType", {uint8_t(first ? 1 : 2), 0});
+			omf.set(head, prefix + "Version", "omfi:VersionType", {static_cast<uint8_t>(first ? 1 : 2), 0});
 			if (first)
 			{
 				omf.references(head, "OMFI:ObjectSpine", spine);
