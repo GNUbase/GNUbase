@@ -9,7 +9,6 @@
 #include "uiapp.h"
 
 #include <catch2/catch_test_macros.hpp>
-#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <chrono>
 #include <cmath>
@@ -19,13 +18,12 @@
 #include <string>
 #include <vector>
 
-using Catch::Matchers::ContainsSubstring;
 using namespace gnubase;
 using engine::Json;
 
 namespace
 {
-	const std::string g_command = "audio.generateHarmonyVoices";
+	constexpr const char* g_command = "audio.generateHarmonyVoices";
 
 	struct Fixture
 	{
@@ -96,7 +94,7 @@ TEST_CASE("Audio > Generate Harmony Voices makes the voices that its dialog asks
 	f.display.select({event});
 
 	f.click("#menu-bar button[menu=audio-menu]");
-	const std::string item = "#audio-menu menuitem[command='" + g_command + "']";
+	const std::string item = std::string("#audio-menu menuitem[command='") + g_command + "']";
 	REQUIRE(f.app.waitUntil([&] { return f.elements(item).at(0).at("visible") == true; }));
 	f.click(item);
 	REQUIRE(f.app.waitUntil([&] { return !f.elements("#harmony-voices").empty(); }));
