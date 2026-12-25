@@ -285,6 +285,7 @@ add_executable(gnubase-tests
 	tracklist_tests.cpp
 	tracklock_tests.cpp
 	trackpresets_tests.cpp
+	trackselection_ui_tests.cpp
 	trackversions_tests.cpp
 	trackversions_ui_tests.cpp
 	trackvisibility_tests.cpp
