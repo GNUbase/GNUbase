@@ -497,7 +497,7 @@ namespace gnubase::app
 		}
 
 		// The track list's commands (ui::TrackList::actions, docs/features/track-list.md) and their keys.
-		constexpr std::array<ProjectCommand, 42> g_trackCommands{{
+		constexpr std::array<ProjectCommand, 48> g_trackCommands{{
 			{"track.selectPrevious",
 				"Selects the track above the topmost selected track, and its first event while an event is selected "
 				"(unless ui.upDownSelectsTracksOnly).",
@@ -570,6 +570,31 @@ namespace gnubase::app
 				"Shows the automation tracks of the selected tracks, or hides them if every one shows them.", nullptr},
 			{"track.showUsedAutomation", "Shows the automation tracks with automation on every track.", nullptr},
 			{"track.hideAllAutomation", "Hides every automation track.", nullptr},
+			// The automation panel's Show options (reference manual p. 893, docs/features/automation-panel.md).
+			{"automation.showVolume",
+				"Shows the volume automation track on every track and hides the others; with Used Only of the "
+				"automation panel (ui.automationPanel's usedOnly) only those with automation.",
+				nullptr},
+			{"automation.showPan",
+				"Shows the pan automation tracks on every track, as automation.showVolume does; repeated, those of the "
+				"next set of parameters.",
+				nullptr},
+			{"automation.showEq",
+				"Shows the automation tracks of an equalizer band on every track, as automation.showVolume does; "
+				"repeated, those of the next band.",
+				nullptr},
+			{"automation.showDynamics",
+				"Shows the gate's automation tracks on every track, as automation.showVolume does; repeated, the "
+				"compressor's, then the limiter's.",
+				nullptr},
+			{"automation.showSends",
+				"Shows the automation tracks of a send on every track, as automation.showVolume does; repeated, those "
+				"of the next send.",
+				nullptr},
+			{"automation.showInserts",
+				"Shows the automation tracks of the first eight parameters of the first insert on every track, as "
+				"automation.showVolume does; repeated, those of the next eight, then of the next insert.",
+				nullptr},
 			// Deleting automation, the automation panel's Automation Functions menu (reference manual p. 889,
 			// docs/features/automation-panel.md).
 			{"automation.deleteAll", "Deletes all automation in the project.", nullptr},
@@ -834,8 +859,10 @@ namespace gnubase::app
 		  m_files(m_keys, m_binding, m_meters, m_shell, m_strings, resources / "ui"),
 		  m_pluginProblems(m_binding, m_strings, [this] { showPluginProblems(); })
 	{
+		chooseLanguage(resources / "strings");
 		m_strings.setPseudoLocalized(pseudoLocalized);
-		m_files.setProjectSetupOpener([this](ui::Window& window) { openProjectSetup(window); });
+		m_files.setProjectSetupOpener([this](ui::Window& window) { openSettingsDialog(window, "projectSetup"); });
+		m_files.takeDrops();
 		ui::registerLocalization(m_rmlui, m_strings);
 		ui::registerWidgets(m_rmlui, m_strings, &m_keys);
 		m_rmlui.loadCursors(resources / "cursors");
@@ -851,6 +878,7 @@ namespace gnubase::app
 		setupTransportKeys();
 		addScripts();
 		addKeyCommandsDialog();
+		addSettingsWindow();
 		addWorkspaces();
 		// The windowed app opens the audio device before the UI exists, so a fallback at startup has no audio.fallback
 		// event for the binding to hear: show what audio.get says failed, if anything.
@@ -920,7 +948,7 @@ namespace gnubase::app
 				}
 				// So do automation points (#2011). Whatever selects markers or time signature events deselects the
 				// points (onSelect, Sync Selection), so points selected beside them were selected later.
-				if (m_eventDisplay && m_markerLines && !m_eventDisplay->selectedPoints().empty())
+				if (m_eventDisplay && m_markerLines && m_eventDisplay->automationSelected())
 				{
 					m_markerLines->deselect();
 					deselectTempoEvents();
@@ -1486,8 +1514,8 @@ namespace gnubase::app
 	void AppUi::setupFileCommands()
 	{
 		addAudioConnections();
-		m_keys.add({"window.studioSetup", "Opens the studio setup dialog for the audio and MIDI devices.",
-			[this](ui::Window& window, Rml::Element* /*zone*/) { openStudioSetup(window); }});
+		m_keys.add({"window.studioSetup", "Opens the settings window on the studio setup: the audio and MIDI devices.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { openSettings("studioSetup"); }});
 		// Studio > Plug-in Manager (#117, docs/features/plugin-manager.md, reference manual pp. 999-1006).
 		m_keys.add({"window.pluginManager",
 			"Opens the plug-in manager, which lists the known plugins, hides them, reactivates blocklisted ones and "
@@ -1520,9 +1548,10 @@ namespace gnubase::app
 			[this](ui::Window& window, Rml::Element* /*zone*/)
 			{ openOnce(window, "midi-devices.rml", m_midiDevices); }});
 		m_keys.add({"window.projectSetup",
-			"Opens the project setup dialog for the project's sample rate, record format, frame rate, start time, "
-			"length, time display, pan law and maximum volume.",
-			[this](ui::Window& window, Rml::Element* /*zone*/) { openProjectSetup(window); }});
+			"Opens the settings window on the project setup: the project's sample rate, record format, frame rate, "
+			"start "
+			"time, length, time display, pan law and maximum volume.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { openSettings("projectSetup"); }});
 		addMetronomeSetup();
 		// For the project setup dialog: a timecode at a project frame rate (see project.set), and the seconds of one
 		// typed (none for text that isn't one).
@@ -1545,9 +1574,8 @@ namespace gnubase::app
 				return seconds ? engine::Json{{"seconds", *seconds}} : engine::Json::object();
 			});
 		m_keys.add({"window.preferences",
-			"Opens the preferences dialog, which shows and changes the user's preferences, page by page, and their "
-			"presets.",
-			[this](ui::Window& window, Rml::Element* /*zone*/) { openPreferences(window); }});
+			"Opens the settings window on the user's preferences, page by page, with their presets.",
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { openSettings("preferences"); }});
 		// For the preferences dialog: the themes there are, each with the name the UI shows for it, and the tool
 		// modifiers that ui.toolModifiers overrides.
 		m_lua.addFunction("ui.themes",
@@ -1590,6 +1618,32 @@ namespace gnubase::app
 				const std::optional<double> seconds =
 					ui::parseTime(*format, parameters.at("text").get<std::string>(), context);
 				return seconds ? engine::Json{{"seconds", *seconds}, {"ticks", context.tempo.toTicks(*seconds)}}
+							   : engine::Json::object();
+			});
+		// For the Export Audio Mixdown dialog's range: a position in samples as position displays show it in a
+		// project's primary time format, and the samples of one typed (none for text that isn't one). project has what
+		// converts it, as project.get returns it, and userFramesPerSecond.
+		const auto projectContext = [](const engine::Json& parameters)
+		{
+			const engine::Json& project = parameters.at("project");
+			return std::pair{ui::projectTime(project, project.value("userFramesPerSecond", 30)),
+				ui::timeFormatFromName(project.at("timeFormat").get<std::string>())
+					.value_or(ui::TimeFormat::BarsBeats)};
+		};
+		m_lua.addFunction("ui.formatPosition",
+			[projectContext](const engine::Json& parameters)
+			{
+				const auto [context, format] = projectContext(parameters);
+				const double seconds = parameters.at("samples").get<double>() / context.sampleRate;
+				return engine::Json{{"text", ui::formatTime(format, seconds, context)}};
+			});
+		m_lua.addFunction("ui.parsePosition",
+			[projectContext](const engine::Json& parameters)
+			{
+				const auto [context, format] = projectContext(parameters);
+				const std::optional<double> seconds =
+					ui::parseTime(format, parameters.at("text").get<std::string>(), context);
+				return seconds ? engine::Json{{"samples", ui::positionSamples(*seconds, context.sampleRate)}}
 							   : engine::Json::object();
 			});
 		// File > Import (docs/features/file-import.md): the OS's file dialog, then the event display imports the files.
@@ -2294,7 +2348,7 @@ namespace gnubase::app
 			return;
 		// Studio Setup's message line already says which device couldn't be used and what plays instead.
 		if (auto* setup = dynamic_cast<Rml::ElementDocument*>(m_studioSetup.get());
-			setup != nullptr && setup->GetParentNode() != nullptr)
+			setup != nullptr && setup->GetParentNode() != nullptr && setup->IsVisible())
 			return;
 		const std::string backend = failure.value("backend", std::string());
 		const std::string id = failure.value("device", std::string());
@@ -2318,7 +2372,7 @@ namespace gnubase::app
 		if (!error.empty())
 			logging::warning("{}: {}", title, error);
 		Rml::Element* document = m_keyDialog.get();
-		Rml::Element* message = document != nullptr && document->GetParentNode() != nullptr
+		Rml::Element* message = document != nullptr && document->GetParentNode() != nullptr && document->IsVisible()
 			? document->GetElementById("keycommands-message")
 			: nullptr;
 		if (message != nullptr)
@@ -2464,9 +2518,10 @@ namespace gnubase::app
 		// The key commands dialog (#161, docs/features/key-commands.md, reference manual pp. 1554-1559), which
 		// Edit > Key Commands opens.
 		m_keys.add({"window.keyCommands",
-			"Opens the key commands dialog, which assigns keys to commands, sets up macros and keeps key commands "
+			"Opens the settings window on the key commands, which assign keys to commands, with macros and key "
+			"commands "
 			"presets.",
-			[this](ui::Window& window, Rml::Element* /*zone*/) { openOnce(window, "key-commands.rml", m_keyDialog); }});
+			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { openSettings("keyCommands"); }});
 		// Its Import and Export: the OS's file dialog, then keyCommands.import or keyCommands.export.
 		for (const bool exporting : {false, true})
 			m_keys.add({exporting ? "keyCommands.exportFile" : "keyCommands.importFile",
@@ -3286,8 +3341,8 @@ namespace gnubase::app
 		}
 		const auto deselectPoints = [this]
 		{
-			if (m_eventDisplay && !m_eventDisplay->selectedPoints().empty())
-				m_eventDisplay->selectPoints({});
+			if (m_eventDisplay && m_eventDisplay->automationSelected())
+				m_eventDisplay->deselectAutomation();
 		};
 		m_markerLines->onSelect(
 			[this, deselectPoints](const std::vector<uint64_t>& selection)
@@ -3446,8 +3501,8 @@ namespace gnubase::app
 					m_arrangerLane->deselect();
 				if (m_signatureLane)
 					m_signatureLane->row().setSelection({});
-				if (!m_eventDisplay->selectedPoints().empty())
-					m_eventDisplay->selectPoints({}); // as the markers' onSelect does (#2011)
+				if (m_eventDisplay->automationSelected())
+					m_eventDisplay->deselectAutomation(); // as the markers' onSelect does (#2011)
 			});
 		m_markers->syncFrom(
 			[this] { return m_markerLines != nullptr ? m_markerLines->selection() : std::vector<uint64_t>(); });
@@ -3737,18 +3792,8 @@ namespace gnubase::app
 										{"send", std::to_string(send)}, {"below", std::to_string(track)}});
 						});
 		};
-		// The Functions menu's Open Audio Connections (p. 462), in the mixer's window, later in the step.
-		actions.openAudioConnections = [this](const Rml::Element& from)
-		{
-			for (const ui::Window* window : m_shell.windows())
-				if (&window->context() == from.GetContext())
-					m_shell.post(
-						[this, id = window->id()]
-						{
-							if (ui::Window* found = m_shell.find(id))
-								openOnce(*found, "audio-connections.rml", m_audioConnections);
-						});
-		};
+		// The Functions menu's Open Audio Connections (p. 462).
+		actions.openAudioConnections = [this](const Rml::Element& /*from*/) { openSettings("audioConnections"); };
 		// The Functions menu's Save Selected Channels and Load Selected Channels (pp. 462-463): the file dialog in the
 		// mixer's window, later in the step, outside the menu's click; done gets the file chosen, or an empty path when
 		// the dialog was cancelled or failed.
@@ -4919,9 +4964,8 @@ namespace gnubase::app
 
 	void AppUi::addAudioConnections()
 	{
-		m_keys.add({"window.audioConnections", "Opens the input and output bus connections.",
-			[this](ui::Window& window, Rml::Element*)
-			{ openOnce(window, "audio-connections.rml", m_audioConnections); }});
+		m_keys.add({"window.audioConnections", "Opens the settings window on the input and output bus connections.",
+			[this](ui::Window& /*window*/, Rml::Element*) { openSettings("audioConnections"); }});
 		m_keys.bind({"F4", "window.audioConnections"});
 		for (const bool input : {true, false})
 			m_keys.add({input ? "bus.addInput" : "bus.addOutput", "Opens the Add Bus dialog.",
@@ -4974,11 +5018,6 @@ namespace gnubase::app
 			});
 	}
 
-	Rml::ElementDocument& AppUi::openStudioSetup(ui::Window& window)
-	{
-		return openOnce(window, "studio-setup.rml", m_studioSetup);
-	}
-
 	void AppUi::addMetronomeSetup()
 	{
 		m_keys.add({"window.metronomeSetup", "Opens the metronome setup dialog for click destinations and count-in.",
@@ -5016,16 +5055,6 @@ namespace gnubase::app
 					});
 				return engine::Json::object();
 			});
-	}
-
-	Rml::ElementDocument& AppUi::openProjectSetup(ui::Window& window)
-	{
-		return openOnce(window, "project-setup.rml", m_projectSetup);
-	}
-
-	Rml::ElementDocument& AppUi::openPreferences(ui::Window& window)
-	{
-		return openOnce(window, "preferences.rml", m_preferences);
 	}
 
 	Rml::ElementDocument& AppUi::openOnce(ui::Window& window, const char* name, Rml::ObserverPtr<Rml::Element>& open,

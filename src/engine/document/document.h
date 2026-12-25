@@ -204,6 +204,12 @@ namespace gnubase::engine
 		bool writeAutomation = false;
 	};
 
+	// Whether the bus has direct routing slots to hardware ports (changeHardwareRouting): a top-level output bus.
+	inline bool hasHardwareRouting(const Bus& bus)
+	{
+		return bus.parent == 0 && bus.direction == BusDirection::Output;
+	}
+
 	inline bool operator==(const CutFilter& a, const CutFilter& b)
 	{
 		return std::tie(a.on, a.frequency, a.slope) == std::tie(b.on, b.frequency, b.slope);
@@ -1863,8 +1869,8 @@ namespace gnubase::engine
 	{
 		ObjectId id = 0;
 		ObjectId track = 0;
-		// Input and output busses have no track: their lanes (the strip's sections only) are on the bus, with track
-		// 0 (#2339). Exactly one of them is not 0.
+		// Input and output busses have no track: their lanes (the strip's sections and an output bus's direct
+		// routing switches) are on the bus, with track 0 (#2339, #108). Exactly one of them is not 0.
 		ObjectId bus = 0;
 		AutomationTarget target;
 		bool read = true;
@@ -1909,6 +1915,23 @@ namespace gnubase::engine
 				b.automation, b.routing, b.selection, b.vca);
 	}
 
+	// How the notation shows a drum sound's notes (reference manual p. 1237, docs/features/drum-editor.md), its choices
+	// by the names in midi::g_drumNoteheads, g_drumVoices, g_drumInstrumentTypes and g_drumTechniques.
+	struct DrumScore
+	{
+		uint8_t displayNote = 0;             // the pitch whose place on the treble staff the notes have
+		std::string notehead = "default";    // the notehead set
+		std::string voice = "up1";           // whose stems the notes share, and their direction
+		std::string instrumentType = "none"; // the percussion instrument; none: the notation leaves the notes out
+		std::string technique = "none";      // the playing technique
+	};
+
+	inline bool operator==(const DrumScore& a, const DrumScore& b)
+	{
+		return std::tie(a.displayNote, a.notehead, a.voice, a.instrumentType, a.technique) ==
+			std::tie(b.displayNote, b.notehead, b.voice, b.instrumentType, b.technique);
+	}
+
 	// A drum sound of a drum map (#129, reference manual pp. 1235-1240, docs/features/drum-editor.md): the sound of
 	// the pitch that is its index in the map.
 	struct DrumSound
@@ -1920,12 +1943,13 @@ namespace gnubase::engine
 		uint8_t oNote = 0;    // the note that plays
 		int channel = -1;     // 0-15, the MIDI channel it plays on; -1: Any, the note's
 		std::string output;   // what it plays on instead of the track's output; empty: the track's (Default)
+		DrumScore score;
 	};
 
 	inline bool operator==(const DrumSound& a, const DrumSound& b)
 	{
-		return std::tie(a.name, a.snap, a.mute, a.iNote, a.oNote, a.channel, a.output) ==
-			std::tie(b.name, b.snap, b.mute, b.iNote, b.oNote, b.channel, b.output);
+		return std::tie(a.name, a.snap, a.mute, a.iNote, a.oNote, a.channel, a.output, a.score) ==
+			std::tie(b.name, b.snap, b.mute, b.iNote, b.oNote, b.channel, b.output, b.score);
 	}
 
 	// Whether a drum sound's output names a MIDI output port: its key in midi.portSettings (backend/out/id), which
@@ -2432,6 +2456,25 @@ namespace gnubase::engine
 		}
 	};
 
+	// What a project file keeps of the transport (#2881, reference manual pp. 313-319): the project cursor, the
+	// locators and the punch points as musical positions, which a tempo change doesn't move.
+	struct TransportState
+	{
+		time::Ticks cursor = 0;
+		time::Ticks left = 0;
+		time::Ticks right = 0;
+		bool cycle = false;
+		bool lockPunchToLocators = true;
+		time::Ticks punchInPosition = 0;
+		time::Ticks punchOutPosition = 0;
+		bool punchIn = false;
+		bool punchOut = false;
+		bool preRoll = false;
+		double preRollSeconds = 0.0;
+		bool postRoll = false;
+		double postRollSeconds = 0.0;
+	};
+
 	// NOLINTNEXTLINE(bugprone-exception-escape): MSVC's std::map allocates when moved; only out of memory throws
 	struct Project
 	{
@@ -2548,9 +2591,16 @@ namespace gnubase::engine
 		// Export queue definitions in order, as JSON text (settings and the range's projectSampleRate). Saved with
 		// the project, not part of musical undo. At most 20; no rendering progress is stored here.
 		std::vector<std::string> exportQueue;
+		// The settings of the last export as JSON text, without its range, or empty. Saved with the project, not part
+		// of undo.
+		std::string lastExport;
 
 		// The metronome and count-in (#101). Settings, not part of undo.
 		metronome::MetronomeSettings metronome;
+
+		// The transport's state (#2881), only while the project is written to a file or was just read from one: the
+		// audio engine's transport has it otherwise. None in a file without it.
+		std::optional<TransportState> transport;
 
 		// Where the project's preview starts (reference manual p. 132), in samples; none to start from a middle section
 		// of the project. A setting saved with the project, not part of undo.

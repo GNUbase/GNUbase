@@ -2729,3 +2729,67 @@ TEST_CASE("a VST3 plugin's channel context reaches its controller in a plugin ho
 	CHECK(textOf(*remote, ContextColor) == "FFABCDEF");
 	CHECK(textOf(*remote, ContextCalls) == "2");
 }
+
+TEST_CASE("an inactive VST3 plugin saves the values that no block took to its processor", "[integration]")
+{
+	Vst3Fixture fixture;
+	const std::vector<float> input = ramp(128);
+	const auto playedGain = [&input](plugin::Plugin& plugin)
+	{
+		start(plugin);
+		const std::vector<float> output = Runner(plugin).run(input);
+		stop(plugin);
+		return output[g_defaultLatency + 10] / input[10];
+	};
+	const auto flush = [](plugin::Plugin& plugin, uint32_t param, double value)
+	{
+		plugin::EventList in(4);
+		plugin::EventList out(16);
+		REQUIRE(in.push(paramEvent(0, param, value)));
+		ext<plugin::Params>(plugin).flushParams(in, out);
+	};
+	const bool played = GENERATE(false, true); // whether it was active before
+	const bool editor = GENERATE(false, true); // whether its own editor changes the value, to 0.25
+	CAPTURE(played, editor);
+	const std::unique_ptr<plugin::Plugin> plugin = fixture.create();
+	if (played)
+		static_cast<void>(playedGain(*plugin));
+	flush(*plugin, Gain, 0.75);
+	if (editor)
+		flush(*plugin, EditTrigger, 1.0);
+	const double gain = editor ? 0.25 : 0.75;
+
+	std::vector<uint8_t> state;
+	REQUIRE(ext<plugin::State>(*plugin).saveState(state, plugin::StateContext::Preset));
+	const std::unique_ptr<plugin::Plugin> other = fixture.create();
+	REQUIRE(ext<plugin::State>(*other).loadState(state.data(), state.size(), plugin::StateContext::Preset));
+	CHECK(valueOf(*other, Gain) == Approx(gain));
+	CHECK(playedGain(*other) == Approx(2.0 * gain)); // the processor's, which is twice the value
+	CHECK(valueOf(*plugin, Gain) == Approx(gain));
+	CHECK(playedGain(*plugin) == Approx(2.0 * gain));
+}
+
+TEST_CASE("a program that an inactive VST3 plugin's processor takes for its state changes the reported values too",
+	"[integration]")
+{
+	Vst3Fixture fixture;
+	const std::unique_ptr<plugin::Plugin> plugin = fixture.create();
+	plugin::EventList in(4);
+	plugin::EventList out(16);
+	REQUIRE(in.push(paramEvent(0, Mode, 1.0)));    // Mute
+	REQUIRE(in.push(paramEvent(0, Program, 0.5))); // Loud, which sets Mode to Clean in the processor only
+	ext<plugin::Params>(*plugin).flushParams(in, out);
+	REQUIRE(valueOf(*plugin, Mode) == 1.0);
+	fixture.host.rescans = 0;
+
+	std::vector<uint8_t> state;
+	REQUIRE(ext<plugin::State>(*plugin).saveState(state, plugin::StateContext::Preset));
+	CHECK((fixture.host.rescans & plugin::HostParams::Values) != 0); // so that the document follows
+	CHECK(valueOf(*plugin, Mode) == 0.0);
+	CHECK(valueOf(*plugin, Gain) == 1.0);
+
+	// Without a waiting value there is nothing to report.
+	fixture.host.rescans = 0;
+	REQUIRE(ext<plugin::State>(*plugin).saveState(state, plugin::StateContext::Preset));
+	CHECK(fixture.host.rescans == 0);
+}

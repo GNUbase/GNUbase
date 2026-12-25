@@ -153,6 +153,15 @@
 	{
 		background-color: #666600;
 	}
+	.search-match
+	{
+		background-color: #595900;
+	}
+	#settings-results .result-place
+	{
+		color: #c8c8c8;
+		font-size: 11dp;
+	}
 	.arranger-row.current
 	{
 		decorator: svg-ninepatch(list-item-selected.svg, 6 6 6 6);
@@ -1182,6 +1191,10 @@
 		border-color: #00ffff;
 		background-color: #00ffff1a;
 	}
+	.event-display .automation-scale
+	{
+		background-color: #00ffff;
+	}
 	.event-display .volume-curve-editor
 	{
 		border-width: 1dp;
@@ -2082,6 +2095,10 @@
 	.insert-divider.at .insert-divider-line
 	{
 		background-color: #ffff00;
+	}
+	.insert.drop-target .insert-name
+	{
+		color: #ffff00;
 	}
 	menuitem svg.effect-favorite
 	{

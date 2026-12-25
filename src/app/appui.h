@@ -220,16 +220,17 @@ namespace gnubase::app
 		}
 		ui::WindowId sampleEditorWindowId() const { return m_sampleEditor.window; }
 
-		// Opens the studio setup dialog (resources/ui/studio-setup.rml, #79) in the window, modal: the UI command
-		// window.studioSetup, which the main menu's Studio menu runs. While it is open, this brings it to the front
-		// instead: MCP and Lua can run the command then. Throws std::runtime_error if the document can't be loaded.
-		Rml::ElementDocument& openStudioSetup(ui::Window& window);
-		// Opens the project setup dialog (resources/ui/project-setup.rml, #78) the same way: the UI command
-		// window.projectSetup, which Project > Project Setup and a click on the status line's record format run.
-		Rml::ElementDocument& openProjectSetup(ui::Window& window);
-		// Opens the preferences dialog (resources/ui/preferences.rml, #162) the same way: the UI command
-		// window.preferences, which Edit > Preferences runs.
-		Rml::ElementDocument& openPreferences(ui::Window& window);
+		// The settings window (#1868, docs/features/settings-window.md, appsettings.cpp): the preferences, key
+		// commands, project setup, audio connections and studio setup in a window of its own, with a search over all of
+		// them. Opens it, in the next step, or brings it to the front, on the category (an id of g_categories, such as
+		// preferences), or on the one it showed last: the UI commands window.settings, window.preferences,
+		// window.keyCommands, window.projectSetup, window.audioConnections and window.studioSetup.
+		void openSettings(const std::string& category = {});
+		ui::WindowId settingsWindow() const { return m_settingsWindow; }
+		// Opens a category as a modal dialog in the window instead, as the reference does: the UI commands
+		// dialog.preferences and so on. There is one of each: while it is open, here or in the settings window, this
+		// brings it to the front. Throws std::runtime_error if the document can't be loaded.
+		Rml::ElementDocument& openSettingsDialog(ui::Window& window, const std::string& id);
 
 		// Opens the start screen in the main window (ui/projectfiles.h, #77), as the app does when it starts without
 		// a project.
@@ -820,7 +821,37 @@ namespace gnubase::app
 		// Runs run, which runs Lua, as one undo step named action (history.join); prints its error.
 		void runAsOneStep(const std::string& action, const std::function<std::optional<std::string>()>& run);
 		void toggleScriptConsole();
+		// The UI's language (docs/features/localization.md, "Translations"): the user setting ui.language when the app
+		// starts, before any text shows. strings is the folder with the string tables.
+		void chooseLanguage(const std::filesystem::path& strings);
 		void addLocalizationFunctions();
+		std::vector<ui::Language> m_languages;
+
+		void addSettingsWindow();
+		void toggleSettings();
+		// The document of a category (its place in g_categories), open in the settings window or as a dialog.
+		Rml::ObserverPtr<Rml::Element>& settingsDocument(size_t category);
+		// The category's document in the settings window, loaded hidden if it isn't there yet; null while a dialog has
+		// it or without the window.
+		Rml::ElementDocument* loadSettings(size_t category);
+		Rml::ElementDocument* showSettings(size_t category); // instead of the one shown; null as loadSettings
+		// Keeps the category and its page in ui.layout, if it shows.
+		void keepSettingsPage(size_t category);
+		struct FoundSetting
+		{
+			Rml::ObserverPtr<Rml::Element> element;
+			size_t category = 0;
+			std::string text;
+			std::string page; // the name of its page in the category, if it has pages
+		};
+		void findSettings(); // m_settingsFound for m_settingsSearch, highlighted
+		void showSetting(size_t index);
+		ui::WindowId m_settingsWindow = 0;
+		Rml::ObserverPtr<Rml::Element> m_settingsDocument; // its document with the search and the categories
+		// What hears of the changes in each category's document.
+		std::array<std::unique_ptr<Rml::EventListener>, 5> m_settingsChanges;
+		std::string m_settingsSearch;
+		std::vector<FoundSetting> m_settingsFound;
 		std::map<std::string, std::filesystem::path> m_scripts; // by name
 		ui::WindowId m_scriptConsoleWindow = 0;
 		Rml::ObserverPtr<Rml::Element> m_scriptConsole; // its document

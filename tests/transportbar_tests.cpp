@@ -1666,8 +1666,8 @@ TEST_CASE("transport time format choices and exchange do not add undo steps", "[
 {
 	test::UiApp app({1024, 700});
 	showBar(app);
+	app.call("project.set", {{"tempo", 130.0}}); // first, as the cursor keeps its bar with a new tempo (#2881)
 	app.call("transport.locate", {{"position", 72000}});
-	app.call("project.set", {{"tempo", 130.0}});
 	const size_t before = app.call("history.get").at("steps").size();
 
 	click(app, "#primary-format");

@@ -330,6 +330,14 @@ namespace
 				render(data);
 			else
 				applyChanges(std::numeric_limits<vst::int32>::max());
+			if (m_programChanged)
+			{
+				// What the program set, or changes after it in the same call.
+				const vst::int32 offset = m_changes[m_changeCount - 1].offset;
+				output(data, Gain, offset, m_state.values[Gain]);
+				output(data, Mode, offset, m_state.values[Mode]);
+				m_programChanged = false;
+			}
 			return kResultOk;
 		}
 
@@ -417,7 +425,11 @@ namespace
 				if (change.id <= Program)
 					m_state.values[change.id] = change.value;
 				if (change.id == Program)
+				{
 					m_state.values[Gain] = g_programGains[static_cast<size_t>(programIndex(change.value))];
+					m_state.values[Mode] = 0.0; // which the controller learns from the process call only
+					m_programChanged = true;
+				}
 				if (change.id == LowLatency)
 					m_state.lowLatency = change.value;
 				if (change.id == Layout)
@@ -556,6 +568,7 @@ namespace
 		const bool m_stateless;
 		vst::int32 m_setupMode = -1;
 		bool m_wantMono = false;
+		bool m_programChanged = false; // in this process call
 		ComponentState m_state;
 		std::array<sv::SpeakerArrangement, 2> m_inputs{sv::SpeakerArr::kStereo, sv::SpeakerArr::kStereo};
 		sv::SpeakerArrangement m_output = sv::SpeakerArr::kStereo;
