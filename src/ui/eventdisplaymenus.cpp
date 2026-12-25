@@ -487,12 +487,6 @@ namespace gnubase::ui
 	{
 		Rml::Element* dialog = event.GetCurrentElement();
 		Rml::Element* target = event.GetTargetElement();
-		if (dialog->GetElementById("tempo-detection-dialog") != nullptr)
-		{
-			if (const Rml::Element* button = closest(target, "button"); button != nullptr && !button->GetId().empty())
-				detectTempo(button->GetId());
-			return;
-		}
 		if (resultOf(target) != "ok")
 		{
 			// A row's Delete button marks the row deleted, for the dialog's style sheet to hide it.
@@ -573,54 +567,6 @@ namespace gnubase::ui
 					requestPresets();
 				});
 		}
-	}
-
-	// The Tempo Detection dialog's buttons (reference manual pp. 1460-1461): Analyze detects the tempo afresh, the
-	// factors, Offbeat Correction and Smooth Tempo detect it again with them, Reset removes what it made. Offbeat
-	// Correction and Smooth Tempo switch on and off, and are .checked while on (#812).
-	void EventDisplay::detectTempo(const std::string& button)
-	{
-		TempoDetection& detection = m_detection;
-		const auto showSwitches = [this, &detection]
-		{
-			if (Rml::Element* dialog = m_dialog.get())
-			{
-				if (Rml::Element* offbeat = dialog->GetElementById("tempo-detection-offbeat"))
-					offbeat->SetClass("checked", detection.offbeat);
-				if (Rml::Element* smooth = dialog->GetElementById("tempo-detection-smooth"))
-					smooth->SetClass("checked", detection.smooth);
-			}
-		};
-		Json parameters = {{"event", detection.event}};
-		if (button == "tempo-detection-reset")
-		{
-			detection = TempoDetection{detection.event};
-			showSwitches();
-			parameters["reset"] = true;
-			edit("tempo.detect", std::move(parameters));
-			return;
-		}
-		if (button == "tempo-detection-analyze")
-			detection = TempoDetection{detection.event};
-		else if (button == "tempo-detection-double")
-			detection.factor *= 2.0;
-		else if (button == "tempo-detection-halve")
-			detection.factor /= 2.0;
-		else if (button == "tempo-detection-four-thirds")
-			detection.factor *= 4.0 / 3.0;
-		else if (button == "tempo-detection-three-quarters")
-			detection.factor *= 3.0 / 4.0;
-		else if (button == "tempo-detection-offbeat")
-			detection.offbeat = !detection.offbeat;
-		else if (button == "tempo-detection-smooth")
-			detection.smooth = !detection.smooth;
-		else
-			return;
-		showSwitches();
-		parameters["factor"] = detection.factor;
-		parameters["offbeat"] = detection.offbeat;
-		parameters["smooth"] = detection.smooth;
-		edit("tempo.detect", std::move(parameters));
 	}
 
 	void EventDisplay::showFormat()

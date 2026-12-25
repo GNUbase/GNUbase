@@ -1391,6 +1391,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".ds-section", {"background-color": mix(c["surfaceRaised"], c["accent"], .6)}),
         (".ds-peak", {"background-color": c["text"]}),
         (".ds-handle", {"background-color": c["accent2"]}),
+        # Tempo Detection's beats (docs/features/tempo-detection.md), those kept by a correction in the second accent
+        (".td-beat-line", {"background-color": c["accent"]}),
+        (".td-beat:hover .td-beat-line, .td-beat.kept .td-beat-line", {"background-color": c["accent2"]}),
         (".sa-bar", {"background-color": c["accent"]}),
         *[(f".sa-graph.all .sa-bar.channel-{i + 1}", {"background-color": color})
           for i, color in enumerate(c["trackPalette"])],

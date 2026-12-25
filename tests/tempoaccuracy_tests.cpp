@@ -1,0 +1,370 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// How well tempo detection finds the beats of hard material (#1863, docs/features/tempo-detection.md): performances
+// synthesized with beats known to the sample, by category, each scored by the beats found and the tempo's error.
+#include "engine/analysis/tempodetect.h"
+
+#include <catch2/catch_message.hpp>
+#include <catch2/catch_test_macros.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <cstddef>
+#include <cstdint>
+#include <map>
+#include <numeric>
+#include <string>
+#include <utility>
+#include <vector>
+
+using namespace gnubase;
+
+namespace
+{
+	constexpr double g_pi = 3.14159265358979323846;
+	constexpr double g_rate = 24000.0;
+	constexpr double g_tolerance = 0.07; // seconds: how far a found beat may be off, as beat tracking is judged
+
+	// Reproducible numbers from -1 to 1.
+	class Random
+	{
+	public:
+		explicit Random(uint32_t seed) : m_state(seed) {}
+		double next()
+		{
+			m_state = (m_state * 1664525U) + 1013904223U;
+			return (static_cast<double>(m_state >> 8U) / 8388608.0) - 1.0;
+		}
+
+	private:
+		uint32_t m_state;
+	};
+
+	// Someone playing: the beats, and the audio, to which each method adds a sound.
+	struct Performance
+	{
+		std::string name;
+		std::string category;
+		std::vector<double> beats;
+		std::vector<float> audio;
+
+		// The time of a beat between beats, such as 3.5.
+		double at(double beat) const
+		{
+			const auto i = std::min(static_cast<size_t>(beat), beats.size() - 2);
+			return beats[i] + ((beat - static_cast<double>(i)) * (beats[i + 1] - beats[i]));
+		}
+		template <typename Sound> void add(double start, double seconds, Sound sound)
+		{
+			const auto first = static_cast<size_t>(std::llround(std::max(0.0, start) * g_rate));
+			for (size_t n = 0; n < static_cast<size_t>(seconds * g_rate) && first + n < audio.size(); ++n)
+				audio[first + n] += static_cast<float>(sound(static_cast<double>(n) / g_rate));
+		}
+		void kick(double start, double level = 0.8)
+		{
+			add(start, 0.25,
+				[level](double t)
+				{
+					return level * std::sin(2.0 * g_pi * ((50.0 * t) + (3.0 * (1.0 - std::exp(-t / 0.03))))) *
+						std::exp(-t / 0.1);
+				});
+		}
+		void noise(double start, double level, double decay)
+		{
+			Random random(static_cast<uint32_t>(start * 1000.0) + 7);
+			add(start, decay * 6.0, [&](double t) { return level * random.next() * std::exp(-t / decay); });
+		}
+		void snare(double start, double level = 0.5) { noise(start, level, 0.06); }
+		void hat(double start, double level = 0.15) { noise(start, level, 0.015); }
+		// A tone with harmonics: struck strings for a short attack, bowed ones for a long one.
+		void tone(double start, double seconds, double frequency, double level, double attack, bool struck)
+		{
+			add(start, seconds,
+				[=](double t)
+				{
+					const double envelope = std::min(1.0, t / attack) * std::min(1.0, (seconds - t) / 0.05) *
+						(struck ? std::exp(-t / 0.5) : 1.0);
+					double value = 0.0;
+					for (int h = 1; h <= 5; ++h)
+						value += std::sin(2.0 * g_pi * frequency * h * t) / (h * h);
+					return level * envelope * value;
+				});
+		}
+	};
+
+	double pitch(int step)
+	{
+		constexpr int scale[] = {0, 2, 4, 5, 7, 9, 11, 12};
+		return 220.0 * std::pow(2.0, scale[static_cast<size_t>(step) % 8] / 12.0);
+	}
+
+	// A performance of 32 seconds or so whose tempo (BPM) at each beat is given.
+	template <typename Tempo> Performance perform(std::string name, std::string category, Tempo tempo)
+	{
+		Performance made{std::move(name), std::move(category), {0.4}, {}};
+		while (made.beats.back() < 32.0)
+			made.beats.push_back(made.beats.back() + (60.0 / tempo(static_cast<double>(made.beats.size() - 1))));
+		made.audio.assign(static_cast<size_t>((made.beats.back() + 0.2) * g_rate), 0.0F);
+		return made;
+	}
+
+	std::vector<Performance> performances()
+	{
+		std::vector<Performance> set;
+		const auto steady = [](double bpm) { return [bpm](double) { return bpm; }; };
+		// A beat's drums: kick on 1 and 3, snare on 2 and 4, a hi-hat on it and off it.
+		const auto rock = [](Performance& to, double off = 0.5)
+		{
+			for (size_t beat = 0; beat + 1 < to.beats.size(); ++beat)
+			{
+				if (beat % 2 == 0)
+					to.kick(to.beats[beat]);
+				else
+					to.snare(to.beats[beat]);
+				to.hat(to.beats[beat]);
+				to.hat(to.at(static_cast<double>(beat) + off));
+			}
+		};
+		{
+			Performance each = perform("rock 138", "steady", steady(138.0));
+			rock(each);
+			set.push_back(std::move(each));
+		}
+		{
+			Performance each = perform("syncopated 92", "steady", steady(92.0));
+			for (size_t beat = 0; beat + 1 < each.beats.size(); ++beat)
+			{
+				const auto b = static_cast<double>(beat);
+				for (const double off : {0.0, 0.25, 0.5, 0.75})
+					each.hat(each.at(b + off), off == 0.0 ? 0.2 : 0.12);
+				if (beat % 4 == 0)
+					each.kick(each.at(b));
+				if (beat % 4 == 1)
+					each.kick(each.at(b + 0.75), 0.6);
+				if (beat % 4 == 2)
+					each.kick(each.at(b + 0.5), 0.7);
+				if (beat % 2 == 1)
+					each.snare(each.at(b));
+			}
+			set.push_back(std::move(each));
+		}
+		{
+			Performance each = perform(
+				"speeding up 88 to 132", "changing", [](double beat) { return std::min(132.0, 88.0 + (beat * 0.8)); });
+			rock(each);
+			set.push_back(std::move(each));
+		}
+		{
+			Performance each = perform(
+				"slowing down 160 to 95", "changing", [](double beat) { return std::max(95.0, 160.0 - (beat * 1.1)); });
+			rock(each);
+			set.push_back(std::move(each));
+		}
+		{
+			Performance each =
+				perform("from 100 to 144 at once", "changing", [](double beat) { return beat < 28.0 ? 100.0 : 144.0; });
+			rock(each);
+			set.push_back(std::move(each));
+		}
+		for (const uint32_t seed : {11U, 29U, 47U})
+		{
+			// Phrases of eight beats that hurry in the middle and hold back at the end, the hands not quite together.
+			Random random(seed);
+			const double bpm = 70.0 + (seed * 0.8);
+			Performance each = perform("rubato " + std::to_string(seed), "rubato",
+				[bpm](double beat)
+				{
+					const double phrase = std::fmod(beat, 8.0) / 8.0;
+					return bpm * (1.0 + (0.14 * std::sin(2.0 * g_pi * (phrase + 0.0))) - (phrase > 0.8 ? 0.12 : 0.0));
+				});
+			for (size_t beat = 0; beat + 1 < each.beats.size(); ++beat)
+			{
+				const auto b = static_cast<double>(beat);
+				each.tone(each.at(b) + (0.008 * random.next()), 0.9, pitch(static_cast<int>(beat * 3)) / 2.0, 0.3,
+					0.004, true);
+				if (beat % 3 != 1)
+					each.tone(each.at(b + 0.5) + (0.008 * random.next()), 0.6, pitch(static_cast<int>(beat * 5) + 2),
+						0.18, 0.004, true);
+			}
+			set.push_back(std::move(each));
+		}
+		for (const double bpm : {112.0, 168.0})
+		{
+			// Ride: every beat, and the last triplet of every other one; kick lightly, hi-hat foot on 2 and 4.
+			Performance each = perform("swing " + std::to_string(static_cast<int>(bpm)), "swing", steady(bpm));
+			for (size_t beat = 0; beat + 1 < each.beats.size(); ++beat)
+			{
+				const auto b = static_cast<double>(beat);
+				each.noise(each.at(b), 0.25, 0.05);
+				if (beat % 2 == 1)
+				{
+					each.noise(each.at(b + (2.0 / 3.0)), 0.22, 0.05);
+					each.hat(each.at(b), 0.3);
+				}
+				if (beat % 4 == 0)
+					each.kick(each.at(b), 0.35);
+			}
+			set.push_back(std::move(each));
+		}
+		for (const uint32_t seed : {5U, 77U})
+		{
+			// Fewer than two of three beats sound, some offbeats among them.
+			Random random(seed);
+			Performance each = perform("sparse " + std::to_string(seed), "sparse", steady(seed == 5U ? 96.0 : 124.0));
+			for (size_t beat = 0; beat + 1 < each.beats.size(); ++beat)
+			{
+				const auto b = static_cast<double>(beat);
+				if (random.next() < (beat % 4 == 0 ? 0.8 : 0.1))
+					each.kick(each.at(b), 0.7);
+				if (random.next() < -0.6)
+					each.snare(each.at(b + 0.5), 0.3);
+			}
+			set.push_back(std::move(each));
+		}
+		for (const double bpm : {76.0, 108.0})
+		{
+			// Bowed strings, legato: one note goes over into the next, slowly.
+			Performance each =
+				perform("strings " + std::to_string(static_cast<int>(bpm)), "no percussion", steady(bpm));
+			for (size_t beat = 0; beat + 1 < each.beats.size(); ++beat)
+			{
+				const auto b = static_cast<double>(beat);
+				const double next = each.at(b + 1.0);
+				each.tone(each.at(b), next - each.at(b) + 0.05, pitch(static_cast<int>(beat * 3)), 0.25, 0.06, false);
+				if (beat % 4 == 0)
+					each.tone(each.at(b), 4.0 * (next - each.at(b)), pitch(static_cast<int>(beat / 4 * 5)) / 2.0, 0.2,
+						0.08, false);
+			}
+			set.push_back(std::move(each));
+		}
+		return set;
+	}
+
+	struct Score
+	{
+		double beats = 0.0; // the F-measure of the beats found within the tolerance, 0 to 1
+		double tempo = 0.0; // the median relative error of the tempo from beat to beat
+	};
+
+	Score score(const std::vector<double>& found, const std::vector<double>& truth)
+	{
+		size_t hits = 0;
+		std::vector<double> errors;
+		for (size_t i = 0; i < truth.size(); ++i)
+		{
+			const auto near = std::min_element(found.begin(), found.end(),
+				[&](double a, double b) { return std::abs(a - truth[i]) < std::abs(b - truth[i]); });
+			if (near == found.end())
+				continue;
+			hits += std::abs(*near - truth[i]) <= g_tolerance ? 1 : 0;
+			if (i + 1 < truth.size() && near + 1 != found.end())
+				errors.push_back(std::abs(((truth[i + 1] - truth[i]) / (*(near + 1) - *near)) - 1.0));
+		}
+		if (errors.empty())
+			return {0.0, 1.0};
+		std::nth_element(errors.begin(), errors.begin() + static_cast<std::ptrdiff_t>(errors.size() / 2), errors.end());
+		return {2.0 * static_cast<double>(hits) / static_cast<double>(found.size() + truth.size()),
+			errors[errors.size() / 2]};
+	}
+
+	double seconds(const Performance& performance)
+	{
+		return static_cast<double>(performance.audio.size()) / g_rate;
+	}
+
+	// The audio's pulses, fed to the detector in blocks of block samples.
+	std::vector<engine::analysis::Pulse> pulsesOf(const Performance& performance, size_t block = 65536)
+	{
+		engine::analysis::PulseDetector detector(g_rate, 1);
+		for (size_t at = 0; at < performance.audio.size(); at += block)
+			detector.feed(performance.audio.data() + at, std::min(block, performance.audio.size() - at));
+		return detector.finish();
+	}
+}
+
+TEST_CASE("tempo detection beats its first algorithm on hard material", "[unit][slow]")
+{
+	// The least each category may score on average, and what #158's algorithm scored: one tempo for all of the
+	// material, and only the onsets of hitpoint detection.
+	struct Mark
+	{
+		double least;
+		double first;
+	};
+	const std::map<std::string, Mark> marks{{"steady", {0.99, 1.0}}, {"changing", {0.98, 0.70}},
+		{"rubato", {0.8, 0.60}}, {"swing", {0.8, 0.83}}, {"sparse", {0.98, 1.0}}, {"no percussion", {0.95, 0.07}}};
+	std::map<std::string, std::vector<double>> scores;
+	double sum = 0.0;
+	double tempoError = 0.0;
+	const std::vector<Performance> set = performances();
+	for (const Performance& each : set)
+	{
+		std::vector<double> truth = each.beats;
+		truth.pop_back(); // nothing sounds on the last one
+		const Score result = score(engine::analysis::detectBeats(pulsesOf(each), seconds(each)), truth);
+		UNSCOPED_INFO(each.name << ": beats " << result.beats << ", tempo error " << result.tempo);
+		scores[each.category].push_back(result.beats);
+		// Half or twice as fast is one click in the dialog, but no small error: only the right level counts.
+		if (result.beats > 0.9)
+			tempoError = std::max(tempoError, result.tempo);
+		sum += result.beats;
+	}
+	CHECK(scores.size() == marks.size());
+	double first = 0.0;
+	for (const auto& [category, beats] : scores)
+	{
+		const double mean = std::accumulate(beats.begin(), beats.end(), 0.0) / static_cast<double>(beats.size());
+		INFO(category << ": " << mean);
+		CHECK(mean >= marks.at(category).least);
+		first += marks.at(category).first * static_cast<double>(beats.size());
+	}
+	CHECK(sum / static_cast<double>(set.size()) > (first / static_cast<double>(set.size())) + 0.2);
+	CHECK(tempoError < 0.03);
+}
+
+TEST_CASE("tempo detection finds the same beats whatever blocks the audio comes in", "[unit]")
+{
+	std::vector<Performance> set = performances();
+	for (const size_t index : {size_t{2}, set.size() - 1}) // drums, and strings that only the spectrum shows
+	{
+		Performance& each = set[index];
+		each.audio.resize(static_cast<size_t>(10.0 * g_rate));
+		INFO(each.name);
+		const std::vector<double> beats = engine::analysis::detectBeats(pulsesOf(each), seconds(each));
+		CHECK(beats.size() > 10);
+		for (const size_t block : {size_t{127}, size_t{4096}})
+			CHECK(engine::analysis::detectBeats(pulsesOf(each, block), seconds(each)) == beats);
+	}
+}
+
+TEST_CASE("beat tracking goes on from the beats kept", "[unit]")
+{
+	using engine::analysis::detectBeats;
+	using engine::analysis::Pulse;
+	// Eighths, all as loud: which of them are the beats is for the listener to say.
+	std::vector<Pulse> pulses;
+	for (int i = 0; i < 80; ++i)
+		pulses.push_back({0.5 + (i * 0.3), 1.0});
+	const std::vector<double> found = detectBeats(pulses, 25.0);
+	REQUIRE(found.size() > 10);
+
+	// The fifth beat corrected to the offbeat after it, and every beat from there on it.
+	std::vector<double> kept(found.begin(), found.begin() + 5);
+	const double gap = found[1] - found[0];
+	CHECK(std::abs(gap - 0.6) < 1e-9);
+	kept.back() += 0.3;
+	kept[3] += 0.3;
+	const std::vector<double> corrected = detectBeats(pulses, 25.0, kept);
+	REQUIRE(corrected.size() > 20);
+	CHECK(std::equal(kept.begin(), kept.end(), corrected.begin()));
+	for (size_t i = kept.size(); i < corrected.size(); ++i)
+	{
+		INFO("beat " << i);
+		CHECK(std::abs(corrected[i] - (kept.back() + (static_cast<double>(i - kept.size() + 1) * 0.6))) < 1e-6);
+	}
+	// Two beats kept an eighth apart make the eighths the beats.
+	const std::vector<double> eighths = detectBeats(pulses, 25.0, {0.5, 0.8});
+	REQUIRE(eighths.size() > 70);
+	CHECK(std::abs(eighths[40] - (0.5 + (40 * 0.3))) < 1e-6);
+	// Nothing after the last one: the beats kept stay.
+	CHECK(detectBeats(pulses, 25.0, {0.5, 24.2}) == std::vector<double>{0.5, 24.2});
+}
