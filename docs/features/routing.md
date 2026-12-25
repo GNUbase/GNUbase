@@ -287,8 +287,9 @@ mapping. Device changes refresh the choices. Bus level-only changes read no addi
 
 ## Audio Connections
 
-Studio > Audio Connections and F4 open the Audio Connections dialog (`resources/ui/audio-connections.rml`,
-`window.audioConnections`). Its Inputs and Outputs pages show the busses of that direction, their names, formats, audio
+Studio > Audio Connections and F4 (`window.audioConnections`) show the Audio Connections dialog
+(`resources/ui/audio-connections.rml`) in the settings window ([settings-window.md](settings-window.md));
+`dialog.audioConnections` opens it as a modal dialog. Its Inputs and Outputs pages show the busses of that direction, their names, formats, audio
 device and per-channel device ports (pp. 35–44, 52–53). Add Bus opens the Add Input Bus or Add Output Bus dialog: its
 Configuration list comes from `bus.add`'s schema, and an empty Name uses the engine's default name. A bus name is
 committed with Return; Remove removes that bus and its children; Main Mix chooses the default output bus. Each edit uses

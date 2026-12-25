@@ -234,6 +234,10 @@ namespace gnubase::ui
 		// which saves it also when no window moved.
 		std::optional<int> fittedWidth(const std::string& name) const;
 		void setFittedWidth(const std::string& name, int width);
+		// The page the window shows, kept in its ui.layout entry as page, so with workspaces too; empty if ui.layout
+		// has none. It goes to the engine as fittedWidth does.
+		std::string windowPage(const std::string& name) const;
+		void setWindowPage(const std::string& name, const std::string& page);
 		// The UI scale the window's bounds in ui.layout were saved at, kept in its entry as uiScale, for a window whose
 		// size follows the UI scale, such as the time display window (#2143). None if ui.layout has none. Like a
 		// fitted width, a scale set goes to the engine with the next save.
