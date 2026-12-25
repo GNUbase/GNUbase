@@ -575,6 +575,10 @@ namespace gnubase::ui
 		// Shows the automation tracks of the targets on the track, with their lanes or unadded, below those that show.
 		void showAutomationTargets(uint64_t track, const std::vector<engine::Json>& targets);
 		void hideAllAutomation();
+		// The automation panel's Show options (reference manual p. 893): the tracks show the automation tracks of a
+		// parameter group (automationLane.targets' parameterGroup) and no others, with usedOnly only those with points.
+		// Of a group with parameter sets they show one, the next each time.
+		void showAutomationGroup(const std::string& group, bool usedOnly);
 		// Shows one more automation track below the track's last one: the next parameter in automationLane.targets'
 		// order that none shows, with its lane, or unadded if the track has none for it.
 		void appendAutomation(uint64_t track);
@@ -886,6 +890,9 @@ namespace gnubase::ui
 		// The automation settings the display uses, from automation.get or automation.changed: Automation Follows
 		// Events and the Global Automation Mode show followsEvents and writeMode.
 		void showAutomationSettings(const engine::Json& settings);
+		void openAutomationGroup(const std::string& group, bool usedOnly); // with every track's targets in m_targets
+		// Shows the automation tracks of the lanes in m_toReveal that the project has by now; whether there were any.
+		bool revealWritten();
 		void showAutomationMode();
 		void showStates(const engine::Json& project);
 		void setSnap(const engine::Json& settings); // sends snap.set; one with a format counts in m_formatsSent
@@ -1711,6 +1718,11 @@ namespace gnubase::ui
 		std::map<uint64_t, engine::Json> m_combined;    // automationLane.combined's points, by track
 		engine::Json m_touched = engine::Json::array(); // automation.touched: the last touched parameters, newest first
 		std::set<uint64_t> m_writingLanes;              // automation.writing: the lanes a write pass runs on
+		std::string m_shownGroup;                       // the group showAutomationGroup shows, and its set
+		uint64_t m_shownSet = 0;
+		bool m_revealOnWrite = false; // automation.set's revealOnWrite and showDataOnTracks (p. 893)
+		bool m_dataOnTracks = true;
+		std::set<uint64_t> m_toReveal;              // lanes whose writing began, until their automation tracks show
 		std::string m_lastTouchedParameter = "off"; // automation.set's lastTouchedParameter, from automation.changed
 		bool m_followsEvents = false;               // automation.set's followsEvents, from automation.changed
 		bool m_trimAll = false;                     // and its trim: every track in trim mode

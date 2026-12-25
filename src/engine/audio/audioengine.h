@@ -326,6 +326,10 @@ namespace gnubase::engine
 			std::vector<int> ports;          // the device channel each channel of the bus uses, or -1
 			bool mainMix = false;            // all active hardware destinations of the main mix follow Listen dim
 			std::vector<float> monitorGains; // main-mix-format monitoring audio to this hardware slot's format
+			// While lanes play the bus's direct routing switches: how far this slot's is on in the block, frame by
+			// frame, in the control's channel (BusStrip::tapSwitches).
+			std::shared_ptr<PreFaderTap> switches;
+			int control = 0;
 		};
 
 		// A channel of the audio the graph feeds a track's input, which the recorder records (Recorder::g_graphChannels
