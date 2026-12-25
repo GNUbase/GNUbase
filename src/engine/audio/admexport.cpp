@@ -12,10 +12,12 @@
 #include <algorithm>
 #include <cmath>
 #include <filesystem>
+#include <iterator>
 #include <memory>
 #include <random>
 #include <set>
 #include <string>
+#include <system_error>
 #include <utility>
 #include <vector>
 
@@ -63,9 +65,30 @@ namespace gnubase::engine
 			return fixed;
 		}
 
-		// Where one of a channel's sources is over [start, end), in blocks of a hundredth of a second.
-		std::vector<adm::Block> blocksOf(
-			const RenderChannel& channel, int source, time::Samples start, time::Samples end, double sampleRate)
+		// Only what places a channel's sources: its panner and, unless that is bypassed, the panner's automation.
+		RenderChannel pannerOf(const RenderChannel& channel)
+		{
+			RenderChannel panner;
+			panner.format = channel.format;
+			panner.pan = channel.pan;
+			panner.panBypass = channel.panBypass;
+			panner.sections.surround = channel.sections.surround;
+			if (!channel.panBypass)
+				std::copy_if(channel.automation.begin(), channel.automation.end(),
+					std::back_inserter(panner.automation),
+					[](const RenderAutomationLane& lane)
+					{
+						return !lane.points.empty() &&
+							(lane.target.type == AutomationTargetType::Pan ||
+								(lane.target.type == AutomationTargetType::Strip &&
+									isSurroundPan(lane.target.parameter)));
+					});
+			return panner;
+		}
+
+		// Where one of a channel's sources (pannerOf) is over [start, end), in blocks of a hundredth of a second.
+		std::vector<adm::Block> blocksOf(const RenderChannel& channel, int source, time::Samples start,
+			time::Samples end, double sampleRate, const JobContext& job)
 		{
 			const auto positionAt = [&](time::Samples position)
 			{
@@ -84,9 +107,12 @@ namespace gnubase::engine
 					*coordinate = std::clamp(*coordinate, -1.0, 1.0);
 				return at;
 			};
+			if (channel.automation.empty())
+				return {adm::Block{0, end - start, positionAt(start)}};
 			std::vector<adm::Block> blocks;
 			for (int64_t i = 0;; ++i)
 			{
+				job.checkCancelled();
 				const auto frame = [&](int64_t block)
 				{
 					return static_cast<time::Samples>(
@@ -214,6 +240,7 @@ namespace gnubase::engine
 			inBed = upstreamObjects(snapshot, {id});
 		}
 		std::vector<ObjectId> sources;
+		std::vector<RenderChannel> panners; // of sources
 		for (const Json& object : objects)
 		{
 			const auto id = object.at("channel").get<ObjectId>();
@@ -226,11 +253,17 @@ namespace gnubase::engine
 			require(std::find(sources.begin(), sources.end(), id) == sources.end(), name + " is in objects twice");
 			require(inBed.count(id) == 0,
 				name + " plays into the bed, so the file would have it twice: route it past the bed's channel");
+			// The objects are rendered after the fader, before these slots.
+			for (const RenderSlot& slot : channel->slots)
+				require(slot.preFader || slot.bypass || !slot.active,
+					slotName(project, slot.id) +
+						" is in a post-fader slot, which an object is exported without: bypass it or move it before "
+						"the fader");
 			sources.push_back(id);
+			panners.push_back(pannerOf(*channel));
 			const int count = channelCount(channel->format);
 			for (int source = 0; source < count; ++source)
-				scene.objects.push_back({count == 1 ? name : name + (source == 0 ? " L" : " R"),
-					blocksOf(*channel, source, start, end, scene.sampleRate)});
+				scene.objects.push_back({count == 1 ? name : name + (source == 0 ? " L" : " R"), {}});
 		}
 		require(scene.objects.size() <= g_maxObjects, "a file has at most 128 objects");
 
@@ -250,8 +283,12 @@ namespace gnubase::engine
 		if (!sources.empty())
 			renders.push_back(render("objects", sources, "fader"));
 		const fs::path path = fs::absolute(fs::u8path(parameters.at("path").get<std::string>()));
-		return [renders = std::move(renders), folder, scene = std::move(scene), path](JobContext& job)
+		return [renders = std::move(renders), folder, planned = std::move(scene), panners = std::move(panners), start,
+				   end, path](JobContext& job)
 		{
+			std::error_code error;
+			fs::create_directories(path.parent_path(), error);
+			require(!error, "can't create the folder " + path.parent_path().u8string() + ": " + error.message());
 			std::vector<std::string> files;
 			for (size_t i = 0; i < renders.size(); ++i)
 			{
@@ -261,6 +298,12 @@ namespace gnubase::engine
 					files.push_back(file.at("path").get<std::string>());
 			}
 			SerialProgress progress(job, renders.size(), renders.size() + 1, "");
+			// Here, as automation in steps of 10 ms takes a while for many objects.
+			adm::Scene scene = planned;
+			auto object = scene.objects.begin();
+			for (const RenderChannel& panner : panners)
+				for (int source = 0; source < channelCount(panner.format); ++source, ++object)
+					object->blocks = blocksOf(panner, source, start, end, scene.sampleRate, progress);
 			try
 			{
 				writeFile(files, scene, path, progress);
@@ -285,7 +328,8 @@ namespace gnubase::engine
 			{"adm.export", 1,
 				"Exports object-based audio as an ADM Broadcast Wave file (reference manual pp. 837-838, 850, 1547): a "
 				"WAV "
-				"file at path with 24-bit samples at the project's sample rate and the Audio Definition Model (ITU-R "
+				"file at path, whose folder is created if needed, with 24-bit samples at the project's sample rate and "
+				"the Audio Definition Model (ITU-R "
 				"BS.2076) in its axml and chna chunks. An existing file is replaced. bed is an output bus or a "
 				"channel, "
 				"usually a group channel, in stereo, LRC, 5.0, 5.1, 7.0, 7.1, 7.0.2 or 7.1.2: its audio as it plays, "
@@ -297,8 +341,8 @@ namespace gnubase::engine
 				"and channel.set's surround front, height, width and rotation, with their automation in steps of 10 "
 				"ms) "
 				"is the object's position; the other panner settings aren't exported. An object's channel must not "
-				"play "
-				"into the bed. start and end are the range in project samples (default: the left to the right "
+				"play into the bed, nor have a plugin in a post-fader slot that is active and not bypassed, which the "
+				"file would lack. start and end are the range in project samples (default: the left to the right "
 				"locator). "
 				"Refused where mixdown.export is. Returns a cancellable job immediately, whose result has the file's "
 				"absolute path, frames, channels and number of objects.",

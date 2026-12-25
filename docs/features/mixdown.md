@@ -50,7 +50,7 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   destination while their channel indices are remapped. `tests/mixdown_tests.cpp` compares both exports, through outputs
   and through sends, sample by sample.
 - **Render points.** `point` renders channels from inside their strip (before the slots, after them, before the fader,
-  or after the panner without the fader) instead of after the fader and panner, and `tail` adds up to 60 s that end
+  after the fader and before the panner, or after the panner without the fader) instead of after the fader and panner, and `tail` adds up to 60 s that end
   where the audio does, for render in place and freeze ([render-in-place.md](render-in-place.md)).
 - **Path latency.** Every export skips the latency of the path it renders (plugin slots, strip look-ahead and the
   longest path into the target, or with `point` the latency up to that point), as render in place and freeze do
@@ -182,9 +182,11 @@ Mixdown dialog and Quick Audio Export. The offline rendering it builds on is `au
   `split` writes one mono file per speaker, with a suffix such as `-L`, `-R` or `-LFE`, using the exported channel's
   speaker order, including formats with the same channel count but different speakers. Each result names its original
   `channel` and its `speaker`. All files come from the same render pass. `mono` sums stereo at the project's stereo pan
-  law's center gain; surround is the sum of all speakers, including LFE, divided by their count; mono stays unchanged.
+  law's center gain; surround is the sum of all speakers, including LFE, divided by their count; of Ambisonics it is
+  the first component (W) alone, the whole sound field without directions; mono stays unchanged.
   `leftRight` writes the left and right speakers alone into a stereo file, without folding in the other speakers. It
-  refuses a mono source before starting a job or creating a folder. Modes apply after the selected render point and
+  refuses a mono source before starting a job or creating a folder. So does `interleaved` with more channels than a file
+  of the format can have: 2 in MP3, 8 in FLAC and Ogg Vorbis. Modes apply after the selected render point and
   panner, before sample rate conversion, normalization and dither; split files are normalized individually. Naming
   conflicts, overwrite staging and cancellation cleanup apply to every resulting file. Quick export, render in place and
   freeze keep their interleaved defaults.

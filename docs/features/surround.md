@@ -38,7 +38,7 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   `StripParameter::SurroundFront` and on), so `parameter.list`, automation lanes, quick controls, write automation and
   `channel.set` treat them as the others. `parameter.list` has them only on a channel with the surround panner; busses
   have none. They belong to the pan where that is a choice of its own: link groups that link the pan, mixer snapshots,
-  render in place, and pasting channel settings, which leaves the pan alone. The fader applies them with its volume,
+  render in place, resetting mixer channels, and pasting channel settings, which leaves the pan alone. The fader applies them with its volume,
   gliding frame by frame, so nothing depends on the block size.
 - **Ambisonics.** On an Ambisonics destination the panner encodes the source in its direction in the room. On the walls
   it has its full direction; towards the listener that fades, and in the middle only the omnidirectional component is
@@ -49,9 +49,10 @@ and their conversion are in [channel-formats.md](channel-formats.md), the fader 
   is heard decoded without a plugin; its LFE stays silent.
 - **Ambisonics Rotator** (`builtin:ambisonicsRotator`). An insert effect that turns the sound field as it is heard with
   the head turned by yaw, pitch and roll (pp. 860–862), all automatable, gliding over 256 frames. Each order's components
-  turn into each other exactly.
-- **Exports** (p. 836). Mixdowns write these formats into one interleaved file or one file per channel, named after the
-  speaker or the component (`ACN0` and on).
+  turn into each other exactly. The effect goes by the number of audio channels: it also turns the other formats with 4 or 9
+  (quadro, LRCS, LRC+LFE, LRS+LFE, 5.0.4 and 7.0.2), and passes those with any other number unchanged.
+- **Exports** (p. 836). Mixdowns write these formats into one interleaved file (WAV and AIFF; FLAC and Ogg Vorbis have at
+  most 8 channels) or one file per channel, named after the speaker or the component (`ACN0` and on).
 - **Persistence.** GNUbase's entry in the project file has the formats and the panner's settings; `project.xml` only has
   the channel count.
 

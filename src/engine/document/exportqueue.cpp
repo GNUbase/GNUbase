@@ -78,9 +78,8 @@ namespace gnubase::engine
 						format = panned;
 				}
 				require(channelCount(format) > 0, "channel has no audio");
-				require(settings.at("format") != "mp3" || settings.at("channelMode") != "interleaved" ||
-						channelCount(format) <= 2 || complete,
-					"MP3 files have at most two channels; choose another channelMode");
+				if (!complete)
+					checkFileChannels(settings, channelCount(format), "the channel or bus");
 				if (settings.at("channelMode") == "leftRight" && !complete)
 				{
 					const auto& layout = speakers(format);

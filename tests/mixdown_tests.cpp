@@ -725,6 +725,41 @@ TEST_CASE("mixdown channel mode mono averages surround and preserves mono", "[in
 	CHECK(firstDifference(mono.samples, expected) == -1);
 }
 
+TEST_CASE("mixdown channel mode mono takes the first component of Ambisonics alone", "[integration]")
+{
+	Session project;
+	const std::string format = GENERATE("1OA", "3OA");
+	const auto [channel, bus] = project.addFormatTrack(format);
+	const Json parameters = {{"channels", {bus}}, {"start", 0}, {"end", 1001}, {"sampleFormat", "float32"}};
+	const Read source = readFile(project.exportedFile(parameters));
+	Json downmix = parameters;
+	downmix["channelMode"] = "mono";
+	const Read mono = readFile(project.exportedFile(downmix));
+	CHECK(mono.info.channels == 1);
+	std::vector<float> expected;
+	expected.reserve(mono.samples.size());
+	for (size_t frame = 0; frame < mono.samples.size(); ++frame)
+		expected.push_back(source.samples[frame * static_cast<size_t>(source.info.channels)]);
+	CHECK(peakOf(mono.samples) > 0.0F);
+	CHECK(firstDifference(mono.samples, expected) == -1);
+}
+
+TEST_CASE("mixdown refuses more channels than a FLAC or an Ogg Vorbis file has before the job starts", "[integration]")
+{
+	Session project;
+	const auto bus = project.addFormatTrack("7.1.4").second;
+	const std::string format = GENERATE("flac", "ogg");
+	const fs::path folder = project.folder.path() / "new";
+	Json parameters = {{"format", format}, {"channels", {bus}}, {"start", 0}, {"end", 1001}, {"name", "mix"},
+		{"folder", folder.u8string()}};
+	CHECK_THAT(reject(project.client, "mixdown.export", parameters), ContainsSubstring("more than 8 channels"));
+	CHECK_THAT(reject(project.client, "mixdown.queueAdd", {{"settings", parameters}}),
+		ContainsSubstring("more than 8 channels"));
+	CHECK(!fs::exists(folder));
+	parameters["channelMode"] = "split";
+	CHECK(run(project.client, "mixdown.export", parameters).at("files").size() == 12);
+}
+
 TEST_CASE("mixdown channel mode extracts only L and R from surround", "[integration]")
 {
 	Session project;
@@ -799,7 +834,7 @@ TEST_CASE("mixdown channel mode split follows the panner or the requested render
 		if (output.at("mainMix") == true)
 			mainMix = output.at("id").get<ObjectId>();
 	run(project.client, "channel.set", {{"channel", channel}, {"output", mainMix}, {"pan", 0.6}});
-	const std::string point = GENERATE("output", "panner", "source", "inserts", "strip");
+	const std::string point = GENERATE("output", "panner", "source", "inserts", "strip", "fader");
 	const Json parameters = {
 		{"channels", {channel}}, {"start", 0}, {"end", 1001}, {"point", point}, {"sampleFormat", "float32"}};
 	const Read source = readFile(project.exportedFile(parameters));

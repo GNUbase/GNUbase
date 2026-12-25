@@ -47,7 +47,7 @@ namespace gnubase::engine
 			LimiterOn = 70,
 			LimiterThreshold = 71,
 			LimiterRelease = 72,
-			// The surround panner's (SurroundPan), in the order of surroundFields.
+			// The surround panner's (SurroundPan), in the order of g_surroundFields.
 			SurroundFront = 80,
 			SurroundHeight = 81,
 			SurroundWidth = 82,

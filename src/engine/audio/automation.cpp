@@ -1266,14 +1266,21 @@ namespace gnubase::engine
 		for (int c = 0; c < pannedChannels; ++c)
 			pannedAudio[static_cast<size_t>(c)] = panned->channel(c);
 		// While nothing glides, one set of gains serves every frame; otherwise each frame gets its own.
-		const bool gliding = m_volume.length != 0 || m_pan.length != 0 || m_panLeft.length != 0 ||
-			m_panRight.length != 0 || m_audible.length != 0 ||
-			std::any_of(m_surround.begin(), m_surround.end(), [](const Ramp& ramp) { return ramp.length != 0; });
+		const auto surroundGlides = [this]() noexcept
+		{
+			return m_pan.length != 0 ||
+				std::any_of(m_surround.begin(), m_surround.end(), [](const Ramp& ramp) { return ramp.length != 0; });
+		};
+		const bool gliding = m_volume.length != 0 || m_panLeft.length != 0 || m_panRight.length != 0 ||
+			m_audible.length != 0 || surroundGlides();
 		const bool surround = panning.panner == Panner::Surround;
 		SurroundGains gains{};
+		bool moved = true; // the source, since gains was worked out, which takes much longer than the other gains
 		for (uint32_t i = begin; i < end;)
 		{
 			const uint32_t until = gliding ? i + 1 : end;
+			// The ramps' next() gives this frame's value and moves on to the next frame's.
+			const bool moves = surround && gliding && !panning.bypass && surroundGlides();
 			const double volume = gliding ? m_volume.next() : m_volume.value;
 			const double audible = gliding ? m_audible.next() : m_audible.value;
 			const double pan = gliding ? m_pan.next() : m_pan.value;
@@ -1282,9 +1289,10 @@ namespace gnubase::engine
 			SurroundPan settings;
 			for (size_t field = 0; field < m_surround.size(); ++field)
 				settings.*g_surroundFields[field].member = gliding ? m_surround[field].next() : m_surround[field].value;
-			if (surround)
+			if (surround && moved)
 				surroundGains(panning.output, context.channels, panning.bypass ? 0.0 : pan,
 					panning.bypass ? SurroundPan{} : settings, gains);
+			moved = moves;
 			const auto apply = [&](const graph::ProcessContext& to, double gain) noexcept
 			{
 				if (surround)

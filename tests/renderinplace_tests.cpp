@@ -6,6 +6,7 @@
 #include "engine/document/document.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/serialize.h"
+#include "engine/document/stripparameters.h"
 #include "engine/engine.h"
 #include "engine/plugins/hostmanager.h"
 #include "engine/processors/builtinplugin.h"
@@ -1467,6 +1468,56 @@ TEST_CASE("render in place puts what a track plays on a new audio track", "[inte
 			if (channel.at("track") == result.at("tracks").at(0))
 				CHECK(channel.at("preFaderSlots") == 0);
 	}
+}
+
+TEST_CASE("render in place keeps the surround panner where the file lacks it (#188)", "[integration]")
+{
+	Session project;
+	const Session::Track mono = project.addTrack("Mono", 1);
+	const Json bus = run(project.client, "bus.add", {{"direction", "output"}, {"format", "5.1"}}).at("bus").at("id");
+	run(project.client, "channel.set",
+		{{"channel", mono.channel}, {"output", bus}, {"pan", -0.5}, {"surround", {{"front", -1.0}, {"lfe", 25.0}}}});
+	const Session::Track other = project.addTrack("Other", 1); // a mixdown needs several
+	run(project.client, "channel.set", {{"channel", other.channel}, {"output", bus}});
+	const Json lane = run(project.client, "automationLane.add",
+		{{"track", mono.track}, {"target", {{"type", "strip"}, {"parameter", StripParameter::SurroundFront}}}})
+						  .at("lane")
+						  .at("id");
+	const auto [processing, mixdown] = GENERATE(table<std::string, bool>(
+		{{"channelSettings", false}, {"dry", false}, {"channelSettings", true}, {"completeSignalPath", false}}));
+	CAPTURE(processing, mixdown);
+	const bool rendered = mixdown || processing == "completeSignalPath"; // the pan
+	const Json tracks = mixdown ? Json::array({mono.track, other.track}) : Json::array({mono.track});
+	// While it renders, what the file doesn't hold can change.
+	const Json finished = gnubase::test::whileHeld(project.engine, project.client, "track.renderInPlace",
+		{{"tracks", tracks}, {"processing", processing}, {"mixdown", mixdown}, {"tail", 0}},
+		[&](uint64_t)
+		{
+			const Json set = {{"channel", mono.channel}, {"surround", {{"front", -0.5}}}};
+			const Json point = {{"lane", lane}, {"points", {{{"position", 0}, {"value", -0.5}}}}};
+			if (rendered)
+			{
+				CHECK_THAT(reject(project.client, "channel.set", set), ContainsSubstring("being rendered"));
+				CHECK_THAT(reject(project.client, "automationPoint.add", point), ContainsSubstring("being rendered"));
+			}
+			else
+			{
+				run(project.client, "channel.set", set);
+				run(project.client, "automationPoint.add", point);
+			}
+		});
+	INFO(finished.dump());
+	REQUIRE(finished.at("state") == "done");
+	const Json track = finished.at("result").at("tracks").at(0);
+	const Json state = run(project.client, "project.get");
+	for (const Json& channel : state.at("channels"))
+		if (channel.at("track") == track)
+		{
+			CHECK(channel.at("format") == (rendered ? "5.1" : "mono"));
+			CHECK(channel.at("pan") == (rendered ? 0.0 : -0.5));
+			CHECK(channel.at("surround").at("front") == (rendered ? 1.0 : -0.5));
+			CHECK(channel.at("surround").at("lfe") == (rendered ? 0.0 : 25.0));
+		}
 }
 
 TEST_CASE("render in place with channel settings keeps the post-fader slots on the new track (#3023)", "[integration]")

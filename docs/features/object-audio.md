@@ -12,10 +12,11 @@ places objects is in [surround.md](surround.md), the render behind the export in
   the objects from its render point `fader`, after the fader and the mute and before the panner. A bed is stereo, LRC,
   5.0, 5.1, 7.0, 7.1, 7.0.2 or 7.1.2 (p. 839). Each mono object takes a file channel after the bed's; a stereo channel
   becomes two objects, `<name> L` and `<name> R`, each with its own position. There can be 128 (p. 837). An object whose
-  channel plays into the bed is refused, since the file would have it twice.
+  channel plays into the bed is refused, since the file would have it twice, and so is one with a plugin in a post-fader
+  slot that is active and not bypassed, since the file would lack it. The file's folder is created if needed.
 - **Positions.** The room of the surround panner is ADM's cartesian one, so `pan`, `front` and `height`, with a stereo
   channel's `width` and `rotation`, are the object's X, Y and Z. They follow their automation in blocks of 10 ms, between
-  whose ends a renderer interpolates; blocks that stay in place are joined. A step in the automation so takes up to 10 ms.
+  whose ends a renderer interpolates; blocks that stay in place are joined. The job works them out, as that takes a while for many objects. A step in the automation so takes up to 10 ms.
   `panBypass` puts the object in front.
 - **Metadata** (`src/engine/audio/admdocument.h`). The `axml` chunk has the Audio Definition Model of ITU-R BS.2076-2: a
   programme with one content, an audio object for the bed (type DirectSpeakers, with BS.2051's speaker labels) and for

@@ -308,6 +308,7 @@ namespace gnubase::engine
 			if (channel.format != ChannelFormat::None) // VCA faders have no pan
 			{
 				channel.pan = 0.0;
+				channel.sections.surround = {}; // the rest of the position in the room
 				if (channel.panner == StereoPanner::Combined)
 				{
 					channel.panLeft = 0.0;
@@ -349,8 +350,9 @@ namespace gnubase::engine
 			{"mixer.resetChannels", 1,
 				"Reset Mixer Channels (reference manual p. 462): resets the equalizer, the insert and the send effect "
 				"settings of channels (ids of channels and busses), the solo and mute buttons off, the volume fader at "
-				"0 dB and the pan at the center, where they have them: MIDI channels have no fader or pan, VCA faders "
-				"no pan, and busses no buttons, pan, sends or inserts. The equalizer's bands and bypass go to their "
+				"0 dB, the pan at the center and the surround panner at its defaults, where they have them: MIDI "
+				"channels have no fader or pan, VCA faders no pan, and busses no buttons, pan, sends or inserts. The "
+				"equalizer's bands and bypass go to their "
 				"defaults, an audio channel's insert slots go with their plugins' automation, its sends go off, and a "
 				"MIDI channel's MIDI inserts and sends go to their defaults. The pre section and the strip modules "
 				"stay, and so does the routing. Without channels, every channel and bus of the project is reset. One "

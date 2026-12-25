@@ -729,7 +729,10 @@ namespace gnubase::engine
 						weights[c] = 1.41;
 				}
 				const uint32_t mask = reader->info().channelMask;
-				auto channelSpeakers = reader->info().channelSpeakers.value_or(std::array<uint32_t, 8>{});
+				// The reader knows the first 8 channels' speakers; those of a mask can be as many as are measured.
+				const auto known = reader->info().channelSpeakers.value_or(std::array<uint32_t, 8>{});
+				std::array<uint32_t, g_maxMeterChannels> channelSpeakers{};
+				std::copy(known.begin(), known.end(), channelSpeakers.begin());
 				bool speakersKnown = reader->info().channelSpeakers.has_value();
 				size_t maskChannels = 0;
 				for (uint32_t bits = mask; bits != 0; bits &= bits - 1)

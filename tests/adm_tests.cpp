@@ -298,5 +298,43 @@ TEST_CASE("adm.export refuses what an ADM file can't have", "[integration]")
 	run(client, "channel.set", {{"channel", session.bed}, {"format", "3OA"}});
 	CHECK_THAT(
 		reject(client, {{"path", path}, {"bed", session.bed}, {"start", 0}, {"end", 100}}), ContainsSubstring("3OA"));
+
+	// The objects' audio comes from before the post-fader slots.
+	run(client, "channel.set", {{"channel", session.voice}, {"preFaderSlots", 0}});
+	const ObjectId slot = Session::idOf(
+		run(client, "plugin.insert", {{"channel", session.voice}, {"plugin", "builtin:compressor"}}), "slot");
+	const Json parameters = {{"path", path}, {"objects", objects}, {"start", 0}, {"end", 100}};
+	CHECK_THAT(reject(client, parameters), ContainsSubstring("on Voice is in a post-fader slot"));
 	CHECK(!fs::exists(session.path()));
+	SECTION("a bypassed one plays nothing")
+	{
+		run(client, "plugin.set", {{"slot", slot}, {"bypass", true}});
+	}
+	SECTION("nor does a deactivated one")
+	{
+		run(client, "plugin.set", {{"slot", slot}, {"active", false}});
+	}
+	SECTION("before the fader it is in the file")
+	{
+		run(client, "channel.set", {{"channel", session.voice}, {"preFaderSlots", 1}});
+	}
+	CHECK(session.exported(parameters).at("objects") == 1);
+}
+
+TEST_CASE("adm.export creates its file's folder before it renders", "[integration]")
+{
+	Session session;
+	const auto finished = [&session](const fs::path& path)
+	{
+		const Json job = run(session.client, "adm.export",
+			{{"path", path.u8string()}, {"objects", {{{"channel", session.voice}}}}, {"start", 0}, {"end", 100}})
+							 .at("job");
+		return gnubase::test::waitForJob(session.client, job.at("id").get<uint64_t>());
+	};
+	const fs::path path = session.dir.path() / "new" / "folder" / "mix.wav";
+	CHECK(finished(path).at("state") == "done");
+	CHECK(fs::exists(path));
+	const Json failed = finished(session.dir.path() / "Voice.wav" / "mix.wav"); // in a file
+	CHECK(failed.at("state") == "failed");
+	CHECK_THAT(failed.at("error").get<std::string>(), ContainsSubstring("can't create the folder"));
 }

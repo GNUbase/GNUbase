@@ -357,7 +357,7 @@ namespace gnubase::engine
 			std::vector<int> order; // each file channel's source channel, if they aren't in the source's order
 			std::string speaker;
 			std::vector<std::string> speakers; // of the file's channels
-			bool downmix = false;
+			bool downmix = false;              // the source's channels averaged, not its first alone
 			float monoGain = 1.0F;
 			fs::path path;
 			fs::path part;
@@ -1045,27 +1045,6 @@ namespace gnubase::engine
 			return stems;
 		}
 
-		// A slot's plugin and its channel in project.get's project, for errors: e.g. "Gain and pan on Guitar". An
-		// instrument slot's id is its channel's (#73), so it isn't among the slots: name the instrument and its track.
-		std::string slotName(const Json& project, ObjectId slot)
-		{
-			for (const Json& found : project.at("slots"))
-				if (found.at("id") == slot)
-				{
-					const std::string name = found.value("name", std::string());
-					return (name.empty() ? found.at("plugin").get<std::string>() : name) + " on " +
-						nameOf(project, found.at("channel").get<ObjectId>()).value_or("its channel");
-				}
-			for (const Json& channel : project.at("channels"))
-				if (channel.at("id") == slot)
-				{
-					const std::string instrument = channel.value("instrument", std::string());
-					if (!instrument.empty())
-						return instrument + " on " + nameOf(project, slot).value_or("its track");
-				}
-			return "plugin slot " + std::to_string(slot);
-		}
-
 		// Second pass: the part file into the target's file, at gain, dithered, at most frames frames.
 		void finish(Target& target, const FileFormat& format, int64_t frames, JobContext* job)
 		{
@@ -1276,7 +1255,7 @@ namespace gnubase::engine
 					target.channels = 2;
 				if (target.order.size() != static_cast<size_t>(target.channels))
 					target.order.clear();
-				target.downmix = format.channelMode == "mono" && target.sourceChannels > 1;
+				target.downmix = target.downmix && target.sourceChannels > 1;
 				target.monoGain = target.sourceChannels == 2
 					? static_cast<float>(panGains(m_snapshots.latest().panLaw, 0.0).first)
 					: 1.0F / static_cast<float>(target.sourceChannels);
@@ -1644,7 +1623,8 @@ namespace gnubase::engine
 				const std::optional<std::string> found = nameOf(project, exported);
 				if (!found)
 					throw CommandError("there is no bus or channel " + std::to_string(exported));
-				const auto& layout = speakers(mixdownFormat(snapshot, object, from));
+				const ChannelFormat source = mixdownFormat(snapshot, object, from);
+				const auto& layout = speakers(source);
 				const size_t count = format.channelMode == "split" ? layout.size() : 1;
 				for (size_t c = 0; c < count; ++c)
 				{
@@ -1652,6 +1632,8 @@ namespace gnubase::engine
 					target.object = object;
 					target.exported = exported;
 					target.name = *found;
+					// The first component of Ambisonics is the whole sound field without directions.
+					target.downmix = format.channelMode == "mono" && ambisonicsOrder(source) == 0;
 					std::string stem = exports.empty() ? name : exports.at(position).at("stem").get<std::string>();
 					if (format.format == AudioFormat::OggVorbis && format.channelMode == "interleaved")
 						target.order = vorbisOrder(layout);
@@ -1841,9 +1823,7 @@ namespace gnubase::engine
 			require(format.channelMode != "leftRight" ||
 					(layout.size() >= 2 && layout[0] == Speaker::L && layout[1] == Speaker::R),
 				name.value_or("") + " has no left and right speakers");
-			require(format.format != AudioFormat::Mp3 || format.channelMode != "interleaved" || layout.size() <= 2,
-				name.value_or("") +
-					" has more than two channels, the most an MP3 file has; choose another channelMode");
+			checkFileChannels(request, static_cast<int>(layout.size()), name.value_or(""));
 		}
 		request["channels"] = objects;
 		return request;
@@ -2319,6 +2299,46 @@ namespace gnubase::engine
 		return nameOf(project, object).value_or("");
 	}
 
+	// A slot's plugin and its channel in project.get's project, for errors: e.g. "Gain and pan on Guitar". An
+	// instrument slot's id is its channel's (#73), so it isn't among the slots: name the instrument and its track.
+	std::string slotName(const Json& project, ObjectId slot)
+	{
+		for (const Json& found : project.at("slots"))
+			if (found.at("id") == slot)
+			{
+				const std::string name = found.value("name", std::string());
+				return (name.empty() ? found.at("plugin").get<std::string>() : name) + " on " +
+					nameOf(project, found.at("channel").get<ObjectId>()).value_or("its channel");
+			}
+		for (const Json& channel : project.at("channels"))
+			if (channel.at("id") == slot)
+			{
+				const std::string instrument = channel.value("instrument", std::string());
+				if (!instrument.empty())
+					return instrument + " on " + nameOf(project, slot).value_or("its track");
+			}
+		return "plugin slot " + std::to_string(slot);
+	}
+
+	void checkFileChannels(const Json& settings, int channels, const std::string& source)
+	{
+		const std::string format = settings.value("format", std::string("wav"));
+		if (settings.value("channelMode", std::string("interleaved")) != "interleaved")
+			return;
+		const auto check = [channels, &source](int most, const std::string& count, const std::string& file)
+		{
+			require(channels <= most,
+				source + " has more than " + count + " channels; " + file + " file has at most " + count +
+					" channels, so choose another channelMode");
+		};
+		if (format == "mp3")
+			check(2, "two", "an MP3");
+		else if (format == "flac")
+			check(8, "8", "a FLAC");
+		else if (format == "ogg")
+			check(8, "8", "an Ogg Vorbis");
+	}
+
 	void checkMixdownFormat(const Json& parameters, double projectRate)
 	{
 		(void)formatFrom(parameters, projectRate);
@@ -2348,7 +2368,8 @@ namespace gnubase::engine
 				"lossy mp3 and ogg ignore it and dither. MP3-only mp3BitRate is the constant bit rate in kbit/s "
 				"(default 128): 32 to 320 at 32000, 44100 and 48000 Hz, 8 to 160 at 16000, 22050 and 24000 Hz and 8 "
 				"to 64 at 8000, 11025 and 12000 Hz, the sample rates MP3 has; others are refused, and so are sources "
-				"with more than two channels unless channelMode reduces them. The lowest bit rates, such as 32 to 56 "
+				"with more than two channels, or 8 for flac and ogg, unless channelMode reduces them. The lowest bit "
+				"rates, such as 32 to 56 "
 				"for stereo at 44100 and 48000 Hz, have no room for the encoder's delay, so those files start some 25 "
 				"ms late and are longer than the export. MP3-only mp3HighQuality (default "
 				"false) encodes slower and better at the project's sample rate, or at 44100 or 48000 Hz if MP3 "
@@ -2358,8 +2379,9 @@ namespace gnubase::engine
 				"empty ones are left out. "
 				"channelMode: interleaved (the default) keeps all speakers in one file; split writes a mono file per "
 				"speaker, suffixed -L, -R, -LFE and so on, and each file result includes its speaker. mono sums stereo "
-				"at the project's pan law center gain, averages all surround speakers including LFE, and leaves mono "
-				"unchanged. leftRight extracts only L and R into a stereo file, refusing sources without those "
+				"at the project's pan law center gain, averages all surround speakers including LFE, takes "
+				"the first component of Ambisonics alone, and leaves mono unchanged. leftRight extracts only L and R "
+				"into a stereo file, refusing sources without those "
 				"speakers. "
 				"Modes use the selected point's format, after its panner when applicable, before rate conversion, "
 				"normalization and dither; split files are normalized individually. sampleRate: the file's, converted "

@@ -15,12 +15,18 @@ namespace gnubase::engine
 	Json mixdownParameters();
 	void checkMixdownFormat(const Json& parameters, double projectRate);
 
+	// Throws a CommandError if settings, mixdown.export's, write all of source's channels into one file and its format
+	// can't have as many.
+	void checkFileChannels(const Json& settings, int channels, const std::string& source);
+
 	// The upstream closure of the selected outputs, including sends, MIDI routes and child busses. A channel that isn't
 	// heard (another one's solo, a disabled track) plays silence into it: it is left out, and its plugins aren't made,
 	// unless it sends notes into it (a MIDI send, which plays while it is quiet).
 	std::set<ObjectId> upstreamObjects(const RenderSnapshot& snapshot, const std::vector<ObjectId>& targets);
 	// The name of a bus or of a channel's track in project.get's project, empty if there is none.
 	std::string objectName(const Json& project, ObjectId object);
+	// The plugin in a slot of project.get's project, or a channel's instrument, with its channel's name.
+	std::string slotName(const Json& project, ObjectId slot);
 
 	// How much of what is before a real-time export's range renders in real time; the rest renders as fast as it can.
 	inline constexpr double g_realTimeLeadSeconds = 30.0;

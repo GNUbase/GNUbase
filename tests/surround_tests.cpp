@@ -486,6 +486,31 @@ TEST_CASE("a surround panner change while playing glides", "[integration]")
 	CHECK(most < 0.05); // the sine's steepest is 0.029; a jump from its peak would be 0.5
 }
 
+TEST_CASE("the surround panner's glide ends where it goes while the volume glides on", "[integration]")
+{
+	Room room("5.1");
+	room.set({{"pan", -1.0}});
+	run(room.client, "track.set", {{"track", room.trackId}, {"timeBase", "linear"}});
+	const Json lane =
+		run(room.client, "automationLane.add", {{"track", room.trackId}, {"target", {{"type", "volume"}}}})
+			.at("lane")
+			.at("id");
+	run(room.client, "automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 0}, {"value", 0.0}}, {{"position", 9600}, {"value", -12.0}}}}});
+	run(room.client, "transport.play");
+	run(room.client, "audio.render", {{"frames", 4800}});
+	room.set({{"surround", {{"front", -1.0}}}});
+	run(room.client, "audio.render", {{"frames", 4800}});
+	const std::vector<float> front = room.output(2, 4800, 4800);
+	const auto last = std::find_if(front.rbegin(), front.rend(), [](float sample) { return std::abs(sample) > 1e-6f; });
+	const auto glide = static_cast<int64_t>(front.rend() - last);
+	CHECK(glide > 200);
+	CHECK(glide <= 240); // 5 ms
+	const std::vector<float> rear = room.output(6, 9000, 600);
+	CHECK(*std::max_element(rear.begin(), rear.end()) < 0.15f); // 0.5 at -12 dB
+	CHECK(*std::max_element(rear.begin(), rear.end()) > 0.12f);
+}
+
 TEST_CASE(
 	"the surround panner is saved, undone and linked with the pan, and refused where there is none", "[integration]")
 {

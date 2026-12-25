@@ -271,8 +271,9 @@ namespace gnubase::engine::processors
 			static const std::vector<Builtin> builtins = {
 				{{"ambisonicsRotator", "Ambisonics Rotator",
 					 "Turns the sound field of an Ambisonics channel as it is heard with the head turned by yaw (to "
-					 "the "
-					 "right), pitch (up) and roll (to the right shoulder). Other channels pass unchanged.",
+					 "the right), pitch (up) and roll (to the right shoulder). It takes every channel with 4, 9 or 16 "
+					 "audio channels for Ambisonics, so it also turns quadro, LRCS, LRC+LFE, LRS+LFE, 5.0.4 and "
+					 "7.0.2; those with other numbers pass unchanged.",
 					 false,
 					 {number(AmbisonicsRotator::Yaw, "Yaw", -180.0, 180.0, 0.0, "°"),
 						 number(AmbisonicsRotator::Pitch, "Pitch", -180.0, 180.0, 0.0, "°"),
