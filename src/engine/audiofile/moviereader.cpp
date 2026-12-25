@@ -310,7 +310,7 @@ namespace gnubase::engine::detail
 		};
 	}
 
-	std::unique_ptr<AudioFileReader> openMovieAudio(File file, const std::string& path, MovieAudio audio)
+	std::unique_ptr<AudioFileReader> openMovieAudio(File file, const std::string& path, const MovieAudio& audio)
 	{
 		if (audio.pieces.empty())
 			throw AudioFileError("can't read " + path + ": no audio");
@@ -332,6 +332,6 @@ namespace gnubase::engine::detail
 		{
 			throw AudioFileError("can't read " + path + ": " + error.what());
 		}
-		return openMovieAudio(std::move(file), path, std::move(audio));
+		return openMovieAudio(std::move(file), path, audio);
 	}
 }

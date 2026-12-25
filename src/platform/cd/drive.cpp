@@ -35,7 +35,7 @@ namespace gnubase::cd
 
 #if defined(_WIN32) || defined(__linux__)
 		// What a drive answers to a request for CD-Text: 4 bytes of header and up to 8 languages of 256 packs.
-		constexpr size_t g_cdTextBytes = 4 + (8 * 256 * g_packBytes);
+		constexpr size_t g_cdTextBytes = 4 + (g_packBytes * 8 * 256);
 
 		// Names the tracks as the answer says, which has size bytes.
 		std::vector<Track> named(std::vector<Track> tracks, const std::vector<uint8_t>& answer, size_t size)

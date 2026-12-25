@@ -1145,7 +1145,7 @@ namespace gnubase::engine::detail
 				};
 				audio.skip = frames(stream.skip);
 				audio.length = frames(stream.length);
-				return openMovieAudio(std::move(file), path, std::move(audio));
+				return openMovieAudio(std::move(file), path, audio);
 			}
 			return std::make_unique<AacReader>(std::move(file), path, std::move(stream));
 		}

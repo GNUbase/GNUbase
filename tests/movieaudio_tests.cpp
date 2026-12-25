@@ -54,7 +54,8 @@ namespace
 	}
 
 	// A copy of a fixture that change has edited.
-	template <typename Change> std::string changedCopy(const test::TempDir& dir, const std::string& name, Change change)
+	template <typename Change>
+	std::string changedCopy(const test::TempDir& dir, const std::string& name, const Change& change)
 	{
 		std::ifstream in(fs::u8path(dataFile(name)), std::ios::binary);
 		std::string bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
@@ -183,7 +184,7 @@ TEST_CASE("audioFile.import extracts the audio of video files into the media fol
 	for (const char* name : {"movie-sowt.wav", "movie-pcm.wav", "movie-mp3.wav"})
 		CHECK(fs::is_regular_file(dir.path() / "Audio" / name));
 	const auto reader = AudioFileReader::open((dir.path() / "Audio" / "movie-sowt.wav").u8string());
-	std::vector<float> samples(4800 * 2);
+	std::vector<float> samples(size_t{4800} * 2);
 	REQUIRE(reader->read(samples.data(), 4800) == 4800);
 	CHECK(wrongSamples(samples, 0) == 0);
 }

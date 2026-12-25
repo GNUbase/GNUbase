@@ -37,7 +37,7 @@ namespace gnubase::engine::detail
 	};
 
 	// Throws AudioFileError.
-	std::unique_ptr<AudioFileReader> openMovieAudio(File file, const std::string& path, MovieAudio audio);
+	std::unique_ptr<AudioFileReader> openMovieAudio(File file, const std::string& path, const MovieAudio& audio);
 
 	// Reads the first audio stream of an AVI file. Throws AudioFileError.
 	std::unique_ptr<AudioFileReader> openAviReader(File file, const std::string& path);
