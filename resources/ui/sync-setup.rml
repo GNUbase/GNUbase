@@ -1,0 +1,240 @@
+<!-- SPDX-License-Identifier: GPL-3.0-or-later -->
+<!-- The Project Synchronization Setup dialog (#197, docs/features/sync.md, reference manual pp. 1507-1511): what the
+     project follows (Sources) and what it sends (Destinations). app::AppUi opens it (the UI command window.syncSetup).
+     Every change goes to the engine at once with sync.set, so that the system can be tested with Transport Start/Stop. -->
+<rml>
+<head>
+	<title>Project Synchronization Setup</title>
+	<style>
+		dialog
+		{
+			width: 520dp;
+		}
+
+		panel
+		{
+			height: 340dp;
+			overflow-y: auto;
+		}
+
+		.section
+		{
+			margin: 12dp 12dp 4dp 12dp;
+		}
+
+		.field
+		{
+			display: flex;
+			align-items: center;
+			min-height: 26dp;
+			margin: 0 12dp;
+		}
+
+		.field .label
+		{
+			width: 220dp;
+		}
+
+		.field input.checkbox, .field input.radio
+		{
+			margin-right: 6dp;
+		}
+
+		.field input.text
+		{
+			width: 64dp;
+		}
+
+		.field select
+		{
+			width: 220dp;
+		}
+
+		.row
+		{
+			display: flex;
+			margin: 8dp 12dp 0 12dp;
+		}
+
+		#sync-message
+		{
+			flex: 1;
+		}
+
+		.row button
+		{
+			margin-left: 6dp;
+		}
+	</style>
+	<script>
+		SyncSetup = {}
+		local setup = SyncSetup
+		local settings
+
+		local function escape(text)
+			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
+		end
+
+		local function setFlag(element, name, on)
+			if on then element:SetAttribute(name, "") else element:RemoveAttribute(name) end
+		end
+
+		-- The controls whose value is a member of the settings: the element's id, and where.
+		local checks = {
+			["sync-external"] = {"sources", "externalSync"}, ["sync-detect"] = {"sources", "detectFrameRateChanges"},
+			["sync-always-start"] = {"midiClock", "alwaysSendStart"}, ["sync-in-stop"] = {"midiClock", "sendInStop"}}
+		local numbers = {
+			["sync-lock"] = {"sources", "lockFrames"}, ["sync-drop-out"] = {"sources", "dropOutFrames"},
+			["sync-inhibit"] = {"sources", "inhibitRestart"}}
+		local radios = {["sync-internal"] = "internal", ["sync-mtc"] = "mtc"}
+
+		-- Shows the settings; the MIDI Timecode Settings and Timecode Source Preferences only count for its source.
+		local function show(document)
+			for id, at in pairs(checks) do
+				setFlag(document:GetElementById(id), "checked", settings[at[1]][at[2]])
+			end
+			for id, at in pairs(numbers) do
+				document:GetElementById(id):SetAttribute("value", tostring(settings[at[1]][at[2]]))
+			end
+			for id, source in pairs(radios) do
+				setFlag(document:GetElementById(id), "checked", settings.sources.timecode == source)
+			end
+			for _, id in ipairs{"sync-input", "sync-lock", "sync-drop-out", "sync-inhibit", "sync-detect"} do
+				setFlag(document:GetElementById(id), "disabled", settings.sources.timecode ~= "mtc")
+			end
+		end
+
+		-- A check box per MIDI output port, and for ports that are chosen but not connected.
+		local function destinations(document, kind, ports)
+			local chosen, rows, known = {}, {}, {}
+			for _, key in ipairs(settings[kind].ports) do
+				chosen[key] = true
+			end
+			local function row(key, name)
+				known[key] = true
+				rows[#rows + 1] = '<label class="field"><input type="checkbox" port="' .. escape(key) .. '"' ..
+					(chosen[key] and ' checked=""' or '') .. ' onchange="SyncSetup.port(document, element, \'' .. kind ..
+					'\')"/><span data-i18n-user="">' .. escape(name) .. '</span></label>'
+			end
+			for _, port in ipairs(ports) do
+				if not port.input and port.visible ~= false then
+					row(port.backend .. "/out/" .. port.id, port.showAs)
+				end
+			end
+			for _, key in ipairs(settings[kind].ports) do
+				if not known[key] then row(key, key:match("/out/(.*)") or key) end
+			end
+			document:GetElementById("sync-" .. kind .. "-ports").inner_rml = #rows > 0 and table.concat(rows) or
+				'<div class="field">' .. escape(gnubase.ui.translate{id="syncSetup.noPorts"}) .. '</div>'
+		end
+
+		-- The engine keeps what it refuses out: the controls show what it has.
+		local function set(document, kind, values)
+			local ok, result = pcall(gnubase.sync.set, {[kind] = values})
+			document:GetElementById("sync-message").inner_rml = ok and "" or escape(result)
+			settings = ok and result or gnubase.sync.get()
+			setup.showing = true
+			show(document)
+			setup.showing = false
+		end
+
+		function setup.changed(document, element)
+			if setup.showing then return end
+			local id = element.id
+			if checks[id] then
+				set(document, checks[id][1], {[checks[id][2]] = element:HasAttribute("checked")})
+			elseif numbers[id] then
+				local number = math.tointeger(tonumber(element:GetAttribute("value")))
+				if number then
+					set(document, numbers[id][1], {[numbers[id][2]] = number})
+				else
+					set(document, numbers[id][1], {}) -- what was there
+				end
+			elseif radios[id] then
+				if element:HasAttribute("checked") and settings.sources.timecode ~= radios[id] then
+					set(document, "sources", {timecode = radios[id]})
+				end
+			end
+		end
+
+		function setup.input(document, element)
+			local key = tostring(element:GetAttribute("value") or "")
+			if not setup.showing and key ~= "" and key ~= settings.sources.mtcInput then
+				set(document, "sources", {mtcInput = key})
+			end
+		end
+
+		function setup.port(document, element, kind)
+			if setup.showing then return end -- the check boxes that load made
+			local key, ports = element:GetAttribute("port"), {}
+			for _, port in ipairs(settings[kind].ports) do
+				if port ~= key then ports[#ports + 1] = port end
+			end
+			if element:HasAttribute("checked") then ports[#ports + 1] = key end
+			set(document, kind, {ports = ports})
+		end
+
+		function setup.load(document)
+			settings = gnubase.sync.get()
+			local ports = gnubase.midi.ports().ports
+			local input = settings.sources.mtcInput
+			local found = input == "all"
+			local options = {'<option value="all"' .. (found and ' selected' or '') .. '>' ..
+				escape(gnubase.ui.translate{id="syncSetup.allInputs"}) .. '</option>'}
+			local function option(key, name)
+				found = found or key == input
+				options[#options + 1] = '<option value="' .. escape(key) .. '"' .. (key == input and ' selected' or '') ..
+					' data-i18n-user="">' .. escape(name) .. '</option>'
+			end
+			for _, port in ipairs(ports) do
+				if port.input and port.visible ~= false then
+					option(port.backend .. "/in/" .. port.id, port.showAs)
+				end
+			end
+			if not found then option(input, input:match("/in/(.*)") or input) end
+			setup.showing = true
+			document:GetElementById("sync-input").inner_rml = table.concat(options)
+			show(document)
+			destinations(document, "midiClock", ports)
+			destinations(document, "mtc", ports)
+			setup.showing = false
+		end
+	</script>
+</head>
+<body data-i18n-help="help.dialog.syncSetup" data-i18n-document-title="syncSetup.title" onload="SyncSetup.load(document)">
+	<dialog id="sync-setup">
+		<div class="dialog-titlebar" data-i18n="syncSetup.title"/>
+		<tabset>
+			<tab id="sync-sources-tab" data-i18n="syncSetup.sources"/>
+			<panel>
+				<label class="field"><input type="checkbox" id="sync-external" onchange="SyncSetup.changed(document, element)"/><span data-i18n="syncSetup.externalSync"/></label>
+				<div class="section" data-i18n="syncSetup.timecodeSource"/>
+				<label class="field"><input type="radio" name="sync-source" id="sync-internal" onchange="SyncSetup.changed(document, element)"/><span data-i18n="syncSetup.internal"/></label>
+				<label class="field"><input type="radio" name="sync-source" id="sync-mtc" onchange="SyncSetup.changed(document, element)"/><span data-i18n="syncSetup.mtc"/></label>
+				<div class="section" data-i18n="syncSetup.mtcSettings"/>
+				<div class="field"><span class="label" data-i18n="syncSetup.midiInput"/><select id="sync-input" data-i18n-title="syncSetup.midiInput" onchange="SyncSetup.input(document, element)"/></div>
+				<div class="section" data-i18n="syncSetup.sourcePreferences"/>
+				<div class="field"><span class="label" data-i18n="syncSetup.lockFrames"/><input type="text" id="sync-lock" data-i18n-title="syncSetup.lockFrames" onblur="SyncSetup.changed(document, element)"/></div>
+				<div class="field"><span class="label" data-i18n="syncSetup.dropOutFrames"/><input type="text" id="sync-drop-out" data-i18n-title="syncSetup.dropOutFrames" onblur="SyncSetup.changed(document, element)"/></div>
+				<div class="field"><span class="label" data-i18n="syncSetup.inhibitRestart"/><input type="text" id="sync-inhibit" data-i18n-title="syncSetup.inhibitRestart" onblur="SyncSetup.changed(document, element)"/></div>
+				<label class="field"><input type="checkbox" id="sync-detect" onchange="SyncSetup.changed(document, element)"/><span data-i18n="syncSetup.detectFrameRateChanges"/></label>
+			</panel>
+			<tab id="sync-destinations-tab" data-i18n="syncSetup.destinations"/>
+			<panel>
+				<div class="section" data-i18n="syncSetup.clockDestinations"/>
+				<div id="sync-midiClock-ports"/>
+				<div class="section" data-i18n="syncSetup.clockPreferences"/>
+				<label class="field"><input type="checkbox" id="sync-always-start" onchange="SyncSetup.changed(document, element)"/><span data-i18n="syncSetup.alwaysSendStart"/></label>
+				<label class="field"><input type="checkbox" id="sync-in-stop" onchange="SyncSetup.changed(document, element)"/><span data-i18n="syncSetup.sendInStop"/></label>
+				<div class="section" data-i18n="syncSetup.mtcDestinations"/>
+				<div id="sync-mtc-ports"/>
+			</panel>
+		</tabset>
+		<div class="row">
+			<div id="sync-message"/>
+			<button id="sync-start-stop" onclick="gnubase.transport.toggle()" data-i18n="syncSetup.startStop"/>
+			<button id="sync-close" class="primary" result="ok" data-i18n="common.close"/>
+		</div>
+	</dialog>
+</body>
+</rml>

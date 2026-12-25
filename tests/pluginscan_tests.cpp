@@ -860,6 +860,7 @@ TEST_CASE("a project opened before the scan is done gets its plugins once their 
 	// The scan finds it in the first file and then hangs in the second one, longer than this test takes.
 	run(client, "plugins.scan", {{"paths", {gain, hang}}, {"timeout", 600000}});
 	REQUIRE(waitForStatus("active"));
+	test::waitForPlugin(client, slot); // the project knows its parameters only once the graph has it
 	const Json parameter =
 		run(client, "parameter.get", {{"channel", channel}, {"target", target(slot)}}).at("parameter");
 	CHECK(parameter.at("value") == -6.0);

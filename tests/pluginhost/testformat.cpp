@@ -1863,8 +1863,16 @@ namespace gnubase::testformat
 			// Render
 			bool hasHardRealtimeRequirement() const override { return m_hardRealtime; }
 
-			// KeySwitches: none, but the extension is there for the coverage tests.
-			std::vector<KeySwitch> keySwitches() override { return {}; }
+			// KeySwitches: the instruments', other ones with the Soft preset, so tests see whose they get. An effect
+			// has none, but the extension for the coverage tests.
+			std::vector<KeySwitch> keySwitches() override
+			{
+				if (!m_instrument)
+					return {};
+				if (m_brushKit)
+					return {KeySwitch{"Pizzicato", 26}};
+				return {KeySwitch{"Legato", 24}, KeySwitch{"Tremolo", 25}};
+			}
 
 			// NoteExpressions: a common one and one of its own that are right, among broken ones the proxy leaves out.
 			std::vector<NoteExpressionInfo> noteExpressions(uint32_t /*port*/, uint32_t /*channel*/) override
