@@ -355,6 +355,8 @@ namespace gnubase::engine
 
 		// What the plugin.* commands report as a slot's status: the audio engine's (AudioEngine::slotStatus).
 		void setSlotStatus(std::function<std::string(ObjectId slot)> status) { m_slotStatus = std::move(status); }
+		// The plugins that couldn't be loaded, for plugin.problems: AudioEngine::pluginProblems.
+		void setPluginProblems(std::function<Json()> problems) { m_pluginProblems = std::move(problems); }
 		// The plugin's own value texts (Params::paramValueToText and paramTextToValue), wired by Engine to
 		// AudioEngine::slotParameterValueToText and slotParameterTextToValue. Optional for commands without a live
 		// plugin: then the generic number texts are used.
@@ -534,6 +536,8 @@ namespace gnubase::engine
 		// A slot of the project as the plugin.* commands and their plugin.changed events describe it, with its index
 		// and status; null for no such slot. Only on the command thread.
 		Json describeSlot(const Project& project, ObjectId slot) const;
+		// The name of a plugin instrument: the plugin manager's, else the project file's, else the id.
+		std::string instrumentName(const std::string& plugin) const;
 		// Announces what changed from before to after with the events that redoing it would send, for an edit that
 		// changes much at once, such as track.import.
 		void announceChange(const Project& before, const Project& after, CommandContext& context) const;
@@ -912,6 +916,9 @@ namespace gnubase::engine
 		// copy. Shared like m_clipboard, so that an edit can keep the one before it and put it back if it fails.
 		std::shared_ptr<const LaneClipboard> m_laneClipboard;
 		std::function<std::string(ObjectId)> m_slotStatus;
+		std::function<Json()> m_pluginProblems;
+		// A plugin's name by its id, as the plugin manager knows it; empty for one it doesn't.
+		std::function<std::string(const std::string&)> m_pluginName;
 		SlotParameterText m_slotParameterText;
 		std::function<std::vector<plugin::RemoteControlsPage>(ObjectId slot)> m_slotRemoteControls;
 		std::function<std::vector<plugin::AudioPortInfo>(ObjectId slot)> m_slotOutputs;
