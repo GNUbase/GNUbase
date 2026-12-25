@@ -1,0 +1,80 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# The plugin bridge and the Audio Units on Apple Silicon (docs/features/plugin-bridges.md, docs/features/au-adapter.md):
+# an arm64 build runs x86_64 test plugins in the plugin host that Rosetta runs, and the Audio Unit adapter's tests with
+# their editor frames. ui-macos.yml builds no test plugins, and hosted Apple Silicon runners often never pick jobs up,
+# so this runs once a week, by hand, and for pull requests that change what it tests. A failure on main opens an issue,
+# or comments on the open one.
+name: Plugin bridge and Audio Units (macOS)
+
+on:
+  schedule:
+    - cron: "0 6 * * 0" # Sundays, 06:00 UTC
+  workflow_dispatch:
+  pull_request:
+    paths:
+      - .github/workflows/macos-plugins.yml
+      - cmake/bridges.cmake
+      - src/engine/plugins/pluginbinary.*
+      - src/pluginhost/au/**
+      - src/pluginhost/editorframes.mm
+      - tests/au_adapter_tests.mm
+      - tests/pluginbridge_tests.cpp
+      - tests/plugins/au/**
+
+permissions:
+  contents: read
+  issues: write # tools/report-ci-failure.sh
+
+concurrency:
+  group: macos-plugins-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  plugins:
+    timeout-minutes: 150 # a build without a compiler cache takes up to 104 (ui-macos.yml)
+    runs-on: macos-15
+    env:
+      CCACHE_DIR: ${{ github.workspace }}/.ccache
+      CCACHE_MAXSIZE: 1G
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          submodules: recursive
+
+      # As in ci.yml: the recursive checkout skips the VST3 SDK (update = none in .gitmodules).
+      - name: Fetch the VST3 SDK
+        run: |
+          git submodule update --init --checkout ext/vst3sdk
+          git -C ext/vst3sdk submodule update --init base cmake pluginterfaces public.sdk
+
+      - name: Install packages
+        timeout-minutes: 15
+        run: brew install ninja ccache
+
+      - name: Install Rosetta
+        run: arch -x86_64 /usr/bin/true || softwareupdate --install-rosetta --agree-to-license
+
+      # The cache of ui-macos.yml, which compiles most of the same files. This job saves none of its own.
+      - name: Restore the compiler cache
+        uses: actions/cache/restore@v6
+        with:
+          path: .ccache
+          key: ccache-ui-macos-arm64-${{ github.sha }}
+          restore-keys: ccache-ui-macos-arm64-
+
+      - name: Configure
+        run: >-
+          cmake --preset macos -DCMAKE_OSX_ARCHITECTURES=arm64
+          -DCMAKE_C_COMPILER_LAUNCHER=ccache -DCMAKE_CXX_COMPILER_LAUNCHER=ccache -DCMAKE_DISABLE_PRECOMPILE_HEADERS=ON
+
+      - name: Build
+        run: cmake --build --preset macos --config Release --target gnubase-tests
+
+      - name: Test
+        run: build/macos/bin/Release/gnubase-tests "[bridge],[au]"
+
+      - name: Report the failure
+        if: failure() && github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: tools/report-ci-failure.sh "The plugin bridge or the Audio Units fail on macOS"

@@ -133,7 +133,7 @@ endforeach()
 # Audio Units: the plugins that the adapter's tests (au_adapter_tests.mm) and the bridges' tests load. Their wrapper is
 # compiled for each, as its Cocoa view needs a class name of its own in every bundle that one process loads.
 if(APPLE)
-	foreach(name gain latency sidechain stateblob synth)
+	foreach(name gain latency paramstress sidechain stateblob synth)
 		set(target gnubase-test-${name}-au)
 		add_library(${target} MODULE au/wrapper.mm common/testplugin.cpp common/testplugin.h common/${name}.cpp)
 		string(SUBSTRING ${name} 0 4 auSubtype)
@@ -149,7 +149,7 @@ if(APPLE)
 		set_source_files_properties(au/wrapper.mm PROPERTIES COMPILE_OPTIONS -fobjc-arc)
 		target_compile_definitions(${target} PRIVATE GNUBASE_TEST_AU_VIEW=GNUbaseTest${auName}View)
 		target_link_libraries(${target} PRIVATE "-framework AppKit" "-framework AudioToolbox" "-framework AudioUnit"
-			"-framework CoreFoundation")
+			"-framework CoreFoundation" "-framework CoreMIDI")
 		target_link_options(${target} PRIVATE "LINKER:-exported_symbol,_gnubaseTestAuFactory")
 		set_target_properties(${target} PROPERTIES OUTPUT_NAME gnubase-test-${name} PREFIX ""
 			BUNDLE TRUE BUNDLE_EXTENSION component

@@ -260,22 +260,28 @@ namespace gnubase::pluginhost::au
 		}
 	}
 
+	std::vector<AudioUnitParameterID> AuPlugin::parameterList() const
+	{
+		UInt32 size = 0;
+		if (AudioUnitGetPropertyInfo(
+				m_unit, kAudioUnitProperty_ParameterList, kAudioUnitScope_Global, 0, &size, nullptr) != noErr)
+			return {};
+		std::vector<AudioUnitParameterID> ids(size / sizeof(AudioUnitParameterID));
+		if (ids.empty() ||
+			AudioUnitGetProperty(
+				m_unit, kAudioUnitProperty_ParameterList, kAudioUnitScope_Global, 0, ids.data(), &size) != noErr)
+			return {};
+		ids.resize(size / sizeof(AudioUnitParameterID));
+		return ids;
+	}
+
 	void AuPlugin::readParams()
 	{
 		m_params.clear();
 		m_paramIds.clear();
 		m_paramsOutdated = false;
-		UInt32 size = 0;
-		if (AudioUnitGetPropertyInfo(
-				m_unit, kAudioUnitProperty_ParameterList, kAudioUnitScope_Global, 0, &size, nullptr) != noErr)
-			return;
-		std::vector<AudioUnitParameterID> ids(size / sizeof(AudioUnitParameterID));
-		if (ids.empty() ||
-			AudioUnitGetProperty(
-				m_unit, kAudioUnitProperty_ParameterList, kAudioUnitScope_Global, 0, ids.data(), &size) != noErr)
-			return;
-		ids.resize(size / sizeof(AudioUnitParameterID));
-		for (const AudioUnitParameterID id : ids)
+		m_listedParams = parameterList();
+		for (const AudioUnitParameterID id : m_listedParams)
 			readParam(id);
 		for (Param& param : m_params)
 			m_paramIds.emplace_back(param.info.id, &param);
@@ -400,8 +406,9 @@ namespace gnubase::pluginhost::au
 		switch (id)
 		{
 		case kAudioUnitProperty_Latency:
-			if (!m_active)
-				return; // read when it is activated
+			// Read when it is activated. Units post it from Initialize too, which must not restart them again.
+			if (!m_active || readLatency() == m_latency)
+				return;
 			if (m_hostLatency != nullptr)
 				m_hostLatency->latencyChanged();
 			m_host.requestRestart();
@@ -413,10 +420,10 @@ namespace gnubase::pluginhost::au
 			return;
 		case kAudioUnitProperty_ParameterList:
 			m_paramsOutdated = true;
-			if (m_active)
-				m_host.requestRestart();
-			else
+			if (!m_active)
 				m_host.requestCallback();
+			else if (parameterList() != m_listedParams) // as for the latency
+				m_host.requestRestart();
 			return;
 		default: // another preset
 			if (m_hostParams != nullptr)
@@ -424,11 +431,11 @@ namespace gnubase::pluginhost::au
 		}
 	}
 
-	void AuPlugin::readLatency()
+	uint32_t AuPlugin::readLatency() const
 	{
 		Float64 seconds = 0.0;
 		property(kAudioUnitProperty_Latency, seconds, kAudioUnitScope_Global, 0);
-		m_latency = seconds > 0.0 && seconds < 60.0 ? static_cast<uint32_t>(std::lround(seconds * m_sampleRate)) : 0;
+		return seconds > 0.0 && seconds < 60.0 ? static_cast<uint32_t>(std::lround(seconds * m_sampleRate)) : 0;
 	}
 
 	void AuPlugin::readTail()
@@ -680,7 +687,7 @@ namespace gnubase::pluginhost::au
 		m_sampleTime = 0.0;
 		m_renderFailed = false;
 		m_converter.reset();
-		readLatency();
+		m_latency = readLatency();
 		readTail();
 		m_active = true;
 		return true;

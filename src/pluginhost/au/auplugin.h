@@ -25,8 +25,7 @@ namespace gnubase::pluginhost::au
 	// One version 2 Audio Unit as a GNUbase plugin (docs/features/au-adapter.md):
 	// - Its input and output elements are audio ports.
 	// - Its global parameters are the parameters, with the unit's own ids. Changes split the block into sub-blocks of
-	// at
-	//   least plugin::g_minParameterSubBlock frames.
+	//   at least plugin::g_minParameterSubBlock frames.
 	// - Notes go in as MIDI 1.0, and what the unit's MIDI output callback gives comes back as MIDI.
 	// - The state is the unit's ClassInfo property list as XML, which is what an .aupreset file has.
 	// What the unit changes itself, e.g. in its view, arrives through an event listener on the main run loop.
@@ -117,10 +116,11 @@ namespace gnubase::pluginhost::au
 		void readPorts(bool input);
 		bool supportsChannels(uint32_t inputs, uint32_t outputs) const;
 		bool setFormat(bool input, uint32_t element, uint32_t channels, double sampleRate);
+		std::vector<AudioUnitParameterID> parameterList() const;
 		void readParams();
 		void readParam(AudioUnitParameterID id);
 		void listen();
-		void readLatency();
+		uint32_t readLatency() const; // in frames
 		void readTail();
 		void tellView();
 
@@ -160,6 +160,7 @@ namespace gnubase::pluginhost::au
 		AUEventListenerRef m_listener = nullptr;
 		std::vector<Port> m_inputs;
 		std::vector<Port> m_outputs;
+		std::vector<AudioUnitParameterID> m_listedParams;    // as the unit listed them when they were read
 		std::deque<Param> m_params;                          // in the unit's order
 		std::vector<std::pair<uint32_t, Param*>> m_paramIds; // sorted
 		bool m_takesMidi = false;

@@ -47,8 +47,9 @@ Setting Crash on load or Hang on load does nothing by itself, so a host can save
 - `vst3/wrapper.cpp`: turns a test plugin into a VST3 plugin: the module entry points and `GetPluginFactory`, a factory with one class, and a single component that is processor and edit controller at once (see below).
 - `common/Info.plist.in`: the Info.plist of the macOS bundles of both formats.
 - `au/wrapper.mm`, `au/Info.plist.in`: turn a test plugin into a version 2 Audio Unit on macOS, with a Cocoa view that
-  edits the first parameter when it is clicked. Built for gain, latency, sidechain, stateblob and synth, into
-  `<build>/plugins/<config>/au/gnubase-test-<name>.component`.
+  edits the first parameter when it is clicked. Its initialization posts changes of the latency, the parameters and the
+  tail that didn't happen, and an instrument sends the MIDI it gets to its MIDI output. Built for gain, latency,
+  paramstress, sidechain, stateblob and synth, into `<build>/plugins/<config>/au/gnubase-test-<name>.component`.
 
 Each plugin is built from its own file plus the shared code into a plugin of its own per format, so a test can load, scan or blocklist one without the others. Another format only needs another wrapper; the plugins themselves stay the same.
 

@@ -53,6 +53,7 @@ namespace
 	class LocalHost final : public plugin::Host,
 							public plugin::HostParams,
 							public plugin::HostLatency,
+							public plugin::HostTail,
 							public plugin::HostGui
 	{
 	public:
@@ -61,11 +62,13 @@ namespace
 		void requestCallback() override { ++callbacks; }
 		void* extension(std::string_view id) override
 		{
-			return plugin::provide<plugin::HostParams, plugin::HostLatency, plugin::HostGui>(this, id);
+			return plugin::provide<plugin::HostParams, plugin::HostLatency, plugin::HostTail, plugin::HostGui>(
+				this, id);
 		}
 		void rescanParams(uint32_t what) override { rescans |= what; }
 		void requestParamFlush() override { ++flushes; }
 		void latencyChanged() override { ++latencyChanges; }
+		void tailChanged() override { ++tailChanges; }
 		bool guiRequestResize(uint32_t width, uint32_t height) override
 		{
 			resizes.emplace_back(width, height);
@@ -80,6 +83,7 @@ namespace
 		std::atomic<int> callbacks{0};
 		int flushes = 0;
 		int latencyChanges = 0;
+		int tailChanges = 0;
 		uint32_t rescans = 0;
 		std::vector<std::pair<uint32_t, uint32_t>> resizes;
 	};
@@ -133,6 +137,12 @@ namespace
 			plugin::EventList in(events.size() + 1, 0, 0);
 			for (const plugin::Event& event : events)
 				REQUIRE(in.push(event));
+			return process(in, transport);
+		}
+
+		plugin::ProcessStatus process(
+			const plugin::EventList& in, const std::vector<plugin::TransportSegment>& transport)
+		{
 			std::vector<std::vector<float*>> pointers;
 			std::array<std::vector<plugin::AudioBuffer>, 2> buffers;
 			pointers.reserve(inputs.size() + outputs.size());
@@ -186,6 +196,16 @@ namespace
 		return event;
 	}
 
+	plugin::Event midi(uint32_t offset, uint32_t status, uint32_t data1, uint32_t data2 = 0)
+	{
+		plugin::Event event;
+		event.offset = offset;
+		event.type = plugin::EventType::Midi;
+		event.port = 0;
+		event.data[0] = status | (data1 << 8U) | (data2 << 16U);
+		return event;
+	}
+
 	double valueOf(plugin::Plugin& plugin, uint32_t id)
 	{
 		double value = -1000.0;
@@ -210,6 +230,14 @@ namespace
 			CFRunLoopRunInMode(kCFRunLoopDefaultMode, 0.01, true);
 		}
 		return true;
+	}
+
+	// Starts a unit and hears what it posts while it initializes: the tail last.
+	void startAndListen(Fixture& unit)
+	{
+		const int heard = unit.host.tailChanges;
+		unit.start();
+		CHECK(runUntil([&] { return unit.host.tailChanges > heard; }));
 	}
 
 	bool eventually(const std::function<bool()>& condition)
@@ -243,7 +271,7 @@ namespace
 	}
 }
 
-TEST_CASE("the Audio Unit adapter lists the units of a component from its Info.plist", "[integration]")
+TEST_CASE("the Audio Unit adapter lists the units of a component from its Info.plist", "[integration][au]")
 {
 	const std::unique_ptr<pluginhost::Format> format = pluginhost::makeAuFormat();
 	CHECK(format->name() == "au");
@@ -270,7 +298,7 @@ TEST_CASE("the Audio Unit adapter lists the units of a component from its Info.p
 	CHECK(format->load(other.string())->count() == 0);
 }
 
-TEST_CASE("an Audio Unit's parameters have the unit's names, ranges and texts", "[integration]")
+TEST_CASE("an Audio Unit's parameters have the unit's names, ranges and texts", "[integration][au]")
 {
 	Fixture gain(component("gain"));
 	const auto& params = ext<plugin::Params>(*gain.plugin);
@@ -294,7 +322,41 @@ TEST_CASE("an Audio Unit's parameters have the unit's names, ranges and texts", 
 	CHECK(!params.paramValue(2, value));
 }
 
-TEST_CASE("an Audio Unit gets its input and parameter changes at their frames, without allocating", "[integration]")
+TEST_CASE("an Audio Unit's names for the values of a parameter are its texts, in both directions", "[integration][au]")
+{
+	Fixture stress(component("paramstress"));
+	const auto& params = ext<plugin::Params>(*stress.plugin);
+	plugin::ParamInfo info;
+	REQUIRE(params.paramInfo(3, info));
+	REQUIRE(info.id == 114);
+	CHECK(info.flags == (plugin::ParamInfo::Automatable | plugin::ParamInfo::Stepped | plugin::ParamInfo::Enum));
+	CHECK(info.stepCount == 3);
+	std::string text;
+	CHECK(params.paramValueToText(114, 0.0, text));
+	CHECK(text == "Sine");
+	CHECK(params.paramValueToText(114, 2.0, text));
+	CHECK(text == "Saw");
+	CHECK(params.paramValueToText(114, 9.0, text));
+	CHECK(text == "Square");
+	double value = 0.0;
+	CHECK(params.paramTextToValue(114, "Square", value));
+	CHECK(value == 3.0);
+	CHECK(params.paramTextToValue(114, "triangle", value));
+	CHECK(value == 1.0);
+	CHECK(!params.paramTextToValue(114, "Noise", value));
+
+	// Steps without names are numbers.
+	REQUIRE(params.paramInfo(2, info));
+	REQUIRE(info.id == 107);
+	CHECK(info.flags == (plugin::ParamInfo::Automatable | plugin::ParamInfo::Stepped));
+	CHECK(info.stepCount == 200);
+	CHECK(params.paramValueToText(107, -7.0, text));
+	CHECK(text == "-7");
+	CHECK(params.paramTextToValue(107, "-7", value));
+	CHECK(value == -7.0);
+}
+
+TEST_CASE("an Audio Unit gets its input and parameter changes at their frames, without allocating", "[integration][au]")
 {
 	Fixture gain(component("gain"));
 	gain.start();
@@ -319,12 +381,12 @@ TEST_CASE("an Audio Unit gets its input and parameter changes at their frames, w
 	gain.stop();
 }
 
-TEST_CASE("an Audio Unit instrument plays notes, and its tail is known", "[integration]")
+TEST_CASE("an Audio Unit instrument plays notes, and its tail is known", "[integration][au]")
 {
 	Fixture synth(component("synth"));
 	const auto& notes = ext<plugin::NotePorts>(*synth.plugin);
 	CHECK(notes.notePortCount(true) == 1);
-	CHECK(notes.notePortCount(false) == 0);
+	CHECK(notes.notePortCount(false) == 1);
 	synth.start();
 	CHECK(synth.inputs.empty());
 	CHECK(ext<plugin::Tail>(*synth.plugin).tail() == 96000);
@@ -342,7 +404,41 @@ TEST_CASE("an Audio Unit instrument plays notes, and its tail is known", "[integ
 	synth.stop();
 }
 
-TEST_CASE("an Audio Unit's second input is a side-chain", "[integration]")
+TEST_CASE("an Audio Unit's MIDI output comes back at its frames, without allocating", "[integration][au]")
+{
+	Fixture synth(component("synth")); // it sends what it gets
+	synth.start();
+	const std::vector<uint8_t> exclusive{0xF0, 0x7D, 0x01, 0x02, 0xF7};
+	plugin::EventList in(8, 64, 0);
+	// Three messages of a frame are one packet.
+	REQUIRE(in.push(midi(10, 0x90, 60, 100)));
+	REQUIRE(in.push(midi(10, 0xC0, 5)));
+	REQUIRE(in.push(midi(10, 0xB0, 7, 90)));
+	REQUIRE(in.push(param(1, -6.0, 64))); // a second sub-block
+	REQUIRE(in.push(midi(100, 0x91, 62, 80)));
+	// A unit gets it without a frame, and the list stays in order.
+	REQUIRE(in.pushSysex(120, 0, exclusive.data(), static_cast<uint32_t>(exclusive.size())));
+	CHECK(synth.process(in, {plugin::TransportSegment()}) == plugin::ProcessStatus::Continue);
+	const plugin::EventList& out = synth.out;
+	REQUIRE(out.size() == 5);
+	const std::array<std::pair<uint32_t, uint32_t>, 4> messages{
+		{{10, 0x643C90}, {10, 0x05C0}, {10, 0x5A07B0}, {100, 0x503E91}}};
+	for (size_t i = 0; i < messages.size(); ++i)
+	{
+		CAPTURE(i);
+		CHECK(out[i].type == plugin::EventType::Midi);
+		CHECK(out[i].offset == messages[i].first);
+		CHECK(out[i].data[0] == messages[i].second);
+	}
+	REQUIRE(out[4].type == plugin::EventType::Sysex);
+	CHECK(out[4].offset == 100);
+	CHECK(std::vector<uint8_t>(out.bytes(out[4]), out.bytes(out[4]) + out[4].data[1]) == exclusive);
+	synth.process();
+	CHECK(synth.out.empty());
+	synth.stop();
+}
+
+TEST_CASE("an Audio Unit's second input is a side-chain", "[integration][au]")
 {
 	Fixture sidechain(component("sidechain"));
 	plugin::AudioPortInfo info;
@@ -360,22 +456,49 @@ TEST_CASE("an Audio Unit's second input is a side-chain", "[integration]")
 	sidechain.stop();
 }
 
-TEST_CASE("an Audio Unit that changes its latency asks for a restart", "[integration]")
+TEST_CASE("an Audio Unit restarts for another latency, not for a post of the same one", "[integration][au]")
 {
 	Fixture delay(component("latency"));
 	delay.realtime = false; // the test plugin says so in the block, and the system's listener allocates
-	delay.start();
+	startAndListen(delay);
+	CHECK(delay.host.restarts == 0);
+	CHECK(delay.host.latencyChanges == 0);
 	CHECK(ext<plugin::Latency>(*delay.plugin).latency() == 64);
 	delay.process({param(1, 480.0)});
 	CHECK(runUntil([&] { return delay.host.restarts > 0; }));
 	CHECK(delay.host.latencyChanges == 1);
 	delay.stop();
-	delay.start();
+	delay.host.restarts = 0;
+	startAndListen(delay);
+	CHECK(delay.host.restarts == 0);
 	CHECK(ext<plugin::Latency>(*delay.plugin).latency() == 480);
 	delay.stop();
 }
 
-TEST_CASE("an Audio Unit's state is an aupreset property list, and its factory presets load", "[integration]")
+TEST_CASE("an Audio Unit restarts for other parameters, which are read once it is inactive", "[integration][au]")
+{
+	Fixture synth(component("synth"));
+	synth.realtime = false; // as for the latency
+	const auto& params = ext<plugin::Params>(*synth.plugin);
+	startAndListen(synth);
+	CHECK(synth.host.restarts == 0);
+	synth.process({midi(0, 0xB0, 3, 127)}); // takes the last parameter off the unit's list
+	CHECK(runUntil([&] { return synth.host.restarts > 0; }));
+	CHECK(params.paramCount() == 2);
+	CHECK((synth.host.rescans & plugin::HostParams::All) == 0);
+	synth.stop();
+	CHECK(params.paramCount() == 1);
+	CHECK((synth.host.rescans & plugin::HostParams::All) != 0);
+	double value = 0.0;
+	CHECK(params.paramValue(1, value));
+	CHECK(!params.paramValue(2, value));
+	synth.host.restarts = 0;
+	startAndListen(synth);
+	CHECK(synth.host.restarts == 0);
+	synth.stop();
+}
+
+TEST_CASE("an Audio Unit's state is an aupreset property list, and its factory presets load", "[integration][au]")
 {
 	Fixture synth(component("synth"));
 	auto& state = ext<plugin::State>(*synth.plugin);
@@ -402,7 +525,7 @@ TEST_CASE("an Audio Unit's state is an aupreset property list, and its factory p
 	CHECK(!gainState.loadState(nullptr, 0, plugin::StateContext::Project));
 }
 
-TEST_CASE("an Audio Unit's Cocoa view edits parameters, hears of automation and is resized", "[integration]")
+TEST_CASE("an Audio Unit's Cocoa view edits parameters, hears of automation and is resized", "[integration][au]")
 {
 	@autoreleasepool
 	{
@@ -459,7 +582,7 @@ TEST_CASE("an Audio Unit's Cocoa view edits parameters, hears of automation and 
 	}
 }
 
-TEST_CASE("an Audio Unit asks the adapter for the transport", "[integration]")
+TEST_CASE("an Audio Unit asks the adapter for the transport", "[integration][au]")
 {
 	@autoreleasepool
 	{
@@ -492,7 +615,7 @@ TEST_CASE("an Audio Unit asks the adapter for the transport", "[integration]")
 	}
 }
 
-TEST_CASE("an Audio Unit runs in a plugin host process, with its editor in a frame", "[integration]")
+TEST_CASE("an Audio Unit runs in a plugin host process, with its editor in a frame", "[integration][au]")
 {
 	const plugins::PluginScanner::Result scanned =
 		plugins::PluginScanner(GNUBASE_SHIPPED_PLUGINHOST).scan(component("gain"), test::g_waitTimeout);
@@ -529,7 +652,7 @@ TEST_CASE("an Audio Unit runs in a plugin host process, with its editor in a fra
 	CHECK(remote->failure() == plugin::remote::Failure::None);
 }
 
-TEST_CASE("the system's own Audio Units are found by a scan, process and keep their state", "[integration][slow]")
+TEST_CASE("the system's own Audio Units are found by a scan, process and keep their state", "[integration][slow][au]")
 {
 	const plugins::PluginScanner::Result scanned =
 		plugins::PluginScanner(GNUBASE_SHIPPED_PLUGINHOST).scan(g_systemUnits, test::g_waitTimeout);

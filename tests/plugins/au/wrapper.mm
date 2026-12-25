@@ -2,6 +2,8 @@
 // Turns a test plugin (common/testplugin.h) into a version 2 Audio Unit: the factory function and the unit's calls with
 // properties, parameters, MIDI input, side-chain, presets, the state as ClassInfo and a Cocoa view. Compiled for every
 // Audio Unit test plugin, as the view's class needs a name of its own in each: GNUBASE_TEST_AU_VIEW.
+// - Initialize posts that the latency, the parameters and the tail changed, though none did, as some units do.
+// - An instrument sends the MIDI it gets to its MIDI output, and controller 3 takes its last parameter off the list.
 #include "../common/testplugin.h"
 
 #include <algorithm>
@@ -15,6 +17,7 @@
 #import <AppKit/AppKit.h>
 #import <AudioToolbox/AUCocoaUIView.h>
 #import <AudioToolbox/AudioToolbox.h>
+#import <CoreMIDI/CoreMIDI.h>
 
 // The view: a click on it is a user's drag of the first parameter to its maximum, and a right click doubles its width.
 // Its toolTip counts the changes of that parameter that it hears of, and its accessibilityHelp says what the unit last
@@ -27,6 +30,7 @@ namespace gnubase::testplugins
 	namespace
 	{
 		constexpr size_t g_maxEvents = 4096;
+		constexpr uint32_t g_hideController = 3;
 		NSString* const g_stateKey = @"gnubase-test-state";
 		constexpr AudioUnitPropertyID g_transportProperty = 64000; // units have their own from here on
 
@@ -65,6 +69,7 @@ namespace gnubase::testplugins
 					return noErr;
 				};
 				m_interface.Lookup = lookup;
+				clearEcho();
 				m_events.reserve(g_maxEvents);
 				const auto presets = m_plugin->presets();
 				for (size_t i = 0; i < presets.size(); ++i)
@@ -86,7 +91,11 @@ namespace gnubase::testplugins
 			AudioComponentPlugInInterface* interface() { return &m_interface; }
 
 			// Host
-			void requestRestart() override { notify(kAudioUnitProperty_Latency); }
+			void requestRestart() override
+			{
+				m_latencyChanged = true;
+				notify(kAudioUnitProperty_Latency);
+			}
 			void requestValuesRescan() override { notify(kAudioUnitProperty_PresentPreset); }
 
 			// EventInput: the MIDI and the parameter changes for the next block.
@@ -205,12 +214,19 @@ namespace gnubase::testplugins
 						{
 							of(self).m_plugin->resetState();
 							of(self).m_events.clear();
+							of(self).clearEcho();
 							return noErr;
 						});
 				case kMusicDeviceMIDIEventSelect:
 					return method(+[](void* self, UInt32 status, UInt32 data1, UInt32 data2, UInt32 offset) -> OSStatus
 						{
 							of(self).midi(status, data1, data2, offset);
+							return noErr;
+						});
+				case kMusicDeviceSysExSelect:
+					return method(+[](void* self, const UInt8* data, UInt32 size) -> OSStatus
+						{
+							of(self).echo(0, data, size);
 							return noErr;
 						});
 				default:
@@ -224,7 +240,20 @@ namespace gnubase::testplugins
 					channel.assign(m_maxFrames, 0.0F);
 				m_plugin->activate(m_format.mSampleRate, m_maxFrames);
 				m_plugin->resetState();
+				m_latencyChanged = false;
+				for (const AudioUnitPropertyID property :
+					{kAudioUnitProperty_Latency, kAudioUnitProperty_ParameterList, kAudioUnitProperty_TailTime})
+					notify(property);
 				return noErr;
+			}
+
+			// The latency in samples: once the plugin asked for a restart, the one that it will have then.
+			double latency() const
+			{
+				double wanted = 0.0;
+				if (m_latencyChanged && m_plugin->paramValue(m_plugin->params().front().id, wanted))
+					return wanted;
+				return m_plugin->latency();
 			}
 
 			uint32_t inputCount() const
@@ -262,19 +291,31 @@ namespace gnubase::testplugins
 				case g_transportProperty:
 					return give(m_heard, data, size);
 				case kAudioUnitProperty_Latency:
-					return give(Float64{m_plugin->latency() / m_format.mSampleRate}, data, size);
+					return give(Float64{latency() / m_format.mSampleRate}, data, size);
 				case kAudioUnitProperty_TailTime:
 					return give(Float64{m_plugin->tailSeconds()}, data, size);
 				case kAudioUnitProperty_ParameterList:
+				{
 					if (scope != kAudioUnitScope_Global)
 					{
 						size = 0;
 						return noErr;
 					}
-					size = static_cast<UInt32>(params.size() * sizeof(AudioUnitParameterID));
+					const size_t count = params.size() - (m_lastParamHidden ? 1 : 0);
+					size = static_cast<UInt32>(count * sizeof(AudioUnitParameterID));
 					if (data != nullptr)
-						std::transform(params.begin(), params.end(), static_cast<AudioUnitParameterID*>(data),
+						std::transform(params.data(), params.data() + count, static_cast<AudioUnitParameterID*>(data),
 							[](const ParamInfo& info) { return info.id; });
+					return noErr;
+				}
+				case kAudioUnitProperty_ParameterValueStrings:
+					return valueStrings(element, data, size);
+				case kAudioUnitProperty_MIDIOutputCallbackInfo:
+					if (!pluginDescriptor().instrument)
+						return kAudioUnitErr_InvalidProperty;
+					size = sizeof(CFArrayRef);
+					if (data != nullptr)
+						*static_cast<CFArrayRef*>(data) = static_cast<CFArrayRef>(CFBridgingRetain(@[ @"Echo" ]));
 					return noErr;
 				case kAudioUnitProperty_ParameterInfo:
 					return parameterInfo(element, data, size);
@@ -311,6 +352,21 @@ namespace gnubase::testplugins
 				default:
 					return kAudioUnitErr_InvalidProperty;
 				}
+			}
+
+			OSStatus valueStrings(uint32_t id, void* data, UInt32& size) const
+			{
+				const ParamInfo* const param = m_plugin->findParam(id);
+				if (param == nullptr || param->valueNames == nullptr)
+					return kAudioUnitErr_InvalidProperty;
+				size = sizeof(CFArrayRef);
+				if (data == nullptr)
+					return noErr;
+				NSMutableArray* const names = [NSMutableArray array];
+				for (int i = 0; i <= static_cast<int>(param->maxValue - param->minValue); ++i)
+					[names addObject:@(param->valueNames[i])];
+				*static_cast<CFArrayRef*>(data) = static_cast<CFArrayRef>(CFBridgingRetain(names));
+				return noErr;
 			}
 
 			OSStatus parameterInfo(uint32_t id, void* data, UInt32& size)
@@ -353,6 +409,9 @@ namespace gnubase::testplugins
 					return noErr;
 				case kAudioUnitProperty_HostCallbacks:
 					m_hostCallbacks = *static_cast<const HostCallbackInfo*>(data);
+					return noErr;
+				case kAudioUnitProperty_MIDIOutputCallback:
+					m_midiOutput = *static_cast<const AUMIDIOutputCallbackStruct*>(data);
 					return noErr;
 				case kAudioUnitProperty_SetRenderCallback:
 					if (scope != kAudioUnitScope_Input || element >= inputCount())
@@ -397,6 +456,14 @@ namespace gnubase::testplugins
 			void midi(uint32_t status, uint32_t data1, uint32_t data2, uint32_t offset)
 			{
 				const uint32_t kind = status & 0xF0U;
+				const std::array<UInt8, 3> message{
+					static_cast<UInt8>(status), static_cast<UInt8>(data1), static_cast<UInt8>(data2)};
+				echo(offset, message.data(), kind == 0xC0 || kind == 0xD0 ? 2 : 3);
+				if (kind == 0xB0 && data1 == g_hideController)
+				{
+					m_lastParamHidden = true;
+					notify(kAudioUnitProperty_ParameterList);
+				}
 				if ((kind != 0x80 && kind != 0x90) || m_events.size() >= g_maxEvents)
 					return;
 				Event event;
@@ -406,6 +473,27 @@ namespace gnubase::testplugins
 				event.key = static_cast<int16_t>(data1);
 				event.value = data2 / 127.0;
 				m_events.push_back(event);
+			}
+
+			MIDIPacketList* echoes() { return reinterpret_cast<MIDIPacketList*>(m_echoes.data()); }
+
+			void clearEcho() { m_lastEcho = MIDIPacketListInit(echoes()); }
+
+			// Sends a message with the next block: the short ones of a frame in one packet.
+			void echo(uint32_t frame, const UInt8* bytes, UInt32 size)
+			{
+				if (echoes()->numPackets > 0 && m_lastEcho->timeStamp == frame && m_lastEcho->data[0] != 0xF0 &&
+					bytes[0] != 0xF0 && m_lastEcho->length + size <= sizeof(m_lastEcho->data))
+				{
+					std::memcpy(m_lastEcho->data + m_lastEcho->length, bytes, size);
+					m_lastEcho->length = static_cast<UInt16>(m_lastEcho->length + size);
+					return;
+				}
+				// The last packet may still grow to its full size.
+				MIDIPacket* const added =
+					MIDIPacketListAdd(echoes(), m_echoes.size() - sizeof(MIDIPacket), m_lastEcho, frame, size, bytes);
+				if (added != nullptr)
+					m_lastEcho = added;
 			}
 
 			OSStatus render(AudioUnitRenderActionFlags* flags, const AudioTimeStamp* time, uint32_t element,
@@ -459,6 +547,9 @@ namespace gnubase::testplugins
 				block.outEvents = this;
 				m_plugin->process(block);
 				m_events.clear();
+				if (m_midiOutput.midiOutputCallback != nullptr && echoes()->numPackets > 0)
+					m_midiOutput.midiOutputCallback(m_midiOutput.userData, time, 0, echoes());
+				clearEcho();
 				return noErr;
 			}
 
@@ -485,6 +576,11 @@ namespace gnubase::testplugins
 			std::array<AURenderCallbackStruct, 2> m_pull{};
 			std::array<std::vector<float>, g_channels> m_input;
 			HostCallbackInfo m_hostCallbacks{};
+			AUMIDIOutputCallbackStruct m_midiOutput{};
+			alignas(MIDIPacketList) std::array<std::byte, 8192> m_echoes{}; // for the MIDI output, with the next block
+			MIDIPacket* m_lastEcho = nullptr;
+			std::atomic<bool> m_latencyChanged{false};
+			std::atomic<bool> m_lastParamHidden{false};
 			HeardTransport m_heard;
 			AudioStreamBasicDescription m_format = defaultFormat();
 			UInt32 m_maxFrames = 1024;

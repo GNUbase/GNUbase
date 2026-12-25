@@ -63,4 +63,5 @@ that architecture's build of the test plugins as CLAP and VST3, on macOS as Audi
 native build's plugin id, audio through the bridge compared with the native build, a process of its own for the same
 vendor, a state that the native build loads and saves again unchanged, a move to another hosting mode, and the plugin
 manager preferring the native file. CI runs them on Windows x64 and Linux; `.github/workflows/windows-arm64.yml` runs
-them on Windows ARM64 once a week and for pull requests that change the bridges.
+them on Windows ARM64 once a week and for pull requests that change the bridges, and
+`.github/workflows/macos-plugins.yml` does on Apple Silicon, together with the Audio Unit adapter's tests.
