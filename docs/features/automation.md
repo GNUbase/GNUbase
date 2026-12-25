@@ -85,7 +85,8 @@ instrument.
   sample the plugin processed it, and the gesture's end releases the lane, so in touch mode it punches the pass out at
   the end's sample (#70). The begin, changes and end of one gesture are one undo step, and so are those of gestures open
   at the same time. A change the plugin marks `DontRecord`, such as a controller it mapped to a parameter or a value its
-  processor reported, updates the document's value but writes no automation. `channel.set`'s pre, eq and strip keys
+  processor reported, updates the document's value but writes no automation. A hosted instrument's changes write its
+  track's `instrument` lanes (#3029). `channel.set`'s pre, eq and strip keys
   write the section parameters whose values they change, and those they name whose lanes play another value at the
   cursor, such as a switch set to off, which it is, while its lane plays on (#2873). With `released` they let go of the
   lanes of their sections' parameters. A track's `writeAutomation` (`track.set`, its W, saved with the project; pp.
