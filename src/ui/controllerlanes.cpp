@@ -3435,6 +3435,8 @@ namespace gnubase::ui
 				{"parameters", {{"part", part->id}, {"controllers", Json::array({added})}}}}}));
 	}
 
+	// Relative to the symbols the engine has, not to those shown: quick turns of the wheel and the OS's key repeats
+	// come faster than the project read that shows the last step, as in KeyEditor::transpose (#2109).
 	void ControllerLanes::moveDynamics(const Item& pressed, int steps)
 	{
 		std::map<uint64_t, Json> changes;
@@ -3443,11 +3445,7 @@ namespace gnubase::ui
 			if (!each.editable ||
 				(pressed.selected ? !each.selected : each.part != pressed.part || each.id != pressed.id))
 				continue;
-			const int symbol = engine::midi::dynamicsFromName(each.text).value_or(0);
-			const int moved = std::clamp(symbol + steps, 0, static_cast<int>(engine::g_dynamicsSymbols) - 1);
-			if (moved != symbol)
-				changes[each.part].push_back(
-					{{"id", each.id}, {"dynamics", engine::midi::dynamicsName(static_cast<size_t>(moved))}});
+			changes[each.part].push_back({{"id", each.id}, {"dynamicsSteps", steps}});
 		}
 		Json commands = Json::array();
 		for (auto& [part, events] : changes)

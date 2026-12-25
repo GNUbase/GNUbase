@@ -63,13 +63,14 @@ orders them anew (`track.move`, a part move), or a new or loaded project (#625),
   given alone that passes the other moves it along; a loop is at least a sixty-fourth note long.
   The views give `Project::trackLoops`, and the render snapshot plays a looped part as `midi::playedLoop`
   (`src/engine/midi/trackloop.h`) unrolls it: its repeats up to the project's length (Project Setup), or the end of
-  the project's cycle if that is later, so the sequencer knows nothing of it. A note ends with the repeat it plays in,
-  and each repeat starts with the controller values and directions in effect where the loop starts, of those that
-  change in it. In cycle mode the loop starts anew where the cycle does (p. 1142): the transport gives the model the
+  the project's cycle if that is later, but no further than the longest project, so the sequencer knows nothing of it.
+  A note ends with the repeat it plays in, and each repeat starts with the controller values, directions and dynamics
+  in effect where the loop starts, of those that change in it and that no event of the loop sets right there. SysEx
+  and meta events have no value that stays in effect, so none from before the loop comes again. In cycle mode the loop starts anew where the cycle does (p. 1142): the transport gives the model the
   cycle (`ProjectModel::setCycle`), which publishes a new snapshot while a loop plays. The repeats are marked
   (`RenderNote::repeated`), so that they don't move the project's end.
 - **Repeat Loop** (`midi.repeatLoop`, p. 1123) makes the repeats real: it fills MIDI parts that end after the loop up
-  with its events, in place of those after it, in one undo step.
+  with its events, in place of those after it, in one undo step. Pattern events stay as they are.
 
 ## In the UI
 
@@ -165,7 +166,7 @@ sends `editor.*` commands.
   focus (p. 100), as with `window.lowerZoneEditor` ([docking.md](docking.md)). A double click on an audio event opens
   the sample editor window, which the lower zone doesn't have yet.
   The MIDI menu's `editor.openKey` (Open Key Editor, p. 1189), `editor.openDrum` (Open Drum Editor, p. 1221) and
-  `editor.openList` (Open List Editor, Mod+G, p. 1243) open the selected MIDI parts in the editor window's key, drum or
+  `editor.openList` (Open List Editor, p. 1243) open the selected MIDI parts in the editor window's key, drum or
   list editor (#719). From the editor window's own MIDI menu they show its parts in that editor, with the active part and
   the selection as they are (`editor.set` `content`, #2899). They are disabled without such parts.
 - **Independent Track Loop** in the toolbar of the key, drum and list editor (not the in-place editor's; the key and
@@ -199,7 +200,8 @@ Editor), and saving the global track setup with the project.
 ## Checks
 
 - Independent Track Loop: `tests/trackloop_tests.cpp` checks the view's range, what a looped part plays beside another
-  part of its track, the project's end, the cycle, the controller values at each repeat and Repeat Loop with its undo;
+  part of its track, the project's end, the cycle, what each repeat starts with, the order of events at one position, and Repeat
+  Loop with its undo and Reset Quantize after it;
   `tests/listeditor_ui_tests.cpp` drives the button, the fields, the ruler, the status line and the menu.
 - Solo Editor: `tests/sequencing_tests.cpp` renders a song offline with it on and off, in both modes and for the key,
   drum and list editor, and switches it while notes are held; `tests/renderinplace_tests.cpp` with a frozen track;

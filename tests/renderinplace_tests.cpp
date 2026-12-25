@@ -1469,6 +1469,95 @@ TEST_CASE("render in place puts what a track plays on a new audio track", "[inte
 	}
 }
 
+TEST_CASE("render in place with channel settings keeps the post-fader slots on the new track (#3023)", "[integration]")
+{
+	Session project;
+	const Session::Track mono = project.addTrack("Mono", 1);
+	project.insertGain(mono.channel, -6.0);
+	run(project.client, "channel.set",
+		{{"channel", mono.channel}, {"preFaderSlots", 1}, {"volume", 6.0}, {"pan", -0.5}});
+	// A limiter behind the fader: before it, or without the fader's gain, it would play something else.
+	const ObjectId post =
+		run(project.client, "plugin.insert", {{"channel", mono.channel}, {"plugin", "builtin:limiter"}})
+			.at("slot")
+			.at("id")
+			.get<ObjectId>();
+	project.activate({mono.channel});
+	run(project.client, "parameter.set",
+		{{"channel", mono.channel}, {"target", {{"type", "plugin"}, {"slot", post}, {"parameter", 1}}},
+			{"value", -12.0}});
+	run(project.client, "audio.render", {{"frames", 4096}});
+	const std::vector<float> live = project.mainMix();
+	const auto channelOf = [&project](const Json& track)
+	{
+		const Json state = run(project.client, "project.get");
+		for (const Json& channel : state.at("channels"))
+			if (channel.at("track") == track)
+				return channel;
+		return Json();
+	};
+	const bool frozen = GENERATE(false, true);
+	CAPTURE(frozen);
+	if (frozen)
+		run(project.client, "track.freeze", {{"tracks", {mono.track}}, {"tail", 0}});
+
+	const Json rendered =
+		run(project.client, "track.renderInPlace", {{"tracks", {mono.track}}, {"sourceTracks", "mute"}})
+			.at("tracks")
+			.at(0);
+	const Json channel = channelOf(rendered);
+	REQUIRE(channel.is_object());
+	CHECK(channel.at("volume") == 6.0);
+	CHECK(channel.at("preFaderSlots") == 0);
+	REQUIRE(channel.at("slots").size() == 1);
+	CHECK(channel.at("slots").at(0) != post);
+	const Json copy = run(project.client, "plugin.get", {{"slot", channel.at("slots").at(0)}}).at("slot");
+	CHECK(copy.at("plugin") == "builtin:limiter");
+	CHECK(copy.at("preFader") == false);
+	project.activate({channel.at("id").get<ObjectId>()});
+	run(project.client, "audio.render", {{"frames", 4096}}); // the mute glides there
+	CHECK(nullTest(project.mainMix(), live) < 1e-6f);
+
+	// The copy is a plugin of its own, and undo takes it away.
+	run(project.client, "plugin.remove", {{"slot", channel.at("slots").at(0)}});
+	run(project.client, "audio.render", {{"frames", 4096}});
+	CHECK(nullTest(project.mainMix(), live) > 0.01f);
+	run(project.client, "history.undo");
+	run(project.client, "history.undo");
+	CHECK(run(project.client, "project.get").at("slots").size() == 2);
+}
+
+TEST_CASE("a mixdown with channel settings refuses post-fader slots that play (#3023)", "[integration]")
+{
+	Session project;
+	const Session::Track one = project.addTrack("One");
+	const Session::Track two = project.addTrack("Two");
+	run(project.client, "channel.set", {{"channel", two.channel}, {"preFaderSlots", 0}});
+	const ObjectId post = project.insertGain(two.channel, -6.0);
+	Json request = {{"tracks", {one.track, two.track}}, {"mixdown", true}};
+	CHECK_THAT(reject(project.client, "track.renderInPlace", request),
+		ContainsSubstring("Two has ") && ContainsSubstring("post-fader slot"));
+	CHECK(project.leavesNoFile("track.renderInPlace"));
+
+	SECTION("a bypassed one plays nothing")
+	{
+		run(project.client, "plugin.set", {{"slot", post}, {"bypass", true}});
+	}
+	SECTION("nor does a deactivated one")
+	{
+		run(project.client, "plugin.set", {{"slot", post}, {"active", false}});
+	}
+	SECTION("before the fader it is in the file")
+	{
+		run(project.client, "channel.set", {{"channel", two.channel}, {"preFaderSlots", 1}});
+	}
+	SECTION("the complete signal path has it")
+	{
+		request["processing"] = "completeSignalPath";
+	}
+	CHECK(run(project.client, "track.renderInPlace", request).at("tracks").size() == 1);
+}
+
 TEST_CASE("render in place separates events or combines adjacent blocks on one destination track", "[integration]")
 {
 	Session project;
@@ -2319,6 +2408,42 @@ TEST_CASE("freezes and renders keep the events outside the parts an audio part e
 		CHECK(peakOf(before[i]) > 0.01f);
 		CHECK(firstDifference(during[i], before[i]) == -1);
 	}
+}
+
+TEST_CASE("freezes and renders in place don't follow an editor's track loop (#719)", "[integration]")
+{
+	Session project;
+	const Session::Track synth = project.addSynth();
+	const std::string render = GENERATE("freeze", "channelSettings", "dry");
+	CAPTURE(render);
+	const auto rendered = [&]
+	{
+		if (render == "freeze")
+		{
+			const Json frozen = run(project.client, "track.freeze", {{"tracks", {synth.track}}, {"tail", 0}});
+			const std::vector<float> samples =
+				samplesOf(frozen.at("tracks").at(0).at("frozen").at("path").get<std::string>());
+			run(project.client, "track.unfreeze", {{"tracks", {synth.track}}});
+			return samples;
+		}
+		const Json result = run(
+			project.client, "track.renderInPlace", {{"tracks", {synth.track}}, {"tail", 0}, {"processing", render}});
+		const std::vector<float> samples = samplesOf(mediaPath(project, result.at("media").at(0)));
+		run(project.client, "history.undo");
+		return samples;
+	};
+	const std::vector<float> before = rendered();
+	CHECK(peakOf(before) > 0.01f);
+	const Json parts = run(project.client, "project.get").at("midiParts");
+	REQUIRE(parts.size() == 1);
+	run(project.client, "editor.open", {{"editor", "window"}, {"parts", {parts.at(0).at("id")}}});
+	run(project.client, "editor.set",
+		{{"editor", "window"}, {"trackLoop", true}, {"trackLoopStart", 0}, {"trackLoopEnd", 1720320 / 4}});
+	size_t playing = 0;
+	for (const RenderChannel& channel : project.engine.renderSnapshots().acquire().channels)
+		playing += channel.notes.size();
+	CHECK(playing > 3); // the live snapshot does
+	CHECK(firstDifference(rendered(), before) == -1);
 }
 
 TEST_CASE("Solo Editor plays a frozen track's file only while one of its parts is soloed", "[integration]")

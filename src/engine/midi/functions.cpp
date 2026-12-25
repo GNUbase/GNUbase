@@ -1073,9 +1073,9 @@ namespace gnubase::engine::midi
 		}
 
 		// The parts, none muted, as one new part with the setting from the first one's start to the last one's end,
-		// on the lowest of their lanes.
+		// on the lowest of their lanes. Adds the notes' new ids, by the old ones, to newIds.
 		MidiPart combine(Project& project, const std::vector<Bounced>& parts, const BouncedSetting& setting,
-			const TrackPitches& pitches)
+			const TrackPitches& pitches, std::map<ObjectId, ObjectId>& newIds)
 		{
 			const MidiPart* earliest = nullptr;
 			Ticks start = 0;
@@ -1113,7 +1113,8 @@ namespace gnubase::engine::midi
 				const Ticks partTo = partEnd(project, part);
 				const Ticks length = partTo - from;
 				const std::map<ObjectId, Note> played = playedNotes(project, part);
-				std::map<ObjectId, uint8_t> pitchOf; // of the notes written, for their poly pressure
+				std::map<ObjectId, uint8_t> pitchOf;  // of the notes written, for their poly pressure
+				std::map<ObjectId, ObjectId> partIds; // new ids of this part alone: shared copies have the same ids
 				for (const auto& [noteId, note] : played)
 				{
 					if (note.position >= length)
@@ -1130,15 +1131,27 @@ namespace gnubase::engine::midi
 						copy.pitch = static_cast<uint8_t>(moved);
 					}
 					pitchOf[noteId] = copy.pitch;
-					copy.id = project.newId();
-					copy.position += shift;
-					copy.length =
-						std::min(combinedStart + copy.position + note.length, partTo) - (combinedStart + copy.position);
+					copy.id = partIds[noteId] = project.newId();
+					moveWithOrigin(copy, shift);
+					// It ends with its part, also where Reset Quantize puts it back.
+					const auto cut = [end = partTo - combinedStart](Ticks position, Ticks noteLength)
+					{ return std::max<Ticks>(std::min(noteLength, end - position), 1); };
+					copy.length = cut(copy.position, copy.length);
+					if (copy.origin)
+						for (NoteTiming* timing : {&copy.origin->original, &copy.origin->quantized})
+							timing->length = cut(timing->position, timing->length);
 					if (bounced.velocityInNotes && part.velocity != 0)
 					{
 						// As playback shifts it: in MIDI 1.0 velocities, a note-on staying at least 1.
-						const int velocity = std::clamp(velocityToMidi1(note.velocity) + part.velocity, 1, 127);
-						copy.velocity = velocityFromMidi1(static_cast<uint8_t>(velocity));
+						const auto shifted = [&part](uint16_t velocity)
+						{
+							const int played = std::clamp(velocityToMidi1(velocity) + part.velocity, 1, 127);
+							return velocityFromMidi1(static_cast<uint8_t>(played));
+						};
+						copy.velocity = shifted(note.velocity);
+						if (copy.origin) // a groove can have changed it
+							for (NoteTiming* timing : {&copy.origin->original, &copy.origin->quantized})
+								timing->velocity = shifted(timing->velocity);
 					}
 					combined.notes[copy.id] = copy;
 				}
@@ -1163,9 +1176,11 @@ namespace gnubase::engine::midi
 							copy.number = static_cast<uint8_t>(key);
 						}
 						copy.id = project.newId();
-						copy.position += shift;
+						moveWithOrigin(copy, shift);
+						followNote(copy, partIds);
 						combined.controllers[copy.id] = copy;
 					}
+				newIds.insert(partIds.begin(), partIds.end());
 			}
 			return combined;
 		}
@@ -1540,8 +1555,13 @@ namespace gnubase::engine::midi
 			if (!merged(partOfId))
 				continue;
 			if (settings.into == 0)
-				if (std::optional<MidiPart> mapped = playedDynamics(project, partOfId))
+			{
+				MidiPart own = partOfId;
+				own.notes = playedNotes(project, partOfId);
+				own.pattern = 0; // a pattern event's notes are its own now, with the velocities they are mapped to
+				if (std::optional<MidiPart> mapped = playedDynamics(project, own))
 					dynamics[id] = std::move(*mapped);
+			}
 			const auto mapped = dynamics.find(id);
 			// for the lambda below, which can't capture a structured binding
 			const MidiPart& part = mapped != dynamics.end() ? mapped->second : partOfId;
@@ -2359,6 +2379,7 @@ namespace gnubase::engine::midi
 		};
 		const auto suffixOf = [by](int key)
 		{ return by == DissolveBy::Channel ? "Ch " + std::to_string(key + 1) : pitchName(key); };
+		std::map<ObjectId, ObjectId> newIds; // the notes' new ids, by the old ones
 
 		// The parts of each track, in the order of the track list.
 		std::map<ObjectId, std::vector<ObjectId>> byTrack;
@@ -2425,22 +2446,25 @@ namespace gnubase::engine::midi
 				MidiPart& original = project.midiParts.at(id);
 				std::map<int, MidiPart> pieces;
 				std::vector<Controller> keyless;
+				std::map<ObjectId, ObjectId> partIds; // new ids of this part alone: shared copies have the same ids
 				for (const auto& [noteId, note] : playedNotes(project, original))
 				{
 					Note copy = note;
-					copy.id = project.newId();
+					copy.id = partIds[noteId] = project.newId();
 					pieces[noteKey(note)].notes[copy.id] = copy;
 				}
 				for (const auto& [controllerId, controller] : original.controllers)
 				{
 					Controller copy = controller;
 					copy.id = project.newId();
+					followNote(copy, partIds);
 					const int key = controllerKey(controller);
 					if (key < 0)
 						keyless.push_back(copy);
 					else
 						pieces[key].controllers[copy.id] = copy;
 				}
+				newIds.insert(partIds.begin(), partIds.end());
 				if (pieces.empty())
 					continue;
 				for (const Controller& controller : keyless)
@@ -2491,9 +2515,9 @@ namespace gnubase::engine::midi
 					place(project, piece, pieceStart, pieceEnd);
 					const Ticks shift = partStart(project, piece) - originalStart;
 					for (auto& [noteId, note] : piece.notes)
-						note.position -= shift;
+						moveWithOrigin(note, -shift);
 					for (auto& [controllerId, controller] : piece.controllers)
-						controller.position -= shift;
+						moveWithOrigin(controller, -shift);
 					changes.addedParts.push_back(piece.id);
 					project.midiParts[piece.id] = std::move(piece);
 				}
@@ -2504,6 +2528,10 @@ namespace gnubase::engine::midi
 				}
 			}
 		}
+		// Those moved with a note that a split had put into another part.
+		for (const ObjectId id : changes.addedParts)
+			for (auto& [controllerId, controller] : project.midiParts.at(id).controllers)
+				followNote(controller, newIds);
 		return changes;
 	}
 
@@ -2518,6 +2546,7 @@ namespace gnubase::engine::midi
 				playing.push_back(id);
 		}
 		std::vector<MidiPart> combined;
+		std::map<ObjectId, ObjectId> newIds; // the notes' new ids, by the old ones
 		if (!playing.empty())
 		{
 			const ObjectId track = project.midiParts.at(playing.front()).track;
@@ -2614,7 +2643,7 @@ namespace gnubase::engine::midi
 				[&](const auto& a, const auto& b) { return firstStart(a.second) < firstStart(b.second); });
 			for (const auto& [setting, group] : ordered)
 			{
-				MidiPart part = combine(project, group, setting, pitches);
+				MidiPart part = combine(project, group, setting, pitches, newIds);
 				const Ticks from = partStart(project, part);
 				const Ticks to = partEnd(project, part);
 				const auto overlaps = [&](const MidiPart& other, int lane)
@@ -2641,6 +2670,9 @@ namespace gnubase::engine::midi
 			project.midiParts.erase(id);
 		for (MidiPart& part : combined)
 		{
+			// Those moved with a note that a split had put into another part.
+			for (auto& [id, controller] : part.controllers)
+				followNote(controller, newIds);
 			changes.addedParts.push_back(part.id);
 			project.midiParts[part.id] = std::move(part);
 		}

@@ -301,7 +301,7 @@ namespace
 TEST_CASE("Open List Editor lists every event of the selected parts in playback order with its values", "[ui]")
 {
 	Fixture f;
-	CHECK(f.app.keys().keysFor("editor.openList").size() == 1);
+	CHECK(f.app.keys().keysFor("editor.openList").empty()); // Mod+G groups events (#2908)
 	CHECK(
 		f.app.ui().dom(std::nullopt, "#midi-menu menuitem[command=\"editor.openList\"]", 0).at("elements").size() == 1);
 	CHECK(f.view().at("content") == "list");

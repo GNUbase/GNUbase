@@ -18,6 +18,8 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdint>
+#include <limits>
 #include <set>
 #include <string>
 #include <utility>
@@ -2127,6 +2129,90 @@ TEST_CASE("Merge MIDI in Loop and MIDI file export write dynamics as they play",
 	for (const Json& part : project.at("midiParts"))
 		if (part.at("id") != f.part)
 			check(part);
+}
+
+TEST_CASE("dynamicsSteps moves a dynamics event through the list of symbols, up to its ends", "[unit]")
+{
+	Fixture f;
+	const Json added = f.call("controller.add",
+		{{"part", f.part},
+			{"controllers", {dynamicsAt(0, "fff"), {{"position", g_quarter}, {"number", 1}, {"value", 0.5}}}}});
+	const Json id = added.at("controllers").at(0).at("id");
+	const Json other = added.at("controllers").at(1).at("id");
+	const auto step = [&f, &id](int64_t steps)
+	{
+		f.call("controller.set", {{"part", f.part}, {"controllers", {{{"id", id}, {"dynamicsSteps", steps}}}}});
+		return f.controllers().at(0).at("dynamics").get<std::string>();
+	};
+	CHECK(step(-2) == "f");
+	CHECK(step(1) == "ff");
+	CHECK(step(std::numeric_limits<int64_t>::max()) == "ffff");
+	const size_t steps = f.call("history.get").at("steps").size();
+	CHECK(step(1) == "ffff");
+	CHECK(f.call("history.get").at("steps").size() == steps); // no change, no undo step
+	CHECK(step(-100) == "pppp");
+	const auto refused = [&f](const Json& change)
+	{ return f.fails("controller.set", {{"part", f.part}, {"controllers", {change}}}); };
+	CHECK_THAT(refused({{"id", other}, {"dynamicsSteps", 1}}), ContainsSubstring("dynamicsSteps"));
+	CHECK_THAT(refused({{"id", other}, {"type", "dynamics"}, {"dynamicsSteps", 1}}), ContainsSubstring("already"));
+	CHECK_THAT(refused({{"id", id}, {"dynamics", "p"}, {"dynamicsSteps", 1}}), ContainsSubstring("both"));
+}
+
+TEST_CASE("Merge MIDI in Loop maps a pattern event's dynamics and keeps expression points in order", "[unit]")
+{
+	Fixture f;
+	const auto merged = [&f]
+	{
+		const Json result = f.call("midi.merge", {{"start", 0}, {"end", 96000}});
+		const Json project = f.call("project.get");
+		for (const Json& part : project.at("midiParts"))
+			if (part.at("id") == result.at("parts").at(0))
+				return part.at("notes");
+		return Json();
+	};
+	const auto map = [&f](const std::string& volume)
+	{
+		f.call("track.set",
+			{{"track", f.track},
+				{"dynamicsMapping",
+					{{"active", true}, {"sendVolume", volume}, {"levels", {{"p", {{"velocity", 50}}}}}}}});
+	};
+	SECTION("a pattern event's notes")
+	{
+		const Json pattern = f.call("pattern.add", {{"track", f.track}}).at("pattern").at("id");
+		f.call("pattern.set",
+			{{"pattern", pattern}, {"length", 16},
+				{"lanes", {{{"pitch", 36}, {"steps", {{{"index", 0}, {"velocity", 100}}}}}}}});
+		f.call("midiPart.set", {{"part", f.part}, {"pattern", pattern}});
+		REQUIRE(f.rendered().size() == 1);
+		const double before = share(f.rendered().at(0));
+		f.call("controller.add", {{"part", f.part}, {"controllers", {dynamicsAt(0, "p")}}});
+		map("off");
+		CHECK(share(f.rendered().at(0)) == Approx(before / 2).margin(0.001));
+		const Json notes = merged();
+		REQUIRE(notes.size() == 1);
+		CHECK(notes.at(0).at("pitch") == 36);
+		CHECK(notes.at(0).at("velocity").get<double>() == Approx(before / 2).margin(0.001));
+	}
+	SECTION("a note's expression")
+	{
+		const std::vector<uint64_t> ids = f.notes({0});
+		const Json points = {{{"type", "pan"}, {"position", g_quarter / 4}, {"value", 0.2}},
+			{{"type", "pan"}, {"position", 3 * g_quarter / 4}, {"value", 0.8}}};
+		f.call("note.set",
+			{{"part", f.part}, {"notes", {{{"id", ids[0]}, {"length", g_quarter}, {"expressions", points}}}}});
+		f.call("controller.add",
+			{{"part", f.part}, {"controllers", {dynamicsAt(0, "p"), dynamicsAt(g_quarter / 2, "f")}}});
+		map("noteVolume");
+		const Json notes = merged();
+		REQUIRE(notes.size() == 1);
+		std::vector<std::pair<int64_t, std::string>> order;
+		for (const Json& point : notes.at(0).at("expressions"))
+			order.emplace_back(point.at("position").get<int64_t>(), point.at("type").get<std::string>());
+		CHECK(order ==
+			std::vector<std::pair<int64_t, std::string>>{
+				{0, "volume"}, {g_quarter / 4, "pan"}, {g_quarter / 2, "volume"}, {3 * g_quarter / 4, "pan"}});
+	}
 }
 
 TEST_CASE("the SysEx and dynamics lanes paste events of their own type, and no line draws on them", "[unit]")

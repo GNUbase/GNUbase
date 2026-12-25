@@ -13,6 +13,7 @@
 #include <algorithm>
 #include <cstdint>
 #include <string>
+#include <tuple>
 #include <utility>
 #include <vector>
 
@@ -86,6 +87,32 @@ namespace
 			return notes;
 		}
 
+		// The control changes that play before quarter 12, in the order they play: the quarter in the project, the
+		// controller and the MIDI 1.0 value.
+		std::vector<std::tuple<int64_t, int, int>> controls()
+		{
+			std::vector<std::tuple<int64_t, int, int>> events;
+			for (const engine::RenderController& each : engine.renderSnapshots().acquire().channels.at(0).controllers)
+				if (each.position < 12 * g_quarterSamples)
+					events.emplace_back(each.position / g_quarterSamples, each.number,
+						static_cast<int>(engine::midi::controllerToMidi1(each.value)));
+			return events;
+		}
+
+		// The part's controller events in the order they play: by position, then id.
+		std::vector<Json> stored()
+		{
+			const Json events = midiPart().at("controllers");
+			std::vector<Json> sorted(events.begin(), events.end());
+			std::sort(sorted.begin(), sorted.end(),
+				[](const Json& a, const Json& b)
+				{
+					return std::make_pair(a.at("position").get<int64_t>(), a.at("id").get<uint64_t>()) <
+						std::make_pair(b.at("position").get<int64_t>(), b.at("id").get<uint64_t>());
+				});
+			return sorted;
+		}
+
 		Json midiPart()
 		{
 			const Json project = call("project.get");
@@ -100,6 +127,12 @@ namespace
 		uint64_t track = 0;
 		uint64_t part = 0;
 	};
+
+	// A control change at a quarter of its part.
+	Json control(int64_t quarter, int number, int value)
+	{
+		return {{"position", quarter * g_quarter}, {"number", number}, {"value", value / 127.0}};
+	}
 }
 
 TEST_CASE("an editor's track loop has a range, takes the active part's first and keeps start before end", "[unit]")
@@ -222,4 +255,213 @@ TEST_CASE("midi.repeatLoop fills a part up with the events of a loop", "[unit]")
 		ContainsSubstring("ends before the loop does"));
 	CHECK_THAT(f.fails("midi.repeatLoop", {{"parts", {f.part}}, {"start", 0}, {"end", 0}}),
 		ContainsSubstring("the loop must be at least"));
+}
+
+TEST_CASE("the repeats of a loop keep the order of the events at one position", "[unit]")
+{
+	Fixture f;
+	// CC 1 is 5 before the loop. In it, at one position, an RPN's number and its data, then two values of CC 1.
+	f.call("controller.add",
+		{{"part", f.part},
+			{"controllers",
+				{control(0, 1, 5), control(2, 101, 0), control(2, 100, 2), control(2, 6, 64), control(2, 1, 40),
+					control(2, 1, 80)}}});
+	using Controls = std::vector<std::tuple<int64_t, int, int>>;
+
+	SECTION("as they play")
+	{
+		// The part starts at quarter 4: its quarters 1 to 3.
+		f.set({{"trackLoop", true}, {"trackLoopStart", 5 * g_quarter}, {"trackLoopEnd", 7 * g_quarter}});
+		Controls expected{{4, 1, 5}};
+		for (const int64_t at : {6, 8, 10})
+		{
+			if (at > 6)
+				expected.emplace_back(at - 1, 1, 5);
+			for (const auto& [number, value] : {std::pair{101, 0}, {100, 2}, {6, 64}, {1, 40}, {1, 80}})
+				expected.emplace_back(at, number, value);
+		}
+		expected.emplace_back(11, 1, 5);
+		CHECK(f.controls() == expected);
+	}
+	SECTION("as Repeat Loop writes them")
+	{
+		f.call("midi.repeatLoop", {{"parts", {f.part}}, {"start", 5 * g_quarter}, {"end", 7 * g_quarter}});
+		std::vector<std::pair<int64_t, int>> numbers;
+		std::vector<double> values;
+		for (const Json& event : f.stored())
+			if (event.at("position").get<int64_t>() >= 3 * g_quarter &&
+				event.at("position").get<int64_t>() < 5 * g_quarter)
+			{
+				numbers.emplace_back(event.at("position").get<int64_t>() / g_quarter, event.at("number").get<int>());
+				values.push_back(event.at("value").get<double>());
+			}
+		CHECK(numbers == std::vector<std::pair<int64_t, int>>{{3, 1}, {4, 101}, {4, 100}, {4, 6}, {4, 1}, {4, 1}});
+		REQUIRE(values.size() == 6);
+		CHECK(values[4] < values[5]);
+	}
+}
+
+TEST_CASE("a loop's repeats start only with what stays in effect and isn't set anew there", "[unit]")
+{
+	Fixture f;
+	const auto at = [](int64_t quarter, const std::string& type, Json fields)
+	{
+		fields["position"] = quarter * g_quarter;
+		fields["type"] = type;
+		return fields;
+	};
+	const auto repeated = [&f] // the part's quarters 1 to 3
+	{ f.call("midi.repeatLoop", {{"parts", {f.part}}, {"start", 5 * g_quarter}, {"end", 7 * g_quarter}}); };
+	// The quarters of the part's events, with what a field of them has.
+	const auto written = [&f](const std::string& field)
+	{
+		std::vector<std::pair<int64_t, Json>> events;
+		for (const Json& event : f.stored())
+			events.emplace_back(event.at("position").get<int64_t>() / g_quarter, event.at(field));
+		return events;
+	};
+	using Written = std::vector<std::pair<int64_t, Json>>;
+
+	SECTION("a SysEx message")
+	{
+		const Json before = {0xF0, 1, 0xF7};
+		const Json inside = {0xF0, 2, 0xF7};
+		f.call("controller.add",
+			{{"part", f.part},
+				{"controllers", {at(0, "sysEx", {{"data", before}}), at(2, "sysEx", {{"data", inside}})}}});
+		f.set({{"trackLoop", true}, {"trackLoopStart", 5 * g_quarter}, {"trackLoopEnd", 7 * g_quarter}});
+		std::vector<std::pair<int64_t, int>> messages;
+		for (const engine::RenderController& each : f.engine.renderSnapshots().acquire().channels.at(0).controllers)
+			if (each.position < 12 * g_quarterSamples)
+				messages.emplace_back(each.position / g_quarterSamples, each.data.at(1));
+		CHECK(messages == std::vector<std::pair<int64_t, int>>{{4, 1}, {6, 2}, {8, 2}, {10, 2}});
+		repeated();
+		CHECK(written("data") == Written{{0, before}, {2, inside}, {4, inside}, {6, inside}});
+	}
+	SECTION("a lyric")
+	{
+		f.call("controller.add",
+			{{"part", f.part},
+				{"controllers", {at(0, "lyrics", {{"text", "la"}}), at(2, "lyrics", {{"text", "li"}})}}});
+		repeated();
+		CHECK(written("text") == Written{{0, "la"}, {2, "li"}, {4, "li"}, {6, "li"}});
+	}
+	SECTION("the last direction of each name, and the last symbol")
+	{
+		const Json arco = {{"articulation", "Arco"}};
+		const Json pizzicato = {{"articulation", "Pizzicato"}};
+		f.call("controller.add",
+			{{"part", f.part},
+				{"controllers",
+					{at(0, "articulation", pizzicato), at(0, "articulation", arco), at(0, "articulation", pizzicato),
+						at(2, "articulation", arco)}}});
+		repeated();
+		CHECK(written("articulation") ==
+			Written{{0, "Pizzicato"}, {0, "Arco"}, {0, "Pizzicato"}, {2, "Arco"}, {3, "Arco"}, {3, "Pizzicato"},
+				{4, "Arco"}, {5, "Arco"}, {5, "Pizzicato"}, {6, "Arco"}, {7, "Arco"}, {7, "Pizzicato"}});
+	}
+	SECTION("a dynamics symbol")
+	{
+		f.call("controller.add",
+			{{"part", f.part},
+				{"controllers", {at(0, "dynamics", {{"dynamics", "p"}}), at(2, "dynamics", {{"dynamics", "f"}})}}});
+		repeated();
+		CHECK(written("dynamics") == Written{{0, "p"}, {2, "f"}, {3, "p"}, {4, "f"}, {5, "p"}, {6, "f"}, {7, "p"}});
+	}
+	SECTION("not a controller whose own event lies at the loop's start, even a ramp's end")
+	{
+		Json ramp = control(1, 1, 100);
+		ramp["curve"] = "ramp";
+		f.call("controller.add", {{"part", f.part}, {"controllers", {control(0, 1, 0), ramp, control(2, 1, 50)}}});
+		repeated();
+		CHECK(written("curve") ==
+			Written{{0, "step"}, {1, "ramp"}, {2, "step"}, {3, "step"}, {4, "step"}, {5, "step"}, {6, "step"},
+				{7, "step"}});
+	}
+}
+
+TEST_CASE("the key switches of a track loop's repeats don't move the project's end", "[unit]")
+{
+	Fixture f;
+	const Json map = f.call("articulationMap.add",
+		{{"name", "Strings"}, {"groups", {"Length"}},
+			{"articulations", {{{"name", "Staccato"}, {"type", "attribute"}, {"group", 0}}}},
+			{"slots",
+				{{{"name", "Arco"}, {"outputs", {{{"status", "note"}, {"data1", 24}, {"data2", 100}}}}},
+					{{"name", "Staccato"}, {"articulations", {"Staccato"}},
+						{"outputs",
+							{{{"status", "note"}, {"data1", 25}, {"data2", 100}},
+								{{"status", "controller"}, {"data1", 32}, {"data2", 64}}}}}}}});
+	f.call("track.set", {{"track", f.track}, {"articulationMap", map.at("map").at("id")}});
+	const Json second = f.midiPart().at("notes").at(1).at("id");
+	f.call("note.set", {{"part", f.part}, {"notes", {{{"id", second}, {"articulations", {"Staccato"}}}}}});
+	const auto end = [&f]
+	{ return f.call("transport.locate", {{"target", "projectEnd"}}).at("position").get<int64_t>(); };
+	const int64_t projectEnd = end();
+	CHECK(projectEnd == 12 * g_quarterSamples);
+
+	f.set({{"trackLoop", true}, {"trackLoopStart", g_bar}, {"trackLoopEnd", 3 * g_bar}});
+	const engine::RenderChannel channel = f.engine.renderSnapshots().acquire().channels.at(0);
+	CHECK(std::any_of(channel.notes.begin(), channel.notes.end(),
+		[&](const engine::RenderNote& note) { return note.keySwitch && note.start > projectEnd; }));
+	CHECK(std::any_of(channel.controllers.begin(), channel.controllers.end(),
+		[&](const engine::RenderController& each) { return each.position > projectEnd; }));
+	CHECK(end() == projectEnd);
+}
+
+TEST_CASE("a track loop repeats no further than the longest project, wherever the right locator is", "[unit]")
+{
+	Fixture f;
+	f.set({{"trackLoop", true}, {"trackLoopStart", g_bar}, {"trackLoopEnd", 3 * g_bar}});
+	f.call("transport.set", {{"left", 0}, {"right", time::g_maxPosition}, {"cycle", true}});
+	const engine::RenderChannel channel = f.engine.renderSnapshots().acquire().channels.at(0);
+	REQUIRE(!channel.notes.empty());
+	const auto longest = static_cast<int64_t>(engine::g_maxProjectLength * 48000.0);
+	CHECK(channel.notes.back().start < longest);
+	CHECK(channel.notes.back().start >= longest - g_quarterSamples);
+}
+
+TEST_CASE("Reset Quantize puts what Repeat Loop wrote back where it came from in each repeat", "[unit]")
+{
+	Fixture f;
+	const Json notes = f.midiPart().at("notes");
+	const int64_t late = g_quarter / 8;
+	f.call("note.set", {{"part", f.part}, {"notes", {{{"id", notes.at(0).at("id")}, {"position", late}}}}});
+	f.call("controller.add",
+		{{"part", f.part}, {"controllers", {{{"position", 2 * late}, {"number", 1}, {"value", 0.5}}}}});
+	f.call("quantize.apply", {{"part", f.part}, {"settings", {{"grid", "1/4"}, {"moveControllers", true}}}});
+	REQUIRE(f.midiPart().at("notes").at(0).at("position") == 0);
+	REQUIRE(f.stored().at(0).at("position") == late);
+
+	f.call("midi.repeatLoop", {{"parts", {f.part}}, {"start", g_bar}, {"end", g_bar + (2 * g_quarter)}});
+	f.call("quantize.reset", {{"part", f.part}});
+	std::vector<int64_t> positions;
+	const Json part = f.midiPart();
+	for (const Json& note : part.at("notes"))
+		if (note.at("pitch") == 60)
+			positions.push_back(note.at("position").get<int64_t>());
+	std::sort(positions.begin(), positions.end());
+	CHECK(positions ==
+		std::vector<int64_t>{late, (2 * g_quarter) + late, (4 * g_quarter) + late, (6 * g_quarter) + late});
+	positions.clear();
+	for (const Json& event : f.stored())
+		positions.push_back(event.at("position").get<int64_t>());
+	CHECK(positions ==
+		std::vector<int64_t>{
+			2 * late, (2 * g_quarter) + (2 * late), (4 * g_quarter) + (2 * late), (6 * g_quarter) + (2 * late)});
+}
+
+TEST_CASE("Repeat Loop leaves pattern events as they are, and says so", "[unit]")
+{
+	Fixture f;
+	const Json pattern = f.call("pattern.add", {{"track", f.track}}).at("pattern").at("id");
+	f.call("controller.add", {{"part", f.part}, {"controllers", {control(0, 1, 5)}}});
+	f.call("midiPart.set", {{"part", f.part}, {"pattern", pattern}});
+	const Json before = f.midiPart();
+	const Json result = f.call("midi.repeatLoop", {{"parts", {f.part}}, {"start", g_bar}, {"end", 2 * g_bar}});
+	CHECK(result.at("parts").empty());
+	CHECK(f.midiPart() == before);
+	for (const engine::CommandInfo& command : f.engine.commands())
+		if (command.name == "midi.repeatLoop")
+			CHECK_THAT(command.description, ContainsSubstring("stay as they are"));
 }

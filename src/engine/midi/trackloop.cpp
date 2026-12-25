@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <iterator>
+#include <map>
 #include <set>
+#include <string>
 #include <tuple>
 #include <vector>
 
@@ -17,12 +19,54 @@ namespace gnubase::engine::midi
 			return time::toTicks(time::Position{base, value}, project.tempo, project.sampleRate);
 		}
 
-		// What an event's value replaces: the controller of its channel.
-		using Kind = std::tuple<ControllerType, uint8_t, uint16_t>;
+		// What an event replaces while it is in effect: the controller of its channel, or the direction of its name.
+		using Kind = std::tuple<ControllerType, uint8_t, uint16_t, std::string>;
 
 		Kind kindOf(const Controller& event)
 		{
-			return {event.type, event.channel, lanePerNumber(event.type) ? event.number : uint16_t{0}};
+			return {
+				event.type, event.channel, lanePerNumber(event.type) ? event.number : uint16_t{0}, event.articulation};
+		}
+
+		// Whether an event stays in effect after its position: SysEx and meta events don't.
+		bool holds(const Controller& event)
+		{
+			return !event.muted &&
+				(hasChannel(event.type) || event.type == ControllerType::Articulation ||
+					event.type == ControllerType::Dynamics);
+		}
+
+		// What is in effect where a loop starts and changes in it, in the order it came: the last event of each kind
+		// before the loop, but of a kind whose own event lies at the loop's start. A loop with a direction needs those
+		// of every name, as only their map knows which are of its group.
+		std::vector<const Controller*> heldEvents(
+			const MidiPart& part, time::Ticks start, const std::vector<const Controller*>& loop)
+		{
+			std::set<Kind> changing;
+			std::set<Kind> atStart;
+			bool directions = false;
+			for (const Controller* event : loop)
+				if (holds(*event))
+				{
+					changing.insert(kindOf(*event));
+					directions = directions || event->type == ControllerType::Articulation;
+					if (event->position == start)
+						atStart.insert(kindOf(*event));
+				}
+			std::vector<const Controller*> before;
+			for (const auto& [id, event] : part.controllers)
+				if (event.position < start && holds(event) && atStart.count(kindOf(event)) == 0 &&
+					(changing.count(kindOf(event)) != 0 || (directions && event.type == ControllerType::Articulation)))
+					before.push_back(&event);
+			std::stable_sort(before.begin(), before.end(),
+				[](const Controller* a, const Controller* b) { return a->position < b->position; });
+			std::set<Kind> found;
+			std::vector<const Controller*> held;
+			for (auto event = before.rbegin(); event != before.rend(); ++event)
+				if (found.insert(kindOf(**event)).second)
+					held.push_back(*event);
+			std::reverse(held.begin(), held.end());
+			return held;
 		}
 	}
 
@@ -44,24 +88,11 @@ namespace gnubase::engine::midi
 				looped.controllers[id] = event;
 			else if (event.position < end)
 				controllers.push_back(&event);
-		// What is in effect where the loop starts, of what changes in it: the last value of each controller, and all
-		// directions, whose groups their map knows.
-		std::set<Kind> changing;
-		for (const Controller* event : controllers)
-			changing.insert(kindOf(*event));
-		std::vector<const Controller*> before;
-		for (const auto& [id, event] : part.controllers)
-			if (event.position < start && !event.muted && changing.count(kindOf(event)) != 0)
-				before.push_back(&event);
-		std::stable_sort(before.begin(), before.end(),
-			[](const Controller* a, const Controller* b) { return a->position < b->position; });
-		std::vector<const Controller*> held; // the latest first
-		std::set<Kind> found;
-		for (auto event = before.rbegin(); event != before.rend(); ++event)
-			if (found.insert(kindOf(**event)).second || (*event)->type == ControllerType::Articulation)
-				held.push_back(*event);
+		const std::vector<const Controller*> held = heldEvents(part, start, controllers);
 
-		ObjectId nextId = std::numeric_limits<ObjectId>::max();
+		// Of events at one position the one with the higher id comes later, so the repeats' ids go up in the order of
+		// the loop's, whose map has them by id.
+		ObjectId nextId = g_lastEventId;
 		// The loop from one position on, once and again up to another.
 		const auto repeat = [&](time::Ticks from, time::Ticks to)
 		{
@@ -69,32 +100,42 @@ namespace gnubase::engine::midi
 			{
 				const time::Ticks moved = at - start;
 				const time::Ticks stop = std::min(at + end - start, to);
-				for (const Controller* event : controllers)
-					if (event->position + moved < stop)
-					{
-						Controller again = *event;
-						again.id = moved == 0 ? event->id : nextId--;
-						again.position += moved;
-						looped.controllers[again.id] = std::move(again);
-					}
-				// With lower ids than the loop's own events there, which come after them and count.
-				if (moved != 0)
-					for (const Controller* event : held)
-					{
-						Controller again = *event;
-						again.id = nextId--;
-						again.position = at;
-						again.curve = ControllerCurve::Step;
-						looped.controllers[again.id] = std::move(again);
-					}
+				std::map<ObjectId, ObjectId> newIds; // the notes' in this repeat
 				for (const Note* note : notes)
 					if (note->position + moved < stop)
 					{
 						Note again = *note;
-						again.id = moved == 0 ? note->id : nextId--;
-						again.position += moved;
+						if (moved != 0)
+							again.id = newIds[note->id] = ++nextId;
+						moveWithOrigin(again, moved);
 						again.length = std::min(note->length, stop - again.position);
 						looped.notes[again.id] = std::move(again);
+					}
+				// Before the loop's own events there, which count.
+				if (moved != 0)
+					for (const Controller* event : held)
+					{
+						Controller again = *event;
+						again.id = ++nextId;
+						again.position = at;
+						again.curve = ControllerCurve::Step;
+						again.quantizeOrigin.reset();
+						looped.controllers[again.id] = std::move(again);
+					}
+				for (const Controller* event : controllers)
+					if (event->position + moved < stop)
+					{
+						Controller again = *event;
+						moveWithOrigin(again, moved);
+						if (moved != 0)
+						{
+							again.id = ++nextId;
+							followNote(again, newIds);
+							// A ramp to the loop's start came from before the loop, not from the repeat before.
+							if (event->position == start)
+								again.curve = ControllerCurve::Step;
+						}
+						looped.controllers[again.id] = std::move(again);
 					}
 			}
 		};
@@ -120,7 +161,7 @@ namespace gnubase::engine::midi
 			return std::nullopt;
 		const time::Ticks start = ticksOf(project, part.position.base, part.position.value);
 		const time::Ticks partEnd = ticksOf(project, part.position.base, part.position.value + part.length);
-		time::Ticks until = std::max(partEnd, project.tempo.toTicks(project.setup.length));
+		time::Ticks until = project.tempo.toTicks(project.setup.length);
 		std::optional<std::pair<time::Ticks, time::Ticks>> cycle;
 		if (project.cycle && project.cycle->first < project.cycle->second)
 		{
@@ -129,6 +170,8 @@ namespace gnubase::engine::midi
 			until = std::max(until, right);
 			cycle.emplace(left - start, right - start);
 		}
+		// No longer than a project can be, as the locators can lie far behind that.
+		until = std::max(partEnd, std::min(until, project.tempo.toTicks(g_maxProjectLength)));
 		// The part hides what lies past its end, in the loop too.
 		MidiPart shown = part;
 		for (auto note = shown.notes.begin(); note != shown.notes.end();)

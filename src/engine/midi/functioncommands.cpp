@@ -13,6 +13,7 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <map>
 #include <optional>
 #include <set>
 #include <string>
@@ -417,6 +418,7 @@ namespace gnubase::engine::midi
 			std::vector<std::string> required; // besides parts
 			bool notes;                        // takes a note selection
 			Prepare prepare;
+			bool patterns = true; // without notes: changes the controllers of pattern events
 		};
 	}
 
@@ -570,20 +572,25 @@ namespace gnubase::engine::midi
 						if (from + length <= end)
 							throw CommandError("MIDI part " + std::to_string(part.id) + " ends before the loop does");
 						MidiPart filled = repeatedLoop(part, start - from, end - from, length);
-						const auto take = [&project](auto& into, auto& events)
+						std::map<ObjectId, ObjectId> newIds; // the repeated notes', which controllers can follow
+						part.notes.clear();
+						for (auto& [id, note] : filled.notes)
 						{
-							into.clear();
-							for (auto& [id, event] : events)
-							{
-								if (id > g_lastEventId)
-									event.id = project.newId();
-								into[event.id] = std::move(event);
-							}
-						};
-						take(part.notes, filled.notes);
-						take(part.controllers, filled.controllers);
+							if (id > g_lastEventId)
+								note.id = newIds[id] = project.newId();
+							part.notes[note.id] = std::move(note);
+						}
+						part.controllers.clear();
+						for (auto& [id, controller] : filled.controllers)
+						{
+							if (id > g_lastEventId)
+								controller.id = project.newId();
+							followNote(controller, newIds);
+							part.controllers[controller.id] = std::move(controller);
+						}
 					};
-				}},
+				},
+				false},
 			{"midi.oNoteConversion", "O-Note conversion",
 				"O-Note Conversion (reference manual p. 1240): gives the notes of a track with a drum map their "
 				"sound's O-note as their pitch (drumMap.set), so that they play the same sounds without the map. "
@@ -695,7 +702,7 @@ namespace gnubase::engine::midi
 			std::string description = command.description;
 			description += command.notes ? " Works on the MIDI parts in parts;" + std::string(selection)
 										 : " Works on the MIDI parts in parts.";
-			description += command.notes
+			description += command.notes || !command.patterns
 				? " Pattern events (pattern.add), which play their pattern's steps, stay as they are."
 				: " Pattern events (pattern.add) play their own controllers too, and the function changes them.";
 			description += " Returns the parts it changed.";

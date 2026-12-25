@@ -137,6 +137,7 @@ namespace gnubase::engine
 			uint8_t channel = 0;
 			uint8_t source = 0; // the channel it plays on but for its slot's: its track's, else its own (#1744)
 			std::vector<const SoundSlot*> addOns;
+			bool repeated = false; // as RenderNote::repeated, for its output events
 		};
 
 		// Whether the track's drum map plays a note of the pitch: not a muted sound's, nor while Solo Instrument
@@ -167,7 +168,8 @@ namespace gnubase::engine
 						milliseconds(project, slot.attack);
 					into.push_back(
 						{start + note.position, plays, &slot, playedChannel(note, nullptr, &slot, trackChannel),
-							playedChannel(note, nullptr, nullptr, trackChannel), std::move(added)});
+							playedChannel(note, nullptr, nullptr, trackChannel), std::move(added),
+							id > midi::g_lastEventId});
 				}
 		}
 
@@ -215,15 +217,20 @@ namespace gnubase::engine
 						if (output.off != off)
 							continue;
 						if (output.status == OutputStatus::Note)
+						{
 							channel.notes.push_back({keySwitch, std::max<time::Samples>(keySwitch + 1, 1), output.data1,
 								midi::velocityFromMidi1(static_cast<uint8_t>(output.data2)), on, true, 0});
-						else if (output.status == OutputStatus::Controller)
-							channel.controllers.push_back({controllers, ControllerType::Control, output.data1,
-								midi::controllerFromMidi1(static_cast<uint8_t>(output.data2)), on, {},
-								g_soundSlotPart});
-						else if (output.status == OutputStatus::Program)
-							channel.controllers.push_back({controllers, ControllerType::Program, output.data1, g_noBank,
-								on, {}, g_soundSlotPart});
+							channel.notes.back().repeated = note.repeated;
+						}
+						else if (output.status == OutputStatus::Controller || output.status == OutputStatus::Program)
+						{
+							const bool control = output.status == OutputStatus::Controller;
+							channel.controllers.push_back(
+								{controllers, control ? ControllerType::Control : ControllerType::Program, output.data1,
+									control ? midi::controllerFromMidi1(static_cast<uint8_t>(output.data2)) : g_noBank,
+									on, {}, g_soundSlotPart});
+							channel.controllers.back().repeated = note.repeated;
+						}
 					}
 				};
 				// Where a slot's own channel moves the line to another channel, the off events of its slot and add-ons

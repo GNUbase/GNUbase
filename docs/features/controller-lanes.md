@@ -330,7 +330,8 @@ the next event that plays, while the muted one keeps its own span, as a muted di
   block's upper left corner opens the menu of symbols, or the MIDI SysEx Editor ([list-editor.md](list-editor.md)).
   The symbol chosen, the mouse wheel over an event, and the Up and Down keys with the lane focused, move an event
   through the list of symbols, with a selected one all selected ones by as many steps, each from its own symbol
-  (`ControllerLanes::moveDynamics`). Paste on these lanes takes only events of their type. The lane's Map button
+  (`ControllerLanes::moveDynamics`). They go to the engine as steps (`controller.set`'s `dynamicsSteps`), so that quick
+  turns of the wheel and a held key, which come faster than the project read, all count. Paste on these lanes takes only events of their type. The lane's Map button
   switches the track's mapping on and off; Set and Controller Lane Setup's Set up Dynamic Mapping open the Dynamics
   Mapping Setup (`dynamics-mapping.rml`), whose OK sends `track.set` in one undo step. The buttons are for the track of
   the active part, as the pitchbend lane's are.

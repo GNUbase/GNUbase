@@ -141,6 +141,8 @@ namespace gnubase::engine::midi
 			for (; next != levels.end() && next->first < note.position + note.length; ++next)
 				note.expressions.push_back(
 					{plugin::NoteExpression::Volume, next->first - note.position, next->second->volume / 127.0});
+			std::stable_sort(note.expressions.begin(), note.expressions.end(),
+				[](const ExpressionPoint& a, const ExpressionPoint& b) { return a.position < b.position; });
 		}
 
 		for (auto it = played.controllers.begin(); it != played.controllers.end();)

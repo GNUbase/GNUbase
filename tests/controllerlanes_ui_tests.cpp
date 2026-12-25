@@ -3537,6 +3537,14 @@ TEST_CASE("the Dynamics lane adds symbols and changes them with their menu, the 
 	REQUIRE(f.app.waitUntil([&] { return symbols() == Symbols{"fff", "f"}; }));
 	REQUIRE(f.app.waitUntil([&] { return shown(0) == "fff" && shown(1) == "f"; }));
 	CHECK(f.midiPart().at("notes").at(0).at("pitch") == 60); // the keys left the notes alone
+	// Presses that come faster than the project read that shows the last step each count.
+	f.app.ui().key(f.window, "Down");
+	f.app.ui().key(f.window, "Down");
+	REQUIRE(f.app.waitUntil([&] { return symbols() == Symbols{"f", "mp"}; }));
+	f.app.ui().key(f.window, "Up");
+	f.app.ui().key(f.window, "Up");
+	REQUIRE(f.app.waitUntil([&] { return symbols() == Symbols{"fff", "f"}; }));
+	REQUIRE(f.app.waitUntil([&] { return shown(0) == "fff" && shown(1) == "f"; }));
 
 	// The wheel over one that isn't selected changes that one.
 	f.click(f.at(1, 0.5, 0.3)); // beside the events
@@ -3544,6 +3552,10 @@ TEST_CASE("the Dynamics lane adds symbols and changes them with their menu, the 
 	f.app.ui().wheel(f.window, f.at(1, 12.0, 0.3), 0.0F, 1.0F);
 	REQUIRE(f.app.waitUntil([&] { return symbols() == Symbols{"fff", "mf"}; }));
 	REQUIRE(f.app.waitUntil([&] { return shown(1) == "mf"; }));
+	f.app.ui().wheel(f.window, f.at(1, 12.0, 0.3), 0.0F, 1.0F);
+	f.app.ui().wheel(f.window, f.at(1, 12.0, 0.3), 0.0F, 1.0F);
+	REQUIRE(f.app.waitUntil([&] { return symbols() == Symbols{"fff", "p"}; }));
+	REQUIRE(f.app.waitUntil([&] { return shown(1) == "p"; }));
 
 	// A rectangle selects what starts in it, whatever its height, and opens no controller event editor (p. 1187).
 	f.drag(f.at(1, 0.5, 0.2), f.at(1, 9.0, 0.4));

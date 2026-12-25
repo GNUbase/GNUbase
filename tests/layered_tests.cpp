@@ -585,6 +585,40 @@ TEST_CASE("layered.split gives each layer the notes it played: as the source pla
 	CHECK(played(high) == highBefore);
 }
 
+TEST_CASE("layered.split writes the dynamics into the layers' parts as the source's mapping plays them", "[unit]")
+{
+	Stack stack({{60, 0.5, 0}, {62, 0.5, 0}}, 1);
+	run(stack.client, "controller.add",
+		{{"part", stack.part},
+			{"controllers", {{{"position", g_beatTicks}, {"type", "dynamics"}, {"dynamics", "p"}}}}});
+	run(stack.client, "track.set",
+		{{"track", stack.source},
+			{"dynamicsMapping",
+				{{"active", true}, {"sendVolume", "cc11"}, {"levels", {{"p", {{"velocity", 50}, {"volume", 40}}}}}}}});
+	const ObjectId layer = stack.layers.at(0);
+	const auto velocities = [&]
+	{
+		std::vector<int> result;
+		for (const RenderNote& note : stack.notes(layer))
+			result.push_back(note.velocity);
+		return result;
+	};
+	const std::vector<int> before = velocities();
+	REQUIRE(before.size() == 2);
+	CHECK(before[1] < before[0]);
+
+	run(stack.client, "layered.split", {{"folder", stack.folder}});
+	CHECK(velocities() == before);
+	const Json parts = stack.project().at("midiParts");
+	const auto part =
+		std::find_if(parts.begin(), parts.end(), [layer](const Json& each) { return each.at("track") == layer; });
+	REQUIRE(part != parts.end());
+	REQUIRE(part->at("controllers").size() == 1);
+	CHECK(part->at("controllers").at(0).at("type") == "controller");
+	CHECK(part->at("controllers").at(0).at("number") == 11);
+	CHECK(part->at("controllers").at(0).at("position") == g_beatTicks);
+}
+
 TEST_CASE("a layered instrument is saved and loaded, and other applications see a group of instrument tracks",
 	"[integration]")
 {
