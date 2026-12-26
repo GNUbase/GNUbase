@@ -361,7 +361,7 @@ namespace gnubase::lv2test
 				if (event->body.type != self.atomObject)
 					continue;
 				const auto* const object = reinterpret_cast<const LV2_Atom_Object*>(&event->body);
-				const uint32_t frame = static_cast<uint32_t>(event->time.frames);
+				const auto frame = static_cast<uint32_t>(event->time.frames);
 				if (object->body.otype == self.patchSet)
 				{
 					const LV2_Atom* property = nullptr;
@@ -396,9 +396,11 @@ namespace gnubase::lv2test
 								propSendEntry(self, each, frame);
 					}
 					else
+					{
 						for (const PropValue& each : self.dict)
 							if (each.key != 0 && each.type != 0)
 								propSendEntry(self, each, frame);
+					}
 				}
 			}
 			// Say at which frame the last patch:Set came and how often run() came.

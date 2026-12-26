@@ -429,7 +429,7 @@ TEST_CASE(
 	CHECK((extension.paramValueToText(toggle.id, 1.0, text) && text == "On"));
 	CHECK((extension.paramTextToValue(toggle.id, "off", value) && value == 0.0));
 	const std::string defaultPath = "/usr/share/sounds/gnubase-test.wav";
-	const double defaultHash = static_cast<double>(0xC2ED1BFEU); // FNV-1a of the path
+	const auto defaultHash = static_cast<double>(0xC2ED1BFEU); // FNV-1a of the path
 	CHECK((extension.paramTextToValue(file.id, defaultPath, value) && value == defaultHash));
 	CHECK((extension.paramValueToText(file.id, defaultHash, text) && text == defaultPath));
 

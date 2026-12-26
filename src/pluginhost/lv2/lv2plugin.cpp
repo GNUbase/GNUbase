@@ -434,12 +434,18 @@ namespace gnubase::pluginhost::lv2
 		}
 		Property& property = m_properties.emplace_back();
 		property.writable = writable;
-		property.range = rangeUri == LV2_ATOM__Float ? Property::Range::Float
-			: rangeUri == LV2_ATOM__Double           ? Property::Range::Double
-			: rangeUri == LV2_ATOM__Int              ? Property::Range::Int
-			: rangeUri == LV2_ATOM__Long             ? Property::Range::Long
-			: rangeUri == LV2_ATOM__Bool             ? Property::Range::Bool
-													 : Property::Range::Path;
+		if (rangeUri == LV2_ATOM__Float)
+			property.range = Property::Range::Float;
+		else if (rangeUri == LV2_ATOM__Double)
+			property.range = Property::Range::Double;
+		else if (rangeUri == LV2_ATOM__Int)
+			property.range = Property::Range::Int;
+		else if (rangeUri == LV2_ATOM__Long)
+			property.range = Property::Range::Long;
+		else if (rangeUri == LV2_ATOM__Bool)
+			property.range = Property::Range::Bool;
+		else
+			property.range = Property::Range::Path;
 		property.uri = uri;
 		property.urid = Urids::instance().map(uri.c_str());
 		plugin::ParamInfo& info = property.info;
@@ -1384,14 +1390,18 @@ namespace gnubase::pluginhost::lv2
 			valueBytes = static_cast<uint32_t>(sizeof(LV2_Atom)) + lv2_atom_pad_size(pathSize + 1); // a path's NUL too
 		}
 		else if (property.range == Property::Range::Double || property.range == Property::Range::Long)
+		{
 			valueBytes = sizeof(LV2_Atom_Double);
+		}
 		// The object's frame, three keys and three atoms: about 128 bytes, plus the value.
 		if (!fits(forge, 128 + valueBytes))
 			return;
 		LV2_Atom_Forge_Frame object;
 		lv2_atom_forge_frame_time(&forge, frame);
-		if (!lv2_atom_forge_object(&forge, &object, 0, m_types.patchSet))
+		if (lv2_atom_forge_object(&forge, &object, 0, m_types.patchSet) == 0)
+		{
 			return;
+		}
 		lv2_atom_forge_key(&forge, m_types.patchSubject);
 		lv2_atom_forge_urid(&forge, m_pluginUrid);
 		lv2_atom_forge_key(&forge, m_types.patchProperty);
@@ -1433,8 +1443,10 @@ namespace gnubase::pluginhost::lv2
 			return;
 		LV2_Atom_Forge_Frame object;
 		lv2_atom_forge_frame_time(&forge, frame);
-		if (!lv2_atom_forge_object(&forge, &object, 0, m_types.patchGet))
+		if (lv2_atom_forge_object(&forge, &object, 0, m_types.patchGet) == 0)
+		{
 			return;
+		}
 		lv2_atom_forge_key(&forge, m_types.patchSubject);
 		lv2_atom_forge_urid(&forge, m_pluginUrid);
 		lv2_atom_forge_key(&forge, m_types.patchProperty);
@@ -1529,7 +1541,7 @@ namespace gnubase::pluginhost::lv2
 			if (event.offset < start || event.space != plugin::g_coreEventSpace)
 				continue;
 			// A patch: property's change goes to the plugin as a patch:Set at its frame, without splitting the block.
-			if (Property* const property = changedProperty(event); property != nullptr)
+			if (const Property* const property = changedProperty(event); property != nullptr)
 				addPatchSet(event.offset - start, *property, event.value);
 			addTransportUntil(event.offset);
 			const size_t notePort = event.port < 0 ? 0 : static_cast<size_t>(event.port);
@@ -1688,7 +1700,9 @@ namespace gnubase::pluginhost::lv2
 			number = static_cast<double>(number64);
 		}
 		else
+		{
 			return;
+		}
 		if (!std::isfinite(number))
 			return;
 		const uint64_t bits = bitsOf(number);
