@@ -3270,6 +3270,7 @@
 	"undo.changeVolumeCurve": "Change volume curve",
 	"undo.colorizeTracks": "Colorize Tracks",
 	"undo.convertToNoteExpression": "Convert to note expression",
+	"undo.copyAutomationPoints": "Copy Automation Points",
 	"undo.cut": "Cut",
 	"undo.deleteAutomationPoints": "Delete Automation Points",
 	"undo.disableGroupChannels": "Disable Group Channels",

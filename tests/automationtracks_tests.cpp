@@ -7,6 +7,8 @@
 #include "engine/audio/automation.h"
 #include "engine/engine.h"
 #include "engine/processors/builtin.h"
+#include "testutils/heldjob.h"
+#include "testutils/testutils.h"
 #include "ui/automation.h"
 #include "ui/canvas.h"
 #include "ui/docking.h"
@@ -23,6 +25,7 @@
 #include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -37,6 +40,7 @@
 
 using namespace gnubase;
 using Catch::Approx;
+using Catch::Matchers::ContainsSubstring;
 using engine::Json;
 
 namespace
@@ -2652,6 +2656,59 @@ TEST_CASE("a refused copy of automation points is reported and leaves no preview
 	REQUIRE(f.app.waitUntil([&] { return f.curve("automation-curve", f.volume).size() == 3; }));
 	REQUIRE(f.app.waitUntil([&] { return elements(f.app, "#edit-refused").at(0).at("visible") == true; }));
 	CHECK(f.seconds().size() == 3);
+}
+
+TEST_CASE("a refused Delete of automation points is reported in the event display", "[ui]")
+{
+	// The track is being rendered in place, which refuses edits to it (docs/features/automation-tracks.md): the
+	// delete goes through edit, so that the refusal shows in #edit-refused.
+	PointClipboard f(2);
+	const test::TempDir folder;
+	const uint64_t synth =
+		f.app.call("track.add", {{"type", "instrument"}, {"timeBase", "linear"}, {"instrument", "testSynth"}})
+			.at("track")
+			.at("id")
+			.get<uint64_t>();
+	const uint64_t part = f.app.call("midiPart.add", {{"track", synth}, {"position", 0}, {"length", 48000}})
+							  .at("part")
+							  .at("id")
+							  .get<uint64_t>();
+	f.app.call("note.add",
+		{{"part", part}, {"notes", {{{"position", 0}, {"length", 480}, {"pitch", 60}, {"velocity", 0.8}}}}});
+	const uint64_t lane = f.app.call("automationLane.add", {{"track", synth}, {"target", {{"type", "volume"}}}})
+							  .at("lane")
+							  .at("id")
+							  .get<uint64_t>();
+	const Json added = f.app.call("automationPoint.add",
+		{{"lane", lane}, {"points", {{{"position", 48000}, {"value", -6.0}}, {{"position", 96000}, {"value", -5.0}}}}});
+	REQUIRE(f.app.waitUntil([&] { return f.display.project().at("automation").size() == 2; }));
+	f.app.call("project.save", {{"path", (folder.path() / "project.dawproject").u8string()}});
+	f.display.showAutomationTargets(synth, {{{"type", "volume"}}});
+	REQUIRE(f.app.waitUntil([&] { return elements(f.app, row(synth) + " .automation-row").size() == 1; }));
+	std::set<uint64_t> ids;
+	for (const Json& point : added.at("points"))
+		ids.insert(point.at("id").get<uint64_t>());
+	f.display.selectPoints({{lane, ids}});
+	REQUIRE(f.app.waitUntil([&] { return f.selected() == 2; }));
+	const size_t steps = f.app.call("history.get").at("position").get<size_t>();
+
+	engine::Client observer(f.app.engine());
+	const Json finished = test::whileHeld(f.app.engine(), observer, "track.renderInPlace",
+		{{"tracks", {synth}}, {"processing", "completeSignalPath"}, {"tail", 0}},
+		[&](uint64_t)
+		{
+			f.display.actions().at("edit.delete")();
+			REQUIRE(f.app.waitUntil([&] { return elements(f.app, "#edit-refused").at(0).at("visible") == true; }));
+			CHECK_THAT(elements(f.app, "#edit-refused").at(0).value("text", std::string()),
+				ContainsSubstring("being rendered"));
+			// The points stay, the delete takes their selection as it goes, and no undo step was added.
+			CHECK(f.seconds(lane) == std::vector<double>{1, 2});
+			CHECK(f.selected() == 0);
+			CHECK(f.app.call("history.get").at("position") == steps);
+		});
+	REQUIRE(finished.at("state") == "done");
+	// The rendered track's lane keeps its points; only the render changed the project.
+	CHECK(f.seconds(lane) == std::vector<double>{1, 2});
 }
 
 TEST_CASE("an Alt-drag copies the selected automation points, and Escape cancels a drag on an automation track", "[ui]")

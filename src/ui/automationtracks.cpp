@@ -249,7 +249,7 @@ namespace gnubase::ui
 							{{"lane", lane}, {"points", std::vector<uint64_t>(points.begin(), points.end())},
 								{"trim", editsTrim(lane)}}}});
 			selectPoints({});
-			m_binding.send("history.transaction",
+			edit("history.transaction",
 				{{"description", m_strings.text("undo.deleteAutomationPoints")}, {"commands", std::move(commands)}});
 		};
 		// Cut, Copy and Paste act on the selected points too, and on those in a range of an automation track, which Cut
@@ -2516,7 +2516,7 @@ namespace gnubase::ui
 					copy["value"] = pointValue(*lane, point.value);
 				points.push_back(std::move(copy));
 			}
-			automationEdit("Copy Automation Points", *lane,
+			automationEdit(m_strings.text("undo.copyAutomationPoints"), *lane,
 				Json::array({{{"command", "automationPoint.duplicate"},
 					{"parameters", {{"lane", lane->id}, {"points", std::move(points)}, {"trim", lane->trims}}}}}),
 				[this, id = lane->id](const Json& result)
