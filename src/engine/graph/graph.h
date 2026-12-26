@@ -43,10 +43,11 @@ namespace gnubase::engine::graph
 		CueSend,       // a channel's cue send to a cue mix: its share of the channel's audio
 		MidiSend,      // a MIDI send's way to another instrument track: what the send's effect plays there
 		SoundOutput,   // a drum sound's way to another instrument track: what the channel took out for it there
-		VcaMeter,      // a VCA fader's meter: the sum of its channels' outputs, which goes nowhere
-		DirectRoute,   // the switch of one of a channel's automated direct routing destinations (identity: the slot)
-		BusSource,     // what plays into an output bus with plugin slots, before them: the bus's pre section
-		BusFader,      // the equalizer, dynamics and fader of an output bus with post-fader slots, before those
+		LayerInput,  // a layered instrument's source before its layer, which reads the source's input itself: no events
+		VcaMeter,    // a VCA fader's meter: the sum of its channels' outputs, which goes nowhere
+		DirectRoute, // the switch of one of a channel's automated direct routing destinations (identity: the slot)
+		BusSource,   // what plays into an output bus with plugin slots, before them: the bus's pre section
+		BusFader,    // the equalizer, dynamics and fader of an output bus with post-fader slots, before those
 	};
 
 	const char* toString(NodeKind kind);

@@ -263,6 +263,10 @@ namespace gnubase::engine
 	class Jobs;
 	struct ChordPadRemote; // chordpads.cpp: what the remote's input and chordPads.listen keep
 
+	// The target of a channel's parameter that a command names, as parameter.list has it. Throws a CommandError for one
+	// the channel doesn't have.
+	AutomationTarget channelTarget(const Project& project, const Channel& channel, const Json& json);
+
 	// For the descriptions of the remote controls' input commands (ProjectModel::remoteMovement).
 	constexpr const char* g_remoteMovementText =
 		"One movement is one undo step, also of several controls at once and of the track and global quick controls' "
@@ -640,8 +644,12 @@ namespace gnubase::engine
 	private:
 		// Makes a copy of the project what asSaved returns.
 		void useSaved(Project& project, std::vector<ObjectId>* outdated = nullptr) const;
-		// As the public liveStates, with the static values of the parameters that automation lanes play, by slot.
+		// The static values of the hosted plugins' parameters that automation lanes with points play or modulators
+		// move, by slot, a hosted instrument's by its channel's id: what the lanes' gaps play and what the parameters
+		// have without the lanes and the modulators. A live plugin's state has the values that these gave them last.
 		using StaticValues = std::map<ObjectId, std::map<uint32_t, double>>;
+		static StaticValues automatedStaticValues(const Project& project);
+		// As the public liveStates, with these static values.
 		plugins::SlotInstances::LiveStates liveStates(const std::optional<std::vector<ObjectId>>& slots,
 			StaticValues automated, std::vector<ObjectId>* outdated) const;
 		// After an edit that changed the project from before: keeps what the hosted plugins hold that it stops, as

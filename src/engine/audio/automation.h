@@ -3,6 +3,7 @@
 
 #include "engine/audio/heardagain.h"
 #include "engine/audio/meters.h"
+#include "engine/audio/modulation.h"
 #include "engine/audio/stripsections.h"
 #include "engine/audio/transporthistory.h"
 #include "engine/audio/transportjumps.h"
@@ -135,11 +136,16 @@ namespace gnubase::engine
 		// A MIDI track that its mute button mutes (RenderChannel::muted): its instrument leaves it out of its chase in
 		// the blocks that play this automation (AutomationPlayer::buttonMuted). The mute lane's static value has it.
 		bool buttonMuted = false;
+		// The track's modulators and the lanes they move, and what plays them, kept from the automation before
+		// (AutomationPlayer::setAutomation): none until a channel has modulators.
+		ModulationPlan modulation;
+		std::shared_ptr<ModulationPlayer> modulator;
 
 		bool sameContent(const ChannelAutomation& other) const
 		{
 			return instrument == other.instrument && lanes == other.lanes && readingSends == other.readingSends &&
-				silent == other.silent && quiet == other.quiet && buttonMuted == other.buttonMuted;
+				silent == other.silent && quiet == other.quiet && buttonMuted == other.buttonMuted &&
+				modulation == other.modulation;
 		}
 	};
 
@@ -154,8 +160,8 @@ namespace gnubase::engine
 	// for each parameter of the plugins in its slots (#2911), which have static values only.
 	std::unique_ptr<ChannelAutomation> busAutomation(const RenderBus& bus);
 
-	// The instrument parameters that a channel's automation lanes target. A drum machine's pads (#182) have lanes for
-	// these alone; their other values come with its samples (processors::DrumMachine::setPadValues).
+	// The instrument parameters that a channel's automation lanes and modulators target. A drum machine's pads (#182)
+	// have lanes for these alone; their other values come with its samples (processors::DrumMachine::setPadValues).
 	std::set<uint32_t> automatedInstrumentParameters(const RenderChannel& channel);
 
 	// The value of a curve at a project position (see AutomationLane): before the first point its value, after the
@@ -239,6 +245,11 @@ namespace gnubase::engine
 			graph::EventBuffer& plugins, uint32_t smoothing = 0, graph::EventBuffer* sentAgain = nullptr,
 			ObjectId midiOutput = 0, bool chaseSendLevels = false, const AutomationDelays& delays = {},
 			bool keepsControls = false) noexcept;
+		// Audio thread, after play with the same events: the track's modulators move the values of the parameters they
+		// are connected to. processors: those of play (ModulationPlayer::process).
+		void modulate(const graph::TransportBlock& transport, uint32_t frames, double sampleRate,
+			const std::vector<ObjectId>& slots, const std::vector<const graph::Processor*>& processors,
+			graph::EventBuffer& source, graph::EventBuffer& fader, graph::EventBuffer& plugins) noexcept;
 		// Audio thread, before a block's play: a MIDI reset in it put the pedals, modulation and pitch bend to rest,
 		// which a stop's or a locate's values in that block don't undo.
 		void midiReset() noexcept { m_midiReset = true; }
@@ -246,6 +257,7 @@ namespace gnubase::engine
 	private:
 		rt::GenerationPublisher<ChannelAutomation> m_automation;
 		std::bitset<g_sendControls> m_readingSends; // audio thread, from the automation actually playing
+		bool m_fresh = true;                        // audio thread: the last block played was the first one
 		uint64_t m_revision = 0;                    // command thread: the last revision given
 		// Command thread: the program lanes and the MIDI lanes, with their revisions, of the automation that isn't
 		// silent and that the audio thread may have played last while the track was heard (m_heardPlayed), or may still
@@ -609,11 +621,12 @@ namespace gnubase::engine
 	public:
 		// lookAhead: the strip's limiter is on or its automation plays, so its look-ahead counts in the latency (see
 		// StripSections). slots: the processors of the channel's slot nodes, top to bottom, none while a plugin isn't
-		// ready; only compared, so that new plugins get every automation value. slotIds: the slots' ids in the same
-		// order, those of this strip's program, whose SlotStrips have their index in it.
+		// ready, so that new plugins get every automation value and modulators follow what a plugin changes itself
+		// (graph::Processor::settingsSerial). slotIds: the slots' ids in the same order, those of this strip's
+		// program, whose SlotStrips have their index in it.
 		ChannelStrip(std::shared_ptr<ChannelState> state, std::shared_ptr<graph::Processor> source,
 			Panning panning = {}, std::optional<Monitoring> monitoring = std::nullopt, bool silent = false,
-			StripPart part = StripPart::Whole, bool lookAhead = false, std::vector<const void*> slots = {},
+			StripPart part = StripPart::Whole, bool lookAhead = false, std::vector<const graph::Processor*> slots = {},
 			std::vector<ObjectId> slotIds = {});
 
 		void process(const graph::ProcessContext& context) noexcept override;
@@ -731,9 +744,10 @@ namespace gnubase::engine
 		bool m_silent = false;
 		StripPart m_part = StripPart::Whole;
 		bool m_lookAhead = false;
-		std::vector<const void*> m_processors; // the source and the slots' plugins
-		std::vector<ObjectId> m_slots;         // the slots' ids
-		uint32_t m_smoothing = 0;              // g_faderSmoothing in frames
+		std::vector<const graph::Processor*> m_plugins; // the source and the slots' plugins
+		std::vector<const void*> m_processors;          // the same, for AutomationPlayer::play
+		std::vector<ObjectId> m_slots;                  // the slots' ids
+		uint32_t m_smoothing = 0;                       // g_faderSmoothing in frames
 		double m_sampleRate = 48000.0;
 		graph::EventBuffer m_sourceEvents;
 		graph::EventBuffer m_faderEvents;

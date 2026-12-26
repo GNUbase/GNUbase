@@ -51,6 +51,8 @@ namespace gnubase::engine::graph
 			return "midiSend";
 		case NodeKind::SoundOutput:
 			return "soundOutput";
+		case NodeKind::LayerInput:
+			return "layerInput";
 		case NodeKind::VcaMeter:
 			return "vcaMeter";
 		case NodeKind::DirectRoute:
@@ -450,6 +452,16 @@ namespace gnubase::engine::graph
 				graph.events.push_back({node, entry[static_cast<size_t>(found - snapshot.channels.begin())]});
 			}
 		}
+
+		// A layered instrument's source comes before its layers, which play its input (RenderChannel::layerOf).
+		for (size_t i = 0; i < snapshot.channels.size(); ++i)
+			if (const int source = snapshot.channels[i].layerOf; source >= 0)
+			{
+				const int node = static_cast<int>(graph.nodes.size());
+				graph.nodes.push_back({NodeKind::LayerInput, snapshot.channels[i].id, ChannelFormat::None, nullptr});
+				graph.events.push_back({entry[static_cast<size_t>(source)], node});
+				graph.events.push_back({node, entry[i]});
+			}
 
 		const auto mainMix = std::find_if(
 			snapshot.busses.begin(), snapshot.busses.end(), [](const RenderBus& bus) { return bus.mainMix; });

@@ -7,6 +7,7 @@
 #include "engine/document/channelformat.h"
 #include "engine/document/channelsettings.h"
 #include "engine/document/document.h"
+#include "engine/document/modulators.h"
 #include "engine/document/projectmodel.h"
 #include "engine/document/rendersnapshot.h"
 #include "engine/document/serialize.h"
@@ -344,7 +345,8 @@ namespace gnubase::engine
 			// into (#74): their own events and parts.
 			std::set<ObjectId> silent;
 			// Those of them that play an instrument the channel's audio goes through: their parts are in the render, as
-			// an instrument may let the audio through only while a note plays (reference manual p. 996).
+			// an instrument may let the audio through only while a note plays (reference manual p. 996). And those
+			// whose notes restart a modulator of the channel or of what it plays into (#187).
 			std::set<ObjectId> notes;
 		};
 
@@ -362,6 +364,12 @@ namespace gnubase::engine
 						[&project, from](ObjectId instrument) { return midiEventLoops(project, instrument, from); }))
 					result.notes.insert(id);
 			}
+			const std::set<ObjectId> path = signalPath(project, channel).channels;
+			for (const Modulator& modulator : project.modulators)
+				if (retriggeredByNotes(modulator) && result.silent.count(modulator.trigger) != 0 &&
+					(result.silent.count(modulator.track) == 0 || result.notes.count(modulator.track) != 0 ||
+						path.count(project.trackById.at(modulator.track).channel) != 0))
+					result.notes.insert(modulator.trigger);
 			return result;
 		}
 
@@ -1469,6 +1477,10 @@ namespace gnubase::engine
 							toJson(completeSignalPath(project, track.channel, mode == "completeSignalPathMasterFx"));
 						left = leftOutTracks(project, track.channel);
 					}
+					else if (split) // the notes that restart its modulators, whatever parts are selected
+					{
+						left["noteTracks"] = leftOutTracks(project, track.channel).at("noteTracks");
+					}
 					for (const auto& group : groups[i])
 					{
 						render->tracks.push_back(track.id);
@@ -1487,7 +1499,7 @@ namespace gnubase::engine
 							request["renderEvents"] = group.events;
 							request["keyTracks"] = keyTracks(project, snapshot, track.channel);
 						}
-						if (complete)
+						if (!left.is_null())
 							request.update(left);
 						render->work.push_back(engine.prepareMixdown(request, complete ? alone : unsoloed.project));
 					}

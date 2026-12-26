@@ -25,6 +25,7 @@
 #include "engine/document/linkgroups.h"
 #include "engine/document/mixdownresult.h"
 #include "engine/document/mixerviews.h"
+#include "engine/document/modulators.h"
 #include "engine/document/offlineprocessing.h"
 #include "engine/document/projectrules.h"
 #include "engine/document/renderinplace.h"
@@ -2140,8 +2141,8 @@ namespace gnubase::engine
 		}
 
 		// Turns a folder's group channel on or off (reference manual pp. 222, 224): a new one plays through the
-		// folder's own folder output; the tracks inside follow it. Without it, the folder's automation goes and the
-		// channels routed to it from outside are disconnected.
+		// folder's own folder output; the tracks inside follow it. Without it, the folder's automation and modulators
+		// go and the channels routed to it from outside are disconnected.
 		void setGroupChannel(Project& project, Track& folder, bool on, CommandContext& context)
 		{
 			require(folder.type == TrackType::Folder, "only folder tracks have an optional group channel");
@@ -2178,6 +2179,8 @@ namespace gnubase::engine
 				context.emit("automationLane.removed", {{"lane", lane->first}});
 				lane = project.automation.erase(lane);
 			}
+			if (modulatorTrackRemoved(project, folder.id))
+				context.emit("modulators.changed", Json{{"modulators", modulatorsJson(project)}});
 			reroute(project, outputs, context);
 			disconnect(project, {gone}, context);
 		}
@@ -2530,38 +2533,28 @@ namespace gnubase::engine
 			return copyId;
 		}
 
-		// The static values of the hosted plugins' parameters that automation lanes with points play, by slot, a hosted
-		// instrument's by its channel's id: what the lanes' gaps play and what the parameters have without the lanes.
-		std::map<ObjectId, std::map<uint32_t, double>> automatedStaticValues(const Project& project)
+		// The slot of the hosted plugin's parameter that a track's lane or modulator targets, a hosted instrument's its
+		// channel's id, or 0 for another target.
+		ObjectId targetSlot(const Project& project, ObjectId track, const AutomationTarget& target)
 		{
-			std::map<ObjectId, std::map<uint32_t, double>> values;
-			for (const auto& [id, lane] : project.automation)
-			{
-				if (lane.points.empty())
-					continue;
-				ObjectId slot = 0;
-				if (lane.target.type == AutomationTargetType::Plugin)
-					slot = lane.target.slot;
-				else if (lane.target.type == AutomationTargetType::Instrument)
-					if (const Channel* played = instrumentChannelOf(project, project.trackById.at(lane.track)))
-						slot = played->id;
-				if (slot == 0)
-					continue;
-				// The value set, unless there is none or the plugin reported another one since (channelAutomation).
-				const auto effect = project.slots.find(slot);
-				const std::map<uint32_t, double>& parameters = effect != project.slots.end()
-					? effect->second.parameters
-					: project.channels.at(slot).instrumentParameters;
-				const auto set = parameters.find(lane.target.parameter);
-				if (set != parameters.end())
-					values[slot][set->first] = set->second;
-				if (const auto reported = project.pluginParameters.find(slot);
-					reported != project.pluginParameters.end())
-					for (const PluginParameter& each : reported->second)
-						if (each.id == lane.target.parameter && (each.fromPlugin || set == parameters.end()))
-							values[slot][each.id] = each.value;
-			}
-			return values;
+			if (target.type == AutomationTargetType::Plugin)
+				return target.slot;
+			if (target.type == AutomationTargetType::Instrument)
+				if (const Channel* played = instrumentChannelOf(project, project.trackById.at(track)))
+					return played->id;
+			return 0;
+		}
+
+		// The parameters that modulators move, by their slots (targetSlot).
+		std::set<std::pair<ObjectId, uint32_t>> modulatedParameters(const Project& project)
+		{
+			std::set<std::pair<ObjectId, uint32_t>> moved;
+			for (const Modulator& modulator : project.modulators)
+				for (const ModulatorConnection& connection : modulator.connections)
+					if (!modulator.bypass && !connection.bypass && connection.modulator == 0)
+						moved.emplace(
+							targetSlot(project, modulator.track, connection.target), connection.target.parameter);
+			return moved;
 		}
 
 		// The slots of a track and the tracks inside it, a hosted instrument's by its channel's id.
@@ -2632,6 +2625,20 @@ namespace gnubase::engine
 			}
 			std::vector<ObjectId>& list = siblings(project, parent);
 			list.insert(std::next(std::find(list.begin(), list.end(), id)), copy);
+			// A layered instrument's folder with its source inside is a layered instrument again (#1854).
+			const Project& copied = project;
+			const auto trackCopy = [&copied, &channels](ObjectId original) -> ObjectId
+			{
+				const auto channel = channels.find(copied.trackById.at(original).channel);
+				return channel == channels.end() ? 0 : copied.channels.at(channel->second).track;
+			};
+			const bool layered = copyLayered(copied, project, trackCopy);
+			const bool modulated = copyModulators(copied, project, trackCopy,
+				[&slots](ObjectId original) -> ObjectId
+				{
+					const auto slot = slots.find(original);
+					return slot == slots.end() ? 0 : slot->second;
+				});
 			for (auto& [name, data] : added)
 			{
 				if (name == "track.added" && data.at("track").at("channel") != 0)
@@ -2640,6 +2647,10 @@ namespace gnubase::engine
 					data = chordJson(project);
 				context.emit(name, data);
 			}
+			if (layered)
+				context.emit("layered.changed", Json{{"layered", layeredJson(project)}});
+			if (modulated)
+				context.emit("modulators.changed", Json{{"modulators", modulatorsJson(project)}});
 			return {{"track", toJson(project.trackById.at(copy))}};
 		}
 
@@ -2714,6 +2725,8 @@ namespace gnubase::engine
 					context.emit("chordPads.changed", chordPadsJson(project));
 				if (layeredTrackRemoved(project, removed))
 					context.emit("layered.changed", Json{{"layered", layeredJson(project)}});
+				if (modulatorTrackRemoved(project, removed))
+					context.emit("modulators.changed", Json{{"modulators", modulatorsJson(project)}});
 				if (gone.channel != 0)
 					for (const ObjectId slot : project.channels.at(gone.channel).slots)
 					{
@@ -5354,6 +5367,8 @@ namespace gnubase::engine
 					context.emit("chordPads.changed", chordPadsJson(project));
 				if (current.layered != previous.layered)
 					context.emit("layered.changed", Json{{"layered", layeredJson(project)}});
+				if (current.modulators != previous.modulators)
+					context.emit("modulators.changed", Json{{"modulators", modulatorsJson(project)}});
 				// The arranger and transpose events are settings, so undo and redo announce them here, as the commands
 				// that change them do (#896).
 				if (!(current.arranger == previous.arranger))
@@ -6476,6 +6491,33 @@ namespace gnubase::engine
 		for (auto& [id, live] : states)
 			live.automated = std::move(automated[id]);
 		return states;
+	}
+
+	ProjectModel::StaticValues ProjectModel::automatedStaticValues(const Project& project)
+	{
+		std::map<ObjectId, std::map<uint32_t, double>> values;
+		std::set<std::pair<ObjectId, uint32_t>> moved = modulatedParameters(project);
+		for (const auto& [id, lane] : project.automation)
+			if (!lane.points.empty())
+				moved.emplace(targetSlot(project, lane.track, lane.target), lane.target.parameter);
+		for (const auto& [slot, parameter] : moved)
+		{
+			// The value set, unless there is none or the plugin reported another one since (channelAutomation).
+			const auto effect = project.slots.find(slot);
+			if (effect == project.slots.end() && project.channels.count(slot) == 0)
+				continue;
+			const std::map<uint32_t, double>& parameters = effect != project.slots.end()
+				? effect->second.parameters
+				: project.channels.at(slot).instrumentParameters;
+			const auto set = parameters.find(parameter);
+			if (set != parameters.end())
+				values[slot][parameter] = set->second;
+			if (const auto reported = project.pluginParameters.find(slot); reported != project.pluginParameters.end())
+				for (const PluginParameter& each : reported->second)
+					if (each.id == parameter && (each.fromPlugin || set == parameters.end()))
+						values[slot][parameter] = each.value;
+		}
+		return values;
 	}
 
 	namespace
@@ -9256,6 +9298,7 @@ namespace gnubase::engine
 		registerSamplerCommands(*this, engine);
 		registerDrumCommands(*this, engine);
 		registerLayeredCommands(*this, engine);
+		registerModulatorCommands(*this, engine);
 		registerHitpointCommands(*this, engine, jobs);
 		registerWarpCommands(engine);
 		registerTimeWarpCommands(*this, engine);
@@ -9723,7 +9766,9 @@ namespace gnubase::engine
 				"not part of the project file or of undo. Each "
 				"slot's list updates the metadata. A re-posted list keeps a parameter's value, which the plugin's own "
 				"reports update; a list with rescan true takes the plugin's freshly read values as its own, as its own "
-				"changes do, and doesn't send them back to the plugin. A parameter's interpolated says whether the "
+				"changes do, and doesn't send them back to the plugin, but for parameters that a modulator moves, "
+				"which "
+				"keep theirs. A parameter's interpolated says whether the "
 				"plugin interpolates linearly between changes (VST3), so automation sends it breakpoints. A slot that "
 				"is gone is skipped, and so is a list whose generation isn't the slot's plugin instance's now, such "
 				"as a rescan that was on its way when undo put the slot's earlier state back. A hosted instrument's "
@@ -9744,6 +9789,7 @@ namespace gnubase::engine
 						a.fromPlugin == b.fromPlugin && a.interpolates == b.interpolates;
 				};
 				bool changed = false;
+				const std::set<std::pair<ObjectId, uint32_t>> modulated = modulatedParameters(project);
 				for (const Json& slot : context.parameters().at("slots"))
 				{
 					const ObjectId id = slot.at("slot").get<ObjectId>();
@@ -9804,24 +9850,22 @@ namespace gnubase::engine
 					}
 					const auto old = project.pluginParameters.find(id);
 					std::vector<PluginParameter>& stored = project.pluginParameters[id];
-					if (rescan)
+					for (PluginParameter& parameter : parameters)
 					{
 						// The values are fresh from the plugin and follow it, as its own changes do; they aren't sent
-						// back to it.
-						for (PluginParameter& parameter : parameters)
-							parameter.fromPlugin = true;
-					}
-					else if (old != project.pluginParameters.end())
-					{
-						for (PluginParameter& parameter : parameters)
-							for (const PluginParameter& before : old->second)
-								if (before.id == parameter.id)
-								{
-									// A re-posted list has the values the plugin had when it was made or loaded a
-									// state; the document's follow the plugin's reports and must not go back.
-									parameter.value = before.value;
-									parameter.fromPlugin = before.fromPlugin;
-								}
+						// back to it. But a modulated one is where the signal moved it.
+						const bool fresh = rescan && modulated.count({id, parameter.id}) == 0;
+						parameter.fromPlugin = parameter.fromPlugin || fresh;
+						if (fresh || old == project.pluginParameters.end())
+							continue;
+						for (const PluginParameter& before : old->second)
+							if (before.id == parameter.id)
+							{
+								// A re-posted list has the values the plugin had when it was made or loaded a state;
+								// the document's follow the plugin's reports and must not go back.
+								parameter.value = before.value;
+								parameter.fromPlugin = before.fromPlugin;
+							}
 					}
 					changed = changed || old == project.pluginParameters.end() ||
 						old->second.size() != parameters.size() ||

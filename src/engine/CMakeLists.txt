@@ -275,6 +275,7 @@ add_library(gnubase-engine STATIC
 	audio/mixdownchunks.cpp
 	audio/mixdownchunks.h
 	audio/mixdownfiles.h
+	audio/modulation.cpp audio/modulation.h
 	audio/performance.cpp audio/performance.h
 	audio/playback.cpp audio/playback.h
 	audio/preview.cpp audio/preview.h
@@ -333,6 +334,7 @@ add_library(gnubase-engine STATIC
 	document/mixerfunctions.cpp document/mixerfunctions.h
 	document/mixersnapshots.cpp document/mixersnapshots.h
 	document/mixerviews.cpp document/mixerviews.h
+	document/modulators.cpp document/modulators.h
 	document/multichannel.cpp document/multichannel.h
 	document/nudge.cpp document/nudge.h
 	document/offlineprocessing.cpp document/offlineprocessing.h

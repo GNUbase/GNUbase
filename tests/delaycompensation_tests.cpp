@@ -931,6 +931,69 @@ namespace
 	}
 }
 
+TEST_CASE("modulation stays with the audio behind plugins with latency", "[integration]")
+{
+	// As the test of automation below: the mix with latency in front of what modulators move is the mix without.
+	RenderSession project;
+	Client& client = project.client;
+	const RenderSession::Track a = project.addTrack("A");
+	project.addTrack("B");
+	const Json groupTrack = run(client, "track.add", {{"type", "group"}});
+	const Json effectTrack = run(client, "track.add", {{"type", "effect"}});
+	const auto channelOf = [](const Json& added) { return added.at("channel").at("id").get<ObjectId>(); };
+	const auto trackOf = [](const Json& added) { return added.at("track").at("id").get<ObjectId>(); };
+	run(client, "channel.set",
+		{{"channel", a.channel}, {"output", channelOf(groupTrack)},
+			{"sends",
+				Json::array({{{"send", 1}, {"destination", channelOf(effectTrack)}, {"on", true}, {"level", -6.0}}})}});
+	const ObjectId gain = run(client, "plugin.insert", {{"channel", a.channel}, {"plugin", "builtin:gainPan"}})
+							  .at("slot")
+							  .at("id")
+							  .get<ObjectId>();
+	gnubase::test::waitForPlugin(client, gain);
+
+	// Notes 700 samples apart retrigger a ramp.
+	const ObjectId notes = trackOf(run(client, "track.add", {{"type", "midi"}, {"timeBase", "linear"}}));
+	const Json part = run(client, "midiPart.add", {{"track", notes}, {"position", 0}, {"length", 12000}}).at("part");
+	Json list = Json::array();
+	for (int64_t at = 1125; at < 7000; at += 700)
+		list.push_back({{"position", gnubase::test::ticks(at)}, {"length", 1000}, {"pitch", 60}, {"velocity", 0.5}});
+	run(client, "note.add", {{"part", part.at("id")}, {"notes", list}});
+	const auto modulate = [&client](ObjectId track, const Json& parameters, const std::vector<Json>& targets)
+	{
+		const Json modulator =
+			run(client, "modulator.add", {{"track", track}, {"type", "lfo"}, {"parameters", parameters}})
+				.at("modulator")
+				.at("id");
+		for (const Json& target : targets)
+			run(client, "modulator.connect", {{"modulator", modulator}, {"target", target}, {"depth", -0.4}});
+		return modulator;
+	};
+	const Json pulse = {{"retriggerMode", 1}, {"waveform", 3}, {"shape", 0.5}, {"note", 21}}; // 3000 samples
+	const Json ramp = {{"retriggerMode", 2}, {"waveform", 4}, {"shape", 0.0}, {"note", 21}};
+	modulate(a.track, pulse,
+		{{{"type", "volume"}}, {{"type", "strip"}, {"parameter", uint32_t{StripParameter::PreGain}}},
+			{{"type", "plugin"}, {"slot", gain}, {"parameter", 0}}});
+	const Json retriggered = modulate(a.track, ramp, {{{"type", "sendLevel"}, {"number", 1}}, {{"type", "pan"}}});
+	run(client, "modulator.set", {{"modulator", retriggered}, {"trigger", notes}});
+	modulate(trackOf(groupTrack), pulse, {{{"type", "volume"}}});
+
+	const Json whole = {{"start", 0}, {"end", g_eventStart + g_eventLength}};
+	const std::vector<float> expected = project.exported(whole, "whole");
+	REQUIRE(!silent(expected, 5800, 6200));
+
+	// Not a number of the modulators' steps.
+	for (const ObjectId channel : {a.channel, channelOf(groupTrack), channelOf(effectTrack)})
+		project.addLatency(channel);
+	run(client, "channel.set", {{"channel", a.channel}, {"strip", {{"limiter", {{"on", true}, {"threshold", 0.0}}}}}});
+	for (const int threads : {1, 8})
+	{
+		CAPTURE(threads);
+		run(client, "audio.setProcessing", {{"threads", threads}});
+		checkSame(project.exported(whole, "wholeLate"), expected);
+	}
+}
+
 TEST_CASE("automation stays with the audio behind plugins with latency", "[integration]")
 {
 	// Null tests with the latency reporter on parallel paths (reference manual p. 994): the mix with latency in front

@@ -184,20 +184,26 @@ namespace gnubase::engine
 		void useLiveStates(RenderSnapshot& snapshot, plugins::SlotInstances::LiveStates states)
 		{
 			const auto useIn = [&states](std::optional<RenderSlot>* instrument, std::vector<RenderSlot>& slots,
-								   const std::vector<RenderAutomationLane>& automation)
+								   const std::vector<RenderAutomationLane>& automation,
+								   const std::vector<RenderModulator>& modulators)
 			{
 				const auto use = [&](RenderSlot& slot, AutomationTargetType type)
 				{
 					const auto live = states.find(slot.id);
 					if (live == states.end())
 						return;
-					// The gaps of the lanes play the values set (channelAutomation).
-					for (const RenderAutomationLane& lane : automation)
-						if (lane.target.type == type &&
-							(type == AutomationTargetType::Instrument || lane.target.slot == slot.id))
-							if (const auto set = slot.parameters.find(lane.target.parameter);
-								set != slot.parameters.end())
+					// The gaps of the lanes play the values set (channelAutomation), and modulators move around them.
+					const auto keep = [&](const AutomationTarget& target)
+					{
+						if (target.type == type && (type == AutomationTargetType::Instrument || target.slot == slot.id))
+							if (const auto set = slot.parameters.find(target.parameter); set != slot.parameters.end())
 								live->second.automated.insert(*set);
+					};
+					for (const RenderAutomationLane& lane : automation)
+						keep(lane.target);
+					for (const RenderModulator& render : modulators)
+						for (const ModulatorConnection& connection : render.modulator.connections)
+							keep(connection.target);
 					live->second.store(slot.plugin, slot.state, slot.parameters);
 				};
 				if (instrument != nullptr && instrument->has_value())
@@ -206,9 +212,9 @@ namespace gnubase::engine
 					use(slot, AutomationTargetType::Plugin);
 			};
 			for (RenderChannel& channel : snapshot.channels)
-				useIn(&channel.instrumentSlot, channel.slots, channel.automation);
+				useIn(&channel.instrumentSlot, channel.slots, channel.automation, channel.modulators);
 			for (RenderBus& bus : snapshot.busses)
-				useIn(nullptr, bus.slots, bus.automation);
+				useIn(nullptr, bus.slots, bus.automation, {});
 		}
 
 		// The upstream closure of the selected outputs, including sends, MIDI routes and child busses. A channel that
@@ -260,16 +266,20 @@ namespace gnubase::engine
 		// destination cannot change them.
 		RenderSnapshot renderSnapshot(const RenderSnapshot& snapshot, const std::vector<ObjectId>& targets)
 		{
-			const std::set<ObjectId> objects = upstreamObjects(snapshot, targets);
 			// Every field as it is, so that one added later isn't left at its default (#1850), but the three lists and
 			// the arranger plan: a render plays the timeline range it is asked for, also in arranger mode (#2948).
 			RenderSnapshot result = snapshot;
 			result.arranger = std::make_shared<const ArrangerPlan>();
+			// A render has no live input, so its layers need no source to play it (#1854).
+			for (RenderChannel& channel : result.channels)
+				channel.layerOf = -1;
+			const std::set<ObjectId> objects = upstreamObjects(result, targets);
+			std::vector<RenderChannel> all = std::move(result.channels);
 			result.busses.clear();
 			result.channels.clear();
 			result.media.clear();
 			std::vector<int> busses(snapshot.busses.size(), -1);
-			std::vector<int> channels(snapshot.channels.size(), -1);
+			std::vector<int> channels(all.size(), -1);
 			std::vector<int> media(snapshot.media.size(), -1);
 			for (size_t i = 0; i < snapshot.busses.size(); ++i)
 				if (objects.count(snapshot.busses[i].id) != 0)
@@ -277,11 +287,11 @@ namespace gnubase::engine
 					busses[i] = static_cast<int>(result.busses.size());
 					result.busses.push_back(snapshot.busses[i]);
 				}
-			for (size_t i = 0; i < snapshot.channels.size(); ++i)
-				if (objects.count(snapshot.channels[i].id) != 0)
+			for (size_t i = 0; i < all.size(); ++i)
+				if (objects.count(all[i].id) != 0)
 				{
 					channels[i] = static_cast<int>(result.channels.size());
-					result.channels.push_back(snapshot.channels[i]);
+					result.channels.push_back(std::move(all[i]));
 				}
 			const auto remapSideChain = [&channels](std::vector<RenderSideChainSource>& sources)
 			{
@@ -967,7 +977,7 @@ namespace gnubase::engine
 
 		// The same of a project that isn't compiled yet, on any thread: with renderEvents the selected material alone,
 		// isolated before compiling overlaps, MIDI and tails, with all that the tracks in keyTracks play, and nothing
-		// that the tracks in silentTracks play themselves, but the MIDI parts of those also in noteTracks. The other
+		// that the tracks in silentTracks play themselves, but all MIDI parts of those in noteTracks. The other
 		// parts of silentTracks are muted, not erased: compile looks up there whether Solo Editor soloes MIDI, which
 		// silences the tracks that do play, also when every soloed part is on one that doesn't (#3073).
 		RenderSnapshot requestedSnapshot(Project project, const Json& request, uint64_t revision)
@@ -987,7 +997,8 @@ namespace gnubase::engine
 				else
 					++it;
 			for (auto it = project.midiParts.begin(); it != project.midiParts.end();)
-				if (silent.count(it->second.track) == 0 && !selects(it->first, it->second.track))
+				if (silent.count(it->second.track) == 0 && notes.count(it->second.track) == 0 &&
+					!selects(it->first, it->second.track))
 				{
 					it = project.midiParts.erase(it);
 				}

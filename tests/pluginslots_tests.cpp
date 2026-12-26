@@ -33,6 +33,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <future>
 #include <map>
 #include <memory>
@@ -133,7 +134,7 @@ namespace
 	};
 
 	// A plugin with parameters 0 to count - 1 that keeps the last value each got in a block; one that doesn't
-	// initialize, if asked. It has no audio ports. It plays flood parameter events out per block.
+	// initialize, if asked. It has no audio ports. It plays flood parameter events out per block, then those of played.
 	class CountingPlugin final : public gnubase::plugin::Plugin, public gnubase::plugin::Params
 	{
 	public:
@@ -147,7 +148,8 @@ namespace
 		std::array<gnubase::plugin::TransportSegment, 4> transport{}; // of the last block
 		uint32_t transportCount = 0;
 		std::atomic<uint32_t> flood{0};
-		uint16_t floodFlags = 0;                                                    // Event::Flags of the played events
+		uint16_t floodFlags = 0; // Event::Flags of the played events
+		std::vector<gnubase::plugin::Event> played;
 		gnubase::plugin::ProcessMode mode = gnubase::plugin::ProcessMode::Prefetch; // of the last block
 
 		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
@@ -168,11 +170,13 @@ namespace
 					values[event.param] = event.value;
 					++changes;
 				}
-			gnubase::plugin::Event played;
-			played.type = gnubase::plugin::EventType::ParamValue;
-			played.flags = floodFlags;
+			gnubase::plugin::Event flooded;
+			flooded.type = gnubase::plugin::EventType::ParamValue;
+			flooded.flags = floodFlags;
 			for (uint32_t i = 0; i < flood; ++i)
-				process.eventsOut.push(played);
+				process.eventsOut.push(flooded);
+			for (const gnubase::plugin::Event& event : played)
+				process.eventsOut.push(event);
 			return gnubase::plugin::ProcessStatus::Continue;
 		}
 		void* extension(std::string_view id) override
@@ -926,10 +930,12 @@ namespace
 		static constexpr uint32_t g_played = 200;
 
 		std::atomic<Play> play{Play::Nothing};
+		std::atomic<uint16_t> playFlags{0}; // Event::Flags of the played events
 		std::atomic<size_t> blocks{0};
 		std::atomic<size_t> changes{0};
 		std::atomic<size_t> mixedUp{0};    // changes whose value is another parameter's
 		std::array<double, 1300> values{}; // audio thread: the last value each id got
+		std::function<void()> whileLoading;
 
 		const gnubase::plugin::Descriptor& descriptor() const override { return m_descriptor; }
 		bool init() override { return true; }
@@ -952,12 +958,13 @@ namespace
 				++changes;
 			}
 			const Play wanted = play;
-			const auto push = [&process](EventType type)
+			const auto push = [this, &process](EventType type)
 			{
 				gnubase::plugin::Event event;
 				event.type = type;
 				event.param = g_played;
 				event.value = g_played;
+				event.flags = playFlags;
 				process.eventsOut.push(event);
 			};
 			if (wanted == Play::Begin || wanted == Play::Gesture)
@@ -1009,6 +1016,8 @@ namespace
 		{
 			if (preset.key == "short" || preset.key == "long")
 				m_long = preset.key == "long";
+			if (whileLoading)
+				whileLoading();
 			return true;
 		}
 
@@ -1034,6 +1043,184 @@ namespace
 			values[id] = id + fraction;
 		return values;
 	}
+}
+
+TEST_CASE("a slot tells when its plugin's parameters may have other values than the events gave them", "[unit]")
+{
+	gnubase::rt::MpmcQueue<plugins::ParameterChange> changes{8};
+	auto made = std::make_unique<CountingPlugin>(2, true);
+	CountingPlugin& plugin = *made;
+	plugins::PluginSlot slot(std::move(made), 7, &changes);
+	REQUIRE(slot.activate(48000.0, 128));
+	uint64_t serial = slot.settingsSerial();
+	CHECK(serial != 0);
+	const auto changed = [&] { return std::exchange(serial, slot.settingsSerial()) != serial; };
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	const std::array<float*, 2> audio{left.data(), right.data()};
+	const auto process = [&](std::optional<double> value)
+	{
+		graph::EventBuffer in{4};
+		graph::EventBuffer out{4};
+		if (value)
+		{
+			graph::ProcessEvent event;
+			event.type = graph::ProcessEvent::Type::Parameter;
+			event.parameterValue = *value;
+			in.add(event);
+		}
+		slot.process({audio.data(), 2, 128, in, out, graph::TransportBlock{}});
+	};
+
+	// The plugin's own changes of a parameter without events, such as a meter's, don't count.
+	plugin.flood = 1;
+	process({});
+	plugins::ParameterChange change;
+	CHECK(changes.tryPop(change));
+	CHECK(!changed());
+	plugin.flood = 0;
+	process(0.5);
+	CHECK(!changed());
+	// It plays 0, not the value it got.
+	plugin.flood = 1;
+	process({});
+	CHECK(changes.tryPop(change));
+	CHECK(changed());
+	// A processor's report of the value it just got is no change of its own.
+	plugin.floodFlags = gnubase::plugin::Event::DontRecord;
+	process(0.0);
+	CHECK(!changes.tryPop(change));
+	CHECK(!changed());
+	plugin.floodFlags = 0;
+	process({});
+	CHECK(changes.tryPop(change)); // but one of its editor's knob is
+	CHECK(changed());
+	plugin.flood = 0;
+
+	slot.setParameters({{1, 0.25}});
+	CHECK(changed());
+	process({});
+	CHECK(changed());
+	slot.setParameters({{1, 0.25}});
+	process({});
+	CHECK(!changed());
+	// Asked again for its values: only if they are others.
+	slot.deactivate();
+	CHECK(slot.refreshParameters(gnubase::plugin::HostParams::Values));
+	CHECK(changed());
+	CHECK(slot.refreshParameters(gnubase::plugin::HostParams::Values));
+	CHECK(!changed());
+
+	auto listed = std::make_unique<PresetListPlugin>();
+	PresetListPlugin& list = *listed;
+	plugins::PluginSlot presets(std::move(listed), 7, &changes);
+	const uint64_t before = presets.settingsSerial();
+	CHECK(before != slot.settingsSerial());
+	uint64_t during = before;
+	list.whileLoading = [&] { during = presets.settingsSerial(); };
+	REQUIRE(presets.loadPreset(presetKey("same")));
+	CHECK(during == 0); // no modulator sends values that would replace the preset's
+	CHECK(presets.settingsSerial() != before);
+	CHECK(presets.settingsSerial() != 0);
+}
+
+TEST_CASE("a plugin's reports of the values it got are told apart from its own changes back to them", "[unit]")
+{
+	using Points = std::vector<std::pair<uint32_t, double>>; // offsets and values of parameter 0
+	gnubase::rt::MpmcQueue<plugins::ParameterChange> changes{8};
+	auto made = std::make_unique<CountingPlugin>(1, true);
+	CountingPlugin& plugin = *made;
+	plugins::PluginSlot slot(std::move(made), 7, &changes);
+	REQUIRE(slot.activate(48000.0, 128));
+	uint64_t serial = slot.settingsSerial();
+	const auto changed = [&] { return std::exchange(serial, slot.settingsSerial()) != serial; };
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	const std::array<float*, 2> audio{left.data(), right.data()};
+	// Plays a block with the events, in which the plugin reports the values, and returns what reached the queue.
+	const auto process = [&](const Points& events, const Points& reports)
+	{
+		graph::EventBuffer in{4};
+		graph::EventBuffer out{4};
+		for (const auto& [offset, value] : events)
+		{
+			graph::ProcessEvent event;
+			event.type = graph::ProcessEvent::Type::Parameter;
+			event.offset = offset;
+			event.parameterValue = value;
+			in.add(event);
+		}
+		plugin.played.clear();
+		for (const auto& [offset, value] : reports)
+		{
+			gnubase::plugin::Event event;
+			event.type = gnubase::plugin::EventType::ParamValue;
+			event.flags = gnubase::plugin::Event::DontRecord;
+			event.offset = offset;
+			event.value = value;
+			plugin.played.push_back(event);
+		}
+		slot.process({audio.data(), 2, 128, in, out, graph::TransportBlock{}});
+		std::vector<double> queued;
+		for (plugins::ParameterChange change; changes.tryPop(change);)
+			queued.push_back(change.value);
+		return queued;
+	};
+	using Values = std::vector<double>;
+
+	// The mod wheel, mapped to the parameter, goes up and back to the value that the event gave.
+	CHECK(process({{0, 0.0}}, {}).empty());
+	CHECK(process({}, {{0, 0.5}}) == Values{0.5});
+	CHECK(changed());
+	CHECK(process({}, {{0, 0.0}}) == Values{0.0});
+	CHECK(changed());
+	// Also within the event's block.
+	CHECK(process({{0, 0.0}}, {{10, 0.5}, {20, 0.0}}) == Values{0.5, 0.0});
+	CHECK(changed());
+	// A value told again is no change.
+	CHECK(process({}, {{0, 0.0}}).empty());
+	CHECK(!changed());
+
+	// A processor that tells every value it got in the block.
+	CHECK(process({{0, 0.25}, {64, 0.75}}, {{0, 0.25}, {64, 0.75}}).empty());
+	CHECK(!changed());
+	// All of them at the block's start, or one of them after a change of its own before the event.
+	CHECK(process({{0, 0.5}, {64, 0.25}, {100, 0.75}}, {{0, 0.5}, {0, 0.25}, {0, 0.75}}).empty());
+	CHECK(!changed());
+	CHECK(process({{0, 0.5}, {64, 0.25}, {100, 0.75}}, {{10, 1.0}, {64, 0.25}, {100, 0.75}}) == Values{1.0});
+	CHECK(changed());
+
+	// A value that was set replaces the one of the events.
+	slot.setParameters({{0, 0.5}});
+	CHECK(process({}, {{0, 0.5}}).empty());
+	CHECK(process({}, {{0, 0.75}}) == Values{0.75});
+}
+
+TEST_CASE("a plugin's change back to the value it had before a preset loaded reaches the document", "[unit]")
+{
+	gnubase::rt::MpmcQueue<plugins::ParameterChange> changes{8};
+	auto made = std::make_unique<PresetListPlugin>();
+	PresetListPlugin& plugin = *made;
+	plugins::PluginSlot slot(std::move(made), 7, &changes);
+	REQUIRE(slot.activate(48000.0, 128));
+	std::vector<float> left(128);
+	std::vector<float> right(128);
+	const std::array<float*, 2> audio{left.data(), right.data()};
+	graph::EventBuffer in{4};
+	graph::EventBuffer out{4};
+	graph::ProcessEvent event;
+	event.type = graph::ProcessEvent::Type::Parameter;
+	event.parameter = PresetListPlugin::g_played;
+	event.parameterValue = PresetListPlugin::g_played;
+	in.add(event);
+	plugin.playFlags = gnubase::plugin::Event::DontRecord;
+	plugin.play = PresetListPlugin::Play::Value;
+	slot.process({audio.data(), 2, 128, in, out, graph::TransportBlock{}});
+	plugins::ParameterChange change;
+	CHECK(!changes.tryPop(change));
+	REQUIRE(slot.loadPreset(presetKey("same")));
+	processBlock(slot, left, right);
+	CHECK(changes.tryPop(change));
 }
 
 TEST_CASE("presets load into a slot while the audio thread processes it", "[unit]")

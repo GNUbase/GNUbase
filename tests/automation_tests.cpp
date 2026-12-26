@@ -1537,7 +1537,7 @@ TEST_CASE("a new send levels tap chases automation consumed by the old strip", "
 	}
 	channel.sends.push_back({7, 0, 1.0f, false, -1, 1.0, true});
 	auto state = std::make_shared<ChannelState>();
-	const std::vector<const void*> plugins(inserts ? g_maxSlots : 0, nullptr);
+	const std::vector<const graph::Processor*> plugins(inserts ? g_maxSlots : 0, nullptr);
 	std::vector<ObjectId> slots(plugins.size(), 1);
 	for (size_t i = 0; i < slots.size(); ++i)
 		slots[i] = i + 1;
