@@ -21,8 +21,8 @@ namespace gnubase::engine
 	// Reads a saved structure, leaving out what can't be used; each repair is appended to warnings.
 	AdmStructure admStructureFromJson(const Json& json, const Project& project, std::vector<std::string>* warnings);
 
-	// After tracks were removed: the objects whose source track went lose it.
-	void admTracksRemoved(Project& project, const std::vector<ObjectId>& tracks);
+	// After tracks were removed: the objects whose source track went lose it. Returns whether one did.
+	bool admTracksRemoved(Project& project, const std::vector<ObjectId>& tracks);
 
 	void registerAdmCommands(ProjectModel& model, Engine& engine);
 }

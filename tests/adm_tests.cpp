@@ -472,6 +472,17 @@ TEST_CASE("ADM objects come from selected tracks, groups and names, and the stru
 {
 	Structure f;
 	Client& client = f.client;
+	std::mutex mutex;
+	std::vector<Json> admChanges;
+	const Listener listener(f.engine,
+		[&](const Event& event)
+		{
+			if (event.name == "adm.changed")
+			{
+				const std::scoped_lock lock(mutex);
+				admChanges.push_back(event.data);
+			}
+		});
 	const ObjectId bedTrack = f.track("group", "Standard Bed");
 	const ObjectId drums = f.track("audio", "Drums");
 	const ObjectId bass = f.track("audio", "Bass");
@@ -541,12 +552,27 @@ TEST_CASE("ADM objects come from selected tracks, groups and names, and the stru
 	run(client, "project.load", {{"path", file}});
 	CHECK(f.call("adm.get") == saved);
 
-	// Removing a source track leaves the object without one, and undo gives it back.
+	// Removing a source track leaves the object without one, announces the structure, and undo gives both back.
+	size_t removedChanges = 0;
+	{
+		const std::scoped_lock lock(mutex);
+		removedChanges = admChanges.size();
+	}
 	run(client, "track.remove", {{"track", drums}});
 	CHECK(Structure::find(f.call("adm.get"), drumsObject).at("track") == 0);
 	CHECK(Structure::find(f.call("adm.get"), drumsObject).at("name") == "Drums");
+	{
+		const std::scoped_lock lock(mutex);
+		REQUIRE(admChanges.size() == removedChanges + 1);
+		CHECK(Structure::find(admChanges.back(), drumsObject).at("track") == 0);
+	}
 	run(client, "history.undo");
 	CHECK(Structure::find(f.call("adm.get"), drumsObject).at("track") == drums);
+	{
+		const std::scoped_lock lock(mutex);
+		REQUIRE(admChanges.size() == removedChanges + 2);
+		CHECK(Structure::find(admChanges.back(), drumsObject).at("track") == drums);
+	}
 
 	// Objects are limited to 128, and IDs to 1 to 128.
 	CHECK(!f.fails("adm.addObjects", {{"count", 0}}).empty());

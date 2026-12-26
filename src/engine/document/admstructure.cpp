@@ -338,11 +338,16 @@ namespace gnubase::engine
 		return structure;
 	}
 
-	void admTracksRemoved(Project& project, const std::vector<ObjectId>& tracks)
+	bool admTracksRemoved(Project& project, const std::vector<ObjectId>& tracks)
 	{
+		bool changed = false;
 		for (AdmObject& object : project.adm.objects)
-			if (std::find(tracks.begin(), tracks.end(), object.track) != tracks.end())
+			if (object.track != 0 && std::find(tracks.begin(), tracks.end(), object.track) != tracks.end())
+			{
 				object.track = 0;
+				changed = true;
+			}
+		return changed;
 	}
 
 	void registerAdmCommands(ProjectModel& model, Engine& engine)

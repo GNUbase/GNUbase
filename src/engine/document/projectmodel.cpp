@@ -2954,7 +2954,8 @@ namespace gnubase::engine
 
 			std::vector<ObjectId> channels;
 			const std::vector<ObjectId> removedTracks = subtree(project, id);
-			admTracksRemoved(project, removedTracks);
+			if (admTracksRemoved(project, removedTracks))
+				context.emit("adm.changed", admStructureJson(project));
 			for (const ObjectId removed : removedTracks)
 			{
 				const Track& gone = project.trackById.at(removed);
