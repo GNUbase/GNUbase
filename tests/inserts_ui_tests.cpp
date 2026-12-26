@@ -85,6 +85,69 @@ namespace
 		return ".mixer-channel[channel=" + std::to_string(channel) + "]";
 	}
 
+	// Adds an audio track and opens the effect selector of its first insert slot in its channel settings window.
+	Window openEffectSelector(test::UiApp& app)
+	{
+		app.setDpRatio(1.0F);
+		app.appUi().showProject();
+		const Added track = addTrack(app, "audio", "Vox");
+		REQUIRE(app.appUi().openChannelSettings(track.track) != nullptr);
+		const Window window = app.appUi().channelSettingsWindow();
+		const std::string name = strip(track.channel) + " [section=inserts] .insert[slot=0] .insert-name";
+		REQUIRE(app.waitUntil([&] { return elements(app, window, name).size() == 1; }));
+		click(app, window, name);
+		REQUIRE(
+			app.waitUntil([&] { return !elements(app, window, "#mixer-effect-menu.open menuitem[effect]").empty(); }));
+		return window;
+	}
+
+	// Entries of an effect collection.
+	Json pluginEntry(const std::string& id)
+	{
+		return {{"type", "plugin"}, {"id", id}};
+	}
+
+	Json folderEntry(const std::string& name, const Json& plugins)
+	{
+		return {{"type", "folder"}, {"name", name}, {"plugins", plugins}};
+	}
+
+	void setEntries(test::UiApp& app, const std::string& name, const Json& entries)
+	{
+		app.call("plugins.collectionSetEntries", {{"kind", "effect"}, {"name", name}, {"entries", entries}});
+	}
+
+	using Rows = std::vector<std::string>;
+
+	// What the effect selector shows, from top to bottom: effects by id, headers by their text and separators as "-".
+	Rows shownEffects(test::UiApp& app, Window window)
+	{
+		Rows rows;
+		for (const Json& row : elements(app, window, "#mixer-effect-menu > *"))
+		{
+			if (row.at("tag") == "input" || has(row, "hidden"))
+				continue;
+			const Json attributes = row.value("attributes", Json::object());
+			if (row.at("tag") == "menuseparator")
+				rows.emplace_back("-");
+			else if (attributes.contains("effect"))
+				rows.push_back(attributes.at("effect").get<std::string>());
+			else
+				rows.push_back(row.at("text").get<std::string>());
+		}
+		return rows;
+	}
+
+	// Types a search into the effect selector instead of the one before; an empty one clears it.
+	void searchEffects(test::UiApp& app, Window window, const std::string& text)
+	{
+		click(app, window, "#mixer-effect-menu input.insert-search");
+		app.ui().key(window, "Mod+A");
+		app.ui().key(window, "Backspace");
+		app.ui().text(window, text);
+		app.shell().step(std::chrono::milliseconds(0));
+	}
+
 	void type(test::UiApp& app, Window window, const std::string& selector, const std::string& text)
 	{
 		app.ui().click(window, {selector, 0, std::nullopt}, ui::MouseButton::Left, 2, {});
@@ -424,6 +487,133 @@ TEST_CASE("the insert effect selector offers the external effects that are set u
 	REQUIRE(app.waitUntil([&] { return slotsOf(app, vox.channel).size() == 1; }));
 	CHECK(slotsOf(app, vox.channel)[0].at("plugin") == "external:Spring Tank");
 	REQUIRE(app.waitUntil([&] { return element(app, window, first + " .insert-name").at("text") == "Spring Tank"; }));
+}
+
+TEST_CASE("a click on a star in the insert effect selector gives the focus back to its search field", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	const Window window = openEffectSelector(app);
+	const std::string search = "#mixer-effect-menu input.insert-search";
+	const std::string eq = "#mixer-effect-menu menuitem[effect=\"builtin:eq\"]";
+	click(app, window, search);
+	app.ui().text(window, "para");
+	click(app, window, eq + " .effect-favorite");
+	REQUIRE(app.waitUntil([&] { return elements(app, window, eq + ".favorite").size() == 1; }));
+	app.ui().text(window, "m");
+	app.shell().step(std::chrono::milliseconds(0));
+	CHECK(element(app, window, search).at("value") == "param");
+}
+
+TEST_CASE("the insert effect selector shows the active collection's order, folders and separators", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	const Json separator = {{"type", "separator"}};
+	// An order that is neither processor.list's nor by name, a plugin the engine doesn't know, and a folder without
+	// an effect to offer.
+	app.call("plugins.collectionAdd", {{"kind", "effect"}, {"name", "Mine"}});
+	setEntries(app, "Mine",
+		Json::array({pluginEntry("builtin:limiter"),
+			folderEntry("Space & <time>", Json::array({"builtin:reverb", "clap:gone", "builtin:delay"})), separator,
+			folderEntry("Gone", Json::array({"clap:gone"})), folderEntry("Tone", Json::array({"builtin:eq"})),
+			separator, pluginEntry("builtin:compressor")}));
+	app.call("plugins.collectionActivate", {{"kind", "effect"}, {"name", "Mine"}});
+	const Window window = openEffectSelector(app);
+	const std::string menu = "#mixer-effect-menu";
+
+	const auto shown = [&] { return shownEffects(app, window); };
+	const Rows all = {"builtin:limiter", "Space & <time>", "builtin:reverb", "builtin:delay", "-", "Tone", "builtin:eq",
+		"-", "builtin:compressor"};
+	CHECK(app.waitUntil([&] { return shown() == all; }));
+	for (const Json& header : elements(app, window, menu + " .effect-group"))
+		CHECK(header.at("attributes").contains("disabled"));
+
+	// The search keeps the headers with a found effect under them, and no separators of the collection.
+	searchEffects(app, window, "DELAY");
+	CHECK(shown() == Rows{"Space & <time>", "builtin:delay"});
+	searchEffects(app, window, "");
+	CHECK(shown() == all);
+
+	// The open selector follows the collection. A favorite moves up to Favorites, out of its folder, and the external
+	// effects follow the collection.
+	setEntries(app, "Mine",
+		Json::array({folderEntry("Tone", Json::array({"builtin:eq"})), separator,
+			folderEntry("Space", Json::array({"builtin:delay", "builtin:reverb"}))}));
+	const Rows changed = {"Tone", "builtin:eq", "-", "Space", "builtin:delay", "builtin:reverb"};
+	CHECK(app.waitUntil([&] { return shown() == changed; }));
+	app.call("externalEffect.add", {{"name", "Spring Tank"}});
+	app.call("settings.set", {{"key", "ui.effectFavorites"}, {"value", Json::array({"builtin:delay"})}});
+	const Rows starred = {"Favorites", "builtin:delay", "-", "Tone", "builtin:eq", "-", "Space", "builtin:reverb", "-",
+		"External Plug-ins", "external:Spring Tank"};
+	CHECK(app.waitUntil([&] { return shown() == starred; }));
+	app.call("settings.set", {{"key", "ui.effectFavorites"}, {"value", Json::array()}});
+
+	// The Default collection's folders, as sorting it by category leaves them, show too, and the effects that its
+	// entries don't name follow them after a separator, so that they don't look like a part of the last folder.
+	setEntries(
+		app, "Default", Json::array({folderEntry("Dynamics", Json::array({"builtin:limiter", "builtin:compressor"}))}));
+	app.call("plugins.collectionActivate", {{"kind", "effect"}, {"name", "Default"}});
+	REQUIRE(app.waitUntil(
+		[&] { return elements(app, window, menu + " menuitem[effect=\"builtin:gainPan\"]").size() == 1; }));
+	const Rows sorted = shown();
+	REQUIRE(sorted.size() > 4);
+	CHECK(Rows(sorted.begin(), sorted.begin() + 4) == Rows{"Dynamics", "builtin:limiter", "builtin:compressor", "-"});
+	CHECK(std::count(sorted.begin(), sorted.end(), "builtin:limiter") == 1);
+	searchEffects(app, window, "gain and pan");
+	CHECK(shown() == Rows{"builtin:gainPan", "-", "External Plug-ins"});
+	searchEffects(app, window, "limiter");
+	CHECK(shown() == Rows{"Dynamics", "builtin:limiter", "-", "External Plug-ins"});
+	searchEffects(app, window, "");
+	CHECK(shown() == sorted);
+
+	// An effect in a folder is chosen like any other.
+	click(app, window, menu + " menuitem[effect=\"builtin:compressor\"]");
+	const auto channel = app.call("project.get").at("tracks").at(0).at("channel").get<uint64_t>();
+	REQUIRE(app.waitUntil([&] { return slotsOf(app, channel).size() == 1; }));
+	CHECK(slotsOf(app, channel)[0].at("plugin") == "builtin:compressor");
+}
+
+TEST_CASE("the insert effect selector separates a folder from the effect after it, and has no stray separators", "[ui]")
+{
+	test::UiApp app({1280, 800});
+	const Json separator = {{"type", "separator"}};
+	app.call("plugins.collectionAdd", {{"kind", "effect"}, {"name", "Mine"}});
+	setEntries(
+		app, "Mine", Json::array({folderEntry("Tone", Json::array({"builtin:eq"})), pluginEntry("builtin:limiter")}));
+	app.call("plugins.collectionActivate", {{"kind", "effect"}, {"name", "Mine"}});
+	const Window window = openEffectSelector(app);
+	const auto shows = [&](const Rows& rows)
+	{
+		app.waitUntil([&] { return shownEffects(app, window) == rows; });
+		CHECK(shownEffects(app, window) == rows);
+	};
+	shows({"Tone", "builtin:eq", "-", "builtin:limiter"});
+	searchEffects(app, window, "limiter");
+	shows({"builtin:limiter"});
+	searchEffects(app, window, "");
+
+	// Entries without anything to offer between the two change nothing, and neither does a separator there.
+	const Json gone = folderEntry("Gone", Json::array({"clap:gone"}));
+	setEntries(app, "Mine",
+		Json::array({folderEntry("Tone", Json::array({"builtin:eq"})), pluginEntry("clap:gone"), gone, separator,
+			pluginEntry("builtin:limiter"), folderEntry("Space", Json::array({"builtin:delay"})),
+			folderEntry("Rooms", Json::array({"builtin:reverb"}))}));
+	shows({"Tone", "builtin:eq", "-", "builtin:limiter", "Space", "builtin:delay", "Rooms", "builtin:reverb"});
+
+	// One separator where a group between two has nothing to show, and none before the first or after the last effect.
+	setEntries(app, "Mine",
+		Json::array({separator, gone, separator, pluginEntry("builtin:limiter"), separator, gone, separator,
+			pluginEntry("builtin:eq"), separator, gone, separator}));
+	shows({"builtin:limiter", "-", "builtin:eq"});
+	app.call("externalEffect.add", {{"name", "Spring Tank"}});
+	shows({"builtin:limiter", "-", "builtin:eq", "-", "External Plug-ins", "external:Spring Tank"});
+	const auto star = [&app](const Json& effects)
+	{ app.call("settings.set", {{"key", "ui.effectFavorites"}, {"value", effects}}); };
+	star(Json::array({"builtin:limiter"}));
+	shows({"Favorites", "builtin:limiter", "-", "builtin:eq", "-", "External Plug-ins", "external:Spring Tank"});
+	star(Json::array({"builtin:limiter", "builtin:eq"}));
+	shows({"Favorites", "builtin:limiter", "builtin:eq", "-", "External Plug-ins", "external:Spring Tank"});
+	app.call("externalEffect.remove", {{"name", "Spring Tank"}});
+	shows({"Favorites", "builtin:limiter", "builtin:eq"});
 }
 
 TEST_CASE("the channel settings window shows the insert rack and edits the channel's slots", "[ui]")

@@ -79,7 +79,10 @@ the one chosen (`plugins.collectionActivate`); for the Default collection, Sort 
 its instruments under a header per category or vendor, and choosing the checked one again turns sorting off. Sorting
 is local to each rack window. The selector follows `plugins.changed`, also while it is closed; while it is open, its
 search field keeps the focus and the text (`ui::fillSearchMenu`, as in the insert rack's effect selector). The tree's
-Expand and Collapse are left out: its folders and groups are flat headers.
+Expand and Collapse are left out: its folders and groups are flat headers, and a folder without an offered instrument has
+none. A separator marks the end of a folder before an instrument that follows it, and separators show only between two
+things to list. The insert effect selector shares the code for a collection's entries and the search
+(`src/ui/collectionmenu.h`).
 
 ## Adding tracks
 
