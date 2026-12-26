@@ -184,6 +184,7 @@ namespace gnubase::plugin
 			ModulatablePerNote = 256,
 			Enum = 512,             // Stepped, and every value has a name (paramValueToText)
 			RequiresProcess = 1024, // a change only takes effect in process(), not in flush()
+			File = 2048, // a file: the value is the 32-bit FNV-1a hash of its path, the text is the path (LV2 patch:)
 		};
 
 		uint32_t id = 0; // stable across versions of the plugin; what events, automation and saved projects use

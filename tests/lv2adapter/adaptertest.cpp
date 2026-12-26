@@ -7,6 +7,7 @@
 #include <lv2/atom/util.h>
 #include <lv2/core/lv2.h>
 #include <lv2/midi/midi.h>
+#include <lv2/patch/patch.h>
 #include <lv2/state/state.h>
 #include <lv2/time/time.h>
 #include <lv2/ui/ui.h>
@@ -267,6 +268,193 @@ namespace gnubase::lv2test
 			return std::string_view(uri) == LV2_STATE__interface ? &state : nullptr;
 		}
 
+		// ---- The properties plugin: what it is sent with patch:Set it keeps, says at which frame the last one came
+		// and how often run() came, and answers patch:Get with patch:Set. Its state holds what it was sent.
+
+		struct PropValue
+		{
+			LV2_URID key = 0;
+			uint32_t type = 0;
+			uint32_t size = 0;
+			std::array<char, 4096> bytes{};
+		};
+
+		struct Props
+		{
+			std::array<void*, 2> ports{};
+			LV2_URID_Map* map = nullptr;
+			LV2_Atom_Forge forge{};
+			LV2_URID patchSet = 0;
+			LV2_URID patchGet = 0;
+			LV2_URID patchProperty = 0;
+			LV2_URID patchValue = 0;
+			LV2_URID atomUrid = 0;
+			LV2_URID atomObject = 0;
+			LV2_URID intType = 0;
+			LV2_URID pathType = 0;
+			LV2_URID frameKey = 0;
+			LV2_URID runsKey = 0;
+			std::array<PropValue, 8> dict{};
+			int32_t frame = -1; // the frame of the last patch:Set
+			int32_t runs = 0;
+		};
+
+		void propSend(Props& self, LV2_URID key, uint32_t type, const void* data, uint32_t size, uint32_t frame)
+		{
+			LV2_Atom_Forge_Frame object;
+			lv2_atom_forge_frame_time(&self.forge, frame);
+			lv2_atom_forge_object(&self.forge, &object, 0, self.patchSet);
+			lv2_atom_forge_key(&self.forge, self.patchProperty);
+			lv2_atom_forge_urid(&self.forge, key);
+			lv2_atom_forge_key(&self.forge, self.patchValue);
+			lv2_atom_forge_atom(&self.forge, size, type);
+			lv2_atom_forge_write(&self.forge, data, size);
+			lv2_atom_forge_pop(&self.forge, &object);
+		}
+
+		void propSendEntry(Props& self, const PropValue& entry, uint32_t frame)
+		{
+			propSend(self, entry.key, entry.type, entry.bytes.data(), entry.size, frame);
+		}
+
+		LV2_Handle makeProps(const LV2_Descriptor* /*descriptor*/, double /*rate*/, const char* /*bundle*/,
+			const LV2_Feature* const* features)
+		{
+			auto props = std::make_unique<Props>();
+			props->map = static_cast<LV2_URID_Map*>(const_cast<void*>(featureData(features, LV2_URID__map)));
+			if (props->map == nullptr)
+				return nullptr;
+			const auto urid = [&props](const char* uri) { return props->map->map(props->map->handle, uri); };
+			lv2_atom_forge_init(&props->forge, props->map);
+			props->patchSet = urid(LV2_PATCH__Set);
+			props->patchGet = urid(LV2_PATCH__Get);
+			props->patchProperty = urid(LV2_PATCH__property);
+			props->patchValue = urid(LV2_PATCH__value);
+			props->atomUrid = urid(LV2_ATOM__URID);
+			props->atomObject = urid(LV2_ATOM__Object);
+			props->intType = urid(LV2_ATOM__Int);
+			props->pathType = urid(LV2_ATOM__Path);
+			props->frameKey = urid("urn:gnubase:test:frame");
+			props->runsKey = urid("urn:gnubase:test:runs");
+			// The dict knows the properties, so that restore() can fill them.
+			size_t i = 0;
+			for (const char* uri : {"urn:gnubase:test:rate", "urn:gnubase:test:count", "urn:gnubase:test:toggle",
+					 "urn:gnubase:test:file", "urn:gnubase:test:frame", "urn:gnubase:test:runs"})
+				props->dict[i++].key = urid(uri);
+			return props.release();
+		}
+
+		void runProps(LV2_Handle instance, uint32_t /*frames*/)
+		{
+			auto& self = *static_cast<Props*>(instance);
+			++self.runs;
+			const auto* const in = static_cast<const LV2_Atom*>(self.ports[0]);
+			auto* const out = static_cast<LV2_Atom*>(self.ports[1]);
+			lv2_atom_forge_set_buffer(&self.forge, reinterpret_cast<uint8_t*>(out), out->size + sizeof(LV2_Atom));
+			LV2_Atom_Forge_Frame sequence;
+			lv2_atom_forge_sequence_head(&self.forge, &sequence, 0);
+			const auto* const events = reinterpret_cast<const LV2_Atom_Sequence_Body*>(
+				reinterpret_cast<const uint8_t*>(in) + sizeof(LV2_Atom));
+			for (const LV2_Atom_Event* event = lv2_atom_sequence_begin(events);
+				!lv2_atom_sequence_is_end(events, in->size, event); event = lv2_atom_sequence_next(event))
+			{
+				if (event->body.type != self.atomObject)
+					continue;
+				const auto* const object = reinterpret_cast<const LV2_Atom_Object*>(&event->body);
+				const uint32_t frame = static_cast<uint32_t>(event->time.frames);
+				if (object->body.otype == self.patchSet)
+				{
+					const LV2_Atom* property = nullptr;
+					const LV2_Atom* value = nullptr;
+					lv2_atom_object_get(object, self.patchProperty, &property, self.patchValue, &value, 0);
+					if (property == nullptr || property->type != self.atomUrid || value == nullptr)
+						continue;
+					for (PropValue& each : self.dict)
+						if (each.key == reinterpret_cast<const LV2_Atom_URID*>(property)->body)
+						{
+							if (value->size <= each.bytes.size())
+							{
+								each.type = value->type;
+								each.size = value->size;
+								std::memcpy(each.bytes.data(), value + 1, value->size);
+								self.frame = static_cast<int32_t>(frame);
+							}
+							break;
+						}
+				}
+				else if (object->body.otype == self.patchGet)
+				{
+					const LV2_Atom* property = nullptr;
+					lv2_atom_object_get(object, self.patchProperty, &property, 0);
+					const LV2_URID key = property != nullptr && property->type == self.atomUrid
+						? reinterpret_cast<const LV2_Atom_URID*>(property)->body
+						: 0;
+					if (key != 0)
+					{
+						for (const PropValue& each : self.dict)
+							if (each.key == key && each.type != 0)
+								propSendEntry(self, each, frame);
+					}
+					else
+						for (const PropValue& each : self.dict)
+							if (each.key != 0 && each.type != 0)
+								propSendEntry(self, each, frame);
+				}
+			}
+			// Say at which frame the last patch:Set came and how often run() came.
+			if (self.frame >= 0)
+			{
+				const int32_t frame = self.frame;
+				propSend(self, self.frameKey, self.intType, &frame, sizeof(frame), 0);
+			}
+			const int32_t runs = self.runs;
+			propSend(self, self.runsKey, self.intType, &runs, sizeof(runs), 0);
+			lv2_atom_forge_pop(&self.forge, &sequence);
+		}
+
+		LV2_State_Status propsSave(LV2_Handle instance, LV2_State_Store_Function store, LV2_State_Handle handle,
+			uint32_t /*flags*/, const LV2_Feature* const* /*features*/)
+		{
+			const auto& self = *static_cast<Props*>(instance);
+			for (const PropValue& each : self.dict)
+				if (each.key != 0 && each.type != 0)
+				{
+					const uint32_t flags =
+						each.type == self.pathType ? LV2_STATE_IS_POD : LV2_STATE_IS_POD | LV2_STATE_IS_PORTABLE;
+					if (store(handle, each.key, each.bytes.data(), each.size, each.type, flags) != LV2_STATE_SUCCESS)
+						return LV2_STATE_ERR_UNKNOWN;
+				}
+			return LV2_STATE_SUCCESS;
+		}
+
+		LV2_State_Status propsRestore(LV2_Handle instance, LV2_State_Retrieve_Function retrieve,
+			LV2_State_Handle handle, uint32_t /*flags*/, const LV2_Feature* const* /*features*/)
+		{
+			auto& self = *static_cast<Props*>(instance);
+			for (PropValue& each : self.dict)
+			{
+				if (each.key == 0)
+					continue;
+				size_t size = 0;
+				uint32_t type = 0;
+				uint32_t flags = 0;
+				const void* const value = retrieve(handle, each.key, &size, &type, &flags);
+				if (value != nullptr && size <= each.bytes.size())
+				{
+					each.type = type;
+					each.size = static_cast<uint32_t>(size);
+					std::memcpy(each.bytes.data(), value, size);
+				}
+			}
+			return LV2_STATE_SUCCESS;
+		}
+
+		const void* propsExtension(const char* uri)
+		{
+			static const LV2_State_Interface state{propsSave, propsRestore};
+			return std::string_view(uri) == LV2_STATE__interface ? &state : nullptr;
+		}
+
 		// ---- The editor, which opens no window and lets the test play the user.
 
 		Editor* g_editor = nullptr; // the open one
@@ -340,7 +528,7 @@ extern "C"
 	__attribute__((visibility("default"))) const LV2_Descriptor* lv2_descriptor(uint32_t index)
 	{
 		using namespace gnubase::lv2test;
-		static const std::array<LV2_Descriptor, 2> descriptors{
+		static const std::array<LV2_Descriptor, 3> descriptors{
 			{{"urn:gnubase:test:effect", makeEffect, [](LV2_Handle instance, uint32_t port, void* data)
 				 { static_cast<Effect*>(instance)->ports[port] = static_cast<float*>(data); }, nullptr, runEffect,
 				 nullptr,
@@ -350,7 +538,11 @@ extern "C"
 					{ static_cast<Synth*>(instance)->ports[port] = data; },
 					[](LV2_Handle instance) { const Exclusive call(instance); }, runSynth,
 					[](LV2_Handle instance) { const Exclusive call(instance); }, [](LV2_Handle instance)
-					{ const std::unique_ptr<Synth> synth(static_cast<Synth*>(instance)); }, synthExtension}}};
+					{ const std::unique_ptr<Synth> synth(static_cast<Synth*>(instance)); }, synthExtension},
+				{"urn:gnubase:test:props", makeProps, [](LV2_Handle instance, uint32_t port, void* data)
+					{ static_cast<Props*>(instance)->ports[port] = data; }, nullptr, runProps, nullptr,
+					[](LV2_Handle instance) { const std::unique_ptr<Props> props(static_cast<Props*>(instance)); },
+					propsExtension}}};
 		return index < descriptors.size() ? &descriptors[index] : nullptr;
 	}
 
