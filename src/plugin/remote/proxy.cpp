@@ -348,12 +348,16 @@ namespace gnubase::plugin::remote
 		}
 		PluginInfo info;
 		std::string error;
+		const uint64_t since = appliedSince();
+		const std::map<uint32_t, double> waiting = unprocessedValues(since);
 		if (!activateIn(*current, info, error))
 		{
 			logging::warning("Cannot activate the plugin {}: {}", m_id, error);
 			return false;
 		}
-		applyInfo(info, current->resync); // values that still go to it are newer than its own
+		const std::vector<double> values = info.values;
+		const bool replaced = applyInfo(std::move(info), true);
+		applyReportedValues(values, since, waiting, replaced);
 		fetchRemoteControls(*current);
 		m_flags = 0;
 		m_processing = false;
@@ -626,11 +630,12 @@ namespace gnubase::plugin::remote
 			m_values[i].store(i < info.values.size() ? info.values[i] : m_info.params[i].defaultValue);
 	}
 
-	void RemotePlugin::applyInfo(PluginInfo info, bool keepValues)
+	bool RemotePlugin::applyInfo(PluginInfo info, bool keepValues)
 	{
 		m_textSerial.fetch_add(1, std::memory_order_acq_rel);
 		const std::scoped_lock lock(m_mutex);
 		const bool active = m_binding->active;
+		bool replaced = false;
 		m_info.extensions = std::move(info.extensions);
 		m_activatable = info.audioPortsActivatable;
 		if (active)
@@ -668,12 +673,84 @@ namespace gnubase::plugin::remote
 		else if (!active)
 		{
 			setParams(info);
+			replaced = true;
 		}
 		else
 		{
 			logging::warning(
 				"The plugin {} changed its parameters while active; ignored until it is deactivated", m_id);
 		}
+		return replaced;
+	}
+
+	uint64_t RemotePlugin::appliedSince() const noexcept
+	{
+		// A block under way, or one not answered in time, may reach the plugin after a load or activation: what
+		// changed since the last answered block is newer than the values it reports. Between blocks, only changes
+		// since now are.
+		const bool pending = m_busy.load(std::memory_order_acquire) || m_late.load(std::memory_order_acquire);
+		return pending ? m_answered.load(std::memory_order_acquire) : m_changes.load(std::memory_order_acquire);
+	}
+
+	void RemotePlugin::applyReportedValues(
+		const std::vector<double>& values, uint64_t since, const std::map<uint32_t, double>& waiting, bool replaced)
+	{
+		const std::scoped_lock lock(m_mutex);
+		if (values.size() != m_paramIndex.size())
+			return;
+		const uint64_t done = nextChange();
+		uint64_t kept = 0;
+		bool resync = false;
+		bool changed = false;
+		for (size_t i = 0; i < values.size(); ++i)
+		{
+			const uint32_t id = m_paramIndex[i].first;
+			bool stay = false;
+			if (replaced)
+			{
+				const auto old = waiting.find(id);
+				if (old != waiting.end())
+				{
+					m_values[i].store(old->second, std::memory_order_release);
+					stay = true;
+				}
+			}
+			else
+			{
+				uint64_t changedAt = m_changedAt[i].load(std::memory_order_acquire);
+				if (unprocessed(static_cast<uint32_t>(i), since) ||
+					!m_changedAt[i].compare_exchange_strong(changedAt, done, std::memory_order_acq_rel))
+				{
+					stay = true;
+				}
+				else
+				{
+					double seen = m_values[i].load(std::memory_order_acquire);
+					if (!m_values[i].compare_exchange_strong(seen, values[i], std::memory_order_acq_rel))
+						stay = true;
+					else
+						changed = changed || seen != values[i];
+				}
+			}
+			if (stay)
+			{
+				if (kept == 0)
+					kept = nextChange();
+				m_changedAt[i].store(kept, std::memory_order_release);
+				m_dirty[i].store(true, std::memory_order_release);
+				resync = true;
+				changed = true;
+			}
+			else if (replaced)
+			{
+				m_changedAt[i].store(done, std::memory_order_release);
+				changed = true;
+			}
+		}
+		if (resync && m_binding != nullptr)
+			m_binding->resync = true;
+		if (changed)
+			m_textSerial.fetch_add(1, std::memory_order_acq_rel);
 	}
 
 	const uint32_t* RemotePlugin::paramOf(const Event& event) const noexcept
@@ -2140,6 +2217,8 @@ namespace gnubase::plugin::remote
 		Writer writer;
 		writer.u8(static_cast<uint8_t>(context));
 		writer.bytes(data, size);
+		const uint64_t since = appliedSince();
+		const std::map<uint32_t, double> waiting = unprocessedValues(since);
 		const HostConnection::Reply reply = call(*binding(), Message::LoadState, writer.data(), m_deadlines.job);
 		PluginInfo info;
 		Reader reader(reply.body);
@@ -2148,7 +2227,9 @@ namespace gnubase::plugin::remote
 			logging::warning("Cannot load the state of {}: {}", m_id, reply.ok ? "invalid plugin info" : reply.error);
 			return false;
 		}
-		applyInfo(std::move(info), false);
+		const std::vector<double> values = info.values;
+		const bool replaced = applyInfo(std::move(info), true);
+		applyReportedValues(values, since, waiting, replaced);
 		fetchRemoteControls(*binding());
 		// The state it was loaded with is the one the engine knows of it, so a reload brings it back with that.
 		if (data != nullptr)
@@ -2191,6 +2272,8 @@ namespace gnubase::plugin::remote
 		const std::scoped_lock calls(m_callMutex);
 		Writer writer;
 		write(writer, preset);
+		const uint64_t since = appliedSince();
+		const std::map<uint32_t, double> waiting = unprocessedValues(since);
 		const HostConnection::Reply reply = call(*binding(), Message::LoadPreset, writer.data(), m_deadlines.job);
 		PluginInfo info;
 		Reader reader(reply.body);
@@ -2199,7 +2282,9 @@ namespace gnubase::plugin::remote
 			logging::warning("Cannot load the preset of {}: {}", m_id, reply.ok ? "invalid plugin info" : reply.error);
 			return false;
 		}
-		applyInfo(std::move(info), false);
+		const std::vector<double> values = info.values;
+		const bool replaced = applyInfo(std::move(info), true);
+		applyReportedValues(values, since, waiting, replaced);
 		fetchRemoteControls(*binding());
 		return true;
 	}

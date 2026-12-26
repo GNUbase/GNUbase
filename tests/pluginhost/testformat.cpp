@@ -10,6 +10,7 @@
 #include <chrono>
 #include <cmath>
 #include <filesystem>
+#include <fstream>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -877,9 +878,10 @@ namespace gnubase::testformat
 
 		// test:lateparams: its state has the parameter values its last block had, as a VST3 processor's does. Hold
 		// (id 8) makes one call on its main thread slow: 1 the next saveState, and 2 a values rescan it asks for; both
-		// ask to be processed, which tells a test that they began, and wait for the next block with audio. A state may
-		// name a file after the values, in UTF-8, and the plugin saves the name with its own: loading such a state
-		// waits until the file is gone, for 2 minutes at most.
+		// ask to be processed, which tells a test that they began, and wait for the next block with audio. Hold 3 in a
+		// block holds that block until the host asks for the text of Hold above 3, and a state may name a file after
+		// the values, in UTF-8, and the plugin saves the name with its own: loading such a state waits until the file
+		// is gone, for 2 minutes at most, and creates a file next to it that says loading began.
 		class LateParams final : public testplugins::TestPlugin
 		{
 		public:
@@ -888,8 +890,18 @@ namespace gnubase::testformat
 			void process(const testplugins::ProcessBlock& block) override
 			{
 				TestPlugin::process(block);
+				int held = 3;
+				if (m_hold.compare_exchange_strong(held, 0))
+					waitFor(
+						[this] { return m_released.load(std::memory_order_acquire) > 3.0; }, std::chrono::minutes(2));
 				takeOver();
 				++m_blocks;
+			}
+			bool valueToText(uint32_t id, double value, char* text, size_t size) const override
+			{
+				if (id == 8)
+					m_released.store(value, std::memory_order_release);
+				return TestPlugin::valueToText(id, value, text, size);
 			}
 			std::vector<uint8_t> saveState() const override
 			{
@@ -908,13 +920,21 @@ namespace gnubase::testformat
 				takeOver();
 				m_gate.assign(data + m_processed.size(), data + size);
 				if (!m_gate.empty())
+				{
+					const std::filesystem::path path = std::filesystem::u8path(m_gate);
+					const std::filesystem::path entered = std::filesystem::u8path(m_gate + ".entered");
+					std::error_code error;
+					if (std::filesystem::exists(path, error))
+						std::ofstream(entered, std::ios::binary).close();
 					waitFor(
-						[path = std::filesystem::u8path(m_gate)]
+						[path]
 						{
-							std::error_code error;
-							return !std::filesystem::exists(path, error);
+							std::error_code check;
+							return !std::filesystem::exists(path, check);
 						},
 						std::chrono::minutes(2));
+					std::filesystem::remove(entered, error);
+				}
 				return true;
 			}
 			// What a rescan reads after the parameter values.
@@ -968,6 +988,7 @@ namespace gnubase::testformat
 			std::array<std::atomic<uint8_t>, 8> m_processed{};
 			std::atomic<uint32_t> m_blocks{0};
 			mutable std::atomic<int> m_hold{0};
+			mutable std::atomic<double> m_released{0.0};
 			std::string m_gate; // main thread: the file whose removal ends the loading of its state, or none
 		};
 
