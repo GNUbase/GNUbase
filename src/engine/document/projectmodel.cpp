@@ -5583,6 +5583,7 @@ namespace gnubase::engine
 			{"automationPoint.paste", "Paste automation points"},
 			{"automation.delete", "Delete automation"},
 			{"automation.punchOut", "Punch out automation write"},
+			{"automation.switchAll", "Switch automation of all tracks"},
 			{"automation.writeInput", "Write controller automation"},
 			{"automation.syncLaps", "Punch out automation write"},
 			{"automation.release", "Punch out automation write"},
@@ -6687,6 +6688,83 @@ namespace gnubase::engine
 		punchOutLane(project, context, project.automation.at(laneId), pass->second, context.call("transport.get"));
 	}
 
+	Json ProjectModel::switchAllAutomation(Project& project, CommandContext& context)
+	{
+		const Json& parameters = context.parameters();
+		const std::string toggle = parameters.value("toggle", std::string());
+		require(toggle.empty() ? parameters.contains("read") || parameters.contains("write") : parameters.size() == 1,
+			"give read or write, or toggle alone");
+		Json lanes = Json::array();
+		Json tracks = Json::array();
+		Json busses = Json::array();
+		const bool running = std::any_of(
+			m_automationPasses.begin(), m_automationPasses.end(), [](const auto& each) { return each.second.active; });
+		const auto endPasses = [&]
+		{
+			for (const auto& entry : project.automation)
+				endPassOfLane(project, context, entry.first);
+		};
+		if (toggle == "write" && running) // as a track's own W (p. 872)
+		{
+			for (const auto& [id, pass] : m_automationPasses)
+				if (pass.active)
+					lanes.push_back(id);
+			endPasses();
+			return {{"lanes", std::move(lanes)}, {"tracks", std::move(tracks)}, {"busses", std::move(busses)}};
+		}
+		std::optional<bool> reads;
+		if (toggle == "read")
+			reads = std::none_of(project.automation.begin(), project.automation.end(),
+				[](const auto& each) { return each.second.read; });
+		else if (parameters.contains("read"))
+			reads = parameters.at("read").get<bool>();
+		const bool switchesWrite = parameters.contains("write") || toggle == "write";
+		const bool write = toggle == "write" ? std::none_of(project.automation.begin(), project.automation.end(),
+												   [](const auto& each) { return each.second.write; }) &&
+				std::none_of(project.trackById.begin(), project.trackById.end(),
+					[](const auto& each) { return each.second.writeAutomation; }) &&
+				std::none_of(
+					project.busses.begin(), project.busses.end(), [](const Bus& bus) { return bus.writeAutomation; })
+											 : parameters.value("write", false);
+		if (switchesWrite)
+		{
+			for (auto& [id, track] : project.trackById)
+				if (track.channel != 0 && track.writeAutomation != write)
+				{
+					track.writeAutomation = write;
+					context.emit("track.changed", {{"track", toJson(track)}});
+					tracks.push_back(id);
+				}
+			const std::vector<Bus> previous = project.busses;
+			for (Bus& bus : project.busses)
+				if (bus.writeAutomation != write)
+				{
+					bus.writeAutomation = write;
+					busses.push_back(bus.id);
+				}
+			announceBusses(previous, project.busses, context);
+		}
+		for (auto& [id, lane] : project.automation)
+		{
+			// Turning Write Automation on turns reading on, as for a single track (p. 871).
+			const bool read = reads.value_or((switchesWrite && write) || lane.read);
+			const bool writes = lane.write && (!switchesWrite || write);
+			if (lane.read == read && lane.write == writes)
+				continue;
+			lane.read = read;
+			lane.write = writes;
+			context.emit("automationLane.changed", {{"lane", toJson(lane)}});
+			lanes.push_back(id);
+		}
+		// Punches the running passes out (p. 885) and releases the lanes that a jump blocked, as track.set does.
+		const bool turnsWriteOff = switchesWrite && !write;
+		if (turnsWriteOff)
+			endPasses();
+		if (lanes.empty() && tracks.empty() && busses.empty() && !(turnsWriteOff && running))
+			context.markUnchanged(); // no undo step for what is so already
+		return {{"lanes", std::move(lanes)}, {"tracks", std::move(tracks)}, {"busses", std::move(busses)}};
+	}
+
 	Json ProjectModel::freezeTrims(
 		Project& project, CommandContext& context, const std::function<bool(const AutomationLane&)>& which)
 	{
@@ -7397,8 +7475,8 @@ namespace gnubase::engine
 		}
 		const bool finishesRender = info.name == "track.finishRender";
 		engine.registerCommand(std::move(info),
-			[this, action = std::move(action), handler = std::move(handler), finishesRender, merge = std::move(merge)](
-				CommandContext& context)
+			[this, &engine, action = std::move(action), handler = std::move(handler), finishesRender,
+				merge = std::move(merge)](CommandContext& context)
 			{
 				std::vector<ObjectId> previousMoves = std::move(m_movingTracks);
 				m_movingTracks.clear();
@@ -7444,6 +7522,7 @@ namespace gnubase::engine
 					if (context.unchanged())
 					{
 						m_project = std::move(before);
+						keepAutomationUserSettings(engine, context, automationSettings);
 						return result;
 					}
 					if (context.ignoresPluginParameters())
@@ -7496,6 +7575,7 @@ namespace gnubase::engine
 					record(finishesRender ? renderAction(m_applyingRender) : action, before, std::move(change), context,
 						merge ? merge(context.parameters()) : std::string());
 				publish();
+				keepAutomationUserSettings(engine, context, automationSettings);
 				announceWriting(context);
 				announceAutomationValues(context);
 				if (m_changeFollower)
@@ -7504,6 +7584,41 @@ namespace gnubase::engine
 					endTrackRender(m_applyingRender, context);
 				return result;
 			});
+	}
+
+	void ProjectModel::setAutomationUserSettings(
+		std::optional<bool> followsEvents, std::optional<AutomationWriteMode> writeMode, CommandContext* context)
+	{
+		AutomationUserSettings& settings = m_automationSettings;
+		if (followsEvents.value_or(settings.followsEvents) == settings.followsEvents &&
+			writeMode.value_or(settings.writeMode) == settings.writeMode)
+			return;
+		settings.followsEvents = followsEvents.value_or(settings.followsEvents);
+		settings.writeMode = writeMode.value_or(settings.writeMode);
+		if (context != nullptr)
+			context->emit("automation.changed", automationSettingsJson());
+	}
+
+	void ProjectModel::keepAutomationUserSettings(
+		Engine& engine, CommandContext& context, const AutomationUserSettings& before) const
+	{
+		// Only what changed: another GNUbase may have saved the other one since this one read the settings.
+		Json changed = Json::object();
+		if (m_automationSettings.followsEvents != before.followsEvents)
+			changed["editing.automationFollowsEvents"] = m_automationSettings.followsEvents;
+		if (m_automationSettings.writeMode != before.writeMode)
+			changed["editing.automationWriteMode"] = automationWriteModeName(m_automationSettings.writeMode);
+		if (changed.empty())
+			return;
+		try
+		{
+			engine.setSettings(context, changed);
+		}
+		catch (const settings::SettingsError& error)
+		{
+			// They act until GNUbase ends, though the settings file can't be written.
+			logging::warning("The automation settings aren't kept: {}", error.what());
+		}
 	}
 
 	void ProjectModel::setWorkspaces(ProjectWorkspaces workspaces)
@@ -10062,7 +10177,9 @@ namespace gnubase::engine
 		// A transaction can run it, and if the transaction fails, addEdit puts them back.
 		CommandInfo setInfo{"automation.set", 1,
 			"Changes the automation settings (see automation.get). The user's settings (followsEvents, the write "
-			"mode, trim and the fill options) stay when a new project starts; virginTerritory, the Settings page's "
+			"mode, trim and the fill options) stay when a new project starts, and followsEvents and the write mode "
+			"when GNUbase starts again (the user settings editing.automationFollowsEvents and "
+			"editing.automationWriteMode); virginTerritory, the Settings page's "
 			"options, suspendRead and suspendWrite are saved with the project. What is given changes: suspendRead "
 			"and suspendWrite replace their lists, a fill option switched off loses its one-shot flag, and "
 			"suspending the writing of a group punches its running write passes out. None of the settings is an undo "
@@ -10100,10 +10217,11 @@ namespace gnubase::engine
 		};
 		m_edits[setInfo.name] = {setInfo, set};
 		engine.registerCommand(std::move(setInfo),
-			[this, set = std::move(set)](CommandContext& context)
+			[this, &engine, set = std::move(set)](CommandContext& context)
 			{
 				const bool virginTerritory = m_project.virginTerritory;
-				const bool trim = m_automationSettings.trim;
+				const AutomationUserSettings userSettings = m_automationSettings;
+				const bool trim = userSettings.trim;
 				const Json before = toJson(m_project.automationSettings);
 				const auto writing = [this]
 				{
@@ -10115,6 +10233,7 @@ namespace gnubase::engine
 				if (running != 0)
 					old = m_project;
 				Json result = set(m_project, context);
+				keepAutomationUserSettings(engine, context, userSettings);
 				const bool punchedOut = old.has_value() && writing() != running;
 				if (punchedOut)
 					record("Punch out automation write", *old, std::nullopt, context);
@@ -10202,6 +10321,26 @@ namespace gnubase::engine
 					endPassOfLane(project, context, id.get<ObjectId>());
 				return Json{{"lanes", std::move(lanes)}};
 			});
+		const Json idList = arraySchema(idSchema);
+		add(engine,
+			{"automation.switchAll", 1,
+				"Switches the reading (read) or writing (write) of automation on or off for every track and bus, as "
+				"Activate/Deactivate Read and Write for All Tracks do (reference manual pp. 871, 885). read sets every "
+				"automation lane's read. write sets the Write Automation of every track with a channel and of every "
+				"bus (track.set's and bus.set's writeAutomation): on, it turns the reading of every lane on too, "
+				"unless read says otherwise; off, it also turns the lanes' own write off and punches the running "
+				"write passes out and releases the lanes that a jump of playback blocked. Give at least one of them, "
+				"or toggle alone: with read it turns the reading off while any lane reads, else on; with write the "
+				"writing off while any track, bus or lane has write on, else on, but while a write pass runs it only "
+				"punches the running passes out and releases the blocked lanes. One undo step, and none if everything "
+				"is as asked already. "
+				"Returns the lanes, tracks and busses that changed.",
+				needsOne(objectSchema({{"read", booleanSchema}, {"write", booleanSchema},
+					{"toggle", {{"type", "string"}, {"enum", {"read", "write"}}}}})),
+				objectSchema(
+					{{"lanes", idList}, {"tracks", idList}, {"busses", idList}}, {"lanes", "tracks", "busses"}),
+				false},
+			[this](Project& project, CommandContext& context) { return switchAllAutomation(project, context); });
 		add(engine,
 			{"automation.freezeTrim", 1,
 				"Freezes trim curves (reference manual p. 889): the points of a lane that keeps a trim curve apart "

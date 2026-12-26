@@ -414,6 +414,8 @@ namespace gnubase::engine
 		// Hands the user settings to the parts of the engine that use them; with context, announces the events they
 		// cause.
 		void applySettings(CommandContext* context = nullptr);
+		// Hands the project model its user settings, those asked for.
+		void applyAutomationSettings(bool followsEvents, bool writeMode, CommandContext* context = nullptr);
 		// After a command changed the user settings with these keys: applies them and emits the events that follow.
 		void settingsChanged(CommandContext& context, const std::vector<std::string>& keys);
 

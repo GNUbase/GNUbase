@@ -686,6 +686,12 @@ namespace gnubase::ui
 			{"listen", "L"},
 		}};
 
+		// And its Read and Write for All Tracks buttons (pp. 447, 871): what they switch, their command and label.
+		constexpr std::array<std::tuple<const char*, const char*, const char*>, 2> g_automationSwitches = {{
+			{"read", "automation.readAll", "R"},
+			{"write", "automation.writeAll", "W"},
+		}};
+
 		bool held(const Rml::Event& event, const char* key)
 		{
 			return event.GetParameter<int>(key, 0) != 0;
@@ -715,6 +721,19 @@ namespace gnubase::ui
 				   }) ||
 			std::any_of(
 				tracks.begin(), tracks.end(), [&state](const Json& track) { return track.value(state, false); });
+	}
+
+	bool anyAutomation(const Json& project, const std::string& what)
+	{
+		const auto any = [&project](const char* kind, const std::string& flag)
+		{
+			const auto found = project.find(kind);
+			return found != project.end() &&
+				std::any_of(
+					found->begin(), found->end(), [&flag](const Json& each) { return each.value(flag, false); });
+		};
+		return any("automation", what) ||
+			(what == "write" && (any("tracks", "writeAutomation") || any("busses", "writeAutomation")));
 	}
 
 	bool takesNotes(const Json& project, const Json& track)
@@ -1051,6 +1070,12 @@ namespace gnubase::ui
 				rml += std::string(R"(<button class="toggle )") + state + R"(" deactivate=")" + state +
 					R"(" title="Deactivate All )" + title + R"( States">)" + label + "</button>";
 			}
+			// Activate/Deactivate Read and Write for All Tracks (reference manual pp. 447, 871).
+			for (const auto& [what, command, label] : g_automationSwitches)
+				rml += std::string(R"(<button class="toggle )") + what + R"(" automation-all=")" + what +
+					R"(" command=")" + command + R"(" onclick="gnubase.ui.command{command = ')" + command +
+					R"('}" title=")" + encode(m_strings.text(std::string("toolbar.") + what + "All")) + R"(">)" +
+					label + "</button>";
 			// The link group options (reference manual pp. 457-460), which work on the selected channels.
 			rml += R"(<button id="mixer-link-channels" link-selected="link" disabled="" )"
 				   R"(title="Link/Unlink Selected Channels">Link</button>)"
@@ -2183,6 +2208,11 @@ namespace gnubase::ui
 				continue;
 			button->SetClass("checked", anyChannelHas(m_project, state));
 		}
+		for (const auto& [what, command, label] : g_automationSwitches)
+			if (Rml::Element* button = m_root.get() != nullptr
+					? m_root.get()->QuerySelector(std::string(".mixer-toolbar button[automation-all=") + what + "]")
+					: nullptr)
+				button->SetClass("checked", anyAutomation(m_project, what));
 	}
 
 	void Mixer::showChannel(uint64_t id)

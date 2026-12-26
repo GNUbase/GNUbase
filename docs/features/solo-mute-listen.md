@@ -69,6 +69,8 @@ modes, solo defeat, the Deactivate All buttons and listen.
 - The project window's toolbar has the same Deactivate All buttons (p. 58) in its State Buttons section
   (`#toolbar [section=states] button[deactivate=<state>]`), which `ui::EventDisplay` shows and sends; they light for a
   folder's own mute and solo too.
+- Beside them, both toolbars have R and W, Activate/Deactivate Read and Write for All Tracks
+  ([automation-panel.md](automation-panel.md)).
 
 ## Not yet
 

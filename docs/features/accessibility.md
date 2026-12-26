@@ -29,7 +29,7 @@ UI: keys through MCP's `ui_key` (`ui::Automation::key`), the theme and the scale
   Left and Right move between the menus of the menu bar, and Alt on its own opens the File menu on Windows and Linux
   ([main-menu.md](main-menu.md)); the setup panes with the keyboard are #460.
 - **Key commands.** Every key command can have keys of its own ([key-commands.md](key-commands.md)), also commands
-  without default keys such as `project.addTrack`, which opens the add track dialog.
+  without default keys such as `project.addSamplerTrack`, which opens the add track dialog on its Sampler page.
 
 ## Visible focus
 

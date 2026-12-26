@@ -344,7 +344,8 @@ to select, move or size the track ([in-place-editor.md](in-place-editor.md)).
   user setting `ui.removeTracksWarning` (Display Warning before Deleting Non-Empty Tracks, on by default) off when
   Remove is chosen, which any client can turn on again with `settings.set`; Cancel leaves it on. A track that another
   client removes while the dialog is open is skipped, and the rest still goes; when none are left no step is made,
-  and while the dialog is open Remove Selected Tracks does nothing. Its `history.transaction` announces the final
+  and while the dialog is open Remove Selected Tracks only brings the project window to the front, when it is run in
+  another window. Its `history.transaction` announces the final
   active marker track once after all commands, only if it changed, regardless of the order in which a client removes
   the tracks (#983).
 - **Track presets** (pp. 199, 238-243): the context menu's Add Track from Preset, Save Track Preset and Load Track

@@ -184,6 +184,9 @@
 			<button class="toggle mute" deactivate="mute" data-i18n-title="toolbar.deactivateMute" data-i18n="toolbar.muteShort"/>
 			<button class="toggle solo" deactivate="solo" data-i18n-title="toolbar.deactivateSolo" data-i18n="toolbar.soloShort"/>
 			<button class="toggle listen" deactivate="listen" data-i18n-title="toolbar.deactivateListen" data-i18n="toolbar.listenShort"/>
+			<!-- Activate/Deactivate Read and Write for All Tracks (reference manual pp. 58, 871) -->
+			<button class="toggle read" fit="spare" automation-all="read" command="automation.readAll" data-i18n-title="toolbar.readAll" data-i18n="toolbar.readShort" onclick="gnubase.ui.command{command = 'automation.readAll'}"/>
+			<button class="toggle write" fit="spare" automation-all="write" command="automation.writeAll" data-i18n-title="toolbar.writeAll" data-i18n="toolbar.writeShort" onclick="gnubase.ui.command{command = 'automation.writeAll'}"/>
 		</div>
 		<div data-i18n-help="help.toolbarRootKey" help-link="transpose.md" class="toolbar-section" section="rootKey" data-i18n-label="toolbar.section.rootKey">
 			<!-- The Project Root Key (reference manual p. 414, docs/features/transpose.md), which the display shows -->
@@ -436,6 +439,9 @@
 		<menuitem command="editor.openPattern" data-i18n="menu.edit.openPatternEditor">Open Pattern Editor</menuitem>
 		<menuitem command="pattern.loadPreset" data-i18n="menu.edit.loadPatternPreset">Load Pattern Preset...</menuitem>
 		<menuitem command="pattern.savePreset" data-i18n="menu.edit.savePatternPreset">Save Pattern Preset...</menuitem>
+		<menuseparator/>
+		<!-- Automation Follows Events (reference manual p. 874, docs/features/automation-panel.md) -->
+		<menuitem command="automation.followsEvents" data-i18n="toolbar.automationFollowsEvents">Automation Follows Events</menuitem>
 		<menuseparator/>
 		<!-- docs/features/key-commands.md: the macros, which app::AppUi fills in -->
 		<menuitem data-i18n-help="help.macros" help-link="key-commands.md" id="macros-submenu"><span data-i18n="menu.edit.macros">Macros</span>

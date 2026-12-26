@@ -13,6 +13,7 @@
 #include "ui/signaturetrack.h"
 #include "ui/stringtable.h"
 #include "ui/tempotrack.h"
+#include "ui/tracklist.h"
 #include "ui/transport.h"
 #include "uiapp.h"
 
@@ -713,6 +714,18 @@ TEST_CASE("the tempo track editor selects events with a rectangle, and Shift-cli
 	app.ui().click(window, centre(*points[2]), ui::MouseButton::Left, 1, {"shift"});
 	app.shell().step(milliseconds(0));
 	CHECK(curve->selection() == std::vector<int64_t>{200 * g_quarter});
+
+	// Shift+Delete deletes it as Delete does, and doesn't remove the project's selected track too (#2934).
+	const uint64_t track = app.call("track.add", {{"type", "audio"}}).at("track").at("id").get<uint64_t>();
+	REQUIRE(app.waitUntil([&app] { return app.appUi().trackList() != nullptr; }));
+	app.appUi().trackList()->select({track});
+	const auto tempoEvents = [&app] { return app.call("project.get").at("tempoTrack").size(); };
+	const size_t tracks = app.call("project.get").at("tracks").size();
+	const size_t before = tempoEvents();
+	app.ui().key(window, "Shift+Delete");
+	REQUIRE(app.waitUntil([&] { return tempoEvents() == before - 1; }));
+	app.shell().step(milliseconds(0));
+	CHECK(app.call("project.get").at("tracks").size() == tracks);
 }
 
 TEST_CASE("the tempo track's Activate Tempo Track and the transport bar's switch the tempo mode", "[ui]")

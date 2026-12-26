@@ -1424,8 +1424,9 @@ TEST_CASE("the project window's menu bar, toolbar and layout menus have no untra
 		else
 			click(app, std::nullopt, button);
 		app.shell().step(std::chrono::milliseconds(0));
-		const Json opened = app.ui().dom(std::nullopt, menu, 32).at("elements");
+		Json opened = app.ui().dom(std::nullopt, menu, 32).at("elements");
 		REQUIRE(opened.size() == 1);
+		dropMenuKeys(opened[0]);
 		CHECK(opened[0].at("visible") == true);
 		INFO(opened[0].dump());
 		CHECK(test::translatedTree(opened[0]));

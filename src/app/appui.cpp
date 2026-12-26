@@ -521,7 +521,7 @@ namespace gnubase::app
 			{"track.removeSelected",
 				"Removes the selected tracks, asking first for tracks that aren't empty unless ui.removeTracksWarning "
 				"is off.",
-				nullptr},
+				nullptr}, // Shift+Delete, everywhere (setupTrackKeys)
 			{"track.duplicateSelected", "Duplicates the selected tracks with their contents.", nullptr},
 			// The selected tracks' switches (reference manual pp. 1563-1564).
 			{"track.muteSelected", "Mutes the selected tracks, or unmutes them if every one is muted.", "M"},
@@ -759,6 +759,7 @@ namespace gnubase::app
 							m_docking.open("instruments");
 						});
 				}});
+		m_keys.bind({"F11", "window.instrumentRack"});
 		// Window > Hide Plug-in Windows and Close All Plug-in Windows (reference manual pp. 566, 983-984): the plug-in
 		// windows are the instrument panels and the open plugin editors. Hiding minimizes the panels and hides the
 		// editors' windows; the command shows them again while it is checked.
@@ -1023,6 +1024,7 @@ namespace gnubase::app
 		addKeyCommandsDialog();
 		addSettingsWindow();
 		addWorkspaces();
+		addAutomationCommands();
 		// The windowed app opens the audio device before the UI exists, so a fallback at startup has no audio.fallback
 		// event for the binding to hear: show what audio.get says failed, if anything.
 		m_binding.send("audio.get", engine::Json::object(),
@@ -1500,6 +1502,7 @@ namespace gnubase::app
 				else
 					m_docking.open("chordPads");
 			}});
+		m_keys.bind({"Mod+Shift+C", "window.chordPads"});
 		addSamplerKeys();
 		m_keys.add({"window.drumMachine", "Shows the drum machine, which edits the selected drum track.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { m_docking.open("drumMachine"); }});
@@ -1720,6 +1723,7 @@ namespace gnubase::app
 			"start "
 			"time, length, time display, pan law and maximum volume.",
 			[this](ui::Window& /*window*/, Rml::Element* /*zone*/) { openSettings("projectSetup"); }});
+		m_keys.bind({"Shift+S", "window.projectSetup"});
 		addMetronomeSetup();
 		// For the project setup dialog: a timecode at a project frame rate (see project.set), and the seconds of one
 		// typed (none for text that isn't one).
@@ -2065,6 +2069,7 @@ namespace gnubase::app
 		m_keys.add({"project.addTrack", "Opens the add track dialog.",
 			[this, below](ui::Window& window, Rml::Element* /*zone*/)
 			{ openOnce(window, "add-track.rml", m_addTrack, below()); }});
+		m_keys.bind({"T", "project.addTrack"});
 		// Add Sampler Track (reference manual pp. 143-144): the add track dialog's Sampler page.
 		m_keys.add({"project.addSamplerTrack", "Opens the add track dialog on its Sampler page.",
 			[this, below](ui::Window& window, Rml::Element* /*zone*/)
@@ -2258,12 +2263,17 @@ namespace gnubase::app
 				m_keys.add({command.id, command.description,
 					[this](ui::Window& window, Rml::Element* /*zone*/) { openDialog(window, "track-controls.rml"); }});
 			else
-				m_keys.add(
-					{command.id, command.description, [this, id = std::string(command.id)](ui::Window&, Rml::Element*)
-						{
-							if (m_trackList)
-								m_trackList->actions().at(id)();
-						}});
+				m_keys.add({command.id, command.description,
+					[this, id = std::string(command.id)](ui::Window& window, Rml::Element*)
+					{
+						if (!m_trackList)
+							return;
+						m_trackList->actions().at(id)();
+						// The question about tracks that aren't empty is in the project window, which may be behind
+						// the window the key was pressed in.
+						if (id == "track.removeSelected" && m_trackList->asksToRemove() && window.id() != m_main.id())
+							m_shell.raise(m_main.id());
+					}});
 			// The commands for selected tracks wait for a selection, Enable and Disable Group Channel for a selected
 			// folder they change.
 			const bool selected =
@@ -2310,6 +2320,25 @@ namespace gnubase::app
 			if (command.keys != nullptr)
 				m_keys.bind({command.keys, command.id, engine::Json::object(), "project"});
 		}
+		// Not in the project zone: a key the user gave either works everywhere and has to replace this one.
+		m_keys.bind({"Shift+Delete", "track.removeSelected"});
+		// Not where something else is selected and deleted, such as notes, clips or pads: the user would mean that.
+		m_keys.keepDefaultKeysOut("track.removeSelected",
+			[this](const ui::Window& window, const Rml::Element* focus)
+			{
+				for (const ui::WindowId own :
+					{m_editor.window, m_sampleEditor.window, m_tempoWindow, m_arrangerWindow, m_settingsWindow})
+					if (window.id() == own)
+						return true;
+				for (const Rml::Element* element = focus; element != nullptr; element = element->GetParentNode())
+				{
+					const auto panel = element->GetAttribute<Rml::String>("panel", "");
+					if (panel == "editor" || panel == "pool" || panel == "chordPads" || panel == "sampler" ||
+						element->GetAttribute<Rml::String>("focuszone", "") == "inPlace")
+						return true;
+				}
+				return false;
+			});
 		for (const ProjectCommand& command : g_trackVersionCommands)
 		{
 			m_keys.add(

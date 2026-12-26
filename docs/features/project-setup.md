@@ -63,10 +63,10 @@ so MCP and Lua scripts can do all it does.
 
 ## The dialog
 
-- **Opening it.** Project > Project Setup... and a click on the status line's record format (p. 71)
+- **Opening it.** Project > Project Setup..., Shift+S and a click on the status line's record format (p. 71)
   (`window.projectSetup`) show it in the settings window ([settings-window.md](settings-window.md)), where changes apply
-  at once; the UI command `dialog.projectSetup` opens it as a dialog, modal, in the window it runs in. The manual names
-  no key for it, so neither has one. As for the studio setup dialog, there is one: running the
+  at once; the UI command `dialog.projectSetup`, without a default key, opens it as a dialog, modal, in the window it
+  runs in. As for the studio setup dialog, there is one: running the
   command while it is open brings it and the window it is in to the front. With the user setting
   `project.runSetupOnCreateNewProject` on (the General page of the preferences, p. 128), it opens after the user
   creates a new project in the start screen: Create Empty Project, Create with a template, and File > New Project's

@@ -234,6 +234,8 @@ namespace gnubase::ui
 		// views that show no channel (#1881), and read() is when the binding handed the last of them on
 		// (EngineBinding::handed), a channel only while no answer is out, which may be older than it.
 		const engine::Json& project() const { return m_project; }
+		// Whether Automation Follows Events is on (automation.set's followsEvents).
+		bool automationFollowsEvents() const { return m_followsEvents; }
 		// Where each audio event of the project plays, in seconds, as the project window shows it: from its position
 		// in its track's time base to where its warp puts its end (playedLength), or else as long as its clip frames
 		// at its media's rate. An event in an audio part by its own span, also where the part cuts it off.
@@ -867,8 +869,9 @@ namespace gnubase::ui
 			Rml::Element* followsEventsButton = nullptr; // the Automation Mode section's (#2394)
 			Rml::Element* automationModeButton = nullptr;
 			Rml::Element* automationModeMenu = nullptr;
-			std::vector<Rml::Element*> toolButtons;  // the tool buttons and menu items
-			std::vector<Rml::Element*> stateButtons; // the toolbar's Deactivate All buttons (button[deactivate])
+			std::vector<Rml::Element*> toolButtons;       // the tool buttons and menu items
+			std::vector<Rml::Element*> stateButtons;      // the toolbar's Deactivate All buttons (button[deactivate])
+			std::vector<Rml::Element*> automationButtons; // Read and Write for All Tracks (button[automation-all])
 			Rml::Element* combineButton = nullptr;
 			Rml::Element* objectMenu = nullptr;
 			Rml::Element* lineMenu = nullptr;
