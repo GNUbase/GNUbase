@@ -2,10 +2,11 @@
 <!-- A MIDI device's panels (docs/features/midi-devices.md, reference manual pp. 1115-1117), in a window of its own:
      the MIDI device manager's Open Device and the Device Panel sections' Open Device Panels open it with the device's
      name (gnubase.ui.openDevicePanel). It shows one of the device's panels (midi.devices) at a time, each control at
-     the value it has (midiDevice.panelValues), and every move of a control sends its value to the device's output
-     (midiDevice.sendControl). It follows settings.changed and midiDevice.controlChanged. New Panel,
-     Edit Panel and Remove Panel change the device's panels (midiDevice.set); the first two open the Edit Panel window
-     (midi-panel-editor.rml, gnubase.ui.openPanelEditor). -->
+     its place on the panel when the panel places it (its x), and at the value it has (midiDevice.panelValues), and
+     every move of a control sends its value to the device's output (midiDevice.sendControl). A background object's
+     color is user data: background-color from Lua (tests/stylerules_tests.cpp). It follows settings.changed and
+     midiDevice.controlChanged. New Panel, Edit Panel and Remove Panel change the device's panels (midiDevice.set);
+     the first two open the Edit Panel window (midi-panel-editor.rml, gnubase.ui.openPanelEditor). -->
 <rml>
 <head>
 	<title>Device Panel</title>
@@ -42,7 +43,7 @@
 			flex: 1 1 0;
 			align-content: flex-start;
 			min-height: 0;
-			overflow-y: auto;
+			overflow: auto;
 			margin: 8dp 12dp 0 12dp;
 		}
 
@@ -72,6 +73,9 @@
 		local shownIndex = 1
 		-- While the controls are set, whose changes aren't the user's.
 		local filling = false
+		-- The size an object of each kind gets when the panel doesn't place it, in dp.
+		local defaultSize = {knob = {56, 88}, fader = {32, 152}, dataEntry = {72, 56}, switch = {32, 56},
+			label = {96, 20}}
 
 		local function escape(text)
 			return (tostring(text):gsub('[&<>"]', {["&"] = "&amp;", ["<"] = "&lt;", [">"] = "&gt;", ['"'] = "&quot;"}))
@@ -113,28 +117,62 @@
 			end
 			local values = panel and gnubase.midiDevice.panelValues{device = document:GetAttribute("device")}.
 				panels[panel.name] or {}
+			-- The panel's own size, when it has one, as the area its objects are placed on.
+			local body = document:GetElementById("device-controls")
+			local area, close = "", ""
+			if panel ~= nil and panel.width ~= nil and panel.height ~= nil then
+				area = string.format('<div class="device-panel-area" style="width:%ddp;height:%ddp">', panel.width,
+					panel.height)
+				close = "</div>"
+			end
 			local items = {}
 			for i, control in ipairs(controls) do
+				local kind = control.kind or "knob"
 				local min, max = control.min or 0, control.max or 127
 				local value = values[control.name] or control.default or min
-				local widget
-				if control.kind == "label" then
-					widget = nil
-				elseif control.kind == "switch" then
-					widget = '<input type="checkbox" class="checkbox device-widget" control="' .. i .. '"' ..
-						(value == max and " checked" or "") .. ' onchange="DevicePanel.switch(document, event)"/>'
-				else
-					widget = "<" .. (control.kind == "dataEntry" and "valuefield" or control.kind or "knob") ..
-						' class="device-widget" control="' .. i .. '" min="' .. min .. '" max="' .. max ..
-						'" step="1" decimals="0" value="' .. value .. '" default="' .. (control.default or min) ..
-						'" onchange="DevicePanel.change(document, event)"/>'
+				-- Where the panel places the object: absolutely at its x and y, sized; a background gets the
+				-- panel's size when it has none of its own.
+				local style, class = "", "device-control"
+				if control.x ~= nil then
+					class = class .. " placed"
+					local size = defaultSize[kind] or defaultSize.knob
+					local w = control.width or (kind == "background" and (panel.width or 352) or size[1])
+					local h = control.height or (kind == "background" and (panel.height or 352) or size[2])
+					style = string.format(' style="left:%ddp;top:%ddp;width:%ddp;height:%ddp"', control.x,
+						control.y or 0, w, h)
 				end
-				items[i] = '<div class="device-control' .. (widget == nil and " device-label" or "") .. '"><span class="device-control-name" data-i18n-user="">' ..
-					escape(control.name) .. "</span>" .. (widget == nil and "" or widget ..
-					'<span class="device-value" control="' .. i .. '">' .. value .. "</span>") .. "</div>"
+				if kind == "background" then
+					items[i] = '<div class="' .. class .. ' device-background" control="' .. i .. '"' .. style .. '/>'
+				else
+					local widget
+					if kind == "label" then
+						widget = nil
+					elseif kind == "switch" then
+						widget = '<input type="checkbox" class="checkbox device-widget" control="' .. i .. '"' ..
+							(value == max and " checked" or "") .. ' onchange="DevicePanel.switch(document, event)"/>'
+					else
+						widget = "<" .. (kind == "dataEntry" and "valuefield" or kind) ..
+							' class="device-widget" control="' .. i .. '" min="' .. min .. '" max="' .. max ..
+							'" step="1" decimals="0" value="' .. value .. '" default="' .. (control.default or min) ..
+							'" onchange="DevicePanel.change(document, event)"/>'
+					end
+					items[i] = '<div class="' .. class .. (widget == nil and " device-label" or "") .. '" control="' .. i ..
+						'"' .. style .. '><span class="device-control-name" data-i18n-user="">' ..
+						escape(control.name) .. "</span>" .. (widget == nil and "" or widget ..
+						'<span class="device-value" control="' .. i .. '">' .. value .. "</span>") .. "</div>"
+				end
 			end
 			filling = true
-			document:GetElementById("device-controls").inner_rml = table.concat(items)
+			body.inner_rml = area .. table.concat(items) .. close
+			-- A background's color is user data (tests/stylerules_tests.cpp).
+			for i, control in ipairs(controls) do
+				if (control.kind or "knob") == "background" and control.color ~= nil and control.color ~= "" then
+					local object = body:QuerySelector('.device-background[control="' .. i .. '"]')
+					if object ~= nil then
+						object.style["background-color"] = control.color
+					end
+				end
+			end
 			filling = false
 		end
 
@@ -218,7 +256,7 @@
 				number = number + 1
 				name = base .. " " .. number
 			end
-			list[#list + 1] = {name = name, controls = {}}
+			list[#list + 1] = {name = name, width = 352, height = 352, controls = {}}
 			shown = name
 			if write(document, list) then
 				gnubase.ui.openPanelEditor{device = document:GetAttribute("device"), panel = name}

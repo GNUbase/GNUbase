@@ -26,17 +26,51 @@ namespace gnubase::ui
 			return Rml::StringUtilities::EncodeRml(text);
 		}
 
-		// A control of a panel (midi.devices): its name, its widget at its default and the value it has.
+		// The size a control of a panel gets when the panel places it without a size of its own, in dp.
+		int defaultWidth(const std::string& kind)
+		{
+			if (kind == "fader" || kind == "switch")
+				return 32;
+			if (kind == "dataEntry")
+				return 72;
+			if (kind == "label")
+				return 96;
+			return 56; // knob
+		}
+
+		int defaultHeight(const std::string& kind)
+		{
+			if (kind == "fader")
+				return 152;
+			if (kind == "dataEntry" || kind == "switch")
+				return 56;
+			if (kind == "label")
+				return 20;
+			return 88; // knob
+		}
+
+		Rml::Property dp(int value)
+		{
+			return Rml::Property(static_cast<float>(value), Rml::Unit::DP);
+		}
+
+		// A control of a panel (midi.devices): its name, its widget at its default and the value it has. One the
+		// panel places (its x) carries its place, which fill sets as geometry from the data.
 		std::string controlRml(const Json& control, size_t index)
 		{
 			const auto kind = control.value("kind", std::string("knob"));
+			const std::string number = std::to_string(index);
+			const std::string place = control.contains("x") ? " placed" : "";
+			if (kind == "background")
+				return R"(<div class="device-control device-background)" + place + R"(" control=")" + number +
+					R"(")/>")";
 			const std::string name = R"(<span class="device-control-name" data-i18n-user="">)" +
 				encode(control.at("name").get<std::string>()) + "</span>";
 			if (kind == "label")
-				return R"(<div class="device-control device-label">)" + name + "</div>";
+				return R"(<div class="device-control device-label)" + place + R"(" control=")" + number + R"(">)" +
+					name + "</div>";
 			const int min = control.value("min", 0);
-			const std::string number = std::to_string(index);
-			std::string rml = R"(<div class="device-control">)" + name;
+			std::string rml = R"(<div class="device-control)" + place + R"(" control=")" + number + R"(">)" + name;
 			if (kind == "switch")
 			{
 				rml += R"(<input type="checkbox" class="checkbox" device-control=")" + number + R"("/>)";
@@ -210,12 +244,51 @@ namespace gnubase::ui
 		}
 		if (panel != section.panel)
 		{
-			std::string rml;
+			std::string rml = "<div class=\"device-panel-area\">";
 			const Json controls = panel.is_object() ? panel.at("controls") : Json::array();
 			for (size_t i = 0; i < controls.size(); ++i)
 				rml += controlRml(controls[i], i);
+			rml += "</div>";
 			if (Rml::Element* body = element.QuerySelector(".device-controls"))
+			{
 				body->SetInnerRML(rml);
+				// The panel's size and its objects' places, as geometry from the data (MIDI Devices pp. 10-12).
+				const int width = panel.is_object() ? panel.value("width", 0) : 0;
+				const int height = panel.is_object() ? panel.value("height", 0) : 0;
+				Rml::Element* area = body->QuerySelector(".device-panel-area");
+				if (area != nullptr && width > 0 && height > 0)
+				{
+					area->SetProperty(Rml::PropertyId::Width, dp(width));
+					area->SetProperty(Rml::PropertyId::Height, dp(height));
+				}
+				for (size_t i = 0; i < controls.size(); ++i)
+				{
+					const Json& control = controls[i];
+					const auto kind = control.value("kind", std::string("knob"));
+					Rml::Element* object =
+						body->QuerySelector(".device-control[control=\"" + std::to_string(i) + "\"]");
+					if (object == nullptr)
+						continue;
+					if (control.contains("x"))
+					{
+						const int w = control.value("width", kind == "background" ? width : defaultWidth(kind));
+						const int h = control.value("height", kind == "background" ? height : defaultHeight(kind));
+						object->SetProperty(Rml::PropertyId::Left, dp(control.at("x").get<int>()));
+						object->SetProperty(Rml::PropertyId::Top, dp(control.value("y", 0)));
+						object->SetProperty(Rml::PropertyId::Width, dp(w));
+						object->SetProperty(Rml::PropertyId::Height, dp(h));
+					}
+					if (kind == "background")
+					{
+						// The background's color is user data (tests/stylerules_tests.cpp).
+						const std::string color = control.value("color", std::string());
+						if (!color.empty())
+							object->SetProperty("background-color", color);
+						else
+							object->RemoveProperty("background-color");
+					}
+				}
+			}
 			section.panel = std::move(panel);
 		}
 		fillValues(section);

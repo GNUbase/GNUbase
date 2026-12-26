@@ -3419,6 +3419,13 @@ splitter.column .splitter-grip-horizontal
 	flex-wrap: wrap;
 }
 
+/* The panel-sized area a device panel's objects are placed on (docs/features/midi-devices.md). */
+.device-panel-area
+{
+	display: block;
+	position: relative;
+}
+
 .device-control
 {
 	display: flex;
@@ -3427,6 +3434,53 @@ splitter.column .splitter-grip-horizontal
 	box-sizing: border-box;
 	width: 64dp;
 	padding: 2dp;
+}
+
+/* A control the device panel places (its x in the panel's data): absolutely at its place, in dp, in the controls'
+   order, the first at the back. */
+.device-control.placed
+{
+	position: absolute;
+	margin: 0;
+}
+
+.device-control.placed knob, .device-control.placed valuefield
+{
+	width: 100%;
+}
+
+.device-control.placed knob
+{
+	height: auto;
+	flex: 1 1 0;
+	min-height: 0;
+}
+
+.device-control.placed fader
+{
+	width: 100%;
+	height: auto;
+	flex: 1 1 0;
+	min-height: 0;
+}
+
+.device-control.placed fader .fader
+{
+	left: 50%;
+	margin-left: -6dp;
+}
+
+.device-control.placed input.checkbox
+{
+	align-self: center;
+	flex: 1 1 0;
+}
+
+/* A background object of a device panel: a rectangle, its color user data when it has one. */
+.device-control.device-background
+{
+	border-width: 1dp;
+	padding: 0;
 }
 
 .device-control.device-label
