@@ -365,14 +365,16 @@ namespace gnubase::lv2test
 				!lv2_atom_sequence_is_end(events, in->size, event); event = lv2_atom_sequence_next(event))
 			{
 				// Log the event, so that the tests see the order of the sequence's frames.
-				if (g_hooks.atomLogSize < g_hooks.g_maxAtomLog)
+				if (g_hooks.atomLogSize < Hooks::g_maxAtomLog)
 				{
 					Hooks::AtomEvent& logged = g_hooks.atomLog[g_hooks.atomLogSize++];
 					logged.frame = event->time.frames;
 					logged.kind = 0;
 					logged.key = 0;
 					if (event->body.type == self.midiEvent)
+					{
 						logged.kind = 1;
+					}
 					else if (event->body.type == self.atomObject)
 					{
 						const auto* const object = reinterpret_cast<const LV2_Atom_Object*>(&event->body);
@@ -382,7 +384,9 @@ namespace gnubase::lv2test
 							const LV2_Atom* property = nullptr;
 							lv2_atom_object_get(object, self.patchProperty, &property, 0);
 							if (property != nullptr && property->type == self.atomUrid)
+							{
 								logged.key = reinterpret_cast<const LV2_Atom_URID*>(property)->body;
+							}
 						}
 						else if (object->body.otype == self.position)
 							logged.kind = 4;
@@ -439,8 +443,7 @@ namespace gnubase::lv2test
 			int64_t lastFrame = 0;
 			for (const LV2_Atom_Event* event = lv2_atom_sequence_begin(events);
 				!lv2_atom_sequence_is_end(events, in->size, event); event = lv2_atom_sequence_next(event))
-				if (event->time.frames > lastFrame)
-					lastFrame = event->time.frames;
+				lastFrame = std::max(lastFrame, event->time.frames);
 			if (self.frame >= 0)
 			{
 				const int32_t frame = self.frame;

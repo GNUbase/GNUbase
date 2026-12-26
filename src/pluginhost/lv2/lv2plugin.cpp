@@ -25,6 +25,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <iterator>
+#include <new>
 #include <thread>
 #include <tuple>
 
@@ -641,8 +642,8 @@ namespace gnubase::pluginhost::lv2
 		const double scale = has(LV2_CORE__sampleRate) ? g_defaultSampleRate : 1.0;
 		// A number the plugin gives no range for has a wide one, and an integer the integer's own, rather than 0
 		// to 1: a port's value is a float whatever its range says. A toggle stays 0 to 1.
-		double typeMin = -static_cast<double>(FLT_MAX);
-		double typeMax = static_cast<double>(FLT_MAX);
+		const auto typeMin = -static_cast<double>(FLT_MAX);
+		const auto typeMax = static_cast<double>(FLT_MAX);
 		if (has(LV2_CORE__toggled))
 		{
 			typeMin = 0.0;
@@ -1020,9 +1021,16 @@ namespace gnubase::pluginhost::lv2
 			node = node->next)
 			if (node->hash == hash)
 				return; // already there
-		auto* const node =
-			new Property::PathNode{property.pathHead.load(std::memory_order_relaxed), hash, std::string(path)};
-		property.pathHead.store(node, std::memory_order_release);
+		try
+		{
+			auto* const node =
+				new Property::PathNode{property.pathHead.load(std::memory_order_relaxed), hash, std::string(path)};
+			property.pathHead.store(node, std::memory_order_release);
+		}
+		catch (const std::bad_alloc&)
+		{
+			return; // the path stays unknown: its value shows as a number
+		}
 	}
 
 	// [main and audio] The path of a hash, copied out. The list only grows and its nodes are never rewritten, so a
