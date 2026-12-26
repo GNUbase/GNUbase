@@ -2420,6 +2420,7 @@ namespace gnubase::app
 
 		watchLockRecord();
 		followGenericRemote();
+		followMackieControl();
 		// The status line's remaining record time changes as the disk fills up, also by other programs.
 		m_shell.every(std::chrono::seconds(1), [this] { updateStatusLines(); });
 	}
@@ -4953,6 +4954,16 @@ namespace gnubase::app
 				}
 			}));
 		m_genericRemote.push_back(m_binding.on("genericRemote.autoSelected",
+			[this](const engine::Event& event)
+			{
+				if (m_trackList)
+					m_trackList->select({event.data.at("track").get<uint64_t>()});
+			}));
+	}
+
+	void AppUi::followMackieControl()
+	{
+		m_mackieControl.push_back(m_binding.on("mackieControl.selected",
 			[this](const engine::Event& event)
 			{
 				if (m_trackList)
