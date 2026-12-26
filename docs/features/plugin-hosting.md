@@ -131,6 +131,11 @@ extensions, and [plugin-editor-windows.md](plugin-editor-windows.md) the windows
 
 The LV2 adapter (`src/pluginhost/lv2`, #149) runs LV2 plugins on Linux; [lv2-adapter.md](lv2-adapter.md) has the mapping.
 
+## FST adapter
+
+The FST adapter (`src/pluginhost/fst`, #150) runs VST2-compatible plugins; [fst-adapter.md](fst-adapter.md) has the
+mapping.
+
 ## Default hosting mode
 
 The default hosting mode is `perVendor`. The deterministic counts are identical in every mode, so they give no reason

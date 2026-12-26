@@ -127,6 +127,10 @@
 			<label for="hub-show-location" data-i18n="hub.showLocation">Show Project Location on Projects' Page</label>
 			<input type="checkbox" id="hub-show-location"/>
 		</div>
+		<div class="row">
+			<label for="hub-open-when-closing" data-i18n="hub.openWhenClosing">Open Hub When Closing Projects</label>
+			<input type="checkbox" id="hub-open-when-closing" checked=""/>
+		</div>
 		<div class="row buttons">
 			<button result="cancel" data-i18n="common.cancel">Cancel</button>
 			<button class="primary" id="hub-settings-ok" result="ok" data-i18n="common.ok">OK</button>

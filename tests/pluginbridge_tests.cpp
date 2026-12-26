@@ -64,7 +64,21 @@ namespace
 		std::string folder = bridge.empty() ? GNUBASE_TEST_PLUGINS_DIR : GNUBASE_BRIDGE_PLUGINS_DIR;
 		if (!bridge.empty())
 			folder.replace(folder.find('?'), 1, bridge);
-		return (std::filesystem::u8path(folder) / format / ("gnubase-test-" + name + "." + format)).u8string();
+#ifdef _WIN32
+		const std::string fstExtension = "dll";
+#elif defined(__APPLE__)
+		const std::string fstExtension = "vst";
+#else
+		const std::string fstExtension = "so";
+#endif
+		const std::string extension = format == "fst" ? fstExtension : format;
+		return (std::filesystem::u8path(folder) / format / ("gnubase-test-" + name + "." + extension)).u8string();
+	}
+
+	// The id of a test plugin's first parameter: an FST plugin's parameters have their index.
+	uint32_t firstParam(const std::string& format)
+	{
+		return format == "fst" ? 0 : 1;
 	}
 
 	void writeFile(const std::filesystem::path& file, const std::vector<unsigned char>& bytes)
@@ -214,7 +228,7 @@ TEST_CASE("a plugin file's architectures are read from its libraries", "[unit][b
 
 TEST_CASE("GNUbase's own plugin host runs a plugin that has a library for it", "[integration][bridge]")
 {
-	for (const std::string format : {"clap", "vst3"})
+	for (const std::string format : {"clap", "fst", "vst3"})
 	{
 		CAPTURE(format);
 		CHECK(plugins::bridgeFor(std::filesystem::u8path(testPlugin(format, "gain"))).empty());
@@ -247,7 +261,7 @@ TEST_CASE("a plugin for another architecture processes audio through its bridge 
 		SKIP("this build has no bridges");
 	for (const std::string& bridge : bridges())
 	{
-		for (const std::string format : {"clap", "vst3"})
+		for (const std::string format : {"clap", "fst", "vst3"})
 		{
 			CAPTURE(bridge, format);
 			const std::string bridgedPath = testPlugin(format, "gain", bridge);
@@ -265,8 +279,8 @@ TEST_CASE("a plugin for another architecture processes audio through its bridge 
 			CHECK((hosts[0].group == "vendor:GNUbase (" + bridge + ")" ||
 				hosts[1].group == "vendor:GNUbase (" + bridge + ")"));
 
-			setParam(*native, 1, format == "vst3" ? 0.5 : -12.0);
-			setParam(*bridged, 1, format == "vst3" ? 0.5 : -12.0);
+			setParam(*native, firstParam(format), format == "clap" ? -12.0 : 0.5);
+			setParam(*bridged, firstParam(format), format == "clap" ? -12.0 : 0.5);
 			const std::vector<float> expected = render(*native);
 			const std::vector<float> actual = render(*bridged);
 			REQUIRE(actual.size() == expected.size());
@@ -291,14 +305,14 @@ TEST_CASE("a bridged plugin's state is that of its native build, and it moves wi
 		SKIP("this build has no bridges");
 	for (const std::string& bridge : bridges())
 	{
-		for (const std::string format : {"clap", "vst3"})
+		for (const std::string format : {"clap", "fst", "vst3"})
 		{
 			CAPTURE(bridge, format);
 			const std::string id = scannedId(testPlugin(format, "stateblob", bridge));
 			plugins::HostManager manager(shippedHost());
 			const auto bridged = load(manager, {id, testPlugin(format, "stateblob", bridge), "GNUbase"});
 			const std::vector<uint8_t> before = stateOf(*bridged);
-			setParam(*bridged, 1, format == "vst3" ? 0.25 : 77.0);
+			setParam(*bridged, firstParam(format), format == "clap" ? 77.0 : 0.25);
 			const std::vector<uint8_t> state = stateOf(*bridged);
 			CHECK(state != before);
 

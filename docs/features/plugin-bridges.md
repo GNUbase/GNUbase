@@ -25,7 +25,8 @@ and runs in the x64 bridge.
 
 - **Scan.** `PluginScanner` scans a file in the host that will run it, so a 32-bit plugin becomes known, is cached and
   gets on the blocklist like any other. A scan without paths also searches the 32-bit programs' folder on Windows
-  (`%CommonProgramFiles(x86)%\CLAP` and `\VST3`) and `/usr/lib32/clap` and `/usr/lib32/vst3` on Linux.
+  (`%CommonProgramFiles(x86)%\CLAP` and `\VST3`) and `/usr/lib32/clap` and `/usr/lib32/vst3` on Linux. 32-bit FST
+  plugins are found in the FST folders ([fst-adapter.md](fst-adapter.md)).
 - **The same plugin twice.** Both builds of a plugin have one id. The native file is the one the plugin manager keeps,
   whichever it finds first, with its name and version, so a project made with the 32-bit build opens with the native one
   once that is installed; their states are the same.
@@ -55,7 +56,7 @@ up to the C library's math functions. On Linux the 32-bit host sets the 32-bit p
 
 `tests/pluginbridge_tests.cpp`, tag `[bridge]`: architectures from Windows and Linux libraries, bundles and damaged
 files; the message for a missing bridge; and for each bridge of the build, with that architecture's build of the test
-plugins as CLAP and VST3: a scan that finds the native build's plugin id, audio through the bridge compared with the
+plugins as CLAP, VST3 and FST: a scan that finds the native build's plugin id, audio through the bridge compared with the
 native build, a process of its own for the same vendor, a state that the native build loads and saves again unchanged,
 a move to another hosting mode, and the plugin manager preferring the native file. CI runs them on Windows x64 and
 Linux; `.github/workflows/windows-arm64.yml` runs them on Windows ARM64 once a week and for pull requests that change

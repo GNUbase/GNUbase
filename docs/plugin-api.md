@@ -203,9 +203,9 @@ Formats without sample-accurate input for some events (LV2 control ports, FST pa
 VST3, AU and FST) are processed by the adapter in sub-blocks split at those events, with a shared helper that also
 adjusts the transport and steady time of each sub-block. Their minimum sub-block is 32 frames
 (`plugin::g_minParameterSubBlock`, a constant, not a setting), which bounds the overhead of frequent parameter changes
-and keeps rendering bit-identical for any thread count. CLAP and VST3 keep sample-accurate events untouched. FST plugins
-that misbehave without a fixed block size are never split; their changes apply at the start of the block. LV2 plugins
-that require one (`bufsz:fixedBlockLength`) are left out of the plugin list.
+and keeps rendering bit-identical for any thread count. CLAP and VST3 keep sample-accurate events untouched. LV2 plugins
+that demand fixed block sizes (`bufsz:fixedBlockLength`) are left out of the plugin list. FST plugins can't say so and
+are always split.
 
 ## Parameters and automation
 
@@ -260,18 +260,19 @@ a hung host stalls a command at most once.
 - `State::saveState` and `loadState` exchange the plugin's whole state as bytes, with a context: project, preset (no project-specific data such as sample paths) or duplicate (copying the plugin to another slot).
 - **The state is the format's own preset file:** a `.vstpreset` for VST3 (it holds both the component and the
   controller state, or the parameter values in place of the component's if it has none), an `.aupreset` property list
-  for AU, the plugin's state stream for CLAP, the Turtle of LV2's state interface, and an `.fxp` for FST (the chunk, or
-  the parameter values). A GNUbase user preset of a plugin is the same file (#72).
+  for AU, the plugin's state stream for CLAP, the Turtle of LV2's state interface, and for FST an `.fxb` with the chunk
+  of all programs, or an `.fxp` for a preset (the current program's chunk) and for a plugin without chunks (the
+  parameter values). A GNUbase user preset of a plugin is a file of the format too (#72).
 - **In a DAWproject file** each slot is a device in `project.xml`: a `BuiltinDevice` for a built-in processor, and a
   `Vst3Plugin`, `ClapPlugin`, `AuPlugin` or `Vst2Plugin` for another format, whose `deviceID` is the plugin's id
   without the format prefix. The device's `State` element refers to the state bytes in the container under
-  `plugins/`, with the format's own extension (`.vstpreset`, `.clap-preset`, `.aupreset`, `.fxp`; `.state` for a
-  built-in processor's blob). DAWproject requires plugin states to be embedded, so `project.save` always writes
+  `plugins/`, with the format's own extension (`.vstpreset`, `.clap-preset`, `.aupreset`, `.fxb` or `.fxp`; `.state`
+  for a built-in processor's blob). DAWproject requires plugin states to be embedded, so `project.save` always writes
   them as they are, and `project.load` reads them back when GNUbase's entry is missing or another application
   changed `project.xml`. A plugin this build doesn't have keeps its slot and its state, so saving the project
   again doesn't lose them (#72).
 - `HostState::markStateDirty` reports changes that parameters don't show, such as a sample loaded in the editor.
-- Host features built on state, without a plugin extension: A/B settings and copying between them, copy and paste of settings between instances of a plugin, the default preset of a plugin (pp. 564–570), and reloading a crashed plugin with its last state (#65): `RemotePlugin` keeps the bytes of the last state the engine knew of it (the one it was loaded with, or the one saved or moved), and `pluginhost.reload` loads them into a fresh instance in a new host process ([features/plugin-recovery.md](features/plugin-recovery.md)).
+- Host features built on state, without a plugin extension: A/B settings and copying between them, copy and paste of settings between instances of a plugin, the default preset of a plugin (pp. 564–570), and reloading a crashed plugin with its last state (#65): `RemotePlugin` keeps the bytes of the last state the engine knew of it (the one it was loaded with, or the one saved or moved, except one saved for a preset), and `pluginhost.reload` loads them into a fresh instance in a new host process ([features/plugin-recovery.md](features/plugin-recovery.md)).
 - `Presets` lists a plugin's factory programs and the preset files in its format's folders, and loads one; next and previous preset (p. 563) step through the list. GNUbase's preset browser adds its own preset files and those of other formats' folders (#72), and its plugin preset commands also address hosted instrument slots by their channel's id (#73). Insert chain presets are lists of plugins with their states, handled by the engine as GNUbase FX chain preset files (#72).
 
 ## Latency and tail
@@ -307,7 +308,7 @@ after `init`. The proxy itself adds `GuiCapture`, a picture of the editor's fram
   - **macOS:** a window level above GNUbase's normal windows while GNUbase or the host process is active. The host process runs as an accessory application (no Dock icon, no menu bar of its own).
   - **X11:** `WM_TRANSIENT_FOR` GNUbase's window, which needs only the window id (64 bits) and attaches nothing.
   - **Wayland:** xdg-foreign: GNUbase exports its window and passes the handle, a string (`WindowHandle::exported`), and the host process imports it and makes its frame a child of that window with `set_parent_of`. This works only between native Wayland windows: an XWayland frame, which X11 editors need, can't be linked to GNUbase's Wayland window, so with GNUbase running natively on Wayland, X11 editors are plain floating windows (or GNUbase runs on XWayland itself, a setting). Wayland clients also can't position their windows, so the compositor places frames, and nothing can be glued to a frame (see the editor header below).
-- **Key commands:** while an editor has the focus, its keys go to the host process, so without forwarding space wouldn't start playback, and on macOS the host process would be the active application for the menu's key equivalents too. The host process forwards key presses the editor doesn't handle to GNUbase (`HostGui::guiKeyUnhandled`, a `KeyEvent` with the USB HID scancode SDL uses, the character and the modifiers), and GNUbase runs the key command bound to them as if its own window had the focus. Which keys the editor handled: VST3's `IPlugView::onKeyDown` and FST's `effEditKeyDown` say so; on macOS a key event that travels the responder chain up to the frame window is unhandled; on X11, a key press the plugin's window doesn't select propagates to the frame, which forwards it. On Windows the host process's message loop sees every key before the plugin's window does, and forwards the keys that are bound to a GNUbase key command unless an edit control of the editor has the focus. GNUbase keeps the list of bound keys in the host process up to date.
+- **Key commands:** while an editor has the focus, its keys go to the host process, so without forwarding space wouldn't start playback, and on macOS the host process would be the active application for the menu's key equivalents too. The host process forwards key presses the editor doesn't handle to GNUbase (`HostGui::guiKeyUnhandled`, a `KeyEvent` with the USB HID scancode SDL uses, the character and the modifiers), and GNUbase runs the key command bound to them as if its own window had the focus. Which keys the editor handled: VST3's `IPlugView::onKeyDown` says so; on macOS a key event that travels the responder chain up to the frame window is unhandled; on X11, a key press the plugin's window doesn't select propagates to the frame, which forwards it. On Windows the host process's message loop sees every key before the plugin's window does, and forwards the keys that are bound to a GNUbase key command unless an edit control of the editor has the focus. GNUbase keeps the list of bound keys in the host process up to date.
 - **The editor header** (activate, bypass, read and write automation, A/B, side-chain, preset browser, functions menu: pp. 563–565) belongs to GNUbase's UI. Two options for #69: GNUbase draws it in a slim window of its own glued to the frame, which the host process reports moves and resizes for; or the host process draws it into its frame from a description the engine sends. The first keeps all UI code in GNUbase and is the proposal; on Wayland, where windows can't be glued together, GNUbase shows the header in the plugin's mixer slot and its own windows instead.
 - **Scaling:** GNUbase tells the host process the scale of the monitor the editor is on and when it changes (rule 10); the adapter passes it on (`guiSetScale`, VST3's content scale, LV2's scale option). For plugins that ignore it, the per-plugin "allow window to be resized" setting (p. 564) makes the host process run that editor without per-monitor DPI awareness, so the OS scales it.
 - **Resizing** goes through `guiCanResize`, `guiAdjustSize` and `HostGui::guiRequestResize`; the host process resizes its frame and reports the new size to GNUbase, which tracks it and announces `plugin.editorResized`.
@@ -403,10 +404,10 @@ The tables name each format's own functions and flags. Where a format has no equ
 | `init` | `init` | `IComponent::initialize`, controller created and connected (`IConnectionPoint`) | `AudioComponentInstanceNew` / `instantiate` | `instantiate` at 48 kHz | `effOpen` |
 | `activate` | `activate` | `setupProcessing` (`kSample32`, max block, process mode), `setBusArrangements`, `activateBus`, `setActive(true)` | stream formats, `MaximumFramesPerSlice`, `AudioUnitInitialize` / `allocateRenderResources` | `options` (block lengths), `connect_port`, `activate`; another sample rate or longer blocks instantiate again and restore the state | `effSetSampleRate`, `effSetBlockSize`, `effMainsChanged(1)` |
 | `startProcessing` / `stopProcessing` | same | `setProcessing(true/false)` | none | none | `effStartProcess` / `effStopProcess` |
-| `reset` | `reset` | `setProcessing(false)` then `true` | `AudioUnitReset` / `reset` | none: all sound off and all notes off on every MIDI input | none: `effMainsChanged(0)` and `(1)` on the main thread instead |
+| `reset` | `reset` | `setProcessing(false)` then `true` | `AudioUnitReset` / `reset` | none: all sound off and all notes off on every MIDI input | none: all notes off and all sound off before the next block |
 | `process` | `process` | `process` with `ProcessData` | `AudioUnitRender` with a render callback for the inputs / `internalRenderBlock` | `run` (in sub-blocks, see "Events and notes") | `processReplacing` |
 | constant masks | `constant_mask` | `silenceFlags` | none: computed by the adapter | none | none |
-| status | `clap_process_status` | always continue | always continue | continue; with an audio input and no MIDI output, `ContinueIfNotQuiet` | `effFlagsNoSoundInStop` hint |
+| status | `clap_process_status` | always continue | always continue | continue; with an audio input and no MIDI output, `ContinueIfNotQuiet` | always continue |
 | `setProcessMode` | `render.set` on the main thread; prefetch maps to realtime | `processMode` in `setupProcessing`: `kRealtime`, `kPrefetch`, `kOffline` | `OfflineRender` property while uninitialized / `isRenderingOffline` | `lv2:freeWheeling` port, set in every `run` from the mode | the answer to `audioMasterGetCurrentProcessLevel` |
 | transport | `clap_event_transport` per segment | `ProcessContext` per sub-block, only the fields the component asks for with `IProcessContextRequirements` (a component without it gets the full context) | host callbacks / `musicalContextBlock`, `transportStateBlock` | `time:Position` atom | `audioMasterGetTime` (`VstTimeInfo`) |
 | steady time | `steady_time` | `continousTimeSamples` | the render timestamp's sample time | none | none |
@@ -417,8 +418,8 @@ The tables name each format's own functions and flags. Where a format has no equ
 
 | API | CLAP | VST3 | AU | LV2 | FST |
 |---|---|---|---|---|---|
-| `AudioPorts` | `audio-ports` | audio buses, `kMain` / `kAux`, speaker arrangements | elements, channel layouts, supported channel counts | `lv2:AudioPort`s and port groups | `numInputs`, `numOutputs`, `effGetInputProperties` |
-| `ConfigurableAudioPorts` | `configurable-audio-ports` | `setBusArrangements` | `SupportedNumChannels`, `AudioChannelLayout` | none | `effSetSpeakerArrangement` |
+| `AudioPorts` | `audio-ports` | audio buses, `kMain` / `kAux`, speaker arrangements | elements, channel layouts, supported channel counts | `lv2:AudioPort`s and port groups | `numInputs`, `numOutputs`, in pairs |
+| `ConfigurableAudioPorts` | `configurable-audio-ports` | `setBusArrangements` | `SupportedNumChannels`, `AudioChannelLayout` | none | not yet (`effSetSpeakerArrangement`): stereo ports |
 | `AudioPortsActivation` | `audio-ports-activation`; on the audio thread if `can_activate_while_processing` | `activateBus`, inactive only | enabling elements, while uninitialized | none: the adapter passes silence | none: the adapter passes silence |
 | `NotePorts` | `note-ports` with dialects | event buses | `MusicDevice` / MIDI input; MIDI 2.0 event lists (v3) | `atom:AtomPort` with `midi:MidiEvent` | `effCanDo("receiveVstEvents")` |
 | notes | `CLAP_EVENT_NOTE_*` | `kNoteOnEvent`, `kNoteOffEvent` with note ids | `MusicDeviceMIDIEvent` / MIDI event blocks | MIDI in an atom sequence | `VstMidiEvent` via `effProcessEvents` |
@@ -439,9 +440,9 @@ The tables name each format's own functions and flags. Where a format has no equ
 | id | `clap_id` | `ParamID` | `AudioUnitParameterID` / 64-bit `AUParameterAddress` (open question) | FNV-1a hash of the control port's `lv2:symbol` | index |
 | range, steps | plain `min`, `max`; stepped: `max - min` steps | normalized 0 to 1 for every parameter; `stepCount` | plain `minValue`, `maxValue`; indexed: `maxValue - minValue` steps | plain `lv2:minimum`, `lv2:maximum`; `lv2:integer`: `maximum - minimum` steps | normalized 0 to 1 |
 | module | `module` | unit path (`IUnitInfo`) | clumps / parameter groups | port groups | none |
-| unit | none | `ParameterInfo::units` | none | `units:unit` | none |
+| unit | none | `ParameterInfo::units` | none | `units:unit` | `effGetParamLabel` |
 | flags | `CLAP_PARAM_*` | `kCanAutomate`, `kIsReadOnly`, `kIsWrapAround`, `kIsList`, `kIsHidden`, `kIsBypass` | `kAudioUnitParameterFlag_*` | `lv2:integer`, `lv2:enumeration`, `lv2:toggled`, `pprops:notAutomatic`, output ports read only | `effCanBeAutomated` |
-| value text | `value_to_text`, `text_to_value` | `getParamStringByValue`, `getParamValueByString` | `ParameterStringFromValue`, value strings | scale points, otherwise number and unit | `effGetParamDisplay` (current value only: cached) |
+| value text | `value_to_text`, `text_to_value` | `getParamStringByValue`, `getParamValueByString` | `ParameterStringFromValue`, value strings | scale points, otherwise number and unit | `effGetParamDisplay` (current value only) |
 | host changes | `CLAP_EVENT_PARAM_VALUE` | `IParameterChanges` queues | `AudioUnitScheduleParameters` / schedule parameter block | control ports (split at changes) | `setParameter` (split at changes) |
 | modulation | `CLAP_EVENT_PARAM_MOD` | none: values | none: values | none: values | none: values |
 | plugin changes, gestures | output events, `CLAP_EVENT_PARAM_GESTURE_*` | `IComponentHandler` `beginEdit`, `performEdit`, `endEdit` | parameter listener with begin and end gesture events / parameter observers | UI port writes, `ui:touch` | `audioMasterBeginEdit`, `audioMasterAutomate`, `audioMasterEndEdit` |
@@ -452,7 +453,7 @@ The tables name each format's own functions and flags. Where a format has no equ
 
 | API | CLAP | VST3 | AU | LV2 | FST |
 |---|---|---|---|---|---|
-| `State` | `state`, `state-context` | component and controller state as a `.vstpreset` | `ClassInfo` / `fullState` as an `.aupreset` | state interface, as Turtle | `effGetChunk`, `effSetChunk` or parameter values, as an `.fxp` |
+| `State` | `state`, `state-context` | component and controller state as a `.vstpreset` | `ClassInfo` / `fullState` as an `.aupreset` | state interface, as Turtle | `effGetChunk`, `effSetChunk`: the bank as an `.fxb`, for a preset the program as an `.fxp`; or parameter values as an `.fxp` |
 | `markStateDirty` | `state.mark_dirty` | `IComponentHandler2::setDirty` | none | none | none |
 | `Presets` | preset discovery factory, `preset-load` | program lists, `.vstpreset` files | factory presets, `.aupreset` files, user presets (v3) | `pset:Preset`s | programs (`effSetProgram`, `effGetProgramNameIndexed`) |
 | `Latency` | `latency` | `getLatencySamples` | `Latency` (seconds) | latency output port | `initialDelay` |
@@ -474,7 +475,7 @@ The tables name each format's own functions and flags. Where a format has no equ
 | size, resize | `get_size`, `can_resize`, `adjust_size`, `set_size`, `request_resize` | `getSize`, `canResize`, `checkSizeConstraint`, `onSize`, `IPlugFrame::resizeView` | the view's frame | `ui:resize` | `effEditGetRect`, `audioMasterSizeWindow` |
 | scale | `set_scale` | `IPlugViewContentScaleSupport` | the OS | `ui:scaleFactor` option | none: OS scaling |
 | idle and timers | `timer-support`, `posix-fd-support` | `IRunLoop` (Linux) | the main run loop | `ui:idleInterface` | `effEditIdle` |
-| keys the editor didn't handle (`guiKeyUnhandled`) | the host process's event loop | `IPlugView::onKeyDown`, `onKeyUp` return false | the responder chain reaches the frame | the host process's event loop | `effEditKeyDown`, `effEditKeyUp` return 0 |
+| keys the editor didn't handle (`guiKeyUnhandled`) | the host process's event loop | `IPlugView::onKeyDown`, `onKeyUp` return false | the responder chain reaches the frame | the host process's event loop | the host process's event loop |
 
 ## GNUbase extensions
 
@@ -484,7 +485,7 @@ Features beyond any single format go into extensions under the same mechanism. B
   While latency is constrained for live playing (p. 994), the engine turns it on for plugins on live paths and reads
   their latency again; plugins without it are bypassed on those paths, as in the reference. Effects on send channels
   are left alone. The proxy and stub carry it to plugins in host processes, including across moves and reloads.
-- **`gnubase.key-switches`** (`KeySwitches`, #1114): the key switches of an instrument's loaded preset, each a name and a key, which Import Key Switches makes the sound slots of a new articulation map (reference manual p. 1284, [articulation-maps.md](features/articulation-maps.md)). Of the built-in instruments only the test synth reports some, for tests. The VST3 adapter offers it for a controller with `IKeyswitchController` and an event input, and the proxy and stub carry it to plugins in host processes (#1988), asking the instance each time, so the key switches are those of the preset it has now. Import Key Switches still asks a new instance of the track's built-in instrument: a plugin instrument's key switches are not imported yet (#73).
+- **`gnubase.key-switches`** (`KeySwitches`, #1114): the key switches of an instrument's loaded preset, each a name and a key, which Import Key Switches makes the sound slots of a new articulation map (reference manual p. 1284, [articulation-maps.md](features/articulation-maps.md)). Of the built-in instruments only the test synth reports some, for tests. The VST3 adapter offers it for a controller with `IKeyswitchController` and an event input, and the proxy and stub carry it to plugins in host processes (#1988), asking the instance each time, so the key switches are those of the preset it has now. Import Key Switches asks the running instance of the track's plugin instrument.
 - **Inline display** (#154): a small display that the mixer draws in the plugin's slot, such as a compressor's curve (the LV2 inline-display extension maps to it).
 - **Controller hints** (#154): which parameters a plugin suggests for hardware controllers and the remote controls, beyond pages of eight.
 - **`gnubase.builtin.tempo-map`** (`processors::HostTempoMap`, built-in plugins only): the engine's tempo map for the block, so the built-in MIDI effects find the tempo at any frame, also under ramps (#1380). A plugin in a host process can't share the engine's map; third-party MIDI effects need the map in the transport or an extension that carries it.
@@ -536,7 +537,7 @@ Each step comes with its tests first.
 6. **Plugin host process (#64)** with the stub, hosting modes and the plugin control thread; **test plugins (#63)**.
 7. **CLAP adapter (#67)**, then **VST3 adapter (#68)**, each with the format mapping above. **New: shared adapter helpers**: notes to MIDI 1.0, MPE and MIDI 2.0, splitting blocks at events, transport conversion, used by every adapter.
 8. **Parameters and automation (#70)**, **delay compensation (#71)**, **state and presets (#72)**, **instruments (#73)**, **side-chains (#74)**, **editors (#69)**, **MCP tools (#75)**, **crash recovery (#65)**, **IPC budget (#76)**.
-9. **More formats (#148 AU, #149 LV2, #150 FST)** and bridges (#151–#153).
+9. **More formats (#148 AU; the LV2 and FST adapters, #149 and #150, are there: [features/lv2-adapter.md](features/lv2-adapter.md), [features/fst-adapter.md](features/fst-adapter.md))** and the bridge for x86-64 plugins on Apple Silicon (#152; the others are there: [features/plugin-bridges.md](features/plugin-bridges.md)).
 10. **GNUbase extensions (#154)**, per-note expressions (#176), articulations (#175), ARA (#185).
 
 ## Alternatives considered
