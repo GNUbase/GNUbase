@@ -2386,7 +2386,12 @@ namespace gnubase::ui
 		{
 			const Rml::Element* area = closestWith(target, "zone");
 			if (area != nullptr && area != target && !window.empty())
-				m_lastFocus[window + "/" + attribute(*area, "zone")] = target->GetObserverPtr();
+			{
+				// Every element around the control gets the event too, in any order: the control in them stays.
+				Rml::ObserverPtr<Rml::Element>& last = m_lastFocus[window + "/" + attribute(*area, "zone")];
+				if (!last || !target->Contains(last.get()))
+					last = target->GetObserverPtr();
+			}
 			if (Rml::ElementDocument* document = target->GetOwnerDocument())
 				for (Rml::Element* other : elements(*document, "[zone]"))
 					if (other != nullptr)

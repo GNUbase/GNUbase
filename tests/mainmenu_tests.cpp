@@ -851,7 +851,7 @@ TEST_CASE("the OS's menu bar takes over the project window's menus and hides the
 		titles.push_back(menu.at("text").get<std::string>());
 	CHECK(titles ==
 		std::vector<std::string>{"GNUbase", "File", "Edit", "Media", "Project", "Audio", "MIDI", "Transport", "Studio",
-			"Workspaces", "Window"});
+			"Workspaces", "Window", "Help"});
 	const auto item = [&app](size_t menu, const std::string& text)
 	{
 		const Json shown = app.ui().menuBar({}).at("menus").at(menu).at("items");

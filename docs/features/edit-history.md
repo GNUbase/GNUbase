@@ -91,6 +91,10 @@ shows it in a dialog from Edit > History; GNUbase shows it as the panel History 
   limit is saved in `settings.json`, and the preferences dialog's General page shows it. `history.set` changes the same
   setting, so both always agree, and a change announces `history.changed`; a step that unfreezes a track still deletes
   its freeze files when the change drops it.
+- **Localization.** The panel's column headings, its initial state's row and its Done and Undone states take their text
+  from the string table (`history.*`). Each step's action and time, and the details typed into its field, stay as the
+  engine and the user supply them, marked `data-i18n-user`. `tests/historypanel_tests.cpp` audits the panel in pseudo
+  mode with its initial state, steps, a done state and an undone state.
 - **Not yet:** a wider default for the panel, whose zone the user sizes with its splitter.
 - **Tests:** `tests/history_tests.cpp` checks merged transactions: one undo step per key, none after another step or an
   undo, none for a gesture that ends where it started, and `mixer.undo` and `mixer.redo` moving only steps with `mixer`

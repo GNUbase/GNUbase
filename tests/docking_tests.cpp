@@ -835,20 +835,26 @@ TEST_CASE("Tab and Shift+Tab are the key commands Focus Next and Previous, and f
 	CHECK(!context.GetFocusElement()->HasAttribute("zone"));
 	lower->RemoveChild(select);
 
-	// Tab gives the focus back to the control that had it last in the zone, while that is still there.
-	Rml::Element* button = lower->AppendChild(document->CreateElement("button"));
+	// Tab gives the focus back to the control that had it last in the zone, while that is still there, and not to one
+	// of the elements around it, which get its focus events too, in the order of their addresses. The right zone, whose
+	// search field would keep Tab, is hidden.
+	docking.setVisible("project", "right", false);
+	Rml::Element* inner = lower;
+	for (int i = 0; i < 12; ++i)
+		inner = inner->AppendChild(document->CreateElement("div"));
+	Rml::Element* button = inner->AppendChild(document->CreateElement("button"));
 	button->SetId("remembered");
 	button->SetInnerRML("Remembered");
 	app.shell().step(std::chrono::milliseconds(0));
 	REQUIRE(button->Focus());
-	app.ui().key(std::nullopt, "Tab"); // to the right zone
-	REQUIRE(focusedZone() == "right");
+	app.ui().key(std::nullopt, "Tab"); // to the project zone
+	REQUIRE(focusedZone() == "main");
 	app.ui().key(std::nullopt, "Shift+Tab");
 	CHECK(focusedZone() == "lower");
 	CHECK(context.GetFocusElement() == button);
 	// A control that is gone doesn't: the zone has the focus then.
 	app.ui().key(std::nullopt, "Tab");
-	lower->RemoveChild(button);
+	inner->RemoveChild(button);
 	app.ui().key(std::nullopt, "Shift+Tab");
 	CHECK(focusedZone() == "lower");
 	CHECK(context.GetFocusElement() == lower);

@@ -100,7 +100,7 @@ TEST_CASE("the macOS menu bar has the project window's menus and runs their item
 		titles.erase(titles.begin()); // the application menu
 		CHECK(titles ==
 			std::vector<std::string>{"File", "Edit", "Media", "Project", "Audio", "MIDI", "Transport", "Studio",
-				"Workspaces", "Window"});
+				"Workspaces", "Window", "Help"});
 
 		// Items show their key and whether they can run, and submenus are filled too.
 		NSMenuItem* undo = itemOf(menuOf("Edit"), "Undo");
