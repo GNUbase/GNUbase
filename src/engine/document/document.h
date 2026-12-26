@@ -6,6 +6,7 @@
 #include "engine/document/nudge.h"
 #include "engine/document/snap.h"
 #include "engine/document/surroundpan.h"
+#include "engine/media/videostream.h"
 #include "engine/metronome/metronomesettings.h"
 #include "engine/midi/effects.h"
 #include "engine/midi/logical.h"
@@ -77,6 +78,7 @@ namespace gnubase::engine
 		Transpose, // holds the transpose events (#168); has no channel, stays at the top level, at most one
 		Chord,     // holds the chord and scale events (#173); has no channel, stays at the top level, at most one
 		RackInstrument, // an instrument return with automation, played by separate MIDI tracks; holds no parts
+		Video, // holds the video events (#198, reference manual pp. 166, 1526-1542); has no channel, at most two
 	};
 
 	inline bool hostsInstrument(TrackType type)
@@ -90,6 +92,9 @@ namespace gnubase::engine
 
 	// A project has at most this many marker tracks.
 	inline constexpr int g_maxMarkerTracks = 10;
+
+	// A project has at most this many video tracks (reference manual p. 1528).
+	inline constexpr int g_maxVideoTracks = 2;
 
 	enum class StereoPanner : uint8_t
 	{
@@ -692,6 +697,9 @@ namespace gnubase::engine
 		double sampleRate = 48000.0;
 		int channels = 2;
 		time::Samples length = 0; // in the file's sample frames
+		// The file's video stream, when it has one (#198): a video file's audio plays as usual, and its video events
+		// play this. Read from the file's headers, so a media file knows its video without decoding it.
+		std::optional<VideoStream> video;
 	};
 
 	// The curve of a fade in, from silence at 0 to full volume at 1 (src/engine/audio/fades.h has the formulas). A
@@ -1581,6 +1589,10 @@ namespace gnubase::engine
 		bool lock = false;
 		// The signature track: Show Click Patterns (p. 163), while the lane shows each event's click pattern.
 		bool showClickPatterns = false;
+		// Video tracks (reference manual p. 166): Show Thumbnails, while their events show the video's frames, and
+		// Show Frame Numbers, while each thumbnail shows its frame number.
+		bool showThumbnails = true;
+		bool showFrameNumbers = false;
 		// The track's quick controls (#195, reference manual pp. 1007-1013): the automatable parameter of the track's
 		// channel that each slot is assigned, by its automation target, or none for an empty slot. Saved with the
 		// project. Initialized like picture, so that Track{...} can leave it out.
@@ -1618,7 +1630,7 @@ namespace gnubase::engine
 	inline bool canLock(TrackType type)
 	{
 		return hasVersions(type) || type == TrackType::Group || type == TrackType::Effect ||
-			type == TrackType::Signature || type == TrackType::Tempo;
+			type == TrackType::Signature || type == TrackType::Tempo || type == TrackType::Video;
 	}
 
 	// A track's versions, with its first one if it has none of its own yet.
@@ -1709,6 +1721,20 @@ namespace gnubase::engine
 		time::Position end;      // cycle markers: at least one sample after the position; position markers: the same
 		std::string name;
 		std::string color; // "#rrggbb", or empty for the default color
+	};
+
+	// A video event on a video track (#198, reference manual pp. 166, 1534): it plays its media file's video from its
+	// position to its end, starting offset frames into the video. Position and end are in the track's time base, the
+	// end at least one sample after the position.
+	struct VideoEvent
+	{
+		ObjectId id = 0;
+		ObjectId track = 0;
+		time::Position position; // in the track's time base
+		time::Position end;      // at least one sample after the position
+		ObjectId media = 0;      // the media file whose video it plays
+		int64_t offset = 0;      // frames into the video where the event starts
+		bool lock = false;       // videoEvent.* commands don't move, resize or remove it
 	};
 
 	// An arranger event (#167, reference manual p. 404): a section of the project on the arranger track, in its time
@@ -2686,7 +2712,8 @@ namespace gnubase::engine
 		std::map<ObjectId, AudioPart> audioParts;
 		std::map<ObjectId, MidiPart> midiParts;
 		std::map<ObjectId, Marker> markers;
-		ObjectId activeMarkerTrack = 0; // the marker track that marker commands use by default, or 0
+		std::map<ObjectId, VideoEvent> videoEvents; // on video tracks (#198)
+		ObjectId activeMarkerTrack = 0;             // the marker track that marker commands use by default, or 0
 		std::map<ObjectId, AutomationLane> automation;
 		// The parameters the plugins in the slots reported, by slot. Filled by the engine as plugins are made and as
 		// they change values (plugin.parameters, automation.pluginChanges); not part of the file, while undo of the
@@ -2821,6 +2848,9 @@ namespace gnubase::engine
 
 	// Whether the tempo or signature track's Lock is on (reference manual pp. 162-163): commands that would change the
 	// tempo track's events or the time signature events refuse to then (#729, #1956, #2859).
+	// The project's video tracks (#198), in track list order from top to bottom.
+	std::vector<ObjectId> videoTracks(const Project& project);
+
 	bool trackLocked(const Project& project, TrackType type);
 
 	// Whether a track's Lock is on (reference manual pp. 171-180, #2929).

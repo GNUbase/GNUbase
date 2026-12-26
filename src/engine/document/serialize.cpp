@@ -70,6 +70,7 @@ namespace gnubase::engine
 			{TrackType::Transpose, "transpose"},
 			{TrackType::Chord, "chord"},
 			{TrackType::Vca, "vca"},
+			{TrackType::Video, "video"},
 		};
 
 		constexpr struct
@@ -987,6 +988,7 @@ namespace gnubase::engine
 					{"down", track.pitchbendGrid.down}, {"link", track.pitchbendGrid.link}}},
 			{"dynamicsMapping", midi::dynamicsMappingJson(track.dynamicsMapping)}, {"groupEditing", track.groupEditing},
 			{"lock", track.lock}, {"showClickPatterns", track.showClickPatterns},
+			{"showThumbnails", track.showThumbnails}, {"showFrameNumbers", track.showFrameNumbers},
 			{"writeAutomation", track.writeAutomation}, {"trimAutomation", track.trimAutomation}, {"mute", track.mute},
 			{"solo", track.solo}, {"eventType", track.patternEvents ? "pattern" : "midiPart"}};
 		Json quickControls = Json::array();
@@ -1161,8 +1163,11 @@ namespace gnubase::engine
 
 	Json toJson(const MediaFile& media)
 	{
-		return {{"id", media.id}, {"path", media.path}, {"sampleRate", media.sampleRate}, {"channels", media.channels},
-			{"length", media.length}};
+		Json json = {{"id", media.id}, {"path", media.path}, {"sampleRate", media.sampleRate},
+			{"channels", media.channels}, {"length", media.length}};
+		if (media.video)
+			json["video"] = toJson(*media.video);
+		return json;
 	}
 
 	Json toJson(const ClipRegion& region)
@@ -1585,6 +1590,12 @@ namespace gnubase::engine
 			{"number", marker.number}, {"position", marker.position.value},
 			{"end", marker.type == MarkerType::Cycle ? Json(marker.end.value) : Json(nullptr)}, {"name", marker.name},
 			{"color", colorJson(marker.color)}};
+	}
+
+	Json toJson(const VideoEvent& event)
+	{
+		return {{"id", event.id}, {"track", event.track}, {"position", event.position.value}, {"end", event.end.value},
+			{"media", event.media}, {"offset", event.offset}, {"lock", event.lock}};
 	}
 
 	Json arrangerJson(const Project& project)
@@ -2109,18 +2120,18 @@ namespace gnubase::engine
 			{"media", toJsonArray(project.media)}, {"clips", clipsJson(project)},
 			{"poolFolders", toJsonArray(project.poolFolders)}, {"audioEvents", toJsonArray(project.audioEvents)},
 			{"audioParts", toJsonArray(project.audioParts)}, {"midiParts", toJsonArray(project.midiParts)},
-			{"markers", toJsonArray(project.markers)}, {"automation", toJsonArray(project.automation)},
-			{"linkGroups", toJsonArray(project.linkGroups)}, {"arranger", arrangerJson(project)},
-			{"rootKey", rootKeyName(project.rootKey)}, {"transpose", transposeJson(project)},
-			{"chords", chordJson(project)}, {"chordPads", chordPadsJson(project)},
-			{"drumMaps", toJsonArray(project.drumMaps)}, {"articulationMaps", toJsonArray(project.articulationMaps)},
-			{"patterns", toJsonArray(project.patterns)}, {"layered", layeredJson(project)},
-			{"modulators", modulatorsJson(project)}, {"inputTransformer", midi::toJson(project.inputTransformer)},
-			{"virginTerritory", project.virginTerritory}, {"automationSettings", toJson(project.automationSettings)},
-			{"ccAutomation", toJson(project.ccAutomation)}, {"quantize", midi::toJson(project.quantize)},
-			{"autoQuantize", project.autoQuantize}, {"quantizePreset", project.quantizePreset},
-			{"activeMarkerTrack", project.activeMarkerTrack}, {"snap", toJson(project.snap)},
-			{"nudge", toJson(project.nudge)}, {"mixers", mixersJson(project.mixers)},
+			{"markers", toJsonArray(project.markers)}, {"videoEvents", toJsonArray(project.videoEvents)},
+			{"automation", toJsonArray(project.automation)}, {"linkGroups", toJsonArray(project.linkGroups)},
+			{"arranger", arrangerJson(project)}, {"rootKey", rootKeyName(project.rootKey)},
+			{"transpose", transposeJson(project)}, {"chords", chordJson(project)},
+			{"chordPads", chordPadsJson(project)}, {"drumMaps", toJsonArray(project.drumMaps)},
+			{"articulationMaps", toJsonArray(project.articulationMaps)}, {"patterns", toJsonArray(project.patterns)},
+			{"layered", layeredJson(project)}, {"modulators", modulatorsJson(project)},
+			{"inputTransformer", midi::toJson(project.inputTransformer)}, {"virginTerritory", project.virginTerritory},
+			{"automationSettings", toJson(project.automationSettings)}, {"ccAutomation", toJson(project.ccAutomation)},
+			{"quantize", midi::toJson(project.quantize)}, {"autoQuantize", project.autoQuantize},
+			{"quantizePreset", project.quantizePreset}, {"activeMarkerTrack", project.activeMarkerTrack},
+			{"snap", toJson(project.snap)}, {"nudge", toJson(project.nudge)}, {"mixers", mixersJson(project.mixers)},
 			{"mixerSnapshots", mixerSnapshotsJson(project.mixerSnapshots)},
 			{"trackVisibility", toJson(project.trackVisibility)}, {"trackLayout", toJson(project.trackLayout)},
 			{"metronome", metronome::toJson(project.metronome)}, {"workspaces", toJson(project.workspaces)},
@@ -3530,7 +3541,10 @@ namespace gnubase::engine
 			track.groupEditing = track.type == TrackType::Folder && item.value("groupEditing", false); // #1579
 			track.lock = canLock(track.type) && item.value("lock", false); // #729, #2859, #2929
 			track.showClickPatterns =
-				track.type == TrackType::Signature && item.value("showClickPatterns", false);   // #101
+				track.type == TrackType::Signature && item.value("showClickPatterns", false); // #101
+			// Video tracks (#198); files from before them have the defaults.
+			track.showThumbnails = track.type != TrackType::Video || item.value("showThumbnails", true);
+			track.showFrameNumbers = track.type == TrackType::Video && item.value("showFrameNumbers", false);
 			track.writeAutomation = track.channel != 0 && item.value("writeAutomation", false); // #122
 			track.trimAutomation = track.channel != 0 && item.value("trimAutomation", false);
 			// Folders without a group channel (#2726).
@@ -3805,6 +3819,8 @@ namespace gnubase::engine
 							see(controllerId);
 				});
 			for (const auto& [id, marker] : project.markers)
+				see(id);
+			for (const auto& [id, event] : project.videoEvents)
 				see(id);
 			for (const auto& [id, group] : project.linkGroups)
 				see(id);
@@ -4204,6 +4220,17 @@ namespace gnubase::engine
 			const auto id = item.at("id").get<ObjectId>();
 			project.media[id] = {id, item.at("path").get<std::string>(), item.at("sampleRate").get<double>(),
 				item.at("channels").get<int>(), item.at("length").get<time::Samples>()};
+			if (const Json& video = item.value("video", Json()); !video.is_null()) // files from before #198 have none
+			{
+				try
+				{
+					project.media[id].video = videoStreamFromJson(video);
+				}
+				catch (const std::invalid_argument&)
+				{
+					// A video stream that doesn't parse is left out, as an unknown setting is.
+				}
+			}
 		}
 		for (const Json& item : json.at("clips"))
 		{
@@ -4480,6 +4507,25 @@ namespace gnubase::engine
 			marker.name = item.at("name").get<std::string>();
 			marker.color = colorFrom(item.at("color"));
 			project.markers[marker.id] = marker;
+		}
+		// Files from before video tracks (#198) have no videoEvents.
+		for (const Json& item : json.value("videoEvents", Json::array()))
+		{
+			VideoEvent event;
+			event.id = item.at("id").get<ObjectId>();
+			event.track = item.at("track").get<ObjectId>();
+			if (project.trackById.count(event.track) == 0 || project.trackById.at(event.track).type != TrackType::Video)
+				throw std::invalid_argument(
+					"video event " + std::to_string(event.id) + " on a track that is not a video track");
+			const time::TimeBase timeBase = base(event.track);
+			event.position = {timeBase, item.at("position").get<int64_t>()};
+			event.end = {timeBase, item.at("end").get<int64_t>()};
+			event.media = item.at("media").get<ObjectId>();
+			event.offset = item.value("offset", 0);
+			event.lock = item.value("lock", false);
+			if (project.media.count(event.media) == 0)
+				throw std::invalid_argument("video event " + std::to_string(event.id) + " plays no media file");
+			project.videoEvents[event.id] = event;
 		}
 		project.activeMarkerTrack = json.value("activeMarkerTrack", ObjectId{0});
 		arrangerFromJson(project, json.value("arranger", Json::object())); // files from before #167 have none

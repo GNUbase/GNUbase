@@ -118,6 +118,9 @@ namespace gnubase::engine
 		time::Samples postRollAmount = 0;
 		// The transport bar's switch for the metronome click, whose behaviour comes with #101.
 		bool metronome = false;
+		// Video Follows Editing (reference manual p. 1534, #198): while on, the project cursor and the video follow
+		// each edit, so the video display shows where in the video an edit takes effect.
+		bool videoFollowsEditing = false;
 		AudioRecordMode audioRecordMode = AudioRecordMode::KeepHistory;
 		MidiRecordMode midiRecordMode = MidiRecordMode::NewParts;
 		MidiCycleRecordMode midiCycleRecordMode = MidiCycleRecordMode::Mix;

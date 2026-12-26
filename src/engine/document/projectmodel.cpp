@@ -4,6 +4,7 @@
 #include "engine/audiofile/audiofile.h"
 #include "engine/audiofile/file.h"
 #include "engine/audiofile/resampler.h"
+#include "engine/audiofile/videoinfo.h"
 #include "engine/dawproject/dawproject.h"
 #include "engine/document/audiofunctions.h"
 #include "engine/document/audioquantize.h"
@@ -115,6 +116,7 @@ namespace gnubase::engine
 			{TrackType::Arranger, "arranger", "Arranger"},
 			{TrackType::Transpose, "transpose", "Transpose"},
 			{TrackType::Chord, "chord", "Chord"},
+			{TrackType::Video, "video", "Video"},
 		};
 
 		const TrackTypeName& trackTypeEntry(TrackType type)
@@ -657,6 +659,16 @@ namespace gnubase::engine
 			for (TransposeEvent& event : project.transpose.events)
 				event.position = time::rebase(event.position, base, project.tempo, project.sampleRate);
 			context.emit("transpose.changed", transposeJson(project));
+		}
+		if (track.type == TrackType::Video)
+		{
+			for (auto& [id, event] : project.videoEvents)
+				if (event.track == track.id)
+				{
+					event.position = time::rebase(event.position, base, project.tempo, project.sampleRate);
+					event.end = time::rebase(event.end, base, project.tempo, project.sampleRate);
+					context.emit("videoEvent.changed", {{"event", toJson(event)}});
+				}
 		}
 		if (track.type == TrackType::Chord)
 		{
@@ -2183,10 +2195,15 @@ namespace gnubase::engine
 				require(parent == 0, "the chord track can't be inside a folder");
 				require(countTracks(project, TrackType::Chord) == 0, "a project has one chord track at most");
 			}
+			if (type == TrackType::Video)
+			{
+				require(countTracks(project, TrackType::Video) < g_maxVideoTracks,
+					"a project has at most " + std::to_string(g_maxVideoTracks) + " video tracks");
+			}
 			const bool hasChannel =
 				(type != TrackType::Folder && type != TrackType::Marker && type != TrackType::Ruler &&
 					type != TrackType::Tempo && type != TrackType::Signature && type != TrackType::Arranger &&
-					type != TrackType::Transpose && type != TrackType::Chord) ||
+					type != TrackType::Transpose && type != TrackType::Chord && type != TrackType::Video) ||
 				groupChannel;
 			const bool hasAudio = hasChannel && type != TrackType::Midi && type != TrackType::Vca;
 			require(type != TrackType::Vca ||
@@ -2566,10 +2583,13 @@ namespace gnubase::engine
 				setGroupChannel(project, track, parameters.at("groupChannel").get<bool>(), context);
 			if (parameters.contains("mute") || parameters.contains("solo"))
 			{
-				require(track.type == TrackType::Folder, "only folder tracks have their own mute and solo");
+				require(track.type == TrackType::Folder ||
+						(track.type == TrackType::Video && parameters.contains("mute") && !parameters.contains("solo")),
+					"only folder tracks have their own mute and solo, and video tracks a mute");
 				require(track.channel == 0, "a folder with a group channel mutes and solos with the channel");
 				track.mute = parameters.value("mute", track.mute);
-				track.solo = parameters.value("solo", track.solo);
+				if (track.type == TrackType::Folder)
+					track.solo = parameters.value("solo", track.solo);
 			}
 			if (parameters.contains("groupEditing"))
 			{
@@ -2579,13 +2599,23 @@ namespace gnubase::engine
 			if (parameters.contains("lock"))
 			{
 				require(canLock(track.type),
-					"only audio, instrument, MIDI, group, effect, tempo and signature tracks have a lock");
+					"only audio, instrument, MIDI, group, effect, tempo, signature and video tracks have a lock");
 				track.lock = parameters.at("lock").get<bool>();
 			}
 			if (parameters.contains("showClickPatterns"))
 			{
 				require(track.type == TrackType::Signature, "only the signature track shows click patterns");
 				track.showClickPatterns = parameters.at("showClickPatterns").get<bool>();
+			}
+			if (parameters.contains("showThumbnails"))
+			{
+				require(track.type == TrackType::Video, "only video tracks show thumbnails");
+				track.showThumbnails = parameters.at("showThumbnails").get<bool>();
+			}
+			if (parameters.contains("showFrameNumbers"))
+			{
+				require(track.type == TrackType::Video, "only video tracks show frame numbers");
+				track.showFrameNumbers = parameters.at("showFrameNumbers").get<bool>();
 			}
 			if (parameters.contains("writeAutomation"))
 			{
@@ -2866,6 +2896,8 @@ namespace gnubase::engine
 			require(track.type != TrackType::Arranger, "a project has one arranger track at most");
 			require(track.type != TrackType::Transpose, "a project has one transpose track at most");
 			require(track.type != TrackType::Chord, "a project has one chord track at most");
+			require(track.type != TrackType::Video || countTracks(project, TrackType::Video) < g_maxVideoTracks,
+				"a project has at most " + std::to_string(g_maxVideoTracks) + " video tracks");
 			const ObjectId parent = track.parent;
 			std::map<ObjectId, ObjectId> channels;
 			std::map<ObjectId, ObjectId> slots;
@@ -2965,6 +2997,8 @@ namespace gnubase::engine
 					part = part->second.track == removed ? project.midiParts.erase(part) : std::next(part);
 				for (auto marker = project.markers.begin(); marker != project.markers.end();)
 					marker = marker->second.track == removed ? project.markers.erase(marker) : std::next(marker);
+				for (auto event = project.videoEvents.begin(); event != project.videoEvents.end();)
+					event = event->second.track == removed ? project.videoEvents.erase(event) : std::next(event);
 				for (auto lane = project.automation.begin(); lane != project.automation.end();)
 					lane = lane->second.track == removed ? project.automation.erase(lane) : std::next(lane);
 				if (gone.type == TrackType::Arranger)
@@ -3050,6 +3084,7 @@ namespace gnubase::engine
 			hold(project.audioParts);
 			hold(project.midiParts);
 			hold(project.markers);
+			hold(project.videoEvents);
 			hold(project.automation);
 			holding.merge(layeredTracks(project)); // a layered instrument's tracks, whose layers have no parts
 			for (const auto& [id, track] : project.trackById)
@@ -3080,7 +3115,7 @@ namespace gnubase::engine
 				{
 					const bool kind = track.type == TrackType::Audio || track.type == TrackType::Instrument ||
 						track.type == TrackType::Midi || track.type == TrackType::Marker ||
-						track.type == TrackType::Folder;
+						track.type == TrackType::Video || track.type == TrackType::Folder;
 					if (kind && holding.count(id) == 0 && filled.count(id) == 0 &&
 						(track.channel == 0 || played.count(track.channel) == 0))
 						gone.insert(id);
@@ -4544,6 +4579,15 @@ namespace gnubase::engine
 					throw CommandError(error.what());
 				}
 			}
+			// The file's video stream, when it has one (#198): read from its headers even when the audio values were
+			// given, as for a file that is still being recorded; a file that can't be opened has none.
+			try
+			{
+				media.video = detail::readVideoStream(media.path);
+			}
+			catch (const AudioFileError&)
+			{
+			}
 			require(media.sampleRate > 0.0, "sampleRate must be positive");
 			requireRange(media.channels, 1, g_maxAudioChannels, "channels");
 			require(media.length >= 0, "length must not be negative");
@@ -5467,6 +5511,10 @@ namespace gnubase::engine
 			{"track.remove", "Remove track"},
 			{"track.removeEmpty", "Remove empty tracks"},
 			{"track.duplicate", "Duplicate track"},
+			{"videoEvent.add", "Add video event"},
+			{"videoEvent.set", "Change video event"},
+			{"videoEvent.remove", "Remove video event"},
+			{"video.adoptFrameRate", "Adopt frame rate from video"},
 			{"channel.set", "Change channel"},
 			{"channel.deactivateAll", "Deactivate all states"},
 			{"parameter.set", "Change parameter"},
@@ -8138,7 +8186,7 @@ namespace gnubase::engine
 		const Json positionSchema = {{"type", {"integer", "string"}}}; // ticks or samples, or "cursor"
 		const Json noResult = Json::object();
 		const Json trackTypes = enumSchema({"audio", "instrument", "rackInstrument", "midi", "folder", "group",
-			"effect", "marker", "ruler", "tempo", "signature", "vca", "arranger", "transpose", "chord"});
+			"effect", "marker", "ruler", "tempo", "signature", "vca", "arranger", "transpose", "chord", "video"});
 		const Json timeBases = enumSchema({"musical", "linear"});
 		const Json eventTypes = enumSchema({"midiPart", "pattern"}); // a track's Event Type (#1122)
 		const Json timeFormats =
@@ -8773,7 +8821,8 @@ namespace gnubase::engine
 				"edits the project's tempo (tempo.*), the signature track its time signatures (signature.*), the "
 				"arranger track its arranger events (arranger.*), the transpose track its transpose events "
 				"(transpose.*), the chord track its chord and scale events (chord.*): a project has one of each at "
-				"most, without a channel, at the top level. "
+				"most, without a channel, at the top level. Video tracks (video) hold the video events (videoEvent.*; "
+				"reference manual pp. 166, 1526-1542): they have no channel either, and a project has at most two. "
 
 				"A VCA track's channel is a VCA fader (reference manual p. 153): no audio, input or output, a fader "
 				"that controls a link group (linkGroup.add). eventType is a MIDI or instrument track's Event Type "
@@ -8855,7 +8904,11 @@ namespace gnubase::engine
 				"own settings, its channel and its automation can still change. For the tempo and signature tracks, "
 				"it is "
 				"their Lock (reference manual pp. 162-163): while it is on, every command that would change the tempo "
-				"track's events (tempo track) or the time signature events (signature track) is refused. "
+				"track's events (tempo track) or the time signature events (signature track) is refused, and so is "
+				"every videoEvent.* change on a video track. "
+				"showThumbnails and showFrameNumbers are a video track's Show Thumbnails and Show Frame Numbers "
+				"(reference "
+				"manual p. 166), saved with the project. "
 				"showClickPatterns is the signature track's Show Click Patterns, with which its lane shows each time "
 				"signature event's click pattern, saved with "
 				"the project. eventType is a MIDI or "
@@ -8899,6 +8952,7 @@ namespace gnubase::engine
 											objectSchema({{"velocity", integerSchema}, {"volume", integerSchema},
 												{"controller", integerSchema}})}}}})},
 						{"lock", booleanSchema}, {"showClickPatterns", booleanSchema},
+						{"showThumbnails", booleanSchema}, {"showFrameNumbers", booleanSchema},
 						{"writeAutomation", booleanSchema}, {"trimAutomation", booleanSchema},
 						{"eventType", eventTypes}},
 					{"track"}),
@@ -9634,6 +9688,7 @@ namespace gnubase::engine
 
 		registerMidiEditCommands(engine);
 		registerMarkerCommands(engine);
+		registerVideoCommands(engine);
 		registerArrangerCommands(engine);
 		registerTransposeCommands(engine);
 		registerChordCommands(engine);

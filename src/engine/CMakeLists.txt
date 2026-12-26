@@ -311,6 +311,7 @@ add_library(gnubase-engine STATIC
 	audiofile/resampler.cpp audiofile/resampler.h
 	audiofile/rexfile.cpp audiofile/rexfile.h
 	audiofile/writer.cpp
+audiofile/videoinfo.cpp audiofile/videoinfo.h
 	automationstamp.h
 	clock.cpp clock.h
 	controllerautomation.h
@@ -378,6 +379,8 @@ add_library(gnubase-engine STATIC
 	document/trackversions.cpp document/trackversions.h
 	document/trackvisibility.cpp document/trackvisibility.h
 	document/transpose.cpp
+	document/videotrack.cpp
+	document/videotrack.h
 	document/volumecurves.cpp document/volumecurves.h
 	document/warp.cpp document/warp.h
 	document/workspaces.cpp document/workspaces.h
@@ -403,6 +406,8 @@ add_library(gnubase-engine STATIC
 	media/diskspace.cpp media/diskspace.h
 	media/medialibrary.cpp media/medialibrary.h
 	media/png.cpp media/png.h
+media/video.cpp media/video.h
+	media/videostream.cpp media/videostream.h
 	metronome/clicks.h
 	metronome/metronome.cpp metronome/metronome.h
 	metronome/metronomecommands.cpp metronome/metronomecommands.h

@@ -60,6 +60,25 @@ namespace gnubase::time
 		return std::nullopt;
 	}
 
+	std::optional<FrameRate> frameRateFor(double framesPerSecond)
+	{
+		if (!(framesPerSecond > 0.0))
+			return std::nullopt;
+		std::optional<FrameRate> best;
+		double bestDistance = 0.0;
+		for (const NamedRate& entry : g_rates)
+		{
+			const double nominal = entry.rate.framesPerSecond * 1000.0 / speed(entry.rate);
+			const double distance = std::abs(framesPerSecond - nominal) / nominal;
+			if (distance < 0.002 && (!best || distance < bestDistance))
+			{
+				best = entry.rate;
+				bestDistance = distance;
+			}
+		}
+		return best;
+	}
+
 	Timecode fromFrameNumber(int64_t frame, FrameRate rate)
 	{
 		int64_t label = frame < 0 ? -frame : frame;

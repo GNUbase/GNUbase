@@ -305,6 +305,26 @@ namespace gnubase::engine
 			static_cast<double>(time::g_maxPosition) / std::max(project.sampleRate, g_lowestSampleRate));
 	}
 
+	std::vector<ObjectId> videoTracks(const Project& project)
+	{
+		std::vector<ObjectId> tracks;
+		const std::function<void(const std::vector<ObjectId>&)> walk = [&](const std::vector<ObjectId>& list)
+		{
+			for (const ObjectId id : list)
+			{
+				const auto found = project.trackById.find(id);
+				if (found == project.trackById.end())
+					continue;
+				if (found->second.type == TrackType::Video)
+					tracks.push_back(id);
+				if (found->second.type == TrackType::Folder)
+					walk(found->second.children);
+			}
+		};
+		walk(project.tracks);
+		return tracks;
+	}
+
 	bool trackLocked(const Project& project, TrackType type)
 	{
 		return std::any_of(project.trackById.begin(), project.trackById.end(),
