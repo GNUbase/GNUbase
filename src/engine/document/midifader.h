@@ -20,6 +20,7 @@ namespace gnubase::engine
 		int of(const Channel& channel) const { return (channel.*value).value_or(unset); }
 	};
 	inline constexpr int g_midiFaderMaximum = 127;
+	inline constexpr int g_midiFaderCenter = 64;
 
 	// The one that a parameter target names on the channel; nullopt for another target or a channel that isn't MIDI.
 	inline std::optional<MidiFader> midiFader(const Project& project, const Channel& channel, const Json& target)
@@ -30,7 +31,7 @@ namespace gnubase::engine
 		if (target == Json{{"type", "volume"}})
 			return MidiFader{"midiVolume", &Channel::midiVolume, g_midiFaderMaximum};
 		if (target == Json{{"type", "pan"}})
-			return MidiFader{"midiPan", &Channel::midiPan, 64};
+			return MidiFader{"midiPan", &Channel::midiPan, g_midiFaderCenter};
 		return std::nullopt;
 	}
 }
