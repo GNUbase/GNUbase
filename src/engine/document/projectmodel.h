@@ -10,6 +10,7 @@
 #include "engine/document/rendersnapshot.h"
 #include "engine/engine.h"
 #include "engine/media/backup.h"
+#include "platform/audio/device.h"
 #include "platform/files.h"
 #include "platform/rt/snapshotpublisher.h"
 #include "plugin/extensions.h"
@@ -256,6 +257,28 @@ namespace gnubase::engine
 		std::vector<Lane> lanes;      // in the order of their tracks
 	};
 
+	// What automationPoint.copy and automationPoint.cut keep for automationPoint.paste (#2876, projectmodel.cpp): the
+	// points of lanes, or of their trim curves, as they are, in their lanes' time bases. Not part of the project or of
+	// undo.
+	struct AutomationPointClipboard
+	{
+		struct Lane
+		{
+			ObjectId owner = 0; // the track or bus
+			AutomationTarget target;
+			bool trim = false;    // the points are the trim curve's
+			bool stepped = false; // or those of a step curve
+			double minimum = 0.0; // the values they could have
+			double maximum = 1.0;
+			std::vector<AutomationPoint> points; // as the curve plays them, at least one
+		};
+
+		time::Samples start = 0; // the earliest point, in project samples and in ticks
+		time::Ticks startTicks = 0;
+		double sampleRate = 0.0; // the project's when they were copied, which their samples count in
+		std::vector<Lane> lanes;
+	};
+
 	// The project document, its commands, its undo history and its render snapshots. The commands run on the engine's
 	// command thread, the only thread that touches the document; every command that changes it records an undo step
 	// and publishes a new render snapshot for the audio thread.
@@ -486,6 +509,28 @@ namespace gnubase::engine
 			if (m_quickControlGlobalRemoteInput)
 				m_quickControlGlobalRemoteInput(key);
 		}
+		// Engine wires the audio engine's MIDI outputs here (AudioEngine::playMidiOutput), for the feedback of the
+		// remote controls: plays a message on the output port with this key (backend/out/id) now.
+		void setMidiOutput(std::function<bool(const std::string& key, const audio::MidiMessage& message)> play)
+		{
+			m_midiOutput = std::move(play);
+		}
+		// False if no such port is present.
+		bool playMidiOutput(const std::string& key, const audio::MidiMessage& message) const
+		{
+			return m_midiOutput && m_midiOutput(key, message);
+		}
+		// Feedback to the remote controls' devices (#194, #195), such as motor faders and LED rings: send runs after
+		// every command that announced something, with that command's context, and sends what changed.
+		void addRemoteFeedback(std::function<void(CommandContext& context)> send)
+		{
+			m_remoteFeedback.push_back(std::move(send));
+		}
+		void sendRemoteFeedback(CommandContext& context) const;
+		// Where a channel parameter's control stands in its range, 0 to 1: what the automation plays, as
+		// automation.values last announced it, else the static value. named is the parameter's target as
+		// parameter.list names it; nothing for one the channel lacks.
+		std::optional<double> controlPosition(const Channel& channel, const Json& named) const;
 
 		// The project's preview (reference manual pp. 132-133): project.createPreview renders it offline through the
 		// audio engine, project.save writes it into the project file and project.playPreview plays one from a file
@@ -888,6 +933,8 @@ namespace gnubase::engine
 		std::string m_quickControlRemoteInputKey;
 		std::function<void(const std::string&)> m_quickControlGlobalRemoteInput; // the global quick controls' input
 		std::string m_quickControlGlobalRemoteInputKey;
+		std::function<bool(const std::string&, const audio::MidiMessage&)> m_midiOutput; // setMidiOutput
+		std::vector<std::function<void(CommandContext&)>> m_remoteFeedback;              // addRemoteFeedback
 		// The parameters the last parameter.set and channel.set calls set, most recent first, at most
 		// g_maxTouchedParameters, each {track, channel, target} as parameter.list names the target; cleared when
 		// another project opens.
@@ -1079,6 +1126,8 @@ namespace gnubase::engine
 		std::function<void(CommandContext& context)> m_chordPadsOpened;
 		// what automation.copy copied, for automation.paste
 		std::optional<AutomationClipboard> m_automationClipboard;
+		// What automationPoint.copy or cut copied, for automationPoint.paste. Shared like m_clipboard.
+		std::shared_ptr<const AutomationPointClipboard> m_pointClipboard;
 		std::function<std::vector<std::pair<ObjectId, ObjectId>>()> m_soloNotesSource;
 		std::function<std::optional<std::vector<ObjectId>>()> m_soloPartsSource;
 		// The channels' solo states before Play Selection Solo or Loop Selection Solo, while it runs; empty otherwise.

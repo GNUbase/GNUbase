@@ -224,13 +224,12 @@ namespace gnubase::app
 			const char* zone;
 		};
 
-		constexpr std::array<ProjectPanel, 8> g_projectPanels{{
+		constexpr std::array<ProjectPanel, 7> g_projectPanels{{
 			{"channel", "Channel", "channel"},
 			{"inspector", "Inspector", "left"},
 			{"visibility", "Visibility", "left"},
 			{"lowerEditorInspector", "Editor", "left"},
 			{"editor", "Editor", "lower"},
-			{"media", "Media", "right"},
 			{"meter", "Meter", "right"},
 			{"automation", "Automation", "right"},
 		}};
@@ -390,9 +389,14 @@ namespace gnubase::app
 			{"edit.selectNext", "Selects the event after the selected one on its track.", "Right"},
 			{"edit.locatorsToSelection", "Sets the locators around the selection range or the selected events.", "P"},
 			// Range editing (docs/features/range-editing.md), with the reference's keys (manual pp. 1562-1563).
-			{"edit.cut", "Cuts the selection range, or else the selected events, to the clipboard.", "Mod+X"},
-			{"edit.copy", "Copies the selection range, or else the selected events, to the clipboard.", "Mod+C"},
-			{"edit.paste", "Pastes the clipboard at the selection range's start or the project cursor.", "Mod+V"},
+			{"edit.cut", "Cuts the selected automation points, or else the selection range or the selected events.",
+				"Mod+X"},
+			{"edit.copy", "Copies the selected automation points, or else the selection range or the selected events.",
+				"Mod+C"},
+			{"edit.paste",
+				"Pastes what was copied last: automation points at the project cursor, or else the clipboard at the "
+				"selection range's start or the project cursor.",
+				"Mod+V"},
 			{"edit.cutTime", "Cuts the selection range and closes the gap.", "Mod+Shift+X"},
 			{"edit.deleteTime", "Deletes the selection range and closes the gap.", "Shift+Backspace"},
 			{"edit.pasteTime", "Pastes the clipboard and moves what comes after it to make room.", "Mod+Shift+V"},
@@ -501,7 +505,7 @@ namespace gnubase::app
 		}
 
 		// The track list's commands (ui::TrackList::actions, docs/features/track-list.md) and their keys.
-		constexpr std::array<ProjectCommand, 48> g_trackCommands{{
+		constexpr std::array<ProjectCommand, 49> g_trackCommands{{
 			{"track.selectPrevious",
 				"Selects the track above the topmost selected track, and its first event while an event is selected "
 				"(unless ui.upDownSelectsTracksOnly).",
@@ -605,6 +609,8 @@ namespace gnubase::app
 			{"automation.deleteSelectedTracks", "Deletes the automation of the selected tracks.", nullptr},
 			{"automation.deleteInRange", "Deletes the automation between the left and right locators on all tracks.",
 				nullptr},
+			{"automation.selectAllEvents", "Selects every automation point of the selected automation tracks.",
+				nullptr},
 			{"automation.fillGapsSelectedTracks",
 				"Fills the gaps in the automation curves of the selected tracks with the value before each.", nullptr},
 			{"automation.fillGapsCurrentValue",
@@ -647,6 +653,15 @@ namespace gnubase::app
 				"Selects the tracks with a version of the ID of the first selected track's active version.", nullptr},
 			{"trackVersions.assignCommonId", "Gives the active versions of the selected tracks a common ID.", nullptr},
 		}};
+
+		void disable(std::vector<ui::SystemMenuItem>& items)
+		{
+			for (ui::SystemMenuItem& item : items)
+			{
+				item.enabled = false;
+				disable(item.items);
+			}
+		}
 	}
 
 	void AppUi::addInstruments()
@@ -1171,6 +1186,8 @@ namespace gnubase::app
 		for (const ProjectPanel& panel : g_projectPanels)
 		{
 			ui::Panel added{panel.id, panel.title, "project", panel.zone, {}};
+			if (added.id == "meter")
+				addMediaRack(); // the right zone's first tab
 			if (added.id == "inspector")
 				added.create = [this](Rml::Element& element) { return createInspector(element); };
 			// The lower zone's editor (reference manual pp. 1132-1156) and, on the Visibility tab's Editor page, its
@@ -2100,6 +2117,9 @@ namespace gnubase::app
 								(m_eventDisplay &&
 									(!m_eventDisplay->selection().empty() || m_eventDisplay->range().has_value())));
 					});
+			else if (id == "automation.selectAllEvents")
+				m_keys.enableWhen(command.id, [this](ui::Window&, Rml::Element*)
+					{ return m_trackList != nullptr && !m_trackList->selectedLanes().empty(); });
 			else if (id == "track.pasteAutomationAll")
 				m_keys.enableWhen(command.id, [this](ui::Window&, Rml::Element*)
 					{ return m_trackList != nullptr && m_trackList->automationCopied(); });
@@ -2224,6 +2244,7 @@ namespace gnubase::app
 		m_binding.send("automation.values");
 
 		watchLockRecord();
+		followGenericRemote();
 		// The status line's remaining record time changes as the disk fills up, also by other programs.
 		m_shell.every(std::chrono::seconds(1), [this] { updateStatusLines(); });
 	}
@@ -2747,7 +2768,7 @@ namespace gnubase::app
 				Rml::StringUtilities::EncodeRml(m_strings.text("menu.edit.scriptConsole")) + "</menuitem>");
 		}
 		m_menu.reset(); // its items are gone
-		m_menu = std::make_unique<ui::MainMenu>(m_keys, m_main, *document);
+		m_menu = std::make_unique<ui::MainMenu>(m_keys, m_main, *document, m_barWindow);
 	}
 
 	void AppUi::recallSnapshot(ui::Window& window, engine::Json parameters)
@@ -3365,7 +3386,7 @@ namespace gnubase::app
 					m_colorMenu->openAt(x, y);
 			});
 		m_menuDocument = document.GetObserverPtr();
-		m_menu = std::make_unique<ui::MainMenu>(m_keys, m_main, document);
+		m_menu = std::make_unique<ui::MainMenu>(m_keys, m_main, document, m_barWindow);
 		applyKeySettings(); // Edit > Macros
 		if (Rml::Element* workspaces = document.GetElementById("workspaces-menu"))
 			m_workspacesMenu = std::make_unique<ui::WorkspacesMenu>(m_binding, m_strings, *workspaces);
@@ -3902,6 +3923,7 @@ namespace gnubase::app
 				[this](uint64_t track) { return m_trackList->shows(track); });
 			if (shown.empty() && !tracks.empty())
 				return;
+			m_trackList->deselectLanes(); // so that Paste doesn't go onto an automation track selected before (#2876)
 			m_trackList->select(shown);
 			syncMixers(&from);
 		};
@@ -3922,6 +3944,29 @@ namespace gnubase::app
 				});
 		};
 		return actions;
+	}
+
+	void AppUi::useSystemMenuBar()
+	{
+		m_barWindow = [this]() -> ui::Window&
+		{
+			ui::Window* focused = m_shell.find(m_windows.focusedWindow());
+			return focused != nullptr ? *focused : m_main;
+		};
+		m_docking.hideMenuBars();
+		m_keys.remove("window.menuBar");
+		applyKeySettings(); // makes the main menu again, with m_barWindow
+		m_shell.setSystemMenuBar({m_menu->systemMenus(), [this](const std::string& menu)
+			{
+				std::vector<ui::SystemMenuItem> items;
+				if (m_menu)
+					items = m_menu->systemItems(
+						menu, [this](std::function<void()> chosen) { m_shell.post(std::move(chosen)); });
+				// The OS's file dialogs leave its menu bar to the mouse: nothing may run on the project behind them.
+				if (!m_shell.fileDialogs().empty())
+					disable(items);
+				return items;
+			}});
 	}
 
 	void AppUi::syncMixers(const ui::Mixer* except)
@@ -4654,6 +4699,55 @@ namespace gnubase::app
 				if (!result.files.empty() && resets == m_resets)
 					chosen(result.files.front());
 			});
+	}
+
+	void AppUi::chooseDocumentFile(ui::FileDialog dialog, const std::string& document, const std::string& event)
+	{
+		dialog.parent = callingWindow().id();
+		const bool save = dialog.kind == ui::FileDialogKind::Save;
+		m_shell.showFileDialog(dialog,
+			[this, save, document, event, id = dialog.parent, extension = "." + dialog.filters.front().extensions](
+				const ui::FileDialogResult& result)
+			{
+				if (!result.error.empty())
+					logging::warning("The file dialog failed: {}", result.error);
+				const ui::Window* window = m_shell.find(id);
+				Rml::ElementDocument* found =
+					window != nullptr && !result.files.empty() ? window->context().GetDocument(document) : nullptr;
+				if (found == nullptr)
+					return;
+				std::filesystem::path file = result.files.front();
+				if (save && file.extension().empty())
+					file += extension;
+				found->SetAttribute("file", file.u8string());
+				found->DispatchEvent(event, Rml::Dictionary());
+			});
+	}
+
+	void AppUi::followGenericRemote()
+	{
+		m_genericRemote.push_back(m_binding.on("genericRemote.uiCommand",
+			[this](const engine::Event& event)
+			{
+				const auto command = event.data.at("command").get<std::string>();
+				const engine::Json& parameters = event.data.at("parameters");
+				try
+				{
+					m_keys.check(command, parameters);
+					if (m_keys.canRun(command, m_main, nullptr))
+						m_keys.run(command, parameters, m_main, nullptr);
+				}
+				catch (const std::exception& error)
+				{
+					logging::warning("The generic remote can't run {}: {}", command, error.what());
+				}
+			}));
+		m_genericRemote.push_back(m_binding.on("genericRemote.autoSelected",
+			[this](const engine::Event& event)
+			{
+				if (m_trackList)
+					m_trackList->select({event.data.at("track").get<uint64_t>()});
+			}));
 	}
 
 	void AppUi::choosePicture(const Rml::Element& from, uint64_t track)
@@ -5577,7 +5671,9 @@ namespace gnubase::app
 			return m_sampleEditor.editor && m_sampleEditor.editor->draggingRegion();
 		const std::shared_ptr<ui::PoolPanel> pool = m_pool.lock();
 		const std::shared_ptr<ui::SamplerPanel> sampler = m_sampler.lock();
+		const std::shared_ptr<ui::MediaRack> media = m_mediaRack.lock();
 		return (pool && floatsIn("pool") && pool->draggingClips()) ||
+			(media && floatsIn("media") && media->dragging()) ||
 			(sampler && floatsIn("sampler") && sampler->draggingPhrase());
 	}
 

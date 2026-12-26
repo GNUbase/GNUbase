@@ -2,6 +2,7 @@
 #pragma once
 
 #include "engine/audiofile/audiofile.h"
+#include "engine/dsp/spectralstretch.h"
 
 #include <cstddef>
 #include <cstdint>
@@ -26,8 +27,8 @@ namespace gnubase::engine::dsp
 		Offline,
 	};
 
-	// Algorithm presets. The first two use the high-quality engine, the others the CPU-efficient one tuned for kinds of
-	// material.
+	// Algorithm presets. The first two use Rubber Band's high-quality engine, the last two GNUbase's own spectral one
+	// (#1858, dsp::SpectralStretcher), the others Rubber Band's CPU-efficient one tuned for kinds of material.
 	enum class StretchPreset : uint8_t
 	{
 		Quality,   // the best result for most material: mixes, vocals, bass, soft onsets; the most CPU
@@ -38,6 +39,8 @@ namespace gnubase::engine::dsp
 		Vocals,    // slower material with soft transients and a tonal character
 		Mix,       // mixed material: resets outside the musical range, stereo kept together
 		Solo,      // monophonic instruments and voices
+		Spectral,  // smooth at any factor: up to 100 times as long, tones stay clean, attacks smear
+		Smear,     // sound design: only the color of the sound remains, held as long as its smear says, or frozen
 	};
 
 	// The names commands use: "realtime", "offline"; "quality", "efficient", "drums" and so on.
@@ -47,6 +50,22 @@ namespace gnubase::engine::dsp
 	std::optional<StretchPreset> stretchPresetFromString(std::string_view name);
 	std::vector<std::string> stretchModeNames();
 	std::vector<std::string> stretchPresetNames();
+
+	// What the user chooses for a clip: the preset, the spectral presets' own parameters, and a shift of the spectral
+	// envelope by semitones, whatever the pitch shift does (0: as formant preservation says), which only the
+	// high-quality engine and the spectral presets do.
+	struct StretchAlgorithm
+	{
+		StretchPreset preset = StretchPreset::Quality;
+		SpectralSettings spectral;
+		double formantShift = 0.0;
+
+		bool operator==(const StretchAlgorithm& other) const
+		{
+			return preset == other.preset && spectral.window == other.spectral.window &&
+				spectral.smear == other.spectral.smear && formantShift == other.formantShift;
+		}
+	};
 
 	struct StretchSettings
 	{
@@ -58,10 +77,9 @@ namespace gnubase::engine::dsp
 		double semitones = 0.0;        // pitch shift; cents add to it
 		double cents = 0.0;            //
 		bool preserveFormants = false; // keeps the spectral envelope when shifting the pitch, e.g. for voices
-		// Shifts the spectral envelope by this many semitones whatever the pitch shift does (0: as preserveFormants
-		// says). Only the high-quality engine does it (the Quality and Efficient presets).
-		double formantShift = 0.0;
-		size_t maxBlockFrames = 4096; // the most input frames one process call gets
+		double formantShift = 0.0;     // as StretchAlgorithm::formantShift
+		SpectralSettings spectral;     // the Spectral and Smear presets
+		size_t maxBlockFrames = 4096;  // the most input frames one process call gets
 	};
 
 	// The frequency factor of a pitch shift: 2^((semitones + cents / 100) / 12).
@@ -75,6 +93,18 @@ namespace gnubase::engine::dsp
 	inline constexpr double g_minRealtimeRatio = 0.25;
 	inline constexpr double g_maxRealtimeRatio = 4.0;
 	inline constexpr double g_maxRealtimePitchSemitones = 24.0;
+	inline constexpr double g_maxSpectralRatio = 100.0; // the spectral presets', in both modes
+	inline constexpr double g_maxFormantShift = 24.0;   // either way
+
+	// The limits of a preset in a mode. The spectral presets have the same in both: offline mode's, but up to
+	// g_maxSpectralRatio.
+	struct StretchLimits
+	{
+		double minRatio = g_minStretchRatio;
+		double maxRatio = g_maxStretchRatio;
+		double maxSemitones = g_maxPitchSemitones;
+	};
+	StretchLimits stretchLimits(StretchPreset preset, StretchMode mode);
 
 	// One stretcher for a fixed number of channels. Construction allocates everything, so it happens off the audio
 	// thread; in real-time mode the setters, process, available and retrieve then neither allocate, lock nor block.
@@ -98,7 +128,8 @@ namespace gnubase::engine::dsp
 
 		// Real-time latency. Feed startPad() frames before the first real input frame (silence, or the audio before
 		// it) and drop the first latency() output frames: the output is then aligned with the input. Both depend on
-		// ratio and pitch, so read them after setting those. Zero in offline mode, which compensates internally.
+		// ratio and pitch, so read them after setting those. Zero in offline mode, which compensates internally, but
+		// for the spectral presets, which work the same in both modes: stretch and stretchFile see to that.
 		size_t startPad() const noexcept;
 		size_t latency() const noexcept;
 

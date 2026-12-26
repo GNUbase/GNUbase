@@ -1050,12 +1050,15 @@ TEST_CASE("the info line shows the selected automation points, and its Terminato
 	};
 	const uint64_t first = points().at(0).at("id").get<uint64_t>();
 	const uint64_t second = points().at(1).at("id").get<uint64_t>();
+	// Its automation track shows once the display knows the lane, and only points that show stay selected.
+	REQUIRE(window.app.waitUntil([&] { return !window.display.project().at("automation").empty(); }));
 	window.display.showAutomation(track, true);
 	REQUIRE(window.app.waitUntil(
 		[&]
 		{
+			const std::vector<uint64_t>& shown = window.display.laneAutomation();
 			return window.display.automationTargets(track) != nullptr &&
-				!window.display.project().at("automation").empty();
+				std::find(shown.begin(), shown.end(), lane) != shown.end();
 		}));
 
 	// Two selected: the first one's position and value, the other fields unavailable.

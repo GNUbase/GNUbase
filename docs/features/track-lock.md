@@ -27,8 +27,9 @@ patterns or track versions, whichever command it is:
 
 What only follows something else still changes: positions and lengths with the tempo, the sample rate, the track's time
 base or a media file relinked at another sample rate. The track's settings, channel (its delay too, which moves only
-when the events play) and automation stay editable, its events can be copied elsewhere, and undo and redo don't ask for
-the lock, as locking is a step of its own.
+when the events play) and automation stay editable, its automation points with cut, paste and copies too
+([automation-tracks.md](automation-tracks.md)), its events can be copied elsewhere, and undo and redo don't ask for the
+lock, as locking is a step of its own.
 
 ## Recording
 

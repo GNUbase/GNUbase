@@ -18,6 +18,7 @@
 #include "ui/livereload.h"
 #include "ui/mainmenu.h"
 #include "ui/markers.h"
+#include "ui/mediarack.h"
 #include "ui/meterpanel.h"
 #include "ui/midieditor.h"
 #include "ui/midievents.h"
@@ -291,6 +292,11 @@ namespace gnubase::app
 		ui::RmlUi& rmlui() { return m_rmlui; }
 		scripting::Runtime& lua() { return m_lua; }
 		ui::KeyCommands& keyCommands() { return m_keys; }
+		// Shows the project window's menus in the OS's menu bar, for every window (macOS, reference manual p. 55), and
+		// hides the windows' own menu bars. The windowed app calls it once the project window shows, where the window
+		// system has such a menu bar (WindowSystem::hasSystemMenuBar); the UI tests' windows keep their menu bars, so
+		// that the tests click the same menus on every platform.
+		void useSystemMenuBar();
 		// The project window's main menu, or null before the project window shows.
 		ui::MainMenu* mainMenu() { return m_menu.get(); }
 		ui::Docking& docking() { return m_docking; }
@@ -412,6 +418,16 @@ namespace gnubase::app
 		void updateInfoLines();   // the docked and the floating one, after the selection changed
 		void updateStatusLines(); // their remaining record time, the Max. Record Time window's too
 		void addQuantize();
+		// The media rack (#196, appmedia.cpp): its panel and commands, what a double click on its items or its menu
+		// adds to the project, what they do where they are dropped (x and y in the pixels of the rack's window), and
+		// the dialog with the attributes of media files.
+		void addMediaRack();
+		void insertMedia(const std::vector<ui::MediaItem>& items);
+		void dropMedia(const std::vector<ui::MediaItem>& items, float x, float y);
+		void addMediaPlugin(const ui::MediaItem& item);
+		void editMediaAttributes(const std::vector<ui::MediaItem>& items);
+		// Shows why a command of the media rack's failed.
+		std::function<void(const engine::Result&)> mediaDone();
 		// The commands that quantize what a command run in the window and zone takes: the notes of an editor, by part,
 		// or all notes of each part (none), and the editor's length quantize (empty for the project window).
 		struct QuantizeTarget
@@ -480,6 +496,12 @@ namespace gnubase::app
 		// The OS's file dialog for objects of the project: chosen gets the file unless a project.reset came while it
 		// was open, as the ids it acts on are the old project's then (#1586, #1648).
 		void chooseProjectFile(const ui::FileDialog& dialog, std::function<void(const std::filesystem::path&)> chosen);
+		// The OS's file dialog for the document of the calling window whose body has this id: it gets the file in its
+		// attribute file, with the first filter's extension if a file to save has none, and then the event.
+		void chooseDocumentFile(ui::FileDialog dialog, const std::string& document, const std::string& event);
+		// What the generic remote's assignments do in the user interface (docs/features/generic-remote.md): run its
+		// commands in the main window and, with Enable Auto Select, select the track of a control that moved.
+		void followGenericRemote();
 		// The OS's file dialog for a track's picture in the mixer, in the window of the element, then track.set.
 		void choosePicture(const Rml::Element& from, uint64_t track);
 		// The drum map of the active track of an editor (window, else lower), then the OS's file dialog to save it in
@@ -607,9 +629,8 @@ namespace gnubase::app
 		ui::Shell m_shell;
 		ui::UiSettings m_settings;
 		ui::EngineBinding m_binding;
-		// The views that read the whole project after a change share one project.get (ui::ProjectReads, #625, #378):
-		// the MIDI editors, the event display, the marker lines and the markers window, which go before it.
-		ui::ProjectReads m_projectReads{m_binding};
+		// The views that read the whole project after a change share one project.get (ui::ProjectReads, #625, #378).
+		ui::ProjectReads& m_projectReads = m_binding.projectReads();
 		ui::KeyCommands m_keys;
 		ui::ContextHelp m_contextHelp; // follows the mouse in every window for the help panel (#1869)
 		ui::MeterReader m_meters;      // before the docking system, whose panels show meters, and the mixers
@@ -703,6 +724,7 @@ namespace gnubase::app
 		ui::PluginProblems m_pluginProblems;
 		bool m_pluginsTried = false;          // the engine has tried to load all plugins of the project since it opened
 		std::unique_ptr<ui::MainMenu> m_menu; // the project window's
+		std::function<ui::Window&()> m_barWindow; // where its items run while the OS's menu bar has them
 		// The mixer and editor windows' reduced menus (#444).
 		std::map<ui::WindowId, std::unique_ptr<ui::MainMenu>> m_windowMenus;
 		Rml::ObserverPtr<Rml::Element> m_audioConnections;
@@ -722,6 +744,7 @@ namespace gnubase::app
 		std::weak_ptr<ui::DrumMachinePanel> m_drums;          // so too
 		std::vector<ui::Subscription> m_poolResults;          // what the pool commands did, for the pool
 		std::vector<ui::Subscription> m_lockRecord;           // stops refused while recording is locked
+		std::vector<ui::Subscription> m_genericRemote;        // followGenericRemote
 		Rml::ObserverPtr<Rml::Element> m_lockRecordDialog;    // the open lock record dialog's document
 		Rml::ObserverPtr<Rml::Element> m_autoFades;           // the open auto fades dialog's document
 		Rml::ObserverPtr<Rml::Element> m_missingFiles;        // the open Resolve Missing Files dialog's document
@@ -731,6 +754,9 @@ namespace gnubase::app
 		Rml::ObserverPtr<Rml::Element> m_splitToMono;         // the open split to mono dialog's document
 		Rml::ObserverPtr<Rml::Element> m_mergeToMultiChannel; // the open merge to multichannel dialog's document
 		Rml::ObserverPtr<Rml::Element> m_addRack;             // the open rack instrument dialog
+		std::weak_ptr<ui::MediaRack> m_mediaRack;             // so too
+		uint64_t m_mediaEffectTracks = 0;                     // for the undo steps' merge keys
+		Rml::ObserverPtr<Rml::Element> m_mediaAttributes;     // the media files' attributes dialog
 		Rml::ObserverPtr<Rml::Element> m_instrumentPresets;   // the user sound preset browser
 		Rml::ObserverPtr<Rml::Element> m_midiFunction;        // the open dialog of the MIDI menu's
 		Rml::ObserverPtr<Rml::Element> m_ruleEditor;          // the open rule editor or input transformer

@@ -1072,8 +1072,8 @@ namespace gnubase::ui
 					const std::vector<uint64_t> audio = selectedAudio();
 					if (audio.empty() && parts.empty())
 						return;
-					m_detection = TempoDetection{audio.empty() ? parts.front() : audio.front()};
-					openDialog("tempo-detection.rml");
+					openFadeDialog("tempo-detection.rml",
+						{{"event", std::to_string(audio.empty() ? parts.front() : audio.front())}});
 				}},
 			{"edit.toRealCopy", onSelection("event.toRealCopy", Json::object())},
 			// Group and Ungroup (reference manual p. 274).
@@ -1258,6 +1258,8 @@ namespace gnubase::ui
 				}
 			return false;
 		}
+		if (const std::optional<bool> points = canRunOnPoints(action))
+			return *points;
 		if (action == "audio.bounceSelection")
 			return !selectedAudio().empty() || !selectedAudioParts().empty();
 		if (action == "edit.paste" || action == "edit.pasteTime" || action == "edit.pasteAtOrigin" ||
@@ -1447,6 +1449,16 @@ namespace gnubase::ui
 		if (modified != m_toolboxOnRightClick) // the toolbox, which chooses a tool and leaves the selection
 			return;
 		showToFrontMenu(x, y);
+		// A right click on an automation track selects it, for Select All Events and Paste, and one elsewhere none
+		// (#2876).
+		const std::optional<size_t> lane = visibleLaneAt(y);
+		const AutomationView* automation = lane ? automationAt(*lane) : nullptr;
+		const std::vector<uint64_t> selected = m_laneSelection ? m_laneSelection() : std::vector<uint64_t>();
+		if (m_chooseLane && // one that is selected keeps the others too, as on its row
+			(automation == nullptr || std::find(selected.begin(), selected.end(), automation->id) == selected.end()))
+			m_chooseLane(automation != nullptr ? automation->id : 0);
+		if (automation != nullptr)
+			return;
 		// Where a press selects a range, the context menu acts on the range: an event selected too would show beside
 		// it.
 		if (toolAt(y) == Tool::RangeSelection)

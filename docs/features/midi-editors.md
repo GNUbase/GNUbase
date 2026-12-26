@@ -53,7 +53,7 @@ orders them anew (`track.move`, a part move), or a new or loaded project (#625),
   editors solo their parts together. The views give `Project::soloParts`, which every render snapshot takes, so notes
   held as it goes on play to their own ends, as those of a part that is removed do. The tracks' solo states stay as
   they are, it is no undo step and the project stays as saved; renders in place and freezes don't follow it, mixdowns
-  do. Closing the editor ends the solo.
+  of every range and with every Effects choice do ([mixdown.md](mixdown.md), #3073). Closing the editor ends the solo.
 
 ## In the UI
 
@@ -132,9 +132,9 @@ sends `editor.*` commands.
 - **Project reads** (#625, #378). Each `ui::MidiEditor` (up to six: the lower zone's editor, both Visibility tabs, the
   editor window's editor and its inspector, the project window's Editor inspector) needs the project after every
   change, and so do the event display, the marker lines and the markers window; those that ask while the binding hands
-  on the same answer or event share one `project.get` (`ui::ProjectReads`, which `app::AppUi` owns together with the
-  views that read the whole project). One that asks later while that read is out gets the next read, which goes out
-  once the first is answered.
+  on the same answer or event share one `project.get` (`ui::ProjectReads`, which the binding has for its views,
+  `EngineBinding::projectReads`). One that asks later while that read is out, or after a command that may change the
+  project, gets the next read, which goes out once the first is answered.
 - **Following the selection** (p. 1153): when the project window's selection changes, its MIDI parts, or else its
   audio parts, open in every open editor that doesn't keep its contents.
 - **Commands**: `editor.openClose` (Mod+E and Return in the project window, Edit > Open/Close Editor, p. 1189) opens

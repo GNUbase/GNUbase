@@ -312,6 +312,8 @@ namespace gnubase::ui
 				m_shownGroup.clear(); // the Show options start with a group's first set again
 				m_automationHeights.clear();
 				m_selectedPoints.clear();
+				m_pointsBefore.clear();
+				m_automationRangeBefore.reset();
 				m_targets.clear();
 				m_targetsKeys.clear();
 				m_importJobs.clear(); // an import of the old project has nothing to say any more
@@ -631,9 +633,9 @@ namespace gnubase::ui
 	}
 
 	// Reads the whole project after every change but the channels' (#1881), through the shared reads, so that the
-	// views that read it too (the marker lines, the markers window, the MIDI editors) share one project.get per
-	// change (#378); while one read is out, a newer change only marks a re-read, so each answer loads the project
-	// once. Read only what the events name if large projects lag.
+	// views that read it too share one project.get per change (#378, #1880); while one read is out, a newer change
+	// only marks a re-read, so each answer loads the project once. Read only what the events name if large projects
+	// lag.
 	void EventDisplay::requestProject()
 	{
 		if (m_loading)
@@ -815,6 +817,7 @@ namespace gnubase::ui
 				m_laneTakes.push_back(-1);
 			}
 		}
+		deselectHiddenPoints();
 		const auto seconds = [this](int64_t position, bool isLinear)
 		{ return isLinear ? static_cast<double>(position) / m_time.sampleRate : m_time.tempo.toSeconds(position); };
 		std::map<uint64_t, const Json*> media;
@@ -2540,9 +2543,10 @@ namespace gnubase::ui
 			}
 			break;
 		case Rml::EventId::Keydown:
-			// Escape cancels a drag of edges (#732) or a move of events (#799), and does nothing else then.
+			// Escape cancels a drag of edges (#732), a move of events (#799) or a drag on an automation track (#2876),
+			// and does nothing else then.
 			if (event.GetParameter<int>("key_identifier", Rml::Input::KI_UNKNOWN) == Rml::Input::KI_ESCAPE &&
-				(cancelResize() || cancelMove()))
+				(cancelResize() || cancelMove() || cancelAutomation()))
 			{
 				event.StopPropagation();
 				break;
