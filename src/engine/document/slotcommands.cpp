@@ -2536,10 +2536,12 @@ namespace gnubase::engine
 						const EditorTurnEnd end{turn};
 						const plugins::SlotInstances::EditorResult changed = result->get();
 						if (!changed.ok)
-							throw std::runtime_error(changed.error.empty()
-									? (shown ? "the plugin cannot show its editor"
-											 : "the plugin cannot hide its editor")
-									: changed.error);
+						{
+							if (!changed.error.empty())
+								throw std::runtime_error(changed.error);
+							throw std::runtime_error(
+								shown ? "the plugin cannot show its editor" : "the plugin cannot hide its editor");
+						}
 						if (!changed.changed)
 							return Json{{"slot", slotId}, {"shown", changed.shown}};
 						return job.command("plugin.finishSetEditorShown",
