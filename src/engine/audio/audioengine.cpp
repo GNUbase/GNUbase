@@ -6163,9 +6163,11 @@ namespace gnubase::engine
 					static_cast<time::Samples>(std::llround(std::min(eventEnd, static_cast<double>(g_maxPosition)))));
 			}
 			for (const RenderNote& note : channel.notes)
-				end = std::max(end, note.end);
+				if (!note.repeated)
+					end = std::max(end, note.end);
 			for (const RenderController& controller : channel.controllers)
-				end = std::max(end, controller.position);
+				if (!controller.repeated)
+					end = std::max(end, controller.position);
 		}
 		// Where the transport would clamp it to, so that a locate cues the voices where the cursor goes (#596).
 		return std::min(end, g_maxPosition);

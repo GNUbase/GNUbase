@@ -99,3 +99,9 @@
 	margin-bottom: 2dp;
 	text-align: left;
 }
+
+/* The toolbars' Loop Start Time and Loop End Time (reference manual p. 1225): wide enough for a timecode. */
+.track-loop-time
+{
+	width: 84dp;
+}

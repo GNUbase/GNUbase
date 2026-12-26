@@ -1233,6 +1233,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
          {"background-color": c["accent2"]}),
         (".controller-bar.inactive, .controller-step.inactive, .controller-ramp.inactive",
          {"background-color": mix(c["surface"], c["textMuted"], .3)}),
+        # The SysEx and Dynamics lanes' events are blocks that lie side by side, with a line between them
+        (".controller-step.symbol", {"font-size": f"{sizes['micro']}dp", "border-left-width": f"{widths['hairline']}px",
+                                     "border-left-color": c["border"]}),
         # The curve type handle between two controller events (#737, p. 1181), in the selected events' color
         (".controller-curve-handle", {"background-color": c["accent2"], "border-color": c["text"]}),
         # Muted controller events are dimmed as muted notes (#2454), also selected or outside the part editing mode
@@ -1425,6 +1428,9 @@ def theme_rcss(name: str, theme: dict, manifest: dict) -> str:
         (".list-editor-rows .list-row", {"border-bottom-width": f"{widths['hairline']}px",
                                          "border-bottom-color": mix(c["surface"], c["border"], .5)}),
         (".list-editor-body", {"background-color": c["surface"]}),
+        # The independent track loop in an editor's ruler (reference manual p. 1142), in the second accent, apart from
+        # the project's cycle
+        (".ruler-track-loop", {"background-color": c["accent2"] + "80"}),
         (".list-row.selected", {"background-color": mix(c["surface"], c["accent"], .25)}),
         (".list-row.inactive", {"color": c["textMuted"]}),
         (".list-event", {"background-color": mix(c["surfaceRaised"], c["accent"], .6),

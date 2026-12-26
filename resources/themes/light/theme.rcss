@@ -1451,6 +1451,12 @@
 	{
 		background-color: #ccd0d5;
 	}
+	.controller-step.symbol
+	{
+		font-size: 8dp;
+		border-left-width: 1px;
+		border-left-color: #b9c1cc;
+	}
 	.controller-curve-handle
 	{
 		background-color: #6554c0;
@@ -1993,6 +1999,10 @@
 	.list-editor-body
 	{
 		background-color: #ffffff;
+	}
+	.ruler-track-loop
+	{
+		background-color: #6554c080;
 	}
 	.list-row.selected
 	{

@@ -22,6 +22,7 @@
 #include "ui/timeformat.h"
 #include "ui/timelinezoom.h"
 #include "ui/toolbox.h"
+#include "ui/trackloop.h"
 #include "ui/wheel.h"
 #include "ui/widgetutils.h"
 
@@ -441,10 +442,10 @@ namespace gnubase::ui
 		std::string kind = drum ? "drumEditor" : "keyEditor";
 		if (m_name.rfind("inPlace:", 0) == 0)
 			kind = "inPlace";
-		const auto section = [](const char* id, const char* label, const std::string& content)
+		const auto section = [](const char* id, const char* label, const std::string& content, bool hidden = false)
 		{
-			return std::string(R"(<div class="toolbar-section" section=")") + id + R"(" label=")" + label + R"(">)" +
-				content + "</div>";
+			return std::string(R"(<div class="toolbar-section" section=")") + id + R"(" label=")" + label +
+				(hidden ? R"(" default="hidden">)" : R"(">)") + content + "</div>";
 		};
 		std::string inputs; // Step Input and MIDI Input with their options, then Auto Select and Acoustic Feedback
 		for (const Input& each : g_inputs)
@@ -528,7 +529,9 @@ namespace gnubase::ui
 							R"(<button class="key-solo-mode icon-only" menu="key-solo-menu)" +
 								m_menuSuffix +
 								R"(" title="Solo Editor Mode"><svg class="icon" src="../icons/general-arrow-down.svg"/>)"
-								R"(</button>)")) +
+								R"(</button>)") +
+						// Hidden at first (p. 1142): the toolbar's context menu shows it.
+						section("trackLoop", "Independent Track Loop", trackLoopControls(), true)) +
 			section("lengthQuantize", "Length Quantize",
 				R"(<button id="key-length-quantize" menu="key-length-menu)" + m_menuSuffix +
 					R"(" title="Length Quantize"/>)") +
@@ -1807,6 +1810,7 @@ namespace gnubase::ui
 					button->SetAttribute("disabled", "");
 			}
 		}
+		showTrackLoop(*root, m_view, m_project, projectTime(m_project, m_userFramesPerSecond));
 		const std::string length = m_view.value("lengthQuantize", std::string("link"));
 		setInner(
 			root->QuerySelector("#key-length-quantize"), lengthLabel(length) != nullptr ? lengthLabel(length) : length);
@@ -2463,9 +2467,14 @@ namespace gnubase::ui
 			const double start = time.tempo.toSeconds(partStart + event->at("position").get<int64_t>());
 			// The value as the event's kind shows it, with the list editor's conversions (ui/controllerlanes.h): a
 			// program change's program number, a pitch bend in -8192 to 8191, a registered or assignable
-			// controller's 14 bits, controllers and pressure in MIDI 1.0's 0-127.
+			// controller's 14 bits, controllers and pressure in MIDI 1.0's 0-127; a dynamics event's symbol. SysEx,
+			// dynamics and directions have no channel, and but for the symbols no value.
 			std::string controllerValue;
-			if (type == "program")
+			if (type == "dynamics")
+				controllerValue = event->value("dynamics", "");
+			else if (!event->contains("channel"))
+				controllerValue = "";
+			else if (type == "program")
 				controllerValue = std::to_string(number);
 			else if (type == "pitchBend")
 				controllerValue = std::to_string(pitchBendValueMidi1(value));
@@ -2475,7 +2484,8 @@ namespace gnubase::ui
 				controllerValue = std::to_string(controllerValueMidi1(value));
 			const std::map<std::string, std::string> texts = {{"controllerType", m_lanes->displayName(type, number)},
 				{"controllerStart", formatTime(format, start, time)}, {"controllerValue", std::move(controllerValue)},
-				{"controllerChannel", std::to_string(event->value("channel", 0) + 1)}};
+				{"controllerChannel",
+					event->contains("channel") ? std::to_string(event->at("channel").get<int>() + 1) : std::string()}};
 			for (const auto& [field, text] : texts)
 				if (Rml::Element* display = line->QuerySelector("textdisplay[field=" + field + "]");
 					display != nullptr && attribute(*display, "value") != text)
@@ -2989,6 +2999,11 @@ namespace gnubase::ui
 		for (auto& [part, ids] : byPart)
 			copies.push_back({{"part", part}, {"notes", std::move(ids)}});
 		return copies;
+	}
+
+	bool KeyEditor::stepDynamics(const Rml::Element* zone, int steps)
+	{
+		return onLane(zone) && m_lanes->stepDynamics(steps);
 	}
 
 	// Relative to the pitches the engine has (note.move within each part), not to those shown: the OS's key repeats of
@@ -3692,6 +3707,14 @@ namespace gnubase::ui
 			toolbar(*target);
 			break;
 		case Rml::EventId::Change:
+			if (target->HasAttribute("loop-field"))
+			{
+				if (std::optional<Json> loop =
+						typedTrackLoop(attribute(*target, "loop-field"), event.GetParameter<Rml::String>("value", ""),
+							m_view, m_project, projectTime(m_project, m_userFramesPerSecond)))
+					setView(std::move(*loop));
+				break;
+			}
 			if (target->HasAttribute("field"))
 				editInfo(attribute(*target, "field"), event.GetParameter<Rml::String>("value", ""));
 			else if (const Rml::Element* row = withAttribute(target, "pitch", m_root.get());

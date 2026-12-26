@@ -1156,6 +1156,7 @@ namespace gnubase::engine
 				project.channels[channel.id] = std::move(channel);
 				track.drumMap = source.drumMap;
 				track.articulationMap = source.articulationMap;
+				track.dynamicsMapping = source.dynamicsMapping;
 				// The copy's quick controls, which the copier moved to the inserts the track has now (p. 243).
 				track.quickControls = source.quickControls;
 				track.quickControlTracks = {};

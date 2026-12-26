@@ -103,6 +103,7 @@ namespace gnubase::engine
 			case ControllerType::Text:
 			case ControllerType::Lyrics:
 			case ControllerType::Smf:
+			case ControllerType::Dynamics:
 				return -1;
 			}
 			return -1;
@@ -282,6 +283,7 @@ namespace gnubase::engine
 			case ControllerType::Text: // never rendered: meta events play nothing
 			case ControllerType::Lyrics:
 			case ControllerType::Smf:
+			case ControllerType::Dynamics: // never rendered: they play as their track's mapping says
 				event.type = Type::SysEx;
 				event.channel = 0;
 				event.key = 0;

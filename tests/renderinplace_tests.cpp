@@ -2420,6 +2420,42 @@ TEST_CASE("freezes and renders keep the events outside the parts an audio part e
 	}
 }
 
+TEST_CASE("freezes and renders in place don't follow an editor's track loop (#719)", "[integration]")
+{
+	Session project;
+	const Session::Track synth = project.addSynth();
+	const std::string render = GENERATE("freeze", "channelSettings", "dry");
+	CAPTURE(render);
+	const auto rendered = [&]
+	{
+		if (render == "freeze")
+		{
+			const Json frozen = run(project.client, "track.freeze", {{"tracks", {synth.track}}, {"tail", 0}});
+			const std::vector<float> samples =
+				samplesOf(frozen.at("tracks").at(0).at("frozen").at("path").get<std::string>());
+			run(project.client, "track.unfreeze", {{"tracks", {synth.track}}});
+			return samples;
+		}
+		const Json result = run(
+			project.client, "track.renderInPlace", {{"tracks", {synth.track}}, {"tail", 0}, {"processing", render}});
+		const std::vector<float> samples = samplesOf(mediaPath(project, result.at("media").at(0)));
+		run(project.client, "history.undo");
+		return samples;
+	};
+	const std::vector<float> before = rendered();
+	CHECK(peakOf(before) > 0.01f);
+	const Json parts = run(project.client, "project.get").at("midiParts");
+	REQUIRE(parts.size() == 1);
+	run(project.client, "editor.open", {{"editor", "window"}, {"parts", {parts.at(0).at("id")}}});
+	run(project.client, "editor.set",
+		{{"editor", "window"}, {"trackLoop", true}, {"trackLoopStart", 0}, {"trackLoopEnd", 1720320 / 4}});
+	size_t playing = 0;
+	for (const RenderChannel& channel : project.engine.renderSnapshots().acquire().channels)
+		playing += channel.notes.size();
+	CHECK(playing > 3); // the live snapshot does
+	CHECK(firstDifference(rendered(), before) == -1);
+}
+
 TEST_CASE("Solo Editor plays a frozen track's file only while one of its parts is soloed", "[integration]")
 {
 	Session project;

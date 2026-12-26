@@ -54,6 +54,26 @@ orders them anew (`track.move`, a part move), or a new or loaded project (#625),
   held as it goes on play to their own ends, as those of a part that is removed do. The tracks' solo states stay as
   they are, it is no undo step and the project stays as saved; renders in place and freezes don't follow it, mixdowns
   of every range and with every Effects choice do ([mixdown.md](mixdown.md), #3073). Closing the editor ends the solo.
+- **Independent Track Loop** (pp. 700-701, 1142, #719): with the view's `trackLoop` on, the events that its parts have
+  from `trackLoopStart` to `trackLoopEnd`, in project ticks, play again and again from the loop's start on, while the
+  other parts, also on the same track, play as usual; what the parts have before the loop plays once, what they have
+  after it doesn't play. A note's release phase ends with the loop, and a note that the loop's end cuts has none.
+  It works for the key, drum and list contents (not yet for audio parts), stops with the button
+  or the editor, and is view state as Solo Editor is: no undo step, the project stays as saved, renders in place and
+  freezes don't follow it, mixdowns do. Turned on without a range, the loop takes the active part's. A start or an end
+  given alone that passes the other moves it along; a loop is at least a sixty-fourth note long.
+  The views give `Project::trackLoops`, and the render snapshot plays a looped part as `midi::playedLoop`
+  (`src/engine/midi/trackloop.h`) unrolls it: its repeats up to the project's length (Project Setup), or the end of
+  the project's cycle if that is later, but no further than the longest project, so the sequencer knows nothing of it.
+  A note ends with the repeat it plays in, and each repeat starts with the controller values, directions and dynamics
+  in effect where the loop starts, of those that change in it and that no event of the loop sets right there. SysEx
+  and meta events have no value that stays in effect, so none from before the loop comes again. In cycle mode the loop
+  starts anew where the cycle does (p. 1142): the transport gives the model the cycle (`ProjectModel::setCycle`) after
+  each of its commands and when another project, tempo or sample rate moves the locators, which publishes a new
+  snapshot while a loop plays. The repeats are marked (`RenderNote::repeated`), so that they don't move the project's
+  end.
+- **Repeat Loop** (`midi.repeatLoop`, p. 1123) makes the repeats real: it fills MIDI parts that end after the loop up
+  with its events, in place of those after it, in one undo step. Pattern events stay as they are.
 
 ## In the UI
 
@@ -152,6 +172,12 @@ sends `editor.*` commands.
   `editor.openList` (Open List Editor, p. 1243) open the selected MIDI parts in the editor window's key, drum or
   list editor (#719). From the editor window's own MIDI menu they show its parts in that editor, with the active part and
   the selection as they are (`editor.set` `content`, #2899). They are disabled without such parts.
+- **Independent Track Loop** in the toolbar of the key, drum and list editor (not the in-place editor's; the key and
+  drum editors' section is hidden until the toolbar's context menu adds it, p. 1142): the button, and Loop Start Time and Loop End Time, which show and take times in the editor's ruler format (`src/ui/trackloop.h`).
+  In the list editor's ruler a bar (`.ruler-track-loop`) shows the loop, Ctrl (Cmd) and a click set its start and Alt
+  (Opt) and a click its end, snapped, and its status line has Track Loop Start/End while it is on (p. 1250).
+  MIDI > Repeat Loop (`editor.repeatLoop`) fills the active part up with the focused editor's loop, and is enabled while
+  that is on.
 - **Edit > Delete** in an editor removes what is selected in it (`MidiEditor::removeSelected`, #3004): notes, controller
   events, the list editor's events or the pattern editor's steps, in the editor window from anywhere in it, never what
   the project window has selected. The audio part editor has no Delete, so the item is disabled there.
@@ -167,7 +193,8 @@ Visibility tab's checks with the check box skins.
 
 The list editor's setup panes of the toolbar and the info line (p. 1575), which the other editors have
 ([docking.md](docking.md)); the event colors Voice and Scale/Chords, and the list editor's, the Part Editing
-Mode's effect on a selection rectangle and Show Part Borders, Independent Track Loop, the global tracks' events and
+Mode's effect on a selection rectangle and Show Part Borders, the independent track loop in the key and drum editors'
+rulers and status lines and for audio parts, the global tracks' events and
 editing them, Find Tracks, track visibility configurations and agents, the Track Display and its settings, selecting
 tracks in the Visibility tab, the preference Editor Content Follows Event Selection, Open Editor Commands open Editors
 in a Window/in Lower Zone (p. 1603: the Audio and MIDI menus' open commands, such as Mod+E, which here is Open/Close
@@ -175,6 +202,10 @@ Editor), and saving the global track setup with the project.
 
 ## Checks
 
+- Independent Track Loop: `tests/trackloop_tests.cpp` checks the view's range, what a looped part plays beside another
+  part of its track, the project's end, the cycle, what each repeat starts with, the order of events at one position,
+  release phases at the loop's end, and Repeat Loop with its undo and Reset Quantize after it;
+  `tests/listeditor_ui_tests.cpp` drives the button, the fields, the ruler, the status line and the menu.
 - Solo Editor: `tests/sequencing_tests.cpp` renders a song offline with it on and off, in both modes and for the key,
   drum and list editor, and switches it while notes are held; `tests/renderinplace_tests.cpp` with a frozen track;
   `tests/audioparteditor_tests.cpp` with audio and MIDI parts; `tests/midieditorkeys_ui_tests.cpp` presses the buttons.

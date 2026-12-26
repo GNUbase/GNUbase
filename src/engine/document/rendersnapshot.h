@@ -165,6 +165,8 @@ namespace gnubase::engine
 		// 16-bit data, type 0 for none.
 		uint8_t attributeType = 0;
 		uint16_t attributeData = 0;
+		// A repeat of an editor's Independent Track Loop (#719), which doesn't make the project any longer.
+		bool repeated = false;
 		// Audio thread: whether the note plays on a cycle pass, and with what velocity. Pass 0 is the first, so a
 		// note drawing probability and velocity variance anew on each cycle lap changes between passes.
 		bool playsOn(uint64_t pass, uint16_t& playedVelocity) const noexcept;
@@ -201,7 +203,8 @@ namespace gnubase::engine
 		// The event ramps from the one before it on its lane (reference manual pp. 1181-1182): the snapshot adds
 		// the values playback interpolates between them.
 		bool ramp = false;
-		double bend = 0.0; // the ramp's curve, -1 to 1 (p. 1182)
+		double bend = 0.0;     // the ramp's curve, -1 to 1 (p. 1182)
+		bool repeated = false; // as RenderNote::repeated
 	};
 
 	struct RenderPart

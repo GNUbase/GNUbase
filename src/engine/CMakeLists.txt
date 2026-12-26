@@ -400,6 +400,7 @@ add_library(gnubase-engine STATIC
 	midi/devices.cpp midi/devices.h
 	midi/drummaps.cpp midi/drummaps.h
 	midi/drumscore.cpp midi/drumscore.h
+	midi/dynamics.cpp midi/dynamics.h
 	midi/effects.h
 	midi/expressionevent.h
 	midi/functioncommands.cpp midi/functioncommands.h
@@ -418,6 +419,7 @@ add_library(gnubase-engine STATIC
 	midi/quantizecommands.cpp midi/quantizecommands.h
 	midi/quantizesettings.cpp midi/quantizesettings.h
 	midi/trackchannel.h
+	midi/trackloop.cpp midi/trackloop.h
 	midifile/midiconvert.cpp midifile/midiconvert.h
 	midifile/smf.cpp midifile/smf.h
 	omf/omf.cpp omf/omf.h

@@ -2366,6 +2366,12 @@ TEST_CASE("the tempo detection and grid settings dialogs have no untranslated te
 		}));
 	click(app, editor, ".pitchbend-control[lane-action=setupGrid]");
 	auditAndCancel(app, "pitchbend-grid-settings", "#pitchbend-grid-dialog");
+
+	// Dynamics Mapping Setup, from the Dynamics lane's Set button (#737).
+	app.call("editor.set", {{"editor", "window"}, {"lanes", {{{"type", "dynamics"}}}}});
+	waitForElement(app, editor, ".pitchbend-control[lane-action=setupDynamics]");
+	click(app, editor, ".pitchbend-control[lane-action=setupDynamics]");
+	auditAndCancel(app, "dynamics-mapping", "#dynamics-mapping-dialog");
 }
 
 TEST_CASE("the fade editor and Detect Silence dialogs have no untranslated text in pseudo mode", "[ui]")

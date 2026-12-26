@@ -11,6 +11,7 @@
 #include "engine/engine.h"
 #include "engine/midi/chords.h"
 #include "engine/midi/controllerlanes.h"
+#include "engine/midi/dynamics.h"
 #include "engine/midi/expressionevent.h"
 #include "engine/midi/mpeinput.h"
 #include "plugin/events.h"
@@ -652,6 +653,8 @@ namespace gnubase::engine
 				return key == "data";
 			case ControllerType::Articulation:
 				return key == "articulation" || key == "reset";
+			case ControllerType::Dynamics:
+				return key == "dynamics" || key == "dynamicsSteps";
 			case ControllerType::Text:
 			case ControllerType::Lyrics:
 				return key == "text";
@@ -678,6 +681,17 @@ namespace gnubase::engine
 					merged[field.key()] = field.value();
 				if (merged.contains("bank") && merged.at("bank").is_null())
 					merged.erase("bank");
+				if (const auto steps = item.find("dynamicsSteps"); steps != item.end())
+				{
+					require(!item.contains("dynamics"), name + " has both dynamics and dynamicsSteps");
+					require(current.type == ControllerType::Dynamics,
+						name + ".dynamicsSteps needs an event that is a dynamics one already");
+					constexpr auto last = static_cast<int64_t>(g_dynamicsSymbols) - 1;
+					const int64_t by = std::clamp<int64_t>(steps->get<int64_t>(), -last, last);
+					merged["dynamics"] = midi::dynamicsName(
+						static_cast<size_t>(std::clamp<int64_t>(int64_t{current.number} + by, 0, last)));
+					merged.erase("dynamicsSteps");
+				}
 				const std::optional<ControllerType> type = controllerTypeFromName(merged.at("type").get<std::string>());
 				if (type.has_value())
 				{
@@ -703,12 +717,17 @@ namespace gnubase::engine
 				controllers.push_back(std::move(controller));
 			}
 			Json result = Json::array();
+			bool same = true;
 			for (const Controller& controller : controllers)
 			{
+				same = same && part.controllers[controller.id] == controller;
 				part.controllers[controller.id] = controller;
 				result.push_back(toJson(controller));
 			}
-			context.emit("controller.changed", {{"part", part.id}, {"controllers", result}});
+			if (same)
+				context.markUnchanged(); // such as dynamics already at the end of the list
+			else
+				context.emit("controller.changed", {{"part", part.id}, {"controllers", result}});
 			return {{"controllers", result}};
 		}
 
@@ -1102,14 +1121,19 @@ namespace gnubase::engine
 			{"controller.set", 1,
 				"Changes controller events of a MIDI part: each change names a controller event by id and gives what "
 				"changes: position in ticks, type, and the fields of the type as controller.add takes them (number, "
-				"value, channel, bank, data, articulation, reset, text, curve, bend), and muted, which every type has. "
+				"value, channel, bank, data, articulation, reset, dynamics, text, curve, bend), and muted, which every "
+				"type has. "
 				"A "
 				"field the "
 				"type "
 				"doesn't have is an error, such as value on a program change; a null bank removes it. curve is step or "
 				"ramp, for a control change, pitch bend, channel pressure, poly pressure or registered or assignable "
 				"controller event; bend (-1 to 1) bends its ramp into a curve. A new type keeps "
-				"the fields it shares with the old one and needs the others. A pitchBend event's new value, or the "
+				"the fields it shares with the old one and needs the others. dynamicsSteps moves a dynamics event "
+				"through "
+				"the list of symbols instead, by that many steps toward the louder ones, or if negative the softer "
+				"ones, "
+				"up to the list's end. A pitchBend event's new value, or the "
 				"value of an event made a pitchBend one, snaps to its "
 				"track's semitones grid (track.set pitchbendGrid) while the track has Snap Pitchbend Events on "
 				"(reference manual pp. 1173-1176); a change without a value keeps a pitchBend event's value. Returns "
@@ -1120,12 +1144,14 @@ namespace gnubase::engine
 							{{"type", "string"},
 								{"enum",
 									{"controller", "pitchBend", "channelPressure", "polyPressure", "program", "sysEx",
-										"articulation", "registered", "assignable", "text", "lyrics", "smf"}}}},
+										"articulation", "registered", "assignable", "text", "lyrics", "smf",
+										"dynamics"}}}},
 						{"number", integer}, {"value", number}, {"channel", integer},
 						{"bank", {{"type", {"integer", "null"}}}}, {"data", {{"type", "array"}, {"items", integer}}},
 						{"articulation", {{"type", "string"}}}, {"reset", {{"type", "boolean"}}},
-						{"text", {{"type", "string"}}}, {"muted", {{"type", "boolean"}}},
-						{"curve", {{"type", "string"}, {"enum", {"step", "ramp"}}}}, {"bend", number}}),
+						{"dynamics", {{"type", "string"}}}, {"dynamicsSteps", integer}, {"text", {{"type", "string"}}},
+						{"muted", {{"type", "boolean"}}}, {"curve", {{"type", "string"}, {"enum", {"step", "ramp"}}}},
+						{"bend", number}}),
 				resultSchema("controllers"), false},
 			setControllers);
 
