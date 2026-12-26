@@ -722,6 +722,40 @@ TEST_CASE("a plugin on an output bus takes side-chain sources", "[integration]")
 }
 #endif
 
+TEST_CASE("a side-chain can't close a loop through an input bus's child", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1}});
+	const ObjectId input = bus(client, "input");
+	const ObjectId gain = insert(client, input, "builtin:gainPan");
+	waitForPlugin(client, gain);
+	const ObjectId child = run(client, "bus.add", {{"parent", input}, {"format", "mono"}, {"parentChannels", {0}}})
+							   .at("bus")
+							   .at("id")
+							   .get<ObjectId>();
+	// An insert on the parent and a track that records the child bus: parent -> child -> track -> insert -> parent
+	// would be a loop, so the side-chain cannot take the track.
+	const ObjectId recording = addTrack(client, {{"type", "audio"}});
+	run(client, "channel.set", {{"channel", recording}, {"input", child}});
+	Json before = run(client, "project.get");
+	CHECK_THAT(reject(client, "plugin.set",
+				   {{"slot", gain}, {"sideChain", Json::array({{{"input", 0}, {"channel", recording}}})}}),
+		ContainsSubstring("loop"));
+	CHECK(run(client, "project.get") == before);
+	// And in the other order: a side-chain from a track that records nothing yet, then an input that would close
+	// the loop through the child bus.
+	const ObjectId other = addTrack(client, {{"type", "audio"}});
+	run(client, "channel.set", {{"channel", other}, {"input", 0}});
+	run(client, "plugin.set", {{"slot", gain}, {"sideChain", Json::array({{{"input", 0}, {"channel", other}}})}});
+	before = run(client, "project.get");
+	CHECK_THAT(reject(client, "channel.set", {{"channel", other}, {"input", child}}), ContainsSubstring("loop"));
+	CHECK(run(client, "project.get") == before);
+	// The project's graph still builds and processes.
+	run(client, "audio.render", {{"frames", 64}});
+	CHECK(!run(client, "graph.get").at("nodes").empty());
+}
+
 TEST_CASE("plugin.copy puts an independent copy with the plugin's settings into a slot", "[unit]")
 {
 	Engine engine;

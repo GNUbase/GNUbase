@@ -2000,7 +2000,8 @@ namespace gnubase::engine
 		static_cast<void>(pluginProblems()); // not settled any more if it made new ones
 		// Latency constraining (the user settings audio.constrainLatency and audio.constrainLatencyThreshold,
 		// reference manual p. 994, #119) applies to the slots of channels on a live path: instrument channels,
-		// record-enabled audio tracks, group and output channels. Plugins on effect channels are disregarded.
+		// record-enabled audio tracks, group and output channels. Plugins on effect channels are disregarded, and so
+		// are an input bus's inserts, which process what tracks record from it.
 		std::map<ObjectId, bool> livePath; // per slot: its channel is one
 		for (const RenderChannel& channel : snapshot.channels)
 		{
@@ -2010,8 +2011,9 @@ namespace gnubase::engine
 				livePath[slot.id] = live;
 		}
 		for (const RenderBus& bus : snapshot.busses)
-			for (const RenderSlot& slot : bus.slots)
-				livePath[slot.id] = true;
+			if (bus.direction == BusDirection::Output)
+				for (const RenderSlot& slot : bus.slots)
+					livePath[slot.id] = true;
 		for (graph::NodeDesc& node : desc.nodes)
 			if (node.kind == graph::NodeKind::PluginSlot)
 			{

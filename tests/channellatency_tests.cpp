@@ -296,6 +296,48 @@ TEST_CASE("latency constraining turns off the inserts of output busses", "[integ
 	CHECK_THAT(peak(), WithinAbs(limited, 0.01));
 }
 
+TEST_CASE("latency constraining leaves an input bus's inserts alone", "[integration]")
+{
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice",
+		{{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 60},
+			{"input", {{"processor", "sine"}, {"parameters", {{"Level", 0.5}}}}}});
+	const ObjectId channel = run(client, "track.add", {{"type", "audio"}}).at("channel").at("id").get<ObjectId>();
+	run(client, "channel.set", {{"channel", channel}, {"monitor", true}});
+	ObjectId input = 0;
+	const Json project = run(client, "project.get");
+	for (const Json& bus : project.at("busses"))
+		if (bus.at("direction") == "input" && bus.at("parent") == 0)
+		{
+			input = bus.at("id").get<ObjectId>();
+			break;
+		}
+	REQUIRE(input != 0);
+	const ObjectId slot = insert(client, input, "builtin:limiter");
+	waitForPlugin(client, slot, "active");
+	run(client, "parameter.set",
+		{{"channel", input}, {"target", {{"type", "plugin"}, {"slot", slot}, {"parameter", 1}}}, {"value", -18.0}});
+	// An input bus processes what tracks record from it, so constraining doesn't turn its limiter off: the monitored
+	// sine stays at the limiter's ceiling.
+	const auto peak = [&client]
+	{
+		constexpr int64_t frames = 9600;
+		run(client, "audio.render", {{"frames", 48000}});
+		const auto end = run(client, "audio.analyze", {{"channels", {0}}}).at("frames").get<int64_t>();
+		const Json captured =
+			run(client, "audio.capture", {{"channel", 0}, {"start", end - frames}, {"frames", frames}});
+		double highest = 0.0;
+		for (const double sample : captured.at("samples").get<std::vector<double>>())
+			highest = std::max(highest, std::abs(sample));
+		return highest;
+	};
+	const double limited = std::pow(10.0, -18.0 / 20.0);
+	CHECK_THAT(peak(), WithinAbs(limited, 0.01));
+	run(client, "settings.set", {{"key", "audio.constrainLatency"}, {"value", true}});
+	CHECK_THAT(peak(), WithinAbs(limited, 0.01));
+}
+
 TEST_CASE("the low-latency switch leaves the graph, switches the plugin and switches it back", "[unit]")
 {
 	plugins::HostManager jobs;

@@ -753,10 +753,16 @@ namespace gnubase::engine
 			for (const auto& [id, each] : project.channels)
 				if (const Channel* recording = routed(id); recording->input != 0)
 					recorded[recording->input].push_back(id);
-			// An output child feeds its parent, including a group/effect channel before that channel's processing.
+			// An output child feeds its parent, including a group/effect channel before that channel's processing;
+			// an input child receives its parent's audio, processing included.
 			for (const Bus& bus : project.busses)
-				if (bus.direction == BusDirection::Output && bus.parent != 0)
-					recorded[bus.id].push_back(bus.parent);
+				if (bus.parent != 0)
+				{
+					if (bus.direction == BusDirection::Output)
+						recorded[bus.id].push_back(bus.parent);
+					else
+						recorded[bus.parent].push_back(bus.id);
+				}
 			// A side-chain source's channel feeds the slot or the instrument it is a source of (#74), so the source is
 			// upstream of it.
 			std::map<ObjectId, std::vector<ObjectId>> sideChained;

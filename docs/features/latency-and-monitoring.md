@@ -30,7 +30,12 @@ How recorded input lines up with what played, and how input is heard while it is
   record-enabled count too, so arming one during a recording doesn't split the running takes (`Recorder::process`,
   `tests/recording_tests.cpp`).
 - **The dummy device** reports latencies that `audio.setDevice` gives it (`inputLatency`, `outputLatency`). With `loopback` its inputs carry its outputs back, the round trip later, as a cable from each output to the input of the same number would; the round trip has to be at least a block, since the outputs of the block being processed aren't there yet. `audio.captureInput` reads what an input channel recorded at each project position, by the rules above, for the device's `captureSeconds` from position 0 (by default 60 s on the dummy device, none on others); a later cycle lap overwrites the one before. Any device records this way, which the loopback round trips use ([loopback-round-trip.md](loopback-round-trip.md)). It is the loopback test of the acceptance: a ramp played at a position is recorded at that very position, sample for sample (`tests/latency_tests.cpp`).
-- **Monitoring through the graph.** An audio track that monitors hears its input bus: the bus's node feeds the track's channel, which plays the input with its events through the fader, panner and output routing like anything else, in the same block it arrived in. The monitored signal is late by the device's input and output latency and nothing more (the reference: "The monitored signal will be delayed according to the latency value"). Recording ([recording.md](recording.md)) takes the input bus, not the channel, so monitoring never changes what is recorded.
+- **Monitoring through the graph.** An audio track that monitors hears its input bus: the bus's node feeds the track's
+  channel, which plays the input with its events through the fader, panner and output routing like anything else, in the
+  same block it arrived in. The monitored signal is late by the device's input and output latency and by the latency of
+  the inserts and sections on its input bus, and nothing else (the reference: "The monitored signal will be delayed
+  according to the latency value"). The track's own clips play in time regardless of the input bus's latency. Recording
+  ([recording.md](recording.md)) takes the input bus, not the channel, so monitoring never changes what is recorded.
 - **When a track monitors.** Audio tracks have two buttons, `monitor` and `recordEnable` (`channel.set`; saved with the project in `gnubase.json`, since DAWproject has neither). The monitor button always monitors, in every mode: that is manual monitoring. A record-enabled track monitors as the user setting `audio.autoMonitoring` says, the reference's Auto Monitoring preference: `manual` never, `whileRecordEnabled` always, `whileRecording` only while the transport records, and `tapeMachine` (the default) while it stands or records but not while it only plays back, so a take sounds as recorded when it is played back. For external monitoring through a mixer, the reference's advice applies: `manual`, with every monitor button off. `transport.record` starts recording (starting playback if it stood) or punches in while it plays, `transport.record` with `record: false` punches out, and `transport.stop` ends both; `transport.get` reports `recording`.
 - **Switching.** The audio thread decides per block, from the transport block's `playing` and `recording`, so monitoring follows the transport at the block where a start, stop or punch takes effect (`Monitoring` in `src/engine/audio/automation.h`). The track's channel strip passes the input on to the track player only while the track monitors; it glides in or out linearly over the block in which that changes, so switching doesn't click. A new track starts at its state without a glide. A new mode applies at once: the engine reads the setting after every command and builds a new graph when it changed.
 - **Direct monitoring.** Drivers that can route an input to an output themselves (`DeviceInfo::canMonitorDirectly`:
@@ -44,13 +49,15 @@ How recorded input lines up with what played, and how input is heard while it is
   doesn't reach the hardware. Each input port plays on one output, so the first monitoring track in track order that
   uses it wins. Tracks that play into a group are monitored through the graph, since the group isn't on the device, and
   so are tracks with mute automation that reads, which the device couldn't follow from its sample on, tracks whose input
-  bus has inserts, whose effect the device couldn't add, and tracks whose input is an output bus or another channel,
-  whose audio the graph feeds them: an output bus is no input bus and has no device inputs to route
+  bus, or a parent bus, has inserts, whose effect the device couldn't add, and tracks whose input is an output bus or
+  another channel, whose audio the graph feeds them: an output bus is no input bus and has no device inputs to route
   ([routing.md](routing.md)). The engine sets the routes again whenever the project or the mode changes and after every
   transport command, as the transport is requested (the device switches at once, not at the audio thread's next block),
   and when it takes over a punch in or out or a stop after punch out from the audio thread (`transport.update`, or the
   end of `audio.render`; [playback.md](playback.md)), and turns them off when it closes the device. The dummy device
   monitors directly by adding the inputs to what it outputs and captures, splitting a pan linearly.
+  `tests/latency_tests.cpp` covers direct monitoring, its panning and its fallback to the graph, also for input busses
+  with inserts and for a child whose parent bus has them.
 - **The channel latency overview** (#119, reference manual pp. 498-499). `channel.latency` reads, for every channel of
   the project or those given, what adds latency on it and the total, in samples and in milliseconds: `sources` lists
   each insert slot with its plugin's name and the latency the plugin reports (a slot whose plugin isn't made yet, with
@@ -65,17 +72,18 @@ How recorded input lines up with what played, and how input is heard while it is
 - **Latency constraining** (#119, reference manual p. 994, Constrain Delay Compensation; the threshold is the Delay
   Compensation Threshold for Recording on p. 1622). While the user setting `audio.constrainLatency` is on, the insert
   slots of channels on a live path — instrument channels, record-enabled audio tracks, group and output channels;
-  plugins on effect channels are disregarded — whose plugins report more latency than
-  `audio.constrainLatencyThreshold` (in ms, 0 by default, so all of them) are constrained at the graph build
-  (`AudioEngine::attachSlots`): a plugin with the `plugin::LowLatency` extension is switched to its low-latency mode
-  (`SlotInstances::setLowLatency`), out of the graph while the job thread switches and activates it again, so its
-  latency drops, and one without is turned off, its node left out of the graph so the audio passes the slot unchanged;
-  a plugin already in its low-latency mode keeps playing, even if that still reports more than the threshold (p. 499:
-  it gets the mode switched on, not turned off). The mode crosses to plugins in host processes too. Turning the setting
-  off or the channel leaving the live path switches the plugins back, from the instances' own state. `channel.latency`
-  reports the affected slots with `off` or `lowLatency`, and their latency as it now is. Constrain Delay Compensation
-  limits what the graph's delay compensation does on the live path; turning it off again restores full compensation
-  (p. 994).
+  plugins on effect channels are disregarded, and so are an input bus's inserts, which process what tracks record from
+  them — whose plugins report more latency than `audio.constrainLatencyThreshold` (in ms, 0 by default, so all of them)
+  are constrained at the graph build (`AudioEngine::attachSlots`): a plugin with the `plugin::LowLatency` extension is
+  switched to its low-latency mode (`SlotInstances::setLowLatency`), out of the graph while the job thread switches and
+  activates it again, so its latency drops, and one without is turned off, its node left out of the graph so the audio
+  passes the slot unchanged; a plugin already in its low-latency mode keeps playing, even if that still reports more
+  than the threshold (p. 499: it gets the mode switched on, not turned off). The mode crosses to plugins in host
+  processes too. Turning the setting off or the channel leaving the live path switches the plugins back, from the
+  instances' own state. `channel.latency` reports the affected slots with `off` or `lowLatency`, and their latency as it
+  now is. Constrain Delay Compensation limits what the graph's delay compensation does on the live path; turning it off
+  again restores full compensation (p. 994). `tests/channellatency_tests.cpp` covers the decision, the live-path
+  channels and output busses, effect channels and input busses.
 - **Delay compensation across the graph** (#71, reference manual p. 994). When the graph compiles, each node's path
   latency is the longest of its audio inputs' path latencies plus its own processor's. Every audio input whose path is
   shorter gets a delay line of the difference, sized then on the command thread, so all paths into the node line up and
@@ -84,38 +92,41 @@ How recorded input lines up with what played, and how input is heard while it is
   input of its slot's or instrument's node ([plugin-slots.md](plugin-slots.md#side-chain-sources-74)). The main mix is
   late by its longest path, and everything in it keeps its relative timing. The same goes for the project's output
   busses that play on the device, the ones without a parent bus or parent channel: every one of them is late by the
-  longest path into any of them, so a spare output bus, which has no plugin on its path, plays in step with the main
-  mix instead of ahead of it, and so do the hardware outputs they play on. A child bus of an output bus, or of a group
-  or effect channel, feeds its parent and keeps its own path latency, so what comes after it is not delayed twice;
-  whatever follows an output bus (a track that records it) counts with the longer latency. The listen bus is not one
-  of them: it plays what the user listens to and keeps its own path latency. The sums stay in a fixed order, so the
-  output is bit-identical for any number of processing threads. A graph built to replace a playing one takes over the
-  delay lines of the input paths whose compensation stayed the same, so a routing change, a plugin inserted or removed,
-  or a reported latency change elsewhere does not make those paths drop out (#2510). A line is matched by the node that
-  receives and by what plays into it: a channel's output by the channel, whichever of its nodes is the last one, so
-  post-fader inserts added, moved and removed on a delayed channel leave its line alone (#3063), and so do inserts above
-  one whose main input waits for its side chain; a send by its number, an automated direct route by its slot, and a
-  side-chain source by its place among its channel's. A channel or output bus counts as the same receiving node with and
-  without inserts, although its first insert gives it a source node (#2911). The delay that keeps an output bus in step
-  with a later one sits in front of its first node, less the latency of its own inserts and strip, so changing its
-  inserts doesn't move it to another connection. What to take over is chosen on the audio thread at the swap: the new
-  graph reads the state of the graph that actually played, following any graphs compiled in between that never processed
-  a block, and continues its hold, crossfade and read position. A line whose compensation changed is shifted to the new
-  length; a shorter line is also crossfaded out of the old one over at most a block, and a longer one keeps playing the
-  old delayed signal for the whole growth before it crossfades. When a line's compensation drops to zero, its remaining
-  samples crossfade into the undelayed input over at most a block instead of jumping forward. The line keeps taking the
-  input during that crossfade, so compensation that comes back before its end finds it complete and plays delayed again
-  at once. After the crossfade the line is gone: compensation that comes back later, like that of a path that had none,
-  starts with an empty line, so the path is silent for its new delay and nothing from before plays (#3063). A length
-  that changes again while a longer line still holds the old delay goes on from that old delay; one that changes during
-  a crossfade ends the crossfade there. A line whose sender's channel count changes starts anew. The take-over happens
-  on the audio thread, copying into storage allocated at compile, so nothing allocates, locks or blocks; storage it
-  replaces is freed on the command thread with the graphs that used it. A plugin that reports a new latency asks for a
-  restart as before: the engine builds the graph again off the audio thread and reads the new latency, which sizes the
-  delay lines anew; tails are handled as they were. While `adjustRecordLatency` is on, a recording's path latency is
-  taken into account: the record offset includes the main mix's path latency, and the graph feeds of tracks that record
-  a channel or an output bus are read `path latency` frames earlier, as far as their path latency is below the record
-  offset, so both device input and downmix recordings line up.
+  longest path into any of them, so a spare output bus, which has no plugin on its path, plays in step with the main mix
+  instead of ahead of it, and so do the hardware outputs they play on. A child bus of an output bus, or of a group or
+  effect channel, feeds its parent and keeps its own path latency, so what comes after it is not delayed twice; whatever
+  follows an output bus (a track that records it) counts with the longer latency. An input bus's latency doesn't count
+  in the path of the track it feeds: its own clips play in time, while the live input the bus brings is late by the
+  bus's processing and can't arrive earlier; recordings of the bus compensate as before. `tests/latency_tests.cpp`
+  checks two tracks with the same clip, one on an input bus with a limiter insert, against each other in playback and in
+  an export. The listen bus is not one of them: it plays what the user listens to and keeps its own path latency. The
+  sums stay in a fixed order, so the output is bit-identical for any number of processing threads. A graph built to
+  replace a playing one takes over the delay lines of the input paths whose compensation stayed the same, so a routing
+  change, a plugin inserted or removed, or a reported latency change elsewhere does not make those paths drop out
+  (#2510). A line is matched by the node that receives and by what plays into it: a channel's output by the channel,
+  whichever of its nodes is the last one, so post-fader inserts added, moved and removed on a delayed channel leave its
+  line alone (#3063), and so do inserts above one whose main input waits for its side chain; a send by its number, an
+  automated direct route by its slot, and a side-chain source by its place among its channel's. A channel or output bus
+  counts as the same receiving node with and without inserts, although its first insert gives it a source node (#2911).
+  The delay that keeps an output bus in step with a later one sits in front of its first node, less the latency of its
+  own inserts and strip, so changing its inserts doesn't move it to another connection. What to take over is chosen on
+  the audio thread at the swap: the new graph reads the state of the graph that actually played, following any graphs
+  compiled in between that never processed a block, and continues its hold, crossfade and read position. A line whose
+  compensation changed is shifted to the new length; a shorter line is also crossfaded out of the old one over at most a
+  block, and a longer one keeps playing the old delayed signal for the whole growth before it crossfades. When a line's
+  compensation drops to zero, its remaining samples crossfade into the undelayed input over at most a block instead of
+  jumping forward. The line keeps taking the input during that crossfade, so compensation that comes back before its end
+  finds it complete and plays delayed again at once. After the crossfade the line is gone: compensation that comes back
+  later, like that of a path that had none, starts with an empty line, so the path is silent for its new delay and
+  nothing from before plays (#3063). A length that changes again while a longer line still holds the old delay goes on
+  from that old delay; one that changes during a crossfade ends the crossfade there. A line whose sender's channel count
+  changes starts anew. The take-over happens on the audio thread, copying into storage allocated at compile, so nothing
+  allocates, locks or blocks; storage it replaces is freed on the command thread with the graphs that used it. A plugin
+  that reports a new latency asks for a restart as before: the engine builds the graph again off the audio thread and
+  reads the new latency, which sizes the delay lines anew; tails are handled as they were. While `adjustRecordLatency`
+  is on, a recording's path latency is taken into account: the record offset includes the main mix's path latency, and
+  the graph feeds of tracks that record a channel or an output bus are read `path latency` frames earlier, as far as
+  their path latency is below the record offset, so both device input and downmix recordings line up.
   `tests/delaycompensation_tests.cpp` covers the delay lines, the output busses lining up with each other, the render
   skipping and the rebuilds, also those from inserts added, moved and removed on an output bus while it plays;
   `tests/latency_tests.cpp` and `tests/recording_tests.cpp` cover recording with the option on and off.
@@ -132,10 +143,9 @@ How recorded input lines up with what played, and how input is heard while it is
   and instrument lanes play into the source and aren't late. `tests/delaycompensation_tests.cpp` null-tests a mix with
   automated tracks, sends, plugins, group and effect channels with the latency reporter in front of them against the
   mix without it; `tests/automation_tests.cpp` compares late lanes with lanes in time across jumps and stops.
-- **Not compensated yet** (#71). A track with an input that is late itself (an input bus with its limiter on, or a
-  channel or output bus it records) counts that latency for its whole path, but its own clips play without it, so they
-  are early by it. Automation written with a fader goes to the position that plays, not to that of the late audio that
-  is heard.
+- **Not compensated yet** (#71). A track that records a channel or an output bus counts that latency for its whole path,
+  but its own clips play without it, so they are early by it. Automation written with a fader goes to the position that
+  plays, not to that of the late audio that is heard.
 - **Skipping path latency in renders** (#71, #760). A mixdown export, a quick or queue export, a project preview, a
   render in place, a freeze or an export from a point leaves the leading frames of its target path's latency out of its
   file, so the file's first frame is the range's start (or the project's start for a freeze or preview) and it lines up

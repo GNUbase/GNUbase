@@ -61,9 +61,10 @@ metronome's click too, then its slot nodes, with a `busFader` node before the fi
 comes last and is what the device, recordings of the bus and exports take; without post-fader slots it runs the fader
 itself. For an input bus with slots the device's input is written into its `busSource` node before the pre section and
 slots, so what tracks record from it goes through them and their latency is compensated in the recording like the bus's
-own sections ([recording.md](recording.md)). The plugins' latency counts in the bus's path, so every output that plays
-on the device is as late. The bus's meter shows its output, after the post-fader slots, with `meter.position`
-`postPanner`.
+own sections ([recording.md](recording.md)). The plugins' latency counts in the bus's path: on an output bus it delays
+every output that plays on the device as much; on an input bus it delays the live input the bus brings, which the
+recording compensates for, not the clips of the tracks it feeds, which play in time. The bus's meter shows its output,
+after the post-fader slots, with `meter.position` `postPanner`.
 
 The slots go with their bus (`bus.remove`, `bus.applyPreset`; presets keep no inserts) and come back with undo. Reset
 Mixer Channels empties them, and mixer snapshots keep and recall them. A complete signal path rendered in place has them
@@ -71,11 +72,13 @@ only with + Master FX. In `project.xml` output busses' slots are devices of the 
 slots stay in GNUbase's entry.
 
 A plugin on a bus can take side-chain sources (`plugin.set` `sideChain`), but nothing is routed to its side-chain input
-as an output or send, and its output can't be split. Its parameters have automation lanes owned by the bus (#3045):
-`automationLane.add` and `automationLane.targets` take them as `plugin` targets, `parameter.set` and the plugin's own
-editor write them while the lane or the bus writes, and they play behind the latency of the slots before
-([automation.md](automation.md), [channel-strip.md](channel-strip.md)). The lanes go when the plugin is removed or moves
-to another channel or bus, and undo brings them back.
+as an output or send, and its output can't be split. A track that records a child bus of the plugin's bus can't be a
+side-chain source, since the parent, the child and the track would close a loop; `plugin.set` and `channel.set` refuse
+it in either order. Its parameters have automation lanes owned by the bus (#3045): `automationLane.add` and
+`automationLane.targets` take them as `plugin` targets, `parameter.set` and the plugin's own editor write them while the
+lane or the bus writes, and they play behind the latency of the slots before ([automation.md](automation.md),
+[channel-strip.md](channel-strip.md)). The lanes go when the plugin is removed or moves to another channel or bus, and
+undo brings them back.
 
 ## Moving and copying (#2914)
 
@@ -575,7 +578,8 @@ no line, and the drop does nothing.
   side-chain source; `plugin.copy`; a split that a move turns off; that a new order is what plays; an input bus's
   inserts, their parameters' automation lanes and W writing, and that an insert's parameter changes with the bus's Write
   Automation, not a track's; and a recording through an input bus's inserts with their latency compensated by
-  `adjustRecordLatency`.
+  `adjustRecordLatency`. It also checks that a side-chain can't close a loop through an input bus's child, in either
+  order.
 - `tests/inserts_ui_tests.cpp` and `tests/inspector_tests.cpp`: the rack on a top-level bus's strip, and dragging
   inserts: the drop line, reordering, moving to another channel and a bus, copying with Alt, refused drops, undo.
 - `tests/dawproject_tests.cpp`: a built-in device and plugins of every DAWproject format become slots from `project.xml`

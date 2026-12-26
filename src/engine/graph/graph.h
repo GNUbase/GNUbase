@@ -117,10 +117,13 @@ namespace gnubase::engine::graph
 		int from = 0;
 		int to = 0;
 		int port = -1;
+		// Live input that an input bus brings a track it feeds: the bus's latency delays the input itself, but not
+		// the track's own material, which plays in time.
+		bool liveInput = false;
 
 		bool operator==(const Connection& other) const
 		{
-			return from == other.from && to == other.to && port == other.port;
+			return from == other.from && to == other.to && port == other.port && liveInput == other.liveInput;
 		}
 	};
 
@@ -419,6 +422,7 @@ namespace gnubase::engine::graph
 			int outputChannels = 0;               // what it sends to its receivers; its buffers are the wider of both
 			Processor* processor = nullptr;       // owned by m_processors
 			std::vector<int> audioInputs;         // node indices, ascending
+			std::vector<uint8_t> audioInputsLive; // per audio input: live input, whose latency doesn't count
 			std::vector<std::vector<Tap>> taps;   // per audio input, how its channels reach this node's
 			std::vector<InputDelay> delays;       // per audio input, to line it up with the others
 			std::vector<SideChainBus> sideChains; // the side-chain input buses, by side-chain input

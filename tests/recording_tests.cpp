@@ -552,10 +552,10 @@ TEST_CASE("arming a track on an input bus with latency doesn't split a running t
 	CHECK(events[0].at("length") == 4800);
 	const std::vector<float> samples = channelOf(pathOf(client, events[0]), 0);
 	REQUIRE(samples.size() == 4800);
-	// The whole input, from what came in with the start of the main mix, which the limited bus makes 48 frames late.
+	// The whole input, lined up with the project, as arming another track on a bus with latency doesn't move it.
 	for (size_t f = 0; f < samples.size(); ++f)
 	{
-		const double cycles = static_cast<double>(f + 48) * 440.0 / 48000.0;
+		const double cycles = static_cast<double>(f) * 440.0 / 48000.0;
 		const double expected = 0.5 * std::sin(2.0 * 3.14159265358979323846 * cycles);
 		if (std::abs(samples[f] - expected) > 1e-4)
 			FAIL("frame " << f << ": " << samples[f] << " != " << expected);

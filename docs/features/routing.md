@@ -106,10 +106,12 @@ routing that never closes a loop. Outputs and groups are in [busses.md](busses.m
   channel also mutes its pre-fader sends, with its mute button or its mute automation.
 - **Feedback prevention.** Neither an output, a send nor an input may lead back to its channel through other outputs,
   sends and inputs, on or off (`routingLoops` in `document.h`), nor through the MIDI that a channel sends to another
-  instrument, whose audio can go into a side-chain input: `channel.set` refuses them with "would make a loop", so
-  the processing graph never has a cycle, however groups nest, effect channels send on to others and audio tracks
-  record channels. Projects read from a file drop sends whose destination isn't a group or effect channel or would
-  close a loop, and inputs that can't be one or would close a loop.
+  instrument, whose audio can go into a side-chain input: `channel.set` refuses them with "would make a loop", so the
+  processing graph never has a cycle, however groups nest, effect channels send on to others and audio tracks record
+  channels. Projects read from a file drop sends whose destination isn't a group or effect channel or would close a
+  loop, and inputs that can't be one or would close a loop. An input child bus takes its audio from its parent, which
+  counts in these loops too: a plugin on an input bus can't take a track that records the bus's child as its side-chain
+  source.
 - **Removing** a destination's track, or turning a folder's group channel off, clears the destination of the sends
   to it, which keep their other settings. Duplicating a folder sends the copies of the tracks inside to the copies of
   the group channels they sent to, as their outputs do.

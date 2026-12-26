@@ -506,6 +506,70 @@ TEST_CASE("only the transport's playing frames are recorded, and only while the 
 		ContainsSubstring("loopback"));
 }
 
+TEST_CASE("an input bus's latency doesn't shift the clips of the tracks it feeds", "[integration]")
+{
+	const gnubase::test::TempDir dir;
+	Engine engine;
+	Client client(engine);
+	run(client, "audio.setDevice", {{"sampleRate", 48000.0}, {"blockSize", 64}, {"captureSeconds", 1}});
+	ObjectId input = 0;
+	const Json project = run(client, "project.get");
+	for (const Json& bus : project.at("busses"))
+		if (bus.at("direction") == "input" && bus.at("parent") == 0)
+		{
+			input = bus.at("id").get<ObjectId>();
+			break;
+		}
+	REQUIRE(input != 0);
+	// A limiter on the input bus delays its audio by 1 ms; the tracks' own clips must still play in time, aligned
+	// with the clips of a track without an input.
+	const ObjectId limiter =
+		idOf(run(client, "plugin.insert", {{"channel", input}, {"plugin", "builtin:limiter"}}), "slot");
+	gnubase::test::waitForPlugin(client, limiter);
+	const ObjectId media = idOf(run(client, "media.add", {{"path", writeRamp(dir, 500)}}), "media");
+	const ObjectId clip = idOf(run(client, "clip.add", {{"media", media}}), "clip");
+	for (const ObjectId bus : {input, ObjectId{0}})
+	{
+		const Json track = run(client, "track.add", {{"type", "audio"}, {"timeBase", "linear"}, {"channels", 2}});
+		run(client, "channel.set", {{"channel", idOf(track, "channel")}, {"input", bus}});
+		run(client, "audioEvent.add",
+			{{"track", idOf(track, "track")}, {"clip", clip}, {"position", 1000}, {"offset", 0}, {"length", 500}});
+	}
+	// An export has them in time too.
+	const Json job = gnubase::test::waitForJob(client,
+		run(client, "mixdown.export",
+			{{"folder", dir.path().u8string()}, {"name", "mix"}, {"start", 1000}, {"end", 1500},
+				{"sampleFormat", "float32"}})
+			.at("job")
+			.at("id")
+			.get<uint64_t>());
+	INFO(job.dump());
+	REQUIRE(job.at("state") == "done");
+	const gnubase::test::Audio exported = gnubase::test::readWav(
+		std::filesystem::u8path(job.at("result").at("files").at(0).at("path").get<std::string>()));
+	REQUIRE(exported.channels == 2);
+	REQUIRE(exported.frames() == 500);
+	for (int64_t f = 0; f < 500; ++f)
+		for (int c = 0; c < 2; ++c)
+		{
+			const size_t index = static_cast<size_t>(f) * 2 + static_cast<size_t>(c);
+			if (exported.samples[index] != 2.0f * ramp(f, c))
+				FAIL("export frame " << f << ", channel " << c << ": " << exported.samples[index]
+									 << " != " << 2.0f * ramp(f, c));
+		}
+	// And so does playback.
+	run(client, "transport.play");
+	run(client, "audio.render", {{"frames", 1600}});
+	const std::vector<float> output = captured(client, 0, 1600);
+	REQUIRE(output.size() == 1600);
+	for (int64_t f = 0; f < 1600; ++f)
+	{
+		const float expected = f >= 1000 && f < 1500 ? 2.0f * ramp(f - 1000, 0) : 0.0f;
+		if (output[static_cast<size_t>(f)] != expected)
+			FAIL("frame " << f << ": " << output[static_cast<size_t>(f)] << " != " << expected);
+	}
+}
+
 TEST_CASE("direct monitoring routes audio tracks' inputs through the device instead of the graph", "[integration]")
 {
 	// The same sine on both inputs, through a stereo track at -6 dB: through the graph, or through the device.
@@ -605,6 +669,84 @@ TEST_CASE(
 										 .get<std::vector<float>>();
 	CHECK(silent(std::vector<float>(left.begin() + 320, left.end()))); // after the pan's glide
 	CHECK(!silent(right));
+}
+
+TEST_CASE(
+	"direct monitoring sends a track whose input bus or its parent has inserts through the graph", "[integration]")
+{
+	struct Rendered
+	{
+		std::array<std::vector<float>, 2> audio;
+		bool connected = false;
+	};
+	const auto render = [](bool direct, bool childInput)
+	{
+		Engine engine;
+		Client client(engine);
+		const Json status = run(client, "audio.setDevice",
+			{{"blockSize", 64}, {"captureSeconds", 1}, {"directMonitoring", direct},
+				{"input", {{"processor", "sine"}, {"parameters", {{"Level", 0.5}}}}}});
+		CHECK(status.at("device").at("canMonitorDirectly") == true);
+		CHECK(status.at("device").at("directMonitoring") == direct);
+		ObjectId input = 0;
+		const Json project = run(client, "project.get");
+		for (const Json& bus : project.at("busses"))
+			if (bus.at("direction") == "input" && bus.at("parent") == 0)
+			{
+				input = bus.at("id").get<ObjectId>();
+				break;
+			}
+		REQUIRE(input != 0);
+		const ObjectId gain =
+			idOf(run(client, "plugin.insert", {{"channel", input}, {"plugin", "builtin:gainPan"}}), "slot");
+		gnubase::test::waitForPlugin(client, gain);
+		run(client, "parameter.set",
+			{{"channel", input}, {"target", {{"type", "plugin"}, {"slot", gain}, {"parameter", 0}}}, {"value", -6.0}});
+		ObjectId trackInput = input;
+		if (childInput)
+			trackInput =
+				idOf(run(client, "bus.add", {{"parent", input}, {"format", "mono"}, {"parentChannels", {0}}}), "bus");
+		const Json track = run(client, "track.add", {{"type", "audio"}});
+		const ObjectId channel = idOf(track, "channel");
+		run(client, "channel.set", {{"channel", channel}, {"input", trackInput}, {"monitor", true}});
+		run(client, "audio.render", {{"frames", 640}});
+		const Json graph = run(client, "graph.get");
+		const auto nodeOf = [&graph](ObjectId object, const char* kind)
+		{
+			const Json& nodes = graph.at("nodes");
+			for (size_t i = 0; i < nodes.size(); ++i)
+				if (nodes[i].at("object") == object && nodes[i].at("kind") == kind)
+					return static_cast<int>(i);
+			return -1;
+		};
+		const int busNode = nodeOf(trackInput, "inputBus");
+		const int trackNode = nodeOf(channel, "channel");
+		REQUIRE(busNode >= 0);
+		REQUIRE(trackNode >= 0);
+		const std::vector<int> inputs =
+			graph.at("nodes")[static_cast<size_t>(trackNode)].at("audioInputs").get<std::vector<int>>();
+		return Rendered{{captured(client, 0, 640), captured(client, 1, 640)},
+			std::find(inputs.begin(), inputs.end(), busNode) != inputs.end()};
+	};
+	for (const bool child : {false, true})
+	{
+		CAPTURE(child);
+		const Rendered graph = render(false, child);
+		const Rendered direct = render(true, child);
+		// The input bus still feeds the track's node in the graph, with the insert's -6 dB applied.
+		CHECK(graph.connected);
+		CHECK(direct.connected);
+		REQUIRE(direct.audio[0].size() == 640);
+		CHECK(!silent(direct.audio[0]));
+		float peak = 0.0f;
+		for (const float sample : direct.audio[0])
+			peak = std::max(peak, std::abs(sample));
+		CHECK(peak > 0.1f);
+		CHECK(peak < 0.4f); // the insert's -6 dB, not the raw 0.5 of the device input
+		for (size_t c = 0; c < 2; ++c)
+			for (size_t i = 320; i < 640; ++i)
+				REQUIRE_THAT(direct.audio[c][i], WithinAbs(graph.audio[c][i], 1e-6));
+	}
 }
 
 TEST_CASE("direct monitoring needs a driver that can do it", "[integration]")
